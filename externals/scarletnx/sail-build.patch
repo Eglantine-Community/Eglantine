@@ -1,0 +1,47 @@
+--- a/src/common/cpu/recompiler/CMakeLists.txt
++++ b/src/common/cpu/recompiler/CMakeLists.txt
+@@ -161,6 +161,14 @@
+ snx_sailgen_a64_risc(snx_recompiler_core la64)
+ snx_sailgen_a32_risc(snx_recompiler_core la64)
+ 
++if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 22
++   AND CMAKE_C_COMPILER_VERSION VERSION_LESS 23)
++    # Clang 22's x86 instruction selector crashes on the generated Thumb STM at -O3.
++    get_target_property(snx_thumb_emitters snx_recompiler_core SOURCES)
++    list(FILTER snx_thumb_emitters INCLUDE REGEX "_arm\\.c$")
++    set_source_files_properties(${snx_thumb_emitters} PROPERTIES COMPILE_OPTIONS "-O1")
++endif()
++
+ # the version of the code the native back ends make (snx_native_code), a hash of every file that decides it: their
+ # sources and the object writers', sailgen's headers and the SDM's selection, and what sailgen generated for them above.
+ # The JIT cache's key names it, so a cache made before a change to that code is refused rather than run
+@@ -198,12 +206,14 @@
+ target_compile_options(snx_recompiler_jit PRIVATE -Wall -Wextra -Werror=missing-prototypes)
+ target_compile_definitions(snx_recompiler_jit PRIVATE _CRT_SECURE_NO_WARNINGS)
+ target_link_libraries(snx_recompiler_jit PUBLIC snx_recompiler_core snx_arm_rt)
+-if(NOT SNX_WITH_LLVM)
++if(SNX_WITH_LLVM)
++    add_subdirectory(llvm)
++    target_link_libraries(snx_recompiler_jit PUBLIC snx_llvm)
++    set(snx_recompiler_fallback_parts snx_llvm snx_arm_llvm)
++else()
+     target_link_libraries(snx_recompiler_jit PUBLIC snx_fallback_none)
+-    return()
++    set(snx_recompiler_fallback_parts snx_fallback_none)
+ endif()
+-add_subdirectory(llvm)
+-target_link_libraries(snx_recompiler_jit PUBLIC snx_llvm)
+ 
+ # The recompiler as a library (snx_recompiler.h): the backends and the function discovery behind one C interface,
+ # without the Switch runtime. One archive holds everything of this tree the interface needs (the objects of the
+@@ -218,8 +228,8 @@
+ # the core alone: the backends, and what they take of src/common (snx_recompiler_base: the A64 decoder, the function
+ # discovery, allocation, files, clocks), never the rest of common or the platform. Beside them it links LLVM and the
+ # system's libraries alone (snx_recompiler_external): recompiler_symbols (tests/CMakeLists.txt) fails on any other
+-set(snx_recompiler_parts snx_recompiler_base snx_recompiler_core snx_llvm snx_recompiler_jit snx_arm_llvm snx_arm_decode
+-                         snx_arm_rt)
++set(snx_recompiler_parts snx_recompiler_base snx_recompiler_core snx_recompiler_jit snx_arm_decode snx_arm_rt
++                         ${snx_recompiler_fallback_parts})
+ set(snx_recompiler_external ${SNX_LLVM_LIBS} ${SNX_LLVM_SYSTEM_LIBS} Threads::Threads ${CMAKE_DL_LIBS})
+ set(snx_recompiler_defines _CRT_SECURE_NO_WARNINGS)
+ if(WIN32)

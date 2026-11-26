@@ -1,0 +1,243 @@
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -83,6 +83,7 @@
+     snx_profile_fn profile;
+     void* profile_context;
+     int inprocess_delta_loader;
++    int file_backed_rx;
+     int reuse_delta_target;
+     SnxIrTargetCache delta_target;
+     /* PowerPC64: the code arena every module of the recompiler is loaded into, with the runtime library once, so all
+@@ -96,6 +97,10 @@
+     r->inprocess_delta_loader = enabled != 0;
+ }
+ 
++void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled) {
++    r->file_backed_rx = enabled != 0;
++}
++
+ void snx_recompiler_set_reuse_delta_target(struct snx_recompiler* r, int enabled) {
+     r->reuse_delta_target = enabled != 0;
+     if (!enabled) snx_ir_target_cache_clear(&r->delta_target);
+@@ -691,13 +696,23 @@
+     return 1;
+ }
+ 
++static void profile_rx_file(void* context, int mapping, uint64_t ns, size_t bytes, int success) {
++    const struct snx_recompiler* r = context;
++    r->profile(r->profile_context, mapping ? SNX_PROFILE_RX_FILE_MAP : SNX_PROFILE_RX_FILE_WRITE,
++               ns, bytes, success);
++}
++
+ static int try_fresh_image(struct snx_recompiler* r, struct snx_recompiled* m, const SnxLinkOutput* linked) {
+     SnxFreshImage image = {0};
++    const SnxFreshTextBacking backing = {
++        .directory = r->cache, .profile = r->profile ? profile_rx_file : NULL, .context = r,
++    };
+     double start = profile_now(r);
+-    int rc = snx_fresh_image_load(linked, &image);
++    int rc = snx_fresh_image_load(linked, &image, r->file_backed_rx ? &backing : NULL);
+     profile_end(r, SNX_PROFILE_INPROCESS_MAP, start, image.size, !rc);
+     if (rc) {
+-        fail(r, "fresh incremental image failed mapping or protection validation");
++        fail(r, r->file_backed_rx ? "fresh incremental image failed disk RX mapping or protection validation"
++                                 : "fresh incremental image failed mapping or protection validation");
+         return -1;
+     }
+     {
+--- a/src/common/cpu/recompiler/snx_recompiler.h
++++ b/src/common/cpu/recompiler/snx_recompiler.h
+@@ -85,6 +85,8 @@
+    With it enabled, incremental compilation requires a verified W^X policy, including cache
+    hits. Cache hits still use the default loader; rejected fresh images fail compilation. */
+ SNX_RECOMPILER_API void snx_recompiler_set_inprocess_delta_loader(struct snx_recompiler* r, int enabled);
++/* File-backed RX for the in-process loader only; requires a suitable directory from set_cache. */
++SNX_RECOMPILER_API void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled);
+ /* Optional Linux x86-64 optimization for serial, single-unit -O0 snx_recompile_from deltas. */
+ SNX_RECOMPILER_API void snx_recompiler_set_reuse_delta_target(struct snx_recompiler* r, int enabled);
+ /* Embedder timings: host wall nanoseconds and I/O bytes (zero for non-I/O stages).
+@@ -118,6 +120,9 @@
+        Both include fresh context/module setup, NEW_TARGET_IR also constructs a target machine. */
+     SNX_PROFILE_LLVM_NEW_TARGET_IR,
+     SNX_PROFILE_LLVM_REUSED_TARGET_IR,
++    /* Children of INPROCESS_MAP, only for file-backed RX. */
++    SNX_PROFILE_RX_FILE_WRITE,
++    SNX_PROFILE_RX_FILE_MAP,
+     SNX_PROFILE_STAGE_COUNT,
+ };
+ typedef void (*snx_profile_fn)(void* context, enum snx_profile_stage stage, uint64_t ns,
+--- a/src/common/cpu/recompiler/llvm/fresh_image.h
++++ b/src/common/cpu/recompiler/llvm/fresh_image.h
+@@ -13,12 +13,20 @@
+     size_t size;
+ } SnxFreshImage;
+ 
++typedef struct {
++    const char* directory;
++    void (*profile)(void* context, int mapping, uint64_t ns, size_t bytes, int success);
++    void* context;
++} SnxFreshTextBacking;
++
+ /* A failed personality query is not proof that readable pages are nonexecutable. */
+ int snx_fresh_image_policy_safe(void);
+ 
+ /* Only for the current call's linker output. No ELF headers, names or disk input are read.
+-   image must be empty on entry and remains empty on failure. */
+-int snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image);
++   image must be empty on entry and remains empty on failure. NULL backing uses anonymous RX.
++   Non-NULL backing requires a private, unnamed file on a supported local filesystem. */
++int snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image,
++                         const SnxFreshTextBacking* backing);
+ void snx_fresh_image_unload(SnxFreshImage* image);
+ 
+ /* Check that a nonempty host range belongs to one of the image's logical segments. */
+--- a/src/common/cpu/recompiler/llvm/fresh_image.c
++++ b/src/common/cpu/recompiler/llvm/fresh_image.c
+@@ -7,9 +7,16 @@
+ 
+ #ifdef SNX_FRESH_IMAGE_SUPPORTED
+ #include "common/cpu/recompiler/llvm/elf_defs.h"
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/magic.h>
++#include <stdio.h>
+ #include <string.h>
+ #include <sys/mman.h>
+ #include <sys/personality.h>
++#include <sys/stat.h>
++#include <sys/statfs.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #define PAGE_SIZE_BYTES ((size_t)4096)
+@@ -75,7 +82,95 @@
+     return flags >= 0 && !(flags & READ_IMPLIES_EXEC);
+ }
+ 
+-int snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image) {
++static int local_disk_type(long type) {
++    return type == EXT4_SUPER_MAGIC || type == XFS_SUPER_MAGIC || type == BTRFS_SUPER_MAGIC ||
++           type == F2FS_SUPER_MAGIC;
++}
++
++/* The inode never has a name. O_EXCL also disallows linking it into the filesystem. */
++static int text_file(const char* directory, const unsigned char* data, size_t size) {
++    int dir, writer, reader = -1, result;
++    struct stat original, opened;
++    struct statfs fs;
++    char path[64];
++    size_t written = 0;
++    if (!directory) return -1;
++    dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (dir < 0) return -1;
++    if (fstat(dir, &original) || original.st_uid != geteuid() ||
++        (original.st_mode & (S_IWGRP | S_IWOTH)) || fstatfs(dir, &fs) || !local_disk_type(fs.f_type)) {
++        close(dir);
++        return -1;
++    }
++    writer = openat(dir, ".", O_TMPFILE | O_EXCL | O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR);
++    close(dir);
++    if (writer < 0) return -1;
++    while (written < size) {
++        ssize_t n = write(writer, data + written, size - written);
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0) goto done;
++        written += (size_t)n;
++    }
++    /* Wait for data writeback so these ephemeral pages can be reclaimed without swap.
++       No inode or metadata durability is needed. */
++    do {
++        result = sync_file_range(writer, 0, size, SYNC_FILE_RANGE_WAIT_BEFORE |
++                                                SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
++    } while (result && errno == EINTR);
++    if (result || fchmod(writer, S_IRUSR) || fstat(writer, &original) ||
++        !S_ISREG(original.st_mode) || original.st_nlink || original.st_size != (off_t)size)
++        goto done;
++    snprintf(path, sizeof(path), "/proc/self/fd/%d", writer);
++    reader = open(path, O_RDONLY | O_CLOEXEC);
++    if (reader >= 0 &&
++        (fstat(reader, &opened) || opened.st_dev != original.st_dev || opened.st_ino != original.st_ino ||
++         opened.st_nlink || opened.st_size != original.st_size)) {
++        close(reader);
++        reader = -1;
++    }
++done:
++    if (close(writer) && reader >= 0) {
++        close(reader);
++        reader = -1;
++    }
++    return reader;
++}
++
++static uint64_t text_now(const SnxFreshTextBacking* backing) {
++    struct timespec now;
++    if (!backing->profile || clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
++    return (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
++}
++
++static void text_profile(const SnxFreshTextBacking* backing, int mapping, uint64_t start,
++                          size_t bytes, int success) {
++    if (backing->profile) {
++        uint64_t end = text_now(backing);
++        backing->profile(backing->context, mapping, start && end >= start ? end - start : 0,
++                         bytes, success);
++    }
++}
++
++static int map_text(const SnxFreshTextBacking* backing, const SnxLinkOutput* linked, unsigned char* base) {
++    const SnxFreshLayout* l = &linked->fresh;
++    const size_t size = l->rw_offset - l->rx_offset;
++    unsigned char* address = base + l->rx_offset;
++    uint64_t start = text_now(backing);
++    int reader = text_file(backing->directory, linked->data + l->rx_offset, l->rx_size);
++    void* mapped;
++    text_profile(backing, 0, start, l->rx_size, reader >= 0);
++    if (reader < 0) return -1;
++    start = text_now(backing);
++    /* Only the page-aligned RX subrange of our own reservation is replaced. Read-only
++       MAP_SHARED cannot acquire write permission, and no writer or name still exists. */
++    mapped = mmap(address, size, PROT_READ | PROT_EXEC, MAP_FIXED | MAP_SHARED, reader, 0);
++    close(reader);
++    text_profile(backing, 1, start, size, mapped == address);
++    return mapped == address ? 0 : -1;
++}
++
++int snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image,
++                         const SnxFreshTextBacking* backing) {
+     const SnxFreshLayout* l = &linked->fresh;
+     unsigned char* base;
+     size_t size;
+@@ -83,20 +178,27 @@
+         sysconf(_SC_PAGESIZE) != PAGE_SIZE_BYTES || !snx_fresh_image_policy_safe())
+         return -1;
+     size = round_page(l->rw_offset + l->rw_mem_size);
+-    base = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    base = mmap(NULL, size, backing ? PROT_NONE : PROT_READ | PROT_WRITE,
++                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+     if (base == MAP_FAILED) return -1;
++    if (backing &&
++        (mprotect(base, l->rx_offset, PROT_READ | PROT_WRITE) ||
++         mprotect(base + l->rw_offset, size - l->rw_offset, PROT_READ | PROT_WRITE)))
++        goto failed;
+     memcpy(base, linked->data, l->r_size);
+-    memcpy(base + l->rx_offset, linked->data + l->rx_offset, l->rx_size);
++    if (!backing) memcpy(base + l->rx_offset, linked->data + l->rx_offset, l->rx_size);
+     memcpy(base + l->rw_offset, linked->data + l->rw_offset, l->rw_file_size);
+     if (relocate(linked, base) ||
+         mprotect(base, l->rx_offset, PROT_READ) ||
+-        mprotect(base + l->rx_offset, l->rw_offset - l->rx_offset, PROT_READ | PROT_EXEC)) {
+-        munmap(base, size);
+-        return -1;
+-    }
++        (backing ? map_text(backing, linked, base)
++                 : mprotect(base + l->rx_offset, l->rw_offset - l->rx_offset, PROT_READ | PROT_EXEC)))
++        goto failed;
+     image->base = base;
+     image->size = size;
+     return 0;
++failed:
++    munmap(base, size);
++    return -1;
+ }
+ 
+ void snx_fresh_image_unload(SnxFreshImage* image) {
