@@ -93,7 +93,7 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
     ui->verticalLayout->addWidget(hd_sub);
     ui->verticalLayout->addStretch();
 
-    auto* hd_rumble_button = new QPushButton(tr("HD Rumble..."));
+    auto* hd_rumble_button = new QPushButton(tr("RenHDrum settings"));
     hd_rumble_button->setToolTip(
         tr("HD Rumble for Pro Controller / Joy-Con and DualSense haptics (RenHDrum)."));
     connect(hd_rumble_button, &QPushButton::clicked, this, [this] {
