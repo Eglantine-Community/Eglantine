@@ -251,10 +251,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
         tr("A third-party controller's PS5 / Switch / Xbox mode only says which protocol it "
            "speaks: it does not mean the pad carries the hardware this feature drives. The "
            "mode makes the emulator try; the motors have to be there.")));
-    body_col->addWidget(MakeNote(
-        tr("While HD Rumble is on, the \"Enable Accurate Vibration\" filter in the vibration "
-           "dialog is bypassed: this engine paces the 5 ms packets itself, and the 15 ms filter "
-           "would drop the short ticks Switch 2 games send.")));
 #ifdef _WIN32
     const QString library_names =
         tr("<b>renhdrum.dll</b> (Linux: librenhdrum.so, macOS: librenhdrum.dylib)");
