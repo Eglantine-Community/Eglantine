@@ -10,8 +10,11 @@
 #include "input_common/drivers/renhdrum_pad.h"
 #include "yuzu/configuration/configure_hd_rumble.h"
 
+#include <QButtonGroup>
 #include <QLabel>
 #include <QPushButton>
+#include <QRadioButton>
+#include <QVBoxLayout>
 
 ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_core_)
     : QDialog(parent), ui(std::make_unique<Ui::ConfigureVibration>()), hid_core{hid_core_} {
@@ -50,21 +53,36 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
         ui->checkBoxAccurateVibration->setDisabled(true);
     }
 
-    // Two rumble worlds with a selector between them: the accurate-vibration filter only
-    // ever shaped the regular path, so it lives visibly inside the regular side where its
-    // effect is, and nothing on the HD side claims otherwise.
-    auto* rumble_tabs = new QTabWidget;
-    auto* regular_page = new QWidget;
-    auto* regular_col = new QVBoxLayout(regular_page);
+    // One exclusive choice between the two rumble worlds: the accurate-vibration filter
+    // only ever shaped the regular path, so it lives visibly inside the regular side,
+    // greyed out while HD owns the rumble; the HD options grey out the other way.
+    auto* regular_radio = new QRadioButton(tr("Regular rumble"));
+    regular_radio->setChecked(true);
+    auto* hd_radio = new QRadioButton(tr("HD rumble"));
+    hd_radio->setVisible(InputCommon::IsRenHDrumBuilt());
+    auto* regular_sub = new QWidget;
+    auto* regular_col = new QVBoxLayout(regular_sub);
+    regular_col->setContentsMargins(20, 0, 0, 0);
     regular_col->addWidget(ui->vibrationStrengthGroup);
     regular_col->addWidget(ui->checkBoxAccurateVibration);
-    regular_col->addStretch();
-    auto* hd_page = new QWidget;
-    auto* hd_col = new QVBoxLayout(hd_page);
+    auto* hd_sub = new QWidget;
+    auto* hd_col = new QVBoxLayout(hd_sub);
+    hd_col->setContentsMargins(20, 0, 0, 0);
     hd_col->setSpacing(6);
-    rumble_tabs->addTab(regular_page, tr("Regular rumble"));
-    rumble_tabs->addTab(hd_page, tr("HD rumble"));
-    ui->verticalLayout->addWidget(rumble_tabs);
+    auto* choice = new QButtonGroup(this);
+    choice->addButton(regular_radio);
+    choice->addButton(hd_radio);
+    const auto apply_choice = [regular_radio, regular_sub, hd_radio, hd_sub] {
+        regular_sub->setEnabled(regular_radio->isChecked());
+        hd_sub->setEnabled(hd_radio->isChecked());
+    };
+    connect(regular_radio, &QRadioButton::toggled, regular_sub, apply_choice);
+    connect(hd_radio, &QRadioButton::toggled, hd_sub, apply_choice);
+    apply_choice();
+    ui->verticalLayout->addWidget(regular_radio);
+    ui->verticalLayout->addWidget(regular_sub);
+    ui->verticalLayout->addWidget(hd_radio);
+    ui->verticalLayout->addWidget(hd_sub);
     ui->verticalLayout->addStretch();
 
     auto* hd_rumble_button = new QPushButton(tr("HD Rumble..."));

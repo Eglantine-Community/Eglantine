@@ -359,10 +359,11 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
                         rows[i].combo, &QComboBox::setCurrentIndex);
             } else if (rows[i].spin != nullptr && rows[i].slider != nullptr &&
                        rows[j].spin != nullptr && rows[j].slider != nullptr) {
-                const auto link_spin = [this](QSpinBox* from, QSlider* slider, QSpinBox* to) {
-                    connect(from, qOverload<int>(&QSpinBox::valueChanged), slider,
-                            &QSlider::setValue);
-                    connect(from, qOverload<int>(&QSpinBox::valueChanged), to, &QSpinBox::setValue);
+                const auto link_spin = [](QSpinBox* from, QSlider* slider, QSpinBox* to) {
+                    QObject::connect(from, qOverload<int>(&QSpinBox::valueChanged), slider,
+                                     &QSlider::setValue);
+                    QObject::connect(from, qOverload<int>(&QSpinBox::valueChanged), to,
+                                     &QSpinBox::setValue);
                 };
                 link_spin(rows[i].spin, rows[j].slider, rows[j].spin);
                 link_spin(rows[j].spin, rows[i].slider, rows[i].spin);
