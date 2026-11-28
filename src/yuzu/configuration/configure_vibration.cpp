@@ -60,10 +60,11 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
     regular_radio->setChecked(true);
     auto* hd_radio = new QRadioButton(tr("HD rumble"));
     hd_radio->setVisible(InputCommon::IsRenHDrumBuilt());
+    // The per-player strengths shape both worlds, so they stay above the choice
+    ui->verticalLayout->addWidget(ui->vibrationStrengthGroup);
     auto* regular_sub = new QWidget;
     auto* regular_col = new QVBoxLayout(regular_sub);
     regular_col->setContentsMargins(20, 0, 0, 0);
-    regular_col->addWidget(ui->vibrationStrengthGroup);
     regular_col->addWidget(ui->checkBoxAccurateVibration);
     auto* hd_sub = new QWidget;
     auto* hd_col = new QVBoxLayout(hd_sub);
@@ -116,11 +117,6 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
         ui->checkBoxAccurateVibration->setToolTip(
             tr("Not used while HD Rumble is on: the HD Rumble engine paces packets itself.\n"
                "Otherwise, off drops vibrations that arrive less than 15 ms apart."));
-        auto* hd_rumble_note = new QLabel(tr(
-            "HD Rumble paces packets itself, so \"Enable Accurate Vibration\" is bypassed while "
-            "HD Rumble is on. That filter and its checkbox live on the Regular rumble side."));
-        hd_rumble_note->setWordWrap(true);
-        hd_col->addWidget(hd_rumble_note);
     }
 
     RetranslateUI();
