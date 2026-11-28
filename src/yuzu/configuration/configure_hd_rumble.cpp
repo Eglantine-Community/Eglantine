@@ -758,7 +758,7 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     const int countdown = seen == 0 ? 10 : seen == 1 ? 5 : 0;
 
     QDialog warning(parent);
-    warning.setWindowTitle(tr("No HD Rumble compatible controller detected"));
+    warning.setWindowTitle(QObject::tr("No HD Rumble compatible controller detected"));
     // The classic warning-dialog anatomy every platform uses: the severity icon left of the
     // text, and one bottom row of buttons
     auto* outer = new QVBoxLayout(&warning);
@@ -770,7 +770,7 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     icon_label->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
     top->addWidget(icon_label, 0, Qt::AlignTop);
     auto* text =
-        new QLabel(tr("No compatible controller was detected. HD Rumble needs a controller with "
+        new QLabel(QObject::tr("No compatible controller was detected. HD Rumble needs a controller with "
                       "the appropriate HD Rumble (or equivalent) hardware to work. 3rd-party "
                       "controllers may work if you switch them to the correct mode, but may still "
                       "lack the ability to reproduce accurate fidelity."
@@ -784,24 +784,24 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
 
     auto* bottom = new QHBoxLayout;
     auto* hardware_button = new QPushButton(
-        warning.style()->standardIcon(QStyle::SP_MessageBoxInformation), tr("Supported hardware"));
-    connect(hardware_button, &QPushButton::clicked, &warning,
+        warning.style()->standardIcon(QStyle::SP_MessageBoxInformation), QObject::tr("Supported hardware"));
+    QObject::connect(hardware_button, &QPushButton::clicked, &warning,
             [parent = &warning]() { ShowSupportedHardware(parent); });
     bottom->addWidget(hardware_button);
     bottom->addStretch();
-    auto* button = new QPushButton(tr("I understand"));
+    auto* button = new QPushButton(QObject::tr("I understand"));
     button->setEnabled(countdown == 0);
     if (countdown > 0) {
-        button->setText(tr("I understand (%1)").arg(countdown));
+        button->setText(QObject::tr("I understand (%1)").arg(countdown));
     }
     bottom->addWidget(button);
     outer->addLayout(bottom);
-    connect(button, &QPushButton::clicked, &warning, &QDialog::accept);
+    QObject::connect(button, &QPushButton::clicked, &warning, &QDialog::accept);
 
     if (countdown > 0) {
         auto remaining = std::make_shared<int>(countdown);
         auto* timer = new QTimer(&warning);
-        connect(timer, &QTimer::timeout, &warning, [button, remaining, timer]() {
+        QObject::connect(timer, &QTimer::timeout, &warning, [button, remaining, timer]() {
             if (--*remaining > 0) {
                 button->setText(QObject::tr("I understand (%1)").arg(*remaining));
                 return;
