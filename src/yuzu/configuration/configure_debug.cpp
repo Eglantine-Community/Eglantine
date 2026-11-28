@@ -46,7 +46,7 @@ ConfigureDebug::ConfigureDebug(const Core::System& system_, QWidget* parent)
     reset_renhdrum_warning->setEnabled(
         Settings::values.hd_rumble_warn_count.GetValue() != 0);
     connect(reset_renhdrum_warning, &QPushButton::clicked, reset_renhdrum_warning,
-            [reset_renhdrum_warning] {
+            [this] {
                 Settings::values.hd_rumble_warn_count.SetValue(0);
                 reset_renhdrum_warning->setEnabled(false);
             });
@@ -67,7 +67,8 @@ bool ConfigureDebug::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() == QEvent::ToolTip && reset_renhdrum_warning &&
         !reset_renhdrum_warning->isEnabled()) {
         const auto* help_event = static_cast<const QHelpEvent*>(event);
-        if (watched->childAt(help_event->pos()) == reset_renhdrum_warning) {
+        const auto* group = static_cast<const QWidget*>(watched);
+        if (group->childAt(help_event->pos()) == reset_renhdrum_warning) {
             QToolTip::showText(help_event->globalPos(), reset_renhdrum_warning->toolTip(),
                                reset_renhdrum_warning);
             return true;
