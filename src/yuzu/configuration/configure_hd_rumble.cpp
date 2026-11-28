@@ -273,13 +273,7 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
             QMessageBox::Information,
             tr("No compatible controller detected. Connect a compatible controller to use "
                "this feature.")));
-        // Once per launch: the first open of this dialog without a compatible controller
-        // gets the hardware warning, however many times the dialog opens this launch
-        static bool warned_this_launch = false;
-        if (!warned_this_launch) {
-            warned_this_launch = true;
-            ShowNoControllerWarning();
-        }
+        ShowRenHDrumNoControllerWarningOnce(this);
     }
 
     // Every other controller family stays one disclosure away, one card each
@@ -750,13 +744,20 @@ QWidget* ConfigureHdRumble::CreateAdvancedRows(unsigned device) {
     return host;
 }
 
-void ConfigureHdRumble::ShowNoControllerWarning() {
+void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
+    // Once per launch, and only while the driver reports no compatible controller
+    static bool shown_this_launch = false;
+    if (shown_this_launch || InputCommon::GetRenHDrumConnectedKind() >= 0) {
+        return;
+    }
+    shown_this_launch = true;
+
     // The button counts down 10 s on the first acknowledgement ever, 5 s on the second, and
     // stops counting from the third on; only the count of acknowledgements persists.
     const int seen = std::clamp(Settings::values.hd_rumble_warn_count.GetValue(), 0, 2);
     const int countdown = seen == 0 ? 10 : seen == 1 ? 5 : 0;
 
-    QDialog warning(this);
+    QDialog warning(parent);
     warning.setWindowTitle(tr("No HD Rumble compatible controller detected"));
     // The classic warning-dialog anatomy every platform uses: the severity icon left of the
     // text, and one bottom row of buttons

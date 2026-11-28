@@ -79,6 +79,13 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
     };
     connect(regular_radio, &QRadioButton::toggled, regular_sub, apply_choice);
     connect(hd_radio, &QRadioButton::toggled, hd_sub, apply_choice);
+    // Reaching for HD rumble with no compatible pad connected gets the warning here, not
+    // only later inside the settings dialog
+    connect(hd_radio, &QRadioButton::toggled, this, [this](bool on) {
+        if (on) {
+            ShowRenHDrumNoControllerWarningOnce(this);
+        }
+    });
     apply_choice();
     ui->verticalLayout->addWidget(regular_radio);
     ui->verticalLayout->addWidget(regular_sub);

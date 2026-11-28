@@ -5,8 +5,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <QDesktopServices>
+#include <QHelpEvent>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QToolTip>
 #include <QUrl>
 #include "common/fs/path_util.h"
 #include "common/logging.h"
@@ -36,11 +38,11 @@ ConfigureDebug::ConfigureDebug(const Core::System& system_, QWidget* parent)
     // RenHDrum's no-controller warning escalates its countdown per acknowledgement (10 s,
     // then 5 s, then none); this knob resets the ladder. It lives here because it is a
     // developer-ish knob, not a rumble choice.
-    auto* reset_renhdrum_warning = new QPushButton(tr("Reset RenHDrum warning"));
+    reset_renhdrum_warning = new QPushButton(tr("Reset RenHDrum warning"));
     reset_renhdrum_warning->setToolTip(tr(
-        "The HD Rumble dialog shows a warning when no compatible controller is connected. "
-        "Its acknowledgement button counts down 10 s the first time and 5 s the second; "
-        "resetting brings the long countdown back."));
+        "Resets the no-controller warning's escalation streak: the next time the HD Rumble "
+        "dialog warns about a missing compatible controller, its acknowledgement button "
+        "counts down 10 s again instead of being instantly clickable."));
     reset_renhdrum_warning->setEnabled(
         Settings::values.hd_rumble_warn_count.GetValue() != 0);
     connect(reset_renhdrum_warning, &QPushButton::clicked, reset_renhdrum_warning,
@@ -49,10 +51,30 @@ ConfigureDebug::ConfigureDebug(const Core::System& system_, QWidget* parent)
                 reset_renhdrum_warning->setEnabled(false);
             });
     reset_renhdrum_warning->setVisible(InputCommon::IsRenHDrumBuilt());
+    reset_renhdrum_warning->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    reset_renhdrum_warning->adjustSize();
     ui->gridLayout_3->addWidget(reset_renhdrum_warning, ui->gridLayout_3->rowCount(), 0, 1, -1);
+    // Disabled widgets swallow their own tooltips; forward them from the group so the
+    // button explains itself in its disabled (no-op) state too.
+    ui->groupBox_5->installEventFilter(this);
 }
 
 ConfigureDebug::~ConfigureDebug() = default;
+
+bool ConfigureDebug::eventFilter(QObject* watched, QEvent* event) {
+    // Disabled widgets do not receive tooltip events, and the reset button spends most of
+    // its life disabled: when the cursor rests on it, re-show its tooltip from here.
+    if (event->type() == QEvent::ToolTip && reset_renhdrum_warning &&
+        !reset_renhdrum_warning->isEnabled()) {
+        const auto* help_event = static_cast<const QHelpEvent*>(event);
+        if (watched->childAt(help_event->pos()) == reset_renhdrum_warning) {
+            QToolTip::showText(help_event->globalPos(), reset_renhdrum_warning->toolTip(),
+                               reset_renhdrum_warning);
+            return true;
+        }
+    }
+    return QScrollArea::eventFilter(watched, event);
+}
 
 void ConfigureDebug::SetConfiguration() {
     const bool runtime_lock = !system.IsPoweredOn();
