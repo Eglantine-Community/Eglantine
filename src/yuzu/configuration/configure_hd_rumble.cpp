@@ -779,6 +779,9 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
                       "manufacturer to see if it supports HD Rumble or one of its equivalents. "
                       "Only 1st-party hardware is officially supported."));
     text->setWordWrap(true);
+    // A word-wrapped label's size hint collapses to a sliver; give the wrap a width to
+    // work with and the dialog an honest opening size
+    text->setMinimumWidth(360);
     top->addWidget(text, 1);
     outer->addLayout(top);
 
@@ -797,6 +800,7 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     bottom->addWidget(button);
     outer->addLayout(bottom);
     QObject::connect(button, &QPushButton::clicked, &warning, &QDialog::accept);
+    warning.resize(480, 220);
 
     if (countdown > 0) {
         auto remaining = std::make_shared<int>(countdown);
