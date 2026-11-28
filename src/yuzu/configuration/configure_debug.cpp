@@ -6,12 +6,14 @@
 
 #include <QDesktopServices>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QUrl>
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/crypto/key_manager.h"
+#include "input_common/drivers/renhdrum_pad.h"
 #include "qt_common/config/uisettings.h"
 #include "ui_configure_debug.h"
 #include "yuzu/configuration/configure_debug.h"
@@ -30,6 +32,24 @@ ConfigureDebug::ConfigureDebug(const Core::System& system_, QWidget* parent)
 
     connect(ui->toggle_gdbstub, &QCheckBox::toggled,
             [&]() { ui->gdbport_spinbox->setEnabled(ui->toggle_gdbstub->isChecked()); });
+
+    // RenHDrum's no-controller warning escalates its countdown per acknowledgement (10 s,
+    // then 5 s, then none); this knob resets the ladder. It lives here because it is a
+    // developer-ish knob, not a rumble choice.
+    auto* reset_renhdrum_warning = new QPushButton(tr("Reset RenHDrum warning"));
+    reset_renhdrum_warning->setToolTip(tr(
+        "The HD Rumble dialog shows a warning when no compatible controller is connected. "
+        "Its acknowledgement button counts down 10 s the first time and 5 s the second; "
+        "resetting brings the long countdown back."));
+    reset_renhdrum_warning->setEnabled(
+        Settings::values.hd_rumble_warn_count.GetValue() != 0);
+    connect(reset_renhdrum_warning, &QPushButton::clicked, reset_renhdrum_warning,
+            [reset_renhdrum_warning] {
+                Settings::values.hd_rumble_warn_count.SetValue(0);
+                reset_renhdrum_warning->setEnabled(false);
+            });
+    reset_renhdrum_warning->setVisible(InputCommon::IsRenHDrumBuilt());
+    ui->gridLayout_3->addWidget(reset_renhdrum_warning, ui->gridLayout_3->rowCount(), 0, 1, -1);
 }
 
 ConfigureDebug::~ConfigureDebug() = default;
