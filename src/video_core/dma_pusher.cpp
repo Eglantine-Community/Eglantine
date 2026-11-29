@@ -894,7 +894,7 @@ void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, u32 entry_size, bool 
 void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size,
                            std::string detail) const {
     static std::atomic<u32> reported{};
-    if (reported.fetch_add(1, std::memory_order_relaxed) >= 64) {
+    if (reported.fetch_add(1, std::memory_order_relaxed) >= 256) {
         return;
     }
     std::vector<u32> words(size);
@@ -905,8 +905,10 @@ void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size,
     for (size_t i = 0; i < words.size() && i < 32; ++i) {
         hex += fmt::format(" {:08x}", words[i]);
     }
-    LOG_INFO(HW_GPU, "Split trace: {} entry {:#x}+{}: {}; {}{}", what, u64{address}, size,
-             DescribeEntry(words), detail, hex);
+    const size_t list_size = dma_pushbuffer.empty() ? 0 : dma_pushbuffer.front().command_lists.size();
+    LOG_INFO(HW_GPU, "Split trace: {} entry {} of {} ({:#x}+{}): {}; {}{}", what,
+             dma_pushbuffer_subindex, list_size, u64{address}, size, DescribeEntry(words), detail,
+             hex);
 }
 
 bool DmaPusher::SplitResumesLater(const CommandList& list, size_t from) const {
@@ -1312,8 +1314,8 @@ void DmaPusher::DumpCurrentEntry(const char* reason) {
     const size_t first = dma_pushbuffer_subindex >= 2 ? dma_pushbuffer_subindex - 2 : 0;
     for (size_t i = first; i <= dma_pushbuffer_subindex && i < lists.size(); ++i) {
         const CommandListHeader& header = lists[i];
-        LOG_WARNING(HW_GPU, "  entry {} of {}: addr={:#x} size={:#x}", i, lists.size(),
-                    header.addr.Value(), header.size.Value());
+        LOG_WARNING(HW_GPU, "  entry {} of {}: addr={:#x} size={:#x} raw={:#x}", i, lists.size(),
+                    header.addr.Value(), header.size.Value(), header.raw);
         for (u64 word = 0; word < std::min<u64>(header.size, 0x80); word += 8) {
             std::string gpu_line;
             std::string cpu_line;
