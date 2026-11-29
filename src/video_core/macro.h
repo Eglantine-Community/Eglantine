@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include "video_core/macro_memo.h"
 #include "video_core/macro_turing.h"
@@ -227,6 +228,10 @@ using AnyCachedMacro = std::variant<
     // Used for JIT x86 macro
     std::unique_ptr<DynamicCachedMacro>
 >;
+
+/// Native macro executions that failed so far, from any engine and thread. The pusher's split
+/// trail dumps itself the first times this moves (EDEN_NX2_SPLIT_TRACE).
+extern std::atomic<u32> g_native_macro_failures;
 
 struct MacroEngine {
     MacroEngine(bool is_interpreted_) noexcept : is_interpreted{is_interpreted_} {}

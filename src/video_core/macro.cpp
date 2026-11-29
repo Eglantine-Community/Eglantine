@@ -46,6 +46,8 @@
 
 namespace Tegra {
 
+std::atomic<u32> g_native_macro_failures{};
+
 using Maxwell3D = Engines::Maxwell3D;
 
 namespace {
@@ -1511,6 +1513,7 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                 emit);
             if (!result.success) {
                 native_execution_failed = true;
+                ++g_native_macro_failures;
                 LOG_ERROR(HW_GPU, "Native MME (JIT) failed: start={:#x}, consumed={}/{}, error={}",
                           method, result.consumed, parameters.size(), result.error);
             }
@@ -1568,6 +1571,7 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
         }
         if (!result.success) {
             native_execution_failed = true;
+            ++g_native_macro_failures;
             if (static const bool diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
                 diagnostics) {
                 std::ofstream dump("native-mme-" + std::to_string(method) + ".bin", std::ios::binary);

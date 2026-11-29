@@ -90,12 +90,6 @@ static EntryScan ScanEntry(std::span<const u32> words) {
     return scan;
 }
 
-// Whether a subchannel's native macro engine has failed a macro so far (sticky once set).
-static bool MacroFailed(Engines::EngineInterface* engine, Engines::EngineTypes type) {
-    return type == Engines::EngineTypes::Maxwell3D &&
-           static_cast<Engines::Maxwell3D*>(engine)->GetNativeMacroEngine().native_execution_failed;
-}
-
 static std::string DescribeEntry(std::span<const u32> words) {
     const auto scan = ScanEntry(words);
     if (scan.left == 0) {
@@ -483,6 +477,11 @@ bool DmaPusher::Step() {
     }
     if (SplitTraceEnabled()) {
         FinishEntryTrail();
+        if (const u32 failures = g_native_macro_failures.load(std::memory_order_relaxed);
+            failures != macro_failures_seen) {
+            macro_failures_seen = failures;
+            NoteMacroFailure();
+        }
     }
 
     if (++dma_pushbuffer_subindex >= command_list_size) {
@@ -1113,13 +1112,8 @@ void DmaPusher::CallMethod(u32 argument) {
                 if (type == Engines::EngineTypes::Maxwell3D) {
                     auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
                     if (maxwell3d->GetNativeMacroEngine().native_turing) {
-                        auto& macro_engine = maxwell3d->GetNativeMacroEngine();
-                        const bool failed_before = macro_engine.native_execution_failed;
                         maxwell3d->FrontCallMethod(system, split, dma_state.method, argument,
                                                    dma_state.is_last_call);
-                        if (!failed_before && macro_engine.native_execution_failed) {
-                            NoteMacroFailure();
-                        }
                         return;
                     }
                 } else if (type == Engines::EngineTypes::KeplerCompute) {
@@ -1141,12 +1135,7 @@ void DmaPusher::CallMethod(u32 argument) {
             VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
             subchannel->ConsumeSink(system);
             subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
-            const bool macro_failed_before =
-                SplitTraceEnabled() && MacroFailed(subchannel, engine_type);
             subchannel->CallMethod(system, dma_state.method, argument, dma_state.is_last_call);
-            if (!macro_failed_before && SplitTraceEnabled() && MacroFailed(subchannel, engine_type)) {
-                NoteMacroFailure();
-            }
         }
     }
 }
@@ -1187,13 +1176,8 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
                 if (type == Engines::EngineTypes::Maxwell3D) {
                     auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
                     if (maxwell3d->GetNativeMacroEngine().native_turing) {
-                        auto& macro_engine = maxwell3d->GetNativeMacroEngine();
-                        const bool failed_before = macro_engine.native_execution_failed;
                         maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
                                                         num_methods, dma_state.method_count);
-                        if (!failed_before && macro_engine.native_execution_failed) {
-                            NoteMacroFailure();
-                        }
                         return;
                     }
                 } else if (type == Engines::EngineTypes::KeplerCompute) {
@@ -1212,12 +1196,7 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
         VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
         subchannel->ConsumeSink(system);
         subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
-        const bool macro_failed_before =
-            SplitTraceEnabled() && MacroFailed(subchannel, engine_type);
         subchannel->CallMultiMethod(system, dma_state.method, base_start, num_methods, dma_state.method_count);
-        if (!macro_failed_before && SplitTraceEnabled() && MacroFailed(subchannel, engine_type)) {
-            NoteMacroFailure();
-        }
     }
 }
 

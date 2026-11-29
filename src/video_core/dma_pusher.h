@@ -332,6 +332,7 @@ public:
     size_t entry_trail_slot{};
     u8 trail_event{};
     void PushEntryTrail(u32 index, GPUVAddr address, u32 size);
+    u32 macro_failures_seen{};
     void FinishEntryTrail();
     void DumpEntryTrail() const;
     /// Dumps the trail the first few times a native macro fails (the earliest sign of a bad run).

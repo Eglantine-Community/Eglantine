@@ -2431,6 +2431,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                                              ScalarEmitter{front_emit}, jit_options);
         if (!result.success) {
             engine.native_execution_failed = true;
+            ++g_native_macro_failures;
             LOG_ERROR(HW_GPU, "Native MME (JIT, split front) failed: start={:#x}, consumed={}/{}, error={}",
                       start, result.consumed, parameter_count, result.error);
         }
