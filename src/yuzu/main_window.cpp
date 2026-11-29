@@ -162,6 +162,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "frontend_common/play_time_manager.h"
 
 #ifdef ENABLE_UPDATE_CHECKER
+#include "frontend_common/tester_build.h"
 #include "frontend_common/update_checker.h"
 #include "frontend_common/update_installer.h"
 #include "yuzu/updater/version_manager_dialog.h"
@@ -261,7 +262,7 @@ static void OfferDefenderExclusions(QWidget* parent) {
         parent, QObject::tr("Microsoft Defender exclusions"),
         QObject::tr("Would you like to exclude Eglantine from Microsoft Defender scanning? "
                     "This may reduce scanning overhead, but reduces protection for excluded files "
-                    "and processes. You can choose the folder containing your builds next. "
+                    "and processes. You can review the detected folders next. "
                     "Administrator approval is required."),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (choice != QMessageBox::Yes) {
@@ -269,38 +270,65 @@ static void OfferDefenderExclusions(QWidget* parent) {
         return;
     }
 
-    const QString folder = QFileDialog::getExistingDirectory(
-        parent, QObject::tr("Select the folder containing your Eglantine builds"),
-        QCoreApplication::applicationDirPath());
-    if (folder.isEmpty()) {
-        return;
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("Choose Defender exclusions"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* description = new QLabel(
+        QObject::tr("Select the exclusions to add. Files in selected folders and files opened "
+                    "by the selected process will receive less protection."),
+        &dialog);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    QList<QPair<QCheckBox*, QString>> folders;
+    const auto add_folder = [&](const QString& label, const QString& path) {
+        if (path.isEmpty()) {
+            return;
+        }
+        const QString native_path = QDir::toNativeSeparators(QDir::cleanPath(path));
+        auto* box = new QCheckBox(QObject::tr("%1: %2").arg(label, native_path), &dialog);
+        box->setChecked(true);
+        layout->addWidget(box);
+        folders.append({box, native_path});
+    };
+    add_folder(QObject::tr("Current build"), QCoreApplication::applicationDirPath());
+#ifdef ENABLE_UPDATE_CHECKER
+    const auto tester_root =
+        TesterBuild::ConfiguredRoot(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir));
+    if (!tester_root.empty()) {
+        add_folder(QObject::tr("Tester builds"), QString::fromStdWString(tester_root.wstring()));
     }
-    const QString data =
-        QDir(qEnvironmentVariable("APPDATA")).filePath(QStringLiteral("eglantine"));
-    if (qEnvironmentVariableIsEmpty("APPDATA")) {
-        QMessageBox::warning(parent, QObject::tr("Microsoft Defender exclusions"),
-                             QObject::tr("The APPDATA folder could not be found."));
-        return;
+#endif
+    if (!qEnvironmentVariableIsEmpty("APPDATA")) {
+        add_folder(QObject::tr("Eglantine data"),
+                   QDir(qEnvironmentVariable("APPDATA")).filePath(QStringLiteral("eglantine")));
     }
-    if (QMessageBox::question(
-            parent, QObject::tr("Confirm exclusions"),
-            QObject::tr("Add these Microsoft Defender exclusions?\n\nFolders:\n%1\n%2\n\n"
-                        "Process name: eglantine.exe\n\n"
-                        "Files in these folders and files opened by the excluded process will "
-                        "receive less protection.")
-                .arg(QDir::toNativeSeparators(folder), QDir::toNativeSeparators(data)),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+    auto* process = new QCheckBox(QObject::tr("Process: eglantine.exe"), &dialog);
+    process->setChecked(true);
+    layout->addWidget(process);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
         return;
     }
 
-    auto quote = [](QString value) {
-        return value.replace(QLatin1Char('\''), QStringLiteral("''"));
-    };
-    const QString script =
-        QStringLiteral("$ErrorActionPreference = 'Stop'; Add-MpPreference -ExclusionPath '%1'; "
-                       "Add-MpPreference -ExclusionPath '%2'; "
-                       "Add-MpPreference -ExclusionProcess 'eglantine.exe'")
-            .arg(quote(QDir::toNativeSeparators(folder)), quote(QDir::toNativeSeparators(data)));
+    QString script = QStringLiteral("$ErrorActionPreference = 'Stop'; ");
+    for (const auto& [box, path] : folders) {
+        if (box->isChecked()) {
+            QString escaped = path;
+            escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
+            script += QStringLiteral("Add-MpPreference -ExclusionPath '%1'; ").arg(escaped);
+        }
+    }
+    if (process->isChecked()) {
+        script += QStringLiteral("Add-MpPreference -ExclusionProcess 'eglantine.exe'; ");
+    }
+    if (script == QStringLiteral("$ErrorActionPreference = 'Stop'; ")) {
+        settings.setValue(setting, true);
+        return;
+    }
     const QByteArray bytes(reinterpret_cast<const char*>(script.utf16()), script.size() * 2);
     const QString arguments = QStringLiteral("-NoProfile -NonInteractive -EncodedCommand ") +
                               QString::fromLatin1(bytes.toBase64());
@@ -309,15 +337,36 @@ static void OfferDefenderExclusions(QWidget* parent) {
             .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
     SHELLEXECUTEINFOW info{};
     info.cbSize = sizeof(info);
-    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
     info.lpVerb = L"runas";
     info.lpFile = reinterpret_cast<const wchar_t*>(powershell.utf16());
     info.lpParameters = reinterpret_cast<const wchar_t*>(arguments.utf16());
     info.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&info)) {
+        const DWORD error = GetLastError();
+        LOG_ERROR(Frontend,
+                  "Could not start elevated PowerShell for Defender exclusions: Windows error {}",
+                  error);
+        if (error == ERROR_CANCELLED) {
+            QMessageBox::information(
+                parent, QObject::tr("Microsoft Defender exclusions"),
+                QObject::tr("Administrator approval was cancelled. No exclusions "
+                            "were added. You can try again at startup."));
+        } else {
+            QMessageBox::warning(
+                parent, QObject::tr("Microsoft Defender exclusions"),
+                QObject::tr("Windows could not start PowerShell (error %1). Check that PowerShell "
+                            "is available and that your Windows security policies allow it to run. "
+                            "No exclusions were added. You can try again at startup.")
+                    .arg(error));
+        }
+        return;
+    }
     DWORD exit_code = 1;
-    if (ShellExecuteExW(&info) && info.hProcess) {
-        WaitForSingleObject(info.hProcess, INFINITE);
-        GetExitCodeProcess(info.hProcess, &exit_code);
+    if (info.hProcess) {
+        if (WaitForSingleObject(info.hProcess, INFINITE) == WAIT_OBJECT_0) {
+            GetExitCodeProcess(info.hProcess, &exit_code);
+        }
         CloseHandle(info.hProcess);
     }
     if (exit_code == 0) {
@@ -325,10 +374,14 @@ static void OfferDefenderExclusions(QWidget* parent) {
         QMessageBox::information(parent, QObject::tr("Microsoft Defender exclusions"),
                                  QObject::tr("The exclusions were added."));
     } else {
-        QMessageBox::warning(parent, QObject::tr("Microsoft Defender exclusions"),
-                             QObject::tr("The exclusions could not all be added. Some may have "
-                                         "been added; check Windows Security. You can try again "
-                                         "the next time Eglantine starts."));
+        LOG_ERROR(Frontend, "PowerShell for Defender exclusions failed with exit code {}",
+                  exit_code);
+        QMessageBox::warning(
+            parent, QObject::tr("Microsoft Defender exclusions"),
+            QObject::tr("PowerShell could not add all exclusions (exit code %1). "
+                        "Some may have been added; check Windows Security. You can "
+                        "try again the next time Eglantine starts.")
+                .arg(exit_code));
     }
 }
 

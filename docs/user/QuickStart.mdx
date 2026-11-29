@@ -40,12 +40,15 @@ Use this guide to get started using the Eden emulator.
    :::
 
    On Windows, Eglantine also offers to add Microsoft Defender exclusions. If you opt in,
-   select the folder containing your builds (for example, your versions folder), then review
-   the selected folder, `%APPDATA%\eglantine`, and the `eglantine.exe` process exclusion before
-   approving the administrator prompt. Exclusions reduce protection and may reduce scanning
+   review the detected current build folder, configured tester builds folder, and
+   `%APPDATA%\eglantine`, and select the folders and `eglantine.exe` process you want excluded
+   before approving the administrator prompt. The tester folder is offered when the update checker
+   is enabled and its location is available. Exclusions reduce protection and may reduce scanning
    overhead; RAM savings are not guaranteed. Declining leaves Defender unchanged. You can remove
    exclusions later in Windows Security under Virus & threat protection settings. If adding them
-   fails, some exclusions may already have been added; check Windows Security before retrying.
+   fails after PowerShell starts, some exclusions may already have been added; check Windows Security
+   before retrying. If Windows cannot start PowerShell, check that it is available and permitted by
+   your Windows security policies. The log records the Windows error or PowerShell exit code.
 
 4. Eden will notify you about missing decryption keys. Close the dialog box by hitting **OK**.
 5. Navigate to **Tools > Install Decryption Keys**, open the folder containing your key files, and select the key file.
