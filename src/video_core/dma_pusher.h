@@ -309,7 +309,31 @@ public:
     /// Whether the entry at `address` parses as a self-contained command buffer (see ScanEntry).
     bool EntryIsSelfContained(GPUVAddr address, u32 size) const;
     /// EDEN_NX2_SPLIT_TRACE: logs the entry, what it would do, and the split state it carries.
-    void TraceSplit(const char* what, GPUVAddr address, u32 size, std::string detail) const;
+    /// `consume_first` words of a resumed entry are the pending method's data, not commands.
+    void TraceSplit(const char* what, GPUVAddr address, u32 size, std::string detail,
+                    u32 consume_first) const;
+
+    // EDEN_NX2_SPLIT_TRACE: the parse state of the last entries, printed when the stream breaks.
+    struct EntryTrail {
+        u32 index;
+        u32 size;
+        u32 method_in;
+        u32 count_in;
+        u32 method_out;
+        u32 count_out;
+        u8 parked_in;
+        u8 parked_out;
+        u8 event; ///< 0 none, 1 parked, 2 resumed
+        GPUVAddr address;
+    };
+    static constexpr size_t MaxTrailEntries = 512;
+    std::array<EntryTrail, MaxTrailEntries> entry_trail{};
+    size_t entry_trail_count{};
+    size_t entry_trail_slot{};
+    u8 trail_event{};
+    void PushEntryTrail(u32 index, GPUVAddr address, u32 size);
+    void FinishEntryTrail();
+    void DumpEntryTrail() const;
     /// Whether an entry of `list` from index `from` on starts where the split entry ended.
     bool SplitResumesLater(const CommandList& list, size_t from) const;
     static constexpr size_t MaxParkedMethods = 16;

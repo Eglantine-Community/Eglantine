@@ -205,6 +205,10 @@ bool DmaPusher::Step() {
     auto& current_command = command_list.command_lists[dma_pushbuffer_subindex];
     const CommandListHeader& header = current_command;
     dma_state.dma_get = header.addr;
+    if (SplitTraceEnabled()) {
+        PushEntryTrail(static_cast<u32>(dma_pushbuffer_subindex), header.addr,
+                       static_cast<u32>(header.size));
+    }
 
     if (signal_sync && !synced) {
         std::unique_lock lk(sync_mutex);
@@ -321,7 +325,8 @@ bool DmaPusher::Step() {
                     TraceSplit("no-park", header.addr, static_cast<u32>(header.size),
                                fmt::format("method {:#x} ({} words left), sub {}",
                                            dma_state.method, dma_state.method_count,
-                                           dma_state.subchannel));
+                                           dma_state.subchannel),
+                               0);
                 }
             }
             if (dma_pushbuffer_subindex < command_list.submit_hashes.size()) {
@@ -469,6 +474,9 @@ bool DmaPusher::Step() {
         if (dma_state.method_count != 0) {
             split_method_end = header.addr + header.size * sizeof(u32);
         }
+    }
+    if (SplitTraceEnabled()) {
+        FinishEntryTrail();
     }
 
     if (++dma_pushbuffer_subindex >= command_list_size) {
@@ -872,18 +880,22 @@ void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, u32 entry_size, bool 
     if (continued != parked_methods.end()) {
         resume = *continued;
         parked_methods.erase(continued);
+        trail_event = 2;
         if (SplitTraceEnabled()) {
             TraceSplit("resume", entry_address, entry_size,
                        fmt::format("method {:#x} ({} words left), sub {}", resume->method,
-                                   resume->method_count, resume->subchannel));
+                                   resume->method_count, resume->subchannel),
+                       resume->method_count);
         }
     }
     if (park && dma_state.method_count != 0 && entry_address != split_method_end) {
+        trail_event = 1;
         if (SplitTraceEnabled()) {
             TraceSplit("park", entry_address, entry_size,
                        fmt::format("method {:#x} ({} words left), sub {}, resumes at {:#x}",
                                    dma_state.method, dma_state.method_count,
-                                   dma_state.subchannel, u64{split_method_end}));
+                                   dma_state.subchannel, u64{split_method_end}),
+                       0);
         }
         if (parked_methods.size() == MaxParkedMethods) {
             static std::atomic<u32> reported{};
@@ -925,8 +937,8 @@ bool DmaPusher::EntryIsSelfContained(GPUVAddr address, u32 size) const {
     return ScanEntry(words).left == 0;
 }
 
-void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size,
-                           std::string detail) const {
+void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size, std::string detail,
+                           u32 consume_first) const {
     static std::atomic<u32> reported{};
     if (reported.fetch_add(1, std::memory_order_relaxed) >= 256) {
         return;
@@ -940,9 +952,74 @@ void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size,
         hex += fmt::format(" {:08x}", words[i]);
     }
     const size_t list_size = dma_pushbuffer.empty() ? 0 : dma_pushbuffer.front().command_lists.size();
+    // A resumed entry's first words are the pending method's data; what follows them has to read
+    // as commands or the split was read wrong.
+    std::string verdict = DescribeEntry(words);
+    if (consume_first != 0) {
+        if (consume_first >= words.size()) {
+            verdict = fmt::format("all {} words are the method's data", words.size());
+        } else {
+            const std::span<const u32> rest{words.data() + consume_first,
+                                            words.size() - consume_first};
+            const auto scan = ScanEntry(rest);
+            verdict = scan.left == 0
+                          ? fmt::format("{} words after the method's {} parse as commands",
+                                        rest.size(), consume_first)
+                          : fmt::format("{} words after the method's {} do not parse: end inside "
+                                        "method {:#x} with {} left",
+                                        rest.size(), consume_first, scan.method, scan.left);
+        }
+    }
     LOG_INFO(HW_GPU, "Split trace: {} entry {} of {} ({:#x}+{}): {}; {}{}", what,
-             dma_pushbuffer_subindex, list_size, u64{address}, size, DescribeEntry(words), detail,
-             hex);
+             dma_pushbuffer_subindex, list_size, u64{address}, size, verdict, detail, hex);
+}
+
+void DmaPusher::PushEntryTrail(u32 index, GPUVAddr address, u32 size) {
+    EntryTrail& trail = entry_trail[entry_trail_count % entry_trail.size()];
+    const auto parked = static_cast<u8>((std::min)(parked_methods.size(), size_t{255}));
+    trail = EntryTrail{
+        .index = index,
+        .size = size,
+        .method_in = dma_state.method,
+        .count_in = dma_state.method_count,
+        .method_out = dma_state.method,
+        .count_out = dma_state.method_count,
+        .parked_in = parked,
+        .parked_out = parked,
+        .event = 0,
+        .address = address,
+    };
+    entry_trail_slot = entry_trail_count % entry_trail.size();
+    ++entry_trail_count;
+}
+
+void DmaPusher::FinishEntryTrail() {
+    if (entry_trail_count == 0) {
+        return;
+    }
+    EntryTrail& trail = entry_trail[entry_trail_slot];
+    trail.method_out = dma_state.method;
+    trail.count_out = dma_state.method_count;
+    trail.parked_out = static_cast<u8>((std::min)(parked_methods.size(), size_t{255}));
+    trail.event = trail_event;
+    trail_event = 0;
+}
+
+void DmaPusher::DumpEntryTrail() const {
+    if (!SplitTraceEnabled() || entry_trail_count == 0) {
+        return;
+    }
+    const size_t shown = (std::min)(entry_trail_count, size_t{96});
+    const size_t first = entry_trail_count - shown;
+    LOG_WARNING(HW_GPU, "  trail of the last {} of {} entries:", shown, entry_trail_count);
+    for (size_t i = first; i < entry_trail_count; ++i) {
+        const EntryTrail& trail = entry_trail[i % entry_trail.size()];
+        const auto event = trail.event == 1 ? " park" : trail.event == 2 ? " resume" : "";
+        LOG_WARNING(HW_GPU,
+                    "    [{}] {:#x}+{} in {:#x}/{} parked {} -> {:#x}/{} parked {}{}", trail.index,
+                    u64{trail.address}, trail.size, trail.method_in, trail.count_in,
+                    trail.parked_in, trail.method_out, trail.count_out, trail.parked_out, event);
+    }
 }
 
 bool DmaPusher::SplitResumesLater(const CommandList& list, size_t from) const {
@@ -1338,6 +1415,7 @@ void DmaPusher::DumpCurrentEntry(const char* reason) {
             std::fclose(file);
         }
     }
+    DumpEntryTrail();
     LOG_WARNING(HW_GPU, "pushbuffer dump ({}): method={:#x} sub={} count={} non_inc={} get={:#x}",
                 reason, dma_state.method, dma_state.subchannel, dma_state.method_count,
                 dma_state.non_incrementing, dma_state.dma_get);
