@@ -122,7 +122,15 @@ DmaPusher::DmaPusher(Core::System& system_, MemoryManager& memory_manager_, Cont
     , channel_state{channel_state_}
     , signal_sync{false}
     , synced{false}
-{}
+{
+    // Self-documenting: a log that never mentions the switches did not have them.
+    if (SplitTraceEnabled()) {
+        LOG_INFO(HW_GPU,
+                 "Nx2 diag: split trace on (no-park {}, park-macros {}, pb-dump {})",
+                 NoParkEnabled(), ParkMacrosEnabled(),
+                 std::getenv("EDEN_NX2_PB_DUMP") != nullptr);
+    }
+}
 
 DmaPusher::~DmaPusher() = default;
 
