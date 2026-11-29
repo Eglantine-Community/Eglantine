@@ -386,6 +386,12 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, yoshi_ordered_reads, tr("Yoshi: Order CPU reads behind queued GPU work"),
            tr("Prevents crashes and corrupted graphics after the first movie. Costs some "
               "performance."));
+    INSERT(Settings, fe_gpu_latency_hold, tr("Fire Emblem: Fortune's Weave: GPU latency hold"),
+           tr("Keeps the GPU latency hold on. Normally it only runs while the game is paced to a "
+              "steady 30 or 20 FPS; this title runs at about 34.9 ms per frame, missing that window "
+              "by about 1.5 ms, so when the hold stops the game can draw a black 3D scene. Costs up "
+              "to 3 ms per command list; EDEN_NX2_GPU_LATENCY_US changes the amount and 0 disables "
+              "the hold."));
     INSERT(Settings, barrier_feedback_loops, tr("Barrier feedback loops"),
            tr("Improves rendering of transparency effects in specific games."));
     INSERT(Settings, enable_buffer_history, tr("Enable buffer history"),

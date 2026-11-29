@@ -15,7 +15,9 @@
 #include <mutex>
 
 #include "common/common_types.h"
+#include "common/game_presets.h"
 #include "common/logging.h"
+#include "common/settings.h"
 
 // A Switch 2 GPU starts on a command list some time after the game submits it, and games rely on
 // that: Hyrule Warriors: Age of Imprisonment writes the vertices and indices of new UI labels about
@@ -51,8 +53,14 @@ inline void NoteGuestWait() {
 /// Whether the game's frame pacing is steady enough to hold lists (see above).
 inline std::atomic<bool> g_steady{false};
 
+/// This title's pacing sits just outside the window above, so the per-game tweak keeps the hold on.
+[[nodiscard]] inline bool Forced() {
+    return Settings::values.fe_gpu_latency_hold.GetValue() &&
+           Settings::GetCurrentProgramID() == Settings::FireEmblemFortunesWeaveProgramId;
+}
+
 [[nodiscard]] inline bool Steady() {
-    return g_steady.load(std::memory_order_relaxed);
+    return g_steady.load(std::memory_order_relaxed) || Forced();
 }
 
 /// Called on each guest present. Over the last 60 frame intervals, the hold turns on when their

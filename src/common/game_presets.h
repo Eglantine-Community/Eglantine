@@ -20,6 +20,7 @@ inline constexpr u64 MarioKartWorldProgramId = 0x0400C3F00006E000ULL;
 inline constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
 inline constexpr u64 HyruleWarriorsProgramId = 0x04003F40232DE000ULL;
 inline constexpr u64 DonkeyKongBananzaProgramId = 0x040074A01BF12000ULL;
+inline constexpr u64 FireEmblemFortunesWeaveProgramId = 0x04007EF01F8AE000ULL;
 
 inline constexpr u64 YoshiProgramId = 0x0400245021D2C000ULL;
 
@@ -101,6 +102,7 @@ inline const std::map<u64, std::vector<std::string>> game_tweaks{
     {MarioKartWorldProgramId, {"mkw_30fps", "mkw_dynamic_fps"}},
     {HyruleWarriorsProgramId, {"hyrule_dynamic_fps", "hyrule_30fps"}},
     {YoshiProgramId, {"yoshi_sync_movie_submits", "yoshi_ordered_reads"}},
+    {FireEmblemFortunesWeaveProgramId, {"fe_gpu_latency_hold"}},
 };
 
 inline const std::vector<std::string>* FindGameTweaks(u64 program_id) {

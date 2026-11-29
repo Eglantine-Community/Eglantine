@@ -745,6 +745,9 @@ struct Values {
         linkage, true, "yoshi_sync_movie_submits", Category::RendererAdvanced};
     SwitchableSetting<bool> yoshi_ordered_reads{linkage, true, "yoshi_ordered_reads",
                                                 Category::RendererAdvanced};
+    // Keeps the GPU latency hold on for Fire Emblem: Fortune's Weave (#882).
+    SwitchableSetting<bool> fe_gpu_latency_hold{linkage, false, "fe_gpu_latency_hold",
+                                                Category::RendererAdvanced};
 
     SwitchableSetting<bool> use_reactive_flushing{linkage,
 #ifdef __ANDROID__
