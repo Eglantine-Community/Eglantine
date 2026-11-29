@@ -39,7 +39,8 @@ constexpr u32 MacroRegistersStart = 0xE00;
 // Diagnostics for the split-method guesses in Step: EDEN_NX2_SPLIT_TRACE=1 logs every park and
 // resume with the entry that caused it and whether that entry parses as a command buffer;
 // EDEN_NX2_NO_PARK=1 never parks, so an entry that would park a method runs as its data, as
-// before 292bbb9fd8. Read on first use, like the other switches, so nx2_switches.txt can set them.
+// before 292bbb9fd8, and EDEN_NX2_PARK_MACROS=1 parks macro splits too. Read on first use, like
+// the other switches, so nx2_switches.txt can set them.
 static bool SplitTraceEnabled() {
     static const bool enabled = std::getenv("EDEN_NX2_SPLIT_TRACE") != nullptr;
     return enabled;
@@ -48,36 +49,53 @@ static bool NoParkEnabled() {
     static const bool enabled = std::getenv("EDEN_NX2_NO_PARK") != nullptr;
     return enabled;
 }
+// EDEN_NX2_PARK_MACROS=1: let a macro's split method park like a register write's, when the entry
+// it would run as a call is a complete command buffer of its own.
+static bool ParkMacrosEnabled() {
+    static const bool enabled = std::getenv("EDEN_NX2_PARK_MACROS") != nullptr;
+    return enabled;
+}
 
-// Whether a whole entry parses as a self-contained command buffer, or where it ends inside a
-// method. Counts headers only; what the engines read from an entry is not modelled.
-static std::string DescribeEntry(std::span<const u32> words) {
-    u32 method = 0;
-    u32 left = 0;
+// Where an entry's words end when they are read as commands: the method left unfinished and the
+// words still owed to it, or nothing when the entry is self-contained. Counts headers only; what
+// the engines read from an entry is not modelled.
+struct EntryScan {
+    u32 method{};
+    u32 left{};
+};
+
+static EntryScan ScanEntry(std::span<const u32> words) {
+    EntryScan scan{};
     bool non_increasing = false;
     size_t index = 0;
     while (index < words.size()) {
-        if (left != 0) {
-            const auto consumed = static_cast<u32>((std::min)(size_t{left}, words.size() - index));
+        if (scan.left != 0) {
+            const auto consumed =
+                static_cast<u32>((std::min)(size_t{scan.left}, words.size() - index));
             if (!non_increasing) {
-                method += consumed;
+                scan.method += consumed;
             }
-            left -= consumed;
+            scan.left -= consumed;
             index += consumed;
             continue;
         }
         const u32 header = words[index++];
         const u32 mode = header >> 29;
         if (mode == 1 || mode == 3 || mode == 5) {
-            method = header & 0x1fff;
-            left = (header >> 16) & 0x1fff;
+            scan.method = header & 0x1fff;
+            scan.left = (header >> 16) & 0x1fff;
             non_increasing = mode == 3;
         }
     }
-    if (left == 0) {
+    return scan;
+}
+
+static std::string DescribeEntry(std::span<const u32> words) {
+    const auto scan = ScanEntry(words);
+    if (scan.left == 0) {
         return "parses as a self-contained command buffer";
     }
-    return fmt::format("ends inside method {:#x} with {} words left", method, left);
+    return fmt::format("ends inside method {:#x} with {} words left", scan.method, scan.left);
 }
 
 // Compute dispatches, uploads and reports and DMA copies write the command lists
@@ -271,11 +289,18 @@ bool DmaPusher::Step() {
                 // #926 (OoT on Intel, method 0x4c7) was 6 words against 4 left. Macro parameters
                 // do stream through entries elsewhere: title 4's 5-word subroutine entry, and
                 // MKW's macro 0xe59, whose 381 words come in 1-, 5- and 24-word entries.
+                // A call returns to the split point, so the entry it runs has to be a complete
+                // command buffer of its own; one that ends inside a method is that method's data
+                // continuing elsewhere. MKW's method 0xed6 splits one word before a macro call
+                // and resumes in the next word of the same buffer (entries 95 and 98 of the crash
+                // dump), so a macro parks when the entry elsewhere is self-contained.
                 const bool split_candidate =
-                    dma_state.method_count != 0 && dma_state.method < MacroRegistersStart &&
-                    header.addr != split_method_end &&
+                    dma_state.method_count != 0 && header.addr != split_method_end &&
                     header.size != dma_state.method_count &&
-                    SplitResumesLater(command_list, dma_pushbuffer_subindex + 1);
+                    SplitResumesLater(command_list, dma_pushbuffer_subindex + 1) &&
+                    (dma_state.method < MacroRegistersStart ||
+                     (ParkMacrosEnabled() &&
+                      EntryIsSelfContained(header.addr, static_cast<u32>(header.size))));
                 const bool park_call = !NoParkEnabled() && (park_split_methods || split_candidate);
                 if (park_call) {
                     if (!park_split_methods) {
@@ -889,6 +914,15 @@ void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, u32 entry_size, bool 
         dma_state.non_incrementing = resume->non_incrementing;
         dma_increment_once = resume->increment_once;
     }
+}
+
+bool DmaPusher::EntryIsSelfContained(GPUVAddr address, u32 size) const {
+    static thread_local std::vector<u32> words;
+    words.resize(size);
+    if (size != 0) {
+        memory_manager.ReadBlockUnsafe(address, words.data(), words.size() * sizeof(u32));
+    }
+    return ScanEntry(words).left == 0;
 }
 
 void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size,
