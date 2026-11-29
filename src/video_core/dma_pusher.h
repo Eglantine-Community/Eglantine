@@ -334,6 +334,8 @@ public:
     void PushEntryTrail(u32 index, GPUVAddr address, u32 size);
     void FinishEntryTrail();
     void DumpEntryTrail() const;
+    /// Dumps the trail the first few times a native macro fails (the earliest sign of a bad run).
+    void NoteMacroFailure();
     /// Whether an entry of `list` from index `from` on starts where the split entry ended.
     bool SplitResumesLater(const CommandList& list, size_t from) const;
     static constexpr size_t MaxParkedMethods = 16;
