@@ -953,14 +953,28 @@ void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, u32 entry_size, bool 
             }
             parked_methods.erase(parked_methods.begin());
         }
-        parked_methods.push_back(ParkedMethod{
+        ParkedMethod parked{
             .method = dma_state.method,
             .subchannel = dma_state.subchannel,
             .method_count = dma_state.method_count,
             .non_incrementing = dma_state.non_incrementing,
             .increment_once = dma_increment_once,
             .resume_address = split_method_end,
-        });
+        };
+        // A macro already collecting parameters keeps them while the call runs: its own entry
+        // cannot run them, and the call's macros would otherwise collect into the same list
+        // (MKW's 0xe96 keeps 2 of its 7 parameters before the call, 5 after it).
+        if (dma_state.method >= MacroRegistersStart) {
+            if (auto* const subchannel = subchannels[dma_state.subchannel];
+                subchannel != nullptr &&
+                subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+                auto collected =
+                    static_cast<Engines::Maxwell3D*>(subchannel)->TakeCollectedMacroParams();
+                parked.collected_macro = collected.macro;
+                parked.collected_parameters = std::move(collected.parameters);
+            }
+        }
+        parked_methods.push_back(std::move(parked));
         dma_state.method_count = 0;
         dma_increment_once = false;
     }
@@ -970,6 +984,18 @@ void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, u32 entry_size, bool 
         dma_state.method_count = resume->method_count;
         dma_state.non_incrementing = resume->non_incrementing;
         dma_increment_once = resume->increment_once;
+        if (resume->collected_macro != 0) {
+            if (auto* const subchannel = subchannels[resume->subchannel];
+                subchannel != nullptr &&
+                subchannel_type[resume->subchannel] == Engines::EngineTypes::Maxwell3D) {
+                Engines::Maxwell3D::CollectedMacroParams collected{
+                    .macro = resume->collected_macro,
+                    .parameters = std::move(resume->collected_parameters),
+                };
+                static_cast<Engines::Maxwell3D*>(subchannel)->RestoreCollectedMacroParams(
+                    std::move(collected));
+            }
+        }
     }
 }
 

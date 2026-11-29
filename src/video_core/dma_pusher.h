@@ -302,6 +302,9 @@ public:
         bool non_incrementing;
         bool increment_once;
         GPUVAddr resume_address; ///< Where the entry that continues the method starts
+        /// A macro's parameters collected before it was parked (EDEN_NX2_PARK_MACROS).
+        u32 collected_macro{};
+        std::vector<u32> collected_parameters;
     };
     /// Resumes a parked method continued at `entry_address`; with `park`, parks the unfinished
     /// method when the entry starts elsewhere.

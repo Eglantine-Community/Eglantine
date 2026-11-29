@@ -3189,6 +3189,15 @@ public:
         native_macro_context = std::move(context);
     }
     MacroEngine& GetNativeMacroEngine() { return native_macro_context ? native_macro_context->engine : macro_engine; }
+    /// A macro whose parameters were being collected when its method was set aside. The pusher
+    /// parks a split method while other command buffers run; their macros must not collect into
+    /// the parked one's parameter list.
+    struct CollectedMacroParams {
+        u32 macro{};
+        std::vector<u32> parameters;
+    };
+    CollectedMacroParams TakeCollectedMacroParams();
+    void RestoreCollectedMacroParams(CollectedMacroParams&& params);
     /// This channel's MME data RAM (shared with its compute engine).
     std::array<u32, 0xc00>& GetNativeDataRam() { return native_data_ram; }
     std::span<u32> GetNativeMacroPositions() { return native_macro_context ? std::span<u32>{native_macro_context->positions} : std::span<u32>{macro_positions}; }

@@ -3037,6 +3037,33 @@ void Maxwell3D::BackDrawIndexedIndirect(Core::System& system, u32 topology, GPUV
     }
 }
 
+Maxwell3D::CollectedMacroParams Maxwell3D::TakeCollectedMacroParams() {
+    CollectedMacroParams out;
+    if (front && front->executing_macro != 0) {
+        out.macro = std::exchange(front->executing_macro, 0u);
+        out.parameters = std::move(front->parameters);
+        front->parameters.clear();
+    } else if (executing_macro != 0) {
+        out.macro = std::exchange(executing_macro, 0u);
+        out.parameters = std::move(macro_params);
+        macro_params.clear();
+    }
+    return out;
+}
+
+void Maxwell3D::RestoreCollectedMacroParams(CollectedMacroParams&& params) {
+    if (params.macro == 0) {
+        return;
+    }
+    if (front) {
+        front->executing_macro = params.macro;
+        front->parameters = std::move(params.parameters);
+        return;
+    }
+    executing_macro = params.macro;
+    macro_params = std::move(params.parameters);
+}
+
 void Maxwell3D::FinishFrontMacro(Core::System& system) {
     // What ProcessMacro and CallMacroMethod do around the macro.
     ConsumeSink(system);
