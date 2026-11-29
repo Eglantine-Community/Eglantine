@@ -1032,6 +1032,7 @@ void DmaPusher::PushEntryTrail(u32 index, GPUVAddr address, u32 size) {
         .parked_in = parked,
         .parked_out = parked,
         .event = 0,
+        .sub = static_cast<u8>(dma_state.subchannel),
         .address = address,
     };
     entry_trail_slot = entry_trail_count % entry_trail.size();
@@ -1062,7 +1063,8 @@ void DmaPusher::NoteMacroFailure() {
         dma_pushbuffer.empty() ? 0 : dma_pushbuffer.front().command_lists.size();
     LOG_WARNING(HW_GPU, "  split trace: a native macro failed inside entry {} of {}",
                 dma_pushbuffer_subindex, list_size);
-    DumpEntryTrail();
+    // The same dump the desync path writes: the entry words, the trail, and EDEN_NX2_PB_DUMP.
+    DumpCurrentEntry("native macro failed");
 }
 
 void DmaPusher::DumpEntryTrail() const {
@@ -1076,9 +1078,10 @@ void DmaPusher::DumpEntryTrail() const {
         const EntryTrail& trail = entry_trail[i % entry_trail.size()];
         const auto event = trail.event == 1 ? " park" : trail.event == 2 ? " resume" : "";
         LOG_WARNING(HW_GPU,
-                    "    [{}] {:#x}+{} in {:#x}/{} parked {} -> {:#x}/{} parked {}{}", trail.index,
-                    u64{trail.address}, trail.size, trail.method_in, trail.count_in,
-                    trail.parked_in, trail.method_out, trail.count_out, trail.parked_out, event);
+                    "    [{}] {:#x}+{} sub {} in {:#x}/{} parked {} -> {:#x}/{} parked {}{}",
+                    trail.index, u64{trail.address}, trail.size, trail.sub, trail.method_in,
+                    trail.count_in, trail.parked_in, trail.method_out, trail.count_out,
+                    trail.parked_out, event);
     }
 }
 

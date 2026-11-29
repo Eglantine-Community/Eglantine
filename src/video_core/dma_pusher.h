@@ -324,6 +324,7 @@ public:
         u8 parked_in;
         u8 parked_out;
         u8 event; ///< 0 none, 1 parked, 2 resumed
+        u8 sub;
         GPUVAddr address;
     };
     static constexpr size_t MaxTrailEntries = 512;
