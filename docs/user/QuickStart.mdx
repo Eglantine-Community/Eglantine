@@ -39,16 +39,14 @@ Use this guide to get started using the Eden emulator.
    You may get a “Windows protected your PC” SmartScreen message. Click **More info** and then **Run anyway** to dismiss it.
    :::
 
-   On Windows, Eglantine also offers to add Microsoft Defender exclusions. If you opt in,
-   review the detected current build folder, configured tester builds folder, and
-   `%APPDATA%\eglantine`, and select the folders and `eglantine.exe` process you want excluded
-   before approving the administrator prompt. The tester folder is offered when the update checker
-   is enabled and its location is available. Exclusions reduce protection and may reduce scanning
-   overhead; RAM savings are not guaranteed. Declining leaves Defender unchanged. You can remove
-   exclusions later in Windows Security under Virus & threat protection settings. If adding them
-   fails after PowerShell starts, some exclusions may already have been added; check Windows Security
-   before retrying. If Windows cannot start PowerShell, check that it is available and permitted by
-   your Windows security policies. The log records the Windows error or PowerShell exit code.
+   On Windows, Eglantine offers instructions for adding Microsoft Defender exclusions. If you opt
+   in, select the detected current build folder, configured tester builds folder, `%APPDATA%\eglantine`,
+   and/or `eglantine.exe` process. The dialog provides commands to copy into Windows PowerShell run
+   as administrator; Eglantine does not run them itself. The tester folder is offered when the
+   update checker is enabled and its location is available. Exclusions reduce protection and may
+   reduce scanning overhead; RAM savings are not guaranteed. Declining leaves Defender unchanged.
+   Check or remove exclusions in Windows Security under Virus & threat protection settings. You can
+   also add folders and processes there manually instead of running the commands.
 
 4. Eden will notify you about missing decryption keys. Close the dialog box by hitting **OK**.
 5. Navigate to **Tools > Install Decryption Keys**, open the folder containing your key files, and select the key file.

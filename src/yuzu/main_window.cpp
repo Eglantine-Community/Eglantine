@@ -242,10 +242,11 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "core/core_timing.h"
 
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPlatformSurfaceEvent>
+#include <QPushButton>
 #include <QSettings>
 #include <dwmapi.h>
-#include <shellapi.h>
 #include <windows.h>
 #ifdef _MSC_VER
 #pragma comment(lib, "Dwmapi.lib")
@@ -260,10 +261,11 @@ static void OfferDefenderExclusions(QWidget* parent) {
 
     const auto choice = QMessageBox::question(
         parent, QObject::tr("Microsoft Defender exclusions"),
-        QObject::tr("Would you like to exclude Eglantine from Microsoft Defender scanning? "
-                    "This may reduce scanning overhead, but reduces protection for excluded files "
-                    "and processes. You can review the detected folders next. "
-                    "Administrator approval is required."),
+        QObject::tr(
+            "Would you like instructions for adding Microsoft Defender exclusions for Eglantine? "
+            "This may reduce scanning overhead, but reduces protection for excluded files "
+            "and processes. You can review the detected folders next. "
+            "Running the commands requires administrator approval."),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (choice != QMessageBox::Yes) {
         settings.setValue(setting, true);
@@ -273,10 +275,11 @@ static void OfferDefenderExclusions(QWidget* parent) {
     QDialog dialog(parent);
     dialog.setWindowTitle(QObject::tr("Choose Defender exclusions"));
     auto* layout = new QVBoxLayout(&dialog);
-    auto* description = new QLabel(
-        QObject::tr("Select the exclusions to add. Files in selected folders and files opened "
-                    "by the selected process will receive less protection."),
-        &dialog);
+    auto* description =
+        new QLabel(QObject::tr("Select exclusions to include in the instructions. Files in "
+                               "selected folders and files opened "
+                               "by the selected process will receive less protection."),
+                   &dialog);
     description->setWordWrap(true);
     layout->addWidget(description);
 
@@ -314,75 +317,49 @@ static void OfferDefenderExclusions(QWidget* parent) {
         return;
     }
 
-    QString script = QStringLiteral("$ErrorActionPreference = 'Stop'; ");
+    QStringList commands;
     for (const auto& [box, path] : folders) {
         if (box->isChecked()) {
             QString escaped = path;
             escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
-            script += QStringLiteral("Add-MpPreference -ExclusionPath '%1'; ").arg(escaped);
+            commands.append(QStringLiteral("Add-MpPreference -ExclusionPath '%1'").arg(escaped));
         }
     }
     if (process->isChecked()) {
-        script += QStringLiteral("Add-MpPreference -ExclusionProcess 'eglantine.exe'; ");
+        commands.append(QStringLiteral("Add-MpPreference -ExclusionProcess 'eglantine.exe'"));
     }
-    if (script == QStringLiteral("$ErrorActionPreference = 'Stop'; ")) {
+    if (commands.isEmpty()) {
         settings.setValue(setting, true);
         return;
     }
-    const QByteArray bytes(reinterpret_cast<const char*>(script.utf16()), script.size() * 2);
-    const QString arguments = QStringLiteral("-NoProfile -NonInteractive -EncodedCommand ") +
-                              QString::fromLatin1(bytes.toBase64());
-    const QString powershell =
-        QDir(qEnvironmentVariable("SystemRoot"))
-            .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
-    SHELLEXECUTEINFOW info{};
-    info.cbSize = sizeof(info);
-    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
-    info.lpVerb = L"runas";
-    info.lpFile = reinterpret_cast<const wchar_t*>(powershell.utf16());
-    info.lpParameters = reinterpret_cast<const wchar_t*>(arguments.utf16());
-    info.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&info)) {
-        const DWORD error = GetLastError();
-        LOG_ERROR(Frontend,
-                  "Could not start elevated PowerShell for Defender exclusions: Windows error {}",
-                  error);
-        if (error == ERROR_CANCELLED) {
-            QMessageBox::information(
-                parent, QObject::tr("Microsoft Defender exclusions"),
-                QObject::tr("Administrator approval was cancelled. No exclusions "
-                            "were added. You can try again at startup."));
-        } else {
-            QMessageBox::warning(
-                parent, QObject::tr("Microsoft Defender exclusions"),
-                QObject::tr("Windows could not start PowerShell (error %1). Check that PowerShell "
-                            "is available and that your Windows security policies allow it to run. "
-                            "No exclusions were added. You can try again at startup.")
-                    .arg(error));
-        }
-        return;
-    }
-    DWORD exit_code = 1;
-    if (info.hProcess) {
-        if (WaitForSingleObject(info.hProcess, INFINITE) == WAIT_OBJECT_0) {
-            GetExitCodeProcess(info.hProcess, &exit_code);
-        }
-        CloseHandle(info.hProcess);
-    }
-    if (exit_code == 0) {
-        settings.setValue(setting, true);
-        QMessageBox::information(parent, QObject::tr("Microsoft Defender exclusions"),
-                                 QObject::tr("The exclusions were added."));
-    } else {
-        LOG_ERROR(Frontend, "PowerShell for Defender exclusions failed with exit code {}",
-                  exit_code);
-        QMessageBox::warning(
-            parent, QObject::tr("Microsoft Defender exclusions"),
-            QObject::tr("PowerShell could not add all exclusions (exit code %1). "
-                        "Some may have been added; check Windows Security. You can "
-                        "try again the next time Eglantine starts.")
-                .arg(exit_code));
-    }
+
+    QDialog instructions(parent);
+    instructions.setWindowTitle(QObject::tr("Microsoft Defender exclusion instructions"));
+    auto* instructions_layout = new QVBoxLayout(&instructions);
+    auto* help = new QLabel(
+        QObject::tr("To add the selected exclusions: open Start, search for Windows PowerShell, "
+                    "choose Run as administrator, and approve the Windows prompt. Copy and paste "
+                    "the commands below into PowerShell, then press Enter. Check Windows Security "
+                    "to confirm the exclusions were added. Eglantine does not run these commands."),
+        &instructions);
+    help->setWordWrap(true);
+    instructions_layout->addWidget(help);
+    auto* command_text = new QPlainTextEdit(&instructions);
+    command_text->setReadOnly(true);
+    command_text->setPlainText(commands.join(QLatin1Char('\n')));
+    instructions_layout->addWidget(command_text);
+    auto* instruction_buttons = new QDialogButtonBox(QDialogButtonBox::Close, &instructions);
+    auto* copy =
+        instruction_buttons->addButton(QObject::tr("Copy commands"), QDialogButtonBox::ActionRole);
+    QObject::connect(copy, &QPushButton::clicked, &instructions, [command_text] {
+        QGuiApplication::clipboard()->setText(command_text->toPlainText());
+    });
+    QObject::connect(instruction_buttons, &QDialogButtonBox::rejected, &instructions,
+                     &QDialog::reject);
+    instructions_layout->addWidget(instruction_buttons);
+    instructions.resize(650, 300);
+    instructions.exec();
+    settings.setValue(setting, true);
 }
 
 static inline void ApplyWindowsTitleBarDarkMode(HWND hwnd, bool enabled) {
