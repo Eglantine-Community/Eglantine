@@ -568,6 +568,27 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
                 dma_state.method_count = (header >> 16) & 0x1fff;
                 dma_state.non_incrementing = mode == SubmissionMode::NonIncreasing;
                 dma_increment_once = mode == SubmissionMode::IncreaseOnce;
+                if (SplitTraceEnabled() && dma_state.method >= MacroRegistersStart &&
+                    dma_state.method_count != 0) {
+                    // What a macro run carries and what follows it: the words after a short
+                    // macro call are where MKW's stream and ours disagree.
+                    static std::atomic<u32> reported{};
+                    if (reported.fetch_add(1, std::memory_order_relaxed) < 192) {
+                        const size_t at = word_offset + index - 1;
+                        std::string next;
+                        for (size_t i = index; i < commands.size() && i <= index + 8; ++i) {
+                            next += fmt::format(" {:08x}", commands[i].argument);
+                        }
+                        LOG_INFO(HW_GPU,
+                                 "Split trace: macro run entry {} of {} word {}: mode {} method "
+                                 "{:#x} count {} next:{}",
+                                 dma_pushbuffer_subindex,
+                                 dma_pushbuffer.empty() ? 0
+                                                        : dma_pushbuffer.front().command_lists.size(),
+                                 at, static_cast<u32>(mode), dma_state.method,
+                                 dma_state.method_count, next);
+                    }
+                }
                 break;
             case SubmissionMode::Inline:
                 dma_state.method = header & 0x1fff;
@@ -772,6 +793,25 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 break;
             default:
                 break;
+            }
+            if (dma_state.method_count != 0 && dma_state.method >= MacroRegistersStart &&
+                SplitTraceEnabled()) {
+                static std::atomic<u32> reported{};
+                if (reported.fetch_add(1, std::memory_order_relaxed) < 192) {
+                    std::string next;
+                    for (size_t i = index + 1; i < commands.size() && i <= index + 9; ++i) {
+                        next += fmt::format(" {:08x}", commands[i].argument);
+                    }
+                    LOG_INFO(HW_GPU,
+                             "Split trace: macro run entry {} of {} word {}: method {:#x} count "
+                             "{} next:{}",
+                             dma_pushbuffer_subindex,
+                             dma_pushbuffer.empty()
+                                 ? 0
+                                 : dma_pushbuffer.front().command_lists.size(),
+                             word_offset + index, dma_state.method, dma_state.method_count,
+                             next);
+                }
             }
             index++;
         }
