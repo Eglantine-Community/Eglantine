@@ -305,7 +305,9 @@ public:
     };
     /// Resumes a parked method continued at `entry_address`; with `park`, parks the unfinished
     /// method when the entry starts elsewhere.
-    void ResolveSplitMethod(GPUVAddr entry_address, bool park);
+    void ResolveSplitMethod(GPUVAddr entry_address, u32 entry_size, bool park);
+    /// EDEN_NX2_SPLIT_TRACE: logs the entry, what it would do, and the split state it carries.
+    void TraceSplit(const char* what, GPUVAddr address, u32 size, std::string detail) const;
     /// Whether an entry of `list` from index `from` on starts where the split entry ended.
     bool SplitResumesLater(const CommandList& list, size_t from) const;
     static constexpr size_t MaxParkedMethods = 16;

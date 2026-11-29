@@ -36,6 +36,50 @@ namespace Tegra {
 
 constexpr u32 MacroRegistersStart = 0xE00;
 
+// Diagnostics for the split-method guesses in Step: EDEN_NX2_SPLIT_TRACE=1 logs every park and
+// resume with the entry that caused it and whether that entry parses as a command buffer;
+// EDEN_NX2_NO_PARK=1 never parks, so an entry that would park a method runs as its data, as
+// before 292bbb9fd8. Read on first use, like the other switches, so nx2_switches.txt can set them.
+static bool SplitTraceEnabled() {
+    static const bool enabled = std::getenv("EDEN_NX2_SPLIT_TRACE") != nullptr;
+    return enabled;
+}
+static bool NoParkEnabled() {
+    static const bool enabled = std::getenv("EDEN_NX2_NO_PARK") != nullptr;
+    return enabled;
+}
+
+// Whether a whole entry parses as a self-contained command buffer, or where it ends inside a
+// method. Counts headers only; what the engines read from an entry is not modelled.
+static std::string DescribeEntry(std::span<const u32> words) {
+    u32 method = 0;
+    u32 left = 0;
+    bool non_increasing = false;
+    size_t index = 0;
+    while (index < words.size()) {
+        if (left != 0) {
+            const auto consumed = static_cast<u32>((std::min)(size_t{left}, words.size() - index));
+            if (!non_increasing) {
+                method += consumed;
+            }
+            left -= consumed;
+            index += consumed;
+            continue;
+        }
+        const u32 header = words[index++];
+        const u32 mode = header >> 29;
+        if (mode == 1 || mode == 3 || mode == 5) {
+            method = header & 0x1fff;
+            left = (header >> 16) & 0x1fff;
+            non_increasing = mode == 3;
+        }
+    }
+    if (left == 0) {
+        return "parses as a self-contained command buffer";
+    }
+    return fmt::format("ends inside method {:#x} with {} words left", method, left);
+}
+
 // Compute dispatches, uploads and reports and DMA copies write the command lists
 // ReadGpuWrittenCommands reads. Plain native compute state (Frizti 99b3b49) does not.
 bool DmaPusher::IsMemoryWriter(const Engines::EngineInterface& engine, Engines::EngineTypes type,
@@ -202,7 +246,8 @@ bool DmaPusher::Step() {
             // A method's data continues across GP entries, whatever their level: title 4 ends a
             // main entry after a macro's first word and supplies the remaining parameters in a
             // 5-word subroutine entry. EDEN_NX2_PARK_SPLIT_METHODS restores the old guess (an
-            // entry elsewhere is a call that starts clean; resume where the split one ended).
+            // entry elsewhere is a call that starts clean; resume where the split one ended),
+            // EDEN_NX2_NO_PARK never parks, and EDEN_NX2_SPLIT_TRACE logs both sides.
             static const bool park_split_methods = std::getenv("EDEN_NX2_PARK_SPLIT_METHODS") != nullptr;
             if (g_nx2_ampere) {
                 if (static u32 split_logs{}; dma_state.method_count != 0 && split_logs < 64) {
@@ -226,12 +271,12 @@ bool DmaPusher::Step() {
                 // #926 (OoT on Intel, method 0x4c7) was 6 words against 4 left. Macro parameters
                 // do stream through entries elsewhere: title 4's 5-word subroutine entry, and
                 // MKW's macro 0xe59, whose 381 words come in 1-, 5- and 24-word entries.
-                const bool park_call =
-                    park_split_methods ||
-                    (dma_state.method_count != 0 && dma_state.method < MacroRegistersStart &&
-                     header.addr != split_method_end &&
-                     header.size != dma_state.method_count &&
-                     SplitResumesLater(command_list, dma_pushbuffer_subindex + 1));
+                const bool split_candidate =
+                    dma_state.method_count != 0 && dma_state.method < MacroRegistersStart &&
+                    header.addr != split_method_end &&
+                    header.size != dma_state.method_count &&
+                    SplitResumesLater(command_list, dma_pushbuffer_subindex + 1);
+                const bool park_call = !NoParkEnabled() && (park_split_methods || split_candidate);
                 if (park_call) {
                     if (!park_split_methods) {
                         static std::atomic<u32> reported{};
@@ -244,9 +289,14 @@ bool DmaPusher::Step() {
                                      split_method_end);
                         }
                     }
-                    ResolveSplitMethod(header.addr, true);
+                    ResolveSplitMethod(header.addr, static_cast<u32>(header.size), true);
                 } else if (!parked_methods.empty()) {
-                    ResolveSplitMethod(header.addr, false);
+                    ResolveSplitMethod(header.addr, static_cast<u32>(header.size), false);
+                } else if (SplitTraceEnabled() && split_candidate) {
+                    TraceSplit("no-park", header.addr, static_cast<u32>(header.size),
+                               fmt::format("method {:#x} ({} words left), sub {}",
+                                           dma_state.method, dma_state.method_count,
+                                           dma_state.subchannel));
                 }
             }
             if (dma_pushbuffer_subindex < command_list.submit_hashes.size()) {
@@ -790,15 +840,26 @@ void DmaPusher::VerifyFrontRun(Engines::Maxwell3D& maxwell3d,
 // buffer (e.g. a compute dispatch) before the entry that carries the rest, which starts right
 // where the first one ended. An entry starting anywhere else is such a call: run it with a clean
 // method state and resume the unfinished method when the stream continues at that address.
-void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, bool park) {
+void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, u32 entry_size, bool park) {
     const auto continued = std::ranges::find(parked_methods, entry_address,
                                              &ParkedMethod::resume_address);
     std::optional<ParkedMethod> resume;
     if (continued != parked_methods.end()) {
         resume = *continued;
         parked_methods.erase(continued);
+        if (SplitTraceEnabled()) {
+            TraceSplit("resume", entry_address, entry_size,
+                       fmt::format("method {:#x} ({} words left), sub {}", resume->method,
+                                   resume->method_count, resume->subchannel));
+        }
     }
     if (park && dma_state.method_count != 0 && entry_address != split_method_end) {
+        if (SplitTraceEnabled()) {
+            TraceSplit("park", entry_address, entry_size,
+                       fmt::format("method {:#x} ({} words left), sub {}, resumes at {:#x}",
+                                   dma_state.method, dma_state.method_count,
+                                   dma_state.subchannel, u64{split_method_end}));
+        }
         if (parked_methods.size() == MaxParkedMethods) {
             static std::atomic<u32> reported{};
             if (reported.fetch_add(1) < 8) {
@@ -828,6 +889,24 @@ void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, bool park) {
         dma_state.non_incrementing = resume->non_incrementing;
         dma_increment_once = resume->increment_once;
     }
+}
+
+void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size,
+                           std::string detail) const {
+    static std::atomic<u32> reported{};
+    if (reported.fetch_add(1, std::memory_order_relaxed) >= 64) {
+        return;
+    }
+    std::vector<u32> words(size);
+    if (size != 0) {
+        memory_manager.ReadBlockUnsafe(address, words.data(), words.size() * sizeof(u32));
+    }
+    std::string hex;
+    for (size_t i = 0; i < words.size() && i < 32; ++i) {
+        hex += fmt::format(" {:08x}", words[i]);
+    }
+    LOG_INFO(HW_GPU, "Split trace: {} entry {:#x}+{}: {}; {}{}", what, u64{address}, size,
+             DescribeEntry(words), detail, hex);
 }
 
 bool DmaPusher::SplitResumesLater(const CommandList& list, size_t from) const {
