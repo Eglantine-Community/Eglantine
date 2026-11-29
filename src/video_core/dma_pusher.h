@@ -337,6 +337,17 @@ public:
     u8 trail_event{};
     void PushEntryTrail(u32 index, GPUVAddr address, u32 size);
     u32 macro_failures_seen{};
+    // EDEN_NX2_SPLIT_TRACE: the last method runs, printed when the stream breaks. A misparse is
+    // a run whose count does not belong there, so the runs just before it name the mistake.
+    struct HeaderTrail {
+        u32 entry;
+        u32 word;
+        u32 header;
+    };
+    static constexpr size_t MaxHeaderTrail = 32;
+    std::array<HeaderTrail, MaxHeaderTrail> header_trail{};
+    size_t header_trail_count{};
+    void NoteHeader(u32 entry, u32 word, u32 header);
     void FinishEntryTrail();
     void DumpEntryTrail() const;
     /// Dumps the trail the first few times a native macro fails (the earliest sign of a bad run).

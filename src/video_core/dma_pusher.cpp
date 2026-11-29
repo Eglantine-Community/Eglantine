@@ -576,6 +576,10 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
                 dma_state.method_count = (header >> 16) & 0x1fff;
                 dma_state.non_incrementing = mode == SubmissionMode::NonIncreasing;
                 dma_increment_once = mode == SubmissionMode::IncreaseOnce;
+                if (SplitTraceEnabled()) {
+                    NoteHeader(dma_pushbuffer_subindex, static_cast<u32>(word_offset + index - 1),
+                               header);
+                }
                 if (SplitTraceEnabled() && dma_state.method >= MacroRegistersStart &&
                     dma_state.method_count != 0) {
                     // What a macro run carries and what follows it: the words after a short
@@ -801,6 +805,10 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 break;
             default:
                 break;
+            }
+            if (SplitTraceEnabled() && dma_state.method_count != 0) {
+                NoteHeader(dma_pushbuffer_subindex, static_cast<u32>(word_offset + index - 1),
+                           command_header.argument);
             }
             if (dma_state.method_count != 0 && dma_state.method >= MacroRegistersStart &&
                 SplitTraceEnabled()) {
@@ -1051,6 +1059,11 @@ void DmaPusher::TraceSplit(const char* what, GPUVAddr address, u32 size, std::st
     }
     LOG_INFO(HW_GPU, "Split trace: {} entry {} of {} ({:#x}+{}): {}; {}{}", what,
              dma_pushbuffer_subindex, list_size, u64{address}, size, verdict, detail, hex);
+}
+
+void DmaPusher::NoteHeader(u32 entry, u32 word, u32 header) {
+    header_trail[header_trail_count % header_trail.size()] = HeaderTrail{entry, word, header};
+    ++header_trail_count;
 }
 
 void DmaPusher::PushEntryTrail(u32 index, GPUVAddr address, u32 size) {
@@ -1512,6 +1525,17 @@ void DmaPusher::DumpCurrentEntry(const char* reason) {
             std::fclose(file);
         }
     }
+    if (SplitTraceEnabled() && header_trail_count != 0) {
+        const size_t shown = (std::min)(header_trail_count, header_trail.size());
+        LOG_WARNING(HW_GPU, "  last {} method runs:", shown);
+        for (size_t i = header_trail_count - shown; i < header_trail_count; ++i) {
+            const auto& run = header_trail[i % header_trail.size()];
+            const u32 mode = run.header >> 29;
+            LOG_WARNING(HW_GPU, "    entry {} word {}: {:#010x} mode {} method {:#x} count {}",
+                        run.entry, run.word, run.header, mode, run.header & 0x1fff,
+                        (run.header >> 16) & 0x1fff);
+        }
+    }
     DumpEntryTrail();
     LOG_WARNING(HW_GPU, "pushbuffer dump ({}): method={:#x} sub={} count={} non_inc={} get={:#x}",
                 reason, dma_state.method, dma_state.subchannel, dma_state.method_count,
@@ -1525,7 +1549,16 @@ void DmaPusher::DumpCurrentEntry(const char* reason) {
         const CommandListHeader& header = lists[i];
         LOG_WARNING(HW_GPU, "  entry {} of {}: addr={:#x} size={:#x} raw={:#x}", i, lists.size(),
                     header.addr.Value(), header.size.Value(), header.raw);
-        for (u64 word = 0; word < std::min<u64>(header.size, 0x80); word += 8) {
+        // The entry being parsed is shown around where the parse is, not from its start: the
+        // entries that break are tens of thousands of words long.
+        u64 from = 0;
+        u64 to = 0x80;
+        if (i == dma_pushbuffer_subindex) {
+            const u64 at = dma_state.dma_word_offset / sizeof(u32);
+            from = at > 0x40 ? at - 0x40 : 0;
+            to = 0x100;
+        }
+        for (u64 word = from; word < std::min<u64>(header.size, from + to); word += 8) {
             std::string gpu_line;
             std::string cpu_line;
             for (u64 j = word; j < std::min<u64>(header.size, word + 8); ++j) {
