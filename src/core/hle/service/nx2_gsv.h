@@ -1906,12 +1906,17 @@ private:
         // the frame rendered with the next one's (one-frame white or overexposed flashes).
         constexpr u64 DonkeyKongBananzaProgramId = 0x040074A01BF12000ULL;
         constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
+        // Xenoblade Chronicles 2 waiting for this frame serialised its CPU and GPU work: ~41 FPS
+        // (24 ms frames) in heavy towns such as Torigoth, a steady 60 a frame ahead.
+        constexpr u64 Xenoblade2ProgramId = 0x0400E95004038001ULL;
+        const u64 app_program_id = system.GetApplicationProcessProgramID();
         // Debug knob 1 (debug_knobs) inverts EDEN_NX2_FRAMES_AHEAD=1 while the game runs.
-        const bool ahead_start = frames_ahead_setting == 1;
+        const bool ahead_start =
+            frames_ahead_setting == 1 ||
+            (frames_ahead_setting == -1 && app_program_id == Xenoblade2ProgramId);
         int frames_ahead = Settings::GetDebugKnobAt(1) != ahead_start
                                ? 1
                                : (ahead_start ? -1 : frames_ahead_setting);
-        const u64 app_program_id = system.GetApplicationProcessProgramID();
         if (frames_ahead == -1 && (app_program_id == DonkeyKongBananzaProgramId ||
                                    app_program_id == OcarinaOfTimeProgramId)) {
             frames_ahead = 0;
