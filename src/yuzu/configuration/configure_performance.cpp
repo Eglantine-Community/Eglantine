@@ -637,6 +637,8 @@ ConfigureShaders::ConfigureShaders(const Core::System& system_,
 
     add_group(tr("Compilation"), {&values.use_asynchronous_shaders, &values.mesh_shader_mode,
                                   &values.graphics_pipeline_library});
+    // Opt-in per title: it fixes titles that read GPU-written state but costs frame time.
+    add_group(tr("GPU reads"), {&values.ordered_reads});
     add_group(tr("Caches"),
               {&values.use_disk_shader_cache, &values.use_vulkan_driver_pipeline_cache,
                &values.driver_shader_cache_size});

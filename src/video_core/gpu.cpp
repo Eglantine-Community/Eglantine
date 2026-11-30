@@ -310,10 +310,11 @@ struct GPU::Impl {
     /// Reads run behind the queued work, with synchronous GPU emulation too (Yoshi corrupted
     /// itself there the same way).
     ///
-    /// Only for Yoshi, behind its yoshi_ordered_reads tweak (on by default): every such read
-    /// waits for the GPU thread, which cost Ocarina of Time about a fifth of its frame time (about
-    /// 5,000 waits a second in Gerudo Valley). EDEN_NX2_ORDERED_READS=0 turns it off, any other
-    /// value turns it on for every game.
+    /// Only for Yoshi, behind its yoshi_ordered_reads tweak (on by default), and opt-in for any
+    /// other title with the Performance tab's "Order CPU reads behind queued GPU work" switch:
+    /// every such read waits for the GPU thread, which cost Ocarina of Time about a fifth of its
+    /// frame time (about 5,000 waits a second in Gerudo Valley). EDEN_NX2_ORDERED_READS=0 turns
+    /// it off, any other value turns it on for every game.
     bool OrderedReads() const {
         static const int forced = [] {
             const char* value = std::getenv("EDEN_NX2_ORDERED_READS");
@@ -321,6 +322,9 @@ struct GPU::Impl {
         }();
         if (forced >= 0) {
             return forced == 1;
+        }
+        if (Settings::values.ordered_reads.GetValue()) {
+            return true;
         }
         return system.GetApplicationProcessProgramID() == Settings::YoshiProgramId &&
                Settings::values.yoshi_ordered_reads.GetValue();
@@ -331,12 +335,46 @@ struct GPU::Impl {
     /// which draws reach in the middle of a command list.
     void RunReadFlush(std::function<void()>&& flush) {
         if (OrderedReads()) {
+            // Nothing queued means the read already sits behind every command, so only the host
+            // copies need writing back: do that here instead of a GPU-thread round trip, which is
+            // most of the cost of an ordered read.
+            if (gpu_thread.CaughtUp()) {
+                NoteOrderedRead(0);
+                flush();
+                return;
+            }
+            const auto begin = std::chrono::steady_clock::now();
             gpu_thread.RunOrdered(std::move(flush), is_async);
+            NoteOrderedRead(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now() - begin)
+                                .count());
             return;
         }
         const u64 fence = RequestSyncOperation(std::move(flush));
         gpu_thread.TickGPU(is_async);
         WaitForSyncOperation(fence);
+    }
+
+    /// Counts ordered reads and the time they spent waiting, so the cost can be attributed on a
+    /// given machine (the wait is what a title pays; a read answered without one is free).
+    static void NoteOrderedRead(s64 waited_ns) {
+        static std::atomic<u64> reads{};
+        static std::atomic<u64> waits{};
+        static std::atomic<s64> waited{};
+        reads.fetch_add(1, std::memory_order_relaxed);
+        if (waited_ns > 0) {
+            waits.fetch_add(1, std::memory_order_relaxed);
+            waited.fetch_add(waited_ns, std::memory_order_relaxed);
+        }
+        if (const u64 count = reads.load(std::memory_order_relaxed); count % 1024 == 0) {
+            const u64 blocked = waits.load(std::memory_order_relaxed);
+            const s64 total = waited.load(std::memory_order_relaxed);
+            LOG_INFO(HW_GPU,
+                     "Ordered reads: {} so far, {} waited, {:.1f} ms waiting in total ({:.1f} us "
+                     "each)",
+                     count, blocked, static_cast<double>(total) / 1e6,
+                     blocked != 0 ? static_cast<double>(total) / 1e3 / blocked : 0.0);
+        }
     }
 
     u64 ReadAreaEpoch() const {

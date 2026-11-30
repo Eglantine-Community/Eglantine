@@ -386,6 +386,12 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, yoshi_ordered_reads, tr("Yoshi: Order CPU reads behind queued GPU work"),
            tr("Prevents crashes and corrupted graphics after the first movie. Costs some "
               "performance."));
+    INSERT(Settings, ordered_reads, tr("Order CPU reads behind queued GPU work"),
+           tr("Makes a guest read of GPU-written memory wait until the GPU thread has run the "
+              "work queued before it, so the game reads the values the GPU wrote.\nFixes freezes "
+              "and corrupted state in titles that read back GPU state, but every such read waits "
+              "for the GPU and costs frame time. Yoshi and the Mysterious Book has it on through "
+              "its per-game tweak."));
     INSERT(Settings, barrier_feedback_loops, tr("Barrier feedback loops"),
            tr("Improves rendering of transparency effects in specific games."));
     INSERT(Settings, enable_buffer_history, tr("Enable buffer history"),

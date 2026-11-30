@@ -746,6 +746,12 @@ struct Values {
     SwitchableSetting<bool> yoshi_ordered_reads{linkage, true, "yoshi_ordered_reads",
                                                 Category::RendererAdvanced};
 
+    /// Whether a guest read of GPU-written memory waits for the GPU thread to run the work queued
+    /// before it (gpu.cpp, OrderedReads). Off by default: it costs frame time, and titles that
+    /// do not read GPU-written state do not need it. Yoshi's per-game tweak keeps it on there.
+    SwitchableSetting<bool> ordered_reads{linkage, false, "ordered_reads",
+                                          Category::RendererAdvanced};
+
     SwitchableSetting<bool> use_reactive_flushing{linkage,
 #ifdef __ANDROID__
                                                   false,

@@ -165,6 +165,13 @@ public:
         return state.work_pushed.load(std::memory_order_acquire);
     }
 
+    /// Whether every command pushed so far has executed: an ordered read then needs no GPU-thread
+    /// round trip, only its cache writeback.
+    [[nodiscard]] bool CaughtUp() {
+        std::scoped_lock lock{state.write_lock};
+        return state.signaled_fence.load(std::memory_order_acquire) >= state.last_fence;
+    }
+
     void NotifyShutdown();
 
 private:
