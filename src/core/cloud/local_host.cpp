@@ -4,59 +4,39 @@
 #include "core/cloud/local_host.h"
 
 #include <algorithm>
-#include <atomic>
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <system_error>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <cstdio>
-#endif
 
 #include "core/cloud/hashing.h"
+#include "core/cloud/local_files.h"
 
 namespace Core::Cloud {
 
 namespace fs = std::filesystem;
 
 namespace {
-
-/// Uploads land in a sibling file first so a reader never sees half a save.
-constexpr std::string_view TempSuffix = ".eglantine-tmp";
 constexpr u64 MaxReadSize = 4ULL * 1024 * 1024 * 1024;
 
-std::atomic<u64> temp_counter{0};
-
-[[nodiscard]] bool IsTempName(std::string_view name) {
-    return name.size() > TempSuffix.size() &&
-           name.substr(name.size() - TempSuffix.size()) == TempSuffix;
-}
-
-[[nodiscard]] fs::path TempPathFor(const fs::path& target) {
-    const std::string suffix =
-        std::to_string(static_cast<unsigned long long>(temp_counter.fetch_add(1)));
-    return target.parent_path() / (target.filename().string() + "." + suffix + std::string{TempSuffix});
-}
-
 #ifdef _WIN32
-[[nodiscard]] FILE* OpenBinary(const fs::path& path, const wchar_t* mode) {
-    return _wfopen(path.c_str(), mode);
+FILE* OpenExclusive(const fs::path& path) {
+    return _wfopen(path.c_str(), L"wbx");
 }
 #else
-[[nodiscard]] FILE* OpenBinary(const fs::path& path, const char* mode) {
-    return std::fopen(path.c_str(), mode);
+FILE* OpenExclusive(const fs::path& path) {
+    return std::fopen(path.c_str(), "wbx");
 }
 #endif
 
 Status WriteExclusive(const fs::path& path, std::span<const u8> data) {
-#ifdef _WIN32
-    FILE* file = OpenBinary(path, L"wbx");
-#else
-    FILE* file = OpenBinary(path, "wbx");
-#endif
+    FILE* file = OpenExclusive(path);
     if (file == nullptr) {
-        return Status::Fail(Error::PreconditionFailed, "already exists");
+        if (errno == EEXIST) {
+            return Status::Fail(Error::PreconditionFailed, "already exists");
+        }
+        return Status::Fail(Error::Io, std::strerror(errno));
     }
     const size_t written = data.empty() ? 0 : std::fwrite(data.data(), 1, data.size(), file);
     std::fclose(file);
@@ -67,38 +47,6 @@ Status WriteExclusive(const fs::path& path, std::span<const u8> data) {
     }
     return Status::Ok();
 }
-
-Status WriteAtomic(const fs::path& target, std::span<const u8> data) {
-    const fs::path temp = TempPathFor(target);
-    FILE* file = OpenBinary(temp, "wb");
-    if (file == nullptr) {
-        return Status::Fail(Error::Io, "cannot create " + temp.string());
-    }
-    const size_t written = data.empty() ? 0 : std::fwrite(data.data(), 1, data.size(), file);
-    std::fclose(file);
-
-    if (written != data.size()) {
-        std::error_code ignored;
-        fs::remove(temp, ignored);
-        return Status::Fail(Error::Io, "short write");
-    }
-
-#ifdef _WIN32
-    if (MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING) == 0) {
-        std::error_code ignored;
-        fs::remove(temp, ignored);
-        return Status::Fail(Error::Io, "cannot replace " + target.string());
-    }
-#else
-    if (::rename(temp.c_str(), target.c_str()) != 0) {
-        std::error_code ignored;
-        fs::remove(temp, ignored);
-        return Status::Fail(Error::Io, "cannot replace " + target.string());
-    }
-#endif
-    return Status::Ok();
-}
-
 } // Anonymous namespace
 
 LocalHost::LocalHost(fs::path root_) : root{std::move(root_)} {}
@@ -165,7 +113,7 @@ Status LocalHost::List(std::string_view prefix, std::vector<Entry>& out) const {
 
         Entry entry{};
         entry.path = relative.generic_string();
-        if (IsTempName(relative.filename().string())) {
+        if (IsLocalTempName(relative.filename().string())) {
             continue;
         }
 
@@ -207,17 +155,11 @@ Status LocalHost::Download(std::string_view path, std::vector<u8>& out, Entry* m
         return Status::Fail(Error::Io, "file too large");
     }
 
-    FILE* file = OpenBinary(Map(path), "rb");
-    if (file == nullptr) {
-        return Status::Fail(Error::NotFound, std::string{path});
+    auto data = ReadLocalFile(Map(path));
+    if (!data) {
+        return Status::Fail(Error::Io, "cannot read " + std::string{path});
     }
-    out.resize(static_cast<size_t>(entry.size));
-    const size_t read = out.empty() ? 0 : std::fread(out.data(), 1, out.size(), file);
-    std::fclose(file);
-    if (read != out.size()) {
-        out.clear();
-        return Status::Fail(Error::Io, "short read");
-    }
+    out = std::move(*data);
 
     if (meta != nullptr) {
         *meta = std::move(entry);
@@ -232,6 +174,12 @@ Status LocalHost::Upload(std::string_view path, std::span<const u8> data,
     }
 
     const fs::path target = Map(path);
+    std::error_code ec;
+    fs::create_directories(target.parent_path(), ec);
+    if (ec) {
+        return Status::Fail(Error::Io, ec.message());
+    }
+
     if (precondition.kind == Precondition::Kind::Match) {
         Entry current{};
         const Status stat = Stat(path, current);
@@ -245,15 +193,12 @@ Status LocalHost::Upload(std::string_view path, std::span<const u8> data,
         }
     }
 
-    std::error_code ec;
-    fs::create_directories(target.parent_path(), ec);
-    if (ec) {
-        return Status::Fail(Error::Io, ec.message());
-    }
-
     const Status written = precondition.kind == Precondition::Kind::Absent
                                ? WriteExclusive(target, data)
-                               : WriteAtomic(target, data);
+                               : (WriteLocalFileAtomically(target, data)
+                                      ? Status::Ok()
+                                      : Status::Fail(Error::Io, "cannot write " +
+                                                                    std::string{path}));
     if (!written) {
         return written;
     }

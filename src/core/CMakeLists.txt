@@ -20,10 +20,16 @@ add_library(core STATIC
     cloud/hashing.h
     cloud/host.cpp
     cloud/host.h
+    cloud/local_files.cpp
+    cloud/local_files.h
     cloud/local_host.cpp
     cloud/local_host.h
+    cloud/manifest.cpp
+    cloud/manifest.h
     cloud/rclone_host.cpp
     cloud/rclone_host.h
+    cloud/sync_engine.cpp
+    cloud/sync_engine.h
     constants.cpp
     constants.h
     core.cpp

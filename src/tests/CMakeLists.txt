@@ -9,6 +9,7 @@
 
 add_executable(tests
     cloud/hosts.cpp
+    cloud/sync.cpp
     core/nx2_frame_interval.cpp
     video_core/upload_batch.cpp
     video_core/texture_swizzle.cpp
