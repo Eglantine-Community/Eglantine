@@ -8,6 +8,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 add_executable(tests
+    cloud/hosts.cpp
     core/nx2_frame_interval.cpp
     video_core/upload_batch.cpp
     video_core/texture_swizzle.cpp

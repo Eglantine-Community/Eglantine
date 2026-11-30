@@ -16,6 +16,14 @@ add_library(core STATIC
     arm/exclusive_monitor.h
     arm/symbols.cpp
     arm/symbols.h
+    cloud/hashing.cpp
+    cloud/hashing.h
+    cloud/host.cpp
+    cloud/host.h
+    cloud/local_host.cpp
+    cloud/local_host.h
+    cloud/rclone_host.cpp
+    cloud/rclone_host.h
     constants.cpp
     constants.h
     core.cpp
