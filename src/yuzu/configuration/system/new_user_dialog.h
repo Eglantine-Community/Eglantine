@@ -3,12 +3,18 @@
 
 #pragma once
 
+#include <optional>
+
 #include <QDialog>
 #include "common/uuid.h"
 #include "core/file_sys/vfs/vfs_types.h"
 
 class QGraphicsScene;
 class ProfileAvatarDialog;
+
+namespace Core::Cloud {
+class Manager;
+}
 
 namespace Ui {
 class NewUserDialog;
@@ -27,9 +33,12 @@ class NewUserDialog : public QDialog {
 
 public:
     explicit NewUserDialog(QWidget* parent = nullptr);
+    explicit NewUserDialog(Core::Cloud::Manager& cloud, QWidget* parent = nullptr);
     explicit NewUserDialog(Common::UUID uuid, const std::string& username, const QString& title,
                            QWidget* parent = nullptr);
     ~NewUserDialog();
+
+    void accept() override;
 
     bool isDefaultAvatar() const;
     void setIsDefaultAvatar(bool newIsDefaultAvatar);
@@ -48,9 +57,19 @@ private:
     bool m_isDefaultAvatar = true;
     bool m_editing = false;
 
+    Core::Cloud::Manager* cloud = nullptr;
+    std::optional<Common::UUID> forced_uuid;
+    QString forced_name;
+    bool cloud_ready = false;
+
     void setup(Common::UUID uuid, const std::string& username, const QString& title);
     bool LoadAvatarData();
     std::vector<uint8_t> DecompressYaz0(const FileSys::VirtualFile& file);
+
+    bool IsCloudPage() const;
+    void SelectCloudFolder();
+    void UpdateCloudState();
+    bool ApplyCloudProfile();
 
 public slots:
     void setImage(const QPixmap& pixmap);

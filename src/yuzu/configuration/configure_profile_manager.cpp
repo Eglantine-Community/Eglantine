@@ -26,9 +26,11 @@
 
 #include "common/assert.h"
 #include "common/fs/path_util.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "configuration/system/new_user_dialog.h"
+#include "core/cloud/manager.h"
 #include "core/constants.h"
 #include "core/core.h"
 #include "core/hle/service/acc/profile_manager.h"
@@ -117,6 +119,12 @@ ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget*
     scene = new QGraphicsScene;
     ui->current_user_icon->setScene(scene);
 
+    cloud = std::make_unique<Core::Cloud::Manager>(
+        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "cloud" / "profiles.json");
+    if (const Core::Cloud::Status loaded = cloud->Load(); !loaded) {
+        LOG_WARNING(Frontend, "cloud: cannot load links: {}", loaded.message);
+    }
+
     RetranslateUI();
     SetConfiguration();
 }
@@ -158,7 +166,8 @@ void ConfigureProfileManager::PopulateUserList() {
             reinterpret_cast<const char*>(profile.username.data()), profile.username.size());
 
         list_items.push_back(QList<QStandardItem*>{new QStandardItem{
-            GetIcon(user), FormatUserEntryText(QString::fromStdString(username), user)}});
+            GetIcon(user), FormatUserEntryText(DisplayName(QString::fromStdString(username), user),
+                                               user)}});
     }
 
     for (const auto& item : list_items)
@@ -239,24 +248,49 @@ void ConfigureProfileManager::showContextMenu(const QPoint& pos) {
     }
 }
 
-void ConfigureProfileManager::SelectUser(const QModelIndex& index) {
-    Settings::values.current_user =
+void ConfigureProfileManager::SelectUser(const QModelIndex& index) {    Settings::values.current_user =
         std::clamp<s32>(index.row(), 0, static_cast<s32>(profile_manager.GetUserCount() - 1));
 
     UpdateCurrentUser();
 }
 
+QString ConfigureProfileManager::DisplayName(const QString& username,
+                                             const Common::UUID& uuid) const {
+    if (cloud == nullptr) {
+        return username;
+    }
+
+    const QString raw = QString::fromStdString(uuid.RawString());
+    for (const Core::Cloud::CloudProfileLink& link : cloud->Config().profiles) {
+        if (QString::fromStdString(link.account_uuid).compare(raw, Qt::CaseInsensitive) == 0) {
+            // The arrow is added here only; the stored name stays what the profile says.
+            return username + QString::fromUtf8(" ⇄");
+        }
+    }
+    return username;
+}
+
 void ConfigureProfileManager::AddUser() {
-    NewUserDialog* dialog = new NewUserDialog(this);
+    NewUserDialog* dialog = new NewUserDialog(*cloud, this);
 
     connect(dialog, &NewUserDialog::userAdded, this, [dialog, this](User user) {
-        auto uuid = user.uuid;
-        auto username = user.username;
-        auto pixmap = user.pixmap;
+        const auto uuid = user.uuid;
+        const auto username = user.username;
+        const auto pixmap = user.pixmap;
+
+        if (profile_manager.UserExists(uuid)) {
+            // Re-joining a cloud account this PC already has: nothing to create, just show it.
+            PopulateUserList();
+            UpdateCurrentUser();
+            dialog->deleteLater();
+            return;
+        }
 
         profile_manager.CreateNewUser(uuid, username.toStdString());
         profile_manager.WriteUserSaveFile();
-        item_model->appendRow(new QStandardItem{pixmap, FormatUserEntryText(username, uuid)});
+
+        item_model->appendRow(new QStandardItem{
+            pixmap, FormatUserEntryText(DisplayName(username, uuid), uuid)});
 
         saveImage(pixmap, uuid);
         UpdateCurrentUser();
@@ -302,7 +336,9 @@ void ConfigureProfileManager::EditUser() {
                 item_model->setItem(
                     user_idx, 0,
                     new QStandardItem{pixmap, FormatUserEntryText(
-                                                  QString::fromStdString(username_std), uuid_val)});
+                                                  DisplayName(QString::fromStdString(username_std),
+                                                              uuid_val),
+                                                  uuid_val)});
 
                 saveImage(pixmap, uuid_val);
                 UpdateCurrentUser();
@@ -330,8 +366,29 @@ void ConfigureProfileManager::DeleteUser(const int index) {
         Settings::values.current_user = 0;
     }
 
+    const auto uuid = profile_manager.GetUser(index);
+
     if (!profile_manager.RemoveProfileAtIndex(index)) {
         return;
+    }
+
+    // Deleting the account on this PC also forgets the link; the folder and its saves stay.
+    if (cloud != nullptr && uuid) {
+        const std::string raw = uuid->RawString();
+        std::string linked_id;
+        for (const Core::Cloud::CloudProfileLink& link : cloud->Config().profiles) {
+            if (QString::fromStdString(link.account_uuid).compare(QString::fromStdString(raw),
+                                                                  Qt::CaseInsensitive) == 0) {
+                linked_id = link.profile_id;
+                break;
+            }
+        }
+        if (!linked_id.empty()) {
+            if (const Core::Cloud::Status removed = cloud->RemoveProfile(linked_id); !removed) {
+                LOG_WARNING(Frontend, "cloud: cannot forget the removed account: {}",
+                            removed.message);
+            }
+        }
     }
 
     profile_manager.WriteUserSaveFile();

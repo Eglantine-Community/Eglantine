@@ -24,7 +24,6 @@ class System;
 
 class ConfigureApplets;
 class ConfigureAudio;
-class ConfigureCloud;
 class ConfigureCpu;
 class ConfigureDebugTab;
 class ConfigureFilesystem;
@@ -105,7 +104,6 @@ private:
 
     std::unique_ptr<ConfigureApplets> applets_tab;
     std::unique_ptr<ConfigureAudio> audio_tab;
-    std::unique_ptr<ConfigureCloud> cloud_tab;
     std::unique_ptr<ConfigureCpu> cpu_tab;
     std::unique_ptr<ConfigureDebugTab> debug_tab_tab;
     std::unique_ptr<ConfigureFilesystem> filesystem_tab;

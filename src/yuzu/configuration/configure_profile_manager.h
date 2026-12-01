@@ -23,6 +23,10 @@ namespace Core {
 class System;
 }
 
+namespace Core::Cloud {
+class Manager;
+}
+
 class QGraphicsScene;
 class QDialogButtonBox;
 class QLabel;
@@ -75,6 +79,10 @@ private slots:
 
 private:
     void changeEvent(QEvent* event) override;
+    std::unique_ptr<Core::Cloud::Manager> cloud;
+
+    QString DisplayName(const QString& username, const Common::UUID& uuid) const;
+
     void RetranslateUI();
 
     void SetConfiguration();

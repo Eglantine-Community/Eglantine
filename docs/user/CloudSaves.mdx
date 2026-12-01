@@ -3,24 +3,40 @@
 Eglantine can keep saves in sync through a folder you own: a local folder that another program
 already syncs (Dropbox, OneDrive, Syncthing), with WebDAV and other hosts planned.
 
-## Linking a folder
+## Shared profiles
 
-1. Open **Emulation → Configure → System → Cloud**.
-2. Choose **Add cloud folder…** and pick the folder that holds (or will hold) the saves.
-3. If the folder already has a `profile.json`, Eglantine asks whether to join that cloud account.
-   If it does not, it offers to create a new shared one and asks for a name.
+A shared profile looks and behaves like a normal user, except that its saves live in a folder you
+choose. Friends who join the same folder play the same account, one person at a time.
 
-Adding a folder also creates the Switch account its saves belong to, so it appears in the normal
-user list. Only one PC may play a shared account at a time; the lock is not part of this build yet,
-so treat a shared account as read-only on the other PCs for now.
+**Creating one**
 
-The page is disabled while a game is running, because adding an account under a running title is
-not safe.
+1. Open **Emulation → Configure → System → Profiles**.
+2. Press **Add**.
+3. Switch to the **Cloud shared profile** tab.
+4. Choose the folder. If it is empty of Eglantine data, type a name and the profile is created in
+   it. If it already holds a `profile.json`, the dialog says whose profile it is and you join that
+   one instead.
+5. Press **OK**. The account appears in the user list with **⇄** after its name.
+
+**Joining one**
+
+Do the same on the second PC and pick the folder the first person shared (a Dropbox folder, a
+network drive, whatever both PCs can reach). The account is created on that PC with the same ID,
+so both PCs store its saves under the same user directory.
+
+The arrow is a display mark only. The stored profile name is whatever the folder says, so every
+member sees the same name.
+
+**Removing one**
+
+Delete the user in the same Profiles page. The account and its link are removed from that PC; the
+folder and the saves inside it are left untouched, so it can be re-added later or used by anyone
+else.
 
 ## What ends up in the folder
 
 ```
-profile.json                          the cloud account (name, shared, blacklist)
+profile.json                          the profile (id, name, shared, account id, blacklist)
 saves/<title id>/manifest.json        which files make up a save, and their hashes
 blobs/<sha256>                        the save files themselves
 versions/<title id>/<n>/manifest.json earlier versions of a save
@@ -30,8 +46,7 @@ Files are stored by content, so two versions of a save share the bytes they have
 files that actually changed are uploaded.
 
 Nothing secret is written into the folder; the link itself is kept on your PC in
-`<config>/cloud/profiles.json`. **Remove** only forgets the link on this PC. It never deletes saves,
-the profile, or the folder.
+`<config>/cloud/profiles.json`.
 
 ## Rules the sync follows
 
@@ -44,6 +59,6 @@ the profile, or the folder.
 
 ## Not in this build yet
 
-Syncing at game start and close is still being built, as are the shared-account lock, WebDAV/S3
-hosts and Android. Until then the settings page only manages the link, and the folder is synced by
-whatever program you already use.
+Syncing at game start and close is still being built, as are the shared-profile lock, WebDAV/S3
+hosts and Android. Regular cloud backup for a personal profile (no sharing) is a separate feature
+and is not part of the Profiles page.

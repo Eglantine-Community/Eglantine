@@ -19,7 +19,6 @@
 #include "ui_configure.h"
 #include "yuzu/configuration/configure_applets.h"
 #include "yuzu/configuration/configure_audio.h"
-#include "yuzu/configuration/configure_cloud.h"
 #include "yuzu/configuration/configure_cpu.h"
 #include "yuzu/configuration/configure_debug_tab.h"
 #include "yuzu/configuration/configure_dialog.h"
@@ -49,7 +48,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       builder{std::make_unique<ConfigurationShared::Builder>(this, !system_.IsPoweredOn())},
       applets_tab{std::make_unique<ConfigureApplets>(system_, nullptr, *builder, this)},
       audio_tab{std::make_unique<ConfigureAudio>(system_, nullptr, *builder, this)},
-      cloud_tab{std::make_unique<ConfigureCloud>(system_, this)},
       cpu_tab{std::make_unique<ConfigureCpu>(system_, nullptr, *builder, this)},
       debug_tab_tab{std::make_unique<ConfigureDebugTab>(system_, this)},
       filesystem_tab{std::make_unique<ConfigureFilesystem>(this)},
@@ -203,11 +201,11 @@ void ConfigureDialog::PopulateSelectionList() {
     }
     general_tabs.append({hotkeys_tab.get(), ui_tab.get(), web_tab.get(), debug_tab_tab.get()});
 
-    const std::array<std::pair<QString, QList<QWidget*>>, 8> items{
+    const std::array<std::pair<QString, QList<QWidget*>>, 7> items{
         {{tr("General"), general_tabs},
          {tr("System"),
-          {system_tab.get(), profile_tab.get(), cloud_tab.get(), network_tab.get(),
-           filesystem_tab.get(), applets_tab.get()}},
+          {system_tab.get(), profile_tab.get(), network_tab.get(), filesystem_tab.get(),
+           applets_tab.get()}},
          {tr("CPU"), {cpu_tab.get()}},
          {tr("Graphics"),
           {graphics_tab.get(), graphics_advanced_tab.get(), graphics_extensions_tab.get(),
