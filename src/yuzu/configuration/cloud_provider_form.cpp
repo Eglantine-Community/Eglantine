@@ -186,21 +186,28 @@ void CloudProviderForm::BuildSftpPage() {
     auto* layout = new QFormLayout(page);
 
     sftp_name = new QLineEdit(page);
+    sftp_name->setObjectName(QStringLiteral("sftpName"));
     sftp_name->setPlaceholderText(tr("My server"));
     sftp_url = new QLineEdit(page);
+    sftp_url->setObjectName(QStringLiteral("sftpUrl"));
     sftp_url->setPlaceholderText(QStringLiteral("ssh.example.com"));
     sftp_port = MakePort(page, Core::Cloud::DefaultPort(ProviderKind::Sftp));
+    sftp_port->setObjectName(QStringLiteral("sftpPort"));
     sftp_user = new QLineEdit(page);
+    sftp_user->setObjectName(QStringLiteral("sftpUser"));
 
     sftp_password_login = new QRadioButton(tr("Password login"), page);
     sftp_password_login->setChecked(true);
     sftp_key_login = new QRadioButton(tr("Public key login"), page);
     sftp_password = MakeSecret(page);
+    sftp_password->setObjectName(QStringLiteral("sftpPassword"));
 
     sftp_key = new QPlainTextEdit(page);
+    sftp_key->setObjectName(QStringLiteral("sftpKey"));
     sftp_key->setPlaceholderText(tr("Paste an OpenSSH or PEM private key"));
     sftp_key->setFixedHeight(96);
     sftp_system_key = new QPushButton(tr("Use system SSH key"), page);
+    sftp_system_key->setObjectName(QStringLiteral("sftpUseKey"));
 
     auto* key_row = new QWidget(page);
     auto* key_layout = new QHBoxLayout(key_row);
@@ -227,7 +234,13 @@ void CloudProviderForm::BuildSftpPage() {
         connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed);
     }
     connect(sftp_port, &QSpinBox::valueChanged, this, &CloudProviderForm::Changed);
-    connect(sftp_key, &QPlainTextEdit::textChanged, this, &CloudProviderForm::Changed);
+    connect(sftp_key, &QPlainTextEdit::textChanged, this, [this] {
+        if (!sftp_key->toPlainText().isEmpty()) {
+            system_key.clear();
+            system_key_path.clear();
+        }
+        emit Changed();
+    });
 
     AddPage(page);
 }
@@ -350,8 +363,15 @@ void CloudProviderForm::UseSystemSshKey() {
         if (!file.exists() || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
             continue;
         }
-        sftp_key->setPlainText(QString::fromUtf8(file.readAll()));
+
+        // Never show a private key on screen; remember it and say where it came from.
+        system_key = QString::fromUtf8(file.readAll()).toStdString();
+        system_key_path = path;
+        sftp_key->clear();
+        sftp_key->setPlaceholderText(tr("Using %1").arg(path));
         sftp_key_login->setChecked(true);
+        SetStatus(tr("Using the SSH key at %1.").arg(path));
+        emit Changed();
         return;
     }
 
@@ -411,8 +431,10 @@ ProviderConfig CloudProviderForm::Config() const {
             sftp_key_login->isChecked() ? ProviderAuth::PublicKey : ProviderAuth::Password;
         config.username = sftp_user->text().toStdString();
         config.password = sftp_password->text().toStdString();
-        config.private_key =
-            config.auth == ProviderAuth::PublicKey ? sftp_key->toPlainText().toStdString() : "";
+        if (config.auth == ProviderAuth::PublicKey) {
+            const QString typed = sftp_key->toPlainText();
+            config.private_key = typed.trimmed().isEmpty() ? system_key : typed.toStdString();
+        }
         break;
     case ProviderKind::Webdav:
         config.name = dav_name->text().trimmed().toStdString();
@@ -479,6 +501,9 @@ void CloudProviderForm::SetConfig(const ProviderConfig& config) {
         sftp_password->setText(QString::fromStdString(config.password));
         sftp_key_login->setChecked(config.auth == ProviderAuth::PublicKey);
         sftp_password_login->setChecked(config.auth != ProviderAuth::PublicKey);
+        system_key.clear();
+        system_key_path.clear();
+        sftp_key->setPlaceholderText(tr("Paste an OpenSSH or PEM private key"));
         sftp_key->setPlainText(QString::fromStdString(config.private_key));
         break;
     case ProviderKind::Webdav:
@@ -538,7 +563,8 @@ bool CloudProviderForm::IsReady(QString* reason) const {
         if (sftp_user->text().isEmpty()) {
             return fail(tr("Enter the SFTP username."));
         }
-        if (sftp_key_login->isChecked() && sftp_key->toPlainText().trimmed().isEmpty()) {
+        if (sftp_key_login->isChecked() && sftp_key->toPlainText().trimmed().isEmpty() &&
+            system_key.empty()) {
             return fail(tr("Paste a private key, or use the system SSH key."));
         }
         if (!sftp_key_login->isChecked() && sftp_password->text().isEmpty()) {

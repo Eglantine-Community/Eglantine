@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include <QWidget>
@@ -80,6 +81,8 @@ private:
     QRadioButton* sftp_key_login{};
     QPlainTextEdit* sftp_key{};
     QPushButton* sftp_system_key{};
+    QString system_key_path;
+    std::string system_key;
     // WebDAV
     QLineEdit* dav_name{};
     QLineEdit* dav_url{};

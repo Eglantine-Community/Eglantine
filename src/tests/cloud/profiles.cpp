@@ -235,6 +235,45 @@ TEST_CASE("Provider settings survive a save and reload", "[cloud][profiles]") {
     CHECK(loaded.provider.path == "saves/eglantine");
 }
 
+TEST_CASE("A network provider is linked before its backend exists", "[cloud][profiles]") {
+    const TempDirectory directory;
+    const fs::path config_path = ConfigPath(directory);
+
+    Manager manager{config_path};
+    REQUIRE(manager.Load());
+
+    ProviderConfig config{};
+    config.kind = ProviderKind::Sftp;
+    config.url = "ssh.example.com";
+    config.port = 22;
+    config.username = "omar";
+    config.auth = ProviderAuth::PublicKey;
+    config.private_key = "-----BEGIN OPENSSH PRIVATE KEY-----";
+
+    CloudProfileLink link{};
+    const Status added = manager.AddProviderLink(config, "Server", link);
+    INFO(added.message);
+    REQUIRE(added);
+    CHECK(link.provider.kind == ProviderKind::Sftp);
+    CHECK(link.root.empty());
+    CHECK(link.account_uuid.size() == 32);
+
+    CloudProfileLink again{};
+    CHECK(manager.AddProviderLink(config, "Server", again).error == Error::PreconditionFailed);
+
+    Manager reloaded{config_path};
+    REQUIRE(reloaded.Load());
+    REQUIRE(reloaded.Config().profiles.size() == 1);
+    CHECK(reloaded.Config().profiles[0].provider.kind == ProviderKind::Sftp);
+
+    ProviderConfig other{};
+    other.kind = ProviderKind::Ftp;
+    other.url = "ftp.example.com";
+    CloudProfileLink third{};
+    REQUIRE(manager.AddProviderLink(other, "FTP", third));
+    CHECK(manager.Config().profiles.size() == 2);
+}
+
 TEST_CASE("A link without provider settings is a folder", "[cloud][profiles]") {
     const TempDirectory directory;
     const fs::path config_path = ConfigPath(directory);

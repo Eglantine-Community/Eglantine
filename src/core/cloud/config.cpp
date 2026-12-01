@@ -107,7 +107,9 @@ CloudConfig LoadCloudConfig(const fs::path& path) {
         if (link.provider.path.empty()) {
             link.provider.path = PathToUtf8(link.root);
         }
-        if (!IsSafeId(link.profile_id) || link.root.empty()) {
+        // Network providers have no local folder, but they always have a host or a path.
+        if (!IsSafeId(link.profile_id) ||
+            (link.root.empty() && link.provider.path.empty() && link.provider.url.empty())) {
             continue;
         }
         config.profiles.push_back(std::move(link));

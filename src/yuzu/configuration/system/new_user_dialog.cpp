@@ -503,17 +503,26 @@ void NewUserDialog::UpdateCloudState() {
     }
 
     if (!provider->IsLocalFolder()) {
-        pending_account_uuid.reset();
         forced_uuid.reset();
-        cloud_ready = false;
         ui->uuid->setReadOnly(true);
         ui->generate->setEnabled(false);
-        ui->label_3->setText(tr("Shared profile: the ID comes from the profile."));
+        ui->label_3->setText(tr("Shared profile: this ID belongs to the profile in the provider."));
+        SetImageControlsEnabled(true);
+
+        if (!pending_account_uuid) {
+            pending_account_uuid = Core::Cloud::NewId();
+        }
+        {
+            const QSignalBlocker blocker{ui->uuid};
+            ui->uuid->setText(ReversedUuidText(*pending_account_uuid));
+        }
+
+        const QString name = ui->username->text().trimmed();
+        cloud_ready = !name.isEmpty() && name.toUtf8().size() <= 32;
         provider->SetStatus(
-            tr("%1 connections are saved, but syncing through them is not wired yet. Folder "
-               "profiles work today.")
-                .arg(QString::fromUtf8(
-                    Core::Cloud::ProviderDisplayName(provider->Kind()))));
+            tr("%1 will carry this profile's saves once syncing through it is wired. Until "
+               "then they stay on this PC.")
+                .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(provider->Kind()))));
         verifyUser();
         return;
     }
@@ -604,11 +613,37 @@ bool NewUserDialog::ApplyCloudProfile() {
     }
 
     const Core::Cloud::ProviderConfig config = provider->Config();
+
     if (!config.IsLocal()) {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             tr("This provider is not wired to the sync engine yet. Folder "
-                                "profiles work today."));
-        return false;
+        const QString name = ui->username->text().trimmed();
+        if (name.isEmpty()) {
+            QMessageBox::warning(this, tr("Cloud shared profile"),
+                                 tr("Give the profile a name first."));
+            return false;
+        }
+
+        const auto answer = QMessageBox::question(
+            this, tr("Cloud shared profile"),
+            tr("%1 is not wired to the sync engine yet, so this profile's saves stay on this PC "
+               "for now. Create it anyway?")
+                .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(config.kind))));
+        if (answer != QMessageBox::Yes) {
+            return false;
+        }
+
+        Core::Cloud::CloudProfileLink link{};
+        const Core::Cloud::Status added = cloud->AddProviderLink(
+            config, name.toStdString(), link,
+            pending_account_uuid ? *pending_account_uuid : std::string{});
+        if (!added) {
+            QMessageBox::warning(this, tr("Cloud shared profile"),
+                                 QString::fromStdString(added.message));
+            return false;
+        }
+
+        forced_uuid = Common::UUID{link.account_uuid};
+        forced_name = QString::fromStdString(link.name);
+        return true;
     }
 
     const fs::path root = Core::Cloud::PathFromUtf8(config.path);

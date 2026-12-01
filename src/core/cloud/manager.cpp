@@ -142,6 +142,38 @@ Status Manager::AddProfile(const fs::path& root, bool create, std::string_view n
     return Status::Ok();
 }
 
+Status Manager::AddProviderLink(const ProviderConfig& provider, std::string_view name,
+                                CloudProfileLink& out, std::string_view account_uuid) {
+    if (name.empty()) {
+        return Status::Fail(Error::Protocol, "the name is empty");
+    }
+    if (provider.IsLocal()) {
+        return Status::Fail(Error::Protocol, "local folders are linked with AddProfile");
+    }
+    for (const CloudProfileLink& link : config.profiles) {
+        if (link.provider.kind == provider.kind && link.provider.url == provider.url &&
+            link.provider.path == provider.path) {
+            return Status::Fail(Error::PreconditionFailed, "that provider is already added");
+        }
+    }
+
+    CloudProfileLink link{};
+    link.profile_id = NewId();
+    link.name = std::string{name};
+    link.account_uuid = account_uuid.empty() ? NewId() : std::string{account_uuid};
+    link.shared = true;
+    link.provider = provider;
+
+    config.profiles.push_back(link);
+    if (const Status saved = Save(); !saved) {
+        config.profiles.pop_back();
+        return saved;
+    }
+
+    out = std::move(link);
+    return Status::Ok();
+}
+
 Status Manager::RemoveProfile(std::string_view profile_id) {
     const auto it = std::ranges::find(config.profiles, profile_id, &CloudProfileLink::profile_id);
     if (it == config.profiles.end()) {

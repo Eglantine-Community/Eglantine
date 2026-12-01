@@ -42,6 +42,11 @@ public:
                       CloudProfileLink& out, std::string_view account_uuid = {},
                       const ProviderConfig& provider = {});
 
+    /// Links a provider that the sync engine cannot reach yet. The identity is made locally; the
+    /// remote profile is created once the backend exists.
+    Status AddProviderLink(const ProviderConfig& provider, std::string_view name,
+                           CloudProfileLink& out, std::string_view account_uuid = {});
+
     /// Forgets the link. The folder, its profile and the saves are left alone.
     Status RemoveProfile(std::string_view profile_id);
 
