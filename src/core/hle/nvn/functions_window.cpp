@@ -14,6 +14,7 @@
 #include "common/game_presets.h"
 #include "common/hdr.h"
 #include "common/logging.h"
+#include "common/nx2_sampler.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -21,6 +22,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/hle/nvn/present_pacing.h"
@@ -751,6 +753,8 @@ void nvnQueuePresentTexture(Call& c) {
     WaitPresentDepth(c, present_seq);
     if (c.system != nullptr) {
         const auto entered = std::chrono::steady_clock::now();
+        Kernel::NoteGuestPresentThread(c.system->Kernel());
+        Nx2Sampler::NotePresent();
         PacePresent(c, pace);
         const auto paced = std::chrono::steady_clock::now();
         Common::FrameStats::AddStall(

@@ -3,7 +3,9 @@
 
 #version 450
 
+#ifndef NVN_ALIAS_TEXEL_WORDS
 #extension GL_EXT_shader_8bit_storage : require
+#endif
 
 // NVN HLE (Vulkan::Nvn::AliasTransferGpu). Moves the bytes two textures of different shapes share
 // in a memory pool from one image to the other, the way the memory would: every texel of a piece
@@ -18,7 +20,11 @@
 layout(local_size_x = 256) in;
 
 layout(std430, binding = 0) buffer Memory {
+#ifdef NVN_ALIAS_TEXEL_WORDS
+    uvec2 words[];
+#else
     uint8_t bytes[];
+#endif
 };
 
 layout(push_constant) uniform PushConstants {
@@ -69,6 +75,23 @@ void main() {
     const uint y = rest % pc.rows;
     const uint z = rest / pc.rows;
     const uint tight = pc.tight_offset + index * pc.bpp;
+#ifdef NVN_ALIAS_TEXEL_WORDS
+    // The host selects this variant only when each complete 8-byte texel fits an aligned word
+    // pair. The NX2 swizzle leaves its low three bits unchanged.
+    const uint xb = x * 8u;
+    const uint offset = pc.pitch != 0u ? y * pc.pitch + xb : BlockLinearOffset(xb, y, z);
+    const int at = pc.piece_base + int(offset);
+    if (at < 0 || uint(at) >= pc.window_size) {
+        return;
+    }
+    const uint window = (pc.window_offset + uint(at)) >> 3;
+    const uint linear = tight >> 3;
+    if (pc.mode == 0u) {
+        words[window] = words[linear];
+    } else {
+        words[linear] = words[window];
+    }
+#else
     for (uint b = 0u; b < pc.bpp; ++b) {
         uint offset;
         if (pc.pitch != 0u) {
@@ -87,4 +110,5 @@ void main() {
             bytes[tight + b] = bytes[window];
         }
     }
+#endif
 }

@@ -27,6 +27,8 @@
 
 #include <fmt/format.h>
 
+#include "common/scope_exit.h"
+#include "core/hle/nvn/hle_runtime.h"
 #include "mcp/context.h"
 #include "mcp/timeline.h"
 #include "mcp/host.h"
@@ -217,10 +219,21 @@ std::map<u32, std::pair<std::string, u64>> SampleHostThreads() {
 /// the GPU report. Restores the profiler's previous enable state and window afterwards.
 ToolResult PerfSample(ToolContext& ctx, const json& args) {
     using namespace std::chrono;
+    const auto& nvn = Core::NvnHle::Hle::Runtime::Instance();
     const int seconds = args.value("seconds", 10);
     const bool profile = args.value("profile", true);
     const bool was_enabled = Profile::Enabled();
     const u64 old_window = Profile::g_window_ns.load(std::memory_order_relaxed);
+    constexpr char gpu_failed[] = "The NVN host GPU failed during the performance sample";
+    const auto restore_profile = [&] {
+        Profile::g_window_ns.store(old_window, std::memory_order_relaxed);
+        Profile::SetEnabled(was_enabled);
+    };
+    auto restore_on_exit = SCOPE_GUARD {
+        if (profile) {
+            restore_profile();
+        }
+    };
     if (profile) {
         // One report covering exactly this window (toggling restarts every thread's totals).
         Profile::g_window_ns.store(static_cast<u64>(seconds) * 1'000'000'000ULL,
@@ -238,7 +251,8 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
     u64 last_frame = PresentedFrames();
     auto last_time = steady_clock::now();
     const u64 first_frame = last_frame;
-    while (steady_clock::now() - started < std::chrono::seconds{seconds} && !ServerStopping()) {
+    while (steady_clock::now() - started < std::chrono::seconds{seconds} && !ServerStopping() &&
+           !nvn.HasFailed()) {
         std::this_thread::sleep_for(milliseconds{1});
         const u64 frame = PresentedFrames();
         if (frame != last_frame) {
@@ -252,6 +266,9 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
             last_frame = frame;
             last_time = now;
         }
+    }
+    if (nvn.HasFailed()) {
+        return ToolResult::Error(gpu_failed);
     }
     const double wall_s = duration<double>(steady_clock::now() - started).count();
 #ifdef _WIN32
@@ -330,7 +347,7 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
     if (profile) {
         const auto deadline = steady_clock::now() + milliseconds{3000};
         json gpu = json::array();
-        while (steady_clock::now() < deadline) {
+        while (steady_clock::now() < deadline && !nvn.HasFailed()) {
             gpu = json::array();
             bool front = false;
             {
@@ -348,8 +365,8 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
             std::this_thread::sleep_for(milliseconds{100});
         }
         out["gpu_profile"] = std::move(gpu);
-        Profile::g_window_ns.store(old_window, std::memory_order_relaxed);
-        Profile::SetEnabled(was_enabled);
+        restore_profile();
+        restore_on_exit.Cancel();
     }
 
     ToolResult result;
@@ -367,6 +384,9 @@ ToolResult PerfSample(ToolContext& ctx, const json& args) {
         if (const auto png = ctx.host->CaptureScreenshotPng(480, milliseconds{2000}, error)) {
             result.AddImage(*png, "image/png");
         }
+    }
+    if (nvn.HasFailed()) {
+        return ToolResult::Error(gpu_failed);
     }
     if (args.contains("label")) {
         out["label"] = args["label"];

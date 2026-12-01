@@ -435,11 +435,13 @@ struct DrawResources {
     u64 samplers_epoch{1}; ///< Bumped when a sampler is released (DrawContext::sampler_slots).
     /// Image view of a texture object for `key`, created on first use. Null on failure.
     VkImageView GetView(const Texture& texture, const ViewKey& key);
+    /// Identity RG32_UINT view of a mutable RGBA16F image for storage operations.
+    VkImageView GetAliasWordView(Storage& storage);
     /// Detaches the views of a destroyed texture so they can be released after its last use.
     std::shared_ptr<TextureViews> TakeViews(u64 serial);
     /// Detaches the views of every texture over `storage`, whose image is being replaced, so they
     /// can be released after its last use (the textures make new ones on the new image).
-    std::vector<vk::ImageView> TakeStorageViews(const Storage& storage);
+    std::vector<vk::ImageView> TakeStorageViews(Storage& storage);
 
     // --- feedback copies (a texture sampled while it is a render target of the draw) ---
     struct Scratch {

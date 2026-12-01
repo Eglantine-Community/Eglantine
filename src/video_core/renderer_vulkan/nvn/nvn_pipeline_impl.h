@@ -375,6 +375,8 @@ struct PipelineCache::Impl {
         vk::DescriptorSetLayout bindless_layout;
         vk::PipelineLayout layout;
         bool push_descriptors{};
+        vk::DescriptorUpdateTemplate push_template;
+        u32 descriptor_count{};
         u32 push_constant_size{};
     };
     bool CanUsePush(u32 descriptor_count) const;

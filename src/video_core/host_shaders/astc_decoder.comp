@@ -6,6 +6,11 @@
 
 #version 450
 
+#if defined(NVN_MIP_BATCH) || defined(NVN_ASTC_BC_ATLAS)
+#extension GL_GOOGLE_include_directive : require
+#include "nvn_mip_batch.glsl"
+#endif
+
 #ifdef VULKAN
 
 #define BEGIN_PUSH_CONSTANTS layout(push_constant) uniform PushConstants {
@@ -24,17 +29,47 @@
 
 #endif
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#ifndef NVN_ASTC_GROUP_Y
+#define NVN_ASTC_GROUP_Y 8
+#endif
+layout(local_size_x = 8, local_size_y = NVN_ASTC_GROUP_Y, local_size_z = 1) in;
 
 BEGIN_PUSH_CONSTANTS
-UNIFORM(1) uvec2 block_dims;
+#ifdef NVN_ASTC_BC_ATLAS
+uint atlas_job_count;
+#elif defined(NVN_MIP_BATCH)
+// Workgroup start, columns/rows, source offset (bytes), and tile-height/x-shift.
+uvec4 mip_jobs[NVN_MIP_BATCH];
+#else
+UNIFORM(1) uvec2 pushed_block_dims;
 UNIFORM(2) uint layer_stride;
 UNIFORM(3) uint block_size;
 UNIFORM(4) uint x_shift;
 UNIFORM(5) uint block_height;
 UNIFORM(6) uint block_height_mask;
 UNIFORM(7) uint native_tiling;
+#ifdef NVN_ASTC_CHECK_GRID
+UNIFORM(8) uvec2 level_blocks;
+#endif
+#endif
 END_PUSH_CONSTANTS
+
+#ifdef NVN_ASTC_CHECK_GRID
+layout(constant_id = 0) const bool fixed_8x8 = false;
+#endif
+
+uvec2 BlockDimensions() {
+#if defined(NVN_MIP_BATCH) || defined(NVN_ASTC_BC_ATLAS)
+    return uvec2(8);
+#else
+#ifdef NVN_ASTC_CHECK_GRID
+    if (fixed_8x8) {
+        return uvec2(8);
+    }
+#endif
+    return pushed_block_dims;
+#endif
+}
 
 struct EncodingData {
     uint data;
@@ -264,6 +299,7 @@ PartitionSetup SetupPartition(uint seed, uint partition_count) {
 }
 
 uint Select2DPartition(PartitionSetup setup, uint x, uint y) {
+    const uvec2 block_dims = BlockDimensions();
     if ((block_dims.y * block_dims.x) < 32) {
         x <<= 1;
         y <<= 1;
@@ -1085,6 +1121,40 @@ uvec4 GetUnquantizedWeightVector(uint t, uint s, uvec2 size, uint plane_index, b
     return weight_vec;
 }
 
+#ifdef NVN_ASTC_PREPARED_BLOCKS
+uvec4 GatherGridWeights(uvec4 indices, uint area, uint stride, uint plane) {
+    uvec4 weights = uvec4(0);
+    for (uint corner = 0; corner < 4; ++corner) {
+        if (indices[corner] < area) {
+            weights[corner] = result_vector[indices[corner] * stride + plane];
+        }
+    }
+    return weights;
+}
+
+uint InterpolateGridWeights(uvec4 samples, uvec4 factors) {
+    const uvec4 products = samples * factors;
+    return (products.x + products.y + products.z + products.w + 8u) >> 4u;
+}
+
+uvec4 PreparedGridWeights(uint gs, uint row, uint ft, uvec2 size, uint plane_index,
+                          bool dual_plane) {
+    const uint fs = gs & 15u;
+    const uint w11 = (fs * ft + 8u) >> 4u;
+    const uvec4 factors = uvec4(16u - fs - ft + w11, fs - w11, ft - w11, w11);
+    const uvec4 indices = uvec4(row + (gs >> 4u)) + uvec4(0, 1, size.x, size.x + 1);
+    const uint area = size.x * size.y;
+    const uint stride = dual_plane ? 2u : 1u;
+    uvec4 weights = uvec4(InterpolateGridWeights(GatherGridWeights(indices, area, stride, 0),
+                                                factors));
+    if (dual_plane) {
+        weights[(plane_index + 1u) & 3u] =
+            InterpolateGridWeights(GatherGridWeights(indices, area, stride, 1), factors);
+    }
+    return weights;
+}
+#endif
+
 int FindLayout(uint mode) {
     if ((mode & 3) != 0) {
         if ((mode & 8) != 0) {
@@ -1118,6 +1188,7 @@ int FindLayout(uint mode) {
 
 
 void FillError(ivec3 coord) {
+    const uvec2 block_dims = BlockDimensions();
     for (uint j = 0; j < block_dims.y; j++) {
         for (uint i = 0; i < block_dims.x; i++) {
             imageStore(dest_image, coord + ivec3(i, j, 0), vec4(0.0, 0.0, 0.0, 0.0));
@@ -1126,6 +1197,7 @@ void FillError(ivec3 coord) {
 }
 
 void FillVoidExtentLDR(ivec3 coord) {
+    const uvec2 block_dims = BlockDimensions();
     SkipBits(52);
     const uint r_u = StreamBits(16);
     const uint g_u = StreamBits(16);
@@ -1231,6 +1303,7 @@ void DecompressBlock(ivec3 coord) {
         return;
     }
     const uvec2 size_params = DecodeBlockSize(mode);
+    const uvec2 block_dims = BlockDimensions();
     if ((size_params.x > block_dims.x) || (size_params.y > block_dims.y)) {
         FillError(coord);
         return;
@@ -1372,24 +1445,59 @@ void DecompressBlock(ivec3 coord) {
     UnquantizeTexelWeights(size_params, dual_plane);
     weight_scale_s = uint((block_dims.x * 0.5f + 1024) / (block_dims.x - 1));
     weight_scale_t = uint((block_dims.y * 0.5f + 1024) / (block_dims.y - 1));
+#ifdef NVN_ASTC_PREPARED_BLOCKS
+    // Expand each partition's endpoints once, before computing any texel weights.
+    for (uint part = 0; part < num_partitions; ++part) {
+        const uint cem = color_endpoint_mode[part];
+        if (IsHDRColorEndpointMode(cem)) {
+            const uint alpha0 = endpoints0[part].x;
+            const uint alpha1 = endpoints1[part].x;
+            endpoints0[part] <<= 4u;
+            endpoints1[part] <<= 4u;
+            if (cem == 14u) {
+                endpoints0[part].x = ReplicateByteTo16(uvec4(alpha0)).x;
+                endpoints1[part].x = ReplicateByteTo16(uvec4(alpha1)).x;
+            }
+        } else {
+            endpoints0[part] = ReplicateByteTo16(endpoints0[part]);
+            endpoints1[part] = ReplicateByteTo16(endpoints1[part]);
+        }
+    }
+    const uvec2 grid_scale = uvec2(weight_scale_s, weight_scale_t) * (size_params - 1);
+#endif
     PartitionSetup partition_setup;
     if (num_partitions > 1) {
         partition_setup = SetupPartition(partition_index, num_partitions);
     }
     for (uint j = 0; j < block_dims.y; j++) {
+#ifdef NVN_ASTC_PREPARED_BLOCKS
+        const uint gt = (grid_scale.y * j + 32u) >> 6u;
+        const uint row = (gt >> 4u) * size_params.x;
+#endif
         for (uint i = 0; i < block_dims.x; i++) {
             uint local_partition = 0;
             if (num_partitions > 1) {
                 local_partition = Select2DPartition(partition_setup, i, j);
             }
             const uint local_cem = color_endpoint_mode[local_partition];
+#ifdef NVN_ASTC_PREPARED_BLOCKS
+            const uint gs = (grid_scale.x * i + 32u) >> 6u;
+            const uvec4 weight_vec =
+                PreparedGridWeights(gs, row, gt & 15u, size_params, plane_index, dual_plane);
+            const uvec4 C0 = endpoints0[local_partition];
+            const uvec4 C1 = endpoints1[local_partition];
+            const uvec4 C = (C0 * (uvec4(64) - weight_vec) + C1 * weight_vec + 32u) / 64u;
+#else
             const uvec4 weight_vec = GetUnquantizedWeightVector(j, i, size_params, plane_index, dual_plane);
+#endif
 
             vec4 p;
             if (IsHDRColorEndpointMode(local_cem)) {
+#ifndef NVN_ASTC_PREPARED_BLOCKS
                 const uvec4 C0 = endpoints0[local_partition] << 4u;
                 const uvec4 C1 = endpoints1[local_partition] << 4u;
                 const uvec4 C = (C0 * (uvec4(64) - weight_vec) + C1 * weight_vec + uvec4(32)) / 64u;
+#endif
                 const uvec4 E = (C & uvec4(0xF800u)) >> 11u;
                 const uvec4 M = C & uvec4(0x7FFu);
                 const uvec4 Mt_lo = 3u * M;
@@ -1404,17 +1512,25 @@ void DecompressBlock(ivec3 coord) {
                         unpackHalf2x16(half_bits.z).x, unpackHalf2x16(half_bits.w).x);
 
                 if (local_cem == 14u) {
+#ifdef NVN_ASTC_PREPARED_BLOCKS
+                    p.x = float(C.x) / 65535.0f;
+#else
                     const uint a0 = ReplicateByteTo16(uvec4(endpoints0[local_partition].x)).x;
                     const uint a1 = ReplicateByteTo16(uvec4(endpoints1[local_partition].x)).x;
                     const uint Ca = (a0 * (64u - weight_vec.x) + a1 * weight_vec.x + 32u) / 64u;
                     p.x = float(Ca) / 65535.0f;
+#endif
                 }
             } else {
+#ifdef NVN_ASTC_PREPARED_BLOCKS
+                p = vec4(C) / 65535.0f;
+#else
                 const uvec4 C0 = ReplicateByteTo16(endpoints0[local_partition]);
                 const uvec4 C1 = ReplicateByteTo16(endpoints1[local_partition]);
                 const vec4 Cf =
                     vec4((C0 * (uvec4(64) - weight_vec) + C1 * weight_vec + uvec4(32)) / 64);
                 p = Cf / 65535.0f;
+#endif
             }
 
             imageStore(dest_image, coord + ivec3(i, j, 0), clamp(p, 0.0f, 1.0f).gbar);
@@ -1431,7 +1547,43 @@ uint SwizzleOffset(uvec2 pos) {
 }
 
 void main() {
-    uvec3 pos = gl_GlobalInvocationID;
+#ifdef NVN_ASTC_BC_ATLAS
+    const uint group = gl_WorkGroupID.x;
+    const AtlasJob job = FindAtlasJob(group, atlas_job_count, 0u);
+    const uvec2 level_blocks = (job.range.zw + 7u) / 8u;
+    const uint groups_per_row = (level_blocks.x + 7u) / 8u;
+    const uint local_group = group - job.range.x;
+    const uvec2 group_position = uvec2(local_group % groups_per_row, local_group / groups_per_row);
+    const uvec3 invocation = uvec3(group_position * uvec2(8, NVN_ASTC_GROUP_Y) +
+                                  gl_LocalInvocationID.xy, 0u);
+    const uint input_base = job.data.x;
+    const uint block_height = job.data.y;
+    const uint x_shift = GOB_SIZE_SHIFT + block_height;
+    const uint block_height_mask = (1u << block_height) - 1u;
+    const uint block_size = ((level_blocks.x + 3u) / 4u) << x_shift;
+    const uint native_tiling = 1u;
+#elif defined(NVN_MIP_BATCH)
+    const uint group = gl_WorkGroupID.x;
+    const uint layer = MipBatchLayer(group, mip_jobs);
+    const uvec4 job = mip_jobs[layer];
+    const uvec2 level_blocks = uvec2(job.y & 0xFFFFu, job.y >> 16);
+    const uvec3 invocation = uvec3(MipBatchInvocation(group, job.x, level_blocks.x), layer);
+    const uint input_base = job.z;
+    const uint block_height = job.w & 0xFFu;
+    const uint x_shift = job.w >> 8;
+    const uint block_height_mask = (1u << block_height) - 1u;
+    const uint block_size = ((level_blocks.x + 3u) / 4u) << x_shift;
+    const uint native_tiling = 1u;
+#else
+    const uvec3 invocation = gl_GlobalInvocationID;
+    const uint input_base = invocation.z * layer_stride;
+#endif
+    uvec3 pos = invocation;
+#if defined(NVN_ASTC_CHECK_GRID) || defined(NVN_MIP_BATCH) || defined(NVN_ASTC_BC_ATLAS)
+    if (any(greaterThanEqual(pos.xy, level_blocks))) {
+        return;
+    }
+#endif
     pos.x <<= BYTES_PER_BLOCK_LOG2;
     uint swizzle = SwizzleOffset(pos.xy);
     if (native_tiling != 0u) {
@@ -1441,14 +1593,18 @@ void main() {
     }
     const uint block_y = pos.y >> GOB_SIZE_Y_SHIFT;
 
-    uint offset = 0;
-    offset += pos.z * layer_stride;
+    uint offset = input_base;
     offset += (block_y >> block_height) * block_size;
     offset += (block_y & block_height_mask) << GOB_SIZE_SHIFT;
     offset += (pos.x >> GOB_SIZE_X_SHIFT) << x_shift;
     offset += swizzle;
 
-    const ivec3 coord = ivec3(gl_GlobalInvocationID * uvec3(block_dims, 1));
+#ifdef NVN_ASTC_BC_ATLAS
+    const ivec3 origin = AtlasOrigin(job.data.w);
+#else
+    const ivec3 origin = ivec3(0);
+#endif
+    const ivec3 coord = ivec3(invocation * uvec3(BlockDimensions(), 1)) + origin;
     if (any(greaterThanEqual(coord, imageSize(dest_image)))) {
         return;
     }

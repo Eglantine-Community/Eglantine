@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include "common/container/unordered_map.h"
@@ -34,6 +35,7 @@
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
 #include "video_core/vulkan_common/vma.h"
+#include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -501,7 +503,90 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 
     // GetSuitability has already configured the linked list of features for us.
     // Reuse it here.
-    const void* first_next = &features2;
+    void* first_next = &features2;
+#ifdef _WIN32
+    VkPhysicalDeviceMemoryPriorityFeaturesEXT memory_priority{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT,
+    };
+    VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable_memory{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT,
+        .pNext = &memory_priority,
+    };
+    const char* pageable_override = std::getenv("EDEN_NX2_VK_PAGEABLE_MEMORY");
+    if (pageable_override && pageable_override[0] == '1' && IsNvidia() &&
+        supported_extensions.contains(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME) &&
+        supported_extensions.contains(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+            .pNext = &pageable_memory,
+        };
+        physical.GetFeatures2(query);
+        if (pageable_memory.pageableDeviceLocalMemory && memory_priority.memoryPriority) {
+            memory_priority.pNext = &features2;
+            first_next = &pageable_memory;
+            loaded_extensions.insert(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
+            loaded_extensions.insert(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME);
+            LOG_INFO(Render_Vulkan, "Vulkan pageable device-local memory enabled");
+        }
+    }
+#endif
+
+#ifdef VK_EXT_device_fault
+    VkPhysicalDeviceFaultFeaturesEXT device_fault{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,
+    };
+    const char* fault_override = std::getenv("EDEN_NX2_VK_DEVICE_FAULT");
+    if (fault_override && std::string_view{fault_override} == "1") {
+        if (supported_extensions.contains(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 query{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                .pNext = &device_fault,
+            };
+            physical.GetFeatures2(query);
+        }
+        if (device_fault.deviceFault) {
+            device_fault.pNext = first_next;
+            device_fault.deviceFaultVendorBinary = VK_FALSE;
+            first_next = &device_fault;
+            loaded_extensions.insert(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            LOG_INFO(Render_Vulkan, "Vulkan device fault reporting enabled");
+        } else {
+            LOG_INFO(Render_Vulkan, "Vulkan device fault reporting unavailable");
+        }
+    }
+#endif
+
+#ifdef VK_EXT_device_address_binding_report
+    VkPhysicalDeviceAddressBindingReportFeaturesEXT binding_report{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT,
+    };
+    if (DeviceAddressBindingTraceRequested() && dld.vkCreateDebugUtilsMessengerEXT &&
+        dld.vkDestroyDebugUtilsMessengerEXT && DeviceAddressBindingTraceEnabled()) {
+        if (supported_extensions.contains(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 query{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                .pNext = &binding_report,
+            };
+            physical.GetFeatures2(query);
+        }
+        if (binding_report.reportAddressBinding) {
+            binding_report.pNext = first_next;
+            first_next = &binding_report;
+            loaded_extensions.insert(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+            LOG_INFO(Render_Vulkan, "Vulkan address binding trace enabled");
+        } else {
+            LOG_INFO(Render_Vulkan, "Vulkan address binding trace unavailable");
+        }
+    }
+#endif
+
+#if defined(_WIN32) && defined(VK_KHR_calibrated_timestamps)
+    const char* const calibrate_override = std::getenv("EDEN_NX2_NVN_GPU_CALIBRATE");
+    if (calibrate_override && std::string_view{calibrate_override} == "1" &&
+        supported_extensions.contains(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
+        loaded_extensions.insert(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    }
+#endif
 
     VkDeviceDiagnosticsConfigCreateInfoNV diagnostics_nv{};
     const bool use_diagnostics_nv = Settings::values.enable_nsight_aftermath && extensions.device_diagnostics_config;
@@ -510,7 +595,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 
         diagnostics_nv = {
             .sType = VK_STRUCTURE_TYPE_DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV,
-            .pNext = &features2,
+            .pNext = first_next,
             .flags = VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_SHADER_DEBUG_INFO_BIT_NV |
                      VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_RESOURCE_TRACKING_BIT_NV |
                      VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_AUTOMATIC_CHECKPOINTS_BIT_NV,
@@ -1032,11 +1117,77 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
     return wanted_format;
 }
 
+#ifdef VK_EXT_device_fault
+static void ReportVulkanDeviceFault(VkDevice device, const vk::DeviceDispatch& dispatch) {
+    const auto get_fault = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
+        dispatch.vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT"));
+    if (!get_fault) {
+        LOG_WARNING(Render_Vulkan, "Vulkan device fault query is unavailable");
+        return;
+    }
+
+    VkDeviceFaultCountsEXT counts{.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    const VkResult count_result = get_fault(device, &counts, nullptr);
+    if (count_result != VK_SUCCESS) {
+        LOG_WARNING(Render_Vulkan, "Vulkan device fault count query returned {}",
+                    static_cast<int>(count_result));
+        return;
+    }
+
+    constexpr u32 max_records = 16;
+    std::array<VkDeviceFaultAddressInfoEXT, max_records> addresses{};
+    std::array<VkDeviceFaultVendorInfoEXT, max_records> vendor_info{};
+    const auto address_count = counts.addressInfoCount;
+    const auto vendor_count = counts.vendorInfoCount;
+    counts.addressInfoCount = (std::min)(address_count, max_records);
+    counts.vendorInfoCount = (std::min)(vendor_count, max_records);
+    counts.vendorBinarySize = 0;
+    VkDeviceFaultInfoEXT fault{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT,
+        .pAddressInfos = addresses.data(),
+        .pVendorInfos = vendor_info.data(),
+    };
+    const VkResult fault_result = get_fault(device, &counts, &fault);
+    if (fault_result != VK_SUCCESS && fault_result != VK_INCOMPLETE) {
+        LOG_WARNING(Render_Vulkan, "Vulkan device fault query returned {}",
+                    static_cast<int>(fault_result));
+        return;
+    }
+
+    LOG_CRITICAL(Render_Vulkan,
+                 "Vulkan device fault: {} ({} of {} addresses, {} of {} vendor records)",
+                 fault.description, counts.addressInfoCount, address_count, counts.vendorInfoCount,
+                 vendor_count);
+    for (const auto& address : std::span{addresses}.first(counts.addressInfoCount)) {
+        LOG_CRITICAL(Render_Vulkan, "Vulkan fault address type={} address={:#x} precision={:#x}",
+                     static_cast<int>(address.addressType), address.reportedAddress,
+                     address.addressPrecision);
+    }
+    for (const auto& vendor : std::span{vendor_info}.first(counts.vendorInfoCount)) {
+        LOG_CRITICAL(Render_Vulkan, "Vulkan fault vendor record: {} code={:#x} data={:#x}",
+                     vendor.description, vendor.vendorFaultCode, vendor.vendorFaultData);
+    }
+}
+#endif
+
 void Device::ReportLoss() const {
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
 
-    // Wait for the log to flush and for Nsight Aftermath to dump the results
-    std::this_thread::sleep_for(std::chrono::seconds{15});
+#ifdef VK_EXT_device_address_binding_report
+    if (loaded_extensions.contains(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
+        MarkDeviceAddressBindingFault();
+    }
+#endif
+#ifdef VK_EXT_device_fault
+    if (loaded_extensions.contains(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+        ReportVulkanDeviceFault(*logical, dld);
+    }
+#endif
+
+    if (nsight_aftermath_tracker && nsight_aftermath_tracker->IsInitialized()) {
+        // Allow the Aftermath crash dump callback to finish before device teardown.
+        std::this_thread::sleep_for(std::chrono::seconds{15});
+    }
 }
 
 void Device::SaveShader(std::span<const u32> spirv) const {
@@ -1755,7 +1906,12 @@ void Device::RemoveUnsuitableExtensions() {
     }
 
     // VK_KHR_shader_quad_control
-    extensions.shader_quad_control = features.shader_quad_control.shaderQuadControl;
+    extensions.shader_quad_control =
+        features.shader_quad_control.shaderQuadControl &&
+        supported_extensions.contains(VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME);
+    if (extensions.shader_quad_control) {
+        loaded_extensions.insert(VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME);
+    }
     RemoveExtensionFeatureIfUnsuitable(extensions.shader_quad_control, features.shader_quad_control,
                                        VK_KHR_SHADER_QUAD_CONTROL_EXTENSION_NAME);
 

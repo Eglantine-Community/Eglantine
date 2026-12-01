@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <vector>
 
 #include "common/common_types.h"
@@ -23,6 +24,19 @@ namespace Vulkan {
 
 class Device;
 class Scheduler;
+
+/// Optional timings for the slow phases of a host presentation.
+class PresentWaitTrace {
+public:
+    explicit PresentWaitTrace(const char* phase_);
+    ~PresentWaitTrace();
+    PresentWaitTrace(const PresentWaitTrace&) = delete;
+    PresentWaitTrace& operator=(const PresentWaitTrace&) = delete;
+
+private:
+    const char* phase;
+    std::chrono::steady_clock::time_point begin{};
+};
 
 class Swapchain {
 public:

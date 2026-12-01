@@ -47,7 +47,8 @@ MirrorLineGuard::Recording MirrorLineGuard::Record(u64 begin, u64 end, bool line
         return recording;
     }
     std::scoped_lock lock{mutex};
-    if (disarm_pending) {
+    // Previously recorded line merges still need their traps.
+    if (disarm_pending && live.empty()) {
         disarm_pending = false;
         recording.disarm_all = true;
     }

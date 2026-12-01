@@ -20,16 +20,20 @@
 #include <iterator>
 #include <string>
 #include <memory>
+#include <optional>
 #include <random>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
+#include "common/alignment.h"
 #include "common/common_types.h"
 #include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
+#include "video_core/renderer_vulkan/nvn/nvn_bc_mip_batch.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/texture_cache/decode_bc.h"
@@ -174,6 +178,8 @@ struct GpuEncodeResult {
     std::vector<Rgba8Level> decoded; ///< per level, as a sampler reads the BC image
     double gpu_ms{};                 ///< staging copies, encodes and block copies, every level
     std::vector<u8> blocks;          ///< every level's blocks, when asked for (SmartEncode)
+    u64 specialized_dispatches{};
+    std::vector<u8> gpu_sampled;
 };
 
 /// How EncodeOnGpu encodes beyond the stand-in kind (the smart selection's stand-ins).
@@ -182,6 +188,11 @@ struct SmartEncode {
     bool refine{}; ///< refined BC1/BC3 colour endpoints
     std::span<const u32> spirv{}; ///< another build's bc_encoder.comp
     bool keep_blocks{};           ///< fill GpuEncodeResult::blocks
+    bool specialize_bc3{};        ///< select the fixed-mode encoder for unrefined BC3
+    bool direct_bc3{};
+    bool srgb_bc3{};
+    bool gpu_sample{};
+    bool typed_scratch{};
 };
 
 /// Runs `levels` through the recorder's BC upload sequence (Recorder::UploadBcFromStaging and
@@ -193,9 +204,12 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
                             const SmartEncode& smart = {}) {
     using namespace Vulkan;
     const bool bc7 = kind == AstcStandin::Bc7;
+    const bool direct_bc3 = smart.direct_bc3;
     const u32 block_bytes = kind == AstcStandin::Bc1 || kind == AstcStandin::Bc4 ? 8 : 16;
+    const VkFormat bc3_format = smart.srgb_bc3 ? VK_FORMAT_BC3_SRGB_BLOCK
+                                              : VK_FORMAT_BC3_UNORM_BLOCK;
     const VkFormat format = bc7                        ? VK_FORMAT_BC7_UNORM_BLOCK
-                            : kind == AstcStandin::Bc3 ? VK_FORMAT_BC3_UNORM_BLOCK
+                            : kind == AstcStandin::Bc3 ? bc3_format
                             : kind == AstcStandin::Bc4 ? VK_FORMAT_BC4_UNORM_BLOCK
                             : kind == AstcStandin::Bc5 ? VK_FORMAT_BC5_UNORM_BLOCK
                                                        : VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
@@ -215,13 +229,23 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
     };
     {
         MemoryAllocator allocator(device, vma);
-        const BcGpuEncoder encoder(device, bc7, smart.spirv);
+        const vk::Device& logical = device.GetLogical();
+        const BcGpuEncoder encoder(device, bc7, smart.spirv, smart.specialize_bc3);
+        std::optional<Bc3ImageEncoder> direct_encoder;
+        if (direct_bc3) {
+            REQUIRE(kind == AstcStandin::Bc3);
+            REQUIRE(layers == 1);
+            REQUIRE_FALSE(smart.refine);
+            direct_encoder.emplace(logical);
+        }
         u32 scratch_layers = 1;
         for (const BcChunk& chunk : SplitBcLayers(0, 0, layers, width, height)) {
             scratch_layers = (std::max)(scratch_layers, chunk.layers);
         }
         const std::shared_ptr<BcScratch> scratch =
-            MakeBcScratch(device, allocator, width, height, scratch_layers, bc7);
+            MakeBcScratch(device, allocator, width, height, scratch_layers, bc7,
+                          smart.typed_scratch ? VK_FORMAT_R8G8B8A8_UNORM
+                                              : BcGpuEncoder::SOURCE_FORMAT);
 
         u64 staging_size = 0;
         std::vector<u64> staging_offsets;
@@ -247,10 +271,11 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
         }
         staging.Flush();
 
-        vk::Image image = allocator.CreateImage(VkImageCreateInfo{
+        const VkImageCreateInfo bc_image_info{
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
+            .pNext = direct_bc3 ? &Bc3ImageEncoder::FORMAT_LIST : nullptr,
+            .flags = direct_bc3 ? Bc3ImageEncoder::FLAGS
+                                : VkImageCreateFlags{VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT},
             .imageType = VK_IMAGE_TYPE_2D,
             .format = format,
             .extent = {width, height, 1},
@@ -258,13 +283,19 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
             .arrayLayers = layers,
             .samples = VK_SAMPLE_COUNT_1_BIT,
             .tiling = VK_IMAGE_TILING_OPTIMAL,
-            .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                     VK_IMAGE_USAGE_SAMPLED_BIT,
+            .usage = Bc3ImageEncoder::SAMPLED_USAGE | (direct_bc3 ? VK_IMAGE_USAGE_STORAGE_BIT : 0),
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
             .queueFamilyIndexCount = 0,
             .pQueueFamilyIndices = nullptr,
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        });
+        };
+        vk::Image image = allocator.CreateImage(bc_image_info);
+        std::vector<vk::ImageView> block_views;
+        if (direct_bc3) {
+            for (u32 level = 0; level < level_count; ++level) {
+                block_views.push_back(Bc3ImageEncoder::CreateBlockView(logical, *image, level));
+            }
+        }
 
         u64 download_size = 0;
         std::vector<VkBufferImageCopy> regions;
@@ -292,8 +323,25 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
                 .pQueueFamilyIndices = nullptr,
             },
             MemoryUsage::Download);
+        vk::Image sampled;
+        vk::Buffer sampled_download;
+        if (smart.gpu_sample) {
+            VkImageCreateInfo sampled_info = bc_image_info;
+            sampled_info.pNext = nullptr;
+            sampled_info.flags = 0;
+            sampled_info.format = VK_FORMAT_R8G8B8A8_UNORM;
+            sampled_info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            sampled = allocator.CreateImage(sampled_info);
+            sampled_download = allocator.CreateBuffer(
+                VkBufferCreateInfo{
+                    .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                    .size = staging_size,
+                    .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                },
+                MemoryUsage::Download);
+        }
 
-        const vk::Device& logical = device.GetLogical();
         // Timing is only taken when the queue has timestamps; encoding and readback run anyway.
         const auto families = device.GetPhysical().GetQueueFamilyProperties();
         const u32 valid_bits = device.GetGraphicsFamily() < families.size()
@@ -330,17 +378,19 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
             .srcAccessMask = 0,
-            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = direct_bc3 ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT,
             .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = direct_bc3 ? VK_IMAGE_LAYOUT_GENERAL
+                                    : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = *image,
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0,
                                  VK_REMAINING_ARRAY_LAYERS},
         };
-        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                            to_dst);
+        const VkPipelineStageFlags encode_destination_stage =
+            direct_bc3 ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, encode_destination_stage, 0, to_dst);
         if (timing) {
             cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, 0);
         }
@@ -387,6 +437,11 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
                 };
                 cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
+                if (direct_bc3) {
+                    direct_encoder->Record(cmd, *scratch->view, *block_views[level],
+                                           chunk.width, chunk.height);
+                    continue;
+                }
                 const u64 blocks_size =
                     BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes);
                 if (bc7) {
@@ -424,13 +479,44 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
             cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, 1);
         }
         VkImageMemoryBarrier to_src = to_dst;
-        to_src.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        to_src.srcAccessMask = to_dst.dstAccessMask;
         to_src.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        to_src.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_src.oldLayout = to_dst.newLayout;
         to_src.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+        cmd.PipelineBarrier(encode_destination_stage, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                             to_src);
         cmd.CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *download, regions);
+        if (sampled) {
+            VkImageMemoryBarrier sample_barrier = to_dst;
+            sample_barrier.image = *sampled;
+            sample_barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            sample_barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, sample_barrier);
+            std::vector<VkImageBlit> blits;
+            for (u32 level = 0; level < level_count; ++level) {
+                auto& region = regions[level];
+                region.bufferOffset = staging_offsets[level];
+                const VkOffset3D edge{static_cast<s32>(region.imageExtent.width),
+                                      static_cast<s32>(region.imageExtent.height), 1};
+                blits.push_back({
+                    .srcSubresource = region.imageSubresource,
+                    .srcOffsets = {{}, edge},
+                    .dstSubresource = region.imageSubresource,
+                    .dstOffsets = {{}, edge},
+                });
+            }
+            cmd.BlitImage(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *sampled,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blits, VK_FILTER_NEAREST);
+            sample_barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            sample_barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            sample_barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            sample_barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, sample_barrier);
+            cmd.CopyImageToBuffer(*sampled, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *sampled_download,
+                                  regions);
+        }
         cmd.End();
         vk::Fence fence = logical.CreateFence({
             .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
@@ -450,6 +536,7 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
         };
         REQUIRE(device.GetGraphicsQueue().Submit(submit, *fence) == VK_SUCCESS);
         REQUIRE(fence.Wait() == VK_SUCCESS);
+        result.specialized_dispatches = encoder.SpecializedBc3Dispatches();
         if (timing) {
             std::array<u64, 2> ticks{};
             REQUIRE(logical.GetQueryResults(*queries, 0, 2, sizeof(ticks), ticks.data(),
@@ -467,6 +554,11 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
         if (smart.keep_blocks) {
             result.blocks.assign(download.Mapped().data(),
                                  download.Mapped().data() + download_size);
+        }
+        if (sampled_download) {
+            sampled_download.Invalidate();
+            result.gpu_sampled.assign(sampled_download.Mapped().data(),
+                                      sampled_download.Mapped().data() + staging_size);
         }
         if (decode) {
             const u8* blocks = download.Mapped().data();
@@ -746,6 +838,13 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
     if (!AstcGpuDecoder::Supported(device) || !BcGpuEncoder::Supported(device)) {
         SKIP("the device cannot run the GPU ASTC decoder and BC encoder");
     }
+    constexpr VkFormat scratch_format = VK_FORMAT_R8G8B8A8_UNORM;
+    if (!device.IsFormatSupported(scratch_format,
+                                  VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_TRANSFER_DST_BIT,
+                                  FormatType::Optimal)) {
+        SKIP("the device cannot use the encoder's RGBA8 scratch format");
+    }
 
     // ASTC 4x4 UNORM (NVN format 0x79), 2D array of sides that are not block multiples. One colour
     // per ASTC block: every 4x4 BC block is one colour too, which BC holds within its 565/8-bit
@@ -830,6 +929,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         });
     }
 
+    const bool reuse_view = GENERATE(false, true);
+    const bool check_grid = GENERATE(false, true);
+    CAPTURE(reuse_view, check_grid);
     for (const bool bc3 : {true, false}) {
         INFO((bc3 ? "BC3" : "BC1"));
         const u32 block_bytes = bc3 ? 16 : 8;
@@ -840,9 +942,16 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         {
             MemoryAllocator allocator(device, vma);
             const AstcGpuDecoder decoder(device);
+            std::optional<AstcGpuDecoder> bounded_decoder;
+            if (check_grid) {
+                bounded_decoder.emplace(device, true);
+            }
             const BcGpuEncoder encoder(device);
-            const std::shared_ptr<BcScratch> scratch =
-                MakeBcScratch(device, allocator, WIDTH, HEIGHT, LAYERS);
+            const std::array scratch{
+                MakeBcScratch(device, allocator, WIDTH, HEIGHT, LAYERS, false, scratch_format),
+                MakeBcScratch(device, allocator, WIDTH / 2, HEIGHT / 2, LAYERS, false,
+                              scratch_format),
+            };
 
             vk::Buffer input = allocator.CreateBuffer(
                 VkBufferCreateInfo{
@@ -897,7 +1006,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                     .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                     .pNext = nullptr,
                     .flags = 0,
-                    .size = download_size,
+                    .size = 2 * download_size,
                     .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                     .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                     .queueFamilyIndexCount = 0,
@@ -934,77 +1043,108 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0,
                                      VK_REMAINING_ARRAY_LAYERS},
             };
-            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                                to_dst);
-            std::vector<vk::ImageView> views;
-            // The recorder's sequence (Recorder::RecordBcUpload), one level per scratch fill.
-            for (u32 level = 0; level < LEVELS; ++level) {
-                const u32 width = (std::max)(WIDTH >> level, 1u);
-                const u32 height = (std::max)(HEIGHT >> level, 1u);
-                const VkMemoryBarrier reuse{
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-                    .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                };
-                const VkImageMemoryBarrier to_general{
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = 0,
-                    .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                    .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                    .image = *scratch->image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0,
-                                         VK_REMAINING_ARRAY_LAYERS},
-                };
-                cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, reuse, {}, to_general);
-                for (vk::ImageView& view :
-                     decoder.Record(cmd, *input, 0, guest.size(), *scratch->image,
-                                    std::span{&levels[level], 1})) {
-                    views.push_back(std::move(view));
-                }
-                const VkMemoryBarrier texels_written{
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-                    .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-                };
-                cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
-                encoder.Record(cmd, *scratch->view, width, height, LAYERS,
-                               bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1, false, *scratch->blocks,
-                               BcBlocksSize(width, height, LAYERS, block_bytes));
-                const VkMemoryBarrier blocks_written{
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-                    .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-                };
-                cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, blocks_written);
-                const VkBufferImageCopy region{
-                    .bufferOffset = 0,
-                    .bufferRowLength = (width + 3) / 4 * 4,
-                    .bufferImageHeight = (height + 3) / 4 * 4,
-                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, LAYERS},
-                    .imageOffset = {0, 0, 0},
-                    .imageExtent = {width, height, 1},
-                };
-                cmd.CopyBufferToImage(*scratch->blocks, *image,
-                                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-            }
+            const VkMemoryBarrier reuse{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            };
+            const VkMemoryBarrier texels_written{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            };
+            const VkMemoryBarrier blocks_written{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+            };
             VkImageMemoryBarrier to_src = to_dst;
             to_src.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             to_src.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
             to_src.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             to_src.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                                to_src);
-            cmd.CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *download, regions);
+            const auto mip_extent = [](u32 level) {
+                return VkExtent3D{(std::max)(WIDTH >> level, 1u), (std::max)(HEIGHT >> level, 1u),
+                                  1};
+            };
+            std::vector<vk::ImageView> views;
+            for (const u32 batch_size : {1u, 2u}) {
+                const auto& decode = batch_size == 2 && bounded_decoder ? *bounded_decoder
+                                                                        : decoder;
+                cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    0, to_dst);
+                for (u32 level = 0; level < LEVELS; level += batch_size) {
+                    std::array<VkImageMemoryBarrier, 2> to_general;
+                    for (u32 slot = 0; slot < batch_size; ++slot) {
+                        to_general[slot] = VkImageMemoryBarrier{
+                            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = 0,
+                            .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = *scratch[slot]->image,
+                            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0,
+                                                 VK_REMAINING_ARRAY_LAYERS},
+                        };
+                    }
+                    cmd.PipelineBarrier(
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                        reuse, {}, vk::Span<VkImageMemoryBarrier>{to_general.data(), batch_size});
+                    for (u32 slot = 0; slot < batch_size; ++slot) {
+                        const auto& mip = levels[level + slot];
+                        if (reuse_view) {
+                            decode.RecordIntoView(cmd, *input, 0, guest.size(),
+                                                  *scratch[slot]->view, mip);
+                        } else {
+                            for (vk::ImageView& view :
+                                 decode.Record(cmd, *input, 0, guest.size(), *scratch[slot]->image,
+                                               std::span{&mip, 1}, scratch[slot]->format)) {
+                                views.push_back(std::move(view));
+                            }
+                        }
+                    }
+                    cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
+                    for (u32 slot = 0; slot < batch_size; ++slot) {
+                        const auto extent = mip_extent(level + slot);
+                        encoder.Record(cmd, *scratch[slot]->view, extent.width, extent.height,
+                                       LAYERS, bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1, false,
+                                       *scratch[slot]->blocks,
+                                       BcBlocksSize(extent.width, extent.height, LAYERS,
+                                                    block_bytes));
+                    }
+                    cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, blocks_written);
+                    for (u32 slot = 0; slot < batch_size; ++slot) {
+                        const auto extent = mip_extent(level + slot);
+                        const VkBufferImageCopy region{
+                            .bufferOffset = 0,
+                            .bufferRowLength = (extent.width + 3) / 4 * 4,
+                            .bufferImageHeight = (extent.height + 3) / 4 * 4,
+                            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level + slot, 0, LAYERS},
+                            .imageOffset = {0, 0, 0},
+                            .imageExtent = extent,
+                        };
+                        cmd.CopyBufferToImage(*scratch[slot]->blocks, *image,
+                                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+                    }
+                }
+                cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    0, to_src);
+                cmd.CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *download,
+                                      regions);
+                to_dst.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                to_dst.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                for (auto& region : regions) {
+                    region.bufferOffset += download_size;
+                }
+            }
             cmd.End();
             vk::Fence fence = logical.CreateFence({
                 .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
@@ -1029,6 +1169,8 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             // The blocks as a sampler reads them, against the ASTC texels: 565 colour endpoints
             // (5 bits: within 5), BC3's 8-bit alpha (within 1), BC1's punch-through alpha.
             const u8* blocks = download.Mapped().data();
+            const auto bytes = static_cast<size_t>(download_size);
+            REQUIRE(std::equal(blocks, blocks + bytes, blocks + bytes));
             size_t wrong = 0;
             for (const Expected& texels : expected) {
                 const u64 size = BcBlocksSize(texels.width, texels.height, 1, block_bytes);
@@ -1433,6 +1575,893 @@ TEST_CASE("NVN smart BC: the classifier never claims fewer channels than the CPU
         for (const u32 count : classes) {
             CHECK(count >= 100);
         }
+    }
+}
+
+TEST_CASE("NVN small CPU ASTC decode produces the same bytes without row workers", "[nvn]") {
+    using Tegra::Texture::ASTC::DecodeExecution;
+    const u32 width = GENERATE(143u, 307u);
+    const u32 height = width - 8;
+    const u32 depth = width == 143 ? 2 : 1;
+    const size_t block_count = size_t{(width + 7) / 8} * ((height + 7) / 8) * depth;
+    std::vector<u8> blocks(block_count * 16);
+    std::mt19937 random(2203);
+    const u32 mode = FindPlainMode(8, 8);
+    REQUIRE(mode != 0);
+    for (size_t i = 0; i < block_count; ++i) {
+        const auto block = BlockWithMode(random, mode, static_cast<u32>(i % 16));
+        std::memcpy(blocks.data() + i * block.size(), block.data(), block.size());
+    }
+    std::vector<u8> baseline(size_t{width} * height * depth * 4);
+    std::vector<u8> inline_result(baseline.size());
+    Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, baseline);
+    Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, inline_result,
+                                    DecodeExecution::Inline);
+    CHECK(baseline == inline_result);
+}
+
+TEST_CASE("NVN small CPU ASTC reads native tiled blocks directly", "[nvn]") {
+    using namespace Tegra::Texture;
+    using ASTC::DecodeExecution;
+    const auto [bw, bh] = GENERATE((std::pair{4u, 4u}), (std::pair{8u, 8u}),
+                                   (std::pair{12u, 10u}));
+    const u32 tile_height = GENERATE(0u, 1u, 2u, 5u);
+    const bool tiny = GENERATE(false, true);
+    const u32 width = tiny ? 3 : 257;
+    const u32 height = tiny ? 1 : 271;
+    const u32 cols = Common::DivideUp(width, bw);
+    const u32 rows = Common::DivideUp(height, bh);
+    const size_t tiled_size = CalculateSize(true, 16, cols, rows, 1, tile_height, 0);
+    std::vector<u8> compressed(size_t{cols} * rows * 16);
+    std::vector<u8> tiled(tiled_size, 0x5a);
+    const u32 mode = FindPlainMode(bw, bh);
+    REQUIRE(mode != 0);
+    std::mt19937 random(8237);
+    for (u32 i = 0; i < cols * rows; ++i) {
+        const auto block = i % 3 == 0 ? RandomBlock(random, i / 3)
+                                      : BlockWithMode(random, mode, i % 16);
+        std::memcpy(compressed.data() + size_t{i} * 16, block.data(), block.size());
+    }
+    SwizzleTexture(tiled, compressed, 16, cols, rows, 1, tile_height, 0, 0, true);
+    std::vector<u8> expected(size_t{width} * height * 4);
+    ASTC::Decompress(compressed, width, height, 1, bw, bh, expected, DecodeExecution::Inline);
+    std::vector<u8> actual(expected.size(), 0x5a);
+    CHECK_FALSE(ASTC::DecompressNativeTiled2D(std::span{tiled}.first(tiled_size - 1), width,
+                                              height, bw, bh, tile_height, actual,
+                                              DecodeExecution::Inline));
+    CHECK(std::ranges::all_of(actual, [](u8 value) { return value == 0x5a; }));
+    REQUIRE(ASTC::DecompressNativeTiled2D(tiled, width, height, bw, bh, tile_height, actual,
+                                          DecodeExecution::Inline));
+    CHECK(actual == expected);
+    std::ranges::fill(actual, 0x5a);
+    const auto level = ASTC::NativeTiledLevel::Prepare(tiled, width, height, bw, bh,
+                                                     tile_height, actual);
+    REQUIRE(level);
+    CHECK(level->Columns() == cols);
+    CHECK(level->Rows() == rows);
+    const u32 split = rows / 2;
+    level->DecodeRows(split, rows);
+    CHECK(std::ranges::all_of(std::span{actual}.first(size_t{split} * bh * width * 4),
+                              [](u8 value) { return value == 0x5a; }));
+    level->DecodeRows(0, split);
+    CHECK(actual == expected);
+}
+
+TEST_CASE("NVN ASTC tile-row stripes and fixed 8x8 decode produce identical BC3 blocks", "[nvn]") {
+    using namespace Vulkan;
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const Device& device = *vulkan->device;
+    constexpr VkFormat scratch_format = VK_FORMAT_R8G8B8A8_UNORM;
+    if (!AstcGpuDecoder::Supported(device) || !BcGpuEncoder::Supported(device) ||
+        !device.IsFormatSupported(scratch_format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
+                                                     VK_FORMAT_FEATURE_TRANSFER_DST_BIT,
+                                  FormatType::Optimal)) {
+        SKIP("the device cannot run both ASTC paths");
+    }
+    const u32 width = GENERATE(257u, 513u, 1024u, 2307u);
+    const u32 height = width == 257 ? 705 : width == 513 ? 523 : width == 1024 ? 1023 : 2289;
+    const u32 columns = (width + 7) / 8;
+    const u32 rows = (height + 7) / 8;
+    const u32 tile_h = GENERATE(0u, 2u);
+    constexpr u32 tile_d = 0;
+    const size_t input_size = Tegra::Texture::CalculateSize(true, 16, columns, rows, 1, tile_h,
+                                                           tile_d);
+    const AstcGpuDecoder::Level level{
+        .columns = columns,
+        .rows = rows,
+        .layer_stride = static_cast<u32>(input_size),
+        .block_width = 8,
+        .block_height = 8,
+        .tile_height = tile_h,
+        .tile_depth = tile_d,
+    };
+    const u32 mode = FindPlainMode(8, 8);
+    REQUIRE(mode != 0);
+    std::mt19937 random(2419);
+    std::vector<u8> linear(size_t{columns} * rows * 16);
+    for (u32 i = 0; i < columns * rows; ++i) {
+        const u32 variant = i % 20;
+        std::array<u8, 16> encoded{};
+        if (variant < 16) {
+            encoded = BlockWithMode(random, mode, variant);
+        } else if (variant < 19) {
+            const auto sample = [&] { return static_cast<u16>(random()); };
+            encoded = VoidExtentBlock({sample(), sample(), sample(), sample()});
+            if (variant == 18) {
+                encoded[1] |= 0x02; // invalid for this decoder: HDR void extent
+            }
+        } else {
+            encoded = RandomBlock(random, i / 20);
+        }
+        std::memcpy(linear.data() + size_t{i} * 16, encoded.data(), encoded.size());
+    }
+
+    const u64 size = BcBlocksSize(width, height, 1, 16);
+    VmaAllocator vma = device.CreateThreadSafeAllocator();
+    SCOPE_EXIT {
+        vmaDestroyAllocator(vma);
+    };
+    MemoryAllocator allocator(device, vma);
+    const auto make_buffer = [&](u64 bytes, VkBufferUsageFlags usage, MemoryUsage memory) {
+        return allocator.CreateBuffer(VkBufferCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = bytes,
+            .usage = usage,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        }, memory);
+    };
+    vk::Buffer input =
+        make_buffer(input_size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::Upload);
+    Tegra::Texture::SwizzleTexture(input.Mapped(), linear, 16, columns, rows, 1, tile_h, tile_d,
+                                   0, true);
+    input.Flush();
+    const bool rgba_readback = device.IsNvidia() &&
+                               device.IsFormatSupported(scratch_format,
+                                                        VK_FORMAT_FEATURE_TRANSFER_SRC_BIT,
+                                                        FormatType::Optimal);
+    const auto scratch = MakeBcScratch(device, allocator, width, height, 1, false, scratch_format,
+                                       rgba_readback ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+    const AstcGpuDecoder decode(device, true);
+    const AstcGpuDecoder fixed_decode(device, true, true);
+    REQUIRE(fixed_decode.HasFixed8x8());
+    std::optional<AstcGpuDecoder> four_row_decode;
+    std::optional<AstcGpuDecoder> prepared_decode;
+    if (rgba_readback) {
+        using Kernel = AstcGpuDecoder::LargeBlockKernel;
+        four_row_decode.emplace(device, true, true, Kernel::FourRows);
+        REQUIRE(four_row_decode->HasFourRowWorkgroups());
+        prepared_decode.emplace(device, true, false, Kernel::PreparedFourRows);
+        REQUIRE(prepared_decode->HasFourRowWorkgroups());
+    }
+    const u64 variants = prepared_decode ? 5 : 3;
+    const BcGpuEncoder encoder(device);
+    const vk::Device& logical = device.GetLogical();
+    constexpr VkFormat bc3_format = VK_FORMAT_BC3_UNORM_BLOCK;
+    std::optional<Bc3ImageEncoder> direct_encoder;
+    vk::Image direct_image;
+    vk::ImageView direct_view;
+    if (Bc3ImageEncoder::ImageLimits(device, bc3_format)) {
+        direct_encoder.emplace(logical);
+        direct_image = allocator.CreateImage({
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .pNext = &Bc3ImageEncoder::FORMAT_LIST,
+            .flags = Bc3ImageEncoder::FLAGS,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = bc3_format,
+            .extent = {width, height, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = Bc3ImageEncoder::SAMPLED_USAGE | VK_IMAGE_USAGE_STORAGE_BIT,
+        });
+        direct_view = Bc3ImageEncoder::CreateBlockView(logical, *direct_image, 0);
+    }
+    const u64 direct_offset = size * 2 * variants;
+    const u64 raw_offset = direct_offset + (direct_view ? size : 0);
+    const u64 raw_length = u64{width} * height * 4;
+    vk::Buffer download = make_buffer(raw_offset + (prepared_decode ? 2 * raw_length : 0),
+                                      VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    const vk::CommandPool pool = logical.CreateCommandPool({
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .queueFamilyIndex = device.GetGraphicsFamily(),
+    });
+    const vk::CommandBuffers commands = pool.Allocate(1);
+    const VkCommandBuffer raw = commands[0];
+    const vk::CommandBuffer cmd{raw, device.GetDispatchLoader()};
+    cmd.Begin({
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    });
+    const VkImageMemoryBarrier to_general{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = *scratch->image,
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+    };
+    const VkMemoryBarrier texels_written{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+    };
+    const VkMemoryBarrier blocks_written{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+    };
+    const auto copy = [&](u64 offset, u64 bytes) {
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            0, blocks_written);
+        const VkBufferCopy region{.dstOffset = offset, .size = bytes};
+        cmd.CopyBuffer(*scratch->blocks, *download, region);
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            0, {}, {}, {});
+    };
+    cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        0, to_general);
+    const auto encode_texels = [&](u32 part_height, bool refine) {
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
+        encoder.Record(cmd, *scratch->view, width, part_height, 1, BcBlocks::Bc3, refine,
+                       *scratch->blocks, BcBlocksSize(width, part_height, 1, 16));
+    };
+    const auto encode = [&](const AstcGpuDecoder& decoder, const AstcGpuDecoder::Level& part,
+                            u32 part_height, bool refine) {
+        decoder.RecordIntoView(cmd, *input, 0, input_size, *scratch->view, part);
+        encode_texels(part_height, refine);
+    };
+    const u32 tile_height = level.BlockRowsPerTile() * level.block_height;
+    const auto stripes = SplitBcTileRows(0, width, height, tile_height, u64{width} * tile_height * 4);
+    REQUIRE(stripes.size() > 1);
+    const auto stripe_level = [&](const BcChunk& chunk) {
+        AstcGpuDecoder::Level part = level;
+        part.offset = u64{chunk.y / tile_height} * level.TileRowBytes();
+        part.rows = (chunk.height + 7) / 8;
+        REQUIRE(part.offset % decode.OffsetAlignment() == 0);
+        return part;
+    };
+    std::array<std::vector<vk::ImageView>, 2> four_row_views;
+    for (const bool refine : {false, true}) {
+        const u64 offset = refine ? size * variants : 0;
+        encode(decode, level, height, refine);
+        copy(offset, size);
+        encode(fixed_decode, level, height, refine);
+        copy(offset + size, size);
+        for (const BcChunk& chunk : stripes) {
+            encode(fixed_decode, stripe_level(chunk), chunk.height, refine);
+            const u64 row_bytes = u64{(width + 3) / 4} * 16;
+            copy(offset + size * 2 + u64{chunk.y / 4} * row_bytes,
+                 BcBlocksSize(width, chunk.height, 1, 16));
+        }
+        if (four_row_decode) {
+            four_row_views[static_cast<size_t>(refine)] = four_row_decode->Record(
+                cmd, *input, 0, input_size, *scratch->image, std::span{&level, 1}, scratch_format);
+            encode_texels(height, refine);
+            copy(offset + size * 3, size);
+            encode(*prepared_decode, level, height, refine);
+            copy(offset + size * 4, size);
+        }
+    }
+    if (direct_view) {
+        VkImageMemoryBarrier direct_layout = to_general;
+        direct_layout.image = *direct_image;
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            0, direct_layout);
+        const VkMemoryBarrier reuse{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+        };
+        for (const BcChunk& chunk : stripes) {
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                0, reuse);
+            fixed_decode.RecordIntoView(cmd, *input, 0, input_size, *scratch->view,
+                                        stripe_level(chunk));
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
+            direct_encoder->Record(cmd, *scratch->view, *direct_view, chunk.width, chunk.height,
+                                   chunk.y / 4);
+        }
+        direct_layout.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        direct_layout.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        direct_layout.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        direct_layout.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            0, direct_layout);
+        const VkBufferImageCopy readback{
+            .bufferOffset = direct_offset,
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .imageExtent = {width, height, 1},
+        };
+        cmd.CopyImageToBuffer(*direct_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *download,
+                              readback);
+    }
+    constexpr u32 TIMING_TRIALS = 10;
+    constexpr u32 TIMING_VARIANTS = 3;
+    const u32 valid_bits =
+        device.GetPhysical().GetQueueFamilyProperties()[device.GetGraphicsFamily()].timestampValidBits;
+    vk::QueryPool queries;
+    if (prepared_decode) {
+        const VkMemoryBarrier reuse{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+        };
+        const std::array<const AstcGpuDecoder*, 2> decoders{&fixed_decode, &*prepared_decode};
+        for (size_t variant = 0; variant < decoders.size(); ++variant) {
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                0, reuse);
+            decoders[variant]->RecordIntoView(cmd, *input, 0, input_size, *scratch->view, level);
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, blocks_written);
+            const VkBufferImageCopy region{
+                .bufferOffset = raw_offset + variant * raw_length,
+                .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                .imageExtent = {width, height, 1},
+            };
+            cmd.CopyImageToBuffer(*scratch->image, VK_IMAGE_LAYOUT_GENERAL, *download, region);
+        }
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                            0, reuse);
+    }
+    if (prepared_decode && four_row_decode->FourRowDispatches() != 0 && valid_bits != 0 &&
+        std::getenv("EDEN_TEST_ASTC_WORKGROUP_TIMING")) {
+        queries = logical.CreateQueryPool({.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                          .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                                          .queryCount = 2 * TIMING_VARIANTS * TIMING_TRIALS});
+        cmd.ResetQueryPool(*queries, 0, 2 * TIMING_VARIANTS * TIMING_TRIALS);
+        const VkMemoryBarrier reuse{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        };
+        const std::array<const AstcGpuDecoder*, TIMING_VARIANTS> decoders{
+            &fixed_decode, &*four_row_decode, &*prepared_decode};
+        for (u32 trial = 0; trial < TIMING_TRIALS; ++trial) {
+            for (u32 order = 0; order < TIMING_VARIANTS; ++order) {
+                const u32 variant = (trial + order) % TIMING_VARIANTS;
+                const u32 query = (trial * TIMING_VARIANTS + variant) * 2;
+                cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, reuse);
+                cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, query);
+                decoders[variant]->RecordIntoView(cmd, *input, 0, input_size, *scratch->view, level);
+                cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, query + 1);
+            }
+        }
+    }
+    cmd.End();
+    const vk::Fence fence = logical.CreateFence({.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
+    const VkSubmitInfo submit{
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &raw,
+    };
+    REQUIRE(device.GetGraphicsQueue().Submit(submit, *fence) == VK_SUCCESS);
+    REQUIRE(fence.Wait() == VK_SUCCESS);
+    if (queries) {
+        std::array<u64, 2 * TIMING_VARIANTS * TIMING_TRIALS> ticks{};
+        REQUIRE(logical.GetQueryResults(*queries, 0, static_cast<u32>(ticks.size()), sizeof(ticks),
+                                        ticks.data(), sizeof(u64), VK_QUERY_RESULT_64_BIT) ==
+                VK_SUCCESS);
+        const u64 mask = valid_bits >= 64 ? ~u64{0} : (u64{1} << valid_bits) - 1;
+        const auto median = [&](u32 variant) {
+            std::array<u64, TIMING_TRIALS - 2> durations{};
+            for (u32 trial = 2; trial < TIMING_TRIALS; ++trial) {
+                const u32 index = (trial * TIMING_VARIANTS + variant) * 2;
+                durations[trial - 2] = (ticks[index + 1] - ticks[index]) & mask;
+            }
+            std::ranges::sort(durations);
+            return static_cast<double>(durations[durations.size() / 2]) *
+                   device.GetPhysical().GetProperties().limits.timestampPeriod / 1000.0;
+        };
+        WARN(fmt::format("ASTC decode {}x{}, tile_h {}: 8x8 {:.2f} us, 8x4 {:.2f} us, "
+                         "prepared 8x4 {:.2f} us",
+                         width, height, tile_h, median(0), median(1), median(2)));
+    }
+    download.Invalidate();
+    const u8* mapped = download.Mapped().data();
+    for (const bool refine : {false, true}) {
+        const u8* expected = mapped + (refine ? size * variants : 0);
+        CAPTURE(width, height, tile_h, refine);
+        CHECK(std::equal(expected, expected + size, expected + size));
+        CHECK(std::equal(expected, expected + size, expected + size * 2));
+        if (four_row_decode) {
+            CHECK(std::equal(expected, expected + size, expected + size * 3));
+            CHECK(std::equal(expected, expected + size, expected + size * 4));
+        }
+    }
+    if (four_row_decode) {
+        const bool uses_large_kernel = u64{columns} * rows >= 4096;
+        CHECK(four_row_decode->FourRowDispatches() ==
+              (uses_large_kernel ? (queries ? TIMING_TRIALS + 2 : 2) : 0));
+        CHECK(prepared_decode->FourRowDispatches() ==
+              (uses_large_kernel ? (queries ? TIMING_TRIALS + 3 : 3) : 0));
+        CHECK(std::equal(mapped + raw_offset, mapped + raw_offset + raw_length,
+                         mapped + raw_offset + raw_length));
+    }
+    if (direct_view) {
+        CHECK(std::equal(mapped, mapped + size, mapped + direct_offset));
+    }
+}
+
+TEST_CASE("NVN packed ASTC mip dispatch matches grouped BC3 uploads", "[nvn]") {
+    using namespace Vulkan;
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const Device& device = *vulkan->device;
+    constexpr VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+    if (!AstcGpuDecoder::Supported(device) || !BcGpuEncoder::Supported(device) ||
+        !device.IsFormatSupported(format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
+                                             VK_FORMAT_FEATURE_TRANSFER_DST_BIT,
+                                  FormatType::Optimal)) {
+        SKIP("the device cannot run the ASTC and BC paths");
+    }
+    const auto& logical = device.GetLogical();
+    const AstcGpuDecoder decoder(device, true);
+    const BcGpuEncoder encoder(device);
+    struct Batch {
+        bool wide;
+        u32 jobs;
+        bool atlas{};
+        bool rgba{};
+        bool large{};
+        bool fast{};
+        bool prepare_packed{};
+    };
+    const Batch batch =
+        GENERATE(Batch{false, 1}, Batch{false, 2}, Batch{false, 4}, Batch{true, 1}, Batch{true, 2},
+                 Batch{true, 3}, Batch{true, 4}, Batch{true, 5}, Batch{true, 6}, Batch{true, 7},
+                 Batch{true, 8}, Batch{true, 15, true}, Batch{true, 32, true},
+                 Batch{true, 15, true, true}, Batch{true, 32, true, true},
+                 Batch{true, 24, true, false, true}, Batch{true, 15, true, false, false, true},
+                 Batch{true, 24, true, false, true, true},
+                 (Batch{.wide = false, .jobs = 4, .prepare_packed = true}),
+                 (Batch{.wide = true, .jobs = 8, .prepare_packed = true}));
+    const bool check_decoded_bytes = batch.fast || batch.prepare_packed;
+    if (check_decoded_bytes &&
+        !device.IsFormatSupported(format, VK_FORMAT_FEATURE_TRANSFER_SRC_BIT, FormatType::Optimal)) {
+        SKIP("the prepared ASTC comparison requires RGBA readback");
+    }
+    std::optional<AstcBcMipBatch> packed;
+    std::optional<AstcBcMipBatch> control_packed;
+    std::optional<AstcBcAtlas> atlas;
+    std::optional<AstcBcAtlas> control_atlas;
+    if (batch.atlas) {
+        if (device.MaxPushDescriptors() < 3) {
+            SKIP("the atlas requires three push descriptors");
+        }
+        atlas.emplace(device, batch.fast);
+        if (batch.fast) {
+            control_atlas.emplace(device);
+        }
+    } else {
+        packed.emplace(device, batch.wide, batch.prepare_packed);
+        if (batch.prepare_packed) {
+            control_packed.emplace(device, batch.wide);
+        }
+    }
+    const u32 shape = GENERATE(614u, 1024u);
+    const u32 width = batch.large ? shape * 2 : shape;
+    const u32 height = width - 5;
+    const bool refine = GENERATE(false, true);
+    const u32 count = batch.jobs;
+    const u64 input_offset = decoder.OffsetAlignment() * 3;
+    std::vector<AstcBcMipBatch::Mip> mips;
+    std::vector<VkExtent2D> dimensions;
+    std::vector<size_t> input_sizes;
+    size_t input_size = 0;
+    for (u32 i = 0; i < count; ++i) {
+        // The last job can belong to a different texture.
+        const u32 scale = batch.atlas ? (i < 2 ? 0u : 2 + i % 4) : (i == 3 ? 1u : i);
+        const bool single_texel = batch.wide && count > 4 && i + 1 == count;
+        const u32 w = single_texel ? 1 : (width - (batch.atlas ? i % 7 : 0)) >> scale;
+        const u32 h = single_texel ? 1 : (height - (batch.atlas ? i % 9 : 0)) >> scale;
+        const u32 columns = Common::DivideUp(w, 8u);
+        const u32 rows = Common::DivideUp(h, 8u);
+        const u32 tile_height = 2 - (std::min)(i, 2u);
+        input_size = Common::AlignUp(input_size, decoder.OffsetAlignment());
+        const size_t size = batch.rgba ? size_t{w} * h * 4
+                                      : Tegra::Texture::CalculateSize(true, 16, columns, rows, 1,
+                                                                      tile_height, 0);
+        mips.push_back({
+            .source = {.columns = columns, .rows = rows, .offset = input_size,
+                       .layer_stride = static_cast<u32>(size), .block_width = 8,
+                       .block_height = 8, .tile_height = tile_height},
+            .width = w,
+            .height = h,
+        });
+        input_sizes.push_back(size);
+        dimensions.push_back({w, h});
+        input_size += size;
+    }
+    const auto plan = packed ? packed->Prepare(mips, input_offset, input_size) : std::nullopt;
+    const auto atlas_plan = !atlas      ? std::nullopt
+                            : batch.rgba ? atlas->PrepareRgba(dimensions)
+                                         : atlas->Prepare(mips, input_offset, input_size, batch.large);
+    const auto control_plan = control_atlas
+                                  ? control_atlas->Prepare(mips, input_offset, input_size, batch.large)
+                                  : std::nullopt;
+    if (control_atlas) {
+        REQUIRE(control_plan);
+        REQUIRE(atlas_plan);
+        REQUIRE(control_plan->output_size == atlas_plan->output_size);
+    }
+    if (atlas) {
+        REQUIRE(atlas_plan);
+        if (!batch.rgba) {
+            CHECK_FALSE(atlas->Prepare(mips, input_offset, input_size - 1, batch.large));
+            CHECK_FALSE(atlas->Prepare(mips, input_offset + 1, input_size, batch.large));
+        }
+        size_t layer = 0;
+        for (size_t index = 0; index < count; ++index) {
+            layer = (std::max)(layer, size_t{atlas_plan->ScratchLayer(index)});
+        }
+        CHECK((layer != 0 || (batch.large && width < AstcBcAtlas::LARGE_SIDE)));
+    } else {
+        REQUIRE(plan);
+        CHECK_FALSE(packed->Prepare(mips, input_offset, input_size - 1));
+        CHECK_FALSE(packed->Prepare(mips, input_offset + 1, input_size));
+    }
+    const u64 output_size = atlas_plan ? atlas_plan->output_size : plan->output_size;
+    const auto output_offset = [&](size_t index) {
+        return atlas_plan ? atlas_plan->OutputOffset(index) : plan->OutputOffset(index);
+    };
+
+    VmaAllocator vma = device.CreateThreadSafeAllocator();
+    SCOPE_EXIT { vmaDestroyAllocator(vma); };
+    MemoryAllocator allocator(device, vma);
+    const auto make_buffer = [&](u64 bytes, VkBufferUsageFlags usage, MemoryUsage memory) {
+        return allocator.CreateBuffer({
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = bytes,
+            .usage = usage,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        }, memory);
+    };
+    const u64 table_offset = Common::AlignUp(input_offset + input_size, decoder.OffsetAlignment());
+    const u64 control_table_offset = atlas_plan
+        ? Common::AlignUp(table_offset + atlas_plan->JobBytes(), decoder.OffsetAlignment())
+        : 0;
+    const u64 input_allocation = control_plan ? control_table_offset + control_plan->JobBytes()
+                                 : atlas_plan ? table_offset + atlas_plan->JobBytes()
+                                              : input_offset + input_size;
+    auto input = make_buffer(input_allocation, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                             MemoryUsage::Upload);
+    auto download = make_buffer(output_size * 2, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                MemoryUsage::Download);
+    const u32 mode = FindPlainMode(8, 8);
+    REQUIRE(mode != 0);
+    std::mt19937 random(4261);
+    std::vector<std::shared_ptr<BcScratch>> baseline;
+    for (size_t i = 0; i < mips.size(); ++i) {
+        const auto& [layout, w, h] = mips[i];
+        std::vector<u8> linear(size_t{layout.columns} * layout.rows * 16);
+        for (size_t offset = 0; offset < linear.size(); offset += 16) {
+            const u32 block_index = static_cast<u32>(offset / 16);
+            const auto block = (batch.fast || batch.prepare_packed) && block_index % 4 == 0
+                                   ? RandomBlock(random, block_index / 4)
+                                   : BlockWithMode(random, mode, block_index % 16);
+            std::memcpy(linear.data() + offset, block.data(), block.size());
+        }
+        auto output = input.Mapped().subspan(input_offset + layout.offset, input_sizes[i]);
+        if (batch.rgba) {
+            using Tegra::Texture::ASTC::DecodeExecution;
+            Tegra::Texture::ASTC::Decompress(linear, w, h, 1, 8, 8, output,
+                                            DecodeExecution::Inline);
+        } else {
+            Tegra::Texture::SwizzleTexture(output, linear, 16, layout.columns, layout.rows, 1,
+                                           layout.tile_height, 0, 0, true);
+        }
+        if (!control_atlas && !control_packed) {
+            baseline.push_back(MakeBcScratch(device, allocator, Common::AlignUp(w, 8u),
+                                             Common::AlignUp(h, 8u), 1, false, format));
+        }
+    }
+    VkDescriptorBufferInfo atlas_table{};
+    VkDescriptorBufferInfo control_table{};
+    if (atlas_plan) {
+        std::memcpy(input.Mapped().data() + table_offset, atlas_plan->jobs.data(),
+                    atlas_plan->JobBytes());
+        atlas_table = {*input, table_offset, atlas_plan->JobBytes()};
+    }
+    if (control_plan) {
+        std::memcpy(input.Mapped().data() + control_table_offset, control_plan->jobs.data(),
+                    control_plan->JobBytes());
+        control_table = {*input, control_table_offset, control_plan->JobBytes()};
+        for (size_t i = 0; i < mips.size(); ++i) {
+            CHECK(control_plan->OutputOffset(i) == atlas_plan->OutputOffset(i));
+        }
+    }
+    input.Flush();
+    const u32 atlas_side = batch.large ? AstcBcAtlas::LARGE_SIDE : BC_MIP_BATCH_SIDE;
+    const u32 atlas_layers = batch.large ? AstcBcAtlas::LARGE_LAYERS : AstcBcAtlas::LAYERS;
+    const auto merged = MakeBcScratch(device, allocator,
+                                      batch.atlas ? atlas_side : Common::AlignUp(width, 8u),
+                                      batch.atlas ? atlas_side : Common::AlignUp(height, 8u),
+                                      batch.atlas ? atlas_layers : count, false, format,
+                                      check_decoded_bytes ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+    const auto pool = logical.CreateCommandPool({
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .queueFamilyIndex = device.GetGraphicsFamily(),
+    });
+    const auto buffers = pool.Allocate(1);
+    const VkCommandBuffer raw = buffers[0];
+    const vk::CommandBuffer cmd{raw, device.GetDispatchLoader()};
+    cmd.Begin({.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+               .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT});
+    const VkPipelineStageFlags fill_stage = batch.rgba ? VK_PIPELINE_STAGE_TRANSFER_BIT
+                                                       : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    const VkAccessFlags fill_access = batch.rgba ? VK_ACCESS_TRANSFER_WRITE_BIT
+                                                  : VK_ACCESS_SHADER_WRITE_BIT;
+    const auto transition = [&](const BcScratch& scratch) {
+        const VkImageMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .dstAccessMask = fill_access,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = *scratch.image,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, scratch.layers},
+        };
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, fill_stage, 0, barrier);
+    };
+    for (const auto& scratch : baseline) {
+        transition(*scratch);
+    }
+    transition(*merged);
+    const auto barrier = [&](VkAccessFlags dst, VkPipelineStageFlags stage,
+                             bool after_fill = false) {
+        const VkMemoryBarrier memory{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                     .srcAccessMask = after_fill ? fill_access
+                                                                : VkAccessFlags{VK_ACCESS_SHADER_WRITE_BIT},
+                                     .dstAccessMask = dst};
+        cmd.PipelineBarrier(after_fill ? fill_stage
+                                       : VkPipelineStageFlags{VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT},
+                            stage, 0, memory);
+    };
+    const auto rgba_region = [&](size_t i, bool atlas_destination) {
+        const auto& mip = mips[i];
+        return VkBufferImageCopy{
+            .bufferOffset = input_offset + mip.source.offset,
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0,
+                                 atlas_destination ? atlas_plan->ScratchLayer(i) : 0, 1},
+            .imageOffset = atlas_destination ? atlas_plan->ScratchOffset(i) : VkOffset3D{},
+            .imageExtent = {mip.width, mip.height, 1},
+        };
+    };
+    const auto record_baseline = [&] {
+        for (size_t i = 0; i < mips.size(); ++i) {
+            if (batch.rgba) {
+                cmd.CopyBufferToImage(*input, *baseline[i]->image, VK_IMAGE_LAYOUT_GENERAL,
+                                      rgba_region(i, false));
+            } else {
+                decoder.RecordIntoView(cmd, *input, input_offset, input_size, *baseline[i]->view,
+                                       mips[i].source);
+            }
+        }
+        barrier(VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
+        for (size_t i = 0; i < mips.size(); ++i) {
+            const auto& mip = mips[i];
+            encoder.Record(cmd, *baseline[i]->view, mip.width, mip.height, 1, BcBlocks::Bc3,
+                           refine, *baseline[i]->blocks, BcBlocksSize(mip.width, mip.height, 1, 16));
+        }
+        barrier(VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        for (size_t i = 0; i < mips.size(); ++i) {
+            const auto& mip = mips[i];
+            const VkBufferCopy copy{.dstOffset = output_offset(i),
+                                    .size = BcBlocksSize(mip.width, mip.height, 1, 16)};
+            cmd.CopyBuffer(*baseline[i]->blocks, *download, copy);
+        }
+    };
+    const auto record_packed_group = [&](const AstcBcMipBatch& pipeline,
+                                         const AstcBcMipBatch::Plan& group,
+                                         const BcScratch& scratch, u64 destination) {
+        pipeline.Decode(cmd, group, *input, input_offset, *scratch.view);
+        barrier(VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        pipeline.Encode(cmd, group, scratch, refine);
+        barrier(VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        const VkBufferCopy copy{.dstOffset = destination, .size = group.output_size};
+        cmd.CopyBuffer(*scratch.blocks, *download, copy);
+    };
+    const auto record_atlas = [&](const AstcBcAtlas& pipeline, const AstcBcAtlas::Plan& group,
+                                  VkDescriptorBufferInfo table, u64 destination) {
+        if (batch.rgba) {
+            std::array<VkBufferImageCopy, AstcBcAtlas::MAX_JOBS> regions;
+            for (size_t i = 0; i < mips.size(); ++i) {
+                regions[i] = rgba_region(i, true);
+            }
+            cmd.CopyBufferToImage(*input, *merged->image, VK_IMAGE_LAYOUT_GENERAL,
+                                  vk::Span<VkBufferImageCopy>{regions.data(), mips.size()});
+        } else {
+            pipeline.Decode(cmd, group, *input, input_offset, table, *merged->view);
+        }
+        barrier(VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
+        pipeline.Encode(cmd, group, table, *merged, refine);
+        barrier(VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        const VkBufferCopy copy{.dstOffset = destination, .size = output_size};
+        cmd.CopyBuffer(*merged->blocks, *download, copy);
+    };
+    const auto families = device.GetPhysical().GetQueueFamilyProperties();
+    const u32 valid_bits = families[device.GetGraphicsFamily()].timestampValidBits;
+    constexpr u32 trials = 12;
+    vk::QueryPool queries;
+    std::optional<AstcBcMipBatch> regular;
+    std::vector<AstcBcMipBatch::Plan> regular_plans;
+    std::shared_ptr<BcScratch> regular_scratch;
+    if (std::getenv("EDEN_NX2_NVN_TIME_PACKED_MIPS") && valid_bits != 0) {
+        queries = logical.CreateQueryPool({.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                          .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                                          .queryCount = 4 * trials});
+        cmd.ResetQueryPool(*queries, 0, 4 * trials);
+        if (count > BC_MIP_BATCH_MAX && !batch.rgba && !batch.large && !control_atlas &&
+            !control_packed) {
+            // Compare to the same input split into the preceding path's group size.
+            regular.emplace(device, batch.atlas);
+            const size_t group_size = batch.atlas ? AstcBcMipBatch::WIDE_JOB_COUNT : BC_MIP_BATCH_MAX;
+            for (size_t i = 0; i < mips.size(); i += group_size) {
+                const auto group = std::span{mips}.subspan(i, (std::min)(group_size, mips.size() - i));
+                const auto prepared = regular->Prepare(group, input_offset, input_size);
+                REQUIRE(prepared);
+                regular_plans.push_back(*prepared);
+            }
+            regular_scratch = MakeBcScratch(device, allocator, Common::AlignUp(width, 8u),
+                                           Common::AlignUp(height, 8u),
+                                           static_cast<u32>(group_size), false, format);
+            transition(*regular_scratch);
+        }
+    }
+    const VkMemoryBarrier reuse{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+    };
+    using Clock = std::chrono::steady_clock;
+    std::array<std::array<double, trials>, 2> record_us{};
+    for (u32 trial = 0; trial < (queries ? trials : 1u); ++trial) {
+        for (u32 order = 0; order < 2; ++order) {
+            const u32 variant = (trial + order) % 2;
+            const u32 index = trial * 4 + variant * 2;
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, reuse);
+            if (queries) {
+                cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, index);
+            }
+            const auto record_start = queries ? Clock::now() : Clock::time_point{};
+            if (variant == 0 && control_atlas) {
+                record_atlas(*control_atlas, *control_plan, control_table, 0);
+            } else if (variant == 0 && control_packed) {
+                record_packed_group(*control_packed, *plan, *merged, 0);
+            } else if (variant == 0 && regular) {
+                u64 offset = 0;
+                for (const auto& group : regular_plans) {
+                    if (offset != 0) {
+                        cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, reuse);
+                    }
+                    record_packed_group(*regular, group, *regular_scratch, offset);
+                    offset += group.output_size;
+                }
+            } else if (variant == 0) {
+                record_baseline();
+            } else if (atlas_plan) {
+                record_atlas(*atlas, *atlas_plan, atlas_table, output_size);
+            } else {
+                record_packed_group(*packed, *plan, *merged, output_size);
+            }
+            if (queries) {
+                record_us[variant][trial] =
+                    std::chrono::duration<double, std::micro>(Clock::now() - record_start).count();
+                cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, index + 1);
+            }
+        }
+    }
+    std::optional<vk::Buffer> decoded;
+    u64 decoded_size = 0;
+    if (check_decoded_bytes) {
+        std::vector<VkBufferImageCopy> regions;
+        for (size_t i = 0; i < mips.size(); ++i) {
+            const auto& mip = mips[i];
+            const u32 layer = atlas_plan ? atlas_plan->ScratchLayer(i) : static_cast<u32>(i);
+            const VkOffset3D origin = atlas_plan ? atlas_plan->ScratchOffset(i) : VkOffset3D{};
+            if (atlas_plan) {
+                const VkOffset3D control_origin = control_plan->ScratchOffset(i);
+                REQUIRE(layer == control_plan->ScratchLayer(i));
+                REQUIRE(origin.x == control_origin.x);
+                REQUIRE(origin.y == control_origin.y);
+            }
+            regions.push_back({
+                .bufferOffset = decoded_size,
+                .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1},
+                .imageOffset = origin,
+                .imageExtent = {mip.width, mip.height, 1},
+            });
+            decoded_size += u64{mip.width} * mip.height * 4;
+        }
+        decoded.emplace(make_buffer(decoded_size * 2, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    MemoryUsage::Download));
+        const auto read_decoded = [&](bool prepared) {
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, reuse);
+            if (atlas_plan) {
+                const auto& pipeline = prepared ? *atlas : *control_atlas;
+                const auto& group = prepared ? *atlas_plan : *control_plan;
+                const auto& table = prepared ? atlas_table : control_table;
+                pipeline.Decode(cmd, group, *input, input_offset, table, *merged->view);
+            } else {
+                const auto& pipeline = prepared ? *packed : *control_packed;
+                pipeline.Decode(cmd, *plan, *input, input_offset, *merged->view);
+            }
+            barrier(VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, true);
+            cmd.CopyImageToBuffer(*merged->image, VK_IMAGE_LAYOUT_GENERAL, **decoded, regions);
+        };
+        read_decoded(false);
+        for (auto& region : regions) {
+            region.bufferOffset += decoded_size;
+        }
+        read_decoded(true);
+    }
+    cmd.End();
+    const auto fence = logical.CreateFence({.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
+    const VkSubmitInfo submit{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                              .commandBufferCount = 1, .pCommandBuffers = &raw};
+    REQUIRE(device.GetGraphicsQueue().Submit(submit, *fence) == VK_SUCCESS);
+    REQUIRE(fence.Wait() == VK_SUCCESS);
+    if (queries) {
+        std::array<u64, 4 * trials> ticks{};
+        REQUIRE(logical.GetQueryResults(*queries, 0, 4 * trials, sizeof(ticks), ticks.data(),
+                                        sizeof(u64), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS);
+        const u64 mask = valid_bits >= 64 ? ~u64{0} : (u64{1} << valid_bits) - 1;
+        const double us_per_tick = device.GetPhysical().GetProperties().limits.timestampPeriod / 1000.0;
+        const auto median = [&](u32 variant) {
+            std::array<u64, trials - 2> times{};
+            for (u32 trial = 2; trial < trials; ++trial) {
+                const u32 index = trial * 4 + variant * 2;
+                times[trial - 2] = (ticks[index + 1] - ticks[index]) & mask;
+            }
+            std::ranges::sort(times);
+            return static_cast<double>(times[times.size() / 2]) * us_per_tick;
+        };
+        const char* const baseline_label = control_atlas ? "baseline atlas"
+            : control_packed ? "baseline packed" : regular ? "split packed" : "grouped";
+        const char* const candidate_label = batch.prepare_packed ? "prepared packed"
+            : batch.fast ? "fast atlas" : batch.rgba ? "RGBA atlas"
+            : batch.large ? "large atlas" : batch.atlas ? "atlas"
+            : batch.wide ? "wide packed" : "packed";
+        WARN(fmt::format("ASTC mip dispatch: {}x{}, {} mips, refine {}: {} {:.2f} us, "
+                         "{} {:.2f} us", width, height, count, refine,
+                         baseline_label, median(0), candidate_label, median(1)));
+        const auto median_record_us = [&](u32 variant) {
+            auto samples = std::span{record_us[variant]}.subspan(2);
+            std::ranges::sort(samples);
+            return samples[samples.size() / 2];
+        };
+        if (regular || batch.rgba || batch.large || control_atlas || control_packed) {
+            WARN(fmt::format("ASTC mip recording: {}x{}, {} mips, refine {}: {} {:.2f} "
+                             "us, {} {:.2f} us", width, height, count, refine,
+                             batch.rgba ? "separate RGBA copies and encodes"
+                             : control_atlas || control_packed || regular ? baseline_label
+                                                                        : "individual texture jobs",
+                             median_record_us(0), candidate_label, median_record_us(1)));
+        }
+    }
+    download.Invalidate();
+    const auto output = download.Mapped();
+    CHECK(std::ranges::equal(output.first(output_size), output.subspan(output_size, output_size)));
+    if (decoded) {
+        decoded->Invalidate();
+        const auto rgba = decoded->Mapped();
+        CHECK(std::ranges::equal(rgba.first(decoded_size), rgba.subspan(decoded_size, decoded_size)));
     }
 }
 
@@ -1918,6 +2947,114 @@ TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per form
     }
     // The refined fit's budget: at most ~3x today's BC3 (with room for timing noise).
     CHECK(per_layer[1] <= per_layer[0] * 3.5);
+}
+
+TEST_CASE("NVN specialized BC3 encodes the same blocks as the generic encoder", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !BcGpuEncoder::Supported(*vulkan->device)) {
+        SKIP("no Vulkan BC encoder");
+    }
+    const u32 width = GENERATE(633u, 2304u);
+    const u32 height = width - 15;
+    const u32 layers = width == 633 ? 2 : 1;
+    const auto levels = MakeMipChain(width, height, layers, [&](u32 x, u32 y, u32 layer) {
+        if (layer == 0) {
+            return MaterialTexel(x, y, layer);
+        }
+        return CutoutTexel(x, y, layer);
+    });
+    const auto& device = *vulkan->device;
+    const SmartEncode generic{.keep_blocks = true};
+    const SmartEncode specialized{.keep_blocks = true, .specialize_bc3 = true};
+    std::array<double, 3> generic_ms{};
+    std::array<double, 3> specialized_ms{};
+    for (size_t i = 0; i <= generic_ms.size(); ++i) {
+        const auto encode = [&](const SmartEncode& options) {
+            return EncodeOnGpu(device, levels, AstcStandin::Bc3, 0, false, options);
+        };
+        const bool specialize_first = i % 2 != 0;
+        const auto first = encode(specialize_first ? specialized : generic);
+        const auto second = encode(specialize_first ? generic : specialized);
+        const auto& baseline = specialize_first ? second : first;
+        const auto& candidate = specialize_first ? first : second;
+        CHECK(candidate.specialized_dispatches == levels.size());
+        CHECK(baseline.specialized_dispatches == 0);
+        REQUIRE(candidate.blocks == baseline.blocks);
+        if (i != 0) {
+            generic_ms[i - 1] = baseline.gpu_ms;
+            specialized_ms[i - 1] = candidate.gpu_ms;
+        }
+    }
+    std::ranges::sort(generic_ms);
+    std::ranges::sort(specialized_ms);
+    WARN(fmt::format("BC3 upload {}x{}x{}: generic {:.3f} ms, fixed mode {:.3f} ms",
+                     width, height, layers, generic_ms[1], specialized_ms[1]));
+}
+
+TEST_CASE("NVN BC3 block views preserve encoded bytes and GPU samples", "[nvn]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !BcGpuEncoder::Supported(*vulkan->device) ||
+        !vulkan->device->IsKhrImageFormatListSupported()) {
+        SKIP("no Vulkan BC encoder with image format lists");
+    }
+    const auto& device = *vulkan->device;
+    const bool srgb = GENERATE(false, true);
+    const u32 width = GENERATE(633u, 2307u);
+    const u32 height = width - 17;
+    const VkFormat format = srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
+    if (!device.IsFormatSupported(VK_FORMAT_R32G32B32A32_UINT,
+                                  VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
+                                  Vulkan::FormatType::Optimal) ||
+        !device.IsFormatSupported(format, VK_FORMAT_FEATURE_BLIT_SRC_BIT,
+                                  Vulkan::FormatType::Optimal) ||
+        !device.IsFormatSupported(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_FEATURE_BLIT_DST_BIT,
+                                  Vulkan::FormatType::Optimal)) {
+        SKIP("GPU lacks the block storage or blit format");
+    }
+    const auto limits = Bc3ImageEncoder::ImageLimits(device, format);
+    if (!limits) {
+        SKIP("GPU does not support this BC3 image and usage");
+    }
+    const auto levels = MakeMipChain(width, height, 1, [](u32 x, u32 y, u32 layer) {
+        return (x / 17 + y / 13) % 2 == 0 ? MaterialTexel(x, y, layer)
+                                          : CutoutTexel(x, y, layer);
+    });
+    REQUIRE(limits->maxMipLevels >= levels.size());
+    const SmartEncode baseline_options{.keep_blocks = true,
+                                       .specialize_bc3 = true,
+                                       .srgb_bc3 = srgb,
+                                       .typed_scratch = true};
+    SmartEncode direct_options = baseline_options;
+    direct_options.direct_bc3 = true;
+    const auto encode = [&](SmartEncode options, bool sample) {
+        options.gpu_sample = sample;
+        return EncodeOnGpu(device, levels, AstcStandin::Bc3, 0, false, options);
+    };
+    const auto baseline_sample = encode(baseline_options, true);
+    const auto direct_sample = encode(direct_options, true);
+    REQUIRE(baseline_sample.specialized_dispatches == levels.size());
+    REQUIRE(direct_sample.specialized_dispatches == 0);
+    REQUIRE_FALSE(direct_sample.gpu_sampled.empty());
+    REQUIRE(direct_sample.blocks == baseline_sample.blocks);
+    REQUIRE(direct_sample.gpu_sampled == baseline_sample.gpu_sampled);
+
+    std::array<double, 7> normal_times{};
+    std::array<double, normal_times.size()> direct_times{};
+    for (size_t trial = 0; trial < normal_times.size(); ++trial) {
+        const bool direct_first = trial % 2 != 0;
+        const auto first = encode(direct_first ? direct_options : baseline_options, false);
+        const auto second = encode(direct_first ? baseline_options : direct_options, false);
+        const auto& normal = direct_first ? second : first;
+        const auto& direct = direct_first ? first : second;
+        REQUIRE(direct.blocks == normal.blocks);
+        normal_times[trial] = normal.gpu_ms;
+        direct_times[trial] = direct.gpu_ms;
+    }
+    std::ranges::sort(normal_times);
+    std::ranges::sort(direct_times);
+    WARN(fmt::format("BC3 {} {}x{} GPU upload: buffer path {:.3f} ms, direct image {:.3f} ms",
+                     srgb ? "sRGB" : "UNORM", width, height, normal_times[normal_times.size() / 2],
+                     direct_times[direct_times.size() / 2]));
 }
 
 TEST_CASE("NVN smart BC: the emulated path's BC1/BC3 blocks are those of another build", "[nvn]") {

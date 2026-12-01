@@ -245,6 +245,17 @@ struct ContextStats {
     u64 storage_cache_bytes{};         ///< image bytes the storage cache holds now (estimate)
     u64 alias_transfers{};
     u64 alias_byte_transfers{}; ///< alias transfers made through the pool's bytes (nvn_alias_gpu.h)
+    u64 attachment_alias_batches{}; ///< multiple source transfers sharing one destination copy
+    u64 attachment_alias_word_batches{};
+    u64 attachment_alias_word_gathers{};
+    u64 attachment_alias_image_gathers{};
+    u64 attachment_alias_single_image_gathers{};
+    u64 attachment_alias_mixed_image_gathers{};
+    u64 attachment_alias_pruned_typed{};
+    u64 attachment_alias_source_bytes_saved{};
+    u64 attachment_alias_target_bytes_saved{};
+    u64 attachment_alias_pruned_sources{};
+    u64 attachment_alias_pruned_source_bytes{};
     u64 alias_overlaps_seen{};
     u64 uploads{};
     u64 upload_bytes{};

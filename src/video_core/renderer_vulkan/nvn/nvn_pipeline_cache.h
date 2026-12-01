@@ -311,8 +311,11 @@ struct PipelineBase {
     vk::DescriptorSetLayout bindless_layout;
     /// The descriptor set is pushed with vkCmdPushDescriptorSetKHR; otherwise it is allocated.
     bool push_descriptors{};
+    vk::DescriptorUpdateTemplate push_template;
     /// Descriptor bindings of every stage in pipeline order, numbered as in the SPIR-V.
     VC::DescriptorLayout descriptors;
+    /// Number of descriptor elements, including array entries.
+    u32 descriptor_count{};
     /// Push-constant range size in bytes (rescaling / render-area words), 0 if none.
     u32 push_constant_size{};
     /// Stages of the push-constant range (VK_SHADER_STAGE_ALL_GRAPHICS, task|mesh|fragment for a

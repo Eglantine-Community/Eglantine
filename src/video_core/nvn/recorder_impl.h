@@ -308,14 +308,16 @@ struct List {
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
     std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
+    std::vector<size_t> uniform_offsets; ///< uniform binding headers in word order
     size_t record_end{}; ///< word index of the end marker
+    bool has_calls{}; ///< includes both guest and synthetic CallList handles
 };
 
 /// Host memory a list takes.
 [[nodiscard]] inline u64 ListBytes(const List& list) {
     return sizeof(List) + list.words.size() * sizeof(u64) + list.refs.size() * sizeof(u64) +
            list.actions.size() * sizeof(Action) + list.callees.size() * sizeof(u64) +
-           list.expansion_offsets.size() * sizeof(size_t);
+           (list.expansion_offsets.size() + list.uniform_offsets.size()) * sizeof(size_t);
 }
 
 struct ListEntry {
@@ -480,6 +482,7 @@ struct Recorder::Impl {
     UniformSnapshotPools snapshot_pools;
     UniformSnapshotCpuPages snapshot_cpu;
     UniformSnapshotScratch snapshot_scratch;
+    std::vector<std::vector<size_t>> submit_uniform_offsets; ///< reused under sink_mutex
     UniformSnapshotTotals snapshot_totals;
     u64 snapshot_submissions = 0;
     u64 snapshot_ns = 0;
@@ -487,7 +490,8 @@ struct Recorder::Impl {
     u64 expand_submit_count = 0;
     std::chrono::steady_clock::time_point snapshot_log_time{};
     /// Requires sink_mutex: the submission's uniform snapshot, when the switch is on.
-    void CaptureUniformsLocked(Submission& submission);
+    void CaptureUniformsLocked(Submission& submission,
+                               std::span<const std::vector<size_t>> uniform_offsets);
 
     // Object retirement
     std::mutex retire_mutex;
@@ -561,12 +565,15 @@ struct Recorder::Impl {
     u64 AnonymousSamplerSerial(const SamplerDesc& desc);
 
     // ---- submission -----------------------------------------------------------------------------
+    [[nodiscard]] static bool UseIndexedSubmit();
     [[nodiscard]] const List* FindListLocked(u64 handle, u64 presents);
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                      std::vector<u64>& refs, u32 depth, u64 presents);
+                      std::vector<u64>& refs, u32 depth, u64 presents,
+                      std::vector<size_t>* uniform_offsets);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
-                           std::vector<Action>&& actions, std::vector<u64>&& refs);
+                           std::vector<Action>&& actions, std::vector<u64>&& refs,
+                           std::span<const std::vector<size_t>> uniform_offsets = {});
     u64 SubmitInternal(QueueObject& queue, std::vector<u64>&& list_words,
                        std::vector<Action>&& actions, std::vector<u64>&& refs);
     void OnComplete(u64 seq);

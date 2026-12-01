@@ -642,8 +642,45 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key) {
     }
 }
 
-std::vector<vk::ImageView> DrawResources::TakeStorageViews(const Storage& storage) {
+VkImageView DrawResources::GetAliasWordView(Storage& storage) {
+    if (!storage.image || (storage.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0 ||
+        (storage.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) {
+        return VK_NULL_HANDLE;
+    }
+    if (storage.alias_word_view) {
+        return *storage.alias_word_view;
+    }
+    const VkFormat word_format = storage.host.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32
+                                     ? VK_FORMAT_R32_UINT
+                                     : VK_FORMAT_R32G32_UINT;
+    const VkImageViewUsageCreateInfo usage{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+        .usage = VK_IMAGE_USAGE_STORAGE_BIT,
+    };
+    try {
+        storage.alias_word_view = impl.device.GetLogical().CreateImageView({
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .pNext = &usage,
+            .image = *storage.image,
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = word_format,
+            .components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                           VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY},
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        });
+        return *storage.alias_word_view;
+    } catch (const vk::Exception& exception) {
+        LOG_WARNING(Render_Vulkan, "[nvn] alias integer image view failed: {}",
+                    exception.what());
+        return VK_NULL_HANDLE;
+    }
+}
+
+std::vector<vk::ImageView> DrawResources::TakeStorageViews(Storage& storage) {
     std::vector<vk::ImageView> taken;
+    if (storage.alias_word_view) {
+        taken.push_back(std::move(storage.alias_word_view));
+    }
     for (auto& [serial, views] : texture_views) {
         if (views.storage.get() != &storage) {
             continue;

@@ -10,9 +10,11 @@
 #include <bitset>
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 
 #include "common/settings.h"
 #include "core/core.h"
@@ -145,6 +147,36 @@ TEST_CASE("CoreTiming[BasicOrderNoPausing]", "[core]") {
     printf("HostTimer No Pausing Scheduling Time: %.3f %.6f\n", micro, mili);
     printf("HostTimer No Pausing Timer Time: %.3f %.6f\n", timer_time / 1000.f,
            timer_time / 1000000.f);
+}
+
+TEST_CASE("CoreTiming wakes for an earlier deadline inserted while waiting", "[core]") {
+    using namespace std::chrono_literals;
+
+    ScopeInit guard;
+    auto& timing = guard.core_timing;
+    const auto distant = Core::Timing::CreateEvent("distant deadline", [](s64, auto) {
+        return std::nullopt;
+    });
+    timing.SyncPause(false);
+    timing.ScheduleEvent(2s, distant);
+    std::this_thread::sleep_for(10ms);
+
+    auto completion = std::make_shared<std::promise<std::chrono::nanoseconds>>();
+    auto result = completion->get_future();
+    const auto earlier = Core::Timing::CreateEvent(
+        "earlier deadline", [completion](s64, std::chrono::nanoseconds late) {
+            completion->set_value(late);
+            return std::nullopt;
+        });
+    timing.ScheduleEvent(1ms, earlier);
+    REQUIRE(result.wait_for(500ms) == std::future_status::ready);
+    const auto late = result.get();
+    CHECK(late >= 0ns);
+    CHECK(late < 500ms);
+
+    timing.UnscheduleEvent(distant);
+    timing.SyncPause(true);
+    CHECK_FALSE(timing.IsRunning());
 }
 
 TEST_CASE("CoreTiming keeps the Switch 2 guest counter independent of CPU clock", "[core][guest_counter]") {

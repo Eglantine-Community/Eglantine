@@ -140,6 +140,9 @@ TEST_CASE("NVN line guard: a wait that times out makes the pool exact for good",
     CHECK_FALSE(guard->Touched(PAGE, PAGE + 4)); // the token never dies
     CHECK(stats->timeouts.load() == 1);
     CHECK(guard->ExactOnly());
+    auto pending = guard->Record(0, 8 * PAGE);
+    CHECK(pending.runs == std::vector<Run>{{0, 8 * PAGE, false}});
+    CHECK_FALSE(pending.disarm_all); // the old line merge still needs its access traps
     plan.token.reset();
     auto next = guard->Record(0, 8 * PAGE);
     CHECK(next.disarm_all); // once

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "tests/nvn/hle_rig.h"
 #include "video_core/nvn/record.h"
@@ -215,8 +216,13 @@ TEST_CASE("nvn uniform snapshot: only pages the CPU wrote lately and the GPU nev
     UniformSnapshotScratch scratch;
     UniformSnapshotTotals totals;
     const auto lists = BindList({{B + 0x1000, 0x100}, {B + 0x5000, 0x100}, {B + 0x9000, 0x100}});
+    std::vector<std::vector<size_t>> uniform_offsets;
+    if (GENERATE(false, true)) {
+        uniform_offsets = {{0}};
+    }
     const auto capture = [&] {
-        return CaptureUniformSnapshot(lists, pools, cpu, shared, memory, 0, scratch, totals);
+        return CaptureUniformSnapshot(lists, pools, cpu, shared, memory, 0, scratch, totals,
+                                      uniform_offsets);
     };
 
     // First sight: the pages get armed, nothing is known to be the CPU's yet.
@@ -236,10 +242,10 @@ TEST_CASE("nvn uniform snapshot: only pages the CPU wrote lately and the GPU nev
     CHECK(totals.not_cpu == 1);     // B + 0x9000: never written by the CPU
     CHECK(totals.gpu_written == 1); // B + 0x5000
 
-    SECTION("a write stays recent for this frame and the next") {
+    SECTION("a write eventually ages out") {
         ++cpu.presents;
         CHECK(capture() != nullptr);
-        ++cpu.presents;
+        cpu.presents += 100;
         CHECK(capture() == nullptr);
         memory.Fill(B + 0x1000, 0x10, 0x33);
         snapshot = capture();

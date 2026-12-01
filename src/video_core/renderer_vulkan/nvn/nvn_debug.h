@@ -177,6 +177,8 @@ struct Config {
     u64 pool_mirror_max_bytes{u64{4096} << 20};
     /// EDEN_NX2_NVN_STORAGE_BUDGET_MIB: the storage cache budget (0: the default, 6144 MiB).
     u64 storage_budget_bytes{0};
+    /// EDEN_NX2_NVN_PRESSURE_RESERVE_MIB: minimum device memory headroom for MKW's soft trim.
+    u64 pressure_reserve_bytes{0};
     /// EDEN_NX2_NVN_TRIM_AGE_PRESENTS: presents after which an idle render target that can be
     /// rebuilt leaves the storage cache (default 0 = off: it dropped GPU-written lighting targets in OoT; 300 = the old rule).
     u64 trim_age_presents{0};
@@ -293,6 +295,10 @@ struct Config {
     /// EDEN_NX2_NVN_UPLOADLOG=1: logs every texture upload with its size, format, decode kind and
     /// the time of each step (guest read, hash, fill/decode, command recording).
     bool upload_log{};
+    /// EDEN_NX2_NVN_BC_UPLOAD_SUMMARY=1: aggregate replay-side texture upload phases per segment.
+    bool bc_upload_summary{};
+    /// Keep batch summaries and GPU scopes while suppressing line-per-upload diagnostics.
+    bool bc_upload_aggregate_only{};
     /// EDEN_NX2_NVN_STORAGE_CENSUS=1 logs a detailed replay-side inventory every 900 presents.
     bool storage_census{};
     /// EDEN_NX2_NVN_ASTC_VERIFY=1: every storage decoded on the GPU is also decoded on the CPU,

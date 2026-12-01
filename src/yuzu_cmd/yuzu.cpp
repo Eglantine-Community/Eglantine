@@ -52,6 +52,7 @@
 #include "core/file_sys/nup_writer.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/vfs/vfs_real.h"
+#include "core/hle/nvn/hle_runtime.h"
 #include "core/hle/service/am/applet_manager.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/loader/loader.h"
@@ -1012,6 +1013,9 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
 
 extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     SdlState *state = (SdlState *)appstate;
+    if (Core::NvnHle::Hle::Runtime::Instance().HasFailed()) {
+        return SDL_APP_FAILURE;
+    }
     RunKeyScript(state->input_subsystem, state->system);
 #ifdef YUZU_ENABLE_MCP
     if (state->mcp_host) {

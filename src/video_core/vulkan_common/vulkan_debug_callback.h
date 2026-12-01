@@ -7,6 +7,15 @@
 
 namespace Vulkan {
 
-vk::DebugUtilsMessenger CreateDebugUtilsCallback(const vk::Instance& instance);
+vk::DebugUtilsMessenger CreateDebugUtilsCallback(const vk::Instance& instance,
+                                                const vk::InstanceDispatch& dispatch,
+                                                bool enable_validation);
+
+#ifdef VK_EXT_device_address_binding_report
+bool DeviceAddressBindingTraceRequested();
+bool DeviceAddressBindingTraceEnabled();
+void MarkDeviceAddressBindingFault();
+void RecordDeviceAddressImage(VkImage image, const VkImageCreateInfo& info, const char* kind);
+#endif
 
 } // namespace Vulkan

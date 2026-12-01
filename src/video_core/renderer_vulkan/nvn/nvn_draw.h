@@ -146,6 +146,10 @@ public:
     /// Creates the image and loads the guest contents on first use (outside a render pass only).
     /// False: the image could not be created (the op must be dropped).
     virtual bool HostEnsureContents(Storage& storage, bool will_overwrite) = 0;
+    virtual bool HostEnsureSampledContents(Storage& storage) {
+        return HostEnsureContents(storage, false);
+    }
+    virtual void HostFinishSampledContents() {}
     virtual bool HostEnsureAttachmentContents(Storage& storage) = 0;
     /// True when HostEnsureContents(storage, false) would record commands (first upload, CPU
     /// change, overlapping writes); creates the image. Safe inside a render pass.
@@ -179,8 +183,9 @@ public:
     virtual void HostNoteShadowedWrite(const Pool& pool, u64 offset, u64 size) = 0;
     virtual void HostUnsupported(std::string_view op, const std::string& reason) = 0;
     virtual void HostFailed(std::string_view op, const std::string& reason) = 0;
-    /// Render conditions (NvnIndirect): false = the op is disabled by SetRenderEnable(false).
-    virtual bool HostBeginRenderCondition() {
+    /// False means the op is disabled. With a deferred region, prepare the counters but leave
+    /// the Vulkan predicate unopened until the caller resumes it inside the render pass.
+    virtual bool HostBeginRenderCondition(bool = false) {
         return true;
     }
     virtual void HostEndRenderCondition() {}
@@ -285,6 +290,9 @@ public:
     /// Binds the submission (descriptor pool snapshots) and host for the duration of its recording.
     void BeginSubmission(DrawHost& host, const VC::Submission& submission);
     void EndSubmission();
+    void PrefetchGraphicsAtListStart(std::span<const u64> list);
+    /// Called synchronously with HostRecordsAhead at the first unreplayed record.
+    void PrefetchGraphicsAtReplayBoundary();
 
     /// The recorder starts / ends a command buffer.
     void OnSegmentBegin(bool keep_shadows = false);
@@ -484,6 +492,13 @@ private:
     };
     /// What PrepareOutsidePass does about the shadows for the current plan.
     static constexpr size_t MAX_LIVE_SHADOWS = 128;
+    struct ShadowSlots {
+        std::array<u64, MAX_LIVE_SHADOWS / 64> words{};
+
+        void Add(size_t index) noexcept;
+        [[nodiscard]] size_t TakeFirst() noexcept;
+        [[nodiscard]] bool Empty() const noexcept { return (words[0] | words[1]) == 0; }
+    };
     struct ShadowDecision {
         std::bitset<MAX_LIVE_SHADOWS> flush_mask{}; ///< live shadows (by index) a use conflicts with
         bool flush_needed{false};      ///< flush_mask is not empty
@@ -499,6 +514,10 @@ private:
     void ApplyShadows(DrawPlan& plan, bool allow_create);
     /// The live shadow that holds [begin, end) of the pool (shadows.size() when there is none).
     [[nodiscard]] size_t FindShadow(const Pool& pool, u64 begin, u64 end) const;
+    void AddShadow(Shadow shadow);
+    void ClearShadows() noexcept;
+    [[nodiscard]] bool UseShadowIndex() const noexcept;
+    [[nodiscard]] ShadowSlots ShadowSlotsFor(const Pool& pool) const noexcept;
     /// No use of the plan overlaps the candidate except descriptor bindings inside its range.
     [[nodiscard]] bool ShadowIsAloneIn(const DrawPlan& plan,
                                        const DrawPlan::RangeUse& candidate) const;
@@ -551,6 +570,8 @@ private:
     /// when available) and forgets the entries. Outside a pass only.
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
     std::vector<Shadow> shadows;
+    mutable std::array<ShadowSlots, 64> shadow_pool_slots;
+    mutable bool shadow_pool_slots_ready{};
     /// Ranges the next draw or dispatch reads outside its descriptors (NoteExtraRead).
     std::vector<DrawPlan::RangeUse> extra_uses;
     std::set<std::tuple<u64, u64, u64>> shadow_logged; ///< EDEN_NX2_NVN_SHADOW_LOG only
@@ -725,7 +746,8 @@ private:
     std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
                                                       const PipelineLookahead* lookahead = nullptr);
-    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key);
+    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
+                                  std::span<const u64> list_entry = {}, bool rolling = false);
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
     // ---- descriptors (nvn_draw_descriptors.cpp) ----
@@ -862,6 +884,11 @@ private:
     u32 queue;
     DrawHost* host{};
     const VC::Submission* submission{};
+    const u64* rolling_list_end{};
+    size_t rolling_last_remaining{};
+    u32 rolling_list_scans{};
+    u32 rolling_submission_scans{};
+    u64 rolling_elapsed_ns{};
 
     // ---- tracked NVN state (persists across submissions of the queue) ----
     std::array<TargetBinding, MAX_COLOR_TARGETS> color_targets{};
@@ -1167,6 +1194,7 @@ private:
     std::vector<VkDescriptorBufferInfo> scratch_buffers;
     std::vector<VkDescriptorImageInfo> scratch_images;
     std::vector<VkBufferView> scratch_views;
+    std::vector<u64> scratch_push_payload;
     /// Texture buffers bound in the current submission: a view over an arena copy of the guest
     /// bytes each, made once per submission (TexelBufferView).
     struct TexelView {

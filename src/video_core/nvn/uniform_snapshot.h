@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -130,6 +131,7 @@ inline constexpr u64 UNIFORM_SNAPSHOT_MAX_BINDING = 64 * 1024;
 [[nodiscard]] std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     const std::vector<std::vector<u64>>& lists, UniformSnapshotPools& pools,
     UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared, GuestMemory& memory,
-    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals);
+    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals,
+    std::span<const std::vector<size_t>> uniform_offsets = {});
 
 } // namespace VideoCommon::Nvn

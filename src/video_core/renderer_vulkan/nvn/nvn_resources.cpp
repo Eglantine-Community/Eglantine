@@ -16,6 +16,7 @@
 
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/raw_coverage_layout.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
@@ -172,7 +173,8 @@ bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
     return true;
 }
 
-void Context::Impl::ImmediateSubmit(const std::function<void(vk::CommandBuffer)>& record) {
+void Context::Impl::ImmediateSubmit(const std::function<void(vk::CommandBuffer)>& record,
+                                    InitialPoolUpload* deferred_upload) {
     FlushSubmitBatch();
     const VkCommandBuffer raw = AcquireCommandBuffer();
     const vk::CommandBuffer cmd{raw, dld};
@@ -200,13 +202,53 @@ void Context::Impl::ImmediateSubmit(const std::function<void(vk::CommandBuffer)>
         .signalSemaphoreCount = 0,
         .pSignalSemaphores = nullptr,
     };
+    const VkFence signal = *fence;
+    if (deferred_upload) {
+        deferred_upload->command = raw;
+        deferred_upload->fence = std::move(fence);
+    }
+    VkResult submitted;
     {
         std::scoped_lock lock{submit_mutex};
-        vk::Check(queue.Submit(submit_info, *fence));
+        submitted = queue.Submit(submit_info, signal);
+    }
+    if (deferred_upload && submitted != VK_SUCCESS) {
+        if (submitted == VK_ERROR_DEVICE_LOST) {
+            NoteDeviceLost("initial pool upload submit");
+        } else {
+            deferred_upload->fence = {};
+        }
+    }
+    vk::Check(submitted);
+    if (deferred_upload) {
+        return;
     }
     vk::Check(fence.Wait());
     std::scoped_lock lock{free_commands_mutex};
     free_command_buffers.push_back(raw);
+}
+
+void Context::Impl::RetireInitialPoolUploads() {
+    while (!initial_pool_uploads.empty()) {
+        const auto& batch = initial_pool_uploads.front();
+        const VkResult status = batch.fence.GetStatus();
+        if (status == VK_ERROR_DEVICE_LOST) {
+            NoteDeviceLost("initial pool upload");
+        }
+        if (status != VK_SUCCESS && status != VK_NOT_READY && !initial_pool_fence_failed) {
+            initial_pool_fence_failed = true;
+            LOG_ERROR(Render_Vulkan, "[nvn] initial pool upload fence returned {}", int(status));
+        }
+        if (status != VK_SUCCESS) {
+            return; // Keep the resources until queue idle, or until the fence signals.
+        }
+        {
+            std::scoped_lock lock{free_commands_mutex};
+            free_command_buffers.push_back(batch.command);
+        }
+        initial_pool_upload_bytes -= batch.staging_bytes;
+        initial_pool_uploads.pop_front();
+    }
 }
 
 bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offset) const {
@@ -431,7 +473,7 @@ bool Context::Impl::InImportedChunk(const u8* host, u64 size) const {
     return false;
 }
 
-void Context::Impl::EnsureBacking(Pool& pool) {
+void Context::Impl::EnsureBacking(Pool& pool, bool gpu_queue_only) {
     // Called for every buffer range an op touches: the common case (backed long ago) must not
     // even start the stall timer.
     const bool was_pending = pool.pending.load(std::memory_order_acquire);
@@ -479,7 +521,7 @@ void Context::Impl::EnsureBacking(Pool& pool) {
     const bool was_upload = pool.upload_pending;
     if (was_upload) {
         Pool* const one[] = {&pool};
-        UploadWholePools(one);
+        UploadWholePools(one, gpu_queue_only);
     }
     if (log && (was_pending || was_upload || deferred_mirror)) {
         LOG_INFO(Render_Vulkan,
@@ -689,29 +731,57 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
     }
 }
 
-void Context::Impl::UploadWholePools(std::span<Pool* const> targets) {
+void Context::Impl::UploadWholePools(std::span<Pool* const> targets, bool allow_deferred) {
     if (targets.empty()) {
         return;
     }
+    static const bool defer_initial_upload = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_INITIAL_POOL_UPLOAD_ASYNC");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    std::vector<std::shared_ptr<Pool>> fresh_pools;
+    if (allow_deferred && defer_initial_upload && mario_kart_world) {
+        fresh_pools.reserve(targets.size());
+        for (const Pool* pool : targets) {
+            const auto owner = pools.find(pool->serial);
+            if (pool->backing != Pool::Backing::DeviceLocal || !pool->upload_pending ||
+                pool->last_use_seq != 0 || owner == pools.end() || owner->second.get() != pool) {
+                fresh_pools.clear();
+                break;
+            }
+            fresh_pools.push_back(owner->second);
+        }
+    }
+    bool uploaded = false;
+    SCOPE_EXIT {
+        // Announce ready only after every batch is submitted. If only part made it to Vulkan,
+        // that work stays retained until completion and these failed backings are unavailable.
+        for (Pool* pool : targets) {
+            pool->upload_pending = false;
+            if (!uploaded) {
+                pool->backing = Pool::Backing::None;
+            }
+        }
+        if (!uploaded) {
+            stats.pools_unsupported.fetch_add(targets.size(), std::memory_order_relaxed);
+        }
+    };
     std::vector<PoolUpload> ranges;
     ranges.reserve(targets.size());
     for (Pool* const pool : targets) {
-        pool->upload_pending = false;
         ranges.push_back({pool, 0, pool->size});
     }
-    if (!UploadPoolRanges(ranges, false)) {
-        for (Pool* const pool : targets) {
-            pool->backing = Pool::Backing::None;
-        }
-        stats.pools_unsupported.fetch_add(targets.size(), std::memory_order_relaxed);
-    }
+    uploaded = UploadPoolRanges(ranges, false, fresh_pools);
 }
 
-bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in_use) {
+bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in_use,
+                                     std::span<const std::shared_ptr<Pool>> fresh_pools) {
     using Clock = std::chrono::steady_clock;
     const auto upload_begin = Clock::now();
     u64 scan_ns = 0;
     u64 wait_ns = 0;
+    u64 async_ns = 0;
+    u64 async_flushes = 0;
     u64 flushes = 0;
     u64 zero_bytes = 0;
     u64 copied_bytes = 0;
@@ -723,10 +793,7 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
     }
     const u64 staging_size = (std::clamp)(total, u64{4096}, STAGING_SIZE);
     try {
-        vk::Buffer staging =
-            CreateHostBuffer(staging_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload,
-                             AllocationKind::Staging);
-        u8* const mapped = staging.Mapped().data();
+        vk::Buffer staging;
         struct Copy {
             VkBuffer destination;
             u64 destination_offset;
@@ -741,7 +808,34 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
                 return;
             }
             const auto wait_begin = Clock::now();
-            staging.Flush();
+            if (staging) {
+                staging.Flush();
+            }
+            const VkBuffer source = staging ? *staging : VK_NULL_HANDLE;
+            const u64 bytes = staging ? staging_size : 0;
+            constexpr size_t MAX_PENDING_UPLOADS = 4;
+            constexpr u64 MAX_PENDING_STAGING = u64{128} << 20;
+            InitialPoolUpload* deferred = nullptr;
+            if (!fresh_pools.empty()) {
+                RetireInitialPoolUploads();
+                if (!initial_pool_fence_failed &&
+                    initial_pool_uploads.size() < MAX_PENDING_UPLOADS &&
+                    bytes <= MAX_PENDING_STAGING - initial_pool_upload_bytes) {
+                    InitialPoolUpload batch;
+                    batch.pools.assign(fresh_pools.begin(), fresh_pools.end());
+                    batch.staging = std::move(staging);
+                    batch.staging_bytes = bytes;
+                    deferred = &initial_pool_uploads.emplace_back(std::move(batch));
+                    initial_pool_upload_bytes += bytes;
+                }
+            }
+            SCOPE_EXIT {
+                // Failure before submission leaves no fence and no GPU consumer.
+                if (deferred && !deferred->fence) {
+                    initial_pool_upload_bytes -= deferred->staging_bytes;
+                    initial_pool_uploads.pop_back();
+                }
+            };
             ImmediateSubmit([&](vk::CommandBuffer cmd) {
                 // A pool the replay already uses: earlier submissions may still read or write the
                 // range, later ones read the new bytes.
@@ -760,7 +854,7 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
                         // Buffers start with undefined contents: zero memory has to be written too.
                         cmd.FillBuffer(copy.destination, copy.destination_offset, copy.size, 0);
                     } else {
-                        cmd.CopyBuffer(*staging, copy.destination,
+                        cmd.CopyBuffer(source, copy.destination,
                                        VkBufferCopy{.srcOffset = copy.staging_offset,
                                                     .dstOffset = copy.destination_offset,
                                                     .size = copy.size});
@@ -772,14 +866,21 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
                     .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                     .dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT,
                 };
-                if (in_use) {
+                if (in_use || deferred) {
                     cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, after);
                 }
-            });
-            wait_ns += static_cast<u64>(
+            }, deferred);
+            const auto submit_ns = static_cast<u64>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - wait_begin)
                     .count());
+            if (deferred) {
+                ++initial_pool_upload_batches;
+                ++async_flushes;
+                async_ns += submit_ns;
+            } else {
+                wait_ns += submit_ns;
+            }
             ++flushes;
             copies.clear();
             used = 0;
@@ -793,19 +894,28 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
                 const auto scan_begin = Clock::now();
                 const u8* source = GuestPointer(pool->address + offset, count);
                 bool zero = source != nullptr ? IsAllZero(source, count) : memory == nullptr;
+                scan_ns += static_cast<u64>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - scan_begin)
+                        .count());
                 if (!zero) {
                     if (used + count > staging_size) {
                         flush();
                     }
+                    const auto copy_begin = Clock::now();
+                    if (!staging) {
+                        staging = CreateHostBuffer(staging_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                   MemoryUsage::Upload, AllocationKind::Staging);
+                    }
+                    u8* const mapped = staging.Mapped().data();
                     if (source) {
                         std::memcpy(mapped + used, source, count);
                     } else if (!memory->Read(pool->address + offset, mapped + used, count)) {
                         zero = true;
                     }
+                    scan_ns += static_cast<u64>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - copy_begin)
+                            .count());
                 }
-                scan_ns += static_cast<u64>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - scan_begin)
-                        .count());
                 (zero ? zero_bytes : copied_bytes) += count;
                 if (zero) {
                     copies.push_back({destination, offset, 0, count, true});
@@ -816,6 +926,19 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
             }
         }
         flush();
+        if (Debug::Timeline()) {
+            const auto total_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - upload_begin)
+                    .count();
+            if (total_us >= 2000 || async_flushes != 0) {
+                Debug::TimelineEvent(
+                    "pool_initialization_upload", replay_seq.load(std::memory_order_relaxed),
+                    fmt::format("pools={} zero_bytes={} copied_bytes={} submits={} async_submits={} "
+                                "total_us={} scan_us={} submit_wait_us={} submit_async_us={}",
+                                ranges.size(), zero_bytes, copied_bytes, flushes, async_flushes,
+                                total_us, scan_ns / 1000, wait_ns / 1000, async_ns / 1000));
+            }
+        }
         if (Debug::Get().upload_log) {
             LOG_INFO(Render_Vulkan,
                      "[nvn] pool contents upload: {} pools, {:.1f} MiB zero, {:.1f} MiB copied, {} "
@@ -823,7 +946,7 @@ bool Context::Impl::UploadPoolRanges(std::span<const PoolUpload> ranges, bool in
                      "{:.1f} ms in the submit waits",
                      ranges.size(), zero_bytes / 1048576.0, copied_bytes / 1048576.0, flushes,
                      std::chrono::duration<double, std::milli>(Clock::now() - upload_begin).count(),
-                     scan_ns / 1e6 - wait_ns / 1e6, wait_ns / 1e6);
+                     scan_ns / 1e6, wait_ns / 1e6);
         }
         return true;
     } catch (const vk::Exception& exception) {
@@ -1332,15 +1455,25 @@ void Context::Impl::DestroyNow(u64 serial) {
 }
 
 const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
-    if (raw_table.generation == pool_generation.load(std::memory_order_acquire)) {
+    if (raw_table.pool_generation == pool_generation.load(std::memory_order_acquire) &&
+        raw_table.mapping_generation == mkw_mapping_generation) {
         return raw_table;
     }
     using Clock = std::chrono::steady_clock;
+    static const bool reuse_raw_table = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_RAW_TABLE_REUSE");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    static const bool trace_raw_table = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_RAW_TABLE_PHASES");
+        return value && std::strcmp(value, "1") == 0;
+    }();
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::RawTableRebuild};
     const auto begin = Clock::now();
     // The backing thread backs pools (and bumps the generation) only under this lock: the pools,
     // the chunks and the generation the table is built from are one consistent state.
     std::scoped_lock backing_lock{backing_mutex};
+    const auto locked = trace_raw_table ? Clock::now() : begin;
     const auto has_own_buffer = [](const Pool& pool) {
         return (pool.backing == Pool::Backing::Imported && !pool.chunk) ||
                pool.backing == Pool::Backing::DeviceLocal;
@@ -1376,14 +1509,15 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             uploads.push_back(pool.get());
         }
     }
-    UploadWholePools(uploads);
+    UploadWholePools(uploads, uploads.size() >= 2);
+    const auto pools_ready = trace_raw_table ? Clock::now() : begin;
 
     // 2. The ranges. A pool with a buffer of its own wins over the chunk its guest range may lie
     // in (a CPU_NO_ACCESS pool next to imported ones); FlattenRawGlobalRanges cuts the chunk
     // ranges around such pools.
     RawGlobalTable table;
     std::vector<RawGlobalSource> sources;
-    sources.reserve(raw_table.entries.size());
+    sources.reserve((std::max)(raw_table.sources.size(), raw_table.entries.size()));
     table.pool_serials.reserve(raw_table.pool_serials.size());
     table.pools.reserve(raw_table.pools.size());
     const u64 rebuilds = stats.raw_global_rebuilds.load(std::memory_order_relaxed) + 1;
@@ -1538,20 +1672,49 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
         }
     }
 
-    table.entries = FlattenRawGlobalRanges(std::move(sources));
-    const size_t total_ranges = table.entries.size();
-    table.device = UploadRawTable(table.entries);
-    if (!table.device && !table.entries.empty()) {
+    const auto collected = trace_raw_table ? Clock::now() : begin;
+    // Rebuild the ownership list even if the effective addresses are unchanged. A replacement
+    // resource may have been mapped at the same device address.
+    const bool same_sources = reuse_raw_table && raw_table.sources == sources;
+    if (!same_sources) {
+        table.entries = FlattenRawGlobalRanges(sources);
+    }
+    if (reuse_raw_table) {
+        table.sources = std::move(sources);
+    }
+    const auto& entries = same_sources ? raw_table.entries : table.entries;
+    const size_t total_ranges = entries.size();
+    const auto flattened = trace_raw_table ? Clock::now() : begin;
+    const bool reuse_buffer = reuse_raw_table && raw_table.device &&
+                              (same_sources || entries == raw_table.entries);
+    table.device = reuse_buffer ? raw_table.device : UploadRawTable(entries);
+    const auto uploaded = trace_raw_table ? Clock::now() : begin;
+    if (!table.device && !entries.empty()) {
         // No usable table: every raw access is dropped (counted).
-        stats.raw_global_ranges_dropped.fetch_add(table.entries.size(), std::memory_order_relaxed);
+        stats.raw_global_ranges_dropped.fetch_add(entries.size(), std::memory_order_relaxed);
     }
     // A gauge: the pools the current table leaves out (mirror or unbacked), not a running sum.
     stats.raw_global_pools_skipped.store(skipped, std::memory_order_relaxed);
-    table.generation = pool_generation;
+    table.generation = raw_table.generation + 1;
+    table.pool_generation = pool_generation;
+    table.mapping_generation = mkw_mapping_generation;
     stats.raw_global_rebuilds.fetch_add(1, std::memory_order_relaxed);
+    if (trace_raw_table &&
+        (reuse_buffer || uploaded - begin >= std::chrono::milliseconds(2))) {
+        const auto us = [](auto elapsed) {
+            return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+        };
+        Debug::TimelineEvent(
+            "raw_table_phases", replay_seq.load(std::memory_order_relaxed),
+            fmt::format("entries={} same_sources={} reuse_buffer={} pools_uploaded={} lock_us={} "
+                        "prepare_us={} collect_us={} flatten_us={} upload_us={}",
+                        total_ranges, same_sources, reuse_buffer, uploads.size(), us(locked - begin),
+                        us(pools_ready - locked), us(collected - pools_ready),
+                        us(flattened - collected), us(uploaded - flattened)));
+    }
     if (log_rebuild) {
         u64 bytes = 0;
-        for (const RawGlobalRange& entry : table.entries) {
+        for (const RawGlobalRange& entry : entries) {
             bytes += entry.size;
         }
         const char* upload = "unavailable";
@@ -1567,6 +1730,9 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                  virtual_pools.size(), covered_by_chunk, backed_now, skipped,
                  std::chrono::duration<double, std::milli>(Clock::now() - begin).count(),
                  own_bytes / 1048576.0, own_small, own_in_chunk, upload);
+    }
+    if (same_sources) {
+        table.entries = std::move(raw_table.entries);
     }
     raw_table = std::move(table);
     return raw_table;
@@ -1745,26 +1911,26 @@ void AppendRawGlobalRange(std::vector<RawGlobalRange>& ranges, u64 guest, u64 de
     ranges.push_back({guest, device, size});
 }
 
-std::vector<RawGlobalRange> FlattenRawGlobalRanges(std::vector<RawGlobalSource> sources) {
+std::vector<RawGlobalRange> FlattenRawGlobalRanges(std::span<const RawGlobalSource> sources) {
     std::vector<RawGlobalRange> out;
-    sources.erase(std::remove_if(sources.begin(), sources.end(),
-                                 [](const RawGlobalSource& s) { return s.size == 0; }),
-                  sources.end());
     if (sources.empty()) {
         return out;
     }
     // The index breaks priority ties: the earlier source wins.
-    std::vector<u32> order(sources.size());
-    for (u32 i = 0; i < order.size(); ++i) {
-        order[i] = i;
-    }
-    std::ranges::sort(order, [&](u32 a, u32 b) { return sources[a].guest < sources[b].guest; });
+    std::vector<u32> order;
+    order.reserve(sources.size());
     std::vector<u64> bounds;
     bounds.reserve(sources.size() * 2);
-    for (const RawGlobalSource& source : sources) {
+    for (u32 i = 0; i < sources.size(); ++i) {
+        const RawGlobalSource& source = sources[i];
+        if (source.size == 0) {
+            continue;
+        }
+        order.push_back(i);
         bounds.push_back(source.guest);
         bounds.push_back(source.guest + source.size);
     }
+    std::ranges::sort(order, [&](u32 a, u32 b) { return sources[a].guest < sources[b].guest; });
     std::ranges::sort(bounds);
     bounds.erase(std::unique(bounds.begin(), bounds.end()), bounds.end());
     std::vector<u32> active;

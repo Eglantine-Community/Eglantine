@@ -3,13 +3,19 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <tuple>
 #include <utility>
 
 #include <fmt/format.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_costsplit.h"
@@ -25,6 +31,36 @@ constexpr size_t TOP_TAGS = 60;
 constexpr size_t TOP_PROGRAMS = 40;
 
 constexpr size_t KIND_COUNT = static_cast<size_t>(Kind::Count);
+
+#if defined(_WIN32) && defined(VK_KHR_calibrated_timestamps)
+PFN_vkGetCalibratedTimestampsKHR FindClockCalibration(const Device& device) {
+    const auto& dispatch = device.GetDispatchLoader();
+    const auto logical = *device.GetLogical();
+    const auto get_timestamps = reinterpret_cast<PFN_vkGetCalibratedTimestampsKHR>(
+        dispatch.vkGetDeviceProcAddr(logical, "vkGetCalibratedTimestampsKHR"));
+    const auto get_domains = reinterpret_cast<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR>(
+        dispatch.vkGetInstanceProcAddr(device.GetInstance(),
+                                      "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR"));
+    if (!get_timestamps || !get_domains) {
+        return nullptr;
+    }
+    u32 count = 0;
+    const VkPhysicalDevice physical = device.GetPhysical();
+    if (get_domains(physical, &count, nullptr) != VK_SUCCESS || count == 0) {
+        return nullptr;
+    }
+    std::vector<VkTimeDomainKHR> domains(count);
+    if (get_domains(physical, &count, domains.data()) != VK_SUCCESS) {
+        return nullptr;
+    }
+    domains.resize(count);
+    if (std::ranges::find(domains, VK_TIME_DOMAIN_DEVICE_KHR) == domains.end() ||
+        std::ranges::find(domains, VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR) == domains.end()) {
+        return nullptr;
+    }
+    return get_timestamps;
+}
+#endif
 
 /// The formats DK renders to and copies; everything else prints as `f<number>`.
 std::string FormatName(s32 format) {
@@ -100,6 +136,24 @@ std::string DescribeTag(const Tag& tag) {
     case Kind::Op:
         text += fmt::format(" op={}", tag.hash_a);
         break;
+    case Kind::PassSetup: {
+        const char* phase = tag.hash_a == 0   ? "attachment-contents"
+                            : tag.hash_a == 1 ? "layout-and-mirrors"
+                                              : "vertex-staging";
+        text += fmt::format(" phase={} rt={} {}x{}", phase, FormatName(tag.format), tag.width,
+                            tag.height);
+        if (tag.hash_a == 0) {
+            text += fmt::format(" fresh={} sparse={} direct_alias_transfers={}", tag.count,
+                                tag.shape, tag.hash_b);
+        } else if (tag.hash_a == 1) {
+            text += fmt::format(" planned_images={}", tag.count);
+        }
+        break;
+    }
+    case Kind::AliasKernel:
+        text += fmt::format(" gather={} copies={} width={} height={} window={} geometry={:#x}",
+                            tag.shape, tag.count, tag.width, tag.height, tag.hash_b, tag.hash_a);
+        break;
     default: {
         const char* sub = tag.hash_a == SUB_FEEDBACK  ? " feedback"
                           : tag.hash_a == SUB_INLINE  ? " inline-update"
@@ -120,7 +174,8 @@ std::string DescribeTag(const Tag& tag) {
 /// Intervals that contain the measured kinds (a command buffer, a pass's draws, a record of mode
 /// `ops`), so they are not summed with them.
 bool Overlaps(Kind kind) {
-    return kind == Kind::Segment || kind == Kind::Draw || kind == Kind::Op;
+    return kind == Kind::Segment || kind == Kind::Draw || kind == Kind::Op ||
+           kind == Kind::PassSetup;
 }
 
 } // namespace
@@ -145,6 +200,10 @@ const char* KindName(Kind kind) noexcept {
         return "upload";
     case Kind::Op:
         return "op";
+    case Kind::PassSetup:
+        return "pass-setup";
+    case Kind::AliasKernel:
+        return "alias-kernel";
     default:
         return "?";
     }
@@ -177,7 +236,9 @@ u32 PackShape(u32 colors, bool depth, u32 layers, u32 samples) noexcept {
 
 Flight::Flight(Profiler& owner_, vk::QueryPool pool_, bool present) noexcept
     : owner{owner_}, pool{std::move(pool_)}, is_present{present}, per_draw{owner_.PerDraw()},
-      frame_only{owner_.FrameOnly()}, per_op{owner_.PerOp()} {}
+      frame_only{owner_.FrameOnly()}, per_op{owner_.PerOp()},
+      count_frame_work{frame_only && Debug::Timeline()},
+      track_scope_records{!frame_only && !per_op && Debug::Timeline()} {}
 
 Flight::~Flight() {
     if (pool) {
@@ -222,6 +283,23 @@ u32 Flight::StampSegment(vk::CommandBuffer cmd, bool inside_render_pass) noexcep
 }
 
 void Flight::Add(u32 begin, u32 end, const Tag& tag, u64 units, u32 split) {
+    if (count_frame_work) {
+        if (tag.kind == Kind::Segment) {
+            if (begin != NONE && end != NONE) {
+                recorded_segment_work.push_back(segment_work);
+            }
+            segment_work = {};
+        } else {
+            ++segment_work.scopes[static_cast<size_t>(tag.kind)];
+            if (tag.kind == Kind::Pass) {
+                segment_work.draws += tag.count;
+            } else if (tag.kind == Kind::Dispatch) {
+                segment_work.dispatch_groups += tag.count;
+            } else if (tag.kind == Kind::Upload && tag.hash_a == SUB_STORAGE) {
+                ++segment_work.image_uploads;
+            }
+        }
+    }
     if (begin == NONE || end == NONE) {
         return;
     }
@@ -231,13 +309,20 @@ void Flight::Add(u32 begin, u32 end, const Tag& tag, u64 units, u32 split) {
     }
 }
 
-void Flight::NoteSubmitted(u64 cpu_us, u32 queue) {
-    while (segment_submits.size() < segments_added) {
+void Flight::NoteSubmitted(u64 cpu_us, u32 queue, size_t count) {
+    const size_t end = (std::min)(segments_added, segment_submits.size() + count);
+    while (segment_submits.size() < end) {
         segment_submits.push_back({cpu_us, queue});
     }
 }
 
-void Flight::MarkOp(vk::CommandBuffer cmd, u16 op, bool inside_render_pass) {
+void Flight::MarkOp(vk::CommandBuffer cmd, u16 op, bool inside_render_pass, u16 detail) {
+    if (count_frame_work) {
+        ++segment_work.records;
+    }
+    if (track_scope_records) {
+        replay_records.push_back({used, op, detail});
+    }
     if (!per_op) {
         return;
     }
@@ -245,6 +330,12 @@ void Flight::MarkOp(vk::CommandBuffer cmd, u16 op, bool inside_render_pass) {
     Add(op_begin, now, Tag{.kind = Kind::Op, .hash_a = op_code});
     op_begin = now;
     op_code = op;
+}
+
+void Flight::DescribeCurrentScopeRecord(u16 op, u16 detail) noexcept {
+    if (!replay_records.empty() && replay_records.back().op == op) {
+        replay_records.back().detail = detail;
+    }
 }
 
 void Flight::EndOps(vk::CommandBuffer cmd) {
@@ -269,7 +360,7 @@ void Scope::Begin(vk::CommandBuffer cmd, const Tag& tag, u64 units, u32 split) n
 
 void Scope::End() noexcept {
     --flight_->depth;
-    if (!outermost_ || begin_ == NONE) {
+    if (!outermost_ || (begin_ == NONE && !flight_->CountsFrameWork())) {
         return;
     }
     const u32 end = flight_->Stamp(cmd_);
@@ -324,7 +415,62 @@ std::unique_ptr<Profiler> Profiler::Create(const Device& device, u32 mode, bool 
 Profiler::Profiler(const Device& device_, u32 mode_, double period_ns_, u64 mask_, bool quiet_,
                    CostSplit::Recorder* costsplit_)
     : device{device_}, mode{mode_}, period_ns{period_ns_}, mask{mask_}, quiet{quiet_},
-      costsplit{costsplit_}, run_start{std::chrono::steady_clock::now()}, window_start{run_start} {}
+      costsplit{costsplit_}, run_start{std::chrono::steady_clock::now()}, window_start{run_start} {
+#if defined(_WIN32) && defined(VK_KHR_calibrated_timestamps)
+    const char* const calibrated = std::getenv("EDEN_NX2_NVN_GPU_CALIBRATE");
+    if (calibrated && std::strcmp(calibrated, "1") == 0 && Debug::Timeline()) {
+        get_calibrated_timestamps = FindClockCalibration(device);
+        LOG_INFO(Render_Vulkan, "[nvn] GPU/QPC calibration {}",
+                 get_calibrated_timestamps ? "enabled" : "unavailable");
+    }
+#endif
+}
+
+#if defined(_WIN32) && defined(VK_KHR_calibrated_timestamps)
+void Profiler::LogClockCalibration(u64 seq) {
+    using Clock = std::chrono::steady_clock;
+    const auto now = Clock::now();
+    if (now < next_calibration) {
+        return;
+    }
+    next_calibration = now + std::chrono::seconds{2};
+    constexpr std::array<VkCalibratedTimestampInfoKHR, 2> domains{{
+        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR,
+         .timeDomain = VK_TIME_DOMAIN_DEVICE_KHR},
+        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR,
+         .timeDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR},
+    }};
+    std::array<u64, 2> ticks{};
+    u64 max_deviation_ns = 0;
+    LARGE_INTEGER anchor{};
+    LARGE_INTEGER frequency{};
+    if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart == 0) {
+        return;
+    }
+    const auto before = Clock::now();
+    if (!QueryPerformanceCounter(&anchor)) {
+        return;
+    }
+    const auto after = Clock::now();
+    if (get_calibrated_timestamps(*device.GetLogical(), static_cast<u32>(domains.size()),
+                                  domains.data(), ticks.data(),
+                                  &max_deviation_ns) != VK_SUCCESS) {
+        return;
+    }
+    const auto anchor_time = before + (after - before) / 2;
+    const double offset_us = 1e6 * static_cast<double>(static_cast<s64>(ticks[1]) - anchor.QuadPart) /
+                             static_cast<double>(frequency.QuadPart);
+    const auto host_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                             anchor_time.time_since_epoch())
+                             .count() + static_cast<s64>(offset_us);
+    const auto bracketing_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(after - before).count();
+    const auto gpu_us = static_cast<u64>(static_cast<double>(ticks[0] & mask) * period_ns / 1000.0);
+    Debug::TimelineEvent("clock_calibration", seq,
+                         fmt::format("cpu_us={} gpu_us={} max_deviation_ns={} bracket_ns={}",
+                                     host_us, gpu_us, max_deviation_ns, bracketing_ns));
+}
+#endif
 
 Profiler::~Profiler() = default;
 
@@ -403,6 +549,11 @@ void Profiler::LogSegments(const Flight& flight) const {
     // aligns it with the smallest begin - submit.
     double work_ns = 0.0;
     u32 work_n = 0;
+    std::array<double, static_cast<size_t>(Kind::Count)> scopes_by_kind_ns{};
+    double image_upload_ns = 0.0;
+    double mirror_upload_ns = 0.0;
+    const Tag* largest_scope = nullptr;
+    double largest_scope_ns = 0.0;
     std::array<double, 256> op_ns{};
     // Mode `ops`: the first record's start and the last record's end, so the command buffer's
     // head (before the first record) and tail (the end-of-segment work after the last one) show.
@@ -410,13 +561,36 @@ void Profiler::LogSegments(const Flight& flight) const {
     u64 ops_last = 0;
     bool have_ops = false;
     size_t segment = 0;
+    size_t first_scope = 0;
+    std::vector<const Flight::Interval*> timed_scopes;
     for (const Flight::Interval& interval : flight.intervals) {
+        const size_t submit_index = segment;
+        const size_t scope_start = first_scope;
+        if (interval.tag.kind == Kind::Segment) {
+            ++segment;
+            first_scope = static_cast<size_t>(&interval - flight.intervals.data()) + 1;
+        }
         const u64* begin = &results[size_t{interval.begin} * 2];
         const u64* end = &results[size_t{interval.end} * 2];
         if (begin[1] == 0 || end[1] == 0) {
             continue;
         }
         const double ns = static_cast<double>((end[0] - begin[0]) & mask) * period_ns;
+        if (interval.tag.kind == Kind::PassSetup && ns >= 500'000.0) {
+            const u32 queue = submit_index < flight.segment_submits.size()
+                                  ? flight.segment_submits[submit_index].queue
+                                  : ~u32{0};
+            Debug::TimelineEvent("gseg_pass_setup", flight.seq,
+                                 fmt::format("q={} segment={} us={:.0f} {} "
+                                             "byte_alias_transfers={}", queue,
+                                             submit_index + 1, ns / 1000.0,
+                                             DescribeTag(interval.tag), interval.units));
+        }
+        if (interval.tag.kind == Kind::AliasKernel) {
+            Debug::TimelineEvent("gseg_alias_kernel", flight.seq,
+                                 fmt::format("us={:.2f} staged={} {}", ns / 1000.0,
+                                             interval.units, DescribeTag(interval.tag)));
+        }
         if (interval.tag.kind == Kind::Op) {
             op_ns[interval.tag.hash_a & 0xFF] += ns;
             if (!have_ops) {
@@ -430,13 +604,24 @@ void Profiler::LogSegments(const Flight& flight) const {
             if (!Overlaps(interval.tag.kind)) {
                 work_ns += ns;
                 ++work_n;
+                scopes_by_kind_ns[static_cast<size_t>(interval.tag.kind)] += ns;
+                if (interval.tag.kind == Kind::Upload) {
+                    if (interval.tag.hash_a == SUB_STORAGE) {
+                        image_upload_ns += ns;
+                    } else if (interval.tag.hash_a == SUB_MIRROR) {
+                        mirror_upload_ns += ns;
+                    }
+                }
+                if (ns > largest_scope_ns) {
+                    largest_scope = &interval.tag;
+                    largest_scope_ns = ns;
+                }
             }
             continue;
         }
-        const Flight::SegmentSubmit submit = segment < flight.segment_submits.size()
-                                                 ? flight.segment_submits[segment]
+        const Flight::SegmentSubmit submit = submit_index < flight.segment_submits.size()
+                                                 ? flight.segment_submits[submit_index]
                                                  : Flight::SegmentSubmit{0, ~u32{0}};
-        ++segment;
         const auto to_us = [this](u64 ticks) {
             return static_cast<u64>(static_cast<double>(ticks & mask) * period_ns / 1000.0);
         };
@@ -463,8 +648,121 @@ void Profiler::LogSegments(const Flight& flight) const {
                         work_ns / 1000.0, work_n, ops.empty() ? "-" : ops,
                         have_ops ? part_us(seg_begin, ops_first) : 0.0,
                         have_ops ? part_us(ops_last, seg_end) : 0.0));
+        if (part_us(seg_begin, seg_end) >= 20'000 &&
+            submit_index < flight.recorded_segment_work.size()) {
+            const auto& work = flight.recorded_segment_work[submit_index];
+            const auto count = [&](Kind kind) { return work.scopes[static_cast<size_t>(kind)]; };
+            Debug::TimelineEvent(
+                "gseg_frame_work", flight.seq,
+                fmt::format("q={} segment={} segment_us={:.0f} records={} passes={} draws={} "
+                            "dispatches={} groups={} copies={} clears={} uploads={} "
+                            "image_uploads={} presents={}",
+                            submit.queue, segment, part_us(seg_begin, seg_end), work.records,
+                            count(Kind::Pass), work.draws, count(Kind::Dispatch),
+                            work.dispatch_groups, count(Kind::Copy), count(Kind::Clear),
+                            count(Kind::Upload), work.image_uploads, count(Kind::Present)));
+        }
+        if (largest_scope && part_us(seg_begin, seg_end) >= 20'000) {
+            const auto scope_us = [&](Kind kind) {
+                return scopes_by_kind_ns[static_cast<size_t>(kind)] / 1000.0;
+            };
+            Debug::TimelineEvent(
+                "gseg_largest_scope", flight.seq,
+                fmt::format("q={} segment={} segment_us={:.0f} pass_us={:.0f} dispatch_us={:.0f} "
+                            "copy_us={:.0f} clear_us={:.0f} present_us={:.0f} upload_us={:.0f} "
+                            "image_upload_us={:.0f} mirror_upload_us={:.0f} "
+                            "largest_us={:.0f} {}",
+                            submit.queue, segment, part_us(seg_begin, seg_end), scope_us(Kind::Pass),
+                            scope_us(Kind::Dispatch), scope_us(Kind::Copy), scope_us(Kind::Clear),
+                            scope_us(Kind::Present), scope_us(Kind::Upload), image_upload_ns / 1000.0,
+                            mirror_upload_ns / 1000.0, largest_scope_ns / 1000.0,
+                            DescribeTag(*largest_scope)));
+            // The scopes omit some barriers and generated commands. Use their query positions
+            // to locate the gaps without recording any new GPU timestamps or dependencies.
+            timed_scopes.clear();
+            for (size_t i = scope_start; i + 1 < first_scope; ++i) {
+                const auto& scope = flight.intervals[i];
+                if (!Overlaps(scope.tag.kind) && results[size_t{scope.begin} * 2 + 1] != 0 &&
+                    results[size_t{scope.end} * 2 + 1] != 0) {
+                    timed_scopes.push_back(&scope);
+                }
+            }
+            std::ranges::sort(timed_scopes, {}, &Flight::Interval::begin);
+            u64 covered_until = seg_begin;
+            const Flight::Interval* previous = nullptr;
+            const Flight::Interval* before_gap = nullptr;
+            const Flight::Interval* after_gap = nullptr;
+            double largest_gap_us = 0.0;
+            double gap_total_us = 0.0;
+            const auto note_gap = [&](u64 next_tick, const Flight::Interval* next) {
+                const double gap_us = part_us(covered_until, next_tick);
+                gap_total_us += gap_us;
+                if (gap_us > largest_gap_us) {
+                    largest_gap_us = gap_us;
+                    before_gap = previous;
+                    after_gap = next;
+                }
+            };
+            for (const Flight::Interval* scope : timed_scopes) {
+                const u64 start = results[size_t{scope->begin} * 2] & mask;
+                const u64 finish = results[size_t{scope->end} * 2] & mask;
+                note_gap(start, scope);
+                if (finish > covered_until) {
+                    covered_until = finish;
+                    previous = scope;
+                }
+            }
+            note_gap(seg_end, nullptr);
+            if (!timed_scopes.empty() && (gap_total_us >= 10'000 || largest_gap_us >= 2'000)) {
+                const u64 first_tick = results[size_t{timed_scopes.front()->begin} * 2] & mask;
+                Debug::TimelineEvent(
+                    "gseg_scope_gap", flight.seq,
+                    fmt::format("q={} segment={} segment_us={:.0f} total_gap_us={:.0f} "
+                                "head_us={:.0f} tail_us={:.0f} gap_us={:.0f} before=[{}] after=[{}]",
+                                submit.queue, segment, part_us(seg_begin, seg_end), gap_total_us,
+                                part_us(seg_begin, first_tick), part_us(covered_until, seg_end),
+                                largest_gap_us,
+                                before_gap ? DescribeTag(before_gap->tag) : "segment start",
+                                after_gap ? DescribeTag(after_gap->tag) : "segment end"));
+                if (!flight.replay_records.empty()) {
+                    const u32 left_stamp = before_gap ? before_gap->end : interval.begin;
+                    const u32 right_stamp = after_gap ? after_gap->begin : interval.end;
+                    constexpr auto next_stamp = &Flight::ReplayRecord::next_stamp;
+                    auto first = std::ranges::upper_bound(flight.replay_records, left_stamp, {},
+                                                          next_stamp);
+                    const auto last = std::ranges::upper_bound(flight.replay_records, right_stamp,
+                                                               {}, next_stamp);
+                    // The record that closed the earlier scope can continue issuing commands.
+                    if (before_gap && first != flight.replay_records.begin()) {
+                        --first;
+                    }
+                    if (first < last) {
+                        std::string ops_in_gap;
+                        std::string details;
+                        constexpr std::ptrdiff_t MAX_PRINTED_RECORDS = 64;
+                        const auto print_end = first + (std::min)(last - first, MAX_PRINTED_RECORDS);
+                        for (auto record = first; record != print_end; ++record) {
+                            fmt::format_to(std::back_inserter(ops_in_gap), "{}{}",
+                                           record == first ? "" : ",", record->op);
+                            fmt::format_to(std::back_inserter(details), "{}{}",
+                                           record == first ? "" : ",", record->detail);
+                        }
+                        Debug::TimelineEvent(
+                            "gseg_scope_records", flight.seq,
+                            fmt::format("q={} segment={} gap_us={:.0f} count={} ops={} details={}",
+                                        submit.queue, segment, largest_gap_us, last - first,
+                                        ops_in_gap, details));
+                    }
+                }
+            }
+        }
         work_ns = 0.0;
         work_n = 0;
+        scopes_by_kind_ns.fill(0.0);
+        image_upload_ns = 0.0;
+        mirror_upload_ns = 0.0;
+        largest_scope = nullptr;
+        largest_scope_ns = 0.0;
         op_ns.fill(0.0);
         have_ops = false;
     }
@@ -474,6 +772,11 @@ void Profiler::Complete(Flight& flight) {
     if (!flight.pool) {
         return;
     }
+#if defined(_WIN32) && defined(VK_KHR_calibrated_timestamps)
+    if (get_calibrated_timestamps && flight.is_present) {
+        LogClockCalibration(flight.seq);
+    }
+#endif
     const vk::Device& logical = device.GetLogical();
     FlightLine line;
     line.seq = flight.seq;

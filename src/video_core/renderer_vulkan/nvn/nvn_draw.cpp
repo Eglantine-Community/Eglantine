@@ -4,8 +4,12 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <functional>
 
 #include <fmt/format.h>
 
@@ -123,6 +127,11 @@ DrawContext::~DrawContext() {
 void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submission_) {
     host = &host_;
     submission = &submission_;
+    rolling_list_end = nullptr;
+    rolling_last_remaining = 0;
+    rolling_list_scans = 0;
+    rolling_submission_scans = 0;
+    rolling_elapsed_ns = 0;
     usnap.Reset(submission_.uniform_snapshot.get(), submission_.seq);
     impl.uniform_snapshots.Activate(usnap);
     pass_open = false;
@@ -132,7 +141,7 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
     bound_pipeline = VK_NULL_HANDLE;
     vertex_input_set = false;
     inline_updates.clear();
-    shadows.clear();
+    ClearShadows();
     staged_vertex.clear();
     stage_covered_end = nullptr;
     extra_uses.clear();
@@ -151,7 +160,7 @@ void DrawContext::EndSubmission() {
     usnap.Reset(nullptr);
     pass_open = false;
     inline_updates.clear();
-    shadows.clear();
+    ClearShadows();
     staged_vertex.clear();
     stage_covered_end = nullptr;
     extra_uses.clear();
@@ -175,7 +184,7 @@ void DrawContext::OnSegmentBegin(bool keep_shadows) {
     vertex_dirty = true;
     dynamic_dirty = ~0u;
     if (!keep_shadows) {
-        shadows.clear();
+        ClearShadows();
     }
     staged_vertex.clear();
     stage_covered_end = nullptr;
@@ -1052,6 +1061,18 @@ bool DrawContext::ShapeOf(const TargetBinding& target, bool is_depth, Attachment
 
 void DrawContext::NoteFlipTarget(const std::shared_ptr<Storage>& storage,
                                  VkImageLayout sampled_layout) {
+    static const bool lazy_sampled_layout = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_LAZY_SAMPLED_LAYOUT");
+        const bool enabled = value && std::strcmp(value, "1") == 0;
+        if (enabled) {
+            LOG_INFO(Render_Vulkan, "[nvn] Mario Kart World transitions sampled targets on use");
+        }
+        return enabled;
+    }();
+    if (lazy_sampled_layout && impl.mario_kart_world) {
+        // PrepareOutsidePass still transitions the image before its actual sampled use.
+        return;
+    }
     if (flip_targets.Note(storage, sampled_layout)) {
         ++counters.flip_targets_replaced;
     }
@@ -1150,10 +1171,33 @@ bool DrawContext::BeginPass() {
     }
     key.samples = samples;
 
+    static const bool time_pass_setup = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_PROFILE_PASS_SETUP");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    GpuProf::Flight* setup_prof = nullptr;
+    if (time_pass_setup && impl.mario_kart_world &&
+        key.color[0] == VK_FORMAT_R16G16B16A16_SFLOAT && extent.width <= 1024 &&
+        extent.height <= 600) {
+        if (GpuProf::Flight* prof = ProfFlight(); prof && prof->TracksScopeRecords()) {
+            setup_prof = prof;
+        }
+    }
+    const u32 setup_start = setup_prof ? setup_prof->Stamp(host->HostCmd()) : GpuProf::NONE;
+    const u64 setup_aliases =
+        setup_prof ? impl.stats.alias_transfers.load(std::memory_order_relaxed) : 0;
+    const u64 setup_byte_aliases =
+        setup_prof ? impl.stats.alias_byte_transfers.load(std::memory_order_relaxed) : 0;
+    u32 setup_fresh = 0;
+    u32 setup_sparse = 0;
     // Images, first-use contents and layout transitions happen outside the pass (none is open).
     transition_scratch.clear();
     for (u32 i = 0; i < attachment_count; ++i) {
         Attachment& attachment = attachments[i];
+        if (setup_prof) {
+            setup_fresh += !attachment.storage->contents_valid;
+            setup_sparse += attachment.storage->sparse != nullptr;
+        }
         const bool is_depth = attachment.storage->host.depth || attachment.storage->host.stencil;
         host->HostNoteTouched(attachment.texture->storage);
         if (Storage* const owner = attachment.storage->scale_owner) {
@@ -1207,9 +1251,15 @@ bool DrawContext::BeginPass() {
     }
     // Pool mirrors made for uniform bindings: their stale pages are copied in before the pass (the
     // barrier flush below orders the copies before the draws).
+    const u64 setup_alias_end =
+        setup_prof ? impl.stats.alias_transfers.load(std::memory_order_relaxed) : 0;
+    const u64 setup_byte_alias_end =
+        setup_prof ? impl.stats.alias_byte_transfers.load(std::memory_order_relaxed) : 0;
+    const u32 layouts_start = setup_prof ? setup_prof->Stamp(host->HostCmd()) : GpuProf::NONE;
     PrefetchMirrors();
     host->HostTransitionMany(transition_scratch);
     host->HostFlushBarrier();
+    const u32 layout_end = setup_prof ? setup_prof->Stamp(host->HostCmd()) : GpuProf::NONE;
     // Device-local copies of the vertex ranges this pass reads (nvn_vertex_stage.h), recorded after
     // the barrier that orders the work before the pass.
     StageVertexRanges();
@@ -1270,6 +1320,25 @@ bool DrawContext::BeginPass() {
         };
         if (impl.gpu_profiler) {
             ProfBeginPass(key, extent, layers, samples);
+            if (setup_prof) {
+                GpuProf::Tag setup_tag{.kind = GpuProf::Kind::PassSetup,
+                                      .count = setup_fresh,
+                                      .hash_b = setup_alias_end - setup_aliases,
+                                      .format = key.color[0],
+                                      .width = extent.width,
+                                      .height = extent.height,
+                                      .shape = setup_sparse};
+                setup_prof->Add(setup_start, layouts_start, setup_tag,
+                                setup_byte_alias_end - setup_byte_aliases);
+                setup_tag.hash_a = 1;
+                setup_tag.hash_b = 0;
+                setup_tag.shape = 0;
+                setup_tag.count = static_cast<u32>(transition_scratch.size());
+                setup_prof->Add(layouts_start, layout_end, setup_tag);
+                setup_tag.hash_a = 2;
+                setup_tag.count = 0;
+                setup_prof->Add(layout_end, prof_pass.begin, setup_tag);
+            }
         }
         host->HostCmd().BeginRenderPass(begin, VK_SUBPASS_CONTENTS_INLINE);
     } catch (const vk::Exception& exception) {
@@ -1867,7 +1936,13 @@ VkRect2D DrawContext::HostRect(VkRect2D guest) const {
 }
 
 void DrawContext::ClearColor(const VC::ClearColorPayload& p) {
-    if (!host->HostBeginRenderCondition()) {
+    static const bool defer_clear_condition = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_DEFER_CLEAR_CONDITION");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    const bool defer_region =
+        defer_clear_condition && (p.mask & 0xF) == 0xF && host->HostConditional();
+    if (!host->HostBeginRenderCondition(defer_region)) {
         return;
     }
     const auto finish = [&] { host->HostEndRenderCondition(); };
@@ -1877,9 +1952,9 @@ void DrawContext::ClearColor(const VC::ClearColorPayload& p) {
         return finish();
     }
     {
-        const bool suspended = host->HostSuspendCondition();
+        const bool gated = defer_region || host->HostSuspendCondition();
         const bool ready = TargetsUsable() && BeginPass();
-        if (suspended) {
+        if (gated && (ready || !defer_region)) {
             host->HostResumeCondition();
         }
         if (!ready) {
@@ -2233,11 +2308,35 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     const bool may_skip = !impl.mario_kart_world &&
                           MaySkipUnbuiltDraw(StoresGlobalMemory(request),
                                              depth_target.texture != nullptr, element_count);
+    static const bool defer_mkw_prefetch = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_DEFER_PIPELINE_PREFETCH");
+        const bool enabled = value && std::strcmp(value, "1") == 0;
+        if (enabled) {
+            LOG_INFO(Render_Vulkan, "[nvn] Mario Kart World defers pipeline lookahead until the "
+                                    "required graphics pipeline is ready");
+        }
+        return enabled;
+    }();
+    std::optional<u64> deferred_prefetch;
+    const auto look_ahead = defer_mkw_prefetch && impl.mario_kart_world
+                                ? std::function{[&deferred_prefetch](u64 key) {
+                                      deferred_prefetch = key;
+                                  }}
+                                : std::function{[this, mode](u64 key) {
+                                      PrefetchUpcomingGraphics(mode, key);
+                                  }};
     std::shared_ptr<GraphicsPipeline> result =
-        resources.Cache().GetGraphics(request, may_skip ? &awaiting_async : nullptr,
-                                      [this, mode](u64 key) { PrefetchUpcomingGraphics(mode, key); });
+        resources.Cache().GetGraphics(request, may_skip ? &awaiting_async : nullptr, look_ahead);
     if (!result) {
         return nullptr;
+    }
+    if (deferred_prefetch) {
+        try {
+            PrefetchUpcomingGraphics(mode, *deferred_prefetch);
+        } catch (const std::exception& error) {
+            resources.Cache().NoteIssue(
+                fmt::format("pipeline: deferred graphics lookahead failed: {}", error.what()));
+        }
     }
     pipeline = result;
     last_mode = mode;
@@ -2256,8 +2355,73 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     return result;
 }
 
-void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key) {
-    auto records = host->HostRecordsAhead();
+void DrawContext::PrefetchGraphicsAtListStart(std::span<const u64> list) {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_LIST_START_PIPELINE_PREFETCH");
+        const bool active = value && std::strcmp(value, "1") == 0;
+        if (active) {
+            LOG_INFO(Render_Vulkan, "[nvn] Mario Kart World prefetches graphics pipelines at list entry");
+        }
+        return active;
+    }();
+    if (!enabled || list.empty()) {
+        return;
+    }
+    try {
+        PrefetchUpcomingGraphics(0, 0, list);
+    } catch (const std::exception& error) {
+        resources.Cache().NoteIssue(
+            fmt::format("pipeline: list-entry graphics lookahead failed: {}", error.what()));
+    }
+}
+
+void DrawContext::PrefetchGraphicsAtReplayBoundary() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_ROLLING_PIPELINE_PREFETCH");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    if (!enabled || !impl.mario_kart_world || !host || !submission ||
+        resources.Cache().UsesGraphicsPipelineLibrary() || rolling_elapsed_ns >= 2'000'000 ||
+        VideoCommon::ShaderLog::Enabled()) {
+        return;
+    }
+    const auto records = host->HostRecordsAhead();
+    if (records.empty()) {
+        return;
+    }
+    const u64* const end = records.data() + records.size();
+    if (end != rolling_list_end) {
+        rolling_list_end = end;
+        rolling_last_remaining = records.size();
+        rolling_list_scans = 0;
+    } else if (rolling_list_scans != 0 && records.size() <= rolling_last_remaining &&
+               rolling_last_remaining - records.size() < 64) {
+        return;
+    }
+    // Bound repeated rescans even when callbacks are frequent or the scanner meets a boundary.
+    if (rolling_list_scans >= 16 || rolling_submission_scans >= 128) {
+        return;
+    }
+    rolling_last_remaining = records.size();
+    ++rolling_list_scans;
+    ++rolling_submission_scans;
+    const auto started = std::chrono::steady_clock::now();
+    SCOPE_EXIT {
+        rolling_elapsed_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - started).count());
+    };
+    try {
+        PrefetchUpcomingGraphics(0, 0, {}, true);
+    } catch (const std::exception& error) {
+        resources.Cache().NoteIssue(
+            fmt::format("pipeline: rolling graphics lookahead failed: {}", error.what()));
+    }
+}
+
+void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
+                                           std::span<const u64> list_entry, bool rolling) {
+    const bool list_start = !list_entry.empty();
+    auto records = list_start ? list_entry : host->HostRecordsAhead();
     if (records.empty() || VideoCommon::ShaderLog::Enabled()) {
         return;
     }
@@ -2279,27 +2443,61 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key) {
         vertex_layout_dirty = saved_layout_dirty;
     };
 
-    constexpr size_t MAX_COMMANDS = 192;
-    constexpr size_t MAX_DRAWS = 8;
+    static const bool wide_lookahead = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_PIPELINE_LOOKAHEAD_WIDE");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    const size_t lookahead_scale = wide_lookahead && !list_start && impl.mario_kart_world ? 2 : 1;
+    const size_t max_commands = rolling ? 256 : (list_start ? 96 : 192) * lookahead_scale;
+    const size_t max_draws = rolling ? 12 : (list_start ? 4 : 8) * lookahead_scale;
+    const auto deadline = rolling ? std::chrono::steady_clock::now() +
+                                        std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(
+                                            (std::min)(u64{350'000}, 2'000'000 - rolling_elapsed_ns))}
+                                  : std::chrono::steady_clock::time_point{};
+    const bool trace_lookahead = Debug::Timeline() && submission != nullptr;
     size_t draws = 0;
+    size_t commands = 0;
+    size_t requests = 0;
+    VC::Op last_op = VC::Op::End;
+    const char* stop = "scan_limit";
+    SCOPE_EXIT {
+        if (trace_lookahead) {
+            Debug::TimelineEvent(
+                "graphics_lookahead", submission->seq,
+                fmt::format("list_start={} rolling={} current={:#x} commands={} limit={} draws={} "
+                            "requests={} stop={} op={}",
+                            list_start, rolling, current_key, commands, max_commands, draws, requests, stop,
+                            static_cast<u16>(last_op)));
+        }
+    };
     u32 previous_mode = current_mode;
-    bool changed = false;
+    bool changed = list_start || rolling;
     PipelineLookahead lookahead{current_key, MakePassKey()};
-    auto following = host->HostFollowingLists();
+    auto following = list_start || rolling ? std::span<const std::vector<u64>>{}
+                                           : host->HostFollowingLists();
     using VC::Op;
-    for (size_t i = 0; i < MAX_COMMANDS && draws < MAX_DRAWS && !records.empty(); ++i) {
+    for (size_t i = 0; i < max_commands && draws < max_draws && !records.empty(); ++i) {
+        // Soft budget: an individual resolver or oracle freeze may exceed it.
+        if (rolling && std::chrono::steady_clock::now() >= deadline) {
+            stop = "time_budget";
+            return;
+        }
         const auto* header = reinterpret_cast<const VC::RecordHeader*>(records.data());
         const size_t words = header->size / sizeof(u64);
         if (header->size < sizeof(*header) || header->size % sizeof(u64) != 0 ||
             words > records.size()) {
+            stop = "invalid_record";
             return;
         }
         records = records.subspan(words);
         const size_t bytes = header->size - sizeof(*header);
         u32 mode{};
-        switch (static_cast<Op>(header->op)) {
+        last_op = static_cast<Op>(header->op);
+        ++commands;
+        switch (last_op) {
         case Op::End:
             if (following.empty()) {
+                stop = "end";
                 return;
             }
             records = following.front();
@@ -2308,6 +2506,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key) {
         case Op::SetRenderTargets: {
             const auto targets = LookaheadPassKey(header);
             if (!targets) {
+                stop = "targets_unavailable";
                 return;
             }
             changed |= lookahead.targets != *targets;
@@ -2330,6 +2529,51 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key) {
         case Op::SetPointSize:
         case Op::SetDepthClamp:
         case Op::SetAlphaRef:
+            if (rolling) {
+                size_t minimum = 0;
+                switch (last_op) {
+                case Op::BindProgram: minimum = sizeof(VC::BindProgramPayload); break;
+                case Op::BindVertexAttribs: minimum = sizeof(VC::BindVertexAttribsPayload); break;
+                case Op::BindVertexStreams: minimum = sizeof(VC::BindVertexStreamsPayload); break;
+                case Op::SetPrimitiveRestart: minimum = sizeof(VC::SetPrimitiveRestartPayload); break;
+                case Op::SetRasterizerDiscard:
+                case Op::SetDepthClamp: minimum = sizeof(VC::EnablePayload); break;
+                case Op::SetSampleMask:
+                case Op::SetProvokingVertex: minimum = sizeof(VC::U32Payload); break;
+                case Op::SetPointSize: minimum = sizeof(VC::F32Payload); break;
+                case Op::SetAlphaRef: minimum = sizeof(VC::SetAlphaRefPayload); break;
+                default: break;
+                }
+                if (bytes < minimum) {
+                    stop = "invalid_state";
+                    return;
+                }
+            }
+            if (rolling && last_op == Op::BindState) {
+                if (bytes < sizeof(VC::BindStatePayload)) {
+                    stop = "invalid_state";
+                    return;
+                }
+                const auto* p = VC::RecordPayload<VC::BindStatePayload>(header);
+                if (p->kind >= 6 || p->size != VC::STATE_OBJECT_SIZES[p->kind] ||
+                    bytes - sizeof(*p) < p->size) {
+                    stop = "invalid_state";
+                    return;
+                }
+            }
+            if (rolling && last_op == Op::BindUniformBuffers &&
+                (bytes < sizeof(VC::BindBuffersPayload) ||
+                 VC::RecordPayload<VC::BindBuffersPayload>(header)->stage >= BIND_STAGES)) {
+                stop = "invalid_buffers";
+                return;
+            }
+            if (rolling && (last_op == Op::BindTextures || last_op == Op::BindSeparateTextures ||
+                            last_op == Op::BindSeparateSamplers || last_op == Op::BindImages) &&
+                (bytes < sizeof(VC::BindHandlesPayload) ||
+                 VC::RecordPayload<VC::BindHandlesPayload>(header)->stage >= BIND_STAGES)) {
+                stop = "invalid_handles";
+                return;
+            }
             Handle(header);
             changed = true;
             continue;
@@ -2343,35 +2587,51 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key) {
         case Op::PushConstants:
         case Op::BindVertexBuffers:
         case Op::BindStorageBuffers:
+            continue;
         case Op::ClearColor:
         case Op::ClearDepthStencil:
         case Op::Barrier:
         case Op::SetRenderCondition:
+            // Let replay establish these effects before predicting later texture queries.
+            if (rolling) {
+                stop = "state_boundary";
+                return;
+            }
             continue;
         case Op::Draw:
             if (bytes < sizeof(VC::DrawPayload)) {
+                stop = "invalid_draw";
                 return;
             }
             mode = VC::RecordPayload<VC::DrawPayload>(header)->mode;
             break;
         case Op::DrawIndexed:
             if (bytes < sizeof(VC::DrawIndexedPayload)) {
+                stop = "invalid_draw";
                 return;
             }
             mode = VC::RecordPayload<VC::DrawIndexedPayload>(header)->mode;
             break;
         case Op::DrawMeshTasks:
             if (bytes < sizeof(VC::DrawMeshTasksPayload)) {
+                stop = "invalid_draw";
                 return;
             }
             mode = MESH_DRAW_MODE;
             break;
         default:
+            stop = "unsupported_op";
             return;
+        }
+        // A few records of lead at minimum; keep changed state for a subsequent draw.
+        if (rolling && draws == 0 && commands <= 4) {
+            ++draws;
+            continue;
         }
         ++draws;
         if ((changed || mode != previous_mode) && mode != 14) {
             bool unused = false;
+            ++requests;
             (void)ResolvePipeline(mode, 0, unused, &lookahead);
             changed = false;
             previous_mode = mode;
@@ -3120,7 +3380,13 @@ void DrawContext::ProfOnDraw() {
     GpuProf::Flight* const prof = ProfFlight();
     const u64 units = std::exchange(prof_units, 0);
     ProfPass& pass = prof_pass;
-    if (!prof || pass.begin == GpuProf::NONE) {
+    if (!prof) {
+        return;
+    }
+    if (pass.begin == GpuProf::NONE) {
+        if (prof->CountsFrameWork()) {
+            ++pass.draws;
+        }
         return;
     }
     const u64 vertex = ProfStageHash(0);

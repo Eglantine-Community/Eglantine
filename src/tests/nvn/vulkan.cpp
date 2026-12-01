@@ -1296,6 +1296,8 @@ TEST_CASE("NVN Vulkan: a lost device completes the work without running it and t
     REQUIRE(data[0] == 0x22);
 
     fill(3, 0x33333333); // the loss happens here
+    REQUIRE(context.Wait(3, 20s)); // keep later work out of the same Vulkan submit batch
+    REQUIRE(context.Stats().device_lost == 1);
     fill(4, 0x44444444); // later work is completed without running
     fill(5, 0x55555555);
     // Nothing hangs: every submission completes, in order.

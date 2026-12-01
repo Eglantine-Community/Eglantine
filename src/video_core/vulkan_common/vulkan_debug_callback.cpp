@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
 #include <string_view>
 #include "common/logging.h"
 #include "common/settings.h"
@@ -9,6 +13,47 @@
 
 namespace Vulkan {
 namespace {
+
+#ifdef VK_EXT_device_address_binding_report
+const char* DeviceAddressBindingTracePath() {
+    const char* path = std::getenv("EDEN_NX2_VK_ADDRESS_BINDINGS");
+    return path && *path ? path : nullptr;
+}
+
+std::FILE* DeviceAddressBindingTrace() {
+    static const auto file = [] {
+        const char* path = DeviceAddressBindingTracePath();
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> result{
+            path ? std::fopen(path, "w") : nullptr, std::fclose};
+        if (result) {
+            std::fputs("binding,flags,object_type,object,base,size\n", result.get());
+        } else if (path) {
+            LOG_WARNING(Render_Vulkan, "Couldn't open Vulkan address binding trace: {}", path);
+        }
+        return result;
+    }();
+    return file.get();
+}
+
+void ReportAddressBinding(const VkDebugUtilsMessengerCallbackDataEXT& data) {
+    const auto* next = static_cast<const VkBaseInStructure*>(data.pNext);
+    while (next && next->sType != VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT) {
+        next = next->pNext;
+    }
+    std::FILE* file = DeviceAddressBindingTrace();
+    if (!next || !file) {
+        return;
+    }
+    const auto& binding = *reinterpret_cast<const VkDeviceAddressBindingCallbackDataEXT*>(next);
+    for (u32 i = 0; i < data.objectCount; ++i) {
+        const auto& object = data.pObjects[i];
+        std::fprintf(file, "%u,%u,%u,0x%" PRIx64 ",0x%" PRIx64 ",0x%" PRIx64 "\n",
+                     static_cast<unsigned>(binding.bindingType), binding.flags,
+                     static_cast<unsigned>(object.objectType), object.objectHandle,
+                     binding.baseAddress, binding.size);
+    }
+}
+#endif
 
 // Helper to get message type as string for GPU logging
 const char* GetMessageTypeName(VkDebugUtilsMessageTypeFlagsEXT type) {
@@ -25,6 +70,12 @@ VkBool32 DebugUtilCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                            VkDebugUtilsMessageTypeFlagsEXT type,
                            const VkDebugUtilsMessengerCallbackDataEXT* data,
                            [[maybe_unused]] void* user_data) {
+#ifdef VK_EXT_device_address_binding_report
+    if (type & VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT) {
+        ReportAddressBinding(*data);
+        return VK_FALSE;
+    }
+#endif
     // Skip logging known false-positive validation errors
     switch (static_cast<u32>(data->messageIdNumber)) {
 #ifdef __ANDROID__
@@ -101,18 +152,65 @@ VkBool32 DebugUtilCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
 
 } // Anonymous namespace
 
-vk::DebugUtilsMessenger CreateDebugUtilsCallback(const vk::Instance& instance) {
+#ifdef VK_EXT_device_address_binding_report
+bool DeviceAddressBindingTraceRequested() {
+    return DeviceAddressBindingTracePath() != nullptr;
+}
+
+bool DeviceAddressBindingTraceEnabled() {
+    return DeviceAddressBindingTrace() != nullptr;
+}
+
+void MarkDeviceAddressBindingFault() {
+    if (std::FILE* file = DeviceAddressBindingTrace()) {
+        std::fputs("# Vulkan device lost\n", file);
+        std::fflush(file);
+    }
+}
+
+void RecordDeviceAddressImage(VkImage image, const VkImageCreateInfo& info, const char* kind) {
+    if (std::FILE* file = DeviceAddressBindingTrace()) {
+        const u64 handle = reinterpret_cast<u64>(image);
+        std::fprintf(file,
+                     "# image,0x%" PRIx64 ",%s,%u,%u,%u,%u,%u,%u,0x%x,0x%x\n", handle, kind,
+                     static_cast<unsigned>(info.format), info.extent.width, info.extent.height,
+                     info.extent.depth, info.mipLevels, info.arrayLayers, info.usage, info.flags);
+    }
+}
+#endif
+
+vk::DebugUtilsMessenger CreateDebugUtilsCallback(const vk::Instance& instance,
+                                                const vk::InstanceDispatch& dispatch,
+                                                bool enable_validation) {
+    if (!dispatch.vkCreateDebugUtilsMessengerEXT || !dispatch.vkDestroyDebugUtilsMessengerEXT) {
+        return {};
+    }
+    VkDebugUtilsMessageSeverityFlagsEXT severities{};
+    VkDebugUtilsMessageTypeFlagsEXT types{};
+    if (enable_validation) {
+        severities = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
+                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT |
+                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT;
+        types = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    }
+#ifdef VK_EXT_device_address_binding_report
+    if (DeviceAddressBindingTraceRequested() && DeviceAddressBindingTraceEnabled()) {
+        severities |= VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT;
+        types |= VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT;
+    }
+#endif
+    if (types == 0) {
+        return {};
+    }
     return instance.CreateDebugUtilsMessenger(VkDebugUtilsMessengerCreateInfoEXT{
         .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
         .pNext = nullptr,
         .flags = 0,
-        .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
-                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
-                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT |
-                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT,
-        .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
-                       VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-                       VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+        .messageSeverity = severities,
+        .messageType = types,
         .pfnUserCallback = DebugUtilCallback,
         .pUserData = nullptr,
     });

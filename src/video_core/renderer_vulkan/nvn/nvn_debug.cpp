@@ -74,6 +74,8 @@ Config Read() {
     config.cache_log = EnvFlag("EDEN_NX2_NVN_CACHE_LOG");
     config.async_workers = static_cast<u32>(EnvNumber("EDEN_NX2_NVN_ASYNC_WORKERS", 0));
     config.upload_log = EnvFlag("EDEN_NX2_NVN_UPLOADLOG");
+    config.bc_upload_summary = EnvFlag("EDEN_NX2_NVN_BC_UPLOAD_SUMMARY");
+    config.bc_upload_aggregate_only = EnvFlag("EDEN_NX2_NVN_BC_UPLOAD_AGGREGATE_ONLY");
     config.storage_census = EnvFlag("EDEN_NX2_NVN_STORAGE_CENSUS");
     config.astc_verify = EnvFlag("EDEN_NX2_NVN_ASTC_VERIFY");
     config.no_depth = EnvFlag("EDEN_NX2_NVN_NO_DEPTH");
@@ -130,6 +132,7 @@ Config Read() {
     config.pool_mirror = static_cast<u32>((std::min<u64>)(EnvNumber("EDEN_NX2_NVN_POOL_MIRROR", 0), 2));
     config.pool_mirror_max_bytes = EnvNumber("EDEN_NX2_NVN_POOL_MIRROR_MAX_MIB", 4096) << 20;
     config.storage_budget_bytes = EnvNumber("EDEN_NX2_NVN_STORAGE_BUDGET_MIB", 0) << 20;
+    config.pressure_reserve_bytes = EnvNumber("EDEN_NX2_NVN_PRESSURE_RESERVE_MIB", 0) << 20;
     config.trim_age_presents = EnvNumber("EDEN_NX2_NVN_TRIM_AGE_PRESENTS", 0);
     config.trim_legacy = EnvFlag("EDEN_NX2_NVN_TRIM_LEGACY");
     config.try_vma_device_strict = EnvFlag("EDEN_NX2_TRY_VMA_DEVICE_STRICT");

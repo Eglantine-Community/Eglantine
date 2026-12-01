@@ -86,6 +86,14 @@ void StreamScheduler::Push(u32 queue, std::unique_ptr<StreamItem> item, Clock::t
     ++pending;
 }
 
+bool StreamScheduler::HasOlderEventWaiter(u32 queue, u64 order, u64 address, u32 value) const {
+    return std::ranges::any_of(streams, [&](const auto& stream) {
+        const auto& [other_queue, entries] = stream;
+        return other_queue != queue && !entries.empty() && entries.front().item->Order() < order &&
+               entries.front().item->EventWaitSatisfied(address, value);
+    });
+}
+
 void StreamScheduler::Pump(bool release_old, Clock::time_point now) {
     // The front of every queue is a candidate; they are tried in (Order(), queue) order without a
     // per-call container: each step picks the smallest key above the one just tried. The number of

@@ -5,6 +5,8 @@
 #include <bit>
 #include <chrono>
 
+#include <fmt/format.h>
+
 #include "common/logging.h"
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
@@ -310,7 +312,11 @@ void nvnQueueFenceSync(Call& c) {
     const u64 sync = c.args.NextPointer();
     const u32 condition = c.args.NextU32();
     const u32 flags = c.args.NextU32();
-    c.rec.QueueFenceSync(queue, sync, condition, flags);
+    const u64 seq = c.rec.QueueFenceSync(queue, sync, condition, flags);
+    if (seq != 0 && Runtime::TimelineEnabled()) {
+        Runtime::TimelineNote("queue_fence", seq, fmt::format("condition={} flags={:#x}",
+                                                            condition, flags));
+    }
 }
 
 /// A sync that nobody fenced (the acquire syncs the window hands out: the texture is free by the

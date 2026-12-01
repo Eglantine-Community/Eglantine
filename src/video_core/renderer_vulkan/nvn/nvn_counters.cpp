@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 
 #include "common/assert.h"
@@ -300,7 +301,28 @@ void CounterEngine::RecordConditions(vk::CommandBuffer cmd,
         cmd.CopyBuffer(source, *scratch,
                        vk::Span<VkBufferCopy>(condition_regions.data(), condition_regions.size()));
     }
-    Sync(cmd);
+    static const bool narrow_condition_copy_barrier = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_CONDITION_TRANSFER_SYNC");
+        const bool enabled = value && std::strcmp(value, "1") == 0;
+        if (enabled) {
+            LOG_INFO(Render_Vulkan, "[nvn] render conditions use transfer-to-compute input sync");
+        }
+        return enabled;
+    }();
+    if (narrow_condition_copy_barrier) {
+        // Only the copied counters feed this dispatch. The full barriers around the batch
+        // still order the original report buffers, other scratch uses, and conditional reads.
+        constexpr VkMemoryBarrier COUNTERS_READY{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+        };
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            0, COUNTERS_READY);
+    } else {
+        Sync(cmd);
+    }
     ResolveConstants constants{};
     constants.base = first_slot / 4;
     constants.mode = MODE_CONDITIONS;

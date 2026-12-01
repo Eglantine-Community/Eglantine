@@ -225,6 +225,7 @@ struct CounterEngineStats {
     std::atomic<u64> conditions_unresolved{}; ///< Report addresses outside every pool: drew anyway.
     std::atomic<u64> conditions_false{};      ///< CPU-evaluated conditions that disabled rendering.
     std::atomic<u64> ops_gated{};             ///< Draws/clears wrapped in conditional rendering.
+    std::atomic<u64> clear_condition_regions_deferred{};
     std::atomic<u64> ops_skipped{};           ///< Draws/clears dropped by SetRenderEnable(false).
     std::atomic<u64> reports_timestamp{};
     std::atomic<u64> reports_samples{};

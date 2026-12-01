@@ -5,7 +5,9 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -42,6 +44,39 @@ enum class BcBlocks : u32 {
 /// the texture is known opaque (a smart BC1 stand-in), its BC1 blocks never punch through.
 [[nodiscard]] BcBlocks BcBlocksOf(AstcStandin standin, bool opaque);
 
+/// Writes unrefined BC3 block rows through an unsigned block-texel view of one mip level.
+class Bc3ImageEncoder {
+public:
+    static constexpr VkFormat BLOCK_FORMAT = VK_FORMAT_R32G32B32A32_UINT;
+    static constexpr VkImageUsageFlags SAMPLED_USAGE = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                                       VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                                       VK_IMAGE_USAGE_SAMPLED_BIT;
+    static constexpr VkImageCreateFlags FLAGS = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT |
+                                               VK_IMAGE_CREATE_EXTENDED_USAGE_BIT |
+                                               VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT;
+    static constexpr std::array FORMATS{VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK,
+                                        BLOCK_FORMAT};
+    static constexpr VkImageFormatListCreateInfo FORMAT_LIST{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
+        .viewFormatCount = static_cast<u32>(FORMATS.size()),
+        .pViewFormats = FORMATS.data(),
+    };
+
+    [[nodiscard]] static std::optional<VkImageFormatProperties> ImageLimits(const Device& device,
+                                                                          VkFormat format);
+    [[nodiscard]] static vk::ImageView CreateBlockView(const vk::Device& logical, VkImage image,
+                                                     u32 level);
+
+    explicit Bc3ImageEncoder(const vk::Device& logical);
+    void Record(vk::CommandBuffer cmd, VkImageView source, VkImageView output,
+                u32 width, u32 height, u32 output_block_row = 0) const;
+
+private:
+    vk::DescriptorSetLayout set_layout;
+    vk::PipelineLayout pipeline_layout;
+    vk::Pipeline pipeline;
+};
+
 /// Compresses RGBA8 texels to BC1, BC3, BC4 or BC5 blocks on the GPU (the emulated path's
 /// `bc_encoder.comp`, the shader its `BcEncoderPass` runs), or to BC7 (`bc7_encoder.comp`, ported
 /// from DirectXTex), for ASTC stand-ins held as BC (`HostFormat::bc_standin`). The replay records
@@ -65,7 +100,8 @@ public:
     /// `bc7`: also build the BC7 pipelines (RecordBc7). `bc_code`: SPIR-V of another build's
     /// bc_encoder.comp instead of this one's (tests compare their blocks).
     explicit BcGpuEncoder(const Device& device, bool bc7 = false,
-                          std::span<const u32> bc_code = {});
+                          std::span<const u32> bc_code = {}, bool specialize_bc3 = false,
+                          bool direct_bc3 = false);
     ~BcGpuEncoder();
 
     /// Records one dispatch into `cmd` (outside a render pass): the first `layers` layers of
@@ -92,13 +128,23 @@ public:
     [[nodiscard]] bool HasBc7() const {
         return static_cast<bool>(bc7_pipelines[0]);
     }
+    [[nodiscard]] u64 SpecializedBc3Dispatches() const {
+        return specialized_bc3_dispatches.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] const Bc3ImageEncoder* DirectBc3() const {
+        return direct_bc3 ? &*direct_bc3 : nullptr;
+    }
 
 private:
     const Device& device;
     vk::DescriptorSetLayout set_layout;
     vk::PipelineLayout pipeline_layout;
+    vk::DescriptorUpdateTemplate push_template;
     vk::ShaderModule module;
     vk::Pipeline pipeline;
+    vk::Pipeline specialized_bc3;
+    mutable std::atomic<u64> specialized_bc3_dispatches{};
+    std::optional<Bc3ImageEncoder> direct_bc3;
 
     vk::DescriptorSetLayout copy_set_layout;
     vk::PipelineLayout copy_pipeline_layout;
@@ -115,13 +161,14 @@ private:
 /// reads them, and the buffer the blocks go to before they are copied into the stand-in. One is
 /// reused for every upload; callers keep it alive through the flight that records into it.
 struct BcScratch {
-    vk::Image image;    ///< SOURCE_FORMAT, 1 level, STORAGE | TRANSFER_DST
+    vk::Image image;    ///< 1 level, STORAGE | TRANSFER_DST
     vk::ImageView view; ///< 2D array storage view of every layer
     vk::Buffer blocks;  ///< device-local, room for the BC3 blocks of the whole image
     vk::Buffer modes;   ///< device-local, 8 bytes per block for the BC7 passes; null unless BC7
     u32 width{};
     u32 height{};
     u32 layers{};
+    VkFormat format{BcGpuEncoder::SOURCE_FORMAT};
 
     [[nodiscard]] bool Fits(u32 w, u32 h, u32 l, bool bc7 = false) const {
         return w <= width && h <= height && l <= layers && (!bc7 || modes);
@@ -154,7 +201,9 @@ inline constexpr u64 BC_TIMED_LOG_BYTES = u64{16} << 20;
 /// vk::Exception.
 [[nodiscard]] std::shared_ptr<BcScratch> MakeBcScratch(const Device& device,
                                                        const MemoryAllocator& allocator, u32 width,
-                                                       u32 height, u32 layers, bool bc7 = false);
+                                                       u32 height, u32 layers, bool bc7 = false,
+                                                       VkFormat format = BcGpuEncoder::SOURCE_FORMAT,
+                                                       VkImageUsageFlags extra_usage = 0);
 
 /// Bytes of the BC blocks of a `width` x `height` x `layers` region (`block_bytes` 8 or 16).
 [[nodiscard]] constexpr u64 BcBlocksSize(u32 width, u32 height, u32 layers, u32 block_bytes) {
@@ -163,6 +212,9 @@ inline constexpr u64 BC_TIMED_LOG_BYTES = u64{16} << 20;
 
 /// The RGBA8 texels of one scratch fill at most (a single layer may need more: it is never split).
 inline constexpr u64 BC_SCRATCH_BUDGET = u64{64} << 20;
+/// Each companion for independent mip uploads holds at most 4 MiB of texels and 1 MiB of blocks.
+inline constexpr u32 BC_MIP_BATCH_SIDE = 1024;
+inline constexpr size_t BC_MIP_BATCH_MAX = 4;
 
 /// One scratch fill of a BC stand-in upload: `layers` consecutive layers of one level, written at
 /// (`x`, `y`) of the level.
@@ -180,6 +232,10 @@ struct BcChunk {
 /// BC_SCRATCH_BUDGET (at least one layer each).
 [[nodiscard]] std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 width,
                                                  u32 height, u32 x = 0, u32 y = 0);
+
+/// Full-width regions of a single layer, starting on ASTC tile-row and BC block boundaries.
+[[nodiscard]] std::vector<BcChunk> SplitBcTileRows(u32 level, u32 width, u32 height, u32 tile_height,
+                                                   u64 budget = BC_SCRATCH_BUDGET);
 
 /// Whether a copy of `width` x `height` texels at (`x`, `y`) of a `level_width` x `level_height`
 /// level of a BC image is block aligned: offsets on 4-texel boundaries, sizes multiples of 4 unless

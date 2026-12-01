@@ -37,6 +37,14 @@ public:
 
     void SaveShader(std::span<const u32> spirv) const;
 
+    [[nodiscard]] bool IsInitialized() const noexcept {
+#ifdef HAS_NSIGHT_AFTERMATH
+        return initialized;
+#else
+        return false;
+#endif
+    }
+
 private:
 #ifdef HAS_NSIGHT_AFTERMATH
     static void GpuCrashDumpCallback(const void* gpu_crash_dump, u32 gpu_crash_dump_size,

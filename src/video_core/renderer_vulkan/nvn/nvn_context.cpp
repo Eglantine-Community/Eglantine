@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -262,10 +263,27 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     barrier_merge =
         BarrierMergeMask(options.barrier_merge.value_or(Debug::Get().try_barrier_merge));
     astc_gpu_enabled = AstcGpuDecoder::Supported(device);
+    const char* const prepare_option = std::getenv("EDEN_NX2_NVN_ASTC_PREPARE_GPU_BLOCKS");
+    const bool prepare_astc_blocks =
+        device.IsNvidia() && prepare_option && std::strcmp(prepare_option, "1") == 0;
     if (astc_gpu_enabled) {
-        astc_decoder_future = std::async(std::launch::async, [this] {
+        astc_decoder_future = std::async(std::launch::async, [this, prepare_astc_blocks] {
             Common::SetCurrentThreadName("NvnAstcInit");
-            return std::make_unique<AstcGpuDecoder>(device);
+            const char* const grid_option = std::getenv("EDEN_NX2_NVN_ASTC_EXACT_GRID");
+            const bool check_grid = grid_option && std::strcmp(grid_option, "1") == 0;
+            const char* const fixed_option = std::getenv("EDEN_NX2_NVN_ASTC_FIXED_8X8");
+            const bool fixed_8x8 = fixed_option && std::strcmp(fixed_option, "1") == 0;
+            const char* const group_option = std::getenv("EDEN_NX2_NVN_ASTC_GROUP_8X4");
+            const bool four_row_workgroups = group_option && std::strcmp(group_option, "1") == 0;
+            using LargeBlockKernel = AstcGpuDecoder::LargeBlockKernel;
+            const auto large_block = prepare_astc_blocks ? LargeBlockKernel::PreparedFourRows
+                                   : four_row_workgroups ? LargeBlockKernel::FourRows
+                                                         : LargeBlockKernel::Standard;
+            if (check_grid) {
+                LOG_INFO(Render_Vulkan, "[nvn] ASTC decoder checks exact mip block counts");
+            }
+            return std::make_unique<AstcGpuDecoder>(device, check_grid, fixed_8x8,
+                                                    large_block);
         });
     }
     if (!device.IsOptimalAstcSupported()) {
@@ -301,15 +319,62 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                      : std::string{});
         if (astc_standin != AstcStandin::Rgba8) {
             const bool bc7 = astc_standin == AstcStandin::Bc7;
-            bc_encoder_future = std::async(std::launch::async, [this, bc7] {
+            const char* const specialized = std::getenv("EDEN_NX2_NVN_BC3_SPECIALIZED");
+            const bool specialize_bc3 = specialized && std::strcmp(specialized, "1") == 0;
+            const char* const direct = std::getenv("EDEN_NX2_NVN_BC3_DIRECT_IMAGE");
+            mkw_bc3_image_uploads_requested =
+                device.IsNvidia() && direct && std::strcmp(direct, "1") == 0;
+            bc_encoder_future = std::async(std::launch::async, [this, bc7, specialize_bc3] {
                 Common::SetCurrentThreadName("NvnBcInit");
-                return std::make_unique<BcGpuEncoder>(device, bc7);
+                return std::make_unique<BcGpuEncoder>(device, bc7, std::span<const u32>{},
+                                                      specialize_bc3,
+                                                      mkw_bc3_image_uploads_requested);
             });
+            const char* const pack_mips = std::getenv("EDEN_NX2_NVN_ASTC_PACKED_MIPS");
+            if (astc_gpu_enabled && pack_mips && std::strcmp(pack_mips, "1") == 0) {
+                const auto compile = [this, prepare_astc_blocks](bool wide) {
+                    Common::SetCurrentThreadName(wide ? "NvnWideBcMipInit" : "NvnBcMipInit");
+                    if (prepare_astc_blocks) {
+                        try {
+                            auto batch = std::make_unique<AstcBcMipBatch>(device, wide, true);
+                            LOG_INFO(Render_Vulkan, "[nvn] ASTC prepared {}-mip decoder ready",
+                                     wide ? 8 : 4);
+                            return batch;
+                        } catch (const vk::Exception& exception) {
+                            LOG_WARNING(Render_Vulkan,
+                                        "[nvn] ASTC prepared mip decoder unavailable: {}",
+                                        exception.what());
+                        }
+                    }
+                    return std::make_unique<AstcBcMipBatch>(device, wide);
+                };
+                packed_bc.pipeline_job = std::async(std::launch::async, compile, false);
+                const char* const wide = std::getenv("EDEN_NX2_NVN_ASTC_WIDE_PACKED_MIPS");
+                if (wide && std::strcmp(wide, "1") == 0) {
+                    wide_packed_bc.pipeline_job = std::async(std::launch::async, compile, true);
+                }
+            }
+            const char* const use_atlas = std::getenv("EDEN_NX2_NVN_ASTC_UPLOAD_ATLAS");
+            if (astc_gpu_enabled && device.MaxPushDescriptors() >= 3 && use_atlas &&
+                std::strcmp(use_atlas, "1") == 0) {
+                const char* const fast_decode = std::getenv("EDEN_NX2_NVN_ATLAS_FAST_DECODE");
+                const bool use_fast_decode =
+                    device.IsNvidia() && fast_decode && std::strcmp(fast_decode, "1") == 0;
+                bc_atlas_job = std::async(std::launch::async, [this, use_fast_decode] {
+                    Common::SetCurrentThreadName("NvnBcAtlasInit");
+                    return std::make_unique<AstcBcAtlas>(device, use_fast_decode);
+                });
+            }
+            const char* const timing = std::getenv("EDEN_NX2_NVN_BC_TIMESTAMPS");
+            const bool measure_uploads = !timing || std::strcmp(timing, "0") != 0;
             const auto families = device.GetPhysical().GetQueueFamilyProperties();
             const u32 valid_bits = device.GetGraphicsFamily() < families.size()
                                        ? families[device.GetGraphicsFamily()].timestampValidBits
                                        : 0;
-            bc_timing = valid_bits != 0;
+            bc_timing = measure_uploads && valid_bits != 0;
+            if (!measure_uploads) {
+                LOG_INFO(Render_Vulkan, "[nvn] BC upload timestamps disabled");
+            }
             bc_timestamp_mask = valid_bits >= 64 ? ~u64{0} : (u64{1} << valid_bits) - 1;
             const float period = device.GetPhysical().GetProperties().limits.timestampPeriod;
             bc_timestamp_period = period > 0.0f ? period : 1.0;
@@ -417,10 +482,21 @@ BcGpuEncoder* Context::Impl::BcEncoder() {
     return bc_encoder.get();
 }
 
-std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratch(u32 width, u32 height, u32 layers) {
+std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratch(u32 width, u32 height, u32 layers,
+                                                          bool reuse_large) {
     const bool bc7 = astc_standin == AstcStandin::Bc7;
+    const u64 bytes = u64{width} * height * layers * 4;
+    constexpr u64 MAX_LARGE_SCRATCH = u64{256} << 20;
+    const bool retain_large = reuse_large && bytes > BC_SCRATCH_BUDGET &&
+                              bytes <= MAX_LARGE_SCRATCH && layers == 1;
+    if (retain_large && bc_large_scratch && bc_large_scratch->format == bc_scratch_format &&
+        bc_large_scratch->Fits(width, height, layers, bc7)) {
+        ++mkw_bc_large_scratch_reuses;
+        return bc_large_scratch;
+    }
     for (size_t i = 0; i < bc_scratches.size(); ++i) {
-        if (bc_scratches[i] && bc_scratches[i]->Fits(width, height, layers, bc7)) {
+        if (bc_scratches[i] && bc_scratches[i]->format == bc_scratch_format &&
+            bc_scratches[i]->Fits(width, height, layers, bc7)) {
             if (i != 0) {
                 std::rotate(bc_scratches.begin(), bc_scratches.begin() + static_cast<std::ptrdiff_t>(i),
                             bc_scratches.begin() + static_cast<std::ptrdiff_t>(i + 1));
@@ -446,8 +522,10 @@ std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratch(u32 width, u32 height
         }
     }
     try {
-        auto scratch = MakeBcScratch(device, *allocator, w, h, l, bc7);
-        if (texel_bytes(w, h, l) <= BC_SCRATCH_BUDGET) {
+        auto scratch = MakeBcScratch(device, *allocator, w, h, l, bc7, bc_scratch_format);
+        if (retain_large) {
+            bc_large_scratch = scratch;
+        } else if (texel_bytes(w, h, l) <= BC_SCRATCH_BUDGET) {
             if (replace_front) {
                 bc_scratches.front() = scratch;
             } else {
@@ -495,6 +573,92 @@ void Context::Impl::CompleteBcTimes(const BcUploadTimes& times) {
                      upload.format, upload.bytes >> 20, static_cast<double>(ns) / 1e6);
         }
     }
+}
+
+std::shared_ptr<BcScratch> Context::Impl::BcMipCompanion(size_t index) {
+    auto& scratch = bc_mip_companions[index];
+    if (!scratch && !bc_mip_companion_failed[index]) {
+        try {
+            scratch = MakeBcScratch(device, *allocator, BC_MIP_BATCH_SIDE, BC_MIP_BATCH_SIDE, 1,
+                                    false, bc_scratch_format);
+        } catch (const vk::Exception& exception) {
+            bc_mip_companion_failed[index] = true;
+            LOG_WARNING(Render_Vulkan, "[nvn] BC mip scratch {} unavailable: {}", index + 2,
+                        exception.what());
+        }
+    }
+    return scratch;
+}
+
+AstcBcMipBatch* Context::Impl::PackedBcMips(bool wide) {
+    auto& resources = wide ? wide_packed_bc : packed_bc;
+    auto& future = resources.pipeline_job;
+    const size_t capacity = wide ? AstcBcMipBatch::WIDE_JOB_COUNT : BC_MIP_BATCH_MAX;
+    if (future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            resources.pipeline = future.get();
+            LOG_INFO(Render_Vulkan, "[nvn] packed ASTC and BC mip pipelines ready ({} jobs)",
+                     capacity);
+        } catch (const std::exception& exception) {
+            LOG_WARNING(Render_Vulkan, "[nvn] packed ASTC mip pipelines unavailable ({} jobs): {}",
+                        capacity, exception.what());
+        }
+    }
+    return resources.pipeline.get();
+}
+
+std::shared_ptr<BcScratch> Context::Impl::PackedBcScratch(bool wide) {
+    auto& resources = wide ? wide_packed_bc : packed_bc;
+    if (!resources.scratch && !resources.scratch_failed) {
+        const u32 layers = wide ? AstcBcMipBatch::WIDE_JOB_COUNT : BC_MIP_BATCH_MAX;
+        try {
+            resources.scratch = MakeBcScratch(device, *allocator, BC_MIP_BATCH_SIDE,
+                                              BC_MIP_BATCH_SIDE, layers, false, bc_scratch_format);
+        } catch (const vk::Exception& exception) {
+            resources.scratch_failed = true;
+            LOG_WARNING(Render_Vulkan, "[nvn] packed BC mip scratch unavailable ({} layers): {}",
+                        layers, exception.what());
+        }
+    }
+    return resources.scratch;
+}
+
+AstcBcAtlas* Context::Impl::BcAtlas() {
+    if (bc_atlas_job.valid() &&
+        bc_atlas_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            bc_atlas = bc_atlas_job.get();
+            LOG_INFO(Render_Vulkan, "[nvn] ASTC-to-BC3 sampled upload atlas ready ({} jobs)",
+                     AstcBcAtlas::MAX_JOBS);
+        } catch (const std::exception& exception) {
+            LOG_WARNING(Render_Vulkan, "[nvn] ASTC-to-BC3 upload atlas unavailable: {}",
+                        exception.what());
+        }
+    }
+    return bc_atlas.get();
+}
+
+std::shared_ptr<BcScratch> Context::Impl::LargeBcAtlasScratch() {
+    if (!large_bc_atlas_scratch && !large_bc_atlas_scratch_failed) {
+        constexpr u64 RESERVE_BYTES = u64{128} << 20;
+        const u64 budget = device.GetDeviceMemoryBudget();
+        if (budget != 0 && device.GetDeviceMemoryUsage() >= budget - (std::min)(budget, RESERVE_BYTES)) {
+            return {};
+        }
+        try {
+            large_bc_atlas_scratch =
+                MakeBcScratch(device, *allocator, AstcBcAtlas::LARGE_SIDE, AstcBcAtlas::LARGE_SIDE,
+                              AstcBcAtlas::LARGE_LAYERS, false, bc_scratch_format);
+        } catch (const vk::Exception& exception) {
+            if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+                throw;
+            }
+            large_bc_atlas_scratch_failed = true;
+            LOG_WARNING(Render_Vulkan, "[nvn] large BC3 upload atlas scratch unavailable: {}",
+                        exception.what());
+        }
+    }
+    return large_bc_atlas_scratch;
 }
 
 void Context::Impl::LogBcTimeWindow(u64 present) {
@@ -612,12 +776,41 @@ Context::Impl::~Impl() {
     if (bc_encoder_future.valid()) {
         bc_encoder_future.wait();
     }
+    for (auto* resources : {&packed_bc, &wide_packed_bc}) {
+        if (resources->pipeline_job.valid()) {
+            resources->pipeline_job.wait();
+        }
+    }
+    if (bc_atlas_job.valid()) {
+        bc_atlas_job.wait();
+    }
     if (present_target) {
         present_target->Drain();
     }
+    VkResult idle_result;
     {
         std::scoped_lock lock{submit_mutex};
-        void(device.GetLogical().WaitIdle());
+        idle_result = device.GetLogical().WaitIdle();
+    }
+    if (idle_result != VK_SUCCESS && idle_result != VK_ERROR_DEVICE_LOST &&
+        !initial_pool_uploads.empty()) {
+        // Keep the buffers alive until their own fences if the device-wide wait failed.
+        for (const auto& upload : initial_pool_uploads) {
+            const VkResult status = upload.fence.Wait();
+            if (status != VK_SUCCESS && status != VK_ERROR_DEVICE_LOST) {
+                LOG_ERROR(Render_Vulkan, "[nvn] waiting for initial pool upload returned {}",
+                          int(status));
+            }
+        }
+    }
+    initial_pool_uploads.clear();
+    if (initial_pool_upload_batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] initial GPU pool upload batches submitted without waiting: {}",
+                 initial_pool_upload_batches);
+    }
+    if (large_staging_reuses != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] reused {} large upload staging buffers",
+                 large_staging_reuses);
     }
     complete_cv.notify_all();
     if (complete_thread.joinable()) {
@@ -631,6 +824,161 @@ Context::Impl::~Impl() {
     }
     LOG_INFO(Render_Vulkan, "[nvn] early submits: {} extra command buffer submissions over {} submissions",
              stats.early_submits.load(), stats.submissions.load());
+    if (mkw_idle_batch_flushes != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] ready batches submitted to an idle GPU: {}",
+                 mkw_idle_batch_flushes);
+    }
+    if (mkw_event_yields != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] submissions yielded to ready event waiters: {}",
+                 mkw_event_yields);
+    }
+    for (size_t size = 2; size <= BC_MIP_BATCH_MAX; ++size) {
+        if (mkw_bc_mip_batches[size] != 0) {
+            LOG_INFO(Render_Vulkan, "[nvn] BC uploads recorded {} batches of {} independent mips",
+                     mkw_bc_mip_batches[size], size);
+        }
+    }
+    if (mkw_packed_bc_batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] packed ASTC and BC mip batches: {}", mkw_packed_bc_batches);
+    }
+    if (mkw_wide_packed_bc_batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] packed ASTC and BC batches with more than four mips: {}",
+                 mkw_wide_packed_bc_batches);
+    }
+    if (bc_encoder && bc_encoder->SpecializedBc3Dispatches() != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] specialized BC3 encoder dispatches: {}",
+                 bc_encoder->SpecializedBc3Dispatches());
+    }
+    if (mkw_bc3_image_levels != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] direct BC3 image uploads: {} levels, {} block bytes",
+                 mkw_bc3_image_levels, mkw_bc3_image_bytes);
+    }
+    if (mkw_bc3_image_stripes != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] direct BC3 image stripes: {}", mkw_bc3_image_stripes);
+    }
+    if (astc_decoder && astc_decoder->FourRowDispatches() != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] ASTC decoder dispatches using 8x4 workgroups: {}",
+                 astc_decoder->FourRowDispatches());
+    }
+    if (mkw_sampled_mip_tail_groups_saved != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] shared sampled mip tails removed {} upload groups",
+                 mkw_sampled_mip_tail_groups_saved);
+    }
+    if (mkw_bc_atlas_batches != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] ASTC-to-BC3 upload atlas: {} batches ({} across textures), {} textures, {} mips",
+                 mkw_bc_atlas_batches, mkw_bc_atlas_multi_texture_batches, mkw_bc_atlas_textures,
+                 mkw_bc_atlas_mips);
+    }
+    if (mkw_large_bc_atlas_batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] large BC3 upload atlas batches: {}",
+                 mkw_large_bc_atlas_batches);
+    }
+    if (mkw_rgba_atlas_batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] decoded RGBA upload atlas: {} batches, {} textures, {} mips",
+                 mkw_rgba_atlas_batches, mkw_rgba_atlas_textures, mkw_rgba_atlas_mips);
+    }
+    if (direct_cpu_astc_pieces != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] CPU ASTC levels decoded from tiled input: {}",
+                 direct_cpu_astc_pieces);
+    }
+    if (flat_cpu_astc_uploads != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] CPU ASTC row jobs: {} uploads, {} tasks",
+                 flat_cpu_astc_uploads, flat_cpu_astc_tasks);
+    }
+    if (astc_direct_staging_reads != 0 || astc_parallel_staging_copies != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] ASTC compressed staging: {} direct guest reads ({} bytes), "
+                 "{} parallel copies ({} bytes)",
+                 astc_direct_staging_reads, astc_direct_staging_bytes,
+                 astc_parallel_staging_copies, astc_parallel_staging_bytes);
+    }
+    if (gpu_write_history_queries != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] GPU write history: {} queries, {} disjoint, {} checked spans, {} mismatches",
+                 gpu_write_history_queries, gpu_write_history_disjoint,
+                 gpu_write_history_checked_spans, gpu_write_history_mismatches);
+    }
+    if (write_back_merge && write_back_merge->BatchedDispatches() != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] exact write-back: {} ranges in {} batched dispatches",
+                 write_back_merge->BatchedRanges(), write_back_merge->BatchedDispatches());
+    }
+    if (checked_shadow_index_queries != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] checked {} live shadow index queries, skipped {} slots, {} mismatches",
+                 checked_shadow_index_queries, skipped_shadow_index_slots,
+                 mismatched_shadow_index_queries);
+    }
+    if (mkw_covered_attachment_copies != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] skipped {} covered copies into fresh color attachments",
+                 mkw_covered_attachment_copies);
+    }
+    if (const u64 batches = mkw_attachment_alias_batches.load(); batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] {} attachment alias batches saved {} destination transfers",
+                 batches, mkw_attachment_alias_round_trips_saved);
+    }
+    if (const u64 batches = mkw_attachment_alias_word_batches.load(); batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] {} attachment alias batches used aligned texel words",
+                 batches);
+    }
+    if (const u64 batches = mkw_attachment_alias_word_gathers.load(); batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] {} attachment alias batches used one word gather", batches);
+    }
+    if (const u64 singles = mkw_attachment_alias_single_image_gathers.load(); singles != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] attachment alias single-image gathers: {}", singles);
+    }
+    if (const u64 mixed = mkw_attachment_alias_mixed_image_gathers.load(); mixed != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] attachment alias mixed-format image gathers: {}", mixed);
+    }
+    if (const u64 removed = mkw_attachment_alias_pruned_typed.load(); removed != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] attachment alias pruned typed writes: {}", removed);
+    }
+    if (const u64 batches = mkw_attachment_alias_image_gathers.load(); batches != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] {} attachment alias batches gathered images without staging",
+                 batches);
+    }
+    if (const u64 bytes = mkw_attachment_alias_source_bytes_saved.load(); bytes != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] attachment alias cropping saved {} staged source bytes",
+                 bytes);
+    }
+    if (const u64 bytes = mkw_attachment_alias_target_bytes_saved.load(); bytes != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] attachment alias cropping saved {} staged destination bytes",
+                 bytes);
+    }
+    if (const u64 sources = mkw_attachment_alias_pruned_sources.load(); sources != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] skipped {} fully covered attachment alias sources "
+                                "and {} staged source bytes",
+                 sources, mkw_attachment_alias_pruned_source_bytes.load());
+    }
+    if (counters_engine) {
+        const auto deferred = counters_engine->Stats().clear_condition_regions_deferred.load();
+        if (deferred != 0) {
+            LOG_INFO(Render_Vulkan, "[nvn] skipped {} empty conditional regions before color clears",
+                     deferred);
+        }
+    }
+    if (mkw_bc_large_scratch_reuses != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] reused the large BC scratch {} times",
+                 mkw_bc_large_scratch_reuses);
+    }
+    if (mkw_bc_striped_levels != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] split {} ASTC mips into tile-row stripes",
+                 mkw_bc_striped_levels);
+    }
+    if (mkw_bc_upload_pieces != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] early extra BC upload pieces: {}", mkw_bc_upload_pieces);
+    }
+    if (mkw_texture_wave_pieces != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] early texture wave pieces: {}", mkw_texture_wave_pieces);
+    }
+    if (mkw_late_texture_wave_pieces != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] texture pieces after the early recording budget: {}",
+                 mkw_late_texture_wave_pieces);
+    }
+    if (mkw_texture_wave_ordered_batch_pieces != 0) {
+        LOG_INFO(Render_Vulkan, "[nvn] texture pieces with an earlier producer in the batch: {}",
+                 mkw_texture_wave_ordered_batch_pieces);
+    }
     // The raw coverage diagnostic's run summary; the GPU is idle, so the last, unfinished
     // window's misses can be counted. The rings go before the allocator they came from.
     if (raw_coverage) {
@@ -688,6 +1036,11 @@ Context::Impl::~Impl() {
     upscaler_fsr.reset();
     mirror_merge_stats = {}; // allocator-owned, like the pool buffers above
     bc_scratches.clear();
+    bc_large_scratch.reset();
+    bc_mip_companions = {};
+    packed_bc.scratch.reset();
+    wide_packed_bc.scratch.reset();
+    large_bc_atlas_scratch.reset();
     staging_cache = {};
     quad_indirect.reset();
     allocator.reset();
@@ -699,21 +1052,52 @@ Context::Impl::~Impl() {
 }
 
 void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight) {
+    static const bool trace_cpu_flush = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_TRACE_CPU_WRITE_FLUSH");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    using Clock = std::chrono::steady_clock;
+    const bool trace = trace_cpu_flush && std::holds_alternative<CmdCpuWrite>(command);
+    const auto start = trace ? Clock::now() : Clock::time_point{};
+    auto acquired = start;
+    bool wake_replay;
     {
         std::scoped_lock lock{state_mutex};
         if (stopping) {
             return;
         }
+        if (trace) {
+            acquired = Clock::now();
+        }
         if (flight) {
             inflight.push_back(std::move(flight));
         }
+        wake_replay = commands.empty();
         commands.push_back(std::move(command));
         commands_enqueued.fetch_add(1, std::memory_order_release);
     }
-    work_cv.notify_one();
+    // The sole replay consumer waits only while the queue is empty.
+    if (wake_replay) {
+        work_cv.notify_one();
+    }
+    if (trace) {
+        const auto finished = Clock::now();
+        if (finished - start >= std::chrono::milliseconds{2}) {
+            const auto lock_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(acquired - start).count();
+            const auto post_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(finished - acquired).count();
+            LOG_INFO(Render_Vulkan, "[nvn] replay CPU flush enqueue lock_us={} post_us={}",
+                     lock_us, post_us);
+        }
+    }
 }
 
 void Context::Impl::ReplayMain() {
+    const bool flush_for_idle_gpu = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_IDLE_BATCH_FLUSH");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
     submit_batch.batching = true;
     SCOPE_EXIT {
         submit_batch.batching = false;
@@ -725,14 +1109,20 @@ void Context::Impl::ReplayMain() {
     for (;;) {
         if (!submit_batch.entries.empty() || !submit_batch.marks.empty()) {
             bool idle_wait = false;
+            bool gpu_needs_work = false;
             {
                 std::scoped_lock lock{state_mutex};
                 idle_wait = !stopping && commands.empty();
+                gpu_needs_work = flush_for_idle_gpu && mario_kart_world && !stopping &&
+                                 !idle_wait && !submit_batch.entries.empty() &&
+                                 gpu_completed_seq.load(std::memory_order_acquire) >=
+                                     mkw_last_accepted_seq;
             }
-            if (idle_wait) {
+            if (idle_wait || gpu_needs_work) {
                 replay_stage.store("submit", std::memory_order_relaxed);
                 try {
                     FlushSubmitBatch();
+                    mkw_idle_batch_flushes += gpu_needs_work ? 1 : 0;
                 } catch (const std::exception& exception) {
                     stats.ops_failed.fetch_add(1, std::memory_order_relaxed);
                     LOG_ERROR(Render_Vulkan, "[nvn] batched submit failed: {}", exception.what());
@@ -789,6 +1179,9 @@ void Context::Impl::ReplayMain() {
         }
         commands_dispatched.fetch_add(1, std::memory_order_release);
         RetireCompleted();
+        if (!initial_pool_uploads.empty()) {
+            RetireInitialPoolUploads();
+        }
     }
 }
 
@@ -818,15 +1211,61 @@ void Context::Impl::Dispatch(Command& command) {
         }
         void operator()(CmdSetTitle& c) const {
             impl.mario_kart_world = c.title_id == Settings::MarioKartWorldProgramId;
+            impl.bc_scratch_format = BcGpuEncoder::SOURCE_FORMAT;
+            impl.mkw_bc3_image_limits = {};
+            const char* const event_yield = std::getenv("EDEN_NX2_NVN_YIELD_TO_EVENT_WAITER");
+            impl.mkw_yield_to_event_waiter =
+                impl.mario_kart_world && event_yield && std::strcmp(event_yield, "1") == 0;
+            const char* const batch_bc_mips = std::getenv("EDEN_NX2_NVN_BATCH_BC_MIPS");
+            impl.mkw_bc_mip_batch_size = 1;
+            if (impl.mario_kart_world && batch_bc_mips) {
+                if (std::strcmp(batch_bc_mips, "1") == 0) {
+                    impl.mkw_bc_mip_batch_size = 2;
+                } else if (std::strcmp(batch_bc_mips, "4") == 0) {
+                    impl.mkw_bc_mip_batch_size = BC_MIP_BATCH_MAX;
+                }
+            }
             if (impl.mario_kart_world) {
                 LOG_INFO(Render_Vulkan,
                          "[nvn] Mario Kart World: sparse CPU writes use physical-pool lookup; "
                          "exact buffer lookup cache and lazy raw mirror invalidation active");
+                constexpr VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM;
+                constexpr VkFormatFeatureFlags features =
+                    VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+                const char* const typed_scratch = std::getenv("EDEN_NX2_NVN_BC_RGBA8_SCRATCH");
+                if (typed_scratch && std::strcmp(typed_scratch, "1") == 0 &&
+                    impl.device.IsFormatSupported(rgba8, features, FormatType::Optimal)) {
+                    impl.bc_scratch_format = rgba8;
+                    LOG_INFO(Render_Vulkan, "[nvn] BC scratch uses R8G8B8A8_UNORM storage views");
+                }
+                if (impl.mkw_bc3_image_uploads_requested && impl.bc_scratch_format == rgba8) {
+                    for (size_t index = 0; index < impl.mkw_bc3_image_limits.size(); ++index) {
+                        impl.mkw_bc3_image_limits[index] =
+                            Bc3ImageEncoder::ImageLimits(impl.device, Bc3ImageEncoder::FORMATS[index]);
+                    }
+                }
             }
             impl.mkw_coalesce_early_submit =
                 impl.mario_kart_world && std::getenv("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
                 std::getenv("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
                 std::getenv("EDEN_NX2_NVN_EARLY_PASS_US") == nullptr;
+            const char* const submit_bc_uploads = std::getenv("EDEN_NX2_NVN_BC_UPLOAD_SUBMIT");
+            impl.mkw_submit_bc_upload_piece =
+                impl.mkw_coalesce_early_submit && submit_bc_uploads &&
+                std::strcmp(submit_bc_uploads, "1") == 0;
+            const char* const texture_waves = std::getenv("EDEN_NX2_NVN_TEXTURE_WAVE_SUBMIT");
+            impl.mkw_submit_texture_waves =
+                impl.mkw_coalesce_early_submit && texture_waves &&
+                std::strcmp(texture_waves, "1") == 0;
+            const char* const late_waves = std::getenv("EDEN_NX2_NVN_TEXTURE_WAVE_LATE_RECORDING");
+            impl.mkw_submit_late_texture_waves =
+                impl.mkw_submit_texture_waves && late_waves && std::strcmp(late_waves, "1") == 0;
+            const char* const write_history = std::getenv("EDEN_NX2_NVN_GPU_WRITE_HISTORY");
+            impl.mkw_gpu_write_history = impl.mario_kart_world && write_history &&
+                                         std::strcmp(write_history, "1") == 0;
+            const char* const verify_history = std::getenv("EDEN_NX2_NVN_VERIFY_GPU_WRITE_HISTORY");
+            impl.mkw_verify_gpu_write_history = impl.mkw_gpu_write_history && verify_history &&
+                                                std::strcmp(verify_history, "1") == 0;
             if (impl.mkw_coalesce_early_submit && impl.options.early_submit) {
                 LOG_INFO(Render_Vulkan, "[nvn] Mario Kart World: early submit at most twice per "
                                         "submission; live passes and shadows use the pass budget");
@@ -949,9 +1388,6 @@ void Context::Impl::NoteDeviceLost(const char* where) {
                  "[nvn] the Vulkan device was lost ({}): the replay completes every later "
                  "submission and present without running it, and the emulation is being stopped",
                  where);
-    if (std::this_thread::get_id() == replay_thread.get_id()) {
-        DescribeDeviceFault(); // the pools and the raw global table are replay-thread state
-    }
     {
         // The owner stops the emulation; the guest threads are not left waiting for work that
         // will never run (the replay completes it as dropped).
@@ -966,10 +1402,6 @@ void Context::Impl::NoteDeviceLost(const char* where) {
             device.ReportLoss();
         });
     }
-}
-
-void Context::Impl::DescribeDeviceFault() {
-    // VK_EXT_device_fault is not used in Eglantine: Device::ReportLoss logs the loss.
 }
 
 void Context::Impl::NoteIfDeviceLost(const char* where) {
@@ -1065,8 +1497,12 @@ VertexStageGpu* Context::Impl::VertexStage() {
 
 WriteBackMerge* Context::Impl::WriteBackMerger() {
     if (!write_back_merge && !write_back_merge_failed) {
+        const char* batch_option = std::getenv("EDEN_NX2_NVN_BATCH_WRITE_BACK");
+        const bool batch = mario_kart_world && batch_option && batch_option[0] == '1' &&
+                           batch_option[1] == '\0' && !Debug::Get().wb_monitor &&
+                           Debug::Get().try_wb_lines == 0;
         auto merge = std::make_unique<WriteBackMerge>();
-        if (merge->Init(device)) {
+        if (merge->Init(device, batch)) {
             merge->SetLineMode(Debug::Get().try_wb_lines != 0, Debug::Get().try_wb_lines);
             if (Debug::Get().wb_monitor) {
                 try {
@@ -1083,6 +1519,9 @@ WriteBackMerge* Context::Impl::WriteBackMerger() {
                 }
             }
             write_back_merge = std::move(merge);
+            if (mirror_merge_stats) {
+                mirror_merge_stats_ready.store(true, std::memory_order_release);
+            }
         } else {
             write_back_merge_failed = true;
             LOG_WARNING(Render_Vulkan, "[nvn] write-back word merge unavailable: pool mirror "
@@ -1239,19 +1678,56 @@ VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
     return command_buffer_allocations.back()[0];
 }
 
+static bool ExtendedStagingCache() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_STREAMING_STAGING_CACHE");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return enabled;
+}
+
+std::span<vk::Buffer> Context::Impl::StagingSlots(u64 capacity) {
+    const auto all = std::span{staging_cache};
+    if (capacity == STAGING_CHUNK) {
+        return all.first(ExtendedStagingCache() ? 4 : 2);
+    }
+    if (ExtendedStagingCache() && (capacity == 2 * STAGING_CHUNK || capacity == 4 * STAGING_CHUNK)) {
+        return all.subspan(capacity == 2 * STAGING_CHUNK ? 4 : 5, 1);
+    }
+    return {};
+}
+
 vk::Buffer Context::Impl::AcquireStaging(u64 size) {
-    if (size == STAGING_CHUNK) {
+    const u64 capacity = ExtendedStagingCache() && size > STAGING_CHUNK && size <= 4 * STAGING_CHUNK
+                             ? std::bit_ceil(size)
+                             : size;
+    if (auto slots = StagingSlots(capacity); !slots.empty()) {
         std::scoped_lock lock{staging_cache_mutex};
-        for (auto& buffer : staging_cache) {
+        for (auto& buffer : slots) {
             if (buffer) {
                 stats.staging_chunks_reused.fetch_add(1, std::memory_order_relaxed);
+                large_staging_reuses += capacity > STAGING_CHUNK;
                 return std::move(buffer);
             }
         }
     }
     // GPU untile and ASTC decode can read the staged GOBs directly.
-    return CreateHostBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                            MemoryUsage::Upload, AllocationKind::Staging);
+    const auto allocate = [&](u64 bytes) {
+        return CreateHostBuffer(bytes,
+                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                MemoryUsage::Upload, AllocationKind::Staging);
+    };
+    if (capacity != size) {
+        try {
+            return allocate(capacity);
+        } catch (const vk::Exception& error) {
+            if (error.GetResult() != VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+                error.GetResult() != VK_ERROR_OUT_OF_HOST_MEMORY) {
+                throw;
+            }
+        }
+    }
+    return allocate(size);
 }
 
 void Context::Impl::CompleteMain() {
@@ -1432,16 +1908,12 @@ void Context::Impl::CompleteMain() {
         if (gpu_complete && !flight->staging.empty() &&
             !device_lost.load(std::memory_order_acquire)) {
             std::scoped_lock lock{staging_cache_mutex};
-            auto free = staging_cache.begin();
             for (auto& buffer : flight->staging) {
-                if (buffer.Mapped().size() != STAGING_CHUNK) {
-                    continue;
+                const auto slots = StagingSlots(buffer.Mapped().size());
+                const auto free = std::ranges::find_if(slots, [](const auto& slot) { return !slot; });
+                if (free != slots.end()) {
+                    *free = std::move(buffer);
                 }
-                free = std::find_if(free, staging_cache.end(), [](const auto& slot) { return !slot; });
-                if (free == staging_cache.end()) {
-                    break;
-                }
-                *free++ = std::move(buffer);
             }
         }
         flight->staging.clear();
@@ -1453,6 +1925,7 @@ void Context::Impl::CompleteMain() {
         }
         flight->download.reset();
         flight->keepalive.clear();
+        flight->touched_storages.clear();
         {
             const u64 current = gpu_completed_seq.load(std::memory_order_relaxed);
             if (flight->seq > current) {
@@ -1715,6 +2188,22 @@ ContextStats Context::Stats() const {
         .storage_cache_bytes = s.storage_cache_bytes.load(relaxed),
         .alias_transfers = s.alias_transfers.load(relaxed),
         .alias_byte_transfers = s.alias_byte_transfers.load(relaxed),
+        .attachment_alias_batches = impl->mkw_attachment_alias_batches.load(relaxed),
+        .attachment_alias_word_batches = impl->mkw_attachment_alias_word_batches.load(relaxed),
+        .attachment_alias_word_gathers = impl->mkw_attachment_alias_word_gathers.load(relaxed),
+        .attachment_alias_image_gathers = impl->mkw_attachment_alias_image_gathers.load(relaxed),
+        .attachment_alias_single_image_gathers =
+            impl->mkw_attachment_alias_single_image_gathers.load(relaxed),
+        .attachment_alias_mixed_image_gathers =
+            impl->mkw_attachment_alias_mixed_image_gathers.load(relaxed),
+        .attachment_alias_pruned_typed = impl->mkw_attachment_alias_pruned_typed.load(relaxed),
+        .attachment_alias_source_bytes_saved =
+            impl->mkw_attachment_alias_source_bytes_saved.load(relaxed),
+        .attachment_alias_target_bytes_saved =
+            impl->mkw_attachment_alias_target_bytes_saved.load(relaxed),
+        .attachment_alias_pruned_sources = impl->mkw_attachment_alias_pruned_sources.load(relaxed),
+        .attachment_alias_pruned_source_bytes =
+            impl->mkw_attachment_alias_pruned_source_bytes.load(relaxed),
         .alias_overlaps_seen = s.alias_overlaps_seen.load(relaxed),
         .uploads = s.uploads.load(relaxed),
         .upload_bytes = s.upload_bytes.load(relaxed),
@@ -2036,20 +2525,39 @@ std::string Context::DescribeMemory() const {
 }
 
 std::string Context::DescribeState() const {
+    struct FrontSnapshot {
+        u64 seq;
+        bool submitted;
+        bool has_timeline;
+        u64 value;
+    };
+    size_t queued;
+    size_t in_flight;
+    std::optional<FrontSnapshot> front;
+    {
+        std::scoped_lock lock{impl->state_mutex};
+        queued = impl->commands.size();
+        in_flight = impl->inflight.size();
+        if (!impl->inflight.empty()) {
+            const InFlight& flight = *impl->inflight.front();
+            front.emplace(flight.seq, flight.submitted, flight.semaphore != VK_NULL_HANDLE,
+                          flight.value);
+        }
+    }
+    // Formatting, the process memory query, and Vulkan budget queries can block. The guest and
+    // replay must be able to post and consume commands while the heartbeat gathers those numbers.
     std::string text = fmt::format("replay stage={} seq={} completed={}",
                                    impl->replay_stage.load(), impl->replay_seq.load(),
                                    impl->completed_seq.load());
-    std::scoped_lock lock{impl->state_mutex};
-    text += fmt::format(" queued={} inflight={} streams={}", impl->commands.size(),
-                        impl->inflight.size(), impl->streams_pending.load());
+    text += fmt::format(" queued={} inflight={} streams={}", queued, in_flight,
+                        impl->streams_pending.load());
     text += fmt::format(" events(signals/waits/blocked/released)={}/{}/{}/{}",
                         impl->stats.event_signals.load(), impl->stats.event_waits.load(),
                         impl->stats.event_waits_blocked.load(),
                         impl->stats.waits_unsatisfied.load());
-    if (!impl->inflight.empty()) {
-        const InFlight& front = *impl->inflight.front();
-        text += fmt::format(" front(seq={} submitted={} sem={} value={})", front.seq,
-                            front.submitted, front.semaphore != VK_NULL_HANDLE, front.value);
+    if (front) {
+        text += fmt::format(" front(seq={} submitted={} sem={} value={})", front->seq,
+                            front->submitted, front->has_timeline, front->value);
     }
     static constexpr const char* names[] = {"pool",    "texture", "sampler",  "program",
                                             "destroy", "submit",  "present",  "title",
@@ -2079,11 +2587,12 @@ std::string Context::DescribeState() const {
             private_bytes = counters.PrivateUsage;
         }
 #endif
+        const auto* const sparse_pages = impl->published_sparse_pages.load(std::memory_order_acquire);
         text += fmt::format(" commit_MB={} device(usage/budget/slack)_MB={}/{}/{} sparse_pages_MB={}",
                             private_bytes >> 20, impl->device.GetDeviceMemoryUsage() >> 20,
                             impl->device.GetDeviceMemoryBudget() >> 20,
                             impl->device.GetDeviceMemorySlack() >> 20,
-                            impl->sparse_pages ? impl->sparse_pages->UsedBytes() >> 20 : 0);
+                            sparse_pages ? sparse_pages->UsedBytes() >> 20 : 0);
     }
     text += " cmd(n/ms):";
     for (size_t i = 0; i < std::size(names); ++i) {
@@ -2204,7 +2713,8 @@ std::string Context::DescribeState() const {
             monitors.resize(10);
         }
         const u32* merge_stats = nullptr;
-        if (impl->mirror_merge_stats) {
+        const bool merge_stats_ready = impl->mirror_merge_stats_ready.load(std::memory_order_acquire);
+        if (merge_stats_ready) {
             impl->mirror_merge_stats.Invalidate();
             merge_stats = reinterpret_cast<const u32*>(impl->mirror_merge_stats.Mapped().data());
         }
@@ -2216,9 +2726,7 @@ std::string Context::DescribeState() const {
                                         : 0;
             const u64 dirty_kib = merge_stats != nullptr && m->slot < Impl::MIRROR_STAT_SLOTS
                                       ? u64{merge_stats[2 * m->slot + 1]} *
-                                            (impl->write_back_merge
-                                                 ? impl->write_back_merge->UnitWords()
-                                                 : 8) * 4 / 1024
+                                            impl->write_back_merge->UnitWords() * 4 / 1024
                                       : 0;
             text += fmt::format(
                 " wbmon[{:x}+{:x} entries={}({}) entryMiB={} changedKiB={} dirtyKiB={} "

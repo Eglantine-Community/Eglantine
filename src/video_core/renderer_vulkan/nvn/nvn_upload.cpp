@@ -10,9 +10,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <deque>
+#include <filesystem>
 #include <mutex>
+#include <new>
+#include <optional>
 #include <span>
 #include <thread>
 
@@ -232,10 +234,19 @@ u32 DecodedTexelBytes(const HostFormat& host) {
 }
 
 void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<const u8> blocks,
-                  u32 width, u32 height, u32 slices, std::span<u8> out) {
+                  u32 width, u32 height, u32 slices, std::span<u8> out, bool inline_astc) {
     if (VideoCore::Surface::IsPixelFormatASTC(host.pixel_format)) {
-        Tegra::Texture::ASTC::Decompress(blocks, width, height, slices, block.width, block.height,
-                                         out);
+        static const bool inline_small_astc = [] {
+            const char* option = std::getenv("EDEN_NX2_NVN_ASTC_CPU_INLINE");
+            return option && std::strcmp(option, "1") == 0;
+        }();
+        // FillStorageUpload already divides mip and layer work among its own workers.
+        // A small piece can avoid a second worker queue and its global drain.
+        using Tegra::Texture::ASTC::DecodeExecution;
+        const bool decode_here = inline_astc || (inline_small_astc && blocks.size() <= 24 * 1024);
+        const auto execution = decode_here ? DecodeExecution::Inline : DecodeExecution::Workers;
+        Tegra::Texture::ASTC::Decompress(blocks, width, height, slices, block.width,
+                                        block.height, out, execution);
         return;
     }
     VideoCommon::BufferImageCopy copy{};
@@ -247,7 +258,7 @@ void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<cons
 /// EDEN_NX2_NVN_DUMP_ASTC=<dir>: the base level of every decoded ASTC texture of at least 256
 /// texels (TGA, at most 96 files), named by size, format and order, to look at what the decoder
 /// produced.
-static void DumpDecodedLevel(const Storage& s, const UploadPlan& plan, const UploadPiece& piece,
+static void DumpDecodedLevel(s32 guest_format, const UploadPlan& plan, const UploadPiece& piece,
                              const u8* rgba) {
     static const char* const directory = std::getenv("EDEN_NX2_NVN_DUMP_ASTC");
     static std::atomic<u32> written{0};
@@ -263,7 +274,7 @@ static void DumpDecodedLevel(const Storage& s, const UploadPlan& plan, const Upl
     std::error_code error;
     std::filesystem::create_directories(directory, error);
     const std::string path = fmt::format("{}/astc-{:03}-{}x{}-fmt{:x}.tga", directory, index,
-                                         piece.width, piece.height, s.desc.format);
+                                         piece.width, piece.height, guest_format);
     if (std::FILE* file = std::fopen(path.c_str(), "wb")) {
         const std::array<u8, 18> header{0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                                         static_cast<u8>(piece.width & 0xFF),
@@ -350,13 +361,146 @@ UploadPlan PlanStorageUpload(const Storage& s, u64 guest_size) {
     return plan;
 }
 
-void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest, u64 guest_size,
-                       u8* staging, UploadStats* stats) {
-    const BlockInfo block = FormatBlockInfo(s.desc.format);
+static u32 FillTiledAstcInParallel(const UploadFillInfo& info, const BlockInfo& block,
+                                  const UploadPlan& plan, std::span<const u8> guest,
+                                  std::span<u8> staging) {
+    using Tegra::Texture::ASTC::NativeTiledLevel;
+    constexpr size_t MAX_LEVELS = 32;
+    constexpr u32 MAX_TASKS = 16;
+    constexpr u32 MIN_TASK_BLOCKS = 128;
+    constexpr u64 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+    if (plan.linear || block.bytes != 16 || plan.pieces.empty() ||
+        plan.pieces.size() > MAX_LEVELS || guest.size() > MAX_SNAPSHOT_BYTES) {
+        return 0;
+    }
+
+    std::array<std::optional<NativeTiledLevel>, MAX_LEVELS> levels;
+    u32 total_blocks = 0;
+    u64 previous_end = 0;
+    for (const UploadPiece& piece : plan.pieces) {
+        if (piece.slices != 1 || piece.tile_d != 0 || piece.tile_h > 5 ||
+            piece.guest_offset >= guest.size() || piece.staging_offset < previous_end ||
+            piece.staging_offset > staging.size() ||
+            piece.staging_size > staging.size() - piece.staging_offset) {
+            return 0;
+        }
+        const u64 blocks = u64{piece.cols} * piece.rows;
+        if (blocks > MAX_SNAPSHOT_BYTES / block.bytes - total_blocks) {
+            return 0;
+        }
+        total_blocks += static_cast<u32>(blocks);
+        previous_end = piece.staging_offset + piece.staging_size;
+    }
+    if (total_blocks < 2 * MIN_TASK_BLOCKS) {
+        return 0;
+    }
+
+    // This is the compressed data the jobs will read. The guest can keep writing the pool.
+    std::vector<u8> snapshot;
+    try {
+        snapshot.assign(guest.begin(), guest.end());
+    } catch (const std::bad_alloc&) {
+        return 0;
+    }
+    for (size_t i = 0; i < plan.pieces.size(); ++i) {
+        const UploadPiece& piece = plan.pieces[i];
+        levels[i] = NativeTiledLevel::Prepare(
+            std::span<const u8>{snapshot}.subspan(piece.guest_offset), piece.width, piece.height,
+            block.width, block.height, piece.tile_h,
+            staging.subspan(piece.staging_offset, piece.staging_size));
+        if (!levels[i]) {
+            return 0;
+        }
+        if (levels[i]->Columns() != piece.cols || levels[i]->Rows() != piece.rows) {
+            return 0;
+        }
+    }
+
+    struct RowRange {
+        size_t level;
+        u32 first;
+        u32 end;
+    };
+    std::array<RowRange, MAX_LEVELS + MAX_TASKS> ranges;
+    std::array<size_t, MAX_TASKS + 1> starts{};
+    size_t range_count = 0;
+    size_t task_count = 0;
+    u32 scheduled_blocks = 0;
+    const u32 task_blocks = (std::max)(MIN_TASK_BLOCKS, CeilDiv(total_blocks, MAX_TASKS));
+    for (size_t i = 0; i < plan.pieces.size(); ++i) {
+        const auto& level = *levels[i];
+        for (u32 first = 0; first < level.Rows();) {
+            const bool last_task = task_count + 1 == MAX_TASKS;
+            const u32 rows = last_task ? level.Rows() - first
+                                       : CeilDiv(task_blocks - scheduled_blocks, level.Columns());
+            const u32 end = (std::min)(first + rows, level.Rows());
+            ranges[range_count++] = {i, first, end};
+            scheduled_blocks += (end - first) * level.Columns();
+            first = end;
+            if (!last_task && scheduled_blocks >= task_blocks) {
+                starts[++task_count] = range_count;
+                scheduled_blocks = 0;
+            }
+        }
+    }
+    if (starts[task_count] != range_count) {
+        starts[++task_count] = range_count;
+    }
+    if (task_count < 2) {
+        return 0;
+    }
+    RunParallel(task_count, [&](size_t task) {
+        for (size_t i = starts[task]; i < starts[task + 1]; ++i) {
+            const auto& range = ranges[i];
+            levels[range.level]->DecodeRows(range.first, range.end);
+        }
+    });
+    for (const UploadPiece& piece : plan.pieces) {
+        DumpDecodedLevel(info.guest_format, plan, piece, staging.data() + piece.staging_offset);
+    }
+    return static_cast<u32>(task_count);
+}
+
+static void FillUpload(const UploadFillInfo& info, const UploadPlan& plan, const u8* guest,
+                       u64 guest_size, u8* staging, UploadStats* stats, bool own_astc_worker) {
+    const BlockInfo block = FormatBlockInfo(info.guest_format);
     const auto begin = std::chrono::steady_clock::now();
+    static const bool inline_small_astc_uploads = [] {
+        const char* option = std::getenv("EDEN_NX2_NVN_ASTC_CPU_INLINE_UPLOAD");
+        return option && std::strcmp(option, "1") == 0;
+    }();
+    // Bound the total texel work across all mips and layers. A small chain can finish on
+    // replay without waking mip workers or synchronously draining the ASTC row queue.
+    constexpr u64 MAX_INLINE_ASTC_STAGING = 32 * 1024;
+    const bool inline_astc_upload =
+        own_astc_worker || (inline_small_astc_uploads && plan.decode == UploadPlan::Decode::Astc &&
+                            plan.staging_size <= MAX_INLINE_ASTC_STAGING);
+    static const bool direct_tiled_astc = [] {
+        const char* option = std::getenv("EDEN_NX2_NVN_ASTC_CPU_DIRECT_TILED");
+        return option && std::strcmp(option, "1") == 0;
+    }();
+    const bool direct_astc = direct_tiled_astc && inline_astc_upload &&
+                             plan.decode == UploadPlan::Decode::Astc && !plan.linear &&
+                             block.bytes == 16;
+    static const bool flat_astc_workers = [] {
+        const char* option = std::getenv("EDEN_NX2_NVN_ASTC_FLAT_WORKERS");
+        return option && std::strcmp(option, "1") == 0;
+    }();
+    u32 direct_pieces = 0;
     const auto fill = [&](size_t index) {
         const UploadPiece& piece = plan.pieces[index];
         u8* destination = staging + piece.staging_offset;
+        // The inline path processes all pieces on this thread.
+        if (direct_astc && piece.slices == 1 && piece.tile_d == 0 && piece.guest_offset < guest_size &&
+            Tegra::Texture::ASTC::DecompressNativeTiled2D(
+                {guest + piece.guest_offset, static_cast<size_t>(guest_size - piece.guest_offset)},
+                piece.width, piece.height, block.width, block.height, piece.tile_h,
+                {destination, static_cast<size_t>(piece.staging_size)},
+                Tegra::Texture::ASTC::DecodeExecution::Inline)) {
+            ++direct_pieces;
+            DumpDecodedLevel(info.guest_format, plan, piece, destination);
+            return;
+        }
         const u64 block_bytes = static_cast<u64>(piece.cols) * block.bytes * piece.rows * piece.slices;
         std::vector<u8> blocks;
         u8* block_destination = destination;
@@ -366,7 +510,7 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
         }
         if (plan.linear) {
             // Rows at the texture's pitch; the copy reads the pitch straight from the guest bytes.
-            const u64 pitch = s.layout.layer_size / (std::max)(piece.height, 1u);
+            const u64 pitch = info.layer_size / (std::max)(piece.height, 1u);
             std::memset(block_destination, 0, static_cast<size_t>(block_bytes));
             for (u32 row = 0; row < piece.rows; ++row) {
                 const u64 source = piece.guest_offset + row * pitch;
@@ -397,14 +541,22 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
                 true);
         }
         if (plan.decode != UploadPlan::Decode::None) {
-            DecodeBlocks(s.host, block, blocks, piece.width, piece.height, piece.slices,
-                         std::span<u8>{destination, static_cast<size_t>(piece.staging_size)});
-            DumpDecodedLevel(s, plan, piece, destination);
+            DecodeBlocks(info.host, block, blocks, piece.width, piece.height, piece.slices,
+                         std::span<u8>{destination, static_cast<size_t>(piece.staging_size)},
+                         inline_astc_upload);
+            DumpDecodedLevel(info.guest_format, plan, piece, destination);
         }
     };
     // Plain copies are memory-bound and small: only decodes and big unswizzles fan out.
+    const u32 flat_tasks = flat_astc_workers && !inline_astc_upload &&
+                                   plan.decode == UploadPlan::Decode::Astc
+                               ? FillTiledAstcInParallel(info, block, plan, {guest, guest_size},
+                                                         {staging, plan.staging_size})
+                               : 0;
     const bool heavy = plan.decode != UploadPlan::Decode::None || plan.staging_size >= (u64{1} << 20);
-    if (heavy) {
+    if (flat_tasks != 0) {
+        direct_pieces = static_cast<u32>(plan.pieces.size());
+    } else if (heavy && !inline_astc_upload) {
         RunParallel(plan.pieces.size(), fill);
     } else {
         for (size_t i = 0; i < plan.pieces.size(); ++i) {
@@ -416,7 +568,21 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
                                                  std::chrono::steady_clock::now() - begin)
                                                  .count());
         stats->decode_bytes += plan.staging_size;
+        stats->direct_astc_pieces += direct_pieces;
+        stats->flat_astc_tasks += flat_tasks;
+        stats->decoded_inline = inline_astc_upload;
     }
+}
+
+void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest, u64 guest_size,
+                       u8* staging, UploadStats* stats) {
+    FillUpload({s.host, s.desc.format, s.layout.layer_size}, plan, guest, guest_size, staging,
+               stats, false);
+}
+
+void FillAstcUploadOnWorker(const UploadFillInfo& info, const UploadPlan& plan,
+                            std::span<const u8> guest, u8* staging, UploadStats& stats) {
+    FillUpload(info, plan, guest.data(), guest.size(), staging, &stats, true);
 }
 
 std::vector<VkBufferImageCopy> MakeUploadRegions(const Storage& s, const UploadPlan& plan,

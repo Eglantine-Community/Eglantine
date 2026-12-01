@@ -6,6 +6,8 @@
 // assembly of graphics and compute VkPipelines from translated stages.
 
 #include <array>
+#include <cstdlib>
+#include <cstring>
 #include <span>
 
 #include <boost/container/small_vector.hpp>
@@ -20,6 +22,76 @@ namespace Vulkan::Nvn {
 
 using Shader::Backend::SPIRV::RenderAreaLayout;
 using Shader::Backend::SPIRV::RescalingLayout;
+
+namespace {
+
+vk::DescriptorUpdateTemplate CreatePushTemplate(
+    const Device& device, VkPipelineLayout layout, VkPipelineBindPoint bind_point,
+    std::span<const VkDescriptorSetLayoutBinding> bindings) {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_PUSH_TEMPLATES");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    if (!enabled || !device.GetDispatchLoader().vkCmdPushDescriptorSetWithTemplateKHR) {
+        return {};
+    }
+
+    // BuildDescriptors appends to three arrays in binding order. PushPlan concatenates those
+    // arrays, keeping each descriptor type's native size and alignment.
+    size_t buffer_bytes = 0;
+    size_t image_bytes = 0;
+    for (const auto& binding : bindings) {
+        switch (binding.descriptorType) {
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+            buffer_bytes += binding.descriptorCount * sizeof(VkDescriptorBufferInfo);
+            break;
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+            image_bytes += binding.descriptorCount * sizeof(VkDescriptorImageInfo);
+            break;
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            break;
+        default:
+            return {};
+        }
+    }
+    enum PayloadPart { Buffers, Images, Views };
+    std::array<size_t, 3> offsets{0, buffer_bytes, buffer_bytes + image_bytes};
+    boost::container::small_vector<VkDescriptorUpdateTemplateEntry, 32> entries;
+    for (const auto& binding : bindings) {
+        const bool buffer = binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+                            binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        const bool view = binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+        const auto part = buffer ? Buffers : view ? Views : Images;
+        const size_t stride = buffer ? sizeof(VkDescriptorBufferInfo)
+                                    : view ? sizeof(VkBufferView) : sizeof(VkDescriptorImageInfo);
+        entries.push_back({binding.binding, 0, binding.descriptorCount, binding.descriptorType,
+                           offsets[part], stride});
+        offsets[part] += binding.descriptorCount * stride;
+    }
+    try {
+        return device.GetLogical().CreateDescriptorUpdateTemplate({
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .descriptorUpdateEntryCount = static_cast<u32>(entries.size()),
+            .pDescriptorUpdateEntries = entries.data(),
+            .templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR,
+            .descriptorSetLayout = VK_NULL_HANDLE,
+            .pipelineBindPoint = bind_point,
+            .pipelineLayout = layout,
+            .set = 0,
+        });
+    } catch (const vk::Exception& exception) {
+        if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+            throw;
+        }
+        return {};
+    }
+}
+
+} // namespace
 
 std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet) {
     constexpr VkAccessFlags ALL_ACCESS = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -168,18 +240,18 @@ PipelineCache::Impl::LayoutObjects PipelineCache::Impl::CreateLayoutObjects(
     const VC::DescriptorLayout& descriptors, bool is_compute, VkShaderStageFlags push_stages) {
     LayoutObjects out;
     boost::container::small_vector<VkDescriptorSetLayoutBinding, 32> bindings;
-    u32 total = 0;
     for (const VC::DescriptorBinding& binding : descriptors.bindings) {
+        const u32 count = std::max<u32>(binding.count, 1);
         bindings.push_back({
             .binding = binding.binding,
             .descriptorType = static_cast<VkDescriptorType>(binding.kind),
-            .descriptorCount = std::max<u32>(binding.count, 1),
+            .descriptorCount = count,
             .stageFlags = StageFlagsOf(binding),
             .pImmutableSamplers = nullptr,
         });
-        total += std::max<u32>(binding.count, 1);
+        out.descriptor_count += count;
     }
-    out.push_descriptors = !bindings.empty() && CanUsePush(total);
+    out.push_descriptors = out.descriptor_count != 0 && CanUsePush(out.descriptor_count);
     if (!bindings.empty()) {
         boost::container::small_vector<VkDescriptorBindingFlags, 32> binding_flags;
         VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags_ci{};
@@ -242,6 +314,12 @@ PipelineCache::Impl::LayoutObjects PipelineCache::Impl::CreateLayoutObjects(
         .pushConstantRangeCount = range.size != 0 ? 1u : 0u,
         .pPushConstantRanges = range.size != 0 ? &range : nullptr,
     });
+    if (out.push_descriptors) {
+        out.push_template = CreatePushTemplate(
+            device, *out.layout,
+            is_compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS,
+            {bindings.data(), bindings.size()});
+    }
     return out;
 }
 
@@ -466,6 +544,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->set_layout = std::move(layout.set_layout);
         pipeline->bindless_layout = std::move(layout.bindless_layout);
         pipeline->push_descriptors = layout.push_descriptors;
+        pipeline->push_template = std::move(layout.push_template);
+        pipeline->descriptor_count = layout.descriptor_count;
         pipeline->push_constant_size = layout.push_constant_size;
         pipeline->push_constant_stages = push_stages;
         FillStages(*pipeline, ordered);
@@ -532,6 +612,8 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
         pipeline->set_layout = std::move(layout.set_layout);
         pipeline->bindless_layout = std::move(layout.bindless_layout);
         pipeline->push_descriptors = layout.push_descriptors;
+        pipeline->push_template = std::move(layout.push_template);
+        pipeline->descriptor_count = layout.descriptor_count;
         pipeline->push_constant_size = layout.push_constant_size;
         pipeline->push_constant_stages = VK_SHADER_STAGE_COMPUTE_BIT;
         pipeline->compute_layout = compute_layout;

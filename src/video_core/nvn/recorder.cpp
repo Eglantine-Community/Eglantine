@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <iterator>
 #include <cstring>
 
+#include "common/assert.h"
 #include "video_core/nvn/recorder_impl.h"
 
 namespace VideoCommon::Nvn {
@@ -553,6 +555,14 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
 
 namespace {
 
+bool TraceCpuWriteFlush() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_TRACE_CPU_WRITE_FLUSH");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    return enabled;
+}
+
 /// A read inside one 4 KiB page goes straight through the host pointer (the deferred handle and
 /// range arrays of every bind record are read this way, thousands per frame).
 bool ReadGuestFast(GuestMemory& memory, u64 va, void* dst, size_t size) {
@@ -566,6 +576,14 @@ bool ReadGuestFast(GuestMemory& memory, u64 va, void* dst, size_t size) {
 }
 
 } // namespace
+
+bool Recorder::Impl::UseIndexedSubmit() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_INDEX_SUBMIT_UNIFORMS");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    return enabled;
+}
 
 void Recorder::Impl::ResolveDeferred(u64* record) {
     auto* header = reinterpret_cast<RecordHeader*>(record);
@@ -609,7 +627,8 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
 }
 
 bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                                  std::vector<u64>& refs, u32 depth, u64 presents) {
+                                  std::vector<u64>& refs, u32 depth, u64 presents,
+                                  std::vector<size_t>* uniform_offsets) {
     const List* const list = FindListLocked(handle, presents);
     if (list == nullptr) {
         return false;
@@ -619,12 +638,34 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
     if (depth == 0) {
         out.reserve(out.size() + words.size()); // about as long as the list itself
     }
-    size_t action_index = 0;
+    size_t uniform_index = 0;
     const auto copy = [&](size_t begin, size_t end) {
         if (end > begin) {
+            if (uniform_offsets) {
+                const size_t first = out.size();
+                while (uniform_index < list->uniform_offsets.size() &&
+                       list->uniform_offsets[uniform_index] < end) {
+                    ASSERT(list->uniform_offsets[uniform_index] >= begin);
+                    uniform_offsets->push_back(first + list->uniform_offsets[uniform_index] - begin);
+                    ++uniform_index;
+                }
+            }
             out.insert(out.end(), words.data() + begin, words.data() + end);
         }
     };
+    const bool batch_copies = batch_command_copies.load(std::memory_order_relaxed);
+    if (batch_copies && UseIndexedSubmit() && !list->has_calls) {
+        // With no nested list, none of the records move relative to one another. Copy them
+        // together and patch the deferred arrays from guest memory at the same submit point.
+        const size_t first = out.size();
+        copy(0, list->record_end);
+        for (const size_t offset : list->expansion_offsets) {
+            ResolveDeferred(out.data() + first + offset);
+        }
+        actions.insert(actions.end(), list->actions.begin(), list->actions.end());
+        return true;
+    }
+    size_t action_index = 0;
     const auto expand_record = [&](size_t offset) {
         const auto* header = reinterpret_cast<const RecordHeader*>(&words[offset]);
         const size_t next = offset + header->size / 8;
@@ -636,7 +677,8 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
             const u64 callee = RecordPayload<CallListPayload>(header)->handle;
             if (depth + 1 > MAX_CALL_DEPTH) {
                 ++stats.call_depth_exceeded;
-            } else if (!ExpandLocked(callee, out, actions, refs, depth + 1, presents)) {
+            } else if (!ExpandLocked(callee, out, actions, refs, depth + 1, presents,
+                                     uniform_offsets)) {
                 NVN_WARN_LIMITED(stats.unknown_call_handle,
                                  "[nvn] CallList of unknown command handle {:#x}", callee);
             }
@@ -649,7 +691,7 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
         }
         return next;
     };
-    if (batch_command_copies.load(std::memory_order_relaxed)) {
+    if (batch_copies) {
         size_t begin = 0;
         for (size_t offset : list->expansion_offsets) {
             copy(begin, offset);
@@ -666,20 +708,25 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
 }
 
 u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submission,
-                                       std::vector<Action>&& actions, std::vector<u64>&& refs) {
+                                       std::vector<Action>&& actions, std::vector<u64>&& refs,
+                                       std::span<const std::vector<size_t>> uniform_offsets) {
     std::sort(refs.begin(), refs.end());
     refs.erase(std::unique(refs.begin(), refs.end()), refs.end());
+    submission.references_sync = false;
     for (const u64 serial : refs) {
-        if (SerialKind(serial) == ObjectKind::Program) {
+        const ObjectKind kind = SerialKind(serial);
+        if (kind == ObjectKind::Program) {
             if (ProgramObject* program = programs.Get(serial)) {
                 EnsureProgramLocked(*program, true);
             }
+        } else if (kind == ObjectKind::Sync) {
+            submission.references_sync = true;
         }
     }
     submission.retained_serials = std::move(refs);
     submission.texture_pool_snapshot = texture_table.Snapshot();
     submission.sampler_pool_snapshot = sampler_table.Snapshot();
-    CaptureUniformsLocked(submission);
+    CaptureUniformsLocked(submission, uniform_offsets);
     const u64 seq = ++next_seq;
     submission.seq = seq;
     submission.queue = queue.index;
@@ -705,7 +752,8 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
     return seq;
 }
 
-void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
+void Recorder::Impl::CaptureUniformsLocked(Submission& submission,
+                                          std::span<const std::vector<size_t>> uniform_offsets) {
     if (uniform_snapshot.load(std::memory_order_relaxed) == UniformSnapshotMode::Off) {
         return;
     }
@@ -714,7 +762,7 @@ void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
     const u64 completed = completed_seq.load(std::memory_order_acquire);
     submission.uniform_snapshot = CaptureUniformSnapshot(
         submission.lists, snapshot_pools, snapshot_cpu, SharedUniformSnapshot(), memory,
-        completed, snapshot_scratch, snapshot_totals);
+        completed, snapshot_scratch, snapshot_totals, uniform_offsets);
     const auto now = std::chrono::steady_clock::now();
     snapshot_ns += static_cast<u64>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(now - start).count());
@@ -784,7 +832,6 @@ void Recorder::Impl::OnComplete(u64 seq) {
         }
     }
     completion_cv.notify_all();
-    RunRetire();
     std::function<void(u64)> observer;
     {
         std::lock_guard lock{observer_mutex};
@@ -793,6 +840,8 @@ void Recorder::Impl::OnComplete(u64 seq) {
     if (observer) {
         observer(seq);
     }
+    // The guest can resume after its writes land, while the host retires completed objects.
+    RunRetire();
 }
 
 // ---- Recorder -----------------------------------------------------------------------------------------
@@ -1000,20 +1049,36 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     if (!queue) {
         return 0;
     }
-    std::lock_guard lock{impl->sink_mutex};
+    using Clock = std::chrono::steady_clock;
+    const bool trace = TraceCpuWriteFlush();
+    const auto start = trace ? Clock::now() : Clock::time_point{};
+    std::unique_lock lock{impl->sink_mutex};
+    const auto acquired = trace ? Clock::now() : Clock::time_point{};
     impl->FlushDestroysLocked();
     Submission submission{};
     std::vector<Action> actions;
     std::vector<u64> refs;
     actions.reserve(64);
     refs.reserve(256);
+    const bool index_uniforms = Impl::UseIndexedSubmit() &&
+                                impl->uniform_snapshot.load(std::memory_order_relaxed) !=
+                                    UniformSnapshotMode::Off;
+    auto& uniform_offsets = impl->submit_uniform_offsets;
+    if (index_uniforms && uniform_offsets.size() < handles.size()) {
+        uniform_offsets.resize(handles.size());
+    }
     {
         std::lock_guard lists_lock{impl->lists_mutex};
         const u64 presents = impl->stats.presents.load(std::memory_order_relaxed);
         for (const u64 handle : handles) {
             std::vector<u64> words;
             words.reserve(impl->last_expanded_words);
-            if (!impl->ExpandLocked(handle, words, actions, refs, 0, presents)) {
+            std::vector<size_t>* offsets = nullptr;
+            if (index_uniforms) {
+                offsets = &uniform_offsets[submission.lists.size()];
+                offsets->clear();
+            }
+            if (!impl->ExpandLocked(handle, words, actions, refs, 0, presents, offsets)) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
                                  handle);
@@ -1033,8 +1098,26 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     if (submission.lists.empty()) {
         return queue->last_seq.load();
     }
-    return impl->FinishSubmitLocked(*queue, std::move(submission), std::move(actions),
-                                    std::move(refs));
+    const auto ready = trace ? Clock::now() : Clock::time_point{};
+    const std::span<const std::vector<size_t>> uniform_index =
+        index_uniforms ? std::span{uniform_offsets}.first(submission.lists.size())
+                       : std::span<const std::vector<size_t>>{};
+    const u64 seq = impl->FinishSubmitLocked(*queue, std::move(submission), std::move(actions),
+                                            std::move(refs), uniform_index);
+    if (trace) {
+        const auto completed = Clock::now();
+        lock.unlock();
+        if (completed - start >= std::chrono::milliseconds{2}) {
+            const auto micros = [](Clock::duration duration) {
+                return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+            };
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] recorder submit seq={} handles={} lock_us={} expand_us={} commit_us={}",
+                     seq, handles.size(), micros(acquired - start), micros(ready - acquired),
+                     micros(completed - ready));
+        }
+    }
+    return seq;
 }
 
 u64 Recorder::QueueSubmitCommands(u64 queue_va, s32 count, u64 handles_va) {
@@ -1224,8 +1307,26 @@ void Recorder::NotifyCpuWrite(u64 address, u64 size) {
     if (size == 0) {
         return;
     }
-    std::lock_guard lock{impl->sink_mutex};
+    if (!TraceCpuWriteFlush()) {
+        std::lock_guard lock{impl->sink_mutex};
+        impl->sink.NotifyCpuWrite(address, size);
+        return;
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    std::unique_lock lock{impl->sink_mutex};
+    const auto acquired = Clock::now();
     impl->sink.NotifyCpuWrite(address, size);
+    const auto completed = Clock::now();
+    lock.unlock();
+    if (completed - start >= std::chrono::milliseconds{2}) {
+        const auto lock_us =
+            std::chrono::duration_cast<std::chrono::microseconds>(acquired - start).count();
+        const auto enqueue_us =
+            std::chrono::duration_cast<std::chrono::microseconds>(completed - acquired).count();
+        LOG_INFO(Render_Vulkan, "[nvn] recorder CPU flush bytes={} lock_us={} enqueue_us={}", size,
+                 lock_us, enqueue_us);
+    }
 }
 
 void Recorder::NotifyHostWrite(u64 address, u64 size) {

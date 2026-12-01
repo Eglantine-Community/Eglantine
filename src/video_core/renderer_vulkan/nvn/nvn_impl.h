@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -27,6 +28,7 @@
 #include <vector>
 
 #include "common/hdr.h"
+#include "common/scratch_buffer.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
@@ -37,6 +39,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
+#include "video_core/renderer_vulkan/nvn/nvn_bc_mip_batch.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
@@ -274,6 +277,7 @@ inline constexpr u64 DEFAULT_STORAGE_TRIM_AGE_PRESENTS = 0;
 
 struct Storage : std::enable_shared_from_this<Storage> {
     vk::Image image;
+    vk::ImageView alias_word_view;
     /// Counts the images made for the storage (EnsureImage): what was derived from `image` (the
     /// bindless table's entries) is stale when it moved.
     u32 image_gen{0};
@@ -296,6 +300,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     VkImageCreateFlags create_flags{};
     VkImageUsageFlags usage{};
     bool image_failed{false};
+    bool bc3_block_view_compatible{false};
     u64 vram_bytes{}; ///< Estimated size of the image once created.
 
     // Coherency with guest memory and with overlapping storages.
@@ -475,6 +480,8 @@ struct InFlight {
     std::vector<std::shared_ptr<Pool>> dirty_pools;
     std::vector<VkCommandBuffer> command_buffers;
     std::vector<std::shared_ptr<void>> keepalive;
+    /// Images referenced by recorded commands stay owned until the submission completes.
+    std::vector<std::shared_ptr<Storage>> touched_storages;
     /// The raw global table the draws of this submission use (kept alive once through keepalive).
     const RawTableBuffer* raw_table_kept{nullptr};
     /// A draw or dispatch of this submission stored to raw global memory (Impl::split_raw_epoch).
@@ -491,6 +498,8 @@ struct InFlight {
     std::unique_ptr<CounterFlight> counters;
     /// GPU timestamps of this submission (EDEN_NX2_NVN_GPU_PROFILE); null when the profiler is off.
     std::unique_ptr<GpuProf::Flight> gpu_prof;
+    /// One-based index in the draw's image preparation list, during sampled image tracing.
+    size_t trace_sampled_image_index{};
     /// GPU time of this submission's BC stand-in uploads; null until one is recorded.
     std::unique_ptr<BcUploadTimes> bc_times;
 
@@ -621,6 +630,8 @@ using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, 
 struct QueueState {
     vk::Semaphore timeline;
     u64 next_value{1};
+    /// Highest timeline signal handed to the Vulkan queue, including queued GPU waits.
+    u64 submitted_value{};
     /// SAMPLES_PASSED is being counted on this queue (set by its first ResetCounter/ReportCounter).
     bool occlusion_counting{false};
     /// Draws recorded on this queue since its last SAMPLES_PASSED reset while counting was off.
@@ -644,6 +655,8 @@ struct RawGlobalRange {
     u64 guest;
     u64 device;
     u64 size;
+
+    bool operator==(const RawGlobalRange&) const = default;
 };
 static_assert(sizeof(RawGlobalRange) == 24);
 
@@ -654,6 +667,8 @@ struct RawGlobalSource {
     u64 device;
     u64 size;
     u32 priority;
+
+    bool operator==(const RawGlobalSource&) const = default;
 };
 
 /// The table in device memory (a sorted array of RawGlobalRange) the shaders binary-search.
@@ -668,7 +683,7 @@ void AppendRawGlobalRange(std::vector<RawGlobalRange>& ranges, u64 guest, u64 de
 /// Sorted, non-overlapping ranges covering exactly the union of the sources, each part mapped by
 /// the winning source; neighbours continuing in both address spaces are merged.
 [[nodiscard]] std::vector<RawGlobalRange> FlattenRawGlobalRanges(
-    std::vector<RawGlobalSource> sources);
+    std::span<const RawGlobalSource> sources);
 /// The raw-store mirror alias table's header (Shader::Profile::RAW_GLOBAL_ALIAS_*): zeros when
 /// there are no eligible read-only mirror or imported storage aliases.
 struct RawAliasHeader {
@@ -690,6 +705,64 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
     u64 guest, std::span<const VideoCommon::RawGlobalRange> ranges,
     const std::map<u64, std::shared_ptr<Pool>>& pools_by_address,
     const std::unordered_map<u64, std::shared_ptr<Pool>>& pools);
+
+/// A conservative way to prove that recent GPU writes missed a texture's pool range.
+/// An overlapping or forgotten write requires the full storage lookup.
+class RecentGpuWrites {
+public:
+    static constexpr size_t CAPACITY = 32;
+
+    explicit RecentGpuWrites(u64 known_after) : latest{known_after}, forgotten{known_after} {}
+
+    void Record(u64 generation, u64 begin, u64 size) {
+        if (generation <= latest) {
+            ordered = false;
+            return;
+        }
+        latest = generation;
+        if (size > ~u64{0} - begin) {
+            forgotten = generation;
+            return;
+        }
+        if (used == entries.size()) {
+            forgotten = (std::max)(forgotten, entries[next].generation);
+        } else {
+            ++used;
+        }
+        entries[next] = {generation, begin, begin + size};
+        next = (next + 1) % entries.size();
+    }
+
+    [[nodiscard]] bool ProvesDisjoint(u64 generation, u64 begin, u64 size) const {
+        if (!ordered || generation < forgotten || size > ~u64{0} - begin) {
+            return false;
+        }
+        const u64 end = begin + size;
+        for (size_t i = 0; i < used; ++i) {
+            const auto& entry = entries[(next + entries.size() - 1 - i) % entries.size()];
+            if (entry.generation <= generation) {
+                break;
+            }
+            if (entry.begin < end && entry.end > begin) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+private:
+    struct Entry {
+        u64 generation;
+        u64 begin;
+        u64 end;
+    };
+    std::array<Entry, CAPACITY> entries{};
+    u64 latest;
+    u64 forgotten;
+    size_t used{};
+    size_t next{};
+    bool ordered{true};
+};
 
 struct Context::Impl {
     Impl(const Device& device, std::mutex& submit_mutex, std::unique_ptr<PresentTarget> present,
@@ -985,10 +1058,26 @@ struct Context::Impl {
     std::mutex free_commands_mutex;
     std::vector<VkCommandBuffer> free_command_buffers;
 
-    // The completion thread returns ordinary upload buffers after their final timeline signal.
+    /// First-use copies submitted on the graphics queue. Replay owns the list until device idle.
+    struct InitialPoolUpload {
+        vk::Fence fence;
+        VkCommandBuffer command{};
+        vk::Buffer staging;
+        std::vector<std::shared_ptr<Pool>> pools;
+        u64 staging_bytes{};
+    };
+    std::deque<InitialPoolUpload> initial_pool_uploads;
+    u64 initial_pool_upload_bytes{};
+    u64 initial_pool_upload_batches{};
+    bool initial_pool_fence_failed{};
+    void RetireInitialPoolUploads();
+
+    // The completion thread returns upload buffers after their final timeline signal.
     static constexpr u64 STAGING_CHUNK = u64{8} << 20;
     std::mutex staging_cache_mutex;
-    std::array<vk::Buffer, 2> staging_cache;
+    std::array<vk::Buffer, 6> staging_cache;
+    u64 large_staging_reuses{};
+    [[nodiscard]] std::span<vk::Buffer> StagingSlots(u64 capacity);
     [[nodiscard]] vk::Buffer AcquireStaging(u64 size);
 
     /// Usage of pool buffers: POOL_BUFFER_USAGE, plus a device address when the device has
@@ -1008,9 +1097,20 @@ struct Context::Impl {
     std::optional<bool> mkw_bc3_atlas_supported;
     bool MkwBc3AtlasSupported();
     bool mkw_coalesce_early_submit{};
+    bool mkw_submit_bc_upload_piece{};
+    u64 mkw_bc_upload_pieces{};
+    bool mkw_submit_texture_waves{};
+    u64 mkw_texture_wave_pieces{};
+    bool mkw_submit_late_texture_waves{};
+    u64 mkw_late_texture_wave_pieces{};
+    u64 mkw_texture_wave_ordered_batch_pieces{};
+    bool mkw_yield_to_event_waiter{};
+    u64 mkw_event_yields{};
     // Sparse binds on the Vulkan queue must wait for older command buffers using the image.
     VkSemaphore mkw_last_submit_semaphore{VK_NULL_HANDLE};
     u64 mkw_last_submit_value{};
+    u64 mkw_last_accepted_seq{};
+    u64 mkw_idle_batch_flushes{};
     std::unordered_map<u64, std::shared_ptr<Pool>> pools;
     std::map<u64, std::shared_ptr<Pool>> pools_by_address;
     /// Bumped whenever a pool is created, destroyed or backed (the raw global table depends on
@@ -1023,7 +1123,12 @@ struct Context::Impl {
     /// raw global memory (Shader::Profile::RAW_GLOBAL_TABLE_*). Adjacent pools whose guest and
     /// device ranges are both contiguous share one range.
     struct RawGlobalTable {
-        u64 generation{~u64{0}};
+        /// Identifies a published table to descriptor, lifetime and write-tracking caches.
+        u64 generation{};
+        u64 pool_generation{~u64{0}};
+        u64 mapping_generation{~u64{0}};
+        /// Exact input records from the last rebuild, used to avoid recalculating identical tables.
+        std::vector<RawGlobalSource> sources;
         /// Sorted by guest address, never overlapping (FlattenRawGlobalRanges).
         std::vector<RawGlobalRange> entries;
         /// The entries in device memory, read by the shaders (null when there are none). Draws
@@ -1200,6 +1305,8 @@ struct Context::Impl {
         u64 max_size{};
         /// Bumped at every GPU write to a storage of the pool (see Storage::pool_gen_seen).
         u64 write_gen{};
+        std::unique_ptr<RecentGpuWrites> recent_gpu_writes;
+        bool history_allocation_failed{};
     };
     /// pool serial -> storages, for sharing and overlap detection.
     std::map<u64, PoolIndex> storage_index;
@@ -1288,6 +1395,8 @@ struct Context::Impl {
     /// Device memory pages of the sparse storages (created with the first one) and the virtual
     /// pools that hold one. Replay thread (the pool is shared with the threads releasing storages).
     std::shared_ptr<SparsePagePool> sparse_pages;
+    /// Published once on creation. The Context owns the pool for the lifetime of all readers.
+    std::atomic<const SparsePagePool*> published_sparse_pages{};
     std::set<u64> sparse_virtual_pools;
     // MKW CPU flushes visit only virtual pools that map the physical pool being flushed.
     std::unordered_map<u64, std::vector<u64>> mkw_sparse_physical_users;
@@ -1419,6 +1528,7 @@ struct Context::Impl {
     /// Merge counters (2 words per MirrorMonitor::slot: changed words, dirty 32-word lines), host
     /// visible; created with the merge pipeline.
     vk::Buffer mirror_merge_stats;
+    std::atomic<bool> mirror_merge_stats_ready{};
     static constexpr u32 MIRROR_STAT_SLOTS = 256;
     /// Counters of the line-mode write-back guards of every mirror (DescribeState).
     std::shared_ptr<LineGuardStats> line_guard_stats{std::make_shared<LineGuardStats>()};
@@ -1527,10 +1637,81 @@ struct Context::Impl {
     std::future<std::unique_ptr<BcGpuEncoder>> bc_encoder_future;
     bool bc_encoder_failed{false};
     [[nodiscard]] BcGpuEncoder* BcEncoder();
+    bool mkw_bc3_image_uploads_requested{};
+    std::array<std::optional<VkImageFormatProperties>, 2> mkw_bc3_image_limits;
+    u64 mkw_bc3_image_levels{};
+    u64 mkw_bc3_image_bytes{};
+    u64 mkw_bc3_image_stripes{};
     /// Replay thread: LRU pool of scratch BC stand-in images (up to 4 shapes within BC_SCRATCH_BUDGET).
     std::vector<std::shared_ptr<BcScratch>> bc_scratches;
+    VkFormat bc_scratch_format{BcGpuEncoder::SOURCE_FORMAT};
     bool bc_scratch_failed_logged{false};
-    [[nodiscard]] std::shared_ptr<BcScratch> AcquireBcScratch(u32 width, u32 height, u32 layers);
+    [[nodiscard]] std::shared_ptr<BcScratch> AcquireBcScratch(u32 width, u32 height, u32 layers,
+                                                             bool reuse_large = false);
+    std::shared_ptr<BcScratch> bc_large_scratch;
+    u64 mkw_bc_large_scratch_reuses{};
+    u64 mkw_bc_striped_levels{};
+    std::array<std::shared_ptr<BcScratch>, BC_MIP_BATCH_MAX - 1> bc_mip_companions;
+    std::array<bool, BC_MIP_BATCH_MAX - 1> bc_mip_companion_failed{};
+    size_t mkw_bc_mip_batch_size = 1;
+    std::array<u64, BC_MIP_BATCH_MAX + 1> mkw_bc_mip_batches{};
+    [[nodiscard]] std::shared_ptr<BcScratch> BcMipCompanion(size_t index);
+    struct PackedBcResources {
+        std::unique_ptr<AstcBcMipBatch> pipeline;
+        std::future<std::unique_ptr<AstcBcMipBatch>> pipeline_job;
+        std::shared_ptr<BcScratch> scratch;
+        bool scratch_failed{};
+    };
+    PackedBcResources packed_bc;
+    PackedBcResources wide_packed_bc;
+    std::unique_ptr<AstcBcAtlas> bc_atlas;
+    std::shared_ptr<BcScratch> large_bc_atlas_scratch;
+    bool large_bc_atlas_scratch_failed{};
+    std::future<std::unique_ptr<AstcBcAtlas>> bc_atlas_job;
+    [[nodiscard]] AstcBcAtlas* BcAtlas();
+    u64 mkw_bc_atlas_batches{};
+    u64 mkw_bc_atlas_multi_texture_batches{};
+    u64 mkw_bc_atlas_textures{};
+    u64 mkw_bc_atlas_mips{};
+    u64 mkw_large_bc_atlas_batches{};
+    u64 mkw_rgba_atlas_batches{};
+    u64 mkw_rgba_atlas_textures{};
+    u64 mkw_rgba_atlas_mips{};
+    u64 direct_cpu_astc_pieces{};
+    u64 flat_cpu_astc_uploads{};
+    u64 flat_cpu_astc_tasks{};
+    u64 astc_direct_staging_reads{};
+    u64 astc_direct_staging_bytes{};
+    u64 astc_parallel_staging_copies{};
+    u64 astc_parallel_staging_bytes{};
+    bool mkw_gpu_write_history{};
+    bool mkw_verify_gpu_write_history{};
+    u64 gpu_write_history_queries{};
+    u64 gpu_write_history_disjoint{};
+    u64 gpu_write_history_checked_spans{};
+    u64 gpu_write_history_mismatches{};
+    u64 checked_shadow_index_queries{};
+    u64 skipped_shadow_index_slots{};
+    u64 mismatched_shadow_index_queries{};
+    u64 mkw_packed_bc_batches{};
+    u64 mkw_wide_packed_bc_batches{};
+    u64 mkw_sampled_mip_tail_groups_saved{};
+    u64 mkw_covered_attachment_copies{};
+    std::atomic<u64> mkw_attachment_alias_batches{};
+    std::atomic<u64> mkw_attachment_alias_word_batches{};
+    std::atomic<u64> mkw_attachment_alias_word_gathers{};
+    std::atomic<u64> mkw_attachment_alias_image_gathers{};
+    std::atomic<u64> mkw_attachment_alias_single_image_gathers{};
+    std::atomic<u64> mkw_attachment_alias_mixed_image_gathers{};
+    std::atomic<u64> mkw_attachment_alias_pruned_typed{};
+    std::atomic<u64> mkw_attachment_alias_source_bytes_saved{};
+    std::atomic<u64> mkw_attachment_alias_target_bytes_saved{};
+    std::atomic<u64> mkw_attachment_alias_pruned_sources{};
+    std::atomic<u64> mkw_attachment_alias_pruned_source_bytes{};
+    u64 mkw_attachment_alias_round_trips_saved{};
+    [[nodiscard]] AstcBcMipBatch* PackedBcMips(bool wide = false);
+    [[nodiscard]] std::shared_ptr<BcScratch> PackedBcScratch(bool wide = false);
+    [[nodiscard]] std::shared_ptr<BcScratch> LargeBcAtlasScratch();
     /// EDEN_NX2_NVN_BC7_QUALITY (nvn_bc_encode.h) for BC7 stand-ins.
     u32 bc7_quality{BC7_QUALITY_DEFAULT};
     /// The smart BC stand-in selection (EDEN_NX2_NVN_SMART_BC*, nvn_format.h SmartBc).
@@ -1615,6 +1796,7 @@ struct Context::Impl {
             std::vector<VkPipelineStageFlags> wait_stages;
             VkCommandBuffer cmd{VK_NULL_HANDLE};
             u32 signal_count{0};
+            u32 queue_index{0};
             u64 flight_seq{0};
             InFlight* flight{nullptr};
             VkSemaphore queue_timeline{VK_NULL_HANDLE};
@@ -1639,7 +1821,6 @@ struct Context::Impl {
     void NoteIfDeviceLost(const char* where);
     /// Replay thread, after a loss: names the pool, chunk or raw global range of ours that holds
     /// each address VK_EXT_device_fault reports (or the nearest ones).
-    void DescribeDeviceFault();
     /// Pools with a device address that DestroyNow retired last (replay thread only): a fault
     /// address in one of them is a use after the pool's destruction.
     struct RetiredAddress {
@@ -1661,10 +1842,10 @@ struct Context::Impl {
     // --- resources (nvn_resources.cpp) ---
     void CreatePoolNow(const VC::PoolDesc& desc);
     /// Replay thread only: imports or allocates the pool's buffer the first time a command needs it.
-    void EnsureBacking(Pool& pool);
+    void EnsureBacking(Pool& pool, bool gpu_queue_only = false);
     /// Uploads the guest contents of GPU-only pools (buffers exist, `upload_pending`) in batches:
     /// one staging buffer and one submission for many pools. Replay thread.
-    void UploadWholePools(std::span<Pool* const> targets);
+    void UploadWholePools(std::span<Pool* const> targets, bool allow_deferred = false);
     /// The host range a pool's chunk import covers: guest [guest_low, guest_low + size) at `host`.
     struct ChunkWindow {
         u8* host;
@@ -1683,7 +1864,8 @@ struct Context::Impl {
     /// Copies the guest bytes of the ranges into the pools' buffers, batched like
     /// UploadWholePools. `in_use`: the pools may be in use by earlier submissions (barriers around
     /// the copies). False when the upload failed. Replay thread.
-    bool UploadPoolRanges(std::span<const PoolUpload> ranges, bool in_use);
+    bool UploadPoolRanges(std::span<const PoolUpload> ranges, bool in_use,
+                          std::span<const std::shared_ptr<Pool>> fresh_pools = {});
     /// Binds the pool's buffer into a cached (or newly imported) large chunk of guest memory.
     VkResult ImportPoolBuffer(Pool& pool, u8* host, std::string& error);
     void CreateTextureNow(const VC::TextureDesc& desc);
@@ -1708,8 +1890,10 @@ struct Context::Impl {
     [[nodiscard]] vk::Buffer CreateHostBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                               MemoryUsage usage_hint,
                                               AllocationKind kind = AllocationKind::Other) const;
-    /// Records and runs one-time commands on the graphics queue, waiting for them.
-    void ImmediateSubmit(const std::function<void(vk::CommandBuffer)>& record);
+    /// Records and runs one-time commands on the graphics queue. A deferred upload retains the
+    /// fence and all resources it refers to, so the replay thread can keep recording.
+    void ImmediateSubmit(const std::function<void(vk::CommandBuffer)>& record,
+                         InitialPoolUpload* deferred_upload = nullptr);
     /// Host pointer for [address, address + size) when it is one contiguous mapping, else null.
     [[nodiscard]] const u8* GuestPointer(u64 address, u64 size) const;
     /// Number of host runs (maximal ranges of consecutive host pages) in the guest range, and the
@@ -1757,11 +1941,14 @@ struct Context::Impl {
     void ClearRecycledImages();
     /// Creates the VkImage of `s` on first use. False when it cannot be created (logged once).
     bool EnsureImage(Storage& s);
+    /// Used only by synchronous texture uploads on the replay thread.
+    Common::ScratchBuffer<u8> texture_upload_guest_scratch;
     /// Bytes [offset, offset + size) of `pool` as the guest sees them: a contiguous host pointer
     /// when there is one, else a copy in `scratch` (virtual pools are gathered from the physical
     /// pools; unmapped parts are zero). Null when guest memory cannot be read.
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                       std::vector<u8>& scratch) const;
+                                       Common::ScratchBuffer<u8>& scratch,
+                                       bool overwrite_only = false) const;
     /// Copies the bytes [offset, offset + size) of a virtual pool into `out` (already zeroed): the
     /// mapped parts come from the physical pools.
     void GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const;

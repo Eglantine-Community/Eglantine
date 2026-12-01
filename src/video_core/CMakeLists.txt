@@ -249,6 +249,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_barrier.h
     renderer_vulkan/nvn/nvn_bc_encode.cpp
     renderer_vulkan/nvn/nvn_bc_encode.h
+    renderer_vulkan/nvn/nvn_bc_mip_batch.cpp
+    renderer_vulkan/nvn/nvn_bc_mip_batch.h
     renderer_vulkan/nvn/nvn_barrier_track.h
     renderer_vulkan/nvn/nvn_compute.cpp
     renderer_vulkan/nvn/nvn_condition_prefetch.h
@@ -322,6 +324,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_sparse_layout.cpp
     renderer_vulkan/nvn/nvn_sparse_layout.h
     renderer_vulkan/nvn/nvn_storage.cpp
+    renderer_vulkan/nvn/nvn_texture_descriptors.h
     renderer_vulkan/nvn/nvn_texture_layout.cpp
     renderer_vulkan/nvn/nvn_texture_layout.h
     renderer_vulkan/nvn/nvn_uniform_snapshot.cpp

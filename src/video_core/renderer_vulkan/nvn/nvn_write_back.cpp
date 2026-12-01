@@ -10,6 +10,9 @@
 #include "common/assert.h"
 #include "common/logging.h"
 #include "video_core/host_shaders/nvn_wb_merge_comp_spv.h"
+#include "video_core/host_shaders/nvn_wb_merge_batch2_comp_spv.h"
+#include "video_core/host_shaders/nvn_wb_merge_batch3_comp_spv.h"
+#include "video_core/host_shaders/nvn_wb_merge_batch4_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -29,6 +32,26 @@ struct PushConstants {
     u32 flags;         ///< FLAG_LINES, bits 8..11: log2 of the unit words
 };
 static_assert(sizeof(PushConstants) == 36);
+
+struct BatchJob {
+    u32 first_group;
+    u32 words;
+    u32 result_word;
+    u32 snapshot_word;
+    u32 guest_word;
+};
+static_assert(sizeof(BatchJob) == 20);
+
+struct BufferBinding {
+    VkDescriptorBufferInfo info;
+    u32 word;
+};
+
+BufferBinding BindWords(VkBuffer buffer, u64 first, u64 last, u64 alignment) {
+    const u64 base = first / alignment * alignment;
+    return {{.buffer = buffer, .offset = base, .range = last - base},
+            static_cast<u32>((first - base) / 4)};
+}
 
 constexpr u32 FLAG_LINES = 1;
 constexpr u32 MAX_UNIT_WORDS = 32;
@@ -86,8 +109,8 @@ bool WriteBackMerge::Supported(const Device& device) {
 WriteBackMerge::WriteBackMerge() = default;
 WriteBackMerge::~WriteBackMerge() = default;
 
-bool WriteBackMerge::Init(const Device& device) {
-    if (pipeline) {
+bool WriteBackMerge::Init(const Device& device, bool enable_batches) {
+    if (Ready()) {
         return true;
     }
     if (!Supported(device)) {
@@ -105,82 +128,201 @@ bool WriteBackMerge::Init(const Device& device) {
     // A part binds at most its own bytes plus the alignment below its first word in each buffer.
     part_bytes = (std::min)(MAX_PART_BYTES, (max_range - alignment) & ~u64{3});
     try {
-        const vk::Device& logical = device.GetLogical();
-        std::array<VkDescriptorSetLayoutBinding, 4> bindings{};
-        for (u32 i = 0; i < bindings.size(); ++i) {
-            bindings[i] = {
-                .binding = i,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-                .pImmutableSamplers = nullptr,
-            };
-        }
-        set_layout = logical.CreateDescriptorSetLayout({
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
-            .bindingCount = static_cast<u32>(bindings.size()),
-            .pBindings = bindings.data(),
-        });
-        const VkPushConstantRange push_range{
-            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-            .offset = 0,
-            .size = sizeof(PushConstants),
-        };
-        pipeline_layout = logical.CreatePipelineLayout({
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .setLayoutCount = 1,
-            .pSetLayouts = set_layout.address(),
-            .pushConstantRangeCount = 1,
-            .pPushConstantRanges = &push_range,
-        });
-        const std::span<const u32> code = NVN_WB_MERGE_COMP_SPV;
-        module = logical.CreateShaderModule({
-            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .codeSize = static_cast<u32>(code.size_bytes()),
-            .pCode = code.data(),
-        });
-        pipeline = logical.CreateComputePipeline(
-            VkComputePipelineCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stage{
-                    .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                    .pNext = nullptr,
-                    .flags = 0,
-                    .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                    .module = *module,
-                    .pName = "main",
-                    .pSpecializationInfo = nullptr,
-                },
-                .layout = *pipeline_layout,
-                .basePipelineHandle = {},
-                .basePipelineIndex = 0,
-            },
-            // One small pipeline: the shared static pipeline cache is externally synchronized.
-            VK_NULL_HANDLE);
+        single = BuildPipeline(device, NVN_WB_MERGE_COMP_SPV, 4, 1, sizeof(PushConstants));
     } catch (const vk::Exception& exception) {
         LOG_ERROR(Render_Vulkan, "[nvn] write-back merge pipeline failed: {}", exception.what());
-        pipeline = {};
-        module = {};
-        pipeline_layout = {};
-        set_layout = {};
         return false;
+    }
+    if (enable_batches) {
+        const auto limits = device.GetPhysical().GetProperties().limits;
+        const u32 descriptor_limit =
+            std::min({device.MaxPushDescriptors(), limits.maxPerStageDescriptorStorageBuffers,
+                      limits.maxDescriptorSetStorageBuffers, limits.maxPerStageResources});
+        const std::array<std::span<const u32>, MAX_BATCH_JOBS - 1> shaders{
+            NVN_WB_MERGE_BATCH2_COMP_SPV, NVN_WB_MERGE_BATCH3_COMP_SPV, NVN_WB_MERGE_BATCH4_COMP_SPV};
+        for (u32 jobs = 2; jobs <= MAX_BATCH_JOBS; ++jobs) {
+            const auto push_bytes = static_cast<u32>(sizeof(BatchJob)) * jobs;
+            if (descriptor_limit < 3 * jobs || limits.maxPushConstantsSize < push_bytes) {
+                break;
+            }
+            try {
+                batches[jobs - 2] = BuildPipeline(device, shaders[jobs - 2], 3, jobs, push_bytes);
+                max_batch_jobs = jobs;
+            } catch (const vk::Exception& exception) {
+                LOG_WARNING(Render_Vulkan, "[nvn] {}-job write-back merge unavailable: {}", jobs,
+                            exception.what());
+                break;
+            }
+        }
+        if (BatchesReady()) {
+            LOG_INFO(Render_Vulkan, "[nvn] exact write-back dispatches can merge up to {} ranges",
+                     max_batch_jobs);
+        }
     }
     return true;
 }
 
-u64 WriteBackMerge::Record(vk::CommandBuffer cmd, std::span<const MergeRange> ranges) const {
-    ASSERT(pipeline);
+WriteBackMerge::MergePipeline WriteBackMerge::BuildPipeline(
+    const Device& device, std::span<const u32> code, u32 binding_count,
+    u32 descriptors_per_binding, u32 push_bytes) {
+    MergePipeline built;
+    const vk::Device& logical = device.GetLogical();
+    std::array<VkDescriptorSetLayoutBinding, 4> bindings{};
+    for (u32 i = 0; i < binding_count; ++i) {
+        bindings[i] = {
+            .binding = i,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = descriptors_per_binding,
+            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+            .pImmutableSamplers = nullptr,
+        };
+    }
+    built.set_layout = logical.CreateDescriptorSetLayout({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
+        .bindingCount = binding_count,
+        .pBindings = bindings.data(),
+    });
+    const VkPushConstantRange push_range{
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        .offset = 0,
+        .size = push_bytes,
+    };
+    built.layout = logical.CreatePipelineLayout({
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .setLayoutCount = 1,
+        .pSetLayouts = built.set_layout.address(),
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &push_range,
+    });
+    const auto module = logical.CreateShaderModule({
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .codeSize = static_cast<u32>(code.size_bytes()),
+        .pCode = code.data(),
+    });
+    built.pipeline = logical.CreateComputePipeline(
+        VkComputePipelineCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .stage{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                .module = *module,
+                .pName = "main",
+                .pSpecializationInfo = nullptr,
+            },
+            .layout = *built.layout,
+            .basePipelineHandle = {},
+            .basePipelineIndex = 0,
+        },
+        // One small pipeline: the shared static pipeline cache is externally synchronized.
+        VK_NULL_HANDLE);
+    return built;
+}
+
+size_t WriteBackMerge::BatchCount(std::span<const MergeRange> ranges) const {
+    const auto overlaps = [&](u64 first, u64 first_size, u64 second, u64 second_size) {
+        // Limit both logical word accesses and the storage descriptor ranges Vulkan sees.
+        return first / alignment * alignment < second + second_size &&
+               second / alignment * alignment < first + first_size;
+    };
+    const MergeRange& first = ranges.front();
+    u64 groups = 0;
+    size_t count = 0;
+    for (const MergeRange& range : ranges.first(std::min(ranges.size(), max_batch_jobs))) {
+        if (range.guest != first.guest || range.result != first.result ||
+            range.stat_slot != 0xFFFFFFFFu || range.lines || range.size == 0 ||
+            range.size > part_bytes ||
+            ((range.result_off | range.snapshot_off | range.guest_off | range.size) & 3) != 0 ||
+            std::max({range.result_off, range.snapshot_off, range.guest_off}) >
+                ~u64{0} - range.size ||
+            range.guest == range.result || range.snapshot == range.result ||
+            range.snapshot == range.guest) {
+            break;
+        }
+        const bool conflict = std::ranges::any_of(ranges.first(count), [&](const MergeRange& other) {
+            return overlaps(range.guest_off, range.size, other.guest_off, other.size) ||
+                   overlaps(range.result_off, range.size, other.result_off, other.size) ||
+                   (range.snapshot == other.snapshot &&
+                    overlaps(range.snapshot_off, range.size, other.snapshot_off, other.size));
+        });
+        groups += (range.size / 4 + GROUP_SIZE - 1) / GROUP_SIZE;
+        if (conflict || groups > MAX_GROUPS_X) {
+            break;
+        }
+        ++count;
+    }
+    return count;
+}
+
+void WriteBackMerge::RecordBatch(vk::CommandBuffer cmd, std::span<const MergeRange> ranges,
+                                 const MergePipeline& batch) const {
+    const u32 count = static_cast<u32>(ranges.size());
+    std::array<BatchJob, MAX_BATCH_JOBS> jobs;
+    std::array<std::array<VkDescriptorBufferInfo, MAX_BATCH_JOBS>, 3> buffers;
+    u32 groups = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const MergeRange& range = ranges[i];
+        const auto bind = [&](VkBuffer buffer, u64 offset) {
+            return BindWords(buffer, offset, offset + range.size, alignment);
+        };
+        const auto result = bind(range.result, range.result_off);
+        const auto snapshot = bind(range.snapshot, range.snapshot_off);
+        const auto guest = bind(range.guest, range.guest_off);
+        buffers[0][i] = result.info;
+        buffers[1][i] = snapshot.info;
+        buffers[2][i] = guest.info;
+        const u32 words = static_cast<u32>(range.size / 4);
+        jobs[i] = {groups, words, result.word, snapshot.word, guest.word};
+        groups += (words + GROUP_SIZE - 1) / GROUP_SIZE;
+    }
+    std::array<VkWriteDescriptorSet, 3> writes{};
+    for (u32 i = 0; i < writes.size(); ++i) {
+        writes[i] = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                     .dstBinding = i,
+                     .descriptorCount = count,
+                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                     .pBufferInfo = buffers[i].data()};
+    }
+    cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *batch.layout, 0, writes);
+    cmd.PushConstants(*batch.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                      count * static_cast<u32>(sizeof(BatchJob)), jobs.data());
+    cmd.Dispatch(groups, 1, 1);
+}
+
+u64 WriteBackMerge::Record(vk::CommandBuffer cmd, std::span<const MergeRange> ranges,
+                           bool allow_batches) {
+    ASSERT(Ready());
     u64 recorded = 0;
-    bool bound = false;
-    for (const MergeRange& range : ranges) {
+    VkPipeline bound = VK_NULL_HANDLE;
+    const bool can_batch = allow_batches && BatchesReady() && stats == VK_NULL_HANDLE && !line_mode;
+    while (!ranges.empty()) {
+        if (can_batch && ranges.size() >= 2) {
+            const size_t jobs = BatchCount(ranges);
+            if (jobs >= 2) {
+                const auto& batch = batches[jobs - 2];
+                if (bound != *batch.pipeline) {
+                    bound = *batch.pipeline;
+                    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, bound);
+                }
+                RecordBatch(cmd, ranges.first(jobs), batch);
+                ++batched_dispatches;
+                batched_ranges += jobs;
+                recorded += jobs;
+                ranges = ranges.subspan(jobs);
+                continue;
+            }
+        }
+        const MergeRange& range = ranges.front();
+        ranges = ranges.subspan(1);
         if (range.size == 0) {
             continue;
         }
@@ -192,9 +334,9 @@ u64 WriteBackMerge::Record(vk::CommandBuffer cmd, std::span<const MergeRange> ra
                       range.result_off, range.snapshot_off, range.guest_off, range.size);
             continue;
         }
-        if (!bound) {
-            cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
-            bound = true;
+        if (bound != *single.pipeline) {
+            bound = *single.pipeline;
+            cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, bound);
         }
         // Parts end at guest offsets that are multiples of 4, so only the range's own first and
         // last words can be partial.
@@ -212,24 +354,18 @@ u64 WriteBackMerge::Record(vk::CommandBuffer cmd, std::span<const MergeRange> ra
 
 void WriteBackMerge::RecordPart(vk::CommandBuffer cmd, const MergeRange& range, u64 begin,
                                 u64 end) const {
-    struct Binding {
-        VkDescriptorBufferInfo info;
-        u32 word;
-    };
     const auto bind = [&](VkBuffer buffer, u64 offset) {
         const u64 first = (offset + begin) & ~u64{3};
         const u64 last = (offset + end + 3) & ~u64{3};
-        const u64 base = first / alignment * alignment;
-        return Binding{{.buffer = buffer, .offset = base, .range = last - base},
-                       static_cast<u32>((first - base) / 4)};
+        return BindWords(buffer, first, last, alignment);
     };
-    const std::array<Binding, 4> bindings{
+    const std::array<BufferBinding, 4> bindings{
         bind(range.result, range.result_off),
         bind(range.snapshot, range.snapshot_off),
         bind(range.guest, range.guest_off),
         // The counters, or (unused: the shader leaves them alone) the guest buffer again.
         stats != VK_NULL_HANDLE
-            ? Binding{{.buffer = stats, .offset = 0, .range = VK_WHOLE_SIZE}, 0}
+            ? BufferBinding{{.buffer = stats, .offset = 0, .range = VK_WHOLE_SIZE}, 0}
             : bind(range.guest, range.guest_off),
     };
     std::array<VkWriteDescriptorSet, 4> writes{};
@@ -274,8 +410,8 @@ void WriteBackMerge::RecordPart(vk::CommandBuffer cmd, const MergeRange& range, 
                                         (static_cast<u32>(std::countr_zero(unit_words)) << 8)
                                   : 0,
     };
-    cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
-    cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
+    cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *single.layout, 0, writes);
+    cmd.PushConstants(*single.layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
     cmd.Dispatch((words + line_phase + GROUP_SIZE - 1) / GROUP_SIZE, 1, 1);
 }
 

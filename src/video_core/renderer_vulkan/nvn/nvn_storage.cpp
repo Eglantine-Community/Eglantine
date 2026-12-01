@@ -217,7 +217,7 @@ bool Context::Impl::SettleLinearWriteback(Storage& s) {
                 s.pool_offset < pool.size) {
                 const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
                 if (size != 0) {
-                    std::vector<u8> scratch;
+                    Common::ScratchBuffer<u8> scratch;
                     if (const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch)) {
                         s.gpu_guest_sig = SampleGuestBytes(data, size, mario_kart_world);
                         s.gpu_guest_sig_valid = true;
@@ -332,7 +332,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     // contents are stale, and equal pages mean the bytes are the trusted ones again.
     if (written && s.page_hashes.size() == last_page - first_page + 1 &&
         last_page < check_pool->page_write_gen.size()) {
-        std::vector<u8> page_scratch;
+        Common::ScratchBuffer<u8> page_scratch;
         const auto page_begin = std::chrono::steady_clock::now();
         if (const u8* bytes = GuestBytes(pool, s.pool_offset, size, page_scratch)) {
             bool differs = false;
@@ -399,7 +399,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     // signature alone.
     const bool signature_only = watching || !full;
     const bool gathered_lines = pool.IsVirtual() && signature_only;
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const auto guest_begin = std::chrono::steady_clock::now();
     const u8* data = gathered_lines ? nullptr : GuestBytes(pool, s.pool_offset, size, scratch);
     if (!data && !gathered_lines) {
@@ -543,15 +543,35 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     }
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
+    const bool has_history = mkw_gpu_write_history && index.recent_gpu_writes != nullptr;
+    if (has_history) {
+        ++gpu_write_history_queries;
+    }
+    const bool disjoint =
+        has_history && index.recent_gpu_writes->ProvesDisjoint(s.sync_gen, begin, s.layout.size);
+    const bool compare_history = disjoint && mkw_verify_gpu_write_history;
     const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
-         ++it) {
-        const Storage& other = *it->second;
-        if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&
-            other.gpu_write_gen > s.sync_gen &&
-            it->first + other.layout.size > begin) {
-            return true;
+    if (!disjoint || compare_history) {
+        for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+             ++it) {
+            if (compare_history) {
+                ++gpu_write_history_checked_spans;
+            }
+            const Storage& other = *it->second;
+            if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&
+                other.gpu_write_gen > s.sync_gen &&
+                it->first + other.layout.size > begin) {
+                if (compare_history) {
+                    ++gpu_write_history_mismatches;
+                    mkw_gpu_write_history = false;
+                    LOG_ERROR(Render_Vulkan, "[nvn] GPU write history missed an overlapping storage");
+                }
+                return true;
+            }
         }
+    }
+    if (disjoint) {
+        ++gpu_write_history_disjoint;
     }
     // Nothing newer overlaps: what Recorder::ResolveOverlaps records when it finds no source, so
     // the next check skips the scan until another GPU write to the pool.
@@ -592,7 +612,34 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
         return;
     }
     const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
+    static const bool probe_large_bc3 = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_ASTC_PREFIX_CLASSIFY");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    constexpr u64 PREFIX_BYTES = u64{64} << 10;
+    if (probe_large_bc3 && mario_kart_world && !pool.IsVirtual() &&
+        (pool.flags & PoolFlag::CpuNoAccess) != 0 && size >= (u64{8} << 20) &&
+        BcStandinOf(s.host) == AstcStandin::Bc3 && !pool.host &&
+        !GuestPointer(pool.address + s.pool_offset, size)) {
+        if (const u8* prefix = GuestBytes(pool, s.pool_offset, PREFIX_BYTES, scratch, true)) {
+            const auto block = FormatBlockInfo(s.desc.format);
+            const auto channels = Tegra::Texture::ASTC::ClassifyChannels(
+                std::span{prefix, static_cast<size_t>(PREFIX_BYTES)}, block.width, block.height);
+            if (channels == Tegra::Texture::ASTC::Channels::Rgba) {
+                // Further blocks cannot make this class narrower. Keep BC3 and let the upload
+                // validate the full mapping before treating the texture as classified.
+                if (Debug::Timeline()) {
+                    Debug::TimelineEvent(
+                        "smart_bc_prefix_rgba", 0,
+                        fmt::format("pool={} offset={} bytes={} width={} height={}",
+                                    s.pool_serial, s.pool_offset, size, s.extent.width,
+                                    s.extent.height));
+                }
+                return;
+            }
+        }
+    }
     const u8* data = GuestBytes(pool, s.pool_offset, size, scratch);
     if (data == nullptr) {
         return;
@@ -657,8 +704,9 @@ void Context::Impl::RecycleImage(Storage& s) {
     if (!s.image || s.sparse || s.vram_bytes == 0 || s.vram_bytes > IMAGE_RECYCLE_MAX_BYTES / 2) {
         return;
     }
+    s.alias_word_view = vk::ImageView{};
     const ImageRecycleKey key{
-        .flags = s.create_flags,
+        .flags = s.bc3_block_view_compatible ? Bc3ImageEncoder::FLAGS : s.create_flags,
         .type = s.type,
         .format = s.host.format,
         .width = s.extent.width,
@@ -667,7 +715,7 @@ void Context::Impl::RecycleImage(Storage& s) {
         .levels = s.levels,
         .layers = s.layers,
         .samples = s.samples,
-        .usage = s.usage,
+        .usage = s.bc3_block_view_compatible ? s.usage | VK_IMAGE_USAGE_STORAGE_BIT : s.usage,
     };
     const u64 bytes = s.vram_bytes;
     image_recycle_pool[key].push_back(RecycledImage{
@@ -716,6 +764,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
     if (s.image_failed) {
         return false;
     }
+    s.bc3_block_view_compatible = false;
     // The first image of a smart stand-in (Recorder::RefitStandin chooses for later ones).
     if (s.smart_standin && !s.standin_pinned && s.origin == StorageOrigin::None) {
         ChooseSmartStandin(s);
@@ -760,9 +809,46 @@ bool Context::Impl::EnsureImage(Storage& s) {
             s.contents_valid = false;
             s.origin = StorageOrigin::None;
         }
-        s.image = TakeRecycledImage(image_info);
+        if (mkw_bc3_image_uploads_requested && mario_kart_world && !s.smart_standin &&
+            s.host.bc_standin && IsAstc8x8(s.host.pixel_format) &&
+            s.type == VK_IMAGE_TYPE_2D && s.layers == 1 &&
+            s.samples == VK_SAMPLE_COUNT_1_BIT && s.usage == Bc3ImageEncoder::SAMPLED_USAGE &&
+            s.create_flags == VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT &&
+            (std::max)(s.extent.width, s.extent.height) > BC_MIP_BATCH_SIDE &&
+            BcBlocksSize(s.extent.width, s.extent.height, 1, 16) >= (u64{512} << 10)) {
+            const auto pool = pools.find(s.pool_serial);
+            const auto format_end = Bc3ImageEncoder::FORMATS.begin() + mkw_bc3_image_limits.size();
+            const auto format = std::find(Bc3ImageEncoder::FORMATS.begin(), format_end, s.host.format);
+            if (pool != pools.end() && !pool->second->IsVirtual() && format != format_end) {
+                const auto& limits =
+                    mkw_bc3_image_limits[format - Bc3ImageEncoder::FORMATS.begin()];
+                if (limits && s.extent.width <= limits->maxExtent.width &&
+                    s.extent.height <= limits->maxExtent.height && s.levels <= limits->maxMipLevels &&
+                    s.vram_bytes <= limits->maxResourceSize &&
+                    (limits->sampleCounts & VK_SAMPLE_COUNT_1_BIT) != 0) {
+                    VkImageCreateInfo direct_info = image_info;
+                    direct_info.pNext = &Bc3ImageEncoder::FORMAT_LIST;
+                    direct_info.flags = Bc3ImageEncoder::FLAGS;
+                    direct_info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+                    try {
+                        s.image = TakeRecycledImage(direct_info);
+                        if (!s.image) {
+                            s.image = allocator->CreateImage(direct_info, false,
+                                                             AllocationKind::StorageImage);
+                        }
+                        s.bc3_block_view_compatible = static_cast<bool>(s.image);
+                    } catch (const vk::Exception& exception) {
+                        LOG_DEBUG(Render_Vulkan, "[nvn] BC3 block-view image unavailable: {}",
+                                  exception.what());
+                    }
+                }
+            }
+        }
         if (!s.image) {
-            s.image = allocator->CreateImage(image_info, false, AllocationKind::StorageImage);
+            s.image = TakeRecycledImage(image_info);
+            if (!s.image) {
+                s.image = allocator->CreateImage(image_info, false, AllocationKind::StorageImage);
+            }
         }
         ++s.image_gen;
     } catch (const vk::Exception& exception) {
@@ -785,28 +871,37 @@ bool Context::Impl::EnsureImage(Storage& s) {
 }
 
 const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                    std::vector<u8>& scratch) const {
+                                    Common::ScratchBuffer<u8>& scratch,
+                                    bool overwrite_only) const {
     if (size == 0 || offset > pool.size || size > pool.size - offset) {
         return nullptr;
     }
     VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
-    if (!pool.IsVirtual()) {
+    const bool virtual_pool = pool.IsVirtual();
+    if (!virtual_pool) {
         if (pool.host) {
             return pool.host + offset;
         }
         if (const u8* pointer = GuestPointer(pool.address + offset, size)) {
             return pointer;
         }
-        scratch.resize(static_cast<size_t>(size));
-        if (memory && memory->Read(pool.address + offset, scratch.data(), size)) {
-            return scratch.data();
+        if (!memory) {
+            return nullptr;
         }
-        return nullptr;
     }
-    // A virtual pool: gather the mapped parts from the physical pools, zero elsewhere.
-    scratch.assign(static_cast<size_t>(size), 0);
-    GatherVirtual(pool, offset, size, scratch.data());
-    return scratch.data();
+    if (scratch.capacity() < size) {
+        scratch = Common::ScratchBuffer<u8>{static_cast<size_t>(size)};
+    } else {
+        scratch.resize_destructive(static_cast<size_t>(size));
+    }
+    if (virtual_pool || !overwrite_only) {
+        std::fill(scratch.begin(), scratch.end(), u8{});
+    }
+    if (virtual_pool) {
+        GatherVirtual(pool, offset, size, scratch.data());
+        return scratch.data();
+    }
+    return memory->Read(pool.address + offset, scratch.data(), size) ? scratch.data() : nullptr;
 }
 
 void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const {
@@ -1529,9 +1624,11 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         device_budget = device.GetDeviceMemoryBudget();
         if (device_budget != 0) {
             const u64 used = device.GetDeviceMemoryUsage() + device.GetDeviceMemorySlack();
-            const u64 pressure_threshold = mario_kart_world
-                                               ? device_budget - (device_budget * 15) / 100
-                                               : device_budget - device_budget / 10;
+            const u64 reserve = mario_kart_world
+                                    ? (std::max)(device_budget * 15 / 100,
+                                                 Debug::Get().pressure_reserve_bytes)
+                                    : device_budget / 10;
+            const u64 pressure_threshold = device_budget - (std::min)(reserve, device_budget);
             hard_pressure = mario_kart_world && used > device_budget;
             if (used > pressure_threshold) {
                 trim_device_excess = used - pressure_threshold;
@@ -1575,9 +1672,11 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     };
     std::vector<Candidate> gpu_written;
     std::vector<Candidate> from_guest;
+    const u64 done_seq = completed_seq.load(std::memory_order_acquire);
     for (const auto& [key, storage] : storage_cache) {
         // Only the cache holds it: no texture and no submission in flight uses it.
-        if (storage.use_count() != 1 || !storage->image || storage->sparse) {
+        if (storage.use_count() != 1 || !storage->image || storage->sparse ||
+            storage->last_used_seq > done_seq) {
             continue;
         }
         const bool gpu = storage->origin == StorageOrigin::Gpu;
@@ -1643,12 +1742,10 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         storage.trim_checked_gen = gen;
         return false;
     };
-    // Unless under hard device-memory pressure (used > device_budget), storages used in the last
-    // few presents stay: transient/aliased targets a game re-uses every frame would otherwise be
-    // evicted, recreated, and alias-transferred every frame.
+    // Once presents start, keep recently used targets unless device memory is over budget.
     constexpr u64 PRESSURE_KEEP_PRESENTS = 4;
     const auto kept_recently_used = [&](const Storage& storage) {
-        return !hard_pressure && presents >= storage.last_used_present &&
+        return presents != 0 && !hard_pressure && presents >= storage.last_used_present &&
                presents - storage.last_used_present < PRESSURE_KEEP_PRESENTS;
     };
     // First the render targets the GPU wrote again since (the game re-uses the bytes for other
@@ -1684,7 +1781,6 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     // while keeping the Storage entry intact so EnsureImage can rebuild them on future use.
     if (at_present && storage_cache_bytes > target && retire_seq != 0 &&
         !(soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
-        const u64 done_seq = completed_seq.load(std::memory_order_acquire);
         constexpr u64 DEMOTE_KEEP_PRESENTS_PRESSURE = 60;
         constexpr u64 DEMOTE_KEEP_PRESENTS_BUDGET = 180;
         const u64 demote_keep =

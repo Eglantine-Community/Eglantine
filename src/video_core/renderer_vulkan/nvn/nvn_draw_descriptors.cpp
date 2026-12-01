@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstring>
 #include <unordered_map>
 
@@ -918,14 +919,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     scratch_buffers.clear();
     scratch_images.clear();
     scratch_views.clear();
-    size_t total = 0;
-    for (const VC::DescriptorBinding& binding : layout.bindings) {
-        total += binding.count;
-    }
     scratch_writes.reserve(layout.bindings.size());
-    scratch_buffers.reserve(total);
-    scratch_images.reserve(total);
-    scratch_views.reserve(total);
+    scratch_buffers.reserve(pipe.descriptor_count);
+    scratch_images.reserve(pipe.descriptor_count);
+    scratch_views.reserve(pipe.descriptor_count);
 
     prof_zero_size = false;
     std::array<BufferRef, BIND_STAGES> driver_bank{};
@@ -2112,14 +2109,42 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
         RecordFeedbackCopies(plan);
         transition_scratch.clear();
-        for (DrawPlan::ImageUse& use : plan.images) {
+        InFlight* trace_flight = Debug::Timeline() && host->HostFlight().gpu_prof
+                                     ? &host->HostFlight()
+                                     : nullptr;
+        const auto traced_large_sampled_images = trace_flight ? std::ranges::count_if(
+            plan.images, [](const DrawPlan::ImageUse& use) {
+                if (use.skip || !use.needs_contents || !use.sample_only) {
+                    return false;
+                }
+                const Storage& storage = *use.owner;
+                return storage.host.bc_standin && storage.layers == 1 &&
+                       BcBlocksSize(storage.extent.width, storage.extent.height, 1, 16) >=
+                           (u64{512} << 10);
+            }) : 0;
+        if (traced_large_sampled_images > 1) {
+            Debug::TimelineEvent("sampled_prepare_begin", trace_flight->seq,
+                                 fmt::format("large_sampled_images={}", traced_large_sampled_images));
+        }
+        for (size_t index = 0; index < plan.images.size(); ++index) {
+            DrawPlan::ImageUse& use = plan.images[index];
             if (use.skip) {
                 continue;
             }
             Storage& s = *use.owner;
             host->HostNoteTouched(use.owner);
             if (use.needs_contents) {
-                host->HostEnsureContents(s, false);
+                if (trace_flight && use.sample_only) {
+                    trace_flight->trace_sampled_image_index = index + 1;
+                }
+                if (use.sample_only) {
+                    host->HostEnsureSampledContents(s);
+                } else {
+                    host->HostEnsureContents(s, false);
+                }
+                if (trace_flight) {
+                    trace_flight->trace_sampled_image_index = 0;
+                }
             }
             if (use.sample_only) {
                 // Sampled in GENERAL only where the image is (BuildDescriptors): when loading the
@@ -2133,6 +2158,10 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
                 }
             }
             transition_scratch.emplace_back(&s, use.layout);
+        }
+        host->HostFinishSampledContents();
+        if (traced_large_sampled_images > 1) {
+            Debug::TimelineEvent("sampled_prepare_end", trace_flight->seq, "");
         }
         host->HostTransitionMany(transition_scratch, false);
         for (const DrawPlan::RangeUse& use : plan.ranges) {
@@ -2269,11 +2298,12 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
         ++counters.elided_push_constants;
     } else if (pipe.descriptors.UsesPushConstants() && pipe.layout) {
         using namespace Shader::Backend::SPIRV;
+        static_assert(offsetof(PassPushWords, words) == RESCALING_LAYOUT_WORDS_OFFSET);
+        static_assert(offsetof(PassPushWords, down_factor) == RESCALING_LAYOUT_DOWN_FACTOR_OFFSET);
+        static_assert(sizeof(PassPushWords) == RESCALING_LAYOUT_DOWN_FACTOR_OFFSET + sizeof(f32));
         const VkShaderStageFlags stage_flags = pipe.push_constant_stages;
         cmd.PushConstants(*pipe.layout, stage_flags, RESCALING_LAYOUT_WORDS_OFFSET,
-                          sizeof(pushed.words), pushed.words.data());
-        cmd.PushConstants(*pipe.layout, stage_flags, RESCALING_LAYOUT_DOWN_FACTOR_OFFSET,
-                          sizeof(pushed.down_factor), &pushed.down_factor);
+                          sizeof(pushed), &pushed);
         if (pipe.descriptors.uses_render_area) {
             const std::array<f32, 4> area{static_cast<f32>(framebuffer_extent.width),
                                           static_cast<f32>(framebuffer_extent.height), 0.0f, 0.0f};
@@ -2309,7 +2339,27 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
         }
     }
     if (pipe.push_descriptors) {
-        cmd.PushDescriptorSetKHR(bind_point, *pipe.layout, 0, scratch_writes);
+        if (pipe.push_template && scratch_writes.size() == pipe.descriptors.bindings.size()) {
+            const size_t bytes = std::span{scratch_buffers}.size_bytes() +
+                                 std::span{scratch_images}.size_bytes() +
+                                 std::span{scratch_views}.size_bytes();
+            scratch_push_payload.resize((bytes + sizeof(u64) - 1) / sizeof(u64));
+            auto* dest = reinterpret_cast<std::byte*>(scratch_push_payload.data());
+            const auto append = [&dest](auto& source) {
+                if (!source.empty()) {
+                    const size_t size = std::span{source}.size_bytes();
+                    std::memcpy(dest, source.data(), size);
+                    dest += size;
+                }
+            };
+            append(scratch_buffers);
+            append(scratch_images);
+            append(scratch_views);
+            cmd.PushDescriptorSetWithTemplateKHR(*pipe.push_template, *pipe.layout, 0,
+                                                 scratch_push_payload.data());
+        } else {
+            cmd.PushDescriptorSetKHR(bind_point, *pipe.layout, 0, scratch_writes);
+        }
         return true;
     }
     // An allocated set, kept alive by the submission. Reuse an identical set allocated earlier in

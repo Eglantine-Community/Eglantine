@@ -15,6 +15,7 @@
 // per range, changed words straight into the imported guest buffer) follow the TotK recompilation's
 // write-back merge (vk_memory.c "write-back merge", MIT).
 
+#include <array>
 #include <span>
 
 #include "common/common_types.h"
@@ -73,7 +74,7 @@ public:
     WriteBackMerge& operator=(const WriteBackMerge&) = delete;
 
     /// Creates the pipeline. False (and logged) when the device cannot run it.
-    bool Init(const Device& device);
+    bool Init(const Device& device, bool enable_batches = false);
     /// Diagnostic counters (EDEN_NX2_NVN_WB_MONITOR): a storage buffer of 2 words per slot that
     /// merges of ranges with a `stat_slot` add their changed words and the dirty 32-word lines of the
     /// guest buffer to.
@@ -94,20 +95,42 @@ public:
         return unit_words;
     }
     [[nodiscard]] bool Ready() const noexcept {
-        return static_cast<bool>(pipeline);
+        return static_cast<bool>(single.pipeline);
+    }
+    [[nodiscard]] u64 BatchedDispatches() const noexcept {
+        return batched_dispatches;
+    }
+    [[nodiscard]] u64 BatchedRanges() const noexcept {
+        return batched_ranges;
+    }
+    [[nodiscard]] bool BatchesReady() const noexcept {
+        return max_batch_jobs >= 2;
     }
 
     /// Records the merges of `ranges`. Returns how many ranges were recorded: a range whose offsets
     /// differ modulo 4 is not (logged), an empty one needs nothing.
-    u64 Record(vk::CommandBuffer cmd, std::span<const MergeRange> ranges) const;
+    u64 Record(vk::CommandBuffer cmd, std::span<const MergeRange> ranges,
+               bool allow_batches = false);
 
 private:
+    struct MergePipeline {
+        vk::DescriptorSetLayout set_layout;
+        vk::PipelineLayout layout;
+        vk::Pipeline pipeline;
+    };
+    static constexpr size_t MAX_BATCH_JOBS = 4;
+    static MergePipeline BuildPipeline(const Device& device, std::span<const u32> code,
+                                       u32 bindings, u32 descriptors_per_binding, u32 push_bytes);
+    size_t BatchCount(std::span<const MergeRange> ranges) const;
+    void RecordBatch(vk::CommandBuffer cmd, std::span<const MergeRange> ranges,
+                     const MergePipeline& batch) const;
     void RecordPart(vk::CommandBuffer cmd, const MergeRange& range, u64 begin, u64 end) const;
 
-    vk::DescriptorSetLayout set_layout;
-    vk::PipelineLayout pipeline_layout;
-    vk::ShaderModule module;
-    vk::Pipeline pipeline;
+    MergePipeline single;
+    std::array<MergePipeline, MAX_BATCH_JOBS - 1> batches;
+    size_t max_batch_jobs{};
+    u64 batched_dispatches{};
+    u64 batched_ranges{};
     u64 alignment{};
     u64 part_bytes{};
     VkBuffer stats{VK_NULL_HANDLE};
