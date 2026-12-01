@@ -110,6 +110,8 @@ struct Values {
     Setting<bool> first_start{linkage, true, "firstStart", Category::Ui};
     /// Show the profile cards before a game starts.
     Setting<bool> show_profile_picker{linkage, false, "showProfilePicker", Category::Ui};
+    /// Set the first time a second profile exists, so the picker is only turned on by itself once.
+    Setting<bool> profile_picker_defaulted{linkage, false, "profilePickerDefaulted", Category::Ui};
     std::set<u64> skipped_recommended_settings;
     Setting<bool> pause_when_in_background{linkage,
                                            false,

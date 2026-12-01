@@ -126,6 +126,8 @@ add_executable(yuzu
     configuration/configure_per_game_addons.ui
     configuration/profile_images.cpp
     configuration/profile_images.h
+    configuration/profile_utils.cpp
+    configuration/profile_utils.h
     configuration/configure_profile_manager.cpp
     configuration/configure_profile_manager.h
     configuration/configure_profile_manager.ui

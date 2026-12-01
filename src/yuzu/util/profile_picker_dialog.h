@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -12,6 +13,7 @@
 
 #include "common/uuid.h"
 
+class QCheckBox;
 class QHBoxLayout;
 class QPushButton;
 class QScrollArea;
@@ -54,9 +56,11 @@ private:
     QScrollArea* scroll;
     QWidget* tiles_widget;
     QHBoxLayout* tiles_layout;
+    QCheckBox* show_picker_check;
     QPushButton* manage_button;
     QPushButton* close_button;
     std::vector<Common::UUID> profiles;
     std::vector<QWidget*> tiles;
+    std::vector<std::function<void(bool)>> tile_selectors;
     int selected = -1;
 };

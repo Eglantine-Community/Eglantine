@@ -39,6 +39,7 @@
 #include "ui_configure_profile_manager.h"
 #include "yuzu/configuration/configure_profile_manager.h"
 #include "yuzu/configuration/profile_images.h"
+#include "yuzu/configuration/profile_utils.h"
 #include "yuzu/util/limitable_input_dialog.h"
 
 namespace {
@@ -310,6 +311,10 @@ void ConfigureProfileManager::AddUser() {
 
         saveImage(pixmap, uuid);
         UpdateCurrentUser();
+
+        // The first time a second profile exists, the picker turns itself on (once, ever).
+        ApplyProfilePickerDefault(system);
+        ui->pm_show_picker->setChecked(UISettings::values.show_profile_picker.GetValue());
 
         dialog->deleteLater();
     });

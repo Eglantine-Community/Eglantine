@@ -52,6 +52,7 @@
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/shader_warm_dialog.h"
 #include "yuzu/util/profile_picker_dialog.h"
+#include "yuzu/configuration/profile_utils.h"
 #ifdef YUZU_ENABLE_MCP
 #include <atomic>
 #include <thread>
@@ -437,6 +438,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 #endif
 
     SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
+
+    // An install that already has two profiles gets the picker once, without being asked again.
+    ApplyProfilePickerDefault(*QtCommon::system);
 
     UISettings::RestoreWindowState(config);
 
@@ -4371,6 +4375,9 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     }
     if (UISettings::values.enable_gamemode.GetValue() != old_gamemode) {
         SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
+
+    // An install that already has two profiles gets the picker once, without being asked again.
+    ApplyProfilePickerDefault(*QtCommon::system);
     }
 #ifdef __unix__
     if (UISettings::values.gui_force_x11.GetValue() != old_force_x11) {
