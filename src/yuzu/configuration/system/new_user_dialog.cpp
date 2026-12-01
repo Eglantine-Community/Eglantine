@@ -474,6 +474,7 @@ void NewUserDialog::UpdateCloudState() {
 
     if (!IsCloudMode()) {
         // A plain profile on this PC.
+        SetImageControlsEnabled(true);
         pending_account_uuid.reset();
         forced_uuid.reset();
         cloud_ready = true;
@@ -494,6 +495,7 @@ void NewUserDialog::UpdateCloudState() {
         pending_account_uuid.reset();
         forced_uuid.reset();
         cloud_ready = false;
+        SetImageControlsEnabled(true);
         ui->uuid->setReadOnly(true);
         ui->generate->setEnabled(false);
         {
@@ -544,7 +546,10 @@ void NewUserDialog::UpdateCloudState() {
         }
         pending_account_uuid.reset();
         cloud_ready = true;
+        // The picture belongs to the profile; only its creator replaces it.
+        SetImageControlsEnabled(false);
     } else if (status.error == Core::Cloud::Error::NotFound) {
+        SetImageControlsEnabled(true);
         if (!pending_account_uuid) {
             pending_account_uuid = Core::Cloud::NewId();
         }
@@ -560,9 +565,16 @@ void NewUserDialog::UpdateCloudState() {
     } else {
         ui->cloudStatus->setText(QString::fromStdString(status.message));
         cloud_ready = false;
+        SetImageControlsEnabled(true);
     }
 
     verifyUser();
+}
+
+void NewUserDialog::SetImageControlsEnabled(bool enabled) {
+    ui->selectImage->setEnabled(enabled);
+    ui->setAvatar->setEnabled(enabled);
+    ui->revert->setEnabled(enabled);
 }
 
 bool NewUserDialog::ApplyCloudProfile() {
@@ -599,8 +611,8 @@ bool NewUserDialog::ApplyCloudProfile() {
         return false;
     }
 
-    // A picture picked here is part of the profile, so a PC that joins later sees it.
-    if (!isDefaultAvatar()) {
+    // Only the profile's creator writes its picture; joining never replaces it.
+    if (create && !isDefaultAvatar()) {
         QByteArray encoded;
         QBuffer buffer{&encoded};
         buffer.open(QIODevice::WriteOnly);

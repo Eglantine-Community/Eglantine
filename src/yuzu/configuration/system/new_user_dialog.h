@@ -71,6 +71,7 @@ private:
     void SelectCloudFolder();
     void UpdateCloudState();
     bool ApplyCloudProfile();
+    void SetImageControlsEnabled(bool enabled);
 
 public slots:
     void setImage(const QPixmap& pixmap);
