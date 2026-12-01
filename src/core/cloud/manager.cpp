@@ -71,15 +71,21 @@ Status Manager::AddProfile(const fs::path& root, bool create, std::string_view n
         return read;
     }
 
-    // The same folder may be picked twice, or hold a profile that was recreated under a new id.
+    // The same folder may be picked twice, which is harmless when it holds the same profile.
     for (const CloudProfileLink& link : config.profiles) {
-        if (link.root == root) {
-            return Status::Fail(Error::PreconditionFailed, "that folder is already added");
+        bool same_folder = link.root == root;
+        if (!same_folder) {
+            std::error_code same;
+            same_folder = fs::equivalent(link.root, root, same) && !same;
         }
-        std::error_code same;
-        if (fs::equivalent(link.root, root, same) && !same) {
-            return Status::Fail(Error::PreconditionFailed, "that folder is already added");
+        if (!same_folder) {
+            continue;
         }
+        if (read && link.profile_id == profile.profile_id) {
+            out = link;
+            return Status::Ok();
+        }
+        return Status::Fail(Error::PreconditionFailed, "that folder is already added");
     }
 
     if (read) {

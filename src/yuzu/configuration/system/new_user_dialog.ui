@@ -15,108 +15,76 @@
   </property>
   <layout class="QVBoxLayout" name="dialogLayout">
    <item>
-    <widget class="QTabWidget" name="tabs">
+    <widget class="QTabBar" name="modeTabs">
      <property name="currentIndex">
       <number>0</number>
      </property>
-     <widget class="QWidget" name="localPage">
-      <attribute name="title">
-       <string>Local profile</string>
-      </attribute>
-      <layout class="QVBoxLayout" name="localLayout">
-       <item>
-        <widget class="QLabel" name="localHint">
-         <property name="text">
-          <string>This profile lives on this PC. Nothing is shared.</string>
-         </property>
-         <property name="wordWrap">
-          <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <spacer name="localSpacer">
-         <property name="orientation">
-          <enum>Qt::Orientation::Vertical</enum>
-         </property>
-         <property name="sizeHint" stdset="0">
-          <size>
-           <width>20</width>
-           <height>20</height>
-          </size>
-         </property>
-        </spacer>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="cloudPage">
-      <attribute name="title">
-       <string>Cloud shared profile</string>
-      </attribute>
-      <layout class="QVBoxLayout" name="cloudLayout">
-       <item>
-        <layout class="QHBoxLayout" name="cloudFolderLayout">
-         <item>
-          <widget class="QLabel" name="cloudFolderLabel">
-           <property name="text">
-            <string>Folder</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLineEdit" name="cloudFolder">
-           <property name="readOnly">
-            <bool>true</bool>
-           </property>
-           <property name="placeholderText">
-            <string>Pick the folder that holds the shared profile</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="cloudBrowse">
-           <property name="text">
-            <string>Choose…</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="cloudClear">
-           <property name="text">
-            <string>Clear</string>
-           </property>
-          </widget>
-         </item>
-        </layout>
-       </item>
-       <item>
-        <widget class="QLabel" name="cloudStatus">
-         <property name="text">
-          <string>Choose the folder that holds the shared profile, or an empty folder to create one. The folder holds the profile and its saves.</string>
-         </property>
-         <property name="wordWrap">
-          <bool>true</bool>
-         </property>
-         <property name="alignment">
-          <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignTop</set>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <spacer name="cloudSpacer">
-         <property name="orientation">
-          <enum>Qt::Orientation::Vertical</enum>
-         </property>
-         <property name="sizeHint" stdset="0">
-          <size>
-           <width>20</width>
-           <height>20</height>
-          </size>
-         </property>
-        </spacer>
-       </item>
-      </layout>
-     </widget>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="cloudSection">
+     <layout class="QVBoxLayout" name="cloudLayout">
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <layout class="QHBoxLayout" name="cloudFolderLayout">
+        <item>
+         <widget class="QLabel" name="cloudFolderLabel">
+          <property name="text">
+           <string>Folder</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLineEdit" name="cloudFolder">
+          <property name="readOnly">
+           <bool>true</bool>
+          </property>
+          <property name="placeholderText">
+           <string>Pick the folder that holds the shared profile</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="cloudBrowse">
+          <property name="text">
+           <string>Choose…</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="cloudClear">
+          <property name="text">
+           <string>Clear</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QLabel" name="cloudStatus">
+        <property name="text">
+         <string>Choose the folder that holds the shared profile, or an empty folder to create one. The folder holds the profile and its saves.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignTop</set>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>

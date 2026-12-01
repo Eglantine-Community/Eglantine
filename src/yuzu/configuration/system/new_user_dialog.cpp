@@ -23,7 +23,7 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QSignalBlocker>
-#include <QTabWidget>
+#include <QTabBar>
 #include <QStyle>
 #include <fmt/format.h>
 #include <qnamespace.h>
@@ -81,9 +81,14 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
 
     setWindowTitle(title);
 
+    ui->modeTabs->addTab(tr("Local profile"));
+    ui->modeTabs->addTab(tr("Cloud shared profile"));
+    ui->modeTabs->setExpanding(false);
+
     // Editing an existing account never changes where it lives.
     if (m_editing) {
-        ui->tabs->hide();
+        ui->modeTabs->hide();
+        ui->cloudSection->hide();
     }
 
     m_scene = new QGraphicsScene;
@@ -142,8 +147,12 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
         UpdateCloudState();
     });
     connect(ui->username, &QLineEdit::textEdited, this, [this] { UpdateCloudState(); });
-    connect(ui->tabs, &QTabWidget::currentChanged, this, [this] { UpdateCloudState(); });
+    connect(ui->modeTabs, &QTabBar::currentChanged, this, [this] {
+        UpdateCloudState();
+        adjustSize();
+    });
     UpdateCloudState();
+    adjustSize();
 
     // dialog
     avatar_dialog = new ProfileAvatarDialog(this);
@@ -189,6 +198,7 @@ void NewUserDialog::setAvatar() {
     }
     if (avatar_dialog->exec() == QDialog::Accepted) {
         setImage(avatar_dialog->GetSelectedAvatar().scaled(64, 64, Qt::IgnoreAspectRatio));
+        setIsDefaultAvatar(false);
     }
 }
 
@@ -357,6 +367,9 @@ void NewUserDialog::verifyUser() {
     auto* ok_button = ui->buttonBox->button(QDialogButtonBox::Ok);
     if (IsCloudMode()) {
         ok_button->setEnabled(cloud_ready);
+        // The local checks do not apply here; a green tick next to an empty field lies.
+        ui->uuidVerified->clear();
+        ui->usernameVerified->clear();
         return;
     }
 
@@ -431,7 +444,7 @@ QString ReversedUuidText(std::string_view raw) {
 } // Anonymous namespace
 
 bool NewUserDialog::IsCloudMode() const {
-    return !m_editing && cloud != nullptr && ui->tabs->currentIndex() == 1;
+    return !m_editing && cloud != nullptr && ui->modeTabs->currentIndex() == 1;
 }
 
 void NewUserDialog::SelectCloudFolder() {
@@ -451,6 +464,8 @@ void NewUserDialog::UpdateCloudState() {
         verifyUser();
         return;
     }
+
+    ui->cloudSection->setVisible(IsCloudMode());
 
     if (!IsCloudMode()) {
         // A plain profile on this PC.
