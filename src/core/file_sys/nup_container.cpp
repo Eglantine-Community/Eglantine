@@ -309,7 +309,7 @@ public:
         }
 
         // Miss: decompress without holding the lock, then publish and copy.
-        std::vector<u8> scratch = Decompress();
+        NupBuffer scratch = Decompress();
         if (scratch.empty()) {
             return 0;
         }
@@ -423,18 +423,19 @@ private:
         }
     }
 
-    std::vector<u8> Decompress() const {
+    NupBuffer Decompress() const {
         if (extent_size > backing->GetSize() || extent_offset > backing->GetSize() - extent_size) {
             return {};
         }
-        const auto compressed = backing->ReadBytes(static_cast<std::size_t>(extent_size),
-                                                   static_cast<std::size_t>(extent_offset));
-        if (compressed.size() != extent_size) {
+        const auto compressed_size = static_cast<std::size_t>(extent_size);
+        const auto compressed = std::make_unique_for_overwrite<u8[]>(compressed_size);
+        if (backing->Read(compressed.get(), compressed_size,
+                          static_cast<std::size_t>(extent_offset)) != compressed_size) {
             return {};
         }
-        std::vector<u8> out(static_cast<std::size_t>(uncompressed_size));
+        NupBuffer out(static_cast<std::size_t>(uncompressed_size));
         const std::size_t result =
-            ZSTD_decompress(out.data(), out.size(), compressed.data(), compressed.size());
+            ZSTD_decompress(out.data(), out.size(), compressed.get(), compressed_size);
         if (ZSTD_isError(result) || result != out.size()) {
             LOG_ERROR(Loader, "NUP zstd decompression failed for {}", name);
             return {};

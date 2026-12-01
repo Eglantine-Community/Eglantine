@@ -13,10 +13,13 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -37,11 +40,34 @@ struct NupSpillFile {
     bool attempted{};
 };
 
+/// New buffer type that doesnt zero-init data when allocated. Used to save time when decompressing in ram nup files.
+template <typename T>
+struct NupDefaultInitAllocator : std::allocator<T> {
+    template <typename U>
+    struct rebind {
+        using other = NupDefaultInitAllocator<U>;
+    };
+    using std::allocator<T>::allocator;
+
+    template <typename U>
+    void construct(U* p) noexcept(std::is_nothrow_default_constructible_v<U>) {
+        ::new (static_cast<void*>(p)) U;
+    }
+    template <typename U, typename... Args>
+    void construct(U* p, Args&&... args) {
+        std::allocator_traits<std::allocator<T>>::construct(static_cast<std::allocator<T>&>(*this),
+                                                            p, std::forward<Args>(args)...);
+    }
+};
+
+/// A decompressed zstd member.
+using NupBuffer = std::vector<u8, NupDefaultInitAllocator<u8>>;
+
 /// LRU over decompressed zstd extents, shared by the files of one container.
 struct NupDecompressCache {
     static constexpr std::size_t DefaultCap = 512 * 1024 * 1024;
 
-    using Entry = std::pair<std::size_t, std::vector<u8>>;
+    using Entry = std::pair<std::size_t, NupBuffer>;
 
     std::mutex mutex;
     std::list<Entry> lru;
@@ -51,7 +77,7 @@ struct NupDecompressCache {
     std::filesystem::path spill_dir;
     std::unordered_map<std::size_t, std::shared_ptr<NupSpillFile>> spills;
 
-    std::vector<u8>* Find(std::size_t file_index) {
+    NupBuffer* Find(std::size_t file_index) {
         const auto it = index.find(file_index);
         if (it == index.end()) {
             return nullptr;
@@ -61,7 +87,7 @@ struct NupDecompressCache {
     }
 
     /// Takes ownership of `data` only when it is inserted.
-    void Insert(std::size_t file_index, std::vector<u8>& data) {
+    void Insert(std::size_t file_index, NupBuffer& data) {
         if (index.contains(file_index)) {
             return;
         }

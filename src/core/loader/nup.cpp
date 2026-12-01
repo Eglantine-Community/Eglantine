@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "common/logging.h"
+#include "common/settings.h"
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/file_sys/nup_container.h"
@@ -115,7 +116,9 @@ std::string DecodeVersion(u32 version) {
 } // namespace
 
 AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::size_t requested_program_index)
-    : AppLoader(std::move(file_)), nup(std::make_unique<NupContainer>(file)) {
+    : AppLoader(std::move(file_)),
+      nup(std::make_unique<NupContainer>(
+          file, std::size_t{Settings::values.nup_cache_mib.GetValue()} * 1024 * 1024)) {
     if (nup->GetStatus() != ResultStatus::Success) {
         return;
     }

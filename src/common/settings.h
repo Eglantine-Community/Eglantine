@@ -716,6 +716,20 @@ struct Values {
                                                 false,
                                                 &private_driver_shader_cache};
 
+    // RAM buffer size for decompressed zstd files of a NUP game, in MiB; read when the game boots.
+    // Useful for games that read a few kb in >256mb archives, as the archives are decompressed in one go and stored
+    // a single ram buffer
+    // Setting the buffer to around 4gb helps games like Hyrule Warriors : Age of Imprisonment to load much faster
+    Setting<u32, true> nup_cache_mib{linkage,
+                                     512,
+                                     64,
+                                     16384,
+                                     "nup_cache_mib",
+                                     Category::RendererMemory,
+                                     Specialization::Countable,
+                                     true,
+                                     false};
+
     // Guest memory of uploaded textures and buffers, which the host GPU holds a copy of
     // (HostMemory::HintCold): Always pages it out at each pass, which lowers RAM use but stalls the
     // GPU threads (Mario Kart World: 60-700 ms every 600 frames); WhenRamIsLow only marks it to be
