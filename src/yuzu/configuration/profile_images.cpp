@@ -50,7 +50,14 @@ bool Save(const Common::UUID& uuid, const QPixmap& pixmap, QString* error) {
         return false;
     }
 
-    if (!pixmap.save(image_path, "JPEG", 100)) {
+    // Keep pictures sharp in the picker; anything larger than 256 is scaled down once.
+    QPixmap stored = pixmap;
+    if (stored.width() > 256 || stored.height() > 256) {
+        stored = stored.scaled(256, 256, Qt::KeepAspectRatioByExpanding,
+                               Qt::SmoothTransformation);
+    }
+
+    if (!stored.save(image_path, "JPEG", 100)) {
         if (error != nullptr) {
             *error = QStringLiteral("Unable to save image to file");
         }

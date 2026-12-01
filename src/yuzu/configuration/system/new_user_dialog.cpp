@@ -64,7 +64,7 @@ QPixmap NewUserDialog::GetIcon(const Common::UUID& uuid) {
         return DefaultAvatar();
     }
 
-    return icon.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return icon;
 }
 
 NewUserDialog::NewUserDialog(Common::UUID uuid, const std::string& username, const QString& title,
@@ -192,7 +192,7 @@ void NewUserDialog::selectImage() {
         image = image.scaled(256, 256, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
     }
 
-    setImage(image.scaled(64, 64, Qt::IgnoreAspectRatio));
+    setImage(image.scaled(256, 256, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
     setIsDefaultAvatar(false);
 }
 
@@ -203,7 +203,7 @@ void NewUserDialog::setAvatar() {
         }
     }
     if (avatar_dialog->exec() == QDialog::Accepted) {
-        setImage(avatar_dialog->GetSelectedAvatar().scaled(64, 64, Qt::IgnoreAspectRatio));
+        setImage(avatar_dialog->GetSelectedAvatar());
         setIsDefaultAvatar(false);
     }
 }
@@ -344,9 +344,10 @@ std::vector<uint8_t> NewUserDialog::DecompressYaz0(const FileSys::VirtualFile& f
 }
 
 void NewUserDialog::setImage(const QPixmap& pixmap) {
+    // Keep the picture at its own size; only the preview is small.
     m_pixmap = pixmap;
     m_scene->clear();
-    m_scene->addPixmap(m_pixmap);
+    m_scene->addPixmap(pixmap.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
 }
 
 void NewUserDialog::revertImage() {
