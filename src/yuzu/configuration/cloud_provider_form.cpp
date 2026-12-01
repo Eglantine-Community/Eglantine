@@ -193,6 +193,9 @@ void CloudProviderForm::BuildSftpPage() {
     sftp_url->setPlaceholderText(QStringLiteral("ssh.example.com"));
     sftp_port = MakePort(page, Core::Cloud::DefaultPort(ProviderKind::Sftp));
     sftp_port->setObjectName(QStringLiteral("sftpPort"));
+    sftp_folder = new QLineEdit(page);
+    sftp_folder->setObjectName(QStringLiteral("sftpFolder"));
+    sftp_folder->setPlaceholderText(tr("Empty for the login's home folder"));
     sftp_user = new QLineEdit(page);
     sftp_user->setObjectName(QStringLiteral("sftpUser"));
 
@@ -218,6 +221,7 @@ void CloudProviderForm::BuildSftpPage() {
     layout->addRow(tr("Name"), sftp_name);
     layout->addRow(tr("URL"), sftp_url);
     layout->addRow(tr("Port"), sftp_port);
+    layout->addRow(tr("Folder"), sftp_folder);
     layout->addRow(tr("Username"), sftp_user);
     layout->addRow(sftp_password_login, sftp_password);
     layout->addRow(sftp_key_login, key_row);
@@ -230,7 +234,7 @@ void CloudProviderForm::BuildSftpPage() {
         sftp_password->setPlaceholderText(on ? tr("Key passphrase, if any") : QString());
         emit Changed();
     });
-    for (QLineEdit* edit : {sftp_name, sftp_url, sftp_user, sftp_password}) {
+    for (QLineEdit* edit : {sftp_name, sftp_url, sftp_folder, sftp_user, sftp_password}) {
         connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed);
     }
     connect(sftp_port, &QSpinBox::valueChanged, this, &CloudProviderForm::Changed);
@@ -427,6 +431,7 @@ ProviderConfig CloudProviderForm::Config() const {
         config.name = sftp_name->text().trimmed().toStdString();
         config.url = sftp_url->text().trimmed().toStdString();
         config.port = static_cast<u16>(sftp_port->value());
+        config.path = sftp_folder->text().trimmed().toStdString();
         config.auth =
             sftp_key_login->isChecked() ? ProviderAuth::PublicKey : ProviderAuth::Password;
         config.username = sftp_user->text().toStdString();
@@ -497,6 +502,7 @@ void CloudProviderForm::SetConfig(const ProviderConfig& config) {
         sftp_name->setText(QString::fromStdString(config.name));
         sftp_url->setText(QString::fromStdString(config.url));
         sftp_port->setValue(config.EffectivePort());
+        sftp_folder->setText(QString::fromStdString(config.path));
         sftp_user->setText(QString::fromStdString(config.username));
         sftp_password->setText(QString::fromStdString(config.password));
         sftp_key_login->setChecked(config.auth == ProviderAuth::PublicKey);

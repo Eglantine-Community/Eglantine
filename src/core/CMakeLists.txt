@@ -24,6 +24,8 @@ add_library(core STATIC
     cloud/hashing.h
     cloud/host.cpp
     cloud/host.h
+    cloud/host_factory.cpp
+    cloud/host_factory.h
     cloud/local_files.cpp
     cloud/local_files.h
     cloud/local_host.cpp
@@ -36,6 +38,7 @@ add_library(core STATIC
     cloud/provider.h
     cloud/rclone_host.cpp
     cloud/rclone_host.h
+    cloud/sftp_host.h
     cloud/sync_engine.cpp
     cloud/sync_engine.h
     constants.cpp
@@ -1366,6 +1369,21 @@ if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITE
         hle/service/jit/jit.cpp
         hle/service/jit/jit.h)
     target_link_libraries(core PRIVATE dynarmic::dynarmic)
+endif()
+
+# SFTP needs libssh2; without it the provider reports that the build has no SFTP support.
+find_package(PkgConfig QUIET)
+if (PkgConfig_FOUND)
+    pkg_check_modules(LIBSSH2 QUIET libssh2)
+endif()
+if (LIBSSH2_FOUND)
+    target_sources(core PRIVATE cloud/sftp_host.cpp)
+    target_include_directories(core PRIVATE ${LIBSSH2_INCLUDE_DIRS})
+    target_link_libraries(core PRIVATE ${LIBSSH2_LIBRARIES})
+    target_compile_definitions(core PRIVATE HAS_LIBSSH2=1)
+    message(STATUS "Enabling SFTP provider (libssh2 ${LIBSSH2_VERSION})")
+else()
+    message(STATUS "SFTP provider disabled: libssh2 not found")
 endif()
 
 if (TARGET OpenSSL::SSL)

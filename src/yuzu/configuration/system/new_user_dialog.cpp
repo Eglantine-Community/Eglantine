@@ -11,6 +11,7 @@
 #include "common/uuid.h"
 #include "configuration/system/profile_avatar_dialog.h"
 #include "core/cloud/avatar.h"
+#include "core/cloud/host_factory.h"
 #include "yuzu/configuration/cloud_provider_form.h"
 #include "core/cloud/manager.h"
 #include "core/constants.h"
@@ -496,7 +497,7 @@ void NewUserDialog::UpdateCloudState() {
             const QSignalBlocker blocker{ui->uuid};
             ui->uuid->clear();
         }
-        ui->label_3->setText(tr("Shared profile: the ID comes from the folder."));
+        ui->label_3->setText(tr("Shared profile: the ID belongs to the profile, not to this PC."));
         provider->SetStatus(reason);
         verifyUser();
         return;
@@ -519,10 +520,17 @@ void NewUserDialog::UpdateCloudState() {
 
         const QString name = ui->username->text().trimmed();
         cloud_ready = !name.isEmpty() && name.toUtf8().size() <= 32;
-        provider->SetStatus(
-            tr("%1 will carry this profile's saves once syncing through it is wired. Until "
-               "then they stay on this PC.")
-                .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(provider->Kind()))));
+        if (!Core::Cloud::ProviderIsAvailable(provider->Kind())) {
+            provider->SetStatus(
+                tr("%1 is not wired to the sync engine yet. Pressing OK keeps the connection "
+                   "details, but the profile cannot sync.")
+                    .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(provider->Kind()))));
+        } else {
+            provider->SetStatus(
+                tr("OK connects to %1 and creates the profile there, or joins it if the folder "
+                   "already holds one.")
+                    .arg(QString::fromStdString(provider->Config().url)));
+        }
         verifyUser();
         return;
     }
@@ -607,6 +615,67 @@ void NewUserDialog::SetImageControlsEnabled(bool enabled) {
     ui->revert->setEnabled(enabled);
 }
 
+bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config) {
+    std::error_code ec;
+    const fs::path known_hosts =
+        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "cloud" / "known_hosts";
+    fs::create_directories(known_hosts.parent_path(), ec);
+
+    std::string error;
+    Core::Cloud::OpenedHost opened;
+    const Core::Cloud::Status connected =
+        Core::Cloud::OpenHost(config, known_hosts, opened, error);
+    if (!connected) {
+        QMessageBox::warning(this, tr("Cloud shared profile"),
+                             tr("Cannot connect to %1.\n\n%2")
+                                 .arg(QString::fromStdString(config.url))
+                                 .arg(QString::fromStdString(connected.message)));
+        return false;
+    }
+
+    Core::Cloud::Profile profile{};
+    const Core::Cloud::Status read = cloud->ReadProfileAt(*opened.host, opened.base, profile);
+
+    bool create = false;
+    std::string name;
+    if (read) {
+        const auto answer = QMessageBox::question(
+            this, tr("Join shared profile"),
+            tr("This place already holds the shared profile \"%1\". Join it?")
+                .arg(QString::fromStdString(profile.name)));
+        if (answer != QMessageBox::Yes) {
+            return false;
+        }
+        name = profile.name;
+    } else if (read.error == Core::Cloud::Error::NotFound) {
+        create = true;
+        name = ui->username->text().trimmed().toStdString();
+        if (name.empty()) {
+            QMessageBox::warning(this, tr("Cloud shared profile"),
+                                 tr("Give the profile a name first."));
+            return false;
+        }
+    } else {
+        QMessageBox::warning(this, tr("Cloud shared profile"),
+                             QString::fromStdString(read.message));
+        return false;
+    }
+
+    Core::Cloud::CloudProfileLink link{};
+    const Core::Cloud::Status added = cloud->AddProfile(
+        *opened.host, opened.base, create, name, link,
+        pending_account_uuid ? *pending_account_uuid : std::string{}, config);
+    if (!added) {
+        QMessageBox::warning(this, tr("Cloud shared profile"),
+                             QString::fromStdString(added.message));
+        return false;
+    }
+
+    forced_uuid = Common::UUID{link.account_uuid};
+    forced_name = QString::fromStdString(link.name);
+    return true;
+}
+
 bool NewUserDialog::ApplyCloudProfile() {
     if (cloud == nullptr) {
         return false;
@@ -614,7 +683,7 @@ bool NewUserDialog::ApplyCloudProfile() {
 
     const Core::Cloud::ProviderConfig config = provider->Config();
 
-    if (!config.IsLocal()) {
+    if (!Core::Cloud::ProviderIsAvailable(config.kind)) {
         const QString name = ui->username->text().trimmed();
         if (name.isEmpty()) {
             QMessageBox::warning(this, tr("Cloud shared profile"),
@@ -644,6 +713,10 @@ bool NewUserDialog::ApplyCloudProfile() {
         forced_uuid = Common::UUID{link.account_uuid};
         forced_name = QString::fromStdString(link.name);
         return true;
+    }
+
+    if (!config.IsLocal()) {
+        return ApplyRemoteProfile(config);
     }
 
     const fs::path root = Core::Cloud::PathFromUtf8(config.path);

@@ -7,6 +7,7 @@
 
 #include <QDialog>
 #include "common/uuid.h"
+#include "core/cloud/provider.h"
 #include "core/file_sys/vfs/vfs_types.h"
 
 class CloudProviderForm;
@@ -73,6 +74,7 @@ private:
     bool IsCloudMode() const;
     void UpdateCloudState();
     bool ApplyCloudProfile();
+    bool ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config);
     void SetImageControlsEnabled(bool enabled);
     void ScheduleAdjustSize();
 

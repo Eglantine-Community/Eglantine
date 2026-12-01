@@ -75,6 +75,7 @@ private:
     QLineEdit* sftp_name{};
     QLineEdit* sftp_url{};
     QSpinBox* sftp_port{};
+    QLineEdit* sftp_folder{};
     QLineEdit* sftp_user{};
     QLineEdit* sftp_password{};
     QRadioButton* sftp_password_login{};

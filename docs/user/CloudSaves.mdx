@@ -52,8 +52,10 @@ The cloud tab starts with a provider list. The connection settings are kept on t
 | **WebDAV** | Name, URL, username, password, and whether to allow a server whose certificate does not validate. |
 | **SMB/CIFS** | Name, URL, port, shared folder, and password (username, domain, password), guest or anonymous login. |
 
-Only **Folder** is connected to the sync engine so far. The other providers store their settings and
-show them in the dialog, but creating or joining a profile through them is still being wired.
+**Folder** and **SFTP** are connected: choosing SFTP and pressing OK connects to the server, reuses
+an existing profile if the folder already holds one, and otherwise creates one there. Host keys are
+remembered on the first connection (trust on first use) in `<config>/cloud/known_hosts`; a server
+whose key changes later is refused. FTP, WebDAV, SMB and rclone still only store their settings.
 
 Passwords and keys are stored in the plain local config file for now; moving them to the desktop
 keychain is planned.

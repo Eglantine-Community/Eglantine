@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "core/cloud/local_files.h"
+#include "core/cloud/local_host.h"
 
 namespace Core::Cloud {
 
@@ -41,15 +42,25 @@ Status Manager::ReadProfileAt(const fs::path& root, Profile& out) const {
     if (root.empty()) {
         return Status::Fail(Error::Protocol, "no folder given");
     }
+    LocalHost host{root};
+    return ReadProfileAt(host, {}, out);
+}
 
-    const auto data = ReadLocalFile(root / ProfileFileName);
-    if (!data) {
-        return Status::Fail(Error::NotFound, "no profile.json in this folder");
+Status Manager::ReadProfileAt(Host& host, std::string_view base, Profile& out) const {
+    const std::string path = JoinPath(base, std::string{ProfileFileName});
+
+    std::vector<u8> data;
+    const Status downloaded = host.Download(path, data);
+    if (!downloaded) {
+        if (downloaded.error == Error::NotFound) {
+            return Status::Fail(Error::NotFound, "no profile.json here");
+        }
+        return downloaded;
     }
 
     std::string error;
     const auto profile = ParseProfile(
-        std::string_view{reinterpret_cast<const char*>(data->data()), data->size()}, error);
+        std::string_view{reinterpret_cast<const char*>(data.data()), data.size()}, error);
     if (!profile) {
         return Status::Fail(Error::Protocol, error);
     }
@@ -66,27 +77,45 @@ Status Manager::AddProfile(const fs::path& root, bool create, std::string_view n
         return Status::Fail(Error::NotFound, "that folder does not exist");
     }
 
+    ProviderConfig config = provider;
+    config.kind = ProviderKind::Folder;
+    config.path = PathToUtf8(root);
+
+    LocalHost host{root};
+    return AddProfile(host, {}, create, name, out, account_uuid, config);
+}
+
+Status Manager::AddProfile(Host& host, std::string_view base, bool create, std::string_view name,
+                           CloudProfileLink& out, std::string_view account_uuid,
+                           const ProviderConfig& provider) {
     Profile profile{};
-    const Status read = ReadProfileAt(root, profile);
+    const Status read = ReadProfileAt(host, base, profile);
     if (!read && read.error != Error::NotFound) {
         return read;
     }
 
-    // The same folder may be picked twice, which is harmless when it holds the same profile.
+    // Picking the same place twice is harmless when it holds the same profile.
     for (const CloudProfileLink& link : config.profiles) {
-        bool same_folder = link.root == root;
-        if (!same_folder) {
-            std::error_code same;
-            same_folder = fs::equivalent(link.root, root, same) && !same;
+        bool same_place = false;
+        if (provider.kind == ProviderKind::Folder && !link.root.empty()) {
+            same_place = link.root == fs::path{provider.path};
+            if (!same_place) {
+                std::error_code same;
+                same_place = fs::equivalent(link.root, fs::path{provider.path}, same) && !same;
+            }
+        } else if (link.provider.kind == provider.kind && link.provider.url == provider.url &&
+                   link.provider.path == provider.path) {
+            same_place = true;
         }
-        if (!same_folder) {
+
+        if (!same_place) {
             continue;
         }
         if (read && link.profile_id == profile.profile_id) {
             out = link;
             return Status::Ok();
         }
-        return Status::Fail(Error::PreconditionFailed, "that folder is already added");
+        return Status::Fail(Error::PreconditionFailed, "that place is already added");
     }
 
     if (read) {
@@ -109,28 +138,25 @@ Status Manager::AddProfile(const fs::path& root, bool create, std::string_view n
         profile.profile_id = NewId();
         profile.name = std::string{name};
         profile.shared = true;
-        profile.account_uuid =
-            account_uuid.empty() ? NewId() : std::string{account_uuid};
+        profile.account_uuid = account_uuid.empty() ? NewId() : std::string{account_uuid};
         profile.creator_device_id = config.device_id;
 
         const std::string text = SerializeProfile(profile);
-        if (!WriteLocalFileAtomically(
-                root / ProfileFileName,
-                std::span<const u8>{reinterpret_cast<const u8*>(text.data()), text.size()})) {
-            return Status::Fail(Error::Io, "cannot write profile.json");
+        const Status written = host.Upload(
+            JoinPath(base, std::string{ProfileFileName}),
+            std::span<const u8>{reinterpret_cast<const u8*>(text.data()), text.size()});
+        if (!written) {
+            return written;
         }
     }
 
     CloudProfileLink link{};
     link.profile_id = profile.profile_id;
     link.name = profile.name;
-    link.root = root;
+    link.root = provider.kind == ProviderKind::Folder ? fs::path{provider.path} : fs::path{};
     link.account_uuid = profile.account_uuid;
     link.shared = profile.shared;
     link.provider = provider;
-    if (link.provider.kind == ProviderKind::Folder && link.provider.path.empty()) {
-        link.provider.path = PathToUtf8(root);
-    }
 
     config.profiles.push_back(link);
     if (const Status saved = Save(); !saved) {
