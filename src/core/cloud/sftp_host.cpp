@@ -144,6 +144,46 @@ std::string SftpHost::FullPath(std::string_view path) const {
     return full;
 }
 
+Status SftpHost::EnsureParentDirectory(std::string_view path) const {
+    const size_t slash = path.rfind('/');
+    if (slash == std::string_view::npos) {
+        return Status::Ok();
+    }
+
+    std::string current = base;
+    while (!current.empty() && current.back() == '/') {
+        current.pop_back();
+    }
+
+    const std::string_view parent = path.substr(0, slash);
+    size_t start = 0;
+    while (start <= parent.size()) {
+        const size_t next = parent.find('/', start);
+        const std::string_view part = parent.substr(
+            start, next == std::string_view::npos ? std::string_view::npos : next - start);
+        if (!part.empty()) {
+            if (!current.empty()) {
+                current.push_back('/');
+            }
+            current.append(part);
+
+            LIBSSH2_SFTP_ATTRIBUTES attributes{};
+            if (libssh2_sftp_stat(impl->sftp, current.c_str(), &attributes) != 0) {
+                if (libssh2_sftp_mkdir(impl->sftp, current.c_str(), 0755) != 0 &&
+                    libssh2_sftp_last_error(impl->sftp) != LIBSSH2_FX_FILE_ALREADY_EXISTS) {
+                    return LastError(
+                        ("cannot create the remote folder " + current).c_str());
+                }
+            }
+        }
+        if (next == std::string_view::npos) {
+            break;
+        }
+        start = next + 1;
+    }
+    return Status::Ok();
+}
+
 Status SftpHost::LastError(const char* what) const {
     char* message = nullptr;
     int length = 0;
@@ -443,6 +483,10 @@ Status SftpHost::Upload(std::string_view path, std::span<const u8> data,
     }
     if (precondition.kind != Precondition::Kind::Any) {
         return Status::Fail(Error::Unsupported, "SFTP cannot replace or create conditionally");
+    }
+
+    if (const Status created = EnsureParentDirectory(path); !created) {
+        return created;
     }
 
     const std::string full = FullPath(path);

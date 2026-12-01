@@ -39,6 +39,7 @@ private:
     SftpHost() = default;
 
     [[nodiscard]] std::string FullPath(std::string_view path) const;
+    [[nodiscard]] Status EnsureParentDirectory(std::string_view path) const;
     [[nodiscard]] Status LastError(const char* what) const;
     [[nodiscard]] Status Walk(const std::string& directory, const std::string& relative,
                               std::vector<Entry>& out) const;
