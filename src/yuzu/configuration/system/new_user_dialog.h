@@ -59,6 +59,7 @@ private:
 
     Core::Cloud::Manager* cloud = nullptr;
     std::optional<Common::UUID> forced_uuid;
+    std::optional<std::string> pending_account_uuid;
     QString forced_name;
     bool cloud_ready = false;
 
@@ -66,7 +67,7 @@ private:
     bool LoadAvatarData();
     std::vector<uint8_t> DecompressYaz0(const FileSys::VirtualFile& file);
 
-    bool IsCloudPage() const;
+    bool HasCloudFolder() const;
     void SelectCloudFolder();
     void UpdateCloudState();
     bool ApplyCloudProfile();

@@ -59,7 +59,7 @@ Status Manager::ReadProfileAt(const fs::path& root, Profile& out) const {
 }
 
 Status Manager::AddProfile(const fs::path& root, bool create, std::string_view name,
-                           CloudProfileLink& out) {
+                           CloudProfileLink& out, std::string_view account_uuid) {
     std::error_code ec;
     if (root.empty() || !fs::is_directory(root, ec)) {
         return Status::Fail(Error::NotFound, "that folder does not exist");
@@ -102,7 +102,8 @@ Status Manager::AddProfile(const fs::path& root, bool create, std::string_view n
         profile.profile_id = NewId();
         profile.name = std::string{name};
         profile.shared = true;
-        profile.account_uuid = NewId();
+        profile.account_uuid =
+            account_uuid.empty() ? NewId() : std::string{account_uuid};
         profile.creator_device_id = config.device_id;
 
         const std::string text = SerializeProfile(profile);

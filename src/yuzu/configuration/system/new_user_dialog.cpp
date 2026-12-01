@@ -24,8 +24,6 @@
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QStyle>
-#include <QTabBar>
-#include <QTabWidget>
 #include <fmt/format.h>
 #include <qnamespace.h>
 #include <qregularexpression.h>
@@ -82,10 +80,9 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
 
     setWindowTitle(title);
 
-    // Editing an existing account never changes where it lives, so there is nothing to choose.
+    // Editing an existing account never changes where it lives.
     if (m_editing) {
-        ui->tabs->tabBar()->hide();
-        ui->tabs->setCurrentIndex(0);
+        ui->cloudGroup->hide();
     }
 
     m_scene = new QGraphicsScene;
@@ -139,8 +136,13 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     connect(this, &QDialog::accepted, this, &NewUserDialog::dispatchUser);
 
     connect(ui->cloudBrowse, &QAbstractButton::clicked, this, &NewUserDialog::SelectCloudFolder);
-    connect(ui->cloudName, &QLineEdit::textChanged, this, [this] { UpdateCloudState(); });
-    connect(ui->tabs, &QTabWidget::currentChanged, this, [this] { UpdateCloudState(); });
+    connect(ui->cloudClear, &QAbstractButton::clicked, this, [this] {
+        ui->cloudFolder->clear();
+        // The shared ID belongs to the folder; a local profile gets its own.
+        generateUUID();
+        UpdateCloudState();
+    });
+    connect(ui->username, &QLineEdit::textEdited, this, [this] { UpdateCloudState(); });
     UpdateCloudState();
 
     // dialog
@@ -353,7 +355,7 @@ void NewUserDialog::generateUUID() {
 
 void NewUserDialog::verifyUser() {
     auto* ok_button = ui->buttonBox->button(QDialogButtonBox::Ok);
-    if (IsCloudPage()) {
+    if (HasCloudFolder()) {
         ok_button->setEnabled(cloud_ready);
         return;
     }
@@ -419,8 +421,17 @@ void NewUserDialog::dispatchUser() {
     emit userAdded(user);
 }
 
-bool NewUserDialog::IsCloudPage() const {
-    return !m_editing && cloud != nullptr && ui->tabs->currentIndex() == 1;
+namespace {
+/// The dialog shows UUIDs byte-reversed so the text matches the save folder name on disk.
+QString ReversedUuidText(std::string_view raw) {
+    QByteArray bytes = QByteArray::fromHex(QByteArray::fromStdString(std::string{raw}).toLower());
+    std::reverse(bytes.begin(), bytes.end());
+    return QString::fromLatin1(bytes.toHex().toUpper());
+}
+} // Anonymous namespace
+
+bool NewUserDialog::HasCloudFolder() const {
+    return !m_editing && cloud != nullptr && !ui->cloudFolder->text().isEmpty();
 }
 
 void NewUserDialog::SelectCloudFolder() {
@@ -440,16 +451,20 @@ void NewUserDialog::UpdateCloudState() {
         verifyUser();
         return;
     }
-    if (!IsCloudPage()) {
-        verifyUser();
-        return;
-    }
 
-    cloud_ready = false;
     const QString folder = ui->cloudFolder->text();
     if (folder.isEmpty()) {
-        ui->cloudStatus->setText(tr("Choose the folder that holds the shared profile."));
-        ui->cloudName->setReadOnly(true);
+        // A plain profile on this PC.
+        pending_account_uuid.reset();
+        forced_uuid.reset();
+        cloud_ready = !ui->uuid->text().isEmpty();
+        ui->username->setReadOnly(false);
+        ui->uuid->setReadOnly(false);
+        ui->generate->setEnabled(true);
+        ui->label_3->setText(tr("UUID must be 32 hex characters (0-9, A-F)"));
+        ui->cloudStatus->setText(
+            tr("Pick a folder to share this profile with your friends. The folder holds the "
+               "profile and its saves; the account stays a normal user here."));
         verifyUser();
         return;
     }
@@ -458,7 +473,8 @@ void NewUserDialog::UpdateCloudState() {
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
         ui->cloudStatus->setText(tr("That folder does not exist."));
-        ui->cloudName->setReadOnly(true);
+        ui->username->setReadOnly(false);
+        cloud_ready = false;
         verifyUser();
         return;
     }
@@ -466,25 +482,37 @@ void NewUserDialog::UpdateCloudState() {
     Core::Cloud::Profile profile{};
     const Core::Cloud::Status status = cloud->ReadProfileAt(root, profile);
 
+    // The account id must be the same on every PC, so it is never typed here.
+    ui->uuid->setReadOnly(true);
+    ui->generate->setEnabled(false);
+
     if (status) {
-        const QSignalBlocker blocker{ui->cloudName};
-        ui->cloudName->setText(QString::fromStdString(profile.name));
-        ui->cloudName->setReadOnly(true);
+        ui->username->setText(QString::fromStdString(profile.name));
+        ui->username->setReadOnly(true);
+        ui->uuid->setText(ReversedUuidText(profile.account_uuid));
+        ui->label_3->setText(
+            tr("Shared profile: the ID comes from the folder so every PC uses the same saves."));
         ui->cloudStatus->setText(
-            tr("This folder already holds the shared profile \"%1\". You will join it, and its "
-               "saves become a user on this PC.")
+            tr("This folder already holds the shared profile \"%1\". You will join it.")
                 .arg(QString::fromStdString(profile.name)));
+        pending_account_uuid.reset();
         cloud_ready = true;
     } else if (status.error == Core::Cloud::Error::NotFound) {
-        ui->cloudName->setReadOnly(false);
+        if (!pending_account_uuid) {
+            pending_account_uuid = Core::Cloud::NewId();
+        }
+        ui->username->setReadOnly(false);
+        ui->uuid->setText(ReversedUuidText(*pending_account_uuid));
+        ui->label_3->setText(
+            tr("Shared profile: this ID will be stored in the folder for every PC to use."));
         ui->cloudStatus->setText(
-            tr("A new shared profile will be created in this folder. Friends pick the same folder "
-               "to join it."));
-        const QString name = ui->cloudName->text().trimmed();
+            tr("A new shared profile will be created in this folder. Friends join it by picking "
+               "the same folder."));
+        const QString name = ui->username->text().trimmed();
         cloud_ready = !name.isEmpty() && name.toUtf8().size() <= 32;
     } else {
-        ui->cloudName->setReadOnly(true);
         ui->cloudStatus->setText(QString::fromStdString(status.message));
+        cloud_ready = false;
     }
 
     verifyUser();
@@ -507,7 +535,7 @@ bool NewUserDialog::ApplyCloudProfile() {
         name = profile.name;
     } else if (existing.error == Core::Cloud::Error::NotFound) {
         create = true;
-        name = ui->cloudName->text().trimmed().toStdString();
+        name = ui->username->text().trimmed().toStdString();
     } else {
         QMessageBox::warning(this, tr("Cloud shared profile"),
                              QString::fromStdString(existing.message));
@@ -515,7 +543,9 @@ bool NewUserDialog::ApplyCloudProfile() {
     }
 
     Core::Cloud::CloudProfileLink link{};
-    const Core::Cloud::Status added = cloud->AddProfile(root, create, name, link);
+    const Core::Cloud::Status added = cloud->AddProfile(
+        root, create, name, link, create && pending_account_uuid ? *pending_account_uuid
+                                                                : std::string{});
     if (!added) {
         QMessageBox::warning(this, tr("Cloud shared profile"),
                              QString::fromStdString(added.message));
@@ -541,7 +571,7 @@ bool NewUserDialog::ApplyCloudProfile() {
 }
 
 void NewUserDialog::accept() {
-    if (IsCloudPage() && !ApplyCloudProfile()) {
+    if (HasCloudFolder() && !ApplyCloudProfile()) {
         return;
     }
     QDialog::accept();

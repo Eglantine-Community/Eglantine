@@ -36,9 +36,10 @@ public:
     Status ReadProfileAt(const std::filesystem::path& root, Profile& out) const;
 
     /// Links an existing folder, or creates a new profile in it when `create` is set.
-    /// `out` carries the account UUID the caller should use for the local Switch account.
+    /// `account_uuid` is only used when creating, so the caller can show the ID before it is
+    /// written. `out` carries the account UUID the caller should use for the local account.
     Status AddProfile(const std::filesystem::path& root, bool create, std::string_view name,
-                      CloudProfileLink& out);
+                      CloudProfileLink& out, std::string_view account_uuid = {});
 
     /// Forgets the link. The folder, its profile and the saves are left alone.
     Status RemoveProfile(std::string_view profile_id);
