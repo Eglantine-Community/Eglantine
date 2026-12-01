@@ -23,6 +23,7 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QSignalBlocker>
+#include <QTabWidget>
 #include <QStyle>
 #include <fmt/format.h>
 #include <qnamespace.h>
@@ -82,7 +83,7 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
 
     // Editing an existing account never changes where it lives.
     if (m_editing) {
-        ui->cloudGroup->hide();
+        ui->tabs->hide();
     }
 
     m_scene = new QGraphicsScene;
@@ -138,11 +139,10 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     connect(ui->cloudBrowse, &QAbstractButton::clicked, this, &NewUserDialog::SelectCloudFolder);
     connect(ui->cloudClear, &QAbstractButton::clicked, this, [this] {
         ui->cloudFolder->clear();
-        // The shared ID belongs to the folder; a local profile gets its own.
-        generateUUID();
         UpdateCloudState();
     });
     connect(ui->username, &QLineEdit::textEdited, this, [this] { UpdateCloudState(); });
+    connect(ui->tabs, &QTabWidget::currentChanged, this, [this] { UpdateCloudState(); });
     UpdateCloudState();
 
     // dialog
@@ -355,7 +355,7 @@ void NewUserDialog::generateUUID() {
 
 void NewUserDialog::verifyUser() {
     auto* ok_button = ui->buttonBox->button(QDialogButtonBox::Ok);
-    if (HasCloudFolder()) {
+    if (IsCloudMode()) {
         ok_button->setEnabled(cloud_ready);
         return;
     }
@@ -430,8 +430,8 @@ QString ReversedUuidText(std::string_view raw) {
 }
 } // Anonymous namespace
 
-bool NewUserDialog::HasCloudFolder() const {
-    return !m_editing && cloud != nullptr && !ui->cloudFolder->text().isEmpty();
+bool NewUserDialog::IsCloudMode() const {
+    return !m_editing && cloud != nullptr && ui->tabs->currentIndex() == 1;
 }
 
 void NewUserDialog::SelectCloudFolder() {
@@ -452,19 +452,38 @@ void NewUserDialog::UpdateCloudState() {
         return;
     }
 
-    const QString folder = ui->cloudFolder->text();
-    if (folder.isEmpty()) {
+    if (!IsCloudMode()) {
         // A plain profile on this PC.
         pending_account_uuid.reset();
         forced_uuid.reset();
-        cloud_ready = !ui->uuid->text().isEmpty();
+        cloud_ready = true;
         ui->username->setReadOnly(false);
+        // A UUID taken from a folder belongs to that folder, never to a local profile.
+        if (ui->uuid->isReadOnly()) {
+            generateUUID();
+        }
         ui->uuid->setReadOnly(false);
         ui->generate->setEnabled(true);
         ui->label_3->setText(tr("UUID must be 32 hex characters (0-9, A-F)"));
+        verifyUser();
+        return;
+    }
+
+    const QString folder = ui->cloudFolder->text();
+    if (folder.isEmpty()) {
+        pending_account_uuid.reset();
+        forced_uuid.reset();
+        cloud_ready = false;
+        ui->uuid->setReadOnly(true);
+        ui->generate->setEnabled(false);
+        {
+            const QSignalBlocker blocker{ui->uuid};
+            ui->uuid->clear();
+        }
+        ui->label_3->setText(tr("Shared profile: the ID comes from the folder."));
         ui->cloudStatus->setText(
-            tr("Pick a folder to share this profile with your friends. The folder holds the "
-               "profile and its saves; the account stays a normal user here."));
+            tr("Choose the folder that holds the shared profile, or an empty folder to create "
+               "one. The folder holds the profile and its saves."));
         verifyUser();
         return;
     }
@@ -571,7 +590,7 @@ bool NewUserDialog::ApplyCloudProfile() {
 }
 
 void NewUserDialog::accept() {
-    if (HasCloudFolder() && !ApplyCloudProfile()) {
+    if (IsCloudMode() && !ApplyCloudProfile()) {
         return;
     }
     QDialog::accept();

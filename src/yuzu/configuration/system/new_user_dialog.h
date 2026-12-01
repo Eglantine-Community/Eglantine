@@ -67,7 +67,7 @@ private:
     bool LoadAvatarData();
     std::vector<uint8_t> DecompressYaz0(const FileSys::VirtualFile& file);
 
-    bool HasCloudFolder() const;
+    bool IsCloudMode() const;
     void SelectCloudFolder();
     void UpdateCloudState();
     bool ApplyCloudProfile();
