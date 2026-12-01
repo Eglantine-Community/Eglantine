@@ -37,10 +37,14 @@ add_library(core STATIC
     cloud/provider.cpp
     cloud/provider.h
     cloud/rclone_host.cpp
+    cloud/save_path.cpp
+    cloud/save_path.h
     cloud/rclone_host.h
     cloud/sftp_host.h
     cloud/sync_engine.cpp
     cloud/sync_engine.h
+    cloud/sync_runner.cpp
+    cloud/sync_runner.h
     constants.cpp
     constants.h
     core.cpp

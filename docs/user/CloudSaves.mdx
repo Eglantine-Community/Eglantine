@@ -52,10 +52,22 @@ The cloud tab starts with a provider list. The connection settings are kept on t
 | **WebDAV** | Name, URL, username, password, and whether to allow a server whose certificate does not validate. |
 | **SMB/CIFS** | Name, URL, port, shared folder, and password (username, domain, password), guest or anonymous login. |
 
-**Folder** and **SFTP** are connected: choosing SFTP and pressing OK connects to the server, reuses
-an existing profile if the folder already holds one, and otherwise creates one there. Host keys are
-remembered on the first connection (trust on first use) in `<config>/cloud/known_hosts`; a server
-whose key changes later is refused. FTP, WebDAV, SMB and rclone still only store their settings.
+**Folder** and **SFTP** are connected. Choosing SFTP and pressing OK connects to the server, reuses
+an existing profile if the folder already holds one, and otherwise creates one there, including
+the profile picture. Host keys are remembered on the first connection (trust on first use) in
+`<config>/cloud/known_hosts`; a server whose key changes later is refused. FTP, WebDAV, SMB and
+rclone still only store their settings.
+
+### What syncs, and when
+
+- **Before a game starts**, every save this profile has synced before is compared and downloaded if
+  the cloud copy is newer.
+- **When the game closes**, the save folders the game actually opened are uploaded. The emulator
+  records those folders at runtime, so games that use a save title different from the title they
+  booted still work.
+- If both sides changed, the emulator asks: keep this PC's save, keep the cloud save, or keep both.
+  The local save is always copied into `<config>/cloud/conflicts/` before a cloud copy replaces it.
+- Progress is kept per PC in `<config>/cloud/state/<profile>/<save title>.json`.
 
 Passwords and keys are stored in the plain local config file for now; moving them to the desktop
 keychain is planned.

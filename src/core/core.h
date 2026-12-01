@@ -379,6 +379,11 @@ public:
     [[nodiscard]] Service::APM::Controller& GetAPMController();
     [[nodiscard]] const Service::APM::Controller& GetAPMController() const;
 
+    /// Remembers a save folder the guest actually opened, so cloud sync can find it later.
+    void NoteOpenedSave(u64 title_id, u128 user_id);
+    [[nodiscard]] std::vector<std::pair<u64, u128>> GetOpenedSaves() const;
+    void ClearOpenedSaves();
+
     [[nodiscard]] Service::Account::ProfileManager& GetProfileManager();
     [[nodiscard]] const Service::Account::ProfileManager& GetProfileManager() const;
 
@@ -455,6 +460,9 @@ public:
     void ApplySettings();
 
     struct Impl;
+    mutable std::mutex opened_saves_mutex;
+    std::vector<std::pair<u64, u128>> opened_saves;
+
     std::unique_ptr<Impl> impl;
 };
 

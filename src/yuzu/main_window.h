@@ -397,6 +397,8 @@ private slots:
     void OnMenuRecentFile();
     void OnConfigure();
     void OnUserProfiles();
+    void SyncCloudBeforeLaunch();
+    void SyncCloudAfterStop();
     void OnConfigureProfiles();
     void OnConfigureTas();
     void OnDecreaseVolume();

@@ -52,6 +52,11 @@
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/shader_warm_dialog.h"
 #include "yuzu/util/profile_picker_dialog.h"
+
+#include "core/cloud/host_factory.h"
+#include "core/cloud/manager.h"
+#include "core/cloud/save_path.h"
+#include "core/cloud/sync_runner.h"
 #include "yuzu/configuration/profile_utils.h"
 #ifdef YUZU_ENABLE_MCP
 #include <atomic>
@@ -108,6 +113,9 @@
 
 #include <QAbstractButton>
 #include <QActionGroup>
+#include <algorithm>
+#include <chrono>
+
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -2869,6 +2877,9 @@ void MainWindow::OnEmulationStopped() {
     if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
         return;
     }
+
+    // The session is over, so this is the moment the played save can be uploaded.
+    SyncCloudAfterStop();
     shutdown_timer.stop();
     emu_terminate_timer.stop();
     if (QtCommon::emu_thread) {
@@ -3043,10 +3054,217 @@ bool MainWindow::ShowProfilePickerForLaunch() {
     return true;
 }
 
+
+namespace {
+std::filesystem::path CloudConfigPath() {
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "cloud";
+}
+} // Anonymous namespace
+
+void MainWindow::SyncCloudBeforeLaunch() {
+    const auto& manager = QtCommon::system->GetProfileManager();
+    const auto uuid =
+        manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
+    if (!uuid) {
+        return;
+    }
+
+    Core::Cloud::Manager cloud{CloudConfigPath() / "profiles.json"};
+    cloud.Load();
+
+    const auto link = cloud.FindByAccount(uuid->RawString());
+    if (!link || !Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
+        return;
+    }
+
+    std::string error;
+    Core::Cloud::OpenedHost opened;
+    const Core::Cloud::Status connected =
+        Core::Cloud::OpenHost(link->provider, CloudConfigPath() / "known_hosts", opened, error);
+    if (!connected) {
+        QMessageBox::warning(this, tr("Cloud saves"),
+                             tr("Cannot reach the cloud profile \"%1\".\n\n%2")
+                                 .arg(QString::fromStdString(link->name))
+                                 .arg(QString::fromStdString(connected.message)));
+        return;
+    }
+
+    const std::filesystem::path state_dir = CloudConfigPath() / "state" / link->profile_id;
+    std::error_code ec;
+    std::filesystem::create_directories(state_dir, ec);
+
+    std::vector<u64> titles;
+    for (const auto& entry : std::filesystem::directory_iterator{state_dir, ec}) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+            continue;
+        }
+        const std::string stem = entry.path().stem().string();
+        if (const auto title = Core::Cloud::ParseTitleIdString(stem); title) {
+            titles.push_back(*title);
+        }
+    }
+
+    if (titles.empty()) {
+        return;
+    }
+
+    const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+
+    QStringList failures;
+    for (const u64 title : titles) {
+        Core::Cloud::SyncTarget target{};
+        target.host = opened.host.get();
+        target.profile_id = link->profile_id;
+        target.title_id = title;
+        target.local_dir = Core::Cloud::LocalSaveDirectory(*uuid, title);
+        target.state_path =
+            state_dir / (Core::Cloud::FormatTitleId(title) + std::string{".json"});
+        target.device_id = cloud.Config().device_id;
+        target.now_utc = now;
+        target.closing = false;
+        target.prompt = [this](const Core::Cloud::Manifest&, const std::string& reason) {
+            QMessageBox box{this};
+            box.setWindowTitle(tr("Cloud save conflict"));
+            box.setText(tr("The cloud save and this PC's save both changed (%1).\n\nWhat should "
+                           "be kept?")
+                            .arg(QString::fromStdString(reason)));
+            auto* keep_local = box.addButton(tr("Keep this PC's save"), QMessageBox::AcceptRole);
+            auto* keep_cloud = box.addButton(tr("Keep the cloud save"), QMessageBox::DestructiveRole);
+            box.addButton(tr("Keep both"), QMessageBox::ActionRole);
+            box.exec();
+            if (box.clickedButton() == keep_local) {
+                return Core::Cloud::ConflictChoice::KeepLocal;
+            }
+            if (box.clickedButton() == keep_cloud) {
+                return Core::Cloud::ConflictChoice::KeepCloud;
+            }
+            return Core::Cloud::ConflictChoice::KeepBoth;
+        };
+
+        Core::Cloud::SyncResult result{};
+        const Core::Cloud::Status synced = Core::Cloud::RunSync(
+            target, CloudConfigPath() / "conflicts" / link->profile_id, result);
+        if (!synced) {
+            failures << QStringLiteral("%1: %2")
+                            .arg(QString::fromStdString(Core::Cloud::FormatTitleId(title)),
+                                 QString::fromStdString(synced.message));
+        }
+    }
+
+    if (!failures.isEmpty()) {
+        QMessageBox::warning(this, tr("Cloud saves"),
+                             tr("Some saves could not be synced:\n\n%1")
+                                 .arg(failures.join(QStringLiteral("\n"))));
+    }
+}
+
+void MainWindow::SyncCloudAfterStop() {
+    const auto& manager = QtCommon::system->GetProfileManager();
+    const auto uuid =
+        manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
+    if (!uuid) {
+        QtCommon::system->ClearOpenedSaves();
+        return;
+    }
+
+    Core::Cloud::Manager cloud{CloudConfigPath() / "profiles.json"};
+    cloud.Load();
+
+    const auto link = cloud.FindByAccount(uuid->RawString());
+    if (!link || !Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
+        QtCommon::system->ClearOpenedSaves();
+        return;
+    }
+
+    const std::vector<std::pair<u64, u128>> opened = QtCommon::system->GetOpenedSaves();
+    QtCommon::system->ClearOpenedSaves();
+
+    const u128 account = uuid->AsU128();
+    std::vector<u64> titles;
+    for (const auto& [title, user] : opened) {
+        if (user == account && std::ranges::find(titles, title) == titles.end()) {
+            titles.push_back(title);
+        }
+    }
+    if (titles.empty()) {
+        return;
+    }
+
+    std::string error;
+    Core::Cloud::OpenedHost host;
+    const Core::Cloud::Status connected =
+        Core::Cloud::OpenHost(link->provider, CloudConfigPath() / "known_hosts", host, error);
+    if (!connected) {
+        QMessageBox::warning(this, tr("Cloud saves"),
+                             tr("Cannot reach the cloud profile \"%1\".\n\n%2")
+                                 .arg(QString::fromStdString(link->name))
+                                 .arg(QString::fromStdString(connected.message)));
+        return;
+    }
+
+    const std::filesystem::path state_dir = CloudConfigPath() / "state" / link->profile_id;
+    std::error_code ec;
+    std::filesystem::create_directories(state_dir, ec);
+
+    const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+
+    QStringList failures;
+    for (const u64 title : titles) {
+        Core::Cloud::SyncTarget target{};
+        target.host = host.host.get();
+        target.profile_id = link->profile_id;
+        target.title_id = title;
+        target.local_dir = Core::Cloud::LocalSaveDirectory(*uuid, title);
+        target.state_path =
+            state_dir / (Core::Cloud::FormatTitleId(title) + std::string{".json"});
+        target.device_id = cloud.Config().device_id;
+        target.now_utc = now;
+        target.closing = true;
+        target.prompt = [this](const Core::Cloud::Manifest&, const std::string& reason) {
+            QMessageBox box{this};
+            box.setWindowTitle(tr("Cloud save conflict"));
+            box.setText(tr("The cloud save and this PC's save both changed (%1).\n\nWhat should "
+                           "be kept?")
+                            .arg(QString::fromStdString(reason)));
+            auto* keep_local = box.addButton(tr("Keep this PC's save"), QMessageBox::AcceptRole);
+            auto* keep_cloud = box.addButton(tr("Keep the cloud save"), QMessageBox::DestructiveRole);
+            box.addButton(tr("Keep both"), QMessageBox::ActionRole);
+            box.exec();
+            if (box.clickedButton() == keep_local) {
+                return Core::Cloud::ConflictChoice::KeepLocal;
+            }
+            if (box.clickedButton() == keep_cloud) {
+                return Core::Cloud::ConflictChoice::KeepCloud;
+            }
+            return Core::Cloud::ConflictChoice::KeepBoth;
+        };
+
+        Core::Cloud::SyncResult result{};
+        const Core::Cloud::Status synced = Core::Cloud::RunSync(
+            target, CloudConfigPath() / "conflicts" / link->profile_id, result);
+        if (!synced) {
+            failures << QStringLiteral("%1: %2")
+                            .arg(QString::fromStdString(Core::Cloud::FormatTitleId(title)),
+                                 QString::fromStdString(synced.message));
+        }
+    }
+
+    if (!failures.isEmpty()) {
+        QMessageBox::warning(this, tr("Cloud saves"),
+                             tr("Some saves could not be synced:\n\n%1")
+                                 .arg(failures.join(QStringLiteral("\n"))));
+    }
+}
+
 void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
     if (!ShowProfilePickerForLaunch()) {
         return;
     }
+    SyncCloudBeforeLaunch();
 
     auto params = ApplicationAppletParameters();
     params.program_id = program_id;
@@ -3596,6 +3814,7 @@ void MainWindow::OnMenuLoadFile() {
     if (!ShowProfilePickerForLaunch()) {
         return;
     }
+    SyncCloudBeforeLaunch();
     BootGame(filename, ApplicationAppletParameters());
 }
 

@@ -29,6 +29,7 @@
 #include <cstring>
 
 #include <QBuffer>
+#include <QImage>
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QStyle>
@@ -669,6 +670,33 @@ bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config
         QMessageBox::warning(this, tr("Cloud shared profile"),
                              QString::fromStdString(added.message));
         return false;
+    }
+
+    // The picture travels with the profile.
+    if (create && !isDefaultAvatar()) {
+        QByteArray encoded;
+        QBuffer buffer{&encoded};
+        buffer.open(QIODevice::WriteOnly);
+        if (m_pixmap.save(&buffer, "JPEG", 100)) {
+            const auto* bytes = reinterpret_cast<const u8*>(encoded.constData());
+            const std::span<const u8> data{bytes, static_cast<size_t>(encoded.size())};
+            if (const Core::Cloud::Status uploaded =
+                    opened.host->Upload(Core::Cloud::JoinPath(opened.base, "avatar.jpg"), data);
+                !uploaded) {
+                LOG_WARNING(Frontend, "cloud: cannot upload the profile picture: {}",
+                            uploaded.message);
+            }
+        }
+    } else if (!create) {
+        std::vector<u8> picture;
+        if (opened.host->Download(Core::Cloud::JoinPath(opened.base, "avatar.jpg"), picture)) {
+            const QImage image = QImage::fromData(picture.data(),
+                                                  static_cast<int>(picture.size()));
+            if (!image.isNull()) {
+                setImage(QPixmap::fromImage(image).scaled(64, 64, Qt::IgnoreAspectRatio,
+                                                          Qt::SmoothTransformation));
+            }
+        }
     }
 
     forced_uuid = Common::UUID{link.account_uuid};

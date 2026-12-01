@@ -991,6 +991,24 @@ const Service::APM::Controller& System::GetAPMController() const {
     return impl->apm_controller;
 }
 
+void System::NoteOpenedSave(u64 title_id, u128 user_id) {
+    std::scoped_lock lock{opened_saves_mutex};
+    const auto entry = std::pair{title_id, user_id};
+    if (std::ranges::find(opened_saves, entry) == opened_saves.end()) {
+        opened_saves.push_back(entry);
+    }
+}
+
+std::vector<std::pair<u64, u128>> System::GetOpenedSaves() const {
+    std::scoped_lock lock{opened_saves_mutex};
+    return opened_saves;
+}
+
+void System::ClearOpenedSaves() {
+    std::scoped_lock lock{opened_saves_mutex};
+    opened_saves.clear();
+}
+
 Service::Account::ProfileManager& System::GetProfileManager() {
     return impl->profile_manager;
 }

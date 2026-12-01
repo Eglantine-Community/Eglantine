@@ -210,6 +210,14 @@ Status Manager::RemoveProfile(std::string_view profile_id) {
     return Save();
 }
 
+std::optional<CloudProfileLink> Manager::FindByAccount(std::string_view account_uuid) const {
+    const auto it = std::ranges::find(config.profiles, account_uuid, &CloudProfileLink::account_uuid);
+    if (it == config.profiles.end()) {
+        return std::nullopt;
+    }
+    return *it;
+}
+
 std::optional<CloudProfileLink> Manager::Find(std::string_view profile_id) const {
     const auto it = std::ranges::find(config.profiles, profile_id, &CloudProfileLink::profile_id);
     if (it == config.profiles.end()) {

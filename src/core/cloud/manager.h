@@ -59,6 +59,7 @@ public:
     Status RemoveProfile(std::string_view profile_id);
 
     [[nodiscard]] std::optional<CloudProfileLink> Find(std::string_view profile_id) const;
+    [[nodiscard]] std::optional<CloudProfileLink> FindByAccount(std::string_view account_uuid) const;
 
 private:
     Status Save();
