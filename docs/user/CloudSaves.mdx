@@ -1,0 +1,49 @@
+# Cloud Saves
+
+Eglantine can keep saves in sync through a folder you own: a local folder that another program
+already syncs (Dropbox, OneDrive, Syncthing), with WebDAV and other hosts planned.
+
+## Linking a folder
+
+1. Open **Emulation → Configure → System → Cloud**.
+2. Choose **Add cloud folder…** and pick the folder that holds (or will hold) the saves.
+3. If the folder already has a `profile.json`, Eglantine asks whether to join that cloud account.
+   If it does not, it offers to create a new shared one and asks for a name.
+
+Adding a folder also creates the Switch account its saves belong to, so it appears in the normal
+user list. Only one PC may play a shared account at a time; the lock is not part of this build yet,
+so treat a shared account as read-only on the other PCs for now.
+
+The page is disabled while a game is running, because adding an account under a running title is
+not safe.
+
+## What ends up in the folder
+
+```
+profile.json                          the cloud account (name, shared, blacklist)
+saves/<title id>/manifest.json        which files make up a save, and their hashes
+blobs/<sha256>                        the save files themselves
+versions/<title id>/<n>/manifest.json earlier versions of a save
+```
+
+Files are stored by content, so two versions of a save share the bytes they have in common and only
+files that actually changed are uploaded.
+
+Nothing secret is written into the folder; the link itself is kept on your PC in
+`<config>/cloud/profiles.json`. **Remove** only forgets the link on this PC. It never deletes saves,
+the profile, or the folder.
+
+## Rules the sync follows
+
+- A save is never overwritten without being compared first. If the cloud and this PC both changed
+  since the last sync, Eglantine asks instead of picking a side, and keeps both saves.
+- Emulator bookkeeping files (`yuzu_save_size`) are not part of a save and are never synced, so
+  they cannot fake a change.
+- Files received from the cloud are verified against their hash before they are installed.
+- If the profile's creator put a title on the blacklist, that game's saves stay local.
+
+## Not in this build yet
+
+Syncing at game start and close is still being built, as are the shared-account lock, WebDAV/S3
+hosts and Android. Until then the settings page only manages the link, and the folder is synced by
+whatever program you already use.

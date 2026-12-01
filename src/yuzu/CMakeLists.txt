@@ -49,6 +49,8 @@ add_executable(yuzu
     configuration/configure_audio.cpp
     configuration/configure_audio.h
     configuration/configure_audio.ui
+    configuration/configure_cloud.cpp
+    configuration/configure_cloud.h
     configuration/configure_camera.cpp
     configuration/configure_camera.h
     configuration/configure_camera.ui
