@@ -278,16 +278,50 @@ void ConfigureProfileManager::AddUser() {
         const auto username = user.username;
         const auto pixmap = user.pixmap;
 
-        if (profile_manager.UserExists(uuid)) {
-            // Re-joining a cloud account this PC already has: nothing to create, just show it.
+        // Joining a cloud profile this PC already has is not an error: just show it again.
+        const bool linked =
+            cloud != nullptr &&
+            std::ranges::any_of(cloud->Config().profiles,
+                                [&uuid](const Core::Cloud::CloudProfileLink& link) {
+                                    return QString::fromStdString(link.account_uuid)
+                                               .compare(QString::fromStdString(uuid.RawString()),
+                                                        Qt::CaseInsensitive) == 0;
+                                });
+
+        if (linked && profile_manager.UserExists(uuid)) {
             PopulateUserList();
             UpdateCurrentUser();
             dialog->deleteLater();
             return;
         }
 
-        profile_manager.CreateNewUser(uuid, username.toStdString());
+        const auto result = profile_manager.CreateNewUser(uuid, username.toStdString());
+        LOG_INFO(Frontend, "profile: create '{}' uuid={} result={:#x}", username.toStdString(),
+                 uuid.RawString(), result.raw);
+
+        if (result.IsError()) {
+            QMessageBox::warning(
+                this, tr("New profile"),
+                tr("The account could not be created. The account service returned error %1.")
+                    .arg(result.raw));
+            PopulateUserList();
+            dialog->deleteLater();
+            return;
+        }
+
         profile_manager.WriteUserSaveFile();
+
+        // The write is where a broken NAND path shows up, and it fails quietly.
+        profile_manager.ResetUserSaveFile();
+        if (!profile_manager.UserExists(uuid)) {
+            QMessageBox::warning(
+                this, tr("New profile"),
+                tr("The account was created but could not be written to disk. Check that the NAND "
+                   "folder is writable, then try again."));
+            PopulateUserList();
+            dialog->deleteLater();
+            return;
+        }
 
         item_model->appendRow(new QStandardItem{
             pixmap, FormatUserEntryText(DisplayName(username, uuid), uuid)});
