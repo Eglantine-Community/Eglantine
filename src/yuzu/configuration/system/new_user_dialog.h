@@ -9,6 +9,7 @@
 #include "common/uuid.h"
 #include "core/file_sys/vfs/vfs_types.h"
 
+class CloudProviderForm;
 class QGraphicsScene;
 class ProfileAvatarDialog;
 
@@ -62,16 +63,18 @@ private:
     std::optional<std::string> pending_account_uuid;
     QString forced_name;
     bool cloud_ready = false;
+    CloudProviderForm* provider = nullptr;
+    int last_provider = 0;
 
     void setup(Common::UUID uuid, const std::string& username, const QString& title);
     bool LoadAvatarData();
     std::vector<uint8_t> DecompressYaz0(const FileSys::VirtualFile& file);
 
     bool IsCloudMode() const;
-    void SelectCloudFolder();
     void UpdateCloudState();
     bool ApplyCloudProfile();
     void SetImageControlsEnabled(bool enabled);
+    void ScheduleAdjustSize();
 
 public slots:
     void setImage(const QPixmap& pixmap);

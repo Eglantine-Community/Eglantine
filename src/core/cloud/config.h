@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/cloud/manifest.h"
+#include "core/cloud/provider.h"
 
 namespace Core::Cloud {
 
@@ -18,9 +19,12 @@ namespace Core::Cloud {
 struct CloudProfileLink {
     std::string profile_id{};
     std::string name{};
+    /// Local folder for Folder links; the provider path for the others.
     std::filesystem::path root{};
     std::string account_uuid{};
     bool shared{};
+    /// Where the profile lives, and how to reach it.
+    ProviderConfig provider{};
 };
 
 struct CloudConfig {

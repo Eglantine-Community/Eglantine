@@ -11,6 +11,7 @@
 #include "common/uuid.h"
 #include "configuration/system/profile_avatar_dialog.h"
 #include "core/cloud/avatar.h"
+#include "yuzu/configuration/cloud_provider_form.h"
 #include "core/cloud/manager.h"
 #include "core/constants.h"
 #include "core/file_sys/content_archive.h"
@@ -146,18 +147,16 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     connect(this, &NewUserDialog::isDefaultAvatarChanged, this, &NewUserDialog::updateRevertButton);
     connect(this, &QDialog::accepted, this, &NewUserDialog::dispatchUser);
 
-    connect(ui->cloudBrowse, &QAbstractButton::clicked, this, &NewUserDialog::SelectCloudFolder);
-    connect(ui->cloudClear, &QAbstractButton::clicked, this, [this] {
-        ui->cloudFolder->clear();
-        UpdateCloudState();
-    });
+    provider = new CloudProviderForm(this);
+    ui->cloudLayout->addWidget(provider);
+    connect(provider, &CloudProviderForm::Changed, this, [this] { UpdateCloudState(); });
     connect(ui->username, &QLineEdit::textEdited, this, [this] { UpdateCloudState(); });
     connect(ui->modeTabs, &QTabBar::currentChanged, this, [this] {
         UpdateCloudState();
-        adjustSize();
+        ScheduleAdjustSize();
     });
     UpdateCloudState();
-    adjustSize();
+    ScheduleAdjustSize();
 
     // dialog
     avatar_dialog = new ProfileAvatarDialog(this);
@@ -452,17 +451,6 @@ bool NewUserDialog::IsCloudMode() const {
     return !m_editing && cloud != nullptr && ui->modeTabs->currentIndex() == 1;
 }
 
-void NewUserDialog::SelectCloudFolder() {
-    const QString chosen =
-        QFileDialog::getExistingDirectory(this, tr("Choose cloud folder"), QString(),
-                                          QFileDialog::ShowDirsOnly |
-                                              QFileDialog::DontResolveSymlinks);
-    if (chosen.isEmpty()) {
-        return;
-    }
-    ui->cloudFolder->setText(chosen);
-    UpdateCloudState();
-}
 
 void NewUserDialog::UpdateCloudState() {
     if (m_editing || cloud == nullptr) {
@@ -471,6 +459,11 @@ void NewUserDialog::UpdateCloudState() {
     }
 
     ui->cloudSection->setVisible(IsCloudMode());
+
+    if (provider != nullptr && static_cast<int>(provider->Kind()) != last_provider) {
+        last_provider = static_cast<int>(provider->Kind());
+        ScheduleAdjustSize();
+    }
 
     if (!IsCloudMode()) {
         // A plain profile on this PC.
@@ -490,8 +483,9 @@ void NewUserDialog::UpdateCloudState() {
         return;
     }
 
-    const QString folder = ui->cloudFolder->text();
-    if (folder.isEmpty()) {
+    QString reason;
+    const QString folder = provider->FolderPath();
+    if (!provider->IsReady(&reason)) {
         pending_account_uuid.reset();
         forced_uuid.reset();
         cloud_ready = false;
@@ -503,9 +497,23 @@ void NewUserDialog::UpdateCloudState() {
             ui->uuid->clear();
         }
         ui->label_3->setText(tr("Shared profile: the ID comes from the folder."));
-        ui->cloudStatus->setText(
-            tr("Choose the folder that holds the shared profile, or an empty folder to create "
-               "one. The folder holds the profile and its saves."));
+        provider->SetStatus(reason);
+        verifyUser();
+        return;
+    }
+
+    if (!provider->IsLocalFolder()) {
+        pending_account_uuid.reset();
+        forced_uuid.reset();
+        cloud_ready = false;
+        ui->uuid->setReadOnly(true);
+        ui->generate->setEnabled(false);
+        ui->label_3->setText(tr("Shared profile: the ID comes from the profile."));
+        provider->SetStatus(
+            tr("%1 connections are saved, but syncing through them is not wired yet. Folder "
+               "profiles work today.")
+                .arg(QString::fromUtf8(
+                    Core::Cloud::ProviderDisplayName(provider->Kind()))));
         verifyUser();
         return;
     }
@@ -513,7 +521,7 @@ void NewUserDialog::UpdateCloudState() {
     const fs::path root = Core::Cloud::PathFromUtf8(folder.toStdString());
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
-        ui->cloudStatus->setText(tr("That folder does not exist."));
+        provider->SetStatus(tr("That folder does not exist."));
         ui->username->setReadOnly(false);
         cloud_ready = false;
         verifyUser();
@@ -533,7 +541,7 @@ void NewUserDialog::UpdateCloudState() {
         ui->uuid->setText(ReversedUuidText(profile.account_uuid));
         ui->label_3->setText(
             tr("Shared profile: the ID comes from the folder so every PC uses the same saves."));
-        ui->cloudStatus->setText(
+        provider->SetStatus(
             tr("This folder already holds the shared profile \"%1\". You will join it.")
                 .arg(QString::fromStdString(profile.name)));
         // The picture belongs to the profile, not to this PC.
@@ -557,18 +565,31 @@ void NewUserDialog::UpdateCloudState() {
         ui->uuid->setText(ReversedUuidText(*pending_account_uuid));
         ui->label_3->setText(
             tr("Shared profile: this ID will be stored in the folder for every PC to use."));
-        ui->cloudStatus->setText(
-            tr("A new shared profile will be created in this folder. Friends join it by picking "
-               "the same folder."));
+        provider->SetStatus(tr("A new shared profile will be created in this folder. Friends join "
+                               "it by picking the same folder."));
         const QString name = ui->username->text().trimmed();
         cloud_ready = !name.isEmpty() && name.toUtf8().size() <= 32;
     } else {
-        ui->cloudStatus->setText(QString::fromStdString(status.message));
+        provider->SetStatus(QString::fromStdString(status.message));
         cloud_ready = false;
         SetImageControlsEnabled(true);
     }
 
     verifyUser();
+}
+
+void NewUserDialog::ScheduleAdjustSize() {
+    // The layout is only final after this signal returns, so size on the next loop turn. The
+    // minimum follows the visible provider page, so a page can never be squeezed out of view.
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            setMinimumSize(QSize{0, 0});
+            layout()->activate();
+            setMinimumSize(layout()->minimumSize());
+            adjustSize();
+        },
+        Qt::QueuedConnection);
 }
 
 void NewUserDialog::SetImageControlsEnabled(bool enabled) {
@@ -582,8 +603,15 @@ bool NewUserDialog::ApplyCloudProfile() {
         return false;
     }
 
-    const fs::path root =
-        Core::Cloud::PathFromUtf8(ui->cloudFolder->text().toStdString());
+    const Core::Cloud::ProviderConfig config = provider->Config();
+    if (!config.IsLocal()) {
+        QMessageBox::warning(this, tr("Cloud shared profile"),
+                             tr("This provider is not wired to the sync engine yet. Folder "
+                                "profiles work today."));
+        return false;
+    }
+
+    const fs::path root = Core::Cloud::PathFromUtf8(config.path);
 
     Core::Cloud::Profile profile{};
     const Core::Cloud::Status existing = cloud->ReadProfileAt(root, profile);
@@ -604,7 +632,8 @@ bool NewUserDialog::ApplyCloudProfile() {
     Core::Cloud::CloudProfileLink link{};
     const Core::Cloud::Status added = cloud->AddProfile(
         root, create, name, link, create && pending_account_uuid ? *pending_account_uuid
-                                                                : std::string{});
+                                                                : std::string{},
+        config);
     if (!added) {
         QMessageBox::warning(this, tr("Cloud shared profile"),
                              QString::fromStdString(added.message));

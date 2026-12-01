@@ -81,6 +81,32 @@ CloudConfig LoadCloudConfig(const fs::path& path) {
         link.root = PathFromUtf8(item.value("root", std::string{}));
         link.account_uuid = item.value("account_uuid", std::string{});
         link.shared = item.value("shared", false);
+
+        const auto provider = item.find("provider");
+        if (provider != item.end() && provider->is_object()) {
+            link.provider.kind = ParseProviderKind(provider->value("kind", std::string{"folder"}))
+                                     .value_or(ProviderKind::Folder);
+            link.provider.name = provider->value("name", std::string{});
+            link.provider.url = provider->value("url", std::string{});
+            link.provider.port = static_cast<u16>(provider->value("port", 0U));
+            link.provider.path = provider->value("path", std::string{});
+            link.provider.auth =
+                ParseProviderAuth(provider->value("auth", std::string{"password"}))
+                    .value_or(ProviderAuth::Password);
+            link.provider.username = provider->value("username", std::string{});
+            link.provider.password = provider->value("password", std::string{});
+            link.provider.domain = provider->value("domain", std::string{});
+            link.provider.private_key = provider->value("private_key", std::string{});
+            link.provider.key_passphrase = provider->value("key_passphrase", std::string{});
+            link.provider.allow_insecure = provider->value("allow_insecure", false);
+        } else {
+            // Older links only kept a folder.
+            link.provider.kind = ProviderKind::Folder;
+            link.provider.path = PathToUtf8(link.root);
+        }
+        if (link.provider.path.empty()) {
+            link.provider.path = PathToUtf8(link.root);
+        }
         if (!IsSafeId(link.profile_id) || link.root.empty()) {
             continue;
         }
@@ -92,12 +118,27 @@ CloudConfig LoadCloudConfig(const fs::path& path) {
 bool SaveCloudConfig(const fs::path& path, const CloudConfig& config) {
     Json profiles = Json::array();
     for (const CloudProfileLink& link : config.profiles) {
+        const Json provider{
+            {"kind", ToString(link.provider.kind)},
+            {"name", link.provider.name},
+            {"url", link.provider.url},
+            {"port", link.provider.port},
+            {"path", link.provider.path},
+            {"auth", ToString(link.provider.auth)},
+            {"username", link.provider.username},
+            {"password", link.provider.password},
+            {"domain", link.provider.domain},
+            {"private_key", link.provider.private_key},
+            {"key_passphrase", link.provider.key_passphrase},
+            {"allow_insecure", link.provider.allow_insecure},
+        };
         profiles.push_back(Json{
             {"profile_id", link.profile_id},
             {"name", link.name},
             {"root", PathToUtf8(link.root)},
             {"account_uuid", link.account_uuid},
             {"shared", link.shared},
+            {"provider", provider},
         });
     }
 

@@ -38,6 +38,26 @@ Delete the user in the same Profiles page. The account and its link are removed 
 folder and the saves inside it are left untouched, so it can be re-added later or used by anyone
 else.
 
+## Providers
+
+The cloud tab starts with a provider list. The connection settings are kept on this PC, in
+`<config>/cloud/profiles.json`, and are never written into the profile folder.
+
+| Provider | Fields |
+| --- | --- |
+| **Folder** | The folder that holds the profile. |
+| **rclone** | An rclone remote and path, such as `dropbox:eglantine/chaos`. |
+| **FTP** | Name, URL, port, username and password, or anonymous login. |
+| **SFTP** | Name, URL, port, and either password login or a public key (paste it, or use the system SSH key) with an optional passphrase. |
+| **WebDAV** | Name, URL, username, password, and whether to allow a server whose certificate does not validate. |
+| **SMB/CIFS** | Name, URL, port, shared folder, and password (username, domain, password), guest or anonymous login. |
+
+Only **Folder** is connected to the sync engine so far. The other providers store their settings and
+show them in the dialog, but creating or joining a profile through them is still being wired.
+
+Passwords and keys are stored in the plain local config file for now; moving them to the desktop
+keychain is planned.
+
 ## What ends up in the folder
 
 ```

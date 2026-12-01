@@ -32,6 +32,8 @@ add_library(core STATIC
     cloud/manager.h
     cloud/manifest.cpp
     cloud/manifest.h
+    cloud/provider.cpp
+    cloud/provider.h
     cloud/rclone_host.cpp
     cloud/rclone_host.h
     cloud/sync_engine.cpp

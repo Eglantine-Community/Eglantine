@@ -194,6 +194,66 @@ TEST_CASE("The profile picture lives in the folder", "[cloud][profiles]") {
     CHECK_FALSE(SaveProfileAvatar(root, {}));
 }
 
+TEST_CASE("Provider settings survive a save and reload", "[cloud][profiles]") {
+    const TempDirectory directory;
+    const fs::path config_path = ConfigPath(directory);
+
+    Manager manager{config_path};
+    REQUIRE(manager.Load());
+
+    CloudProfileLink link{};
+    link.profile_id = "0123456789abcdef0123456789abcdef";
+    link.name = "Shared";
+    link.account_uuid = "fedcba9876543210fedcba9876543210";
+    link.shared = true;
+    link.root = directory.path / "unused";
+    link.provider.kind = ProviderKind::Sftp;
+    link.provider.name = "Home server";
+    link.provider.url = "ssh.example.com";
+    link.provider.port = 2222;
+    link.provider.path = "saves/eglantine";
+    link.provider.auth = ProviderAuth::PublicKey;
+    link.provider.username = "someone";
+    link.provider.private_key = "-----BEGIN OPENSSH PRIVATE KEY-----";
+    link.provider.key_passphrase = "secret";
+
+    CloudConfig config{};
+    config.device_id = "device";
+    config.profiles.push_back(link);
+    REQUIRE(SaveCloudConfig(config_path, config));
+
+    const CloudConfig reloaded = LoadCloudConfig(config_path);
+    REQUIRE(reloaded.profiles.size() == 1);
+    const CloudProfileLink& loaded = reloaded.profiles[0];
+    CHECK(loaded.provider.kind == ProviderKind::Sftp);
+    CHECK(loaded.provider.name == "Home server");
+    CHECK(loaded.provider.url == "ssh.example.com");
+    CHECK(loaded.provider.port == 2222);
+    CHECK(loaded.provider.EffectivePort() == 2222);
+    CHECK(loaded.provider.auth == ProviderAuth::PublicKey);
+    CHECK(loaded.provider.private_key == link.provider.private_key);
+    CHECK(loaded.provider.path == "saves/eglantine");
+}
+
+TEST_CASE("A link without provider settings is a folder", "[cloud][profiles]") {
+    const TempDirectory directory;
+    const fs::path config_path = ConfigPath(directory);
+    fs::create_directories(config_path.parent_path());
+
+    const std::string legacy = R"({"format_version":1,"device_id":"device","profiles":[
+        {"profile_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Old","root":"/tmp/shared",
+         "account_uuid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","shared":true}]})";
+    FILE* file = std::fopen(config_path.string().c_str(), "wb");
+    REQUIRE(file != nullptr);
+    std::fwrite(legacy.data(), 1, legacy.size(), file);
+    std::fclose(file);
+
+    const CloudConfig config = LoadCloudConfig(config_path);
+    REQUIRE(config.profiles.size() == 1);
+    CHECK(config.profiles[0].provider.kind == ProviderKind::Folder);
+    CHECK(config.profiles[0].provider.path == "/tmp/shared");
+}
+
 TEST_CASE("Removing a cloud account leaves the folder alone", "[cloud][profiles]") {
     const TempDirectory directory;
     const fs::path root = directory.path / "shared";

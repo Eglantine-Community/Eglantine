@@ -39,7 +39,8 @@ public:
     /// `account_uuid` is only used when creating, so the caller can show the ID before it is
     /// written. `out` carries the account UUID the caller should use for the local account.
     Status AddProfile(const std::filesystem::path& root, bool create, std::string_view name,
-                      CloudProfileLink& out, std::string_view account_uuid = {});
+                      CloudProfileLink& out, std::string_view account_uuid = {},
+                      const ProviderConfig& provider = {});
 
     /// Forgets the link. The folder, its profile and the saves are left alone.
     Status RemoveProfile(std::string_view profile_id);
