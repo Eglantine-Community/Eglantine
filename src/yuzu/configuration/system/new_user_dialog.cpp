@@ -7,8 +7,10 @@
 #include <algorithm>
 #include "common/common_types.h"
 #include "common/fs/path_util.h"
+#include "common/logging.h"
 #include "common/uuid.h"
 #include "configuration/system/profile_avatar_dialog.h"
+#include "core/cloud/avatar.h"
 #include "core/cloud/manager.h"
 #include "core/constants.h"
 #include "core/file_sys/content_archive.h"
@@ -22,6 +24,9 @@
 
 #include <QFileDialog>
 #include <QMessageBox>
+#include <cstring>
+
+#include <QBuffer>
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QStyle>
@@ -529,6 +534,14 @@ void NewUserDialog::UpdateCloudState() {
         ui->cloudStatus->setText(
             tr("This folder already holds the shared profile \"%1\". You will join it.")
                 .arg(QString::fromStdString(profile.name)));
+        // The picture belongs to the profile, not to this PC.
+        if (const auto avatar = Core::Cloud::LoadProfileAvatar(root); avatar) {
+            const QImage image = QImage::fromData(avatar->data(), static_cast<int>(avatar->size()));
+            if (!image.isNull()) {
+                setImage(QPixmap::fromImage(image).scaled(64, 64, Qt::IgnoreAspectRatio,
+                                                          Qt::SmoothTransformation));
+            }
+        }
         pending_account_uuid.reset();
         cloud_ready = true;
     } else if (status.error == Core::Cloud::Error::NotFound) {
@@ -584,6 +597,21 @@ bool NewUserDialog::ApplyCloudProfile() {
         QMessageBox::warning(this, tr("Cloud shared profile"),
                              QString::fromStdString(added.message));
         return false;
+    }
+
+    // A picture picked here is part of the profile, so a PC that joins later sees it.
+    if (!isDefaultAvatar()) {
+        QByteArray encoded;
+        QBuffer buffer{&encoded};
+        buffer.open(QIODevice::WriteOnly);
+        if (m_pixmap.save(&buffer, "JPEG", 100)) {
+            std::vector<u8> bytes(static_cast<size_t>(encoded.size()));
+            std::memcpy(bytes.data(), encoded.constData(), bytes.size());
+            if (!Core::Cloud::SaveProfileAvatar(root, bytes)) {
+                LOG_WARNING(Frontend, "cloud: cannot write the profile picture to {}",
+                            Core::Cloud::PathToUtf8(root));
+            }
+        }
     }
 
     if (link.account_uuid.size() != 32) {

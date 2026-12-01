@@ -3,10 +3,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <filesystem>
 #include <string>
 
+#include "core/cloud/avatar.h"
 #include "core/cloud/config.h"
 #include "core/cloud/manager.h"
 #include "core/cloud/manifest.h"
@@ -119,14 +122,43 @@ TEST_CASE("Joining a friend's cloud folder uses their account id", "[cloud][prof
     CHECK(link.account_uuid == theirs.account_uuid);
     CHECK(link.name == "Zelda");
 
-    // Joining twice is refused.
+    // Picking the same folder again is a no-op, not an error.
     CloudProfileLink again{};
-    CHECK(manager.AddProfile(root, false, {}, again).error == Error::PreconditionFailed);
+    REQUIRE(manager.AddProfile(root, false, {}, again));
+    CHECK(again.profile_id == theirs.profile_id);
+    CHECK(manager.Config().profiles.size() == 1);
 
-    // So is the same folder under another path spelling.
-    const fs::path alias = root / ".";
+    // The same folder under another path spelling is the same folder.
     CloudProfileLink third{};
-    CHECK(manager.AddProfile(alias, false, {}, third).error == Error::PreconditionFailed);
+    REQUIRE(manager.AddProfile(root / ".", false, {}, third));
+    CHECK(manager.Config().profiles.size() == 1);
+}
+
+TEST_CASE("A folder cannot hold two linked profiles", "[cloud][profiles]") {
+    const TempDirectory directory;
+    const fs::path root = directory.path / "shared";
+    fs::create_directories(root);
+
+    Manager manager{ConfigPath(directory)};
+    REQUIRE(manager.Load());
+
+    CloudProfileLink first{};
+    REQUIRE(manager.AddProfile(root, true, "Chaos", first));
+
+    // Someone replaces the profile in that folder with a different one.
+    Profile other{};
+    other.profile_id = "1111111111111111111111111111aaaa";
+    other.name = "Other";
+    other.shared = true;
+    other.account_uuid = "2222222222222222222222222222bbbb";
+    const std::string text = SerializeProfile(other);
+    FILE* file = std::fopen((root / "profile.json").string().c_str(), "wb");
+    REQUIRE(file != nullptr);
+    std::fwrite(text.data(), 1, text.size(), file);
+    std::fclose(file);
+
+    CloudProfileLink second{};
+    CHECK(manager.AddProfile(root, false, {}, second).error == Error::PreconditionFailed);
 }
 
 TEST_CASE("A plain folder is not a cloud account", "[cloud][profiles]") {
@@ -142,6 +174,24 @@ TEST_CASE("A plain folder is not a cloud account", "[cloud][profiles]") {
     CHECK(manager.AddProfile(directory.path / "missing", true, "Chaos", link).error ==
           Error::NotFound);
     CHECK(manager.AddProfile(root, true, "", link).error == Error::Protocol);
+}
+
+TEST_CASE("The profile picture lives in the folder", "[cloud][profiles]") {
+    const TempDirectory directory;
+    const fs::path root = directory.path / "shared";
+    fs::create_directories(root);
+
+    CHECK_FALSE(LoadProfileAvatar(root).has_value());
+
+    const std::array<u8, 4> jpeg{0xFF, 0xD8, 0xFF, 0xE0};
+    REQUIRE(SaveProfileAvatar(root, jpeg));
+    CHECK(fs::exists(root / ProfileAvatarFileName));
+
+    const auto loaded = LoadProfileAvatar(root);
+    REQUIRE(loaded.has_value());
+    CHECK(std::equal(loaded->begin(), loaded->end(), jpeg.begin(), jpeg.end()));
+
+    CHECK_FALSE(SaveProfileAvatar(root, {}));
 }
 
 TEST_CASE("Removing a cloud account leaves the folder alone", "[cloud][profiles]") {

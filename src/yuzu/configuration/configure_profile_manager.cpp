@@ -278,9 +278,19 @@ void ConfigureProfileManager::AddUser() {
         const auto username = user.username;
         const auto pixmap = user.pixmap;
 
+        // A cloud profile's picture lives in its folder, so it replaces the local one.
+        const bool linked =
+            cloud != nullptr &&
+            std::ranges::any_of(cloud->Config().profiles,
+                                [&uuid](const Core::Cloud::CloudProfileLink& link) {
+                                    return QString::fromStdString(link.account_uuid)
+                                               .compare(QString::fromStdString(uuid.RawString()),
+                                                        Qt::CaseInsensitive) == 0;
+                                });
+
         if (profile_manager.UserExists(uuid)) {
             // Joining something this PC already has. Keep the picture if one was picked.
-            if (!dialog->isDefaultAvatar()) {
+            if (linked || !dialog->isDefaultAvatar()) {
                 saveImage(pixmap, uuid);
             }
             PopulateUserList();

@@ -16,6 +16,8 @@ add_library(core STATIC
     arm/exclusive_monitor.h
     arm/symbols.cpp
     arm/symbols.h
+    cloud/avatar.cpp
+    cloud/avatar.h
     cloud/config.cpp
     cloud/config.h
     cloud/hashing.cpp

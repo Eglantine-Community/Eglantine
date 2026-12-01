@@ -18,8 +18,9 @@ choose. Friends who join the same folder play the same account, one person at a 
 5. Fill in the name and picture as usual, then press **OK**. The account appears in the user list
    with **⇄** after its name.
 
-The picture is yours to change on each PC. The UUID is fixed while a folder is chosen, because
-every member has to store the profile's saves under the same ID.
+The picture is stored in the folder as `avatar.jpg`, so a PC that joins later gets the same one.
+The UUID is fixed while a folder is chosen, because every member has to store the profile's saves
+under the same ID.
 
 **Joining one**
 
@@ -40,6 +41,7 @@ else.
 
 ```
 profile.json                          the profile (id, name, shared, account id, blacklist)
+avatar.jpg                            the profile's picture, shared by every member
 saves/<title id>/manifest.json        which files make up a save, and their hashes
 blobs/<sha256>                        the save files themselves
 versions/<title id>/<n>/manifest.json earlier versions of a save
