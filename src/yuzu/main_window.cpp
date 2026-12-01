@@ -51,6 +51,7 @@
 #include "yuzu/music_extract_dialog.h"
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/shader_warm_dialog.h"
+#include "yuzu/util/profile_picker_dialog.h"
 #ifdef YUZU_ENABLE_MCP
 #include <atomic>
 #include <thread>
@@ -2011,6 +2012,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Open_UserHandbook, &MainWindow::OnOpenUserHandbook);
     connect_menu(ui->action_Restart, &MainWindow::OnRestartGame);
     connect_menu(ui->action_Configure, &MainWindow::OnConfigure);
+    connect_menu(ui->action_User_Profiles, &MainWindow::OnUserProfiles);
     connect_menu(ui->action_Configure_Current_Game, &MainWindow::OnConfigurePerGame);
 
     // View
@@ -3003,7 +3005,45 @@ void MainWindow::UpdateRecentFiles() {
     ui->menu_recent_files->setEnabled(num_recent_files != 0);
 }
 
+void MainWindow::OnUserProfiles() {
+    ProfilePickerDialog dialog{*QtCommon::system, this};
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    if (const auto uuid = dialog.SelectedProfile(); uuid) {
+        if (const auto index = QtCommon::system->GetProfileManager().GetUserIndex(*uuid);
+            index) {
+            Settings::values.current_user = static_cast<s32>(*index);
+        }
+    }
+}
+
+bool MainWindow::ShowProfilePickerForLaunch() {
+    if (!UISettings::values.show_profile_picker.GetValue()) {
+        return true;
+    }
+
+    ProfilePickerDialog dialog{*QtCommon::system, this};
+    if (dialog.exec() != QDialog::Accepted) {
+        // Cancelling the picker cancels the launch, so a game never starts as the wrong user.
+        return false;
+    }
+
+    const auto uuid = dialog.SelectedProfile();
+    if (!uuid) {
+        return false;
+    }
+    if (const auto index = QtCommon::system->GetProfileManager().GetUserIndex(*uuid); index) {
+        Settings::values.current_user = static_cast<s32>(*index);
+    }
+    return true;
+}
+
 void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
+    if (!ShowProfilePickerForLaunch()) {
+        return;
+    }
+
     auto params = ApplicationAppletParameters();
     params.program_id = program_id;
 
@@ -3548,6 +3588,10 @@ void MainWindow::OnMenuLoadFile() {
     }
 
     UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
+
+    if (!ShowProfilePickerForLaunch()) {
+        return;
+    }
     BootGame(filename, ApplicationAppletParameters());
 }
 

@@ -366,6 +366,7 @@ private slots:
 
     /// Called whenever a user selects a game in the game list widget.
     void OnGameListLoadFile(QString game_path, u64 program_id);
+    bool ShowProfilePickerForLaunch();
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                               const std::string& game_path);
     void OnGameListRemoveInstalledEntry(u64 program_id, QtCommon::Game::InstalledEntryType type);
@@ -395,6 +396,7 @@ private slots:
     void OnMenuInstallToNAND();
     void OnMenuRecentFile();
     void OnConfigure();
+    void OnUserProfiles();
     void OnConfigureProfiles();
     void OnConfigureTas();
     void OnDecreaseVolume();

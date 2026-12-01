@@ -25,6 +25,7 @@
 #include <qtreeview.h>
 
 #include "common/assert.h"
+#include "qt_common/config/uisettings.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -37,15 +38,13 @@
 #include "core/hle/service/filesystem/filesystem.h"
 #include "ui_configure_profile_manager.h"
 #include "yuzu/configuration/configure_profile_manager.h"
+#include "yuzu/configuration/profile_images.h"
 #include "yuzu/util/limitable_input_dialog.h"
 
 namespace {
 
 QString GetImagePath(const Common::UUID& uuid) {
-    const auto path =
-        Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
-        fmt::format("system/save/8000000000000010/su/avators/{}.jpg", uuid.FormattedString());
-    return QString::fromStdString(Common::FS::PathToUTF8String(path));
+    return ProfileImages::Path(uuid);
 }
 
 QString GetAccountUsername(const Service::Account::ProfileManager& manager, Common::UUID uuid) {
@@ -125,6 +124,11 @@ ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget*
         LOG_WARNING(Frontend, "cloud: cannot load links: {}", loaded.message);
     }
 
+    ui->pm_show_picker->setChecked(UISettings::values.show_profile_picker.GetValue());
+    connect(ui->pm_show_picker, &QCheckBox::toggled, this, [](bool checked) {
+        UISettings::values.show_profile_picker = checked;
+    });
+
     RetranslateUI();
     SetConfiguration();
 }
@@ -194,35 +198,9 @@ void ConfigureProfileManager::ApplyConfiguration() {
 }
 
 void ConfigureProfileManager::saveImage(QPixmap pixmap, Common::UUID uuid) {
-    const auto image_path = GetImagePath(uuid);
-    if (QFile::exists(image_path) && !QFile::remove(image_path)) {
-        QMessageBox::warning(
-            this, tr("Error deleting image"),
-            tr("Error occurred attempting to overwrite previous image at: %1.").arg(image_path));
-        return;
-    }
-
-    const auto raw_path = QString::fromStdString(Common::FS::PathToUTF8String(
-        Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) / "system/save/8000000000000010"));
-    const QFileInfo raw_info{raw_path};
-    if (raw_info.exists() && !raw_info.isDir() && !QFile::remove(raw_path)) {
-        QMessageBox::warning(this, tr("Error deleting file"),
-                             tr("Unable to delete existing file: %1.").arg(raw_path));
-        return;
-    }
-
-    const QString absolute_dst_path = QFileInfo{image_path}.absolutePath();
-    if (!QDir{raw_path}.mkpath(absolute_dst_path)) {
-        QMessageBox::warning(
-            this, tr("Error creating user image directory"),
-            tr("Unable to create directory %1 for storing user images.").arg(absolute_dst_path));
-        return;
-    }
-
-    if (!pixmap.save(image_path, "JPEG", 100)) {
-        QMessageBox::warning(this, tr("Error saving user image"),
-                             tr("Unable to save image to file"));
-        return;
+    QString error;
+    if (!ProfileImages::Save(uuid, pixmap, &error)) {
+        QMessageBox::warning(this, tr("Profile image"), error);
     }
 }
 
