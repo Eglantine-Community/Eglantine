@@ -566,7 +566,7 @@ void GameList::SetupCustomization() {
         case HomeBackground::Kind::Picture: {
             const QString saved =
                 QString::fromStdString(UISettings::values.home_background.GetValue());
-            if (!saved.isEmpty() && !background->SetSource(saved)) {
+            if (!background->SetSource(saved) && !saved.isEmpty()) {
                 LOG_WARNING(Frontend, "Home screen background {} could not be loaded",
                             saved.toStdString());
             }
@@ -592,6 +592,46 @@ void GameList::SetupCustomization() {
                 customize_panel->SyncFromSettings();
                 emit SaveConfig();
             });
+    connect(customize_panel, &HomeCustomizePanel::BackgroundColorResetRequested, this,
+            [this, apply_background](int index) {
+                auto& setting = index == 1 ? UISettings::values.home_background_color2
+                                           : UISettings::values.home_background_color;
+                setting = setting.GetDefault();
+                apply_background(HomeBackground::KindFromInt(
+                    UISettings::values.home_background_kind.GetValue()));
+                customize_panel->SyncFromSettings();
+                emit SaveConfig();
+            });
+    connect(customize_panel, &HomeCustomizePanel::ResetOptionsRequested, this, [this] {
+        // Restore every option the panel exposes. The view mode and icon size go through their
+        // own signals so the menus and views follow, as they do for a manual change.
+        UISettings::values.home_background_kind =
+            UISettings::values.home_background_kind.GetDefault();
+        UISettings::values.home_background = UISettings::values.home_background.GetDefault();
+        UISettings::values.home_background_color =
+            UISettings::values.home_background_color.GetDefault();
+        UISettings::values.home_background_color2 =
+            UISettings::values.home_background_color2.GetDefault();
+        UISettings::values.game_icon_borders = UISettings::values.game_icon_borders.GetDefault();
+        UISettings::values.game_cartridge_kind =
+            UISettings::values.game_cartridge_kind.GetDefault();
+        UISettings::values.carousel_card_size =
+            UISettings::values.carousel_card_size.GetDefault();
+        UISettings::values.carousel_side_count =
+            UISettings::values.carousel_side_count.GetDefault();
+        UISettings::values.carousel_banner_background =
+            UISettings::values.carousel_banner_background.GetDefault();
+
+        background->SetSource(QString{});
+        UpdateViewTransparency();
+        grid_view->UpdateIconSize();
+        carousel_view->viewport()->update();
+        surface->SetBannerGame(0);
+        emit GameListModeRequested(UISettings::values.game_list_mode.GetDefault());
+        emit GameIconSizeRequested(UISettings::values.game_icon_size.GetDefault());
+        customize_panel->SyncFromSettings();
+        emit SaveConfig();
+    });
     connect(customize_panel, &HomeCustomizePanel::GameListModeRequested, this,
             &GameList::GameListModeRequested);
     connect(customize_panel, &HomeCustomizePanel::GameIconSizeRequested, this,
@@ -632,15 +672,14 @@ void GameList::SetupCustomization() {
     connect(carousel_view, &GameCarousel::CenteredGameChanged, surface,
             &HomeSurface::SetBannerGame);
 
-    // A plain tool button at the end of the search bar, drawn by the platform style and the
-    // theme like the rest of the window. View > Customize Home Screen covers a hidden bar.
     // Button hints, shown once a controller has been used.
     controller_hints = new QLabel(search_field);
     controller_hints->hide();
     search_field->AddTrailingWidget(controller_hints);
 
     customize_button = new QToolButton(search_field);
-    customize_button->setAutoRaise(true);
+    customize_button->setObjectName(QStringLiteral("homeCustomizeButton"));
+    customize_button->setCheckable(true);
     customize_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     customize_button->setText(tr("Customize"));
     customize_button->setToolTip(tr("Customize Home Screen"));
@@ -670,7 +709,7 @@ void GameList::UpdateControllerHints() {
 void GameList::RefreshCustomizeButtonIcon() {
     const int size = style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, customize_button);
     customize_button->setIcon(QIcon::fromTheme(
-        QStringLiteral("preferences-desktop"),
+        QStringLiteral("preferences-desktop-symbolic"),
         HomeGlyphs::Brush(palette().color(QPalette::ButtonText), devicePixelRatioF(), size)));
 }
 
@@ -759,6 +798,7 @@ void GameList::SlidePanel(QWidget* panel, QPropertyAnimation* animation, int wid
 }
 
 void GameList::ShowCustomizePanel(bool show) {
+    customize_button->setChecked(show);
     if (show) {
         HideGameDetails();
         customize_panel->SyncFromSettings();
@@ -1153,6 +1193,20 @@ void GameList::UpdateGameIcon(u64 program_id) {
         }
         details_panel->SetIcon(icon);
     }
+}
+
+void GameList::ApplyThemeBackgroundColor(const QColor& color) {
+    if (HomeBackground::KindFromInt(UISettings::values.home_background_kind.GetValue()) !=
+            HomeBackground::Kind::Solid ||
+        background->Color() == color) {
+        return;
+    }
+
+    UISettings::values.home_background_color = color.name().toStdString();
+    background->SetSolid(color);
+    UpdateViewTransparency();
+    customize_panel->SyncFromSettings();
+    emit SaveConfig();
 }
 
 void GameList::SetHomeBackground(const QString& path) {
