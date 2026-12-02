@@ -27,6 +27,8 @@ add_library(core STATIC
     cloud/host_factory.cpp
     cloud/host_factory.h
     cloud/local_files.cpp
+    cloud/lock.cpp
+    cloud/lock.h
     cloud/local_files.h
     cloud/local_host.cpp
     cloud/local_host.h

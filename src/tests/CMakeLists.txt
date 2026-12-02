@@ -9,6 +9,7 @@
 
 add_executable(tests
     cloud/hosts.cpp
+    cloud/lock.cpp
     cloud/profiles.cpp
     cloud/sync.cpp
     core/nx2_frame_interval.cpp

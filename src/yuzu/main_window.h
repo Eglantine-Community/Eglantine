@@ -89,6 +89,11 @@ namespace Core {
 enum class SystemResultStatus : u32;
 } // namespace Core
 
+namespace Core::Cloud {
+class Lock;
+struct OpenedHost;
+} // namespace Core::Cloud
+
 namespace Core::Frontend {
 struct CabinetParameters;
 struct ControllerParameters;
@@ -396,7 +401,9 @@ private slots:
     void OnMenuRecentFile();
     void OnConfigure();
     void OnUserProfiles();
-    void SyncCloudBeforeLaunch();
+    void CloudHeartbeat();
+    void ReleaseCloudLock();
+    bool SyncCloudBeforeLaunch();
     void SyncCloudAfterStop();
     void OnConfigureProfiles();
     void OnConfigureTas();
@@ -525,6 +532,11 @@ private:
                   QMessageBox::StandardButton defaultButton = QMessageBox::NoButton);
 
     std::unique_ptr<Ui::MainWindow> ui;
+
+    /// Shared-profile lock and the host session its heartbeat runs on.
+    std::unique_ptr<Core::Cloud::Lock> cloud_lock;
+    std::unique_ptr<Core::Cloud::OpenedHost> cloud_host;
+    QTimer* cloud_heartbeat_timer{};
 
     std::unique_ptr<DiscordRPC::DiscordInterface> discord_rpc;
     std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;

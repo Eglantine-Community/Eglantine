@@ -52,6 +52,7 @@
 #include "yuzu/util/profile_picker_dialog.h"
 
 #include "core/cloud/host_factory.h"
+#include "core/cloud/lock.h"
 #include "core/cloud/manager.h"
 #include "core/cloud/save_path.h"
 #include "core/cloud/sync_runner.h"
@@ -115,6 +116,7 @@
 #include <chrono>
 
 #include <QApplication>
+#include <QTimer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -457,6 +459,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     setAcceptDrops(true);
     ui->setupUi(this);
+
+    cloud_heartbeat_timer = new QTimer(this);
+    cloud_heartbeat_timer->setInterval(static_cast<int>(std::chrono::seconds{10}.count() * 1000));
+    connect(cloud_heartbeat_timer, &QTimer::timeout, this, &MainWindow::CloudHeartbeat);
 #ifdef Q_OS_LINUX
     ui->menubar->setNativeMenuBar(false);
 #endif
@@ -3074,12 +3080,12 @@ std::filesystem::path CloudConfigPath() {
 }
 } // Anonymous namespace
 
-void MainWindow::SyncCloudBeforeLaunch() {
+bool MainWindow::SyncCloudBeforeLaunch() {
     const auto& manager = QtCommon::system->GetProfileManager();
     const auto uuid =
         manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
     if (!uuid) {
-        return;
+        return true;
     }
 
     Core::Cloud::Manager cloud{CloudConfigPath() / "profiles.json"};
@@ -3087,7 +3093,7 @@ void MainWindow::SyncCloudBeforeLaunch() {
 
     const auto link = cloud.FindByAccount(uuid->RawString());
     if (!link || !Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
-        return;
+        return true;
     }
 
     std::string error;
@@ -3099,7 +3105,49 @@ void MainWindow::SyncCloudBeforeLaunch() {
                              tr("Cannot reach the cloud profile \"%1\".\n\n%2")
                                  .arg(QString::fromStdString(link->name))
                                  .arg(QString::fromStdString(connected.message)));
-        return;
+        return true;
+    }
+
+    // One player per shared profile: take the baton before anything is pulled.
+    cloud_host = std::make_unique<Core::Cloud::OpenedHost>();
+    cloud_host->host = std::move(opened.host);
+    cloud_host->base = std::move(opened.base);
+
+    Service::Account::ProfileBase account{};
+    std::string nickname = link->name;
+    if (manager.GetProfileBase(*uuid, account)) {
+        nickname = Common::StringFromFixedZeroTerminatedBuffer(
+            reinterpret_cast<const char*>(account.username.data()), account.username.size());
+    }
+
+    cloud_lock = std::make_unique<Core::Cloud::Lock>(*cloud_host->host, link->profile_id,
+                                                     cloud.Config().device_id, nickname);
+    const Core::Cloud::Lock::Result taken =
+        cloud_lock->Acquire(std::chrono::seconds{2}, std::chrono::seconds{90});
+
+    if (taken.state == Core::Cloud::Lock::State::Denied) {
+        const std::string holder =
+            taken.holder.nickname.empty() ? taken.holder.device_id : taken.holder.nickname;
+        QMessageBox::information(
+            this, tr("Shared profile in use"),
+            tr("%1 is playing this shared profile on another device. Try again when they are "
+               "done.")
+                .arg(QString::fromStdString(holder)));
+        cloud_lock.reset();
+        cloud_host.reset();
+        return false;
+    }
+    if (taken.state == Core::Cloud::Lock::State::Failed) {
+        LOG_WARNING(Frontend, "cloud: could not take the shared profile lock: {}",
+                    taken.message);
+        QMessageBox::warning(this, tr("Shared profile"),
+                             tr("Could not confirm that nobody else is playing this profile:\n\n"
+                                "%1\n\nStarting anyway; conflicts are resolved when the game "
+                                "closes.")
+                                 .arg(QString::fromStdString(taken.message)));
+        cloud_lock.reset();
+    } else if (cloud_heartbeat_timer != nullptr) {
+        cloud_heartbeat_timer->start();
     }
 
     const std::filesystem::path state_dir = CloudConfigPath() / "state" / link->profile_id;
@@ -3118,7 +3166,7 @@ void MainWindow::SyncCloudBeforeLaunch() {
     }
 
     if (titles.empty()) {
-        return;
+        return true;
     }
 
     const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
@@ -3128,7 +3176,7 @@ void MainWindow::SyncCloudBeforeLaunch() {
     QStringList failures;
     for (const u64 title : titles) {
         Core::Cloud::SyncTarget target{};
-        target.host = opened.host.get();
+        target.host = cloud_host != nullptr ? cloud_host->host.get() : nullptr;
         target.profile_id = link->profile_id;
         target.title_id = title;
         target.local_dir = Core::Cloud::LocalSaveDirectory(*uuid, title);
@@ -3171,6 +3219,39 @@ void MainWindow::SyncCloudBeforeLaunch() {
                              tr("Some saves could not be synced:\n\n%1")
                                  .arg(failures.join(QStringLiteral("\n"))));
     }
+    return true;
+}
+
+void MainWindow::ReleaseCloudLock() {
+    if (cloud_heartbeat_timer != nullptr) {
+        cloud_heartbeat_timer->stop();
+    }
+    if (cloud_lock != nullptr) {
+        cloud_lock->Release();
+        cloud_lock.reset();
+    }
+    cloud_host.reset();
+}
+
+void MainWindow::CloudHeartbeat() {
+    if (cloud_lock == nullptr) {
+        return;
+    }
+
+    const Core::Cloud::Lock::Result beat = cloud_lock->Heartbeat();
+    if (beat.state == Core::Cloud::Lock::State::Granted) {
+        return;
+    }
+
+    if (cloud_heartbeat_timer != nullptr) {
+        cloud_heartbeat_timer->stop();
+    }
+    LOG_WARNING(Frontend, "cloud: lost the shared profile lock: {}", beat.message);
+    QMessageBox::warning(this, tr("Shared profile"),
+                         tr("Lost the lock on this shared profile:\n\n%1\n\nThe save stays on "
+                            "this PC and is resolved when the game closes.")
+                             .arg(QString::fromStdString(beat.message)));
+    cloud_lock.reset();
 }
 
 void MainWindow::SyncCloudAfterStop() {
@@ -3179,6 +3260,7 @@ void MainWindow::SyncCloudAfterStop() {
         manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
     if (!uuid) {
         QtCommon::system->ClearOpenedSaves();
+        ReleaseCloudLock();
         return;
     }
 
@@ -3188,6 +3270,7 @@ void MainWindow::SyncCloudAfterStop() {
     const auto link = cloud.FindByAccount(uuid->RawString());
     if (!link || !Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
         QtCommon::system->ClearOpenedSaves();
+        ReleaseCloudLock();
         return;
     }
 
@@ -3202,6 +3285,7 @@ void MainWindow::SyncCloudAfterStop() {
         }
     }
     if (titles.empty()) {
+        ReleaseCloudLock();
         return;
     }
 
@@ -3214,6 +3298,7 @@ void MainWindow::SyncCloudAfterStop() {
                              tr("Cannot reach the cloud profile \"%1\".\n\n%2")
                                  .arg(QString::fromStdString(link->name))
                                  .arg(QString::fromStdString(connected.message)));
+        ReleaseCloudLock();
         return;
     }
 
@@ -3277,7 +3362,9 @@ void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
     if (!ShowProfilePickerForLaunch()) {
         return;
     }
-    SyncCloudBeforeLaunch();
+    if (!SyncCloudBeforeLaunch()) {
+        return;
+    }
 
     auto params = ApplicationAppletParameters();
     params.program_id = program_id;
@@ -3782,7 +3869,9 @@ void MainWindow::OnMenuLoadFile() {
     if (!ShowProfilePickerForLaunch()) {
         return;
     }
-    SyncCloudBeforeLaunch();
+    if (!SyncCloudBeforeLaunch()) {
+        return;
+    }
     BootGame(filename, ApplicationAppletParameters());
 }
 
