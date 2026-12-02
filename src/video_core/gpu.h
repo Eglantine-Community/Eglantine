@@ -131,6 +131,7 @@ class KeplerCompute;
 } // namespace Engines
 
 namespace Control {
+class Scheduler;
 struct ChannelState;
 }
 
@@ -265,11 +266,6 @@ public:
     /// Notify rasterizer that any caches of the specified region should be flushed to Switch memory
     [[nodiscard]] VideoCore::RasterizerDownloadArea OnCPURead(DAddr addr, u64 size);
 
-    /// An area OnCPURead returned answers later reads only while this stays the same. With
-    /// ordered reads it moves with every command queued for the GPU thread,
-    /// which may write the area.
-    [[nodiscard]] u64 ReadAreaEpoch() const;
-
     /// Notify rasterizer that any caches of the specified region should be flushed to Switch memory
     void FlushRegion(DAddr addr, u64 size);
 
@@ -295,6 +291,10 @@ public:
     void FlushAndInvalidateRegion(DAddr addr, u64 size);
 
 private:
+    friend class Control::Scheduler;
+
+    void ReleaseDispatchedChannel(s32 channel);
+
     struct Impl;
     mutable std::unique_ptr<Impl> impl;
 };

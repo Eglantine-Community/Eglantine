@@ -25,7 +25,6 @@
 #endif
 #include "updater/update_dialog.h"
 
-#include "common/fs/ryujinx_compat.h"
 #include "main_window.h"
 #include "network/network.h"
 #include "qt_common/discord/discord.h"
@@ -44,7 +43,6 @@
 #include "loading_screen.h"
 #include "qt_common/util/vk.h"
 #include "recommended_settings_dialog.h"
-#include "ryujinx_dialog.h"
 #include "set_play_time_dialog.h"
 #include "util/util.h"
 #include "yuzu/game/game_list.h"
@@ -138,6 +136,7 @@
 #include <QSaveFile>
 #include <QScreen>
 #include <QShortcut>
+#include <QHBoxLayout>
 #include <QStatusBar>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -1438,13 +1437,15 @@ void MainWindow::InitializeWidgets() {
     game_fps_label = new QLabel();
     game_fps_label->setToolTip(tr("How many frames per second the game is currently displaying. "
                                   "This will vary from game to game and scene to scene."));
+    session_timer_label = new QLabel();
+    session_timer_label->setToolTip(tr("Elapsed time since the game started, including pauses."));
     emu_frametime_label = new QLabel();
     emu_frametime_label->setToolTip(
         tr("Time taken to emulate a Switch frame, not counting framelimiting or v-sync. For "
            "full-speed emulation this should be at most 16.67 ms."));
 
     for (auto& label : {shader_building_label, res_scale_label, emu_speed_label, game_fps_label,
-                        emu_frametime_label}) {
+                        session_timer_label, emu_frametime_label}) {
         label->setVisible(false);
         label->setFrameStyle(QFrame::NoFrame);
         label->setContentsMargins(4, 0, 4, 0);
@@ -1707,6 +1708,13 @@ void MainWindow::InitializeWidgets() {
     connect(refresh_button, &QPushButton::clicked, this, &MainWindow::OnGameListRefresh);
 
     statusBar()->insertPermanentWidget(0, refresh_button);
+
+    for (auto* layout : statusBar()->findChildren<QHBoxLayout*>()) {
+        if (layout->indexOf(refresh_button) != -1) {
+            layout->setSpacing(4);
+            break;
+        }
+    }
 
     statusBar()->setVisible(true);
 }
@@ -1987,7 +1995,6 @@ void MainWindow::ConnectWidgetEvents() {
                 config->SaveAllValues();
                 Settings::values.players.SetGlobal(players_were_global);
             });
-    connect(game_list, &GameList::LinkToRyujinxRequested, this, &MainWindow::OnLinkToRyujinx);
 
     connect(this, &MainWindow::UpdateInstallProgress, this, &MainWindow::IncrementInstallProgress);
 
@@ -2713,7 +2720,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         game_list->hide();
         game_list_placeholder->hide();
     }
-    status_bar_update_timer.start(500);
     renderer_status_button->setDisabled(true);
     refresh_button->setDisabled(true);
     SetFPSSuffix();
@@ -2760,6 +2766,9 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     loading_screen->show();
 
     emulation_running = true;
+    session_timer.start();
+    UpdateSessionTimer();
+    status_bar_update_timer.start(500);
     if (Settings::values.fullscreen_on_launch.GetValue()) {
         ui->action_Fullscreen->setChecked(true);
     }
@@ -2808,6 +2817,7 @@ bool MainWindow::OnShutdownBegin() {
     }
 
     QtCommon::system->SetShuttingDown(true);
+    ErrorDisplayRequestExit();
     status_bar_update_timer.stop();
     LOG_INFO(Frontend, "Shutdown requested; waiting for emulation thread");
     discord_rpc->Pause();
@@ -2894,6 +2904,7 @@ void MainWindow::OnEmulationStopped() {
     }
 
     emulation_running = false;
+    ErrorDisplayRequestExit();
 
     discord_rpc->Update();
     Common::FeralGamemode::Stop();
@@ -2930,6 +2941,8 @@ void MainWindow::OnEmulationStopped() {
 
     // Disable status bar updates
     status_bar_update_timer.stop();
+    session_timer.invalidate();
+    UpdateSessionTimer();
     shader_building_label->setVisible(false);
     res_scale_label->setVisible(false);
     emu_speed_label->setVisible(false);
@@ -3743,51 +3756,6 @@ void MainWindow::OnGameListOpenPerGameProperties(const std::string& file) {
     OpenPerGameConfiguration(title_id, file);
 }
 
-void MainWindow::OnLinkToRyujinx(const u64& program_id) {
-    namespace fs = std::filesystem;
-
-    fs::path ryu_dir;
-
-    // find an existing Ryujinx linked path in config.ini; if it exists, use it as a "hint"
-    // If it's not defined in config.ini, use default
-    const fs::path existing_path =
-        UISettings::values.ryujinx_link_paths
-            .value(program_id, QDir(Common::FS::GetLegacyPath(Common::FS::RyujinxDir)))
-            .filesystemAbsolutePath();
-
-    // this function also prompts the user to manually specify a portable location
-    ryu_dir = QtCommon::FS::GetRyujinxSavePath(existing_path, program_id);
-
-    if (ryu_dir.empty())
-        return;
-
-    const std::string user_id = GetProfileIDString();
-    if (user_id.empty())
-        return;
-
-    const std::string hex_program = fmt::format("{:016X}", program_id);
-
-    const fs::path eden_dir = FrontendCommon::DataManager::GetDataDir(
-                                  FrontendCommon::DataManager::DataDir::Saves, user_id) /
-                              hex_program;
-
-    // CheckUnlink basically just checks to see if one or both are linked, and prompts the user to
-    // unlink if this is the case.
-    // If it returns false, neither dir is linked so it's fine to continue
-    if (!QtCommon::FS::CheckUnlink(eden_dir, ryu_dir)) {
-        RyujinxDialog dialog(eden_dir, ryu_dir, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            UISettings::values.ryujinx_link_paths.insert(
-                program_id,
-                QString::fromStdString(Common::FS::GetRyuPathFromSavePath(ryu_dir).string()));
-        }
-    } else {
-        UISettings::values.ryujinx_link_paths.remove(program_id);
-    }
-
-    config->SaveAllValues();
-}
-
 void MainWindow::OnMenuLoadFile() {
     if (is_load_file_select_active) {
         return;
@@ -4165,15 +4133,23 @@ void MainWindow::OnSaveConfig() {
 }
 
 void MainWindow::ErrorDisplayDisplayError(QString error_code, QString error_text) {
+    if (!emulation_running || close_pending || QtCommon::system->IsShuttingDown() ||
+        error_applet) {
+        return;
+    }
+
     error_applet = new OverlayDialog(render_window, *QtCommon::system, error_code, error_text,
                                      QString{}, tr("OK"), Qt::AlignLeft | Qt::AlignVCenter);
-    SCOPE_EXIT {
-        error_applet->deleteLater();
-        error_applet = nullptr;
-    };
-    error_applet->exec();
-
-    emit ErrorDisplayFinished();
+    error_applet->setWindowModality(Qt::NonModal);
+    error_applet->installEventFilter(this);
+    connect(error_applet, &QDialog::finished, this, [this] {
+        auto* dialog = std::exchange(error_applet, nullptr);
+        dialog->deleteLater();
+        if (emulation_running) {
+            emit ErrorDisplayFinished();
+        }
+    });
+    error_applet->show();
 }
 
 void MainWindow::ErrorDisplayRequestExit() {
@@ -4617,6 +4593,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 
     UISettings::values.configuration_applied = false;
 
+    UpdateSessionTimer();
     config->SaveAllValues();
 
 #ifdef ENABLE_UPDATE_CHECKER
@@ -5077,7 +5054,8 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
     if (nup_running)
         return;
 
-    const auto root = FileSys::Nup::DumpRootFromMain(game_path);
+    const auto root = FileSys::Nup::DumpRootFromMain(
+        std::filesystem::path{Common::FS::ToU8String(game_path)});
     if (!root)
         return;
     const QString convert_title = tr("Convert to NUP");
@@ -5958,6 +5936,7 @@ void MainWindow::UpdateStatusBar() {
         fpsText = fpsText % QStringLiteral(" (%1)").arg(m_fpsSuffix);
 
     game_fps_label->setText(fpsText);
+    UpdateSessionTimer();
 
     emu_frametime_label->setText(tr("Frame: %1 ms").arg(results.frametime * 1000.0, 0, 'f', 2));
 
@@ -5966,6 +5945,25 @@ void MainWindow::UpdateStatusBar() {
     game_fps_label->setVisible(true);
     emu_frametime_label->setVisible(true);
     firmware_label->setVisible(false);
+}
+
+void MainWindow::UpdateSessionTimer() {
+    if (!session_timer_label) {
+        return;
+    }
+
+    if (!session_timer.isValid() || !UISettings::values.show_session_timer.GetValue()) {
+        session_timer_label->hide();
+        return;
+    }
+
+    const auto seconds = session_timer.elapsed() / 1000;
+    const auto time = QStringLiteral("%1:%2:%3")
+                          .arg(seconds / 3600, 2, 10, QLatin1Char('0'))
+                          .arg((seconds / 60) % 60, 2, 10, QLatin1Char('0'))
+                          .arg(seconds % 60, 2, 10, QLatin1Char('0'));
+    session_timer_label->setText(tr("Run: %1").arg(time));
+    session_timer_label->show();
 }
 
 void MainWindow::UpdateGPUAccuracyButton() {
@@ -6283,6 +6281,11 @@ bool MainWindow::ConfirmClose() {
 static void MakeMenuTranslucent(QMenu* menu);
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == error_applet && event->type() == QEvent::Close) {
+        event->ignore();
+        QTimer::singleShot(0, this, &QWidget::close);
+        return true;
+    }
     if (event->type() == QEvent::Polish) {
         if (auto* menu = qobject_cast<QMenu*>(watched)) {
             MakeMenuTranslucent(menu);
