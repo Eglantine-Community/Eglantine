@@ -1523,11 +1523,12 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
         start_options_menu->addAction(tr("Start Game without Custom Configuration"));
     context_menu.addSeparator();
 
-    QMenu* cloud_menu =
-        context_menu.addMenu(MenuIcons::Make(MenuIcons::Glyph::Cloud), tr("Cloud saves..."));
+    QMenu* cloud_menu = new QMenu(tr("Cloud saves..."), &context_menu);
+    cloud_menu->setIcon(MenuIcons::Make(MenuIcons::Glyph::Cloud));
     QAction* cloud_upload = cloud_menu->addAction(tr("Upload current save"));
     QAction* cloud_download = cloud_menu->addAction(tr("Download latest save"));
     QAction* cloud_manage = cloud_menu->addAction(tr("Manage saves and snapshots"));
+    context_menu.addMenu(cloud_menu);
 
     QMenu* folders_menu =
         context_menu.addMenu(MenuIcons::Make(MenuIcons::Glyph::Folder), tr("Open Data Folders"));
