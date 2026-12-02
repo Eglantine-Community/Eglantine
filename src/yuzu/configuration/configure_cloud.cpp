@@ -76,7 +76,7 @@ void ConfigureCloud::RetranslateUI() {
     add_button->setText(tr("Add location…"));
     remove_button->setText(tr("Remove"));
     hint->setText(
-        tr("Backup locations are this PC's own saves, not shared profiles: nobody plays from "
+        tr("Backup locations are this device's own saves, not shared profiles: nobody plays from "
            "them and no lock is taken. Right-click one to edit it, or to turn on automatic "
            "backups when a game closes."));
     Refresh();

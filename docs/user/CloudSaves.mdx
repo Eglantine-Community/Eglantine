@@ -69,11 +69,11 @@ Automatic copying is off until you turn it on: right-click a location and choose
 enable it. **Edit…** changes its connection settings. Right-clicking a game gives **Cloud saves…**
 with **Upload current save**, **Download latest save** and **Manage saves and snapshots** for that
 game, which work whether or not automatic backups are on. Restoring a snapshot puts that version
-back on this PC and makes it the newest one; the copy it replaced is kept in the conflicts folder.
+back on this device and makes it the newest one; the copy it replaced is kept in the conflicts folder.
 
 ## Providers
 
-The cloud tab starts with a provider list. The connection settings are kept on this PC, in
+The cloud tab starts with a provider list. The connection settings are kept on this device, in
 `<config>/cloud/profiles.json`, and are never written into the profile folder.
 
 | Provider | Fields |
@@ -98,7 +98,7 @@ rclone still only store their settings.
 - **When the game closes**, the save folders the game actually opened are uploaded. The emulator
   records those folders at runtime, so games that use a save title different from the title they
   booted still work.
-- If both sides changed, the emulator asks: keep this PC's save, keep the cloud save, or keep both.
+- If both sides changed, the emulator asks: keep this device's save, keep the cloud save, or keep both.
   The local save is always copied into `<config>/cloud/conflicts/` before a cloud copy replaces it.
 - Progress is kept per PC in `<config>/cloud/state/<profile>/<save title>.json`.
 
@@ -123,7 +123,7 @@ Nothing secret is written into the folder; the link itself is kept on your PC in
 
 ## Rules the sync follows
 
-- A save is never overwritten without being compared first. If the cloud and this PC both changed
+- A save is never overwritten without being compared first. If the cloud and this device both changed
   since the last sync, Eglantine asks instead of picking a side, and keeps both saves.
 - Emulator bookkeeping files (`yuzu_save_size`) are not part of a save and are never synced, so
   they cannot fake a change.

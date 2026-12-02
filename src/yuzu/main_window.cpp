@@ -3103,10 +3103,10 @@ static Core::Cloud::ConflictPrompt MakeCloudConflictPrompt(QWidget* parent) {
     return [parent](const Core::Cloud::Manifest&, const std::string& reason) {
         QMessageBox box{parent};
         box.setWindowTitle(QObject::tr("Cloud save conflict"));
-        box.setText(QObject::tr("The cloud save and this PC's save both changed (%1).\n\nWhat "
+        box.setText(QObject::tr("The cloud save and this device's save both changed (%1).\n\nWhat "
                                 "should be kept?")
                         .arg(QString::fromStdString(reason)));
-        auto* keep_local = box.addButton(QObject::tr("Keep this PC's save"), QMessageBox::AcceptRole);
+        auto* keep_local = box.addButton(QObject::tr("Keep this device's save"), QMessageBox::AcceptRole);
         auto* keep_cloud =
             box.addButton(QObject::tr("Keep the cloud save"), QMessageBox::DestructiveRole);
         box.addButton(QObject::tr("Keep both"), QMessageBox::ActionRole);
@@ -3200,7 +3200,7 @@ void MainWindow::CloudHeartbeat() {
     LOG_WARNING(Frontend, "cloud: lost the shared profile lock: {}", beat.message);
     QMessageBox::warning(this, tr("Shared profile"),
                          tr("Lost the lock on this shared profile:\n\n%1\n\nThe save stays on "
-                            "this PC and is resolved when the game closes.")
+                            "this device and is resolved when the game closes.")
                              .arg(QString::fromStdString(beat.message)));
     cloud_lock.reset();
 }
@@ -3454,12 +3454,16 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
     };
     std::vector<Source> sources;
     std::string error;
+    QStringList unreachable;
 
     if (const auto link = cloud.FindByAccount(uuid->RawString());
         link && Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
         auto host = std::make_unique<Core::Cloud::OpenedHost>();
         if (Core::Cloud::OpenHost(link->provider, known_hosts, *host, error)) {
             sources.push_back({link->name, link->profile_id, std::move(host)});
+        } else {
+            unreachable << QStringLiteral("%1: %2").arg(QString::fromStdString(link->name),
+                                                        QString::fromStdString(error));
         }
     }
     for (const Core::Cloud::CloudBackup& backup : cloud.Backups()) {
@@ -3469,13 +3473,20 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
         auto host = std::make_unique<Core::Cloud::OpenedHost>();
         if (Core::Cloud::OpenHost(backup.provider, known_hosts, *host, error)) {
             sources.push_back({backup.name, "backup-" + backup.id, std::move(host)});
+        } else {
+            unreachable << QStringLiteral("%1: %2").arg(QString::fromStdString(backup.name),
+                                                        QString::fromStdString(error));
         }
     }
 
-    LOG_WARNING(Frontend, "cloud: {} location(s) reachable", sources.size());
+    LOG_WARNING(Frontend, "cloud: {} location(s) reachable, {} unreachable", sources.size(),
+                unreachable.size());
     if (sources.empty()) {
-        QMessageBox::information(this, tr("Cloud saves"),
-                                 tr("No cloud location is reachable for this profile."));
+        QMessageBox::warning(
+            this, tr("Cloud saves"),
+            unreachable.isEmpty()
+                ? tr("No cloud location is set up.")
+                : tr("Cannot reach the cloud location:\n\n%1").arg(unreachable.join(QStringLiteral("\n"))));
         return;
     }
 
@@ -3556,7 +3567,7 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
         connect(restore, &QPushButton::clicked, &dialog, &QDialog::accept);
 
         auto* layout = new QVBoxLayout(&dialog);
-        layout->addWidget(new QLabel(tr("Restoring replaces this PC's copy; the current one is "
+        layout->addWidget(new QLabel(tr("Restoring replaces this device's copy; the current one is "
                                         "kept in the conflicts folder first."),
                                      &dialog));
         layout->addWidget(list);
@@ -3609,12 +3620,13 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
         }
 
         QMessageBox::information(this, tr("Cloud saves"),
-                                 tr("That version is back on this PC and is now the newest one."));
+                                 tr("Restored, and set as the newest version."));
         return;
     }
 
     const bool upload = action == GameListCloudAction::Upload;
-    QStringList failures;
+    QStringList failures = unreachable;
+    bool pulled_something = false;
     for (const Source& source : sources) {
         const auto state_dir = CloudConfigPath() / "state" / source.id;
         std::error_code ec;
@@ -3642,6 +3654,8 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
                 failures << QStringLiteral("%1: %2")
                                 .arg(QString::fromStdString(source.name),
                                      QString::fromStdString(synced.message));
+            } else if (result.decision == Core::Cloud::Decision::Pull) {
+                pulled_something = true;
             }
         }
     }
@@ -3650,10 +3664,12 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
         QMessageBox::warning(this, tr("Cloud saves"),
                              tr("Some saves could not be synced:\n\n%1")
                                  .arg(failures.join(QStringLiteral("\n"))));
+    } else if (upload) {
+        QMessageBox::information(this, tr("Cloud saves"), tr("Save uploaded."));
     } else {
         QMessageBox::information(this, tr("Cloud saves"),
-                                 upload ? tr("This PC's save is uploaded.")
-                                        : tr("The latest cloud save is on this PC."));
+                                 pulled_something ? tr("Save downloaded.")
+                                                  : tr("Already up to date."));
     }
 }
 

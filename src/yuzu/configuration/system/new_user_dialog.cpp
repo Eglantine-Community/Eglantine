@@ -499,7 +499,7 @@ void NewUserDialog::UpdateCloudState() {
             const QSignalBlocker blocker{ui->uuid};
             ui->uuid->clear();
         }
-        ui->label_3->setText(tr("Shared profile: the ID belongs to the profile, not to this PC."));
+        ui->label_3->setText(tr("Shared profile: the ID belongs to the profile, not to this device."));
         provider->SetStatus(reason);
         verifyUser();
         return;
@@ -722,7 +722,7 @@ bool NewUserDialog::ApplyCloudProfile() {
 
         const auto answer = QMessageBox::question(
             this, tr("Cloud shared profile"),
-            tr("%1 is not wired to the sync engine yet, so this profile's saves stay on this PC "
+            tr("%1 is not wired to the sync engine yet, so this profile's saves stay on this device "
                "for now. Create it anyway?")
                 .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(config.kind))));
         if (answer != QMessageBox::Yes) {
