@@ -17,6 +17,7 @@ class CloudBackupDialog : public QDialog {
 public:
     explicit CloudBackupDialog(QWidget* parent = nullptr);
 
+    void SetConfig(const Core::Cloud::ProviderConfig& config);
     [[nodiscard]] Core::Cloud::ProviderConfig Config() const;
 
 private:

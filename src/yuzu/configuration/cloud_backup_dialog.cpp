@@ -25,6 +25,10 @@ CloudBackupDialog::CloudBackupDialog(QWidget* parent) : QDialog(parent) {
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }
 
+void CloudBackupDialog::SetConfig(const Core::Cloud::ProviderConfig& config) {
+    form->SetConfig(config);
+}
+
 Core::Cloud::ProviderConfig CloudBackupDialog::Config() const {
     return form->Config();
 }

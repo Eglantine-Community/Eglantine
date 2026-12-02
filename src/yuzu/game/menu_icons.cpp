@@ -93,6 +93,18 @@ void DrawGlyph(QPainter& p, Glyph glyph, const QColor& color) {
         p.drawPath(path);
         break;
     }
+    case Glyph::Cloud: {
+        outline();
+        QPainterPath cloud;
+        cloud.moveTo(5.2, 15.0);
+        cloud.cubicTo(2.4, 15.0, 1.6, 11.3, 4.2, 10.3);
+        cloud.cubicTo(4.2, 6.8, 9.0, 5.6, 10.6, 8.4);
+        cloud.cubicTo(12.2, 5.8, 16.8, 7.2, 16.3, 10.2);
+        cloud.cubicTo(18.9, 10.7, 18.6, 15.0, 15.7, 15.0);
+        cloud.closeSubpath();
+        p.drawPath(cloud);
+        break;
+    }
     case Glyph::SaveData:
         outline();
         p.drawRoundedRect(QRectF(3.2, 3.2, 13.6, 13.6), 1.8, 1.8);

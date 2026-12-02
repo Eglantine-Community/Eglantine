@@ -76,6 +76,13 @@ enum class DumpRomFSTarget {
     SDMC,
 };
 
+/// The game list's Cloud saves submenu, one game at a time.
+enum class GameListCloudAction {
+    Upload,
+    Download,
+    Manage,
+};
+
 class GameList : public QWidget {
     Q_OBJECT
 
@@ -125,6 +132,7 @@ public slots:
 signals:
     void BootGame(const QString& game_path, StartGameType type);
     void GameChosen(const QString& game_path, const u64 title_id = 0);
+    void CloudSaveRequested(u64 program_id, GameListCloudAction action);
     void OpenFolderRequested(u64 program_id, GameListOpenTarget target,
                              const std::string& game_path);
     void OpenTransferableShaderCacheRequested(u64 program_id);

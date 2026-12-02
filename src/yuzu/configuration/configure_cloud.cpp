@@ -5,7 +5,10 @@
 
 #include <filesystem>
 
+#include <QCheckBox>
+#include <QDialogButtonBox>
 #include <QEvent>
+#include <QMenu>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -30,6 +33,7 @@ ConfigureCloud::ConfigureCloud(QWidget* parent) : QWidget(parent) {
 
     list = new QListWidget(this);
     list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->setContextMenuPolicy(Qt::CustomContextMenu);
 
     add_button = new QPushButton(this);
     remove_button = new QPushButton(this);
@@ -52,6 +56,7 @@ ConfigureCloud::ConfigureCloud(QWidget* parent) : QWidget(parent) {
     connect(add_button, &QPushButton::clicked, this, &ConfigureCloud::AddBackup);
     connect(remove_button, &QPushButton::clicked, this, &ConfigureCloud::RemoveSelected);
     connect(list, &QListWidget::itemSelectionChanged, this, &ConfigureCloud::UpdateControls);
+    connect(list, &QListWidget::customContextMenuRequested, this, &ConfigureCloud::ShowContextMenu);
 
     RetranslateUI();
     Refresh();
@@ -71,9 +76,9 @@ void ConfigureCloud::RetranslateUI() {
     add_button->setText(tr("Add location…"));
     remove_button->setText(tr("Remove"));
     hint->setText(
-        tr("Backup locations receive this PC's saves whenever a game closes. They are not shared "
-           "profiles: nobody else plays from them, and no lock is taken. Every location keeps "
-           "only the saves that changed."));
+        tr("Backup locations are this PC's own saves, not shared profiles: nobody plays from "
+           "them and no lock is taken. Right-click one to edit it, or to turn on automatic "
+           "backups when a game closes."));
     Refresh();
 }
 
@@ -111,6 +116,97 @@ void ConfigureCloud::AddBackup() {
     if (!added) {
         QMessageBox::warning(this, tr("Cloud"), QString::fromStdString(added.message));
         return;
+    }
+    Refresh();
+}
+
+void ConfigureCloud::ShowContextMenu(const QPoint& pos) {
+    QListWidgetItem* item = list->itemAt(pos);
+    if (item == nullptr) {
+        return;
+    }
+    list->setCurrentItem(item);
+
+    QMenu menu{this};
+    QAction* edit = menu.addAction(tr("Edit…"));
+    QAction* manage = menu.addAction(tr("Manage…"));
+    menu.addSeparator();
+    QAction* remove = menu.addAction(tr("Remove"));
+
+    QAction* chosen = menu.exec(list->viewport()->mapToGlobal(pos));
+    if (chosen == edit) {
+        EditSelected();
+    } else if (chosen == manage) {
+        ManageSelected();
+    } else if (chosen == remove) {
+        RemoveSelected();
+    }
+}
+
+void ConfigureCloud::EditSelected() {
+    QListWidgetItem* item = list->currentItem();
+    if (item == nullptr) {
+        return;
+    }
+    const std::string id = item->data(Qt::UserRole).toString().toStdString();
+    const auto backup = manager->FindBackup(id);
+    if (!backup) {
+        return;
+    }
+
+    CloudBackupDialog dialog{this};
+    dialog.SetConfig(backup->provider);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    if (const Core::Cloud::Status updated =
+            manager->UpdateBackup(id, dialog.Config(), backup->auto_backup);
+        !updated) {
+        QMessageBox::warning(this, tr("Cloud"), QString::fromStdString(updated.message));
+    }
+    Refresh();
+}
+
+void ConfigureCloud::ManageSelected() {
+    QListWidgetItem* item = list->currentItem();
+    if (item == nullptr) {
+        return;
+    }
+    const std::string id = item->data(Qt::UserRole).toString().toStdString();
+    const auto backup = manager->FindBackup(id);
+    if (!backup) {
+        return;
+    }
+
+    QDialog dialog{this};
+    dialog.setWindowTitle(tr("Manage backup"));
+    auto* auto_backup = new QCheckBox(tr("Back up automatically when a game closes"), &dialog);
+    auto_backup->setChecked(backup->auto_backup);
+
+    auto* explain = new QLabel(
+        tr("With this on, the saves a game used are copied to \"%1\" as soon as it closes.")
+            .arg(QString::fromStdString(backup->name)),
+        &dialog);
+    explain->setWordWrap(true);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(explain);
+    layout->addWidget(auto_backup);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    if (const Core::Cloud::Status updated =
+            manager->UpdateBackup(id, backup->provider, auto_backup->isChecked());
+        !updated) {
+        QMessageBox::warning(this, tr("Cloud"), QString::fromStdString(updated.message));
     }
     Refresh();
 }

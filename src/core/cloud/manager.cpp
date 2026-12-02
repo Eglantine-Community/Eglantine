@@ -77,12 +77,12 @@ Status Manager::AddProfile(const fs::path& root, bool create, std::string_view n
         return Status::Fail(Error::NotFound, "that folder does not exist");
     }
 
-    ProviderConfig config = provider;
-    config.kind = ProviderKind::Folder;
-    config.path = PathToUtf8(root);
+    ProviderConfig provider_config = provider;
+    provider_config.kind = ProviderKind::Folder;
+    provider_config.path = PathToUtf8(root);
 
     LocalHost host{root};
-    return AddProfile(host, {}, create, name, out, account_uuid, config);
+    return AddProfile(host, {}, create, name, out, account_uuid, provider_config);
 }
 
 Status Manager::AddProfile(Host& host, std::string_view base, bool create, std::string_view name,
@@ -222,6 +222,19 @@ Status Manager::AddBackup(const ProviderConfig& provider, std::string_view name,
 
     out = std::move(backup);
     return Status::Ok();
+}
+
+Status Manager::UpdateBackup(std::string_view id, const ProviderConfig& provider,
+                             bool auto_backup) {
+    const auto it = std::ranges::find(config.backups, id, &CloudBackup::id);
+    if (it == config.backups.end()) {
+        return Status::Fail(Error::NotFound, "no such backup");
+    }
+
+    // The label stays as it was; editing changes where it points, not its name.
+    it->provider = provider;
+    it->auto_backup = auto_backup;
+    return Save();
 }
 
 Status Manager::RemoveBackup(std::string_view id) {

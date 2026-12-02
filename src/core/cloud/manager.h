@@ -63,6 +63,7 @@ public:
     /// Plain backups of this PC's own saves: no shared profile, no lock.
     Status AddBackup(const ProviderConfig& provider, std::string_view name, CloudBackup& out);
     Status RemoveBackup(std::string_view id);
+    Status UpdateBackup(std::string_view id, const ProviderConfig& provider, bool auto_backup);
     [[nodiscard]] std::optional<CloudBackup> FindBackup(std::string_view id) const;
     [[nodiscard]] const std::vector<CloudBackup>& Backups() const {
         return config.backups;

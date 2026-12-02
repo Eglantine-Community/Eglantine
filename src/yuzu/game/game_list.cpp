@@ -1523,6 +1523,12 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
         start_options_menu->addAction(tr("Start Game without Custom Configuration"));
     context_menu.addSeparator();
 
+    QMenu* cloud_menu =
+        context_menu.addMenu(MenuIcons::Make(MenuIcons::Glyph::Cloud), tr("Cloud saves..."));
+    QAction* cloud_upload = cloud_menu->addAction(tr("Upload current save"));
+    QAction* cloud_download = cloud_menu->addAction(tr("Download latest save"));
+    QAction* cloud_manage = cloud_menu->addAction(tr("Manage saves and snapshots"));
+
     QMenu* folders_menu =
         context_menu.addMenu(MenuIcons::Make(MenuIcons::Glyph::Folder), tr("Open Data Folders"));
     QAction* open_save_location = folders_menu->addAction(
@@ -1652,6 +1658,17 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
 
     favorite->setVisible(program_id != 0);
     folders_menu->menuAction()->setVisible(program_id != 0);
+    cloud_menu->setVisible(program_id != 0);
+    connect(cloud_upload, &QAction::triggered, this, [this, program_id] {
+        emit CloudSaveRequested(program_id, GameListCloudAction::Upload);
+    });
+    connect(cloud_download, &QAction::triggered, this, [this, program_id] {
+        emit CloudSaveRequested(program_id, GameListCloudAction::Download);
+    });
+    connect(cloud_manage, &QAction::triggered, this, [this, program_id] {
+        emit CloudSaveRequested(program_id, GameListCloudAction::Manage);
+    });
+
     open_save_location->setVisible(program_id != 0);
     open_mod_location->setVisible(program_id != 0);
     open_transferable_shader_cache->setVisible(program_id != 0);

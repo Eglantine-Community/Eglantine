@@ -31,6 +31,9 @@ private:
     void Refresh();
     void AddBackup();
     void RemoveSelected();
+    void ShowContextMenu(const QPoint& pos);
+    void EditSelected();
+    void ManageSelected();
     void UpdateControls();
 
     std::unique_ptr<Core::Cloud::Manager> manager;

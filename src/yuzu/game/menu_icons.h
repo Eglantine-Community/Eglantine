@@ -30,6 +30,7 @@ enum class Glyph {
     Pencil,
     Info,
     Archive,
+    Cloud,
 };
 
 QIcon Make(Glyph glyph);

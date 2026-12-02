@@ -292,6 +292,10 @@ TEST_CASE("Backup locations survive a save and reload", "[cloud][profiles]") {
     REQUIRE(added);
     CHECK(backup.id.size() == 32);
     CHECK(manager.Backups().size() == 1);
+    CHECK_FALSE(backup.auto_backup);
+
+    REQUIRE(manager.UpdateBackup(backup.id, config, true));
+    CHECK(manager.FindBackup(backup.id)->auto_backup);
 
     CloudBackup again{};
     CHECK(manager.AddBackup(config, "My saves", again).error == Error::PreconditionFailed);
@@ -302,6 +306,7 @@ TEST_CASE("Backup locations survive a save and reload", "[cloud][profiles]") {
     CHECK(reloaded.Backups()[0].provider.kind == ProviderKind::Webdav);
     CHECK(reloaded.Backups()[0].provider.url == config.url);
     CHECK(reloaded.Backups()[0].name == "My saves");
+    CHECK(reloaded.Backups()[0].auto_backup);
 
     CHECK(reloaded.FindBackup(backup.id).has_value());
     REQUIRE(reloaded.RemoveBackup(backup.id));

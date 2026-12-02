@@ -146,6 +146,7 @@ CloudConfig LoadCloudConfig(const fs::path& path) {
             CloudBackup backup{};
             backup.id = item.value("id", std::string{});
             backup.name = item.value("name", std::string{});
+            backup.auto_backup = item.value("auto_backup", false);
             if (!IsSafeId(backup.id)) {
                 continue;
             }
@@ -176,6 +177,7 @@ bool SaveCloudConfig(const fs::path& path, const CloudConfig& config) {
         backups.push_back(Json{
             {"id", backup.id},
             {"name", backup.name},
+            {"auto_backup", backup.auto_backup},
             {"provider", ProviderToJson(backup.provider)},
         });
     }

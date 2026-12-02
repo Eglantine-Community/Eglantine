@@ -82,6 +82,8 @@ class QtProfileSelectionDialog;
 class QtSoftwareKeyboardDialog;
 class QtNXWebEngineView;
 
+enum class GameListCloudAction;
+
 namespace VideoCore {
 class ShaderNotify;
 }
@@ -410,6 +412,8 @@ private slots:
                          const std::string& device_id, const std::vector<u64>& titles,
                          const Common::UUID& user, bool closing, QStringList& failures);
     void SyncCloudAfterStop();
+    void OnCloudSaveRequested(u64 program_id, GameListCloudAction action);
+    std::vector<u64> TitlesForProgram(u64 program_id);
     void OnConfigureProfiles();
     void OnConfigureTas();
     void OnDecreaseVolume();
@@ -541,6 +545,9 @@ private:
     /// Shared-profile lock and the host session its heartbeat runs on.
     std::unique_ptr<Core::Cloud::Lock> cloud_lock;
     std::unique_ptr<Core::Cloud::OpenedHost> cloud_host;
+    /// The program id that was booted, so the closing save can be filed under the game it came
+    /// from even when the save folder uses another title id.
+    u64 booted_program_id{};
     QTimer* cloud_heartbeat_timer{};
 
     std::unique_ptr<DiscordRPC::DiscordInterface> discord_rpc;

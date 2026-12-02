@@ -66,7 +66,14 @@ Status RunSync(const SyncTarget& target, const fs::path& backup_root, SyncResult
     std::string reason;
     Decision decision = Decide(cloud, state ? &*state : nullptr, files, reason);
 
-    if (target.closing && decision == Decision::Pull) {
+    if (target.bias == SyncBias::PreferLocal &&
+        (decision == Decision::Pull || decision == Decision::Conflict)) {
+        decision = Decision::Push;
+    } else if (target.bias == SyncBias::PreferCloud && decision == Decision::Conflict) {
+        decision = cloud.exists ? Decision::Pull : Decision::Push;
+    }
+
+    if (target.closing && decision == Decision::Pull && target.bias == SyncBias::Normal) {
         // The session just ended here; never replace it with the cloud copy without asking.
         decision = cloud.exists && !SameFiles(files, cloud.manifest.files) ? Decision::Conflict
                                                                          : Decision::UpToDate;

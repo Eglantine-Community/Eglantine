@@ -32,6 +32,8 @@ struct CloudBackup {
     std::string id{};
     std::string name{};
     ProviderConfig provider{};
+    /// Copy this PC's saves here whenever a game closes. Off until the user asks for it.
+    bool auto_backup{false};
 };
 
 struct CloudConfig {
