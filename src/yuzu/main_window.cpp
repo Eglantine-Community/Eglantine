@@ -1944,7 +1944,14 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
 void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::BootGame, this, &MainWindow::BootGameFromList);
     connect(game_list, &GameList::GameChosen, this, &MainWindow::OnGameListLoadFile);
-    connect(game_list, &GameList::CloudSaveRequested, this, &MainWindow::OnCloudSaveRequested);
+    // Run the action after the menu has closed: opening dialogs from inside a popup's event
+    // handling reenters the menu while it is still on the stack.
+    connect(game_list, &GameList::CloudSaveRequested, this,
+            [this](u64 program_id, GameListCloudAction action) {
+                QTimer::singleShot(0, this, [this, program_id, action] {
+                    OnCloudSaveRequested(program_id, action);
+                });
+            });
     connect(game_list, &GameList::OpenDirectory, this, &MainWindow::OnGameListOpenDirectory);
     connect(game_list, &GameList::OpenFolderRequested, this, &MainWindow::OnGameListOpenFolder);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
@@ -3424,6 +3431,9 @@ std::vector<u64> MainWindow::TitlesForProgram(u64 program_id) {
 }
 
 void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action) {
+    LOG_WARNING(Frontend, "cloud: menu action {} for {:016X}", static_cast<int>(action),
+                program_id);
+
     const auto& manager = QtCommon::system->GetProfileManager();
     const auto uuid =
         manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
@@ -3462,6 +3472,7 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
         }
     }
 
+    LOG_WARNING(Frontend, "cloud: {} location(s) reachable", sources.size());
     if (sources.empty()) {
         QMessageBox::information(this, tr("Cloud saves"),
                                  tr("No cloud location is reachable for this profile."));
