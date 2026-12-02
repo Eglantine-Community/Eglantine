@@ -3434,9 +3434,9 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
     LOG_WARNING(Frontend, "cloud: menu action {} for {:016X}", static_cast<int>(action),
                 program_id);
 
-    const auto& manager = QtCommon::system->GetProfileManager();
-    const auto uuid =
-        manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
+    // Pick the account first: a device can have several users, and the menu decides which
+    // account's saves to move. This is the same selector "Open Save Data Location" uses.
+    const auto uuid = GetProfileID();
     if (!uuid) {
         return;
     }
