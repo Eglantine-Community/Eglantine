@@ -82,8 +82,9 @@ private:
     QRadioButton* sftp_key_login{};
     QPlainTextEdit* sftp_key{};
     QPushButton* sftp_system_key{};
-    QString system_key_path;
-    std::string system_key;
+    /// A key held but not shown: loaded from ~/.ssh, or the one already stored on this location.
+    QString kept_key_hint;
+    std::string kept_key;
     // WebDAV
     QLineEdit* dav_name{};
     QLineEdit* dav_url{};

@@ -3627,6 +3627,8 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
     const bool upload = action == GameListCloudAction::Upload;
     QStringList failures = unreachable;
     bool pulled_something = false;
+    bool pushed_something = false;
+    bool had_local = false;
     for (const Source& source : sources) {
         const auto state_dir = CloudConfigPath() / "state" / source.id;
         std::error_code ec;
@@ -3647,6 +3649,10 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
                                  : Core::Cloud::SyncBias::PreferCloud;
             target.prompt = MakeCloudConflictPrompt(this);
 
+            LOG_WARNING(Frontend, "cloud: {} title {:016X} at {} ({})", source.name, title,
+                        target.local_dir.string(),
+                        std::filesystem::exists(target.local_dir) ? "present" : "missing");
+
             Core::Cloud::SyncResult result{};
             const Core::Cloud::Status synced =
                 Core::Cloud::RunSync(target, CloudConfigPath() / "conflicts" / source.id, result);
@@ -3656,6 +3662,11 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
                                      QString::fromStdString(synced.message));
             } else if (result.decision == Core::Cloud::Decision::Pull) {
                 pulled_something = true;
+            } else if (result.decision == Core::Cloud::Decision::Push) {
+                pushed_something = true;
+            }
+            if (result.decision != Core::Cloud::Decision::UpToDate) {
+                had_local = true;
             }
         }
     }
@@ -3665,7 +3676,10 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
                              tr("Some saves could not be synced:\n\n%1")
                                  .arg(failures.join(QStringLiteral("\n"))));
     } else if (upload) {
-        QMessageBox::information(this, tr("Cloud saves"), tr("Save uploaded."));
+        QMessageBox::information(
+            this, tr("Cloud saves"),
+            pushed_something ? tr("Save uploaded.")
+                             : had_local ? tr("Already up to date.") : tr("Nothing to upload."));
     } else {
         QMessageBox::information(this, tr("Cloud saves"),
                                  pulled_something ? tr("Save downloaded.")

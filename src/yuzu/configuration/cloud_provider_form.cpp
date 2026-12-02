@@ -240,8 +240,8 @@ void CloudProviderForm::BuildSftpPage() {
     connect(sftp_port, &QSpinBox::valueChanged, this, &CloudProviderForm::Changed);
     connect(sftp_key, &QPlainTextEdit::textChanged, this, [this] {
         if (!sftp_key->toPlainText().isEmpty()) {
-            system_key.clear();
-            system_key_path.clear();
+            kept_key.clear();
+            kept_key_hint.clear();
         }
         emit Changed();
     });
@@ -369,10 +369,10 @@ void CloudProviderForm::UseSystemSshKey() {
         }
 
         // Never show a private key on screen; remember it and say where it came from.
-        system_key = QString::fromUtf8(file.readAll()).toStdString();
-        system_key_path = path;
+        kept_key = QString::fromUtf8(file.readAll()).toStdString();
+        kept_key_hint = tr("Using %1").arg(path);
         sftp_key->clear();
-        sftp_key->setPlaceholderText(tr("Using %1").arg(path));
+        sftp_key->setPlaceholderText(kept_key_hint);
         sftp_key_login->setChecked(true);
         SetStatus(tr("Using the SSH key at %1.").arg(path));
         emit Changed();
@@ -435,10 +435,12 @@ ProviderConfig CloudProviderForm::Config() const {
         config.auth =
             sftp_key_login->isChecked() ? ProviderAuth::PublicKey : ProviderAuth::Password;
         config.username = sftp_user->text().toStdString();
-        config.password = sftp_password->text().toStdString();
         if (config.auth == ProviderAuth::PublicKey) {
             const QString typed = sftp_key->toPlainText();
-            config.private_key = typed.trimmed().isEmpty() ? system_key : typed.toStdString();
+            config.private_key = typed.trimmed().isEmpty() ? kept_key : typed.toStdString();
+            config.key_passphrase = sftp_password->text().toStdString();
+        } else {
+            config.password = sftp_password->text().toStdString();
         }
         break;
     case ProviderKind::Webdav:
@@ -504,13 +506,19 @@ void CloudProviderForm::SetConfig(const ProviderConfig& config) {
         sftp_port->setValue(config.EffectivePort());
         sftp_folder->setText(QString::fromStdString(config.path));
         sftp_user->setText(QString::fromStdString(config.username));
-        sftp_password->setText(QString::fromStdString(config.password));
+        sftp_password->setText(QString::fromStdString(
+            config.auth == ProviderAuth::PublicKey ? config.key_passphrase : config.password));
         sftp_key_login->setChecked(config.auth == ProviderAuth::PublicKey);
         sftp_password_login->setChecked(config.auth != ProviderAuth::PublicKey);
-        system_key.clear();
-        system_key_path.clear();
-        sftp_key->setPlaceholderText(tr("Paste an OpenSSH or PEM private key"));
-        sftp_key->setPlainText(QString::fromStdString(config.private_key));
+        // Never show a stored private key; say one is there and let a pasted key replace it.
+        kept_key = config.private_key;
+        kept_key_hint = config.private_key.empty()
+                            ? QString()
+                            : tr("Stored key - paste a new key to replace it");
+        sftp_key->clear();
+        sftp_key->setPlaceholderText(kept_key_hint.isEmpty()
+                                         ? tr("Paste an OpenSSH or PEM private key")
+                                         : kept_key_hint);
         break;
     case ProviderKind::Webdav:
         dav_name->setText(QString::fromStdString(config.name));
@@ -570,7 +578,7 @@ bool CloudProviderForm::IsReady(QString* reason) const {
             return fail(tr("Enter the SFTP username."));
         }
         if (sftp_key_login->isChecked() && sftp_key->toPlainText().trimmed().isEmpty() &&
-            system_key.empty()) {
+            kept_key.empty()) {
             return fail(tr("Paste a private key, or use the system SSH key."));
         }
         if (!sftp_key_login->isChecked() && sftp_password->text().isEmpty()) {
