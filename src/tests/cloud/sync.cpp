@@ -236,6 +236,38 @@ TEST_CASE("Push archives the manifest it replaced", "[cloud][sync]") {
     CHECK(manifest->version == 1);
 }
 
+TEST_CASE("An archived manifest restores the save it describes", "[cloud][sync]") {
+    const TempDirectory cloud_dir;
+    const TempDirectory pc_dir;
+    LocalHost cloud{cloud_dir.path};
+    LocalHost local{pc_dir.path};
+
+    Write(local, "save.bin", "v1");
+    PushAll(cloud, local);
+    Write(local, "save.bin", "v2");
+    const Pushed second = PushAll(cloud, local);
+
+    std::vector<u8> archived;
+    REQUIRE(cloud.Download(VersionManifestPath(OotTitle, 1), archived));
+    std::string error;
+    const auto manifest = ParseManifest(
+        std::string_view{reinterpret_cast<const char*>(archived.data()), archived.size()}, error);
+    REQUIRE(manifest.has_value());
+    REQUIRE(manifest->files.size() == 1);
+
+    // Restore the archived version locally, then upload it again: it becomes the newest one.
+    REQUIRE(Pull(cloud, local, *manifest));
+    CHECK(Read(local, "save.bin") == "v1");
+
+    Manifest written{};
+    const Status pushed =
+        Push(cloud, local, OotTitle, second.cloud, Local(local), Options(), written);
+    INFO(pushed.message);
+    REQUIRE(pushed);
+    CHECK(written.version == 3);
+    CHECK(SameFiles(written.files, manifest->files));
+}
+
 TEST_CASE("Push refuses to replace a manifest someone else wrote", "[cloud][sync]") {
     const TempDirectory cloud_dir;
     const TempDirectory pc_dir;
