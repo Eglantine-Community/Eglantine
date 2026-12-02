@@ -47,6 +47,13 @@
 namespace Vulkan::Nvn {
 namespace {
 
+/// Debug knob bit (debug menu / debug_knobs): NVN completion-thread stall diagnostics. Logs a
+/// submission the completion thread has been waiting on, with the timeline value it wants, the
+/// counter's value and the semaphore, plus a warning when the head flight was never submitted.
+/// Off by default: on healthy machines a multi-second wait is normal (cold shader compiles), so it
+/// would only make noise.
+constexpr u8 KnobNvnStallDiagnostics = 5;
+
 /// The render pass the frames' framebuffers are made for: the window adapting filter's, so the
 /// presentation passes can draw into them (framebuffers are only used with compatible render
 /// passes).
@@ -1463,6 +1470,7 @@ void Context::Impl::CompleteMain() {
             }
         }
         bool gpu_complete = false;
+        auto last_stall_report = std::chrono::steady_clock::now();
         // After a device loss nothing is waited for: every semaphore reports the loss at once.
         if (flight->semaphore != VK_NULL_HANDLE && !device_lost.load(std::memory_order_acquire)) {
             const VkSemaphore semaphore = flight->semaphore;
@@ -1489,6 +1497,22 @@ void Context::Impl::CompleteMain() {
                     break;
                 }
                 if (result == VK_TIMEOUT) {
+                    // Report the timeline's actual value while waiting: if the counter sits below
+                    // `value`, submissions are still outstanding on the GPU; if it has reached
+                    // `value` the signal was lost and the wait is pointless.
+                    const auto now = std::chrono::steady_clock::now();
+                    if (Settings::GetDebugKnobAt(KnobNvnStallDiagnostics) &&
+                        now - last_stall_report >= std::chrono::seconds(2)) {
+                        last_stall_report = now;
+                        u64 counter = 0;
+                        const VkResult got =
+                            dld.vkGetSemaphoreCounterValue(logical, semaphore, &counter);
+                        LOG_WARNING(Render_Vulkan,
+                                    "[nvn] completion stalled: seq {} waits for timeline value {}, "
+                                    "counter reads {} ({}) on semaphore {:#x}",
+                                    flight->seq, value, counter, static_cast<int>(got),
+                                    static_cast<u64>(reinterpret_cast<uintptr_t>(semaphore)));
+                    }
                     std::scoped_lock lock{state_mutex};
                     if (stopping) {
                         break; // ~Impl waited for the device to go idle already
