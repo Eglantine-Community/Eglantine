@@ -12,6 +12,8 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -32,9 +34,11 @@
 
 #include "common/diag_request.h"
 #include "common/dynamic_library.h"
+#include "common/game_presets.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/frontend/emu_window.h"
+#include "shader_recompiler/program_header.h"
 #include "tests/temp_path.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/nvn/state_layouts.h"
@@ -2376,6 +2380,39 @@ TEST_CASE("TextureOracle cannot be frozen unless it says so", "[nvn]") {
     REQUIRE(freezable.freeze_masks == std::vector<u32>{0x3});
 }
 
+TEST_CASE("Compute registration prewarm is reused by the first mandatory lookup",
+          "[nvn][compute-prewarm]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    auto options = AsyncOptions(false);
+    options.prefetch_graphics = true;
+    PipelineCache cache{*vulkan->device, options};
+    auto program = std::make_shared<const TestProgram>(MakeAddProgram(5, 43));
+    const auto view = program->View();
+    cache.PrepareComputeProgram(view, std::move(program));
+    cache.Flush();
+    REQUIRE(cache.Stats().prefetch_queued == 1);
+    REQUIRE(cache.Stats().compiled_at_runtime == 1);
+    CHECK(cache.Stats().prefetch_used == 0);
+
+    const auto live_program = MakeAddProgram(5, 43);
+    FreezableOracle live;
+    auto request = MakeComputeRequest(live_program, &live);
+    const auto warmed = cache.GetCompute(request);
+    REQUIRE(warmed);
+    CHECK(warmed->queries.empty());
+    CHECK(cache.Stats().prefetch_used == 1);
+    CHECK(cache.Stats().compiled_at_runtime == 1);
+
+    request.environment.compute_shared_memory_size = 32;
+    const auto overridden = cache.GetCompute(request);
+    REQUIRE(overridden);
+    CHECK(overridden != warmed);
+    CHECK(cache.Stats().compiled_at_runtime == 2);
+}
+
 TEST_CASE("Async compile: a miss is not ready, then a hit; the worker never sees the live oracle",
           "[nvn]") {
     const auto vulkan = MakeHeadlessVulkan();
@@ -3868,6 +3905,76 @@ TEST_CASE("GPL: state variants reuse the translation and the shader parts", "[nv
     }
 }
 
+TEST_CASE("GPL: distinct shader sets reuse only identical modules and library parts", "[nvn]") {
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    PipelineCache cache{*vulkan->device, GplOptions()};
+    const TestProgram vertex = MakeAddProgram(0, 12);
+    const auto solid_fragment = [](u32 red) {
+        constexpr u32 schedule = 0x000fe200;
+        const std::array<u32, 20> words{
+            0x00007802, red,         0x00000f00, schedule,
+            0x00017802, 0,           0x00000f00, schedule,
+            0x00027802, 0,           0x00000f00, schedule,
+            0x00037802, 0x3f800000,  0x00000f00, schedule,
+            EXIT_INSTRUCTION[0], EXIT_INSTRUCTION[1], EXIT_INSTRUCTION[2], EXIT_INSTRUCTION[3],
+        };
+        TestProgram program = MakeTestProgram(1, words);
+        PutWord(program.code, offsetof(Shader::ProgramHeader, ps.omap.target), 0xf);
+        program.hash = HashProgramStage(program.control, program.code);
+        return program;
+    };
+    const TestProgram fragment = solid_fragment(0x3f000000);
+    FreezableOracle oracle;
+    const GraphicsRequest request = MakeGraphicsRequest(vertex, fragment, &oracle);
+
+    const auto first = cache.GetGraphics(request);
+    REQUIRE(first != nullptr);
+    REQUIRE(first->fast_linked);
+    const auto cold = cache.Stats();
+    REQUIRE(cold.graphics_modules_created == 2);
+    REQUIRE(cold.gpl_cached_links == 0);
+    REQUIRE(cold.gpl_parts_compiled == 4);
+
+    // The second guest program key forces a new translation set with the same SPIR-V.
+    auto alias = request;
+    alias.stages[0].hash ^= 0x8000'0000'0000'0000ULL;
+    const auto second = cache.GetGraphics(alias);
+    REQUIRE(second != nullptr);
+    REQUIRE(second != first);
+    REQUIRE(second->fast_linked);
+    REQUIRE(second->layout == first->layout);
+    const auto reused = cache.Stats();
+    CHECK(reused.gpl_translations_reused == 0);
+    CHECK(reused.graphics_modules_created == cold.graphics_modules_created);
+    CHECK(reused.graphics_modules_reused == cold.graphics_modules_reused + 2);
+    CHECK(reused.gpl_cached_links == cold.gpl_cached_links + 1);
+    CHECK(reused.gpl_parts_compiled == cold.gpl_parts_compiled);
+
+    // A different constant color needs a new fragment module and keeps the same layout.
+    const TestProgram other_fragment = solid_fragment(0x3f400000);
+    auto other = alias;
+    other.stages[1] = other_fragment.View();
+    const auto different = cache.GetGraphics(other);
+    REQUIRE(different != nullptr);
+    REQUIRE(different != second);
+    REQUIRE(different->fast_linked);
+    REQUIRE(different->layout == second->layout);
+    const auto changed = cache.Stats();
+    CHECK(changed.graphics_modules_created == reused.graphics_modules_created + 1);
+    CHECK(changed.graphics_modules_reused == reused.graphics_modules_reused + 1);
+    CHECK(changed.gpl_cached_links == reused.gpl_cached_links);
+    CHECK(changed.gpl_parts_compiled == reused.gpl_parts_compiled + 1);
+
+    cache.ClearShaders();
+    REQUIRE(cache.GetGraphics(alias) != second);
+    CHECK(cache.Stats().graphics_modules_created == changed.graphics_modules_created + 2);
+    CHECK(cache.Stats().gpl_cached_links == changed.gpl_cached_links);
+    CHECK(cache.Stats().gpl_parts_compiled == changed.gpl_parts_compiled + 4);
+}
+
 TEST_CASE("GPL: the disk cache keeps working; a warm start loads whole pipelines", "[nvn]") {
     const auto vulkan = MakeHeadlessVulkanWithGpl();
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
@@ -3913,6 +4020,48 @@ TEST_CASE("GPL: the disk cache keeps working; a warm start loads whole pipelines
     }
 }
 
+TEST_CASE("MKW saved recipes preload headlessly using the production cache key",
+          "[.][nvn-mkw-recipe-preload]") {
+    const char* recipe_file = std::getenv("NVN_MKW_TEST_RECIPE_FILE");
+    if (!recipe_file) {
+        SKIP("set NVN_MKW_TEST_RECIPE_FILE to a saved Mario Kart World recipe cache");
+    }
+    const char* recipe_count = std::getenv("NVN_MKW_TEST_RECIPE_COUNT");
+    REQUIRE(recipe_count);
+    const auto expected = std::stoull(recipe_count);
+    REQUIRE(expected > 0);
+
+    const auto previous_title = Settings::GetCurrentProgramID();
+    Settings::SetCurrentProgramID(Settings::MarioKartWorldProgramId);
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramID(previous_title);
+    };
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    REQUIRE(vulkan);
+    REQUIRE(vulkan->device->IsExtGraphicsPipelineLibrarySupported());
+    TempDirectory directory;
+    const std::filesystem::path saved{recipe_file};
+    REQUIRE(std::filesystem::copy_file(saved, directory.path / saved.filename()));
+    auto options = GplOptions();
+    options.directory = directory.path;
+    options.title_id = Settings::MarioKartWorldProgramId;
+    options.driver_cache_file = false;
+    options.dedup_dynamic_state = true;
+    options.raw_miss_reporting = true;
+    options.sync_diet = true;
+    const auto start = std::chrono::steady_clock::now();
+    PipelineCache cache{*vulkan->device, options};
+    cache.Flush();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start);
+    const auto stats = cache.Stats();
+    std::printf("mkw_recipe_preload,%llu,%lld\n", static_cast<unsigned long long>(stats.loaded),
+                static_cast<long long>(elapsed.count()));
+    CHECK(stats.loaded == expected);
+    CHECK(stats.compiled_at_runtime == 0);
+    CHECK(stats.disk_rejected == 0);
+}
+
 TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets", "[nvn]") {
     const auto vulkan = MakeHeadlessVulkanWithGpl();
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
@@ -3954,7 +4103,9 @@ TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets
         auto stats = warm.Stats();
         REQUIRE(stats.loaded == RECORDS);
         REQUIRE(stats.gpl_shader_sets_warmed == 1); // one record per set, not per pipeline
-        // The warm-up is no run-time work: nothing counted as compiled or linked.
+        // Warm-up reaches the driver for every part and creates no executable link.
+        REQUIRE(stats.gpl_parts_compiled == 4);
+        REQUIRE(stats.gpl_executables_linked == 0);
         REQUIRE(stats.compiled_at_runtime == 0);
         REQUIRE(stats.gpl_fast_links == 0);
         REQUIRE(stats.gpl_cached_links == 0);
@@ -3978,8 +4129,10 @@ TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets
         REQUIRE(pipeline->fast_linked);
         stats = warm.Stats();
         REQUIRE(stats.gpl_translations_reused == 1);
+        REQUIRE(stats.gpl_executables_linked == 1);
         if (pipeline->dynamic_fixed) {
             REQUIRE(stats.gpl_cached_links == 1);
+            REQUIRE(stats.gpl_parts_compiled == 4);
         }
     }
     SECTION("pipeline library off: the preload warms nothing") {
@@ -4100,6 +4253,113 @@ TEST_CASE("GPL: background optimization waits for gpl_optimize_after_presents", 
     REQUIRE(cache.Stats().gpl_optimized == 1);
     REQUIRE(pipeline->optimized_handle.load() != VK_NULL_HANDLE);
     REQUIRE(pipeline->Handle() == *pipeline->optimized);
+}
+
+namespace {
+
+struct GplDriverPressure {
+    PFN_vkCreateGraphicsPipelines create;
+    std::mutex driver;
+    std::promise<void> optional_started;
+    std::promise<void> required_arrived;
+    std::future<void> required = required_arrived.get_future();
+    std::atomic<u32> whole_builds{};
+    std::atomic_bool required_signalled{};
+};
+
+GplDriverPressure* gpl_driver_pressure{};
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsUnderPressure(
+    VkDevice device, VkPipelineCache cache, u32 count, const VkGraphicsPipelineCreateInfo* infos,
+    const VkAllocationCallbacks* allocator, VkPipeline* pipelines) {
+    using namespace std::chrono_literals;
+    auto& pressure = *gpl_driver_pressure;
+    const bool whole = infos[0].stageCount != 0 &&
+                       (infos[0].flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) == 0;
+    if (!whole && pressure.whole_builds.load() != 0 && !pressure.required_signalled.exchange(true)) {
+        pressure.required_arrived.set_value();
+    }
+    std::scoped_lock lock{pressure.driver};
+    if (whole && pressure.whole_builds.fetch_add(1) == 0) {
+        pressure.optional_started.set_value();
+        // Keep the mock driver lock through 65 ms of optional compilation once the required
+        // caller reaches it. Only the lock and duration are injected. Vulkan builds the pipelines.
+        (void)pressure.required.wait_for(2s);
+        std::this_thread::sleep_for(65ms);
+    }
+    return pressure.create(device, cache, count, infos, allocator, pipelines);
+}
+
+} // namespace
+
+TEST_CASE("GPL: MKW NVIDIA avoids optional driver contention on a required draw",
+          "[.][nvn-gpl-driver-contention]") {
+    using Clock = std::chrono::steady_clock;
+    using namespace std::chrono_literals;
+
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan || !vulkan->device->IsNvidia() ||
+        !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("the MKW pacing policy requires an NVIDIA Vulkan device with GPL");
+    }
+    const char* override = std::getenv("EDEN_NX2_NVN_GPL_OPTIMIZE");
+    if (override && std::string_view{override} == "1") {
+        SKIP("the launch environment explicitly enables live optimization");
+    }
+
+    const TestProgram first_vertex = MakeAddProgram(0, 15);
+    const TestProgram next_vertex = MakeAddProgram(0, 16);
+    const TestProgram fragment = MakeTexturedFragment();
+    FreezableOracle oracle;
+    const auto first = MakeGraphicsRequest(first_vertex, fragment, &oracle);
+    const auto next = MakeGraphicsRequest(next_vertex, fragment, &oracle);
+
+    for (const bool mkw : {false, true}) {
+        CAPTURE(mkw);
+        auto& dispatch =
+            const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
+        GplDriverPressure pressure{dispatch.vkCreateGraphicsPipelines};
+        auto optional_started = pressure.optional_started.get_future();
+        gpl_driver_pressure = &pressure;
+        dispatch.vkCreateGraphicsPipelines = CreateGraphicsUnderPressure;
+        SCOPE_EXIT {
+            dispatch.vkCreateGraphicsPipelines = pressure.create;
+            gpl_driver_pressure = nullptr;
+        };
+
+        auto options = GplOptions();
+        options.title_id = mkw ? Settings::MarioKartWorldProgramId : 0;
+        options.gpl_optimize_after_presents = 1;
+        PipelineCache cache{*vulkan->device, options};
+        const auto pipeline = cache.GetGraphics(first);
+        REQUIRE(pipeline);
+        REQUIRE(pipeline->fast_linked);
+        cache.OnPresent();
+        REQUIRE(cache.GetGraphics(first) == pipeline);
+
+        if (!mkw) {
+            REQUIRE(optional_started.wait_for(2s) == std::future_status::ready);
+        }
+        const auto start = Clock::now();
+        const auto required = cache.GetGraphics(next);
+        const auto elapsed = Clock::now() - start;
+        REQUIRE(required);
+        REQUIRE(required->fast_linked);
+        cache.Flush();
+
+        const auto whole_builds = pressure.whole_builds.load();
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+        std::printf("nvn_gpl_driver_contention,%s,%lld,%u\n", mkw ? "mkw" : "control",
+                    static_cast<long long>(us), whole_builds);
+        if (mkw) {
+            CHECK(whole_builds == 0);
+            CHECK(elapsed <= 50ms);
+            CHECK(pipeline->Handle() == *pipeline->pipeline);
+        } else {
+            CHECK(whole_builds > 0);
+            CHECK(elapsed > 50ms);
+        }
+    }
 }
 
 TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share one pipeline",
@@ -4280,12 +4540,17 @@ TestProgram MakeBurstVertex(u32 i) {
 TEST_CASE("Branch exact batch keeps a 64-request backlog; incomplete keys are not accepted",
           "[nvn][nvn-64-check]") {
     using namespace std::chrono_literals;
-    const auto vk = MakeHeadlessVulkan();
+    const bool gpl = GENERATE(false, true);
+    const auto vk = gpl ? MakeHeadlessVulkanWithGpl() : MakeHeadlessVulkan();
     if (!vk) {
         SKIP("no compatible Vulkan device");
     }
+    if (gpl && !vk->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no fast graphics pipeline library support");
+    }
     auto options = AsyncOptions(false);
     options.driver_cache_file = false;
+    options.graphics_pipeline_library = gpl;
     options.prepare_graphics_batches = true;
     auto gate = std::make_shared<FreezableOracle::Gate>();
     gate->open = false;
@@ -4297,6 +4562,7 @@ TEST_CASE("Branch exact batch keeps a 64-request backlog; incomplete keys are no
         gate->cv.notify_all();
     };
     REQUIRE(cache.WaitForInitialPipelines(0ms));
+    REQUIRE(cache.UsesGraphicsPipelineLibrary() == gpl);
     auto fragment = MakeTexturedFragment();
     std::vector<TestProgram> programs;
     std::vector<GraphicsRequest> requests;
@@ -4698,4 +4964,105 @@ TEST_CASE("NVN speculative dynamic keys never analyse a cold vertex binary on re
     cache.Flush();
     CHECK(cache.Stats().prepared_graphics_queued == 1);
     CHECK(cache.FindReadyGraphics(request) != nullptr);
+}
+
+TEST_CASE("NVN mandatory graphics bursts model new scenery during a drive",
+          "[.][nvn-mkw-pipeline-bench]") {
+    using Clock = std::chrono::steady_clock;
+    using namespace std::chrono_literals;
+
+    const bool gpl = std::getenv("NVN_MKW_BENCH_WHOLE") == nullptr;
+    const bool distinct = std::getenv("NVN_MKW_BENCH_DISTINCT") != nullptr;
+    const char* prepare_option = std::getenv("NVN_MKW_BENCH_PREPARE");
+    const bool prepare = prepare_option != nullptr;
+    const auto lead = prepare && std::string_view{prepare_option} == "0" ? 0ms : 20ms;
+    const auto vk = gpl ? MakeHeadlessVulkanWithGpl() : MakeHeadlessVulkan();
+    if (!vk || (gpl && !vk->device->IsExtGraphicsPipelineLibrarySupported())) {
+        SKIP("no compatible Vulkan device for the selected pipeline mode");
+    }
+
+    auto options = gpl ? GplOptions() : AsyncOptions(true);
+    options.driver_cache_file = false;
+    options.allow_dynamic_vertex_input = false;
+    options.dedup_dynamic_state = false;
+    options.prepare_graphics_batches = prepare;
+    options.gpl_optimize_after_presents = std::getenv("NVN_MKW_BENCH_LIVE_OPTIMIZE_DELAY") ? 30 : 0;
+
+    // Each entry introduces this many exact keys at once. The route also reuses one common draw
+    // on every frame. Run the same route twice without changing the generated programs.
+    constexpr std::array route{0u, 0u, 1u, 0u, 0u, 1u, 2u, 4u, 8u, 4u, 2u, 1u,
+                               0u, 0u, 0u, 1u, 0u, 3u, 0u, 2u, 0u, 4u, 0u, 0u,
+                               0u, 1u, 0u, 0u, 2u, 6u, 4u, 1u, 0u, 0u, 1u, 0u};
+    constexpr u32 variants = 48;
+    std::vector<TestProgram> vertices;
+    std::vector<GraphicsRequest> requests;
+    vertices.reserve(variants);
+    requests.reserve(variants);
+    FreezableOracle oracle;
+    const auto fragment = MakeTexturedFragment();
+    const auto shared = MakeBurstVertex(0);
+    auto common = MakeGraphicsRequest(shared, fragment, &oracle);
+    common.state = TrianglesState();
+    constexpr std::array factors{1u, 2u, 5u, 6u};
+    for (u32 index = 0; index < variants; ++index) {
+        vertices.push_back(MakeBurstVertex(index + 1));
+        auto request = MakeGraphicsRequest(distinct ? vertices.back() : shared, fragment, &oracle);
+        request.state = TrianglesState();
+        request.state.color = VC::ColorState::WithBlendEnabled(request.state.color, 0, true);
+        auto blend = VC::BlendState::Defaults();
+        blend = VC::BlendState::WithSrcRgbFunc(blend, factors[index & 3]);
+        blend = VC::BlendState::WithDstRgbFunc(blend, factors[(index >> 2) & 3]);
+        blend = VC::BlendState::WithSrcAlphaFunc(blend, factors[(index >> 4) & 3]);
+        request.state.blend[0] = blend;
+        requests.push_back(request);
+    }
+
+    PipelineCache cache{*vk->device, options};
+    REQUIRE(cache.UsesGraphicsPipelineLibrary() == gpl);
+    REQUIRE(cache.GetGraphics(common));
+    std::vector<std::shared_ptr<Vulkan::Nvn::GraphicsPipeline>> expected(requests.size());
+    for (const auto* phase : {"cold", "warm"}) {
+        const bool warm = std::string_view{phase} == "warm";
+        std::size_t index = 0;
+        for (std::size_t frame = 0; frame < route.size(); ++frame) {
+            const auto draw_list = std::span{requests}.subspan(index, route[frame]);
+            const auto discovered = Clock::now();
+            if (prepare && !draw_list.empty()) {
+                cache.PrepareGraphics(draw_list, discovered + 2ms);
+            }
+            const auto admission_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - discovered);
+            if (prepare && lead > 0ms) {
+                std::this_thread::sleep_until(discovered + lead);
+            }
+            const auto draw_begin = Clock::now();
+            REQUIRE(cache.GetGraphics(common));
+            for (const auto& draw : draw_list) {
+                auto pipeline = cache.GetGraphics(draw);
+                REQUIRE(pipeline);
+                if (warm) {
+                    CHECK(pipeline == expected[index]);
+                } else {
+                    expected[index] = std::move(pipeline);
+                }
+                ++index;
+            }
+            const auto draw_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - draw_begin);
+            const auto stats = cache.Stats();
+            std::printf("nvn_mkw_frame,%s,%s,%s,%s,%zu,%u,%lld,%llu,%llu,%llu,%llu,%lld,%llu\n",
+                        gpl ? "gpl" : "whole", distinct ? "distinct" : "shared",
+                        prepare ? "prepare" : "demand", phase, frame, route[frame],
+                        static_cast<long long>(draw_us.count()),
+                        static_cast<unsigned long long>(stats.compiled_at_runtime),
+                        static_cast<unsigned long long>(stats.prepared_graphics_queued),
+                        static_cast<unsigned long long>(stats.gpl_cached_links),
+                        static_cast<unsigned long long>(stats.preload_wait_ns),
+                        static_cast<long long>(admission_us.count()),
+                        static_cast<unsigned long long>(stats.gpl_parts_compiled));
+            cache.OnPresent();
+        }
+        cache.Flush();
+        REQUIRE(cache.Stats().compiled_at_runtime == index + 1);
+    }
 }

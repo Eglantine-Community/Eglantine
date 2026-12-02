@@ -199,7 +199,6 @@ struct StageArtifact {
 struct PendingKey {
     enum class PrefetchPhase : u8 { None, Queued, Running, TakenByDemand };
     std::atomic<PrefetchPhase> prefetch{PrefetchPhase::None};
-    bool compute_prefetch{}; ///< Immutable after insertion in pending_compute.
     std::mutex mutex;
     std::condition_variable cv;
     std::atomic<int> outstanding{0};
@@ -382,9 +381,12 @@ struct PipelineCache::Impl {
         size_t bytes{};
     };
     std::shared_ptr<const GraphicsModule> GetGraphicsModule(
-        const std::shared_ptr<const Disk::ShaderRecord>& record);
+        const std::shared_ptr<const Disk::ShaderRecord>& record, bool for_library = false);
     std::mutex graphics_modules_mutex;
     std::unordered_map<u64, std::shared_ptr<const GraphicsModule>> graphics_modules;
+    // GPL already retains each set's modules for the life of its library cache. Give every set
+    // with the same SPIR-V the same handle so it can reuse the corresponding library part.
+    std::unordered_map<u64, std::shared_ptr<const GraphicsModule>> gpl_graphics_modules;
     std::deque<u64> graphics_modules_fifo;
     size_t graphics_module_bytes{};
     std::atomic<u64> stat_graphics_modules_created{};
@@ -397,25 +399,23 @@ struct PipelineCache::Impl {
     struct ShaderSet;
     /// Without `gpl_set` the pipeline is compiled whole from modules made for the call. With it
     /// (GPL path) the set's modules are used and the pipeline is fast-linked from library parts
-    /// (`fast_linked`), or compiled whole when the parts cannot express it. With `warm_parts` (GPL
-    /// path, preload) only the parts are compiled and cached: the linked pipeline is returned for
-    /// the caller to drop, nothing is counted, and a pipeline the parts cannot express gives null.
+    /// (`fast_linked`), or compiled whole when the parts cannot express it. On GPL preload,
+    /// `warmed_parts` records whether all parts are available and no executable is created.
     std::shared_ptr<GraphicsPipeline> AssembleGraphics(
         const GraphicsFixedState& state, const RenderPassKey& targets,
         const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
-        const std::shared_ptr<ShaderSet>& gpl_set = {}, bool warm_parts = false);
+        const std::shared_ptr<ShaderSet>& gpl_set = {}, bool* warmed_parts = nullptr);
     std::shared_ptr<ComputePipeline> AssembleCompute(const StageArtifact& stage,
                                                      const VC::ComputeDriverLayout& layout);
     void FillStages(PipelineBase& pipeline, std::span<const StageArtifact* const> stages);
 
     // --- VK_EXT_graphics_pipeline_library path (nvn_pipeline_gpl.cpp) -------------------------
-    /// Translated stages of one key for one set of texture answers. Only GPL sets construct and
-    /// retain Vulkan objects: their address identifies the layout in the library keys and must
-    /// remain stable for the life of the library cache. Whole pipeline sets are evictable.
+    /// Translated stages of one key for one set of texture answers. GPL sets retain the
+    /// modules and layout that key their library parts. Whole pipeline sets are evictable.
     struct ShaderSet {
         TranslateOutput translated;
         std::once_flag created; ///< `modules` and `layout` exist once it is set
-        std::array<vk::ShaderModule, GRAPHICS_STAGE_COUNT> modules; ///< by NVNshaderStage
+        std::array<std::shared_ptr<const GraphicsModule>, GRAPHICS_STAGE_COUNT> modules;
         std::shared_ptr<const SharedPipelineLayout> layout; ///< layout the shader parts are compiled with
         /// True when `oracle` still answers every texture query of the stages as it did.
         [[nodiscard]] bool QueriesMatch(const TextureOracle& oracle) const;
@@ -737,6 +737,7 @@ struct PipelineCache::Impl {
     u64 async_preflight{}; ///< speculative captures in progress (guarded by async_mutex)
 
     // Graphics translations; only GPL sets create library objects.
+    GraphicsPipelineLibraryCache::Counters gpl_driver_counts;
     std::unique_ptr<GraphicsPipelineLibraryCache> library_cache;
     /// GPL pipelines declare the DynamicFixedState states dynamic (EDS and EDS2 present).
     bool gpl_dynamic_fixed{};

@@ -2606,17 +2606,13 @@ void DrawContext::PrefetchGraphicsAtListStart(std::span<const u64> list) {
 
 void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
                                            std::span<const u64> list_entry, u64 skip_compute_hash) {
-    const bool list_start = !list_entry.empty();
-    const bool exact_batch = list_start && impl.mario_kart_world &&
-                             resources.Cache().PreparesGraphicsBatches() &&
-                             !resources.Cache().UsesGraphicsPipelineLibrary();
-    const bool strict = exact_batch;
-    auto records = list_start ? list_entry : host->HostRecordsAhead();
+    const bool exact_batch = !list_entry.empty();
+    auto records = exact_batch ? list_entry : host->HostRecordsAhead();
     if (records.empty() || VideoCommon::ShaderLog::Enabled()) {
         return;
     }
 
-    const u64 available = strict ? 2'000'000 - prefetch_budget_ns : 350'000;
+    const u64 available = exact_batch ? 2'000'000 - prefetch_budget_ns : 350'000;
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::nanoseconds{static_cast<s64>((std::min)(u64{350'000}, available))};
 
@@ -2626,6 +2622,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
     const auto saved_stages = stages;
     const auto saved_handles = handle_gen;
     const u64 saved_clock = bank_clock;
+    const u64 saved_compute_uniform_gen = compute_uniform_gen;
     const bool saved_pipeline_dirty = pipeline_dirty;
     const bool saved_layout_dirty = vertex_layout_dirty;
     SCOPE_EXIT {
@@ -2633,6 +2630,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         stages = saved_stages;
         handle_gen = saved_handles;
         bank_clock = saved_clock;
+        compute_uniform_gen = saved_compute_uniform_gen;
         pipeline_dirty = saved_pipeline_dirty;
         vertex_layout_dirty = saved_layout_dirty;
     };
@@ -2641,10 +2639,9 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
     const size_t max_draws = exact_batch ? 64 : 24;
     size_t draws = 0;
     u32 previous_mode = current_mode;
-    bool changed = list_start;
+    bool changed = exact_batch;
     PipelineLookahead lookahead{current_key, MakePassKey(), exact_batch, deadline};
-    auto following = list_start ? std::span<const std::vector<u64>>{}
-                                           : host->HostFollowingLists();
+    auto following = host->HostFollowingLists();
     using VC::Op;
     for (size_t i = 0; i < max_commands && draws < max_draws && !records.empty(); ++i) {
         if (std::chrono::steady_clock::now() >= deadline) {
@@ -2693,7 +2690,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::SetPointSize:
         case Op::SetDepthClamp:
         case Op::SetAlphaRef:
-            if (strict) {
+            if (exact_batch) {
                 size_t minimum = 0;
                 switch (last_op) {
                 case Op::BindProgram: minimum = sizeof(VC::BindProgramPayload); break;
@@ -2712,7 +2709,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
                     return;
                 }
             }
-            if (strict && last_op == Op::BindState) {
+            if (exact_batch && last_op == Op::BindState) {
                 if (bytes < sizeof(VC::BindStatePayload)) {
                     return;
                 }
@@ -2722,13 +2719,14 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
                     return;
                 }
             }
-            if (strict && last_op == Op::BindUniformBuffers &&
+            if (exact_batch && last_op == Op::BindUniformBuffers &&
                 (bytes < sizeof(VC::BindBuffersPayload) ||
                  VC::RecordPayload<VC::BindBuffersPayload>(header)->stage >= BIND_STAGES)) {
                 return;
             }
-            if (strict && (last_op == Op::BindTextures || last_op == Op::BindSeparateTextures ||
-                            last_op == Op::BindSeparateSamplers || last_op == Op::BindImages) &&
+            if (exact_batch &&
+                (last_op == Op::BindTextures || last_op == Op::BindSeparateTextures ||
+                 last_op == Op::BindSeparateSamplers || last_op == Op::BindImages) &&
                 (bytes < sizeof(VC::BindHandlesPayload) ||
                  VC::RecordPayload<VC::BindHandlesPayload>(header)->stage >= BIND_STAGES)) {
                 return;
@@ -2743,6 +2741,8 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::SetPolygonOffset:
         case Op::SetLineWidth:
         case Op::SetBlendColor:
+            // Replay supplies these dynamic values at draw time.
+            continue;
         case Op::PushConstants:
         case Op::BindVertexBuffers:
         case Op::BindStorageBuffers:
@@ -2751,7 +2751,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::Barrier:
         case Op::SetRenderCondition:
             // Let replay establish these effects before predicting later texture queries.
-            if (strict) {
+            if (exact_batch) {
                 return;
             }
             continue;
@@ -2774,7 +2774,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             mode = MESH_DRAW_MODE;
             break;
         case Op::Dispatch:
-            if (strict || bytes < sizeof(VC::DispatchPayload)) {
+            if (exact_batch || bytes < sizeof(VC::DispatchPayload)) {
                 return;
             }
             PrefetchBoundCompute(skip_compute_hash);

@@ -429,18 +429,20 @@ void PipelineCache::Impl::FillStages(PipelineBase& pipeline,
 }
 
 std::shared_ptr<const PipelineCache::Impl::GraphicsModule>
-PipelineCache::Impl::GetGraphicsModule(const std::shared_ptr<const Disk::ShaderRecord>& record) {
+PipelineCache::Impl::GetGraphicsModule(const std::shared_ptr<const Disk::ShaderRecord>& record,
+                                       bool for_library) {
     constexpr size_t max_bytes = 8 * 1024 * 1024;
     constexpr size_t max_modules = 128;
     const auto& code = record->spirv;
     const size_t bytes = code.capacity() * sizeof(u32);
-    const bool cacheable = bytes <= max_bytes;
+    const bool cacheable = for_library || bytes <= max_bytes;
+    auto& modules = for_library ? gpl_graphics_modules : graphics_modules;
     const u64 key = cacheable ? Common::CityHash64(reinterpret_cast<const char*>(code.data()),
                                                   code.size() * sizeof(u32))
                               : 0;
     const auto find = [&]() -> std::shared_ptr<const GraphicsModule> {
-        const auto it = graphics_modules.find(key);
-        if (it != graphics_modules.end() && it->second->record->spirv == code) {
+        const auto it = modules.find(key);
+        if (it != modules.end() && it->second->record->spirv == code) {
             ++stat_graphics_modules_reused;
             return it->second;
         }
@@ -469,8 +471,12 @@ PipelineCache::Impl::GetGraphicsModule(const std::shared_ptr<const Disk::ShaderR
     if (auto hit = find()) {
         return hit;
     }
-    if (graphics_modules.contains(key)) {
+    if (modules.contains(key)) {
         return made; // same hash, different bytecode
+    }
+    if (for_library) {
+        modules.emplace(key, made);
+        return made;
     }
     while (graphics_modules_fifo.size() >= max_modules ||
            graphics_module_bytes > max_bytes - bytes) {
@@ -493,7 +499,7 @@ PipelineCache::Impl::GetGraphicsModule(const std::shared_ptr<const Disk::ShaderR
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsFixedState& state, const RenderPassKey& targets,
     const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
-    const std::shared_ptr<ShaderSet>& gpl_set, bool warm_parts) {
+    const std::shared_ptr<ShaderSet>& gpl_set, bool* warmed_parts) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
         pipeline->render_pass = GetRenderPass(targets);
@@ -538,7 +544,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             VkShaderModule module = VK_NULL_HANDLE;
             if (gpl_set) {
                 // The set's modules: their handles are part of the library keys.
-                module = *gpl_set->modules[record.stage];
+                module = *gpl_set->modules[record.stage]->handle;
             } else if (options.reuse_graphics_modules) {
                 shared_modules.push_back(GetGraphicsModule(stage->record));
                 module = *shared_modules.back()->handle;
@@ -632,11 +638,9 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         for (const std::string& issue : issues) {
             NoteIssue(issue);
         }
-        if (gpl_set && warm_parts) {
-            // Preload: compile the parts (on this background thread) and keep them in the
-            // library cache; the linked pipeline is not used.
-            pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, false);
-            return pipeline->pipeline ? pipeline : nullptr;
+        if (gpl_set && warmed_parts != nullptr) {
+            *warmed_parts = library_cache->WarmParts(description.ci, *vk_cache, gpl_set);
+            return {};
         }
         if (gpl_set) {
             try {

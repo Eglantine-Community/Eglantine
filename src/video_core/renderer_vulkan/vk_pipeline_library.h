@@ -3,8 +3,11 @@
 
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -21,7 +24,7 @@ class Device;
 /// complete monolithic create info, reduced to the state of that subset, with `stages` as its
 /// stages. Points into `ci`, `library_info` and `stages`. The vertex input interface part never
 /// has null vertex input or input assembly state, even when `ci` has none (mesh pipelines).
-/// Public for the tests; GraphicsPipelineLibraryCache::Link is the user.
+/// Public for the tests; GraphicsPipelineLibraryCache uses it for warm-up and linking.
 [[nodiscard]] VkGraphicsPipelineCreateInfo MakeLibraryPartCreateInfo(
     const VkGraphicsPipelineCreateInfo& ci,
     const VkGraphicsPipelineLibraryCreateInfoEXT& library_info,
@@ -46,7 +49,15 @@ class Device;
 /// Thread safe. A thread that needs a part another thread is compiling waits for it.
 class GraphicsPipelineLibraryCache {
 public:
-    explicit GraphicsPipelineLibraryCache(const Device& device);
+    struct Counters {
+        std::atomic<u64> compiled_parts{};
+        std::atomic<u64> linked_pipelines{};
+    };
+
+    // If the shader owner also retains the layout, compatible callers can share parts with
+    // the same VkPipelineLayout and shader modules across separate shader sets.
+    explicit GraphicsPipelineLibraryCache(const Device& device, bool shaders_own_layout = false,
+                                          Counters* counters = nullptr);
     ~GraphicsPipelineLibraryCache();
 
     GraphicsPipelineLibraryCache(const GraphicsPipelineLibraryCache&) = delete;
@@ -55,7 +66,7 @@ public:
     /// Builds the pipeline that `ci`, a complete monolithic create info, describes by
     /// fast-linking libraries, compiling the parts not cached yet (none with
     /// `cached_parts_only`). `shaders` owns the shader modules `ci` names and stands for its
-    /// pipeline layout: its address is in the keys of the shader parts, and the cache keeps it
+    /// pipeline layout unless constructed with `shaders_own_layout`. The cache keeps the owner
     /// alive with the parts compiled from it. With `part_workers`, parts that are not cached are
     /// compiled side by side on those threads and the calling thread (it returns once all are
     /// done); the workers must not be busy with other long jobs.
@@ -69,6 +80,12 @@ public:
                                     const std::shared_ptr<const void>& shaders,
                                     bool cached_parts_only,
                                     Common::ThreadWorker* part_workers = nullptr);
+
+    /// Compiles any missing parts without linking an executable. Returns false if `ci` is
+    /// incompatible with library parts and throws vk::Exception if a part fails to compile.
+    [[nodiscard]] bool WarmParts(const VkGraphicsPipelineCreateInfo& ci,
+                                 VkPipelineCache pipeline_cache,
+                                 const std::shared_ptr<const void>& shaders);
 
 private:
     /// Everything the driver reads from the create info of one part, as 32-bit words.
@@ -84,6 +101,11 @@ private:
     };
     struct Library;
 
+    [[nodiscard]] std::optional<std::array<VkPipeline, 4>> GetParts(
+        const VkGraphicsPipelineCreateInfo& ci, VkPipelineCache pipeline_cache,
+        const std::shared_ptr<const void>& shaders, bool cached_parts_only,
+        Common::ThreadWorker* part_workers);
+
     /// Returns the part `part_ci` creates, compiling it if it is not cached.
     VkPipeline GetLibrary(Key key, const VkGraphicsPipelineCreateInfo& part_ci,
                           VkPipelineCache pipeline_cache,
@@ -93,6 +115,8 @@ private:
     VkPipeline FindLibrary(const Key& key);
 
     const Device& device;
+    const bool shaders_own_layout;
+    Counters* const counters;
     std::mutex mutex;
     std::unordered_map<Key, std::shared_ptr<Library>, KeyHash> libraries;
 };

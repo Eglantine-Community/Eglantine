@@ -574,6 +574,47 @@ TEST_CASE("ValueNumberingPass collapses bitcast sign-XOR, known bits, and GVN",
     CHECK(CountOpcode(program, Shader::IR::Opcode::GetCbufU32) == 1);
 }
 
+TEST_CASE("ValueNumberingPass keeps expressions scoped to their dominators",
+          "[ampere_direct][video_core]") {
+    namespace IR = Shader::IR;
+    Shader::ObjectPool<IR::Inst> instructions;
+    Shader::ObjectPool<IR::Block> blocks{4};
+    IR::Block* const entry = blocks.Create(instructions);
+    IR::Block* const left = blocks.Create(instructions);
+    IR::Block* const right = blocks.Create(instructions);
+    IR::Block* const join = blocks.Create(instructions);
+    entry->AddBranch(left);
+    entry->AddBranch(right);
+    left->AddBranch(join);
+    right->AddBranch(join);
+
+    IR::Program program;
+    program.blocks = {entry, left, right, join};
+    program.post_order_blocks = {join, left, right, entry};
+
+    IR::IREmitter root{*entry};
+    const IR::U32 root_load = root.GetCbuf(root.Imm32(0U), root.Imm32(16U));
+    const auto emit_expression = [](IR::Block& block) {
+        IR::IREmitter ir{block};
+        const IR::U32 load = ir.GetCbuf(ir.Imm32(0U), ir.Imm32(16U));
+        const IR::U32 sum = ir.IAdd(load, ir.Imm32(7U));
+        ir.SetAttribute(IR::Attribute::PositionX, ir.BitCast<IR::F32>(sum), ir.Imm32(0U));
+        return sum.Inst();
+    };
+    const IR::Inst* const left_sum = emit_expression(*left);
+    const IR::Inst* const right_sum = emit_expression(*right);
+    const IR::Inst* const join_sum = emit_expression(*join);
+
+    Shader::Optimization::ValueNumberingPass(program);
+    Shader::Optimization::VerificationPass(program);
+
+    CHECK(CountOpcode(program, IR::Opcode::GetCbufU32) == 1);
+    for (const IR::Inst* sum : {left_sum, right_sum, join_sum}) {
+        REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
+        CHECK(sum->Arg(0) == root_load);
+    }
+}
+
 TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/UR0",
           "[ampere_direct][video_core]") {
     SECTION("BRXU on UR0 with interleaved GPR arithmetic matching destination bits") {

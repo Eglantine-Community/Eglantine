@@ -457,6 +457,8 @@ struct ComputeRequest {
     const InputsProvider* inputs{}; ///< shader log only, see InputsProvider
     /// Optional overrides of the environment (compute local/shared memory).
     VC::NvnEnvironmentOptions environment;
+    /// Keeps the program's control and code alive when work is queued.
+    std::shared_ptr<const void> program_owner;
 };
 
 struct ComputePipeline : PipelineBase {
@@ -566,6 +568,8 @@ struct PipelineCacheStats {
     u64 whole_translation_cache_evictions{};
     u64 gpl_fast_links{};      ///< GPL path: pipelines fast-linked from libraries
     u64 gpl_cached_links{};    ///< ... of which every library was compiled already
+    u64 gpl_parts_compiled{};  ///< successful Vulkan library part builds, excluding final links
+    u64 gpl_executables_linked{}; ///< successful Vulkan executable links from library parts
     u64 gpl_translations_reused{}; ///< GPL path: pipelines built from an earlier translation
     u64 gpl_whole{};           ///< GPL path: pipelines the libraries cannot express, compiled whole
     u64 gpl_optimized{};       ///< whole compiles published in place of a fast-linked pipeline
@@ -620,6 +624,9 @@ public:
     /// loader does not mean all requested keys exist: corrupt/unsupported recipes are skipped.
     [[nodiscard]] bool WaitForInitialPipelines(std::chrono::milliseconds budget);
     void PrefetchCompute(const ComputeRequest& request, u64 skip_hash);
+    /// Warms a program declared to have no texture or image slots, before the first dispatch.
+    /// An unexpected texture query declines this prefetch.
+    void PrepareComputeProgram(const StageProgram& program, std::shared_ptr<const void> owner);
     [[nodiscard]] std::shared_ptr<ComputePipeline> GetCompute(
         const ComputeRequest& request, bool* not_ready = nullptr,
         const std::function<void(u64)>& look_ahead = {});

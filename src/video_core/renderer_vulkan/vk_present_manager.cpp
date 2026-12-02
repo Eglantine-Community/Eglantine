@@ -513,10 +513,7 @@ void PresentManager::PresentThread(std::stop_token token) {
             }
             if (has_last_present_done) {
                 const double dt_ms =
-                    static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                            done_now - last_present_done)
-                                            .count()) /
-                    1000.0;
+                    std::chrono::duration<double, std::milli>(done_now - last_present_done).count();
                 present_intervals_ms.push_back(dt_ms);
             }
             last_present_done = done_now;
@@ -530,12 +527,15 @@ void PresentManager::PresentThread(std::stop_token token) {
                 const double p50 = present_intervals_ms[n * 50 / 100];
                 const double p90 = present_intervals_ms[n * 90 / 100];
                 const double dt_max = present_intervals_ms.back();
+                const auto over_50 = present_intervals_ms.end() -
+                                     std::upper_bound(present_intervals_ms.begin(),
+                                                      present_intervals_ms.end(), 50.0);
                 LOG_INFO(Render_Vulkan,
                          "PresentCadence: n={} real={} gen={} dt_p50={:.2f} dt_p10={:.2f} "
-                         "dt_p90={:.2f} dt_max={:.2f} base_ms={:.2f}",
+                         "dt_p90={:.2f} dt_max={:.2f} base_ms={:.2f} intervals={} dt_over_50={}",
                          cadence_real_count + cadence_gen_count, cadence_real_count,
                          cadence_gen_count, p50, p10, p90, dt_max,
-                         smoothed_base_period_us / 1000.0);
+                         smoothed_base_period_us / 1000.0, n, over_50);
                 present_intervals_ms.clear();
                 cadence_real_count = 0;
                 cadence_gen_count = 0;

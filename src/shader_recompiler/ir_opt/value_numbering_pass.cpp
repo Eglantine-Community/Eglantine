@@ -8,10 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "common/container/unordered_map.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/opcodes.h"
@@ -458,7 +458,7 @@ public:
             return;
         }
         BuildDominatorTree();
-        VisitDominatorSubtree(0U);
+        VisitDominatorSubtree(0U, false);
     }
 
 private:
@@ -1197,7 +1197,7 @@ private:
         return key;
     }
 
-    void VisitDominatorSubtree(size_t rpo_node) {
+    void VisitDominatorSubtree(size_t rpo_node, bool restore_scope) {
         IR::Block* const block = rpo[rpo_node];
         const size_t scope_mark = gvn_undo.size();
 
@@ -1241,17 +1241,20 @@ private:
             }
 
             if (const auto key = MakeExprKey(inst)) {
-                const auto [it, inserted] = gvn_table.emplace(*key, IR::Value{&inst});
+                const auto [it, inserted] = gvn_table.try_emplace(*key, &inst);
                 if (!inserted) {
                     inst.ReplaceUsesWith(it->second);
                     continue;
                 }
-                gvn_undo.push_back(*key);
+                // Root entries remain in scope until the pass ends.
+                if (restore_scope) {
+                    gvn_undo.push_back(*key);
+                }
             }
         }
 
         for (const size_t child : dom_children[rpo_node]) {
-            VisitDominatorSubtree(child);
+            VisitDominatorSubtree(child, true);
         }
 
         while (gvn_undo.size() > scope_mark) {
@@ -1262,10 +1265,10 @@ private:
 
     IR::Program& program;
     std::vector<IR::Block*> rpo;
-    std::unordered_map<const IR::Block*, size_t> rpo_index;
+    Common::unordered_map<const IR::Block*, size_t> rpo_index;
     std::vector<std::vector<size_t>> dom_children;
-    std::unordered_map<const IR::Inst*, KnownBits> known_bits;
-    std::unordered_map<ExprKey, IR::Value, ExprKeyHash> gvn_table;
+    Common::unordered_map<const IR::Inst*, KnownBits> known_bits;
+    Common::unordered_map<ExprKey, IR::Value, ExprKeyHash> gvn_table;
     std::vector<ExprKey> gvn_undo;
 };
 

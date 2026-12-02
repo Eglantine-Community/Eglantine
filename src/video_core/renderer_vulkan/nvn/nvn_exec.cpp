@@ -8465,13 +8465,16 @@ void Recorder::FlushAndWait() {
         .pSemaphores = &semaphore,
         .pValues = &value,
     };
-    for (;;) {
-        const VkResult result = impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 20'000'000);
-        if (result == VK_TIMEOUT) {
-            continue;
+    {
+        const Common::FrameStats::Scope stall{Common::FrameStats::Cause::ReplayGpuWait};
+        for (;;) {
+            const VkResult result = impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 20'000'000);
+            if (result == VK_TIMEOUT) {
+                continue;
+            }
+            vk::Check(result);
+            break;
         }
-        vk::Check(result);
-        break;
     }
     BeginSegment();
 }

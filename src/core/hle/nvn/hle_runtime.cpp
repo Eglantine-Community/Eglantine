@@ -758,33 +758,26 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
             waiter_count.fetch_sub(1, std::memory_order_seq_cst);
         }
     }
+    const bool acquire = std::strstr(where.function_name(), "AcquireTexture") != nullptr;
+    const u64 waited_ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                              std::chrono::steady_clock::now() - begin)
+                                              .count());
     if (Common::FrameStats::Enabled()) {
-        Common::FrameStats::AddStall(
-            std::strstr(where.function_name(), "AcquireTexture") != nullptr
-                ? Common::FrameStats::Cause::GuestAcquireWait
-                : Common::FrameStats::Cause::GuestSyncWait,
-            static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 std::chrono::steady_clock::now() - begin)
-                                 .count()));
+        using Common::FrameStats::Cause;
+        Cause cause = acquire ? Cause::GuestAcquireWait : Cause::GuestSyncWait;
+        if (std::strstr(where.function_name(), "WaitPresentDepth") != nullptr) {
+            cause = Cause::GuestPresentDepth;
+        }
+        Common::FrameStats::AddStall(cause, waited_ns);
     }
     blocking_waits.fetch_add(1, std::memory_order_relaxed);
-    blocking_wait_ns.fetch_add(
-        static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                             std::chrono::steady_clock::now() - begin)
-                             .count()),
-        std::memory_order_relaxed);
-    (std::strstr(where.function_name(), "AcquireTexture") != nullptr ? acquire_wait_ns : sync_wait_ns)
-        .fetch_add(static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                        std::chrono::steady_clock::now() - begin)
-                                        .count()),
-                   std::memory_order_relaxed);
+    blocking_wait_ns.fetch_add(waited_ns, std::memory_order_relaxed);
+    (acquire ? acquire_wait_ns : sync_wait_ns).fetch_add(waited_ns, std::memory_order_relaxed);
     if (GpuProfileOn()) {
         std::scoped_lock lock{wait_by_mutex};
         auto& row = wait_by_function[where.function_name()];
         ++row.first;
-        row.second += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                           std::chrono::steady_clock::now() - begin)
-                                           .count());
+        row.second += waited_ns;
     }
     if (!satisfied) {
         wait_timeouts.fetch_add(1, std::memory_order_relaxed);

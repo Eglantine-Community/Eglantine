@@ -11,12 +11,12 @@
 //      TranslationState (what the translation reads of the state) whose texture answers still
 //      hold (ShaderSet), else translated now (one translation per key at a time, TranslationHold);
 //   2. the four library parts (GraphicsPipelineLibraryCache): vertex input and fragment output
-//      parts per state, pre-rasterization and fragment shader parts per shader set (with the
+//      parts per state, pre-rasterization and fragment shader parts per module and layout (with the
 //      DynamicFixedState states dynamic they do not depend on cull, depth or stencil state);
 //      parts not compiled yet are compiled side by side on `part_workers`; they are the cost of a
 //      "fast link" (a shader part is a full shader compile), the link itself is cheap;
 //   3. a fast link of the parts (no link-time optimization);
-//   4. the same pipeline compiled whole on the background `optimize_workers`, published in
+//   4. if enabled, the same pipeline compiled whole on the background `optimize_workers`, published in
 //      GraphicsPipeline::optimized_handle: draws recorded from then on bind it.
 // Programs are lowered when the game creates them (PrepareProgram), not at their first draw.
 //
@@ -26,18 +26,39 @@
 // background too (QueueWarmShaderParts), so the first run-time pipeline of a known set links.
 
 #include <chrono>
+#include <cstdlib>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 
 #include <boost/container/small_vector.hpp>
 
 #include <fmt/format.h>
 
+#include "common/game_presets.h"
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 
 namespace Vulkan::Nvn {
+
+namespace {
+bool AllowLiveGplOptimization(u64 title_id, const Device& device) {
+    if (title_id != Settings::MarioKartWorldProgramId || !device.IsNvidia()) {
+        return true;
+    }
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_GPL_OPTIMIZE");
+        if (value && std::string_view{value} == "1") {
+            return true;
+        }
+        LOG_INFO(Render_Vulkan, "[nvn] Mario Kart World: keeping fast-linked graphics pipelines "
+                                "during play to avoid competing whole-pipeline builds");
+        return false;
+    }();
+    return enabled;
+}
+} // namespace
 
 bool PipelineCache::Impl::ShaderSet::QueriesMatch(const TextureOracle& oracle) const {
     for (const StageArtifact& stage : translated.stages) {
@@ -86,7 +107,7 @@ std::shared_ptr<PipelineCache::Impl::ShaderSet> PipelineCache::Impl::AddShaderSe
     const TranslationKey& key, TranslateOutput translated) {
     auto set = std::make_shared<ShaderSet>();
     set->translated = std::move(translated);
-    // GPL's pointer identity is part of its library cache keys. Never evict those sets.
+    // Keep GPL translations available to future state variants.
     if (GplEnabled()) {
         std::scoped_lock lock{translation_mutex};
         translations[key].push_back(set);
@@ -181,14 +202,7 @@ void PipelineCache::Impl::CreateShaderSetObjects(ShaderSet& set,
             if (!stage.record) {
                 continue;
             }
-            const Disk::ShaderRecord& record = *stage.record;
-            set.modules[record.stage] = device.GetLogical().CreateShaderModule({
-                .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .codeSize = record.spirv.size() * sizeof(u32),
-                .pCode = record.spirv.data(),
-            });
+            set.modules[stage.record->stage] = GetGraphicsModule(stage.record, true);
         }
         set.layout = CreateLayoutObjects(descriptors, false, push_stages);
     });
@@ -198,7 +212,7 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                                         std::shared_ptr<ShaderSet> set,
                                         const GraphicsFixedState& state,
                                         const RenderPassKey& targets) {
-    if (!optimize_workers) {
+    if (!optimize_workers || !AllowLiveGplOptimization(options.title_id, device)) {
         return;
     }
     {
@@ -228,7 +242,7 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                         .pNext = nullptr,
                         .flags = 0,
                         .stage = VkStageOf(stage),
-                        .module = *set->modules[stage],
+                        .module = *set->modules[stage]->handle,
                         .pName = "main",
                         .pSpecializationInfo = nullptr,
                     });
@@ -293,7 +307,7 @@ void PipelineCache::Impl::DeferOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                                         std::shared_ptr<ShaderSet> set,
                                         const GraphicsFixedState& state,
                                         const RenderPassKey& targets) {
-    if (!optimize_workers || !pipeline) {
+    if (!optimize_workers || !pipeline || !AllowLiveGplOptimization(options.title_id, device)) {
         return;
     }
     std::scoped_lock lock{gpl_mutex};
@@ -414,7 +428,9 @@ void PipelineCache::Impl::WarmShaderParts(
             stages[stage] = &set->translated.stages[stage];
         }
     }
-    if (AssembleGraphics(record.state, record.targets, stages, set, true)) {
+    bool warmed_parts = false;
+    AssembleGraphics(record.state, record.targets, stages, set, &warmed_parts);
+    if (warmed_parts) {
         ++stat_gpl_warmed;
     }
 }

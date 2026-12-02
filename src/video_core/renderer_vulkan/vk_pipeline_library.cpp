@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bit>
 #include <condition_variable>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <span>
@@ -318,19 +319,14 @@ void DescribeDynamicState(KeyWriter& key, const VkPipelineDynamicStateCreateInfo
     }
 }
 
-// Writes everything the driver reads from the create info of one part. The pipeline layout is
-// written as the identity of the pipeline's whole shader module set, `shaders`:
-// - the shader parts are linked without VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT, so
-//   their layouts must be identically defined (VUID-VkGraphicsPipelineCreateInfo-pLibraries-06613);
-// - both renderers' layouts have one descriptor set with the bindings of all stages, built from
-//   the translation of all of them, and those travel with the module set.
-// So the vertex part of one pipeline can only be linked with the fragment part of a pipeline
-// with the same module set, never with another fragment program.
+// The shader parts are linked without independent sets, so their layouts must be identically
+// defined (VUID-VkGraphicsPipelineCreateInfo-pLibraries-06613). Prefer the exact layout handle
+// when the shader owner retains it. Otherwise the owner identifies its shader set's layout.
 bool DescribePart(KeyWriter& key, const VkGraphicsPipelineCreateInfo& part,
-                  VkGraphicsPipelineLibraryFlagsEXT subset, const void* shaders) {
+                  VkGraphicsPipelineLibraryFlagsEXT subset, u64 layout_identity) {
     key.Add(subset);
     if (part.layout != VK_NULL_HANDLE) {
-        key.AddHandle(shaders);
+        key.AddHandle(layout_identity);
     }
     key.Add(part.flags);
     key.AddHandle(part.renderPass);
@@ -449,16 +445,17 @@ size_t GraphicsPipelineLibraryCache::KeyHash::operator()(const Key& key) const n
                                                   key.words.size() * sizeof(u32)));
 }
 
-GraphicsPipelineLibraryCache::GraphicsPipelineLibraryCache(const Device& device_)
-    : device{device_} {}
+GraphicsPipelineLibraryCache::GraphicsPipelineLibraryCache(const Device& device_,
+                                                           bool shaders_own_layout_,
+                                                           Counters* counters_)
+    : device{device_}, shaders_own_layout{shaders_own_layout_}, counters{counters_} {}
 
 GraphicsPipelineLibraryCache::~GraphicsPipelineLibraryCache() = default;
 
-vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateInfo& ci,
-                                                VkPipelineCache pipeline_cache,
-                                                const std::shared_ptr<const void>& shaders,
-                                                bool cached_parts_only,
-                                                Common::ThreadWorker* part_workers) {
+std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
+    const VkGraphicsPipelineCreateInfo& ci, VkPipelineCache pipeline_cache,
+    const std::shared_ptr<const void>& shaders, bool cached_parts_only,
+    Common::ThreadWorker* part_workers) {
     // Descriptor buffers are the only creation flag the parts can share: every part of a
     // pipeline must have it when one has (VUID-VkPipelineLibraryCreateInfoKHR-pLibraries-08096).
     // Other flags (statistics capture with renderer_debug) are left to monolithic compiles.
@@ -507,11 +504,14 @@ vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateIn
          {fragment_stage, 1}, {}, {}},
         {library_info(VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT), {}, {}, {}},
     }};
+    const u64 layout_identity =
+        shaders_own_layout ? std::bit_cast<u64>(ci.layout)
+                           : static_cast<u64>(reinterpret_cast<std::uintptr_t>(shaders.get()));
     // Every part is described before any is compiled, so a refused pipeline costs no compile.
     for (Part& part : parts) {
         part.ci = MakeLibraryPartCreateInfo(ci, part.library_info, part.stages);
         KeyWriter writer{part.key.words};
-        if (!DescribePart(writer, part.ci, part.library_info.flags, shaders.get())) {
+        if (!DescribePart(writer, part.ci, part.library_info.flags, layout_identity)) {
             return {};
         }
     }
@@ -574,18 +574,36 @@ vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateIn
         }
     }
 
+    return handles;
+}
+
+bool GraphicsPipelineLibraryCache::WarmParts(const VkGraphicsPipelineCreateInfo& ci,
+                                             VkPipelineCache pipeline_cache,
+                                             const std::shared_ptr<const void>& shaders) {
+    return GetParts(ci, pipeline_cache, shaders, false, nullptr).has_value();
+}
+
+vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateInfo& ci,
+                                                VkPipelineCache pipeline_cache,
+                                                const std::shared_ptr<const void>& shaders,
+                                                bool cached_parts_only,
+                                                Common::ThreadWorker* part_workers) {
+    const auto handles = GetParts(ci, pipeline_cache, shaders, cached_parts_only, part_workers);
+    if (!handles) {
+        return {};
+    }
     const VkPipelineLibraryCreateInfoKHR libraries_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
         .pNext = nullptr,
-        .libraryCount = static_cast<u32>(handles.size()),
-        .pLibraries = handles.data(),
+        .libraryCount = static_cast<u32>(handles->size()),
+        .pLibraries = handles->data(),
     };
     // Without a VkGraphicsPipelineLibraryCreateInfoEXT, a pipeline created from libraries holds
     // no state of its own: everything comes from the parts. Without
     // VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT, this is the fast link that
     // graphicsPipelineLibraryFastLinking promises; the optimized pipeline is a monolithic compile
     // made later (GraphicsPipeline::QueueOptimizedPipeline).
-    return device.GetLogical().CreateGraphicsPipeline(
+    auto pipeline = device.GetLogical().CreateGraphicsPipeline(
         {
             .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &libraries_info,
@@ -609,6 +627,10 @@ vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateIn
             .basePipelineIndex = 0,
         },
         pipeline_cache);
+    if (pipeline && counters != nullptr) {
+        counters->linked_pipelines.fetch_add(1, std::memory_order_relaxed);
+    }
+    return pipeline;
 }
 
 VkPipeline GraphicsPipelineLibraryCache::GetLibrary(
@@ -627,6 +649,14 @@ VkPipeline GraphicsPipelineLibraryCache::GetLibrary(
     // part wait in call_once until it is done.
     std::call_once(library->compiled, [&] {
         library->pipeline = device.GetLogical().CreateGraphicsPipeline(part_ci, pipeline_cache);
+        if (!library->pipeline) {
+            // Some drivers report VK_INCOMPLETE without returning a handle. Keep the part
+            // eligible for retry and let the caller use its usual whole-pipeline fallback.
+            throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        if (counters != nullptr) {
+            counters->compiled_parts.fetch_add(1, std::memory_order_relaxed);
+        }
         if (part_ci.layout != VK_NULL_HANDLE) {
             library->shaders = shaders;
         }

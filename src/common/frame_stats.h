@@ -40,6 +40,8 @@ enum class Cause : u32 {
     PresentAcquire,   ///< replay: AcquireFrame (waiting for a free present frame); inside present_blit
     PresentHandOver,  ///< replay: PresentFrame (swapchain acquire, blit submit, vkQueuePresent when
                       ///< not on the present thread); inside present_blit
+    GuestPresentDepth, ///< HLE: guest present blocked by the frames-in-flight limit
+    ReplayGpuWait,     ///< replay: waiting for a submitted segment to finish inside replay_exec
     Count,
 };
 
@@ -47,7 +49,7 @@ constexpr std::array<const char*, static_cast<size_t>(Cause::Count)> CauseNames{
     "guest_acquire", "guest_syncwait", "guest_pace",     "legacy_fence", "legacy_composite",
     "pipeline",      "pool_backing",   "raw_table",      "tex_upload",   "coherency",
     "held_back",     "replay_exec",    "queue_submit",   "present_blit", "present_idle",
-    "present_acquire", "present_handover",
+    "present_acquire", "present_handover", "guest_present_depth", "replay_gpu_wait",
 };
 
 namespace Detail {

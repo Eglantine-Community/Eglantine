@@ -406,12 +406,14 @@ void PipelineCache::Impl::LogCounts() const {
                  "[nvn] pipeline libraries: {} fast links ({} from parts compiled already), {} "
                  "built from earlier translations, {} compiled whole; {} optimized compiles "
                  "swapped in ({} failed, {} over 50 ms, {} ms in total, background); {} program "
-                 "stages lowered at creation; {} shader sets of the disk cache warmed",
+                 "stages lowered at creation; {} shader sets of the disk cache warmed; "
+                 "{} library parts compiled, {} executables linked",
                  stat_gpl_fast_links.load(), stat_gpl_cached_links.load(), stat_gpl_reused.load(),
                  stat_gpl_whole.load(), stat_gpl_optimized.load(),
                  stat_gpl_optimize_failed.load(), stat_gpl_optimize_slow.load(),
                  stat_gpl_optimize_ns.load() / 1'000'000, stat_prepared.load(),
-                 stat_gpl_warmed.load());
+                 stat_gpl_warmed.load(), gpl_driver_counts.compiled_parts.load(std::memory_order_relaxed),
+                 gpl_driver_counts.linked_pipelines.load(std::memory_order_relaxed));
     }
 }
 
@@ -610,7 +612,8 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
         prepare_workers.reset(new Common::ThreadWorker(prepare_threads, "NvnProgramPrepare", {},
                                                        Common::ThreadPlacement::Background));
         if (device.IsExtGraphicsPipelineLibrarySupported()) {
-            library_cache = std::make_unique<GraphicsPipelineLibraryCache>(device);
+            library_cache = std::make_unique<GraphicsPipelineLibraryCache>(
+                device, true, &gpl_driver_counts);
             gpl_dynamic_fixed = device.IsExtExtendedDynamicStateSupported() &&
                                 device.IsExtExtendedDynamicState2Supported();
             constexpr size_t optimize_threads = 1;
@@ -695,14 +698,16 @@ void PipelineCache::Impl::ClearShaders() {
     {
         std::scoped_lock lock{graphics_modules_mutex};
         graphics_modules.clear();
+        gpl_graphics_modules.clear();
         graphics_modules_fifo.clear();
         graphics_module_bytes = 0;
     }
     auto fresh_cache = device.GetLogical().CreatePipelineCache({
         .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
     });
-    auto fresh_libraries =
-        library_cache ? std::make_unique<GraphicsPipelineLibraryCache>(device) : nullptr;
+    auto fresh_libraries = library_cache ? std::make_unique<GraphicsPipelineLibraryCache>(
+                                              device, true, &gpl_driver_counts)
+                                         : nullptr;
     const auto before = Stats();
     {
         std::scoped_lock lock{pipeline_mutex};
@@ -771,6 +776,8 @@ PipelineCacheStats PipelineCache::Impl::Stats() const {
     }
     stats.gpl_fast_links = stat_gpl_fast_links;
     stats.gpl_cached_links = stat_gpl_cached_links;
+    stats.gpl_parts_compiled = gpl_driver_counts.compiled_parts.load(std::memory_order_relaxed);
+    stats.gpl_executables_linked = gpl_driver_counts.linked_pipelines.load(std::memory_order_relaxed);
     stats.gpl_translations_reused = stat_gpl_reused;
     stats.gpl_whole = stat_gpl_whole;
     stats.gpl_optimized = stat_gpl_optimized;
@@ -1958,11 +1965,40 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
     return pipeline;
 }
 
+namespace {
+
+// No draw state is available at program registration. Do not guess the answer to a query.
+class UnboundComputeOracle final : public TextureOracle {
+public:
+    TextureInfo Query(u32, const VC::NvnHandleRecord&) const override {
+        throw UncapturedTextureQuery{};
+    }
+
+    std::unique_ptr<TextureOracle> Freeze(u32) const override {
+        return std::make_unique<UnboundComputeOracle>();
+    }
+};
+
+const UnboundComputeOracle UNBOUND_COMPUTE_ORACLE;
+
+} // namespace
+
 void PipelineCache::Impl::RunAsyncCompute(AsyncComputeJob& job) {
+    SCOPE_EXIT {
+        ReleasePending(pending_compute, job.key, job.pending);
+        AsyncDone();
+    };
+    auto queued = PendingKey::PrefetchPhase::Queued;
+    if (job.speculative &&
+        !job.pending->prefetch.compare_exchange_strong(queued, PendingKey::PrefetchPhase::Running)) {
+        return; // The mandatory dispatch took over the queued work.
+    }
     std::shared_ptr<ComputePipeline> pipeline;
     if (!stopping.load()) {
         try {
             pipeline = CompileCompute(job.request, job.key, job.had_variants, job.speculative);
+        } catch (const UncapturedTextureQuery&) {
+            ++stat_prefetch_uncaptured_query;
         } catch (const std::exception& e) {
             ++stat_failures;
             NoteRow(fmt::format("pipeline: async compile failed: {}", FirstLine(e.what())));
@@ -1976,8 +2012,6 @@ void PipelineCache::Impl::RunAsyncCompute(AsyncComputeJob& job) {
             failed_compute.insert(job.key);
         }
     }
-    ReleasePending(pending_compute, job.key, job.pending);
-    AsyncDone();
 }
 
 std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
@@ -2003,9 +2037,13 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
                      !loader_queued.load(std::memory_order_acquire))) {
         return nullptr;
     }
+    const bool unbound = request.oracle == &UNBOUND_COMPUTE_ORACLE;
+    const u64 queue_limit = prefetch ? (unbound ? std::max<u64>(1, async_worker_count / 2)
+                                               : async_worker_count)
+                                    : 0;
     if (prefetch) {
         std::scoped_lock lock{async_mutex};
-        if (async_outstanding >= async_worker_count) {
+        if (async_outstanding + async_preflight >= queue_limit) {
             return nullptr;
         }
     }
@@ -2019,6 +2057,9 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
         pending.reset();
         std::scoped_lock lock{pipeline_mutex};
         if (const auto it = compute.find(key); it != compute.end()) {
+            if (unbound && !it->second.empty()) {
+                return it->second.front(); // Skip speculation when this program has a variant.
+            }
             for (const auto& candidate : it->second) {
                 if (candidate->QueriesMatch(oracle)) {
                     if (!prefetch && candidate->prefetched_unused.exchange(false)) {
@@ -2036,7 +2077,9 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
                 failed = true;
             } else {
                 claim = std::make_shared<PendingKey>();
-                claim->compute_prefetch = prefetch;
+                if (prefetch) {
+                    claim->prefetch = PendingKey::PrefetchPhase::Queued;
+                }
                 claim->outstanding = 1;
                 pending_compute.emplace(key, claim);
             }
@@ -2077,8 +2120,9 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
             return CompileCompute(request, key, had_variants, false);
         }
         auto job = std::make_shared<AsyncComputeJob>();
-        job->request.program.hash = request.program.hash;
-        if (request.program.control != nullptr && request.program.code != nullptr) {
+        job->request.program = request.program;
+        job->request.program_owner = request.program_owner;
+        if (!request.program_owner && request.program.control && request.program.code) {
             job->program.control = *request.program.control;
             job->program.code = *request.program.code;
             job->request.program.control = &job->program.control;
@@ -2092,7 +2136,9 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
         job->had_variants = had_variants;
         job->speculative = prefetch;
         job->pending = claim;
-        AsyncQueued();
+        if (!AsyncQueued(queue_limit)) {
+            return nullptr;
+        }
         try {
             async_workers->QueueWork([this, job] { RunAsyncCompute(*job); });
         } catch (...) {
@@ -2135,8 +2181,25 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
                 fmt::format("pipeline: compute lookahead failed: {}", FirstLine(error.what())));
         }
     };
-    if (pending) {
-        if (pending->compute_prefetch) {
+    std::shared_ptr<PendingKey> demand_claim;
+    SCOPE_EXIT {
+        if (demand_claim) {
+            ReleasePending(pending_compute, key, demand_claim);
+        }
+    };
+    if (pending && pending->prefetch.load() == PendingKey::PrefetchPhase::Queued) {
+        std::scoped_lock lock{pipeline_mutex};
+        const auto it = pending_compute.find(key);
+        auto queued = PendingKey::PrefetchPhase::Queued;
+        if (it != pending_compute.end() && it->second == pending &&
+            pending->prefetch.compare_exchange_strong(queued,
+                                                      PendingKey::PrefetchPhase::TakenByDemand)) {
+            ++pending->outstanding;
+            demand_claim = pending;
+        }
+    }
+    if (pending && !demand_claim) {
+        if (pending->prefetch.load() == PendingKey::PrefetchPhase::Running) {
             scan_ahead();
         }
         const auto wait_start = std::chrono::steady_clock::now();
@@ -2146,7 +2209,7 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
             return hit;
         }
     }
-    if (!had_variants) {
+    if (!had_variants && !demand_claim) {
         scan_ahead();
     }
     return CompileCompute(request, key, had_variants, false);
@@ -2158,6 +2221,7 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::CompileCompute(const Compu
                                                                      bool speculative) {
     const auto start = std::chrono::steady_clock::now();
     CompileFailureNote failure{*this, LogBaseKey(key)};
+    failure.armed &= !speculative;
     const u64 hashes[1]{request.program.hash};
     if (AnyStageRejected(hashes)) {
         return nullptr;
@@ -2172,6 +2236,7 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::CompileCompute(const Compu
     input.programs[STAGE_COMPUTE] = &request.program;
     input.oracle = request.oracle != nullptr ? request.oracle : &DEFAULT_ORACLE;
     input.environment = &request.environment;
+    input.speculative = speculative;
     input.extra_key = key.environment_flags | (u64{key.local_memory_size} << 8) |
                       (u64{key.shared_memory_size} << 40);
     TranslateOutput translated;
@@ -2247,7 +2312,7 @@ void PipelineCache::PrepareGraphics(std::span<const GraphicsRequest> requests,
 }
 
 bool PipelineCache::PreparesGraphicsBatches() const {
-    return impl->options.prepare_graphics_batches && !impl->GplEnabled();
+    return impl->options.prepare_graphics_batches;
 }
 
 std::shared_ptr<GraphicsPipeline> PipelineCache::FindReadyGraphics(const GraphicsRequest& request) {
@@ -2291,6 +2356,18 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::GetGraphics(const GraphicsReque
 
 void PipelineCache::PrefetchCompute(const ComputeRequest& request, u64 skip_hash) {
     (void)impl->GetCompute(request, nullptr, {}, skip_hash);
+}
+
+void PipelineCache::PrepareComputeProgram(const StageProgram& program,
+                                          std::shared_ptr<const void> owner) {
+    if (ShaderLog::Enabled()) {
+        return;
+    }
+    ComputeRequest request;
+    request.program = program;
+    request.program_owner = std::move(owner);
+    request.oracle = &UNBOUND_COMPUTE_ORACLE;
+    PrefetchCompute(request, 0);
 }
 
 std::shared_ptr<ComputePipeline> PipelineCache::GetCompute(

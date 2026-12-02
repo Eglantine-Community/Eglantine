@@ -56,7 +56,8 @@ They are separate from the emulated GPU's preset switches.
 
 | Variable | Effect |
 | --- | --- |
-| `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=1` | Bounded Mario Kart World list-entry lookahead for whole graphics pipelines. Disable the NVN pipeline library to test this on a GPL-capable device. Uncertain requests fall back to exact compilation at the draw. |
+| `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=1` | Bounded Mario Kart World list-entry lookahead for both whole Vulkan pipelines and graphics pipeline libraries. Uncertain requests fall back to exact compilation at the draw. |
+| `EDEN_NX2_NVN_GPL_OPTIMIZE=1` | Restores live background whole-pipeline optimization for Mario Kart World on NVIDIA. This is useful for comparing driver contention and GPU throughput. |
 | `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=1` | Allows up to two extra seconds for the initial whole-pipeline loader before publishing its cache. |
 | `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=1` | Reuses bounded, exact graphics translation data when shader inputs match. New driver pipelines can still be needed. |
 | `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=1` | Reuses a bounded set of identical Vulkan shader modules, not finished Vulkan pipelines. |
@@ -64,6 +65,17 @@ They are separate from the emulated GPU's preset switches.
 
 The CPU ASTC decoder packs pairs of LDR endpoint channels while preserving the linear and sRGB
 results. GPU decoding and unsupported HDR block behavior are unchanged.
+
+With the NVN pipeline library enabled, different graphics programs can reuse a shader library
+part when its translated shader, Vulkan layout, render pass, and part state match. The pipeline
+library counters in the log report part compiles, executable links, and links that already had
+every part available. Prewarming prepares the parts without linking an executable.
+
+Mario Kart World can prepare compute pipelines with no texture or image slots as programs are
+registered. The first dispatch uses the prepared pipeline when it is ready and still requires
+the exact pipeline before it runs.
+Mario Kart World on NVIDIA keeps fast-linked pipelines during play by default. Cached recipes can
+still load whole pipelines at startup. First-use builds on a cold cache can still miss a frame.
 
 Use fresh per-run directories for native Ampere NVN recipe v19 and any optional driver
 cache; do not rename old v18 files to seed these trials. See the source documentation in
@@ -73,5 +85,9 @@ deadline. These switches do not turn average FPS into a frame pacing guarantee.
 ## Safe benchmarking
 
 For a useful comparison, use the same game version, save point, scene, emulator build, driver, resolution, and power mode. Let initial shader compilation finish, then repeat the same route or scene several times. Compare frame times and consistency, not just a brief FPS reading. Record the setting changed and whether the shader/pipeline caches were warm; avoid comparing a cold run against a warm one.
+
+Set `EDEN_NX2_FRAME_STATS=1` to log Switch 2 guest frame times and stall counters. Use a writable CSV path as the value to record each interval. On the Vulkan NVN path, `guest_present_depth` measures time spent enforcing the frames-in-flight limit, and `replay_gpu_wait` measures replay waiting for a submitted segment. Waits may overlap across threads, and `replay_gpu_wait` contributes to `replay_exec`.
+
+The Vulkan `PresentCadence` log reports `dt_over_50`, the exact count of host-present gaps above 50 ms in each logged window. `python tools/nx2/check_pacing.py cadence eden_log.txt` checks those windows. For developers, `python tools/nx2/run_paced.py <tests-executable> <baseline-pixels> <output-directory>` runs the 50 ms gate on a headless Vulkan render fixture. Generate the reference from a known-good build by setting `HLA64_TEST_IMAGE_OUTPUT` to a file path and running its tests executable with `[nvn-64-render]`. The fixture uses synthetic guest work and checks all rendered pixels against that reference.
 
 Stop testing if the GPU driver resets, the emulator repeatedly crashes, or the device overheats. Restore the last known-good setting, update to the latest release and GPU driver, and consult [GPU troubleshooting](./GpuTroubleshooting.mdx) and [Graphics](./Graphics.mdx). When reporting a problem, include your GPU and driver version, emulator build, game, affected setting, steps to reproduce, and logs; see [Troubleshooting](./Troubleshoot.mdx).

@@ -41,6 +41,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/nvn/nvn_counters.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -1878,6 +1879,33 @@ std::array<Inst, 12> SampleTextureRedProgram() {
 }
 
 } // namespace
+
+TEST_CASE("Compute registration prewarm declines a shader needing a live texture",
+          "[nvn][compute-prewarm]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Vulkan::Nvn::PipelineCache cache{*vulkan->device, {.prefetch_graphics = true}};
+    const auto program = std::make_shared<const VC::ProgramDesc>(
+        MakeProgram(400, SampleTextureRedProgram(), {.storage = 1, .textures = 1}));
+    const auto& control = program->control[5];
+    const auto& code = program->code[5];
+    const Vulkan::Nvn::StageProgram stage{
+        Vulkan::Nvn::HashProgramStage(control, code), &control, &code};
+
+    cache.PrepareComputeProgram(stage, program);
+    cache.Flush();
+    CHECK(cache.Stats().prefetch_queued == 1);
+    CHECK(cache.Stats().prefetch_uncaptured_query == 1);
+    CHECK(cache.Stats().compiled_at_runtime == 0);
+
+    const auto pipeline = cache.GetCompute({.program = stage});
+    REQUIRE(pipeline);
+    CHECK_FALSE(pipeline->queries.empty());
+    CHECK(cache.Stats().prefetch_used == 0);
+    CHECK(cache.Stats().compiled_at_runtime == 1);
+}
 
 TEST_CASE("NVN compute: an image written as a storage image is sampled in GENERAL, ordered by the "
           "game's barrier",
@@ -5564,21 +5592,34 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
           "[nvn][nvn-64-render]") {
     struct SavedGraphicsSettings {
         Settings::ExtendedDynamicState dynamic = Settings::values.dyna_state.GetValue();
+        Settings::GraphicsPath path = Settings::values.graphics_path.GetValue();
+        bool switch2 = Settings::CurrentProgramIsSwitch2();
         bool gpl = Settings::values.nvn_pipeline_library.GetValue();
         bool sync_diet = Settings::values.nvn_sync_diet.GetValue();
         ~SavedGraphicsSettings() {
             Settings::values.dyna_state.SetValue(dynamic);
+            Settings::values.graphics_path.SetValue(path);
+            Settings::SetCurrentProgramIsSwitch2(switch2);
             Settings::values.nvn_pipeline_library.SetValue(gpl);
             Settings::values.nvn_sync_diet.SetValue(sync_diet);
         }
     } saved;
-    // Distinct whole-pipeline keys and the fallback render-pass dependencies.
+    const char* gpl_option = std::getenv("HLA64_TEST_GPL");
+    const bool gpl = gpl_option && std::string_view{gpl_option} == "1";
+    // Distinct pipeline keys and the fallback render-pass dependencies.
     Settings::values.dyna_state.SetValue(Settings::ExtendedDynamicState::Disabled);
-    Settings::values.nvn_pipeline_library.SetValue(false);
+    Settings::values.nvn_pipeline_library.SetValue(gpl);
     Settings::values.nvn_sync_diet.SetValue(false);
+    if (gpl) {
+        Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
+        Settings::SetCurrentProgramIsSwitch2(true);
+    }
     const auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no compatible Vulkan device");
+    }
+    if (gpl && !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no fast graphics pipeline library support");
     }
     const char* scanner_option = std::getenv("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
     const bool scanner = scanner_option && std::string_view{scanner_option} == "1";
@@ -5623,6 +5664,12 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
 
     u64 seq = 0;
     std::set<u64> hashes;
+    using FrameClock = std::chrono::steady_clock;
+    constexpr auto guest_work = std::chrono::milliseconds{30};
+    constexpr auto target_period = std::chrono::microseconds{33'333};
+    const char* cadence_path = std::getenv("HLA64_TEST_PACE_OUTPUT");
+    std::array<std::chrono::microseconds::rep, 64> intervals{};
+    auto previous_frame = FrameClock::now();
     constexpr std::array factors{1u,2u,5u,6u};
     for (u32 i = 0; i < 64; ++i) {
         std::vector<u64> list;
@@ -5648,12 +5695,13 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         clear.color[2]=0.75f;
         clear.color[3]=1.0f;
         Push(list,VC::Op::ClearColor,clear);
-        const VC::ViewportRect viewport{0,0,16,16};
-        Push(list,VC::Op::SetViewports,VC::SetViewportsPayload{.first=0,.count=1},
-             {reinterpret_cast<const u8*>(&viewport),sizeof(viewport)});
         std::vector<u64> prefix;
         PushEnd(list);
         prefix = std::exchange(list, {});
+        // Dynamic viewport commands do not hide the graphics key from preparation.
+        const VC::ViewportRect viewport{0,0,16,16};
+        Push(list,VC::Op::SetViewports,VC::SetViewportsPayload{.first=0,.count=1},
+             {reinterpret_cast<const u8*>(&viewport),sizeof(viewport)});
         Push(list,VC::Op::BindProgram,
              VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM,.stages = 1});
         Push(list,VC::Op::BindProgram,
@@ -5674,11 +5722,21 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         auto submission = MakeSubmission(++seq, std::move(list),
                                          {VERTEX_PROGRAM, fragment_id, 10, 1, 2});
         submission.lists.insert(submission.lists.begin(), std::move(prefix));
+        if (cadence_path) {
+            // Reserve a fixed guest-work budget before the required replay submission.
+            std::this_thread::sleep_until(previous_frame + guest_work);
+        }
         context.Submit(std::move(submission));
         REQUIRE(context.Wait(seq,5s));
         const auto hash=Common::CityHash64(reinterpret_cast<const char*>(data+i*1024),1024);
         hashes.insert(hash);
         std::printf("hla64_render,%u,%016llx\n",i,static_cast<unsigned long long>(hash));
+        if (cadence_path) {
+            std::this_thread::sleep_until(previous_frame + target_period);
+            const auto now = FrameClock::now();
+            intervals[i] = std::chrono::ceil<std::chrono::microseconds>(now - previous_frame).count();
+            previous_frame = now;
+        }
     }
     CHECK(context.Stats().ops_failed==0);
     CHECK(context.Stats().ops_unsupported==0);
@@ -5686,6 +5744,14 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     if (const char* capture = std::getenv("HLA64_TEST_IMAGE_OUTPUT")) {
         std::ofstream file(capture, std::ios::binary);
         file.write(reinterpret_cast<const char*>(data), 64 * 1024);
+        REQUIRE(file.good());
+    }
+    if (cadence_path) {
+        std::ofstream file(cadence_path);
+        file << "frame,interval_us\n";
+        for (size_t i = 0; i < intervals.size(); ++i) {
+            file << i << ',' << intervals[i] << '\n';
+        }
         REQUIRE(file.good());
     }
     const std::string expected =

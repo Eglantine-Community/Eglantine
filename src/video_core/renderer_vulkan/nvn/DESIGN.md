@@ -2056,9 +2056,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     the same stage hashes and `TranslationState` share one `ShaderSet` (translated stages, their
     `VkShaderModule`s, the layout the shader parts are compiled with) as long as the oracle still
     gives its texture answers; others translate (and are a new set).
-  - **Parts** (`GraphicsPipelineLibraryCache`, shared with the legacy renderer; the owner pointer
-    of a set stands for its layout): vertex input and fragment output parts are keyed by their state,
-    pre-rasterization and fragment shader parts by set + render pass + their state. The vertex
+  - **Parts** (`GraphicsPipelineLibraryCache`, shared with the legacy renderer): vertex input and
+    fragment output parts are keyed by their state. NVN pre-rasterization and fragment shader
+    parts are keyed by exact shader-module handles, pipeline-layout handle, render pass, and part
+    state. NVN interns byte-identical SPIR-V modules across translation sets and retains their
+    handles and layouts for the lifetime of the library cache. The vertex
     input part always has vertex input and input assembly state: a mesh pipeline has none, and a
     part cannot know it is one (VUID-VkGraphicsPipelineCreateInfo-pStages-02097), so it gets an
     empty vertex input and a triangle list (`MakeLibraryPartCreateInfo`); the NVIDIA driver 621.01
@@ -2091,12 +2093,14 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     compiles them whole, the optimized compiles fill `nvn_pipelines.vkcache`. After the preload,
     `QueueWarmShaderParts` compiles the library parts of the newest cached shader sets (one
     record per set, at most `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers;
-    the loading screen does not wait): the sets are made from the cached stages (`FindShaderSetOf`
+    the loading screen does not wait). Prewarming saves the parts without linking an executable.
+    The sets are made from the cached stages (`FindShaderSetOf`
     dedupes against run-time sets by shader record ids), so the first run-time pipeline of a known
     set finds it (`gpl_translations_reused`) and links without compiling shaders. A failed key is
     remembered (`failed_graphics`) and not built again per draw. Counts:
     `[nvn] pipeline libraries: N fast links (M from parts compiled already), ... optimized compiles
-    swapped in (... over 50 ms, ... background)`; per pipeline `[nvn] pipeline compile: ... graphics
+    swapped in (... over 50 ms, ... background); ... library parts compiled, ... executables
+    linked`; per pipeline `[nvn] pipeline compile: ... graphics
     fast-linked|graphics whole (gpl)` (the "slow pipeline compile" warning is a replay-thread stall
     unless the compile ran on an async worker).
 - Provoking vertex: NVN's is the last vertex (the SDK's initial GPU state sets `SET_PROVOKING_VERTEX`
@@ -2590,7 +2594,8 @@ The native Ampere renderer keeps the upstream layout signature and descriptor up
 graphics pipeline counts. Layout ownership belongs to each pipeline while it is live.
 
 - `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=1` enables bounded MKW list-entry preparation
-  for whole (non-GPL) graphics pipelines. It stops at replay-sensitive operations. The
+  for whole Vulkan pipelines and graphics pipeline libraries. The scan can cross lists
+  in the same submission and stops at replay-sensitive operations. The
   scan gets up to 350 µs at a time and 2 ms per submission, both cooperative limits.
   Array and oracle captures are bounded, and the shared admission cap includes active
   captures as well as queued jobs. No whole UBO is copied. If dynamic vertex key
