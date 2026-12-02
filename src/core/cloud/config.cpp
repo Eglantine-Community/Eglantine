@@ -21,6 +21,42 @@ using Json = nlohmann::json;
 namespace {
 constexpr s64 FormatVersion = 1;
 
+Json ProviderToJson(const ProviderConfig& provider) {
+    return Json{
+        {"kind", ToString(provider.kind)},
+        {"name", provider.name},
+        {"url", provider.url},
+        {"port", provider.port},
+        {"path", provider.path},
+        {"auth", ToString(provider.auth)},
+        {"username", provider.username},
+        {"password", provider.password},
+        {"domain", provider.domain},
+        {"private_key", provider.private_key},
+        {"key_passphrase", provider.key_passphrase},
+        {"allow_insecure", provider.allow_insecure},
+    };
+}
+
+ProviderConfig ProviderFromJson(const Json& json) {
+    ProviderConfig provider{};
+    provider.kind = ParseProviderKind(json.value("kind", std::string{"folder"}))
+                        .value_or(ProviderKind::Folder);
+    provider.name = json.value("name", std::string{});
+    provider.url = json.value("url", std::string{});
+    provider.port = static_cast<u16>(json.value("port", 0U));
+    provider.path = json.value("path", std::string{});
+    provider.auth = ParseProviderAuth(json.value("auth", std::string{"password"}))
+                        .value_or(ProviderAuth::Password);
+    provider.username = json.value("username", std::string{});
+    provider.password = json.value("password", std::string{});
+    provider.domain = json.value("domain", std::string{});
+    provider.private_key = json.value("private_key", std::string{});
+    provider.key_passphrase = json.value("key_passphrase", std::string{});
+    provider.allow_insecure = json.value("allow_insecure", false);
+    return provider;
+}
+
 bool IsSafeId(std::string_view id) {
     if (id.empty() || id.size() > 64) {
         return false;
@@ -84,21 +120,7 @@ CloudConfig LoadCloudConfig(const fs::path& path) {
 
         const auto provider = item.find("provider");
         if (provider != item.end() && provider->is_object()) {
-            link.provider.kind = ParseProviderKind(provider->value("kind", std::string{"folder"}))
-                                     .value_or(ProviderKind::Folder);
-            link.provider.name = provider->value("name", std::string{});
-            link.provider.url = provider->value("url", std::string{});
-            link.provider.port = static_cast<u16>(provider->value("port", 0U));
-            link.provider.path = provider->value("path", std::string{});
-            link.provider.auth =
-                ParseProviderAuth(provider->value("auth", std::string{"password"}))
-                    .value_or(ProviderAuth::Password);
-            link.provider.username = provider->value("username", std::string{});
-            link.provider.password = provider->value("password", std::string{});
-            link.provider.domain = provider->value("domain", std::string{});
-            link.provider.private_key = provider->value("private_key", std::string{});
-            link.provider.key_passphrase = provider->value("key_passphrase", std::string{});
-            link.provider.allow_insecure = provider->value("allow_insecure", false);
+            link.provider = ProviderFromJson(*provider);
         } else {
             // Older links only kept a folder.
             link.provider.kind = ProviderKind::Folder;
@@ -114,33 +136,47 @@ CloudConfig LoadCloudConfig(const fs::path& path) {
         }
         config.profiles.push_back(std::move(link));
     }
+
+    const auto backups = parsed.find("backups");
+    if (backups != parsed.end() && backups->is_array()) {
+        for (const Json& item : *backups) {
+            if (!item.is_object()) {
+                continue;
+            }
+            CloudBackup backup{};
+            backup.id = item.value("id", std::string{});
+            backup.name = item.value("name", std::string{});
+            if (!IsSafeId(backup.id)) {
+                continue;
+            }
+            if (const auto provider = item.find("provider"); provider != item.end()) {
+                backup.provider = ProviderFromJson(*provider);
+            }
+            config.backups.push_back(std::move(backup));
+        }
+    }
     return config;
 }
 
 bool SaveCloudConfig(const fs::path& path, const CloudConfig& config) {
     Json profiles = Json::array();
     for (const CloudProfileLink& link : config.profiles) {
-        const Json provider{
-            {"kind", ToString(link.provider.kind)},
-            {"name", link.provider.name},
-            {"url", link.provider.url},
-            {"port", link.provider.port},
-            {"path", link.provider.path},
-            {"auth", ToString(link.provider.auth)},
-            {"username", link.provider.username},
-            {"password", link.provider.password},
-            {"domain", link.provider.domain},
-            {"private_key", link.provider.private_key},
-            {"key_passphrase", link.provider.key_passphrase},
-            {"allow_insecure", link.provider.allow_insecure},
-        };
         profiles.push_back(Json{
             {"profile_id", link.profile_id},
             {"name", link.name},
             {"root", PathToUtf8(link.root)},
             {"account_uuid", link.account_uuid},
             {"shared", link.shared},
-            {"provider", provider},
+            {"provider", ProviderToJson(link.provider)},
+        });
+    }
+
+    Json backups = Json::array();
+    for (const CloudBackup& backup : config.backups) {
+        backups.push_back(Json{
+            {"id", backup.id},
+            {"name", backup.name},
+            {"provider", ProviderToJson(backup.provider)},
         });
     }
 
@@ -148,6 +184,7 @@ bool SaveCloudConfig(const fs::path& path, const CloudConfig& config) {
         {"format_version", FormatVersion},
         {"device_id", config.device_id},
         {"profiles", profiles},
+        {"backups", backups},
     };
     const std::string text = json.dump(2);
     return WriteLocalFileAtomically(

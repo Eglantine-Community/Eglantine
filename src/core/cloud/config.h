@@ -27,10 +27,18 @@ struct CloudProfileLink {
     ProviderConfig provider{};
 };
 
+/// A plain backup location: this PC's own saves, no shared profile and no lock.
+struct CloudBackup {
+    std::string id{};
+    std::string name{};
+    ProviderConfig provider{};
+};
+
 struct CloudConfig {
     /// Made once per install; the lock uses it, never the nickname.
     std::string device_id{};
     std::vector<CloudProfileLink> profiles{};
+    std::vector<CloudBackup> backups{};
 };
 
 /// 32 random lowercase hex digits.

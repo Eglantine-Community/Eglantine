@@ -200,6 +200,47 @@ Status Manager::AddProviderLink(const ProviderConfig& provider, std::string_view
     return Status::Ok();
 }
 
+Status Manager::AddBackup(const ProviderConfig& provider, std::string_view name,
+                          CloudBackup& out) {
+    for (const CloudBackup& backup : config.backups) {
+        if (backup.provider.kind == provider.kind && backup.provider.url == provider.url &&
+            backup.provider.path == provider.path) {
+            return Status::Fail(Error::PreconditionFailed, "that location is already added");
+        }
+    }
+
+    CloudBackup backup{};
+    backup.id = NewId();
+    backup.name = name.empty() ? provider.name : std::string{name};
+    backup.provider = provider;
+
+    config.backups.push_back(backup);
+    if (const Status saved = Save(); !saved) {
+        config.backups.pop_back();
+        return saved;
+    }
+
+    out = std::move(backup);
+    return Status::Ok();
+}
+
+Status Manager::RemoveBackup(std::string_view id) {
+    const auto it = std::ranges::find(config.backups, id, &CloudBackup::id);
+    if (it == config.backups.end()) {
+        return Status::Fail(Error::NotFound, "no such backup");
+    }
+    config.backups.erase(it);
+    return Save();
+}
+
+std::optional<CloudBackup> Manager::FindBackup(std::string_view id) const {
+    const auto it = std::ranges::find(config.backups, id, &CloudBackup::id);
+    if (it == config.backups.end()) {
+        return std::nullopt;
+    }
+    return *it;
+}
+
 Status Manager::RemoveProfile(std::string_view profile_id) {
     const auto it = std::ranges::find(config.profiles, profile_id, &CloudProfileLink::profile_id);
     if (it == config.profiles.end()) {

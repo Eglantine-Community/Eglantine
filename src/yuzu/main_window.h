@@ -90,6 +90,7 @@ enum class SystemResultStatus : u32;
 } // namespace Core
 
 namespace Core::Cloud {
+class Host;
 class Lock;
 struct OpenedHost;
 } // namespace Core::Cloud
@@ -404,6 +405,10 @@ private slots:
     void CloudHeartbeat();
     void ReleaseCloudLock();
     bool SyncCloudBeforeLaunch();
+    std::vector<u64> CloudTitlesWithState(const std::filesystem::path& state_dir);
+    bool SyncCloudTitles(Core::Cloud::Host& host, const std::string& source_id,
+                         const std::string& device_id, const std::vector<u64>& titles,
+                         const Common::UUID& user, bool closing, QStringList& failures);
     void SyncCloudAfterStop();
     void OnConfigureProfiles();
     void OnConfigureTas();

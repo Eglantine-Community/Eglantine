@@ -274,6 +274,41 @@ TEST_CASE("A network provider is linked before its backend exists", "[cloud][pro
     CHECK(manager.Config().profiles.size() == 2);
 }
 
+TEST_CASE("Backup locations survive a save and reload", "[cloud][profiles]") {
+    const TempDirectory directory;
+    const fs::path config_path = ConfigPath(directory);
+
+    Manager manager{config_path};
+    REQUIRE(manager.Load());
+
+    ProviderConfig config{};
+    config.kind = ProviderKind::Webdav;
+    config.name = "Nextcloud";
+    config.url = "https://cloud.example.com/remote.php/dav/files/me";
+
+    CloudBackup backup{};
+    const Status added = manager.AddBackup(config, "My saves", backup);
+    INFO(added.message);
+    REQUIRE(added);
+    CHECK(backup.id.size() == 32);
+    CHECK(manager.Backups().size() == 1);
+
+    CloudBackup again{};
+    CHECK(manager.AddBackup(config, "My saves", again).error == Error::PreconditionFailed);
+
+    Manager reloaded{config_path};
+    REQUIRE(reloaded.Load());
+    REQUIRE(reloaded.Backups().size() == 1);
+    CHECK(reloaded.Backups()[0].provider.kind == ProviderKind::Webdav);
+    CHECK(reloaded.Backups()[0].provider.url == config.url);
+    CHECK(reloaded.Backups()[0].name == "My saves");
+
+    CHECK(reloaded.FindBackup(backup.id).has_value());
+    REQUIRE(reloaded.RemoveBackup(backup.id));
+    CHECK(reloaded.Backups().empty());
+    CHECK(reloaded.RemoveBackup(backup.id).error == Error::NotFound);
+}
+
 TEST_CASE("A link without provider settings is a folder", "[cloud][profiles]") {
     const TempDirectory directory;
     const fs::path config_path = ConfigPath(directory);

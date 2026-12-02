@@ -52,6 +52,19 @@ Delete the user in the same Profiles page. The account and its link are removed 
 folder and the saves inside it are left untouched, so it can be re-added later or used by anyone
 else.
 
+## Regular backups
+
+**Emulation → Configure → General → Cloud** holds plain backup locations: the same providers and
+login screens as shared profiles, but with no profile on the host, no lock, and nobody else playing
+from them. Each location is an independent copy.
+
+- When a game closes, the saves it used are uploaded to every backup location.
+- Before a game starts, the saves this profile backed up before are compared and downloaded when
+  the cloud copy is newer.
+- Conflicting changes ask keep local / keep cloud / keep both, and the local save is copied into
+  `<config>/cloud/conflicts/` before a cloud copy replaces it.
+- Only the Switch account chosen at launch is backed up.
+
 ## Providers
 
 The cloud tab starts with a provider list. The connection settings are kept on this PC, in

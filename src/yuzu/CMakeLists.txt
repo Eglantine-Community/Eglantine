@@ -43,8 +43,12 @@ add_executable(yuzu
     configuration/configuration_shared.cpp
     configuration/configuration_shared.h
     configuration/configure.ui
+    configuration/cloud_backup_dialog.cpp
+    configuration/cloud_backup_dialog.h
     configuration/cloud_provider_form.cpp
     configuration/cloud_provider_form.h
+    configuration/configure_cloud.cpp
+    configuration/configure_cloud.h
     configuration/configure_applets.cpp
     configuration/configure_applets.h
     configuration/configure_applets.ui
