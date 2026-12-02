@@ -1377,17 +1377,63 @@ if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITE
     target_link_libraries(core PRIVATE dynarmic::dynarmic)
 endif()
 
-# SFTP needs libssh2; without it the provider reports that the build has no SFTP support.
-find_package(PkgConfig QUIET)
-if (PkgConfig_FOUND)
-    pkg_check_modules(LIBSSH2 QUIET libssh2)
+# SFTP uses libssh2. Prefer whatever the system has (pkg-config on Linux and MSYS2, a CMake
+# config elsewhere) and build it through CPM where no package manager provides it, so the provider
+# works in every build type instead of only the ones with a libssh2 package.
+option(EGLANTINE_BUNDLED_LIBSSH2 "Build libssh2 from source instead of using a system copy" OFF)
+
+if (NOT EGLANTINE_BUNDLED_LIBSSH2)
+    find_package(PkgConfig QUIET)
+    if (PkgConfig_FOUND)
+        pkg_check_modules(LIBSSH2 QUIET libssh2)
+    endif()
+    if (NOT LIBSSH2_FOUND)
+        find_package(Libssh2 CONFIG QUIET)
+    endif()
 endif()
+
+set(EGLANTINE_LIBSSH2_TARGET "")
 if (LIBSSH2_FOUND)
-    target_sources(core PRIVATE cloud/sftp_host.cpp)
     target_include_directories(core PRIVATE ${LIBSSH2_INCLUDE_DIRS})
+    target_link_directories(core PRIVATE ${LIBSSH2_LIBRARY_DIRS})
     target_link_libraries(core PRIVATE ${LIBSSH2_LIBRARIES})
+    set(EGLANTINE_LIBSSH2_TARGET ${LIBSSH2_LIBRARIES})
+elseif (TARGET Libssh2::Libssh2)
+    set(EGLANTINE_LIBSSH2_TARGET Libssh2::Libssh2)
+elseif (TARGET libssh2::libssh2)
+    set(EGLANTINE_LIBSSH2_TARGET libssh2::libssh2)
+elseif (TARGET libssh2)
+    set(EGLANTINE_LIBSSH2_TARGET libssh2)
+endif()
+
+if (NOT EGLANTINE_LIBSSH2_TARGET)
+    # No package manager copy: build it from source so every build type can enable SFTP.
+    include(FetchContent)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(ENABLE_ZLIB_COMPRESSION OFF CACHE BOOL "" FORCE)
+    set(CRYPTO_BACKEND OpenSSL CACHE STRING "" FORCE)
+    FetchContent_Declare(libssh2
+        GIT_REPOSITORY https://github.com/libssh2/libssh2.git
+        GIT_TAG libssh2-1.11.1
+        GIT_SHALLOW TRUE
+        EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(libssh2)
+    if (TARGET libssh2::libssh2)
+        set(EGLANTINE_LIBSSH2_TARGET libssh2::libssh2)
+    elseif (TARGET libssh2)
+        set(EGLANTINE_LIBSSH2_TARGET libssh2)
+    else()
+        message(FATAL_ERROR "libssh2 was fetched but produced no target to link")
+    endif()
+endif()
+
+if (EGLANTINE_LIBSSH2_TARGET)
+    target_sources(core PRIVATE cloud/sftp_host.cpp)
+    if (NOT LIBSSH2_FOUND)
+        target_link_libraries(core PRIVATE ${EGLANTINE_LIBSSH2_TARGET})
+    endif()
     target_compile_definitions(core PRIVATE HAS_LIBSSH2=1)
-    message(STATUS "Enabling SFTP provider (libssh2 ${LIBSSH2_VERSION})")
+    message(STATUS "Enabling SFTP provider")
 else()
     message(STATUS "SFTP provider disabled: libssh2 not found")
 endif()

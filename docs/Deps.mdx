@@ -71,6 +71,9 @@ Dependencies are declared in [`cpmfile.json`](https://github.com/Eglantine-Commu
 | [xbyak](https://github.com/herumi/xbyak) | x86/x86_64 |
 | [oaknut](https://github.com/merryhime/oaknut) | 2.0.1+; aarch64 or `DYNARMIC_TESTS` |
 | [biscuit](https://github.com/lioncash/biscuit) | riscv64 |
+| [libssh2](https://libssh2.org/) | SFTP cloud profiles; the system copy is used when pkg-config or a CMake package has it, otherwise it is fetched and built by the configure step |
+
+SFTP cloud saves need libssh2. Linux and MSYS2 usually provide it (`libssh2`, `libssh2-devel`, `libssh2:p`); when no package manager has it, the build fetches libssh2 1.11.1 itself, which needs git and network access at configure time. `-DEGLANTINE_BUNDLED_LIBSSH2=ON` forces the fetched copy.
 
 ## Commands
 
