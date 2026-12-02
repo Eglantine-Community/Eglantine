@@ -220,11 +220,13 @@ private:
 // ---- Host objects ---------------------------------------------------------------------------------
 
 /// State of objects the sink knows (pools, textures, samplers, programs): they are destroyed in the
-/// sink only after the game finalized them, no recorded list references them and every submission
-/// made before the finalize completed.
+/// sink only after the game finalized them, no recorded list or descriptor pool slot references
+/// them, and every submission made before the finalize or unregistration completed.
 struct SinkObject : Object {
     std::atomic<u32> list_refs{0};
+    std::atomic<u32> pool_refs{0};
     bool finalized = false;
+    bool in_retire_list = false;
     u64 destroy_after = 0;
 };
 
@@ -308,16 +310,15 @@ struct List {
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
     std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
-    std::vector<size_t> uniform_offsets; ///< uniform binding headers in word order
     size_t record_end{}; ///< word index of the end marker
-    bool has_calls{}; ///< includes both guest and synthetic CallList handles
+    bool has_calls{}; ///< includes non-synthetic callees
 };
 
 /// Host memory a list takes.
 [[nodiscard]] inline u64 ListBytes(const List& list) {
     return sizeof(List) + list.words.size() * sizeof(u64) + list.refs.size() * sizeof(u64) +
            list.actions.size() * sizeof(Action) + list.callees.size() * sizeof(u64) +
-           (list.expansion_offsets.size() + list.uniform_offsets.size()) * sizeof(size_t);
+           list.expansion_offsets.size() * sizeof(size_t);
 }
 
 struct ListEntry {
@@ -354,11 +355,28 @@ struct CommandBufferObject : Object {
 class DescriptorTable {
 public:
     u32 Allocate(u32 count);
-    /// Releases the range and clears its entries.
-    void Release(u32 base);
-    void Set(u32 base, u32 id, u64 serial);
-    /// Replaces every pool registration of an object serial after its address is reinitialized.
-    void ReplaceSerial(u64 old_serial, u64 new_serial);
+    /// Releases the range, clears its entries, and returns the non-zero serials cleared.
+    [[nodiscard]] std::vector<u64> Release(u32 base);
+    /// Writes `serial` at `base + id`, returning true if the slot changed (`previous` receives the
+    /// prior value).
+    bool Set(u32 base, u32 id, u64 serial, u64& previous);
+    /// Replaces every pool registration of an object serial after its address is reinitialized and
+    /// returns how many slots changed.
+    u32 ReplaceSerial(u64 old_serial, u64 new_serial);
+    /// Clears every non-zero entry matching `predicate` and returns the removed serials.
+    template <typename Predicate>
+    [[nodiscard]] std::vector<u64> ClearIf(Predicate&& predicate) {
+        std::lock_guard lock{mutex};
+        std::vector<u64> removed;
+        for (u64& entry : entries) {
+            if (entry != 0 && predicate(entry)) {
+                removed.push_back(entry);
+                entry = 0;
+                dirty = true;
+            }
+        }
+        return removed;
+    }
     /// Entries up to the last non-empty one.
     [[nodiscard]] IdSnapshot Snapshot();
 
@@ -482,7 +500,6 @@ struct Recorder::Impl {
     UniformSnapshotPools snapshot_pools;
     UniformSnapshotCpuPages snapshot_cpu;
     UniformSnapshotScratch snapshot_scratch;
-    std::vector<std::vector<size_t>> submit_uniform_offsets; ///< reused under sink_mutex
     UniformSnapshotTotals snapshot_totals;
     u64 snapshot_submissions = 0;
     u64 snapshot_ns = 0;
@@ -490,12 +507,12 @@ struct Recorder::Impl {
     u64 expand_submit_count = 0;
     std::chrono::steady_clock::time_point snapshot_log_time{};
     /// Requires sink_mutex: the submission's uniform snapshot, when the switch is on.
-    void CaptureUniformsLocked(Submission& submission,
-                               std::span<const std::vector<size_t>> uniform_offsets);
+    void CaptureUniformsLocked(Submission& submission);
 
     // Object retirement
     std::mutex retire_mutex;
     std::vector<u64> retire_list;
+    std::atomic<u32> retire_pending{0};
     /// Textures whose guest object was initialized again while they were alive (under
     /// retire_mutex). Nothing finalizes them, so they are never destroyed; the ones finalized
     /// through a copy of the object, or gone, are pruned.
@@ -552,6 +569,10 @@ struct Recorder::Impl {
 
     // ---- retirement ---------------------------------------------------------------------------
     [[nodiscard]] SinkObject* StateOf(u64 serial);
+    [[nodiscard]] SinkObject* PoolRefOwner(u64 serial);
+    void AddPoolRef(u64 serial, u32 count = 1);
+    bool ReleasePoolRef(u64 serial, u32 count = 1);
+    bool ReleasePoolRefs(const std::vector<u64>& serials);
     void MarkFinalized(u64 serial);
     void ReleaseRefs(const std::vector<u64>& refs);
     void RunRetire();
@@ -565,15 +586,12 @@ struct Recorder::Impl {
     u64 AnonymousSamplerSerial(const SamplerDesc& desc);
 
     // ---- submission -----------------------------------------------------------------------------
-    [[nodiscard]] static bool UseIndexedSubmit();
     [[nodiscard]] const List* FindListLocked(u64 handle, u64 presents);
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                      std::vector<u64>& refs, u32 depth, u64 presents,
-                      std::vector<size_t>* uniform_offsets);
+                      std::vector<u64>& refs, u32 depth, u64 presents);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
-                           std::vector<Action>&& actions, std::vector<u64>&& refs,
-                           std::span<const std::vector<size_t>> uniform_offsets = {});
+                           std::vector<Action>&& actions, std::vector<u64>&& refs);
     u64 SubmitInternal(QueueObject& queue, std::vector<u64>&& list_words,
                        std::vector<Action>&& actions, std::vector<u64>&& refs);
     void OnComplete(u64 seq);

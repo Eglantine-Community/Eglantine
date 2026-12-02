@@ -26,7 +26,6 @@
 #include <ranges>
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/unbacked_image_policy.h"
-#include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -507,11 +506,6 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
         );
     }
 
-#ifdef VK_EXT_device_address_binding_report
-    if (DeviceAddressBindingTraceEnabled()) {
-        RecordDeviceAddressImage(handle, ci, AllocationKindName(kind));
-    }
-#endif
     return vk::Image(handle, ci.usage, *device.GetLogical(), allocator, allocation,
                         device.GetDispatchLoader());
 }
@@ -530,11 +524,6 @@ vk::Image MemoryAllocator::CreateUnbackedImage(const VkImageCreateInfo &ci, bool
                                                  &sparse) != VK_SUCCESS) {
         return vk::Image{};
     }
-#ifdef VK_EXT_device_address_binding_report
-    if (DeviceAddressBindingTraceEnabled()) {
-        RecordDeviceAddressImage(sparse, sparse_ci, "unbacked");
-    }
-#endif
     return vk::Image(sparse, ci.usage, *device.GetLogical(), allocator, VK_NULL_HANDLE,
                      device.GetDispatchLoader());
 }

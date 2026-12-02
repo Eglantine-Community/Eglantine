@@ -284,14 +284,10 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     list->refs.erase(std::unique(list->refs.begin(), list->refs.end()), list->refs.end());
     // Index the records that need work at submit and retain synthetic callees.
     const u64* const words = list->words.data();
-    const bool index_uniforms = impl->UseIndexedSubmit();
     RecordReader reader{words, list->words.size()};
     size_t offset = 0;
     while (const RecordHeader* header = reader.Next()) {
         const Op op = RecordOp(header);
-        if (index_uniforms && op == Op::BindUniformBuffers) {
-            list->uniform_offsets.push_back(offset);
-        }
         if (op == Op::CallList) {
             list->has_calls = true;
             const u64 callee = RecordPayload<CallListPayload>(header)->handle;

@@ -470,7 +470,6 @@ bool SparseBacking::Attach(Context::Impl& impl, const Storage& s, const char*& r
         const u64 device_budget = impl.options.sparse_device_budget_bytes.value_or(
             (std::clamp)(local / 5 * 2, u64{1} << 30, u64{12} << 30));
         impl.sparse_pages = std::make_shared<SparsePagePool>(*impl.allocator, device_budget);
-        impl.published_sparse_pages.store(impl.sparse_pages.get(), std::memory_order_release);
     }
     pool_ = impl.sparse_pages;
     // MKW's foliage/lightmap atlas copies write the coarse levels without MapVirtual for

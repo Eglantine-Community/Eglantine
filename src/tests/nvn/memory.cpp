@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -31,10 +30,12 @@
 #include "common/literals.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
+#include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
@@ -73,46 +74,41 @@ TEST_CASE("Mirror page ownership requires complete coverage of the actual page",
     using Nvn::ClassifyMirrorWrites;
     using Nvn::MirrorWriteCoverage;
     const std::array<std::pair<u64, u64>, 2> full{{{0, 8192}, {16384, 32768}}};
-    CHECK(ClassifyMirrorWrites(0, 4096, full) == MirrorWriteCoverage::Full);
-    CHECK(ClassifyMirrorWrites(4096, 8192, full) == MirrorWriteCoverage::Full);
-    CHECK(ClassifyMirrorWrites(8192, 12288, full) == MirrorWriteCoverage::None);
-    CHECK(ClassifyMirrorWrites(4096, 12288, full) == MirrorWriteCoverage::Partial);
-    CHECK(ClassifyMirrorWrites(32768, 36864, full) == MirrorWriteCoverage::None);
-    CHECK(ClassifyMirrorWrites(8192, 8192, full) == MirrorWriteCoverage::None);
-    CHECK(ClassifyMirrorWrites(16384, 16512, full) == MirrorWriteCoverage::Full);
+    std::pair<u64, u64> full_range{};
+    CHECK(ClassifyMirrorWrites(0, 4096, full, full_range) == MirrorWriteCoverage::Full);
+    CHECK(ClassifyMirrorWrites(4096, 8192, full, full_range) == MirrorWriteCoverage::Full);
+    CHECK(ClassifyMirrorWrites(8192, 12288, full, full_range) == MirrorWriteCoverage::None);
+    CHECK(ClassifyMirrorWrites(4096, 12288, full, full_range) == MirrorWriteCoverage::Partial);
+    CHECK(ClassifyMirrorWrites(32768, 36864, full, full_range) == MirrorWriteCoverage::None);
+    CHECK(ClassifyMirrorWrites(8192, 8192, full, full_range) == MirrorWriteCoverage::None);
+    CHECK(ClassifyMirrorWrites(16384, 16512, full, full_range) == MirrorWriteCoverage::Full);
+    CHECK(ClassifyMirrorWrites(16000, 16512, full, full_range) == MirrorWriteCoverage::Partial);
     const std::array<std::pair<u64, u64>, 2> hole{{{4096, 5000}, {6000, 8192}}};
-    CHECK(ClassifyMirrorWrites(4096, 8192, hole) == MirrorWriteCoverage::Partial);
-    CHECK(ClassifyMirrorWrites(5000, 6000, hole) == MirrorWriteCoverage::None);
-    CHECK(ClassifyMirrorWrites(4096, 8192, {}) == MirrorWriteCoverage::None);
+    full_range = {};
+    CHECK(ClassifyMirrorWrites(4096, 8192, hole, full_range) == MirrorWriteCoverage::Partial);
+    CHECK(ClassifyMirrorWrites(5000, 6000, hole, full_range) == MirrorWriteCoverage::None);
+    full_range = {};
+    CHECK(ClassifyMirrorWrites(4096, 8192, {}, full_range) == MirrorWriteCoverage::None);
+}
+
+TEST_CASE("MergePendingWrites and SubtractSortedRanges coalesce and clip spans", "[nvn][mirror]") {
+    std::vector<std::pair<u64, u64>> dirty{
+        {200, 300}, {100, 100}, {500, 400}, {50, 150}, {150, 210}, {600, 700},
+    };
+    Nvn::MergePendingWrites(dirty);
+    REQUIRE(dirty == std::vector<std::pair<u64, u64>>{{50, 300}, {600, 700}});
+
+    const std::array<std::pair<u64, u64>, 3> parts{{{0, 4096}, {4096, 8192}, {12288, 16384}}};
+    const std::array<std::pair<u64, u64>, 3> subtract{{{100, 200}, {3000, 5000}, {12288, 17000}}};
+    std::vector<std::pair<u64, u64>> out;
+    Nvn::SubtractSortedRanges(parts, subtract, out);
+    REQUIRE(out == std::vector<std::pair<u64, u64>>{{0, 100}, {200, 3000}, {5000, 8192}});
+
+    Nvn::SubtractSortedRanges(parts, {}, out);
+    REQUIRE(out == std::vector<std::pair<u64, u64>>{{0, 4096}, {4096, 8192}, {12288, 16384}});
 }
 
 // --- helpers ----------------------------------------------------------------------------------
-
-TEST_CASE("NVN GPU write history only rules out checked ranges", "[nvn]") {
-    Nvn::RecentGpuWrites history{100};
-    CHECK_FALSE(history.ProvesDisjoint(99, 0, 32));
-    CHECK(history.ProvesDisjoint(100, 0, 32));
-    history.Record(103, 32, 16);
-    CHECK(history.ProvesDisjoint(100, 0, 32));
-    CHECK_FALSE(history.ProvesDisjoint(100, 31, 2));
-    CHECK(history.ProvesDisjoint(103, 32, 16));
-
-    constexpr u64 last_generation = 103 + Nvn::RecentGpuWrites::CAPACITY;
-    for (u64 generation = 104; generation <= last_generation; ++generation) {
-        history.Record(generation, generation * 32, 16);
-    }
-    CHECK_FALSE(history.ProvesDisjoint(102, 0, 32));
-    CHECK(history.ProvesDisjoint(103, 0, 32));
-    CHECK_FALSE(history.ProvesDisjoint(last_generation - 1, last_generation * 32, 16));
-    CHECK(history.ProvesDisjoint(last_generation, last_generation * 32, 16));
-
-    history.Record(last_generation + 1, ~u64{0} - 7, 16);
-    CHECK_FALSE(history.ProvesDisjoint(last_generation, 0, 32));
-    CHECK(history.ProvesDisjoint(last_generation + 1, 0, 32));
-    CHECK_FALSE(history.ProvesDisjoint(last_generation + 1, ~u64{0} - 7, 16));
-    history.Record(0, 0, 16);
-    CHECK_FALSE(history.ProvesDisjoint(last_generation + 1, 32, 16));
-}
 
 /// Storage of a plain texture, the way CreateTextureNow builds it (without a VkImage).
 Nvn::Storage MakeStorage(s32 format, u32 width, u32 height, u32 levels, PixelFormat pixel_format,
@@ -175,11 +171,10 @@ bool Close(u8 value, int expected, int tolerance = 1) {
 
 class FakeMemory final : public VC::GuestMemory {
 public:
-    u8* Add(u64 va, size_t size, size_t alignment = 4096, bool expose_pointer = true) {
+    u8* Add(u64 va, size_t size, size_t alignment = 4096) {
         Region region;
         region.base = va;
         region.size = size;
-        region.expose_pointer = expose_pointer;
         region.raw.resize(size + alignment);
         const auto raw = reinterpret_cast<uintptr_t>(region.raw.data());
         region.data = reinterpret_cast<u8*>((raw + alignment - 1) / alignment * alignment);
@@ -209,7 +204,22 @@ public:
     }
 
     u8* Pointer(u64 va) override {
-        return Find(va, 1, true);
+        return Find(va, 1);
+    }
+
+    void HintCold(u64 va, u64 size) override {
+        std::scoped_lock lock{regions_mutex};
+        cold_hints.emplace_back(va, size);
+    }
+
+    [[nodiscard]] std::vector<std::pair<u64, u64>> ColdHints() {
+        std::scoped_lock lock{regions_mutex};
+        return cold_hints;
+    }
+
+    void ClearColdHints() {
+        std::scoped_lock lock{regions_mutex};
+        cold_hints.clear();
     }
 
 private:
@@ -218,15 +228,13 @@ private:
         size_t size{};
         std::vector<u8> raw;
         u8* data{};
-        bool expose_pointer{};
     };
 
-    u8* Find(u64 va, size_t size, bool require_pointer = false) {
+    u8* Find(u64 va, size_t size) {
         // A test may add a region while the replay reads the map.
         std::scoped_lock lock{regions_mutex};
         for (Region& region : regions) {
-            if ((!require_pointer || region.expose_pointer) && va >= region.base &&
-                va - region.base <= region.size &&
+            if (va >= region.base && va - region.base <= region.size &&
                 size <= region.size - (va - region.base)) {
                 return region.data + (va - region.base);
             }
@@ -237,6 +245,7 @@ private:
     // Regions never move: the vector holds them by value but `data` points into `raw`'s heap
     // block, which survives a vector reallocation (std::vector<u8> moves keep their buffer).
     std::vector<Region> regions;
+    std::vector<std::pair<u64, u64>> cold_hints;
     std::mutex regions_mutex;
 };
 
@@ -486,71 +495,6 @@ TEST_CASE("nvn memory: ASTC blocks decode to RGBA8 on upload", "[nvn]") {
     CHECK((Close(p[0], 255) && Close(p[1], 255) && Close(p[2], 255) && Close(p[3], 128)));
 }
 
-TEST_CASE("nvn memory: CPU ASTC uploads decode every level of a mip chain", "[nvn]") {
-    constexpr u32 ASTC_8X8 = 0x80;
-    constexpr u32 LEVELS = 7;
-    const auto [width, height] = GENERATE((std::pair{64u, 16u}), (std::pair{64u, 64u}),
-                                          (std::pair{257u, 271u}));
-    const bool large = width == 257;
-    const Nvn::Storage storage = MakeStorage(ASTC_8X8, width, height, LEVELS,
-                                             PixelFormat::ASTC_2D_8X8_UNORM,
-                                             VK_FORMAT_A8B8G8R8_UNORM_PACK32, true);
-    std::vector<u8> guest(storage.layout.size);
-    const auto plan = Nvn::PlanStorageUpload(storage, guest.size());
-    REQUIRE(plan.pieces.size() == LEVELS);
-    REQUIRE((plan.staging_size > 32 * 1024) == large);
-
-    const std::array blocks{VoidBlock(0xFFFF, 0, 0, 0xFFFF),
-                            VoidBlock(0, 0xFFFF, 0, 0xFFFF)};
-    const size_t block_size = blocks.front().size();
-    for (const auto& piece : plan.pieces) {
-        std::vector<u8> linear(piece.cols * piece.rows * block_size);
-        for (u32 row = 0; row < piece.rows; ++row) {
-            for (u32 col = 0; col < piece.cols; ++col) {
-                const auto& block = blocks[(row + col + piece.level) % blocks.size()];
-                std::ranges::copy(block, linear.begin() + (size_t{row} * piece.cols + col) *
-                                                              block_size);
-            }
-        }
-        Tegra::Texture::SwizzleTexture(std::span{guest}.subspan(piece.guest_offset), linear,
-                                       block_size, piece.cols, piece.rows, 1, piece.tile_h,
-                                       piece.tile_d, 0, true);
-    }
-    std::vector<u8> staging(plan.staging_size, 0x5a);
-    Nvn::UploadStats stats;
-    Nvn::FillStorageUpload(storage, plan, guest.data(), guest.size(), staging.data(), &stats);
-    CHECK(stats.decode_bytes == plan.staging_size);
-    const char* inline_upload = std::getenv("EDEN_NX2_NVN_ASTC_CPU_INLINE_UPLOAD");
-    CHECK(stats.decoded_inline == (!large && inline_upload && std::strcmp(inline_upload, "1") == 0));
-    const char* direct_tiled = std::getenv("EDEN_NX2_NVN_ASTC_CPU_DIRECT_TILED");
-    const bool direct_enabled = direct_tiled && std::strcmp(direct_tiled, "1") == 0;
-    const char* flat_upload = std::getenv("EDEN_NX2_NVN_ASTC_FLAT_WORKERS");
-    const bool flat = large && flat_upload && std::strcmp(flat_upload, "1") == 0;
-    CHECK((stats.flat_astc_tasks > 1) == flat);
-    CHECK(stats.direct_astc_pieces == (flat || (direct_enabled && stats.decoded_inline) ? LEVELS : 0));
-    std::vector<u8> worker_staging(plan.staging_size, 0x5a);
-    Nvn::UploadStats worker_stats;
-    const Nvn::UploadFillInfo info{storage.host, storage.desc.format, storage.layout.layer_size};
-    Nvn::FillAstcUploadOnWorker(info, plan, guest, worker_staging.data(), worker_stats);
-    CHECK(worker_stats.decode_bytes == plan.staging_size);
-    CHECK(worker_stats.flat_astc_tasks == 0);
-    CHECK(worker_stats.direct_astc_pieces == (direct_enabled ? LEVELS : 0));
-    CHECK(worker_staging == staging);
-    for (const auto& piece : plan.pieces) {
-        const auto level = std::span{staging}.subspan(piece.staging_offset, piece.staging_size);
-        std::vector<u8> expected(level.size());
-        for (u32 y = 0; y < piece.height; ++y) {
-            for (u32 x = 0; x < piece.width; ++x) {
-                const bool green = (y / 8 + x / 8 + piece.level) % 2 != 0;
-                const std::array<u8, 4> pixel{green ? u8{0} : u8{255}, green ? u8{255} : u8{0},
-                                              0, 255};
-                std::ranges::copy(pixel, expected.begin() + (size_t{y} * piece.width + x) * 4);
-            }
-        }
-        CHECK(std::ranges::equal(level, expected));
-    }
-}
-
 TEST_CASE("nvn memory: BC1 blocks decode when the device has no BCn", "[nvn]") {
     Nvn::Storage s = MakeStorage(NVN_FORMAT_BC1, 4, 4, 1, PixelFormat::BC1_RGBA_UNORM,
                                  VK_FORMAT_A8B8G8R8_UNORM_PACK32, true);
@@ -638,13 +582,12 @@ struct Rig {
     }
 
     /// Copies the whole texture into the readback pool and returns its linear bytes.
-    std::vector<u8> Read(u64 texture, u32 width, u32 height, u32 bytes_per_texel = 4) {
-        const size_t bytes = static_cast<size_t>(width) * height * bytes_per_texel;
-        std::memset(readback, 0xCD, bytes);
+    std::vector<u8> Read(u64 texture, u32 width, u32 height) {
+        std::memset(readback, 0xCD, width * height * 4);
         std::vector<u64> list;
         Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(BUFFER_POOL_VA, texture, width, height));
         Run(context, seq, std::move(list));
-        return std::vector<u8>(readback, readback + bytes);
+        return std::vector<u8>(readback, readback + static_cast<size_t>(width) * height * 4);
     }
 
     /// Empty submissions after Destroy calls: the destroyed textures retire and the finished
@@ -692,6 +635,101 @@ bool AllTexels(const std::vector<u8>& texels, u8 r, u8 g, u8 b, u8 a) {
     return !texels.empty();
 }
 
+/// GuestMemory with lazy page-tracking callbacks (Arm / DisarmWritten / WriteEpoch), modeling
+/// how PageTracker traps CPU writes only on pages explicitly armed by the replay.
+class TrackedMemory final : public VC::GuestMemory {
+public:
+    explicit TrackedMemory(FakeMemory& inner_) : inner{inner_} {}
+    bool Read(u64 va, void* dst, size_t size) override {
+        return inner.Read(va, dst, size);
+    }
+    bool Write(u64 va, const void* src, size_t size) override {
+        return inner.Write(va, src, size);
+    }
+    u8* Pointer(u64 va) override {
+        return inner.Pointer(va);
+    }
+    u64 Track(u64 va, u64 size) override {
+        static_cast<void>(va);
+        static_cast<void>(size);
+        tracked = true;
+        return 1;
+    }
+    void Arm(u64 id, u64 va, u64 size) override {
+        static_cast<void>(id);
+        ++arm_calls;
+        for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
+            armed_pages.insert(page);
+            dirty_pages.erase(page);
+        }
+    }
+    void TakeWritten(u64 id, u64 va, u64 size,
+                     std::vector<std::pair<u64, u64>>& runs) override {
+        static_cast<void>(id);
+        for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
+            if (dirty_pages.erase(page) == 0) {
+                continue;
+            }
+            const u64 page_va = page << 12;
+            if (!runs.empty() && runs.back().second == page_va) {
+                runs.back().second += 4096;
+            } else {
+                runs.emplace_back(page_va, page_va + 4096);
+            }
+        }
+    }
+    bool SupportsDisarmWritten() const override {
+        return true;
+    }
+    void DisarmWritten(u64 id, u64 va, u64 size,
+                       std::vector<std::pair<u64, u64>>& runs) override {
+        static_cast<void>(id);
+        for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
+            if (dirty_pages.erase(page) == 0) {
+                continue;
+            }
+            armed_pages.erase(page);
+            const u64 page_va = page << 12;
+            if (!runs.empty() && runs.back().second == page_va) {
+                runs.back().second += 4096;
+            } else {
+                runs.emplace_back(page_va, page_va + 4096);
+            }
+        }
+    }
+    std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
+        static_cast<void>(id);
+        return epoch;
+    }
+    void CpuWriteBytes(u64 va, const void* src, size_t size) {
+        REQUIRE(inner.Write(va, src, size));
+        if (!tracked || size == 0) {
+            return;
+        }
+        const u64 first_page = va >> 12;
+        const u64 last_page = (va + size - 1) >> 12;
+        bool any_dirty = false;
+        for (u64 page = first_page; page <= last_page; ++page) {
+            if (armed_pages.contains(page) && dirty_pages.insert(page).second) {
+                any_dirty = true;
+            }
+        }
+        if (any_dirty) {
+            epoch->fetch_add(1, std::memory_order_release);
+        }
+    }
+    void CpuWrite(u64 va, u32 value) {
+        CpuWriteBytes(va, &value, sizeof(value));
+    }
+
+    FakeMemory& inner;
+    bool tracked{false};
+    size_t arm_calls{0};
+    std::unordered_set<u64> armed_pages;
+    std::unordered_set<u64> dirty_pages;
+    std::shared_ptr<std::atomic<u64>> epoch{std::make_shared<std::atomic<u64>>(0)};
+};
+
 } // Anonymous namespace
 
 TEST_CASE("nvn memory: CPU writes to a texture's pool reach the image", "[nvn]") {
@@ -736,87 +774,6 @@ TEST_CASE("nvn memory: CPU writes to a texture's pool reach the image", "[nvn]")
     WARN("[nvn] coherency (" << (allow_import ? "imported" : "mirror") << "): uploads="
                              << stats.uploads << " cpu_checks=" << stats.cpu_checks
                              << " cpu_changes=" << stats.cpu_changes);
-}
-
-TEST_CASE("nvn memory: large physical texture gathers overwrite the upload scratch", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    Rig rig{*vulkan, false};
-    rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
-    constexpr u32 WIDTH = 2048;
-    constexpr u32 HEIGHT = 1024;
-    constexpr u64 SIZE = WIDTH * HEIGHT * 4;
-    constexpr u64 INPUT_POOL = 3;
-    constexpr u64 OUTPUT_POOL = 4;
-    constexpr u64 INPUT_VA = 0x3000'0000;
-    constexpr u64 OUTPUT_VA = 0x4000'0000;
-    u8* input = rig.memory.Add(INPUT_VA, SIZE * 2, 4096, false);
-    u8* output = rig.memory.Add(OUTPUT_VA, SIZE);
-    const auto storage = MakeStorage(NVN_FORMAT_RGBA8, WIDTH, HEIGHT, 1,
-                                     PixelFormat::A8B8G8R8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32);
-    const std::array expected{Gradient(WIDTH, HEIGHT, 37), Gradient(WIDTH, HEIGHT, 128)};
-    for (size_t i = 0; i < expected.size(); ++i) {
-        const auto tiled = SwizzleLevel0(storage, expected[i], 4, WIDTH, HEIGHT);
-        REQUIRE(tiled.size() == SIZE);
-        std::memcpy(input + i * SIZE, tiled.data(), tiled.size());
-    }
-    rig.context.CreatePool({.serial = INPUT_POOL, .guest_address = INPUT_VA, .size = SIZE * 2,
-                            .flags = POOL_CPU_NO_ACCESS});
-    rig.context.CreatePool({.serial = OUTPUT_POOL, .guest_address = OUTPUT_VA, .size = SIZE,
-                            .flags = POOL_CPU_CACHED});
-    for (size_t i = 0; i < expected.size(); ++i) {
-        const u64 offset = i * SIZE;
-        const u64 texture = 10 + i;
-        rig.context.CreateTexture(
-            MakeTexture(texture, INPUT_POOL, offset, NVN_FORMAT_RGBA8, WIDTH, HEIGHT));
-        std::vector<u64> list;
-        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(OUTPUT_VA, texture, WIDTH, HEIGHT));
-        Run(rig.context, rig.seq, std::move(list));
-        REQUIRE(std::equal(expected[i].begin(), expected[i].end(), output));
-    }
-    CHECK(rig.context.Stats().ops_failed == 0);
-}
-
-TEST_CASE("nvn memory: a large ASTC prefix keeps BC3 only when it proves RGBA", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    enum class Input { Rgba, Opaque, UnmappedTail };
-    const Input input = GENERATE(Input::Rgba, Input::Opaque, Input::UnmappedTail);
-    FakeMemory memory;
-    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
-                            {.background_backing = false});
-    impl.guest.store(&memory);
-    impl.mario_kart_world = true;
-    impl.smart_bc = Nvn::ParseSmartBc(Nvn::AstcStandin::Bc3, true, "1", "1", "1", nullptr);
-
-    constexpr u64 ADDRESS = 0x3000'0000;
-    constexpr u64 POOL = 5;
-    auto storage = MakeStorage(NVN_FORMAT_ASTC_4X4, 4096, 2048, 1,
-                               PixelFormat::ASTC_2D_4X4_UNORM, VK_FORMAT_BC3_UNORM_BLOCK, true);
-    storage.host.bc_standin = true;
-    storage.pool_serial = POOL;
-    storage.smart_standin = true;
-    const size_t size = static_cast<size_t>(storage.layout.size);
-    REQUIRE(size == 8_MiB);
-    const size_t mapped = input == Input::UnmappedTail ? size / 2 : size;
-    u8* data = memory.Add(ADDRESS, mapped, 4096, false);
-    const auto block = VoidBlock(0x4000, 0x8000, 0x2000, input == Input::Opaque ? 0xFFFF : 0x8000);
-    std::memcpy(data, block.data(), block.size());
-    impl.CreatePoolNow({.serial = POOL, .guest_address = ADDRESS, .size = size,
-                        .flags = POOL_CPU_NO_ACCESS});
-
-    impl.ChooseSmartStandin(storage);
-    const char* option = std::getenv("EDEN_NX2_NVN_ASTC_PREFIX_CLASSIFY");
-    const bool probe = option && std::strcmp(option, "1") == 0;
-    CHECK(Nvn::BcStandinOf(storage.host) ==
-          (input == Input::Opaque ? Nvn::AstcStandin::Bc1 : Nvn::AstcStandin::Bc3));
-    CHECK(storage.standin_fresh == (input != Input::UnmappedTail &&
-                                    !(probe && input == Input::Rgba)));
-    CHECK_FALSE(storage.standin_empty);
 }
 
 TEST_CASE("nvn memory: WriteTexels-style writes replace what the GPU wrote", "[nvn]") {
@@ -1424,311 +1381,6 @@ TEST_CASE("nvn memory: a texture reads another shape's texels at the byte offset
     }
     REQUIRE(wrong == 0);
     REQUIRE(rig.context.Stats().alias_unsupported == 0);
-}
-
-TEST_CASE("nvn memory: tiled alias coverage matches the bytes written by each source", "[nvn]") {
-    using Alias = Nvn::AliasTransferGpu;
-    constexpr u32 WINDOW_BYTES = 16 * 1024;
-    const auto piece = [](u32 width, u32 height, u32 tile_height, s32 base, u32 begin, u32 end) {
-        return Alias::GatherPiece{.base = base,
-                                  .begin = begin,
-                                  .end = end,
-                                  .extent = (height << 16) | width,
-                                  .layout_bits = (width << 16) | tile_height};
-    };
-
-    Alias::GatherConstants split{
-        .count = 3,
-        .sources = {piece(16, 8, 0, 0, 0, 1024), piece(16, 8, 0, 0, 0, 512),
-                    piece(16, 8, 0, 0, 512, 1024)},
-    };
-    CHECK(Alias::CoveredGatherSources(split) == 1);
-    split.sources[2].begin += 8;
-    CHECK(Alias::CoveredGatherSources(split) == 0);
-    split.sources[2].begin -= 8;
-    split.sources[2].base += 8;
-    CHECK(Alias::CoveredGatherSources(split) == 0);
-
-    std::mt19937 random(12064);
-    const auto pick = [&](u32 count) { return static_cast<u32>(random() % count); };
-    for (u32 trial = 0; trial < 240; ++trial) {
-        Alias::GatherConstants geometry{};
-        geometry.count = 2 + pick(3);
-        for (u32 i = 0; i < geometry.count; ++i) {
-            const u32 begin = pick(WINDOW_BYTES / 8) * 8;
-            const u32 end = begin + (1 + pick((WINDOW_BYTES - begin) / 8)) * 8;
-            const s32 base = (static_cast<s32>(pick(17)) - 8) * 512;
-            geometry.sources[i] = piece(1 + pick(67), 1 + pick(37), pick(6), base, begin, end);
-        }
-
-        std::array<bool, WINDOW_BYTES / 8> later{};
-        u32 expected = 0;
-        for (u32 i = geometry.count; i-- > 0;) {
-            const auto& source = geometry.sources[i];
-            const u32 width = source.extent & 0xFFFF;
-            const u32 height = source.extent >> 16;
-            const u32 tile_height = source.layout_bits & 7;
-            const std::vector<u8> texels(static_cast<size_t>(width) * height * 8, 0xFF);
-            std::vector<u8> tiled(
-                Tegra::Texture::CalculateSize(true, 8, width, height, 1, tile_height, 0));
-            Tegra::Texture::SwizzleTexture(tiled, texels, 8, width, height, 1, tile_height, 0, 0,
-                                           true);
-            bool covered = true;
-            for (u32 address = source.begin; address < source.end; address += 8) {
-                const s64 offset = static_cast<s64>(address) - source.base;
-                if (offset < 0 || static_cast<u64>(offset) >= tiled.size() || tiled[offset] == 0) {
-                    continue;
-                }
-                covered &= later[address / 8];
-                later[address / 8] = true;
-            }
-            if (covered && i + 1 < geometry.count) {
-                expected |= 1u << i;
-            }
-        }
-        CHECK(Alias::CoveredGatherSources(geometry) == expected);
-    }
-}
-
-TEST_CASE("nvn memory: overlapping RGBA16F alias windows preserve all destination bytes",
-          "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan || !Nvn::AliasTransferGpu::Supported(*vulkan->device)) {
-        SKIP("no Vulkan alias transfer support");
-    }
-    const bool allow_import = GENERATE(true, false);
-    enum class Layout {
-        OneWriter, MixedWriters, CoveredMixedWriters, NonCoveringMixedWriters, ThreeWriters,
-        NineWriters, WideSources, WideTarget, SupersededSource
-    };
-    const Layout layout = GENERATE(Layout::OneWriter, Layout::ThreeWriters, Layout::NineWriters,
-                                   Layout::WideSources, Layout::WideTarget, Layout::SupersededSource,
-                                   Layout::MixedWriters, Layout::CoveredMixedWriters,
-                                   Layout::NonCoveringMixedWriters);
-    const bool unaligned_window = GENERATE(false, true);
-    const bool rendered_source = GENERATE(false, true);
-    const bool clip_sources = layout == Layout::WideSources;
-    const bool clip_target = layout == Layout::WideTarget;
-    const bool superseded_source = layout == Layout::SupersededSource;
-    const bool covered_mixed_writers = layout == Layout::CoveredMixedWriters;
-    const bool reversed_mixed_writers = layout == Layout::NonCoveringMixedWriters;
-    const bool mixed_chain = covered_mixed_writers || reversed_mixed_writers;
-    const bool mixed_writers = layout == Layout::MixedWriters || mixed_chain;
-    const size_t writer_count = layout == Layout::OneWriter ? 1
-                                : mixed_chain             ? 4
-                                : mixed_writers           ? 2
-                                : layout == Layout::NineWriters ? 9 : 3;
-    Rig rig{*vulkan, allow_import, POOL_CPU_NO_ACCESS};
-    rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
-
-    constexpr u32 RGBA16F = 0x29;
-    constexpr u32 B10G11R11 = 0x3F;
-    constexpr u32 BYTES_PER_TEXEL = 8;
-    const u32 width = clip_target || superseded_source ? 257 : clip_sources ? 31 : 81;
-    const u32 height = clip_target || superseded_source ? 8 : clip_sources ? 9 : 68;
-    const u64 destination_offset = clip_sources ? 0x2000 : 0;
-    constexpr u64 DESTINATION = 20;
-    struct Writer {
-        u32 width;
-        u32 height;
-        u64 pool_offset;
-    };
-    constexpr std::array WRITERS{
-        Writer{48, 64, 0x4000}, Writer{72, 56, 0x8000}, Writer{56, 80, 0x1000},
-        Writer{58, 56, 0x3000}, Writer{76, 59, 0x7000}, Writer{40, 80, 0x5000},
-        Writer{63, 55, 0x2800}, Writer{70, 66, 0x6000}, Writer{62, 60, 0x3800},
-    };
-    constexpr std::array WIDE_WRITERS{
-        Writer{224, 8, 0}, Writer{176, 8, 0x1000}, Writer{200, 8, 0x1800},
-    };
-    constexpr std::array NARROW_WRITERS{
-        Writer{32, 8, 0x400}, Writer{32, 8, 0x800}, Writer{32, 8, 0xC00},
-    };
-    constexpr std::array SUPERSEDING_WRITERS{
-        Writer{16, 8, 0x400}, Writer{24, 8, 0x400}, Writer{32, 8, 0x400},
-    };
-    constexpr std::array MIXED_WRITERS{Writer{96, 40, 0x400}, Writer{123, 47, 0x804}};
-    constexpr std::array MIXED_CHAIN{
-        Writer{96, 40, 0x400}, Writer{20, 16, 0x804}, Writer{24, 16, 0x804}, Writer{28, 16, 0x804},
-    };
-    constexpr std::array<u16, 8> HALF_PATTERNS{0x0000, 0x8000, 0x0001, 0x8001,
-                                              0x7C00, 0xFC00, 0x7D01, 0x7E01};
-    std::vector<u8> pool_bytes(1_MiB);
-    struct Targets {
-        VC::SetRenderTargetsPayload header;
-        VC::RenderTargetRef color;
-    };
-    static_assert(offsetof(Targets, color) == sizeof(VC::SetRenderTargetsPayload));
-    const auto bind_target = [](std::vector<u64>& list, u64 serial) {
-        Targets targets{.header = {1, 0}, .color = {}};
-        targets.color.texture = {.serial = serial, .level = 0, .layer = 0};
-        Push(list, VC::Op::SetRenderTargets, targets);
-    };
-    for (size_t i = 0; i < writer_count; ++i) {
-        const size_t chain_index = reversed_mixed_writers && i != 0 ? 4 - i : i;
-        Writer shape = clip_sources        ? WIDE_WRITERS[i]
-                       : clip_target       ? NARROW_WRITERS[i]
-                       : superseded_source ? SUPERSEDING_WRITERS[i]
-                       : mixed_chain       ? MIXED_CHAIN[chain_index]
-                       : mixed_writers     ? MIXED_WRITERS[i]
-                                           : WRITERS[i];
-        const bool packed_source = mixed_writers && i != 0;
-        if (unaligned_window && (mixed_writers ? packed_source : i == 0)) {
-            ++shape.pool_offset;
-        }
-        const u32 source_format = packed_source ? B10G11R11 : RGBA16F;
-        const u32 source_bytes_per_texel = packed_source ? 4 : BYTES_PER_TEXEL;
-        const u64 serial = 10 + i;
-        std::vector<u8> texels(static_cast<size_t>(shape.width) * shape.height *
-                               source_bytes_per_texel);
-        rig.context.CreateTexture(MakeTexture(serial, Rig::TEXTURE_POOL, shape.pool_offset,
-                                               source_format, shape.width, shape.height));
-        std::vector<u64> write;
-        if (rendered_source && (mixed_writers ? packed_source : i == 0)) {
-            // Exercise a source written through its floating-point attachment view.
-            constexpr std::array<u16, 4> COLOR_WORDS{0x3C00, 0xB800, 0x3400, 0x0000};
-            constexpr u32 RGB_WORD = 960u | (896u << 11) | (416u << 22);
-            for (size_t texel = 0; texel < texels.size(); texel += source_bytes_per_texel) {
-                if (packed_source) {
-                    std::memcpy(texels.data() + texel, &RGB_WORD, sizeof(RGB_WORD));
-                } else {
-                    std::memcpy(texels.data() + texel, COLOR_WORDS.data(), BYTES_PER_TEXEL);
-                }
-            }
-            bind_target(write, serial);
-            Push(write, VC::Op::ClearColor,
-                 VC::ClearColorPayload{
-                     .index = 0,
-                     .mask = 0xF,
-                     .color = {std::bit_cast<u32>(1.0f),
-                               std::bit_cast<u32>(packed_source ? 0.5f : -0.5f),
-                               std::bit_cast<u32>(0.25f), 0},
-                 });
-        } else {
-            for (size_t byte = 0; byte < texels.size(); ++byte) {
-                texels[byte] = static_cast<u8>(byte * 29 + (byte >> 5) + i * 73);
-            }
-            for (size_t texel = 0; texel < texels.size(); texel += 31 * source_bytes_per_texel) {
-                const u16 word = HALF_PATTERNS[(texel / (31 * source_bytes_per_texel) + i) %
-                                               HALF_PATTERNS.size()];
-                std::memcpy(texels.data() + texel, &word, sizeof(word));
-            }
-            const u64 upload_offset = 0x10000 + i * 0x10000;
-            std::memcpy(rig.readback + upload_offset, texels.data(), texels.size());
-            rig.context.NotifyHostWrite(Rig::BUFFER_POOL_VA + upload_offset, texels.size());
-            Push(write, VC::Op::CopyBufferToTexture,
-                 CopyToBuffer(Rig::BUFFER_POOL_VA + upload_offset, serial, shape.width,
-                              shape.height));
-        }
-        Run(rig.context, rig.seq, std::move(write));
-
-        const Nvn::Storage storage =
-            MakeStorage(source_format, shape.width, shape.height, 1,
-                        packed_source ? PixelFormat::B10G11R11_FLOAT
-                                      : PixelFormat::R16G16B16A16_FLOAT,
-                        packed_source ? VK_FORMAT_B10G11R11_UFLOAT_PACK32
-                                      : VK_FORMAT_R16G16B16A16_SFLOAT);
-        const auto swizzled =
-            SwizzleLevel0(storage, texels, source_bytes_per_texel, shape.width, shape.height);
-        std::fill(texels.begin(), texels.end(), 0xFF);
-        const auto written =
-            SwizzleLevel0(storage, texels, source_bytes_per_texel, shape.width, shape.height);
-        REQUIRE(shape.pool_offset + swizzled.size() <= pool_bytes.size());
-        for (size_t byte = 0; byte < swizzled.size(); ++byte) {
-            if (written[byte] != 0) {
-                pool_bytes[shape.pool_offset + byte] = swizzled[byte];
-            }
-        }
-    }
-
-    const u64 earlier_alias_transfers = rig.context.Stats().alias_byte_transfers;
-    rig.context.CreateTexture(
-        MakeTexture(DESTINATION, Rig::TEXTURE_POOL, destination_offset, RGBA16F, width, height));
-    std::vector<u64> pass;
-    bind_target(pass, DESTINATION);
-    // Open the pass and initialize its fresh attachment without changing any color channels.
-    Push(pass, VC::Op::ClearColor, VC::ClearColorPayload{.index = 0, .mask = 0});
-    Run(rig.context, rig.seq, std::move(pass));
-
-    const Nvn::Storage destination =
-        MakeStorage(RGBA16F, width, height, 1, PixelFormat::R16G16B16A16_FLOAT,
-                    VK_FORMAT_R16G16B16A16_SFLOAT);
-    u32 tile_h = 0;
-    u32 tile_d = 0;
-    Nvn::TextureLevelTiles(destination.desc, 0, tile_h, tile_d);
-    std::vector<u8> expected(static_cast<size_t>(width) * height * BYTES_PER_TEXEL);
-    Tegra::Texture::UnswizzleTexture(
-        expected, std::span{pool_bytes}.subspan(destination_offset), BYTES_PER_TEXEL, width, height,
-        1, tile_h, tile_d, 0, true);
-    const auto seen = rig.Read(DESTINATION, width, height, BYTES_PER_TEXEL);
-    REQUIRE(seen == expected);
-    const auto stats = rig.context.Stats();
-    CHECK(stats.ops_failed == 0);
-    CHECK(stats.alias_unsupported == 0);
-    CHECK(stats.alias_byte_transfers - earlier_alias_transfers == writer_count);
-    const char* option = std::getenv("EDEN_NX2_NVN_BATCH_ATTACHMENT_ALIASES");
-    u64 expected_batches = 0;
-    if (writer_count > 1 && !mixed_writers && option) {
-        if (std::strcmp(option, "1") == 0) {
-            expected_batches = writer_count == 9 ? 2 : 1;
-        } else if (std::strcmp(option, "8") == 0) {
-            expected_batches = 1;
-        }
-    }
-    CHECK(stats.attachment_alias_batches == expected_batches);
-    const char* words = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_WORDS");
-    const bool expect_words = words && std::strcmp(words, "1") == 0;
-    const u64 word_batches = expected_batches - (unaligned_window && expected_batches != 0);
-    const char* gather = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_GATHER_WORDS");
-    const bool expect_gather = gather && std::strcmp(gather, "1") == 0 &&
-                               (writer_count == 3 || (option && std::strcmp(option, "1") == 0));
-    const u64 gather_batches = expect_gather ? word_batches : 0;
-    CHECK(stats.attachment_alias_word_gathers == gather_batches);
-    CHECK(stats.attachment_alias_word_batches == (expect_words ? word_batches - gather_batches : 0));
-    const char* image_words = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_IMAGE_WORDS");
-    const bool expect_images = image_words && std::strcmp(image_words, "1") == 0 &&
-                               Nvn::AliasTransferGpu::ImageGatherSupported(*vulkan->device);
-    CHECK(stats.attachment_alias_image_gathers == (expect_images ? gather_batches : 0));
-    if (writer_count == 1) {
-        const char* single = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_IMAGE_SINGLE");
-        const bool expect_single = expect_images && single && std::strcmp(single, "1") == 0 &&
-                                   !unaligned_window;
-        CHECK(stats.attachment_alias_single_image_gathers == (expect_single ? 1 : 0));
-    }
-    if (mixed_writers) {
-        const char* mixed = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_IMAGE_MIXED");
-        const bool expect_mixed = expect_images && vulkan->device->IsNvidia() && mixed &&
-                                  std::strcmp(mixed, "1") == 0 && !unaligned_window;
-        const char* prune_typed = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_PRUNE_TYPED");
-        const bool expect_pruned = expect_mixed && covered_mixed_writers && prune_typed &&
-                                   std::strcmp(prune_typed, "1") == 0;
-        const u64 expected_pruned = expect_pruned ? 2 : 0;
-        CHECK(stats.attachment_alias_pruned_typed == expected_pruned);
-        CHECK(stats.attachment_alias_mixed_image_gathers ==
-              (expect_mixed ? writer_count - 1 - expected_pruned : 0));
-    }
-    const char* prune = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_PRUNE_WORDS");
-    const bool expect_prune =
-        prune && std::strcmp(prune, "1") == 0 && gather_batches != 0 && !expect_images;
-    if (clip_sources) {
-        const char* crop = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_CROP_X");
-        const bool expect_crop =
-            crop && std::strcmp(crop, "1") == 0 && gather_batches != 0 && !expect_images;
-        // The two covered source crops are no longer staged when pruning is on.
-        CHECK(stats.attachment_alias_pruned_sources == (expect_prune ? 2 : 0));
-        const u64 cropped_bytes = expect_prune ? 8'704 : 26'112;
-        CHECK(stats.attachment_alias_source_bytes_saved == (expect_crop ? cropped_bytes : 0));
-    }
-    if (clip_target) {
-        const char* crop = std::getenv("EDEN_NX2_NVN_ATTACHMENT_ALIAS_CROP_TARGET");
-        const bool expect_crop =
-            crop && std::strcmp(crop, "1") == 0 && gather_batches != 0 && !expect_images;
-        CHECK(stats.attachment_alias_target_bytes_saved == (expect_crop ? 24'704 : 0));
-    }
-    if (superseded_source) {
-        CHECK(stats.attachment_alias_pruned_sources == (expect_prune ? 2 : 0));
-        CHECK(stats.attachment_alias_pruned_source_bytes == (expect_prune ? 2'560 : 0));
-    }
 }
 
 TEST_CASE("nvn memory: virtual pool ranges resolve through MapVirtual", "[nvn]") {
@@ -2592,6 +2244,145 @@ private:
 
 } // namespace
 
+TEST_CASE("nvn memory: cold hints, resource cleanup, and linux memory description",
+          "[nvn][memory][cold-hint]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+
+    const auto has_cold_cover = [](const std::vector<std::pair<u64, u64>>& hints, u64 va,
+                                   u64 min_size) {
+        return std::ranges::any_of(hints, [&](const auto& h) {
+            return h.first <= va && h.first + h.second >= va + min_size;
+        });
+    };
+
+    {
+        constexpr u64 BUFFER_POOL_VA = 0x3000'0000;
+        constexpr u64 TEX_POOL_VA = 0x4000'0000;
+        constexpr u64 RAW_POOL_VA = 0x5000'0000;
+
+        FakeMemory memory;
+        u8* const buf = memory.Add(BUFFER_POOL_VA, 512_KiB);
+        u8* const tex = memory.Add(TEX_POOL_VA, 512_KiB);
+        u8* const raw = memory.Add(RAW_POOL_VA, 256_KiB);
+        std::memset(buf, 0, 512_KiB);
+        std::memset(tex, 0x3C, 512_KiB);
+        std::memset(raw, 0x5A, 256_KiB);
+
+        const auto layout =
+            MakeStorage(NVN_FORMAT_RGBA8, 256, 256, 1, PixelFormat::A8B8G8R8_UNORM,
+                        VK_FORMAT_A8B8G8R8_UNORM_PACK32)
+                .layout;
+        REQUIRE(layout.size >= 256_KiB);
+
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+        context.SetGuestMemory(&memory);
+        context.CreatePool({.serial = 1,
+                            .guest_address = BUFFER_POOL_VA,
+                            .size = 512_KiB,
+                            .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2,
+                            .guest_address = TEX_POOL_VA,
+                            .size = 512_KiB,
+                            .flags = POOL_CPU_NO_ACCESS});
+        context.CreatePool({.serial = 3,
+                            .guest_address = RAW_POOL_VA,
+                            .size = 256_KiB,
+                            .flags = POOL_CPU_NO_ACCESS});
+        context.CreateTexture(MakeTexture(10, 2, 0, NVN_FORMAT_RGBA8, 256, 256));
+
+        u64 seq = 0;
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::CopyTextureToBuffer,
+                 CopyToBuffer(BUFFER_POOL_VA, 10, 256, 256));
+            Run(context, seq, std::move(list));
+        }
+        CHECK(has_cold_cover(memory.ColdHints(), TEX_POOL_VA, layout.size));
+
+        memory.ClearColdHints();
+        {
+            std::vector<u64> list;
+            const VC::CopyBufferToBufferPayload copy{
+                .src = RAW_POOL_VA, .dst = BUFFER_POOL_VA, .size = 4096};
+            Push(list, VC::Op::CopyBufferToBuffer, copy);
+            Run(context, seq, std::move(list));
+        }
+        CHECK(has_cold_cover(memory.ColdHints(), RAW_POOL_VA, 256_KiB));
+
+        const std::string mem_desc = context.DescribeMemory();
+        CHECK(mem_desc.find("process private ") != std::string::npos);
+        CHECK(mem_desc.find("private working set ") != std::string::npos);
+    }
+
+    {
+        Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+        REQUIRE(impl.draw_resources != nullptr);
+
+        VC::SamplerDesc sampler{};
+        sampler.serial = 50;
+        sampler.min_filter = 2;
+        impl.samplers[50] = sampler;
+        REQUIRE(impl.draw_resources->GetSampler(50, false) != VK_NULL_HANDLE);
+        CHECK(impl.draw_resources->samplers.contains(50));
+
+        std::vector<u8> control(0x100, 0);
+        const auto put32 = [&](size_t off, u32 v) { std::memcpy(&control[off], &v, 4); };
+        put32(0, VC::NVN2_CONTROL_MAGIC);
+        put32(4, VC::NVN2_CONTROL_VERSION);
+        put32(0x38, 64);
+        put32(0x40, 64);
+        put32(0x44, 64);
+        control[0x56] = 5;
+        put32(0x58, 1);
+        put32(0x5c, 1);
+        put32(0x60, 1);
+        VC::ProgramDesc program{};
+        program.serial = 51;
+        program.stage_mask = 1u << 5;
+        program.control[5] = std::move(control);
+        program.code[5] = std::vector<u8>(64, 0);
+        auto prog_ptr = std::make_shared<VC::ProgramDesc>(std::move(program));
+        impl.programs[51] = prog_ptr;
+        impl.draw_resources->OnProgramCreated(prog_ptr);
+        CHECK(impl.draw_resources->program_hashes.contains(51));
+        CHECK(impl.draw_resources->compute_controls.contains(51));
+
+        const u64 epoch_before = impl.draw_resources->samplers_epoch;
+        impl.DestroyNow(50);
+        impl.DestroyNow(51);
+        CHECK(impl.draw_resources->samplers_epoch > epoch_before);
+        CHECK_FALSE(impl.draw_resources->samplers.contains(50));
+        CHECK_FALSE(impl.draw_resources->program_hashes.contains(51));
+        CHECK_FALSE(impl.draw_resources->compute_controls.contains(51));
+
+        FakeMemory import_guard_mem;
+        impl.guest.store(&import_guard_mem, std::memory_order_release);
+        SCOPE_EXIT {
+            impl.guest.store(nullptr, std::memory_order_release);
+        };
+        impl.NoteImportedGuestRange(0x6000'0000, 256_KiB);
+        CHECK(impl.OverlapsImportedGuestRange(0x6000'1000, 4096));
+        CHECK_FALSE(impl.OverlapsImportedGuestRange(0x7000'0000, 4096));
+
+        Nvn::Pool imported_span_pool{};
+        imported_span_pool.address = 0x6000'0000;
+        imported_span_pool.size = 256_KiB;
+        imported_span_pool.backing = Nvn::Pool::Backing::DeviceLocal;
+        impl.HintColdGuestSpan(imported_span_pool, 0, 256_KiB);
+        CHECK(import_guard_mem.ColdHints().empty());
+
+        Nvn::Pool unimported_span_pool{};
+        unimported_span_pool.address = 0x7000'0000;
+        unimported_span_pool.size = 256_KiB;
+        unimported_span_pool.backing = Nvn::Pool::Backing::DeviceLocal;
+        impl.HintColdGuestSpan(unimported_span_pool, 0, 256_KiB);
+        CHECK(has_cold_cover(import_guard_mem.ColdHints(), 0x7000'0000, 256_KiB));
+    }
+}
+
 TEST_CASE("NVN present keeps the previous picture until the new source has pixels",
           "[nvn][present-filter]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -2889,7 +2680,7 @@ TEST_CASE("MKW buffer lookup cache follows pool replacement and virtual remaps",
     };
     resolve(0x10120, 64, 1, 0x120);
     resolve(0x10120, 64, 1, 0x120);
-    CHECK(impl->mkw_resolve_hits == (impl->mario_kart_world ? 1u : 0u));
+    CHECK(impl->mkw_resolve_hits == 1u);
     impl->CreatePoolNow({.serial = 4, .guest_address = 0x10100, .size = 0x100});
     resolve(0x10120, 64, 4, 0x20);
     impl->DestroyNow(4);
@@ -2905,128 +2696,6 @@ TEST_CASE("MKW buffer lookup cache follows pool replacement and virtual remaps",
     REQUIRE_FALSE(impl->ResolveBuffer(0x50040, 64, pool, offset));
     REQUIRE_FALSE(impl->ResolveBuffer(0x3fff0, 32, pool, offset));
     resolve(0x3fff0, 16, 2, 0xfff0);
-}
-
-TEST_CASE("NVN raw global memory follows virtual remaps", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
-                            {.background_backing = false});
-    impl.mario_kart_world = true;
-    impl.CreatePoolNow({.serial = 1, .guest_address = 0x10000, .size = 0x10000,
-                        .flags = POOL_CPU_NO_ACCESS});
-    impl.CreatePoolNow({.serial = 2, .guest_address = 0x30000, .size = 0x10000,
-                        .flags = POOL_CPU_NO_ACCESS});
-    impl.CreatePoolNow({.serial = 3, .guest_address = 0x50000, .size = 0x10000,
-                        .flags = POOL_VIRTUAL});
-    const auto device_address = [&](u64 guest) {
-        const auto& entries = impl.RawGlobalMemoryTable().entries;
-        for (const auto& range : entries) {
-            if (guest >= range.guest && guest - range.guest < range.size) {
-                return range.device + (guest - range.guest);
-            }
-        }
-        return u64{0};
-    };
-
-    const u64 physical_a = device_address(0x10200);
-    const u64 physical_b = device_address(0x30400);
-    REQUIRE(physical_a != 0);
-    REQUIRE(physical_b != 0);
-    const u64 generation = impl.pool_generation.load(std::memory_order_relaxed);
-    impl.MapVirtualNow(3, {{0, 1, 0x200, 0x1000}});
-    CHECK(device_address(0x50000) == physical_a);
-    impl.MapVirtualNow(3, {{0, 2, 0x400, 0x1000}});
-    CHECK(device_address(0x50000) == physical_b);
-    impl.MapVirtualNow(3, {{0, 0, 0, 0x1000}});
-    CHECK(device_address(0x50000) == 0);
-    CHECK(impl.pool_generation.load(std::memory_order_relaxed) == generation);
-}
-
-TEST_CASE("NVN raw global memory sees fresh pool batches in queue order", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    FakeMemory memory;
-    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
-                            {.background_backing = false});
-    impl.guest.store(&memory);
-    impl.mario_kart_world = true;
-    constexpr size_t SIZE = size_t{40} << 20;
-    constexpr size_t SAMPLE = 4096;
-    constexpr std::array<u64, 3> addresses{0x1000'0000, 0x2000'0000, 0x3000'0000};
-    std::array<u8*, 3> data{};
-    std::array<u8, SAMPLE * 6> expected{};
-    for (size_t pool = 0; pool < addresses.size(); ++pool) {
-        data[pool] = memory.Add(addresses[pool], SIZE, 4096, pool != 1);
-        impl.CreatePoolNow({.serial = pool + 1, .guest_address = addresses[pool], .size = SIZE,
-                            .flags = POOL_CPU_NO_ACCESS});
-        if (pool < 2) {
-            for (size_t byte = 0; byte < SAMPLE; ++byte) {
-                data[pool][byte] = expected[pool * 2 * SAMPLE + byte] =
-                    static_cast<u8>(43 * (byte + pool + 1));
-                data[pool][SIZE - SAMPLE + byte] = expected[(pool * 2 + 1) * SAMPLE + byte] =
-                    static_cast<u8>(73 * (byte + pool + 1));
-            }
-        }
-    }
-    REQUIRE(impl.RawGlobalMemoryTable().entries.size() == addresses.size());
-    // The GPU copies must consume the original snapshots even after the guest memory changes.
-    std::fill_n(data[0], SAMPLE, 0);
-    std::fill_n(data[1] + SIZE - SAMPLE, SAMPLE, 0);
-    auto download = impl.CreateHostBuffer(expected.size(), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                          Vulkan::MemoryUsage::Download);
-    impl.ImmediateSubmit([&](Vulkan::vk::CommandBuffer cmd) {
-        for (size_t pool = 0; pool < addresses.size(); ++pool) {
-            const VkBuffer buffer = impl.pools.at(pool + 1)->Handle();
-            cmd.CopyBuffer(buffer, *download,
-                           VkBufferCopy{.dstOffset = pool * 2 * SAMPLE, .size = SAMPLE});
-            cmd.CopyBuffer(buffer, *download,
-                           VkBufferCopy{.srcOffset = SIZE - SAMPLE,
-                                        .dstOffset = (pool * 2 + 1) * SAMPLE, .size = SAMPLE});
-        }
-        const VkMemoryBarrier barrier{
-            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
-        };
-        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, barrier);
-    });
-    download.Invalidate();
-    CHECK(std::ranges::equal(expected, download.Mapped()));
-    const char* async = std::getenv("EDEN_NX2_NVN_INITIAL_POOL_UPLOAD_ASYNC");
-    if (async && std::strcmp(async, "1") == 0) {
-        CHECK(impl.initial_pool_upload_batches == 2);
-        impl.RetireInitialPoolUploads();
-        CHECK(impl.initial_pool_uploads.empty());
-        CHECK(impl.initial_pool_upload_bytes == 0);
-
-        constexpr u64 SINGLE = 0x4000'0000;
-        u8* const single = memory.Add(SINGLE, SAMPLE);
-        std::fill_n(single, SAMPLE, u8{0xA7});
-        impl.CreatePoolNow({.serial = 4, .guest_address = SINGLE, .size = SAMPLE,
-                            .flags = POOL_CPU_NO_ACCESS});
-        auto& backing = *impl.pools.at(4);
-        impl.EnsureBacking(backing, true);
-        REQUIRE(impl.initial_pool_upload_batches == 3);
-        std::fill_n(single, SAMPLE, u8{0});
-        impl.ImmediateSubmit([&](Vulkan::vk::CommandBuffer cmd) {
-            cmd.CopyBuffer(backing.Handle(), *download, VkBufferCopy{.size = SAMPLE});
-            const VkMemoryBarrier barrier{
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
-            };
-            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
-                                barrier);
-        });
-        download.Invalidate();
-        CHECK(std::ranges::all_of(download.Mapped().first(SAMPLE),
-                                  [](u8 value) { return value == 0xA7; }));
-    }
 }
 
 TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget key hits",
@@ -3072,4 +2741,972 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     REQUIRE(priv != Nvn::SparsePagePool::NoPage);
     CHECK_FALSE(pool.IsShared(priv));
     pool.Free(priv);
+}
+
+TEST_CASE("NVN mirror pools retain partial-page GPU writes, trust full-page writes, and prefetch "
+          "conditions",
+          "[nvn][mirror]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+
+    SECTION("partial-page GPU writes avoid repeated uploads and preserve GPU and guest bytes") {
+        constexpr u64 POOL_VA = 0x1000'0000;
+        FakeMemory memory;
+        u8* data = memory.Add(POOL_VA, 64_KiB);
+        std::memset(data, 0x11, 64_KiB);
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                             {.allow_host_import = false, .background_backing = false});
+        context.SetGuestMemory(&memory);
+        context.CreatePool(
+            {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+
+        u64 seq = 0;
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::CopyBufferToBuffer,
+                 VC::CopyBufferToBufferPayload{
+                     .src = POOL_VA, .dst = POOL_VA + 0x4000, .size = 4_KiB});
+            Run(context, seq, std::move(list));
+        }
+        const u64 uploads_before = context.Stats().mirror_uploads;
+
+        for (u64 iter = 0; iter < 4; ++iter) {
+            std::vector<u64> list;
+            if (iter == 0) {
+                Push(list, VC::Op::ReportValue,
+                     VC::ReportValuePayload{.address = POOL_VA + 0x100, .value = 0xCAFEBABEu});
+            }
+            Push(list, VC::Op::CopyBufferToBuffer,
+                 VC::CopyBufferToBufferPayload{
+                     .src = POOL_VA, .dst = POOL_VA + 0x4000 + iter * 4_KiB, .size = 4_KiB});
+            PushEnd(list);
+            context.Submit(MakeSubmission(++seq, std::move(list)));
+        }
+        REQUIRE(context.Wait(seq, 30s));
+
+        const u64 uploads_after_partial = context.Stats().mirror_uploads;
+        CHECK(uploads_after_partial - uploads_before <= 2);
+
+        // On untracked memory, the completed write-back updates guest RAM, so the first check
+        // after Wait may upload once to refresh the page hash; subsequent uses stay clean.
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::CopyBufferToBuffer,
+                 VC::CopyBufferToBufferPayload{
+                     .src = POOL_VA, .dst = POOL_VA + 0x9000, .size = 4_KiB});
+            Run(context, seq, std::move(list));
+        }
+        const u64 uploads_after_settle = context.Stats().mirror_uploads;
+        CHECK(uploads_after_settle - uploads_after_partial <= 1);
+
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::CopyBufferToBuffer,
+                 VC::CopyBufferToBufferPayload{
+                     .src = POOL_VA, .dst = POOL_VA + 0xA000, .size = 4_KiB});
+            Run(context, seq, std::move(list));
+        }
+        CHECK(context.Stats().mirror_uploads == uploads_after_settle);
+
+        const auto word_at = [&](u64 offset) {
+            u32 v = 0;
+            std::memcpy(&v, data + offset, sizeof(v));
+            return v;
+        };
+        for (const u64 dst :
+             {u64{0x4000}, u64{0x5000}, u64{0x6000}, u64{0x7000}, u64{0x9000}, u64{0xA000}}) {
+            CHECK(word_at(dst) == 0x11111111u);
+            CHECK(word_at(dst + 0x100) == 0xCAFEBABEu);
+            CHECK(word_at(dst + 0x200) == 0x11111111u);
+        }
+        CHECK(context.Stats().ops_failed == 0);
+    }
+
+    SECTION("full-page GPU write stays trusted on tracked mirror until guest CPU writes") {
+        constexpr u64 POOL_VA = 0x2000'0000;
+        FakeMemory backing;
+        u8* data = backing.Add(POOL_VA, 16_KiB);
+        std::memset(data, 0x22, 16_KiB);
+        TrackedMemory tracked{backing};
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                             {.allow_host_import = false, .background_backing = false});
+        context.SetGuestMemory(&tracked);
+        context.CreatePool(
+            {.serial = 1, .guest_address = POOL_VA, .size = 16_KiB, .flags = POOL_CPU_CACHED});
+        CHECK(tracked.arm_calls == 0); // lazy arm-on-trust: no upfront pool-wide Arm
+
+        u64 seq = 0;
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::CopyBufferToBuffer,
+                 VC::CopyBufferToBufferPayload{.src = POOL_VA + 4_KiB, .dst = POOL_VA, .size = 4_KiB});
+            Run(context, seq, std::move(list));
+        }
+        CHECK(tracked.armed_pages.contains((POOL_VA >> 12) + 0));
+        CHECK(tracked.armed_pages.contains((POOL_VA >> 12) + 1));
+        CHECK_FALSE(tracked.armed_pages.contains((POOL_VA >> 12) + 3)); // untouched page stays disarmed
+        const u64 uploads_before = context.Stats().mirror_uploads;
+        const u64 hashed_before = context.Stats().mirror_pages_hashed;
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::CopyBufferToBuffer,
+                 VC::CopyBufferToBufferPayload{
+                     .src = POOL_VA, .dst = POOL_VA + 8_KiB, .size = 4_KiB});
+            Run(context, seq, std::move(list));
+        }
+        CHECK(context.Stats().mirror_uploads == uploads_before);
+        CHECK(context.Stats().mirror_pages_hashed == hashed_before);
+
+        const size_t arms_before_cpu_write = tracked.arm_calls;
+        tracked.CpuWrite(POOL_VA + 0x40, 0xDEADBEEFu);
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::CopyBufferToBuffer,
+                 VC::CopyBufferToBufferPayload{
+                     .src = POOL_VA, .dst = POOL_VA + 12_KiB, .size = 4_KiB});
+            Run(context, seq, std::move(list));
+        }
+        CHECK(tracked.arm_calls > arms_before_cpu_write);
+        CHECK(tracked.armed_pages.contains((POOL_VA >> 12) + 0));
+        CHECK(context.Stats().mirror_uploads > uploads_before);
+        // After DisarmWritten on a trusted page that isn't re-trusted/re-read? Above upload re-trusted
+        // page 0. Writing page 0 again while untrusted (before next trust) wouldn't arm on pure disarm.
+        u32 read_word = 0;
+        std::memcpy(&read_word, data + 12_KiB + 0x40, sizeof(read_word));
+        CHECK(read_word == 0xDEADBEEFu);
+        std::memcpy(&read_word, data + 12_KiB + 0x80, sizeof(read_word));
+        CHECK(read_word == 0x22222222u);
+        CHECK(context.Stats().ops_failed == 0);
+    }
+
+    SECTION("SetRenderCondition prefetches on mirrored pools and evaluates accurately") {
+        if (!vulkan->device->IsExtConditionalRendering()) {
+            SKIP("VK_EXT_conditional_rendering is not available");
+        }
+        constexpr u64 POOL_VA = 0x3000'0000;
+        constexpr u64 TEX_POOL_VA = 0x4000'0000;
+        FakeMemory memory;
+        u8* data = memory.Add(POOL_VA, 32_KiB);
+        std::memset(data, 0, 32_KiB);
+        memory.Add(TEX_POOL_VA, 1_MiB);
+        const auto put_pair = [&](u64 offset, u64 a, u64 b) {
+            std::memcpy(data + offset, &a, sizeof(a));
+            std::memcpy(data + offset + 16, &b, sizeof(b));
+        };
+        put_pair(0x00, 5, 5); // equal
+        put_pair(0x20, 5, 9); // not equal
+        put_pair(0x40, 7, 7); // equal
+
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                             {.allow_host_import = false, .background_backing = false});
+        context.SetGuestMemory(&memory);
+        context.CreatePool(
+            {.serial = 1, .guest_address = POOL_VA, .size = 32_KiB, .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2,
+                            .guest_address = TEX_POOL_VA,
+                            .size = 1_MiB,
+                            .flags = POOL_CPU_NO_ACCESS});
+        for (u32 i = 0; i < 3; ++i) {
+            context.CreateTexture(
+                MakeTexture(10 + i, 2, i * 4_KiB, NVN_FORMAT_RGBA8, 8, 8));
+        }
+
+        const auto push_targets = [&](std::vector<u64>& list) {
+            const std::array<VC::RenderTargetRef, 3> refs{{
+                {.texture = {.serial = 10, .level = 0, .layer = 0}},
+                {.texture = {.serial = 11, .level = 0, .layer = 0}},
+                {.texture = {.serial = 12, .level = 0, .layer = 0}},
+            }};
+            const VC::SetRenderTargetsPayload p{.color_count = 3, .has_depth = 0};
+            const size_t total_bytes = sizeof(VC::RecordHeader) + sizeof(p) + sizeof(refs);
+            const size_t words = (total_bytes + 7) / 8;
+            const size_t at = list.size();
+            list.resize(at + words, 0);
+            auto* header = reinterpret_cast<VC::RecordHeader*>(&list[at]);
+            header->op = static_cast<u16>(VC::Op::SetRenderTargets);
+            header->size = static_cast<u32>(words * 8);
+            std::memcpy(&list[at + 1], &p, sizeof(p));
+            std::memcpy(reinterpret_cast<u8*>(&list[at + 1]) + sizeof(p), refs.data(),
+                        sizeof(refs));
+        };
+        const auto clear_slot = [&](std::vector<u64>& list, s32 index, f32 r, f32 g, f32 b) {
+            VC::ClearColorPayload clear{};
+            clear.index = index;
+            clear.mask = 0xF;
+            const f32 color[4]{r, g, b, 1.0f};
+            std::memcpy(clear.color, color, sizeof(color));
+            Push(list, VC::Op::ClearColor, clear);
+        };
+
+        std::vector<u64> list;
+        push_targets(list);
+        for (s32 i = 0; i < 3; ++i) {
+            clear_slot(list, i, 0.0f, 0.0f, 0.0f);
+        }
+        // Conditional 0: 5 == 5 with RenderIfEqual (0) -> writes red
+        Push(list, VC::Op::SetRenderCondition,
+             VC::SetRenderConditionPayload{.kind = 0, .mode = 0, .address = POOL_VA + 0x00});
+        clear_slot(list, 0, 1.0f, 0.0f, 0.0f);
+        Push(list, VC::Op::SetRenderCondition, VC::SetRenderConditionPayload{.kind = 1});
+        // Conditional 1: 5 != 9 with RenderIfEqual (0) -> skipped, stays black
+        Push(list, VC::Op::SetRenderCondition,
+             VC::SetRenderConditionPayload{.kind = 0, .mode = 0, .address = POOL_VA + 0x20});
+        clear_slot(list, 1, 0.0f, 1.0f, 0.0f);
+        Push(list, VC::Op::SetRenderCondition, VC::SetRenderConditionPayload{.kind = 1});
+        // Conditional 2: 7 == 7 with RenderIfNotEqual (1) -> skipped, stays black
+        Push(list, VC::Op::SetRenderCondition,
+             VC::SetRenderConditionPayload{.kind = 0, .mode = 1, .address = POOL_VA + 0x40});
+        clear_slot(list, 2, 0.0f, 0.0f, 1.0f);
+        Push(list, VC::Op::SetRenderCondition, VC::SetRenderConditionPayload{.kind = 1});
+        for (u32 i = 0; i < 3; ++i) {
+            Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(POOL_VA + 0x1000 + i * 4_KiB, 10 + i, 8, 8));
+        }
+        u64 seq = 0;
+        Run(context, seq, std::move(list));
+
+        const Nvn::ContextStats stats = context.Stats();
+        CHECK(stats.pools_imported == 0);
+        CHECK(stats.render_conditions_cpu == 0);
+        CHECK(stats.render_conditions_prefetched == 2);
+        CHECK(stats.ops_failed == 0);
+        CHECK(data[0x1000 + 0] == 255);
+        CHECK(data[0x1000 + 1] == 0);
+        CHECK(data[0x2000 + 0] == 0);
+        CHECK(data[0x2000 + 1] == 0);
+        CHECK(data[0x3000 + 0] == 0);
+        CHECK(data[0x3000 + 2] == 0);
+    }
+}
+
+TEST_CASE("nvn memory: initial texture upload arms lazy tracked pages for later CPU writes",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 TEX_POOL_VA = 0x1000'0000;
+    constexpr u64 READ_POOL_VA = 0x2000'0000;
+    constexpr u32 SIZE = 64; // 64x64 RGBA8 = 16 KiB (4 tracked pages)
+
+    FakeMemory backing;
+    u8* tex_mem = backing.Add(TEX_POOL_VA, 64_KiB);
+    u8* read_mem = backing.Add(READ_POOL_VA, 64_KiB);
+    TrackedMemory tracked{backing};
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.allow_host_import = false,
+                          .background_backing = false,
+                          .flush_tracked = true,
+                          .mirror_hash_tracked = true});
+    context.SetGuestMemory(&tracked);
+    context.CreatePool(
+        {.serial = 1, .guest_address = TEX_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool(
+        {.serial = 2, .guest_address = READ_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreateTexture(MakeTexture(10, 1, 0, NVN_FORMAT_RGBA8, SIZE, SIZE));
+
+    Nvn::Storage reference = MakeStorage(NVN_FORMAT_RGBA8, SIZE, SIZE, 1, PixelFormat::A8B8G8R8_UNORM,
+                                         VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const std::vector<u8> initial_texels = Gradient(SIZE, SIZE, 1);
+    const std::vector<u8> initial_guest = SwizzleLevel0(reference, initial_texels, 4, SIZE, SIZE);
+    std::memcpy(tex_mem, initial_guest.data(), initial_guest.size());
+
+    u64 seq = 0;
+    const auto read_back = [&](u64 dst_va) {
+        std::memset(read_mem + (dst_va - READ_POOL_VA), 0xCD, SIZE * SIZE * 4);
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(dst_va, 10, SIZE, SIZE));
+        Run(context, seq, std::move(list));
+        return std::vector<u8>(read_mem + (dst_va - READ_POOL_VA),
+                               read_mem + (dst_va - READ_POOL_VA) + SIZE * SIZE * 4);
+    };
+
+    REQUIRE(read_back(READ_POOL_VA) == initial_texels);
+    for (u64 page = 0; page < 4; ++page) {
+        CHECK(tracked.armed_pages.contains((TEX_POOL_VA >> 12) + page));
+    }
+
+    // Mutate only page 2 directly as the guest CPU would, then issue NotifyCpuWrite without
+    // forcing a full rehash so detection relies on the initial upload having armed page 2.
+    const std::vector<u8> updated_texels = Gradient(SIZE, SIZE, 2);
+    const std::vector<u8> updated_guest = SwizzleLevel0(reference, updated_texels, 4, SIZE, SIZE);
+    constexpr u64 PAGE2_OFFSET = 2 * 4096;
+    constexpr u64 PATCH_SIZE = 256;
+    tracked.CpuWriteBytes(TEX_POOL_VA + PAGE2_OFFSET, updated_guest.data() + PAGE2_OFFSET,
+                          PATCH_SIZE);
+    context.NotifyCpuWrite(TEX_POOL_VA + PAGE2_OFFSET, PATCH_SIZE);
+
+    std::vector<u8> expected_texels(SIZE * SIZE * 4);
+    std::vector<u8> patched_guest = initial_guest;
+    std::memcpy(patched_guest.data() + PAGE2_OFFSET, updated_guest.data() + PAGE2_OFFSET,
+                PATCH_SIZE);
+    u32 tile_h = 0;
+    u32 tile_d = 0;
+    Nvn::TextureLevelTiles(reference.desc, 0, tile_h, tile_d);
+    Tegra::Texture::UnswizzleTexture(expected_texels, patched_guest, 4, SIZE, SIZE, 1, tile_h,
+                                     tile_d, 0, true);
+
+    REQUIRE(read_back(READ_POOL_VA + 16_KiB) == expected_texels);
+    CHECK(context.Stats().cpu_changes >= 1);
+    CHECK(context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("Pool::MirrorRangeAllTrusted tracks trusted bitset across word boundaries",
+          "[nvn][mirror]") {
+    Nvn::Pool pool;
+    constexpr size_t PAGE_COUNT = 200; // crosses multiple 64-page bitset words
+    pool.InitMirrorPages(PAGE_COUNT);
+    CHECK(pool.mirror_trusted_count == 0);
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(0, 0));
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(0, PAGE_COUNT - 1));
+
+    // A page with valid == false must not become bitset-trusted even if trusted is passed.
+    pool.SetMirrorPageTrusted(5, true);
+    CHECK(pool.mirror_trusted_count == 0);
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(5, 5));
+
+    for (size_t i = 0; i < PAGE_COUNT; ++i) {
+        pool.mirror_pages[i].valid = true;
+        pool.SetMirrorPageTrusted(i, true);
+    }
+    CHECK(pool.mirror_trusted_count == PAGE_COUNT);
+    CHECK(pool.MirrorRangeAllTrusted(0, 0));
+    CHECK(pool.MirrorRangeAllTrusted(63, 64));
+    CHECK(pool.MirrorRangeAllTrusted(64, 127));
+    CHECK(pool.MirrorRangeAllTrusted(60, 140));
+    CHECK(pool.MirrorRangeAllTrusted(0, PAGE_COUNT - 1));
+
+    // Clearing one page clears only ranges covering that page.
+    pool.SetMirrorPageTrusted(64, false);
+    CHECK(pool.mirror_trusted_count == PAGE_COUNT - 1);
+    CHECK(pool.MirrorRangeAllTrusted(0, 63));
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(63, 64));
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(64, 127));
+    CHECK(pool.MirrorRangeAllTrusted(65, 199));
+
+    // Out-of-bounds or inverted ranges return false safely.
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(10, 5));
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(0, PAGE_COUNT));
+
+    // ClearAllMirrorTrusted clears every remaining trusted flag and zeroes the count.
+    pool.ClearAllMirrorTrusted();
+    CHECK(pool.mirror_trusted_count == 0);
+    for (const Nvn::Pool::MirrorPage& page : pool.mirror_pages) {
+        CHECK_FALSE(page.trusted);
+    }
+    CHECK_FALSE(pool.MirrorRangeAllTrusted(0, 63));
+}
+
+TEST_CASE("nvn memory: vectorized alias transfer preserves bytes across power-of-two bpp and linear",
+          "[nvn][memory][alias]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!Nvn::AliasTransferGpu::Supported(*vulkan->device)) {
+        SKIP("no alias transfer shader on this device");
+    }
+    struct FormatCase {
+        s32 format;
+        PixelFormat pixel;
+        VkFormat vk;
+        u32 bpp;
+        bool linear;
+    };
+    const FormatCase tc = GENERATE(
+        FormatCase{0x01, PixelFormat::R8_UNORM, VK_FORMAT_R8_UNORM, 1, false},
+        FormatCase{0x08, PixelFormat::R16_UINT, VK_FORMAT_R16_UINT, 2, false},
+        FormatCase{0x25, PixelFormat::A8B8G8R8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32, 4, false},
+        FormatCase{0x17, PixelFormat::R32G32_UINT, VK_FORMAT_R32G32_UINT, 8, false},
+        FormatCase{0x2F, PixelFormat::R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_UINT, 16, false},
+        FormatCase{0x25, PixelFormat::A8B8G8R8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32, 4, true});
+    INFO("bpp=" << tc.bpp << " linear=" << tc.linear);
+
+    constexpr u32 SRC_W = 64;
+    constexpr u32 SRC_H = 64;
+    constexpr u32 DST_W = 128;
+    constexpr u32 DST_H = 32;
+    Rig rig{*vulkan, true};
+
+    VC::TextureDesc src_desc = MakeTexture(10, Rig::TEXTURE_POOL, 0, tc.format, SRC_W, SRC_H);
+    if (tc.linear) {
+        src_desc.flags = Nvn::TexFlag::Linear;
+        src_desc.stride = SRC_W * tc.bpp;
+    }
+    VC::TextureDesc dst_desc = MakeTexture(11, Rig::TEXTURE_POOL, 0, tc.format, DST_W, DST_H);
+
+    // Fill source texels with deterministic unique bytes, and pre-fill destination pool tail
+    // bytes beyond source's size so partial-window preservation is exercised when dst is larger.
+    std::vector<u8> src_linear(static_cast<size_t>(SRC_W) * SRC_H * tc.bpp);
+    for (size_t i = 0; i < src_linear.size(); ++i) {
+        src_linear[i] = static_cast<u8>((i * 37 + 13) & 0xFF);
+    }
+    Nvn::Storage src_storage = MakeStorage(tc.format, SRC_W, SRC_H, 1, tc.pixel, tc.vk);
+    src_storage.desc = {src_desc.target, src_desc.format, src_desc.flags, src_desc.samples,
+                        src_desc.width,  src_desc.height, src_desc.depth, src_desc.levels,
+                        src_desc.stride, src_desc.pkg_block_h};
+    src_storage.layout = Nvn::ComputeTextureLayout(src_storage.desc);
+
+    std::vector<u8> pool_bytes(src_linear.size() * 2 + 0x10000, 0x5A);
+    if (tc.linear) {
+        std::memcpy(pool_bytes.data(), src_linear.data(), src_linear.size());
+    } else {
+        const std::vector<u8> swz = SwizzleLevel0(src_storage, src_linear, tc.bpp, SRC_W, SRC_H);
+        std::memcpy(pool_bytes.data(), swz.data(), swz.size());
+    }
+    std::memcpy(rig.texture_bytes, pool_bytes.data(), (std::min)(pool_bytes.size(), size_t{4_MiB}));
+
+    rig.context.CreateTexture(src_desc);
+    rig.context.CreateTexture(dst_desc);
+
+    // Trigger GPU write on source via a 1-row partial CopyBufferToTexture so ResolveOverlaps runs
+    // TransferOverlapBytes from GPU-owned `src` to `dst`.
+    std::vector<u8> scratch_src(SRC_W * tc.bpp);
+    std::memcpy(scratch_src.data(), src_linear.data(), scratch_src.size());
+    u8* staging = rig.memory.Pointer(Rig::BUFFER_POOL_VA + 0x20000);
+    std::memcpy(staging, scratch_src.data(), scratch_src.size());
+    VC::CopyBufferTexturePayload upload{};
+    upload.buffer = Rig::BUFFER_POOL_VA + 0x20000;
+    upload.texture = {.serial = 10, .level = 0, .layer = 0};
+    upload.region = {0, 0, 0, static_cast<s32>(SRC_W), 1, 1};
+    std::vector<u64> list;
+    Push(list, VC::Op::CopyBufferToTexture, upload);
+    Run(rig.context, rig.seq, std::move(list));
+
+    Nvn::Storage dst_storage = MakeStorage(tc.format, DST_W, DST_H, 1, tc.pixel, tc.vk);
+    u32 dst_th = 0;
+    u32 dst_td = 0;
+    Nvn::TextureLevelTiles(dst_storage.desc, 0, dst_th, dst_td);
+    std::vector<u8> expected(static_cast<size_t>(DST_W) * DST_H * tc.bpp);
+    Tegra::Texture::UnswizzleTexture(expected, pool_bytes, tc.bpp, DST_W, DST_H, 1, dst_th,
+                                     dst_td, 0, true);
+
+    std::vector<u64> read_list;
+    VC::CopyBufferTexturePayload copy{};
+    copy.buffer = Rig::BUFFER_POOL_VA;
+    copy.texture = {.serial = 11, .level = 0, .layer = 0};
+    copy.region = {0, 0, 0, static_cast<s32>(DST_W), static_cast<s32>(DST_H), 1};
+    Push(read_list, VC::Op::CopyTextureToBuffer, copy);
+    Run(rig.context, rig.seq, std::move(read_list));
+
+    REQUIRE(rig.context.Stats().alias_byte_transfers == 1);
+    REQUIRE(rig.context.Stats().alias_unsupported == 0);
+    REQUIRE(std::memcmp(rig.readback, expected.data(), expected.size()) == 0);
+}
+
+TEST_CASE("nvn memory: subresource offset alias, D32F<->R32F, and dead-writer pruning use fast path",
+          "[nvn][memory][alias]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto push_set_rt = [](std::vector<u64>& list, std::span<const VC::RenderTargetRef> colors,
+                                std::optional<VC::RenderTargetRef> depth) {
+        const VC::SetRenderTargetsPayload p{.color_count = static_cast<u32>(colors.size()),
+                                            .has_depth = depth.has_value() ? 1u : 0u};
+        const size_t total_bytes =
+            sizeof(VC::RecordHeader) + sizeof(p) +
+            (colors.size() + (depth.has_value() ? 1u : 0u)) * sizeof(VC::RenderTargetRef);
+        const size_t words = (total_bytes + 7) / 8;
+        const size_t at = list.size();
+        list.resize(at + words, 0);
+        auto* header = reinterpret_cast<VC::RecordHeader*>(&list[at]);
+        header->op = static_cast<u16>(VC::Op::SetRenderTargets);
+        header->size = static_cast<u32>(words * 8);
+        std::memcpy(&list[at + 1], &p, sizeof(p));
+        auto* out = reinterpret_cast<VC::RenderTargetRef*>(
+            reinterpret_cast<u8*>(&list[at + 1]) + sizeof(p));
+        for (size_t i = 0; i < colors.size(); ++i) {
+            out[i] = colors[i];
+        }
+        if (depth.has_value()) {
+            out[colors.size()] = *depth;
+        }
+    };
+
+    SECTION("Array layer and mip level subresource aliases use TransferOverlap") {
+        Rig rig{*vulkan, true};
+        VC::TextureDesc array_desc = MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 32, 32);
+        array_desc.target = static_cast<s32>(Nvn::TexTarget::Dim2DArray);
+        array_desc.depth = 2;
+        const Nvn::TextureLayout array_layout = Nvn::ComputeTextureLayout(
+            {array_desc.target, array_desc.format, array_desc.flags, array_desc.samples,
+             array_desc.width, array_desc.height, array_desc.depth, array_desc.levels,
+             array_desc.stride, array_desc.pkg_block_h});
+        rig.context.CreateTexture(array_desc);
+        rig.context.CreateTexture(
+            MakeTexture(11, Rig::TEXTURE_POOL, array_layout.layer_size, NVN_FORMAT_RGBA8, 32, 32));
+
+        VC::ClearTexturePayload clear0 = ClearColor(10, 32, 32, 1, 0, 0, 1);
+        VC::ClearTexturePayload clear1 = ClearColor(10, 32, 32, 0, 1, 0, 1);
+        clear1.texture.layer = 1;
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, clear0, 0xF);
+        Push(list, VC::Op::ClearTexture, clear1, 0xF);
+        Run(rig.context, rig.seq, std::move(list));
+
+        const std::vector<u8> layer1 = rig.Read(11, 32, 32);
+        CHECK(rig.context.Stats().alias_transfers == 1);
+        CHECK(rig.context.Stats().alias_byte_transfers == 0);
+        CHECK(rig.context.Stats().alias_unsupported == 0);
+        for (u32 px = 0; px < 32u * 32u; ++px) {
+            REQUIRE(layer1[px * 4 + 0] == 0);
+            REQUIRE(layer1[px * 4 + 1] == 255);
+            REQUIRE(layer1[px * 4 + 2] == 0);
+            REQUIRE(layer1[px * 4 + 3] == 255);
+        }
+
+        // Multi-mip level 1 read by a single-mip 32x32 view at TextureLevelOffset(desc, 1).
+        constexpr u64 MIP_BASE = 0x100000;
+        VC::TextureDesc mip_desc = MakeTexture(20, Rig::TEXTURE_POOL, MIP_BASE, NVN_FORMAT_RGBA8, 64, 64);
+        mip_desc.levels = 2;
+        const u64 lvl1_off = Nvn::TextureLevelOffset(
+            {mip_desc.target, mip_desc.format, mip_desc.flags, mip_desc.samples, mip_desc.width,
+             mip_desc.height, mip_desc.depth, mip_desc.levels, mip_desc.stride, mip_desc.pkg_block_h},
+            1);
+        rig.context.CreateTexture(mip_desc);
+        rig.context.CreateTexture(
+            MakeTexture(21, Rig::TEXTURE_POOL, MIP_BASE + lvl1_off, NVN_FORMAT_RGBA8, 32, 32));
+        VC::ClearTexturePayload clear_mip1 = ClearColor(20, 32, 32, 0, 0, 1, 1);
+        clear_mip1.texture.level = 1;
+        std::vector<u64> mip_list;
+        Push(mip_list, VC::Op::ClearTexture, clear_mip1, 0xF);
+        Run(rig.context, rig.seq, std::move(mip_list));
+
+        const std::vector<u8> mip1_seen = rig.Read(21, 32, 32);
+        CHECK(rig.context.Stats().alias_transfers == 2);
+        CHECK(rig.context.Stats().alias_byte_transfers == 0);
+        for (u32 px = 0; px < 32u * 32u; ++px) {
+            REQUIRE(mip1_seen[px * 4 + 0] == 0);
+            REQUIRE(mip1_seen[px * 4 + 1] == 0);
+            REQUIRE(mip1_seen[px * 4 + 2] == 255);
+            REQUIRE(mip1_seen[px * 4 + 3] == 255);
+        }
+    }
+
+    SECTION("D32F to R32F reinterpretation uses buffer copy via TransferOverlap") {
+        Rig rig{*vulkan, true};
+        constexpr s32 NVN_FORMAT_D32F = 0x34;
+        constexpr s32 NVN_FORMAT_R32F = 0x0A;
+        rig.context.CreateTexture(MakeTexture(30, Rig::TEXTURE_POOL, 0, NVN_FORMAT_D32F, 64, 64));
+        rig.context.CreateTexture(MakeTexture(31, Rig::TEXTURE_POOL, 0, NVN_FORMAT_R32F, 64, 64));
+
+        std::vector<u64> list;
+        push_set_rt(list, {}, VC::RenderTargetRef{.texture = {.serial = 30, .level = 0, .layer = 0}});
+        Push(list, VC::Op::ClearDepthStencil,
+             VC::ClearDepthStencilPayload{.depth = 0.5f, .depth_mask = 1, .stencil = 0, .stencil_mask = 0});
+        push_set_rt(list, {}, std::nullopt);
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(Rig::BUFFER_POOL_VA, 31, 64, 64));
+        Run(rig.context, rig.seq, std::move(list));
+
+        CHECK(rig.context.Stats().ops_failed == 0);
+        CHECK(rig.context.Stats().alias_transfers == 1);
+        CHECK(rig.context.Stats().alias_byte_transfers == 0);
+        for (u32 px = 0; px < 64u * 64u; ++px) {
+            float v = 0.0f;
+            std::memcpy(&v, rig.readback + px * sizeof(float), sizeof(float));
+            REQUIRE(v == 0.5f);
+        }
+    }
+
+    SECTION("ResolveOverlaps prunes older writer superseded by newer full-coverage writer") {
+        Rig rig{*vulkan, true};
+        rig.context.CreateTexture(MakeTexture(40, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 32, 64));
+        VC::TextureDesc tex41 = MakeTexture(41, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 64, 64);
+        tex41.target = static_cast<s32>(Nvn::TexTarget::Dim2DArray);
+        tex41.depth = 2;
+        rig.context.CreateTexture(tex41);
+        rig.context.CreateTexture(MakeTexture(42, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 64, 64));
+
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(40, 32, 64, 1, 0, 0, 1), 0xF);
+        VC::ClearTexturePayload clear41 = ClearColor(41, 64, 64, 0, 0, 1, 1);
+        clear41.layer_count = 2;
+        clear41.region.depth = 2;
+        Push(list, VC::Op::ClearTexture, clear41, 0xF);
+        Run(rig.context, rig.seq, std::move(list));
+
+        const std::vector<u8> seen = rig.Read(42, 64, 64);
+        CHECK(rig.context.Stats().alias_transfers == 1);
+        CHECK(rig.context.Stats().alias_byte_transfers == 0);
+        for (u32 px = 0; px < 64u * 64u; ++px) {
+            REQUIRE(seen[px * 4 + 0] == 0);
+            REQUIRE(seen[px * 4 + 1] == 0);
+            REQUIRE(seen[px * 4 + 2] == 255);
+            REQUIRE(seen[px * 4 + 3] == 255);
+        }
+    }
+}
+
+TEST_CASE("nvn memory: deferred LOAD_OP_CLEAR executes clear-only pass and scissor fallback",
+          "[nvn][memory][clear]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Rig rig{*vulkan, true};
+    rig.context.CreateTexture(MakeTexture(50, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 64, 64));
+
+    const auto push_set_rt0 = [](std::vector<u64>& list, u64 serial) {
+        const VC::RenderTargetRef color{.texture = {.serial = serial, .level = 0, .layer = 0}};
+        const VC::SetRenderTargetsPayload p{.color_count = 1, .has_depth = 0};
+        const size_t total_bytes = sizeof(VC::RecordHeader) + sizeof(p) + sizeof(color);
+        const size_t words = (total_bytes + 7) / 8;
+        const size_t at = list.size();
+        list.resize(at + words, 0);
+        auto* header = reinterpret_cast<VC::RecordHeader*>(&list[at]);
+        header->op = static_cast<u16>(VC::Op::SetRenderTargets);
+        header->size = static_cast<u32>(words * 8);
+        std::memcpy(&list[at + 1], &p, sizeof(p));
+        std::memcpy(reinterpret_cast<u8*>(&list[at + 1]) + sizeof(p), &color, sizeof(color));
+    };
+    const auto push_scissor = [](std::vector<u64>& list, s32 x, s32 y, s32 w, s32 h) {
+        const VC::SetScissorsPayload p{.first = 0, .count = 1};
+        const VC::ScissorRect rect{.x = x, .y = y, .width = w, .height = h};
+        const size_t total_bytes = sizeof(VC::RecordHeader) + sizeof(p) + sizeof(rect);
+        const size_t words = (total_bytes + 7) / 8;
+        const size_t at = list.size();
+        list.resize(at + words, 0);
+        auto* header = reinterpret_cast<VC::RecordHeader*>(&list[at]);
+        header->op = static_cast<u16>(VC::Op::SetScissors);
+        header->size = static_cast<u32>(words * 8);
+        std::memcpy(&list[at + 1], &p, sizeof(p));
+        std::memcpy(reinterpret_cast<u8*>(&list[at + 1]) + sizeof(p), &rect, sizeof(rect));
+    };
+    const auto push_clear_color = [](std::vector<u64>& list, f32 r, f32 g, f32 b, f32 a) {
+        VC::ClearColorPayload clear{};
+        clear.index = 0;
+        clear.mask = 0xF;
+        const f32 c[4]{r, g, b, a};
+        std::memcpy(clear.color, c, sizeof(c));
+        Push(list, VC::Op::ClearColor, clear);
+    };
+
+    std::vector<u64> list;
+    push_set_rt0(list, 50);
+    // Deferred full clear (red), then partial scissor clear (green on left half).
+    push_clear_color(list, 1.0f, 0.0f, 0.0f, 1.0f);
+    push_scissor(list, 0, 0, 32, 64);
+    push_clear_color(list, 0.0f, 1.0f, 0.0f, 1.0f);
+    Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(Rig::BUFFER_POOL_VA, 50, 64, 64));
+    Run(rig.context, rig.seq, std::move(list));
+
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    for (u32 y = 0; y < 64; ++y) {
+        for (u32 x = 0; x < 64; ++x) {
+            const u8* px = rig.readback + (static_cast<size_t>(y) * 64 + x) * 4;
+            if (x < 32) {
+                REQUIRE(px[0] == 0);
+                REQUIRE(px[1] == 255);
+                REQUIRE(px[2] == 0);
+                REQUIRE(px[3] == 255);
+            } else {
+                REQUIRE(px[0] == 255);
+                REQUIRE(px[1] == 0);
+                REQUIRE(px[2] == 0);
+                REQUIRE(px[3] == 255);
+            }
+        }
+    }
+
+    // Clear-only pass flushed purely at End() (submission ends with no draws or target changes).
+    std::vector<u64> end_flush;
+    push_scissor(end_flush, 0, 0, 64, 64);
+    push_set_rt0(end_flush, 50);
+    push_clear_color(end_flush, 0.0f, 0.0f, 1.0f, 1.0f);
+    Run(rig.context, rig.seq, std::move(end_flush));
+    const std::vector<u8> blue = rig.Read(50, 64, 64);
+    for (u32 px = 0; px < 64u * 64u; ++px) {
+        REQUIRE(blue[px * 4 + 0] == 0);
+        REQUIRE(blue[px * 4 + 1] == 0);
+        REQUIRE(blue[px * 4 + 2] == 255);
+        REQUIRE(blue[px * 4 + 3] == 255);
+    }
+}
+
+TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batches "
+          "TransferOverlapBytes",
+          "[nvn][memory][alias]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 POOL_VA = 0x3000'0000;
+    constexpr u64 TEX_POOL_VA = 0x4000'0000;
+
+    SECTION("identical-layout dead writer is pruned before byte-alias transfer") {
+        FakeMemory memory;
+        u8* data = memory.Add(POOL_VA, 1_MiB);
+        std::memset(data, 0, 1_MiB);
+        memory.Add(TEX_POOL_VA, 1_MiB);
+
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+        context.SetGuestMemory(&memory);
+        context.CreatePool(
+            {.serial = 1, .guest_address = POOL_VA, .size = 1_MiB, .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2,
+                            .guest_address = TEX_POOL_VA,
+                            .size = 1_MiB,
+                            .flags = POOL_CPU_NO_ACCESS});
+        context.CreateTexture(MakeTexture(10, 2, 0, NVN_FORMAT_RGBA8, 64, 64));
+        context.CreateTexture(MakeTexture(11, 2, 0, NVN_FORMAT_RGBA8, 64, 64));
+        VC::TextureDesc dst = MakeTexture(12, 2, 0, NVN_FORMAT_RGBA8, 64, 64);
+        dst.flags = Nvn::TexFlag::Linear;
+        dst.stride = 64 * 4;
+        context.CreateTexture(dst);
+
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(10, 64, 64, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+        Push(list, VC::Op::ClearTexture, ClearColor(11, 64, 64, 0.0f, 1.0f, 0.0f, 1.0f), 0xF);
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(POOL_VA, 12, 64, 64));
+        u64 seq = 0;
+        Run(context, seq, std::move(list));
+
+        const Nvn::ContextStats stats = context.Stats();
+        CHECK(stats.ops_failed == 0);
+        CHECK(stats.ops_unsupported == 0);
+        CHECK(stats.alias_byte_transfers == 1);
+        for (u32 px = 0; px < 64u * 64u; ++px) {
+            REQUIRE(data[px * 4 + 0] == 0);
+            REQUIRE(data[px * 4 + 1] == 255);
+            REQUIRE(data[px * 4 + 2] == 0);
+            REQUIRE(data[px * 4 + 3] == 255);
+        }
+    }
+
+    SECTION("multiple disjoint byte-alias sources are batched into one TransferOverlapBytes") {
+        FakeMemory memory;
+        u8* data = memory.Add(POOL_VA, 1_MiB);
+        std::memset(data, 0, 1_MiB);
+        memory.Add(TEX_POOL_VA, 1_MiB);
+
+        const VC::TextureDesc src1 = MakeTexture(10, 2, 0, NVN_FORMAT_RGBA8, 64, 8);
+        const u64 band_bytes =
+            MakeStorage(NVN_FORMAT_RGBA8, 64, 8, 1, PixelFormat::A8B8G8R8_UNORM,
+                        VK_FORMAT_A8B8G8R8_UNORM_PACK32)
+                .layout.size;
+        REQUIRE(band_bytes % 256 == 0);
+        const u32 band_rows = static_cast<u32>(band_bytes / 256);
+        const u32 dst_height = band_rows * 4;
+
+        VC::TextureDesc dst = MakeTexture(12, 2, 0, NVN_FORMAT_RGBA8, 64, dst_height);
+        dst.flags = Nvn::TexFlag::Linear;
+        dst.stride = 64 * 4;
+
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+        context.SetGuestMemory(&memory);
+        context.CreatePool(
+            {.serial = 1, .guest_address = POOL_VA, .size = 1_MiB, .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2,
+                            .guest_address = TEX_POOL_VA,
+                            .size = 1_MiB,
+                            .flags = POOL_CPU_NO_ACCESS});
+        context.CreateTexture(src1);
+        context.CreateTexture(MakeTexture(11, 2, band_bytes * 2, NVN_FORMAT_RGBA8, 64, 8));
+        context.CreateTexture(dst);
+
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(12, 64, dst_height, 0.0f, 0.0f, 1.0f, 1.0f),
+             0xF);
+        Push(list, VC::Op::ClearTexture, ClearColor(10, 64, 8, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+        Push(list, VC::Op::ClearTexture, ClearColor(11, 64, 8, 0.0f, 1.0f, 0.0f, 1.0f), 0xF);
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(POOL_VA, 12, 64, dst_height));
+        u64 seq = 0;
+        Run(context, seq, std::move(list));
+
+        const Nvn::ContextStats stats = context.Stats();
+        CHECK(stats.ops_failed == 0);
+        CHECK(stats.ops_unsupported == 0);
+        CHECK(stats.alias_byte_transfers == 1);
+        for (u32 y = 0; y < dst_height; ++y) {
+            u8 er = 0;
+            u8 eg = 0;
+            u8 eb = 255;
+            if (y < 8) {
+                er = 255;
+                eb = 0;
+            } else if (y >= band_rows * 2 && y < band_rows * 2 + 8) {
+                eg = 255;
+                eb = 0;
+            }
+            for (u32 x = 0; x < 64; ++x) {
+                const size_t idx = (static_cast<size_t>(y) * 64 + x) * 4;
+                REQUIRE(data[idx + 0] == er);
+                REQUIRE(data[idx + 1] == eg);
+                REQUIRE(data[idx + 2] == eb);
+                REQUIRE(data[idx + 3] == 255);
+            }
+        }
+    }
+}
+
+TEST_CASE("nvn memory: lazy STORAGE_BIT and format-list upgrade preserves contents",
+          "[nvn][memory][dcc]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 POOL_VA = 0x3000'0000;
+    constexpr u64 TEX_POOL_VA = 0x4000'0000;
+    FakeMemory memory;
+    u8* data = memory.Add(POOL_VA, 64_KiB);
+    std::memset(data, 0, 64_KiB);
+    memory.Add(TEX_POOL_VA, 1_MiB);
+
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetGuestMemory(&memory);
+    context.CreatePool(
+        {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2,
+                        .guest_address = TEX_POOL_VA,
+                        .size = 1_MiB,
+                        .flags = POOL_CPU_NO_ACCESS});
+    VC::TextureDesc tex = MakeTexture(10, 2, 0, NVN_FORMAT_RGBA8, 8, 8);
+    tex.flags = Nvn::TexFlag::Compressible;
+    context.CreateTexture(tex);
+
+    u64 seq = 0;
+    {
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(10, 8, 8, 1.0f, 0.0f, 1.0f, 1.0f), 0xF);
+        Run(context, seq, std::move(list));
+    }
+
+    VC::TextureDesc view = tex;
+    view.serial = 11;
+    view.view_of = 10;
+    view.view.set_format = true;
+    view.view.format = NVN_FORMAT_R32UI;
+    context.CreateTexture(view);
+
+    {
+        std::vector<u64> list;
+        VC::ClearTexturePayload partial = ClearColor(10, 4, 8, 0.0f, 1.0f, 0.0f, 1.0f);
+        partial.region = {0, 0, 0, 4, 8, 1};
+        Push(list, VC::Op::ClearTexture, partial, 0xF);
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(POOL_VA, 10, 8, 8));
+        Run(context, seq, std::move(list));
+    }
+
+    const Nvn::ContextStats stats = context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    for (u32 y = 0; y < 8; ++y) {
+        for (u32 x = 0; x < 8; ++x) {
+            const size_t idx = (static_cast<size_t>(y) * 8 + x) * 4;
+            REQUIRE(data[idx + 0] == (x < 4 ? 0 : 255));
+            REQUIRE(data[idx + 1] == (x < 4 ? 255 : 0));
+            REQUIRE(data[idx + 2] == (x < 4 ? 0 : 255));
+            REQUIRE(data[idx + 3] == 255);
+        }
+    }
+}
+
+TEST_CASE("nvn memory: Compressible CpuNoAccess pool defers VkBuffer backing until buffer use",
+          "[nvn][memory][pool]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+
+    SECTION("Context::Impl skips eager backing and backs lazily on EnsureBacking") {
+        Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                {.allow_host_import = false, .background_backing = false});
+        constexpr u64 POOL_BYTES = 1_MiB;
+        impl.CreatePoolNow({.serial = 1,
+                            .guest_address = 0x5000'0000,
+                            .size = POOL_BYTES,
+                            .flags = Nvn::PoolFlag::CpuNoAccess | Nvn::PoolFlag::Compressible});
+        const auto& raw = impl.RawGlobalMemoryTable();
+        (void)raw;
+        const auto pool = impl.pools.at(1);
+        REQUIRE(pool->pending.load());
+        REQUIRE(pool->backing == Nvn::Pool::Backing::None);
+        REQUIRE(impl.pool_bytes.load() == 0);
+
+        impl.EnsureBacking(*pool);
+        REQUIRE_FALSE(pool->pending.load());
+        REQUIRE(pool->backing == Nvn::Pool::Backing::DeviceLocal);
+        REQUIRE(impl.pool_bytes.load() == POOL_BYTES);
+    }
+
+    SECTION("Large (>= 16 MiB) plain CpuNoAccess pool is deferred without host import") {
+        Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                {.allow_host_import = false, .background_backing = false});
+        constexpr u64 SMALL_BYTES = 1_MiB;
+        constexpr u64 LARGE_BYTES = 16_MiB;
+        impl.CreatePoolNow({.serial = 1,
+                            .guest_address = 0x5000'0000,
+                            .size = SMALL_BYTES,
+                            .flags = Nvn::PoolFlag::CpuNoAccess});
+        impl.CreatePoolNow({.serial = 2,
+                            .guest_address = 0x6000'0000,
+                            .size = LARGE_BYTES,
+                            .flags = Nvn::PoolFlag::CpuNoAccess});
+        const auto& raw = impl.RawGlobalMemoryTable();
+        (void)raw;
+        const auto small_pool = impl.pools.at(1);
+        const auto large_pool = impl.pools.at(2);
+        REQUIRE_FALSE(small_pool->pending.load());
+        REQUIRE(small_pool->backing == Nvn::Pool::Backing::DeviceLocal);
+        REQUIRE(large_pool->pending.load());
+        REQUIRE(large_pool->backing == Nvn::Pool::Backing::None);
+        REQUIRE(impl.pool_bytes.load() == SMALL_BYTES);
+
+        impl.EnsureBacking(*large_pool);
+        REQUIRE_FALSE(large_pool->pending.load());
+        REQUIRE(large_pool->backing == Nvn::Pool::Backing::DeviceLocal);
+        REQUIRE(impl.pool_bytes.load() == SMALL_BYTES + LARGE_BYTES);
+    }
+
+    SECTION("Texture operations do not back Compressible pool while ClearBuffer does") {
+        constexpr u64 BUF_POOL_VA = 0x3000'0000;
+        constexpr u64 TEX_POOL_VA = 0x4000'0000;
+        constexpr u64 BUF_BYTES = 1_MiB;
+        constexpr u64 TEX_BYTES = 2_MiB;
+        FakeMemory memory;
+        u8* readback = memory.Add(BUF_POOL_VA, BUF_BYTES);
+        std::memset(readback, 0, BUF_BYTES);
+        memory.Add(TEX_POOL_VA, TEX_BYTES);
+
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                             {.allow_host_import = false, .background_backing = true});
+        context.SetGuestMemory(&memory);
+        context.CreatePool(
+            {.serial = 1, .guest_address = BUF_POOL_VA, .size = BUF_BYTES, .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2,
+                            .guest_address = TEX_POOL_VA,
+                            .size = TEX_BYTES,
+                            .flags = Nvn::PoolFlag::CpuNoAccess | Nvn::PoolFlag::Compressible});
+        VC::TextureDesc tex = MakeTexture(10, 2, 0, NVN_FORMAT_RGBA8, 8, 8);
+        tex.flags = Nvn::TexFlag::Compressible;
+        context.CreateTexture(tex);
+
+        u64 seq = 0;
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::ClearTexture, ClearColor(10, 8, 8, 1.0f, 0.25f, 0.5f, 1.0f), 0xF);
+            Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(BUF_POOL_VA, 10, 8, 8));
+            Run(context, seq, std::move(list));
+        }
+
+        // Only BUF_POOL (1 MiB) should be backed after texture ops + copy-to-buffer.
+        CHECK(context.DescribeState().find("pool_MB=1 ") != std::string::npos);
+        REQUIRE(readback[0] == 255);
+        REQUIRE(readback[3] == 255);
+
+        {
+            std::vector<u64> list;
+            Push(list, VC::Op::ClearBuffer,
+                 VC::ClearBufferPayload{.address = TEX_POOL_VA, .size = 256, .value = 0x11223344u});
+            Run(context, seq, std::move(list));
+        }
+
+        // Now TEX_POOL (2 MiB) is lazily backed as well -> 1 + 2 = 3 MiB.
+        CHECK(context.DescribeState().find("pool_MB=3 ") != std::string::npos);
+        const Nvn::ContextStats stats = context.Stats();
+        CHECK(stats.ops_failed == 0);
+        CHECK(stats.ops_unsupported == 0);
+    }
 }

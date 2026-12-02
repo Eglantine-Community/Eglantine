@@ -5,16 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <exception>
 
-#include "common/logging.h"
 #include "video_core/host_shaders/bc7_encoder_comp_spv.h"
 #include "video_core/host_shaders/bc_encoder_comp_spv.h"
-#include "video_core/host_shaders/nvn_bc3_encoder_comp_spv.h"
-#include "video_core/host_shaders/nvn_bc3_image_encoder_comp_spv.h"
 #include "video_core/host_shaders/nvn_bc_copy_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
-#include "video_core/renderer_vulkan/nvn/nvn_texture_descriptors.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
@@ -28,7 +23,7 @@ struct PushConstants {
     u32 width;
     u32 height;
     u32 mode;       ///< BcBlocks, | MODE_REFINE
-    u32 out_offset; ///< buffer offset in 8-byte units, or the image's first block row
+    u32 out_offset; ///< in 8-byte units
 };
 static_assert(sizeof(PushConstants) == 24);
 
@@ -184,120 +179,7 @@ bool BcGpuEncoder::Supported(const Device& device) {
            device.IsFormatSupported(VK_FORMAT_BC3_UNORM_BLOCK, BC_FEATURES, FormatType::Optimal);
 }
 
-std::optional<VkImageFormatProperties> Bc3ImageEncoder::ImageLimits(const Device& device,
-                                                                  VkFormat format) {
-    if (!device.IsKhrImageFormatListSupported() ||
-        !device.IsFormatSupported(BLOCK_FORMAT, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
-                                  FormatType::Optimal)) {
-        return std::nullopt;
-    }
-    const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(
-        device.GetDispatchLoader().vkGetInstanceProcAddr(
-            device.GetInstance(), "vkGetPhysicalDeviceImageFormatProperties2"));
-    if (!query) {
-        return std::nullopt;
-    }
-    const VkPhysicalDeviceImageFormatInfo2 info{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
-        .pNext = &FORMAT_LIST,
-        .format = format,
-        .type = VK_IMAGE_TYPE_2D,
-        .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = SAMPLED_USAGE | VK_IMAGE_USAGE_STORAGE_BIT,
-        .flags = FLAGS,
-    };
-    VkImageFormatProperties2 limits{.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
-    if (query(device.GetPhysical(), &info, &limits) != VK_SUCCESS) {
-        return std::nullopt;
-    }
-    return limits.imageFormatProperties;
-}
-
-vk::ImageView Bc3ImageEncoder::CreateBlockView(const vk::Device& logical, VkImage image,
-                                               u32 level) {
-    const VkImageViewUsageCreateInfo storage_only{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT,
-    };
-    return logical.CreateImageView({
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .pNext = &storage_only,
-        .image = image,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = BLOCK_FORMAT,
-        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1},
-    });
-}
-
-Bc3ImageEncoder::Bc3ImageEncoder(const vk::Device& logical) {
-    const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
-        {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-        {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-    }};
-    set_layout = logical.CreateDescriptorSetLayout({
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
-        .bindingCount = static_cast<u32>(bindings.size()),
-        .pBindings = bindings.data(),
-    });
-    const VkPushConstantRange push_range{VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                                         sizeof(PushConstants)};
-    pipeline_layout = logical.CreatePipelineLayout({
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1,
-        .pSetLayouts = set_layout.address(),
-        .pushConstantRangeCount = 1,
-        .pPushConstantRanges = &push_range,
-    });
-    const auto module = logical.CreateShaderModule({
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(NVN_BC3_IMAGE_ENCODER_COMP_SPV),
-        .pCode = NVN_BC3_IMAGE_ENCODER_COMP_SPV,
-    });
-    pipeline = logical.CreateComputePipeline({
-        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-        .stage{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-            .module = *module,
-            .pName = "main",
-        },
-        .layout = *pipeline_layout,
-        .basePipelineIndex = -1,
-    }, VK_NULL_HANDLE);
-}
-
-void Bc3ImageEncoder::Record(vk::CommandBuffer cmd, VkImageView source, VkImageView output,
-                             u32 width, u32 height, u32 output_block_row) const {
-    const VkDescriptorImageInfo source_info{VK_NULL_HANDLE, source, VK_IMAGE_LAYOUT_GENERAL};
-    const VkDescriptorImageInfo output_info{VK_NULL_HANDLE, output, VK_IMAGE_LAYOUT_GENERAL};
-    const std::array<VkWriteDescriptorSet, 2> writes{{
-        {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstBinding = 0,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-            .pImageInfo = &source_info,
-        },
-        {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstBinding = 1,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-            .pImageInfo = &output_info,
-        },
-    }};
-    const u32 blocks_x = (width + 3) / 4;
-    const u32 blocks_y = (height + 3) / 4;
-    const PushConstants constants{blocks_x, blocks_y, width, height, 0, output_block_row};
-    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
-    cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
-    cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
-    cmd.Dispatch((blocks_x + 7) / 8, (blocks_y + 7) / 8, 1);
-}
-
-BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32> bc_code,
-                           bool specialize_bc3, bool use_direct_bc3)
+BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32> bc_code)
     : device{device_} {
     const vk::Device& logical = device.GetLogical();
     const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
@@ -337,8 +219,6 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &push_range,
     });
-    push_template = TexturePushDescriptors::CreateTemplate(device, *pipeline_layout,
-                                                          BINDING_OUTPUT, BINDING_SOURCE);
     const std::span<const u32> code =
         bc_code.empty() ? std::span<const u32>{BC_ENCODER_COMP_SPV} : bc_code;
     module = logical.CreateShaderModule({
@@ -348,7 +228,18 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
         .codeSize = static_cast<u32>(code.size_bytes()),
         .pCode = code.data(),
     });
-    const auto make_pipeline = [&](VkShaderModule shader) {
+    auto make_pipeline = [&](u32 spec_refine) {
+        const VkSpecializationMapEntry spec_entry{
+            .constantID = 0,
+            .offset = 0,
+            .size = sizeof(u32),
+        };
+        const VkSpecializationInfo spec_info{
+            .mapEntryCount = 1,
+            .pMapEntries = &spec_entry,
+            .dataSize = sizeof(u32),
+            .pData = &spec_refine,
+        };
         return logical.CreateComputePipeline(
             VkComputePipelineCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -359,9 +250,9 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
                     .pNext = nullptr,
                     .flags = 0,
                     .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                    .module = shader,
+                    .module = *module,
                     .pName = "main",
-                    .pSpecializationInfo = nullptr,
+                    .pSpecializationInfo = &spec_info,
                 },
                 .layout = *pipeline_layout,
                 .basePipelineHandle = {},
@@ -370,27 +261,8 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
             // Compiled on a worker like the ASTC decoder: no shared, externally synchronized cache.
             VK_NULL_HANDLE);
     };
-    pipeline = make_pipeline(*module);
-    if (specialize_bc3 && bc_code.empty()) {
-        try {
-            const auto shader = logical.CreateShaderModule({
-                .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                .codeSize = sizeof(NVN_BC3_ENCODER_COMP_SPV),
-                .pCode = NVN_BC3_ENCODER_COMP_SPV,
-            });
-            specialized_bc3 = make_pipeline(*shader);
-        } catch (const std::exception& exception) {
-            LOG_WARNING(Render_Vulkan, "[nvn] specialized BC3 encoder unavailable: {}",
-                        exception.what());
-        }
-    }
-    if (use_direct_bc3) {
-        try {
-            direct_bc3.emplace(logical);
-        } catch (const std::exception& exception) {
-            LOG_WARNING(Render_Vulkan, "[nvn] direct BC3 encoder unavailable: {}", exception.what());
-        }
-    }
+    pipeline = make_pipeline(0u);
+    pipeline_refined = make_pipeline(1u);
     if (!bc7) {
         return;
     }
@@ -548,10 +420,42 @@ void BcGpuEncoder::RecordBc7(vk::CommandBuffer cmd, VkImageView source, u32 widt
 void BcGpuEncoder::Record(vk::CommandBuffer cmd, VkImageView source, u32 width, u32 height,
                           u32 layers, BcBlocks blocks, bool refine, VkBuffer output,
                           u64 output_size) const {
-    const TexturePushDescriptors descriptors{
-        .buffer = {output, 0, output_size},
-        .image = {VK_NULL_HANDLE, source, VK_IMAGE_LAYOUT_GENERAL},
+    const VkDescriptorImageInfo image_info{
+        .sampler = VK_NULL_HANDLE,
+        .imageView = source,
+        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
     };
+    const VkDescriptorBufferInfo buffer_info{
+        .buffer = output,
+        .offset = 0,
+        .range = output_size,
+    };
+    const std::array<VkWriteDescriptorSet, 2> writes{{
+        {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .pNext = nullptr,
+            .dstSet = VK_NULL_HANDLE,
+            .dstBinding = BINDING_SOURCE,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+            .pImageInfo = &image_info,
+            .pBufferInfo = nullptr,
+            .pTexelBufferView = nullptr,
+        },
+        {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .pNext = nullptr,
+            .dstSet = VK_NULL_HANDLE,
+            .dstBinding = BINDING_OUTPUT,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pImageInfo = nullptr,
+            .pBufferInfo = &buffer_info,
+            .pTexelBufferView = nullptr,
+        },
+    }};
     const PushConstants constants{
         .blocks_x = (width + 3) / 4,
         .blocks_y = (height + 3) / 4,
@@ -560,36 +464,30 @@ void BcGpuEncoder::Record(vk::CommandBuffer cmd, VkImageView source, u32 width, 
         .mode = static_cast<u32>(blocks) | (refine ? MODE_REFINE : 0u),
         .out_offset = 0,
     };
-    const bool use_specialized = specialized_bc3 && blocks == BcBlocks::Bc3 && !refine;
-    if (use_specialized) {
-        specialized_bc3_dispatches.fetch_add(1, std::memory_order_relaxed);
-    }
-    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, use_specialized ? *specialized_bc3 : *pipeline);
-    descriptors.Push(cmd, *pipeline_layout, *push_template, BINDING_OUTPUT, BINDING_SOURCE);
+    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *(refine ? pipeline_refined : pipeline));
+    cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
     cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
     cmd.Dispatch((constants.blocks_x + 7) / 8, (constants.blocks_y + 7) / 8, layers);
 }
 
 std::shared_ptr<BcScratch> MakeBcScratch(const Device& device, const MemoryAllocator& allocator,
-                                         u32 width, u32 height, u32 layers, bool bc7,
-                                        VkFormat format, VkImageUsageFlags extra_usage) {
+                                         u32 width, u32 height, u32 layers, bool bc7) {
     auto scratch = std::make_shared<BcScratch>();
     scratch->width = width;
     scratch->height = height;
     scratch->layers = layers;
-    scratch->format = format;
     scratch->image = allocator.CreateImage(VkImageCreateInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
         .imageType = VK_IMAGE_TYPE_2D,
-        .format = format,
+        .format = BcGpuEncoder::SOURCE_FORMAT,
         .extent = {width, height, 1},
         .mipLevels = 1,
         .arrayLayers = layers,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | extra_usage,
+        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .queueFamilyIndexCount = 0,
         .pQueueFamilyIndices = nullptr,
@@ -601,7 +499,7 @@ std::shared_ptr<BcScratch> MakeBcScratch(const Device& device, const MemoryAlloc
         .flags = 0,
         .image = *scratch->image,
         .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-        .format = format,
+        .format = BcGpuEncoder::SOURCE_FORMAT,
         .components{
             .r = VK_COMPONENT_SWIZZLE_IDENTITY,
             .g = VK_COMPONENT_SWIZZLE_IDENTITY,
@@ -661,22 +559,6 @@ std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 w
             .x = x,
             .y = y,
         });
-    }
-    return chunks;
-}
-
-std::vector<BcChunk> SplitBcTileRows(u32 level, u32 width, u32 height, u32 tile_height, u64 budget) {
-    const u64 bytes_per_tile = u64{width} * tile_height * 4;
-    if (tile_height % 4 != 0 || bytes_per_tile == 0 || bytes_per_tile > budget ||
-        u64{width} * height * 4 <= budget) {
-        return SplitBcLayers(level, 0, 1, width, height);
-    }
-    const u32 stripe_height = static_cast<u32>((budget / bytes_per_tile) * tile_height);
-    std::vector<BcChunk> chunks;
-    for (u32 y = 0; y < height;) {
-        const u32 count = (std::min)(stripe_height, height - y);
-        chunks.push_back({.level = level, .width = width, .height = count, .y = y});
-        y += count;
     }
     return chunks;
 }

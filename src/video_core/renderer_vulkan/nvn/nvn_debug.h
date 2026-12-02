@@ -59,8 +59,7 @@
 //                                  far their depth is from the pre-pass; dump the depth target)
 //   EDEN_NX2_NVN_ONLY_VS=h,h,..    draw only draws of the selected frame whose vertex program hash (hex) is listed
 //   EDEN_NX2_NVN_ONLY_DRAWS=a,b,.. draw only these draws (log numbering) of the selected frame
-//   EDEN_NX2_NVN_FLIP_VIEWPORT=1   positive-height viewports (the rule is negative; with it set
-//                                  use _FACE=1 too, see nvn_viewport.h)
+//   EDEN_NX2_NVN_FLIP_VIEWPORT=1   reverse the viewport's Y scale (see nvn_viewport.h)
 //   EDEN_NX2_NVN_DEPTH_MODE=0|1    override the device depth mode (0 near=-w, 1 near=0)
 
 #pragma once
@@ -177,8 +176,6 @@ struct Config {
     u64 pool_mirror_max_bytes{u64{4096} << 20};
     /// EDEN_NX2_NVN_STORAGE_BUDGET_MIB: the storage cache budget (0: the default, 6144 MiB).
     u64 storage_budget_bytes{0};
-    /// EDEN_NX2_NVN_PRESSURE_RESERVE_MIB: minimum device memory headroom for MKW's soft trim.
-    u64 pressure_reserve_bytes{0};
     /// EDEN_NX2_NVN_TRIM_AGE_PRESENTS: presents after which an idle render target that can be
     /// rebuilt leaves the storage cache (default 0 = off: it dropped GPU-written lighting targets in OoT; 300 = the old rule).
     u64 trim_age_presents{0};
@@ -244,11 +241,11 @@ struct Config {
     /// the layout transitions a draw needs before its pass share one barrier with the attachments'
     /// (DESIGN.md "Barrier merging").
     u32 try_barrier_merge{0};
-    /// EDEN_NX2_TRY_STAGE_SPAN=1 (candidate, off by default): vertex staging scans past render target
-    /// changes, so the small passes of one window (a game that switches targets every few draws)
+    /// EDEN_NX2_TRY_STAGE_SPAN=1 (on by default; =0 opts out): vertex staging scans past render
+    /// target changes, so the small passes of one window (a game that switches targets every few draws)
     /// share one gather when together they hold the minimum number of draws, and a mesh indirect
     /// argument conversion does not drop the staged copies (it writes only its own arena).
-    bool try_stage_span{false};
+    bool try_stage_span{true};
     /// EDEN_NX2_TRY_UBO_MIRROR=1 (candidate, off by default): read-only uniform buffer ranges of
     /// imported pools are served from device-local pool mirrors (made at the pool's first uniform
     /// binding, at most TRY_STORAGE_VRAM_MAX_MIB each), kept current by a copy-in of the pages the
@@ -295,10 +292,6 @@ struct Config {
     /// EDEN_NX2_NVN_UPLOADLOG=1: logs every texture upload with its size, format, decode kind and
     /// the time of each step (guest read, hash, fill/decode, command recording).
     bool upload_log{};
-    /// EDEN_NX2_NVN_BC_UPLOAD_SUMMARY=1: aggregate replay-side texture upload phases per segment.
-    bool bc_upload_summary{};
-    /// Keep batch summaries and GPU scopes while suppressing line-per-upload diagnostics.
-    bool bc_upload_aggregate_only{};
     /// EDEN_NX2_NVN_STORAGE_CENSUS=1 logs a detailed replay-side inventory every 900 presents.
     bool storage_census{};
     /// EDEN_NX2_NVN_ASTC_VERIFY=1: every storage decoded on the GPU is also decoded on the CPU,

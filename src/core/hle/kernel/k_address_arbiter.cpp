@@ -7,15 +7,9 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <atomic>
-#include <chrono>
-#include <optional>
-
-#include "common/logging.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_address_arbiter.h"
-#include "core/hle/kernel/k_hardware_timer.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_scoped_scheduler_lock_and_sleep.h"
@@ -27,10 +21,6 @@
 #include "core/memory.h"
 
 namespace Kernel {
-
-// The opt-in NVN presenter identity is maintained by physical_core.cpp.
-[[nodiscard]] bool IsTracedGuestPresenter(u64 thread_id);
-void NoteGuestPresenterSignaler(u64 thread_id);
 
 KAddressArbiter::KAddressArbiter(Core::System& system_)
     : system{system_}
@@ -129,42 +119,6 @@ public:
     explicit ThreadQueueImplForKAddressArbiter(KernelCore& kernel, KAddressArbiter::ThreadTree* t)
         : KThreadQueue(kernel), m_tree(t) {}
 
-    void TraceWait(KernelCore& kernel, const KThread& thread, u64 address, s64 timeout) {
-        const u64 thread_id = thread.GetThreadId();
-        if (!IsTracedGuestPresenter(thread_id)) {
-            return;
-        }
-        const s64 requested_ns = timeout > 0 ? timeout - kernel.HardwareTimer().GetTick() : timeout;
-        trace.emplace(thread_id, address, requested_ns, HostTime());
-    }
-
-    void ReportWait(Result result) const {
-        if (!trace) {
-            return;
-        }
-        const s64 resumed = HostTime();
-        constexpr s64 NS_PER_US = 1000;
-        const s64 elapsed = resumed - trace->queued_ns;
-        if (elapsed < 5000 * NS_PER_US) {
-            return;
-        }
-        const s64 ready = trace->ready_ns.load(std::memory_order_acquire);
-        const bool resolved = ready >= trace->queued_ns && ready <= resumed;
-        LOG_INFO(Kernel,
-                 "Switch 2 presenter address wait thread={} address={:#x} timeout_ns={} "
-                 "total_us={} before_ready_us={} ready_to_run_us={} signal_thread={} "
-                 "cancelled={} result={:#x}",
-                 trace->thread_id, trace->address, trace->requested_ns, elapsed / NS_PER_US,
-                 resolved ? (ready - trace->queued_ns) / NS_PER_US : -1,
-                 resolved ? (resumed - ready) / NS_PER_US : -1,
-                 resolved ? trace->signaler_id : 0, resolved && trace->cancelled, result.raw);
-    }
-
-    void EndWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result) override {
-        MarkReady(kernel, false);
-        KThreadQueue::EndWait(kernel, waiting_thread, wait_result);
-    }
-
     void CancelWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result, bool cancel_timer_task) override {
         // If the thread is waiting on an address arbiter, remove it from the tree.
         if (waiting_thread->IsWaitingForAddressArbiter()) {
@@ -172,43 +126,12 @@ public:
             waiting_thread->ClearAddressArbiter();
         }
 
-        MarkReady(kernel, true);
         // Invoke the base cancel wait handler.
         KThreadQueue::CancelWait(kernel, waiting_thread, wait_result, cancel_timer_task);
     }
 
 private:
-    static s64 HostTime() {
-        return std::chrono::duration_cast<std::chrono::nanoseconds>(
-                   std::chrono::steady_clock::now().time_since_epoch())
-            .count();
-    }
-
-    void MarkReady(KernelCore& kernel, bool is_cancelled) {
-        if (!trace) {
-            return;
-        }
-        const KThread* const signaler = is_cancelled ? nullptr : kernel.GetCurrentEmuThread();
-        trace->signaler_id = signaler ? signaler->GetThreadId() : 0;
-        NoteGuestPresenterSignaler(trace->signaler_id);
-        trace->cancelled = is_cancelled;
-        // The scheduler lock protects the waiter while it is queued. Publish the recorded
-        // metadata before making the waiter runnable, and log after the waiter returns.
-        trace->ready_ns.store(HostTime(), std::memory_order_release);
-    }
-
-    struct WaitTrace {
-        u64 thread_id;
-        u64 address;
-        s64 requested_ns;
-        s64 queued_ns;
-        std::atomic<s64> ready_ns{};
-        u64 signaler_id{};
-        bool cancelled{};
-    };
-
     KAddressArbiter::ThreadTree* m_tree{};
-    std::optional<WaitTrace> trace;
 };
 
 } // namespace
@@ -375,15 +298,12 @@ Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s32 value, bool decrement,
 
         // Wait for the thread to finish.
         wait_queue.SetHardwareTimer(timer);
-        wait_queue.TraceWait(system.Kernel(), *cur_thread, addr, timeout);
         cur_thread->BeginWait(system.Kernel(), std::addressof(wait_queue));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Arbitration);
     }
 
     // Get the result.
-    const Result result = cur_thread->GetWaitResult();
-    wait_queue.ReportWait(result);
-    return result;
+    return cur_thread->GetWaitResult();
 }
 
 Result KAddressArbiter::WaitIfEqual(uint64_t addr, s64 value, s64 timeout, bool is_64_bit) {
@@ -438,15 +358,12 @@ Result KAddressArbiter::WaitIfEqual(uint64_t addr, s64 value, s64 timeout, bool 
 
         // Wait for the thread to finish.
         wait_queue.SetHardwareTimer(timer);
-        wait_queue.TraceWait(system.Kernel(), *cur_thread, addr, timeout);
         cur_thread->BeginWait(system.Kernel(), std::addressof(wait_queue));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Arbitration);
     }
 
     // Get the result.
-    const Result result = cur_thread->GetWaitResult();
-    wait_queue.ReportWait(result);
-    return result;
+    return cur_thread->GetWaitResult();
 }
 
 } // namespace Kernel

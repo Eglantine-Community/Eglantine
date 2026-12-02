@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -91,6 +92,8 @@ struct SamplerDesc {
     f32 max_anisotropy;
     f32 border[4];
     u64 serial;
+    std::array<u32, 4> border_words{};
+    f32 lod_snap{};
 };
 
 /// NVN program stages (NVNshaderStage; NVN2 adds 6 task and 7 mesh).
@@ -162,9 +165,6 @@ struct Submission {
     /// Null when the snapshot is off or the lists bind no uniform buffer it covers. Not const:
     /// the replay layers the submission's inline uniform updates into the bytes in command order.
     std::shared_ptr<UniformSnapshot> uniform_snapshot;
-    /// The recorder supplies this from retained_serials. Raw lists supplied by other callers
-    /// default to requiring a scan for waits.
-    bool references_sync{true};
 };
 
 /// nvnWindowSetCrop: the part of the presented texture that is shown. Zero width or height (the

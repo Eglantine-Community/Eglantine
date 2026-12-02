@@ -28,7 +28,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -99,6 +98,7 @@ struct UniformSnapshotCpuPages {
     std::unordered_map<u64, UniformSnapshotPageState> written;
     /// Presents so far (QueuePresentTexture).
     u64 presents{};
+    u64 last_rearm_presents{};
 };
 
 /// Reusable scratch of the capture (the submit thread's; the recorder keeps one).
@@ -125,13 +125,18 @@ inline constexpr u64 UNIFORM_SNAPSHOT_MERGE_LIMIT = 64 * 1024;
 /// The largest uniform binding the replay binds (the rest of a longer one is not read).
 inline constexpr u64 UNIFORM_SNAPSHOT_MAX_BINDING = 64 * 1024;
 
+/// Collects dirty pages for all tracked uniform pools, stamping them with `stamp_presents`
+/// (the frame that just ended = old presents + 1), and re-arms them once per frame.
+void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu,
+                               GuestMemory& memory, std::vector<std::pair<u64, u64>>& runs,
+                               u64 stamp_presents);
+
 /// Copies the uniform ranges `lists` bind (BindUniformBuffers records with their deferred arrays
 /// already resolved) that lie in `pools`, whose pages the CPU wrote recently and the GPU never.
 /// `completed_seq` must be read before the call. Null when nothing was copied.
 [[nodiscard]] std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     const std::vector<std::vector<u64>>& lists, UniformSnapshotPools& pools,
     UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared, GuestMemory& memory,
-    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals,
-    std::span<const std::vector<size_t>> uniform_offsets = {});
+    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals);
 
 } // namespace VideoCommon::Nvn

@@ -28,9 +28,6 @@ class System;
 
 namespace Kernel {
 
-/// Identifies the guest thread that produces NVN presents for the opt-in phase trace.
-void NoteGuestPresentThread(KernelCore& kernel);
-
 class PhysicalCore {
 public:
     PhysicalCore(KernelCore& kernel, std::size_t core_index);

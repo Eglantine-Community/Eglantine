@@ -49,16 +49,6 @@ struct UploadPlan {
 struct UploadStats {
     u64 decode_ns{};
     u64 decode_bytes{};
-    u32 direct_astc_pieces{};
-    u32 flat_astc_tasks{};
-    bool decoded_inline{};
-};
-
-/// The immutable storage fields needed by the CPU filler.
-struct UploadFillInfo {
-    HostFormat host;
-    s32 guest_format;
-    u64 layer_size;
 };
 
 /// Layout of the upload of every layer and level of `s` whose guest bytes lie inside the first
@@ -69,10 +59,6 @@ struct UploadFillInfo {
 /// worker threads; the call returns when everything is written.
 void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest, u64 guest_size,
                        u8* staging, UploadStats* stats = nullptr);
-
-/// Fills a single upload on the current worker without waiting for the shared mip or ASTC pools.
-void FillAstcUploadOnWorker(const UploadFillInfo& info, const UploadPlan& plan,
-                            std::span<const u8> guest, u8* staging, UploadStats& stats);
 
 /// The copy regions of `plan`, the staging area starting at `staging_base` in its buffer.
 [[nodiscard]] std::vector<VkBufferImageCopy> MakeUploadRegions(const Storage& s,
@@ -85,8 +71,7 @@ void FillAstcUploadOnWorker(const UploadFillInfo& info, const UploadPlan& plan,
 /// Decodes tightly packed compressed blocks (`block` is the format's block shape) covering a
 /// width x height x slices texel region into `out` (width * height * slices * DecodedTexelBytes).
 void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<const u8> blocks,
-                  u32 width, u32 height, u32 slices, std::span<u8> out,
-                  bool inline_astc = false);
+                  u32 width, u32 height, u32 slices, std::span<u8> out);
 
 /// Runs `fn(i)` for i in [0, count) on the caller and on worker threads. Returns when all are done.
 void RunParallel(size_t count, const std::function<void(size_t)>& fn);

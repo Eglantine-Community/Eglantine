@@ -116,10 +116,6 @@ public:
     virtual Step Advance(bool release) = 0;
     /// Global submission order (seq): of two runnable streams the lower one runs first.
     [[nodiscard]] virtual u64 Order() const = 0;
-    /// Whether this item stopped at an event wait satisfied by the new word.
-    [[nodiscard]] virtual bool EventWaitSatisfied(u64, u32) const {
-        return false;
-    }
 };
 
 /// The queues' streams. Per queue FIFO (later items never pass an earlier one of the same queue);
@@ -138,9 +134,6 @@ public:
     /// Runs everything that can run. With `release_old` a front item blocked for longer than the
     /// timeout is advanced with release = true (counted in Released()).
     void Pump(bool release_old, Clock::time_point now);
-
-    /// Whether the next pump can advance an older front item waiting on this event.
-    [[nodiscard]] bool HasOlderEventWaiter(u32 queue, u64 order, u64 address, u32 value) const;
 
     [[nodiscard]] bool Idle() const noexcept {
         return pending == 0;

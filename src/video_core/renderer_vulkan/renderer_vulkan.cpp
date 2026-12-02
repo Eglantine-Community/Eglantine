@@ -149,8 +149,9 @@ try
                             VK_API_VERSION_1_1,
                             render_window.GetWindowInfo().type,
                             Settings::values.renderer_debug.GetValue()))
-    , debug_messenger(
-          CreateDebugUtilsCallback(instance, dld, Settings::values.renderer_debug.GetValue()))
+    // Create debug messenger if debug is enabled
+    , debug_messenger(Settings::values.renderer_debug ? CreateDebugUtilsCallback(instance)
+                                                    : vk::DebugUtilsMessenger{})
     // Create surface
     , surface(CreateSurface(instance, render_window.GetWindowInfo()))
     , device(CreateDevice(instance, dld, *surface))

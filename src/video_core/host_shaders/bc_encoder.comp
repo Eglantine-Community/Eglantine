@@ -16,42 +16,21 @@
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+layout (constant_id = 0) const uint SPEC_REFINE = 0u;
+
 layout (set = 0, binding = 0, rgba8) uniform readonly image2DArray source;
 
-#ifdef NVN_BC3_IMAGE_OUTPUT
-layout (set = 0, binding = 1, rgba32ui) uniform writeonly uimage2D image_output;
-#else
 layout (std430, set = 0, binding = 1) writeonly buffer Output {
     uvec2 blocks[];
 };
-#endif
 
 layout (push_constant) uniform PushConstants {
-#ifdef NVN_ASTC_BC_ATLAS
-    uint atlas_job_count;
-    uint batch_refine;
-#elif defined(NVN_MIP_BATCH)
-    // Workgroup start, width, height, and the output offset in 8-byte units.
-    uvec4 mip_jobs[NVN_MIP_BATCH];
-#if NVN_MIP_BATCH != 8
-    uint batch_refine;
-#endif
-#else
     uint blocks_x;
     uint blocks_y;
     uint width;
     uint height;
-#ifdef NVN_BC3_SPECIALIZED
-    uint unused_mode; // retained push-constant layout for the specialized pipeline
-#else
     uint mode; // MODE_* in the low bits, REFINE
-#endif
-#ifdef NVN_BC3_IMAGE_OUTPUT
-    uint output_block_row;
-#else
     uint out_offset; // in 8-byte units
-#endif
-#endif
 };
 
 /* the block's texels, and the accessor bcn_encode.glsl's encoders take them through */
@@ -63,79 +42,25 @@ vec4 Texel(int i) {
 
 #include "bcn_encode.glsl"
 
-#if defined(NVN_MIP_BATCH) || defined(NVN_ASTC_BC_ATLAS)
-#include "nvn_mip_batch.glsl"
-#endif
-
 void main() {
-#ifdef NVN_ASTC_BC_ATLAS
-    const uint group = gl_WorkGroupID.x;
-    const AtlasJob job = FindAtlasJob(group, atlas_job_count, 1u);
-    const uint width = job.range.z;
-    const uint height = job.range.w;
-    const uint blocks_x = (width + 3u) / 4u;
-    const uint blocks_y = (height + 3u) / 4u;
-    const uint out_offset = job.data.z;
-    const uvec3 id = uvec3(MipBatchInvocation(group, job.range.y, blocks_x), 0u);
-    const uint mode = MODE_BC3 | (batch_refine != 0u ? REFINE : 0u);
-#elif defined(NVN_MIP_BATCH)
-    const uint group = gl_WorkGroupID.x;
-    const uint layer = MipBatchLayer(group, mip_jobs);
-    const uvec4 job = mip_jobs[layer];
-#if NVN_MIP_BATCH == 8
-    // Eight descriptors fill the 128-byte push-constant range. The first width holds refinement.
-    const uint refine_bit = 0x80000000u;
-    const uint width = job.y & ~refine_bit;
-    const bool batch_refine = (mip_jobs[0].y & refine_bit) != 0u;
-#else
-    const uint width = job.y;
-#endif
-    const uint height = job.z;
-    const uint out_offset = job.w;
-    const uint blocks_x = (width + 3u) / 4u;
-    const uint blocks_y = (height + 3u) / 4u;
-    const uvec3 id = uvec3(MipBatchInvocation(group, job.x, blocks_x), layer);
-#if NVN_MIP_BATCH == 8
-    const uint mode = MODE_BC3 | (batch_refine ? REFINE : 0u);
-#else
-    const uint mode = MODE_BC3 | (batch_refine != 0u ? REFINE : 0u);
-#endif
-#else
     const uvec3 id = gl_GlobalInvocationID;
-#ifdef NVN_BC3_SPECIALIZED
-    const uint mode = MODE_BC3;
-#endif
-#endif
     if (id.x >= blocks_x || id.y >= blocks_y) {
         return;
     }
     const ivec2 base = ivec2(id.xy) * 4;
     const ivec2 last = ivec2(width, height) - 1;
-#ifdef NVN_ASTC_BC_ATLAS
-    const ivec3 origin = AtlasOrigin(job.data.w);
-#else
-    const ivec3 origin = ivec3(0u, 0u, id.z);
-#endif
     bool any_transparent = false;
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
             // Edge blocks repeat the last row/column so padding doesn't widen the endpoints.
             const ivec2 coord = min(base + ivec2(x, y), last);
-            texels[y * 4 + x] = imageLoad(source, ivec3(coord, 0) + origin);
+            texels[y * 4 + x] = imageLoad(source, ivec3(coord, int(id.z)));
             any_transparent = any_transparent || texels[y * 4 + x].a < 0.5;
         }
     }
-#ifdef NVN_BC3_IMAGE_OUTPUT
-    imageStore(image_output, ivec2(id.x, id.y + output_block_row),
-               uvec4(EncodeAlpha(), EncodeColor(false)));
-#else
-#ifdef NVN_MIP_BATCH
-    const uint block = id.y * blocks_x + id.x;
-#else
     const uint block = (id.z * blocks_y + id.y) * blocks_x + id.x;
-#endif
     const uint kind = mode & MODE_MASK;
-    const bool refine = (mode & REFINE) != 0u;
+    const bool refine = SPEC_REFINE != 0u && (mode & REFINE) != 0u;
     // The texels inside the level: the refined fit measures its error on them alone.
     const uvec2 inside = uvec2(clamp(ivec2(width, height) - base, ivec2(0), ivec2(4)));
     const uint row = (1u << inside.x) - 1u;
@@ -154,5 +79,4 @@ void main() {
         blocks[out_offset + block] = refine && !punch_through ? EncodeColorRefined(real)
                                                               : EncodeColor(punch_through);
     }
-#endif
 }

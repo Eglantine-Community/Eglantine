@@ -219,8 +219,8 @@ void PipelineCache::Impl::PreloadGraphics(
     }
     workers->QueueWork([this, key, pk, artifacts = std::move(artifacts), record] {
         std::shared_ptr<GraphicsPipeline> pipeline;
+        std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
         if (!stopping.load()) {
-            std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
             for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
                 if (artifacts[stage].record) {
                     stages[stage] = &artifacts[stage];
@@ -235,6 +235,9 @@ void PipelineCache::Impl::PreloadGraphics(
                 if (pipeline->log) {
                     pipeline->log->from_disk = true;
                     pipeline->log->variant = static_cast<u32>(variants.size());
+                }
+                if (options.prepare_graphics_batches || options.prefetch_graphics) {
+                    RememberGraphicsQueryHints(stages);
                 }
                 variants.push_back(pipeline);
             }

@@ -13,9 +13,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <optional>
-#include <string_view>
 #include <thread>
 #include <tuple>
 #include "common/container/unordered_map.h"
@@ -34,8 +32,8 @@
 #include "common/settings_enums.h"
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
+#include "video_core/vulkan_common/static_pipeline_cache.h"
 #include "video_core/vulkan_common/vma.h"
-#include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -410,9 +408,6 @@ std::vector<const char*> ExtensionListForVulkan(
     return output;
 }
 
-constexpr std::array<char, 8> STATIC_CACHE_MAGIC_NUMBER{'e', 'd', 'e', 'n', 's', 't', 'p', 'c'};
-constexpr u32 STATIC_CACHE_VERSION = 1;
-
 std::filesystem::path StaticPipelineCacheFilename() {
     const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
     if (!Common::FS::CreateDir(shader_dir)) {
@@ -503,90 +498,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 
     // GetSuitability has already configured the linked list of features for us.
     // Reuse it here.
-    void* first_next = &features2;
-#ifdef _WIN32
-    VkPhysicalDeviceMemoryPriorityFeaturesEXT memory_priority{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT,
-    };
-    VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable_memory{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT,
-        .pNext = &memory_priority,
-    };
-    const char* pageable_override = std::getenv("EDEN_NX2_VK_PAGEABLE_MEMORY");
-    if (pageable_override && pageable_override[0] == '1' && IsNvidia() &&
-        supported_extensions.contains(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME) &&
-        supported_extensions.contains(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME)) {
-        VkPhysicalDeviceFeatures2 query{
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-            .pNext = &pageable_memory,
-        };
-        physical.GetFeatures2(query);
-        if (pageable_memory.pageableDeviceLocalMemory && memory_priority.memoryPriority) {
-            memory_priority.pNext = &features2;
-            first_next = &pageable_memory;
-            loaded_extensions.insert(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
-            loaded_extensions.insert(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME);
-            LOG_INFO(Render_Vulkan, "Vulkan pageable device-local memory enabled");
-        }
-    }
-#endif
-
-#ifdef VK_EXT_device_fault
-    VkPhysicalDeviceFaultFeaturesEXT device_fault{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,
-    };
-    const char* fault_override = std::getenv("EDEN_NX2_VK_DEVICE_FAULT");
-    if (fault_override && std::string_view{fault_override} == "1") {
-        if (supported_extensions.contains(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
-            VkPhysicalDeviceFeatures2 query{
-                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-                .pNext = &device_fault,
-            };
-            physical.GetFeatures2(query);
-        }
-        if (device_fault.deviceFault) {
-            device_fault.pNext = first_next;
-            device_fault.deviceFaultVendorBinary = VK_FALSE;
-            first_next = &device_fault;
-            loaded_extensions.insert(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
-            LOG_INFO(Render_Vulkan, "Vulkan device fault reporting enabled");
-        } else {
-            LOG_INFO(Render_Vulkan, "Vulkan device fault reporting unavailable");
-        }
-    }
-#endif
-
-#ifdef VK_EXT_device_address_binding_report
-    VkPhysicalDeviceAddressBindingReportFeaturesEXT binding_report{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT,
-    };
-    if (DeviceAddressBindingTraceRequested() && dld.vkCreateDebugUtilsMessengerEXT &&
-        dld.vkDestroyDebugUtilsMessengerEXT && DeviceAddressBindingTraceEnabled()) {
-        if (supported_extensions.contains(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
-            VkPhysicalDeviceFeatures2 query{
-                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-                .pNext = &binding_report,
-            };
-            physical.GetFeatures2(query);
-        }
-        if (binding_report.reportAddressBinding) {
-            binding_report.pNext = first_next;
-            first_next = &binding_report;
-            loaded_extensions.insert(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
-            LOG_INFO(Render_Vulkan, "Vulkan address binding trace enabled");
-        } else {
-            LOG_INFO(Render_Vulkan, "Vulkan address binding trace unavailable");
-        }
-    }
-#endif
-
-#if defined(_WIN32) && defined(VK_KHR_calibrated_timestamps)
-    const char* const calibrate_override = std::getenv("EDEN_NX2_NVN_GPU_CALIBRATE");
-    if (calibrate_override && std::string_view{calibrate_override} == "1" &&
-        supported_extensions.contains(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
-        loaded_extensions.insert(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
-    }
-#endif
+    const void* first_next = &features2;
 
     VkDeviceDiagnosticsConfigCreateInfoNV diagnostics_nv{};
     const bool use_diagnostics_nv = Settings::values.enable_nsight_aftermath && extensions.device_diagnostics_config;
@@ -595,7 +507,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 
         diagnostics_nv = {
             .sType = VK_STRUCTURE_TYPE_DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV,
-            .pNext = first_next,
+            .pNext = &features2,
             .flags = VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_SHADER_DEBUG_INFO_BIT_NV |
                      VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_RESOURCE_TRACKING_BIT_NV |
                      VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_AUTOMATIC_CHECKPOINTS_BIT_NV,
@@ -770,6 +682,19 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         properties.properties.limits.maxVertexInputBindings = 32;
     }
 
+    const auto clear_ds3_flags = [&] {
+        dynamic_state3_blending = false;
+        dynamic_state3_enables = false;
+        dynamic_state3_depth_clamp_enable = false;
+        dynamic_state3_polygon_mode = false;
+        dynamic_state3_provoking_vertex_mode = false;
+        dynamic_state3_logic_op_enable = false;
+        dynamic_state3_line_raster_mode = false;
+        dynamic_state3_conservative_raster_mode = false;
+        dynamic_state3_line_stipple_enable = false;
+        dynamic_state3_alpha_to_coverage = false;
+        dynamic_state3_alpha_to_one = false;
+    };
     const auto dyna_state = Settings::values.dyna_state.GetValue();
     switch (dyna_state) {
     case Settings::ExtendedDynamicState::Disabled:
@@ -780,8 +705,8 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
                               VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
         RemoveExtensionFeature(extensions.extended_dynamic_state3, features.extended_dynamic_state3,
                               VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
-        dynamic_state3_blending = false;
-        dynamic_state3_enables = false;
+        dynamic_state2_patch_control_points = false;
+        clear_ds3_flags();
         break;
     case Settings::ExtendedDynamicState::EDS1:
         // Level 1: Enable EDS1, disable EDS2 and EDS3
@@ -789,15 +714,18 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
                               VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
         RemoveExtensionFeature(extensions.extended_dynamic_state3, features.extended_dynamic_state3,
                               VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
-        dynamic_state3_blending = false;
-        dynamic_state3_enables = false;
+        dynamic_state2_patch_control_points = false;
+        clear_ds3_flags();
         break;
     case Settings::ExtendedDynamicState::EDS2:
-        // Level 2: Enable EDS1 + EDS2, disable EDS3
-        RemoveExtensionFeature(extensions.extended_dynamic_state3, features.extended_dynamic_state3,
-                              VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
-        dynamic_state3_blending = false;
-        dynamic_state3_enables = false;
+        // Level 2: Enable EDS1 + EDS2; keep EDS3 when VTX-HLE + GPL runs so PreRasterization parts
+        // stay shared across polygon mode / depth clamp / provoking vertex changes.
+        if (!(Settings::ResolveNvnHle().hle && Settings::values.nvn_pipeline_library.GetValue())) {
+            RemoveExtensionFeature(extensions.extended_dynamic_state3,
+                                   features.extended_dynamic_state3,
+                                   VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
+            clear_ds3_flags();
+        }
         break;
     case Settings::ExtendedDynamicState::EDS3:
     default:
@@ -882,6 +810,12 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     }
     logical = vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions), first_next, dld);
     features.shader_float16_int8.shaderFloat16 = float16_math;
+
+    if (extensions.depth_clamp_control && !dld.vkCmdSetDepthClampRangeEXT) {
+        LOG_WARNING(Render_Vulkan,
+                    "VK_EXT_depth_clamp_control advertised without vkCmdSetDepthClampRangeEXT");
+        extensions.depth_clamp_control = false;
+    }
 
     graphics_queue = logical.GetQueue(graphics_family);
     present_queue = logical.GetQueue(present_family);
@@ -1003,83 +937,50 @@ VmaPool Device::GetSeparatePool(SeparatePool kind, u32 memory_type,
 }
 
 void Device::LoadStaticPipelineCache() {
-    const auto create = [this](size_t size, const void* data) {
+    const auto create = [this](std::span<const u8> data) {
         static_pipeline_cache = logical.CreatePipelineCache({
             .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .initialDataSize = size,
-            .pInitialData = data,
+            .initialDataSize = data.size(),
+            .pInitialData = data.empty() ? nullptr : data.data(),
         });
     };
-    if (!owns_static_pipeline_cache) {
-        create(0, nullptr);
-        return;
-    }
-    const auto filename = StaticPipelineCacheFilename();
+    const auto filename = owns_static_pipeline_cache ? StaticPipelineCacheFilename()
+                                                      : std::filesystem::path{};
     if (filename.empty()) {
-        create(0, nullptr);
+        create({});
         return;
     }
-    std::vector<char> data;
-    try {
-        std::ifstream file(filename, std::ios::binary | std::ios::ate);
-        if (!file.is_open()) {
-            create(0, nullptr);
-            return;
-        }
-        file.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-        const size_t total = static_cast<size_t>(file.tellg());
-        file.seekg(0, std::ios::beg);
-        std::array<char, 8> magic{};
-        u32 version{};
-        if (total < magic.size() + sizeof(version)) {
-            create(0, nullptr);
-            return;
-        }
-        file.read(magic.data(), magic.size())
-            .read(reinterpret_cast<char*>(&version), sizeof(version));
-        if (magic != STATIC_CACHE_MAGIC_NUMBER || version != STATIC_CACHE_VERSION) {
-            create(0, nullptr);
-            return;
-        }
-        data.resize(total - magic.size() - sizeof(version));
-        file.read(data.data(), static_cast<std::streamsize>(data.size()));
-    } catch (const std::ios_base::failure& e) {
-        create(0, nullptr);
-        return;
-    }
-    create(data.size(), data.empty() ? nullptr : data.data());
+    const auto data = Vulkan::StaticPipelineCache::Read(filename, properties.properties);
+    Vulkan::StaticPipelineCache::LoadOrEmpty(data, create, [](const vk::Exception& error) {
+        LOG_WARNING(Render_Vulkan, "Static pipeline cache declined by driver: {}", error.what());
+    });
 }
 
 void Device::SaveStaticPipelineCache() const {
     if (!owns_static_pipeline_cache || !static_pipeline_cache) {
         return;
     }
-    const auto filename = StaticPipelineCacheFilename();
-    if (filename.empty()) {
-        return;
-    }
-    size_t size = 0;
-    std::vector<char> data;
-    static_pipeline_cache.Read(&size, nullptr);
-    if (size == 0) {
-        return;
-    }
-    data.resize(size);
-    static_pipeline_cache.Read(&size, data.data());
     try {
-        std::ofstream file(filename, std::ios::binary | std::ios::trunc);
-        file.exceptions(std::ofstream::failbit);
-        if (!file.is_open()) {
+        size_t size = 0;
+        if (static_pipeline_cache.Read(&size, nullptr) != VK_SUCCESS ||
+            size < Vulkan::StaticPipelineCache::HeaderSize ||
+            size > Vulkan::StaticPipelineCache::MaxPayloadSize) {
             return;
         }
-        file.write(STATIC_CACHE_MAGIC_NUMBER.data(), STATIC_CACHE_MAGIC_NUMBER.size())
-            .write(reinterpret_cast<const char*>(&STATIC_CACHE_VERSION),
-                   sizeof(STATIC_CACHE_VERSION))
-            .write(data.data(), static_cast<std::streamsize>(size));
-    } catch (const std::ios_base::failure& e) {
-        Common::FS::RemoveFile(filename);
+        std::vector<u8> data(size);
+        if (static_pipeline_cache.Read(&size, data.data()) != VK_SUCCESS || size > data.size()) {
+            return;
+        }
+        data.resize(size);
+        const auto filename = StaticPipelineCacheFilename();
+        if (!filename.empty() && Vulkan::StaticPipelineCache::MatchesDevice(data, properties.properties) &&
+            !Vulkan::StaticPipelineCache::Write(filename, data)) {
+            LOG_WARNING(Render_Vulkan, "Could not replace the static pipeline cache");
+        }
+    } catch (const std::exception& error) {
+        LOG_WARNING(Render_Vulkan, "Could not save the static pipeline cache: {}", error.what());
     }
 }
 
@@ -1117,77 +1018,11 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
     return wanted_format;
 }
 
-#ifdef VK_EXT_device_fault
-static void ReportVulkanDeviceFault(VkDevice device, const vk::DeviceDispatch& dispatch) {
-    const auto get_fault = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
-        dispatch.vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT"));
-    if (!get_fault) {
-        LOG_WARNING(Render_Vulkan, "Vulkan device fault query is unavailable");
-        return;
-    }
-
-    VkDeviceFaultCountsEXT counts{.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
-    const VkResult count_result = get_fault(device, &counts, nullptr);
-    if (count_result != VK_SUCCESS) {
-        LOG_WARNING(Render_Vulkan, "Vulkan device fault count query returned {}",
-                    static_cast<int>(count_result));
-        return;
-    }
-
-    constexpr u32 max_records = 16;
-    std::array<VkDeviceFaultAddressInfoEXT, max_records> addresses{};
-    std::array<VkDeviceFaultVendorInfoEXT, max_records> vendor_info{};
-    const auto address_count = counts.addressInfoCount;
-    const auto vendor_count = counts.vendorInfoCount;
-    counts.addressInfoCount = (std::min)(address_count, max_records);
-    counts.vendorInfoCount = (std::min)(vendor_count, max_records);
-    counts.vendorBinarySize = 0;
-    VkDeviceFaultInfoEXT fault{
-        .sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT,
-        .pAddressInfos = addresses.data(),
-        .pVendorInfos = vendor_info.data(),
-    };
-    const VkResult fault_result = get_fault(device, &counts, &fault);
-    if (fault_result != VK_SUCCESS && fault_result != VK_INCOMPLETE) {
-        LOG_WARNING(Render_Vulkan, "Vulkan device fault query returned {}",
-                    static_cast<int>(fault_result));
-        return;
-    }
-
-    LOG_CRITICAL(Render_Vulkan,
-                 "Vulkan device fault: {} ({} of {} addresses, {} of {} vendor records)",
-                 fault.description, counts.addressInfoCount, address_count, counts.vendorInfoCount,
-                 vendor_count);
-    for (const auto& address : std::span{addresses}.first(counts.addressInfoCount)) {
-        LOG_CRITICAL(Render_Vulkan, "Vulkan fault address type={} address={:#x} precision={:#x}",
-                     static_cast<int>(address.addressType), address.reportedAddress,
-                     address.addressPrecision);
-    }
-    for (const auto& vendor : std::span{vendor_info}.first(counts.vendorInfoCount)) {
-        LOG_CRITICAL(Render_Vulkan, "Vulkan fault vendor record: {} code={:#x} data={:#x}",
-                     vendor.description, vendor.vendorFaultCode, vendor.vendorFaultData);
-    }
-}
-#endif
-
 void Device::ReportLoss() const {
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
 
-#ifdef VK_EXT_device_address_binding_report
-    if (loaded_extensions.contains(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
-        MarkDeviceAddressBindingFault();
-    }
-#endif
-#ifdef VK_EXT_device_fault
-    if (loaded_extensions.contains(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
-        ReportVulkanDeviceFault(*logical, dld);
-    }
-#endif
-
-    if (nsight_aftermath_tracker && nsight_aftermath_tracker->IsInitialized()) {
-        // Allow the Aftermath crash dump callback to finish before device teardown.
-        std::this_thread::sleep_for(std::chrono::seconds{15});
-    }
+    // Wait for the log to flush and for Nsight Aftermath to dump the results
+    std::this_thread::sleep_for(std::chrono::seconds{15});
 }
 
 void Device::SaveShader(std::span<const u32> spirv) const {
@@ -1523,6 +1358,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR;
         SetNext(next, properties.push_descriptor);
     }
+    if (extensions.sample_locations) {
+        properties.sample_locations.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT;
+        SetNext(next, properties.sample_locations);
+    }
     if (extensions.depth_stencil_resolve || instance_version >= VK_API_VERSION_1_2) {
         properties.depth_stencil_resolve.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES;
@@ -1644,10 +1484,13 @@ bool Device::GetSuitability(bool requires_swapchain) {
         LOG_INFO(Render_Vulkan, "Extended Dynamic State disabled by user setting, clearing all EDS features");
         features.extended_dynamic_state.extendedDynamicState = false;
         features.extended_dynamic_state2.extendedDynamicState2 = false;
+        features.extended_dynamic_state2.extendedDynamicState2PatchControlPoints = false;
         features.extended_dynamic_state3.extendedDynamicState3ColorBlendEnable = false;
         features.extended_dynamic_state3.extendedDynamicState3ColorBlendEquation = false;
         features.extended_dynamic_state3.extendedDynamicState3ColorWriteMask = false;
         features.extended_dynamic_state3.extendedDynamicState3DepthClampEnable = false;
+        features.extended_dynamic_state3.extendedDynamicState3PolygonMode = false;
+        features.extended_dynamic_state3.extendedDynamicState3ProvokingVertexMode = false;
         features.extended_dynamic_state3.extendedDynamicState3LogicOpEnable = false;
     }
 
@@ -1686,6 +1529,10 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_bias_control, features.depth_bias_control,
                                        VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
 
+    extensions.depth_clamp_control = features.depth_clamp_control.depthClampControl;
+    RemoveExtensionFeatureIfUnsuitable(extensions.depth_clamp_control, features.depth_clamp_control,
+                                       VK_EXT_DEPTH_CLAMP_CONTROL_EXTENSION_NAME);
+
     // VK_EXT_depth_clip_control
     extensions.depth_clip_control = features.depth_clip_control.depthClipControl;
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_control, features.depth_clip_control,
@@ -1709,6 +1556,9 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.extended_dynamic_state2,
                                        features.extended_dynamic_state2,
                                        VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
+    dynamic_state2_patch_control_points =
+        extensions.extended_dynamic_state2 &&
+        features.extended_dynamic_state2.extendedDynamicState2PatchControlPoints;
 
     // VK_EXT_extended_dynamic_state3
     const bool supports_color_blend_enable =
@@ -1722,6 +1572,11 @@ void Device::RemoveUnsuitableExtensions() {
 
     const bool supports_depth_clamp_enable =
         features.extended_dynamic_state3.extendedDynamicState3DepthClampEnable;
+    const bool supports_polygon_mode =
+        features.extended_dynamic_state3.extendedDynamicState3PolygonMode;
+    const bool supports_provoking_vertex_mode =
+        features.extended_dynamic_state3.extendedDynamicState3ProvokingVertexMode &&
+        extensions.provoking_vertex && features.provoking_vertex.provokingVertexLast;
     const bool supports_logic_op_enable =
         features.extended_dynamic_state3.extendedDynamicState3LogicOpEnable;
     const bool supports_line_raster_mode =
@@ -1740,6 +1595,8 @@ void Device::RemoveUnsuitableExtensions() {
         features.features.alphaToOne;
 
     dynamic_state3_depth_clamp_enable = supports_depth_clamp_enable;
+    dynamic_state3_polygon_mode = supports_polygon_mode;
+    dynamic_state3_provoking_vertex_mode = supports_provoking_vertex_mode;
     dynamic_state3_logic_op_enable = supports_logic_op_enable;
     dynamic_state3_line_raster_mode = supports_line_raster_mode;
     dynamic_state3_conservative_raster_mode = supports_conservative_raster_mode;
@@ -1747,8 +1604,9 @@ void Device::RemoveUnsuitableExtensions() {
     dynamic_state3_alpha_to_coverage = supports_alpha_to_coverage;
     dynamic_state3_alpha_to_one = supports_alpha_to_one;
 
-    dynamic_state3_enables = dynamic_state3_depth_clamp_enable || dynamic_state3_logic_op_enable ||
-                             dynamic_state3_line_raster_mode ||
+    dynamic_state3_enables = dynamic_state3_depth_clamp_enable || dynamic_state3_polygon_mode ||
+                             dynamic_state3_provoking_vertex_mode ||
+                             dynamic_state3_logic_op_enable || dynamic_state3_line_raster_mode ||
                              dynamic_state3_conservative_raster_mode ||
                              dynamic_state3_line_stipple_enable ||
                              dynamic_state3_alpha_to_coverage || dynamic_state3_alpha_to_one;
@@ -1758,6 +1616,8 @@ void Device::RemoveUnsuitableExtensions() {
         dynamic_state3_blending = false;
         dynamic_state3_enables = false;
         dynamic_state3_depth_clamp_enable = false;
+        dynamic_state3_polygon_mode = false;
+        dynamic_state3_provoking_vertex_mode = false;
         dynamic_state3_logic_op_enable = false;
         dynamic_state3_line_raster_mode = false;
         dynamic_state3_conservative_raster_mode = false;
@@ -1908,6 +1768,8 @@ void Device::RemoveUnsuitableExtensions() {
     // VK_KHR_shader_quad_control
     extensions.shader_quad_control =
         features.shader_quad_control.shaderQuadControl &&
+        (instance_version >= VK_API_VERSION_1_2 ||
+         loaded_extensions.contains(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME)) &&
         supported_extensions.contains(VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME);
     if (extensions.shader_quad_control) {
         loaded_extensions.insert(VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME);
@@ -1994,8 +1856,11 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionIfUnsuitable(extensions.maintenance7, VK_KHR_MAINTENANCE_7_EXTENSION_NAME);
 
     // VK_KHR_maintenance8
-    extensions.maintenance8 = loaded_extensions.contains(VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
-    RemoveExtensionIfUnsuitable(extensions.maintenance8, VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
+#ifdef VK_KHR_maintenance8
+    extensions.maintenance8 = features.maintenance8.maintenance8;
+    RemoveExtensionFeatureIfUnsuitable(extensions.maintenance8, features.maintenance8,
+                                       VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
+#endif
 
     // VK_KHR_synchronization2
     extensions.synchronization2 = features.synchronization2.synchronization2;

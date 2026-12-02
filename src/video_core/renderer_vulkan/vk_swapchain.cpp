@@ -9,8 +9,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
-#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -29,27 +27,6 @@
 #include "vulkan/vulkan_core.h"
 
 namespace Vulkan {
-
-PresentWaitTrace::PresentWaitTrace(const char* phase_) : phase{phase_} {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_PRESENT_WAIT_TRACE");
-        return value && std::strcmp(value, "1") == 0;
-    }();
-    if (enabled) {
-        begin = std::chrono::steady_clock::now();
-    }
-}
-
-PresentWaitTrace::~PresentWaitTrace() {
-    if (begin == std::chrono::steady_clock::time_point{}) {
-        return;
-    }
-    const auto elapsed = std::chrono::steady_clock::now() - begin;
-    if (elapsed >= std::chrono::milliseconds(3)) {
-        LOG_INFO(Render_Vulkan, "Host present wait phase={} us={}", phase,
-                 std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
-    }
-}
 
 namespace {
 
@@ -214,16 +191,12 @@ bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
     // the renderer tick below keeps the frames apart).
     if (const u64 tick = present_semaphore_ticks.Pending(frame_index);
         tick != 0 && present_timeline.GetCounter() < tick) {
-        const PresentWaitTrace trace{"acquire_semaphore_reuse"};
         while (!present_timeline.Wait(tick)) {
         }
     }
-    const VkResult result = [&] {
-        const PresentWaitTrace trace{"vkAcquireNextImageKHR"};
-        return device.GetLogical().AcquireNextImageKHR(
-            *swapchain, (std::numeric_limits<u64>::max)(), *present_semaphores[frame_index],
-            VK_NULL_HANDLE, &image_index);
-    }();
+    const VkResult result = device.GetLogical().AcquireNextImageKHR(
+        *swapchain, (std::numeric_limits<u64>::max)(), *present_semaphores[frame_index],
+        VK_NULL_HANDLE, &image_index);
     switch (result) {
     case VK_SUCCESS:
         break;
@@ -244,7 +217,6 @@ bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
     if (!WaitsForRendererTick(renderer_paced, static_cast<bool>(present_timeline))) {
         return is_outdated;
     }
-    const PresentWaitTrace trace{"renderer_tick"};
 
     const auto wait_with_frame_pacing = [this, may_flush] {
     switch (Settings::values.frame_pacing_mode.GetValue()) {
@@ -295,16 +267,8 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
         .pImageIndices = &image_index,
         .pResults = nullptr,
     };
-    std::unique_lock lock{scheduler.submit_mutex, std::defer_lock};
-    {
-        const PresentWaitTrace trace{"present_submit_mutex"};
-        lock.lock();
-    }
-    const VkResult present_result = [&] {
-        const PresentWaitTrace trace{"vkQueuePresentKHR"};
-        return present_queue.Present(present_info);
-    }();
-    switch (present_result) {
+    std::scoped_lock lock{scheduler.submit_mutex};
+    switch (const VkResult result = present_queue.Present(present_info)) {
     case VK_SUCCESS:
         break;
     case VK_SUBOPTIMAL_KHR:
@@ -314,10 +278,10 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
         is_outdated = true;
         break;
     case VK_ERROR_SURFACE_LOST_KHR:
-        vk::Check(present_result);
+        vk::Check(result);
         break;
     default:
-        LOG_CRITICAL(Render_Vulkan, "Failed to present with error {}", string_VkResult(present_result));
+        LOG_CRITICAL(Render_Vulkan, "Failed to present with error {}", string_VkResult(result));
         break;
     }
     ++frame_index;

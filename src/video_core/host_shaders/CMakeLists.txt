@@ -26,6 +26,8 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_bc_copy.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/bc7_encoder.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_float.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_blit_color_point.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_depth_stencil_pack.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_srgb_to_linear.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_square.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/block_linear_unswizzle_2d.comp
@@ -55,7 +57,6 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/fxaa.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/fxaa.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_alias_transfer.comp
-    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_alias_gather_words.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_counter.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_quad_indirect.comp
@@ -186,6 +187,8 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
             set(SPIRV_DEPENDS astc_decode.glsl astc_bc.glsl bcn_encode.glsl)
         elseif (FILENAME STREQUAL "bc_encoder.comp")
             set(SPIRV_DEPENDS bcn_encode.glsl)
+        elseif (FILENAME MATCHES "^vulkan_fidelityfx_fsr_(easu|rcas)_")
+            set(SPIRV_DEPENDS fidelityfx_fsr.frag ${FIDELITYFX_FILES})
         endif()
         string(TOUPPER ${SHADER_NAME}_SPV SPIRV_VARIABLE_NAME)
         set(SPIRV_HEADER_FILE ${SHADER_DIR}/${SHADER_NAME}_spv.h)
@@ -202,182 +205,6 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
         set(SHADER_HEADERS ${SHADER_HEADERS} ${SPIRV_HEADER_FILE})
     endif()
 endforeach()
-
-# NVN decodes mip chains into scratch images that can be larger than the mip.
-set(NVN_ASTC_BOUNDED_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/astc_decoder.comp)
-set(NVN_ASTC_BOUNDED_HEADER ${SHADER_DIR}/nvn_astc_decoder_bounded_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_ASTC_BOUNDED_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ASTC_CHECK_GRID=1
-        --variable-name NVN_ASTC_DECODER_BOUNDED_COMP_SPV
-        -o ${NVN_ASTC_BOUNDED_HEADER} ${NVN_ASTC_BOUNDED_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_ASTC_BOUNDED_SOURCE}
-)
-list(APPEND SHADER_HEADERS ${NVN_ASTC_BOUNDED_HEADER})
-
-# Optional workgroup size for the bounded NVN decoder. The generic and packed grids stay at 8x8.
-set(NVN_ASTC_FOUR_ROWS_HEADER ${SHADER_DIR}/nvn_astc_decoder_four_rows_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_ASTC_FOUR_ROWS_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS}
-        -DNVN_ASTC_CHECK_GRID=1 -DNVN_ASTC_GROUP_Y=4
-        --variable-name NVN_ASTC_DECODER_FOUR_ROWS_COMP_SPV
-        -o ${NVN_ASTC_FOUR_ROWS_HEADER} ${NVN_ASTC_BOUNDED_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_ASTC_BOUNDED_SOURCE}
-)
-list(APPEND SHADER_HEADERS ${NVN_ASTC_FOUR_ROWS_HEADER})
-
-# Large 8x8 sources can use prepared endpoints and a 32-invocation group.
-set(NVN_ASTC_PREPARED_HEADER ${SHADER_DIR}/nvn_astc_decoder_prepared_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_ASTC_PREPARED_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS}
-        -DNVN_ASTC_CHECK_GRID=1 -DNVN_ASTC_GROUP_Y=4 -DNVN_ASTC_PREPARED_BLOCKS=1
-        --variable-name NVN_ASTC_DECODER_PREPARED_COMP_SPV
-        -o ${NVN_ASTC_PREPARED_HEADER} ${NVN_ASTC_BOUNDED_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_ASTC_BOUNDED_SOURCE}
-)
-list(APPEND SHADER_HEADERS ${NVN_ASTC_PREPARED_HEADER})
-
-# Aligned RGBA16F alias transfers move one complete texel as two integer words.
-set(NVN_ALIAS_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/nvn_alias_transfer.comp)
-set(NVN_ALIAS_WORDS_HEADER ${SHADER_DIR}/nvn_alias_transfer_words_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_ALIAS_WORDS_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ALIAS_TEXEL_WORDS=1
-        --variable-name NVN_ALIAS_TRANSFER_WORDS_COMP_SPV
-        -o ${NVN_ALIAS_WORDS_HEADER} ${NVN_ALIAS_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_ALIAS_SOURCE}
-)
-list(APPEND SHADER_HEADERS ${NVN_ALIAS_WORDS_HEADER})
-
-# Integer image views can gather aligned aliases without staging.
-set(NVN_ALIAS_GATHER_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/nvn_alias_gather_words.comp)
-set(NVN_ALIAS_GATHER_IMAGES_HEADER ${SHADER_DIR}/nvn_alias_gather_images_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_ALIAS_GATHER_IMAGES_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ALIAS_IMAGE_WORDS=1
-        --variable-name NVN_ALIAS_GATHER_IMAGES_COMP_SPV
-        -o ${NVN_ALIAS_GATHER_IMAGES_HEADER} ${NVN_ALIAS_GATHER_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_ALIAS_GATHER_SOURCE}
-)
-list(APPEND SHADER_HEADERS ${NVN_ALIAS_GATHER_IMAGES_HEADER})
-
-set(NVN_ALIAS_MIXED_IMAGES_HEADER ${SHADER_DIR}/nvn_alias_gather_mixed_images_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_ALIAS_MIXED_IMAGES_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ALIAS_MIXED_IMAGES=1
-        --variable-name NVN_ALIAS_GATHER_MIXED_IMAGES_COMP_SPV
-        -o ${NVN_ALIAS_MIXED_IMAGES_HEADER} ${NVN_ALIAS_GATHER_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_ALIAS_GATHER_SOURCE}
-)
-list(APPEND SHADER_HEADERS ${NVN_ALIAS_MIXED_IMAGES_HEADER})
-
-# Whole mip batches use the same ASTC and BC kernels with packed per-mip parameters.
-foreach(SHADER_NAME IN ITEMS astc_decoder bc_encoder)
-    set(SOURCE_FILE ${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_NAME}.comp)
-    foreach(JOB_COUNT IN ITEMS 4 8)
-        set(BATCH_SUFFIX "")
-        if(JOB_COUNT EQUAL 8)
-            set(BATCH_SUFFIX "_wide")
-        endif()
-        set(BATCH_STEM nvn_${SHADER_NAME}_mip_batch${BATCH_SUFFIX}_comp_spv)
-        set(SPIRV_HEADER_FILE ${SHADER_DIR}/${BATCH_STEM}.h)
-        string(TOUPPER "${BATCH_STEM}" SPIRV_VARIABLE_NAME)
-        add_custom_command(
-            OUTPUT ${SPIRV_HEADER_FILE}
-            COMMAND
-                ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_MIP_BATCH=${JOB_COUNT}
-                    --variable-name ${SPIRV_VARIABLE_NAME} -o ${SPIRV_HEADER_FILE}
-                    ${SOURCE_FILE} --target-env ${SPIR_V_VERSION}
-            MAIN_DEPENDENCY ${SOURCE_FILE}
-            DEPENDS nvn_mip_batch.glsl bcn_encode.glsl
-        )
-        list(APPEND SHADER_HEADERS ${SPIRV_HEADER_FILE})
-        if(SHADER_NAME STREQUAL "astc_decoder")
-            set(PREPARED_STEM nvn_astc_decoder_mip_batch_prepared${BATCH_SUFFIX}_comp_spv)
-            set(PREPARED_HEADER ${SHADER_DIR}/${PREPARED_STEM}.h)
-            string(TOUPPER "${PREPARED_STEM}" PREPARED_VARIABLE)
-            add_custom_command(
-                OUTPUT ${PREPARED_HEADER}
-                COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS}
-                    -DNVN_MIP_BATCH=${JOB_COUNT} -DNVN_ASTC_PREPARED_BLOCKS=1
-                    --variable-name ${PREPARED_VARIABLE} -o ${PREPARED_HEADER}
-                    ${SOURCE_FILE} --target-env ${SPIR_V_VERSION}
-                MAIN_DEPENDENCY ${SOURCE_FILE}
-                DEPENDS nvn_mip_batch.glsl
-            )
-            list(APPEND SHADER_HEADERS ${PREPARED_HEADER})
-        endif()
-    endforeach()
-    set(ATLAS_STEM nvn_${SHADER_NAME}_atlas_comp_spv)
-    set(SPIRV_HEADER_FILE ${SHADER_DIR}/${ATLAS_STEM}.h)
-    string(TOUPPER "${ATLAS_STEM}" SPIRV_VARIABLE_NAME)
-    add_custom_command(
-        OUTPUT ${SPIRV_HEADER_FILE}
-        COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ASTC_BC_ATLAS=1
-            --variable-name ${SPIRV_VARIABLE_NAME} -o ${SPIRV_HEADER_FILE}
-            ${SOURCE_FILE} --target-env ${SPIR_V_VERSION}
-        MAIN_DEPENDENCY ${SOURCE_FILE}
-        DEPENDS nvn_mip_batch.glsl bcn_encode.glsl
-    )
-    list(APPEND SHADER_HEADERS ${SPIRV_HEADER_FILE})
-endforeach()
-
-# The fixed 8x8 atlas decoder can use a 32-invocation group and hoist block-local work.
-set(NVN_ASTC_FAST_ATLAS_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/astc_decoder.comp)
-set(NVN_ASTC_FAST_ATLAS_HEADER ${SHADER_DIR}/nvn_astc_decoder_fast_atlas_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_ASTC_FAST_ATLAS_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ASTC_BC_ATLAS=1
-        -DNVN_ASTC_PREPARED_BLOCKS=1 -DNVN_ASTC_GROUP_Y=4
-        --variable-name NVN_ASTC_DECODER_FAST_ATLAS_COMP_SPV
-        -o ${NVN_ASTC_FAST_ATLAS_HEADER} ${NVN_ASTC_FAST_ATLAS_SOURCE}
-        --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_ASTC_FAST_ATLAS_SOURCE}
-    DEPENDS nvn_mip_batch.glsl
-)
-list(APPEND SHADER_HEADERS ${NVN_ASTC_FAST_ATLAS_HEADER})
-
-# Each exact write-back variant binds only the storage ranges that its jobs use.
-set(NVN_WB_BATCH_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/nvn_wb_merge_batch.comp)
-foreach(JOB_COUNT IN ITEMS 2 3 4)
-    set(BATCH_STEM nvn_wb_merge_batch${JOB_COUNT}_comp_spv)
-    set(BATCH_HEADER ${SHADER_DIR}/${BATCH_STEM}.h)
-    string(TOUPPER "${BATCH_STEM}" BATCH_VARIABLE)
-    add_custom_command(
-        OUTPUT ${BATCH_HEADER}
-        COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS}
-            -DNVN_WB_BATCH_SIZE=${JOB_COUNT} --variable-name ${BATCH_VARIABLE}
-            -o ${BATCH_HEADER} ${NVN_WB_BATCH_SOURCE} --target-env ${SPIR_V_VERSION}
-        MAIN_DEPENDENCY ${NVN_WB_BATCH_SOURCE}
-    )
-    list(APPEND SHADER_HEADERS ${BATCH_HEADER})
-endforeach()
-
-# The common unrefined BC3 upload can use the same encoder with its mode fixed.
-set(NVN_BC3_ENCODER_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/bc_encoder.comp)
-set(NVN_BC3_ENCODER_HEADER ${SHADER_DIR}/nvn_bc3_encoder_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_BC3_ENCODER_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_BC3_SPECIALIZED=1
-        --variable-name NVN_BC3_ENCODER_COMP_SPV
-        -o ${NVN_BC3_ENCODER_HEADER} ${NVN_BC3_ENCODER_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_BC3_ENCODER_SOURCE}
-    DEPENDS bcn_encode.glsl
-)
-list(APPEND SHADER_HEADERS ${NVN_BC3_ENCODER_HEADER})
-
-set(NVN_BC3_IMAGE_HEADER ${SHADER_DIR}/nvn_bc3_image_encoder_comp_spv.h)
-add_custom_command(
-    OUTPUT ${NVN_BC3_IMAGE_HEADER}
-    COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_BC3_SPECIALIZED=1
-        -DNVN_BC3_IMAGE_OUTPUT=1 --variable-name NVN_BC3_IMAGE_ENCODER_COMP_SPV
-        -o ${NVN_BC3_IMAGE_HEADER} ${NVN_BC3_ENCODER_SOURCE} --target-env ${SPIR_V_VERSION}
-    MAIN_DEPENDENCY ${NVN_BC3_ENCODER_SOURCE}
-    DEPENDS bcn_encode.glsl
-)
-list(APPEND SHADER_HEADERS ${NVN_BC3_IMAGE_HEADER})
 
 # Integer variants of the MSAA conversion shaders. They only differ from the float
 # source in the sampler and output types, so they are generated from it via defines.

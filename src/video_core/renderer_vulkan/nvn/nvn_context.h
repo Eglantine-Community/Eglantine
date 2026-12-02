@@ -115,9 +115,15 @@ struct ContextOptions {
     /// that count render passes turn it off: a piece ends the open pass after a recording time.
     bool early_submit{true};
     /// Test hook: every queue submission with a sequence number from this on reports
-    /// VK_ERROR_DEVICE_LOST (the real submission has already run), exercising the loss handling.
+    /// VK_ERROR_DEVICE_LOST instead of reaching Vulkan, exercising the loss handling.
     /// 0 = off.
     u64 simulate_device_loss_from_seq{0};
+    /// Test hooks: reject an entire vkQueueSubmit batch, or return a transient wait error.
+    /// The submit predicate receives the flight seq and its previously accepted timeline value.
+    std::function<bool(u64, u64)> reject_queue_submit{};
+    std::function<bool(u64)> reject_completion_wait{};
+    /// Exercise the noncoherent allocation-ownership rule on a coherent test device.
+    bool force_seal_upload_chunks{false};
     /// Call Device::ReportLoss on a device loss (a log line, then a 15 s wait for the log and
     /// Nsight Aftermath to flush). Tests turn it off.
     bool report_device_loss{true};
@@ -204,6 +210,8 @@ struct ContextStats {
     u64 mirror_pages_hashed{};          ///< guest pages compared with what the mirror holds
     u64 mirror_pages_trusted{};         ///< ... not compared: the page tracker saw no write
     u64 staging_chunks_reused{};
+    u64 staging_tails_sealed{};
+    u64 arena_tails_sealed{};
     u64 mirror_pages_gpu_owned{};       ///< ... not compared: pending GPU writes own the page
     // Pool mirrors (EDEN_NX2_NVN_POOL_MIRROR; Context::Impl::AtomicStats vram_* for the meaning).
     u64 vram_mirrors{};
@@ -245,17 +253,6 @@ struct ContextStats {
     u64 storage_cache_bytes{};         ///< image bytes the storage cache holds now (estimate)
     u64 alias_transfers{};
     u64 alias_byte_transfers{}; ///< alias transfers made through the pool's bytes (nvn_alias_gpu.h)
-    u64 attachment_alias_batches{}; ///< multiple source transfers sharing one destination copy
-    u64 attachment_alias_word_batches{};
-    u64 attachment_alias_word_gathers{};
-    u64 attachment_alias_image_gathers{};
-    u64 attachment_alias_single_image_gathers{};
-    u64 attachment_alias_mixed_image_gathers{};
-    u64 attachment_alias_pruned_typed{};
-    u64 attachment_alias_source_bytes_saved{};
-    u64 attachment_alias_target_bytes_saved{};
-    u64 attachment_alias_pruned_sources{};
-    u64 attachment_alias_pruned_source_bytes{};
     u64 alias_overlaps_seen{};
     u64 uploads{};
     u64 upload_bytes{};

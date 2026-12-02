@@ -42,10 +42,6 @@
 // (vk_memory.c: VRAM mirror of buffer-bound pools, write-back merge).
 
 #include <algorithm>
-#include <bit>
-#include <cstdlib>
-#include <cstring>
-#include <utility>
 
 #include <fmt/format.h>
 
@@ -70,74 +66,7 @@ constexpr u64 MONITOR_MAX_ENTRY_BYTES = u64{32} << 20;
     return begin < other_end && other_begin < end;
 }
 
-[[nodiscard]] size_t ShadowPoolBucket(const Pool& pool) noexcept {
-    const u64 serial = pool.serial;
-    return static_cast<size_t>((serial ^ (serial >> 6) ^ (serial >> 32)) & 63);
-}
-
 } // namespace
-
-void DrawContext::ShadowSlots::Add(size_t index) noexcept {
-    words[index / 64] |= u64{1} << (index % 64);
-}
-
-size_t DrawContext::ShadowSlots::TakeFirst() noexcept {
-    const size_t word_index = words[0] != 0 ? 0 : 1;
-    u64& word = words[word_index];
-    const size_t index = word_index * 64 + std::countr_zero(word);
-    word &= word - 1;
-    return index;
-}
-
-bool DrawContext::UseShadowIndex() const noexcept {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_SHADOW_POOL_INDEX");
-        return value && std::strcmp(value, "1") == 0;
-    }();
-    return enabled && shadows.size() >= 8 && shadows.size() <= MAX_LIVE_SHADOWS;
-}
-
-DrawContext::ShadowSlots DrawContext::ShadowSlotsFor(const Pool& pool) const noexcept {
-    if (!shadow_pool_slots_ready) {
-        shadow_pool_slots.fill({});
-        for (size_t i = 0; i < shadows.size(); ++i) {
-            shadow_pool_slots[ShadowPoolBucket(*shadows[i].pool)].Add(i);
-        }
-        shadow_pool_slots_ready = true;
-    }
-    const auto slots = shadow_pool_slots[ShadowPoolBucket(pool)];
-    static const bool verify = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_VERIFY_SHADOW_POOL_INDEX");
-        return value && std::strcmp(value, "1") == 0;
-    }();
-    if (verify) [[unlikely]] {
-        ShadowSlots expected;
-        for (size_t i = 0; i < shadows.size(); ++i) {
-            if (ShadowPoolBucket(*shadows[i].pool) == ShadowPoolBucket(pool)) {
-                expected.Add(i);
-            }
-        }
-        ++impl.checked_shadow_index_queries;
-        impl.skipped_shadow_index_slots +=
-            shadows.size() - (std::popcount(expected.words[0]) + std::popcount(expected.words[1]));
-        if (expected.words != slots.words) {
-            ++impl.mismatched_shadow_index_queries;
-            shadow_pool_slots_ready = false;
-            return expected;
-        }
-    }
-    return slots;
-}
-
-void DrawContext::AddShadow(Shadow shadow) {
-    shadows.push_back(std::move(shadow));
-    shadow_pool_slots_ready = false;
-}
-
-void DrawContext::ClearShadows() noexcept {
-    shadows.clear();
-    shadow_pool_slots_ready = false;
-}
 
 DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
     ShadowDecision decision;
@@ -161,16 +90,15 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
         decision.any = true;
         return decision;
     }
-    const bool indexed = UseShadowIndex();
     for (const DrawPlan::RangeUse& use : plan.ranges) {
         if (use.pool->backing != Pool::Backing::Imported) {
             continue;
         }
         const u64 use_end = use.offset + use.size;
-        const auto classify = [&](size_t i) {
+        for (size_t i = 0; i < shadows.size(); ++i) {
             const Shadow& shadow = shadows[i];
             if (shadow.pool != use.pool || !Overlaps(use.offset, use_end, shadow.begin, shadow.end)) {
-                return;
+                continue;
             }
             decision.any = true;
             // A descriptor binding inside the shadow is served from it; anything else would read or
@@ -190,20 +118,10 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
                     if (pass_open && !impl.MirrorCurrent(*use.pool, use.offset, use.size)) {
                         decision.need_outside_pass = true;
                     }
-                    return;
+                    continue;
                 }
                 decision.flush_mask.set(i);
                 decision.flush_needed = true;
-            }
-        };
-        if (indexed) {
-            auto slots = ShadowSlotsFor(*use.pool);
-            for (size_t i = slots.TakeFirst(); i < shadows.size(); i = slots.TakeFirst()) {
-                classify(i);
-            }
-        } else {
-            for (size_t i = 0; i < shadows.size(); ++i) {
-                classify(i);
             }
         }
     }
@@ -331,8 +249,8 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
                 ++counters.shadow_skipped_no_room;
                 continue;
             }
-            AddShadow({pool, 0, pool->size, *mirror->buffer, 0, true, snapshot, snapshot_offset,
-                       true});
+            shadows.push_back({pool, 0, pool->size, *mirror->buffer, 0, true, snapshot,
+                               snapshot_offset, true});
             ++counters.shadow_creates;
             counters.shadow_bytes_in += pool->size;
             impl.stats.vram_write_ranges.fetch_add(1, std::memory_order_relaxed);
@@ -431,8 +349,8 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         for (const auto& [begin, end] : mirror_runs) {
             mirror_copies.push_back({use.pool, begin, end});
         }
-        AddShadow({use.pool, use.offset, use_end, *mirror->buffer, use.offset, true, snapshot,
-                   snapshot_offset, true});
+        shadows.push_back({use.pool, use.offset, use_end, *mirror->buffer, use.offset, true,
+                           snapshot, snapshot_offset, true});
         ++counters.shadow_creates;
         counters.shadow_bytes_in += use.size;
         impl.stats.vram_write_ranges.fetch_add(1, std::memory_order_relaxed);
@@ -473,6 +391,38 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             continue;
         }
         if (use.creates_mirror) {
+            if (!mirror->storage) {
+                if (mirror->ubo_dynamic) {
+                    continue;
+                }
+                if (mirror->write_epoch) {
+                    const u64 present = impl.stats.presents.load(std::memory_order_relaxed);
+                    if (present != mirror->ubo_thrash_present) {
+                        const u64 ep = mirror->write_epoch->load(std::memory_order_acquire);
+                        if (mirror->ubo_thrash_present != ~u64{0} &&
+                            ep - mirror->ubo_thrash_epoch > 64) {
+                            if (++mirror->ubo_thrash_streak >= 4) {
+                                mirror->ubo_dynamic = true;
+                                if (mirror->wanted) {
+                                    mirror->wanted->InvalidateAll();
+                                }
+                                mirror->wanted_dirty = false;
+                                mirror->ubo_thrash_present = present;
+                                mirror->ubo_thrash_epoch = ep;
+                                LOG_INFO(
+                                    Render_Vulkan,
+                                    "[nvn] pool {:#x}: dynamic UBO writes detected, keeping in host memory",
+                                    use.pool->address);
+                                continue;
+                            }
+                        } else {
+                            mirror->ubo_thrash_streak = 0;
+                        }
+                        mirror->ubo_thrash_present = present;
+                        mirror->ubo_thrash_epoch = ep;
+                    }
+                }
+            }
             // The pages uniform bindings use: PrefetchMirrors keeps them current from now on.
             impl.MirrorMarkPrefetch(*use.pool, use.offset, use.size);
         }
@@ -633,21 +583,9 @@ void DrawContext::PrefetchMirrors() {
 }
 
 size_t DrawContext::FindShadow(const Pool& pool, u64 begin, u64 end) const {
-    const auto matches = [&](size_t i) {
-        return shadows[i].pool == &pool && begin >= shadows[i].begin && end <= shadows[i].end;
-    };
-    if (UseShadowIndex()) {
-        auto slots = ShadowSlotsFor(pool);
-        for (size_t i = slots.TakeFirst(); i < shadows.size(); i = slots.TakeFirst()) {
-            if (matches(i)) {
-                return i;
-            }
-        }
-    } else {
-        for (size_t i = 0; i < shadows.size(); ++i) {
-            if (matches(i)) {
-                return i;
-            }
+    for (size_t i = 0; i < shadows.size(); ++i) {
+        if (shadows[i].pool == &pool && begin >= shadows[i].begin && end <= shadows[i].end) {
+            return i;
         }
     }
     return shadows.size();
@@ -714,7 +652,7 @@ bool DrawContext::CreateShadow(DrawPlan& plan, const DrawPlan::RangeUse& use) {
     const VkBufferCopy region{.srcOffset = use.offset, .dstOffset = offset, .size = use.size};
     host->HostCmd().CopyBuffer(use.pool->Handle(), buffer, region);
     EndShadowCopy();
-    AddShadow({use.pool, use.offset, use.offset + use.size, buffer, offset});
+    shadows.push_back({use.pool, use.offset, use.offset + use.size, buffer, offset});
     ++counters.shadow_creates;
     counters.shadow_bytes_in += use.size;
     if (Debug::Get().shadow_log && shadow_logged.size() < MAX_LOGGED_SHADOWS &&
@@ -734,7 +672,11 @@ void DrawContext::OnCpuWrite(Pool& pool, u64 offset, u64 size) {
         return;
     }
     const u64 end = offset + (std::min)(size, pool.size - offset);
-    if (!HasOverlappingShadow(pool, offset, end)) {
+    bool overlaps = false;
+    for (const Shadow& shadow : shadows) {
+        overlaps |= shadow.pool == &pool && shadow.begin < end && offset < shadow.end;
+    }
+    if (!overlaps) {
         return;
     }
 
@@ -772,7 +714,6 @@ void DrawContext::OnCpuWrite(Pool& pool, u64 offset, u64 size) {
 void DrawContext::FlushShadow(size_t index, std::atomic<u64> DrawCounters::*cause) {
     const Shadow shadow = shadows[index];
     shadows.erase(shadows.begin() + static_cast<std::ptrdiff_t>(index));
-    shadow_pool_slots_ready = false;
     if (shadow.mirror) {
         WriteBackMirrorEntries({&shadow, 1}, cause);
         return;
@@ -820,45 +761,6 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
                                          std::atomic<u64> DrawCounters::*cause) {
     if (entries.empty()) {
         return;
-    }
-    static const bool probe_batches = [] {
-        const char* option = std::getenv("EDEN_NX2_NVN_PROBE_MIRROR_BATCHES");
-        return option && option[0] == '1' && option[1] == '\0';
-    }();
-    if (probe_batches && cause == &DrawCounters::shadow_flush_segment) {
-        struct BatchProbe {
-            u64 flushes{};
-            u64 ranges{};
-            u64 four_jobs{};
-            u64 larger_batches{};
-        };
-        thread_local BatchProbe probe;
-        ++probe.flushes;
-        probe.ranges += entries.size();
-        // Consecutive aligned ranges in the same pool can preserve the existing ordering without
-        // relying on distinct imported pool handles to rule out physical aliases.
-        for (size_t first = 0; first < entries.size();) {
-            const auto compatible = [&](const Shadow& range) {
-                return range.pool == entries[first].pool &&
-                       ((range.begin | range.end | range.snapshot_offset) & 3) == 0;
-            };
-            size_t end = first + 1;
-            if (compatible(entries[first])) {
-                while (end < entries.size() && compatible(entries[end])) {
-                    ++end;
-                }
-            }
-            const size_t count = end - first;
-            probe.four_jobs += count - (count + 3) / 4;
-            probe.larger_batches += count - 1;
-            first = end;
-        }
-        if (probe.flushes % 1024 == 0) {
-            LOG_INFO(Render_Vulkan,
-                     "[nvn] mirror batch probe: {} segment flushes, {} ranges, "
-                     "{} possible launches avoided in four-job batches, {} in larger batches",
-                     probe.flushes, probe.ranges, probe.four_jobs, probe.larger_batches);
-        }
     }
     u64 bytes = 0;
     for (const Shadow& entry : entries) {
@@ -934,7 +836,7 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
                 add_range(run.begin, run.end, run.lines);
             }
         }
-        merge->Record(host->HostCmd(), ranges, cause == &DrawCounters::shadow_flush_segment);
+        merge->Record(host->HostCmd(), ranges);
     } else {
         // No merge shader: the whole ranges go back (the storage shadows' behaviour).
         for (const Shadow& entry : entries) {
@@ -988,7 +890,6 @@ void DrawContext::FlushShadows() {
         }
     }
     std::erase_if(shadows, [](const Shadow& shadow) { return shadow.mirror; });
-    shadow_pool_slots_ready = false;
     WriteBackMirrorEntries(entries, &DrawCounters::shadow_flush_segment);
     const ShadowCopyBatch batch{*this};
     while (!shadows.empty()) {
@@ -997,8 +898,7 @@ void DrawContext::FlushShadows() {
 }
 
 void DrawContext::FlushShadowsOverlapping(const Pool& pool, u64 offset, u64 size) {
-    if (pool.backing != Pool::Backing::Imported ||
-        (UseShadowIndex() && ShadowSlotsFor(pool).Empty())) {
+    if (pool.backing != Pool::Backing::Imported) {
         return;
     }
     const u64 end = offset + size;
@@ -1015,19 +915,12 @@ void DrawContext::FlushShadowsOverlapping(const Pool& pool, u64 offset, u64 size
 }
 
 bool DrawContext::HasOverlappingShadow(const Pool& pool, u64 begin, u64 end) const noexcept {
-    const auto matches = [&](const Shadow& shadow) {
-        return shadow.pool == &pool && Overlaps(begin, end, shadow.begin, shadow.end);
-    };
-    if (UseShadowIndex()) {
-        auto slots = ShadowSlotsFor(pool);
-        for (size_t i = slots.TakeFirst(); i < shadows.size(); i = slots.TakeFirst()) {
-            if (matches(shadows[i])) {
-                return true;
-            }
+    for (const Shadow& shadow : shadows) {
+        if (shadow.pool == &pool && Overlaps(begin, end, shadow.begin, shadow.end)) {
+            return true;
         }
-        return false;
     }
-    return std::ranges::any_of(shadows, matches);
+    return false;
 }
 
 void DrawContext::NoteExtraRead(const BufferRef& ref, u64 size) {

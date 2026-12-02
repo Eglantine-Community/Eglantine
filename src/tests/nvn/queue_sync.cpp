@@ -245,14 +245,11 @@ Op Wait(int label, u64 event, u32 mode, u32 value) {
 /// queue, Wait stops the stream until the model satisfies it (or the scheduler releases it).
 class ScriptItem final : public StreamItem {
 public:
-    ScriptItem(World& world_, u32 queue_, u64 order_, std::vector<Op> ops_,
-               const StreamScheduler* scheduler_ = nullptr)
-        : world{world_}, queue{queue_}, order{order_}, ops{std::move(ops_)},
-          scheduler{scheduler_} {}
+    ScriptItem(World& world_, u32 queue_, u64 order_, std::vector<Op> ops_)
+        : world{world_}, queue{queue_}, order{order_}, ops{std::move(ops_)} {}
 
     Step Advance(bool release) override {
         ++world.advances;
-        blocked = false;
         if (release) {
             ++world.release_advances;
         }
@@ -266,12 +263,6 @@ public:
             case Op::Kind::Signal:
                 world.model.Signal(op.event, op.mode, op.value,
                                    SignalPoint{queue, ++world.segments[queue]});
-                if (scheduler &&
-                    scheduler->HasOlderEventWaiter(queue, order, op.event,
-                                                   world.model.Value(op.event))) {
-                    ++position;
-                    return {.progressed = true};
-                }
                 break;
             case Op::Kind::Wait: {
                 Points deps;
@@ -280,7 +271,6 @@ public:
                 } else if (release) {
                     world.released_waits.push_back(op.id);
                 } else {
-                    blocked = true;
                     return {.done = false, .progressed = progressed};
                 }
                 break;
@@ -294,19 +284,13 @@ public:
     u64 Order() const override {
         return order;
     }
-    bool EventWaitSatisfied(u64 address, u32 value) const override {
-        return blocked && ops[position].event == address &&
-               EventModel::Satisfies(value, ops[position].mode, ops[position].value);
-    }
 
 private:
     World& world;
     u32 queue;
     u64 order;
     std::vector<Op> ops;
-    const StreamScheduler* scheduler;
     size_t position = 0;
-    bool blocked = false;
 };
 
 /// A present: one Advance, done at once.
@@ -593,31 +577,6 @@ TEST_CASE("nvn queue sync: a signal pushed later unblocks the wait", "[nvn]") {
     REQUIRE(scheduler.Idle());
     REQUIRE(scheduler.Released() == 0);
     REQUIRE(world.wait_dependencies.at(1) == Points{{1, 1}});
-}
-
-TEST_CASE("nvn queue sync: a matching signal can yield to an older parked queue", "[nvn]") {
-    World world;
-    StreamScheduler scheduler{TIMEOUT};
-    scheduler.Push(1, Script(world, 1, 10, {Wait(4, E0, EVENT_WAIT_EQUAL, 5), Work(2)}), T0);
-    scheduler.Pump(false, T0);
-    CHECK(scheduler.HasOlderEventWaiter(0, 20, E0, 5));
-    CHECK_FALSE(scheduler.HasOlderEventWaiter(0, 20, E4, 5));
-    CHECK_FALSE(scheduler.HasOlderEventWaiter(0, 20, E0, 3));
-    CHECK_FALSE(scheduler.HasOlderEventWaiter(1, 20, E0, 5));
-    CHECK_FALSE(scheduler.HasOlderEventWaiter(0, 9, E0, 5));
-
-    scheduler.Push(0,
-                   std::make_unique<ScriptItem>(
-                       world, 0, 20,
-                       std::vector{Signal(E4, EVENT_SIGNAL_WRITE, 5), Work(1),
-                                   Signal(E0, EVENT_SIGNAL_WRITE, 5), Work(3)},
-                       &scheduler),
-                   T0);
-    scheduler.Pump(false, T0);
-    CHECK(scheduler.Idle());
-    CHECK(scheduler.Released() == 0);
-    CHECK(world.log == std::vector<int>{1, 2, 3});
-    CHECK(world.wait_dependencies.at(4) == Points{{0, 2}});
 }
 
 TEST_CASE("nvn queue sync: a CPU change unblocks an EQUAL wait", "[nvn]") {

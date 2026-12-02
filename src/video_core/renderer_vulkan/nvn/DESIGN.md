@@ -8,9 +8,10 @@ SPDX-License-Identifier: GPL-3.0-or-later
 Executes the command lists the NVN recorder (`src/video_core/nvn`) produces, directly on Vulkan.
 It implements `VideoCommon::Nvn::Sink` and is only constructed when the NVN HLE is chosen for the
 game (`Settings::ResolveNvnHle`: `EDEN_NX2_NVN_HLE` (anything but `0` = on, `0` = off) when set, else
-the `graphics_path` setting, default HLE, for a Switch 2 program); with the HLE off nothing in this
-directory runs. The choice and its reason are logged (`[nvn] graphics path: ...`). A Vulkan device
-without buffer device addresses or 64-bit shader integers, a failed context creation, or a renderer
+the `graphics_path` setting for a Switch 2 program; the emulated GPU is the default and VTX-HLE is
+opt-in); with the HLE off nothing in this directory runs. The choice and its reason are logged
+(`[nvn] graphics path: ...`). A Vulkan device without buffer device addresses or 64-bit shader
+integers, a failed context creation, or a renderer
 that is not Vulkan leave the game on the emulated GPU (one log line each; the bridge's first NVN
 call finds no sink and passes through to the game's own NVN).
 
@@ -160,19 +161,26 @@ Invariants:
 
 Shutdown: `~Impl` joins the replay thread first, then `StreamScheduler::Clear()` destroys the
 suspended items there, while every Vulkan object still exists and before the unsubmitted flights are
-released to the completion thread. `Recorder::~Recorder` aborts: it ends the open command buffers and
-waits for the pieces that were already submitted (the wait names only submitted segments, so it
-ends).
+released to the completion thread. `Recorder::~Recorder` aborts recording. The terminal flight
+keeps its last accepted timeline point and its owners even when a later piece failed. Only the
+completion thread retires them, after that point or confirmed device-idle/loss. A timeout or a
+recoverable host wait error does not prove retirement. A failed flight drains its sequence but
+does not publish readbacks, counters or diagnostic pixels from a discarded tail.
+
+A rejected Vulkan queue submission stops replay rather than continuing with image layouts and
+events from commands that never ran. This is distinct from device loss: an accepted prefix
+still needs to retire. Upload tails in noncoherent staging buffers and draw arenas are sealed
+at every submission boundary, because the next whole-allocation flush would overlap the
+previous GPU use. Coherent tails can still be reused.
 
 ### Pass boundary syncs (setting `nvn_sync_diet`)
 
-Per render pass the replay used to put three full syncs (`ALL_COMMANDS`, every memory access) between
-two consecutive passes: the render pass's external dependency out (`GetRenderPass`), the explicit
+Per render pass the replay used to put three broad syncs between two consecutive passes: the render pass's external dependency out (`GetRenderPass`), the explicit
 memory barrier of the next op (`EndPass` -> `HostMarkWritten` -> `FlushPending` / `PrepareImages` in
 `BeginPass`, `Recorder::MemoryBarrier`), and the render pass's external dependency in. The first and
 third add nothing to the middle one: a pipeline barrier recorded after `vkCmdEndRenderPass` has the
-whole pass in its first scope and everything after it in its second, with the same stage and access
-masks.
+whole pass in its first scope and everything after it in its second. The external dependency
+sides outside the subpass use `ALL_COMMANDS`; the sides inside it use `ALL_GRAPHICS`.
 
 With `nvn_sync_diet` (the default; `PipelineCacheOptions::sync_diet`) `RenderPassDependencies` returns only the by-region self-dependency
 (texture/attachment feedback inside a pass), so Vulkan's implicit external dependencies apply
@@ -782,26 +790,15 @@ and the captures/screenshots all use that part. It goes into the window layout's
 Aspect Ratio setting, as on the emulated GPU; `PresentRectOf` falls back to fitting the picture's own
 aspect when the layout is not the frame's) and the rest of the frame is the background colour. Two
 ways to draw it:
-- **Blit** (Window Adapting Filter Nearest or Bilinear, no anti-aliasing, no post-processing):
-  `vkCmdBlitImage` of level 0 / layer 0 (`UNDEFINED -> TRANSFER_DST -> GENERAL`), nearest or linear.
-- **Presentation passes** (every other filter, FXAA / SMAA, the ReShade chain; `PresentNeedsPasses`):
-  the emulated GPU's own passes, not a copy of them. `PresentChain` (`nvn_present_chain.{h,cpp}`) owns a
-  `BlitScreen` built over a `PassRecorder` (`present/pass_recorder.h`) in Replay mode, and
-  `BlitScreen::DrawImageToFrame` runs `Layer` (anti-aliasing, post-processing, FSR / SGSR / FSR3
-  scaling) and `WindowAdaptPass` on a host image instead of a guest framebuffer. The texture is
-  copied raw (UNORM view of sRGB bytes) into the scratch image, which the passes sample in GENERAL.
-  The frames' framebuffers use `CreateWrappedRenderPass(format, UNDEFINED)`, the window adapting
-  pass's render pass, so they are compatible. Host images are not scaled by the resolution setting.
-
-`PassRecorder` is the passes' "where do my commands go": the legacy scheduler (deferred, `Finish()`
-submits and waits) or the replay's open command buffer (`Bind`/`Unbind` around every present; `Record`
-runs at once; `CurrentTick()` is the flight's sequence number; `KeepAlive` puts objects into the
-flight's keepalive). Resource rotation (`Layer`'s per-image resource ticks) waits through
-`Context::Impl::WaitFlight`, which waits for that one flight's timeline value. A present is replayed
-whole (it is a stream item that never suspends), so every present flight a pass recorded into was
-submitted before the next present was recorded and the wait never waits for the replay thread; a
-flight of a submission that is held back or suspended is not submitted and is skipped (logged).
-`Finish()` (pass rebuilds only, never per frame) waits for every submitted flight but the open one.
+- **Blit**: nearest or bilinear `vkCmdBlitImage` of level 0 / layer 0
+  (`UNDEFINED -> TRANSFER_DST -> GENERAL`). Also the fallback when the requested filter cannot
+  run, or when the native-size ScaleForce bypass preserves the source without a conversion.
+- **Window filter**: `RecordWindowFilter` uses `MakeWindowAdaptPass` and records its supported
+  spatial filter directly into the replay command buffer. FSR, FSR3 spatial, and SGSR variants
+  have an additional upscale pass. The device must support sampling the selected 2D source
+  format with linear filtering, and the frame must have a framebuffer. The flight retains
+  recorded resources through GPU retirement. FXAA/SMAA and the post-processing chain are not
+  applied here.
 
 **Resolution setting** (`nvn_rescale.{h,cpp}`, tests `src/tests/nvn/rescale.cpp`). The render targets the
 game draws into are drawn at the scaled size on the host; nothing the game can observe changes (texture
@@ -1827,6 +1824,19 @@ The diagnostic memory summary and log expose the refresh count. `ContextOptions`
 the interval for headless tests; the UI mode uses 60 seconds. Disk files remain untouched in
 this mode. The game-list Vulkan cache removal includes the emulated and NVN cache file names.
 
+With the opt-in translation reuse experiment, whole graphics pipelines (without GPL) reuse an already translated **complete set** of stages
+on a miss for a new pipeline key. The key includes all stage hashes, shader-visible fixed state
+and live translation switches; every recorded texture query must match. The set retains the
+coordinated inter-stage interface, binding numbering, descriptors and SPIR-V. Vulkan still
+creates a separate complete pipeline for a distinct fixed-state key. One worker translates a
+given key at a time; eviction never destroys a set still used by another worker. Only the
+whole-pipeline translation cache has a bounded FIFO (128 sets, at most 16 MiB of charged retained
+payload, whichever is smaller). Shader refresh also clears it. Shader-log sessions bypass the
+whole-pipeline cache so they still capture each translation. Set
+`EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=1` at launch to enable this experiment (off by default). The
+`[nvn] whole-pipeline translations:` log counts runtime reuse and FIFO evictions. This cache does
+not change disk record layout or eliminate the need to create new pipelines from unseen states.
+
 Files: `nvn_pipeline_cache.cpp` (lookups, translation: lower -> `NvnEnvironment` + `TranslateNvnStage`
 -> `ConvertLegacyToGeneric` + `EmitSPIRV`), `nvn_pipeline_vk.cpp` (render passes, descriptor and
 pipeline layouts, `VkPipeline` assembly), `nvn_pipeline_state.*` (NVN enum -> Vulkan, profile,
@@ -2259,10 +2269,9 @@ texture/buffer a draw bound, by reason.
   EQUAL the terrain of the first area and the platform render the same as with LESS_OR_EQUAL; a
   LEQUAL+depth-write probe (`EDEN_NX2_NVN_DEPTH_PROBE=1`) only moves depth for fur shells and a few
   alpha-tested props (1.7% of the pixels, not ulp-level).
-- **Window origin.** NVN clip space is OpenGL's and row 0 of a render target is its top, so viewports
-  are always negative-height and the NVN winding is the Vulkan one (`nvn_viewport.h`); the origin only
-  places the rectangle. With the old rule (positive height for UPPER_LEFT) DK's G-buffer was stored
-  upside down and render-to-texture text (world banner) was sampled flipped.
+- **Window origin.** Both modes center the viewport at `y + height / 2` and use the scissor's Y
+  coordinate directly. LOWER_LEFT uses a positive viewport height and UPPER_LEFT uses a negative
+  one (`nvn_viewport.h`).
 - **Handles of the wrong dimensionality.** DK binds 1x1 / 4x4 2D placeholder textures to slots a
   shader samples as 3D / cube / cube array; they stay a counted dummy fallback (3 draws per frame in
   the cave, DK's head light). Handle words read from a uniform buffer are rebased with the bound
@@ -2573,3 +2582,31 @@ that EARLIER DRAWS OF THE SAME EPOCH wrote: the hardware gives no order for that
 texture cache is not coherent with ROP writes), and a game that needs it issues a Barrier, which bumps
 the epoch. Counters: `feedback_copy: skipped (...)`, `...overlaps an attached subresource` / `disjoint`
 (EDEN_NX2_NVN_FEEDBACK_LOG=1 logs the first 40 with the sampled view and the attached levels).
+
+### Experimental cold graphics bursts
+
+The native Ampere renderer keeps the upstream layout signature and descriptor update templates.
+`pipeline_layouts_created/reused` counts Vulkan layout creation and exact hits; these are not
+graphics pipeline counts. Layout ownership belongs to each pipeline while it is live.
+
+- `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=1` enables bounded MKW list-entry preparation
+  for whole (non-GPL) graphics pipelines. It stops at replay-sensitive operations. The
+  scan gets up to 350 µs at a time and 2 ms per submission, both cooperative limits.
+  Array and oracle captures are bounded, and the shared admission cap includes active
+  captures as well as queued jobs. No whole UBO is copied. If dynamic vertex key
+  normalization needs a vertex analysis that is not cached, speculation declines the job
+  instead of running native program preparation on replay. The exact mandatory draw falls
+  back to the live path. Queued but unstarted speculative compilation can be claimed by
+  demand; it does not duplicate a running job.
+- `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=1` gives the initial loader up to two seconds
+  before publishing a whole-pipeline cache. A timed-out, incomplete, rejected, or empty
+  cache leaves normal fallback in place.
+- `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=1` interns exact SPIR-V modules during whole
+  graphics assembly (128 entries and 8 MiB of retained SPIR-V capacity).
+- `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=1` separately caches whole translated stage
+  sets under exact translation-state and texture-query dependencies. It does not cache
+  driver compilation. The 128-entry / 16 MiB bound applies to retained translation artifacts.
+
+The switches are opt-in. Do not reuse v18 recipe seeds on the native v19 renderer; the
+opaque Vulkan cache has a separate device/driver ABI. Use the isolated trial runner and
+the same driver, scene and applied settings when comparing cold versus warm behavior.

@@ -439,9 +439,6 @@ void CoreTiming::Reset() {
     if (timer_thread.joinable()) {
         timer_thread.join();
     }
-    if (timer_thread.joinable()) {
-        timer_thread.join();
-    }
     has_started = false;
 }
 

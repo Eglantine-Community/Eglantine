@@ -7,12 +7,9 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <array>
-#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <thread>
-#include "common/logging.h"
 #include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -26,149 +23,6 @@
 #include "core/hle/nvn/bridge.h"
 
 namespace Kernel {
-namespace {
-
-enum class GuestTraceTarget { Disabled, CoreZero, Presenter, PresenterWorkers };
-
-GuestTraceTarget GuestPhaseTarget() {
-    static const GuestTraceTarget target = [] {
-        const char* option = std::getenv("EDEN_NX2_GUEST_CPU_PHASE_TRACE");
-        if (option && option[0] != '\0' && option[1] == '\0') {
-            if (option[0] == '1') {
-                return GuestTraceTarget::CoreZero;
-            }
-            if (option[0] == '2') {
-                return GuestTraceTarget::Presenter;
-            }
-            if (option[0] == '3') {
-                return GuestTraceTarget::PresenterWorkers;
-            }
-        }
-        return GuestTraceTarget::Disabled;
-    }();
-    return target;
-}
-
-std::atomic<u64> presenting_guest_thread{};
-
-// Keep identities observed signaling the presenter for the lifetime of a diagnostic process.
-// This avoids following unrelated waiters or assuming guest thread IDs are stable across boots.
-std::array<std::atomic<u64>, 16> presenter_signalers{};
-
-bool TracePresenter(GuestTraceTarget target) {
-    return target == GuestTraceTarget::Presenter || target == GuestTraceTarget::PresenterWorkers;
-}
-
-bool TracePresenterWorker(GuestTraceTarget target, u64 thread_id) {
-    if (target != GuestTraceTarget::PresenterWorkers || thread_id == 0) {
-        return false;
-    }
-    for (const auto& entry : presenter_signalers) {
-        const u64 candidate = entry.load(std::memory_order_relaxed);
-        if (candidate == thread_id) {
-            return true;
-        }
-        if (candidate == 0) {
-            return false;
-        }
-    }
-    return false;
-}
-
-bool TraceGuestCore(std::size_t core_index) {
-    return GuestPhaseTarget() == GuestTraceTarget::CoreZero && core_index == 0;
-}
-
-// Long SVC durations can include time spent running another fiber on the host core.
-class GuestCorePhaseTrace {
-public:
-    GuestCorePhaseTrace(bool enabled, std::size_t core_index, u64 guest_thread_id, const char* name,
-                        u32 detail = 0, const Core::ArmInterface* worker_interface = nullptr)
-        : phase{name}, core{core_index}, thread_id{guest_thread_id}, code{detail},
-          active{enabled}, guest_worker_interface{worker_interface} {
-        if (active) {
-            start = Clock::now();
-        }
-    }
-
-    ~GuestCorePhaseTrace() {
-        if (!active) {
-            return;
-        }
-        const auto elapsed =
-            std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start);
-        const auto minimum = TracePresenter(GuestPhaseTarget())
-                                 ? std::chrono::milliseconds{5}
-                                 : std::chrono::milliseconds{35};
-        if (elapsed < minimum) {
-            return;
-        }
-        if (guest_worker_interface) {
-            // RunThread returned and this host core still owns the guest CPU context.
-            Svc::ThreadContext context;
-            guest_worker_interface->GetContext(context);
-            LOG_INFO(Kernel,
-                     "Switch 2 presenter worker guest slice core={} thread={} halt={:#x} "
-                     "pc={:#x} lr={:#x} wall_us={}",
-                     core, thread_id, code, context.pc, context.lr, elapsed.count());
-        } else {
-            LOG_INFO(Kernel, "Switch 2 guest core {} phase={} thread={} code={:#x} wall_us={}",
-                     core, phase, thread_id, code, elapsed.count());
-        }
-    }
-
-    void SetCode(u32 detail) {
-        code = detail;
-    }
-
-private:
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point start;
-    const char* phase;
-    std::size_t core;
-    u64 thread_id;
-    u32 code;
-    bool active;
-    const Core::ArmInterface* guest_worker_interface;
-};
-
-} // namespace
-
-void NoteGuestPresentThread(KernelCore& kernel) {
-    if (!TracePresenter(GuestPhaseTarget())) {
-        return;
-    }
-    const auto* const current = kernel.GetCurrentEmuThread();
-    if (current == nullptr) {
-        return;
-    }
-    const u64 thread_id = current->GetThreadId();
-    if (thread_id != presenting_guest_thread.exchange(thread_id, std::memory_order_relaxed)) {
-        LOG_INFO(Kernel, "Switch 2 guest NVN presenter thread={}", thread_id);
-    }
-}
-
-bool IsTracedGuestPresenter(u64 thread_id) {
-    return thread_id != 0 && TracePresenter(GuestPhaseTarget()) &&
-           presenting_guest_thread.load(std::memory_order_relaxed) == thread_id;
-}
-
-void NoteGuestPresenterSignaler(u64 thread_id) {
-    if (GuestPhaseTarget() != GuestTraceTarget::PresenterWorkers || thread_id == 0) {
-        return;
-    }
-    // Address-arbiter signals already hold the scheduler lock, which serializes writes here.
-    for (auto& entry : presenter_signalers) {
-        const u64 candidate = entry.load(std::memory_order_relaxed);
-        if (candidate == thread_id) {
-            return;
-        }
-        if (candidate == 0) {
-            entry.store(thread_id, std::memory_order_relaxed);
-            return;
-        }
-    }
-}
 
 PhysicalCore::PhysicalCore(KernelCore& kernel, std::size_t core_index)
     : m_core_index{core_index}
@@ -181,21 +35,8 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
     auto* process = thread->GetOwnerProcess();
     auto& system = kernel.System();
     auto* interface = process->GetArmInterface(m_core_index);
-    const auto trace_target = GuestPhaseTarget();
-    const bool trace_presenter = TracePresenter(trace_target) &&
-                                 presenting_guest_thread.load(std::memory_order_relaxed) ==
-                                     thread->GetThreadId();
-    const bool trace_core = trace_target == GuestTraceTarget::CoreZero && m_core_index == 0;
-    const bool trace_worker = trace_target == GuestTraceTarget::PresenterWorkers &&
-                              TracePresenterWorker(trace_target, thread->GetThreadId()) &&
-                              process->IsSwitch2();
-    const bool trace = ((trace_core || trace_presenter) && process->IsSwitch2()) || trace_worker;
-    const u64 trace_thread = trace ? thread->GetThreadId() : 0;
 
-    {
-        const GuestCorePhaseTrace phase{trace, m_core_index, trace_thread, "initialize"};
-        interface->Initialize();
-    }
+    interface->Initialize();
 
     const auto EnterContext = [&]() {
         // Lock the core context.
@@ -255,11 +96,8 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         Core::HaltReason hr{};
         {
             // If we were interrupted, exit immediately.
-            {
-                const GuestCorePhaseTrace phase{trace, m_core_index, trace_thread, "enter_context"};
-                if (!EnterContext()) {
-                    return;
-                }
+            if (!EnterContext()) {
+                return;
             }
 
             if (thread->GetStepState() == StepState::StepPending) {
@@ -269,13 +107,9 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                     thread->SetStepState(StepState::StepPerformed);
                 }
             } else {
-                GuestCorePhaseTrace phase{trace, m_core_index, trace_thread, "run_guest", 0,
-                                          trace_worker ? interface : nullptr};
                 hr = interface->RunThread(thread);
-                phase.SetCode(static_cast<u32>(hr));
             }
 
-            const GuestCorePhaseTrace phase{trace, m_core_index, trace_thread, "exit_context"};
             ExitContext();
         }
 
@@ -327,7 +161,6 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         if (supervisor_call) {
             // Perform call.
             const u32 svc = interface->GetSvcNumber();
-            const GuestCorePhaseTrace phase{trace, m_core_index, trace_thread, "svc", svc};
             // NVN bridge thunk SVCs (0x8000+) are handled on the host; anything else is a kernel SVC.
             if (svc >= Core::NvnHle::Thunk::SvcBase) {
                 if (Core::NvnHle::Bridge::Handle(system, thread, *interface, svc)) {
@@ -404,10 +237,6 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 }
 
 void PhysicalCore::Idle(KernelCore& kernel) {
-    const KProcess* const application =
-        TraceGuestCore(m_core_index) ? kernel.ApplicationProcess() : nullptr;
-    const GuestCorePhaseTrace phase{application && application->IsSwitch2(), m_core_index, 0,
-                                    "idle"};
     // Guest job systems hand work between cores many times per frame; blocking at once adds the
     // host's thread wake-up latency to every handoff. EDEN_NX2_IDLE_SPIN_US=<n>: poll for that
     // many microseconds before blocking. Switch 2 titles poll 100 us by default outside Android

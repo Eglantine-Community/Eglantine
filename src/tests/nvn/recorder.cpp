@@ -15,6 +15,7 @@
 
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/recorder.h"
+#include "video_core/nvn/uniform_snapshot.h"
 
 using namespace VideoCommon::Nvn;
 
@@ -616,6 +617,84 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(f.recorder.Stats().unknown_call_handle > 0);
 }
 
+TEST_CASE("nvn recorder: short leaf capacity does not follow a large root", "[nvn]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(GENERATE(false, true));
+    const u64 long_leaf = f.Record(0, [&] {
+        for (u32 i = 0; i < 4096; ++i) {
+            f.recorder.DrawArrays(Fixture::CMD, 4, i, 6, 1, 0);
+        }
+    }, 0x40000);
+    const u64 short_leaf = f.Record(0x40000, [&] {
+        f.recorder.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0);
+    });
+    REQUIRE(long_leaf != 0);
+    REQUIRE(short_leaf != 0);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{long_leaf, short_leaf}) == 1);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{short_leaf}) == 2);
+    REQUIRE(f.sink.submissions.size() == 2);
+    REQUIRE(f.sink.submissions[0].lists.size() == 2);
+    REQUIRE(f.sink.submissions[1].lists.size() == 1);
+
+    const auto& large = f.sink.submissions[0].lists[0];
+    const auto& small = f.sink.submissions[0].lists[1];
+    const auto& repeat = f.sink.submissions[1].lists[0];
+    REQUIRE(large.size() >= 4096);
+    REQUIRE(Ops(small) == std::vector<Op>{Op::Draw});
+    CHECK(small == repeat);
+    // reserve can allocate extra, but the previous large list must not set this leaf's capacity.
+    CHECK(small.capacity() < large.size());
+    CHECK(repeat.capacity() < large.size());
+}
+
+TEST_CASE("nvn recorder: nested deferred uniforms snapshot at submit", "[nvn]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(GENERATE(false, true));
+    f.recorder.SetUniformSnapshot(UniformSnapshotMode::Strict);
+    REQUIRE(f.recorder.MemoryPoolInitialize(Fixture::POOL, STORAGE, STORAGE_SIZE, 0));
+    constexpr u64 deferred = STORAGE + 0x70000;
+    constexpr u64 originally_bound = deferred + 0x2000;
+    constexpr u64 direct = deferred + 0x5000;
+    f.memory.Put(SCRATCH, BufferRange{originally_bound, 64});
+    std::array<u8, 256> deferred_bytes, direct_bytes;
+    deferred_bytes.fill(0x19);
+    direct_bytes.fill(0x73);
+    REQUIRE(f.memory.Write(deferred, deferred_bytes.data(), deferred_bytes.size()));
+    REQUIRE(f.memory.Write(direct, direct_bytes.data(), direct_bytes.size()));
+    const u64 leaf = f.Record(0, [&] {
+        f.recorder.BindUniformBuffers(Fixture::CMD, 0, 0, 1, SCRATCH, true);
+        f.recorder.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0);
+    });
+    const u64 root = f.Record(0x1000, [&] {
+        f.recorder.BindUniformBuffer(Fixture::CMD, 0, 1, direct, 256);
+        f.recorder.CallCommands(Fixture::CMD, std::array{leaf});
+    });
+    REQUIRE(leaf != 0);
+    REQUIRE(root != 0);
+    f.memory.Put(SCRATCH, BufferRange{deferred, 64});
+    const u64 unknown = 0xabcd;
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{root, unknown, leaf}) == 1);
+    REQUIRE(f.sink.submissions.size() == 1);
+    const auto& submission = f.sink.submissions.front();
+    REQUIRE(submission.lists.size() == 2);
+    REQUIRE(submission.uniform_snapshot);
+    const auto& snapshot = *submission.uniform_snapshot;
+    REQUIRE(snapshot.ranges.size() == 2);
+    REQUIRE(snapshot.ranges[0].begin == deferred);
+    REQUIRE(snapshot.ranges[1].begin == direct);
+
+    const std::array<u8, 256> zeros{};
+    REQUIRE(f.memory.Write(deferred, zeros.data(), zeros.size()));
+    REQUIRE(f.memory.Write(direct, zeros.data(), zeros.size()));
+    for (const auto& [index, expected] :
+         std::array{std::pair{0u, &deferred_bytes}, std::pair{1u, &direct_bytes}}) {
+        const auto& range = snapshot.ranges[index];
+        REQUIRE(range.end == range.begin + expected->size());
+        REQUIRE(range.offset + expected->size() <= snapshot.bytes.size());
+        CHECK(std::equal(expected->begin(), expected->end(), snapshot.bytes.begin() + range.offset));
+    }
+}
+
 TEST_CASE("nvn recorder: re-recording the same memory keeps old submissions intact", "[nvn]") {
     Fixture f;
     const u64 first = f.Record(0, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, 1, 1, 0); });
@@ -1105,4 +1184,228 @@ TEST_CASE("nvn recorder: infinite wait timeout and threads", "[nvn]") {
     CHECK(f.recorder.WaitForSeq(1, std::chrono::nanoseconds{-1}));
     gpu.join();
     CHECK(f.recorder.CompletedSeq() == 1);
+}
+
+TEST_CASE("nvn recorder: BufferBytesFrom tracks overlapping spans across initialize and finalize",
+          "[nvn]") {
+    Fixture f;
+    constexpr u64 POOL2_VA = 0x2000'0000'0000ULL;
+    constexpr u64 BIG_POOL_VA = 0x3000'0000'0000ULL;
+    REQUIRE(f.recorder.MemoryPoolInitialize(Obj(10), POOL2_VA, 0x10000, 0));
+    REQUIRE(f.recorder.MemoryPoolInitialize(Obj(11), BIG_POOL_VA, 0x1'2000'0000ULL, 0x1));
+
+    REQUIRE(f.recorder.BufferInitialize(Obj(20), Obj(10), 0x1000, 0x800));  // [0x1000, 0x1800)
+    REQUIRE(f.recorder.BufferInitialize(Obj(21), Obj(10), 0x1200, 0x1200)); // [0x1200, 0x2400)
+    REQUIRE(f.recorder.BufferInitialize(Obj(22), Obj(10), 0x1400, 0x200));  // [0x1400, 0x1600)
+    REQUIRE(f.recorder.BufferInitialize(Obj(23), Obj(10), 0x4000, 0));      // empty span ignored
+    REQUIRE(f.recorder.BufferInitialize(Obj(24), Obj(11), 0, 0x1'2000'0000ULL));
+
+    const auto draw_count_at = [&](u64 index_address) {
+        const u64 h = f.Record(0, [&] {
+            f.recorder.DrawElementsIndirect(Fixture::CMD, 4, 2, index_address, POOL2_VA + 0x8000);
+        });
+        REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{h}) != 0);
+        const auto* hdr = FindRecord(f.sink.submissions.back().lists.at(0), Op::DrawIndexed, 0);
+        REQUIRE(hdr != nullptr);
+        return RecordPayload<DrawIndexedPayload>(hdr)->count;
+    };
+
+    CHECK(draw_count_at(POOL2_VA + 0x0F00) == 0);
+    CHECK(draw_count_at(POOL2_VA + 0x1100) == 0x700);  // inside Obj(20)
+    CHECK(draw_count_at(POOL2_VA + 0x1200) == 0x1200); // max_end from Obj(21)
+    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x0F00); // Obj(21) outlasts both Obj(20) and Obj(22)
+    CHECK(draw_count_at(POOL2_VA + 0x2400) == 0);
+    CHECK(draw_count_at(POOL2_VA + 0x4000) == 0);      // empty buffer ignored
+    CHECK(draw_count_at(BIG_POOL_VA + 0x1000) == 0xFFFF'FFFFu); // saturates to u32::max
+
+    f.recorder.BufferFinalize(Obj(21));
+    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x300);  // falls back to Obj(20) ending at 0x1800
+    CHECK(draw_count_at(POOL2_VA + 0x1900) == 0);
+    f.recorder.BufferFinalize(Obj(20));
+    CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x100);  // falls back to Obj(22) ending at 0x1600
+}
+
+TEST_CASE("nvn recorder: finalized textures and samplers stay alive while registered in descriptor pools",
+          "[nvn]") {
+    Fixture f;
+    REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
+    REQUIRE(f.recorder.TextureInitialize(Obj(11), MakeTextureDesc(), Fixture::POOL, 0x10000));
+    REQUIRE(f.recorder.TexturePoolInitialize(Obj(20), Fixture::POOL, 0x20000, 64));
+
+    std::array<u8, 16> view{};
+    view[0] = GUEST_VIEW_SET_LEVELS;
+    view[2] = 0; // base_level
+    view[3] = 1; // nlevels
+    f.memory.Put(SCRATCH, view);
+
+    f.recorder.RegisterTexture(Obj(20), 1, Obj(10), 0);
+    f.recorder.RegisterTexture(Obj(20), 2, Obj(11), SCRATCH);
+
+    SamplerDesc sampler{};
+    sampler.min_filter = 2;
+    REQUIRE(f.recorder.SamplerPoolInitialize(Obj(30), Fixture::POOL, 0x30000, 16));
+    REQUIRE(f.recorder.SamplerInitialize(Obj(31), sampler));
+    f.recorder.RegisterSampler(Obj(30), 1, Obj(31));
+
+    REQUIRE(f.sink.textures.size() == 3);
+    REQUIRE(f.sink.samplers.size() == 1);
+    const u64 base_serial = f.sink.textures[0].serial;
+    const u64 view_base_serial = f.sink.textures[1].serial;
+    const u64 view_serial = f.sink.textures[2].serial;
+    const u64 sampler_serial = f.sink.samplers[0].serial;
+    REQUIRE(f.sink.textures[2].view_of == view_base_serial);
+
+    // Finalizing the CPU structs clears guest tags, but registered pool slots stay valid.
+    f.recorder.TextureFinalize(Obj(10));
+    f.recorder.TextureFinalize(Obj(11));
+    f.recorder.SamplerFinalize(Obj(31));
+    CHECK_FALSE(f.recorder.GetTexture(Obj(10)).has_value());
+    CHECK_FALSE(f.recorder.GetTexture(Obj(11)).has_value());
+    CHECK_FALSE(f.recorder.GetSampler(Obj(31)).has_value());
+
+    f.sink.Complete(f.recorder.LastSeq());
+    f.recorder.FlushDestroys();
+    CHECK(f.sink.destroyed.empty());
+    const TextureHolderCounts counts = f.recorder.PublishTextureHolders();
+    CHECK(counts.retiring == 0);
+    CHECK(f.sink.holders.serials.empty());
+
+    // A submission recorded after finalize still observes the registered base, view, and sampler.
+    const u64 after_finalize = f.Record(0, [] {});
+    const u64 seq = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{after_finalize});
+    REQUIRE(seq == 1);
+    REQUIRE(f.sink.submissions.size() == 1);
+    REQUIRE(f.sink.submissions[0].texture_pool_snapshot.size() > 2);
+    CHECK(f.sink.submissions[0].texture_pool_snapshot[1] == base_serial);
+    CHECK(f.sink.submissions[0].texture_pool_snapshot[2] == view_serial);
+    REQUIRE(f.sink.submissions[0].sampler_pool_snapshot.size() > 1);
+    CHECK(f.sink.submissions[0].sampler_pool_snapshot[1] == sampler_serial);
+
+    // Unregistering slot 1 while `seq` is in flight waits for `seq` to finish before destroying.
+    f.recorder.RegisterTexture(Obj(20), 1, 0, 0);
+    f.recorder.FlushDestroys();
+    CHECK(f.sink.destroyed.empty());
+
+    f.sink.Complete(seq);
+    f.recorder.FlushDestroys();
+    CHECK(f.sink.destroyed == std::vector<u64>{base_serial});
+
+    // Finalizing the descriptor pools releases the remaining finalized view, its base, and sampler.
+    f.recorder.TexturePoolFinalize(Obj(20));
+    f.recorder.SamplerPoolFinalize(Obj(30));
+    f.recorder.FlushDestroys();
+    CHECK(Destroyed(f, view_serial));
+    CHECK(Destroyed(f, view_base_serial));
+    CHECK(Destroyed(f, sampler_serial));
+
+    // Finalizing the backing memory pool tears down registered finalized textures so VRAM cannot leak.
+    constexpr u64 POOL2_STORAGE = STORAGE + STORAGE_SIZE;
+    REQUIRE(f.recorder.MemoryPoolInitialize(Obj(40), POOL2_STORAGE, 0x10000, 0));
+    const u64 pool2_serial = f.sink.pools.back().serial;
+    REQUIRE(f.recorder.TextureInitialize(Obj(41), MakeTextureDesc(), Obj(40), 0));
+    const u64 tex2_base_serial = f.sink.textures.at(3).serial;
+    REQUIRE(f.recorder.TexturePoolInitialize(Obj(42), Fixture::POOL, 0x40000, 16));
+    f.recorder.RegisterTexture(Obj(42), 3, Obj(41), SCRATCH);
+    REQUIRE(f.sink.textures.size() == 5);
+    const u64 tex2_view_serial = f.sink.textures.at(4).serial;
+    REQUIRE(f.sink.textures[4].view_of == tex2_base_serial);
+
+    f.recorder.TextureFinalize(Obj(41));
+    f.recorder.FlushDestroys();
+    CHECK_FALSE(Destroyed(f, tex2_base_serial));
+    CHECK_FALSE(Destroyed(f, tex2_view_serial));
+
+    const u64 seq2 = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{after_finalize});
+    REQUIRE(seq2 == 2);
+    REQUIRE(f.sink.submissions.back().texture_pool_snapshot.size() > 3);
+    CHECK(f.sink.submissions.back().texture_pool_snapshot[3] == tex2_view_serial);
+    f.sink.Complete(seq2);
+    f.recorder.FlushDestroys();
+    CHECK_FALSE(Destroyed(f, tex2_base_serial));
+    CHECK_FALSE(Destroyed(f, tex2_view_serial));
+
+    f.recorder.MemoryPoolFinalize(Obj(40));
+    f.recorder.FlushDestroys();
+    CHECK(Destroyed(f, tex2_view_serial));
+    CHECK(Destroyed(f, tex2_base_serial));
+    CHECK(Destroyed(f, pool2_serial));
+
+    const u64 seq3 = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{after_finalize});
+    REQUIRE(seq3 == 3);
+    const IdSnapshot& cleared_snap = f.sink.submissions.back().texture_pool_snapshot;
+    CHECK((cleared_snap.size() <= 3 || cleared_snap[3] == 0));
+}
+
+TEST_CASE("nvn recorder: drops duplicate program bytecode after sink creation",
+          "[nvn][recorder]") {
+    Fixture f;
+    std::array<u8, 0x100> control{};
+    const u32 magic = NVN2_CONTROL_MAGIC;
+    const u32 version = NVN2_CONTROL_VERSION;
+    const u32 code_size = 32;
+    const u16 stage = 1;
+    std::memcpy(control.data(), &magic, 4);
+    std::memcpy(control.data() + 4, &version, 4);
+    std::memcpy(control.data() + 0x44, &code_size, 4);
+    std::memcpy(control.data() + 0x56, &stage, 2);
+    f.memory.Put(SCRATCH, control);
+    std::array<u8, 32> code{};
+    for (u8 i = 0; i < 32; ++i) {
+        code[i] = static_cast<u8>(i + 1);
+    }
+    f.memory.Put(STORAGE + 0x8000, code);
+
+    REQUIRE(f.recorder.ProgramInitialize(Obj(11)));
+    const std::array<ShaderStageInput, 1> stages{ShaderStageInput{STORAGE + 0x8000, SCRATCH, -1}};
+    REQUIRE(f.recorder.ProgramSetShaders(Obj(11), stages));
+    REQUIRE(f.sink.programs.size() == 1);
+    CHECK(f.sink.programs[0].control[1].size() == 0x100);
+    CHECK(f.sink.programs[0].code[1] == std::vector<u8>(code.begin(), code.end()));
+
+    const u64 draw1 = f.Record(0, [&] {
+        f.recorder.BindProgram(Fixture::CMD, Obj(11), 1U << 1);
+        f.recorder.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0);
+    });
+    const u64 draw2 = f.Record(0x2000, [&] {
+        f.recorder.BindProgram(Fixture::CMD, Obj(11), 1U << 1);
+        f.recorder.DrawArrays(Fixture::CMD, 4, 0, 6, 1, 0);
+    });
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{draw1}) == 1);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{draw2}) == 2);
+    REQUIRE(f.sink.programs.size() == 1);
+    REQUIRE(f.sink.submissions.size() == 2);
+    const auto* bind1 =
+        RequiredPayload<BindProgramPayload>(f.sink.submissions[0].lists[0], Op::BindProgram);
+    const auto* bind2 =
+        RequiredPayload<BindProgramPayload>(f.sink.submissions[1].lists[0], Op::BindProgram);
+    CHECK(bind1->program_serial == f.sink.programs[0].serial);
+    CHECK(bind2->program_serial == f.sink.programs[0].serial);
+    f.sink.Complete(2);
+    f.recorder.FlushDestroys();
+}
+
+TEST_CASE("nvn recorder: pool-pinned finalized textures do not block unpinned retirement",
+          "[nvn][recorder]") {
+    Fixture f;
+    REQUIRE(f.recorder.TexturePoolInitialize(Obj(20), Fixture::POOL, 0x20000, 64));
+    REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
+    REQUIRE(f.recorder.TextureInitialize(Obj(11), MakeTextureDesc(), Fixture::POOL, 0x10000));
+    const u64 pinned_serial = f.sink.textures.at(0).serial;
+    const u64 unpinned_serial = f.sink.textures.at(1).serial;
+
+    f.recorder.RegisterTexture(Obj(20), 1, Obj(10), 0);
+    f.recorder.TextureFinalize(Obj(10));
+    f.recorder.TextureFinalize(Obj(11));
+
+    // The unpinned finalized texture retires once completed while the pool-pinned one stays alive.
+    f.sink.Complete(f.recorder.LastSeq());
+    f.recorder.FlushDestroys();
+    CHECK(Destroyed(f, unpinned_serial));
+    CHECK_FALSE(Destroyed(f, pinned_serial));
+
+    // Unregistering and completing destroys the pinned texture cleanly.
+    f.recorder.RegisterTexture(Obj(20), 1, 0, 0);
+    f.sink.Complete(f.recorder.LastSeq());
+    f.recorder.FlushDestroys();
+    CHECK(Destroyed(f, pinned_serial));
 }

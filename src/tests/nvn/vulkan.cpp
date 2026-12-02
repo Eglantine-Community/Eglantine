@@ -20,9 +20,11 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/host_memory.h"
 #include "common/literals.h"
+#include "common/scope_exit.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
@@ -1252,6 +1254,191 @@ TEST_CASE("NVN Vulkan: the GPU's unfinished writes to a range are known once the
     }
 }
 
+TEST_CASE("NVN Vulkan: split uploads seal old mapped staging tails", "[nvn][nvn-flight-retirement]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 SRC = 0x7200'0000;
+    constexpr u64 DST = 0x7300'0000;
+    constexpr u64 EVENT = DST + 64_KiB;
+    FakeMemory memory;
+    u8* source = memory.Add(SRC, 64_KiB);
+    u8* destination = memory.Add(DST, 64_KiB);
+    memory.Add(EVENT, 4_KiB);
+    std::memset(source, 0x31, 4_KiB);
+    std::memset(source + 4_KiB, 0x62, 4_KiB);
+    std::memset(destination, 0xFE, 64_KiB);
+
+    std::atomic<u32> accepted{};
+    Vulkan::Nvn::ContextOptions options;
+    options.early_submit = false;
+    options.allow_host_import = false;
+    options.force_seal_upload_chunks = true;
+    options.on_queue_submit = [&] { ++accepted; };
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = SRC, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = DST, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    std::vector<u64> list;
+    Push(list, VC::Op::CopyBufferToBuffer, VC::CopyBufferToBufferPayload{SRC, DST, 4_KiB});
+    PushWaitEvent(list, EVENT, VC::EVENT_WAIT_EQUAL, 1);
+    Push(list, VC::Op::CopyBufferToBuffer,
+         VC::CopyBufferToBufferPayload{SRC + 4_KiB, DST + 4_KiB, 4_KiB});
+    PushEnd(list);
+    context.Submit(MakeSubmission(1, 0, std::move(list)));
+    const auto deadline = std::chrono::steady_clock::now() + 4s;
+    while (accepted.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE(accepted.load() == 1);
+    CHECK(context.Stats().staging_tails_sealed == 1);
+    context.NotifyEventCpu(EVENT, VC::EventCpuChange::Write, 1);
+    REQUIRE(context.Wait(1, 5s));
+    CHECK(accepted.load() == 2);
+    CHECK(context.Stats().staging_tails_sealed == 2);
+    CHECK(context.Stats().mirror_upload_bytes == 8_KiB);
+    CHECK(std::memcmp(source, destination, 8_KiB) == 0);
+    CHECK(destination[8_KiB] == 0xFE);
+    CHECK(context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("NVN Vulkan: a rejected tail waits for the accepted prefix without publishing readback",
+          "[nvn][nvn-flight-retirement]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 POOL_VA = 0x7400'0000;
+    constexpr u64 EVENT_VA = 0x7500'0000;
+    const bool reject_tail = GENERATE(false, true);
+    CAPTURE(reject_tail);
+
+    FakeMemory memory;
+    u8* bytes = memory.Add(POOL_VA, 64_KiB);
+    memory.Add(EVENT_VA, 4_KiB);
+    std::memset(bytes, 0x5D, 64_KiB);
+    std::atomic<u32> accepted{};
+    std::atomic<u32> wait_attempts{};
+    std::atomic<bool> permit_wait{};
+    std::atomic<bool> rejected{};
+    std::atomic<u32> failures{};
+    const auto guard_deadline = std::chrono::steady_clock::now() + 20s;
+    Vulkan::Nvn::ContextOptions options;
+    options.allow_host_import = false;
+    options.parked_timeout = 15s;
+    options.early_submit = false;
+    options.reject_queue_submit = [&](u64 seq, u64 accepted_value) {
+        const bool reject = reject_tail && seq == 1 && accepted_value != 0;
+        if (reject) {
+            rejected.store(true);
+        }
+        return reject;
+    };
+    options.reject_completion_wait = [&](u64 seq) {
+        if (seq != 1) {
+            return false;
+        }
+        ++wait_attempts;
+        return !permit_wait.load() && std::chrono::steady_clock::now() < guard_deadline;
+    };
+    options.on_queue_submit = [&] { ++accepted; };
+    auto& device = *vulkan->device;
+    const auto& dld = device.GetDispatchLoader();
+    const VkDevice logical = *device.GetLogical();
+    const auto signal = reinterpret_cast<PFN_vkSignalSemaphore>(
+        dld.vkGetDeviceProcAddr(logical, "vkSignalSemaphore"));
+    REQUIRE(signal);
+    const VkSemaphoreTypeCreateInfo timeline_type{
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+        .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
+    };
+    const auto gate = device.GetLogical().CreateSemaphore({
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+        .pNext = &timeline_type,
+    });
+    const VkSemaphore semaphore = *gate;
+    Vulkan::Nvn::Context context(device, vulkan->submit_mutex, nullptr, options);
+    context.SetFailureCallback([&](std::string) { ++failures; });
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+
+    // Keep the real queue from completing the accepted piece until the host opens the gate.
+    const u64 value = 1;
+    const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    const VkTimelineSemaphoreSubmitInfo timeline{
+        .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+        .waitSemaphoreValueCount = 1,
+        .pWaitSemaphoreValues = &value,
+    };
+    const VkSubmitInfo wait{
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .pNext = &timeline,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &semaphore,
+        .pWaitDstStageMask = &stage,
+    };
+    const VkSemaphoreSignalInfo release{
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
+        .semaphore = semaphore,
+        .value = value,
+    };
+    bool gate_closed = false;
+    SCOPE_EXIT {
+        if (gate_closed) {
+            void(signal(logical, &release));
+        }
+    };
+    {
+        std::scoped_lock lock{vulkan->submit_mutex};
+        REQUIRE(device.GetGraphicsQueue().Submit(wait) == VK_SUCCESS);
+        gate_closed = true;
+    }
+
+    std::vector<u64> list;
+    PushFill(list, POOL_VA, 0xAAAAAAAA);
+    PushWaitEvent(list, EVENT_VA, VC::EVENT_WAIT_EQUAL, 1);
+    PushFill(list, POOL_VA + 0x100, 0xBBBBBBBB);
+    PushEnd(list);
+    context.Submit(MakeSubmission(1, 0, std::move(list)));
+
+    const auto wait_until = [&](auto&& ready) {
+        const auto end = std::chrono::steady_clock::now() + 5s;
+        while (!ready() && std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(1ms);
+        }
+        return ready();
+    };
+    REQUIRE(wait_until([&] { return accepted.load() == 1; }));
+    context.NotifyEventCpu(EVENT_VA, VC::EventCpuChange::Write, 1);
+    REQUIRE(wait_until([&] { return wait_attempts.load() != 0; }));
+    CHECK_FALSE(context.Wait(1, 25ms));
+    CHECK(wait_attempts.load() > 1);
+    CHECK(bytes[0] == 0x5D);
+    CHECK(bytes[0x100] == 0x5D);
+    permit_wait.store(true);
+    CHECK_FALSE(context.Wait(1, 30ms)); // now an actual Vulkan timeout, not the simulated error
+    REQUIRE(signal(logical, &release) == VK_SUCCESS);
+    gate_closed = false;
+    REQUIRE(context.Wait(1, 5s));
+    CHECK(rejected.load() == reject_tail);
+    CHECK(accepted.load() == (reject_tail ? 1 : 2));
+    CHECK(bytes[0] == (reject_tail ? 0x5D : 0xAA));
+    CHECK(bytes[0x100] == (reject_tail ? 0x5D : 0xBB));
+    CHECK(context.Stats().ops_failed == (reject_tail ? 1 : 0));
+    CHECK(context.Stats().device_lost == 0);
+    CHECK(failures.load() == (reject_tail ? 1 : 0));
+
+    std::vector<u64> later;
+    PushFill(later, POOL_VA + 0x200, 0xCCCCCCCC);
+    PushEnd(later);
+    context.Submit(MakeSubmission(2, 0, std::move(later)));
+    REQUIRE(context.Wait(2, 5s));
+    CHECK(bytes[0x200] == (reject_tail ? 0x5D : 0xCC));
+    CHECK(accepted.load() == (reject_tail ? 1 : 3));
+}
+
 TEST_CASE("NVN Vulkan: a lost device completes the work without running it and tells the owner",
           "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -1296,8 +1483,6 @@ TEST_CASE("NVN Vulkan: a lost device completes the work without running it and t
     REQUIRE(data[0] == 0x22);
 
     fill(3, 0x33333333); // the loss happens here
-    REQUIRE(context.Wait(3, 20s)); // keep later work out of the same Vulkan submit batch
-    REQUIRE(context.Stats().device_lost == 1);
     fill(4, 0x44444444); // later work is completed without running
     fill(5, 0x55555555);
     // Nothing hangs: every submission completes, in order.

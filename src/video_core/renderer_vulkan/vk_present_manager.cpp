@@ -9,8 +9,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
-#include <fstream>
 #include <vector>
 
 #include "common/logging.h"
@@ -430,40 +428,7 @@ void PresentManager::PresentThread(std::stop_token token) {
     u32 cadence_real_count = 0;
     u32 cadence_gen_count = 0;
 
-    // Optional per-frame trace of completed presentation-thread operations. Buffer the records
-    // and write between frames, after the swapchain lock is released.
-    struct PresentTiming {
-        s64 time_us;
-        s64 interval_us;
-        s64 dequeue_to_done_us;
-        bool generated;
-    };
-    std::ofstream present_trace;
-    std::vector<PresentTiming> trace_rows;
-    auto trace_start = Clock::time_point{};
-    if (const char* path = std::getenv("EDEN_NX2_HOST_PRESENT_TIMES"); path && *path) {
-        present_trace.open(path);
-        if (present_trace) {
-            present_trace << "t_us,dt_us,dequeue_to_done_us,generated\n";
-            trace_rows.reserve(128);
-            trace_start = Clock::now();
-            LOG_INFO(Render_Vulkan, "Host presentation trace started");
-        } else {
-            LOG_WARNING(Render_Vulkan, "Could not open host presentation trace");
-        }
-    }
-    const auto write_trace = [&] {
-        for (const auto& row : trace_rows) {
-            present_trace << row.time_us << ',' << row.interval_us << ',' << row.dequeue_to_done_us
-                          << ',' << row.generated << '\n';
-        }
-        trace_rows.clear();
-    };
-
     while (!token.stop_requested()) {
-        if (trace_rows.size() == 128) {
-            write_trace();
-        }
         std::unique_lock lock{queue_mutex};
         // Wait for presentation frames
         frame_cv.wait(lock, token, [this] { return !present_queue.empty(); });
@@ -532,10 +497,7 @@ void PresentManager::PresentThread(std::stop_token token) {
             // By exchanging the lock ownership we take the swapchain lock
             // before the queue lock goes out of scope. This way the swapchain
             // lock in WaitPresent is guaranteed to occur after here.
-            {
-                const PresentWaitTrace trace{"swapchain_mutex"};
-                void(std::exchange(lock, std::unique_lock{swapchain_mutex}));
-            }
+            void(std::exchange(lock, std::unique_lock{swapchain_mutex}));
             CopyToSwapchain(frame);
 
             const auto done_now = Clock::now();
@@ -550,19 +512,12 @@ void PresentManager::PresentThread(std::stop_token token) {
                 ++cadence_real_count;
             }
             if (has_last_present_done) {
-                const auto interval_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                                             done_now - last_present_done)
-                                             .count();
-                present_intervals_ms.push_back(static_cast<double>(interval_us) / 1000.0);
-                if (present_trace.is_open() && present_trace) {
-                    const auto us = [](auto elapsed) {
-                        return std::chrono::duration_cast<std::chrono::microseconds>(elapsed)
-                            .count();
-                    };
-                    trace_rows.push_back(
-                        {us(done_now - trace_start), interval_us, us(done_now - now),
-                         frame->is_generated});
-                }
+                const double dt_ms =
+                    static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                            done_now - last_present_done)
+                                            .count()) /
+                    1000.0;
+                present_intervals_ms.push_back(dt_ms);
             }
             last_present_done = done_now;
             has_last_present_done = true;
@@ -593,11 +548,9 @@ void PresentManager::PresentThread(std::stop_token token) {
             free_cv.notify_one();
         }
     }
-    write_trace();
 }
 
 void PresentManager::RecreateSwapchain(Frame* frame) {
-    const PresentWaitTrace trace{"swapchain_recreate"};
     swapchain.Create(*surface, frame->width, frame->height); // Pass raw pointer
     SetImageCount();
 }
@@ -825,16 +778,9 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
 
     // Submit the image copy/blit to the swapchain
     {
-        std::unique_lock submit_lock{scheduler.submit_mutex, std::defer_lock};
-        {
-            const PresentWaitTrace trace{"copy_submit_mutex"};
-            submit_lock.lock();
-        }
-        const VkResult result = [&] {
-            const PresentWaitTrace trace{"copy_vkQueueSubmit"};
-            return device.GetGraphicsQueue().Submit(submit_info, *frame->present_done);
-        }();
-        switch (result) {
+        std::scoped_lock submit_lock{scheduler.submit_mutex};
+        switch (const VkResult result =
+                    device.GetGraphicsQueue().Submit(submit_info, *frame->present_done)) {
         case VK_SUCCESS:
             break;
         case VK_ERROR_DEVICE_LOST:

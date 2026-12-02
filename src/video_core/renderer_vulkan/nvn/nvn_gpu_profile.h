@@ -58,6 +58,10 @@ inline constexpr u64 SUB_MIRROR = 3;   ///< guest bytes copied into a mirror poo
 inline constexpr u64 SUB_STORAGE = 4;  ///< guest bytes uploaded into an image
 inline constexpr u64 SUB_SHADOW = 5;   ///< storage shadow copy-in / copy-back (nvn_draw_shadow.cpp)
 inline constexpr u64 SUB_VERTEX = 6;   ///< vertex ranges staged for a pass (nvn_vertex_stage.h)
+inline constexpr u64 SUB_READBACK = 7; ///< GPU-written mirror ranges read back to guest memory
+inline constexpr u64 SUB_COUNTERS = 8; ///< occlusion query resolve and condition predicate compute
+inline constexpr u64 SUB_ALIAS_COPY = 9;   ///< image/buffer copy between same-layout overlapping storages
+inline constexpr u64 SUB_ALIAS_BYTES = 10; ///< compute byte-reinterpretation alias transfer
 
 enum class Kind : u8 {
     Segment,  ///< one command buffer of a submission, start to end
@@ -69,8 +73,6 @@ enum class Kind : u8 {
     Present,  ///< the present blit of a frame
     Upload,   ///< guest contents uploaded to images / mirrors outside of any copy op
     Op,       ///< one replayed record (mode `ops` only; overlaps the other kinds, `Tag::hash_a` = op)
-    PassSetup, ///< diagnostic preparation before a selected render pass; may contain other scopes
-    AliasKernel, ///< dispatches and dependencies between the image-to-buffer and buffer-to-image copies
     Count,
 };
 
@@ -136,9 +138,6 @@ public:
     [[nodiscard]] bool PerDraw() const noexcept {
         return per_draw;
     }
-    [[nodiscard]] bool CountsFrameWork() const noexcept {
-        return count_frame_work;
-    }
     /// Timestamps this flight can take (Capacity of its profiler's mode).
     [[nodiscard]] u32 StampCapacity() const noexcept {
         return Capacity(per_op);
@@ -147,22 +146,20 @@ public:
     /// the same command buffer). Does nothing in the other modes.
     /// `inside_render_pass`: a pass is open, so no barrier can go before the stamp (the time of
     /// the pass lands on the record that ends it).
-    void MarkOp(vk::CommandBuffer cmd, u16 op, bool inside_render_pass = false, u16 detail = 0);
-    /// Refines the detail on the current record when its replay picks a concrete GPU path.
-    void DescribeCurrentScopeRecord(u16 op, u16 detail) noexcept;
-    [[nodiscard]] bool TracksScopeRecords() const noexcept {
-        return track_scope_records;
-    }
+    void MarkOp(vk::CommandBuffer cmd, u16 op, bool inside_render_pass = false);
     /// Mode `ops`: the command buffer ends; ends the interval of its last record.
     void EndOps(vk::CommandBuffer cmd);
     /// EDEN_NX2_NVN_TIMELINE: the command buffers of NVN queue `queue` whose segment intervals were
     /// added since the last call were handed to vkQueueSubmit at `cpu_us` (steady-clock
     /// microseconds since its epoch); the completion logs each one's GPU span next to it (`gseg`
     /// timeline lines).
-    void NoteSubmitted(u64 cpu_us, u32 queue, size_t count);
+    void NoteSubmitted(u64 cpu_us, u32 queue);
 
     /// Nesting depth of `Scope`s (only the outermost one measures).
     u32 depth{0};
+    /// Incremented when a segment ends so scopes still alive across a mid-scope flush do not
+    /// stamp an already-ended command buffer.
+    u32 segment_epoch{0};
     /// Submission sequence number (the frame timeline lines name it).
     u64 seq{0};
     /// EDEN_NX2_NVN_COSTSPLIT: the schedule slot the submission was recorded in (-1: none) and
@@ -178,28 +175,11 @@ private:
     bool per_draw;
     bool frame_only;
     bool per_op;
-    bool count_frame_work;
-    bool track_scope_records;
     u32 op_begin{NONE}; ///< mode `ops`: stamp at the start of the current record
     u16 op_code{};
     u32 used{0};
     u32 dropped{0};
     std::vector<Interval> intervals;
-    struct SegmentWork {
-        std::array<u32, static_cast<size_t>(Kind::Count)> scopes{};
-        u32 records{};
-        u32 draws{};
-        u32 image_uploads{};
-        u64 dispatch_groups{};
-    };
-    SegmentWork segment_work;
-    std::vector<SegmentWork> recorded_segment_work;
-    struct ReplayRecord {
-        u32 next_stamp;
-        u16 op;
-        u16 detail;
-    };
-    std::vector<ReplayRecord> replay_records;
     /// NoteSubmitted: per Segment interval in order, the submit time and queue (timeline only).
     struct SegmentSubmit {
         u64 cpu_us;
@@ -237,6 +217,7 @@ private:
     Flight* flight_{};
     vk::CommandBuffer cmd_{};
     u32 begin_{NONE};
+    u32 segment_epoch_{0};
     bool outermost_{false};
     u64 units_{};
     u32 split_{};
@@ -336,11 +317,6 @@ private:
     /// EDEN_NX2_NVN_TIMELINE: one `gseg` line per command buffer of `flight` (its query results
     /// are in `results`).
     void LogSegments(const Flight& flight) const;
-#if defined(_WIN32) && defined(VK_KHR_calibrated_timestamps)
-    void LogClockCalibration(u64 seq);
-    PFN_vkGetCalibratedTimestampsKHR get_calibrated_timestamps{};
-    std::chrono::steady_clock::time_point next_calibration{};
-#endif
     void Add(Window& window, const Tag& tag, double ns, u64 units);
     void Report(const Window& window, const char* label, double seconds,
                 const std::vector<double>* busy_per_second);
