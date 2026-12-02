@@ -1659,7 +1659,7 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
 
     favorite->setVisible(program_id != 0);
     folders_menu->menuAction()->setVisible(program_id != 0);
-    cloud_menu->setVisible(program_id != 0);
+    cloud_menu->menuAction()->setVisible(program_id != 0);
     connect(cloud_upload, &QAction::triggered, this, [this, program_id] {
         emit CloudSaveRequested(program_id, GameListCloudAction::Upload);
     });
