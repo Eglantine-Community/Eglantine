@@ -476,6 +476,42 @@ TEST_CASE("NVN vertex staging: one copy per address, the largest size, within th
     CHECK_FALSE(scan.capped);
 }
 
+TEST_CASE("NVN vertex staging only gathers bindings a draw can use", "[nvn][pass_state]") {
+    const std::array<VC::BufferRange, 3> bound{{
+        {0x10000, 0x400}, {0x20000, 0x200}, {0x30000, 0x100},
+    }};
+    Records list;
+    list.BindVertex(0, {{0x40000, 0x200}, {0x50000, 0x100}, {}});
+    list.Add(VC::Op::DrawMeshTasks, VC::DrawMeshTasksPayload{.dims = 3, .x = 1, .y = 1, .z = 1});
+    list.BindVertex(0, {{0x60000, 0x300}});
+    list.Draws(1);
+    list.BindVertex(0, {{0x70000, 0x200}});
+    list.End();
+
+    Vulkan::Nvn::VertexStageScan scan;
+    Vulkan::Nvn::ScanPassVertexRanges(list.words, bound, LIMITS, NO_INDICES, KeepsPass, scan,
+                                     u32{1} << 1);
+    CHECK(scan.draws == 1);
+    REQUIRE(scan.ranges.size() == 3);
+    CHECK(scan.ranges[0].address == 0x20000); // opening vertex shader only reads stream 1
+    CHECK(scan.ranges[1].address == 0x60000); // first later vertex draw uses the newer stream 0
+    CHECK(scan.ranges[2].address == 0x50000);
+
+    Records mesh_only;
+    mesh_only.BindVertex(0, {{0x40000, 0x200}});
+    mesh_only.Add(VC::Op::DrawMeshTasks, VC::DrawMeshTasksPayload{.dims = 3, .x = 1, .y = 1, .z = 1});
+    mesh_only.End();
+    Vulkan::Nvn::ScanPassVertexRanges(mesh_only.words, bound, LIMITS, NO_INDICES, KeepsPass, scan, 0);
+    CHECK(scan.draws == 0);
+    CHECK(scan.ranges.empty());
+
+    Records nested;
+    nested.Add(VC::Op::CallList, u64{0});
+    nested.End();
+    Vulkan::Nvn::ScanPassVertexRanges(nested.words, bound, LIMITS, NO_INDICES, KeepsPass, scan, 0);
+    CHECK(scan.ranges.size() == bound.size());
+}
+
 TEST_CASE("NVN vertex staging: a malformed or missing list stops the scan", "[nvn][pass_state]") {
     Records list;
     list.BindVertex(0, {{0x10000, 0x100}});

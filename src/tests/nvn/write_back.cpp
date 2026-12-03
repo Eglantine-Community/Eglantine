@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
+#include "video_core/renderer_vulkan/nvn/nvn_line_guard.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -32,6 +33,8 @@ namespace {
 using Vulkan::Nvn::MergeChangedWords;
 using Vulkan::Nvn::MergeRange;
 using Vulkan::Nvn::WriteBackMerge;
+using Vulkan::Nvn::LineGuardStats;
+using Vulkan::Nvn::MirrorLineGuard;
 
 struct HeadlessVulkan {
     std::shared_ptr<Common::DynamicLibrary> library;
@@ -226,9 +229,9 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
         SKIP("the device has no push descriptors");
     }
 
-    constexpr u64 BUFFER_SIZE = 64 * 1024;
+    constexpr u64 BUFFER_SIZE = 512 * 1024;
     // Offsets equal modulo 4 but not aligned to anything else; the range ends in a partial word.
-    constexpr u64 GUEST_OFF = 0x101;
+    constexpr u64 GUEST_OFF = 0x3f101;
     constexpr u64 RESULT_OFF = 0x2005;
     constexpr u64 SNAPSHOT_OFF = 0x109;
     constexpr u64 SIZE = 0x8002;
@@ -334,10 +337,12 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
         struct Mode {
             u32 unit;
             bool range_lines;
+            bool use_guard{};
         };
-        for (const auto [unit, range_lines] : {Mode{0, false}, Mode{8, false}, Mode{8, true},
-                                               Mode{32, false}, Mode{32, true}}) {
-            INFO("unit words " << unit << " range lines " << range_lines);
+        for (const auto [unit, range_lines, use_guard] : {Mode{0, false}, Mode{8, false},
+                                                         Mode{8, true}, Mode{32, false},
+                                                         Mode{32, true}, Mode{8, true, true}}) {
+            INFO("unit words " << unit << " range lines " << range_lines << " guard " << use_guard);
             merge.SetLineMode(unit != 0, unit);
             std::memcpy(guest_buffer.Mapped().data(), guest.data(), BUFFER_SIZE);
             guest_buffer.Flush();
@@ -359,15 +364,34 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
                 .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
                 .pInheritanceInfo = nullptr,
             });
-            const std::array<MergeRange, 3> ranges{{
-                {*result_buffer, RESULT_OFF, *snapshot_buffer, SNAPSHOT_OFF, *guest_buffer, GUEST_OFF,
-                 SIZE, 1, range_lines},
+            MirrorLineGuard::Recording guarded;
+            std::vector<MergeRange> ranges;
+            if (use_guard) {
+                auto guard = std::make_shared<MirrorLineGuard>(BUFFER_SIZE,
+                                                               std::make_shared<LineGuardStats>());
+                guard->Record(GUEST_OFF, GUEST_OFF + SIZE);
+                REQUIRE(guard->Touched(0x40000, 0x41000));
+                guarded = guard->Record(GUEST_OFF, GUEST_OFF + SIZE);
+                REQUIRE(guarded.runs.size() == 3);
+                REQUIRE(guarded.token);
+                for (const auto& run : guarded.runs) {
+                    const u64 relative = run.begin - GUEST_OFF;
+                    ranges.push_back({*result_buffer, RESULT_OFF + relative, *snapshot_buffer,
+                                      SNAPSHOT_OFF + relative, *guest_buffer, run.begin,
+                                      run.end - run.begin, 1, run.lines});
+                }
+            } else {
+                ranges.push_back({*result_buffer, RESULT_OFF, *snapshot_buffer, SNAPSHOT_OFF,
+                                  *guest_buffer, GUEST_OFF, SIZE, 1, range_lines});
+            }
+            const u64 expected_ranges = ranges.size();
+            ranges.insert(ranges.end(), {
                 // Offsets of different phases cannot be merged word by word: refused, nothing written.
                 {*result_buffer, RESULT_OFF + 1, *snapshot_buffer, SNAPSHOT_OFF, *guest_buffer, 0x9000,
                  0x100},
                 {*result_buffer, 0, *snapshot_buffer, 0, *guest_buffer, 0xA000, 0},
-            }};
-            CHECK(merge.Record(cmd, ranges) == 1);
+            });
+            CHECK(merge.Record(cmd, ranges) == expected_ranges);
             const VkMemoryBarrier to_host{
                 .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                 .pNext = nullptr,

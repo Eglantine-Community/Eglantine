@@ -9,13 +9,17 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -23,8 +27,10 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "common/host_memory.h"
+#include "common/game_presets.h"
 #include "common/literals.h"
 #include "common/scope_exit.h"
+#include "common/settings.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
@@ -73,6 +79,9 @@ public:
     }
 
     bool Read(u64 va, void* dst, size_t size) override {
+        if (before_read) {
+            before_read(va);
+        }
         const u8* source = Find(va, size);
         if (!source) {
             return false;
@@ -93,6 +102,8 @@ public:
     u8* Pointer(u64 va) override {
         return Find(va, 1);
     }
+
+    std::function<void(u64)> before_read;
 
 private:
     struct Region {
@@ -539,6 +550,94 @@ bool Filled(const u8* data, u32 value) {
         }
     }
     return true;
+}
+
+TEST_CASE("NVN idle GPU can retire a ready batch while later replay is blocked",
+          "[.][nvn-idle-submit-batch]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 pool_va = 0x3500'0000;
+    constexpr u64 event_va = 0x3600'0000;
+    constexpr u32 payload = 0xaabb'ccdd;
+    const char* idle_batch = std::getenv("EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH");
+    const bool flush_ready = idle_batch && std::string_view{idle_batch} == "1";
+    const bool previous_disk_cache = Settings::values.use_disk_shader_cache.GetValue();
+    Settings::values.use_disk_shader_cache.SetValue(false);
+    SCOPE_EXIT {
+        Settings::values.use_disk_shader_cache.SetValue(previous_disk_cache);
+    };
+    {
+        CAPTURE(flush_ready);
+        FakeMemory memory;
+        u8* const data = memory.Add(pool_va, 64_KiB);
+        memory.Add(event_va, 4_KiB);
+        std::array<std::promise<void>, 2> arrived;
+        std::array<std::atomic_bool, 2> opened{};
+        const auto open = [&](size_t index) {
+            opened[index] = true;
+            opened[index].notify_all();
+        };
+        memory.before_read = [&](u64 address) {
+            if (address == event_va || address == event_va + 4) {
+                const size_t index = (address - event_va) / 4;
+                arrived[index].set_value();
+                opened[index].wait(false);
+            }
+        };
+        std::atomic<u32> submits{};
+        Vulkan::Nvn::Context context(
+            *vulkan->device, vulkan->submit_mutex, nullptr,
+            {.early_submit = false, .on_queue_submit = [&] { ++submits; }});
+        SCOPE_EXIT {
+            open(0);
+            open(1);
+        };
+        context.SetGuestMemory(&memory);
+        context.SetTitleId(Settings::MarioKartWorldProgramId);
+        context.CreatePool({.serial = 1, .guest_address = pool_va, .size = 64_KiB,
+                            .flags = POOL_CPU_CACHED});
+        std::vector<u64> warmup;
+        PushFill(warmup, pool_va + 512, 1);
+        PushEnd(warmup);
+        context.Submit(MakeSubmission(1, 0, std::move(warmup), {1}));
+        REQUIRE(context.Wait(1, 5s));
+        const u32 warm_submits = submits.load();
+
+        std::vector<u64> first;
+        PushWaitEvent(first, event_va, VC::EVENT_WAIT_EQUAL, 0);
+        PushFill(first, pool_va, payload);
+        PushSignalEvent(first, event_va + 8, VC::EVENT_SIGNAL_WRITE, 7);
+        PushEnd(first);
+        std::vector<u64> second;
+        PushWaitEvent(second, event_va + 4, VC::EVENT_WAIT_EQUAL, 0);
+        PushWaitEvent(second, event_va + 8, VC::EVENT_WAIT_EQUAL, 7);
+        PushCopy(second, pool_va, pool_va + 256);
+        PushEnd(second);
+        context.Submit(MakeSubmission(2, 0, std::move(first), {1}));
+        REQUIRE(arrived[0].get_future().wait_for(2s) == std::future_status::ready);
+        context.Submit(MakeSubmission(3, 1, std::move(second), {1}));
+        open(0);
+        REQUIRE(arrived[1].get_future().wait_for(2s) == std::future_status::ready);
+        const auto start = std::chrono::steady_clock::now();
+        const bool retired = context.Wait(2, 50ms);
+        const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                   std::chrono::steady_clock::now() - start).count();
+        CHECK(retired == flush_ready);
+        CHECK_FALSE(context.Wait(3, 0ms));
+        open(1);
+        REQUIRE(context.Wait(3, 5s));
+        CHECK(Filled(data, payload));
+        CHECK(Filled(data + 256, payload));
+        CHECK(context.Stats().ops_failed == 0);
+        CHECK(context.Stats().event_waits == 3);
+        CHECK(context.Stats().event_signals == 1);
+        const u32 actual_submits = submits.load() - warm_submits;
+        CHECK(actual_submits == (flush_ready ? 2u : 1u));
+        std::printf("nvn_idle_submit_batch,%s,%lld,%u\n", flush_ready ? "idle" : "original",
+                    static_cast<long long>(waited_us), actual_submits);
+    }
 }
 
 /// DK's two-queue frame, three times, with a data dependency through pool memory at every stage

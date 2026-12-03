@@ -32,6 +32,7 @@
 #include "common/frame_stats.h"
 #include "common/game_presets.h"
 #include "common/literals.h"
+#include "common/scope_exit.h"
 #include "common/cityhash.h"
 #include "shader_recompiler/program_header.h"
 #include "video_core/nvn/state_layouts.h"
@@ -4231,6 +4232,112 @@ struct VertexMirrorRig {
 
 } // namespace
 
+TEST_CASE("NVN replay: vertex-free passes leave inherited vertex mirrors alone",
+          "[.][nvn-mkw-vertex-staging]") {
+    const auto graphics_path = Settings::values.graphics_path.GetValue();
+    Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
+    SCOPE_EXIT { Settings::values.graphics_path.SetValue(graphics_path); };
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, true, false, 0, std::nullopt,
+                        static_cast<u32>(POOL_CPU_CACHED), false);
+    rig.SetVertex(0, F32_ONE_64TH);
+    if (!rig.WarmUp(PROGRAM_ATTRIBUTE, 1, 1, 1, VertexMirrorRig::BindVertices)) {
+        SKIP("pool mirrors are unavailable on this device (no host import / write tracking)");
+    }
+    constexpr u64 texture_serial = 3;
+    rig.context.CreateTexture({.target = 1,
+                               .format = 0x25,
+                               .width = 4,
+                               .height = 4,
+                               .depth = 1,
+                               .levels = 1,
+                               .serial = texture_serial,
+                               .pool_serial = 1,
+                               .pool_offset = 0xA000});
+    constexpr u32 submissions_per_frame = 5;
+    constexpr u32 passes_per_submission = 17;
+    constexpr u32 passes_per_frame = submissions_per_frame * passes_per_submission;
+    constexpr u32 observed_ranges_per_pass = 9;
+    constexpr u32 readback_base = 0x4000;
+    constexpr u32 readback_stride = 4 * 4 * 4;
+    const auto frame = [&] {
+        std::array<VC::Submission, submissions_per_frame> work;
+        for (u32 batch = 0; batch < work.size(); ++batch) {
+            std::vector<u64> list;
+            const VC::RenderTargetRef target{
+                .texture = {.serial = texture_serial, .level = 0, .layer = 0},
+            };
+            Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+                 {reinterpret_cast<const u8*>(&target), sizeof(target)});
+            for (u32 pass = 0; pass < passes_per_submission; ++pass) {
+                const u32 group = batch * passes_per_submission + pass;
+                std::array<VC::BufferRange, observed_ranges_per_pass> unused;
+                for (u32 stream = 0; stream < unused.size(); ++stream) {
+                    unused[stream] = {VERTEX_POOL_VA + ((group + stream) % 15 + 1) * 4096, 4096};
+                }
+                Push(list, VC::Op::BindVertexBuffers,
+                     VC::BindVertexBuffersPayload{0, static_cast<u32>(unused.size())},
+                     {reinterpret_cast<const u8*>(unused.data()), sizeof(unused)});
+                VC::ClearColorPayload clear{};
+                clear.mask = 0xf;
+                clear.color[group % 3] = F32_ONE;
+                clear.color[3] = F32_ONE;
+                Push(list, VC::Op::ClearColor, clear);
+                VC::CopyBufferTexturePayload copy{};
+                copy.buffer = POOL_VA + readback_base + group * readback_stride;
+                copy.texture = {.serial = texture_serial, .level = 0, .layer = 0};
+                copy.region = {0, 0, 0, 4, 4, 1};
+                Push(list, VC::Op::CopyTextureToBuffer, copy);
+            }
+            PushEnd(list);
+            work[batch] = MakeSubmission(++rig.seq, std::move(list), {texture_serial, 1, 2});
+        }
+        const auto start = std::chrono::steady_clock::now();
+        for (VC::Submission& submission : work) {
+            rig.context.Submit(std::move(submission));
+        }
+        REQUIRE(rig.context.Wait(rig.seq, 60s));
+        return std::chrono::steady_clock::now() - start;
+    };
+    const auto pass_breaks = [&] {
+        std::vector<VC::SinkStat> stats;
+        rig.context.CollectStats(stats);
+        const auto counter = std::ranges::find(stats, "render_pass_breaks", &VC::SinkStat::reason);
+        REQUIRE(counter != stats.end());
+        return counter->count;
+    };
+    frame();
+    const auto before = rig.context.Stats();
+    const u64 breaks_before = pass_breaks();
+    std::array<long long, 24> elapsed{};
+    for (long long& sample : elapsed) {
+        sample = std::chrono::duration_cast<std::chrono::microseconds>(frame()).count();
+    }
+    const auto after = rig.context.Stats();
+    std::ranges::sort(elapsed);
+    const auto model = vulkan->device->GetModelName();
+    std::printf("mkw_vertex_staging_device,%.*s\n", static_cast<int>(model.size()), model.data());
+    std::printf("mkw_vertex_staging,%u,%llu,%lld,%lld\n", passes_per_frame,
+                static_cast<unsigned long long>(after.vram_vertex_ranges - before.vram_vertex_ranges),
+                elapsed[elapsed.size() / 2], elapsed.back());
+    CHECK(pass_breaks() - breaks_before == elapsed.size() * passes_per_frame);
+    CHECK(after.vram_vertex_ranges == before.vram_vertex_ranges);
+    CHECK(after.ops_failed == 0);
+    CHECK(after.ops_unsupported == 0);
+    for (u32 group = 0; group < passes_per_frame; ++group) {
+        std::array<u8, 4> expected{};
+        expected[group % 3] = 255;
+        expected[3] = 255;
+        const u8* readback = rig.report + readback_base + group * readback_stride;
+        for (u32 offset = 0; offset < readback_stride; offset += expected.size()) {
+            REQUIRE(std::memcmp(readback + offset, expected.data(), expected.size()) == 0);
+        }
+    }
+}
+
 TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that sees guest writes",
           "[nvn][compute][mirror]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -6007,5 +6114,162 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     CHECK(summary.find(expected) != std::string::npos);
     if (scanner) {
         CHECK(summary.find("exact graphics queued 0") == std::string::npos);
+    }
+}
+
+TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
+          "[.][nvn-mkw-throughput]") {
+    const char* profile = std::getenv("MKW_TEST_THROUGHPUT_PROFILE");
+    REQUIRE(profile);
+    const std::string_view phase{profile};
+    REQUIRE((phase == "heavy" || phase == "light"));
+    const bool heavy = phase == "heavy";
+    const u32 passes = heavy ? 186 : 59;
+    const u32 indirect_draws = heavy ? 679 : 31;
+    const u64 transfer_bytes = heavy ? 21'695'040 : 5'997'856;
+    constexpr u32 submissions_per_frame = 5;
+    constexpr u32 startup_frames = 8;
+    constexpr u32 timed_frames = 120;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("headless Vulkan unavailable");
+    }
+
+    struct SavedDiskSetting {
+        bool value = Settings::values.use_disk_shader_cache.GetValue();
+        ~SavedDiskSetting() { Settings::values.use_disk_shader_cache.SetValue(value); }
+    } saved_disk;
+    Settings::values.use_disk_shader_cache.SetValue(false);
+    FakeMemory memory;
+    u8* const bytes = memory.Add(POOL_VA, 128_KiB);
+    memory.Add(TEXTURE_POOL_VA, 1_MiB);
+    constexpr u64 copy_va = 0x2000'0000;
+    constexpr u64 copy_half = 24_MiB;
+    constexpr u64 draw_va = POOL_VA + 4096;
+    constexpr u64 result_va = POOL_VA + 8192;
+    constexpr u64 copied_marker_va = POOL_VA + 12_KiB;
+    constexpr u32 marker = 0x3ea19d72;
+    const std::array<u32, 4> draw_args{1, 1, 0, 0};
+    std::memcpy(bytes + (draw_va - POOL_VA), draw_args.data(), sizeof(draw_args));
+    std::memcpy(bytes, &marker, sizeof(marker));
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetTitleId(Settings::MarioKartWorldProgramId);
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 128_KiB,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB, .flags = 1});
+    context.CreatePool({.serial = 3, .guest_address = copy_va, .size = copy_half * 2, .flags = 1});
+    for (u32 target = 0; target < 2; ++target) {
+        context.CreateTexture({.target = 1, .format = 0x25, .width = 256, .height = 144,
+                               .depth = 1, .levels = 1, .serial = 10 + target, .pool_serial = 2,
+                               .pool_offset = target * 512_KiB});
+    }
+    constexpr Inst position{{0xff007322, 0x00007000, 0x00000cff, 0x000fe200}};
+    const std::array<Inst, 6> point{{AddImm(0, 255, 0), AddImm(1, 255, 0), AddImm(2, 255, 0),
+                                    AddImm(3, 255, 0x3f800000), position, Exit}};
+    context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, point));
+    constexpr u64 fragment_id = 103;
+    const std::array<Inst, 5> rgba{{AddImm(0, 255, 0x3f400000), AddImm(1, 255, 0x3e800000),
+                                   AddImm(2, 255, 0x3f000000), AddImm(3, 255, 0x3f800000), Exit}};
+    auto fragment = MakeVertexProgram(fragment_id, rgba);
+    fragment.stage_mask = 2;
+    fragment.code[1] = std::move(fragment.code[0]);
+    fragment.control[1] = std::move(fragment.control[0]);
+    fragment.control[1][0x56] = 1;
+    Put32(fragment.code[1], 0, 5u << 10);
+    Put32(fragment.code[1], offsetof(Shader::ProgramHeader, ps.omap.target), 0xf);
+    context.CreateProgram(std::move(fragment));
+
+    u64 seq = 0;
+    {
+        std::vector<u64> setup;
+        Push(setup, VC::Op::CopyBufferToBuffer,
+             VC::CopyBufferToBufferPayload{.src = POOL_VA, .dst = copy_va, .size = sizeof(marker)});
+        PushEnd(setup);
+        context.Submit(MakeSubmission(++seq, std::move(setup), {1, 3}));
+        REQUIRE(context.Wait(seq, 5s));
+    }
+    // These lists intentionally keep simple Vulkan shaders. They exercise the same number of
+    // indirect draws and pass groups and approximate the observed byte volume with buffer copies.
+    std::array<std::vector<u64>, submissions_per_frame> lists;
+    for (u32 batch = 0; batch < submissions_per_frame; ++batch) {
+        auto& list = lists[batch];
+        Push(list, VC::Op::BindProgram, VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM,
+                                                           .stages = 1});
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = fragment_id, .stages = 2});
+        const VC::ViewportRect viewport{0, 0, 16, 16};
+        Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+        Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
+        const u32 end = (batch + 1) * passes / submissions_per_frame;
+        for (u32 group = batch * passes / submissions_per_frame; group < end; ++group) {
+            const VC::RenderTargetRef color{.texture = {.serial = 10 + group % 2}};
+            Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+                 {reinterpret_cast<const u8*>(&color), sizeof(color)});
+            VC::ClearColorPayload clear{};
+            clear.mask = 0xf;
+            clear.color[3] = 1.0f;
+            Push(list, VC::Op::ClearColor, clear);
+            const u32 count = (group + 1) * indirect_draws / passes - group * indirect_draws / passes;
+            for (u32 i = 0; i < count; ++i) {
+                Push(list, VC::Op::Draw, VC::DrawPayload{
+                    .mode = 0, .instance_count = 1, .max_draws = 1, .indirect = draw_va});
+            }
+            if (count == 0) {
+                Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+            }
+        }
+        const u64 copy_start = batch * (transfer_bytes / submissions_per_frame / 4 * 4);
+        const u64 copy_size = batch + 1 == submissions_per_frame
+                                  ? transfer_bytes - copy_start
+                                  : transfer_bytes / submissions_per_frame / 4 * 4;
+        Push(list, VC::Op::CopyBufferToBuffer, VC::CopyBufferToBufferPayload{
+            .src = copy_va + copy_start, .dst = copy_va + copy_half + copy_start, .size = copy_size});
+        if (batch + 1 == submissions_per_frame) {
+            VC::CopyBufferTexturePayload copy{};
+            copy.buffer = result_va;
+            copy.texture = {.serial = 10 + (passes - 1) % 2};
+            copy.region = {0, 0, 0, 16, 16, 1};
+            Push(list, VC::Op::CopyTextureToBuffer, copy);
+            Push(list, VC::Op::CopyBufferToBuffer, VC::CopyBufferToBufferPayload{
+                .src = copy_va + copy_half, .dst = copied_marker_va, .size = sizeof(marker)});
+        }
+        PushEnd(list);
+    }
+
+    using Clock = std::chrono::steady_clock;
+    std::array<Clock::duration, timed_frames> duration{};
+    for (u32 frame = 0; frame < startup_frames + timed_frames; ++frame) {
+        const auto start = Clock::now();
+        for (const auto& list : lists) {
+            context.Submit(MakeSubmission(++seq, list, {1, 2, 3, 10, 11, VERTEX_PROGRAM, fragment_id}));
+        }
+        REQUIRE(context.Wait(seq, 20s));
+        if (frame >= startup_frames) {
+            duration[frame - startup_frames] = Clock::now() - start;
+        }
+    }
+    REQUIRE(WordAt(bytes, copied_marker_va - POOL_VA) == marker);
+    std::vector<VC::SinkStat> counters;
+    context.CollectStats(counters);
+    const auto breaks = std::find_if(counters.begin(), counters.end(), [](const VC::SinkStat& stat) {
+        return stat.reason == "render_pass_breaks";
+    });
+    REQUIRE(breaks != counters.end());
+    const auto stats = context.Stats();
+    REQUIRE(stats.ops_failed == 0);
+    REQUIRE(stats.ops_unsupported == 0);
+    REQUIRE(stats.indirect_draws == indirect_draws * (startup_frames + timed_frames));
+    const auto target = std::span{bytes + (result_va - POOL_VA), 16 * 16 * 4};
+    CHECK(std::ranges::any_of(target, [](u8 byte) { return byte == 0xbf; }));
+    const auto pixels = Common::CityHash64(reinterpret_cast<const char*>(target.data()), target.size());
+    std::printf("mkw_throughput_work,%s,%u,%u,%llu,%llu,%016llx\n", profile, passes,
+                indirect_draws, static_cast<unsigned long long>(transfer_bytes),
+                static_cast<unsigned long long>(breaks->count),
+                static_cast<unsigned long long>(pixels));
+    for (u32 index = 0; index < timed_frames; ++index) {
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(duration[index]);
+        std::printf("mkw_throughput_frame,%u,%lld\n", index, static_cast<long long>(ns.count()));
     }
 }

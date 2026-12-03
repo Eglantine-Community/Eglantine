@@ -2469,6 +2469,10 @@ regression of that tree dominated), so the speed effect is not demonstrated; the
 
 ## Vertex staging (`nvn_vertex_stage.h`, `nvn_vertex_stage_gpu.h`, `DrawContext::StageVertexRanges`, tests `pass_state.cpp`)
 
+Staging begins with the vertex streams the opening shader reads. The lookahead collects later
+bindings when conventional draws and nested lists can use them. A clear or mesh-only pass avoids
+staging inherited vertex buffers unless the lookahead finds a consumer in its span.
+
 Guest geometry lives in imported host memory (`Pool::Backing::Imported`), so every vertex fetch crosses
 PCIe. Measured at DK's Ingot Isle city spot (3.2.0, RTX 5090, `EDEN_NX2_NVN_GPU_PROFILE=1`, run dirs
 `F:/eg/results/hle-shadow-draw/out-diag1|2`, measurement-only switches on branch

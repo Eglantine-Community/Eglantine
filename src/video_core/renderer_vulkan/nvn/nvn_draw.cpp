@@ -1126,7 +1126,7 @@ void DrawContext::RevertTargetScale() {
     pass_key_valid = false;
 }
 
-bool DrawContext::BeginPass(bool read_only_depth) {
+bool DrawContext::BeginPass(bool read_only_depth, u32 opening_vertex_streams) {
     movie_network_input.reset();
     movie_network_skip = 0;
     if (pass_open && pass_read_only_depth != read_only_depth) {
@@ -1305,7 +1305,7 @@ bool DrawContext::BeginPass(bool read_only_depth) {
     host->HostFlushBarrier();
     // Device-local copies of the vertex ranges this pass reads (nvn_vertex_stage.h), recorded after
     // the barrier that orders the work before the pass.
-    StageVertexRanges();
+    StageVertexRanges(opening_vertex_streams);
 
     // The views need the images, which exist now.
     for (u32 i = 0; i < attachment_count; ++i) {
@@ -1654,7 +1654,7 @@ void DrawContext::OnPoolWrite(const Pool& pool, u64 offset, u64 size) {
     }
 }
 
-void DrawContext::StageVertexRanges() {
+void DrawContext::StageVertexRanges(u32 opening_streams) {
     const Debug::Config& debug = Debug::Get();
     if (!debug.vertex_stage || pass_shader_writes) {
         return;
@@ -1674,14 +1674,15 @@ void DrawContext::StageVertexRanges() {
     if (debug.try_stage_span) {
         ScanPassVertexRanges(ahead, std::span<const VC::BufferRange>{vertex_buffers},
                              VERTEX_STAGE_LIMITS, indices,
-                             SpanWindow{[](VC::Op op) { return OpKeepsPass(op); }}, stage_scan);
+                             SpanWindow{[](VC::Op op) { return OpKeepsPass(op); }}, stage_scan,
+                             opening_streams);
         stage_covered_begin = ahead.data();
         stage_covered_end = stage_scan.end;
     } else {
         ScanPassVertexRanges(
             ahead, std::span<const VC::BufferRange>{vertex_buffers}, VERTEX_STAGE_LIMITS, indices,
             [](VC::Op op) { return op != VC::Op::SetRenderTargets && OpKeepsPass(op); },
-            stage_scan);
+            stage_scan, opening_streams);
     }
     const bool diag = impl.vtxcov_diag;
     if (diag) {
@@ -3194,7 +3195,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         if (pass_open && pass_read_only_depth != plan.read_only_depth) {
             EndPass(BreakCause::LayoutChange);
         }
-        const bool ready = PrepareOutsidePass(plan) && BeginPass(plan.read_only_depth);
+        const bool ready =
+            PrepareOutsidePass(plan) && BeginPass(plan.read_only_depth, used_streams);
         if (suspended) {
             host->HostResumeCondition();
         }

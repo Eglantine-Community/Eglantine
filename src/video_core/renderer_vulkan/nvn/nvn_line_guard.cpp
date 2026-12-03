@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <bit>
 
 #include "video_core/renderer_vulkan/nvn/nvn_line_guard.h"
 
@@ -51,6 +52,13 @@ MirrorLineGuard::Recording MirrorLineGuard::Record(u64 begin, u64 end, bool line
         disarm_pending = false;
         recording.disarm_all = true;
     }
+    if (!lines || exact_only) {
+        recording.runs.push_back({begin, end, false});
+        stats->exact_bytes.fetch_add(end - begin, std::memory_order_relaxed);
+        return recording;
+    }
+    u64 line_bytes = 0;
+    u64 exact_bytes = 0;
     const auto add_run = [&](u64 run_begin, u64 run_end, bool line_run) {
         if (!recording.runs.empty() && recording.runs.back().lines == line_run &&
             recording.runs.back().end == run_begin) {
@@ -58,13 +66,8 @@ MirrorLineGuard::Recording MirrorLineGuard::Record(u64 begin, u64 end, bool line
         } else {
             recording.runs.push_back({run_begin, run_end, line_run});
         }
-        (line_run ? stats->line_bytes : stats->exact_bytes)
-            .fetch_add(run_end - run_begin, std::memory_order_relaxed);
+        (line_run ? line_bytes : exact_bytes) += run_end - run_begin;
     };
-    if (!lines || exact_only) {
-        add_run(begin, end, false);
-        return recording;
-    }
     const u64 first_page = begin / PAGE;
     const u64 last_page = (end - 1) / PAGE;
     std::vector<std::pair<u64, u64>> line_pages;
@@ -84,30 +87,40 @@ MirrorLineGuard::Recording MirrorLineGuard::Record(u64 begin, u64 end, bool line
     };
     u64 armed_now = 0;
     for (u64 page = first_page; page <= last_page;) {
-        // A whole word of untouched, armed pages is one step.
-        if (page % 64 == 0 && last_page - page >= 63 && hot[page / 64] == 0 &&
-            armed[page / 64] == ~u64{0}) {
-            note_line_page(page, page + 63);
-            add_run((std::max)(begin, page * PAGE), (std::min)(end, (page + 64) * PAGE), true);
-            page += 64;
-            continue;
-        }
+        const u64 word = page / 64;
+        const u32 first_bit = static_cast<u32>(page % 64);
+        const u64 hot_suffix = hot[word] >> first_bit;
+        const bool line_run = (hot_suffix & 1) == 0;
+        const u64 in_word = (std::min)(last_page - page + 1, u64{64 - first_bit});
+        const u64 same_type = std::countr_zero(line_run ? hot_suffix : ~hot_suffix);
+        const u64 run_pages = (std::min)(in_word, same_type);
         const u64 run_begin = (std::max)(begin, page * PAGE);
-        const u64 run_end = (std::min)(end, (page + 1) * PAGE);
-        if (Bit(hot, page)) {
-            add_run(run_begin, run_end, false);
-        } else {
-            if (!Bit(armed, page)) {
-                SetBit(armed, page);
-                note_arm(page, page);
-                ++armed_now;
+        const u64 run_end = (std::min)(end, (page + run_pages) * PAGE);
+        if (line_run) {
+            const u64 mask = (~u64{0} >> (64 - run_pages)) << first_bit;
+            u64 to_arm = mask & ~armed[word];
+            armed[word] |= mask;
+            while (to_arm != 0) {
+                const u32 first = std::countr_zero(to_arm);
+                const u32 count = std::countr_one(to_arm >> first);
+                note_arm(word * 64 + first, word * 64 + first + count - 1);
+                armed_now += count;
+                to_arm &= ~((~u64{0} >> (64 - count)) << first);
             }
-            note_line_page(page, page);
-            add_run(run_begin, run_end, true);
+            note_line_page(page, page + run_pages - 1);
         }
-        ++page;
+        add_run(run_begin, run_end, line_run);
+        page += run_pages;
     }
-    stats->armed_pages.fetch_add(armed_now, std::memory_order_relaxed);
+    if (line_bytes != 0) {
+        stats->line_bytes.fetch_add(line_bytes, std::memory_order_relaxed);
+    }
+    if (exact_bytes != 0) {
+        stats->exact_bytes.fetch_add(exact_bytes, std::memory_order_relaxed);
+    }
+    if (armed_now != 0) {
+        stats->armed_pages.fetch_add(armed_now, std::memory_order_relaxed);
+    }
     if (!line_pages.empty()) {
         recording.token = std::make_shared<Token>(shared_from_this(), std::move(line_pages));
         live.push_back(recording.token.get());

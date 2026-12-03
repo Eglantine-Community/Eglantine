@@ -37,6 +37,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <limits>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -142,18 +145,17 @@ struct IndexStageFilter {
            (p.index_type != 0 || uint8_indices);
 }
 
-/// Collects the vertex buffer ranges a pass reads: `bound` (bound when the pass begins) and every
-/// BindVertexBuffers record of `records` (the records after the one being replayed) up to the list's
-/// End, the first record that cannot stay in a render pass (`keeps_pass(op)` false) or the first
-/// malformed one; with `indices.enabled`, also the index range of every DrawIndexed record that
-/// binds its guest indices (VertexStageBindsIndices). Counts the draw records on the way. Ranges of
-/// size 0 or above max_range_bytes are left out, and so is a range that would take the total past
-/// max_total_bytes.
+/// Collects the vertex buffer ranges used by the opening draw (`opening_streams`) and by
+/// later vertex draws up to the end of the pass window. A binding overwritten before a draw
+/// needs no copy. A nested list may use the current bindings. When `indices.enabled`, also
+/// collects direct index ranges. Counts the subsequent draw records and skips ranges beyond
+/// the staging limits.
 template <typename KeepsPass>
 void ScanPassVertexRanges(std::span<const u64> records,
                           std::span<const VideoCommon::Nvn::BufferRange> bound,
                           const VertexStageLimits& limits, const IndexStageFilter& indices,
-                          KeepsPass&& keeps_pass, VertexStageScan& out) {
+                          KeepsPass&& keeps_pass, VertexStageScan& out,
+                          u32 opening_streams = ~u32{0}) {
     namespace VC = VideoCommon::Nvn;
     out.Clear();
     const auto add = [&](const VC::BufferRange& range) {
@@ -181,9 +183,19 @@ void ScanPassVertexRanges(std::span<const u64> records,
             }
         }
     };
-    for (const VC::BufferRange& range : bound) {
-        add(range);
+    std::array<VC::BufferRange, std::numeric_limits<u32>::digits> streams;
+    u32 pending = 0;
+    for (size_t slot = 0; slot < (std::min)(streams.size(), bound.size()); ++slot) {
+        streams[slot] = bound[slot];
+        pending |= u32{1} << slot;
     }
+    const auto gather = [&](u32 mask) {
+        for (u32 needed = pending & mask; needed != 0; needed &= needed - 1) {
+            add(streams[std::countr_zero(needed)]);
+        }
+        pending &= ~mask;
+    };
+    gather(opening_streams);
     VC::RecordReader reader{records.data(), records.size()};
     out.end = records.data();
     while (true) {
@@ -200,8 +212,10 @@ void ScanPassVertexRanges(std::span<const u64> records,
         }
         if (op == VC::Op::Draw) {
             ++out.draws;
+            gather(~u32{0});
         } else if (op == VC::Op::DrawIndexed) {
             ++out.draws;
+            gather(~u32{0});
             if (indices.enabled &&
                 VC::RecordPayloadSize(header) >= sizeof(VC::DrawIndexedPayload)) {
                 const auto* draw = VC::RecordPayload<VC::DrawIndexedPayload>(header);
@@ -210,16 +224,24 @@ void ScanPassVertexRanges(std::span<const u64> records,
                          u64{draw->count} * VertexStageIndexSize(draw->index_type)});
                 }
             }
+        } else if (op == VC::Op::CallList) {
+            gather(~u32{0});
         } else if (op == VC::Op::BindVertexBuffers &&
                    VC::RecordPayloadSize(header) >= sizeof(VC::BindVertexBuffersPayload)) {
             const auto* payload = VC::RecordPayload<VC::BindVertexBuffersPayload>(header);
+            if (payload->first >= streams.size()) {
+                continue;
+            }
             const size_t available =
                 (VC::RecordPayloadSize(header) - sizeof(VC::BindVertexBuffersPayload)) /
                 sizeof(VC::BufferRange);
-            const size_t count = (std::min<size_t>)(payload->count, available);
+            const size_t count = (std::min<size_t>)(
+                {payload->count, available, streams.size() - payload->first});
             const auto* ranges = VC::TrailingArray<VC::BufferRange>(payload);
             for (size_t i = 0; i < count; ++i) {
-                add(ranges[i]);
+                const size_t slot = payload->first + i;
+                streams[slot] = ranges[i];
+                pending |= u32{1} << slot;
             }
         }
     }

@@ -184,3 +184,28 @@ TEST_CASE("NVN line guard: whole untouched words of pages are one run", "[nvn][l
                                         {130 * PAGE, 131 * PAGE, false},
                                         {131 * PAGE, 290 * PAGE, true}});
 }
+
+TEST_CASE("NVN line guard: unaligned bounds stitch hot and newly armed runs across words",
+          "[nvn][line_guard]") {
+    std::shared_ptr<LineGuardStats> stats;
+    const auto guard = MakeGuard(196, stats);
+    constexpr u64 first_begin = 61 * PAGE + 7;
+    constexpr u64 first_end = 70 * PAGE - 5;
+    guard->Record(first_begin, first_end);
+    REQUIRE(guard->Touched(63 * PAGE + 8, 65 * PAGE - 4));
+    REQUIRE(guard->Touched(129 * PAGE, 129 * PAGE + 8));
+    constexpr u64 begin = 59 * PAGE + 11;
+    constexpr u64 end = 132 * PAGE - 9;
+    const auto mixed = guard->Record(begin, end);
+    CHECK(mixed.arm == Pages{{59, 60}, {70, 128}, {130, 131}});
+    CHECK(mixed.runs == std::vector<Run>{{begin, 63 * PAGE, true},
+                                         {63 * PAGE, 65 * PAGE, false},
+                                         {65 * PAGE, 129 * PAGE, true},
+                                         {129 * PAGE, 130 * PAGE, false},
+                                         {130 * PAGE, end, true}});
+    CHECK(mixed.token != nullptr);
+    CHECK(stats->armed_pages.load() == 72);
+    CHECK(stats->line_bytes.load() == first_end - first_begin + end - begin - 3 * PAGE);
+    CHECK(stats->exact_bytes.load() == 3 * PAGE);
+    CHECK(guard->Record(begin, end).arm.empty());
+}

@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -783,6 +785,9 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
 
 void Context::Impl::ReplayMain() {
     submit_batch.batching = true;
+    const char* idle_batch_option = std::getenv("EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH");
+    const bool enable_idle_batch = idle_batch_option && std::string_view{idle_batch_option} == "1";
+    std::optional<u64> last_idle_flush_present;
     SCOPE_EXIT {
         submit_batch.batching = false;
         try {
@@ -793,11 +798,28 @@ void Context::Impl::ReplayMain() {
     for (;;) {
         if (!submit_batch.entries.empty() || !submit_batch.marks.empty()) {
             bool idle_wait = false;
+            bool replay_backlog = false;
             {
                 std::scoped_lock lock{state_mutex};
                 idle_wait = !stopping && commands.empty();
+                replay_backlog = !stopping && !commands.empty();
             }
-            if (idle_wait) {
+            bool flush_ready = false;
+            if (replay_backlog && mario_kart_world && enable_idle_batch) {
+                const u64 present = stats.presents.load(std::memory_order_relaxed);
+                flush_ready = last_idle_flush_present != present &&
+                              gpu_completed_seq.load(std::memory_order_acquire) >=
+                                  gpu_submitted_seq.load(std::memory_order_relaxed) &&
+                              std::ranges::any_of(submit_batch.entries, [](const auto& entry) {
+                                  return entry.has_gpu_work;
+                              });
+                if (flush_ready) {
+                    // Start ready Vulkan work while replay records the next commands, then keep
+                    // the usual batching for the rest of this present interval.
+                    last_idle_flush_present = present;
+                }
+            }
+            if (idle_wait || flush_ready) {
                 replay_stage.store("submit", std::memory_order_relaxed);
                 try {
                     FlushSubmitBatch();

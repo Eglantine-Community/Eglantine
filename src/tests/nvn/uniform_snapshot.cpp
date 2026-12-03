@@ -335,3 +335,43 @@ TEST_CASE("nvn uniform snapshot: PeekWritten avoids intra-frame re-arm and rearm
     cpu.last_rearm_presents = cpu.presents;
     CHECK(capture() == nullptr);
 }
+
+TEST_CASE("NVN uniform snapshot filters sorted bindings against the current GPU history",
+          "[nvn][uniform-snapshot-history]") {
+    constexpr u64 base = 0x10000;
+    constexpr u64 page = 0x1000;
+    const std::vector<UniformSnapshot::Range> bindings{
+        {base, base + 256, 0},
+        {base + page - 256, base + page, 1},
+        {base + page - 256, base + page + 1, 2},
+        {base + page, base + page + 256, 3},
+        {base + 2 * page, base + 3 * page, 4},
+        {base + 3 * page, base + 4 * page, 5},
+        {base + 3 * page + 256, base + 4 * page + 1, 6},
+        {base + 4 * page, base + 5 * page, 7},
+        {base + 5 * page, base + 5 * page + 256, 8},
+        {base + 6 * page, base + 7 * page, 9},
+    };
+    UniformSnapshotShared shared;
+    shared.Reset(UniformSnapshotMode::Strict);
+    const auto kept = [&] {
+        auto filtered = bindings;
+        const u64 excluded = shared.ExcludeGpuWritten(filtered);
+        CHECK(excluded == bindings.size() - filtered.size());
+        std::vector<u64> offsets;
+        for (const auto& range : filtered) {
+            offsets.push_back(range.offset);
+        }
+        return offsets;
+    };
+
+    CHECK(kept().size() == bindings.size());
+    shared.NoteGpuWrite(base + page + 77, base + 2 * page);
+    shared.NoteGpuWrite(base + 4 * page, base + 6 * page);
+    CHECK(kept() == std::vector<u64>{0, 1, 4, 5, 9});
+
+    shared.NoteGpuWrite(base + 3 * page + 1, base + 3 * page + 2);
+    CHECK(kept() == std::vector<u64>{0, 1, 4, 9});
+    shared.Forget(base + 4 * page, base + 5 * page);
+    CHECK(kept() == std::vector<u64>{0, 1, 4, 7, 9});
+}

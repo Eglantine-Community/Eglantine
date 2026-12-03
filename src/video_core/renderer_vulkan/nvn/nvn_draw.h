@@ -733,7 +733,7 @@ private:
     void FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const;
 
     // ---- passes (nvn_draw.cpp) ----
-    bool BeginPass(bool read_only_depth = false);
+    bool BeginPass(bool read_only_depth = false, u32 opening_vertex_streams = 0);
     /// Where a render target attaches: the view, its extent, layer count.
     struct AttachmentShape {
         ViewKey key;
@@ -1203,7 +1203,7 @@ private:
     std::vector<VkBufferCopy> stage_regions;
     /// Records the copies of the ranges the pass about to begin reads (outside a pass, after the
     /// pending barrier was flushed).
-    void StageVertexRanges();
+    void StageVertexRanges(u32 opening_streams);
     /// EDEN_NX2_NVN_VTXCOV_DIAG: notes the scan just made of `ahead` (stage_outcomes cleared,
     /// stage_unscanned from the op that ended it).
     void VtxCovNoteScan(std::span<const u64> ahead);
