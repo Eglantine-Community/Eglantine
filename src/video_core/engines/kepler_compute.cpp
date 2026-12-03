@@ -20,6 +20,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "common/assert.h"
+#include "common/game_ids.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "shader_recompiler/exception.h"
@@ -137,6 +138,7 @@ void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
     }
     if ((argument >> 3) & 1) {
         const u32 reduction = (argument >> 9) & 7;
+        Tegra::Nx2NoteSemaphoreRelease(address, sizeof(u32));
         rasterizer->SignalFence([this, address, payload, reduction] {
             const u32 value = ReduceSemaphore(reduction, false,
                                               memory_manager.Read<u32>(address), payload);
@@ -405,6 +407,9 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                     Tegra::Nx2SemaphoreWaiters::Get().Note(
                         *device, payload, Tegra::Nx2SemaphoreWaiters::Event::Queued);
                 }
+                if (flags & ((1U << 26) | (1U << 19))) {
+                    Tegra::Nx2NoteSemaphoreRelease(address, sizeof(u32));
+                }
                 if (flags & (1U << 26)) {
                     rasterizer->SignalFence([this, address, payload, flags] {
                         const u32 value = ReduceSemaphore((flags >> 20) & 7, (flags >> 24) & 1,
@@ -522,6 +527,9 @@ void KeplerCompute::CallMethod(Core::System& system, u32 method, u32 method_argu
                         .exec_address = upload_state.ExecTargetAddress(),
                         .copy_size = upload_state.GetUploadSize(),
                         .was_dirty = upload_dirty};
+        if (uploads.size() >= MaxPendingUploads) {
+            uploads.erase(uploads.begin(), uploads.begin() + MaxPendingUploads / 2);
+        }
         uploads.push_back(info);
         upload_state.ProcessExec(regs.exec_upload.linear != 0);
         break;
@@ -589,6 +597,7 @@ void KeplerCompute::CallMultiMethod(Core::System& system, u32 method, const u32*
 }
 
 bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& qmd) {
+    uploads.clear();
     launch_description = {};
     launch_description.grid_dim_x.Assign(qmd[12]);
     launch_description.grid_dim_y.Assign(qmd[13] & 0xffff);
@@ -1142,7 +1151,8 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
         const char* env = std::getenv("EDEN_NX2_OOT_AA");
         return env != nullptr && env[0] == '0';
     }();
-    if (program_id != ProgramId || (!input_pass && !output_pass) || (!dlss && !copy_aa)) {
+    if (program_id != Common::GameIds::OcarinaOfTimeProgramId || (!input_pass && !output_pass) ||
+        (!dlss && !copy_aa)) {
         return false;
     }
     const auto& cbuf = launch_description.const_buffer_config[0];
@@ -1428,7 +1438,8 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                (cross_a > cross_b ? cross_a - cross_b : cross_b - cross_a) * 32 <= cross_a;
     };
     std::optional<Texture::TICEntry> input = image(0x90), output = image(0xa0);
-    const bool starfox_conversion = Settings::GetCurrentProgramID() == 0x0400E88025B1A000ULL &&
+    const bool starfox_conversion =
+        Settings::GetCurrentProgramID() == Common::GameIds::StarFoxProgramId &&
         input && output && input->format == Texture::TextureFormat::R16G16B16A16 &&
         output->format == Texture::TextureFormat::A2B10G10R10 &&
         input->Width() == 1600 && input->Height() == 900 &&
@@ -1918,8 +1929,7 @@ bool KeplerCompute::UpscaleFromConstBuffers() {
 // frame's latest depth-tested draw, into those images instead. Copying the accumulation image
 // into the output feeds the history back into itself and blows out to white.
 bool KeplerCompute::CopySceneForStarFoxCutsceneNetwork() {
-    constexpr u64 StarFoxProgramId = 0x0400E88025B1A000ULL;
-    if (Settings::GetCurrentProgramID() != StarFoxProgramId) {
+    if (Settings::GetCurrentProgramID() != Common::GameIds::StarFoxProgramId) {
         return false;
     }
     if (!(launch_description.const_buffer_enable_mask & 1)) {
