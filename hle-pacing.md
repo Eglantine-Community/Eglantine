@@ -224,3 +224,41 @@ active list, descriptor, mirror, and swapchain timings. The NVN timeline records
 when the CPU has a finished command-buffer batch and when Vulkan accepts it.
 The next comparison needs both times, a per-present CSV, and CPU scheduling
 events to determine whether the warm gap is recording, blocking, or scheduling.
+
+### Follow-up drive at 21.90 FPS
+
+The next 60-second capture contained 1,313 present intervals, with a 44.11 ms
+median, a 55.74 ms P95, and 160 gaps above 50 ms. The ETW and application cadence
+matched in 56 of 56 complete windows. With log coverage and no recorded pipeline
+build, 1,281 intervals still had a 44.11 ms median and 151 gaps above 50 ms.
+The log ended before the final 21 intervals. The drive logged the same renderer
+and core settings as the earlier 29.44 FPS drive. The two workloads differed,
+so the comparison cannot isolate a change caused by the build.
+
+Replay submit handling rose from 23.30 to 29.45 ms per present in the heartbeat
+windows. Indirect draws rose from about 247 to 519 per present, while mesh draws
+held near 85. Matched render packets were outstanding for 12.96 ms in a median
+frame, with 30.36 ms outside those intervals. In 1,298 of the 1,302 frames with
+no logged compile overlap, the longest gap ended at the same two-context
+transition on one submitting thread. The median longest gap was 21.38 ms.
+Guest sync waits accumulated 9.25 ms per present, with no timeouts and no
+speed-limiter delay in the logged windows. Replay time and guest waits can
+overlap. The capture did not enable frame stats or the NVN timeline, so it
+does not separate command recording, scheduling, and blocking inside the gap.
+
+Timed GPU work for BC stand-in uploads averaged 1.26 ms per present over 1,260
+presents in complete contiguous timing blocks. The earlier drive averaged
+0.29 ms over 1,140 measured presents. The latest trace's 121.71 ms frame with
+no logged compile had 85.34 ms of matched render packets outstanding. A cluster
+of large texture uploads completed inside that frame's interval. Packet lifetime
+includes queueing and overlap, so this identifies a streaming burst to profile
+without assigning its entire frame cost to texture processing.
+
+The loader read all 1,883 saved pipeline recipes in 2.39 seconds. None of the
+11 graphics keys from the previous drive's two largest compile clusters appeared
+as new compiles in this capture. The latest drive's 551.84 ms and 261.70 ms hitches
+overlapped 509.45 ms and 216.40 ms of logged pipeline creation. All ten graphics
+recipes from those two clusters were appended to the installed cache. The
+previous cache matched the byte prefix of the expanded file. Removing every
+logged compile overlap from the new capture projects 22.40 FPS and leaves 154
+gaps above 50 ms, so pipeline readiness primarily addresses the longest hitches.
