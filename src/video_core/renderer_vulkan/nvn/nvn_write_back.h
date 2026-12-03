@@ -15,6 +15,7 @@
 // per range, changed words straight into the imported guest buffer) follow the TotK recompilation's
 // write-back merge (vk_memory.c "write-back merge", MIT).
 
+#include <functional>
 #include <span>
 
 #include "common/common_types.h"
@@ -55,6 +56,8 @@ struct MergeRange {
     /// (MirrorLineGuard); false: the exact word merge.
     bool lines{false};
 };
+
+[[nodiscard]] bool BatchWriteBackRequested();
 
 /// MergeChangedWords on the GPU (host_shaders/nvn_wb_merge.comp): one dispatch per range (per 64
 /// MiB of it), each invocation one guest word. Whole words are stored when they changed; a partial
@@ -101,6 +104,21 @@ public:
     /// differ modulo 4 is not (logged), an empty one needs nothing.
     u64 Record(vk::CommandBuffer cmd, std::span<const MergeRange> ranges) const;
 
+    // Optional single dispatch for several disjoint, word-aligned ranges in the same imported
+    // destination. Sources must not alias the destination. A refusal records nothing;
+    // the legacy dispatches must still run.
+    struct BatchTable {
+        VkDescriptorBufferInfo binding;
+        u8* mapped;
+    };
+    using AllocateBatchTable = std::function<BatchTable(u64 bytes, u64 alignment)>;
+    bool InitBatch(const Device& device);
+    [[nodiscard]] bool BatchReady() const noexcept {
+        return static_cast<bool>(batch_pipeline);
+    }
+    bool RecordBatch(vk::CommandBuffer cmd, std::span<const MergeRange> ranges,
+                     const AllocateBatchTable& allocate) const;
+
 private:
     void RecordPart(vk::CommandBuffer cmd, const MergeRange& range, u64 begin, u64 end) const;
 
@@ -113,6 +131,13 @@ private:
     VkBuffer stats{VK_NULL_HANDLE};
     bool line_mode{false};
     u32 unit_words{8};
+
+    const vk::Device* batch_device{};
+    vk::DescriptorSetLayout batch_set_layout;
+    vk::PipelineLayout batch_layout;
+    vk::Pipeline batch_pipeline;
+    vk::Pipeline exact_batch_pipeline;
+    u64 max_batch_tiles{};
 };
 
 } // namespace Vulkan::Nvn

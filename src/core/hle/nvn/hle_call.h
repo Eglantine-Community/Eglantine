@@ -145,6 +145,10 @@ public:
     /// recorder state. Returns whether `ready()` became true.
     bool WaitUntil(const std::function<bool()>& ready, std::chrono::nanoseconds timeout,
                    std::source_location where = std::source_location::current());
+
+    /// Same sleep and timeout semantics, without waking on unrelated earlier GPU completions.
+    bool WaitForCompletion(u64 target, std::chrono::nanoseconds timeout,
+                           std::source_location where = std::source_location::current());
 };
 
 using Handler = void (*)(Call&);

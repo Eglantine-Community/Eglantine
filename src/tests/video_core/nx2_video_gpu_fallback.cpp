@@ -3,10 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -16,6 +19,7 @@
 #include "common/settings.h"
 #include "video_core/host1x/ffmpeg.h"
 #include "video_core/host1x/nx2_video_decoder.h"
+#include "video_core/host1x/syncpoint_manager.h"
 
 using Tegra::Host1x::Nx2Picture;
 using Tegra::Host1x::Nx2VideoDecoder;
@@ -511,4 +515,48 @@ TEST_CASE("Nx2 video decodes on the CPU even with GPU video decoding", "[nx2_vid
     const auto pts = decoder.Play(Packets(), Fault::None);
     CHECK(pts == all_frames);
     CHECK(decoder.formats == std::vector<int>(pts.size(), AV_PIX_FMT_YUV420P));
+}
+
+TEST_CASE("Nx2 video release fence waits for its published guest value", "[nx2_video][vdec-fence]") {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    constexpr u32 image_syncpoint = 1;
+    constexpr u32 unrelated_syncpoint = 2;
+    Tegra::Host1x::SyncpointManager manager;
+    std::atomic<u32> mirrored{};
+    manager.SetGuestMirror([&](u32 syncpoint, u32 value) {
+        if (syncpoint == image_syncpoint) {
+            mirrored.store(value, std::memory_order_relaxed);
+        }
+    });
+
+    // No wakeup is required when the fence was published before registration.
+    manager.IncrementGuest(image_syncpoint);
+    CHECK(manager.WaitGuestUntil(image_syncpoint, 1, Clock::now() - 1ms));
+    std::jthread unrelated{[&] {
+        manager.IncrementGuest(unrelated_syncpoint);
+        manager.IncrementGuest(image_syncpoint);
+    }};
+    const auto deadline = Clock::now() + 2ms;
+    CHECK_FALSE(manager.WaitGuestUntil(image_syncpoint, 3, deadline));
+    CHECK(Clock::now() >= deadline);
+    unrelated.join();
+
+    std::jthread release{[&] {
+        std::this_thread::sleep_for(2ms);
+        manager.IncrementGuest(image_syncpoint);
+    }};
+    REQUIRE(manager.WaitGuestUntil(image_syncpoint, 3, Clock::now() + 1s));
+    CHECK(mirrored.load(std::memory_order_relaxed) == 3);
+    release.join();
+
+    // A timed-out worker can exit before its fence eventually signals.
+    bool reached = true;
+    std::jthread worker{[&] {
+        reached = manager.WaitGuestUntil(image_syncpoint, 4, Clock::now() + 2ms);
+    }};
+    worker.join();
+    CHECK_FALSE(reached);
+    manager.IncrementGuest(image_syncpoint);
+    CHECK(manager.IsReadyGuest(image_syncpoint, 4));
 }

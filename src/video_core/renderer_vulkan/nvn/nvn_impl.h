@@ -55,6 +55,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
+#include "video_core/renderer_vulkan/nvn/nvn_retire_queue.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -738,10 +739,6 @@ struct SyncPoint {
     u32 queue{};
 };
 
-struct Retired {
-    u64 after_seq;
-    std::function<void()> release;
-};
 
 /// One range of the raw global memory table: guest (GPU) addresses [guest, guest + size) are the
 /// device addresses [device, device + size). Layout fixed by Shader::Profile::RAW_GLOBAL_TABLE_*.
@@ -902,6 +899,8 @@ struct Context::Impl {
         std::atomic<u64> vram_bindings_host{};      ///< ... kept in guest memory in an open pass
         std::atomic<u64> vram_write_ranges{};       ///< written ranges snapshotted and merged back
         std::atomic<u64> vram_write_bytes{};        ///< ... their bytes
+        std::atomic<u64> vram_write_back_batches{};
+        std::atomic<u64> vram_write_back_batched_ranges{};
         std::atomic<u64> vram_write_backs_plain{};  ///< ... merged by a plain copy (no merge shader)
         std::atomic<u64> vram_invalidate_all{};     ///< aborts invalidated every mirror
         std::atomic<u64> vram_mirrors_read_only{};  ///< mirrors made for vertex/index/uniform ranges
@@ -1339,7 +1338,7 @@ struct Context::Impl {
     u64 mkw_mapping_generation{};
     mutable u64 mkw_resolve_hits{};
     mutable u64 mkw_resolve_misses{};
-    std::vector<Retired> retired;
+    RetireQueue retired;
     /// Stand-ins whose format change waits for the next submission (Storage::pending_standin).
     std::vector<std::weak_ptr<Storage>> pending_standins;
     /// Storages of one pool, for overlap resolution.
@@ -1804,7 +1803,6 @@ struct Context::Impl {
             std::array<u64, 16> signal_values{};
             std::vector<VkSemaphore> wait_semaphores;
             std::vector<u64> wait_values;
-            std::vector<VkPipelineStageFlags> wait_stages;
             VkCommandBuffer cmd{VK_NULL_HANDLE};
             u32 signal_count{0};
             u64 flight_seq{0};
@@ -1820,6 +1818,9 @@ struct Context::Impl {
         };
         std::vector<Entry> entries;
         std::vector<Mark> marks;
+        std::vector<VkCommandBuffer> commands;
+        std::vector<VkSubmitInfo> infos;
+        std::vector<VkPipelineStageFlags> wait_stages;
         bool batching{false};
     } submit_batch;
     void FlushSubmitBatch();

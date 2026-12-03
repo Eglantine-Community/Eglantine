@@ -38,6 +38,7 @@
 #include "video_core/nvn/state_layouts.h"
 #include "common/settings.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/nvn/sink.h"
@@ -373,7 +374,7 @@ VC::Submission MakeSubmission(u64 seq, std::vector<u64> list, std::vector<u64> r
     VC::Submission submission{};
     submission.seq = seq;
     submission.queue = 0;
-    submission.lists.push_back(std::move(list));
+    submission.lists.emplace_back(std::move(list));
     submission.retained_serials = std::move(retained);
     return submission;
 }
@@ -1123,7 +1124,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     PushEnd(first);
     auto submission = MakeSubmission(1, std::move(first), {VERTEX_PROGRAM, 10, 11, 1, 2});
 
-    auto& next = submission.lists.emplace_back();
+    std::vector<u64> next;
     bind_target(next, 11);
     Push(next, VC::Op::ClearColor,
          VC::ClearColorPayload{.index = 0, .mask = 0xF, .is_integer = 1, .color = {0x1234}});
@@ -1136,6 +1137,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     readback.region = {0, 0, 0, 1, 1, 1};
     Push(next, VC::Op::CopyTextureToBuffer, readback);
     PushEnd(next);
+    submission.lists.emplace_back(std::move(next));
     context.Submit(std::move(submission));
     REQUIRE(context.Wait(1, 60s));
     CHECK(context.Stats().ops_failed == 0);
@@ -4902,6 +4904,279 @@ TEST_CASE("MKW split mirrors observe raw GPU stores before later descriptor read
     REQUIRE(context.Stats().ops_unsupported == 0);
 }
 
+TEST_CASE("NVN indexed indirect preserves mapped bounds and remaps", "[nvn][compute]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, POOL_CPU_CACHED, false);
+    rig.SetVertex(0, F32_ONE_64TH);
+    rig.SetVertex(1, F32_FIVE);
+
+    constexpr u64 physical_pool = 3;
+    constexpr u64 virtual_pool = 4;
+    constexpr u64 physical_va = 0x1600'0000;
+    constexpr u64 virtual_va = 0x1800'0000;
+    constexpr u64 page = 4096;
+    constexpr u64 args_offset = 0x1000;
+    constexpr u64 report_offset = 0x2000;
+    u8* const indices = rig.memory.Add(physical_va, 4 * page);
+    const u32 offscreen_index = 1;
+    std::memcpy(indices + 3 * page - sizeof(u32), &offscreen_index, sizeof(u32));
+    rig.context.CreatePool({.serial = physical_pool, .guest_address = physical_va,
+                            .size = 4 * page, .flags = POOL_CPU_CACHED});
+    rig.context.CreatePool({.serial = virtual_pool, .guest_address = virtual_va,
+                            .size = 2 * page, .flags = 0x200});
+    const std::array<u32, 5> args{1, 1, 0, 0, 0};
+    std::memcpy(rig.report + args_offset, args.data(), sizeof(args));
+
+    const auto draw = [&](u64 address) {
+        std::vector<u64> list;
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, 0, 0);
+        VertexMirrorRig::BindVertices(list);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::DrawIndexed,
+             VC::DrawIndexedPayload{.mode = 0, .index_type = 2, .count = 2 * sizeof(u32),
+                                    .index_address = address, .indirect = POOL_VA + args_offset,
+                                    .max_draws = 1});
+        Push(list, VC::Op::ReportCounter,
+             VC::ReportCounterPayload{.address = POOL_VA + report_offset,
+                                      .counter_type = SAMPLES_PASSED});
+        PushEnd(list);
+        rig.context.Submit(MakeSubmission(++rig.seq, std::move(list),
+                                          {1, 2, physical_pool, virtual_pool, PROGRAM_ATTRIBUTE}));
+        REQUIRE(rig.context.Wait(rig.seq, 60s));
+        return WordAt(rig.report, report_offset);
+    };
+    CHECK(draw(physical_va + 4 * page - sizeof(u32)) == 1);
+    rig.context.MapVirtual(virtual_pool, {{0, physical_pool, 0, 2 * page}});
+    CHECK(draw(virtual_va + page - sizeof(u32)) == 1);
+
+    const auto before_hole = rig.context.Stats();
+    rig.context.MapVirtual(virtual_pool, {{page, 0, 0, page}});
+    CHECK(draw(virtual_va + page - sizeof(u32)) == 0);
+    const auto after_hole = rig.context.Stats();
+    CHECK(after_hole.virtual_unresolved == before_hole.virtual_unresolved + 1);
+    CHECK(after_hole.indirect_draws == before_hole.indirect_draws);
+
+    rig.context.MapVirtual(virtual_pool, {{0, physical_pool, 2 * page, 2 * page}});
+    CHECK(draw(virtual_va + page - sizeof(u32)) == 0);
+    CHECK(rig.context.Stats().indirect_draws == after_hole.indirect_draws + 1);
+}
+
+TEST_CASE("MKW uniform mirrors recover a CPU write between passes of one submission",
+          "[nvn][compute][mirror][mkw-prefetch]") {
+    const auto graphics_path = Settings::values.graphics_path.GetValue();
+    const bool use_disk_cache = Settings::values.use_disk_shader_cache.GetValue();
+    Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
+    Settings::values.use_disk_shader_cache.SetValue(false);
+    SCOPE_EXIT {
+        Settings::values.graphics_path.SetValue(graphics_path);
+        Settings::values.use_disk_shader_cache.SetValue(use_disk_cache);
+    };
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("headless Vulkan unavailable");
+    }
+    VertexMirrorRig rig(*vulkan, false, true, 0, std::nullopt, POOL_CPU_CACHED, false);
+    rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
+    constexpr u64 uniform_offset = 0x5000;
+    constexpr u64 event_address = 0x1a00'0000;
+    constexpr u64 report_offset = 0x3800;
+    rig.memory.Add(event_address, 4_KiB);
+    rig.SetVertex(0, F32_ONE_64TH);
+    rig.CpuSetVertex(uniform_offset, F32_ONE_64TH);
+    const auto bind_uniform = [&](std::vector<u64>& list) {
+        VertexMirrorRig::BindUniform(list, uniform_offset, 256);
+    };
+    if (!rig.WarmUp(PROGRAM_UNIFORM, 1, 2, 2, bind_uniform)) {
+        SKIP("pool mirrors are unavailable on this device");
+    }
+    const auto before = rig.context.Stats();
+
+    std::vector<u64> list;
+    VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, uniform_offset, 256);
+    VertexMirrorRig::BindVertices(list);
+    const auto reset = [&] {
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    };
+    const auto point = [&] {
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    };
+    const auto report = [&](u64 offset) {
+        Push(list, VC::Op::ReportCounter,
+             VC::ReportCounterPayload{.address = POOL_VA + offset, .counter_type = SAMPLES_PASSED});
+    };
+    reset();
+    point();
+    report(report_offset);
+    Push(list, VC::Op::WaitEvent,
+         VC::WaitEventPayload{
+             .event_address = event_address, .mode = VC::EVENT_WAIT_EQUAL, .value = 1});
+    for (u64 pass = 1; pass <= 2; ++pass) {
+        reset();
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = PROGRAM_ATTRIBUTE, .stages = 1});
+        point(); // Begin the pass without reading the stale uniform's range.
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = PROGRAM_UNIFORM, .stages = 1});
+        bind_uniform(list);
+        point(); // The later CPU value must keep this point outside the clip volume.
+        report(report_offset + pass * 16);
+    }
+    PushEnd(list);
+    rig.context.Submit(
+        MakeSubmission(++rig.seq, std::move(list), {1, 2, PROGRAM_ATTRIBUTE, PROGRAM_UNIFORM}));
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (rig.context.Stats().event_waits_blocked == before.event_waits_blocked &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE(rig.context.Stats().event_waits_blocked == before.event_waits_blocked + 1);
+    rig.CpuSetVertex(uniform_offset, F32_FIVE);
+    rig.context.NotifyEventCpu(event_address, VC::EventCpuChange::Write, 1);
+    REQUIRE(rig.context.Wait(rig.seq, 5s));
+    CHECK(WordAt(rig.report, report_offset) == 1);
+    CHECK(WordAt(rig.report, report_offset + 16) == 1);
+    CHECK(WordAt(rig.report, report_offset + 32) == 1);
+    CHECK(rig.context.Stats().vram_copy_in_bytes == before.vram_copy_in_bytes + 4096);
+    CHECK(rig.context.Stats().waits_unsatisfied == before.waits_unsatisfied);
+    CHECK(rig.context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("MKW stationary replay checks trusted split index ranges", "[.][nvn-mkw-split-index]") {
+    const auto graphics_path = Settings::values.graphics_path.GetValue();
+    const bool use_disk_cache = Settings::values.use_disk_shader_cache.GetValue();
+    Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
+    Settings::values.use_disk_shader_cache.SetValue(false);
+    SCOPE_EXIT {
+        Settings::values.graphics_path.SetValue(graphics_path);
+        Settings::values.use_disk_shader_cache.SetValue(use_disk_cache);
+    };
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->IsExtExternalMemoryHostSupported()) {
+        SKIP("split host imports unavailable");
+    }
+    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, POOL_CPU_CACHED, false);
+    rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
+    rig.SetVertex(0, F32_ONE_64TH);
+    rig.SetVertex(1, F32_FIVE);
+
+    constexpr u64 index_pool = 3;
+    constexpr u64 index_va = 0x1800'0000;
+    constexpr u64 first_run = 64_KiB;
+    constexpr u64 second_run = 192_KiB;
+    constexpr u64 index_address = index_va + first_run - 4096;
+    constexpr u32 index_pages = 36;
+    constexpr u32 index_bytes = index_pages * 4096;
+    rig.memory.Add(index_va, first_run);
+    rig.memory.Add(index_va + first_run, second_run);
+    rig.context.CreatePool({.serial = index_pool,
+                            .guest_address = index_va,
+                            .size = first_run + second_run,
+                            .flags = POOL_CPU_CACHED});
+    constexpr u64 target_pool = 4;
+    rig.context.CreatePool(
+        {.serial = target_pool, .guest_address = 0x1900'0000, .size = 128_KiB, .flags = 1});
+    for (u64 target = 0; target != 2; ++target) {
+        rig.context.CreateTexture({.target = 1,
+                                   .format = 0x25,
+                                   .width = 64,
+                                   .height = 64,
+                                   .depth = 1,
+                                   .levels = 1,
+                                   .serial = 10 + target,
+                                   .pool_serial = target_pool,
+                                   .pool_offset = target * 64_KiB});
+    }
+    constexpr u64 args_offset = 0x1000;
+    constexpr u64 report_offset = 0x2000;
+    const std::array<u32, 5> args{1, 1, 0, 0, 0};
+    std::memcpy(rig.report + args_offset, args.data(), sizeof(args));
+
+    constexpr u32 submissions = 5;
+    constexpr u32 groups = 188;
+    constexpr u32 draws = 777;
+    constexpr u32 warmup = 12;
+    constexpr u32 samples = 120;
+    std::array<std::vector<u64>, submissions> lists;
+    for (u32 batch = 0; batch < submissions; ++batch) {
+        auto& list = lists[batch];
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, 0, 0);
+        VertexMirrorRig::BindVertices(list);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        for (u32 group = batch * groups / submissions; group < (batch + 1) * groups / submissions;
+             ++group) {
+            const VC::RenderTargetRef target{.texture = {.serial = 10 + group % 2}};
+            Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+                 {reinterpret_cast<const u8*>(&target), sizeof(target)});
+            const u32 count = (group + 1) * draws / groups - group * draws / groups;
+            for (u32 i = 0; i < count; ++i) {
+                Push(list, VC::Op::DrawIndexed,
+                     VC::DrawIndexedPayload{.mode = 0,
+                                            .index_type = 2,
+                                            .count = index_bytes,
+                                            .index_address = index_address,
+                                            .indirect = POOL_VA + args_offset,
+                                            .max_draws = 1});
+            }
+        }
+        Push(list, VC::Op::ReportCounter,
+             VC::ReportCounterPayload{.address = POOL_VA + report_offset + batch * 16,
+                                      .counter_type = SAMPLES_PASSED});
+        PushEnd(list);
+    }
+    const auto frame = [&](u32 expected) {
+        std::array<VC::Submission, submissions> work;
+        for (u32 batch = 0; batch < submissions; ++batch) {
+            work[batch] =
+                MakeSubmission(++rig.seq, lists[batch],
+                               {1, 2, index_pool, target_pool, 10, 11, PROGRAM_ATTRIBUTE});
+        }
+        const auto start = std::chrono::steady_clock::now();
+        for (auto& submission : work) {
+            rig.context.Submit(std::move(submission));
+        }
+        REQUIRE(rig.context.Wait(rig.seq, 20s));
+        const auto duration = std::chrono::steady_clock::now() - start;
+        u32 counted = 0;
+        for (u32 batch = 0; batch < submissions; ++batch) {
+            counted += WordAt(rig.report, report_offset + batch * 16);
+        }
+        REQUIRE(counted == expected);
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count();
+    };
+
+    frame(draws);
+    if (rig.context.Stats().pools_split_imported == 0) {
+        SKIP("device could not import split runs");
+    }
+    for (u32 i = 1; i < warmup; ++i) {
+        frame(draws);
+    }
+    const auto before = rig.context.Stats();
+    std::array<long long, samples> duration{};
+    for (auto& sample : duration) {
+        sample = frame(draws);
+    }
+    const auto after = rig.context.Stats();
+    REQUIRE(after.indirect_draws - before.indirect_draws == samples * draws);
+    REQUIRE(after.mirror_pages_trusted - before.mirror_pages_trusted ==
+            static_cast<u64>(samples) * draws * index_pages);
+    REQUIRE(after.mirror_pages_hashed == before.mirror_pages_hashed);
+
+    // A CPU store on an otherwise trusted page changes every submitted index and sample count.
+    const u32 index = 1;
+    rig.memory.CpuWrite(index_address, &index, sizeof(index));
+    frame(0);
+    REQUIRE(rig.context.Stats().mirror_pages_hashed > after.mirror_pages_hashed);
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    REQUIRE(rig.context.Stats().ops_unsupported == 0);
+    for (u32 i = 0; i < samples; ++i) {
+        std::printf("mkw_split_index_frame,%u,%lld\n", i, duration[i]);
+    }
+}
+
 TEST_CASE("NVN inline uniform: flushed inline update plus later partial update stays coherent",
           "[nvn][compute][inline]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -5842,7 +6117,22 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     const char* scanner_option = std::getenv("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
     const bool scanner = scanner_option && std::string_view{scanner_option} == "1";
     const char* stream_option = std::getenv("HLA64_TEST_TEXTURE_STREAM");
-    const bool stream_textures = stream_option && std::string_view{stream_option} == "1";
+    const char* mixed_option = std::getenv("MKW_TEST_MIXED");
+    const bool mixed = mixed_option && std::string_view{mixed_option} == "1";
+    const bool stream_textures = mixed || (stream_option && std::string_view{stream_option} == "1");
+    using FrameClock = std::chrono::steady_clock;
+    constexpr u32 frames = 64;
+    constexpr u32 startup = 8;
+    constexpr u32 inflight = 2;
+    std::array<FrameClock::time_point, frames> completed{};
+    std::array<FrameClock::duration, frames> cpu_times{}, queue_waits{};
+    std::array<u32, frames> stream_counts{};
+    std::array<u32, 16'384> traffic{};
+    for (size_t i = 0; i < traffic.size(); ++i) {
+        traffic[i] = static_cast<u32>(i) * 2654435761u;
+    }
+    u32 traffic_cursor = 1;
+    u64 stream_hash = 0;
     struct SavedDiskSetting {
         bool value = Settings::values.use_disk_shader_cache.GetValue();
         ~SavedDiskSetting() { Settings::values.use_disk_shader_cache.SetValue(value); }
@@ -5853,6 +6143,13 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     memory.Add(TEXTURE_POOL_VA, 1_MiB);
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
                                  {.early_submit = false});
+    if (mixed) {
+        context.SetCompletionCallback([&](u64 done) {
+            if (done >= 1 && done <= frames) {
+                completed[done - 1] = FrameClock::now();
+            }
+        });
+    }
     context.SetTitleId(Settings::MarioKartWorldProgramId);
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1,.guest_address = POOL_VA,.size = 128_KiB,
@@ -5897,9 +6194,13 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
             u8* bytes = memory.Add(stream_base_va + phase * stream_region_size, stream_region_size);
             for (u32 slot = 0; slot < stream_max_textures; ++slot) {
                 const u8 red = (phase + slot) % 2 == 0 ? 0x40 : 0xc0;
+                // Vary all color lanes in the mixed timing fixture to check changing content
+                // through both native ASTC and stand-in format sampling.
+                const u8 other_low = mixed ? red : 0x00;
+                const u8 other_high = mixed ? red : 0x80;
                 const std::array<u8, 16> block{
                     0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                    red, red, 0x00, 0x80, 0x00, 0x80, 0xff, 0xff,
+                    red, red, other_low, other_high, other_low, other_high, 0xff, 0xff,
                 };
                 for (u64 off = 0; off < stream_slot_size; off += block.size()) {
                     std::memcpy(bytes + slot * stream_slot_size + off, block.data(), block.size());
@@ -5916,10 +6217,10 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
 
     u64 seq = 0;
     std::set<u64> hashes;
-    using FrameClock = std::chrono::steady_clock;
     constexpr auto guest_work = std::chrono::milliseconds{30};
     constexpr auto target_period = std::chrono::microseconds{33'333};
     const char* cadence_path = std::getenv("HLA64_TEST_PACE_OUTPUT");
+    REQUIRE_FALSE((mixed && cadence_path));
     struct Sample {
         std::chrono::microseconds::rep interval_us{};
         std::chrono::microseconds::rep before_submit_us{};
@@ -5941,8 +6242,48 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     u64 previous_stream_pool = 0;
     u32 previous_stream_count = 0;
     u64 total_stream_textures = 0;
+    const auto stream_offset = [&](u32 frame, u32 slot) {
+        return stream_result_offset + (mixed ? (frame % inflight) * stream_max_textures *
+                                                   stream_result_stride
+                                             : 0) +
+               slot * stream_result_stride;
+    };
+    const auto verify_stream = [&](u32 frame) {
+        for (u32 slot = 0; slot < stream_counts[frame]; ++slot) {
+            const auto word = WordAt(data, stream_offset(frame, slot));
+            const float observed = std::bit_cast<float>(word);
+            const float expected = (frame + slot) % 2 == 0 ? 0.25f : 0.75f;
+            CAPTURE(frame, slot, observed);
+            CHECK(std::abs(observed - expected) < 0.05f);
+            if (mixed) {
+                stream_hash = std::rotl(stream_hash, 7) ^
+                              (u64{word} + u64{frame} * 1009 + u64{slot} * 313);
+            }
+        }
+    };
     constexpr std::array factors{1u,2u,5u,6u};
-    for (u32 i = 0; i < 64; ++i) {
+    for (u32 i = 0; i < frames; ++i) {
+        if (mixed) {
+            // Deterministic integer simulation with dependent state updates, not an idle sleep.
+            // The producer performs this work while up to two replay submissions are outstanding.
+            const auto cpu_begin = FrameClock::now();
+            for (u32 update = 0; update < 262'144; ++update) {
+                const size_t agent = traffic_cursor % traffic.size();
+                const size_t neighbor = (agent + (update & 63) + 1) % traffic.size();
+                traffic[agent] = std::rotl(traffic[agent] * 1664525u + traffic[neighbor], 5);
+                traffic_cursor ^= traffic[agent] + 1013904223u;
+            }
+            const auto cpu_end = FrameClock::now();
+            cpu_times[i] = cpu_end - cpu_begin;
+            if (i >= inflight) {
+                // The old frame's sampled results and backing guest address recur in this slot.
+                REQUIRE(context.Wait(i - inflight + 1, 20s));
+                queue_waits[i] = FrameClock::now() - cpu_end;
+                verify_stream(i - inflight);
+            }
+        }
+        const bool new_key = i >= startup && i % 8 == 3;
+        const u32 key = !mixed || i < startup ? i : (new_key ? 8 + i / 8 : i % 8);
         std::vector<u64> list;
         const VC::RenderTargetRef color{.texture = {.serial = 10}};
         Push(list,VC::Op::SetRenderTargets,VC::SetRenderTargetsPayload{1,0},
@@ -5954,11 +6295,11 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         state(VC::StateKind::Color,
               VC::ColorState::WithBlendEnabled(VC::ColorState::Defaults(),0,true));
         u64 blend=VC::BlendState::Defaults();
-        blend=VC::BlendState::WithSrcRgbFunc(blend,factors[i&3]);
-        blend=VC::BlendState::WithDstRgbFunc(blend,factors[(i>>2)&3]);
-        blend=VC::BlendState::WithSrcAlphaFunc(blend,factors[(i>>4)&3]);
+        blend=VC::BlendState::WithSrcRgbFunc(blend,factors[key & 3]);
+        blend=VC::BlendState::WithDstRgbFunc(blend,factors[(key >> 2) & 3]);
+        blend=VC::BlendState::WithSrcAlphaFunc(blend,factors[(key >> 4) & 3]);
         state(VC::StateKind::Blend,blend);
-        state(VC::StateKind::ChannelMask,0xfffffff0u | (1u+i%15));
+        state(VC::StateKind::ChannelMask,0xfffffff0u | (1u + key % 15));
         VC::ClearColorPayload clear{};
         clear.mask=0xf;
         clear.color[0]=0.25f;
@@ -5992,7 +6333,7 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         PushEnd(list);
         auto submission = MakeSubmission(++seq, std::move(list),
                                          {VERTEX_PROGRAM, fragment_id, 10, 1, 2});
-        submission.lists.insert(submission.lists.begin(), std::move(prefix));
+        submission.lists.emplace(submission.lists.begin(), std::move(prefix));
         u32 stream_count = 0;
         if (stream_textures) {
             if (previous_stream_pool != 0) {
@@ -6001,7 +6342,9 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
                 }
                 context.Destroy(previous_stream_pool);
             }
-            stream_count = i % 8 == 7 ? stream_max_textures : 8;
+            stream_count = mixed ? (i % 8 == 7 ? 12u : 2u)
+                                 : (i % 8 == 7 ? stream_max_textures : 8u);
+            stream_counts[i] = stream_count;
             total_stream_textures += stream_count;
             const u64 pool = 1000 + i * (stream_max_textures + 1);
             context.CreatePool({.serial = pool,
@@ -6016,7 +6359,7 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
                                                {pool, stream_program, stream_sampler});
             for (u32 slot = 0; slot < stream_count; ++slot) {
                 const u64 serial = pool + slot + 1;
-                const u64 offset = stream_result_offset + slot * stream_result_stride;
+                const u64 offset = stream_offset(i, slot);
                 context.CreateTexture({.target = 1,
                                        .format = 0x80, // RGBA_ASTC_8x8
                                        .width = stream_width,
@@ -6036,7 +6379,7 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
                 Push(streaming, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
             }
             PushEnd(streaming);
-            submission.lists.push_back(std::move(streaming));
+            submission.lists.emplace_back(std::move(streaming));
             submission.texture_pool_snapshot = VC::IdSnapshot{
                 std::make_shared<const std::vector<u64>>(std::move(texture_ids))};
             submission.sampler_pool_snapshot = VC::IdSnapshot{
@@ -6049,18 +6392,15 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         const auto before_submit = FrameClock::now();
         context.Submit(std::move(submission));
         const auto after_submit = FrameClock::now();
-        REQUIRE(context.Wait(seq,5s));
-        const auto after_wait = FrameClock::now();
-        for (u32 slot = 0; slot < stream_count; ++slot) {
-            const u64 offset = stream_result_offset + slot * stream_result_stride;
-            const float observed = std::bit_cast<float>(WordAt(data, offset));
-            const float expected = (i + slot) % 2 == 0 ? 0.25f : 0.75f;
-            CAPTURE(i, slot, observed);
-            CHECK(std::abs(observed - expected) < 0.05f);
+        auto after_wait = after_submit;
+        if (!mixed) {
+            REQUIRE(context.Wait(seq, 5s));
+            after_wait = FrameClock::now();
+            verify_stream(i);
+            const auto hash = Common::CityHash64(reinterpret_cast<const char*>(data + i * 1024), 1024);
+            hashes.insert(hash);
+            std::printf("hla64_render,%u,%016llx\n", i, static_cast<unsigned long long>(hash));
         }
-        const auto hash=Common::CityHash64(reinterpret_cast<const char*>(data+i*1024),1024);
-        hashes.insert(hash);
-        std::printf("hla64_render,%u,%016llx\n",i,static_cast<unsigned long long>(hash));
         if (cadence_path) {
             std::this_thread::sleep_until(previous_frame + target_period);
             const auto now = FrameClock::now();
@@ -6077,6 +6417,34 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
             previous_upload_ns = upload_ns;
             previous_frame = now;
         }
+    }
+    if (mixed) {
+        REQUIRE(context.Wait(seq, 20s));
+        context.SetCompletionCallback({});
+        for (u32 i = frames - inflight; i < frames; ++i) {
+            verify_stream(i);
+        }
+        for (u32 i = 0; i < frames; ++i) {
+            const auto hash = Common::CityHash64(reinterpret_cast<const char*>(data + i * 1024), 1024);
+            hashes.insert(hash);
+        }
+        const auto ns = [](FrameClock::duration duration) {
+            return static_cast<long long>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count());
+        };
+        for (u32 i = startup; i < frames; ++i) {
+            REQUIRE(completed[i] > completed[i - 1]);
+            std::printf("mkw_mixed_frame,%u,%lld,%lld,%lld,%u,%u\n", i,
+                        ns(completed[i] - completed[i - 1]), ns(cpu_times[i]), ns(queue_waits[i]),
+                        stream_counts[i], i % 8 == 3 ? 1u : 0u);
+        }
+        const auto pixels = Common::CityHash64(reinterpret_cast<const char*>(data), frames * 1024);
+        const auto guest = Common::CityHash64(reinterpret_cast<const char*>(traffic.data()),
+                                              sizeof(traffic));
+        std::printf("mkw_mixed_work,%016llx,%016llx,%016llx,%u\n",
+                    static_cast<unsigned long long>(pixels),
+                    static_cast<unsigned long long>(stream_hash),
+                    static_cast<unsigned long long>(guest), traffic_cursor);
     }
     CHECK(context.Stats().ops_failed==0);
     CHECK(context.Stats().ops_unsupported==0);
@@ -6108,7 +6476,7 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         REQUIRE(file.good());
     }
     const std::string expected =
-                                           "pipelines graphics 64 compute";
+        mixed ? "pipelines graphics 15 compute" : "pipelines graphics 64 compute";
     const std::string summary = context.DescribeMemory();
     INFO(summary);
     CHECK(summary.find(expected) != std::string::npos);
@@ -6117,16 +6485,25 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     }
 }
 
-TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
+TEST_CASE("NVN warm indirect workloads from MKW throughput phases",
           "[.][nvn-mkw-throughput]") {
     const char* profile = std::getenv("MKW_TEST_THROUGHPUT_PROFILE");
     REQUIRE(profile);
     const std::string_view phase{profile};
-    REQUIRE((phase == "heavy" || phase == "light"));
-    const bool heavy = phase == "heavy";
-    const u32 passes = heavy ? 186 : 59;
-    const u32 indirect_draws = heavy ? 679 : 31;
-    const u64 transfer_bytes = heavy ? 21'695'040 : 5'997'856;
+    REQUIRE((phase == "heavy" || phase == "light" || phase == "standing"));
+    const bool heavy = phase != "light";
+    const bool standing = phase == "standing";
+    const char* memo_option = std::getenv("MKW_TEST_MEMO_VARIANTS");
+    char* memo_end{};
+    const unsigned long memo_count = memo_option ? std::strtoul(memo_option, &memo_end, 10) : 0;
+    REQUIRE((!memo_option || (memo_end != memo_option && *memo_end == '\0' && memo_count <= 64)));
+    const u32 memo_variants = static_cast<u32>(memo_count);
+    const char* const wb_setting = std::getenv("MKW_TEST_REAL_WRITEBACK");
+    const bool writeback = wb_setting && std::string_view{wb_setting} == "1";
+    REQUIRE_FALSE((writeback && !heavy));
+    const u32 passes = standing ? 187 : heavy ? 186 : 59;
+    const u32 indirect_draws = standing ? 776 : heavy ? 679 : 31;
+    const u64 transfer_bytes = standing ? 21'913'600 : heavy ? 21'695'040 : 5'997'856;
     constexpr u32 submissions_per_frame = 5;
     constexpr u32 startup_frames = 8;
     constexpr u32 timed_frames = 120;
@@ -6145,6 +6522,15 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
     memory.Add(TEXTURE_POOL_VA, 1_MiB);
     constexpr u64 copy_va = 0x2000'0000;
     constexpr u64 copy_half = 24_MiB;
+    constexpr u64 wb_va = 0x3000'0000;
+    const u64 wb_cell = standing ? 112_KiB : 80_KiB;
+    const u64 wb_cell_used = standing ? 107_KiB : 76_KiB;
+    const u32 wb_count = standing ? 40 : 55;
+    const u64 wb_size = wb_cell * wb_count * submissions_per_frame;
+    u8* const wb_data = writeback ? memory.Add(wb_va, wb_size) : nullptr;
+    if (wb_data) {
+        std::memset(wb_data, 0x97, wb_size);
+    }
     constexpr u64 draw_va = POOL_VA + 4096;
     constexpr u64 result_va = POOL_VA + 8192;
     constexpr u64 copied_marker_va = POOL_VA + 12_KiB;
@@ -6152,13 +6538,27 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
     const std::array<u32, 4> draw_args{1, 1, 0, 0};
     std::memcpy(bytes + (draw_va - POOL_VA), draw_args.data(), sizeof(draw_args));
     std::memcpy(bytes, &marker, sizeof(marker));
-    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    Vulkan::Nvn::ContextOptions options{};
+    if (writeback) {
+        options.pool_mirror = 1;
+        // Avoid splitting the measurement in the middle of a simulated cluster.
+        options.early_submit = false;
+    }
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
     context.SetTitleId(Settings::MarioKartWorldProgramId);
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 128_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB, .flags = 1});
     context.CreatePool({.serial = 3, .guest_address = copy_va, .size = copy_half * 2, .flags = 1});
+    if (writeback) {
+        context.CreatePool({.serial = 4, .guest_address = wb_va, .size = wb_size,
+                            .flags = POOL_CPU_CACHED});
+        context.CreateProgram(MakeProgram(PROGRAM, FillProgramBase(0x20, 100),
+                                          {.uniform = 1, .storage = 1}));
+        context.CreateProgram(MakeProgram(PROGRAM_2, FillProgramBase(0x20, 200),
+                                          {.uniform = 1, .storage = 1}));
+    }
     for (u32 target = 0; target < 2; ++target) {
         context.CreateTexture({.target = 1, .format = 0x25, .width = 256, .height = 144,
                                .depth = 1, .levels = 1, .serial = 10 + target, .pool_serial = 2,
@@ -6192,6 +6592,7 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
     // These lists intentionally keep simple Vulkan shaders. They exercise the same number of
     // indirect draws and pass groups and approximate the observed byte volume with buffer copies.
     std::array<std::vector<u64>, submissions_per_frame> lists;
+    std::array<std::array<std::vector<u64>, submissions_per_frame>, 2> writeback_lists;
     for (u32 batch = 0; batch < submissions_per_frame; ++batch) {
         auto& list = lists[batch];
         Push(list, VC::Op::BindProgram, VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM,
@@ -6204,6 +6605,11 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
         Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
         const u32 end = (batch + 1) * passes / submissions_per_frame;
         for (u32 group = batch * passes / submissions_per_frame; group < end; ++group) {
+            if (memo_variants != 0) {
+                // Keep sample zero enabled in every variant of this single-sample draw.
+                Push(list, VC::Op::SetSampleMask,
+                     VC::U32Payload{.value = 0xFFFFFFFFu - 2u * (group % memo_variants)});
+            }
             const VC::RenderTargetRef color{.texture = {.serial = 10 + group % 2}};
             Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
                  {reinterpret_cast<const u8*>(&color), sizeof(color)});
@@ -6224,8 +6630,12 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
         const u64 copy_size = batch + 1 == submissions_per_frame
                                   ? transfer_bytes - copy_start
                                   : transfer_bytes / submissions_per_frame / 4 * 4;
-        Push(list, VC::Op::CopyBufferToBuffer, VC::CopyBufferToBufferPayload{
-            .src = copy_va + copy_start, .dst = copy_va + copy_half + copy_start, .size = copy_size});
+        if (!writeback || batch == 0) {
+            // Real write-back replaces the bulk traffic stand-in; keep a word as a transfer check.
+            Push(list, VC::Op::CopyBufferToBuffer, VC::CopyBufferToBufferPayload{
+                .src = copy_va + copy_start, .dst = copy_va + copy_half + copy_start,
+                .size = writeback ? sizeof(marker) : copy_size});
+        }
         if (batch + 1 == submissions_per_frame) {
             VC::CopyBufferTexturePayload copy{};
             copy.buffer = result_va;
@@ -6235,6 +6645,17 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
             Push(list, VC::Op::CopyBufferToBuffer, VC::CopyBufferToBufferPayload{
                 .src = copy_va + copy_half, .dst = copied_marker_va, .size = sizeof(marker)});
         }
+        if (writeback) {
+            for (size_t list_phase = 0; list_phase < writeback_lists.size(); ++list_phase) {
+                auto& wb = writeback_lists[list_phase][batch];
+                wb = list;
+                for (u64 index = 0; index < wb_count; ++index) {
+                    Dispatch(wb, list_phase == 0 ? PROGRAM : PROGRAM_2,
+                             wb_va + (batch * wb_count + index) * wb_cell, wb_cell_used, 32);
+                }
+                PushEnd(wb);
+            }
+        }
         PushEnd(list);
     }
 
@@ -6242,12 +6663,26 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
     std::array<Clock::duration, timed_frames> duration{};
     for (u32 frame = 0; frame < startup_frames + timed_frames; ++frame) {
         const auto start = Clock::now();
-        for (const auto& list : lists) {
-            context.Submit(MakeSubmission(++seq, list, {1, 2, 3, 10, 11, VERTEX_PROGRAM, fragment_id}));
+        if (writeback) {
+            for (const auto& list : writeback_lists[frame % 2]) {
+                context.Submit(MakeSubmission(++seq, list,
+                    {1, 2, 3, 4, 10, 11, VERTEX_PROGRAM, fragment_id, PROGRAM, PROGRAM_2}));
+            }
+        } else {
+            for (const auto& list : lists) {
+                context.Submit(MakeSubmission(++seq, list,
+                                              {1, 2, 3, 10, 11, VERTEX_PROGRAM, fragment_id}));
+            }
         }
         REQUIRE(context.Wait(seq, 20s));
+        const auto done = Clock::now();
+        if (writeback) {
+            const u64 probe = frame % (wb_count * submissions_per_frame) * wb_cell;
+            REQUIRE(WordAt(wb_data, probe) == (frame % 2 == 0 ? 100 : 200));
+            REQUIRE(WordAt(wb_data, probe + 32 * 4) == 0x97979797u);
+        }
         if (frame >= startup_frames) {
-            duration[frame - startup_frames] = Clock::now() - start;
+            duration[frame - startup_frames] = done - start;
         }
     }
     REQUIRE(WordAt(bytes, copied_marker_va - POOL_VA) == marker);
@@ -6258,6 +6693,34 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
     });
     REQUIRE(breaks != counters.end());
     const auto stats = context.Stats();
+    if (writeback) {
+        REQUIRE(stats.pools_imported != 0);
+        REQUIRE(stats.vram_write_ranges == (startup_frames + timed_frames) * wb_count *
+                                               submissions_per_frame);
+        std::vector<u8> expected(wb_size, 0x97);
+        for (u64 cell = 0; cell < wb_count * submissions_per_frame; ++cell) {
+            for (u32 word = 0; word < 32; ++word) {
+                const u32 value = 200 + word;
+                std::memcpy(expected.data() + cell * wb_cell + word * 4, &value, 4);
+            }
+        }
+        REQUIRE(std::memcmp(expected.data(), wb_data, wb_size) == 0);
+        const auto batched = StatRow(context, "write-back batched ranges");
+        const auto dispatches = StatRow(context, "write-back batch dispatches");
+        const char* enabled = std::getenv("EDEN_NX2_NVN_BATCH_WRITEBACK");
+        if (enabled && std::string_view{enabled} == "1") {
+            REQUIRE(batched == stats.vram_write_ranges);
+            REQUIRE(dispatches == (startup_frames + timed_frames) * submissions_per_frame);
+        } else {
+            REQUIRE(batched == 0);
+            REQUIRE(dispatches == 0);
+        }
+        std::printf("mkw_throughput_writeback,%llu,%llu,%llu,%llu\n",
+                    static_cast<unsigned long long>(stats.vram_write_ranges),
+                    static_cast<unsigned long long>(batched),
+                    static_cast<unsigned long long>(dispatches),
+                    static_cast<unsigned long long>(wb_cell_used * wb_count * submissions_per_frame));
+    }
     REQUIRE(stats.ops_failed == 0);
     REQUIRE(stats.ops_unsupported == 0);
     REQUIRE(stats.indirect_draws == indirect_draws * (startup_frames + timed_frames));
@@ -6265,9 +6728,14 @@ TEST_CASE("NVN warm indirect workloads from two MKW throughput phases",
     CHECK(std::ranges::any_of(target, [](u8 byte) { return byte == 0xbf; }));
     const auto pixels = Common::CityHash64(reinterpret_cast<const char*>(target.data()), target.size());
     std::printf("mkw_throughput_work,%s,%u,%u,%llu,%llu,%016llx\n", profile, passes,
-                indirect_draws, static_cast<unsigned long long>(transfer_bytes),
+                indirect_draws,
+                static_cast<unsigned long long>(writeback ? sizeof(marker) : transfer_bytes),
                 static_cast<unsigned long long>(breaks->count),
                 static_cast<unsigned long long>(pixels));
+    if (memo_variants != 0) {
+        std::printf("mkw_throughput_memo,%u,%llu\n", memo_variants,
+                    static_cast<unsigned long long>(stats.pipeline_state_reuses));
+    }
     for (u32 index = 0; index < timed_frames; ++index) {
         const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(duration[index]);
         std::printf("mkw_throughput_frame,%u,%lld\n", index, static_cast<long long>(ns.count()));

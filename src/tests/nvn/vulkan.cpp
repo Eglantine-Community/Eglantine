@@ -36,6 +36,7 @@
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
+#include "video_core/renderer_vulkan/nvn/nvn_retire_queue.h"
 #include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -197,7 +198,7 @@ VC::Submission MakeSubmission(u64 seq, u32 queue, std::vector<u64> list,
     VC::Submission submission{};
     submission.seq = seq;
     submission.queue = queue;
-    submission.lists.push_back(std::move(list));
+    submission.lists.emplace_back(std::move(list));
     submission.retained_serials = std::move(retained);
     return submission;
 }
@@ -357,7 +358,8 @@ void RunClearAndCopy(HeadlessVulkan& vulkan, bool allow_import, const char* labe
 
 /// Buffer to buffer copy on queue 0, then a second copy on queue 1 that waits for queue 0's fence.
 /// With `consumer_first` queue 1's submission reaches the sink before the fence is submitted.
-void RunCrossQueueCopy(HeadlessVulkan& vulkan, bool allow_import, bool consumer_first) {
+void RunCrossQueueCopy(HeadlessVulkan& vulkan, bool allow_import, bool consumer_first,
+                       bool indexed) {
     constexpr u64 POOL = 1;
     constexpr u64 POOL_VA = 0x3000'0000;
     constexpr u64 SYNC = 100;
@@ -392,12 +394,18 @@ void RunCrossQueueCopy(HeadlessVulkan& vulkan, bool allow_import, bool consumer_
          VC::CopyBufferToBufferPayload{.src = POOL_VA + 4096, .dst = POOL_VA + 8192, .size = BYTES});
     PushEnd(consumer);
 
+    auto before = MakeSubmission(consumer_first ? 2 : 1, 0, std::move(producer), {SYNC});
+    auto after = MakeSubmission(consumer_first ? 1 : 2, 1, std::move(consumer), {SYNC});
+    if (indexed) {
+        before.external_sync_waits.emplace();
+        after.external_sync_waits = std::vector<u64>{SYNC};
+    }
     if (consumer_first) {
-        context.Submit(MakeSubmission(1, 1, std::move(consumer), {SYNC}));
-        context.Submit(MakeSubmission(2, 0, std::move(producer), {SYNC}));
+        context.Submit(std::move(after));
+        context.Submit(std::move(before));
     } else {
-        context.Submit(MakeSubmission(1, 0, std::move(producer), {SYNC}));
-        context.Submit(MakeSubmission(2, 1, std::move(consumer), {SYNC}));
+        context.Submit(std::move(before));
+        context.Submit(std::move(after));
     }
     REQUIRE(context.Wait(2, 20s));
 
@@ -563,18 +571,20 @@ TEST_CASE("NVN idle GPU can retire a ready batch while later replay is blocked",
     constexpr u32 payload = 0xaabb'ccdd;
     const char* idle_batch = std::getenv("EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH");
     const bool flush_ready = idle_batch && std::string_view{idle_batch} == "1";
+    const bool delayed_retirement = GENERATE(false, true);
     const bool previous_disk_cache = Settings::values.use_disk_shader_cache.GetValue();
     Settings::values.use_disk_shader_cache.SetValue(false);
     SCOPE_EXIT {
         Settings::values.use_disk_shader_cache.SetValue(previous_disk_cache);
     };
     {
-        CAPTURE(flush_ready);
+        CAPTURE(flush_ready, delayed_retirement);
         FakeMemory memory;
         u8* const data = memory.Add(pool_va, 64_KiB);
         memory.Add(event_va, 4_KiB);
         std::array<std::promise<void>, 2> arrived;
-        std::array<std::atomic_bool, 2> opened{};
+        std::array<std::atomic_bool, 3> opened{};
+        std::promise<void> retire_wait;
         const auto open = [&](size_t index) {
             opened[index] = true;
             opened[index].notify_all();
@@ -589,10 +599,19 @@ TEST_CASE("NVN idle GPU can retire a ready batch while later replay is blocked",
         std::atomic<u32> submits{};
         Vulkan::Nvn::Context context(
             *vulkan->device, vulkan->submit_mutex, nullptr,
-            {.early_submit = false, .on_queue_submit = [&] { ++submits; }});
+            {.early_submit = false,
+             .reject_completion_wait = [&](u64 seq) {
+                 if (delayed_retirement && seq == 2 && !opened[2].load()) {
+                     retire_wait.set_value();
+                     opened[2].wait(false);
+                 }
+                 return false;
+             },
+             .on_queue_submit = [&] { ++submits; }});
         SCOPE_EXIT {
             open(0);
             open(1);
+            open(2);
         };
         context.SetGuestMemory(&memory);
         context.SetTitleId(Settings::MarioKartWorldProgramId);
@@ -603,6 +622,30 @@ TEST_CASE("NVN idle GPU can retire a ready batch while later replay is blocked",
         PushEnd(warmup);
         context.Submit(MakeSubmission(1, 0, std::move(warmup), {1}));
         REQUIRE(context.Wait(1, 5s));
+        if (delayed_retirement) {
+            std::vector<u64> marker;
+            PushFill(marker, pool_va + 512, 2);
+            PushEnd(marker);
+            context.Submit(MakeSubmission(2, 0, std::move(marker), {1}));
+            REQUIRE(retire_wait.get_future().wait_for(2s) == std::future_status::ready);
+            auto physical = vulkan->device->GetLogical().CreateFence(
+                {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
+            const VkSubmitInfo drain{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            {
+                std::scoped_lock lock{vulkan->submit_mutex};
+                REQUIRE(vulkan->device->GetGraphicsQueue().Submit(drain, *physical) == VK_SUCCESS);
+            }
+            // Same VkQueue: it already passed the renderer's timeline point; CPU retirement
+            // for the marker is still held before vkWaitSemaphores.
+            const VkResult gpu_done = physical.Wait(2'000'000'000);
+            if (gpu_done == VK_TIMEOUT) {
+                // Keep the fence alive if the slow host missed the test's deadline.
+                static_cast<void>(physical.Wait());
+            }
+            REQUIRE(gpu_done == VK_SUCCESS);
+            REQUIRE_FALSE(context.Wait(2, 0ms));
+        }
+        const u64 first_seq = delayed_retirement ? 3 : 2;
         const u32 warm_submits = submits.load();
 
         std::vector<u64> first;
@@ -615,19 +658,25 @@ TEST_CASE("NVN idle GPU can retire a ready batch while later replay is blocked",
         PushWaitEvent(second, event_va + 8, VC::EVENT_WAIT_EQUAL, 7);
         PushCopy(second, pool_va, pool_va + 256);
         PushEnd(second);
-        context.Submit(MakeSubmission(2, 0, std::move(first), {1}));
+        context.Submit(MakeSubmission(first_seq, 0, std::move(first), {1}));
         REQUIRE(arrived[0].get_future().wait_for(2s) == std::future_status::ready);
-        context.Submit(MakeSubmission(3, 1, std::move(second), {1}));
+        context.Submit(MakeSubmission(first_seq + 1, 1, std::move(second), {1}));
         open(0);
         REQUIRE(arrived[1].get_future().wait_for(2s) == std::future_status::ready);
         const auto start = std::chrono::steady_clock::now();
-        const bool retired = context.Wait(2, 50ms);
+        const bool submitted_while_blocked = submits.load() != warm_submits;
+        if (delayed_retirement) {
+            CHECK_FALSE(context.Wait(2, 0ms));
+        }
+        CHECK(submitted_while_blocked == flush_ready);
+        open(2);
+        const bool retired = context.Wait(first_seq, 50ms);
         const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(
                                    std::chrono::steady_clock::now() - start).count();
         CHECK(retired == flush_ready);
-        CHECK_FALSE(context.Wait(3, 0ms));
+        CHECK_FALSE(context.Wait(first_seq + 1, 0ms));
         open(1);
-        REQUIRE(context.Wait(3, 5s));
+        REQUIRE(context.Wait(first_seq + 1, 5s));
         CHECK(Filled(data, payload));
         CHECK(Filled(data + 256, payload));
         CHECK(context.Stats().ops_failed == 0);
@@ -973,19 +1022,61 @@ TEST_CASE("NVN Vulkan: clear a texture and copy it to a buffer", "[nvn]") {
     }
 }
 
+TEST_CASE("NVN retirement skips future entries and preserves ready callback order",
+          "[nvn][nvn-vulkan-retirement]") {
+    Vulkan::Nvn::RetireQueue queue;
+    std::vector<u64> order;
+    const auto append = [&](u64 count, u64 after) {
+        queue.push_back({after, [&, count] { order.push_back(count); }});
+    };
+    append(1, 12);
+    append(2, 8);
+    append(3, 9);
+    append(4, 5);
+    queue.ReleaseCompleted(4);
+    CHECK(order.empty());
+    queue.ReleaseCompleted(9);
+    CHECK(order == std::vector<u64>{2, 3, 4});
+    append(5, 2); // A new already-completed entry invalidates the previous earliest token.
+    queue.ReleaseCompleted(9);
+    CHECK(order == std::vector<u64>{2, 3, 4, 5});
+    queue.ReleaseCompleted(12);
+    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1});
+    CHECK(queue.empty());
+    append(6, 12);
+    queue.clear();
+    append(7, 12);
+    queue.ReleaseCompleted(12);
+    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7});
+
+    append(8, 1000);
+    queue.push_back({1, [&] {
+        order.push_back(9);
+        append(10, 0); // Enqueue from a release callback after the pending list is compacted.
+    }});
+    append(11, 2);
+    queue.ReleaseCompleted(900);
+    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7, 9, 11});
+    queue.ReleaseCompleted(900);
+    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7, 9, 11, 10});
+    queue.ReleaseCompleted(9000);
+    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7, 9, 11, 10, 8});
+    CHECK(queue.empty());
+}
+
 TEST_CASE("NVN Vulkan: buffer copy, second queue waits for the first queue's fence", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
     SECTION("producer submitted first") {
-        RunCrossQueueCopy(*vulkan, true, false);
+        RunCrossQueueCopy(*vulkan, true, false, GENERATE(false, true));
     }
     SECTION("consumer submitted first, held back until the fence exists") {
-        RunCrossQueueCopy(*vulkan, true, true);
+        RunCrossQueueCopy(*vulkan, true, true, GENERATE(false, true));
     }
     SECTION("mirror pools") {
-        RunCrossQueueCopy(*vulkan, false, true);
+        RunCrossQueueCopy(*vulkan, false, true, GENERATE(false, true));
     }
 }
 

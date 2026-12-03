@@ -104,7 +104,8 @@ bool DrawContext::OpKeepsPass(VC::Op op) noexcept {
 DrawContext::DrawContext(Context::Impl& impl_, u32 queue_)
     : impl{impl_}, resources{*impl_.draw_resources}, queue{queue_},
       costsplit{impl_.costsplit.get()} {
-    pipeline_memo.resize(1024);
+    pipeline_memo.resize(PIPELINE_MEMO_PRIMARY_SLOTS);
+    pipeline_memo_overflow.resize(256);
     std::memset(&fixed, 0, sizeof(fixed));
     fixed.blend.fill(VC::BlendState::Defaults());
     fixed.color = VC::ColorState::Defaults();
@@ -146,7 +147,7 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
     vertex_input_set = false;
     inline_updates.clear();
     pending_clears.Reset();
-    shadows.clear();
+    ClearShadows();
     staged_vertex.clear();
     stage_covered_end = nullptr;
     extra_uses.clear();
@@ -171,7 +172,7 @@ void DrawContext::EndSubmission() {
     pass_open = false;
     inline_updates.clear();
     pending_clears.Reset();
-    shadows.clear();
+    ClearShadows();
     staged_vertex.clear();
     stage_covered_end = nullptr;
     extra_uses.clear();
@@ -196,7 +197,7 @@ void DrawContext::OnSegmentBegin(bool keep_shadows) {
     vertex_dirty = true;
     dynamic_dirty = ~0u;
     if (!keep_shadows) {
-        shadows.clear();
+        ClearShadows();
     }
     staged_vertex.clear();
     stage_covered_end = nullptr;
@@ -2377,22 +2378,30 @@ bool DrawContext::QueriesValidFor(const GraphicsPipeline& candidate,
     return true;
 }
 
+void DrawContext::ResetPipelineMemos(u64 generation) {
+    pipeline.reset();
+    for (PipelineMemo& memo : pipeline_memo) {
+        memo.pipeline.reset();
+    }
+    for (PipelineMemo& memo : pipeline_memo_overflow) {
+        memo.pipeline.reset();
+    }
+    pipeline_memo_displaced.reset();
+    query_cache = {};
+    pipeline_dirty = true;
+    bound_pipeline = VK_NULL_HANDLE;
+    bound_state.Reset();
+    last_kept = nullptr;
+    compute_memo = {};
+    last_compute_kept = nullptr;
+    shader_generation = generation;
+}
+
 std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 element_count,
     bool& awaiting_async, const PipelineLookahead* lookahead) {
     const u64 generation = resources.Cache().ShaderGeneration();
     if (!lookahead && shader_generation != generation) {
-        pipeline.reset();
-        for (PipelineMemo& memo : pipeline_memo) {
-            memo.pipeline.reset();
-        }
-        query_cache = {};
-        pipeline_dirty = true;
-        bound_pipeline = VK_NULL_HANDLE;
-        bound_state.Reset();
-        last_kept = nullptr;
-        compute_memo = {};
-        last_compute_kept = nullptr;
-        shader_generation = generation;
+        ResetPipelineMemos(generation);
     }
     const DrawOracle oracle{*this};
     const u64 sub_seq = submission != nullptr ? submission->seq : ~u64{0};
@@ -2450,34 +2459,53 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
         programs[stage] = ((stage_mask >> stage) & 1) != 0 ? stages[stage].program_serial : 0;
     }
-    u64 memo_hash = programs[0] ^ (programs[1] * 0x9e3779b97f4a7c15ULL);
-    memo_hash ^= programs[2] * 0xbf58476d1ce4e5b9ULL;
-    memo_hash ^= programs[STAGE_TASK] * 0x517cc1b727220a95ULL;
-    memo_hash ^= programs[7] * 0x94d049bb133111ebULL;
-    memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.color[0])) |
-                  (static_cast<u64>(static_cast<u32>(targets.color[1])) << 32)) *
-                 0xd6e8feb86659fd93ULL;
-    memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.depth)) |
-                  (static_cast<u64>(targets.samples) << 32)) *
-                 0xa0761d6478bd642fULL;
-    memo_hash ^= (static_cast<u64>(input.topology) | (static_cast<u64>(input.polygon) << 32)) *
-                 0xe7037ed1a0b428dbULL;
-    memo_hash ^= (static_cast<u64>(input.color) | (static_cast<u64>(input.depth_stencil) << 32)) *
-                 0x8ebc6af09c88c6e3ULL;
-    memo_hash *= 0x9e3779b97f4a7c15ULL;
-    const size_t memo_slot = static_cast<size_t>(memo_hash >> 54);
+    // Preserve the cheap direct-hit path. Exact fixed-state variants that share its
+    // index spill into a small hash table, rather than evicting each other every draw.
+    const auto overflow_slot = [this](const auto& serials, const RenderPassKey& pass,
+                                      const GraphicsFixedState& state) -> PipelineMemo& {
+        u64 hash = Common::CityHash64(reinterpret_cast<const char*>(serials.data()),
+                                      sizeof(serials));
+        hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(&pass), sizeof(pass), hash);
+        hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(&state), sizeof(state), hash);
+        return pipeline_memo_overflow[static_cast<size_t>(hash) &
+                                      (pipeline_memo_overflow.size() - 1)];
+    };
+    size_t memo_slot = 0;
     if (!lookahead) {
-        PipelineMemo& memo = pipeline_memo[memo_slot];
-        if (memo.pipeline && memo.programs == programs && memo.targets == targets &&
-            std::memcmp(&memo.state, &input, sizeof(input)) == 0) {
-            if (queries_ok(*memo.pipeline, memo.query_handle_gen, memo.query_sub_seq,
-                           memo.query_tex_epoch)) {
-                pipeline = memo.pipeline;
-                last_mode = mode;
-                pipeline_dirty = false;
-                query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
-                return pipeline;
+        u64 memo_hash = programs[0] ^ (programs[1] * 0x9e3779b97f4a7c15ULL);
+        memo_hash ^= programs[2] * 0xbf58476d1ce4e5b9ULL;
+        memo_hash ^= programs[STAGE_TASK] * 0x517cc1b727220a95ULL;
+        memo_hash ^= programs[7] * 0x94d049bb133111ebULL;
+        memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.color[0])) |
+                      (static_cast<u64>(static_cast<u32>(targets.color[1])) << 32)) *
+                     0xd6e8feb86659fd93ULL;
+        memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.depth)) |
+                      (static_cast<u64>(targets.samples) << 32)) *
+                     0xa0761d6478bd642fULL;
+        memo_hash ^= (static_cast<u64>(input.topology) | (static_cast<u64>(input.polygon) << 32)) *
+                     0xe7037ed1a0b428dbULL;
+        memo_hash ^= (static_cast<u64>(input.color) | (static_cast<u64>(input.depth_stencil) << 32)) *
+                     0x8ebc6af09c88c6e3ULL;
+        memo_hash *= 0x9e3779b97f4a7c15ULL;
+        memo_slot = static_cast<size_t>(memo_hash >> 54);
+        const auto try_memo = [&](PipelineMemo& memo) {
+            if (!memo.pipeline || memo.programs != programs || memo.targets != targets ||
+                std::memcmp(&memo.state, &input, sizeof(input)) != 0 ||
+                !queries_ok(*memo.pipeline, memo.query_handle_gen, memo.query_sub_seq,
+                            memo.query_tex_epoch)) {
+                return false;
             }
+            pipeline = memo.pipeline;
+            last_mode = mode;
+            pipeline_dirty = false;
+            query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
+            return true;
+        };
+        PipelineMemo& memo = pipeline_memo[memo_slot];
+        if (try_memo(memo) ||
+            (pipeline_memo_displaced[memo_slot] &&
+             try_memo(overflow_slot(programs, targets, input)))) {
+            return pipeline;
         }
     }
     GraphicsRequest request;
@@ -2573,6 +2601,10 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     query_cache = {sub_seq, tex_epoch, handle_gen};
     if (memoizable) {
         PipelineMemo& memo = pipeline_memo[memo_slot];
+        if (memo.pipeline) {
+            overflow_slot(memo.programs, memo.targets, memo.state) = std::move(memo);
+            pipeline_memo_displaced.set(memo_slot);
+        }
         memo.programs = programs;
         memo.state = input;
         memo.targets = targets;
@@ -2663,7 +2695,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             if (following.empty()) {
                 return;
             }
-            records = following.front();
+            records = following.front().Words();
             following = following.subspan(1);
             continue;
         case Op::SetRenderTargets: {

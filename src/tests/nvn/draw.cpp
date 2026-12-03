@@ -160,7 +160,7 @@ VC::Submission MakeSubmission(u64 seq, std::vector<u64> list, std::vector<u64> r
     VC::Submission submission{};
     submission.seq = seq;
     submission.queue = 0;
-    submission.lists.push_back(std::move(list));
+    submission.lists.emplace_back(std::move(list));
     submission.retained_serials = std::move(retained);
     return submission;
 }

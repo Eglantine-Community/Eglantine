@@ -122,6 +122,9 @@ its queue's FIFO of `Impl::streams`:
   while a `WaitSync` names a sync nobody has fenced yet (`DependenciesKnown`, `held_back_submissions`
   once per submission; released by the timeout: `parked_timeouts`, logged once per sync). Then
   `Recorder::RecordList(list, start, stop, release)` replays the records from a cursor (list, word).
+  Guest submissions carry an ordered index of external sync waits, built as command lists are
+  expanded. An earlier fence, including one in an expanded callee or earlier submitted list,
+  satisfies a local wait. Manually constructed submissions without the index still scan the stream.
 - **Event model** (`Impl::events`, `video_core/nvn/queue_sync.h`, unit tested without Vulkan): the
   value of every event word as of the replay position, and for each the GPU signals (queue, timeline
   value of the segment holding the signal) it is built from. Event identity is the event's memory
@@ -1356,6 +1359,17 @@ allocators keep the pool offset's phase); a range that is not is refused and log
 after the TotK recompilation's write-back merge (vk_memory.c 1464-1640, MIT). Only changed words cross
 PCIe. The pool mirror's completion readbacks also use `WriteBackMerge`.
 
+**Batched merge** (`EDEN_NX2_NVN_BATCH_WRITEBACK=1`): consecutive ranges in the same imported
+destination can share a compute dispatch. The CPU validates that their complete guest words do
+not overlap, then uploads 4 KiB tile addresses for result, snapshot and guest to the flight's
+draw arena. Exact-mode workgroups compare multiple words per lane; guarded-line workgroups keep
+the existing page guard and never store outside a complete guarded unit. The draw host keeps
+the original read/write ordering, resource ownership and end-of-segment host barrier. Small,
+unaligned, oversized, diagnostic-counter, unsupported and allocation-failed batches fall back to
+the existing shader. The host pipelines are created at context startup when the experiment is on.
+The `write-back batch dispatches` and `write-back batched ranges` counters show whether a run used it.
+
+
 ## Pool mirrors (`nvn_pool_mirror.{h,cpp}`, `nvn_draw_shadow.cpp`, tests `pool_mirror.cpp`, `compute_vulkan.cpp` "NVN pool mirror")
 
 `EDEN_NX2_NVN_POOL_MIRROR=0|1|2` (default 0; `ContextOptions::pool_mirror` overrides it): an imported pool
@@ -1712,6 +1726,10 @@ wrong objects. After MacNativeGames' TotK layer (MIT; `CREDITS.md`):
   whole-pool merge at the end of the command buffer (noted only then, after the binds of that command
   buffer) or reach unmirrored pools without any note. Round 1 copied such ranges and bound stale
   GPU results (OoT build 6: the whole scene blown out white).
+- **Submit scanning**: identical address/size bindings can be dropped before sorting; a hash
+  collision never drops a binding. The tracked page test reuses the checked prefix of overlapping
+  sorted ranges after all page peeks. `EDEN_NX2_NVN_COMPACT_UBO_CAPTURE=0` restores the older scan.
+  Submit-time copies, GPU history and replay layering are unchanged.
 - **GPU write history** (`UniformSnapshotShared`, process-wide, page intervals, sticky until the pool is
   finalized): every write the replay notes (`NoteWrite`; not inline updates, not mirror write-backs,
   which repeat stores noted at their draw) and, in the strict mode, every guest range of the raw table
@@ -2385,7 +2403,7 @@ dispatch or pass), and without one the console does not order it either. Rules
 an image already in its layout and never moves an image into GENERAL (that would note a GPU write;
 when loading the contents moved the image out of GENERAL it is sampled read-only); uses of one
 image in two layouts merge to GENERAL (`DrawPlan::UseImage`) and every descriptor of the image
-names the plan's layout (`DrawPlan::LayoutOf`; a sampled descriptor of an image also bound for
+uses the merged layout through its stored plan index (a sampled descriptor of an image also bound for
 storage said SHADER_READ_ONLY while the image was in GENERAL). Rows: `image layout transitions`,
 `sampled bindings left in GENERAL`.
 
@@ -2423,6 +2441,13 @@ each cache exact:
   the arena/staging chunks it has not flushed yet. A recorder that fails after an early piece
   waits for the pieces before it lets the flight go (`Recorder::Abort`). Counted in the log line
   `[nvn] early submits: N ...` at shutdown.
+  With `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=1`, Mario Kart World may also flush one useful batch per
+  present interval while replay has a backlog. When CPU retirement trails submitted work, replay
+  checks its latest accepted queue timeline at most once per 250 µs. A missing point or failed
+  query does not qualify. The queue timelines stay alive until replay stops.
+- **Resource retirement.** The replay retire queue caches the earliest sequence. Dispatch does not
+  scan the queue until a release is possible, then it invokes the ready callbacks in their original
+  enqueue order.
 - **Buffer range lookups** (`Impl::ResolveBuffer`): 16 recent results, valid while
   `pool_generation` is unchanged, each limited to the part of its pool in which no other pool
   starts (the address map's answer is the same for every address in it). `EnsureBacking` returns
@@ -2625,3 +2650,11 @@ graphics pipeline counts. Layout ownership belongs to each pipeline while it is 
 The switches are opt-in. Do not reuse v18 recipe seeds on the native v19 renderer; the
 opaque Vulkan cache has a separate device/driver ABI. Use the isolated trial runner and
 the same driver, scene and applied settings when comparing cold versus warm behavior.
+
+### Immutable command-list submission
+
+`EDEN_NX2_NVN_SHARE_RECORDED_LISTS=1` can retain large leaf lists (`SubmittedList`) directly instead
+of copying their words at each submit. The aliasing owner outlives guest command-memory overwrite
+or list eviction. The recorder still retains referenced serials, submits actions, and snapshots
+uniforms in the same order. Lists with calls, deferred reads, or fences/waits stay on expansion;
+undersized and noncanonical lists also take that path.

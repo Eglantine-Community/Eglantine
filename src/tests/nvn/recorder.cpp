@@ -5,6 +5,8 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <string_view>
 #include <cstring>
 #include <functional>
 #include <thread>
@@ -216,7 +218,7 @@ TEST_CASE("MKW command-list batching preserves large repeated submissions", "[nv
             REQUIRE(seq != 0);
             REQUIRE(f.sink.submissions.size() == 1);
             REQUIRE(f.sink.submissions[0].lists.size() == 1);
-            const std::vector<u64>& words = f.sink.submissions[0].lists[0];
+            const std::vector<u64>& words = f.sink.submissions[0].lists[0].Words();
             if (expected.empty()) {
                 // The reference list holds every draw, in order.
                 u32 draws = 0;
@@ -436,7 +438,7 @@ TEST_CASE("nvn recorder: full recording sequence", "[nvn]") {
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     const Submission& submission = f.sink.submissions.at(0);
     REQUIRE(submission.lists.size() == 1);
-    const std::vector<u64>& list = submission.lists[0];
+    const std::vector<u64>& list = submission.lists[0].Words();
     CHECK(Ops(list) == std::vector<Op>{Op::SetRenderTargets, Op::ClearColor, Op::BindProgram,
                                        Op::Draw});
     // The list ends with an End record.
@@ -477,7 +479,7 @@ TEST_CASE("nvn recorder: full recording sequence", "[nvn]") {
           SyncWaitResult::AlreadySignaled);
     CHECK(f.recorder.QueueFinish(Fixture::QUEUE, std::chrono::nanoseconds{0}));
     const Submission& fence_submission = f.sink.submissions.at(1);
-    const RecordHeader* fence = FindRecord(fence_submission.lists[0], Op::FenceSync);
+    const RecordHeader* fence = FindRecord(fence_submission.lists[0].Words(), Op::FenceSync);
     REQUIRE(fence != nullptr);
     CHECK(RecordPayload<FenceSyncPayload>(fence)->sync_serial ==
           f.memory.Get<GuestTag>(Obj(12)).serial);
@@ -527,7 +529,7 @@ TEST_CASE("nvn recorder: data is copied at record time", "[nvn]") {
     f.memory.Put(SCRATCH + 0x500, garbage);
 
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
-    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
+    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0).Words();
 
     const auto* update = RecordPayload<UpdateUniformBufferPayload>(
         FindRecord(list, Op::UpdateUniformBuffer));
@@ -592,7 +594,7 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     REQUIRE(f.sink.submissions[0].lists.size() == 2);
 
     // h2 = draw(20), call h1 (expanded inline: draw(1)), draw(21); no CallList survives.
-    const std::vector<u64>& expanded = f.sink.submissions[0].lists[1];
+    const std::vector<u64>& expanded = f.sink.submissions[0].lists[1].Words();
     CHECK(Ops(expanded) == std::vector<Op>{Op::Draw, Op::Draw, Op::Draw});
     CHECK(RecordPayload<DrawPayload>(FindRecord(expanded, Op::Draw, 0))->count == 20);
     CHECK(RecordPayload<DrawPayload>(FindRecord(expanded, Op::Draw, 1))->count == 1);
@@ -617,6 +619,45 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(f.recorder.Stats().unknown_call_handle > 0);
 }
 
+TEST_CASE("nvn recorder: external sync waits follow expanded command order",
+          "[nvn][nvn-sync-index]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(GENERATE(false, true));
+    constexpr u64 a = Obj(12);
+    constexpr u64 b = Obj(13);
+    constexpr u64 c = Obj(14);
+    REQUIRE(f.recorder.SyncInitialize(a));
+    REQUIRE(f.recorder.SyncInitialize(b));
+    REQUIRE(f.recorder.SyncInitialize(c));
+    const u64 a_serial = f.memory.Get<GuestTag>(a).serial;
+    const u64 b_serial = f.memory.Get<GuestTag>(b).serial;
+    const u64 c_serial = f.memory.Get<GuestTag>(c).serial;
+    const u64 callee = f.Record(0, [&] {
+        f.recorder.WaitSync(Fixture::CMD, c);
+        f.recorder.FenceSync(Fixture::CMD, a, 0, 0);
+    });
+    const u64 root = f.Record(0x1000, [&] {
+        f.recorder.WaitSync(Fixture::CMD, a); // Before its local fence, so still external.
+        f.recorder.CallCommands(Fixture::CMD, std::array{callee});
+        f.recorder.WaitSync(Fixture::CMD, a); // After its local fence, so not external.
+        f.recorder.FenceSync(Fixture::CMD, b, 0, 0);
+    });
+    const u64 final = f.Record(0x2000, [&] { f.recorder.WaitSync(Fixture::CMD, b); });
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{root, final}) == 1);
+    const auto& waits = f.sink.submissions.back().external_sync_waits;
+    REQUIRE(waits.has_value());
+    CHECK(*waits == std::vector<u64>{a_serial, c_serial});
+
+    REQUIRE(f.recorder.QueueWaitSync(Fixture::QUEUE, b) == 2);
+    const auto& direct_wait = f.sink.submissions.back().external_sync_waits;
+    REQUIRE(direct_wait.has_value());
+    CHECK(*direct_wait == std::vector<u64>{b_serial});
+    REQUIRE(f.recorder.QueueFenceSync(Fixture::QUEUE, a, 0, 0) == 3);
+    const auto& direct_fence = f.sink.submissions.back().external_sync_waits;
+    REQUIRE(direct_fence.has_value());
+    CHECK(direct_fence->empty());
+}
+
 TEST_CASE("nvn recorder: short leaf capacity does not follow a large root", "[nvn]") {
     Fixture f;
     f.recorder.SetCommandListBatching(GENERATE(false, true));
@@ -636,9 +677,9 @@ TEST_CASE("nvn recorder: short leaf capacity does not follow a large root", "[nv
     REQUIRE(f.sink.submissions[0].lists.size() == 2);
     REQUIRE(f.sink.submissions[1].lists.size() == 1);
 
-    const auto& large = f.sink.submissions[0].lists[0];
-    const auto& small = f.sink.submissions[0].lists[1];
-    const auto& repeat = f.sink.submissions[1].lists[0];
+    const auto& large = f.sink.submissions[0].lists[0].Words();
+    const auto& small = f.sink.submissions[0].lists[1].Words();
+    const auto& repeat = f.sink.submissions[1].lists[0].Words();
     REQUIRE(large.size() >= 4096);
     REQUIRE(Ops(small) == std::vector<Op>{Op::Draw});
     CHECK(small == repeat);
@@ -707,8 +748,8 @@ TEST_CASE("nvn recorder: re-recording the same memory keeps old submissions inta
     CHECK(second == first);
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{second}) == 2);
 
-    CHECK(Ops(f.sink.submissions[0].lists[0]) == std::vector<Op>{Op::Draw});
-    CHECK(Ops(f.sink.submissions[1].lists[0]) == std::vector<Op>{Op::Draw, Op::Draw});
+    CHECK(Ops(f.sink.submissions[0].lists[0].Words()) == std::vector<Op>{Op::Draw});
+    CHECK(Ops(f.sink.submissions[1].lists[0].Words()) == std::vector<Op>{Op::Draw, Op::Draw});
 
     // A recording that starts inside an older list's bytes kills the older list.
     const u64 inside = f.Record(0x10, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, 5, 1, 0); });
@@ -733,7 +774,7 @@ TEST_CASE("nvn recorder: finalized objects live on while records reference them"
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     const Submission& submission = f.sink.submissions.at(0);
     const auto* targets = RecordPayload<SetRenderTargetsPayload>(
-        FindRecord(submission.lists[0], Op::SetRenderTargets));
+        FindRecord(submission.lists[0].Words(), Op::SetRenderTargets));
     CHECK(TrailingArray<RenderTargetRef>(targets)[0].texture.serial == serial);
     CHECK(std::find(submission.retained_serials.begin(), submission.retained_serials.end(),
                     serial) != submission.retained_serials.end());
@@ -764,7 +805,7 @@ TEST_CASE("nvn recorder: command memory past the pool end is taken as given", "[
     CHECK(f.recorder.Stats().bad_argument == before);
     CHECK(f.recorder.Stats().synthetic_segments == segments);
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
-    CHECK(Ops(f.sink.submissions.at(0).lists.at(0)).size() == 1);
+    CHECK(Ops(f.sink.submissions.at(0).lists.at(0).Words()).size() == 1);
 }
 
 TEST_CASE("nvn recorder: command memory callbacks are never invoked", "[nvn]") {
@@ -790,7 +831,7 @@ TEST_CASE("nvn recorder: command memory callbacks are never invoked", "[nvn]") {
     CHECK(f.recorder.GetCommandMemoryFree(Fixture::CMD) > 0); // what is left of the synthetic one
 
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
-    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
+    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0).Words();
     CHECK(Ops(list).size() == 20);
 
     // No command memory at all: also synthetic.
@@ -876,7 +917,7 @@ TEST_CASE("nvn recorder: the synthetic list cap keeps lists another list calls",
     f.recorder.SetSyntheticListCap(1, 0);
     CHECK(f.recorder.Stats().synthetic_lists == 1);
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) != 0);
-    CHECK(Ops(f.sink.submissions.back().lists.at(0)) == std::vector<Op>{Op::ClearDepthStencil});
+    CHECK(Ops(f.sink.submissions.back().lists.at(0).Words()) == std::vector<Op>{Op::ClearDepthStencil});
 
     // The game records over its list: nothing calls the child any more, the next insert drops it.
     f.Record(0, [&] { f.recorder.ClearDepthStencil(Fixture::CMD, 1.0f, 1, 0, 0); });
@@ -932,7 +973,7 @@ TEST_CASE("nvn recorder: deferred handles are read at submit", "[nvn]") {
     const std::array<u64, 2> after{0x00300004, 9};
     f.memory.Put(SCRATCH, after);
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
-    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
+    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0).Words();
 
     // Deferred: the values at submit time, ids moved to the pool's base (texture 4 + 256,
     // sampler 3 + 0, as no sampler pool was bound).
@@ -966,7 +1007,7 @@ TEST_CASE("nvn recorder: completion applies event and report writes in order", "
         f.recorder.SignalEvent(Fixture::CMD, Obj(10), 1, 0, 0, 5);  // add 5 -> 12 only in order
     });
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
-    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
+    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0).Words();
     CHECK(Ops(list) == std::vector<Op>{Op::ReportValue, Op::SignalEvent, Op::ReportCounter,
                                        Op::SignalEvent});
 
@@ -1105,7 +1146,7 @@ TEST_CASE("nvn recorder: ClearTexture keeps its channel mask through submit", "[
         f.recorder.ClearTexture(Fixture::CMD, Obj(10), 0, SCRATCH, SCRATCH + 0x100, 0x6, false);
     });
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
-    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
+    const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0).Words();
     REQUIRE(FindRecord(list, Op::ClearTexture, 2) != nullptr);
     CHECK(FindRecord(list, Op::ClearTexture, 0)->flags == 0x1);
     CHECK(FindRecord(list, Op::ClearTexture, 1)->flags == 0xF);
@@ -1205,7 +1246,7 @@ TEST_CASE("nvn recorder: BufferBytesFrom tracks overlapping spans across initial
             f.recorder.DrawElementsIndirect(Fixture::CMD, 4, 2, index_address, POOL2_VA + 0x8000);
         });
         REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{h}) != 0);
-        const auto* hdr = FindRecord(f.sink.submissions.back().lists.at(0), Op::DrawIndexed, 0);
+        const auto* hdr = FindRecord(f.sink.submissions.back().lists.at(0).Words(), Op::DrawIndexed, 0);
         REQUIRE(hdr != nullptr);
         return RecordPayload<DrawIndexedPayload>(hdr)->count;
     };
@@ -1375,9 +1416,9 @@ TEST_CASE("nvn recorder: drops duplicate program bytecode after sink creation",
     REQUIRE(f.sink.programs.size() == 1);
     REQUIRE(f.sink.submissions.size() == 2);
     const auto* bind1 =
-        RequiredPayload<BindProgramPayload>(f.sink.submissions[0].lists[0], Op::BindProgram);
+        RequiredPayload<BindProgramPayload>(f.sink.submissions[0].lists[0].Words(), Op::BindProgram);
     const auto* bind2 =
-        RequiredPayload<BindProgramPayload>(f.sink.submissions[1].lists[0], Op::BindProgram);
+        RequiredPayload<BindProgramPayload>(f.sink.submissions[1].lists[0].Words(), Op::BindProgram);
     CHECK(bind1->program_serial == f.sink.programs[0].serial);
     CHECK(bind2->program_serial == f.sink.programs[0].serial);
     f.sink.Complete(2);
@@ -1408,4 +1449,108 @@ TEST_CASE("nvn recorder: pool-pinned finalized textures do not block unpinned re
     f.sink.Complete(f.recorder.LastSeq());
     f.recorder.FlushDestroys();
     CHECK(Destroyed(f, pinned_serial));
+}
+
+TEST_CASE("NVN immutable submit lists survive guest handle overwrite",
+          "[nvn][nvn-leaf-sharing]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(true);
+    const char* const setting = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
+    const bool sharing = setting && std::string_view{setting} == "1";
+    constexpr u32 DRAWS = 2048;
+    constexpr u32 REPEATS = 200;
+    const auto record = [&](u64 offset, u32 first) {
+        return f.Record(offset, [&] {
+            for (u32 i = 0; i < DRAWS; ++i) {
+                f.recorder.DrawArrays(Fixture::CMD, 4, first + i, 3, 1, 0);
+            }
+        }, 0x20000);
+    };
+    const u64 original = record(0, 0);
+    const u64 small = f.Record(0x40000, [&] {
+        f.recorder.DrawArrays(Fixture::CMD, 4, 7, 3, 1, 0);
+    });
+    const u64 nested = f.Record(0x42000, [&] {
+        f.recorder.CallCommands(Fixture::CMD, std::array{original});
+    });
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE,
+                                           std::array{original, small, nested}) == 1);
+    const auto& first_submit = f.sink.submissions[0].lists;
+    REQUIRE(first_submit.size() == 3);
+    REQUIRE(first_submit[0].Shared() == sharing);
+    REQUIRE_FALSE(first_submit[1].Shared());
+    REQUIRE_FALSE(first_submit[2].Shared());
+    REQUIRE(first_submit[0].Words() == first_submit[2].Words());
+    const u64* const address = first_submit[0].Words().data();
+    const auto expected = first_submit[0].Words();
+
+    using Clock = std::chrono::steady_clock;
+    for (u32 i = 0; i < REPEATS + 12; ++i) {
+        const auto start = Clock::now();
+        const u64 seq = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{original});
+        const auto end = Clock::now();
+        const auto& submitted = f.sink.submissions.back().lists.front();
+        REQUIRE(submitted.Words() == expected);
+        REQUIRE((submitted.Words().data() == address) == sharing);
+        f.sink.submissions.pop_back();
+        f.sink.Complete(seq);
+        if (i >= 12) {
+            const double us = std::chrono::duration<double, std::micro>(end - start).count();
+            std::printf("submit_leaf,%u,%zu,%.3f\n", sharing, expected.size() * sizeof(u64), us);
+        }
+    }
+    const u64 replaced = record(0, 4000);
+    REQUIRE(replaced == original);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{replaced}) != 0);
+    CHECK(f.sink.submissions.front().lists.front().Words() == expected);
+    const auto& newest = f.sink.submissions.back().lists.front().Words();
+    CHECK(newest.data() != address);
+    CHECK(RequiredPayload<DrawPayload>(newest, Op::Draw)->first == 4000);
+    CHECK(RequiredPayload<DrawPayload>(expected, Op::Draw)->first == 0);
+    CHECK(f.recorder.Stats().shared_list_bytes ==
+          (sharing ? (REPEATS + 14) * expected.size() * sizeof(u64) : 0));
+}
+
+TEST_CASE("NVN list sharing preserves completion actions and deferred reads",
+          "[nvn][nvn-leaf-sharing]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(true);
+    const char* const setting = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
+    const bool sharing = setting && std::string_view{setting} == "1";
+    constexpr u64 event_offset = 0x70000;
+    REQUIRE(f.recorder.EventInitialize(Obj(10), Fixture::POOL, event_offset));
+    f.memory.Put<u32>(STORAGE + event_offset, 1);
+    const auto draws = [&] {
+        for (u32 i = 0; i < 128; ++i) {
+            f.recorder.DrawArrays(Fixture::CMD, 4, i, 3, 1, 0);
+        }
+    };
+    const u64 immutable = f.Record(0, [&] {
+        draws();
+        f.recorder.SignalEvent(Fixture::CMD, Obj(10), 0, 0, 0, 7);
+        f.recorder.SignalEvent(Fixture::CMD, Obj(10), 1, 0, 0, 5);
+    }, 0x8000);
+    const u64 deferred = f.Record(0x8000, [&] {
+        draws();
+        f.recorder.BindUniformBuffers(Fixture::CMD, 0, 0, 1, SCRATCH, true);
+    }, 0x8000);
+    f.memory.Put(SCRATCH, BufferRange{STORAGE + 0x50000, 4});
+    const u64 first = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{immutable, deferred});
+    REQUIRE(first == 1);
+    CHECK(f.sink.submissions[0].lists[0].Shared() == sharing);
+    CHECK_FALSE(f.sink.submissions[0].lists[1].Shared());
+    REQUIRE(f.sink.submissions[0].lists[1].Words().size() >= 256);
+    f.memory.Put(SCRATCH, BufferRange{STORAGE + 0x51000, 8});
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{deferred}) == 2);
+    const auto binding = [&](const SubmittedList& list) {
+        const auto* payload = RequiredPayload<BindBuffersPayload>(list.Words(),
+                                                                 Op::BindUniformBuffers);
+        return TrailingArray<BufferRange>(payload)[0].address;
+    };
+    CHECK(binding(f.sink.submissions[0].lists[1]) == STORAGE + 0x50000);
+    CHECK(binding(f.sink.submissions[1].lists[0]) == STORAGE + 0x51000);
+    CHECK(f.recorder.EventGetValue(Obj(10)).value() == 1);
+    f.sink.Complete(2);
+    CHECK(f.recorder.EventGetValue(Obj(10)).value() == 12);
+    CHECK(f.recorder.Stats().completion_actions == 2);
 }

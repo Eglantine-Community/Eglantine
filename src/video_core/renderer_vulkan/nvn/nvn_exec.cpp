@@ -480,7 +480,7 @@ public:
         return next_record < current_list.size() ? current_list.subspan(next_record)
                                                  : std::span<const u64>{};
     }
-    std::span<const std::vector<u64>> HostFollowingLists() override {
+    std::span<const VC::SubmittedList> HostFollowingLists() override {
         if (lookahead_submission == nullptr) {
             return {};
         }
@@ -848,6 +848,7 @@ private:
                                   std::vector<std::pair<u64, u64>>& parts);
     bool MirrorNeedsUpload(Pool& pool, u64 offset, u64 size);
     bool MirrorHasPendingGpuWrites(Pool& pool, u64 offset, u64 size);
+    [[nodiscard]] bool MirrorNeedsSplitEpochCheck(const Pool& pool) const;
     u64 GuestPageHash(const Pool& pool, u64 page) const;
     /// Mirror pools: registers the pool with the page tracker at the first call, then turns the
     /// pages the guest CPU wrote since the last call into untrusted ones. False: no tracking (every
@@ -1599,6 +1600,15 @@ bool Recorder::MirrorTakeCpuWrites(Pool& pool) {
     return impl.TakePoolCpuWrites(pool);
 }
 
+bool Recorder::MirrorNeedsSplitEpochCheck(const Pool& pool) const {
+    // Before the first raw epoch, all mirror page stamps are zero. The trusted bits are enough
+    // once the CPU tracker has consumed writes. A raw write may leave pages from different epochs
+    // in the same pool, so keep the per-page check after any raw epoch is observed.
+    return impl.mario_kart_world && !pool.split_runs.empty() &&
+           (pool.split_raw_epoch_seen != 0 || pool.split_raw_epoch_unaliased_seen != 0 ||
+            impl.mirror_raw_write_epoch != 0);
+}
+
 MirrorWriteCoverage Recorder::MirrorPageWrites(Pool& pool, u64 page, MirrorWriteCursor& writes) {
     if (!writes.snapshot_ready) {
         // Taken before the page is hashed: the completion writes a range back before it drops it
@@ -1636,7 +1646,7 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
     const u32 stamp = static_cast<u32>(flight.seq) + 1;
     const u64 first = offset / Pool::MIRROR_PAGE;
     const u64 last_page = ((std::min)(offset + size, pool.size) - 1) / Pool::MIRROR_PAGE;
-    const bool no_epoch_check = !impl.mario_kart_world || pool.split_runs.empty();
+    const bool no_epoch_check = !MirrorNeedsSplitEpochCheck(pool);
     if (no_epoch_check && pool.MirrorRangeAllTrusted(first, last_page)) {
         impl.stats.mirror_pages_trusted.fetch_add(last_page - first + 1,
                                                   std::memory_order_relaxed);
@@ -1745,7 +1755,7 @@ bool Recorder::CollectMirrorUploadParts(Pool& pool, u64 offset, u64 size,
     const u32 stamp = static_cast<u32>(flight.seq) + 1;
     const u64 first = offset / Pool::MIRROR_PAGE;
     const u64 last_page = ((std::min)(offset + size, pool.size) - 1) / Pool::MIRROR_PAGE;
-    const bool no_epoch_check = !impl.mario_kart_world || pool.split_runs.empty();
+    const bool no_epoch_check = !MirrorNeedsSplitEpochCheck(pool);
     if (no_epoch_check && pool.MirrorRangeAllTrusted(first, last_page)) {
         impl.stats.mirror_pages_trusted.fetch_add(last_page - first + 1,
                                                   std::memory_order_relaxed);
@@ -6673,7 +6683,7 @@ bool Recorder::SamplesReportFollows() const {
     }
     if (lookahead_submission != nullptr) {
         for (size_t i = lookahead_list + 1; i < lookahead_submission->lists.size(); ++i) {
-            const bool later = scan(lookahead_submission->lists[i], 0, decided);
+            const bool later = scan(lookahead_submission->lists[i].Words(), 0, decided);
             if (decided) {
                 return later;
             }
@@ -8310,7 +8320,7 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
     if (impl.submit_batch.batching && !Debug::Get().upload_log &&
         impl.options.simulate_device_loss_from_seq == 0) {
         for (size_t k = 0; k < count; ++k) {
-            const Segment& segment = segments[first + k];
+            Segment& segment = segments[first + k];
             const bool last = first + k + 1 == segments.size();
             Context::Impl::SubmitBatch::Entry entry;
             entry.signals[0] = *queue.timeline;
@@ -8326,9 +8336,9 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
                 }
             }
             entry.signal_count = signal_count;
-            entry.wait_semaphores = segment.wait_semaphores;
-            entry.wait_values = segment.wait_values;
-            entry.wait_stages.assign(segment.wait_semaphores.size(), ALL_STAGES);
+            // This segment will not be submitted again. Keep its waits with the batch.
+            entry.wait_semaphores = std::move(segment.wait_semaphores);
+            entry.wait_values = std::move(segment.wait_values);
             entry.cmd = segment.raw;
             entry.flight_seq = flight.seq;
             entry.flight = &flight;
@@ -8658,7 +8668,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
         impl.replay_seq.store(submission.seq, std::memory_order_relaxed);
         const u64 replayed_before = recorder->RecordsReplayed();
         while (list_index < submission.lists.size()) {
-            const std::vector<u64>& list = submission.lists[list_index];
+            const auto& list = submission.lists[list_index].Words();
             recorder->SetLookahead(submission, list_index);
             size_t stop = 0;
             if (!recorder->RecordList(list, word, stop, release)) {
@@ -8738,16 +8748,28 @@ void Context::Impl::FlushSubmitBatch() {
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
     }
-    auto entries = std::move(submit_batch.entries);
-    auto marks = std::move(submit_batch.marks);
-    submit_batch.entries.clear();
-    submit_batch.marks.clear();
+    // The replay thread is the only producer and flusher. Keep capacity for the next batch.
+    auto& entries = submit_batch.entries;
+    auto& marks = submit_batch.marks;
+    auto& all_cmds = submit_batch.commands;
+    auto& submits = submit_batch.infos;
+    auto& wait_stages = submit_batch.wait_stages;
+    SCOPE_EXIT {
+        entries.clear();
+        marks.clear();
+        all_cmds.clear();
+        submits.clear();
+    };
     try {
         if (!entries.empty()) {
-            std::vector<VkCommandBuffer> all_cmds;
             all_cmds.reserve(entries.size());
-            std::vector<VkSubmitInfo> submits;
             submits.reserve(entries.size());
+            size_t max_waits = 0;
+            for (const SubmitBatch::Entry& entry : entries) {
+                max_waits = (std::max)(max_waits, entry.wait_semaphores.size());
+            }
+            // Every wait uses the same stage mask. All infos may share this immutable array.
+            wait_stages.resize(max_waits, ALL_STAGES);
             u64 max_seq = 0;
             size_t first = 0;
             while (first < entries.size()) {
@@ -8782,7 +8804,7 @@ void Context::Impl::FlushSubmitBatch() {
                     .pNext = &head.timeline,
                     .waitSemaphoreCount = static_cast<u32>(head.wait_semaphores.size()),
                     .pWaitSemaphores = head.wait_semaphores.data(),
-                    .pWaitDstStageMask = head.wait_stages.data(),
+                    .pWaitDstStageMask = wait_stages.data(),
                     .commandBufferCount = static_cast<u32>(last - first + 1),
                     .pCommandBuffers = &all_cmds[first],
                     .signalSemaphoreCount = tail.signal_count,
@@ -8871,8 +8893,20 @@ void Context::Impl::FlushSubmitBatch() {
 }
 
 bool Context::Impl::DependenciesKnown(const VC::Submission& submission, u64* missing) const {
+    if (submission.external_sync_waits) {
+        for (const u64 serial : *submission.external_sync_waits) {
+            if (!syncs.contains(serial)) {
+                if (missing) {
+                    *missing = serial;
+                }
+                return false;
+            }
+        }
+        return true;
+    }
     std::unordered_set<u64> local;
-    for (const std::vector<u64>& list : submission.lists) {
+    for (const VC::SubmittedList& submitted : submission.lists) {
+        const auto& list = submitted.Words();
         size_t index = 0;
         while (index < list.size()) {
             const auto* header = reinterpret_cast<const VC::RecordHeader*>(&list[index]);

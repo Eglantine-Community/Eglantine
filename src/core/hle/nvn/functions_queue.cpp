@@ -313,8 +313,7 @@ void nvnQueueFinish(Call& c) {
     if (seq == 0) {
         return;
     }
-    VideoCommon::Nvn::Recorder& rec = c.rec;
-    c.WaitUntil([&rec, seq] { return rec.CompletedSeq() >= seq; }, std::chrono::nanoseconds{-1});
+    c.WaitForCompletion(seq, std::chrono::nanoseconds{-1});
 }
 
 void nvnQueueFenceSync(Call& c) {

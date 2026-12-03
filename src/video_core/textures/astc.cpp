@@ -2014,12 +2014,8 @@ void Decompress(std::span<const uint8_t> data, uint32_t width, uint32_t height, 
         return;
     }
 
-    Common::ThreadWorker& workers{GetThreadWorkers()};
     for (u32 z = 0; z < depth; ++z) {
-        for (u32 y = 0; y < rows; ++y) {
-            workers.QueueWork([decode_row, z, y] { decode_row(z, y); });
-        }
-        workers.WaitForRequests();
+        RunTranscodeRows(rows, [&](u32 row) { decode_row(z, row); });
     }
 }
 

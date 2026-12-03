@@ -18,6 +18,7 @@
 #include <shared_mutex>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "common/boot_counter.h"
@@ -309,7 +310,7 @@ struct List {
     std::vector<u64> refs; ///< sorted, unique serials referenced by the records
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
-    std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
+    std::vector<size_t> expansion_offsets; ///< calls, syncs and deferred records in word order
     size_t record_end{}; ///< word index of the end marker
     bool has_calls{}; ///< includes non-synthetic callees
 };
@@ -423,6 +424,7 @@ struct AtomicStats {
     std::atomic<u64> submissions{};
     std::atomic<u64> presents{};
     std::atomic<u64> lists_submitted{};
+    std::atomic<u64> shared_list_bytes{};
     std::atomic<u64> records_recorded{};
     std::atomic<u64> records_dropped{};
     std::atomic<u64> completion_actions{};
@@ -586,14 +588,21 @@ struct Recorder::Impl {
     u64 AnonymousSamplerSerial(const SamplerDesc& desc);
 
     // ---- submission -----------------------------------------------------------------------------
-    [[nodiscard]] const List* FindListLocked(u64 handle, u64 presents);
+    [[nodiscard]] const std::shared_ptr<const List>* FindListLocked(u64 handle,
+                                                                       u64 presents);
+    struct SubmitSyncs {
+        std::unordered_set<u64> fences;
+        std::vector<u64> external_waits;
+    };
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                      std::vector<u64>& refs, u32 depth, u64 presents);
+                      std::vector<u64>& refs, SubmitSyncs& submit_syncs, u32 depth, u64 presents,
+                      std::shared_ptr<const std::vector<u64>>* shared = nullptr);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
                            std::vector<Action>&& actions, std::vector<u64>&& refs);
     u64 SubmitInternal(QueueObject& queue, std::vector<u64>&& list_words,
-                       std::vector<Action>&& actions, std::vector<u64>&& refs);
+                       std::vector<Action>&& actions, std::vector<u64>&& refs,
+                       std::vector<u64> external_waits);
     void OnComplete(u64 seq);
     void ApplyAction(const Action& action);
 

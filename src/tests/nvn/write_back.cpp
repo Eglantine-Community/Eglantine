@@ -665,3 +665,161 @@ TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
     }
     vmaDestroyAllocator(vma);
 }
+
+TEST_CASE("NVN write-back: batched word merge preserves gaps and CPU-owned words",
+          "[.][nvn-write-back-burst]") {
+    using namespace Vulkan;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const Device& device = *vulkan->device;
+    if (!WriteBackMerge::Supported(device) || !device.IsBufferDeviceAddressSupported() ||
+        !device.IsShaderInt64Supported()) {
+        SKIP("no device address or merge shader support");
+    }
+    WriteBackMerge merge;
+    REQUIRE(merge.Init(device));
+    REQUIRE(merge.InitBatch(device));
+
+    constexpr u32 RANGE_COUNT = 275;
+    constexpr u32 PAIRS = 24;
+    constexpr u64 SIZE = 24 * 1024 * 1024;
+    constexpr u64 TABLE_BYTES = 1024 * 1024;
+    constexpr VkBufferUsageFlags ADDRESSED =
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    struct AllocatorLifetime {
+        VmaAllocator value;
+        ~AllocatorLifetime() {
+            vmaDestroyAllocator(value);
+        }
+    } vma{device.CreateThreadSafeAllocator()};
+    const MemoryAllocator allocator(device, vma.value);
+    const auto buffer = [&](u64 size, VkBufferUsageFlags usage, MemoryUsage hint) {
+        return allocator.CreateBuffer(
+            VkBufferCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .size = size,
+                .usage = usage,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            },
+            hint);
+    };
+    auto snapshot = buffer(SIZE, ADDRESSED, MemoryUsage::Upload);
+    auto result = buffer(SIZE, ADDRESSED, MemoryUsage::Upload);
+    auto guest = buffer(SIZE, ADDRESSED, MemoryUsage::Download);
+    auto table = buffer(TABLE_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::Upload);
+
+    constexpr u64 CELL = 81920;
+    std::vector<MergeRange> ranges;
+    u64 merged_bytes = 0;
+    for (u32 i = 0; i < RANGE_COUNT; ++i) {
+        // Deliberately disjoint: permuted destinations, different word phases and short end tiles.
+        const u64 size = 65020 + (i * 127 % 3601) * 4;
+        merged_bytes += size;
+        ranges.push_back({
+            .result = *result,
+            .result_off = CELL * i + 4,
+            .snapshot = *snapshot,
+            .snapshot_off = CELL * i + 20,
+            .guest = *guest,
+            .guest_off = CELL * (i * 43 % RANGE_COUNT) + 12,
+            .size = size,
+        });
+    }
+    std::vector<u8> initial(SIZE, 0x98);
+    std::mt19937 random(2026);
+    const auto before = snapshot.Mapped();
+    const auto after = result.Mapped();
+    const auto& logical = device.GetLogical();
+    const auto pool = logical.CreateCommandPool({
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+        .queueFamilyIndex = device.GetGraphicsFamily(),
+    });
+    auto command_buffers = pool.Allocate(1);
+    const VkCommandBuffer raw = command_buffers[0];
+    const vk::CommandBuffer cmd{raw, device.GetDispatchLoader()};
+    const WriteBackMerge::AllocateBatchTable allocate = [&](u64 bytes, u64 alignment) {
+        REQUIRE(bytes <= table.Mapped().size());
+        REQUIRE(alignment <= TABLE_BYTES);
+        return WriteBackMerge::BatchTable{{*table, 0, bytes}, table.Mapped().data()};
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto us = [](Clock::duration elapsed) {
+        return std::chrono::duration<double, std::micro>(elapsed).count();
+    };
+    for (const auto& [density, unit] : {std::pair{0u, 0u}, {5u, 0u}, {100u, 0u},
+                                      {5u, 8u}, {5u, 32u}, {100u, 8u}}) {
+        merge.SetLineMode(unit != 0, unit);
+        for (size_t i = 0; i < ranges.size(); ++i) {
+            ranges[i].lines = unit != 0 && (i % 3) != 0;
+        }
+        auto expected = initial;
+        for (const MergeRange& range : ranges) {
+            for (u64 word = 0; word < range.size / 4; ++word) {
+                const u32 original = random();
+                const u32 modified = random() % 100 < density ? original ^ 0xF19B427Eu : original;
+                std::memcpy(before.data() + range.snapshot_off + word * 4, &original, 4);
+                std::memcpy(after.data() + range.result_off + word * 4, &modified, 4);
+            }
+            MergeChangedWords(std::span{expected}.subspan(range.guest_off, range.size),
+                              before.subspan(range.snapshot_off, range.size),
+                              after.subspan(range.result_off, range.size));
+        }
+        snapshot.Flush();
+        result.Flush();
+        for (u32 pair = 0; pair < PAIRS + 2; ++pair) {
+            for (u32 arm = 0; arm < 2; ++arm) {
+                const bool batch = ((pair + arm) & 1) != 0;
+                std::memcpy(guest.Mapped().data(), initial.data(), SIZE);
+                guest.Flush();
+                cmd.Begin({
+                    .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+                });
+                if (pair == 0 && batch) {
+                    auto invalid = ranges;
+                    invalid.back().guest_off = invalid.front().guest_off;
+                    CHECK_FALSE(merge.RecordBatch(cmd, invalid, allocate));
+                    invalid.back() = ranges.back();
+                    --invalid.back().size;
+                    CHECK_FALSE(merge.RecordBatch(cmd, invalid, allocate));
+                    CHECK_FALSE(merge.RecordBatch(cmd, std::span{ranges}.first(3), allocate));
+                }
+                const auto begin = Clock::now();
+                if (batch) {
+                    REQUIRE(merge.RecordBatch(cmd, ranges, allocate));
+                    table.Flush();
+                } else {
+                    REQUIRE(merge.Record(cmd, ranges) == ranges.size());
+                }
+                const auto encoded = Clock::now();
+                const VkMemoryBarrier to_host{
+                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                    .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                    .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+                };
+                cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                    VK_PIPELINE_STAGE_HOST_BIT, 0, to_host);
+                cmd.End();
+                const auto fence = logical.CreateFence({.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
+                const VkSubmitInfo submit{
+                    .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                    .commandBufferCount = 1,
+                    .pCommandBuffers = &raw,
+                };
+                REQUIRE(device.GetGraphicsQueue().Submit(submit, *fence) == VK_SUCCESS);
+                REQUIRE(fence.Wait() == VK_SUCCESS);
+                const auto complete = Clock::now();
+                guest.Invalidate();
+                REQUIRE(std::memcmp(expected.data(), guest.Mapped().data(), SIZE) == 0);
+                if (pair >= 2) {
+                    std::printf("wb_burst,%u,%u,%u,%u,%llu,%.3f,%.3f\n", density, unit,
+                                pair - 2, batch, static_cast<unsigned long long>(merged_bytes), us(encoded - begin),
+                                us(complete - begin));
+                }
+            }
+        }
+    }
+}

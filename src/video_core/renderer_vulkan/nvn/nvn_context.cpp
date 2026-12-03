@@ -375,6 +375,11 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         }
     }
     draw_resources = std::make_unique<DrawResources>(*this);
+    if (BatchWriteBackRequested() && device.IsBufferDeviceAddressSupported() &&
+        device.IsShaderInt64Supported()) {
+        // Optional host pipelines are prepared before the first frame can hit write-back.
+        static_cast<void>(WriteBackMerger());
+    }
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
         ReplayMain();
@@ -788,6 +793,7 @@ void Context::Impl::ReplayMain() {
     const char* idle_batch_option = std::getenv("EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH");
     const bool enable_idle_batch = idle_batch_option && std::string_view{idle_batch_option} == "1";
     std::optional<u64> last_idle_flush_present;
+    std::chrono::steady_clock::time_point next_idle_probe{};
     SCOPE_EXIT {
         submit_batch.batching = false;
         try {
@@ -807,16 +813,29 @@ void Context::Impl::ReplayMain() {
             bool flush_ready = false;
             if (replay_backlog && mario_kart_world && enable_idle_batch) {
                 const u64 present = stats.presents.load(std::memory_order_relaxed);
-                flush_ready = last_idle_flush_present != present &&
-                              gpu_completed_seq.load(std::memory_order_acquire) >=
-                                  gpu_submitted_seq.load(std::memory_order_relaxed) &&
-                              std::ranges::any_of(submit_batch.entries, [](const auto& entry) {
-                                  return entry.has_gpu_work;
-                              });
-                if (flush_ready) {
-                    // Start ready Vulkan work while replay records the next commands, then keep
-                    // the usual batching for the rest of this present interval.
-                    last_idle_flush_present = present;
+                if (last_idle_flush_present != present &&
+                    std::ranges::any_of(submit_batch.entries,
+                                        [](const auto& entry) { return entry.has_gpu_work; })) {
+                    flush_ready = gpu_completed_seq.load(std::memory_order_acquire) >=
+                                  gpu_submitted_seq.load(std::memory_order_relaxed);
+                    if (!flush_ready && mkw_last_submit_semaphore != VK_NULL_HANDLE &&
+                        dld.vkGetSemaphoreCounterValue) {
+                        // A parked stream or readback can hold CPU retirement behind the GPU.
+                        // Probe only while this opt-in batch has useful work and polls are due.
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now >= next_idle_probe) {
+                            next_idle_probe = now + std::chrono::microseconds{250};
+                            u64 value{};
+                            flush_ready =
+                                dld.vkGetSemaphoreCounterValue(logical, mkw_last_submit_semaphore,
+                                                               &value) == VK_SUCCESS &&
+                                value >= mkw_last_submit_value;
+                        }
+                    }
+                    if (flush_ready) {
+                        // Start ready work while replay records the remaining commands.
+                        last_idle_flush_present = present;
+                    }
                 }
             }
             if (idle_wait || flush_ready) {
@@ -1026,25 +1045,8 @@ void Context::Impl::Dispatch(Command& command) {
 }
 
 void Context::Impl::RetireCompleted() {
-    if (retired.empty()) {
-        return;
-    }
-    const u64 done = completed_seq.load(std::memory_order_acquire);
-    std::vector<Retired> release;
-    size_t kept = 0;
-    for (size_t i = 0; i < retired.size(); ++i) {
-        if (retired[i].after_seq <= done) {
-            release.push_back(std::move(retired[i]));
-        } else {
-            if (kept != i) {
-                retired[kept] = std::move(retired[i]);
-            }
-            ++kept;
-        }
-    }
-    retired.resize(kept);
-    for (Retired& entry : release) {
-        entry.release();
+    if (!retired.empty()) {
+        retired.ReleaseCompleted(completed_seq.load(std::memory_order_acquire));
     }
 }
 
@@ -1218,6 +1220,9 @@ WriteBackMerge* Context::Impl::WriteBackMerger() {
                                 exception.what());
                     mirror_merge_stats = {};
                 }
+            }
+            if (BatchWriteBackRequested()) {
+                merge->InitBatch(device);
             }
             write_back_merge = std::move(merge);
         } else {
@@ -1769,8 +1774,8 @@ void Context::Destroy(u64 serial) {
 void Context::Submit(VC::Submission&& submission) {
     if (Debug::Timeline()) {
         size_t words = 0;
-        for (const std::vector<u64>& list : submission.lists) {
-            words += list.size();
+        for (const VC::SubmittedList& submitted : submission.lists) {
+            words += submitted.Words().size();
         }
         Debug::TimelineEvent("enq_submit", submission.seq,
                              fmt::format("q={} words={}", submission.queue, words));
@@ -2525,6 +2530,8 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
                    s.vram_bindings_host});
     out.push_back({"pool mirrors: written ranges merged back", s.vram_write_ranges});
     out.push_back({"pool mirrors: KiB of written ranges", s.vram_write_bytes >> 10});
+    out.push_back({"write-back batch dispatches", impl->stats.vram_write_back_batches.load()});
+    out.push_back({"write-back batched ranges", impl->stats.vram_write_back_batched_ranges.load()});
     out.push_back({"pool mirrors: written ranges copied back whole (no merge shader)",
                    s.vram_write_backs_plain});
     out.push_back({"pool mirrors: every page invalidated (raw global stores, aborts)",

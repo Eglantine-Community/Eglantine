@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -168,6 +169,7 @@ private:
 
     PageClaimSink& sink;
     std::vector<std::unique_ptr<Owner>> owners; ///< sorted by page_begin
+    std::unordered_map<u64, Owner*> owners_by_id; ///< same owners for ID-based lookups
     u64 max_pages{};                            ///< longest owner range, bounds overlap lookups
     u64 next_id{1};
     std::vector<std::pair<u64, u64>> spans; ///< TrackedSpans' result, reused

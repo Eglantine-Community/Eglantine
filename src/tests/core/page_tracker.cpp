@@ -296,6 +296,50 @@ TEST_CASE("PageTracker: overlapping owners collect independently", "[core][page_
     CHECK_FALSE(sink.Cached(7));
 }
 
+TEST_CASE("PageTracker: owner IDs survive insertions and retire with their claims",
+          "[core][page_tracker]") {
+    FakeSink sink;
+    PageTrackerState state{sink};
+    const u64 tracked = state.Register(1000, 1010, true);
+    const u64 overlapping = state.Register(1005, 1015, false);
+    const auto epoch = state.WriteEpoch(tracked);
+    REQUIRE(epoch);
+    state.ArmAccess(tracked, 1007, 1008);
+    std::vector<PageTrackerState::AccessHit> in_flight;
+    state.CollectAccessHits(1007, 1008, in_flight);
+    REQUIRE(in_flight.size() == 1);
+
+    std::array<u64, 512> other_ids{};
+    for (size_t i = 0; i < other_ids.size(); ++i) {
+        // Insert on both sides of the overlapping owners in the address-ordered list.
+        const u64 page = i % 2 == 0 ? i : 2000 + i;
+        other_ids[i] = state.Register(page, page + 1, false);
+    }
+    state.OnWrite(1006, 1007);
+    CHECK(state.WriteEpoch(tracked) == epoch);
+    CHECK(state.AnyDirty(tracked, 1006, 1007));
+    CHECK_FALSE(state.AnyDirty(overlapping, 1006, 1007));
+    CHECK(Collect(state, tracked) == Runs{{1006, 1007}});
+    state.Unregister(tracked);
+    CHECK_FALSE(state.WriteEpoch(tracked));
+    CHECK_FALSE(state.AnyDirty(tracked, 1006, 1007));
+
+    const u64 replacement = state.Register(1000, 1010, true);
+    REQUIRE(replacement != tracked);
+    state.ArmAccess(replacement, 1007, 1008);
+    state.FinishAccess(in_flight);
+    CHECK(state.AccessArmed(1007));
+    state.DisarmAccess(replacement, 1007, 1008);
+    state.Unregister(overlapping);
+    state.Unregister(replacement);
+    CHECK_FALSE(sink.Cached(1007));
+    for (const u64 id : other_ids) {
+        state.Unregister(id);
+    }
+    CHECK(state.Empty());
+    CHECK_FALSE(state.HasAccessTraps());
+}
+
 TEST_CASE("PageTracker: access traps call back once and survive a re-arm during the callback",
           "[core][page_tracker]") {
     FakeSink sink;

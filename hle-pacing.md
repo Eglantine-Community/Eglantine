@@ -70,3 +70,126 @@ The warm headless workload runs five submissions per frame, with 679 indirect dr
 All 252 focused cases passed. Five native A/B pairs had matching pixels and about 1.19 ms median for the simplified driving workload in both builds. The calibrated driving estimate stayed at 25.89 FPS. The candidate recorded two cold first-frame gaps above 50 ms in the mixed replay, with 25–30 ms of pipeline time in those frames. The published checkpoint reproduced the same two cold misses in the paired control. Later paired candidate runs had zero misses over 512 frames. The cold start variation prevents a universal 50 ms guarantee.
 
 For the next capture, start ETW at the beginning of a repeatable driving section and enable `EDEN_NX2_FRAME_STATS` with a writable CSV file. Capture the same section with `EDEN_NX2_NVN_GPU_PROFILE=frame` to separate GPU spans and idle time. Compare the replay recording and GPU wait columns with the first packet and present timestamps. A driving-only recording gives a direct check against the 16.67 ms frame budget.
+
+### Mixed headless throughput test
+
+`tools/nx2/mkw_mixed_replay.py` runs identical baseline and candidate fixtures in alternating
+order. Apply the same test-only fixture changes to both builds. The test overlaps a deterministic
+CPU workload with production NVN replay, streams new ASTC textures every frame, and schedules
+new graphics keys on different frames from the larger texture bursts. It limits outstanding work
+to two frames and verifies output and work counts. The reported completion intervals describe
+the synthetic replay, not gameplay FPS or display timing.
+
+The replay changes index recorded external sync waits and avoid scanning pending retirements
+until one can finish. Guest waits on a known completion sequence stay asleep for earlier
+completions, and later timer inserts no longer wake the timer thread unnecessarily. Warm pipeline
+memo hits keep the existing lookup; colliding state variants use a bounded secondary table.
+Shadow range lookup filters by pool for large sparse sets without changing overlap or write-back
+order. Packed linear texture upload avoids duplicate writes, and CPU texture transcodes wait only
+for their own rows. These changes do not adjust the frame-depth limit or skip required draws.
+
+### Larger throughput experiments
+
+The warm headless fixture also has an arm with 275 real mirror write-back ranges (20.41 MiB) per
+frame in place of the transfer-volume stand-in. This arm retains the indirect draws and pass groups
+and checks every byte of the write-back pool plus framebuffer output. Run the two write-back paths
+on the same test executable in alternating order:
+
+```text
+python tools/nx2/mkw_throughput.py writeback <tests-executable> <output-directory> --replicates 8
+```
+
+The isolated `[nvn-write-back-burst]` case verifies sparse, dense and guarded merges in Vulkan.
+`[nvn-ubo-burst]` compares capture costs with identical ranges and bytes across repeated and
+distinct bindings. `[nvn-leaf-sharing]` checks submit bytes, nested fallback and handle overwrite
+with sharing enabled and disabled. None of these are game FPS or display timing.
+
+## Standing-still follow-up
+
+The 30-second Windows ETW recording counted 683 complete present intervals at
+22.77 FPS. Median was 43.54 ms, P95 was 51.25 ms, and 51 intervals exceeded 50 ms.
+The last pipeline compile preceded the capture. Warm replay submission handling
+averaged 28.97 ms of elapsed time per present. A typical interval contained 30.89 ms
+without a matched render packet outstanding. These counters can overlap and do
+not directly identify CPU execution or GPU idle time.
+
+- Trusted split vertex and index mirror ranges use the bitmap lookup while all
+  raw-write epochs are zero. The indexed fixture checks 777 draws across five
+  submissions, CPU tracker writes, and the existing raw-store tests cover the
+  fallback. Across six paired runs the fixture mean fell from 1.484 to 1.419 ms.
+- Page-tracker owners now have direct ID lookup during mirror arming and dirty
+  collection. A native CPU test with 512 owners and 441 arm calls per frame took
+  53–95 µs before the change and 7–9 µs afterward. The capture establishes copy-in
+  volume but does not establish the number of relevant live tracked owners.
+- Image descriptors keep their image-use index so they can read the final merged
+  layout after image preparation. A 776-draw CPU test saved 8–37 µs with distinct
+  sampled images. Repeated images were effectively flat. Native Vulkan checks
+  exercised shared layouts, overlapping reads, and view replacement.
+- Decoder release fences use the existing syncpoint notification with a 100 ms
+  deadline. In 1,280 native samples, median wake latency fell from 761 to 9 µs.
+  The capture does not establish how often this release wait bound a game frame.
+
+Snapshot copy batching, repeated index resolution, and full mirror-prefetch
+scan pruning had small or inconsistent frame-level returns in the paired trials.
+The broader changes stayed out of the build.
+
+`mkw_throughput.py writeback --phase standing` uses five submissions, 776 indirect
+draws, 187 render groups, and 200 real write-back ranges covering 20.9 MiB per
+frame. `--candidate` compares builds on the same workload, and `--trace-frames`
+applies that measured delta to the original standing intervals. The fixture uses
+simple shaders and does not reproduce guest execution, the game’s mesh workload,
+or all of its queue dependencies. Pixel and complete write-back pool parity are
+required. The build and tests ran without launching the emulator.
+
+The matched standing Vulkan fixture recorded zero gaps over 50 ms in 840
+frames per build. The median of the per-run medians fell by 0.019 ms. The mixed
+CPU, pipeline, and texture fixture recorded zero in 224 frames per build. The
+final paced cold-pipeline and texture matrix had zero in 768 frames, with a
+37.210 ms maximum and matching pixels. The stock paced matrix had one 52.820 ms
+first frame with 18.573 ms of pipeline work. Those cold results can vary with
+driver state. Applying the standing replay delta to the recorded intervals
+projects 22.78 FPS, so the synthetic results do not establish a substantial
+gameplay speedup.
+
+The matched stock and final broad suites reported the same 15 failing
+assertions in the same seven tests. The final suite passed 847 tests and
+skipped three. Separate native Vulkan checks passed the updated descriptor,
+mirror, and view paths.
+
+A private replay profile put the fixture at 1.51 ms of submission handling per
+frame. Draw handling accounted for 0.70 ms and compute for 0.49 ms. These scopes
+include nested work. The fixture recorded no event waits or synchronous replay
+GPU waits. In the real capture, 682 of 683 longest no-packet gaps were bounded
+by packets from the same Windows thread across two kernel contexts. This
+identifies where to correlate the next capture with replay, presentation, and
+driver scheduling. It does not identify the roles of the two contexts.
+
+For that capture, collect `EDEN_NX2_FRAME_STATS` as a CSV and align it with NVN
+timeline and GPU-segment markers from `EDEN_NX2_NVN_TIMELINE=1` and
+`EDEN_NX2_NVN_GPU_PROFILE=frame`. Read the process's Windows thread descriptions
+and capture thread scheduling in ETW to distinguish recording, waits, and
+ready-thread delays. Use a separate diagnostic take because timeline logging
+and added GPU timestamps change the workload. [Eglantine performance docs](https://docs.eglantine-emu.org/user/Performance) · [ScarletNX driver bugs](https://scarletnx.github.io/manual/driver-bugs/)
+
+An initial headless trial appended a small test record to the installed local
+recipe file. The original bytes were recovered and verified against the
+pre-test SHA-256. The final build uses the same cache epoch, and subsequent
+benchmark runs use isolated test cache paths.
+
+### One-minute drive on the Windows build
+
+The drive recorded 1,765 present intervals at 29.44 FPS, with a 32.46 ms
+median, a 40.29 ms P95, and 20 gaps above 50 ms. The longest gap was
+474.80 ms. The ETW and application cadence agreed in all 58 complete windows.
+The longest two gaps overlapped 442 ms and 378 ms of logged pipeline creation.
+Most of that time was in graphics pipeline creation inside the Vulkan driver.
+
+Frames without an overlapping logged compile still had a 32.44 ms median.
+The median frame contained 23.76 ms without a matched render packet outstanding
+and 8.64 ms with one outstanding. Those intervals do not identify CPU execution
+or GPU busy time. Replay handled about five guest submissions per present,
+with 23.30 ms of accumulated submit-command elapsed time, 20 event waits, and
+12 waits that parked a stream. The new warm test work should reproduce these
+dependencies and verify that independent work can overlap without changing
+guest-visible ordering. Exact first-use pipeline readiness is a separate test
+for the large hitches.

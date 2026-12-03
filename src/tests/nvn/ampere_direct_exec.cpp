@@ -249,7 +249,7 @@ public:
         VC::Submission sub{};
         sub.seq = ++next_seq;
         sub.queue = 0;
-        sub.lists.push_back(std::move(list));
+        sub.lists.emplace_back(std::move(list));
         sub.retained_serials = {serial, 1};
         const auto before = context->Stats();
         context->Submit(std::move(sub));

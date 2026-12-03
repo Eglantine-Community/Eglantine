@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "shader_recompiler/bindless_table.h"
+#include "video_core/renderer_vulkan/nvn/nvn_shadow_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier_track.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/nvn/record.h"
@@ -262,7 +263,7 @@ public:
         return {};
     }
     /// Following command lists in the current submission, sharing its descriptor snapshots.
-    [[nodiscard]] virtual std::span<const std::vector<u64>> HostFollowingLists() {
+    [[nodiscard]] virtual std::span<const VC::SubmittedList> HostFollowingLists() {
         return {};
     }
     /// Diagnostics (EDEN_NX2_NVN_DUMP_TARGETS): records a copy of one subresource of `storage`
@@ -541,7 +542,7 @@ private:
         bool snapshot_pending{false};
     };
     /// What PrepareOutsidePass does about the shadows for the current plan.
-    static constexpr size_t MAX_LIVE_SHADOWS = 128;
+    static constexpr size_t MAX_LIVE_SHADOWS = ShadowPoolIndex::capacity;
     struct ShadowDecision {
         std::bitset<MAX_LIVE_SHADOWS> flush_mask{}; ///< live shadows (by index) a use conflicts with
         bool flush_needed{false};      ///< flush_mask is not empty
@@ -608,7 +609,12 @@ private:
     /// Writes the GPU's changes of mirror entries back into their pools (one barrier, word merge
     /// when available) and forgets the entries. Outside a pass only.
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
+    void ClearShadows() {
+        shadows.clear();
+        shadow_pool_index.Invalidate();
+    }
     std::vector<Shadow> shadows;
+    ShadowPoolIndex shadow_pool_index;
     /// Ranges the next draw or dispatch reads outside its descriptors (NoteExtraRead).
     std::vector<DrawPlan::RangeUse> extra_uses;
     std::set<std::tuple<u64, u64, u64>> shadow_logged; ///< EDEN_NX2_NVN_SHADOW_LOG only
@@ -789,6 +795,7 @@ private:
         bool exact_batch{};
         std::chrono::steady_clock::time_point deadline;
     };
+    void ResetPipelineMemos(u64 generation);
     std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
                                                       const PipelineLookahead* lookahead = nullptr);
@@ -1257,7 +1264,10 @@ private:
         u64 query_sub_seq{~u64{0}};
         u64 query_tex_epoch{~u64{0}};
     };
+    static constexpr size_t PIPELINE_MEMO_PRIMARY_SLOTS = 1024;
     std::vector<PipelineMemo> pipeline_memo;
+    std::vector<PipelineMemo> pipeline_memo_overflow;
+    std::bitset<PIPELINE_MEMO_PRIMARY_SLOTS> pipeline_memo_displaced;
     struct QueryCache {
         u64 sub_seq{~u64{0}};
         u64 tex_epoch{~u64{0}};

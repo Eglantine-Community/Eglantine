@@ -16,6 +16,7 @@
 
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/hle/nvn/completion_waiters.h"
 #include "core/hle/nvn/bridge.h"
 #include "tests/nvn/hle_rig.h"
 #include "video_core/nvn/guest_memory.h"
@@ -763,4 +764,26 @@ TEST_CASE("nvn hle bridge: the sdk's name table is found when its blob starts af
     const std::vector<std::string> expected{"nvnAlpha", "nvnDeviceGetProcAddress", "nvnZeta"};
     CHECK(Core::NvnHle::FindSdkProcNames(build(false)).table == expected);
     CHECK(Core::NvnHle::FindSdkProcNames(build(true)).table == expected);
+}
+
+TEST_CASE("NVN completion wakes only eligible guest waiters", "[nvn][guest-wake]") {
+    Core::NvnHle::Hle::CompletionWaiters<int> waiters;
+    int generic = 0, first = 1, later = 2, timed_out = 3, same = 4;
+    waiters.Add(&generic, 0);
+    waiters.Add(&first, 4);
+    waiters.Add(&later, 6);
+    waiters.Add(&timed_out, 5);
+    waiters.Add(&same, 4);
+    std::vector<int> woken;
+    const auto wake = [&](int* thread) { woken.push_back(*thread); };
+    waiters.WakeThrough(3, wake);
+    CHECK(woken == std::vector{0});
+    waiters.Remove(&timed_out);
+    waiters.WakeThrough(4, wake);
+    CHECK(woken == std::vector{0, 1, 4});
+    waiters.WakeThrough(4, wake);
+    waiters.WakeThrough(5, wake);
+    CHECK(woken == std::vector{0, 1, 4});
+    waiters.WakeThrough(~u64{0}, wake);
+    CHECK(woken == std::vector{0, 1, 4, 2});
 }

@@ -91,7 +91,7 @@ void nvnSyncWait(Call& c) {
                               fmt::format("completed={}", rec.CompletedSeq()));
     }
     {
-        signaled = c.WaitUntil([&rec, fence] { return rec.CompletedSeq() >= fence; }, wait);
+        signaled = c.WaitForCompletion(fence, wait);
     }
     if (timeline) {
         Runtime::TimelineNote("guest_wait_end", fence);

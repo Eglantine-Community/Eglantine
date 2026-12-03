@@ -17,6 +17,7 @@
 
 #include "common/common_types.h"
 #include "core/hle/nvn/hle_call.h"
+#include "core/hle/nvn/completion_waiters.h"
 #include "core/hle/nvn/present_pacing.h"
 #include "video_core/nvn/recorder.h"
 #include "video_core/nvn/sink_gate.h"
@@ -99,10 +100,11 @@ public:
         return failed.load(std::memory_order_acquire);
     }
 
-    /// Wakes the guest threads in Call::WaitUntil so they re-check their condition.
-    void WakeWaiters();
+    /// Wakes generic predicates and sequence waiters whose target completed. Shutdown wakes all.
+    void WakeWaiters(u64 completed = ~u64{0});
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                   std::chrono::nanoseconds timeout, const std::source_location& where);
+                   std::chrono::nanoseconds timeout, const std::source_location& where,
+                   u64 target = 0);
     void SetWaitHook(WaitHook hook) {
         wait_hook = std::move(hook);
     }
@@ -202,7 +204,7 @@ private:
     std::atomic<u64> synth_list_cap_mib{0};
 
     /// Guest threads asleep in WaitUntil. Guarded by the kernel scheduler lock.
-    std::vector<Kernel::KThread*> waiters;
+    CompletionWaiters<Kernel::KThread> waiters;
     std::atomic<u32> waiter_count{};
 };
 

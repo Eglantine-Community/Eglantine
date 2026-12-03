@@ -108,12 +108,8 @@ void PageTrackerState::TrackedSpans(u64 page_begin, u64 page_end) {
 }
 
 PageTrackerState::Owner* PageTrackerState::Find(u64 id) {
-    for (const auto& owner : owners) {
-        if (owner->id == id) {
-            return owner.get();
-        }
-    }
-    return nullptr;
+    const auto it = owners_by_id.find(id);
+    return it == owners_by_id.end() ? nullptr : it->second;
 }
 
 const PageTrackerState::Owner* PageTrackerState::Find(u64 id) const {
@@ -167,7 +163,13 @@ u64 PageTrackerState::Register(u64 page_begin, u64 page_end, bool armed) {
                                            [](u64 page, const std::unique_ptr<Owner>& other) {
                                                return page < other->page_begin;
                                            });
-    owners.insert(position, std::move(owner));
+    const auto inserted = owners.insert(position, std::move(owner));
+    try {
+        owners_by_id.emplace(id, inserted->get());
+    } catch (...) {
+        owners.erase(inserted);
+        throw;
+    }
     max_pages = (std::max)(max_pages, pages);
     owner_count.fetch_add(1, std::memory_order_release);
     if (armed) {
@@ -188,6 +190,7 @@ void PageTrackerState::Unregister(u64 id) {
     }
     const std::unique_ptr<Owner> owner = std::move(*it);
     owners.erase(it);
+    owners_by_id.erase(id);
     RecomputeMaxPages();
     access_pages.fetch_sub(owner->access.Size(), std::memory_order_release);
     owner_count.fetch_sub(1, std::memory_order_release);

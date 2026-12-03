@@ -18,6 +18,8 @@ from pathlib import Path
 FRAME_BUDGET_MS = 1000 / 60
 STUTTER_MS = 50.0
 NATIVE_PHASES = {'heavy': (186, 679, 21_695_040), 'light': (59, 31, 5_997_856)}
+WRITEBACK_PHASES = {'heavy': (186, 679, 35_200, 21_401_600),
+                    'standing': (187, 776, 25_600, 21_913_600)}
 TRACE_PHASES = ('fast', 'fast_late', 'slow')
 TRACE_LABELS = {'fast': 'menu', 'fast_late': 'menu_late', 'slow': 'driving'}
 
@@ -76,17 +78,29 @@ def trace(args):
     return accepted or not args.require_60
 
 
-def run_native(binary, phase, log):
-    env = dict(os.environ, MKW_TEST_THROUGHPUT_PROFILE=phase, EDEN_NX2_NVN_HLE='1')
+def run_native(binary, phase, log, writeback=None):
+    env = dict(os.environ, MKW_TEST_THROUGHPUT_PROFILE=phase, EDEN_NX2_NVN_HLE='1',
+               EDEN_NX2_NVN_CACHE_DIR=str(log.with_name(f'{log.stem}-cache').resolve()))
+    env.pop('MKW_TEST_REAL_WRITEBACK', None)
+    if writeback is not None:
+        env.update(MKW_TEST_REAL_WRITEBACK='1', EDEN_NX2_NVN_BATCH_WRITEBACK=str(int(writeback)))
     with log.open('wb') as stream:
         subprocess.run([str(binary), '[nvn-mkw-throughput]', '--rng-seed', '1'], cwd=log.parent,
                        env=env, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=90)
     lines = log.read_text(encoding='utf-8', errors='replace').splitlines()
     work = [line.split(',')[1:] for line in lines if line.startswith('mkw_throughput_work,')]
     frames = [line.split(',')[1:] for line in lines if line.startswith('mkw_throughput_frame,')]
-    if (len(work) != 1 or work[0][0] != phase or tuple(map(int, work[0][1:4])) != NATIVE_PHASES[phase]
+    expected = NATIVE_PHASES[phase] if writeback is None else (*WRITEBACK_PHASES[phase][:2], 4)
+    if (len(work) != 1 or work[0][0] != phase or tuple(map(int, work[0][1:4])) != expected
             or [int(index) for index, _ in frames] != list(range(120))):
         raise ValueError(f'unexpected workload or frame count in {log}')
+    if writeback is not None:
+        markers = [line for line in lines if line.startswith('mkw_throughput_writeback,')]
+        _, _, ranges, copied_bytes = WRITEBACK_PHASES[phase]
+        expected_marker = (ranges, ranges if writeback else 0, 640 if writeback else 0,
+                           copied_bytes)
+        if len(markers) != 1 or tuple(map(int, markers[0].split(',')[1:])) != expected_marker:
+            raise ValueError(f'write-back path not actually exercised in {log}')
     return work[0][-1], int(work[0][4]), [int(ns) / 1_000_000 for _, ns in frames]
 
 
@@ -149,6 +163,75 @@ def native(args):
     return passed or not args.require_60
 
 
+def writeback(args):
+    """Compare write-back modes or builds by alternating order on a fixed warm workload."""
+    binary = args.binary.resolve(strict=True)
+    if args.candidate:
+        arms = [('baseline', binary, args.batch),
+                ('candidate', args.candidate.resolve(strict=True), args.batch)]
+    else:
+        arms = [('batch0', binary, False), ('batch1', binary, True)]
+    args.output.mkdir(parents=True, exist_ok=False)
+    reference = None
+    medians = {label: [] for label, _, _ in arms}
+    candidate_gaps = 0
+    with (args.output / 'writeback-frames.csv').open('w', newline='') as raw, \
+         (args.output / 'writeback-summary.csv').open('w', newline='') as summary:
+        frames = csv.writer(raw)
+        results = csv.writer(summary)
+        frames.writerow(('pair', 'batch', 'frame', 'completion_ms', 'build', 'phase'))
+        results.writerow(('pair', 'batch', 'fps_capacity', 'p50_ms', 'p95_ms', 'p99_ms',
+                          'max_ms', 'gaps_over_50_ms', 'over_60_hz_budget', 'build', 'phase'))
+        for pair in range(args.replicates):
+            order = arms if pair % 2 == 0 else reversed(arms)
+            for build, executable, batch in order:
+                label = f'{pair + 1:02}-{build}'
+                pixels, passes, intervals = run_native(executable, args.phase,
+                                                       args.output / f'{label}.log', batch)
+                if reference is None:
+                    reference = pixels, passes
+                if (pixels, passes) != reference:
+                    raise ValueError(f'output or render pass count changed for {label}')
+                fps, p50, p95, worst, gaps = metrics(intervals)
+                medians[build].append(p50)
+                p99 = statistics.quantiles(intervals, n=100, method='inclusive')[98]
+                over = sum(value > FRAME_BUDGET_MS for value in intervals)
+                frames.writerows((pair + 1, int(batch), i, value, build, args.phase)
+                                 for i, value in enumerate(intervals))
+                results.writerow((pair + 1, int(batch), fps, p50, p95, p99, worst, gaps, over,
+                                  build, args.phase))
+                print(f'{label}: {p50:.3f} ms median / {p95:.3f} ms P95, '
+                      f'{fps:.2f} replay frames/s, {gaps} gaps >50 ms', flush=True)
+                if build == 'candidate':
+                    candidate_gaps += gaps
+    if args.trace_frames:
+        standing_projection(args, medians)
+    return not args.require_no_gaps or candidate_gaps == 0
+
+
+def standing_projection(args, medians):
+    with args.trace_frames.open(newline='', encoding='utf-8-sig') as stream:
+        recorded = [float(row['interval_ms']) for row in csv.DictReader(stream)
+                    if row['phase'] == 'standing' and row['edge_unknown'].lower() in ('0', 'false')]
+    original = statistics.median(medians['baseline'])
+    candidate = statistics.median(medians['candidate'])
+    if len(recorded) < 2:
+        raise ValueError('expected at least two complete standing intervals')
+    if min(recorded) < original:
+        raise ValueError('fixture time exceeds a recorded standing interval')
+    # Assume only the measured replay change transfers. Keep all other observed time.
+    delta = candidate - original
+    with (args.output / 'standing-projection.csv').open('w', newline='') as summary:
+        results = csv.writer(summary)
+        results.writerow(('scenario', 'frames', 'replay_delta_ms', 'fps', 'p50_ms', 'p95_ms',
+                          'max_ms', 'gaps_over_50_ms'))
+        for scenario, offset in (('recorded', 0), ('projected', delta)):
+            result = metrics([interval + offset for interval in recorded])
+            results.writerow((scenario, len(recorded), offset, *result))
+            print(f'standing {scenario}: {result[0]:.2f} FPS, P95 {result[2]:.3f} ms, '
+                  f'{result[4]} gaps >50 ms')
+
+
 def ratio(value):
     result = float(value)
     if not 0 <= result <= 1:
@@ -171,13 +254,31 @@ def main():
     native_parser.add_argument('--replicates', type=int, default=3)
     native_parser.add_argument('--trace-frames', type=Path,
                                help='keep observed time outside the native A/B delta in the model')
+    writeback_parser = commands.add_parser('writeback', help='A/B warm draws and real GPU write-back')
+    writeback_parser.add_argument('binary', type=Path)
+    writeback_parser.add_argument('output', type=Path)
+    writeback_parser.add_argument('--replicates', type=int, default=5)
+    writeback_parser.add_argument('--phase', choices=WRITEBACK_PHASES, default='heavy')
+    writeback_parser.add_argument('--candidate', type=Path, help='compare two builds')
+    writeback_parser.add_argument('--batch', action='store_true',
+                                  help='enable batching on both builds when comparing builds')
+    writeback_parser.add_argument('--trace-frames', type=Path,
+                                  help='project the standing A/B replay change onto recorded intervals')
+    writeback_parser.add_argument('--require-no-gaps', action='store_true',
+                                  help='fail if any candidate replay interval exceeds 50 ms')
     for command in (model, native_parser):
         command.add_argument('--require-60', action='store_true',
                              help='fail if driving falls below 59.5 FPS or has a gap above 50 ms')
     args = parser.parse_args()
-    if args.mode == 'native' and args.replicates < 1:
+    if args.mode in ('native', 'writeback') and args.replicates < 1:
         parser.error('--replicates must be positive')
-    sys.exit(0 if (trace(args) if args.mode == 'trace' else native(args)) else 1)
+    if args.mode == 'writeback':
+        if (args.batch or args.require_no_gaps or args.trace_frames) and not args.candidate:
+            parser.error('--batch, --require-no-gaps, and --trace-frames require --candidate')
+        if args.trace_frames and args.phase != 'standing':
+            parser.error('--trace-frames requires --phase standing')
+    handler = {'trace': trace, 'native': native, 'writeback': writeback}[args.mode]
+    sys.exit(0 if handler(args) else 1)
 
 
 if __name__ == '__main__':

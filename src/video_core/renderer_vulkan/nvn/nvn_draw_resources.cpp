@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstdlib>
 #include <cstring>
 #include <optional>
 
@@ -19,6 +18,7 @@
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sampler_aniso.h"
+#include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 #include "video_core/sampler_overrides.h"
 
 VideoCommon::NvnCacheTransition VideoCommon::ClearShaderCachesForNvn(
@@ -916,8 +916,12 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
     // A multiple of 256: staged vertex copies by shader write whole 16-byte units up to the end of
     // their allocation (AppendVertexStageTasks).
     chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + 255) / 256 * 256;
+    const bool addressable = BatchWriteBackRequested() &&
+                             (impl.pool_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0;
+    const VkBufferUsageFlags usage =
+        SHADOW_USAGE | (addressable ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
     try {
-        chunk->buffer = impl.CreateHostBuffer(chunk->size, SHADOW_USAGE, MemoryUsage::DeviceLocal,
+        chunk->buffer = impl.CreateHostBuffer(chunk->size, usage, MemoryUsage::DeviceLocal,
                                               AllocationKind::Shadow);
     } catch (const vk::Exception& exception) {
         LOG_ERROR(Render_Vulkan, "[nvn] storage shadow memory ({} bytes) failed: {}", chunk->size,

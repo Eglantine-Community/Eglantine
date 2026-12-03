@@ -3626,10 +3626,7 @@ private:
         }
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{100};
-        while (!syncpoints.IsReadyGuest(fence.syncpoint, fence.value) &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
-        }
+        static_cast<void>(syncpoints.WaitGuestUntil(fence.syncpoint, fence.value, deadline));
     }
 
     // Writes a decoded frame into an output image; returns the size the frame reports.

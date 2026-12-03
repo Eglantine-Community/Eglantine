@@ -295,7 +295,8 @@ u64 Recorder::EndRecording(u64 cmd_va) {
                 list->callees.push_back(callee);
             }
             list->expansion_offsets.push_back(offset);
-        } else if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
+        } else if (op == Op::FenceSync || op == Op::WaitSync ||
+                   ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op))) {
             list->expansion_offsets.push_back(offset);
         }
         offset = static_cast<size_t>(reader.Cursor() - words);

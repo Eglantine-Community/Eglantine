@@ -815,30 +815,24 @@ TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when 
     DrawPlan plan;
     const auto sampled = std::make_shared<Storage>();
     const auto written = std::make_shared<Storage>();
-    const auto absent = std::make_shared<Storage>();
 
     // Two samples of one image in one layout: one use, nothing but sampling.
-    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    const u32 sampled_use = plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == sampled_use);
     // Sampled and bound as a storage image: GENERAL, and no longer sample-only.
-    plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL);
+    const u32 written_use = plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL) == written_use);
     REQUIRE(plan.images.size() == 2);
-    CHECK(plan.images[0].owner == sampled);
-    CHECK(plan.images[0].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    CHECK(plan.images[0].sample_only);
-    CHECK(plan.images[1].owner == written);
-    CHECK(plan.images[1].layout == VK_IMAGE_LAYOUT_GENERAL);
-    CHECK_FALSE(plan.images[1].sample_only);
-
-    // Every descriptor of an image names the merged layout; an image the plan does not use keeps
-    // the descriptor's own.
-    CHECK(plan.LayoutOf(written.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) ==
-          VK_IMAGE_LAYOUT_GENERAL);
-    CHECK(plan.LayoutOf(sampled.get(), VK_IMAGE_LAYOUT_GENERAL) ==
-          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    CHECK(plan.LayoutOf(absent.get(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) ==
-          VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    // Descriptors keep the use index across plan growth and see the final merged layout.
+    for (size_t index = 2; index < 22; ++index) {
+        CHECK(plan.UseImage(std::make_shared<Storage>(), VK_IMAGE_LAYOUT_GENERAL) == index);
+    }
+    CHECK(plan.images[sampled_use].owner == sampled);
+    CHECK(plan.images[sampled_use].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    CHECK(plan.images[sampled_use].sample_only);
+    CHECK(plan.images[written_use].owner == written);
+    CHECK(plan.images[written_use].layout == VK_IMAGE_LAYOUT_GENERAL);
+    CHECK_FALSE(plan.images[written_use].sample_only);
 
     // A storage use first, a sample later: still not sample-only.
     plan.Clear();

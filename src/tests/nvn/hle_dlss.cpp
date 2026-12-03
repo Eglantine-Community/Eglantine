@@ -951,7 +951,7 @@ struct Fx : DlssRig {
         Call("nvnQueueSubmitCommands", {I(QUEUE), I(1), I(HANDLE_ARRAY)});
         REQUIRE(sink.submissions.size() == before + 1);
         REQUIRE(sink.submissions.back().lists.size() == 1);
-        return sink.submissions.back().lists[0];
+        return sink.submissions.back().lists[0].Words();
     }
 
     /// One evaluation recorded alone; REQUIREs it was recorded.

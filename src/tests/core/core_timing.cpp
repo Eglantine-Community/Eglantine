@@ -211,3 +211,34 @@ TEST_CASE("CoreTiming keeps the Switch 2 guest counter independent of CPU clock"
         }
     }
 }
+
+TEST_CASE("CoreTiming preserves equal-deadline FIFO across event types", "[core]") {
+    using namespace std::chrono_literals;
+    ScopeInit guard;
+    auto& timing = guard.core_timing;
+    timing.SyncPause(true);
+    auto sequence = std::make_shared<std::vector<int>>();
+    auto complete = std::make_shared<std::promise<std::vector<int>>>();
+    auto result = complete->get_future();
+    const auto one = Core::Timing::CreateEvent("one", [sequence](s64, auto) {
+        sequence->push_back(1);
+        return std::nullopt;
+    });
+    const auto two = Core::Timing::CreateEvent("two", [sequence](s64, auto) {
+        sequence->push_back(2);
+        return std::nullopt;
+    });
+    const auto three = Core::Timing::CreateEvent("three", [sequence, complete](s64, auto) {
+        sequence->push_back(3);
+        complete->set_value(*sequence);
+        return std::nullopt;
+    });
+    const auto deadline = timing.GetGlobalTimeNs() + 50ms;
+    timing.ScheduleEvent(deadline, one, true);
+    timing.ScheduleLoopingEvent(deadline, 5s, two, true);
+    timing.ScheduleEvent(deadline, three, true);
+    timing.SyncPause(false);
+    REQUIRE(result.wait_for(1s) == std::future_status::ready);
+    CHECK(result.get() == std::vector{1, 2, 3});
+    timing.UnscheduleEvent(two);
+}

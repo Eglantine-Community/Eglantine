@@ -8,8 +8,10 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "common/common_types.h"
@@ -149,12 +151,36 @@ struct UniformSnapshot {
     u64 completed_seq{};
 };
 
+/// Either expanded at submit or an immutable leaf retained from the recorder.
+class SubmittedList {
+public:
+    explicit SubmittedList(std::vector<u64> words) : storage{std::move(words)} {}
+    explicit SubmittedList(std::shared_ptr<const std::vector<u64>> shared)
+        : storage{std::move(shared)} {}
+
+    [[nodiscard]] const std::vector<u64>& Words() const {
+        if (const auto* words = std::get_if<std::vector<u64>>(&storage)) {
+            return *words;
+        }
+        return *std::get<std::shared_ptr<const std::vector<u64>>>(storage);
+    }
+    [[nodiscard]] bool Shared() const noexcept {
+        return std::holds_alternative<std::shared_ptr<const std::vector<u64>>>(storage);
+    }
+
+private:
+    std::variant<std::vector<u64>, std::shared_ptr<const std::vector<u64>>> storage;
+};
+
 struct Submission {
     u64 seq;   // global, monotonic, shared with PresentRequest
     u32 queue; // recorder queue index
     /// One entry per submitted command handle; CallList records are expanded inline and deferred
     /// handle arrays are resolved. Every list ends with an End record.
-    std::vector<std::vector<u64>> lists;
+    std::vector<SubmittedList> lists;
+    /// WaitSync serials without an earlier FenceSync in this submission, in replay order.
+    /// Empty means no external waits; nullopt means the supplied records must be scanned.
+    std::optional<std::vector<u64>> external_sync_waits{};
     /// Serials of the objects the lists reference (textures, view objects, programs, syncs,
     /// events, samplers), deduplicated.
     std::vector<u64> retained_serials;

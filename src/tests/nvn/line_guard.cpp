@@ -4,6 +4,8 @@
 // MirrorLineGuard (nvn_line_guard.h): which pages of a pool the line-mode write-back merge may
 // store whole, and the wait that keeps a guest access from landing inside a merge in flight.
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -12,6 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/renderer_vulkan/nvn/nvn_shadow_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_line_guard.h"
 
 namespace {
@@ -208,4 +211,54 @@ TEST_CASE("NVN line guard: unaligned bounds stitch hot and newly armed runs acro
     CHECK(stats->line_bytes.load() == first_end - first_begin + end - begin - 3 * PAGE);
     CHECK(stats->exact_bytes.load() == 3 * PAGE);
     CHECK(guard->Record(begin, end).arm.empty());
+}
+
+TEST_CASE("NVN shadow pool index preserves overlap order after slot reuse", "[nvn][shadow-index]") {
+    Vulkan::Nvn::ShadowPoolIndex index;
+    struct Entry {
+        const void* pool;
+        u64 begin;
+        u64 end;
+    };
+    std::array<u64, 40> pools{};
+    std::vector<Entry> entries;
+    for (size_t i = 0; i < 80; ++i) {
+        entries.push_back({&pools[i % pools.size()], i * 16, i * 16 + 16});
+    }
+    const auto check = [&] {
+        for (auto& pool : pools) {
+            const auto expected = std::ranges::find_if(entries, [&](const Entry& e) {
+                return e.pool == &pool;
+            });
+            CHECK(index.Find(entries, &pool, [&](size_t i) {
+                return entries[i].pool == &pool;
+            }) == static_cast<size_t>(expected - entries.begin()));
+
+            std::vector<size_t> overlaps;
+            (void)index.Find(entries, &pool, [&](size_t i) {
+                if (entries[i].pool == &pool && entries[i].begin < 960 && entries[i].end > 160) {
+                    overlaps.push_back(i);
+                }
+                return false;
+            });
+            std::vector<size_t> expected_overlaps;
+            for (size_t i = 0; i < entries.size(); ++i) {
+                if (entries[i].pool == &pool && entries[i].begin < 960 && entries[i].end > 160) {
+                    expected_overlaps.push_back(i);
+                }
+            }
+            CHECK(overlaps == expected_overlaps);
+        }
+    };
+    check();
+    entries.erase(entries.begin() + 18);
+    index.Invalidate();
+    entries.push_back({&pools[39], 0, 64});
+    check();
+    entries.push_back({&pools[0], 200, 300});
+    check();
+    entries.clear();
+    index.Invalidate();
+    entries.resize(80, Entry{&pools[0], 128, 256});
+    check();
 }

@@ -1646,13 +1646,14 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         }
                         Texture* view_texture = texture.get();
                         bool scratch = false;
+                        u32 image_use = 0;
                         bound = true;
                         if (allow_read_only_depth && &s == depth_attachment && !is_image &&
                             !twin && key.format == VK_FORMAT_D32_SFLOAT &&
                             wanted == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) {
                             plan.read_only_depth = true;
-                            plan.UseImage(texture->storage, wanted, true, false, false, false,
-                                          key.format);
+                            image_use = plan.UseImage(texture->storage, wanted, true, false, false,
+                                                      false, key.format);
                         } else if (graphics && IsBoundTarget(&s)) {
                             // A render target of this very draw: the pass writes it, so sample a
                             // copy of it made before the pass (copy-on-read).
@@ -1723,7 +1724,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                     scratch = true;
                                     bound = true;
                                     wanted = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                                    plan.UseImage(entry->scratch, wanted);
+                                    image_use = plan.UseImage(entry->scratch, wanted);
                                 } else {
                                     ++counters.feedback_unsupported;
                                     host->HostUnsupported(
@@ -1734,9 +1735,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         } else {
                             const bool write_only_img =
                                 is_image && binding.is_written && !binding.is_read;
-                            plan.UseImage(texture->storage, wanted, !is_image,
-                                          is_image && binding.is_written, write_only_img, is_image,
-                                          key.format);
+                            image_use = plan.UseImage(texture->storage, wanted, !is_image,
+                                                      is_image && binding.is_written,
+                                                      write_only_img, is_image, key.format);
                         }
                         if (bound) {
                             if (twin) {
@@ -1745,10 +1746,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 ++impl.stats.rescale_twin_samples;
                             }
                             info.imageLayout = wanted;
-                            plan.bindings.push_back({static_cast<u32>(scratch_images.size()),
-                                                     view_texture, key,
-                                                     DummyViewType(binding.type), is_image,
-                                                     scratch});
+                            plan.bindings.push_back({
+                                .index = static_cast<u32>(scratch_images.size()),
+                                .image_use = image_use,
+                                .texture = view_texture,
+                                .key = key,
+                                .dummy_type = DummyViewType(binding.type),
+                                .is_image = is_image,
+                                .scratch = scratch,
+                            });
                         }
                     } else {
                         // A 2D placeholder where the shader samples a 3D or cube texture: sample a
@@ -1827,12 +1833,17 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 key.layers = faces;
                                 const VkImageLayout typed_layout =
                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                                plan.UseImage(made->storage, typed_layout);
+                                const u32 image_use = plan.UseImage(made->storage, typed_layout);
                                 info.imageLayout = typed_layout;
-                                plan.bindings.push_back({static_cast<u32>(scratch_images.size()),
-                                                         made->texture.get(), key,
-                                                         DummyViewType(binding.type), is_image,
-                                                         true});
+                                plan.bindings.push_back({
+                                    .index = static_cast<u32>(scratch_images.size()),
+                                    .image_use = image_use,
+                                    .texture = made->texture.get(),
+                                    .key = key,
+                                    .dummy_type = DummyViewType(binding.type),
+                                    .is_image = is_image,
+                                    .scratch = true,
+                                });
                                 bound = true;
                             }
                         }
@@ -2538,7 +2549,7 @@ void DrawContext::FinishImages(DrawPlan& plan) {
             info.imageView = view;
             // Two uses of one image in different layouts merge to GENERAL (DrawPlan::UseImage):
             // every descriptor of the image names the layout it is in.
-            info.imageLayout = plan.LayoutOf(&storage, info.imageLayout);
+            info.imageLayout = plan.images[binding.image_use].layout;
             if (!binding.scratch && storage.scale_owner == nullptr) {
                 impl.NoteUse(*binding.texture, seq);
             }

@@ -286,6 +286,12 @@ bool Call::WaitUntil(const std::function<bool()>& ready, std::chrono::nanosecond
     return runtime.WaitUntil(system, ready, timeout, where);
 }
 
+bool Call::WaitForCompletion(u64 target, std::chrono::nanoseconds timeout,
+                             std::source_location where) {
+    return runtime.WaitUntil(system, [&] { return rec.CompletedSeq() >= target; }, timeout, where,
+                             target);
+}
+
 Runtime::Runtime() = default;
 
 Runtime::~Runtime() {
@@ -310,7 +316,7 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     memory = std::move(guest_memory);
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
     recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
-    recorder->SetCompletionObserver([this](u64) { WakeWaiters(); });
+    recorder->SetCompletionObserver([this](u64 seq) { WakeWaiters(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
 }
@@ -509,11 +515,13 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
         }
         LOG_INFO(Core,
                  "[nvn] status: presents={}{} seq last={} completed={} submissions={} lists={} "
-                 "dropped={} bad_argument={} tag_mismatch={} waits_unsatisfied={} waiters={} "
+                 "shared_list_kib={} dropped={} bad_argument={} tag_mismatch={} "
+                 "waits_unsatisfied={} waiters={} "
                  "waits={} wait_ms={} timeouts={} replay_ops_unsupported={}",
                  presents.load(), presents.load() == last_presents ? " (no progress)" : "",
                  recorder->LastSeq(), recorder->CompletedSeq(), s.submissions, s.lists_submitted,
-                 s.records_dropped, s.bad_argument, s.tag_mismatch, replay_waits_unsatisfied,
+                 s.shared_list_bytes >> 10, s.records_dropped, s.bad_argument, s.tag_mismatch,
+                 replay_waits_unsatisfied,
                  waiter_count.load(), blocking_waits.load(), blocking_wait_ns.load() / 1'000'000,
                  wait_timeouts.load(), replay_ops_unsupported);
         if (GpuProfileOn()) {
@@ -629,19 +637,18 @@ void Runtime::ResetForNewProcess() {
         wait_by_function.clear();
     }
     waiter_count = 0;
-    waiters.clear();
+    waiters.Clear();
     stopped.store(false, std::memory_order_release);
 }
 
-void Runtime::WakeWaiters() {
+void Runtime::WakeWaiters(u64 completed) {
     if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    for (Kernel::KThread* thread : waiters) {
+    waiters.WakeThrough(completed, [&](Kernel::KThread* thread) {
         thread->EndWait(*kernel, ResultSuccess);
-    }
-    waiters.clear();
+    });
 }
 
 bool Runtime::GpuProfileEnabled() {
@@ -672,7 +679,8 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 }
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                        std::chrono::nanoseconds timeout, const std::source_location& where) {
+                        std::chrono::nanoseconds timeout, const std::source_location& where,
+                        u64 target) {
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
@@ -743,7 +751,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 satisfied = ready_now;
                 break;
             }
-            waiters.push_back(thread);
+            waiters.Add(thread, target);
             queue.SetHardwareTimer(timer);
             thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);
@@ -752,9 +760,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
         // was woken by a completion or by the timer.
         {
             Kernel::KScopedSchedulerLock lock{kernel_ref};
-            if (const auto it = std::ranges::find(waiters, thread); it != waiters.end()) {
-                waiters.erase(it);
-            }
+            waiters.Remove(thread);
             waiter_count.fetch_sub(1, std::memory_order_seq_cst);
         }
     }

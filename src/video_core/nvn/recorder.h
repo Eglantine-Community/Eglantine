@@ -42,6 +42,7 @@ struct RecorderStats {
     u64 submissions;
     u64 presents;
     u64 lists_submitted;
+    u64 shared_list_bytes;
     u64 records_recorded;
     u64 records_dropped;
     u64 completion_actions;      ///< event/report writes applied at completion

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <latch>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -46,6 +47,7 @@
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/surface.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/textures/workers.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -274,7 +276,7 @@ VC::Submission MakeSubmission(u64 seq, std::vector<u64> list) {
     VC::Submission submission{};
     submission.seq = seq;
     submission.queue = 0;
-    submission.lists.push_back(std::move(list));
+    submission.lists.emplace_back(std::move(list));
     return submission;
 }
 
@@ -493,6 +495,102 @@ TEST_CASE("nvn memory: ASTC blocks decode to RGBA8 on upload", "[nvn]") {
     CHECK((Close(p[0], 0) && Close(p[1], 0) && Close(p[2], 255) && Close(p[3], 255)));
     p = pixel(7, 7); // block 3
     CHECK((Close(p[0], 255) && Close(p[1], 255) && Close(p[2], 255) && Close(p[3], 128)));
+}
+
+TEST_CASE("NVN CPU ASTC upload does not drain unrelated transcodes",
+          "[nvn][astc-cpu-upload]") {
+    if (const char* workers = std::getenv("EDEN_NX2_TRANSCODE_THREADS");
+        workers && std::strtoul(workers, nullptr, 10) < 2) {
+        SKIP("the test needs a spare transcode worker");
+    }
+
+    constexpr u32 width = 63;
+    constexpr u32 height = 65;
+    constexpr u32 columns = 16;
+    constexpr u32 rows = 17;
+    Nvn::Storage storage = MakeStorage(NVN_FORMAT_ASTC_4X4, width, height, 1,
+                                       PixelFormat::ASTC_2D_4X4_UNORM,
+                                       VK_FORMAT_A8B8G8R8_UNORM_PACK32, true);
+    std::vector<u8> blocks(rows * columns * 16);
+    for (u32 row = 0; row < rows; ++row) {
+        for (u32 col = 0; col < columns; ++col) {
+            const auto block = VoidBlock(col * 257u, row * 257u, 0, 0xffff);
+            std::copy(block.begin(), block.end(), blocks.begin() + (row * columns + col) * 16);
+        }
+    }
+    const auto guest = SwizzleLevel0(storage, blocks, 16, columns, rows);
+    const auto plan = Nvn::PlanStorageUpload(storage, guest.size());
+    REQUIRE(plan.unsupported == nullptr);
+    REQUIRE(plan.decode == Nvn::UploadPlan::Decode::Astc);
+    REQUIRE(plan.staging_size == width * height * 4);
+    std::vector<u8> staging(plan.staging_size, 0xcc);
+
+    auto& workers = Tegra::Texture::GetThreadWorkers();
+    std::latch started{1};
+    std::latch release{1};
+    workers.QueueWork([&] {
+        started.count_down();
+        release.wait();
+    });
+    auto release_worker = SCOPE_GUARD {
+        release.count_down();
+        workers.WaitForRequests();
+    };
+    started.wait();
+    auto upload = std::async(std::launch::async, [&] {
+        Nvn::FillStorageUpload(storage, plan, guest.data(), guest.size(), staging.data());
+    });
+    const bool completed_while_held = upload.wait_for(1s) == std::future_status::ready;
+    release.count_down();
+    release_worker.Cancel();
+    upload.get();
+    workers.WaitForRequests();
+
+    CHECK(completed_while_held);
+    std::vector<u8> expected(staging.size());
+    for (u32 y = 0; y < height; ++y) {
+        for (u32 x = 0; x < width; ++x) {
+            const u32 offset = (y * width + x) * 4;
+            expected[offset] = x / 4;
+            expected[offset + 1] = y / 4;
+            expected[offset + 3] = 255;
+        }
+    }
+    CHECK(staging == expected);
+}
+
+TEST_CASE("NVN linear uploads preserve pitch and zero-fill the unmapped tail",
+          "[nvn][linear-texture-upload]") {
+    constexpr u32 width = 32;
+    constexpr u32 height = 5;
+    static constexpr u32 row_bytes = width * 4;
+    const u32 pitch = GENERATE(row_bytes - 4, row_bytes, row_bytes + 32);
+    Nvn::Storage storage = MakeStorage(NVN_FORMAT_RGBA8, width, height, 1,
+                                       PixelFormat::A8B8G8R8_UNORM,
+                                       VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    storage.desc.flags = Nvn::TexFlag::Linear;
+    storage.desc.stride = pitch;
+    storage.layout = Nvn::ComputeTextureLayout(storage.desc);
+    std::vector<u8> guest(storage.layout.size);
+    for (u32 i = 0; i < guest.size(); ++i) {
+        guest[i] = static_cast<u8>((i * 13) % 251 + 1);
+    }
+    for (size_t size : {size_t{1}, size_t{pitch}, size_t{pitch * 2 + 7}, guest.size()}) {
+        CAPTURE(pitch, size);
+        const auto plan = Nvn::PlanStorageUpload(storage, size);
+        REQUIRE(!plan.unsupported);
+        REQUIRE(plan.staging_size == row_bytes * height);
+        std::vector<u8> actual(plan.staging_size + 16, 0xcc);
+        auto expected = actual;
+        for (u32 y = 0; y < height; ++y) {
+            for (u32 x = 0; x < row_bytes; ++x) {
+                const u32 source = y * pitch + x;
+                expected[y * row_bytes + x] = source < size ? guest[source] : 0;
+            }
+        }
+        Nvn::FillStorageUpload(storage, plan, guest.data(), size, actual.data());
+        CHECK(actual == expected);
+    }
 }
 
 TEST_CASE("nvn memory: BC1 blocks decode when the device has no BCn", "[nvn]") {

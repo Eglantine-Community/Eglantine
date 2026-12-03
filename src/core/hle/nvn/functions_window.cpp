@@ -705,7 +705,7 @@ void WaitPresentDepth(Call& c, u64 seq) {
     }
     // Bounded: a present the GPU can only finish after a guest signal that follows this return
     // must not deadlock the game; say so once and let it run ahead.
-    if (!c.WaitUntil([&] { return c.rec.CompletedSeq() >= target; }, std::chrono::seconds{1}) &&
+    if (!c.WaitForCompletion(target, std::chrono::seconds{1}) &&
         !c.runtime.HasFailed()) {
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true)) {

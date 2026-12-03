@@ -84,4 +84,25 @@ counter alone does not establish an FPS gain; no locked-60-FPS result is claimed
 
 :::
 
+## Standing-still NVN workload
+
+`mkw_throughput.py writeback` can compare two headless Vulkan test executables on
+the same warm workload. Build both arms with the standing-still test fixture and
+use an unused output directory.
+
+```sh
+python tools/nx2/mkw_throughput.py writeback <baseline-tests> <output-directory> \
+    --candidate <candidate-tests> --phase standing --replicates 7 --require-no-gaps
+```
+
+This profile runs five submissions, 776 indirect draws, 187 pass groups, and
+200 real write-back ranges covering 20.9 MiB per frame. Each run verifies the
+full write-back pool and framebuffer output. The runner alternates the order of
+the two executables and records median, P95, P99, and gaps over 50 ms. The frame
+completion times describe synthetic Vulkan replay.
+
+With `--trace-frames <standing-frames.csv>`, the runner applies only the measured
+replay delta to saved standing-still capture intervals. The result is a conditional
+estimate that leaves unmodeled guest work and renderer time in each interval.
+
 Assisted by Codex.
