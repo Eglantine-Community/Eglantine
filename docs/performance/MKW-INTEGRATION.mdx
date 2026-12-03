@@ -105,4 +105,23 @@ With `--trace-frames <standing-frames.csv>`, the runner applies only the measure
 replay delta to saved standing-still capture intervals. The result is a conditional
 estimate that leaves unmodeled guest work and renderer time in each interval.
 
+## Correlating a live capture
+
+Set `EDEN_NX2_FRAME_STATS` to a writable absolute CSV path before launching the
+game. The CSV records separate elapsed times for active replay lists, draw
+preparation, descriptor building, mirror copy preparation, and mirror write-back.
+The `swapchain_acquire`, `swapchain_submit`, and `swapchain_present` columns
+capture work on the actual presentation path. Existing guest-depth, renderer
+submission, and replay GPU-wait columns still apply. These scopes can overlap
+or nest, so their columns should not be added to obtain a frame time.
+
+On Windows the log gives the ETW thread IDs for `NvnReplay`, `NvnComplete`,
+and `VulkanPresent` when frame stats are enabled. Mario Kart World enables the
+presentation worker on the Vulkan HLE path. Capture CPU scheduling and DXG events
+in the same session to distinguish a runnable replay thread from a waiting one.
+Use `EDEN_NX2_NVN_TIMELINE=1` and `EDEN_NX2_NVN_GPU_PROFILE=frame` in a separate
+diagnostic recording when individual GPU segments need to be correlated. The
+`batch_queued` marker logs finished segments entering the CPU batch. The
+`batch_accepted` marker logs a successful Vulkan submission of that batch.
+
 Assisted by Codex.

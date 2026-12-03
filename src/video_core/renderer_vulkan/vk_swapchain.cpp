@@ -16,6 +16,7 @@
 #include <android/api-level.h>
 #endif
 
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -186,6 +187,7 @@ void Swapchain::Create(
 }
 
 bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::SwapchainAcquire};
     // The acquire semaphore must have no wait pending: the submission that last waited on it must
     // have run. Only submissions of frames that are not renderer paced record one (for the others
     // the renderer tick below keeps the frames apart).
@@ -256,6 +258,7 @@ bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
 }
 
 void Swapchain::Present(VkSemaphore render_semaphore) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::SwapchainPresent};
     const auto present_queue{device.GetPresentQueue()};
     const VkPresentInfoKHR present_info{
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,

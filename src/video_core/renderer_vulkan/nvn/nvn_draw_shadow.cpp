@@ -46,6 +46,7 @@
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
@@ -762,6 +763,7 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
     if (entries.empty()) {
         return;
     }
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::MirrorWriteback};
     u64 bytes = 0;
     for (const Shadow& entry : entries) {
         bytes += entry.end - entry.begin;

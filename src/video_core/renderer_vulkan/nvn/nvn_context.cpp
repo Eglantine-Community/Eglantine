@@ -20,6 +20,7 @@
 #include "common/diag_request.h"
 #include "common/game_presets.h"
 #include "common/assert.h"
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -382,6 +383,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     }
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
+        Common::FrameStats::LogThreadRole("NvnReplay");
         ReplayMain();
     });
     if (options.background_backing) {
@@ -392,6 +394,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     }
     complete_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnComplete");
+        Common::FrameStats::LogThreadRole("NvnComplete");
         CompleteMain();
     });
 }

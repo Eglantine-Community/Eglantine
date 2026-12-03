@@ -12,6 +12,7 @@
 #include "common/boot_counter.h"
 #include "common/cityhash.h"
 #include "common/diag_request.h"
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "shader_recompiler/stage.h"
@@ -3064,6 +3065,7 @@ u32 IndexSize(u32 type) {
 
 bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* index,
                               PreparedDraw& out, HostIndex& host_index) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::DrawPrepare};
     movie_network_input.reset();
     movie_network_skip = 0;
     ++counters.draws;

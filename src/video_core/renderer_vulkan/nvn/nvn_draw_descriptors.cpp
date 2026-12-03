@@ -15,6 +15,7 @@
 
 #include <fmt/format.h>
 
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
@@ -1006,6 +1007,7 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 }
 
 bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::DescriptorBuild};
     plan.graphics = graphics;
     if (graphics) {
         compute_groups = {};

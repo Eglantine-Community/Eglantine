@@ -193,3 +193,34 @@ with 23.30 ms of accumulated submit-command elapsed time, 20 event waits, and
 dependencies and verify that independent work can overlap without changing
 guest-visible ordering. Exact first-use pipeline readiness is a separate test
 for the large hitches.
+
+Of the 1,755 compile-free intervals, 1,748 had the same two kernel contexts and
+submitting thread around their longest gap. That gap had a 16.70 ms median, and
+the common suffix contained 11–13 packets on the main context in roughly
+0.22 ms. The prior present worker's packets had finished before the gap. Packet
+completions from the new suffix usually extended past the current present, so
+earlier acceptance can only help frame pacing if an affected completion also
+advances the next frame.
+
+The headless RTX 5080 workload exercised five submissions, 20 satisfied waits,
+12 parked waits, 25 signals, 178 pass
+groups, 247 indirect draws including two counted draws, and 85 mesh draws per
+frame. It checked callback order, cross-queue guest bytes and full pixel output.
+The event-boundary flush advanced GPU completion of a recorded prefix in a
+controlled dependency test. Eight alternating pairs at each of two headless
+queue depths showed no full-frame retirement gain, even when the prefix path
+was exercised. The trial was kept out of the production build.
+
+The installed recipe file now contains exact entries for all 11 graphics keys
+from the two largest compile clusters. A native Vulkan test with the captured
+create delays injected found that 67 ms of lookahead still left 375 ms and
+306 ms on the required draw path. Around 420 ms of lead was necessary for the
+largest cluster to fit in 50 ms in that model. Actual next-run recipe readiness
+requires a repeat drive. Removing all logged compile overlap from the saved
+drive projects 30.36 FPS and leaves 11 gaps above 50 ms.
+
+The next capture can pair the Windows replay and presentation thread IDs with
+active list, descriptor, mirror, and swapchain timings. The NVN timeline records
+when the CPU has a finished command-buffer batch and when Vulkan accepts it.
+The next comparison needs both times, a per-present CSV, and CPU scheduling
+events to determine whether the warm gap is recording, blocking, or scheduling.

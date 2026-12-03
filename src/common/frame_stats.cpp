@@ -12,6 +12,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <fmt/format.h>
 
 #include "common/logging.h"
@@ -53,7 +57,7 @@ u32 Percentile(const std::vector<u32>& sorted, double q) {
     if (sorted.empty()) {
         return 0;
     }
-    const size_t index = std::min(sorted.size() - 1, static_cast<size_t>(q * (sorted.size() - 1) + 0.5));
+    const size_t index = (std::min)(sorted.size() - 1, static_cast<size_t>(q * (sorted.size() - 1) + 0.5));
     return sorted[index];
 }
 
@@ -111,6 +115,14 @@ std::atomic<u64> g_present_count{};
 const bool g_enabled = Env() != nullptr;
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
 } // namespace Detail
+
+void LogThreadRole([[maybe_unused]] std::string_view role) {
+#ifdef _WIN32
+    if (Enabled()) {
+        LOG_INFO(Core, "[framestats] thread {} os_tid={}", role, GetCurrentThreadId());
+    }
+#endif
+}
 
 void OnPresent(std::chrono::steady_clock::time_point now) {
     Detail::g_present_count.fetch_add(1, std::memory_order_relaxed);

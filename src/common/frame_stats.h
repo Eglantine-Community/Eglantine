@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <string_view>
 
 #include "common/common_types.h"
 
@@ -42,6 +43,14 @@ enum class Cause : u32 {
                       ///< not on the present thread); inside present_blit
     GuestPresentDepth, ///< HLE: guest present blocked by the frames-in-flight limit
     ReplayGpuWait,     ///< replay: waiting for a submitted segment to finish inside replay_exec
+    ReplayList,        ///< replay: recording an active list piece, including resumed pieces
+    DrawPrepare,       ///< replay: preparing graphics draw state, including descriptors
+    DescriptorBuild,   ///< replay: resolving resources for a graphics or compute dispatch
+    MirrorCopyPrepare, ///< replay: detecting dirty mirror pages and arming their next copies
+    MirrorWriteback,   ///< replay: recording write-back to imported guest memory
+    SwapchainAcquire,  ///< WSI: acquiring an image, including semaphore reuse and pacing waits
+    SwapchainSubmit,   ///< WSI: submitting the copy into the acquired image
+    SwapchainPresent,  ///< WSI: swapchain queue lock and vkQueuePresentKHR
     Count,
 };
 
@@ -50,6 +59,8 @@ constexpr std::array<const char*, static_cast<size_t>(Cause::Count)> CauseNames{
     "pipeline",      "pool_backing",   "raw_table",      "tex_upload",   "coherency",
     "held_back",     "replay_exec",    "queue_submit",   "present_blit", "present_idle",
     "present_acquire", "present_handover", "guest_present_depth", "replay_gpu_wait",
+    "replay_list", "draw_prepare", "descriptor_build", "mirror_copy_prepare",
+    "mirror_writeback", "swapchain_acquire", "swapchain_submit", "swapchain_present",
 };
 
 namespace Detail {
@@ -60,6 +71,9 @@ extern std::array<std::atomic<u64>, static_cast<size_t>(Cause::Count)> g_stall_n
 [[nodiscard]] inline bool Enabled() {
     return Detail::g_enabled;
 }
+
+/// Logs a Windows thread ID at thread startup for matching ETW events to a renderer role.
+void LogThreadRole(std::string_view role);
 
 inline void AddStall(Cause cause, u64 ns) {
     if (Detail::g_enabled) {

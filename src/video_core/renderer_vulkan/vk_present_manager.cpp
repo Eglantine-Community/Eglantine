@@ -11,6 +11,7 @@
 #include <chrono>
 #include <vector>
 
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -409,6 +410,7 @@ void PresentManager::WaitPresent() {
 
 void PresentManager::PresentThread(std::stop_token token) {
     Common::SetCurrentThreadName("VulkanPresent");
+    Common::FrameStats::LogThreadRole("VulkanPresent");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
 
@@ -778,6 +780,7 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
 
     // Submit the image copy/blit to the swapchain
     {
+        const Common::FrameStats::Scope timing{Common::FrameStats::Cause::SwapchainSubmit};
         std::scoped_lock submit_lock{scheduler.submit_mutex};
         switch (const VkResult result =
                     device.GetGraphicsQueue().Submit(submit_info, *frame->present_done)) {

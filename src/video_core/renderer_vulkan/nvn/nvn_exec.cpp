@@ -7162,6 +7162,7 @@ void Recorder::WatchSnapshot(std::string tag, u64 peek_address, u32 size_overrid
 }
 
 bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop, bool& release) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::ReplayList};
     const bool resuming = std::exchange(resumed_wait, false);
     if (start == 0 && !resuming) {
         draw.PrefetchGraphicsAtListStart(list);
@@ -8348,12 +8349,22 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
             impl.submit_batch.entries.push_back(std::move(entry));
         }
         submitted_segments = segments.size();
-        if (flight.gpu_prof && Debug::Timeline()) {
-            flight.gpu_prof->NoteSubmitted(
-                static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                     std::chrono::steady_clock::now().time_since_epoch())
-                                     .count()),
-                queue_index);
+        if (Debug::Timeline()) {
+            if (count != 0) {
+                try {
+                    Debug::TimelineEvent("batch_queued", flight.seq,
+                                         fmt::format("q={} segments={}", queue_index, count));
+                } catch (...) {
+                    // Optional logging must preserve the queued segments on failure.
+                }
+            }
+            if (flight.gpu_prof) {
+                flight.gpu_prof->NoteSubmitted(
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch())
+                                         .count()),
+                    queue_index);
+            }
         }
         if (!binary_signals.empty() || impl.submit_batch.entries.size() >= 64) {
             impl.FlushSubmitBatch();
@@ -8664,6 +8675,8 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
             }
             recorder = std::make_unique<Recorder>(impl, submission.queue, *flight);
             recorder->BindSubmission(submission);
+        } else {
+            impl.replay_stage.store("submission: record", std::memory_order_relaxed);
         }
         impl.replay_seq.store(submission.seq, std::memory_order_relaxed);
         const u64 replayed_before = recorder->RecordsReplayed();
@@ -8833,6 +8846,16 @@ void Context::Impl::FlushSubmitBatch() {
                                                   static_cast<int>(result)));
                 }
                 vk::Check(result);
+            }
+            if (Debug::Timeline()) {
+                try {
+                    Debug::TimelineEvent("batch_accepted", entries.front().flight_seq,
+                                         fmt::format("last_seq={} segments={} infos={}",
+                                                     entries.back().flight_seq, entries.size(),
+                                                     submits.size()));
+                } catch (...) {
+                    // The accepted Vulkan work must still be tracked and retired.
+                }
             }
             u64 max_gpu_seq = 0;
             for (const SubmitBatch::Entry& entry : entries) {

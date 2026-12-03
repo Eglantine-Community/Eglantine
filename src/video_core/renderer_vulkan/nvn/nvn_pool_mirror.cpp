@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
@@ -388,6 +389,7 @@ void Context::Impl::MirrorTakeStale(Pool& pool, u64 offset, u64 size,
     if (mirror == nullptr || size == 0 || offset >= pool.size) {
         return;
     }
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::MirrorCopyPrepare};
     VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
     MirrorCollectCpuWrites(pool, *mirror, offset, size);
     const size_t first_new = runs.size();
@@ -415,6 +417,7 @@ void Context::Impl::MirrorTakeStaleWanted(Pool& pool, std::vector<std::pair<u64,
         mirror->write_epoch->load(std::memory_order_acquire) == mirror->epoch_clean) {
         return;
     }
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::MirrorCopyPrepare};
     VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
     MirrorCollectCpuWrites(pool, *mirror, 0, pool.size);
     if (!mirror->wanted_dirty) {
