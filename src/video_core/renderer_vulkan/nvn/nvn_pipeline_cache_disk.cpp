@@ -9,6 +9,7 @@
 
 #include <fmt/format.h>
 
+#include "common/game_presets.h"
 #include "common/logging.h"
 #include "video_core/load_progress.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
@@ -393,9 +394,27 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 options.load_progress->Report(VideoCore::LoadCallbackStage::Prepare, 0, 0);
                 options.load_progress->Report(VideoCore::LoadCallbackStage::Build, 0, total);
             }
+            const auto queue_compute = [this, &shaders](const Disk::ComputePipelineRecord& record) {
+                {
+                    std::scoped_lock lock{written_mutex};
+                    if (!written_pipelines.insert(SignatureOf(Disk::EncodeComputePipeline(record)))
+                             .second) {
+                        NotePreloadStep();
+                        return;
+                    }
+                }
+                PreloadCompute(record, shaders);
+            };
+            // MKW needs compute during startup, while the graphics cache can still be draining.
+            // Interleave the two ordered lists so both kinds get into the first worker batch.
+            const bool interleave = options.title_id == Settings::MarioKartWorldProgramId;
+            auto compute_record = contents.compute.begin();
             for (const Disk::GraphicsPipelineRecord& record : contents.graphics) {
                 if (stop.stop_requested()) {
                     break;
+                }
+                if (interleave && compute_record != contents.compute.end()) {
+                    queue_compute(*compute_record++);
                 }
                 {
                     std::scoped_lock lock{written_mutex};
@@ -407,19 +426,11 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 }
                 PreloadGraphics(record, shaders);
             }
-            for (const Disk::ComputePipelineRecord& record : contents.compute) {
+            for (; compute_record != contents.compute.end(); ++compute_record) {
                 if (stop.stop_requested()) {
                     break;
                 }
-                {
-                    std::scoped_lock lock{written_mutex};
-                    if (!written_pipelines.insert(SignatureOf(Disk::EncodeComputePipeline(record)))
-                             .second) {
-                        NotePreloadStep();
-                        continue;
-                    }
-                }
-                PreloadCompute(record, shaders);
+                queue_compute(*compute_record);
             }
             // Every cached key is now pending: draws that missed so far may look again.
             mark_queued();

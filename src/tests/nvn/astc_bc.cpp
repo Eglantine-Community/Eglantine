@@ -1964,6 +1964,229 @@ TEST_CASE("NVN smart BC: the emulated path's BC1/BC3 blocks are those of another
     WARN(fmt::format("emulated-path BC1/BC3: {} bytes of blocks compared with {}", compared, path));
 }
 
+TEST_CASE("NVN wide ASTC uploads retain BC3 bytes with bounded scratch", "[nvn][.astc-bc-stripes]") {
+    using namespace Vulkan;
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !AstcGpuDecoder::Supported(*vulkan->device) ||
+        !BcGpuEncoder::Supported(*vulkan->device)) {
+        SKIP("no Vulkan device with the ASTC decoder and BC encoder");
+    }
+    const Device& device = *vulkan->device;
+    constexpr u32 WIDTH = 8192;
+    constexpr u32 HEIGHT = 8189; // odd final stripe, within a block of the captured 8188 height
+    const u32 mode = FindPlainMode(8, 8);
+    REQUIRE(mode != 0);
+    const TextureLayoutDesc desc{
+        .target = static_cast<s32>(TexTarget::Dim2D),
+        .format = 0x8e,
+        .width = WIDTH,
+        .height = HEIGHT,
+        .depth = 1,
+        .levels = 1,
+    };
+    const TextureLayout layout = ComputeTextureLayout(desc);
+    REQUIRE(FormatBlockInfo(desc.format).width == 8);
+    REQUIRE(FormatBlockInfo(desc.format).height == 8);
+    REQUIRE(layout.size <= device.GetMaxStorageBufferRange());
+    u32 tile_h = 0;
+    u32 tile_d = 0;
+    TextureLevelTiles(desc, 0, tile_h, tile_d);
+    const AstcGpuDecoder::Level source{
+        .columns = (WIDTH + 7) / 8,
+        .rows = (HEIGHT + 7) / 8,
+        .layer_stride = static_cast<u32>(layout.layer_size),
+        .block_width = 8,
+        .block_height = 8,
+        .tile_height = tile_h,
+        .tile_depth = tile_d,
+        .srgb = true,
+    };
+    const AstcGpuDecoder decoder(device);
+    const BcGpuEncoder encoder(device);
+    const auto stripes = SplitLargeAstcBcBase(source, WIDTH, HEIGHT, decoder.OffsetAlignment());
+    REQUIRE(stripes.size() == 4);
+    REQUIRE(stripes[0].destination.height == 2048);
+    REQUIRE(stripes[3].destination.height == 2045);
+    REQUIRE(stripes[3].source.offset == (u64{12} << 20));
+    constexpr u64 OUTPUT_BYTES = BcBlocksSize(WIDTH, HEIGHT, 1, 16);
+    VmaAllocator vma = device.CreateThreadSafeAllocator();
+    SCOPE_EXIT { vmaDestroyAllocator(vma); };
+    const MemoryAllocator allocator(device, vma);
+    const auto buffer = [&](u64 size, VkBufferUsageFlags usage, MemoryUsage memory) {
+        return allocator.CreateBuffer({.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                       .size = size,
+                                       .usage = usage,
+                                       .sharingMode = VK_SHARING_MODE_EXCLUSIVE},
+                                      memory);
+    };
+    vk::Buffer input = buffer(layout.size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::Upload);
+    {
+        std::vector<u8> linear(size_t{source.columns} * source.rows * 16);
+        std::mt19937 random(8098);
+        for (size_t i = 0; i < linear.size() / 16; ++i) {
+            const auto block = BlockWithMode(random, mode, 12);
+            std::memcpy(&linear[i * 16], block.data(), block.size());
+        }
+        Tegra::Texture::SwizzleTexture(input.Mapped(), linear, 16, source.columns, source.rows, 1,
+                                       tile_h, tile_d, 0, true);
+        input.Flush();
+    }
+    vk::Buffer download =
+        buffer(2 * OUTPUT_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    vk::Image image = allocator.CreateImage({
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_BC3_SRGB_BLOCK,
+        .extent = {WIDTH, HEIGHT, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                 VK_IMAGE_USAGE_SAMPLED_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    });
+    const vk::Device& logical = device.GetLogical();
+    const auto families = device.GetPhysical().GetQueueFamilyProperties();
+    const u32 valid_bits = families[device.GetGraphicsFamily()].timestampValidBits;
+    const auto run = [&](const BcScratch& scratch, std::span<const AstcBcStripe> fills,
+                         u64 download_offset) {
+        vk::CommandPool pool = logical.CreateCommandPool({
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .queueFamilyIndex = device.GetGraphicsFamily(),
+        });
+        vk::CommandBuffers buffers = pool.Allocate(1);
+        const VkCommandBuffer raw = buffers[0];
+        const vk::CommandBuffer cmd{raw, device.GetDispatchLoader()};
+        vk::QueryPool queries = logical.CreateQueryPool({
+            .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+            .queryType = VK_QUERY_TYPE_TIMESTAMP,
+            .queryCount = 2,
+        });
+        cmd.Begin({.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                   .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT});
+        if (valid_bits != 0) {
+            cmd.ResetQueryPool(*queries, 0, 2);
+        }
+        VkImageMemoryBarrier transition{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = *image,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        constexpr VkPipelineStageFlags COMPUTE_TRANSFER = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                                           VK_PIPELINE_STAGE_TRANSFER_BIT;
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                            transition);
+        if (valid_bits != 0) {
+            cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, 0);
+        }
+        for (const AstcBcStripe& fill : fills) {
+            VkImageMemoryBarrier prepare = transition;
+            prepare.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            prepare.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            prepare.image = *scratch.image;
+            const VkMemoryBarrier reuse{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            };
+            cmd.PipelineBarrier(COMPUTE_TRANSFER, COMPUTE_TRANSFER, 0, reuse, {}, prepare);
+            decoder.RecordWithView(cmd, *input, 0, layout.size, *scratch.view, fill.source);
+            const VkMemoryBarrier decode_done{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            };
+            cmd.PipelineBarrier(COMPUTE_TRANSFER, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                                decode_done);
+            const auto& chunk = fill.destination;
+            encoder.Record(cmd, *scratch.view, WIDTH, chunk.height, 1, BcBlocks::Bc3, false,
+                           *scratch.blocks, BcBlocksSize(WIDTH, chunk.height, 1, 16));
+            VkMemoryBarrier encode_done = decode_done;
+            encode_done.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, encode_done);
+            cmd.CopyBufferToImage(*scratch.blocks, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  VkBufferImageCopy{
+                                      .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                      .imageOffset = {0, static_cast<s32>(chunk.y), 0},
+                                      .imageExtent = {WIDTH, chunk.height, 1},
+                                  });
+        }
+        if (valid_bits != 0) {
+            cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queries, 1);
+        }
+        transition.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        transition.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        transition.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        transition.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                            transition);
+        cmd.CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *download,
+                              VkBufferImageCopy{
+                                  .bufferOffset = download_offset,
+                                  .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                  .imageExtent = {WIDTH, HEIGHT, 1},
+                              });
+        cmd.End();
+        vk::Fence fence = logical.CreateFence({.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
+        const VkSubmitInfo submit{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .commandBufferCount = 1,
+            .pCommandBuffers = &raw,
+        };
+        REQUIRE(device.GetGraphicsQueue().Submit(submit, *fence) == VK_SUCCESS);
+        REQUIRE(fence.Wait() == VK_SUCCESS);
+        if (valid_bits == 0) {
+            return 0.0;
+        }
+        std::array<u64, 2> ticks{};
+        REQUIRE(logical.GetQueryResults(*queries, 0, 2, sizeof(ticks), ticks.data(), sizeof(u64),
+                                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) ==
+                VK_SUCCESS);
+        const u64 mask = valid_bits >= 64 ? ~u64{0} : (u64{1} << valid_bits) - 1;
+        return static_cast<double>((ticks[1] - ticks[0]) & mask) *
+               device.GetPhysical().GetProperties().limits.timestampPeriod / 1e6;
+    };
+    const std::array<AstcBcStripe, 1> whole{{{{.width = WIDTH, .height = HEIGHT}, source}}};
+    const u32 stripe_height = stripes.front().destination.height;
+    const auto stripe_alloc_start = std::chrono::steady_clock::now();
+    const auto stripe_scratch = MakeBcScratch(device, allocator, WIDTH, stripe_height, 1);
+    const double stripe_alloc_ms = std::chrono::duration<double, std::milli>(
+                                       std::chrono::steady_clock::now() - stripe_alloc_start)
+                                       .count();
+    std::array<double, 5> full_ms{}, stripe_ms{}, full_alloc_ms{};
+    for (size_t i = 0; i < full_ms.size(); ++i) {
+        const auto full_alloc_start = std::chrono::steady_clock::now();
+        const auto full_scratch = MakeBcScratch(device, allocator, WIDTH, HEIGHT, 1);
+        full_alloc_ms[i] = std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - full_alloc_start)
+                               .count();
+        full_ms[i] = run(*full_scratch, whole, 0);
+        stripe_ms[i] = run(*stripe_scratch, stripes, OUTPUT_BYTES);
+    }
+    download.Invalidate();
+    const u8* bytes = download.Mapped().data();
+    REQUIRE(std::memcmp(bytes, bytes + OUTPUT_BYTES, OUTPUT_BYTES) == 0);
+    std::sort(full_ms.begin(), full_ms.end());
+    std::sort(stripe_ms.begin(), stripe_ms.end());
+    std::sort(full_alloc_ms.begin(), full_alloc_ms.end());
+    const u64 full_bytes = u64{WIDTH} * HEIGHT * 4 + OUTPUT_BYTES;
+    const u64 stripe_bytes =
+        u64{WIDTH} * stripe_height * 4 + BcBlocksSize(WIDTH, stripe_height, 1, 16);
+    WARN(fmt::format(
+        "{}x{} BC3 upload: {:.1f} to {:.1f} MiB of scratch payload, median GPU {:.3f} to {:.3f} ms, "
+        "scratch allocation {:.3f} ms median per full fill, {:.3f} ms once for the reused stripe",
+        WIDTH, HEIGHT, full_bytes / 1048576.0, stripe_bytes / 1048576.0, full_ms[2], stripe_ms[2],
+        full_alloc_ms[2], stripe_alloc_ms));
+}
+
 TEST_CASE("CPU ASTC interpolation preserves upstream linear and sRGB rounding",
           "[nvn][astc-cpu-interpolation]") {
     // Synthetic 4x4 block and reference pixels from the unmodified native Ampere base.

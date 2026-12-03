@@ -10,6 +10,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -28,6 +29,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "common/diag_request.h"
+#include "common/frame_stats.h"
 #include "common/game_presets.h"
 #include "common/literals.h"
 #include "common/cityhash.h"
@@ -44,6 +46,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
+#include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
@@ -1859,14 +1862,14 @@ TEST_CASE("NVN compute: an R32UI image view of an RGB9E5 texture takes the shade
 
 namespace {
 
-// Sample the red channel at the centre of texel (group x, 0) in a four-wide texture.
-std::array<Inst, 12> SampleTextureRedProgram() {
+// Sample the red channel at the centre of column (group x) in a four-wide texture.
+std::array<Inst, 12> SampleTextureRedProgram(f32 y = 0.5f) {
     const std::array<Inst, 12> reader{{
         S2R(0, SR_CTAID_X),
         {{0x00027245, 0x00000000, 0x00201000, 0x000fe400}},
         {{0x02047421, 0x3f000000, 0x00010000, Sched}},
         {{0x04047820, 0x3e800000, 0x00410000, Sched}},
-        AddImm(3, 255, 0x3f000000),
+        AddImm(3, 255, std::bit_cast<u32>(y)),
         {{0x04047b60, 0x30000803, 0x049e01ff, 0x000f4800}},
         MovC0(6, 0x10),
         MovC0(7, 0x14),
@@ -2121,6 +2124,114 @@ TEST_CASE("NVN smart BC: the first sample uses the recompressed image view", "[n
     srgb.view.format = 0x87; // RGBA_ASTC_4x4_SRGB
     context.CreateTexture(srgb);
     sample(2, 11, 0.214f); // the sRGB alias needs an upload into BC1 before it can sample.
+}
+
+TEST_CASE("NVN streams a wide ASTC texture through BC3 scratch stripes", "[nvn][.astc-bc-replay]") {
+    namespace Nvn = Vulkan::Nvn;
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || vulkan->device->IsOptimalAstcSupported() ||
+        !Nvn::BcGpuEncoder::Supported(*vulkan->device) ||
+        !Nvn::AstcGpuDecoder::Supported(*vulkan->device) ||
+        Nvn::ChooseAstcStandin(std::getenv("EDEN_NX2_NVN_ASTC_STANDIN"),
+                              Settings::values.astc_recompression.GetValue()) != Nvn::AstcStandin::Bc3) {
+        SKIP("requires GPU ASTC decoding into BC3 stand-ins");
+    }
+    constexpr u32 WIDTH = 8192;
+    constexpr u32 HEIGHT = 8189;
+    constexpr u64 WARM_COUNT = 64;
+    constexpr u64 WARM_BYTES = WARM_COUNT * 4_KiB;
+    constexpr s32 ASTC = 0x8e;
+    constexpr u64 WARM_PROGRAM = 303;
+    constexpr u64 TEXTURE = 10;
+    constexpr std::array<u8, 4> RED{32, 96, 160, 224};
+    constexpr std::array<f32, 4> RED_LINEAR{0.014f, 0.117f, 0.352f, 0.745f};
+    const Nvn::TextureLayoutDesc layout_desc{
+        .target = 1, .format = ASTC, .width = WIDTH, .height = HEIGHT, .depth = 1, .levels = 1,
+    };
+    const Nvn::TextureLayout layout = Nvn::ComputeTextureLayout(layout_desc);
+    FakeMemory memory;
+    u8* const output = memory.Add(POOL_VA, 64_KiB);
+    const u64 source_size = layout.size + WARM_BYTES;
+    u8* const source = memory.Add(TEXTURE_POOL_VA, source_size);
+    {
+        constexpr u32 COLS = (WIDTH + 7) / 8;
+        constexpr u32 ROWS = (HEIGHT + 7) / 8;
+        std::vector<u8> linear(size_t{COLS} * ROWS * 16);
+        for (u32 row = 0; row < ROWS; ++row) {
+            const std::array<u8, 16> block{
+                0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0x00, RED[row / 256], 0x00, 0x20, 0x00, 0xc0, 0x00, 0x80,
+            };
+            for (u32 x = 0; x < COLS; ++x) {
+                std::memcpy(&linear[(size_t{row} * COLS + x) * 16], block.data(), block.size());
+            }
+        }
+        u32 tile_h = 0;
+        u32 tile_d = 0;
+        Nvn::TextureLevelTiles(layout_desc, 0, tile_h, tile_d);
+        Tegra::Texture::SwizzleTexture({source + WARM_BYTES, static_cast<size_t>(layout.size)},
+                                       linear, 16, COLS, ROWS, 1, tile_h, tile_d, 0, true);
+    }
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {.allow_host_import = false});
+    context.SetGuestMemory(&memory);
+    context.CreatePool(
+        {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool(
+        {.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = source_size, .flags = POOL_CPU_CACHED});
+    context.CreateSampler({.wrap_s = 7, .wrap_t = 7, .wrap_r = 7, .serial = 20});
+    const auto add_texture = [&](u64 id, u32 width, u32 height, u64 offset) {
+        context.CreateTexture({.target = 1, .format = ASTC, .width = width, .height = height,
+                               .depth = 1, .levels = 1, .serial = id, .pool_serial = 2,
+                               .pool_offset = offset});
+    };
+    u64 seq = 0;
+    const auto sample = [&](u64 program, u64 texture, u32 output_offset) {
+        std::vector<u64> list;
+        BindCompute(list, program, POOL_VA + output_offset, 16);
+        const u64 handle = 1 | u64{1} << 20;
+        Push(list, VC::Op::BindTextures, VC::BindHandlesPayload{.stage = 5, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+        PushEnd(list);
+        auto submission = MakeSubmission(++seq, std::move(list), {program, texture, 20, 1, 2});
+        submission.texture_pool_snapshot = VC::IdSnapshot{
+            std::make_shared<const std::vector<u64>>(std::vector<u64>{0, texture})};
+        submission.sampler_pool_snapshot =
+            VC::IdSnapshot{std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20})};
+        context.Submit(std::move(submission));
+        REQUIRE(context.Wait(seq, 5s));
+        return std::bit_cast<f32>(WordAt(output, output_offset));
+    };
+    context.CreateProgram(
+        MakeProgram(WARM_PROGRAM, SampleTextureRedProgram(), {.storage = 1, .textures = 1}));
+    // The codec initializes in the background. A successful small upload confirms readiness
+    // before the wide texture is sampled for the first time.
+    for (u64 i = 0; i < WARM_COUNT && context.Stats().astc_gpu_uploads == 0; ++i) {
+        add_texture(100 + i, 128, 128, i * 4_KiB);
+        sample(WARM_PROGRAM, 100 + i, 0);
+        if (context.Stats().astc_gpu_uploads == 0) {
+            std::this_thread::sleep_for(20ms);
+        }
+    }
+    const auto before = context.Stats();
+    REQUIRE(before.astc_gpu_uploads > 0);
+    REQUIRE(before.astc_bc_striped_uploads == 0);
+
+    add_texture(TEXTURE, WIDTH, HEIGHT, WARM_BYTES);
+    constexpr std::array<f32, 4> Y{0.125f, 0.375f, 0.625f, (HEIGHT - 0.5f) / HEIGHT};
+    for (u32 i = 0; i < Y.size(); ++i) {
+        const u64 program = WARM_PROGRAM + 1 + i;
+        context.CreateProgram(
+            MakeProgram(program, SampleTextureRedProgram(Y[i]), {.storage = 1, .textures = 1}));
+        const f32 actual = sample(program, TEXTURE, (i + 1) * 0x1000);
+        CAPTURE(i, actual);
+        CHECK(std::abs(actual - RED_LINEAR[i]) < 0.03f);
+    }
+    const auto after = context.Stats();
+    CHECK(after.astc_gpu_uploads == before.astc_gpu_uploads + 1);
+    CHECK(after.astc_bc_striped_uploads == 1);
+    CHECK(after.ops_failed == 0);
+    CHECK(after.ops_unsupported == 0);
 }
 
 TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residency",
@@ -5623,6 +5734,8 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     }
     const char* scanner_option = std::getenv("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
     const bool scanner = scanner_option && std::string_view{scanner_option} == "1";
+    const char* stream_option = std::getenv("HLA64_TEST_TEXTURE_STREAM");
+    const bool stream_textures = stream_option && std::string_view{stream_option} == "1";
     struct SavedDiskSetting {
         bool value = Settings::values.use_disk_shader_cache.GetValue();
         ~SavedDiskSetting() { Settings::values.use_disk_shader_cache.SetValue(value); }
@@ -5662,14 +5775,65 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     Put32(fragment.code[1],offsetof(Shader::ProgramHeader, ps.omap.target),0xf);
     context.CreateProgram(std::move(fragment));
 
+    constexpr u32 stream_width = 384;
+    constexpr u32 stream_height = 256;
+    constexpr u32 stream_max_textures = 64;
+    constexpr u64 stream_base_va = 0x2000'0000;
+    constexpr u64 stream_slot_size = 64_KiB;
+    constexpr u64 stream_region_size = stream_slot_size * stream_max_textures;
+    constexpr u64 stream_result_offset = 64_KiB;
+    constexpr u64 stream_result_stride = 256;
+    constexpr u64 stream_program = 205;
+    constexpr u64 stream_sampler = 206;
+    if (stream_textures) {
+        for (u32 phase = 0; phase < 2; ++phase) {
+            u8* bytes = memory.Add(stream_base_va + phase * stream_region_size, stream_region_size);
+            for (u32 slot = 0; slot < stream_max_textures; ++slot) {
+                const u8 red = (phase + slot) % 2 == 0 ? 0x40 : 0xc0;
+                const std::array<u8, 16> block{
+                    0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                    red, red, 0x00, 0x80, 0x00, 0x80, 0xff, 0xff,
+                };
+                for (u64 off = 0; off < stream_slot_size; off += block.size()) {
+                    std::memcpy(bytes + slot * stream_slot_size + off, block.data(), block.size());
+                }
+            }
+        }
+        context.CreateProgram(
+            MakeProgram(stream_program, SampleTextureRedProgram(), {.storage = 1, .textures = 1}));
+        VC::SamplerDesc sampler{};
+        sampler.serial = stream_sampler;
+        sampler.wrap_s = sampler.wrap_t = sampler.wrap_r = 7;
+        context.CreateSampler(sampler);
+    }
+
     u64 seq = 0;
     std::set<u64> hashes;
     using FrameClock = std::chrono::steady_clock;
     constexpr auto guest_work = std::chrono::milliseconds{30};
     constexpr auto target_period = std::chrono::microseconds{33'333};
     const char* cadence_path = std::getenv("HLA64_TEST_PACE_OUTPUT");
-    std::array<std::chrono::microseconds::rep, 64> intervals{};
+    struct Sample {
+        std::chrono::microseconds::rep interval_us{};
+        std::chrono::microseconds::rep before_submit_us{};
+        std::chrono::microseconds::rep submit_us{};
+        std::chrono::microseconds::rep completion_wait_us{};
+        u64 pipeline_us{};
+        u64 texture_upload_us{};
+        u32 textures{};
+    };
+    std::array<Sample, 64> intervals{};
     auto previous_frame = FrameClock::now();
+    using Common::FrameStats::Cause;
+    const auto stall_time = [](Cause cause) {
+        return Common::FrameStats::Detail::g_stall_ns[static_cast<size_t>(cause)].load(
+            std::memory_order_relaxed);
+    };
+    u64 previous_pipeline_ns = stall_time(Cause::PipelineCompile);
+    u64 previous_upload_ns = stall_time(Cause::TextureUpload);
+    u64 previous_stream_pool = 0;
+    u32 previous_stream_count = 0;
+    u64 total_stream_textures = 0;
     constexpr std::array factors{1u,2u,5u,6u};
     for (u32 i = 0; i < 64; ++i) {
         std::vector<u64> list;
@@ -5722,25 +5886,103 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         auto submission = MakeSubmission(++seq, std::move(list),
                                          {VERTEX_PROGRAM, fragment_id, 10, 1, 2});
         submission.lists.insert(submission.lists.begin(), std::move(prefix));
+        u32 stream_count = 0;
+        if (stream_textures) {
+            if (previous_stream_pool != 0) {
+                for (u32 slot = 0; slot < previous_stream_count; ++slot) {
+                    context.Destroy(previous_stream_pool + slot + 1);
+                }
+                context.Destroy(previous_stream_pool);
+            }
+            stream_count = i % 8 == 7 ? stream_max_textures : 8;
+            total_stream_textures += stream_count;
+            const u64 pool = 1000 + i * (stream_max_textures + 1);
+            context.CreatePool({.serial = pool,
+                                .guest_address = stream_base_va + (i % 2) * stream_region_size,
+                                .size = stream_region_size,
+                                .flags = POOL_CPU_CACHED});
+            previous_stream_pool = pool;
+            previous_stream_count = stream_count;
+            std::vector<u64> streaming;
+            std::vector<u64> texture_ids{0};
+            submission.retained_serials.insert(submission.retained_serials.end(),
+                                               {pool, stream_program, stream_sampler});
+            for (u32 slot = 0; slot < stream_count; ++slot) {
+                const u64 serial = pool + slot + 1;
+                const u64 offset = stream_result_offset + slot * stream_result_stride;
+                context.CreateTexture({.target = 1,
+                                       .format = 0x80, // RGBA_ASTC_8x8
+                                       .width = stream_width,
+                                       .height = stream_height,
+                                       .depth = 1,
+                                       .levels = 1,
+                                       .serial = serial,
+                                       .pool_serial = pool,
+                                       .pool_offset = slot * stream_slot_size});
+                texture_ids.push_back(serial);
+                submission.retained_serials.push_back(serial);
+                BindCompute(streaming, stream_program, POOL_VA + offset, 16);
+                const u64 handle = (slot + 1) | (u64{1} << 20);
+                Push(streaming, VC::Op::BindTextures,
+                     VC::BindHandlesPayload{.stage = 5, .first = 0, .count = 1},
+                     {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+                Push(streaming, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+            }
+            PushEnd(streaming);
+            submission.lists.push_back(std::move(streaming));
+            submission.texture_pool_snapshot = VC::IdSnapshot{
+                std::make_shared<const std::vector<u64>>(std::move(texture_ids))};
+            submission.sampler_pool_snapshot = VC::IdSnapshot{
+                std::make_shared<const std::vector<u64>>(std::vector<u64>{0, stream_sampler})};
+        }
         if (cadence_path) {
             // Reserve a fixed guest-work budget before the required replay submission.
             std::this_thread::sleep_until(previous_frame + guest_work);
         }
+        const auto before_submit = FrameClock::now();
         context.Submit(std::move(submission));
+        const auto after_submit = FrameClock::now();
         REQUIRE(context.Wait(seq,5s));
+        const auto after_wait = FrameClock::now();
+        for (u32 slot = 0; slot < stream_count; ++slot) {
+            const u64 offset = stream_result_offset + slot * stream_result_stride;
+            const float observed = std::bit_cast<float>(WordAt(data, offset));
+            const float expected = (i + slot) % 2 == 0 ? 0.25f : 0.75f;
+            CAPTURE(i, slot, observed);
+            CHECK(std::abs(observed - expected) < 0.05f);
+        }
         const auto hash=Common::CityHash64(reinterpret_cast<const char*>(data+i*1024),1024);
         hashes.insert(hash);
         std::printf("hla64_render,%u,%016llx\n",i,static_cast<unsigned long long>(hash));
         if (cadence_path) {
             std::this_thread::sleep_until(previous_frame + target_period);
             const auto now = FrameClock::now();
-            intervals[i] = std::chrono::ceil<std::chrono::microseconds>(now - previous_frame).count();
+            const auto to_us = [](FrameClock::duration elapsed) {
+                return std::chrono::ceil<std::chrono::microseconds>(elapsed).count();
+            };
+            const u64 pipeline_ns = stall_time(Cause::PipelineCompile);
+            const u64 upload_ns = stall_time(Cause::TextureUpload);
+            intervals[i] = {to_us(now - previous_frame), to_us(before_submit - previous_frame),
+                            to_us(after_submit - before_submit), to_us(after_wait - after_submit),
+                            (pipeline_ns - previous_pipeline_ns) / 1000,
+                            (upload_ns - previous_upload_ns) / 1000, stream_count};
+            previous_pipeline_ns = pipeline_ns;
+            previous_upload_ns = upload_ns;
             previous_frame = now;
         }
     }
     CHECK(context.Stats().ops_failed==0);
     CHECK(context.Stats().ops_unsupported==0);
     CHECK(hashes.size()>=8);
+    if (stream_textures) {
+        const auto stats = context.Stats();
+        std::printf("hla64_stream,%llu,%llu,%llu\n",
+                    static_cast<unsigned long long>(stats.uploads),
+                    static_cast<unsigned long long>(stats.astc_gpu_uploads),
+                    static_cast<unsigned long long>(stats.bc_encoder_init_wait_ns / 1000));
+        CHECK(stats.uploads + stats.astc_gpu_uploads >= total_stream_textures);
+        CHECK(stats.storages_evicted >= total_stream_textures - previous_stream_count);
+    }
     if (const char* capture = std::getenv("HLA64_TEST_IMAGE_OUTPUT")) {
         std::ofstream file(capture, std::ios::binary);
         file.write(reinterpret_cast<const char*>(data), 64 * 1024);
@@ -5748,9 +5990,13 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
     }
     if (cadence_path) {
         std::ofstream file(cadence_path);
-        file << "frame,interval_us\n";
+        file << "frame,interval_us,before_submit_us,submit_us,completion_wait_us,pipeline_us,"
+                "texture_upload_us,textures\n";
         for (size_t i = 0; i < intervals.size(); ++i) {
-            file << i << ',' << intervals[i] << '\n';
+            const auto& value = intervals[i];
+            file << i << ',' << value.interval_us << ',' << value.before_submit_us << ','
+                 << value.submit_us << ',' << value.completion_wait_us << ',' << value.pipeline_us
+                 << ',' << value.texture_upload_us << ',' << value.textures << '\n';
         }
         REQUIRE(file.good());
     }

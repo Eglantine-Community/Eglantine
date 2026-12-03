@@ -301,9 +301,10 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                      : std::string{});
         if (astc_standin != AstcStandin::Rgba8) {
             const bool bc7 = astc_standin == AstcStandin::Bc7;
-            bc_encoder_future = std::async(std::launch::async, [this, bc7] {
+            const bool refine = smart_bc.refine;
+            bc_encoder_future = std::async(std::launch::async, [this, bc7, refine] {
                 Common::SetCurrentThreadName("NvnBcInit");
-                return std::make_unique<BcGpuEncoder>(device, bc7);
+                return std::make_unique<BcGpuEncoder>(device, bc7, std::span<const u32>{}, refine);
             });
             const auto families = device.GetPhysical().GetQueueFamilyProperties();
             const u32 valid_bits = device.GetGraphicsFamily() < families.size()
@@ -406,6 +407,7 @@ AstcGpuDecoder* Context::Impl::AstcDecoder() {
 
 BcGpuEncoder* Context::Impl::BcEncoder() {
     if (!bc_encoder && bc_encoder_future.valid()) {
+        const auto start = std::chrono::steady_clock::now();
         try {
             bc_encoder = bc_encoder_future.get();
         } catch (const std::exception& exception) {
@@ -413,6 +415,11 @@ BcGpuEncoder* Context::Impl::BcEncoder() {
             LOG_ERROR(Render_Vulkan, "[nvn] BC encoder unavailable, BC stand-ins stay empty: {}",
                       exception.what());
         }
+        stats.bc_encoder_init_wait_ns.store(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
+                                                                 start)
+                .count(),
+            std::memory_order_relaxed);
     }
     return bc_encoder.get();
 }
@@ -1925,6 +1932,9 @@ ContextStats Context::Stats() const {
         .alias_overlaps_seen = s.alias_overlaps_seen.load(relaxed),
         .uploads = s.uploads.load(relaxed),
         .upload_bytes = s.upload_bytes.load(relaxed),
+        .astc_gpu_uploads = s.astc_gpu_uploads.load(relaxed),
+        .astc_bc_striped_uploads = s.astc_bc_striped_uploads.load(relaxed),
+        .bc_encoder_init_wait_ns = s.bc_encoder_init_wait_ns.load(relaxed),
         .cpu_checks = s.cpu_checks.load(relaxed),
         .cpu_changes = s.cpu_changes.load(relaxed),
         .host_write_uploads = s.host_write_uploads.load(relaxed),

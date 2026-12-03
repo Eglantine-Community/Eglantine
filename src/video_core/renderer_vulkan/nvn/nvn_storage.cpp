@@ -1768,27 +1768,20 @@ void Context::Impl::EvictPoolStorages(u64 pool_serial) {
     if (index_it == storage_index.end()) {
         return;
     }
-    std::vector<Storage*> doomed;
-    for (const auto& [begin, storage] : index_it->second.spans) {
-        doomed.push_back(storage);
-    }
     storage_index.erase(index_it);
     if (sparse_virtual_pools.erase(pool_serial) != 0) {
         mkw_sparse_users_dirty = true;
     }
     ++storage_index_epoch;
-    for (auto it = storage_cache.begin(); it != storage_cache.end();) {
-        if (it->first.pool_serial == pool_serial) {
-            Storage& storage = *it->second;
-            if (storage.image && !storage.sparse) {
-                storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
-            }
-            storage.cached = false;
-            stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
-            it = storage_cache.erase(it);
-        } else {
-            ++it;
+    auto it = storage_cache.lower_bound(StorageKey::PoolStart{pool_serial});
+    while (it != storage_cache.end() && it->first.pool_serial == pool_serial) {
+        Storage& storage = *it->second;
+        if (storage.image && !storage.sparse) {
+            storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
         }
+        storage.cached = false;
+        stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
+        it = storage_cache.erase(it);
     }
     stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
 }

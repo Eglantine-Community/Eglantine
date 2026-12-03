@@ -67,9 +67,9 @@ public:
     /// fast-linking libraries, compiling the parts not cached yet (none with
     /// `cached_parts_only`). `shaders` owns the shader modules `ci` names and stands for its
     /// pipeline layout unless constructed with `shaders_own_layout`. The cache keeps the owner
-    /// alive with the parts compiled from it. With `part_workers`, parts that are not cached are
-    /// compiled side by side on those threads and the calling thread (it returns once all are
-    /// done); the workers must not be busy with other long jobs.
+    /// alive with the parts compiled from it. Idle `part_workers` can build missing parts beside
+    /// the calling thread. When the helper pool is busy, the calling thread requests its parts
+    /// directly.
     ///
     /// Returns a null pipeline, before compiling anything, when `ci` holds something the parts
     /// cannot express (the caller then compiles the pipeline whole) or, with
@@ -117,6 +117,7 @@ private:
     const Device& device;
     const bool shaders_own_layout;
     Counters* const counters;
+    std::mutex part_dispatch_mutex;
     std::mutex mutex;
     std::unordered_map<Key, std::shared_ptr<Library>, KeyHash> libraries;
 };

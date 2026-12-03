@@ -10,6 +10,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <compare>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -960,9 +961,11 @@ struct Context::Impl {
         std::atomic<u64> barrier_merge_emitted{};            ///< barrier commands recorded for waiting requests (each stands for one or more)
         std::atomic<u64> uploads{};              ///< storage uploads from guest memory
         std::atomic<u64> astc_gpu_uploads{};     ///< ASTC storages decoded on the GPU (no CPU work)
+        std::atomic<u64> astc_bc_striped_uploads{}; ///< GPU BC3 uploads with tiled scratch reuse
         std::atomic<u64> astc_gpu_bytes{};       ///< ... guest bytes they read
         std::atomic<u64> astc_cpu_fallbacks{};   ///< ASTC storages with GPU decode enabled that took the CPU path
         std::atomic<u64> astc_bc_encodes{};      ///< ASTC uploads re-encoded into a BC stand-in
+        std::atomic<u64> bc_encoder_init_wait_ns{}; ///< replay time waiting for BC shader creation
         std::atomic<u64> untile_gpu_uploads{};   ///< block-linear storages untiled on the GPU
         std::atomic<u64> untile_gpu_direct{};    ///< ... read in place (imported / GPU-only pool)
         std::atomic<u64> untile_gpu_bytes{};     ///< ... linear bytes they produced
@@ -1349,6 +1352,11 @@ struct Context::Impl {
     /// pool serial -> storages, for sharing and overlap detection.
     std::map<u64, PoolIndex> storage_index;
     struct StorageKey {
+        struct PoolStart {
+            u64 serial;
+            auto operator<=>(const PoolStart&) const = default;
+        };
+
         u64 pool_serial;
         u64 offset;
         u64 size;
@@ -1368,10 +1376,16 @@ struct Context::Impl {
         u32 vk_format;     ///< host VkFormat for depth/stencil, else 0
         u32 host_caps;     ///< attachable | storage << 1
         auto operator<=>(const StorageKey&) const = default;
+
+        // The lower-bound marker sorts immediately before every storage of its pool.
+        std::strong_ordering operator<=>(PoolStart start) const noexcept {
+            const auto order = pool_serial <=> start.serial;
+            return order == 0 ? std::strong_ordering::greater : order;
+        }
     };
     /// Every storage created, kept after its textures died (strong references) so that the next
     /// texture over the same bytes reuses the image. Replay thread only.
-    std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;
+    std::map<StorageKey, std::shared_ptr<Storage>, std::less<>> storage_cache;
     u64 storage_cache_bytes{0};
     /// Exact-shape VkImage recycler for non-sparse storage images (avoids WDDM vmaCreateImage /
     /// vmaDestroyImage kernel overhead when storages churn). Replay thread only.

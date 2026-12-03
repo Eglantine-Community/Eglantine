@@ -455,7 +455,10 @@ eighth / a quarter of the RGBA8 memory. Their upload decodes into a reused RGBA8
 the emulated path's `bc_encoder.comp` into the scratch's block buffer and copies the blocks into the
 level (`Recorder::RecordBcUpload`): the GPU decoder fills the scratch from the pool, the CPU path's
 decoded staging is copied into it, a partial CopyBufferToTexture likewise (4x4-aligned regions
-only). Tile-backed sparse, 3D and multisampled ASTC storages stay RGBA8. A BC stand-in cannot be
+only). For the 8192-wide single-layer 8x8 ASTC base levels seen in streaming, the BC3 path fills
+one reused scratch in whole GOB tile rows and copies each stripe to its corresponding BC rows.
+This caps the RGBA8 scratch for these levels at 64 MiB plus 16 MiB for the BC3 blocks. Tile-backed
+sparse, 3D and multisampled ASTC storages stay RGBA8. A BC stand-in cannot be
 cleared, bound as an image, viewed in a non-BC format, or copied to/from another stand-in in regions
 that cut its 4x4 blocks (unsupported, logged); the storage census counts them per format as
 `as BC3 ...`, `as BC7 ...`. `renderer_vulkan.cpp` still pins the setting's override to
@@ -2070,7 +2073,10 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     function that fills the static create info of the default path), so the shader parts do not
     depend on them; the replay sets them after binding such a pipeline (`fixed_state_set`, unknown
     after a static pipeline or an unknown predecessor). Missing parts are compiled side by side
-    (`part_workers`, 3 threads plus the calling thread), then fast-linked (no link-time optimization).
+    by the calling thread, with help from idle part workers, then fast-linked without link-time
+    optimization. A saturated helper queue leaves the calling thread to build the parts. Once it
+    has them, queued helpers for that link are canceled and active helpers finish before their
+    borrowed create info is released.
     A shader part is a full shader compile (100 ms to seconds on a cold driver cache), so a "fast
     link" of a new shader set costs that, not the link: with `use_asynchronous_shaders` a draw that
     may be skipped (`MaySkipUnbuiltDraw`) takes the default path's route: the translation, the parts

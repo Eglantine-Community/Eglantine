@@ -15,6 +15,7 @@
 #include <boost/container/static_vector.hpp>
 
 #include "common/cityhash.h"
+#include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -516,10 +517,11 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
         }
     }
     std::array<VkPipeline, 4> handles{};
-    if (!cached_parts_only && part_workers != nullptr) {
-        // Parts not compiled yet: the first one is compiled here, the others on the workers at
-        // the same time. The tasks refer to `parts` and `join`, so this waits for all of them;
-        // GetLibrary below then finds every part compiled (or compiles again one that threw).
+    if (std::unique_lock dispatch{part_dispatch_mutex, std::defer_lock};
+        !cached_parts_only && part_workers != nullptr && dispatch.try_lock() &&
+        part_workers->PendingWork() == 0) {
+        // Offer one link's parts to an idle pool. A busy pool cannot delay a caller whose own
+        // parts are ready, and late helpers cannot pile up across calls.
         boost::container::static_vector<size_t, 4> missing;
         for (size_t index = 0; index < parts.size(); ++index) {
             if (FindLibrary(parts[index].key) == VK_NULL_HANDLE) {
@@ -530,20 +532,42 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
             struct Join {
                 std::mutex mutex;
                 std::condition_variable cv;
-                size_t left{};
-            } join;
-            join.left = missing.size() - 1;
+                std::span<const Part> parts;
+                GraphicsPipelineLibraryCache* cache{};
+                VkPipelineCache driver_cache{};
+                const std::shared_ptr<const void>* shaders{};
+                size_t active{};
+            };
+            auto join = std::make_shared<Join>();
+            join->parts = parts;
+            join->cache = this;
+            join->driver_cache = pipeline_cache;
+            join->shaders = &shaders;
+            SCOPE_EXIT {
+                std::unique_lock lock{join->mutex};
+                join->parts = {};
+                join->cv.wait(lock, [&] { return join->active == 0; });
+                join->cache = nullptr;
+                join->shaders = nullptr;
+            };
             for (size_t i = 1; i < missing.size(); ++i) {
-                const Part& part = parts[missing[i]];
-                part_workers->QueueWork([this, &part, &join, pipeline_cache, &shaders] {
+                part_workers->QueueWork([join, index = missing[i]] {
+                    std::unique_lock lock{join->mutex};
+                    if (join->parts.empty()) {
+                        return;
+                    }
+                    const Part& part = join->parts[index];
+                    ++join->active;
+                    lock.unlock();
                     try {
-                        (void)GetLibrary(part.key, part.ci, pipeline_cache, shaders);
+                        (void)join->cache->GetLibrary(part.key, part.ci, join->driver_cache,
+                                                      *join->shaders);
                     } catch (...) {
                         // Left uncompiled: the calling thread compiles it again and reports.
                     }
-                    std::scoped_lock lock{join.mutex};
-                    if (--join.left == 0) {
-                        join.cv.notify_all();
+                    lock.lock();
+                    if (--join->active == 0) {
+                        join->cv.notify_all();
                     }
                 });
             }
@@ -558,8 +582,6 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
                     // As above: compiled again (and thrown) by the loop below.
                 }
             }
-            std::unique_lock lock{join.mutex};
-            join.cv.wait(lock, [&join] { return join.left == 0; });
         }
     }
     for (size_t index = 0; index < parts.size(); ++index) {
@@ -639,9 +661,9 @@ VkPipeline GraphicsPipelineLibraryCache::GetLibrary(
     std::shared_ptr<Library> library;
     {
         std::scoped_lock lock{mutex};
-        auto [it, inserted] = libraries.try_emplace(std::move(key));
-        if (inserted) {
-            it->second = std::make_shared<Library>();
+        auto it = libraries.find(key);
+        if (it == libraries.end()) {
+            it = libraries.emplace(std::move(key), std::make_shared<Library>()).first;
         }
         library = it->second;
     }

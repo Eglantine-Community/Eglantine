@@ -3435,45 +3435,64 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     std::vector<BcChunk> chunks;
     std::vector<AstcGpuDecoder::Level> chunk_levels;
     std::vector<u64> chunk_bytes;
+    bool striped = false;
+    const auto add_chunk = [&](const BcChunk& chunk, AstcGpuDecoder::Level part) {
+        part.level = 0;
+        if (part.offset >= size) {
+            return false;
+        }
+        const u32 stride = part.columns * 16u;
+        const u32 gobs_in_x =
+            (stride + Tegra::Texture::GOB_SIZE_X - 1u) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
+        const u32 tile_y_shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + part.tile_height;
+        const u32 tile_rows = (part.rows + ((1u << tile_y_shift) - 1u)) >> tile_y_shift;
+        const u64 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth;
+        const u64 single_layer_bytes = (u64{gobs_in_x} << x_shift) * tile_rows;
+        const u64 bytes_needed = u64{part.layers - 1} * part.layer_stride + single_layer_bytes;
+        const u64 part_bytes = (std::min)(size - part.offset, bytes_needed);
+        if (part_bytes == 0) {
+            return false;
+        }
+        if (from_pool) {
+            if ((input_offset + part.offset) % align != 0) {
+                return false;
+            }
+        } else {
+            if (stage_whole && (part.offset % align) != 0) {
+                stage_whole = false;
+                stage_per_chunk = true;
+            }
+            if (stage_per_chunk && part_bytes > max_chunk_staged) {
+                return false;
+            }
+        }
+        chunks.push_back(chunk);
+        chunk_levels.push_back(part);
+        chunk_bytes.push_back(part_bytes);
+        return true;
+    };
     for (const AstcGpuDecoder::Level& level : levels) {
         const u32 width = (std::max)(s.extent.width >> level.level, 1u);
         const u32 height = (std::max)(s.extent.height >> level.level, 1u);
+        if (BcStandinOf(s.host) == AstcStandin::Bc3) {
+            const auto stripes = SplitLargeAstcBcBase(level, width, height, align);
+            if (!stripes.empty()) {
+                striped = true;
+                for (const AstcBcStripe& stripe : stripes) {
+                    if (!add_chunk(stripe.destination, stripe.source)) {
+                        return false;
+                    }
+                }
+                continue;
+            }
+        }
         for (const BcChunk& chunk : SplitBcLayers(level.level, 0, s.layers, width, height)) {
             AstcGpuDecoder::Level part = level;
-            part.level = 0;
             part.layers = chunk.layers;
             part.offset += u64{chunk.first_layer} * level.layer_stride;
-            if (part.offset >= size) {
+            if (!add_chunk(chunk, part)) {
                 return false;
             }
-            const u32 stride = part.columns * 16u;
-            const u32 gobs_in_x =
-                (stride + Tegra::Texture::GOB_SIZE_X - 1u) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
-            const u32 tile_y_shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + part.tile_height;
-            const u32 tile_rows = (part.rows + ((1u << tile_y_shift) - 1u)) >> tile_y_shift;
-            const u64 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth;
-            const u64 single_layer_bytes = (u64{gobs_in_x} << x_shift) * tile_rows;
-            const u64 bytes_needed = u64{part.layers - 1} * part.layer_stride + single_layer_bytes;
-            const u64 part_bytes = (std::min)(size - part.offset, bytes_needed);
-            if (part_bytes == 0) {
-                return false;
-            }
-            if (from_pool) {
-                if ((input_offset + part.offset) % align != 0) {
-                    return false;
-                }
-            } else {
-                if (stage_whole && (part.offset % align) != 0) {
-                    stage_whole = false;
-                    stage_per_chunk = true;
-                }
-                if (stage_per_chunk && part_bytes > max_chunk_staged) {
-                    return false;
-                }
-            }
-            chunks.push_back(chunk);
-            chunk_levels.push_back(part);
-            chunk_bytes.push_back(part_bytes);
         }
     }
     if (stage_whole) {
@@ -3532,6 +3551,9 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
                                     chunk_levels[idx]);
         }
     });
+    if (recorded && !chunk_oom && striped) {
+        impl.stats.astc_bc_striped_uploads.fetch_add(1, std::memory_order_relaxed);
+    }
     return recorded && !chunk_oom;
 }
 

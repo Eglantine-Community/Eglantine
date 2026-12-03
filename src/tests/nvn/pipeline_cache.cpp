@@ -31,6 +31,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <sirit/sirit.h>
 
 #include "common/diag_request.h"
 #include "common/dynamic_library.h"
@@ -50,6 +51,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
+#include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
@@ -3662,6 +3664,128 @@ TEST_CASE("GPL: the vertex input part of a mesh pipeline has valid vertex input 
     CHECK(*created != VK_NULL_HANDLE);
 }
 
+TEST_CASE("GPL: a cold link does not wait for unrelated work on saturated part workers",
+          "[nvn][gpl-part-workers]") {
+    using Clock = std::chrono::steady_clock;
+    using namespace std::chrono_literals;
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    const auto& device = *vulkan->device;
+    const bool saturated = GENERATE(false, true);
+    CAPTURE(saturated);
+    const auto make_shader = [&](bool vertex) {
+        Sirit::Module module{0x00010000};
+        module.AddCapability(spv::Capability::Shader);
+        module.SetMemoryModel(spv::AddressingModel::Logical, spv::MemoryModel::GLSL450);
+        const auto f32_type = module.TypeFloat(32);
+        const auto vec4 = module.TypeVector(f32_type, 4);
+        const auto output = module.AddGlobalVariable(
+            module.TypePointer(spv::StorageClass::Output, vec4), spv::StorageClass::Output);
+        if (vertex) {
+            module.Decorate(output, spv::Decoration::BuiltIn, spv::BuiltIn::Position);
+        } else {
+            module.Decorate(output, spv::Decoration::Location, 0u);
+        }
+        const auto zero = module.Constant(f32_type, 0.0f);
+        const auto one = module.Constant(f32_type, 1.0f);
+        const auto value = module.ConstantComposite(vec4, zero, zero, zero, one);
+        const auto void_type = module.TypeVoid();
+        const auto fn = module.OpFunction(void_type, spv::FunctionControlMask::MaskNone,
+                                          module.TypeFunction(void_type));
+        module.AddLabel();
+        module.OpStore(output, value);
+        module.OpReturn();
+        module.OpFunctionEnd();
+        module.AddEntryPoint(vertex ? spv::ExecutionModel::Vertex : spv::ExecutionModel::Fragment,
+                             fn, "main", output);
+        if (!vertex) {
+            module.AddExecutionMode(fn, spv::ExecutionMode::OriginUpperLeft);
+        }
+        return Vulkan::BuildShader(device, module.Assemble());
+    };
+    struct ShaderObjects {
+        Vulkan::vk::ShaderModule vertex;
+        Vulkan::vk::ShaderModule fragment;
+        Vulkan::vk::PipelineLayout layout;
+    };
+    const auto shaders = std::make_shared<ShaderObjects>(ShaderObjects{
+        make_shader(true), make_shader(false),
+        device.GetLogical().CreatePipelineLayout({
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        }),
+    });
+    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+         .stage = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = *shaders->vertex,
+         .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+         .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = *shaders->fragment,
+         .pName = "main"},
+    }};
+    PipelineCache passes{device, {}};
+    RenderPassKey targets{};
+    targets.color[0] = VK_FORMAT_R8G8B8A8_UNORM;
+    GraphicsFixedState state{};
+    state.topology = 4;
+    state.window_origin = 1;
+    state.sample_mask = 0xFFFF'FFFFu;
+    state.polygon = VC::PolygonState::Defaults();
+    state.color = VC::ColorState::Defaults();
+    state.depth_stencil = VC::DepthStencilState::Defaults();
+    state.blend.fill(VC::BlendState::Defaults());
+    state.channel_mask = 0xFFFF'FFFFu;
+    Vulkan::Nvn::GraphicsPipelineDescription description;
+    std::vector<std::string> issues;
+    Vulkan::Nvn::DescribeGraphicsPipeline(device,
+                                         {
+                                             .state = &state,
+                                             .targets = &targets,
+                                             .render_pass = passes.GetRenderPass(targets),
+                                             .layout = *shaders->layout,
+                                             .stages = stages,
+                                             .color_outputs_written = 1,
+                                         },
+                                         description, issues);
+    Vulkan::GraphicsPipelineLibraryCache::Counters calls;
+    Vulkan::GraphicsPipelineLibraryCache libraries{device, true, &calls};
+    std::promise<void> entered;
+    auto entered_future = entered.get_future();
+    std::promise<void> begin;
+    auto begin_future = begin.get_future();
+    std::atomic<bool> unrelated_done{false};
+    Common::ThreadWorker helpers{1, "TestPipelineParts"};
+    if (saturated) {
+        helpers.QueueWork([&] {
+            entered.set_value();
+            if (begin_future.wait_for(2s) != std::future_status::ready) {
+                return;
+            }
+            std::this_thread::sleep_for(200ms);
+            unrelated_done.store(true, std::memory_order_release);
+        });
+        REQUIRE(entered_future.wait_for(2s) == std::future_status::ready);
+    }
+    const auto started = Clock::now();
+    begin.set_value();
+    const auto pipeline = libraries.Link(description.ci, VK_NULL_HANDLE, shaders, false, &helpers);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started);
+    const bool done_during_link = unrelated_done.load(std::memory_order_acquire);
+    helpers.WaitForRequests();
+
+    std::printf("gpl_part_link,%s,%lld\n", saturated ? "saturated" : "idle",
+                static_cast<long long>(elapsed.count()));
+    REQUIRE(pipeline);
+    CHECK(calls.compiled_parts == 4);
+    CHECK(calls.linked_pipelines == 1);
+    if (saturated) {
+        CHECK_FALSE(done_during_link);
+    }
+}
+
 TEST_CASE("GPL: a miss is fast-linked on the calling thread and the whole compile is swapped in",
           "[nvn]") {
     const auto vulkan = MakeHeadlessVulkanWithGpl();
@@ -4020,6 +4144,144 @@ TEST_CASE("GPL: the disk cache keeps working; a warm start loads whole pipelines
     }
 }
 
+namespace {
+
+struct RecipePreloadProbe {
+    using Clock = std::chrono::steady_clock;
+
+    explicit RecipePreloadProbe(Vulkan::vk::DeviceDispatch& dispatch_)
+        : dispatch{dispatch_}, create_graphics{dispatch.vkCreateGraphicsPipelines},
+          create_compute{dispatch.vkCreateComputePipelines} {
+        dispatch.vkCreateGraphicsPipelines = Graphics;
+        dispatch.vkCreateComputePipelines = Compute;
+        active = this;
+    }
+
+    ~RecipePreloadProbe() {
+        dispatch.vkCreateGraphicsPipelines = create_graphics;
+        dispatch.vkCreateComputePipelines = create_compute;
+        active = nullptr;
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Graphics(
+        VkDevice device, VkPipelineCache cache, u32 count,
+        const VkGraphicsPipelineCreateInfo* infos, const VkAllocationCallbacks* allocator,
+        VkPipeline* pipelines) {
+        auto& probe = *active;
+        const bool whole = infos[0].stageCount != 0 &&
+                           (infos[0].flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) == 0;
+        if (whole && probe.graphics_started.fetch_add(1) == 0) {
+            probe.first_graphics_started.set_value();
+        }
+        if (whole && probe.graphics_delay.count() != 0) {
+            std::this_thread::sleep_for(probe.graphics_delay);
+        }
+        const auto result = probe.create_graphics(device, cache, count, infos, allocator, pipelines);
+        if (whole && result == VK_SUCCESS && probe.graphics_ready.fetch_add(1) == 0) {
+            probe.first_graphics_us = probe.ElapsedUs();
+        }
+        return result;
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Compute(
+        VkDevice device, VkPipelineCache cache, u32 count,
+        const VkComputePipelineCreateInfo* infos, const VkAllocationCallbacks* allocator,
+        VkPipeline* pipelines) {
+        auto& probe = *active;
+        const auto result = probe.create_compute(device, cache, count, infos, allocator, pipelines);
+        if (result == VK_SUCCESS) {
+            const auto elapsed = probe.ElapsedUs();
+            if (probe.compute_ready.fetch_add(1) == 0) {
+                probe.first_compute_us = elapsed;
+            }
+            auto last = probe.last_compute_us.load();
+            while (elapsed > last && !probe.last_compute_us.compare_exchange_weak(last, elapsed)) {
+            }
+        }
+        return result;
+    }
+
+    long long ElapsedUs() const {
+        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+    }
+
+    inline static RecipePreloadProbe* active{};
+    Vulkan::vk::DeviceDispatch& dispatch;
+    PFN_vkCreateGraphicsPipelines create_graphics;
+    PFN_vkCreateComputePipelines create_compute;
+    Clock::time_point start{Clock::now()};
+    std::chrono::milliseconds graphics_delay{};
+    std::promise<void> first_graphics_started;
+    std::atomic<u32> graphics_started{};
+    std::atomic<u32> graphics_ready{};
+    std::atomic<u32> compute_ready{};
+    std::atomic<long long> first_graphics_us{-1};
+    std::atomic<long long> first_compute_us{-1};
+    std::atomic<long long> last_compute_us{-1};
+};
+
+} // namespace
+
+TEST_CASE("MKW disk preload starts mandatory compute alongside graphics",
+          "[.][nvn-mkw-preload-order]") {
+    using namespace std::chrono_literals;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    TempDirectory directory;
+    PipelineCacheOptions options;
+    options.directory = directory.path;
+    options.driver_cache_file = false;
+    constexpr u32 graphics_count = 12;
+    const TestProgram fragment = MakeTexturedFragment();
+    const TestProgram compute = MakeAddProgram(5, 401);
+    FreezableOracle oracle;
+    const auto compute_request = MakeComputeRequest(compute, nullptr);
+    {
+        PipelineCache cold{*vulkan->device, options};
+        for (u32 i = 0; i < graphics_count; ++i) {
+            const TestProgram vertex = MakeAddProgram(0, 401 + i);
+            REQUIRE(cold.GetGraphics(MakeGraphicsRequest(vertex, fragment, &oracle)));
+        }
+        REQUIRE(cold.GetCompute(compute_request));
+        cold.Flush();
+    }
+
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
+    for (const bool mkw : {false, true}) {
+        CAPTURE(mkw);
+        options.title_id = mkw ? Settings::MarioKartWorldProgramId : 0;
+        RecipePreloadProbe probe{dispatch};
+        probe.graphics_delay = 80ms;
+        auto first_graphics_started = probe.first_graphics_started.get_future();
+        PipelineCache warm{*vulkan->device, options};
+        REQUIRE(first_graphics_started.wait_for(2s) == std::future_status::ready);
+        const auto start = RecipePreloadProbe::Clock::now();
+        const auto required = warm.GetCompute(compute_request);
+        const auto elapsed = RecipePreloadProbe::Clock::now() - start;
+        REQUIRE(required);
+        REQUIRE(required->pipeline);
+        warm.Flush();
+        const auto wait_us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+        std::printf("mkw_mixed_recipe_lookup,%s,%lld,%lld,%lld\n", mkw ? "mkw" : "control",
+                    static_cast<long long>(wait_us), probe.first_graphics_us.load(),
+                    probe.first_compute_us.load());
+        CHECK(warm.Stats().loaded == graphics_count + 1);
+        CHECK(warm.Stats().compiled_at_runtime == 0);
+        CHECK(probe.graphics_ready == graphics_count);
+        CHECK(probe.compute_ready == 1);
+        if (mkw) {
+            CHECK(elapsed <= 50ms);
+            CHECK(probe.first_compute_us < probe.first_graphics_us);
+            CHECK(probe.first_graphics_us < 200'000);
+        } else {
+            CHECK(elapsed > 50ms);
+            CHECK(probe.first_compute_us > probe.first_graphics_us);
+        }
+    }
+}
+
 TEST_CASE("MKW saved recipes preload headlessly using the production cache key",
           "[.][nvn-mkw-recipe-preload]") {
     const char* recipe_file = std::getenv("NVN_MKW_TEST_RECIPE_FILE");
@@ -4044,19 +4306,22 @@ TEST_CASE("MKW saved recipes preload headlessly using the production cache key",
     REQUIRE(std::filesystem::copy_file(saved, directory.path / saved.filename()));
     auto options = GplOptions();
     options.directory = directory.path;
-    options.title_id = Settings::MarioKartWorldProgramId;
+    const bool original_order = std::getenv("NVN_MKW_TEST_RECIPE_LEGACY_ORDER") != nullptr;
+    options.title_id = original_order ? 0 : Settings::MarioKartWorldProgramId;
     options.driver_cache_file = false;
     options.dedup_dynamic_state = true;
     options.raw_miss_reporting = true;
     options.sync_diet = true;
-    const auto start = std::chrono::steady_clock::now();
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
+    RecipePreloadProbe probe{dispatch};
     PipelineCache cache{*vulkan->device, options};
     cache.Flush();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - start);
     const auto stats = cache.Stats();
-    std::printf("mkw_recipe_preload,%llu,%lld\n", static_cast<unsigned long long>(stats.loaded),
-                static_cast<long long>(elapsed.count()));
+    std::printf("mkw_recipe_preload,%llu,%lld,%lld,%lld,%lld,%u,%u,%s\n",
+                static_cast<unsigned long long>(stats.loaded), probe.ElapsedUs() / 1000,
+                probe.first_graphics_us.load(), probe.first_compute_us.load(),
+                probe.last_compute_us.load(), probe.graphics_ready.load(), probe.compute_ready.load(),
+                original_order ? "original" : "interleaved");
     CHECK(stats.loaded == expected);
     CHECK(stats.compiled_at_runtime == 0);
     CHECK(stats.disk_rejected == 0);

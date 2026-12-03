@@ -3710,3 +3710,67 @@ TEST_CASE("nvn memory: Compressible CpuNoAccess pool defers VkBuffer backing unt
         CHECK(stats.ops_unsupported == 0);
     }
 }
+
+TEST_CASE("nvn memory: pool retirement drops only its own cached storages",
+          "[nvn][memory][pool-storage-retirement]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.allow_host_import = false, .background_backing = false});
+    constexpr u64 BEFORE = 10;
+    constexpr u64 RETIRED = 11;
+    constexpr u64 LAST = ~u64{0};
+    u64 address = 0x5000'0000;
+    for (const u64 pool : {BEFORE, RETIRED, LAST}) {
+        impl.CreatePoolNow({.serial = pool,
+                            .guest_address = address,
+                            .size = 64_KiB,
+                            .flags = Nvn::PoolFlag::CpuNoAccess | Nvn::PoolFlag::Compressible});
+        address += 64_KiB;
+    }
+    impl.CreateTextureNow(MakeTexture(21, BEFORE, 0, NVN_FORMAT_RGBA8, 8, 8));
+    impl.CreateTextureNow(MakeTexture(22, RETIRED, 0, NVN_FORMAT_RGBA8, 8, 8));
+    impl.CreateTextureNow(MakeTexture(23, RETIRED, 0, NVN_FORMAT_RGBA8, 16, 8));
+    impl.CreateTextureNow(MakeTexture(24, LAST, 0, NVN_FORMAT_RGBA8, 8, 8));
+    REQUIRE(impl.storage_cache.size() == 4);
+    REQUIRE(impl.storage_index.at(RETIRED).spans.size() == 2);
+    for (const u64 serial : {21u, 22u, 23u, 24u}) {
+        const auto& storage = impl.textures.at(serial)->storage;
+        REQUIRE(storage);
+        REQUIRE(impl.EnsureImage(*storage));
+    }
+    const auto before = impl.textures.at(21)->storage;
+    const auto evicted_a = impl.textures.at(22)->storage;
+    const auto evicted_b = impl.textures.at(23)->storage;
+    const auto last = impl.textures.at(24)->storage;
+    const u64 tracked_bytes = impl.storage_cache_bytes;
+    const u64 epoch = impl.storage_index_epoch;
+
+    impl.DestroyNow(RETIRED);
+    CHECK(impl.storage_cache.size() == 2);
+    CHECK_FALSE(impl.storage_index.contains(RETIRED));
+    CHECK(impl.storage_index_epoch == epoch + 1);
+    CHECK_FALSE(evicted_a->cached);
+    CHECK_FALSE(evicted_b->cached);
+    CHECK(evicted_a->image); // A live texture can still hold a retired cache entry.
+    CHECK(evicted_b->image);
+    CHECK(impl.storage_cache_bytes == tracked_bytes - evicted_a->vram_bytes - evicted_b->vram_bytes);
+    CHECK(impl.stats.storages_evicted.load() == 2);
+    CHECK(impl.stats.storage_cache_bytes.load() == impl.storage_cache_bytes);
+
+    impl.CreateTextureNow(MakeTexture(25, BEFORE, 0, NVN_FORMAT_RGBA8, 8, 8));
+    impl.CreateTextureNow(MakeTexture(26, LAST, 0, NVN_FORMAT_RGBA8, 8, 8));
+    CHECK(impl.textures.at(25)->storage == before);
+    CHECK(impl.textures.at(26)->storage == last);
+    CHECK(impl.stats.storages_reused.load() == 2);
+
+    impl.DestroyNow(LAST);
+    CHECK(impl.storage_cache.size() == 1);
+    CHECK_FALSE(last->cached);
+    CHECK(impl.storage_cache_bytes == before->vram_bytes);
+    CHECK(impl.stats.storages_evicted.load() == 3);
+    CHECK(before->cached);
+    CHECK(before->image);
+}

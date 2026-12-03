@@ -10,6 +10,7 @@
 #include "video_core/host_shaders/bc_encoder_comp_spv.h"
 #include "video_core/host_shaders/nvn_bc_copy_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
+#include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
@@ -179,7 +180,8 @@ bool BcGpuEncoder::Supported(const Device& device) {
            device.IsFormatSupported(VK_FORMAT_BC3_UNORM_BLOCK, BC_FEATURES, FormatType::Optimal);
 }
 
-BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32> bc_code)
+BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32> bc_code,
+                           bool prepare_refined)
     : device{device_} {
     const vk::Device& logical = device.GetLogical();
     const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
@@ -262,7 +264,9 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
             VK_NULL_HANDLE);
     };
     pipeline = make_pipeline(0u);
-    pipeline_refined = make_pipeline(1u);
+    if (prepare_refined) {
+        pipeline_refined = make_pipeline(1u);
+    }
     if (!bc7) {
         return;
     }
@@ -561,6 +565,45 @@ std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 w
         });
     }
     return chunks;
+}
+
+std::vector<AstcBcStripe> SplitLargeAstcBcBase(const AstcGpuDecoder::Level& level, u32 width,
+                                               u32 height, u64 input_alignment) {
+    // A whole decoder workgroup fits across the row. The narrower dispatch at the bottom can
+    // read padding in its last GOB, even when the reused scratch image is taller than the stripe.
+    constexpr u32 ASTC_BLOCK = 8;
+    constexpr u32 WIDTH = 8192;
+    if (level.level != 0 || level.layers != 1 || width != WIDTH || height < 8188 || height > WIDTH ||
+        level.block_width != ASTC_BLOCK ||
+        level.block_height != ASTC_BLOCK || level.tile_depth != 0 || level.tile_height > 5 ||
+        level.columns != WIDTH / ASTC_BLOCK || level.rows != (height + ASTC_BLOCK - 1) / ASTC_BLOCK ||
+        input_alignment == 0) {
+        return {};
+    }
+
+    constexpr u32 GOBS_IN_X = WIDTH / ASTC_BLOCK * 16 / Tegra::Texture::GOB_SIZE_X;
+    const u32 block_rows_per_tile = Tegra::Texture::GOB_SIZE_Y << level.tile_height;
+    const u32 texel_rows_per_tile = ASTC_BLOCK * block_rows_per_tile;
+    const u64 bytes_per_tile_row =
+        u64{GOBS_IN_X} << (Tegra::Texture::GOB_SIZE_SHIFT + level.tile_height);
+    const u32 tiles_per_stripe = static_cast<u32>(
+        BC_SCRATCH_BUDGET / (u64{WIDTH} * 4 * texel_rows_per_tile));
+    const u64 bytes_per_stripe = bytes_per_tile_row * tiles_per_stripe;
+    if (tiles_per_stripe == 0 || bytes_per_stripe % input_alignment != 0) {
+        return {};
+    }
+    const u32 stripe_height = tiles_per_stripe * texel_rows_per_tile;
+    std::vector<AstcBcStripe> stripes;
+    stripes.reserve((height + stripe_height - 1) / stripe_height);
+    for (u32 y = 0; y < height; y += stripe_height) {
+        const u32 rows = (std::min)(stripe_height, height - y);
+        const u64 source_offset = level.offset + u64{y / stripe_height} * bytes_per_stripe;
+        AstcGpuDecoder::Level source = level;
+        source.offset = source_offset;
+        source.rows = (rows + ASTC_BLOCK - 1) / ASTC_BLOCK;
+        stripes.push_back({{.width = WIDTH, .height = rows, .y = y}, source});
+    }
+    return stripes;
 }
 
 } // namespace Vulkan::Nvn

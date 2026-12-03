@@ -256,6 +256,9 @@ struct ContextStats {
     u64 alias_overlaps_seen{};
     u64 uploads{};
     u64 upload_bytes{};
+    u64 astc_gpu_uploads{};
+    u64 astc_bc_striped_uploads{};
+    u64 bc_encoder_init_wait_ns{};
     u64 cpu_checks{};
     u64 cpu_changes{};
     u64 host_write_uploads{};
