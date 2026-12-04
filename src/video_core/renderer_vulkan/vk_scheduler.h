@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -75,9 +76,12 @@ public:
     /// submit deferred work (logged every 2 s while it waits). False only when the back thread
     /// is not running, so nothing will submit it: the caller then submits it itself.
     bool WaitSubmitted(u64 tick);
-    /// Whether everything up to tick has been handed to the worker for submission.
+    /// Whether everything up to tick has been handed to the worker for submission. A tick is
+    /// allocated (CurrentTick) before its submit closure is recorded and dispatched; a waiter
+    /// must not treat that window as submitted or it can block on a timeline value that was
+    /// never queued.
     [[nodiscard]] bool IsSubmitted(u64 tick) const noexcept {
-        return tick < master_semaphore->CurrentTick();
+        return tick < submitted_ticks.Value();
     }
 
     /// Whether any command, batched upload, or deferred clear is recorded for the current tick.
@@ -411,11 +415,34 @@ public:
     /// wait for the recording thread to submit the tick instead, and give up after 20 ms (it may
     /// be waiting for them).
     void Wait(u64 tick, double target_fps = 0.0, bool may_flush = true) {
-        if (tick > 0 && (may_flush || WaitForSubmission(tick))) {
-            if (tick >= master_semaphore->CurrentTick()) {
-                Flush();
+        vk::Check(TryWait(tick, target_fps, may_flush));
+    }
+
+    [[nodiscard]] VkResult TryWait(u64 tick, double target_fps = 0.0, bool may_flush = true) {
+        auto& split = VideoCommon::GpuSplit::Get();
+        if (tick > 0 && !VideoCommon::GpuSplit::OnBackThread() && split.BackRunning()) {
+            // Only the back records into the scheduler. Asking it to submit a deferred tick and
+            // waiting on the timeline keeps this thread out of its open command chunk; a flush
+            // from here can land the submit closure in a chunk the worker already ended (GPU
+            // idle, timeline never signalled).
+            if (!WaitSubmitted(tick) && !split.BackRunning() &&
+                tick >= master_semaphore->CurrentTick()) {
+                if (const VkResult result = FlushForWait(tick); result != VK_SUCCESS) {
+                    return result;
+                }
             }
-            master_semaphore->Wait(tick);
+            if (const VkResult result = master_semaphore->TryWait(tick); result != VK_SUCCESS) {
+                return result;
+            }
+        } else if (tick > 0 && (may_flush || WaitForSubmission(tick))) {
+            if (tick >= master_semaphore->CurrentTick()) {
+                if (const VkResult result = FlushForWait(tick); result != VK_SUCCESS) {
+                    return result;
+                }
+            }
+            if (const VkResult result = master_semaphore->TryWait(tick); result != VK_SUCCESS) {
+                return result;
+            }
         }
         if (Settings::values.use_speed_limit.GetValue() && target_fps > 0.0) {
             auto now = std::chrono::steady_clock::now();
@@ -442,6 +469,7 @@ public:
                 start_time = now;
             }
         }
+        return VK_SUCCESS;
     }
 
     /// Returns the master timeline semaphore.
@@ -452,8 +480,10 @@ public:
     std::mutex submit_mutex;
 
 private:
+    [[nodiscard]] VkResult FlushForWait(u64 tick);
+
     std::chrono::steady_clock::time_point last_flush{};
-    bool flush_pending{};
+    std::atomic<u64> deferred_flush_tick{};
     bool commands_pending{};
     /// The master semaphore's current tick as of the last submission (WaitSubmitted waits on it).
     Common::ProgressCounter submitted_ticks;

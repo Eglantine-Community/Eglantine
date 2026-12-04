@@ -67,11 +67,11 @@
 #include <QDBusReply>
 #include <QDBusVariant>
 #endif
-#include <QWindow>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QSignalBlocker>
+#include <QWindow>
 #include "mcp/server.h"
 #include "yuzu/mcp_host_qt.h"
 #endif
@@ -133,6 +133,7 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
@@ -143,7 +144,6 @@
 #include <QSaveFile>
 #include <QScreen>
 #include <QShortcut>
-#include <QHBoxLayout>
 #include <QStatusBar>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -318,9 +318,8 @@ struct TitlebarFilter final : QObject {
                 // its title bar matches the main window as well.
                 ApplyDarkToTopLevel(w, dark);
                 const bool value = dark;
-                QTimer::singleShot(0, w, [w = QPointer<QWidget>(w), value] {
-                    ApplyDarkToTopLevel(w, value);
-                });
+                QTimer::singleShot(
+                    0, w, [w = QPointer<QWidget>(w), value] { ApplyDarkToTopLevel(w, value); });
                 break;
             }
             default:
@@ -510,8 +509,8 @@ MainWindow::MainWindow(bool has_broken_vulkan)
             &MainWindow::OnEmulatorUpdateAvailable);
     // A CI build of a branch follows that branch, like a tester build does.
     if (TesterLauncher::IsTesterBuild() || Common::g_build_follow_branch[0] != '\0') {
-        tester_monitor = std::make_unique<TesterBuildMonitor>(
-            [this] { return emulation_running; }, this);
+        tester_monitor =
+            std::make_unique<TesterBuildMonitor>([this] { return emulation_running; }, this);
         tester_monitor->Start();
     } else if (const auto build_channel = UpdateChecker::BuildChannel()) {
         // The first tagged release or daily build to run picks the channel, and it stays until
@@ -779,6 +778,18 @@ void MainWindow::SetupMcpMenu() {
         UpdateMcpMenu();
     });
 
+    mcp_debug_server_action = mcp_menu->addAction(tr("Start Debug Session Automatically"));
+    mcp_debug_server_action->setCheckable(true);
+    mcp_debug_server_action->setToolTip(
+        tr("Starts the NX2 debug server with each game (applies at the next game start)."));
+    connect(mcp_debug_server_action, &QAction::toggled, this, [this](bool enabled) {
+        Settings::values.mcp_debug_server.SetValue(enabled);
+        if (emulation_running) {
+            statusBar()->showMessage(tr("The debug session setting applies at the next game start."),
+                                     5000);
+        }
+    });
+
     mcp_menu->addSeparator();
     mcp_routes_menu = mcp_menu->addMenu(tr("Routes"));
     connect(mcp_routes_menu, &QMenu::aboutToShow, this, &MainWindow::PopulateMcpRoutesMenu);
@@ -807,6 +818,8 @@ void MainWindow::UpdateMcpMenu() {
     }
     const QSignalBlocker block_enable{mcp_enable_action};
     const QSignalBlocker block_writes{mcp_writes_action};
+    const QSignalBlocker block_debug_server{mcp_debug_server_action};
+    mcp_debug_server_action->setChecked(Settings::values.mcp_debug_server.GetValue());
     mcp_enable_action->setChecked(mcp_server != nullptr);
     mcp_writes_action->setChecked(mcp_cli_allow_writes ||
                                   Settings::values.mcp_allow_writes.GetValue());
@@ -1655,6 +1668,30 @@ void MainWindow::InitializeWidgets() {
                 dock_status_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, dock_status_button);
+
+    // Setup Graphics Path button (Emulated GPU / NVN), takes effect at the next game start
+    graphics_path_button = new QPushButton();
+    graphics_path_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
+    graphics_path_button->setCheckable(true);
+    graphics_path_button->setFocusPolicy(Qt::NoFocus);
+    graphics_path_button->setToolTip(
+        tr("Graphics path for Switch 2 games. Takes effect at the next game start."));
+    connect(graphics_path_button, &QPushButton::clicked, this, &MainWindow::OnToggleGraphicsPath);
+    UpdateGraphicsPathButton();
+    graphics_path_button->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(graphics_path_button, &QPushButton::customContextMenuRequested,
+            [this](const QPoint& menu_location) {
+                QMenu context_menu;
+                for (auto const& pair : ConfigurationShared::graphics_path_texts_map) {
+                    context_menu.addAction(pair.second, [this, pair] {
+                        Settings::values.graphics_path.SetValue(pair.first);
+                        UpdateGraphicsPathButton();
+                    });
+                }
+                context_menu.exec(graphics_path_button->mapToGlobal(menu_location));
+                graphics_path_button->repaint();
+            });
+    statusBar()->insertPermanentWidget(0, graphics_path_button);
 
     // Setup GPU Accuracy button
     gpu_accuracy_button = new QPushButton();
@@ -2740,6 +2777,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         game_list_placeholder->hide();
     }
     renderer_status_button->setDisabled(true);
+    graphics_path_button->setDisabled(true);
     refresh_button->setDisabled(true);
     SetFPSSuffix();
 
@@ -2968,6 +3006,7 @@ void MainWindow::OnEmulationStopped() {
     game_fps_label->setVisible(false);
     emu_frametime_label->setVisible(false);
     renderer_status_button->setEnabled(!UISettings::values.has_broken_vulkan);
+    graphics_path_button->setEnabled(true);
     refresh_button->setEnabled(true);
 
     if (!firmware_label->text().isEmpty()) {
@@ -4507,7 +4546,16 @@ bool MainWindow::ConfirmShutdownGame() {
 void MainWindow::OnLoadComplete() {
     loading_screen->OnLoadComplete();
 
-    perf_overlay = new PerformanceOverlay(this, render_window);
+    perf_overlay = new PerformanceOverlay(*QtCommon::system, this, render_window);
+    perf_overlay->SetOptionsProvider([] {
+        PerfOverlayOptions options;
+        options.layout = UISettings::values.perf_overlay_layout.GetValue();
+        options.position = static_cast<PerfOverlayPosition>(
+            UISettings::values.perf_overlay_position.GetValue());
+        return options;
+    });
+    connect(this, &MainWindow::positionChanged, perf_overlay, &PerformanceOverlay::resetPosition);
+    connect(this, &MainWindow::statsUpdated, perf_overlay, &PerformanceOverlay::updateStats);
     perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
 
     connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay,
@@ -4552,8 +4600,7 @@ void MainWindow::OnSaveConfig() {
 }
 
 void MainWindow::ErrorDisplayDisplayError(QString error_code, QString error_text) {
-    if (!emulation_running || close_pending || QtCommon::system->IsShuttingDown() ||
-        error_applet) {
+    if (!emulation_running || close_pending || QtCommon::system->IsShuttingDown() || error_applet) {
         return;
     }
 
@@ -5150,6 +5197,14 @@ void MainWindow::OnToggleGpuAccuracy() {
     UpdateGPUAccuracyButton();
 }
 
+void MainWindow::OnToggleGraphicsPath() {
+    const auto path = Settings::values.graphics_path.GetValue();
+    Settings::values.graphics_path.SetValue(path == Settings::GraphicsPath::Hle
+                                                ? Settings::GraphicsPath::Emulated
+                                                : Settings::GraphicsPath::Hle);
+    UpdateGraphicsPathButton();
+}
+
 void MainWindow::OnMute() {
     Settings::values.audio_muted = !Settings::values.audio_muted;
     UpdateVolumeUI();
@@ -5458,8 +5513,8 @@ bool MainWindow::PrepareNxWrite() {
         return false;
     }
     if (emulation_running || QtCommon::system->IsPoweredOn()) {
-        QMessageBox::information(
-            this, tr("NX Archive"), tr("Stop emulation before changing the archive or its sources."));
+        QMessageBox::information(this, tr("NX Archive"),
+                                 tr("Stop emulation before changing the archive or its sources."));
         return false;
     }
     nx_write_in_progress = true;
@@ -5473,8 +5528,8 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
     if (nup_running)
         return;
 
-    const auto root = FileSys::Nup::DumpRootFromMain(
-        std::filesystem::path{Common::FS::ToU8String(game_path)});
+    const auto root =
+        FileSys::Nup::DumpRootFromMain(std::filesystem::path{Common::FS::ToU8String(game_path)});
     if (!root)
         return;
     const QString convert_title = tr("Convert to NUP");
@@ -6104,8 +6159,8 @@ void MainWindow::CheckForUpdates(bool manual) {
     update_check_running = true;
     update_check_manual = manual;
     update_future = QtConcurrent::run(
-        [channel = update_check_channel,
-         platform = UpdateChecker::DownloadPlatform(UISettings::values.update_variant.GetValue())]() {
+        [channel = update_check_channel, platform = UpdateChecker::DownloadPlatform(
+                                             UISettings::values.update_variant.GetValue())]() {
             return UpdateChecker::Check(channel, platform);
         });
     update_watcher.setFuture(update_future);
@@ -6393,6 +6448,13 @@ void MainWindow::UpdateGPUAccuracyButton() {
     gpu_accuracy_button->setChecked(gpu_accuracy != Settings::GpuAccuracy::Low);
 }
 
+void MainWindow::UpdateGraphicsPathButton() {
+    const auto path = Settings::values.graphics_path.GetValue();
+    graphics_path_button->setText(
+        ConfigurationShared::graphics_path_texts_map.find(path)->second.toUpper());
+    graphics_path_button->setChecked(path == Settings::GraphicsPath::Hle);
+}
+
 void MainWindow::UpdateDockedButton() {
     const auto console_mode = Settings::values.use_docked_mode.GetValue();
     dock_status_button->setChecked(Settings::IsDockedMode());
@@ -6458,6 +6520,7 @@ void MainWindow::UpdateStatusButtons() {
                                        Settings::RendererBackend::Vulkan);
     UpdateAPIText();
     UpdateGPUAccuracyButton();
+    UpdateGraphicsPathButton();
     UpdateDockedButton();
     UpdateFilterText();
     UpdateAAText();
@@ -6910,8 +6973,8 @@ static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QP
         out += QStringLiteral("DecorationFocus=") + color(accent) + QLatin1Char('\n');
         out += QStringLiteral("DecorationHover=") + color(accent) + QLatin1Char('\n');
         out += QStringLiteral("ForegroundActive=") + color(accent) + QLatin1Char('\n');
-        out += QStringLiteral("ForegroundInactive=") + color(foreground_inactive) +
-               QLatin1Char('\n');
+        out +=
+            QStringLiteral("ForegroundInactive=") + color(foreground_inactive) + QLatin1Char('\n');
         out += QStringLiteral("ForegroundLink=") + color(link) + QLatin1Char('\n');
         out += QStringLiteral("ForegroundNegative=") + color(negative) + QLatin1Char('\n');
         out += QStringLiteral("ForegroundNeutral=") + color(neutral) + QLatin1Char('\n');
@@ -6923,19 +6986,18 @@ static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QP
 
     QString scheme = QStringLiteral("[General]\nName=%1\nColorScheme=%2\n")
                          .arg(QString::fromUtf8(theme.name), QString::fromUtf8(theme.id));
-    scheme += QLatin1Char('\n') + group(QStringLiteral("Colors:Window"), window, alternate, text,
-                                        inactive);
-    scheme += QLatin1Char('\n') + group(QStringLiteral("Colors:Header"), window, alternate, text,
-                                        inactive);
     scheme += QLatin1Char('\n') +
-              group(QStringLiteral("Colors:Header][Inactive"), window, alternate, inactive,
-                    inactive);
-    scheme += QLatin1Char('\n') + group(QStringLiteral("Colors:Button"), button, alternate, text,
-                                        inactive);
-    scheme += QLatin1Char('\n') + group(QStringLiteral("Colors:View"), base, alternate, text,
-                                        inactive);
-    scheme += QLatin1Char('\n') + group(QStringLiteral("Colors:Selection"), accent, accent,
-                                        accent_text, accent_text);
+              group(QStringLiteral("Colors:Window"), window, alternate, text, inactive);
+    scheme += QLatin1Char('\n') +
+              group(QStringLiteral("Colors:Header"), window, alternate, text, inactive);
+    scheme += QLatin1Char('\n') + group(QStringLiteral("Colors:Header][Inactive"), window,
+                                        alternate, inactive, inactive);
+    scheme += QLatin1Char('\n') +
+              group(QStringLiteral("Colors:Button"), button, alternate, text, inactive);
+    scheme +=
+        QLatin1Char('\n') + group(QStringLiteral("Colors:View"), base, alternate, text, inactive);
+    scheme += QLatin1Char('\n') +
+              group(QStringLiteral("Colors:Selection"), accent, accent, accent_text, accent_text);
     scheme += QLatin1Char('\n') + group(QStringLiteral("Colors:Tooltip"),
                                         palette.color(QPalette::ToolTipBase), alternate,
                                         palette.color(QPalette::ToolTipText), inactive);
@@ -6943,8 +7005,8 @@ static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QP
               QStringLiteral("\nactiveForeground=") + color(text) +
               QStringLiteral("\ninactiveBackground=") + color(window) +
               QStringLiteral("\ninactiveForeground=") + color(inactive) +
-              QStringLiteral("\nframe=") + color(window) +
-              QStringLiteral("\ninactiveFrame=") + color(window) + QLatin1Char('\n');
+              QStringLiteral("\nframe=") + color(window) + QStringLiteral("\ninactiveFrame=") +
+              color(window) + QLatin1Char('\n');
 
     const QString directory = QString::fromStdString(Common::FS::PathToUTF8String(
                                   Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir))) +
@@ -6952,8 +7014,8 @@ static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QP
     if (!QDir().mkpath(directory)) {
         return {};
     }
-    const QString path = directory + QLatin1Char('/') + QString::fromUtf8(theme.id) +
-                         QStringLiteral(".colors");
+    const QString path =
+        directory + QLatin1Char('/') + QString::fromUtf8(theme.id) + QStringLiteral(".colors");
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         return {};
@@ -7029,9 +7091,9 @@ void MainWindow::UpdateUITheme() {
     const auto& theme = UISettings::GetTheme(UISettings::values.theme);
     const bool use_system = UISettings::values.theme == UISettings::system_theme;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    QGuiApplication::styleHints()->setColorScheme(
-        use_system ? Qt::ColorScheme::Unknown
-                   : theme.dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    QGuiApplication::styleHints()->setColorScheme(use_system   ? Qt::ColorScheme::Unknown
+                                                  : theme.dark ? Qt::ColorScheme::Dark
+                                                               : Qt::ColorScheme::Light);
 #endif
     const QPalette preset_palette = use_system ? QPalette{} : MakePresetPalette(theme);
 #ifdef Q_OS_LINUX
@@ -7076,7 +7138,8 @@ void MainWindow::UpdateUITheme() {
     const bool dark_check_ink = qGray(palette.color(QPalette::HighlightedText).rgb()) < 128;
     const bool window_color_changed = theme_window_color != window;
     theme_window_color = window;
-    QIcon::setFallbackThemeName(dark ? QStringLiteral("colorful_dark") : QStringLiteral("colorful"));
+    QIcon::setFallbackThemeName(dark ? QStringLiteral("default_dark")
+                                     : QStringLiteral("default_dark"));
 
     QFile stylesheet(QStringLiteral(":/appearance/widgets.qss"));
     if (stylesheet.open(QFile::ReadOnly)) {

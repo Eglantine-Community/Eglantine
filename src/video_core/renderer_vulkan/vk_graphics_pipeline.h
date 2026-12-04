@@ -251,7 +251,7 @@ public:
     void AddTransition(GraphicsPipeline* transition);
 
     bool Configure(bool is_indexed, bool use_generated_indices) {
-        return configure_func(this, is_indexed, use_generated_indices);
+        return !IsRejected() && configure_func(this, is_indexed, use_generated_indices);
     }
 
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept;
@@ -276,7 +276,11 @@ public:
     }
 
     [[nodiscard]] bool IsBuilt() const noexcept {
-        return is_built.load(std::memory_order::relaxed);
+        return is_built.load(std::memory_order::acquire);
+    }
+
+    [[nodiscard]] bool IsRejected() const noexcept {
+        return IsBuilt() && !pipeline;
     }
 
     /// The host pipeline, null until built (frame dump "pipeline" entries).
@@ -306,6 +310,10 @@ public:
 
     void SetStageDebug(std::array<StageDebug, NUM_STAGES> stage_debug_) {
         stage_debug = std::move(stage_debug_);
+    }
+
+    void SetDepthFeedback(VideoCommon::DepthFeedback feedback) {
+        depth_feedback = feedback;
     }
 
     /// The stages as a JSON field (`,"stages":[...]`) for the frame dump.
@@ -385,6 +393,7 @@ private:
     std::shared_ptr<LibraryPartsTask> library_parts_task;
 
     std::array<Shader::Info, NUM_STAGES> stage_infos;
+    VideoCommon::DepthFeedback depth_feedback{};
     std::array<std::vector<VideoCommon::TextureHandleCache>, NUM_STAGES> handle_caches;
     VideoCommon::SampledBindingMemo sampled_bindings;
     bool direct_sampled_bindings{};

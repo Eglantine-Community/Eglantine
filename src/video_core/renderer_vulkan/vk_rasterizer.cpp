@@ -2337,6 +2337,7 @@ void RasterizerVulkan::DispatchCompute() {
         return;
     }
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
+    texture_cache.EndDepthFeedback();
     // Command list pages the dispatch writes are copied for the split's front right after it.
     buffer_cache.Nx2BeginWriterTrace(pipeline->ShaderHash());
     buffer_cache.Nx2CollectListCopies(true);
@@ -3103,7 +3104,8 @@ void RasterizerVulkan::TickFrame() {
                            capture->id, capture->sampled_max_bytes, std::move(capture->sampled_tics));
         }
         if (const auto change = VideoCore::Nx2Debug::TakeRejectChange()) {
-            pipeline_cache.RefreshDebugRejections(change->unrejected);
+            pipeline_cache.EvictPipelinesUsing(
+                pipeline_cache.RefreshDebugRejections(change->unrejected));
             if (change->unrejected) {
                 VideoCore::Nx2Debug::NoteUnrejectApplied();
             }
@@ -5113,6 +5115,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     BindToChannel(channel_id);
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+        texture_cache.EndDepthFeedback();
         texture_cache.BindToChannel(channel_id);
         buffer_cache.BindToChannel(channel_id);
     }

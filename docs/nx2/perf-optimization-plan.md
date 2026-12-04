@@ -57,6 +57,34 @@ Desktop defaults to GPU accuracy **High** (`src/common/settings.h:585`). So ever
   - `HostConditionalRenderingCompareValues` waits for pending host reports and synchronizes buffer-cache writes before Maxwell's CPU comparison. A pending report may have no corresponding buffer-cache dirty range.
   - The existing Vulkan resolve shader compares two 64-bit operands at offsets 0 and 16 of one buffer and emits a 32-bit predicate. The query lookup maps the operands separately. The GPU path needs proven mappings and report widths, ordered writes from both caches, and valid storage for the predicate. Report rewrites, invalidated reports, short reports, and drivers that skip GPU report publication also need coverage before replacing the fallback.
 
+## Splatoon Raiders present pacing
+
+On the emulated GPU, Splatoon Raiders waits for the current frame at present by default. The game reuses semaphore acquire packets and frame data that suspended GPU channels can still need. GPU splitting stays enabled; `EDEN_NX2_FRAMES_AHEAD=1` overrides the title default for testing.
+
+On a GeForce RTX 4060 Laptop GPU, the first Frye tutorial dialogue averaged 14.29 FPS with synchronous Vulkan presentation and 14.24 FPS with async presentation over matched 18-second windows. GPU utilization was 99–100%, and both captures retained the corrected lighting. The presentation worker did not improve steady performance in this scene.
+
+A Vulkan timestamp capture in the same scene measured 63.45 ms in 180 copies of a 6400×6400 image, out of 67.42 ms for the frame. The 180 render passes of that size totaled 0.43 ms.
+
+At 1× resolution, Vulkan can refresh a feedback snapshot of a large single-level, single-layer color attachment using the bounding rectangle of consecutive scissored writes. The texture cache uses a full copy whenever it cannot verify that the rest of the snapshot is current.
+
+The opening raid transition writes to a 6400×6400 atlas twice between feedback reads. Tracking both writes let 8,191 of the first 8,192 snapshots in the diagnostic run use a partial copy. On the same 1× Mailbox route, the largest frame interval during the atlas burst fell from 2.14 s to 0.25–0.50 s across two runs with the fix. Earlier loading stalls are separate.
+
+Vulkan gives Raiders' 6400×6400 single-level `R16_FLOAT` ink mask full backing even when its guest allocation is sparse. This keeps painted grass visible after the shot's splash clears. The mask has about 78 MiB of texel data before allocation padding; other textures keep their usual backing policy.
+
+With that change, the matched 18-second tutorial window reached 19.74 FPS, up 38% from 14.29 FPS. Median GPU utilization fell from 100% to 39%. The screenshot retained the corrected lighting (mean luma 0.6586 in both runs), and the logs recorded no frame-ahead presents or fence timeouts. This benchmark covers the opening tutorial.
+
+The remaining ~20 FPS plateau in the hidden Wayland test was host presentation backpressure. Changing only Vulkan VSync to **Mailbox** on the same Wayland backend raised the matched 18-second window to **60.02 FPS**. The emulator's 100% speed limit, 1× resolution, emulated GPU, and current-frame fence stayed in effect. The Mailbox screenshot retained the corrected lighting (mean luma 0.6598). X11 with Immediate presentation also held 59.95 FPS.
+
+The per-game recommended settings for Splatoon Raiders offer **VSync: Mailbox**. Apply it in the recommended-settings dialog or set it in the game's graphics properties. Mailbox keeps synchronized presentation and falls back to FIFO on surfaces that do not support it. The recommendation does not change resolution, GPU accuracy, or frame generation. These measurements cover the opening tutorial on an RTX 4060 Laptop GPU running Linux; later raids were not measured.
+
+## Splatoon Raiders one-time level bakes
+
+Raiders renders lighting probes and other level data with depth-tested draws into color targets that have no earlier output, then samples the result for the rest of the level. With asynchronous shaders and a cold pipeline cache, those first draws were skipped while their pipelines translated. The bake kept recycled allocation contents, and the scene stayed blown out and tinted (reported as a discoloration after entering a raid, with ink unusable until the level was re-entered).
+
+Vulkan now waits for a Raiders draw into such a target instead of skipping or deferring it (`PipelineCache::OneTimeColorDraw`), including when another draw already queued the translation. Warm pipelines and cached loads are unchanged; the first entry after a shader cache clear can take longer while those pipelines build.
+
+The entry to Alphreydo Buried Ruins sublevel 1 at 1× reproduced the fault with a fresh `XDG_CACHE_HOME`: the first gameplay frame was white and magenta instead of the dark green ruins. Disabling asynchronous shaders (zero skipped draws) rendered it normally, and the final build rendered the same cold entry normally. The other raids were not re-timed.
+
 ## OoT at 60 FPS on the emulated GPU
 
 The uncapped Fast-mode Kokiri Forest run at 1× resolution averaged **21.09 ms (47.4 FPS)** over 900 steady frames on a Ryzen 7 9800X3D and RTX 4070 SUPER. It used the emulated Vulkan GPU, Default fence behavior, and no frame generation. The median of the one-second present p90s was 23.07 ms. Reaching a 16.67 ms average requires saving **4.42 ms per frame**. Stable 60 FPS also requires reducing the tail.
@@ -105,9 +133,31 @@ The Kokiri Forest A/Bs used Fast, emulated GPU split mode 2, default fences, 1×
 - `EDEN_NX2_DEFER_ACQUIRE=1` parks the waiting channel and checks the value at its original ring position on the back. This measures the cost of deferring the drain with Eglantine's existing writer tracking. [Lichii's QMD view](https://github.com/zortos293/Lichii/pull/1821) additionally reconstructs compute releases on the front and can let the channel proceed immediately when the value is proven.
 - `EDEN_NX2_READBACK_STATS=1` measures reactive readback waits. The sampled steady baseline spent 2.1 ms of guest wait and 1.5 ms in synchronous GPU flushes per second. Keeping marks with `EDEN_NX2_PERF_OFF=preflush_aging` reduced the sampled flush time to 0.9 ms per second, with similar frame times. That leaves little room for [Lichii's asynchronous readback](https://github.com/zortos293/Lichii/pull/1028) to recover in this specific scene.
 
+Contiguous packed depth/stencil downloads use a device-local conversion buffer before transfer to host-visible staging memory. Other layouts and GPU-buffer destinations retain their existing conversion path.
+
 The two drafts are opt-in. The timings give priority to reuse that avoids work earlier in draw preparation, such as a write-tracked delta that can skip rereading the descriptor records.
 
 The final OoT verification run logged over 680,000 binding hits with matching view and sampler IDs. Accurate Amberlith with sampled binding reuse enabled matched all 868 reference cases, with 854 passes and the same 14 failures. All 141 targeted unit tests passed, including descriptor-table invalidation and GPU split write tracking.
+
+## Mario Kart World GPU thread split
+
+With GPU accuracy **Low**, Mario Kart World uses the GPU thread split. It is worth about 29% in races: the same Mushroom Cup route measured **38.9 FPS** with the split against **30.2 FPS** on one thread (RTX 4060 Laptop, 1×, Low, Default fences). Crown City free roam measured about 20 FPS either way, so the split costs nothing there.
+
+The split could wedge while free-roam content streamed: the host GPU went idle and the timeline stopped being signalled, which reached the device-loss report. The scheduler's submit path was reachable from threads that do not own it (the fencing and present threads' `Wait` path, and `FlushDeferred` from query waits), so a flush could record its submit closure into a chunk the back had already ended. `Scheduler::Wait` and `FlushDeferred` now ask the owner to submit and wait on the timeline; `IsSubmitted` follows dispatched ticks rather than the allocated tick. A ten-chunk Crown City drive stayed at ~20 FPS with no lost device.
+
+The one-thread fallback tried earlier (`fix/mkw-one-thread`) is not needed: it cost the race gain and did not change warm free-roam throughput.
+
+An explicit submit request wakes GPUBack even with an empty command ring.
+Deferred flushes record the tick to wait for before the scheduler advances to
+the next command buffer. Waits for ticks already dispatched to the Vulkan
+worker skip the wake request, allowing GPUBack to keep batching deferred work.
+
+On the Linux RTX 4060 Laptop GPU, a 780-frame Mario Bros. Circuit replay
+measured 19.3 guest presents/s with FIFO and 36.9 with Mailbox. Both runs started
+after the race HUD appeared and used docked mode, 1× resolution, Low accuracy,
+and the emulated GPU path. The sampled median frame time dropped from 50.6 ms
+to 26.1 ms. The Mario Kart World preset recommends Mailbox; surfaces without
+Mailbox support use FIFO.
 
 ## Tier 3: NVN hot paths (mostly MKW)
 
@@ -145,6 +195,9 @@ The final OoT verification run logged over 680,000 binding hits with matching vi
 
 ## Tier 4: smaller wins
 
+- [x] **CPU block-linear subrect copies.**
+  - Software blits and DMA copies move aligned 16-byte runs in either direction
+    for pixel sizes that divide 16 bytes. Partial runs still copy per pixel.
 - [ ] **Rectangle normalization on every graphics Color2D sample.**
   - Where: `emit_spirv_image.cpp:502-518`, enabled by `runtime_rectangle_sampling = true` in `vk_pipeline_cache.cpp:659` and `:757`.
   - Problem: every sample pays for a size query, a divide and a select.
@@ -156,9 +209,11 @@ The final OoT verification run logged over 680,000 binding hits with matching vi
   - Fix: mask it when the vertex shader doesn't read InstanceId, or move it to a push constant.
   - Status: Reported.
 - [ ] **Unused key fields.**
-  - `sample_mask[0]` is set for single-sample targets; force it to `~0` there.
   - `default_tessellation_levels` holds raw floats (`fixed_pipeline_state.cpp:280`); use a push or specialization constant.
   - Status: Reported.
+- [x] **Unused sample masks split Vulkan graphics pipelines.**
+  - Runtime cache keys and keys read from disk ignore the sample mask when both
+    color and rasterization use one sample. Mixed-sample draws keep their masks.
 - [ ] **Indexed quads with primitive restart run `QuadIndexedPass::Assemble` and then discard its output** in favour of CPU-generated indices.
   - Where: `vk_rasterizer.cpp:1640-1711` and `:1884`.
   - Fix: skip the assembly, or handle restart in `vulkan_quad_indexed.comp`.

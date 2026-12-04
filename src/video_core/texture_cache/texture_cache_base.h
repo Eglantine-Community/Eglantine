@@ -60,6 +60,8 @@ struct ChannelState;
 
 namespace VideoCommon {
 
+enum class DepthFeedback { None, Capture, Reuse };
+
 /// Set around a 2D blit to read its source as this format instead of the surface's (for formats the
 /// 2D engine has no surface format for, e.g. E5B9G9R9 by the NX2 upscale stand-in). GPU thread only.
 inline thread_local std::optional<VideoCore::Surface::PixelFormat> g_blit_source_format;
@@ -68,6 +70,9 @@ using Tegra::Texture::TICEntry;
 using Tegra::Texture::TSCEntry;
 using VideoCore::Surface::PixelFormat;
 using namespace Common::Literals;
+
+// Smaller snapshots do not warrant the extra bookkeeping on the draw path.
+inline constexpr u32 MinFeedbackRegionWidth = 4096;
 
 struct ImageViewInOut {
     u32 index{};
@@ -344,8 +349,17 @@ public:
                                  std::span<const SamplerId> samplers);
     void FinishReusedSampledBindings(std::span<ImageViewInOut> views);
 
-    /// Points sampled views of the draw's own colour targets at copies taken before the draw.
-    void ReplaceColorFeedbackViews(std::span<ImageViewInOut> views);
+    /// Points sampled attachment views at copies. Depth feedback can share a copy across draws.
+    void ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> views,
+                                        DepthFeedback depth_feedback = DepthFeedback::None);
+
+    void EndDepthFeedback() noexcept {
+        depth_feedback_source = {};
+    }
+
+    void SetFeedbackDrawRegion(std::optional<Region2D> region) {
+        feedback_draw_region = region;
+    }
 
     /// Handle feedback loops during draws.
     void CheckFeedbackLoop(std::span<const ImageViewInOut> views);
@@ -483,7 +497,8 @@ public:
     void CreateChannel(Tegra::Control::ChannelState& channel) final override;
 
     /// Prepare an image to be used
-    void PrepareImage(ImageId image_id, bool is_modification, bool invalidate);
+    void PrepareImage(ImageId image_id, bool is_modification, bool invalidate,
+                      bool color_attachment = false);
 
     Common::SpinRecursiveMutex mutex;
 
@@ -631,7 +646,8 @@ private:
     void SynchronizeAliases(ImageId image_id);
 
     /// Prepare an image view to be used
-    void PrepareImageView(ImageViewId image_view_id, bool is_modification, bool invalidate);
+    void PrepareImageView(ImageViewId image_view_id, bool is_modification, bool invalidate,
+                          bool color_attachment = false);
 
     /// Execute copies from one image to the other, even if they are incompatible
     void CopyImage(ImageId dst_id, ImageId src_id, std::vector<ImageCopy> copies);
@@ -788,8 +804,13 @@ private:
     struct FeedbackShadow {
         ImageId id;
         u64 last_frame;
+        ImageId source{};
+        u64 source_tick{};
+        std::optional<ImageCopy> dirty_region{};
     };
     std::vector<FeedbackShadow> feedback_shadows;
+    std::optional<Region2D> feedback_draw_region;
+    ImageId depth_feedback_source{};
 
     // Join caching
     boost::container::small_vector<ImageId, 4> join_overlap_ids;
