@@ -4,21 +4,25 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <memory>
 
 #include <QApplication>
 #include <QCheckBox>
-#include <QTimer>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFont>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStyle>
+#include <QTableWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -41,7 +45,45 @@ QLabel* MakeNote(const QString& text) {
                        (text_c.green() * 3 + back_c.green()) / 4,
                        (text_c.blue() * 3 + back_c.blue()) / 4);
     label->setStyleSheet(QStringLiteral("color: %1;").arg(muted.name(QColor::HexArgb)));
+    // Paths and variable names are things a user copies
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     return label;
+}
+
+// The closest QWidget relative of KMessageWidget without pulling in KDE Frameworks: the
+// severity shows through the platform's own message-box icons, and the background is
+// blended from the live palette so the callout follows whatever theme is in use.
+QFrame* MakeCallout(QMessageBox::Icon kind, const QString& text) {
+    const QStyle* style = QApplication::style();
+    const QIcon icon =
+        style->standardIcon(kind == QMessageBox::Warning    ? QStyle::SP_MessageBoxWarning
+                            : kind == QMessageBox::Critical ? QStyle::SP_MessageBoxCritical
+                                                            : QStyle::SP_MessageBoxInformation);
+    const QPalette pal = QApplication::palette();
+    const QColor window_c = pal.color(QPalette::Window);
+    const QColor base_c = pal.color(QPalette::Base);
+    // A subtle inset between the window and its base, outlined by the Mid role
+    const QColor tint((window_c.red() + base_c.red()) / 2, (window_c.green() + base_c.green()) / 2,
+                      (window_c.blue() + base_c.blue()) / 2);
+    auto* frame = new QFrame;
+    frame->setFrameShape(QFrame::StyledPanel);
+    frame->setStyleSheet(QStringLiteral("QFrame { background: %1; border: 1px solid %2; "
+                                        "border-radius: 4px; }")
+                             .arg(tint.name(), pal.color(QPalette::Mid).name(QColor::HexArgb)));
+    auto* row = new QHBoxLayout(frame);
+    row->setContentsMargins(8, 6, 8, 6);
+    row->setSpacing(8);
+    auto* icon_label = new QLabel;
+    icon_label->setPixmap(icon.pixmap(16, 16));
+    icon_label->setFixedWidth(16);
+    icon_label->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    row->addWidget(icon_label, 0, Qt::AlignTop);
+    auto* label = new QLabel(text);
+    label->setWordWrap(true);
+    // the frame's stylesheet would cascade onto the label (QLabel is a QFrame)
+    label->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+    row->addWidget(label, 1);
+    return frame;
 }
 
 QFrame* MakeDivider() {
@@ -75,6 +117,59 @@ QWidget* MakeCollapsible(const QString& title, QWidget* content, bool open) {
     return holder;
 }
 
+// The controller table straight from the driver's own device list (RenHDrumDeviceList),
+// plus the XInput catch-all row; the third-party caveat at the bottom.
+void ShowSupportedHardware(QWidget* parent) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("Supported Hardware"));
+    auto* layout = new QVBoxLayout(&dialog);
+    const auto& devices = InputCommon::RenHDrumDeviceList();
+    auto* table = new QTableWidget(static_cast<int>(devices.size()) + 1, 3, &dialog);
+    table->setHorizontalHeaderLabels(
+        {QObject::tr("VID:PID"), QObject::tr("Controller"), QObject::tr("Supported features")});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->verticalHeader()->setVisible(false);
+    // IDs and names fit their contents; the features column takes the rest
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->setAlternatingRowColors(true);
+    for (int i = 0; i < static_cast<int>(devices.size()); ++i) {
+        const auto& device = devices[static_cast<std::size_t>(i)];
+        table->setItem(i, 0,
+                       new QTableWidgetItem(QStringLiteral("%1:%2")
+                                                .arg(device.vendor_id, 4, 16, QLatin1Char('0'))
+                                                .arg(device.product_id, 4, 16, QLatin1Char('0'))));
+        table->setItem(i, 1, new QTableWidgetItem(QString::fromUtf8(device.official_name)));
+        table->setItem(i, 2, new QTableWidgetItem(QString::fromUtf8(device.features)));
+    }
+    const int last_row = static_cast<int>(devices.size());
+    table->setItem(last_row, 0, new QTableWidgetItem(QObject::tr("any")));
+    table->setItem(last_row, 1,
+                   new QTableWidgetItem(QObject::tr("Xbox-style controllers (XInput)")));
+    table->setItem(
+        last_row, 2,
+        new QTableWidgetItem(QObject::tr("Motor drive (Direct or the RenHDrum translation)")));
+    layout->addWidget(table);
+    auto* note = new QLabel(QObject::tr(
+        "Third-party controllers that advertise a compatible mode still need the appropriate "
+        "hardware inside: the compatible mode makes the emulator try, it does not give the "
+        "controller the motors."));
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    auto* asterisk = MakeNote(
+        QObject::tr("<i>* Nintendo Switch here is the first console's hardware; Nintendo Switch 2 "
+                    "controllers are their own thing and are not on this list.</i>"));
+    asterisk->setContentsMargins(0, 4, 0, 0);
+    layout->addWidget(asterisk);
+    auto* close = new QPushButton(QObject::tr("Close"));
+    QObject::connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    layout->addWidget(close, 0, Qt::AlignRight);
+    dialog.resize(620, 340);
+    dialog.exec();
+}
+
 QString DeviceTitle(unsigned device) {
     switch (device) {
     case 1u:
@@ -90,7 +185,7 @@ QString DeviceTitle(unsigned device) {
 
 ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* parent)
     : QDialog(parent), hid_core{hid_core_} {
-    setWindowTitle(tr("HD Rumble"));
+    setWindowTitle(tr("HD Rumble (RenHDrum)"));
     setMinimumSize(560, 480);
 
     auto* root = new QVBoxLayout(this);
@@ -111,7 +206,23 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     hd_enabled->setToolTip(tr("Off: the controllers use the emulator's standard rumble."));
     header->addWidget(title);
     header->addStretch(1);
+    auto* defaults_button = new QPushButton(tr("Defaults"));
+    defaults_button->setIcon(QApplication::style()->standardIcon(QStyle::SP_DialogResetButton));
+    connect(defaults_button, &QPushButton::clicked, this, &ConfigureHdRumble::RestoreDefaults);
+    header->addWidget(defaults_button, 0, Qt::AlignVCenter);
     auto* test = new QPushButton(tr("Test rumble"));
+    // Symbolic first (breeze: input-gamepad-symbolic, Adwaita: input-gaming-symbolic), then
+    // the colour variants, then the style's own icon for themes without any of them (the
+    // Windows and macOS styles never ship the freedesktop names).
+    QIcon test_icon = QApplication::style()->standardIcon(QStyle::SP_DialogApplyButton);
+    for (const auto* name :
+         {"input-gamepad-symbolic", "input-gaming-symbolic", "input-gamepad", "input-gaming"}) {
+        if (QIcon::hasThemeIcon(QString::fromUtf8(name))) {
+            test_icon = QIcon::fromTheme(QString::fromUtf8(name));
+            break;
+        }
+    }
+    test->setIcon(test_icon);
     connect(test, &QPushButton::clicked, this, &ConfigureHdRumble::TestRumble);
     header->addWidget(test, 0, Qt::AlignVCenter);
     header->addWidget(hd_enabled, 0, Qt::AlignVCenter);
@@ -135,24 +246,30 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     auto* body_col = new QVBoxLayout(body);
     body_col->setContentsMargins(0, 0, 0, 0);
     body_col->setSpacing(10);
-    body_col->addWidget(MakeNote(
-        tr("While HD Rumble is on, the \"Enable Accurate Vibration\" filter in the vibration "
-           "dialog is bypassed: this engine paces the 5 ms packets itself, and the 15 ms filter "
-           "would drop the short ticks Switch 2 games send.")));
-    const bool per_game = !Settings::values.hd_rumble_gain.UsingGlobal();
-    body_col->addWidget(MakeNote(
-        per_game ? tr("Intensity: this game has its own value, and changes here apply to it.")
-                 : tr("Intensity multiplies the game's rumble.")));
-    body_col->addWidget(MakeNote(
-        tr("Eglantine bundles RenHDrum on its own. You can supply your own build: point the "
-           "RENHDRUM_LIBRARY environment variable at it, or on Windows replace renhdrum.dll "
-           "next to the emulator. Use a build from the same release, or the settings may not "
-           "line up.")));
+    body_col->addWidget(MakeCallout(
+        QMessageBox::Warning,
+        tr("A third-party controller's PS5 / Switch / Xbox mode only says which protocol it "
+           "speaks: it does not mean the pad carries the hardware this feature drives. The "
+           "mode makes the emulator try; the motors have to be there.")));
+#ifdef _WIN32
+    const QString library_names =
+        tr("<b>renhdrum.dll</b> (Linux: librenhdrum.so, macOS: librenhdrum.dylib)");
+#elif defined(__APPLE__)
+    const QString library_names =
+        tr("<b>librenhdrum.dylib</b> (inside the app bundle; Windows: renhdrum.dll, "
+           "Linux: librenhdrum.so)");
+#else
+    const QString library_names =
+        tr("<b>librenhdrum.so</b> (Windows: renhdrum.dll, macOS: librenhdrum.dylib)");
+#endif
     if (active != 0u) {
         body_col->addWidget(CreateDeviceCard(active, true));
     } else {
-        body_col->addWidget(MakeNote(tr("No compatible controller detected. Connect a compatible "
-                                        "controller to use this feature.")));
+        body_col->addWidget(MakeCallout(
+            QMessageBox::Information,
+            tr("No compatible controller detected. Connect a compatible controller to use "
+               "this feature.")));
+        ShowRenHDrumNoControllerWarningOnce(this);
     }
 
     // Every other controller family stays one disclosure away, one card each
@@ -167,8 +284,11 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     }
     body_col->addWidget(MakeCollapsible(tr("Other controllers"), others_host, false));
     body_col->addWidget(MakeNote(
-        tr("Changes reach connected controllers on their next vibration. To feel them now, "
-           "open the Vibration settings and hold a button on the controller.")));
+        tr("Eglantine bundles RenHDrum on its own. You can supply your own build by pointing the "
+           "<code>RENHDRUM_LIBRARY</code> environment variable at it, or by dropping it next to the "
+           "emulator as %1. Using a different version of the library may make the settings not "
+           "line up.")
+            .arg(library_names)));
     body_col->addStretch(1);
 
     auto* scroll = new QScrollArea;
@@ -183,12 +303,14 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     auto* credit =
         new QLabel(tr("<a href=\"https://github.com/trzz1214/RenHDrum\">Powered by RenHDrum</a>"));
     credit->setOpenExternalLinks(true);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
-                                         QDialogButtonBox::RestoreDefaults);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this,
-            &ConfigureHdRumble::RestoreDefaults);
+    auto* hardware_button =
+        new QPushButton(QApplication::style()->standardIcon(QStyle::SP_MessageBoxInformation),
+                        tr("Supported hardware"));
+    connect(hardware_button, &QPushButton::clicked, this, [this] { ShowSupportedHardware(this); });
+    footer->addWidget(hardware_button);
     footer->addWidget(credit);
     footer->addStretch();
     footer->addWidget(buttons);
@@ -227,10 +349,11 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
                         rows[i].combo, &QComboBox::setCurrentIndex);
             } else if (rows[i].spin != nullptr && rows[i].slider != nullptr &&
                        rows[j].spin != nullptr && rows[j].slider != nullptr) {
-                const auto link_spin = [this](QSpinBox* from, QSlider* slider, QSpinBox* to) {
-                    connect(from, qOverload<int>(&QSpinBox::valueChanged), slider,
-                            &QSlider::setValue);
-                    connect(from, qOverload<int>(&QSpinBox::valueChanged), to, &QSpinBox::setValue);
+                const auto link_spin = [](QSpinBox* from, QSlider* slider, QSpinBox* to) {
+                    QObject::connect(from, qOverload<int>(&QSpinBox::valueChanged), slider,
+                                     &QSlider::setValue);
+                    QObject::connect(from, qOverload<int>(&QSpinBox::valueChanged), to,
+                                     &QSpinBox::setValue);
                 };
                 link_spin(rows[i].spin, rows[j].slider, rows[j].spin);
                 link_spin(rows[j].spin, rows[i].slider, rows[i].spin);
@@ -617,6 +740,84 @@ QWidget* ConfigureHdRumble::CreateAdvancedRows(unsigned device) {
     return host;
 }
 
+void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
+    // Once per launch, and only while the driver reports no compatible controller
+    static bool shown_this_launch = false;
+    if (shown_this_launch || InputCommon::GetRenHDrumConnectedKind() >= 0) {
+        return;
+    }
+    shown_this_launch = true;
+
+    // The button counts down 10 s on the first acknowledgement ever, 5 s on the second, and
+    // stops counting from the third on; only the count of acknowledgements persists.
+    const int seen = std::clamp(Settings::values.hd_rumble_warn_count.GetValue(), 0, 2);
+    const int countdown = seen == 0 ? 10 : seen == 1 ? 5 : 0;
+
+    QDialog warning(parent);
+    warning.setWindowTitle(QObject::tr("No HD Rumble compatible controller detected"));
+    // The classic warning-dialog anatomy every platform uses: the severity icon left of the
+    // text, and one bottom row of buttons
+    auto* outer = new QVBoxLayout(&warning);
+    auto* top = new QHBoxLayout;
+    top->setSpacing(12);
+    auto* icon_label = new QLabel;
+    icon_label->setPixmap(
+        warning.style()->standardIcon(QStyle::SP_MessageBoxWarning).pixmap(32, 32));
+    icon_label->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    top->addWidget(icon_label, 0, Qt::AlignTop);
+    auto* text =
+        new QLabel(QObject::tr("No compatible controller was detected. HD Rumble needs a controller with "
+                      "the appropriate HD Rumble (or equivalent) hardware to work. 3rd-party "
+                      "controllers may work if you switch them to the correct mode, but may still "
+                      "lack the ability to reproduce accurate fidelity."
+                      "\n"
+                      "This is a hardware-dependent feature! Check with your controller's "
+                      "manufacturer to see if it supports HD Rumble or one of its equivalents. "
+                      "Only 1st-party hardware is officially supported."));
+    text->setWordWrap(true);
+    // A word-wrapped label's size hint collapses to a sliver; give the wrap a width to
+    // work with and the dialog an honest opening size
+    text->setMinimumWidth(360);
+    top->addWidget(text, 1);
+    outer->addLayout(top);
+
+    auto* bottom = new QHBoxLayout;
+    auto* hardware_button = new QPushButton(
+        warning.style()->standardIcon(QStyle::SP_MessageBoxInformation), QObject::tr("Supported hardware"));
+    QObject::connect(hardware_button, &QPushButton::clicked, &warning,
+            [parent = &warning]() { ShowSupportedHardware(parent); });
+    bottom->addWidget(hardware_button);
+    bottom->addStretch();
+    auto* button = new QPushButton(QObject::tr("I understand"));
+    button->setEnabled(countdown == 0);
+    if (countdown > 0) {
+        button->setText(QObject::tr("I understand (%1)").arg(countdown));
+    }
+    bottom->addWidget(button);
+    outer->addLayout(bottom);
+    QObject::connect(button, &QPushButton::clicked, &warning, &QDialog::accept);
+    warning.resize(480, 220);
+
+    if (countdown > 0) {
+        auto remaining = std::make_shared<int>(countdown);
+        auto* timer = new QTimer(&warning);
+        QObject::connect(timer, &QTimer::timeout, &warning, [button, remaining, timer]() {
+            if (--*remaining > 0) {
+                button->setText(QObject::tr("I understand (%1)").arg(*remaining));
+                return;
+            }
+            timer->stop();
+            button->setText(QObject::tr("I understand"));
+            button->setEnabled(true);
+        });
+        timer->start(1000);
+    }
+
+    warning.exec();
+    Settings::values.hd_rumble_warn_count.SetValue(
+        std::clamp(Settings::values.hd_rumble_warn_count.GetValue() + 1, 0, 2));
+}
+
 void ConfigureHdRumble::TestRumble() {
     // A little HD Rumble tech demo, our own composition: every axis the engine controls
     // gets one unmistakable turn -- intensity, duration, tone, a climbing sweep, and an
@@ -674,9 +875,9 @@ void ConfigureHdRumble::TestRumble() {
         for (std::size_t i = 0; i < Settings::values.players.GetValue().size(); ++i) {
             auto controller = hid_core.GetEmulatedControllerByIndex(static_cast<int>(i));
             controller->SetVibration(Core::HID::DeviceIndex::Left,
-                                      Core::HID::DEFAULT_VIBRATION_VALUE);
+                                     Core::HID::DEFAULT_VIBRATION_VALUE);
             controller->SetVibration(Core::HID::DeviceIndex::Right,
-                                      Core::HID::DEFAULT_VIBRATION_VALUE);
+                                     Core::HID::DEFAULT_VIBRATION_VALUE);
         }
     };
 
