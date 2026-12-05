@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "video_core/nvn/record.h"
+#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/uniform_snapshot.h"
 
 namespace VideoCommon::Nvn {
@@ -73,7 +74,35 @@ void Collect(std::span<const SubmittedList> lists, std::vector<Range>& out,
     // replace the slot; the later merging stage still handles any missed duplicates.
     std::array<Seen, Compact ? 256 : 0> seen{};
     u64 repeated = 0;
+    const auto append = [&](Range range, u64 size) {
+        if constexpr (Compact) {
+            const u64 address = range.begin;
+            const u64 key = (address ^ (address >> 17) ^ (size << 5)) * 0x9E3779B97F4A7C15ull;
+            Seen& entry = seen[key >> 56];
+            if (entry.address == address && entry.size == size) {
+                ++repeated;
+                return;
+            }
+            entry = {address, size};
+        }
+        out.push_back(range);
+    };
     for (const SubmittedList& submitted : lists) {
+        if (const auto& sealed = submitted.SealedWork()) {
+            if (const auto* prepared = sealed->Ready()) {
+                totals.bindings += prepared->uniform_bindings;
+                ++totals.prepared_lists;
+                if constexpr (Compact) {
+                    for (const Range& range : prepared->uniform_ranges) {
+                        append(range, range.end - range.begin);
+                    }
+                } else {
+                    out.insert(out.end(), prepared->uniform_ranges.begin(),
+                               prepared->uniform_ranges.end());
+                }
+                continue;
+            }
+        }
         const auto& list = submitted.Words();
         RecordReader reader{list.data(), list.size()};
         while (const RecordHeader* header = reader.Next()) {
@@ -93,17 +122,7 @@ void Collect(std::span<const SubmittedList> lists, std::vector<Range>& out,
                 if (address == 0 || size == 0) {
                     continue;
                 }
-                if constexpr (Compact) {
-                    const u64 key = (address ^ (address >> 17) ^ (size << 5)) *
-                                    0x9E3779B97F4A7C15ull;
-                    Seen& entry = seen[key >> 56];
-                    if (entry.address == address && entry.size == size) {
-                        ++repeated;
-                        continue;
-                    }
-                    entry = {address, size};
-                }
-                out.push_back({address, address + size, 0});
+                append({address, address + size, 0}, size);
             }
         }
     }

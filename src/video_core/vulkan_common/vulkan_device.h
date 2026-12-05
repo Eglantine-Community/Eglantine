@@ -232,7 +232,8 @@ VK_DEFINE_HANDLE(VmaPool)
 // These features are not required but can be helpful for drivers that can use it.
 #define FOR_EACH_VK_OPTIONAL_FEATURE(FEATURE_NAME)                                                 \
     FEATURE_NAME(bit16_storage, uniformAndStorageBuffer16BitAccess)                                \
-    FEATURE_NAME(bit8_storage, uniformAndStorageBuffer8BitAccess)
+    FEATURE_NAME(bit8_storage, uniformAndStorageBuffer8BitAccess)                                  \
+    FEATURE_NAME(features, shaderUniformBufferArrayDynamicIndexing)
 
 namespace Vulkan {
 
@@ -732,6 +733,16 @@ FN_MAX_LIMIT_LIST
     /// Returns true if vkCmdDrawIndirect may draw more than one command (multiDrawIndirect).
     bool IsMultiDrawIndirectSupported() const {
         return features.features.multiDrawIndirect;
+    }
+
+    bool SupportsIndexedMaterialDraws() const {
+        return IsMultiDrawIndirectSupported() && features.features.drawIndirectFirstInstance &&
+               features.shader_draw_parameters.shaderDrawParameters &&
+               features.features.shaderUniformBufferArrayDynamicIndexing;
+    }
+
+    const VkPhysicalDeviceLimits& GetLimits() const {
+        return properties.properties.limits;
     }
 
     /// Returns true if vkCmdDrawIndirectCount / vkCmdDrawIndexedIndirectCount are usable

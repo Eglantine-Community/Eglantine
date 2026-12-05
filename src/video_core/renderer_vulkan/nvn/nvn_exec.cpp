@@ -29,6 +29,7 @@
 #include "core/perf_stats.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/nvn_types.h"
+#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/timestamp_mode.h"
 #include "video_core/nvn_draw_probe.h"
 #include "video_core/nx2.h"
@@ -226,6 +227,19 @@ struct CopyGeometry {
     std::vector<VkBufferImageCopy> regions;
     u64 span{}; ///< Bytes the buffer side covers, from the first region's buffer offset.
     bool padded{};
+};
+
+/// Encodes only immutable operations over one retained, directly backed buffer. The owner
+/// still records the surrounding barriers and publishes writes at their normal replay point.
+struct SealedTransferBody {
+    VC::SealedTransferRun run;
+    u64 pool_generation{};
+    u64 mapping_generation{};
+    std::shared_ptr<Pool> pool;
+    VkBuffer buffer{};
+    vk::CommandPool commands;
+    vk::CommandBuffers buffers;
+    std::atomic<bool> ready{};
 };
 
 /// Records one submission (or a present) into one or more command buffers and submits them.
@@ -1000,6 +1014,10 @@ private:
     void ClearTexturePartial(Storage& s, u32 level, u32 layer, u32 layer_count, u32 x, u32 y,
                              u32 width, u32 height, const VC::ClearTexturePayload& p);
     void ClearBuffer(const VC::ClearBufferPayload& p);
+    [[nodiscard]] std::shared_ptr<SealedTransferBody> ScheduleTransferBody(
+        const VC::SubmittedList& list, VC::SealedTransferRun run);
+    bool ExecuteTransferBody(const VC::PreparedSealedList& work,
+                             const std::shared_ptr<SealedTransferBody>& body);
     void CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p);
     void CopyBufferToTexture(const VC::CopyBufferTexturePayload& p);
     void CopyTextureToBuffer(const VC::CopyBufferTexturePayload& p);
@@ -5718,6 +5736,124 @@ void Recorder::ClearBuffer(const VC::ClearBufferPayload& p) {
     MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 }
 
+std::shared_ptr<SealedTransferBody> Recorder::ScheduleTransferBody(
+    const VC::SubmittedList& list, VC::SealedTransferRun run) {
+    constexpr u32 max_bodies_per_flight = 8;
+    if (flight.sealed_transfer_bodies >= max_bodies_per_flight) {
+        return {};
+    }
+
+    // One direct device-local pool must cover the complete span. A mapping boundary, alias,
+    // separate pool or first-use upload belongs to the normal owner-side resolution path.
+    const auto next = impl.pools_by_address.upper_bound(run.low);
+    if (next == impl.pools_by_address.begin() ||
+        (next != impl.pools_by_address.end() && next->first < run.high)) {
+        return {};
+    }
+    const auto& pool = std::prev(next)->second;
+    if (pool->pending.load(std::memory_order_acquire) ||
+        pool->released.load(std::memory_order_relaxed) || pool->upload_pending ||
+        pool->backing != Pool::Backing::DeviceLocal || !pool->Handle() ||
+        !pool->split_runs.empty() ||
+        (pool->flags & (PoolFlag::Physical | PoolFlag::Virtual)) != 0 ||
+        run.low < pool->address || run.high - pool->address > pool->size) {
+        return {};
+    }
+
+    try {
+        auto body = std::make_shared<SealedTransferBody>();
+        body->run = run;
+        body->pool_generation = impl.pool_generation.load(std::memory_order_acquire);
+        body->mapping_generation = impl.mkw_mapping_generation;
+        body->pool = pool;
+        body->buffer = pool->Handle();
+        const u64 base = pool->address;
+        const bool queued = impl.sealed_transfer_worker->TryQueueWork(
+            [context = &impl, owner = list.SealedWork(),
+             weak = std::weak_ptr{body}, run, base] {
+                const auto task = weak.lock();
+                if (!task) {
+                    return;
+                }
+                try {
+                    task->commands = context->device.GetLogical().CreateCommandPool({
+                        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+                        .queueFamilyIndex = context->device.GetGraphicsFamily(),
+                    });
+                    task->buffers = task->commands.Allocate(1, VK_COMMAND_BUFFER_LEVEL_SECONDARY);
+                    const vk::CommandBuffer cmd{task->buffers[0], context->dld};
+                    const VkCommandBufferInheritanceInfo inheritance{
+                        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO,
+                    };
+                    cmd.Begin({
+                        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+                        .pInheritanceInfo = &inheritance,
+                    });
+                    for (const auto& op :
+                         std::span{owner->Ready()->transfers}.subspan(run.first, run.count)) {
+                        if (op.src != 0) {
+                            const VkBufferCopy copy{op.src - base, op.dst - base, op.size};
+                            cmd.CopyBuffer(task->buffer, task->buffer, copy);
+                        } else {
+                            cmd.FillBuffer(task->buffer, op.dst - base, op.size, op.value);
+                        }
+                    }
+                    cmd.End();
+                    task->ready.store(true, std::memory_order_release);
+                } catch (...) {
+                    // The owner can still record the original commands.
+                }
+            },
+            4);
+        if (queued) {
+            ++flight.sealed_transfer_bodies;
+            impl.stats.sealed_transfers_posted.fetch_add(1, std::memory_order_relaxed);
+            return body;
+        }
+    } catch (...) {
+        // Keep the ordinary path if speculative recording cannot be queued.
+    }
+    return {};
+}
+
+bool Recorder::ExecuteTransferBody(const VC::PreparedSealedList& work,
+                                   const std::shared_ptr<SealedTransferBody>& body) {
+    if (!body->ready.load(std::memory_order_acquire)) {
+        impl.stats.sealed_transfers_late.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    if (body->pool_generation != impl.pool_generation.load(std::memory_order_acquire) ||
+        body->mapping_generation != impl.mkw_mapping_generation ||
+        body->pool->released.load(std::memory_order_relaxed) || body->pool->upload_pending ||
+        body->pool->Handle() != body->buffer || !linear_writebacks.empty() ||
+        counter_batch.HasReports() || !deferred_zero.empty() || occlusion || condition_open ||
+        draw.HasShadows() || draw.HasPendingClears() || draw.HasInlineUpdates() ||
+        (impl.options.early_submit && flight.gpu_submitted_value == 0 &&
+         ops_since_check + body->run.count - 1 >= 32)) {
+        return false;
+    }
+
+    flight.keepalive.push_back(body);
+    EndDrawPass(BreakCause::OtherOp);
+    FlushPending();
+    const vk::CommandBuffer primary = Cmd();
+    const VkCommandBuffer secondary = body->buffers[0];
+    impl.execute_sealed_transfers(*primary, 1, &secondary);
+    // Executing a secondary leaves the primary's pipeline binding undefined.
+    primary.ForgetComputePipeline();
+    Pool& pool = *body->pool;
+    impl.NoteUse(pool, flight.seq);
+    for (const auto& op : std::span{work.transfers}.subspan(body->run.first, body->run.count)) {
+        NotePoolWrite(pool, op.dst - pool.address, op.size);
+    }
+    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    impl.stats.sealed_transfers_ready.fetch_add(1, std::memory_order_relaxed);
+    impl.stats.sealed_transfer_commands.fetch_add(body->run.count, std::memory_order_relaxed);
+    return true;
+}
+
 void Recorder::CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p) {
     if (p.size == 0) {
         return;
@@ -7183,13 +7319,44 @@ bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size
         // The time other streams ran is not this piece's recording time.
         piece_start = std::chrono::steady_clock::now();
     }
+    const auto& sealed = submitted.SealedWork();
+    const bool allow_transfer_worker = sealed && impl.sealed_transfer_worker && !flight.gpu_prof &&
+                                       !Debug::Get().op_log && Debug::Get().watch_address == 0;
+    const auto* const prepared = allow_transfer_worker ? sealed->Ready() : nullptr;
+    std::span<const VC::SealedTransferRun> upcoming =
+        prepared ? std::span{prepared->transfer_runs} : std::span<const VC::SealedTransferRun>{};
+    std::shared_ptr<SealedTransferBody> transfer_body;
     size_t index = start;
     while (index < list.size()) {
-        if (++ops_since_check >= 32) {
+        const bool check_piece = ++ops_since_check >= 32;
+        if (check_piece) {
             ops_since_check = 0;
             current_list = list;
             next_record = index;
             MaybeSubmitEarly();
+        }
+        if (transfer_body && transfer_body->run.begin == index) {
+            if (ExecuteTransferBody(*prepared, transfer_body)) {
+                draw.SetPassResourceRun(false);
+                previous_draw = false;
+                records_replayed += transfer_body->run.count;
+                ops_since_check = (std::min)(ops_since_check + transfer_body->run.count - 1, 31u);
+                index = transfer_body->run.end;
+                transfer_body.reset();
+                continue;
+            }
+            transfer_body.reset();
+        }
+        if (!transfer_body && !upcoming.empty() && (check_piece || index == start)) {
+            constexpr size_t min_lead_words = 64;
+            constexpr size_t max_lead_words = 4096;
+            while (!upcoming.empty() && upcoming.front().begin < index + min_lead_words) {
+                upcoming = upcoming.subspan(1);
+            }
+            if (!upcoming.empty() && upcoming.front().begin <= index + max_lead_words) {
+                transfer_body = ScheduleTransferBody(submitted, upcoming.front());
+                upcoming = upcoming.subspan(1);
+            }
         }
         const auto* header = reinterpret_cast<const VC::RecordHeader*>(&list[index]);
         const size_t words = header->size / sizeof(u64);
@@ -7291,6 +7458,18 @@ bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size
             }
             draw.SetPassResourceRun(in_run);
             previous_draw = draw_op(op);
+        }
+        if (op == VC::Op::DrawIndexed && payload_size >= sizeof(VC::DrawIndexedPayload) &&
+            VC::RecordPayload<VC::DrawIndexedPayload>(header)->indirect != 0) {
+            u32 additional = 0;
+            const size_t consumed = draw.TryMaterialDraws(list.subspan(index),
+                                                         32 - ops_since_check, additional);
+            if (consumed != 0) {
+                records_replayed += additional;
+                ops_since_check += additional;
+                index += consumed;
+                continue;
+            }
         }
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {

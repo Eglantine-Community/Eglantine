@@ -349,3 +349,52 @@ The focused suite passed 245 assertions with zero Vulkan synchronization
 hazards. The broad suite reproduced the same seven baseline failures. The
 next warm FIFO drive should measure actual reuse frequency and frame timing
 on the same route and cache.
+
+## Material batching, sealed lists, and the 17:29 FIFO capture
+
+The 30-second capture `mkw-fifo-pilot-trace-20261205-172742` matches the
+packaged `eglantine_2.exe` by SHA-256. The comparison uses complete
+guest-present intervals inside each marked window. Both drives used replay
+diagnostics and covered different sequences of gameplay work.
+
+| Moving FIFO capture | Frames | FPS | Median | p95 | p99 | Over 50 ms | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous build `c3c1f4c` | 1,157 | 38.56 | 24.83 ms | 34.52 ms | 46.05 ms | 6 | 82.37 ms |
+| `eglantine_2.exe` | 1,233 | 41.08 | 23.61 ms | 28.97 ms | 33.25 ms | 3 | 427.75 ms |
+
+**Sustained throughput is still limited by NVN replay recording, especially
+draw preparation.** Among the 1,226 intervals at or below 50 ms with zero
+recorded pipeline time, list replay averaged 16.34 ms per present. It included 11.51 ms
+of draw preparation, with descriptor building at 2.56 ms and mirror copy
+preparation at 2.84 ms. Those scopes nest and can overlap. Guest fence waits
+averaged 1.14 ms and queue submission averaged 0.79 ms. Replay GPU wait and
+guest present-depth timers stayed at zero. The full run had zero intervals
+at or under the 16.67 ms budget. Even an optimistic per-frame model
+that removes half of draw preparation from the 1,226 ordinary intervals
+leaves a 17.88 ms median and a 21.78 ms p95.
+
+**Two graphics pipeline misses dominate the worst gaps.** The 114.35 ms
+interval included 92.37 ms of pipeline lookup and creation, matching a 92.3 ms
+graphics fast link in the log. The 427.75 ms interval included 400.68 ms in
+that scope and coincided with five fast links totaling 400.0 ms. The loader
+had already read 1,019 saved pipelines before the marked window. In the
+85.79 ms interval with zero pipeline time, a 62.77 ms guest fence wait split
+into 21.61 ms before queue acceptance and 41.15 ms from acceptance to host
+completion observation. The second phase can include queue backlog, GPU
+execution, and completion-thread scheduling. Device timestamps are needed
+to separate those costs.
+
+The shutdown report recorded zero material multi-draw calls, zero prepared
+draw-plan hits, and zero parallel transfer bodies posted across the session.
+The material and transfer paths therefore had no execution coverage in this
+drive. Consumption of seal-time uniform templates is unmeasured in this
+capture. Count rejection reasons by opcode, argument backing, material change,
+and pass boundary in a marked warm window before widening the batching path.
+
+In the eligible 512-draw RTX 5080 fixture, rotating snapshot-backed uniform
+bindings reduced median completion from 326.3 to 174.4 µs across seven paired
+runs. The sealed-list tests exercised 20 ready secondary transfer bodies and
+four forced-late inline fallbacks. Pixels, buffer bytes, and completion order
+matched. Seven pairs of the mixed headless replay matched every readback and
+had zero gaps above 50 ms. The broad suite passed 863 cases and reproduced the
+same seven baseline failures and three skips. [Performance switches](docs/user/Performance.mdx)

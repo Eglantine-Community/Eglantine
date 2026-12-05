@@ -12,6 +12,7 @@
 #include "common/logging.h"
 #include "core/core.h"
 #include "video_core/nvn/recorder_impl.h"
+#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/timestamp_mode.h"
 
 namespace VideoCommon::Nvn {
@@ -43,6 +44,14 @@ struct RecyclableList final : List {
 bool PassResourceReuseEnabled() noexcept {
     static const bool enabled = [] {
         const char* value = std::getenv("EDEN_NX2_NVN_PASS_RESOURCE_REUSE");
+        return value == nullptr || std::string_view{value} != "0";
+    }();
+    return enabled;
+}
+
+bool ShareRecordedListsEnabled() noexcept {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
         return value == nullptr || std::string_view{value} != "0";
     }();
     return enabled;
@@ -409,6 +418,14 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     std::sort(list->callees.begin(), list->callees.end());
     list->callees.erase(std::unique(list->callees.begin(), list->callees.end()),
                         list->callees.end());
+
+    if (list->expansion_offsets.empty() && list->words.size() == list->record_end + 1 &&
+        list->words.size() >= MIN_SEALED_WORK_WORDS &&
+        list->words.size() <= MAX_SEALED_WORK_WORDS && ShareRecordedListsEnabled() &&
+        SealedListWorkEnabled()) {
+        const std::shared_ptr<const std::vector<u64>> sealed{list, &list->words};
+        list->sealed_work = ScheduleSealedListWork(sealed);
+    }
 
     const u64 handle = cb->begin;
     std::vector<std::pair<u64, u64>> ranges = std::move(cb->pieces);

@@ -3151,7 +3151,7 @@ void DrawContext::PublishPassResources(const GraphicsPipeline& active, const Ind
 }
 
 bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* index,
-                              PreparedDraw& out, HostIndex& host_index) {
+                              PreparedDraw& out, HostIndex& host_index, MaterialDraw* material) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::DrawPrepare};
     movie_network_input.reset();
     movie_network_skip = 0;
@@ -3181,7 +3181,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
     } diag_hold_release{diag_hold};
     bool awaiting_async = false;
-    std::shared_ptr<GraphicsPipeline> active = ResolvePipeline(mode, element_count, awaiting_async);
+    std::shared_ptr<GraphicsPipeline> active =
+        material ? material->stock : ResolvePipeline(mode, element_count, awaiting_async);
     if (!active) {
         if (awaiting_async) {
             // The pipeline is compiling on a worker: skip the draw, ask again with the next one.
@@ -3462,9 +3463,14 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     if (cs_mode == CostSplit::Mode::NoBind) [[unlikely]] {
         cs_draw_index = cs_pass_draws++;
     }
+    bool images_materialized = reuse;
+    const bool use_material = material &&
+        PrepareMaterialDescriptors(*material, vertex, used_streams, images_materialized);
+    GraphicsPipeline& binding_pipeline = use_material ? *material->variant : *active;
+    out.pipeline = &binding_pipeline;
     vk::CommandBuffer cmd = host->HostCmd();
     // A GPL pipeline binds its whole compile once the background has published it.
-    const VkPipeline handle = active->Handle();
+    const VkPipeline handle = binding_pipeline.Handle();
     const bool pipeline_changed = bound_pipeline != handle;
     if (pipeline_changed) {
         cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
@@ -3494,7 +3500,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
         bound_pipeline = handle;
         vertex_dirty = true;
-        bound_state.OnPipelineBind(active->layout, active->descriptors.UsesPushConstants());
+        bound_state.OnPipelineBind(binding_pipeline.layout,
+                                   binding_pipeline.descriptors.UsesPushConstants());
     }
     if (active->dynamic_fixed) {
         const DynamicFixedState v = MakeDynamicFixedState(fixed);
@@ -3625,14 +3632,16 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         cmd.SetScissor(0, std::span{empty.data(), (std::max)(active->viewport_count, 1u)});
         dynamic_dirty |= DIRTY_SCISSOR;
     }
-    if (reuse && !pipeline_changed && !plan.shadow_candidates) {
+    if (use_material) {
+        BindMaterialDescriptors(*material);
+    } else if (reuse && !pipeline_changed && !plan.shadow_candidates) {
         if (active->layout && active->descriptors.UsesPushConstants()) {
             ++counters.elided_push_constants;
         }
         if (active->set_layout && !scratch_writes.empty()) {
             ++counters.elided_descriptors;
         }
-    } else if (!PushPlan(*active, plan, VK_PIPELINE_BIND_POINT_GRAPHICS, reuse)) {
+    } else if (!PushPlan(*active, plan, VK_PIPELINE_BIND_POINT_GRAPHICS, images_materialized)) {
         ++counters.draws_skipped;
         return false;
     }

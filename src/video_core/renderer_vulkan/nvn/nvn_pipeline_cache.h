@@ -405,7 +405,10 @@ struct PipelineBase {
     [[nodiscard]] bool QueriesMatch(const TextureOracle& oracle) const;
 };
 
+struct MaterialPipelineSource;
+
 struct GraphicsPipeline : PipelineBase {
+    std::shared_ptr<MaterialPipelineSource> material_source;
     VkRenderPass render_pass{VK_NULL_HANDLE}; ///< owned by the cache
     /// Number of viewports/scissors the pipeline declares (1, or MAX_VIEWPORTS when a stage
     /// writes the viewport index).
@@ -620,6 +623,9 @@ public:
     /// Neither enqueues a compile nor waits for a pending key; validates live texture answers.
     [[nodiscard]] std::shared_ptr<GraphicsPipeline> FindReadyGraphics(
         const GraphicsRequest& request);
+    [[nodiscard]] std::shared_ptr<GraphicsPipeline> FindMaterialPipeline(
+        const std::shared_ptr<GraphicsPipeline>& stock, u32 slot);
+    [[nodiscard]] bool MaterialMultiDrawEnabled() const noexcept;
     /// Waits up to budget for the initial loader, including its whole-pipeline work. A finished
     /// loader does not mean all requested keys exist: corrupt/unsupported recipes are skipped.
     [[nodiscard]] bool WaitForInitialPipelines(std::chrono::milliseconds budget);

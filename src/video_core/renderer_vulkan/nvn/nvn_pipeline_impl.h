@@ -308,6 +308,15 @@ namespace Vulkan::Nvn {
 namespace ShaderLog = VideoCommon::ShaderLog;
 using namespace Detail;
 
+struct MaterialPipelineSource {
+    GraphicsFixedState state;
+    RenderPassKey targets;
+    std::array<Detail::StageArtifact, GRAPHICS_STAGE_COUNT> stages;
+    // Only the replay owner chooses a slot. The preparation worker publishes the result.
+    u32 requested_slot{~u32{0}};
+    std::atomic<std::shared_ptr<GraphicsPipeline>> ready;
+};
+
 struct PipelineCache::Impl {
     Impl(const Device& device_, PipelineCacheOptions options_);
     ~Impl();
@@ -404,7 +413,11 @@ struct PipelineCache::Impl {
     std::shared_ptr<GraphicsPipeline> AssembleGraphics(
         const GraphicsFixedState& state, const RenderPassKey& targets,
         const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
-        const std::shared_ptr<ShaderSet>& gpl_set = {}, bool* warmed_parts = nullptr);
+        const std::shared_ptr<ShaderSet>& gpl_set = {}, bool* warmed_parts = nullptr,
+        const GraphicsPipeline* material_stock = nullptr);
+    std::shared_ptr<GraphicsPipeline> FindMaterialPipeline(
+        const std::shared_ptr<GraphicsPipeline>& stock, u32 slot);
+    bool MaterialMultiDrawEnabled() const noexcept;
     std::shared_ptr<ComputePipeline> AssembleCompute(const StageArtifact& stage,
                                                      const VC::ComputeDriverLayout& layout);
     void FillStages(PipelineBase& pipeline, std::span<const StageArtifact* const> stages);
@@ -800,6 +813,8 @@ struct PipelineCache::Impl {
     std::mutex gpl_mutex;
     std::condition_variable gpl_cv;
     u64 gpl_outstanding{};
+    u32 material_jobs{}; ///< pending jobs, guarded by gpl_mutex
+    u32 material_variants{}; ///< bounded number requested by the replay worker
     std::unordered_map<const GraphicsPipeline*, DeferredOptimize> deferred_optimizes;
     /// Compiles the shader parts of one link side by side (the calling thread waits for them).
     std::unique_ptr<Common::ThreadWorker> part_workers;

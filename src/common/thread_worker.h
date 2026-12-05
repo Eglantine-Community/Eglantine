@@ -111,6 +111,20 @@ public:
         condition.notify_one();
     }
 
+    /// Speculative work must neither stall its caller nor build an unbounded queue.
+    bool TryQueueWork(Task work, size_t limit) {
+        {
+            std::unique_lock lock{queue_mutex, std::try_to_lock};
+            if (!lock.owns_lock() || PendingWork() >= limit) {
+                return false;
+            }
+            requests.emplace(std::move(work));
+            ++work_scheduled;
+        }
+        condition.notify_one();
+        return true;
+    }
+
     void WaitForRequests(std::stop_token stop_token = {}) {
         std::stop_callback callback(stop_token, [this] {
             for (auto& thread : threads) {

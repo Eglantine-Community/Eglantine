@@ -160,14 +160,20 @@ struct DrawRun {
 };
 
 [[nodiscard]] bool PassResourceReuseEnabled() noexcept;
+class SealedListWork;
 
 /// Either expanded at submit or an immutable leaf retained from the recorder.
 class SubmittedList {
 public:
     explicit SubmittedList(std::vector<u64> words) : storage{std::move(words)} {}
     explicit SubmittedList(std::shared_ptr<const std::vector<u64>> shared,
-                           std::shared_ptr<const std::vector<DrawRun>> runs = {})
-        : storage{std::move(shared)}, draw_runs{std::move(runs)} {}
+                           std::shared_ptr<const std::vector<DrawRun>> runs = {},
+                           std::shared_ptr<const SealedListWork> sealed = {})
+        : storage{std::move(shared)}, draw_runs{std::move(runs)}, sealed_work{std::move(sealed)} {}
+
+    [[nodiscard]] const std::shared_ptr<const SealedListWork>& SealedWork() const noexcept {
+        return sealed_work;
+    }
 
     [[nodiscard]] std::span<const DrawRun> DrawRuns() const noexcept {
         return draw_runs ? std::span<const DrawRun>{*draw_runs} : std::span<const DrawRun>{};
@@ -186,6 +192,7 @@ public:
 private:
     std::variant<std::vector<u64>, std::shared_ptr<const std::vector<u64>>> storage;
     std::shared_ptr<const std::vector<DrawRun>> draw_runs;
+    std::shared_ptr<const SealedListWork> sealed_work;
 };
 
 struct Submission {

@@ -334,6 +334,8 @@ private:
 };
 
 /// An ended recording: immutable.
+[[nodiscard]] bool ShareRecordedListsEnabled() noexcept;
+
 struct List {
     std::vector<u64> words;
     std::vector<u64> refs; ///< sorted, unique serials referenced by the records
@@ -341,6 +343,7 @@ struct List {
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
     std::vector<size_t> expansion_offsets; ///< calls, syncs and deferred records in word order
     std::vector<DrawRun> draw_runs;
+    std::shared_ptr<const SealedListWork> sealed_work;
     size_t record_end{}; ///< word index of the end marker
     bool has_calls{}; ///< includes non-synthetic callees
 };
@@ -630,7 +633,8 @@ struct Recorder::Impl {
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
                       std::vector<u64>& refs, SubmitSyncs& submit_syncs, u32 depth, u64 presents,
                       std::shared_ptr<const std::vector<u64>>* shared = nullptr,
-                      std::shared_ptr<const std::vector<DrawRun>>* draw_runs = nullptr);
+                      std::shared_ptr<const std::vector<DrawRun>>* draw_runs = nullptr,
+                      std::shared_ptr<const SealedListWork>* sealed_work = nullptr);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
                            std::vector<Action>&& actions, std::vector<u64>&& refs);

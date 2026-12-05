@@ -30,6 +30,7 @@
 
 #include "common/hdr.h"
 #include "common/replay_pilot.h"
+#include "common/thread_worker.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
@@ -579,6 +580,7 @@ struct InFlight {
     std::vector<std::shared_ptr<Pool>> dirty_pools;
     std::vector<VkCommandBuffer> command_buffers;
     std::vector<std::shared_ptr<void>> keepalive;
+    u32 sealed_transfer_bodies{};
     /// The raw global table the draws of this submission use (kept alive once through keepalive).
     const RawTableBuffer* raw_table_kept{nullptr};
     /// A draw or dispatch of this submission stored to raw global memory (Impl::split_raw_epoch).
@@ -872,6 +874,8 @@ struct Context::Impl {
     std::unordered_map<u64, bool> program_tensor_math;
     vk::Queue queue;
     vk::CommandPool command_pool;
+    std::unique_ptr<Common::ThreadWorker> sealed_transfer_worker;
+    PFN_vkCmdExecuteCommands execute_sealed_transfers{};
 
     std::atomic<VC::GuestMemory*> guest{nullptr};
     /// The device's window origin / depth mode as the game set them (Sink::SetDeviceModes).
@@ -880,6 +884,10 @@ struct Context::Impl {
 
     struct AtomicStats {
         std::atomic<u64> pools_imported{};
+        std::atomic<u64> sealed_transfers_posted{};
+        std::atomic<u64> sealed_transfers_ready{};
+        std::atomic<u64> sealed_transfers_late{};
+        std::atomic<u64> sealed_transfer_commands{};
         std::atomic<u64> pools_mirrored{};
         std::atomic<u64> pools_mirrored_discontiguous{}; ///< ... guest storage is several host runs
         std::atomic<u64> pools_mirrored_no_import{};     ///< ... host import unavailable or failed

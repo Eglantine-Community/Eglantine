@@ -12,6 +12,7 @@
 
 #include "common/replay_pilot.h"
 #include "video_core/nvn/recorder_impl.h"
+#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/textures/texture.h"
 
 namespace VideoCommon::Nvn {
@@ -725,7 +726,8 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
                                   std::vector<u64>& refs, SubmitSyncs& submit_syncs, u32 depth,
                                   u64 presents,
                                   std::shared_ptr<const std::vector<u64>>* shared,
-                                  std::shared_ptr<const std::vector<DrawRun>>* draw_runs) {
+                                  std::shared_ptr<const std::vector<DrawRun>>* draw_runs,
+                                  std::shared_ptr<const SealedListWork>* sealed_work) {
     const auto* owner = FindListLocked(handle, presents);
     if (owner == nullptr) {
         return false;
@@ -741,6 +743,9 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
         *shared = std::shared_ptr<const std::vector<u64>>{*owner, &list->words};
         if (draw_runs && !list->draw_runs.empty()) {
             *draw_runs = std::shared_ptr<const std::vector<DrawRun>>{*owner, &list->draw_runs};
+        }
+        if (sealed_work) {
+            *sealed_work = list->sealed_work;
         }
         return true;
     }
@@ -868,12 +873,13 @@ void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
     if (now - snapshot_log_time >= std::chrono::seconds{1}) {
         if (snapshot_log_time != std::chrono::steady_clock::time_point{}) {
             LOG_DEBUG(Render_Vulkan,
-                      "[nvn] uniform snapshot: {} submissions, {} bindings ({} left live: not "
+                      "[nvn] uniform snapshot: {} submissions, {} prepared lists, {} bindings ({} left live: not "
                       "CPU-written lately, {} left live: GPU-written pages, {} exact repeats removed), "
                       "{} ranges, {} KiB "
                       "copied, {:.3f} ms on the submit threads in the last second ({} GPU-written "
                       "runs known)",
-                      snapshot_submissions, snapshot_totals.bindings, snapshot_totals.not_cpu,
+                      snapshot_submissions, snapshot_totals.prepared_lists, snapshot_totals.bindings,
+                      snapshot_totals.not_cpu,
                       snapshot_totals.gpu_written, snapshot_totals.repeated, snapshot_totals.ranges,
                       snapshot_totals.bytes / 1024, static_cast<double>(snapshot_ns) / 1e6,
                       SharedUniformSnapshot().Runs());
@@ -956,6 +962,9 @@ void Recorder::Impl::OnComplete(u64 seq) {
 
 Recorder::Recorder(GuestMemory& memory, Sink& sink, u64 replay_pilot_context)
     : impl{std::make_unique<Impl>(memory, sink, replay_pilot_context)} {
+    if (ShareRecordedListsEnabled()) {
+        StartSealedListWorker();
+    }
     SharedUniformSnapshot().Reset(UniformSnapshotMode::Off);
     sink.SetGuestMemory(&memory);
     Impl* state = impl.get();
@@ -1169,10 +1178,7 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     actions.reserve(64);
     refs.reserve(256);
     Impl::SubmitSyncs syncs;
-    static const bool share_lists = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
-        return value == nullptr || std::string_view{value} != "0";
-    }();
+    const bool share_lists = ShareRecordedListsEnabled();
     const bool pass_resources = PassResourceReuseEnabled();
     {
         std::lock_guard lists_lock{impl->lists_mutex};
@@ -1181,9 +1187,10 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             std::vector<u64> words;
             std::shared_ptr<const std::vector<u64>> shared;
             std::shared_ptr<const std::vector<DrawRun>> draw_runs;
+            std::shared_ptr<const SealedListWork> sealed_work;
             if (!impl->ExpandLocked(handle, words, actions, refs, syncs, 0, presents,
                                     share_lists ? &shared : nullptr,
-                                    pass_resources ? &draw_runs : nullptr)) {
+                                    pass_resources ? &draw_runs : nullptr, &sealed_work)) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
                                  handle);
@@ -1199,7 +1206,8 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             if (shared) {
                 impl->stats.shared_list_bytes.fetch_add(expanded_size * sizeof(u64),
                                                         std::memory_order_relaxed);
-                submission.lists.emplace_back(std::move(shared), std::move(draw_runs));
+                submission.lists.emplace_back(std::move(shared), std::move(draw_runs),
+                                              std::move(sealed_work));
             } else {
                 words.push_back(u64{8} << 32); // End record: op 0, flags 0, size 8
                 submission.lists.emplace_back(std::move(words));

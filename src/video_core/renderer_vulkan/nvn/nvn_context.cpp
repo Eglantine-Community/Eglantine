@@ -27,6 +27,7 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "video_core/game_frame_size.h"
+#include "video_core/nvn/sealed_list_work.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
@@ -348,6 +349,18 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
         .queueFamilyIndex = device.GetGraphicsFamily(),
     });
+    if (options.sealed_transfer_work.value_or(VC::SealedListWorkEnabled())) {
+        execute_sealed_transfers = reinterpret_cast<PFN_vkCmdExecuteCommands>(
+            dld.vkGetDeviceProcAddr(logical, "vkCmdExecuteCommands"));
+        if (execute_sealed_transfers) {
+            try {
+                sealed_transfer_worker =
+                    std::make_unique<Common::ThreadWorker>(1, "NVNTransferEncode");
+            } catch (const std::exception&) {
+                // Speculative encoding is unavailable. The replay lane owns the inline path.
+            }
+        }
+    }
     // The performance HUD needs the replay's host GPU timestamps: mode 1, without the log reports
     // unless EDEN_NX2_NVN_GPU_PROFILE asked for them. The cost split (EDEN_NX2_NVN_COSTSPLIT)
     // reads its GPU time from the profiler: mode 1 at least.
@@ -639,6 +652,7 @@ Context::Impl::~Impl() {
     if (replay_thread.joinable()) {
         replay_thread.join();
     }
+    sealed_transfer_worker.reset();
     // Suspended streams own recorders with open command buffers. Abort them now: the Vulkan
     // objects and the pieces they already submitted exist, and their flights are still unsubmitted
     // (the completion thread has not been told to drain them).
@@ -2543,6 +2557,10 @@ std::string Context::DescribeState() const {
 
 void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
     const ContextStats s = Stats();
+    out.push_back({"sealed_transfers_posted", impl->stats.sealed_transfers_posted.load()});
+    out.push_back({"sealed_transfers_ready", impl->stats.sealed_transfers_ready.load()});
+    out.push_back({"sealed_transfers_late", impl->stats.sealed_transfers_late.load()});
+    out.push_back({"sealed_transfer_commands", impl->stats.sealed_transfer_commands.load()});
     out.push_back({"pools_imported", s.pools_imported});
     out.push_back({"pools_mirrored", s.pools_mirrored});
     out.push_back({"pools_mirrored: guest storage is several host runs",
@@ -2696,6 +2714,8 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
         out.push_back({"pass resource reuse: plans", draw.pass_resource_plans.load()});
         out.push_back({"pass resource reuse: draws", draw.pass_resource_draws.load()});
         out.push_back({"pass resource reuse: indirect draws", draw.pass_resource_indirect_draws.load()});
+        out.push_back({"material multi-draw: calls", draw.material_multi_draw_calls.load()});
+        out.push_back({"material multi-draw: draws", draw.material_multi_draw_draws.load()});
         out.push_back({"draw state elided: vertex buffer binds", draw.elided_vertex_binds.load()});
         out.push_back({"draw state elided: index buffer binds", draw.elided_index_binds.load()});
         out.push_back({"vertex staging: passes", draw.vertex_stage_passes.load()});

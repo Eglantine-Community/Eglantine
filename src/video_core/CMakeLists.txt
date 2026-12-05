@@ -152,6 +152,8 @@ add_library(video_core STATIC
     nvn/recorder.h
     nvn/recorder_commands.cpp
     nvn/recorder_impl.h
+    nvn/sealed_list_work.cpp
+    nvn/sealed_list_work.h
     nvn/sink.h
     nvn/sink_gate.cpp
     nvn/sink_gate.h

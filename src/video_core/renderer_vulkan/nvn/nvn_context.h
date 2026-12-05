@@ -196,6 +196,8 @@ struct ContextOptions {
     /// Interval of the opt-in shader refresh mode (zero: every present, for headless diagnostics).
     std::chrono::seconds shader_refresh_interval{60};
     std::optional<bool> pass_resource_reuse{};
+    /// Test override for parallel secondary encoding of prepared sealed lists.
+    std::optional<bool> sealed_transfer_work{};
 };
 
 /// Counters for things the replay cannot do (yet) or had to work around. All monotonic.

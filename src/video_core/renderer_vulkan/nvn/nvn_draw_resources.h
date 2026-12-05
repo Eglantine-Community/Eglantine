@@ -278,6 +278,8 @@ struct DrawCounters {
     std::atomic<u64> pass_resource_plans{};
     std::atomic<u64> pass_resource_draws{};
     std::atomic<u64> pass_resource_indirect_draws{};
+    std::atomic<u64> material_multi_draw_calls{};
+    std::atomic<u64> material_multi_draw_draws{};
     std::atomic<u64> elided_vertex_binds{};
     std::atomic<u64> elided_index_binds{};
     std::atomic<u64> driver_bank_uploads{};

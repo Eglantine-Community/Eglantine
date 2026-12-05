@@ -112,6 +112,7 @@ struct UniformSnapshotScratch {
 /// What the captures did (counters for the log).
 struct UniformSnapshotTotals {
     u64 bindings{};    ///< uniform buffer bindings looked at
+    u64 prepared_lists{}; ///< list binding templates ready when the submit call consumed them
     u64 repeated{};    ///< exact repeated binds skipped before sorting
     u64 not_cpu{};     ///< left live: a page the CPU did not write recently
     u64 gpu_written{}; ///< left live: a page with GPU write history

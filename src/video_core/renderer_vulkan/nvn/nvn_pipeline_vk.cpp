@@ -6,14 +6,17 @@
 // assembly of graphics and compute VkPipelines from translated stages.
 
 #include <array>
+#include <cstdlib>
 #include <span>
 
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
+#include "common/scope_exit.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bindless.h"
+#include "video_core/renderer_vulkan/nvn/nvn_material_spirv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 
 namespace Vulkan::Nvn {
@@ -499,7 +502,8 @@ PipelineCache::Impl::GetGraphicsModule(const std::shared_ptr<const Disk::ShaderR
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsFixedState& state, const RenderPassKey& targets,
     const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
-    const std::shared_ptr<ShaderSet>& gpl_set, bool* warmed_parts) {
+    const std::shared_ptr<ShaderSet>& gpl_set, bool* warmed_parts,
+    const GraphicsPipeline* material_stock) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
         pipeline->render_pass = GetRenderPass(targets);
@@ -587,7 +591,16 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             }
         }
         pipeline->color_attachment_count = color_attachment_count;
-        if (options.dedup_dynamic_state) {
+        if (material_stock) {
+            pipeline->dynamic_fixed = material_stock->dynamic_fixed;
+            pipeline->dynamic_polygon_mode = material_stock->dynamic_polygon_mode;
+            pipeline->dynamic_depth_clamp = material_stock->dynamic_depth_clamp;
+            pipeline->dynamic_provoking_vertex = material_stock->dynamic_provoking_vertex;
+            pipeline->dynamic_patch_control_points = material_stock->dynamic_patch_control_points;
+            pipeline->dynamic_blend = material_stock->dynamic_blend;
+            pipeline->dynamic_alpha_to_coverage = material_stock->dynamic_alpha_to_coverage;
+            pipeline->fixed_values = material_stock->fixed_values;
+        } else if (options.dedup_dynamic_state) {
             pipeline->dynamic_fixed = dynamic_caps.fixed;
             pipeline->dynamic_polygon_mode = dynamic_caps.fixed && dynamic_caps.polygon_mode;
             pipeline->dynamic_depth_clamp = dynamic_caps.fixed && dynamic_caps.depth_clamp;
@@ -683,6 +696,30 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = push_stages;
         FillStages(*pipeline, ordered);
+        const auto& descriptors = pipeline->descriptors;
+        if (!material_stock && MaterialMultiDrawEnabled() && vertex && !mesh && !has_tessellation &&
+            !stages[STAGE_GEOMETRY] && !descriptors.UsesPushConstants() &&
+            !descriptors.uses_bindless_table && !descriptors.uses_raw_global_memory &&
+            descriptors.AllSupported() && pipeline->queries_handle_bank_only &&
+            std::ranges::all_of(descriptors.bindings, [](const VC::DescriptorBinding& binding) {
+                return binding.kind == VC::DescriptorKind::UniformBuffer ||
+                       (binding.kind == VC::DescriptorKind::CombinedImageSampler &&
+                        binding.texture.source != VC::HandleSource::UniformBuffer &&
+                        binding.sampler.source != VC::HandleSource::UniformBuffer &&
+                        binding.texture.source != VC::HandleSource::Program);
+            }) && std::ranges::any_of(descriptors.bindings, [](const VC::DescriptorBinding& binding) {
+                return binding.stage == VC::ShaderStage::Vertex && binding.count == 1 &&
+                       binding.role == VC::DescriptorRole::UniformBuffer;
+            })) {
+            auto source = std::make_shared<MaterialPipelineSource>();
+            source->state = state;
+            source->targets = targets;
+            source->stages[STAGE_VERTEX] = *vertex;
+            if (fragment) {
+                source->stages[STAGE_FRAGMENT] = *fragment;
+            }
+            pipeline->material_source = std::move(source);
+        }
         return pipeline;
     } catch (const vk::Exception& e) {
         ++stat_failures;
@@ -694,6 +731,110 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                               FirstLine(e.what())));
     }
     return nullptr;
+}
+
+bool PipelineCache::Impl::MaterialMultiDrawEnabled() const noexcept {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_MATERIAL_MULTI_DRAW");
+        return !value || std::string_view(value) != "0";
+    }();
+    return enabled && device.SupportsIndexedMaterialDraws() &&
+           device.SupportedSpirvVersion() >= 0x00010300u;
+}
+
+std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::FindMaterialPipeline(
+    const std::shared_ptr<GraphicsPipeline>& stock, u32 slot) {
+    const auto& source = stock->material_source;
+    if (!source || !prepare_workers) {
+        return {};
+    }
+    if (source->requested_slot == slot) {
+        return source->ready.load(std::memory_order_acquire);
+    }
+    if (source->requested_slot != ~u32{0}) {
+        return {};
+    }
+    const auto& bindings = stock->descriptors.bindings;
+    const auto binding = std::ranges::find_if(bindings, [&](const VC::DescriptorBinding& entry) {
+        return entry.stage == VC::ShaderStage::Vertex && entry.stage_mask == (1u << STAGE_VERTEX) &&
+               entry.role == VC::DescriptorRole::UniformBuffer && entry.count == 1 && entry.slot == slot;
+    });
+    if (binding == bindings.end()) {
+        return {};
+    }
+    const auto& limits = device.GetLimits();
+    u32 set_uniforms = MaterialDrawCapacity - 1;
+    u32 vertex_uniforms = MaterialDrawCapacity - 1;
+    u32 vertex_resources = MaterialDrawCapacity - 1;
+    for (const auto& entry : bindings) {
+        if (entry.kind == VC::DescriptorKind::UniformBuffer) {
+            set_uniforms += entry.count;
+        }
+        if (entry.stage_mask & (1u << STAGE_VERTEX)) {
+            vertex_resources += entry.count;
+            if (entry.kind == VC::DescriptorKind::UniformBuffer) {
+                vertex_uniforms += entry.count;
+            }
+        }
+    }
+    if (set_uniforms > limits.maxDescriptorSetUniformBuffers ||
+        vertex_uniforms > limits.maxPerStageDescriptorUniformBuffers ||
+        vertex_resources > limits.maxPerStageResources) {
+        return {};
+    }
+    const u32 binding_index = binding->binding;
+    auto build = [this, stock, source, binding_index] {
+        SCOPE_EXIT {
+            std::scoped_lock lock{gpl_mutex};
+            --material_jobs;
+            --gpl_outstanding;
+            gpl_cv.notify_all();
+        };
+        if (stopping.load()) {
+            return;
+        }
+        try {
+            const StageArtifact& stock_vertex = source->stages[STAGE_VERTEX];
+            auto spirv = MaterialVertexModule(stock_vertex.record->spirv, binding_index);
+            if (spirv.empty()) {
+                return;
+            }
+            auto record = std::make_shared<Disk::ShaderRecord>(*stock_vertex.record);
+            record->spirv = std::move(spirv);
+            auto entry = std::ranges::find(record->layout.bindings, binding_index,
+                                           &VC::DescriptorBinding::binding);
+            if (entry == record->layout.bindings.end()) {
+                return;
+            }
+            entry->count = MaterialDrawCapacity;
+            const StageArtifact variant{std::move(record), stock_vertex.constants};
+            std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
+            stages[STAGE_VERTEX] = &variant;
+            if (source->stages[STAGE_FRAGMENT].record) {
+                stages[STAGE_FRAGMENT] = &source->stages[STAGE_FRAGMENT];
+            }
+            auto ready = AssembleGraphics(source->state, source->targets, stages, {}, nullptr,
+                                          stock.get());
+            source->ready.store(std::move(ready), std::memory_order_release);
+        } catch (const std::exception&) {
+            // This pipeline is optional. A draw can always use the stock pipeline.
+        }
+    };
+    std::unique_lock lock{gpl_mutex, std::try_to_lock};
+    if (!lock.owns_lock() || material_jobs != 0 || material_variants >= 64 || stopping.load()) {
+        return {};
+    }
+    try {
+        if (prepare_workers->TryQueueWork(std::move(build), 8)) {
+            source->requested_slot = slot;
+            ++material_jobs;
+            ++material_variants;
+            ++gpl_outstanding;
+        }
+    } catch (const std::exception&) {
+        // The queue did not take ownership. Replay remains on the original pipeline.
+    }
+    return {};
 }
 
 std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(

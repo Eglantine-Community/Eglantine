@@ -607,10 +607,12 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
                  hw);
         async_workers.reset(new Common::ThreadWorker(threads, "NvnPipelineAsync"));
     }
-    if (options.graphics_pipeline_library) {
-        constexpr size_t prepare_threads = 1;
+    constexpr size_t prepare_threads = 1;
+    if (options.graphics_pipeline_library || MaterialMultiDrawEnabled()) {
         prepare_workers.reset(new Common::ThreadWorker(prepare_threads, "NvnProgramPrepare", {},
                                                        Common::ThreadPlacement::Background));
+    }
+    if (options.graphics_pipeline_library) {
         if (device.IsExtGraphicsPipelineLibrarySupported()) {
             library_cache = std::make_unique<GraphicsPipelineLibraryCache>(
                 device, true, &gpl_driver_counts);
@@ -2318,6 +2320,15 @@ bool PipelineCache::PreparesGraphicsBatches() const {
 std::shared_ptr<GraphicsPipeline> PipelineCache::FindReadyGraphics(const GraphicsRequest& request) {
     u64 hash{};
     return impl->GetGraphics(request, nullptr, hash, {}, {}, Impl::GraphicsIntent::ReadyOnly);
+}
+
+std::shared_ptr<GraphicsPipeline> PipelineCache::FindMaterialPipeline(
+    const std::shared_ptr<GraphicsPipeline>& stock, u32 slot) {
+    return impl->FindMaterialPipeline(stock, slot);
+}
+
+bool PipelineCache::MaterialMultiDrawEnabled() const noexcept {
+    return impl->MaterialMultiDrawEnabled();
 }
 
 bool PipelineCache::WaitForInitialPipelines(std::chrono::milliseconds budget) {

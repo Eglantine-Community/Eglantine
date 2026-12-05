@@ -40,6 +40,7 @@
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
+#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
@@ -4465,6 +4466,170 @@ struct VertexMirrorRig {
 
 } // namespace
 
+TEST_CASE("NVN material multi-draw: GPU arguments and rotating submit snapshots keep draw order",
+          "[nvn][compute][material_multi_draw]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->SupportsIndexedMaterialDraws()) {
+        SKIP("indexed material multi-draw features unavailable");
+    }
+    const bool enable_batch = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_MATERIAL_MULTI_DRAW");
+        return !value || std::string_view(value) != "0";
+    }();
+    constexpr u64 gpu_va = 0x30000000;
+    constexpr u64 args_va = gpu_va + 0x1000;
+    constexpr u64 index_va = gpu_va + 0x2000;
+    constexpr u64 vertex_va = gpu_va + 0x3000;
+    constexpr u64 cb_va = POOL_VA + 0x4000;
+    constexpr u64 output = POOL_VA + 0x8000;
+    constexpr u32 group_count = 9;
+    constexpr std::array<float, 4> xs{-0.6875f, -0.1875f, 0.3125f, 0.8125f};
+    constexpr std::array<float, 3> ys{-0.4375f, 0.1875f, 0.6875f};
+    constexpr std::array<u32, 3> indices{0, 1, 2};
+    constexpr std::array<VkDrawIndexedIndirectCommand, 5> args{{
+        {1, 1, 0, 0, 0}, {1, 1, 1, 0, 2}, {1, 1, 0, 0, 4}, {1, 1, 1, 0, 6}, {1, 1, 2, 0, 9},
+    }};
+    FakeMemory memory;
+    u8* const bytes = memory.Add(POOL_VA, 64_KiB);
+    memory.Add(gpu_va, 64_KiB);
+    memory.Add(TEXTURE_POOL_VA, 1_MiB);
+    std::memcpy(bytes + 0x1000, args.data(), sizeof(args));
+    std::memcpy(bytes + 0x2000, indices.data(), sizeof(indices));
+    std::memcpy(bytes + 0x3000, ys.data(), sizeof(ys));
+    // A live material load would rasterize outside the render target. Only the submit snapshot
+    // has the positions compared below.
+    for (u32 row = 0; row < xs.size(); ++row) {
+        constexpr f32 offscreen = 3.0f;
+        std::memcpy(bytes + 0x4000 + 256 * row, &offscreen, sizeof(offscreen));
+    }
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                 {.early_submit = false, .pool_mirror = 0, .ubo_mirror = false});
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB, .flags = 1});
+    context.CreatePool({.serial = 3, .guest_address = gpu_va, .size = 64_KiB, .flags = 1});
+    context.CreateTexture({.target = 1, .format = 0x25, .width = 16, .height = 16,
+                           .depth = 1, .levels = 1, .serial = 10, .pool_serial = 2});
+    const std::array<Inst, 6> vertex{{MovCb(0, 3, 0), AldAttribute(1, 0x80),
+                                     AddImm(2, 255, 0), AddImm(3, 255, F32_ONE),
+                                     AstPositionWord, Exit}};
+    context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, vertex));
+    constexpr u64 fragment_id = VERTEX_PROGRAM + 1;
+    const std::array<Inst, 5> rgba{{AddImm(0, 255, F32_ONE), AddImm(1, 255, 0),
+                                  AddImm(2, 255, 0), AddImm(3, 255, F32_ONE), Exit}};
+    auto fragment = MakeVertexProgram(fragment_id, rgba);
+    fragment.stage_mask = 2;
+    fragment.code[1] = std::move(fragment.code[0]);
+    fragment.control[1] = std::move(fragment.control[0]);
+    fragment.control[1][0x56] = 1;
+    Put32(fragment.code[1], 0, 5u << 10);
+    Put32(fragment.code[1], offsetof(Shader::ProgramHeader, ps.omap.target), 0xf);
+    context.CreateProgram(std::move(fragment));
+
+    std::vector<u64> list;
+    const auto transfer = [&](u64 offset, u64 dst, size_t size) {
+        Push(list, VC::Op::CopyBufferToBuffer,
+             VC::CopyBufferToBufferPayload{.src = POOL_VA + offset, .dst = dst, .size = size});
+    };
+    transfer(0x1000, args_va, sizeof(args));
+    transfer(0x2000, index_va, sizeof(indices));
+    transfer(0x3000, vertex_va, sizeof(ys));
+    const VC::RenderTargetRef color{.texture = {.serial = 10}};
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+         {reinterpret_cast<const u8*>(&color), sizeof(color)});
+    const VC::ViewportRect viewport{0, 0, 16, 16};
+    Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+    Push(list, VC::Op::SetPointSize, VC::F32Payload{1.0f});
+    Push(list, VC::Op::BindProgram, VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+    Push(list, VC::Op::BindProgram, VC::BindProgramPayload{.program_serial = fragment_id, .stages = 2});
+    const u32 attribute = NVN_FORMAT_R32F;
+    Push(list, VC::Op::BindVertexAttribs, VC::BindVertexAttribsPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&attribute), sizeof(attribute)});
+    const VC::VertexStreamState stream{.stride = 4, .divisor = 0};
+    Push(list, VC::Op::BindVertexStreams, VC::BindVertexStreamsPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&stream), sizeof(stream)});
+    const VC::BufferRange vertices{vertex_va, sizeof(ys)};
+    Push(list, VC::Op::BindVertexBuffers, VC::BindVertexBuffersPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&vertices), sizeof(vertices)});
+    VC::ClearColorPayload clear{};
+    clear.mask = 0xf;
+    clear.color[3] = F32_ONE;
+    Push(list, VC::Op::ClearColor, clear);
+    const auto bind = [&](u32 row) {
+        const VC::BufferRange uniform{cb_va + 256 * row, 256};
+        Push(list, VC::Op::BindUniformBuffers, VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&uniform), sizeof(uniform)});
+    };
+    const auto draw = [&](u32 arg) {
+        Push(list, VC::Op::DrawIndexed,
+             VC::DrawIndexedPayload{.mode = 0, .index_type = 2, .count = sizeof(indices),
+                                    .index_address = index_va, .indirect = args_va + arg * sizeof(args[0]),
+                                    .max_draws = 1});
+    };
+    bind(0);
+    draw(0); // Open the pass before attempting a group.
+    for (u32 group = 0; group < group_count; ++group) {
+        for (u32 row = 0; row < 4; ++row) {
+            bind(row);
+            draw(row);
+        }
+    }
+    // A viewport-state record is a group boundary. This final stock draw must still observe the
+    // last material binding of the preceding group; its different GPU index selects a new row.
+    Push(list, VC::Op::SetPointSize, VC::F32Payload{1.0f});
+    draw(4);
+    VC::CopyBufferTexturePayload readback{};
+    readback.texture = {.serial = 10};
+    readback.buffer = output;
+    readback.region = {0, 0, 0, 16, 16, 1};
+    Push(list, VC::Op::CopyTextureToBuffer, readback);
+    PushEnd(list);
+
+    const auto submit = [&](u64 seq) {
+        auto submission = MakeSubmission(seq, list, {1, 2, 3, 10, VERTEX_PROGRAM, fragment_id});
+        auto snapshot = std::make_shared<VC::UniformSnapshot>();
+        snapshot->ranges.push_back({cb_va, cb_va + 1024, 0});
+        snapshot->bytes.resize(1024);
+        snapshot->completed_seq = seq - 1;
+        for (u32 row = 0; row < xs.size(); ++row) {
+            std::memcpy(snapshot->bytes.data() + 256 * row, &xs[row], sizeof(f32));
+        }
+        submission.uniform_snapshot = std::move(snapshot);
+        context.Submit(std::move(submission));
+        REQUIRE(context.Wait(seq, 15s));
+    };
+    const auto check_pixels = [&] {
+        std::array<u32, 16 * 16> expected;
+        expected.fill(0xff000000);
+        expected[4 * 16 + 2] = 0xff0000ff;
+        expected[9 * 16 + 6] = 0xff0000ff;
+        expected[4 * 16 + 10] = 0xff0000ff;
+        expected[9 * 16 + 14] = 0xff0000ff;
+        expected[13 * 16 + 14] = 0xff0000ff;
+        CHECK(std::memcmp(bytes + (output - POOL_VA), expected.data(), sizeof(expected)) == 0);
+    };
+    submit(1);
+    check_pixels();
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    u64 seq = 1;
+    while (enable_batch && StatRow(context, "material multi-draw: calls") == 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(2ms);
+        submit(++seq);
+    }
+    check_pixels();
+    CHECK(context.Stats().indirect_draws == seq * (4 * group_count + 2));
+    CHECK(context.Stats().ops_failed == 0);
+    CHECK(context.Stats().ops_unsupported == 0);
+    const u64 calls = StatRow(context, "material multi-draw: calls");
+    const u64 draws = StatRow(context, "material multi-draw: draws");
+    CHECK((calls > 0) == enable_batch);
+    CHECK(draws >= 2 * calls);
+    CHECK(draws <= seq * 4 * group_count);
+}
+
 TEST_CASE("NVN replay: vertex-free passes leave inherited vertex mirrors alone",
           "[.][nvn-mkw-vertex-staging]") {
     const auto graphics_path = Settings::values.graphics_path.GetValue();
@@ -7036,4 +7201,164 @@ TEST_CASE("NVN warm indirect workloads from MKW throughput phases",
         const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(duration[index]);
         std::printf("mkw_throughput_frame,%u,%lld\n", index, static_cast<long long>(ns.count()));
     }
+}
+
+namespace {
+
+struct SealedSecondaryGate {
+    PFN_vkBeginCommandBuffer original{};
+    std::atomic<bool> release{};
+};
+
+SealedSecondaryGate* active_sealed_gate{};
+
+VKAPI_ATTR VkResult VKAPI_CALL BeginSealedSecondaryWithGate(
+    VkCommandBuffer buffer, const VkCommandBufferBeginInfo* info) {
+    SealedSecondaryGate& gate = *active_sealed_gate;
+    if (info->pInheritanceInfo) {
+        gate.release.wait(false, std::memory_order_acquire);
+    }
+    return gate.original(buffer, info);
+}
+
+} // namespace
+
+TEST_CASE("NVN sealed list: secondary transfers keep ordered writes and late inline fallback",
+          "[nvn][sealed-list]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const int arm = GENERATE(0, 1, 2);
+    const bool enabled = arm != 0;
+    const bool blocked_encoder = arm == 2;
+    INFO("Worker enabled " << enabled << ", blocked " << blocked_encoder);
+    FakeMemory memory;
+    constexpr u64 gpu_address = 0x4000'0000;
+    constexpr u64 cpu_address = 0x4100'0000;
+    constexpr u64 source = gpu_address + 0x1000;
+    constexpr u64 prefix = gpu_address + 0x2000;
+    constexpr u32 source_word = 0x1223384f;
+    constexpr u32 filled_word = 0xba945f23;
+    constexpr size_t ops = VC::MAX_SEALED_TRANSFERS;
+    const auto* const output = memory.Add(cpu_address, 64_KiB);
+    std::vector<u64> callbacks;
+    std::mutex callback_mutex;
+    // Delay only the worker's secondary recording. It must not delay primary recording
+    // or queue retirement, even though the renderer posted the job.
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
+    SealedSecondaryGate gate{dispatch.vkBeginCommandBuffer};
+    if (blocked_encoder) {
+        active_sealed_gate = &gate;
+        dispatch.vkBeginCommandBuffer = BeginSealedSecondaryWithGate;
+    }
+    SCOPE_EXIT {
+        if (blocked_encoder) {
+            dispatch.vkBeginCommandBuffer = gate.original;
+            active_sealed_gate = nullptr;
+        }
+    };
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                 {.allow_host_import = false, .early_submit = false,
+                                  .sealed_transfer_work = enabled});
+    SCOPE_EXIT {
+        gate.release.store(true, std::memory_order_release);
+        gate.release.notify_all();
+    };
+    context.SetGuestMemory(&memory);
+    context.SetCompletionCallback([&](u64 seq) {
+        std::scoped_lock lock{callback_mutex};
+        callbacks.push_back(seq);
+    });
+    context.CreatePool({.serial = 1, .guest_address = gpu_address, .size = 64_KiB, .flags = 1});
+    context.CreatePool({.serial = 2, .guest_address = cpu_address, .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    std::vector<u64> warmup;
+    Push(warmup, VC::Op::ClearBuffer, VC::ClearBufferPayload{gpu_address, 64_KiB, source_word});
+    PushEnd(warmup);
+    context.Submit(MakeSubmission(1, std::move(warmup), {1}));
+    REQUIRE(context.Wait(1, 30s));
+
+    // Many ordered, overlapping writes are useful owner work while the independent body encodes.
+    // A body at word zero deliberately gives the worker no lead and must execute inline.
+    const auto make_list = [&](bool with_lead) {
+        std::vector<u64> words;
+        if (with_lead) {
+            for (u32 i = 0; i < 256; ++i) {
+                Push(words, VC::Op::ClearBuffer, VC::ClearBufferPayload{prefix, 4, i});
+            }
+        }
+        for (size_t i = 0; i < ops; ++i) {
+            const u64 dst = gpu_address + i * sizeof(u32);
+            if (i % 2 == 0) {
+                Push(words, VC::Op::ClearBuffer, VC::ClearBufferPayload{dst, 4, filled_word});
+            } else {
+                Push(words, VC::Op::CopyBufferToBuffer,
+                     VC::CopyBufferToBufferPayload{source + i * sizeof(u32), dst, 4});
+            }
+        }
+        Push(words, VC::Op::Barrier, VC::BarrierPayload{0});
+        Push(words, VC::Op::CopyBufferToBuffer,
+             VC::CopyBufferToBufferPayload{gpu_address, cpu_address, ops * sizeof(u32)});
+        PushEnd(words);
+        auto shared = std::make_shared<const std::vector<u64>>(std::move(words));
+        auto sealed = std::make_shared<VC::SealedListWork>();
+        sealed->Prepare(*shared);
+        REQUIRE(sealed->Ready());
+        REQUIRE(sealed->Ready()->transfer_runs.size() == 1);
+        CHECK(sealed->Ready()->transfer_runs[0].count == ops);
+        return VC::SubmittedList{std::move(shared), {}, std::move(sealed)};
+    };
+    const auto lead = make_list(true);
+    const auto late = make_list(false);
+    const auto submit = [&](u64 seq, const VC::SubmittedList& list) {
+        VC::Submission submission{};
+        submission.seq = seq;
+        submission.queue = seq % 2;
+        submission.lists.push_back(list);
+        submission.retained_serials = {1, 2};
+        const auto start = std::chrono::steady_clock::now();
+        context.Submit(std::move(submission));
+        REQUIRE(context.Wait(seq, 30s));
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        for (size_t i = 0; i < ops; ++i) {
+            CHECK(WordAt(output, i * sizeof(u32)) == (i % 2 == 0 ? filled_word : source_word));
+        }
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+    };
+    std::array<s64, 20> samples;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        samples[i] = submit(i + 2, lead);
+    }
+    const u64 ready = StatRow(context, "sealed_transfers_ready");
+    const u64 posted = StatRow(context, "sealed_transfers_posted");
+    const u64 misses = StatRow(context, "sealed_transfers_late");
+    if (blocked_encoder) {
+        CHECK(posted > 0);
+        CHECK(misses == posted);
+        CHECK(ready == 0);
+    } else if (enabled) {
+        CHECK(ready > 0);
+        CHECK(posted >= ready);
+    } else {
+        CHECK(ready == 0);
+        CHECK(posted == 0);
+    }
+    CHECK(StatRow(context, "sealed_transfer_commands") == ready * ops);
+    submit(samples.size() + 2, late);
+    CHECK(StatRow(context, "sealed_transfers_ready") == ready);
+    {
+        std::scoped_lock lock{callback_mutex};
+        REQUIRE(callbacks.size() == samples.size() + 2);
+        for (size_t i = 0; i < callbacks.size(); ++i) {
+            CHECK(callbacks[i] == i + 1);
+        }
+    }
+    REQUIRE(context.Stats().ops_failed == 0);
+    std::ranges::sort(samples);
+    std::printf("sealed_transfer_ab,%d,%lld,%lld,%llu,%llu,%llu\n", arm,
+                static_cast<long long>(samples[samples.size() / 2]),
+                static_cast<long long>(samples[samples.size() * 95 / 100]),
+                static_cast<unsigned long long>(ready), static_cast<unsigned long long>(posted),
+                static_cast<unsigned long long>(misses));
 }

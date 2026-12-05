@@ -324,6 +324,18 @@ struct HostIndex {
 };
 
 class DrawContext {
+    struct MaterialDraw {
+        std::shared_ptr<GraphicsPipeline> stock;
+        std::shared_ptr<GraphicsPipeline> variant;
+        std::span<const BufferBinding> bindings;
+        std::span<const size_t> snapshots;
+        std::span<Pool* const> pools;
+        std::span<VkDescriptorBufferInfo> descriptors;
+        u32 slot;
+        size_t write_index{};
+        VkDescriptorSet set{};
+    };
+
 public:
     DrawContext(Context::Impl& impl, u32 queue);
     ~DrawContext();
@@ -353,6 +365,10 @@ public:
         }
     }
 
+    /// When the first indirect draw and following material binds can share one Vulkan draw,
+    /// returns the number of replay words consumed and gives the number of additional records.
+    size_t TryMaterialDraws(std::span<const u64> records, u32 max_records, u32& additional);
+
     /// Handles a draw-path op. Returns false when the op is not this context's.
     bool Handle(const VC::RecordHeader* header);
 
@@ -379,7 +395,7 @@ public:
     /// draw, 0 for indirect and mesh draws (it decides whether the draw may skip a pipeline that is
     /// still compiling, MaySkipUnbuiltDraw).
     bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
-                     HostIndex& host_index);
+                     HostIndex& host_index, MaterialDraw* material = nullptr);
 
     /// Pushes (or allocates and binds) the descriptors of `pipeline` for the bindings of its
     /// stages. Compute dispatches use it too (`bind_point` COMPUTE). Must be called outside a
@@ -494,6 +510,10 @@ public:
     u64 peek_chase_address{0};
 
 private:
+    bool PrepareMaterialDescriptors(MaterialDraw& material, std::span<const BufferRef> vertex,
+                                    u32 used_streams, bool& images_materialized);
+    void BindMaterialDescriptors(const MaterialDraw& material);
+    [[nodiscard]] bool MaterialTouchesTarget(const Pool& pool) const;
     struct InlineUpdate {
         u64 address{};
         u64 size{};

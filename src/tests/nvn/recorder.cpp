@@ -20,6 +20,7 @@
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/recorder.h"
 #include "video_core/nvn/recorder_impl.h"
+#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/uniform_snapshot.h"
 
 using namespace VideoCommon::Nvn;
@@ -783,6 +784,73 @@ TEST_CASE("nvn recorder: nested deferred uniforms snapshot at submit", "[nvn]") 
         REQUIRE(range.offset + expected->size() <= snapshot.bytes.size());
         CHECK(std::equal(expected->begin(), expected->end(), snapshot.bytes.begin() + range.offset));
     }
+}
+
+TEST_CASE("nvn recorder: sealed uniform templates preserve submit bytes and overwritten handles",
+          "[nvn][sealed-list]") {
+    Fixture f;
+    f.recorder.SetUniformSnapshot(UniformSnapshotMode::Strict);
+    REQUIRE(f.recorder.MemoryPoolInitialize(Fixture::POOL, STORAGE, STORAGE_SIZE, 0));
+    const auto record = [&](u64 uniform) {
+        return f.Record(0, [&] {
+            for (u32 i = 0; i < 72; ++i) {
+                f.recorder.BindUniformBuffer(Fixture::CMD, 0, i % 6, uniform, 256);
+            }
+        });
+    };
+    constexpr u64 original = STORAGE + 0x10000;
+    constexpr u64 replacement = STORAGE + 0x14000;
+    std::array<u8, 256> bytes;
+    bytes.fill(0x19);
+    REQUIRE(f.memory.Write(original, bytes.data(), bytes.size()));
+    const bool expects_prepared = SealedListWorkEnabled() && ShareRecordedListsEnabled();
+    u64 handle = 0;
+    u64 seq = 0;
+    for (u32 attempt = 0; attempt < 32; ++attempt) {
+        handle = record(original);
+        ++seq;
+        REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == seq);
+        if (!expects_prepared || f.sink.submissions.back().lists[0].SealedWork()) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    const size_t original_index = f.sink.submissions.size() - 1;
+    const auto& first = f.sink.submissions[original_index];
+    REQUIRE(first.uniform_snapshot);
+    CHECK(first.uniform_snapshot->bytes == std::vector<u8>(256, 0x19));
+    const auto old_work = first.lists.at(0).SealedWork();
+    REQUIRE(static_cast<bool>(old_work) == expects_prepared);
+    if (old_work) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{1};
+        while (!old_work->Ready() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        REQUIRE(old_work->Ready());
+        CHECK(old_work->Ready()->uniform_bindings == 72);
+        REQUIRE(old_work->Ready()->uniform_ranges.size() == 72);
+        CHECK(old_work->Ready()->uniform_ranges.front().begin == original);
+    }
+
+    bytes.fill(0x38);
+    REQUIRE(f.memory.Write(original, bytes.data(), bytes.size()));
+    ++seq;
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == seq);
+    REQUIRE(f.sink.submissions.back().uniform_snapshot);
+    CHECK(f.sink.submissions.back().uniform_snapshot->bytes == std::vector<u8>(256, 0x38));
+
+    bytes.fill(0x57);
+    REQUIRE(f.memory.Write(replacement, bytes.data(), bytes.size()));
+    CHECK(record(replacement) == handle);
+    ++seq;
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == seq);
+    const auto& old = f.sink.submissions[original_index];
+    const auto& latest = f.sink.submissions.back();
+    CHECK(old.lists.at(0).Words() != latest.lists.at(0).Words());
+    CHECK(old.lists.at(0).SealedWork() == old_work);
+    REQUIRE(latest.uniform_snapshot);
+    CHECK(latest.uniform_snapshot->bytes == std::vector<u8>(256, 0x57));
+    CHECK(old.uniform_snapshot->bytes == std::vector<u8>(256, 0x19));
 }
 
 TEST_CASE("nvn recorder: re-recording the same memory keeps old submissions intact", "[nvn]") {

@@ -355,7 +355,7 @@ void PipelineCache::Impl::NoteGraphicsUsed(GraphicsPipeline& pipeline) {
 
 void PipelineCache::Impl::PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
                                          std::shared_ptr<const void> owner) {
-    if (!prepare_workers) {
+    if (!options.graphics_pipeline_library || !prepare_workers) {
         return;
     }
     {
