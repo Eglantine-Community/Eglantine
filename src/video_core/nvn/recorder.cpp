@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "common/replay_pilot.h"
 #include "video_core/nvn/recorder_impl.h"
 #include "video_core/textures/texture.h"
 
@@ -98,8 +99,8 @@ IdSnapshot DescriptorTable::Snapshot() {
 
 // ---- Impl -----------------------------------------------------------------------------------------
 
-Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_)
-    : memory{memory_}, sink{sink_}, recorded_word_pool{[] {
+Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_, u64 replay_pilot_context_)
+    : memory{memory_}, sink{sink_}, replay_pilot_context{replay_pilot_context_}, recorded_word_pool{[] {
           const char* value = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
           return value == nullptr || std::string_view{value} != "0"
                      ? std::make_shared<RecordedWordPool>()
@@ -915,6 +916,7 @@ void Recorder::Impl::ApplyAction(const Action& action) {
 }
 
 void Recorder::Impl::OnComplete(u64 seq) {
+    Common::ReplayPilot::Clock::time_point visible{};
     {
         std::lock_guard lock{completion_mutex};
         while (!pending.empty() && pending.front().seq <= seq) {
@@ -925,6 +927,9 @@ void Recorder::Impl::OnComplete(u64 seq) {
         }
         if (seq > completed_seq.load()) {
             completed_seq.store(seq);
+            if (replay_pilot_context != 0) {
+                visible = Common::ReplayPilot::Clock::now();
+            }
         }
     }
     completion_cv.notify_all();
@@ -937,11 +942,16 @@ void Recorder::Impl::OnComplete(u64 seq) {
     if (observer) {
         observer(seq);
     }
+    if (visible != Common::ReplayPilot::Clock::time_point{}) {
+        Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::GuestVisible,
+                                         replay_pilot_context, seq, 0, visible);
+    }
 }
 
 // ---- Recorder -----------------------------------------------------------------------------------------
 
-Recorder::Recorder(GuestMemory& memory, Sink& sink) : impl{std::make_unique<Impl>(memory, sink)} {
+Recorder::Recorder(GuestMemory& memory, Sink& sink, u64 replay_pilot_context)
+    : impl{std::make_unique<Impl>(memory, sink, replay_pilot_context)} {
     SharedUniformSnapshot().Reset(UniformSnapshotMode::Off);
     sink.SetGuestMemory(&memory);
     Impl* state = impl.get();
@@ -1157,7 +1167,7 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     Impl::SubmitSyncs syncs;
     static const bool share_lists = [] {
         const char* value = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
-        return value && std::string_view{value} == "1";
+        return value == nullptr || std::string_view{value} != "0";
     }();
     {
         std::lock_guard lists_lock{impl->lists_mutex};

@@ -1251,6 +1251,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 };
             }
         }
+        if (impl.mirror_demand_rearm_trial && resolved) {
+            impl.ExcludeMirrorDemandRearm(*ref.pool);
+        }
         // EDEN_NX2_NVN_UBO_SNAPSHOT: the bytes as of the submit call (nvn_uniform_snapshot.h).
         const size_t snapshot_range = uniform && !write && usnap.Active()
                                           ? usnap.Find(binding.address, size)

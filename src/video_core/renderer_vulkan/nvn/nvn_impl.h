@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "common/hdr.h"
+#include "common/replay_pilot.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
@@ -57,6 +58,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_retire_queue.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
+#include "video_core/renderer_vulkan/nvn/nvn_texture_writer_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
@@ -268,6 +270,7 @@ struct Pool {
     /// arguments use (EDEN_NX2_NVN_POOL_MIRROR, nvn_pool_mirror.h; not Backing::Mirror). Null until
     /// the first use that wants one. Replay thread only.
     std::unique_ptr<PoolMirror> vram_mirror;
+    bool mirror_demand_rearm_excluded{}; ///< a mixed role permanently disqualifies this pool
     /// A VRAM mirror was refused (budget, allocation, no CPU write tracking): not tried again.
     bool vram_mirror_refused{false};
     /// Non-host-import devices: this Mirror pool was promoted into `RawGlobalMemoryTable` after a
@@ -560,6 +563,7 @@ struct InFlight {
     u64 seq{};
     /// Set by the replay thread once the work is on the GPU; guarded by Impl::state_mutex.
     bool submitted{false};
+    u32 pilot_queue{~u32{0}}; ///< NVN queue fixed for this flight when replay pilot is enabled.
     VkSemaphore semaphore{VK_NULL_HANDLE}; ///< Null: nothing was submitted, complete at once.
     u64 value{};
     bool execution_succeeded{false}; // terminal publication, not merely an accepted prefix
@@ -795,7 +799,8 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
 
 struct Context::Impl {
     Impl(const Device& device, std::mutex& submit_mutex, std::unique_ptr<PresentTarget> present,
-         ContextOptions options, std::unique_ptr<PresentFrameGen> present_frame_gen = {});
+         ContextOptions options, std::unique_ptr<PresentFrameGen> present_frame_gen = {},
+         u64 replay_pilot_context = 0);
     ~Impl();
 
     // --- construction-time constants ---
@@ -805,6 +810,7 @@ struct Context::Impl {
     std::mutex& submit_mutex;
     std::unique_ptr<PresentTarget> present_target;
     ContextOptions options;
+    const u64 replay_pilot_context; ///< Registered before starting the replay threads.
     VmaAllocator vma{};
     /// What `allocator` placed outside device-local memory (`[nvn] memory:` line).
     AllocationSpills spills;
@@ -1347,6 +1353,67 @@ struct Context::Impl {
         u64 max_size{};
         /// Bumped at every GPU write to a storage of the pool (see Storage::pool_gen_seen).
         u64 write_gen{};
+
+        [[nodiscard]] bool TextureWriterIndexEligible() const {
+            return !writer_index_disabled && spans.size() >= 64 &&
+                   max_size > TextureWriterIndex<Storage>::SMALL_SPAN_LIMIT;
+        }
+
+        void MaybeCreateTextureWriterIndex();
+        void AddTextureWriter(Storage& storage);
+        void RemoveTextureWriter(const Storage& storage) {
+            if (writer_index) {
+                writer_index->Remove(storage.pool_offset, storage.layout.size, storage);
+            }
+        }
+
+        [[nodiscard]] bool VisitTextureWriters(const Storage& storage, const auto& visitor) const {
+            const u64 begin = storage.pool_offset;
+            const u64 end = begin + storage.layout.size;
+            const bool use_index = writer_index && end > begin;
+            const auto newer_overlap = [&](u64 offset, Storage& other) {
+                return &other != &storage &&
+                       (other.image || Rescale::NativeIsStale(other.scale_state)) &&
+                       other.gpu_write_gen > storage.sync_gen &&
+                       offset + other.layout.size > begin && visitor(other);
+            };
+            const auto scan = [&](const auto& match) {
+                if (use_index) {
+                    return writer_index->Visit(begin, end, match);
+                }
+                const u64 start = begin > max_size ? begin - max_size : 0;
+                for (auto it = spans.lower_bound(start); it != spans.end() && it->first < end;
+                     ++it) {
+                    if (match(it->first, *it->second)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            namespace Pilot = Common::ReplayPilot;
+            if (!Pilot::Enabled()) {
+                return scan(newer_overlap);
+            }
+            u64 examined = 0;
+            const auto start = Pilot::Clock::now();
+            const bool found = scan([&](u64 offset, Storage& other) {
+                ++examined;
+                return newer_overlap(offset, other);
+            });
+            const u64 elapsed = static_cast<u64>(std::chrono::duration_cast<
+                std::chrono::nanoseconds>(Pilot::Clock::now() - start).count());
+            Pilot::RecordMetric(use_index ? Pilot::Metric::TextureWriterScan
+                                          : Pilot::Metric::TextureStockScan,
+                                elapsed, examined);
+            if (end > begin && (use_index || TextureWriterIndexEligible())) {
+                Pilot::RecordMetric(Pilot::Metric::TextureWriterEligible, elapsed, examined);
+            }
+            return found;
+        }
+
+    private:
+        std::unique_ptr<TextureWriterIndex<Storage>> writer_index;
+        bool writer_index_disabled{};
     };
     /// pool serial -> storages, for sharing and overlap detection.
     std::map<u64, PoolIndex> storage_index;
@@ -1533,7 +1600,9 @@ struct Context::Impl {
     /// `storage`: the mirror is for storage bindings and the raw global table (the default); false
     /// makes a read-only one (vertex, index and uniform ranges: PoolMirror::storage), and a
     /// written storage range (`storage` with `create`) promotes a read-only mirror.
-    PoolMirror* VramMirror(Pool& pool, bool create, bool storage = true);
+    PoolMirror* VramMirror(Pool& pool, bool create, PoolMirrorRole role = PoolMirrorRole::Storage);
+    void ExcludeMirrorDemandRearm(Pool& pool);
+    void ExcludeRawMirrorDemandRearm();
     /// Turns a mirror into a storage mirror: write-back monitor and merge guard.
     void AttachStorageState(Pool& pool, PoolMirror& mirror);
     /// Moves the pages of [offset, offset + size) the guest CPU wrote since they were copied in
@@ -1594,6 +1663,9 @@ struct Context::Impl {
     /// are served from (read-only) pool mirrors, which StageVertexRanges creates and keeps
     /// current page by page.
     bool vtx_mirror{false};
+    bool mirror_demand_rearm_enabled{};
+    bool mirror_demand_rearm_trial{};
+    bool mirror_demand_rearm_raw_used{};
     /// ContextOptions::vtxcov, else EDEN_NX2_TRY_VTXCOV_*: VtxCovSwitch bits (nvn_vtxcov.h); 0
     /// unless vtx_mirror.
     u32 vtxcov{0};
@@ -1616,7 +1688,7 @@ struct Context::Impl {
     [[nodiscard]] VtxCovCounts VtxCovSnapshot() const;
     /// Every present (replay thread): the `[nvn] vtxcov:` line once 10 s passed since the last.
     void VtxCovOnPresent();
-    /// Why VramMirror(pool, true, false) makes no read-only mirror for `pool` (EDEN_NX2_NVN_VTXCOV_DIAG).
+    /// Why VramMirror makes no read-only vertex/index mirror for `pool` (EDEN_NX2_NVN_VTXCOV_DIAG).
     [[nodiscard]] VtxCov ReadOnlyMirrorMiss(const Pool& pool) const;
     /// ContextOptions::try_storage_vram, else EDEN_NX2_TRY_STORAGE_VRAM.
     bool try_storage_vram{false};

@@ -1359,14 +1359,14 @@ allocators keep the pool offset's phase); a range that is not is refused and log
 after the TotK recompilation's write-back merge (vk_memory.c 1464-1640, MIT). Only changed words cross
 PCIe. The pool mirror's completion readbacks also use `WriteBackMerge`.
 
-**Batched merge** (`EDEN_NX2_NVN_BATCH_WRITEBACK=1`): consecutive ranges in the same imported
+**Batched merge** (enabled by default, `EDEN_NX2_NVN_BATCH_WRITEBACK=0` opts out): consecutive ranges in the same imported
 destination can share a compute dispatch. The CPU validates that their complete guest words do
 not overlap, then uploads 4 KiB tile addresses for result, snapshot and guest to the flight's
 draw arena. Exact-mode workgroups compare multiple words per lane; guarded-line workgroups keep
 the existing page guard and never store outside a complete guarded unit. The draw host keeps
 the original read/write ordering, resource ownership and end-of-segment host barrier. Small,
 unaligned, oversized, diagnostic-counter, unsupported and allocation-failed batches fall back to
-the existing shader. The host pipelines are created at context startup when the experiment is on.
+the existing shader. The host pipelines are created at context startup when batching is enabled.
 The `write-back batch dispatches` and `write-back batched ranges` counters show whether a run used it.
 
 
@@ -1854,7 +1854,7 @@ given key at a time; eviction never destroys a set still used by another worker.
 whole-pipeline translation cache has a bounded FIFO (128 sets, at most 16 MiB of charged retained
 payload, whichever is smaller). Shader refresh also clears it. Shader-log sessions bypass the
 whole-pipeline cache so they still capture each translation. Set
-`EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=1` at launch to enable this experiment (off by default). The
+`EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=0` to disable the renderer's default translation cache. The
 `[nvn] whole-pipeline translations:` log counts runtime reuse and FIFO evictions. This cache does
 not change disk record layout or eliminate the need to create new pipelines from unseen states.
 
@@ -2441,10 +2441,11 @@ each cache exact:
   the arena/staging chunks it has not flushed yet. A recorder that fails after an early piece
   waits for the pieces before it lets the flight go (`Recorder::Abort`). Counted in the log line
   `[nvn] early submits: N ...` at shutdown.
-  With `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=1`, Mario Kart World may also flush one useful batch per
+  Mario Kart World may also flush one useful batch per
   present interval while replay has a backlog. When CPU retirement trails submitted work, replay
   checks its latest accepted queue timeline at most once per 250 µs. A missing point or failed
   query does not qualify. The queue timelines stay alive until replay stops.
+  `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=0` disables this path.
 - **Resource retirement.** The replay retire queue caches the earliest sequence. Dispatch does not
   scan the queue until a release is possible, then it invokes the ready callbacks in their original
   enqueue order.
@@ -2628,8 +2629,8 @@ The native Ampere renderer keeps the upstream layout signature and descriptor up
 `pipeline_layouts_created/reused` counts Vulkan layout creation and exact hits; these are not
 graphics pipeline counts. Layout ownership belongs to each pipeline while it is live.
 
-- `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=1` enables bounded MKW list-entry preparation
-  for whole Vulkan pipelines and graphics pipeline libraries. The scan can cross lists
+- MKW uses bounded list-entry preparation for whole Vulkan pipelines and graphics pipeline
+  libraries by default. `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=0` disables it. The scan can cross lists
   in the same submission and stops at replay-sensitive operations. The
   scan gets up to 350 µs at a time and 2 ms per submission, both cooperative limits.
   Array and oracle captures are bounded, and the shared admission cap includes active
@@ -2638,24 +2639,24 @@ graphics pipeline counts. Layout ownership belongs to each pipeline while it is 
   instead of running native program preparation on replay. The exact mandatory draw falls
   back to the live path. Queued but unstarted speculative compilation can be claimed by
   demand; it does not duplicate a running job.
-- `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=1` gives the initial loader up to two seconds
-  before publishing a whole-pipeline cache. A timed-out, incomplete, rejected, or empty
+- The initial loader gets up to two seconds before publishing a whole-pipeline cache.
+  `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=0` bypasses that wait. A timed-out, incomplete, rejected, or empty
   cache leaves normal fallback in place.
-- `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=1` interns exact SPIR-V modules during whole
-  graphics assembly (128 entries and 8 MiB of retained SPIR-V capacity).
-- `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=1` separately caches whole translated stage
-  sets under exact translation-state and texture-query dependencies. It does not cache
+- Whole graphics assembly interns exact SPIR-V modules (128 entries and 8 MiB of retained
+  SPIR-V capacity). `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=0` disables this cache.
+- The renderer separately caches whole translated stage sets under exact translation-state and
+  texture-query dependencies. `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=0` disables it. It does not cache
   driver compilation. The 128-entry / 16 MiB bound applies to retained translation artifacts.
 
-The switches are opt-in. Do not reuse v18 recipe seeds on the native v19 renderer; the
+Do not reuse v18 recipe seeds on the native v19 renderer; the
 opaque Vulkan cache has a separate device/driver ABI. Use the isolated trial runner and
 the same driver, scene and applied settings when comparing cold versus warm behavior.
 
 ### Immutable command-list submission
 
-`EDEN_NX2_NVN_SHARE_RECORDED_LISTS=1` can retain large leaf lists (`SubmittedList`) directly instead
-of copying their words at each submit. The aliasing owner outlives guest command-memory overwrite
-or list eviction. The recorder still retains referenced serials, submits actions, and snapshots
+The recorder shares eligible large leaf lists (`SubmittedList`) by default.
+`EDEN_NX2_NVN_SHARE_RECORDED_LISTS=0` restores submit-time word copies. The aliasing owner outlives
+guest command-memory overwrite or list eviction. The recorder still retains referenced serials, submits actions, and snapshots
 uniforms in the same order. Lists with calls, deferred reads, or fences/waits stay on expansion;
 undersized and noncanonical lists also take that path.
 

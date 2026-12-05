@@ -3523,6 +3523,86 @@ TEST_CASE("nvn memory: deferred LOAD_OP_CLEAR executes clear-only pass and sciss
     }
 }
 
+TEST_CASE("nvn memory: texture writer index preserves the exact overlap sources",
+          "[nvn][memory][writer-index]") {
+    std::vector<Nvn::Storage> storages(530);
+    Nvn::Context::Impl::PoolIndex stock;
+    Nvn::Context::Impl::PoolIndex indexed;
+    const auto add = [&](std::size_t id, u64 begin, u64 size) {
+        Nvn::Storage& storage = storages[id];
+        storage.pool_offset = begin;
+        storage.layout.size = size;
+        stock.spans.emplace(begin, &storage);
+        indexed.spans.emplace(begin, &storage);
+        stock.max_size = indexed.max_size = (std::max)(indexed.max_size, size);
+    };
+    for (std::size_t i = 0; i < storages.size(); ++i) {
+        add(i, i * 8_KiB, i == 0 ? 4_MiB : 4_KiB);
+    }
+    Nvn::Storage& reader = storages[31];
+    Nvn::Storage& prior = storages[0];  // oversized writer
+    Nvn::Storage& equal = storages[30];
+    // Equal starts are distinct cache identities.
+    for (auto* pool : {&stock, &indexed}) {
+        pool->spans.erase(equal.pool_offset);
+        pool->spans.emplace(reader.pool_offset, &equal);
+    }
+    equal.pool_offset = reader.pool_offset;
+    const auto write = [&](Nvn::Storage& storage, u64 generation) {
+        storage.gpu_write_gen = generation;
+        storage.scale_state = Nvn::Rescale::AfterScaledWrite();
+        indexed.AddTextureWriter(storage);
+    };
+    write(prior, 3);
+    REQUIRE(indexed.TextureWriterIndexEligible());
+    indexed.MaybeCreateTextureWriterIndex();
+    write(equal, 8);
+    write(equal, 9); // no duplicate after a subsequent write
+    const auto find = [&](Nvn::Context::Impl::PoolIndex& pool) {
+        std::vector<u64> generations;
+        CHECK_FALSE(pool.VisitTextureWriters(reader, [&](const Nvn::Storage& source) {
+            generations.push_back(source.gpu_write_gen);
+            return false;
+        }));
+        std::ranges::sort(generations);
+        return generations;
+    };
+    const auto check = [&](std::vector<u64> generations) {
+        CHECK(find(stock) == generations);
+        CHECK(find(indexed) == generations);
+        CHECK(indexed.VisitTextureWriters(reader, [](const Nvn::Storage&) { return true; }) ==
+              !generations.empty());
+    };
+    check({3, 9});
+    reader.sync_gen = 3;
+    check({9});
+    equal.gpu_write_gen = 0; // remap invalidation; the same identity can write again
+    check({});
+    write(equal, 10);
+    check({10});
+    for (auto* pool : {&stock, &indexed}) {
+        pool->RemoveTextureWriter(equal);
+        const auto [first, last] = pool->spans.equal_range(equal.pool_offset);
+        for (auto it = first; it != last; ++it) {
+            if (it->second == &equal) {
+                pool->spans.erase(it);
+                break;
+            }
+        }
+    }
+    check({});
+
+    // Too many large writers drops the side index and preserves the stock scan.
+    for (std::size_t i = 0; i < 17; ++i) {
+        Nvn::Storage& extra = storages[100 + i];
+        extra.layout.size = 4_MiB;
+        write(extra, 11 + i);
+    }
+    CHECK_FALSE(indexed.TextureWriterIndexEligible());
+    reader.sync_gen = 0;
+    check({3});
+}
+
 TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batches "
           "TransferOverlapBytes",
           "[nvn][memory][alias]") {
@@ -3532,6 +3612,14 @@ TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batc
     }
     constexpr u64 POOL_VA = 0x3000'0000;
     constexpr u64 TEX_POOL_VA = 0x4000'0000;
+
+    const auto add_lazy_residents = [&](Nvn::Context& context) {
+        for (u32 i = 0; i < 64; ++i) {
+            context.CreateTexture(MakeTexture(100 + i, 2, 256_KiB + i * 4_KiB,
+                                              NVN_FORMAT_RGBA8, 8, 8));
+        }
+        context.CreateTexture(MakeTexture(200, 2, 512_KiB, NVN_FORMAT_RGBA8, 256, 256));
+    };
 
     SECTION("identical-layout dead writer is pruned before byte-alias transfer") {
         FakeMemory memory;
@@ -3554,11 +3642,17 @@ TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batc
         dst.stride = 64 * 4;
         context.CreateTexture(dst);
 
+        // Warm the first writer before adding enough lazy residents to build the side index.
+        u64 seq = 0;
+        std::vector<u64> first_write;
+        Push(first_write, VC::Op::ClearTexture,
+             ClearColor(10, 64, 64, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+        Run(context, seq, std::move(first_write));
+        add_lazy_residents(context);
+
         std::vector<u64> list;
-        Push(list, VC::Op::ClearTexture, ClearColor(10, 64, 64, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
         Push(list, VC::Op::ClearTexture, ClearColor(11, 64, 64, 0.0f, 1.0f, 0.0f, 1.0f), 0xF);
         Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(POOL_VA, 12, 64, 64));
-        u64 seq = 0;
         Run(context, seq, std::move(list));
 
         const Nvn::ContextStats stats = context.Stats();
@@ -3603,6 +3697,7 @@ TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batc
         context.CreateTexture(src1);
         context.CreateTexture(MakeTexture(11, 2, band_bytes * 2, NVN_FORMAT_RGBA8, 64, 8));
         context.CreateTexture(dst);
+        add_lazy_residents(context);
 
         std::vector<u64> list;
         Push(list, VC::Op::ClearTexture, ClearColor(12, 64, dst_height, 0.0f, 0.0f, 1.0f, 1.0f),

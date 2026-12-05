@@ -456,10 +456,11 @@ struct AtomicStats {
 };
 
 struct Recorder::Impl {
-    Impl(GuestMemory& memory_, Sink& sink_);
+    Impl(GuestMemory& memory_, Sink& sink_, u64 replay_pilot_context_);
 
     GuestMemory& memory;
     Sink& sink;
+    const u64 replay_pilot_context;
     AtomicStats stats;
 
     Slab<DeviceObject> devices{ObjectKind::Device};

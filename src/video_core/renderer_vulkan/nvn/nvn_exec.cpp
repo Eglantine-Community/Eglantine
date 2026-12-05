@@ -22,6 +22,7 @@
 #include "common/diag_request.h"
 #include "common/frame_capture_list.h"
 #include "common/frame_stats.h"
+#include "common/replay_pilot.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -233,6 +234,9 @@ public:
     Recorder(Context::Impl& impl_, u32 queue_index_, InFlight& flight_, bool present = false)
         : impl{impl_}, queue_index{queue_index_}, flight{flight_},
           queue{impl_.GetQueue(queue_index_)}, draw{impl_.GetDrawContext(queue_index_)} {
+        if (impl.replay_pilot_context != 0) {
+            flight.pilot_queue = queue_index;
+        }
         if (impl.gpu_profiler && !flight.gpu_prof) {
             flight.gpu_prof = impl.gpu_profiler->NewFlight(present);
             if (flight.gpu_prof) {
@@ -2622,9 +2626,15 @@ void Recorder::NoteGpuWrite(Storage& s) {
         impl.NoteBindlessStorageChanged(s);
     }
     s.watch_valid = false;
+    const bool first_write = s.gpu_write_gen == 0;
     s.gpu_write_gen = s.sync_gen = ++impl.write_clock;
     if (const auto it = impl.storage_index.find(s.pool_serial); it != impl.storage_index.end()) {
         s.pool_gen_seen = ++it->second.write_gen;
+        // Cached storage is registered in spans. A retained image can still receive writes
+        // after its original span has been evicted and must not re-enter the writer index.
+        if (first_write && s.cached) {
+            it->second.AddTextureWriter(s);
+        }
     }
     if (s.scaled) {
         s.scale_state = Rescale::AfterNativeWrite();
@@ -4666,16 +4676,10 @@ void Recorder::ResolveOverlaps(Storage& s) {
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
-    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
-         ++it) {
-        Storage* const other = it->second;
-        if (other == &s || (!other->image && !Rescale::NativeIsStale(other->scale_state)) ||
-            other->gpu_write_gen <= s.sync_gen || it->first + other->layout.size <= begin) {
-            continue;
-        }
-        sources.push_back(other);
-    }
+    (void)index.VisitTextureWriters(s, [&](Storage& other) {
+        sources.push_back(&other);
+        return false;
+    });
     std::sort(sources.begin(), sources.end(), [](const Storage* a, const Storage* b) {
         return a->gpu_write_gen < b->gpu_write_gen;
     });
@@ -8277,6 +8281,11 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     WriteReadbacks();
     EndSegment();
     draw.EndSubmission();
+    if (impl.replay_pilot_context != 0) {
+        Common::ReplayPilot::RecordEvent(
+            Common::ReplayPilot::Event::RecordTerminal, impl.replay_pilot_context, flight.seq,
+            segments.back().signal_value, Common::ReplayPilot::Clock::now(), queue_index);
+    }
     SubmitSegments(binary_signals);
     finished = true;
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
@@ -8417,6 +8426,7 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
             .pSignalSemaphores = info.signals.data(),
         };
     }
+    Common::ReplayPilot::Clock::time_point accepted{};
     {
         const auto submit_begin = std::chrono::steady_clock::now();
         const Common::FrameStats::Scope submit_stall{Common::FrameStats::Cause::QueueSubmit};
@@ -8429,6 +8439,9 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
                                     ? VK_ERROR_DEVICE_LOST
                                     : rejected ? VK_ERROR_OUT_OF_HOST_MEMORY
                                                : impl.queue.Submit(submits);
+        if (impl.replay_pilot_context != 0 && result == VK_SUCCESS) {
+            accepted = Common::ReplayPilot::Clock::now();
+        }
         if (result == VK_SUCCESS && count != 0) {
             flight.gpu_submitted_semaphore = *queue.timeline;
             flight.gpu_submitted_value =
@@ -8466,6 +8479,12 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
     }
     bool any_gpu_work = false;
     for (size_t k = 0; k < count; ++k) {
+        if (impl.replay_pilot_context != 0) {
+            Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::QueueAccepted,
+                                             impl.replay_pilot_context, flight.seq,
+                                             segments[first + k].signal_value, accepted,
+                                             queue_index);
+        }
         any_gpu_work |= segments[first + k].has_gpu_work;
     }
     if (any_gpu_work) {
@@ -8669,6 +8688,11 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
                 }
             }
             impl.replay_stage.store("submission: record", std::memory_order_relaxed);
+            if (impl.replay_pilot_context != 0) {
+                Common::ReplayPilot::RecordEvent(
+                    Common::ReplayPilot::Event::RecordBegin, impl.replay_pilot_context,
+                    submission.seq, 0, Common::ReplayPilot::Clock::now(), submission.queue);
+            }
             if (Debug::Timeline()) {
                 Debug::TimelineEvent("rec_begin", submission.seq,
                                      fmt::format("q={}", submission.queue));
@@ -8825,6 +8849,7 @@ void Context::Impl::FlushSubmitBatch() {
                 });
                 first = last + 1;
             }
+            Common::ReplayPilot::Clock::time_point accepted{};
             {
                 const Common::FrameStats::Scope submit_stall{
                     Common::FrameStats::Cause::QueueSubmit};
@@ -8839,6 +8864,9 @@ void Context::Impl::FlushSubmitBatch() {
                                             ? VK_ERROR_DEVICE_LOST
                                             : rejected ? VK_ERROR_OUT_OF_HOST_MEMORY
                                                        : queue.Submit(submits);
+                if (replay_pilot_context != 0 && result == VK_SUCCESS) {
+                    accepted = Common::ReplayPilot::Clock::now();
+                }
                 if (result == VK_ERROR_DEVICE_LOST) {
                     NoteDeviceLost("queue submit");
                 } else if (result != VK_SUCCESS) {
@@ -8860,6 +8888,12 @@ void Context::Impl::FlushSubmitBatch() {
             u64 max_gpu_seq = 0;
             for (const SubmitBatch::Entry& entry : entries) {
                 if (entry.flight) {
+                    if (replay_pilot_context != 0) {
+                        Common::ReplayPilot::RecordEvent(
+                            Common::ReplayPilot::Event::QueueAccepted, replay_pilot_context,
+                            entry.flight_seq, entry.queue_signal_value, accepted,
+                            entry.flight->pilot_queue);
+                    }
                     entry.flight->gpu_submitted_semaphore = entry.queue_timeline;
                     entry.flight->gpu_submitted_value =
                         (std::max)(entry.flight->gpu_submitted_value, entry.queue_signal_value);
@@ -8900,6 +8934,20 @@ void Context::Impl::FlushSubmitBatch() {
         throw;
     }
     if (!marks.empty()) {
+        struct PilotMark {
+            u64 sequence;
+            u64 value;
+            u32 queue_index;
+        };
+        std::vector<PilotMark> pilot_marks;
+        if (replay_pilot_context != 0) {
+            try {
+                pilot_marks.reserve(marks.size());
+            } catch (...) {
+                // Losing a diagnostic row must not skip terminal publication.
+            }
+        }
+        Common::ReplayPilot::Clock::time_point published{};
         {
             std::scoped_lock lock{state_mutex};
             for (const SubmitBatch::Mark& mark : marks) {
@@ -8908,10 +8956,22 @@ void Context::Impl::FlushSubmitBatch() {
                     mark.flight->value = mark.value;
                     mark.flight->execution_succeeded = true;
                     mark.flight->submitted = true;
+                    if (pilot_marks.size() < pilot_marks.capacity()) {
+                        pilot_marks.push_back({mark.flight->seq, mark.value,
+                                               mark.flight->pilot_queue});
+                    }
                 }
+            }
+            if (!pilot_marks.empty()) {
+                published = Common::ReplayPilot::Clock::now();
             }
         }
         complete_cv.notify_all();
+        for (const auto& mark : pilot_marks) {
+            Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::TerminalSubmitted,
+                                             replay_pilot_context, mark.sequence, mark.value,
+                                             published, mark.queue_index);
+        }
     }
 }
 
@@ -9044,6 +9104,11 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
         }
         if (Debug::Timeline()) {
             Debug::TimelineEvent("pres_acquired", request.seq);
+        }
+        if (replay_pilot_context != 0) {
+            Common::ReplayPilot::RecordEvent(
+                Common::ReplayPilot::Event::RecordBegin, replay_pilot_context, request.seq, 0,
+                Common::ReplayPilot::Clock::now(), request.queue);
         }
         Recorder recorder(*this, request.queue, flight, true);
         recorder.gpu_capture_png = std::move(gpu_capture_png);

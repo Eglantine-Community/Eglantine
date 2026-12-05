@@ -96,7 +96,7 @@ u64 MergeChangedWords(std::span<u8> guest, std::span<const u8> snapshot,
 bool BatchWriteBackRequested() {
     static const bool requested = [] {
         const char* value = std::getenv("EDEN_NX2_NVN_BATCH_WRITEBACK");
-        return value && std::strcmp(value, "1") == 0;
+        return value == nullptr || std::strcmp(value, "0") != 0;
     }();
     return requested;
 }

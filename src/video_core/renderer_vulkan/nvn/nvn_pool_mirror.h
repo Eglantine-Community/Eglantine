@@ -127,6 +127,7 @@ public:
     /// offsets, page aligned; a run at the pool's end stops at the pool size) and marks them valid.
     void TakeInvalid(u64 offset, u64 length, std::vector<std::pair<u64, u64>>& out);
     [[nodiscard]] u64 ValidPages() const;
+    [[nodiscard]] u64 ValidPages(u64 offset, u64 length) const;
 
 private:
     /// Pages [first, last] the range touches; false when it is empty or outside the pool.
@@ -158,6 +159,12 @@ struct MirrorMonitor {
     std::atomic<u64> copy_in_runs{};
 };
 
+enum class PoolMirrorRole {
+    Storage,
+    Uniform,
+    VertexIndex,
+};
+
 /// The device-local copy of an imported pool (whole pool, same offsets) that storage bindings and
 /// indirect arguments read and write instead of the guest memory over PCIe.
 struct PoolMirror {
@@ -172,6 +179,11 @@ struct PoolMirror {
     /// raw-writing draw makes all its pages stale instead (Impl::MirrorInvalidateReadOnly). A
     /// written storage range promotes it (Impl::VramMirror).
     bool storage{true};
+    /// Vertex/index-only protection state. Clear bits correspond to disarmed pages held invalid
+    /// until a copy selects them. Set bits include pages that were never disarmed by this mode.
+    std::unique_ptr<MirrorPages> demand_rearm;
+    /// Diagnostic-only set of pages collected since their last scheduled copy.
+    std::unique_ptr<MirrorPages> collected_since_copy;
     /// This mirror is in the current raw-store alias table: read-only mirrors are kept current,
     /// and storage mirrors also write to imported guest memory. False if excluded from the table.
     bool written_through{false};

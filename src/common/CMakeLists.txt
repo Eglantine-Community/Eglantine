@@ -149,6 +149,8 @@ add_library(
     vtx_hle_settings.h
     frame_stats.cpp
     frame_stats.h
+    replay_pilot.cpp
+    replay_pilot.h
     diag_request.cpp
     diag_request.h
     diag_image.cpp

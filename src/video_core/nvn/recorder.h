@@ -119,7 +119,7 @@ struct ShaderStageInput {
 /// serialized by one mutex; the completion callback never takes it.
 class Recorder {
 public:
-    Recorder(GuestMemory& memory, Sink& sink);
+    Recorder(GuestMemory& memory, Sink& sink, u64 replay_pilot_context = 0);
     ~Recorder();
     Recorder(const Recorder&) = delete;
     Recorder& operator=(const Recorder&) = delete;

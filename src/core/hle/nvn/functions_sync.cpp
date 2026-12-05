@@ -10,6 +10,7 @@
 #include "common/boot_counter.h"
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "common/replay_pilot.h"
 #include "core/core.h"
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
@@ -90,8 +91,13 @@ void nvnSyncWait(Call& c) {
         Runtime::TimelineNote("guest_wait_begin", fence,
                               fmt::format("completed={}", rec.CompletedSeq()));
     }
-    {
-        signaled = c.WaitForCompletion(fence, wait);
+    const u64 pilot_context = c.runtime.ReplayPilotContext();
+    const auto pilot_begin = pilot_context != 0 ? Common::ReplayPilot::Clock::now()
+                                                : Common::ReplayPilot::Clock::time_point{};
+    signaled = c.WaitForCompletion(fence, wait);
+    if (pilot_context != 0) {
+        Common::ReplayPilot::RecordGuestWait(pilot_context, fence, pilot_begin,
+                                             Common::ReplayPilot::Clock::now(), signaled);
     }
     if (timeline) {
         Runtime::TimelineNote("guest_wait_end", fence);

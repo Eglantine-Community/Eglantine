@@ -130,17 +130,20 @@ public:
         }
     }
     void TakeWritten(u64 id, u64 va, u64 size, std::vector<std::pair<u64, u64>>& runs) override {
-        Tracker& t = trackers.at(id - 1);
-        for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
-            if (t.dirty.erase(page) == 0) {
-                continue;
-            }
-            if (!runs.empty() && runs.back().second == page << 12) {
-                runs.back().second += 0x1000;
-            } else {
-                runs.emplace_back(page << 12, (page + 1) << 12);
-            }
-        }
+        CollectWritten(id, va, size, runs, false);
+    }
+    bool SupportsDisarmWritten() const override {
+        return supports_disarm;
+    }
+    void DisarmWritten(u64 id, u64 va, u64 size,
+                       std::vector<std::pair<u64, u64>>& runs) override {
+        CollectWritten(id, va, size, runs, supports_disarm);
+    }
+    u64 LatestTracker() const {
+        return trackers.size();
+    }
+    bool IsArmed(u64 id, u64 va) const {
+        return trackers.at(id - 1).armed.contains(va >> 12);
     }
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
         return trackers.at(id - 1).epoch;
@@ -166,8 +169,26 @@ public:
         }
     }
     bool tracking{true};
+    bool supports_disarm{};
 
 private:
+    void CollectWritten(u64 id, u64 va, u64 size, std::vector<std::pair<u64, u64>>& runs,
+                        bool disarm) {
+        Tracker& t = trackers.at(id - 1);
+        for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
+            if (t.dirty.erase(page) == 0) {
+                continue;
+            }
+            if (disarm) {
+                t.armed.erase(page);
+            }
+            if (!runs.empty() && runs.back().second == page << 12) {
+                runs.back().second += 0x1000;
+            } else {
+                runs.emplace_back(page << 12, (page + 1) << 12);
+            }
+        }
+    }
     struct Tracker {
         std::set<u64> armed;
         std::set<u64> dirty;
@@ -4041,13 +4062,14 @@ struct VertexMirrorRig {
     VertexMirrorRig(HeadlessVulkan& vulkan, bool vtx_mirror, bool ubo_mirror, u32 vtxcov = 0,
                     std::optional<u64> storage_vram_max_bytes = std::nullopt,
                     u32 vertex_pool_flags = static_cast<u32>(POOL_CPU_CACHED),
-                    bool early_submit = true)
+                    bool early_submit = true, std::optional<bool> mirror_demand_rearm = std::nullopt)
         : context(*vulkan.device, vulkan.submit_mutex, nullptr,
                   {.early_submit = early_submit,
                    .pool_mirror = 1,
                    .try_storage_vram_max_bytes = storage_vram_max_bytes,
                    .vtx_mirror = vtx_mirror,
                    .ubo_mirror = ubo_mirror,
+                   .mirror_demand_rearm = mirror_demand_rearm,
                    .vtxcov = vtxcov,
                    .vtxcov_diag = true}) {
         report = memory.Add(POOL_VA, 64_KiB);
@@ -4393,6 +4415,71 @@ TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that 
         REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
         REQUIRE(rig.context.Stats().ops_failed == 0);
     }
+}
+
+TEST_CASE("NVN vertex mirror: demand rearming preserves late reads and restores mixed tracking",
+          "[nvn][compute][mirror][mirror-rearm]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const int configuration = GENERATE(0, 1, 2);
+    const bool enabled = configuration != 0;
+    const bool supported = configuration != 2;
+    CAPTURE(enabled, supported);
+    VertexMirrorRig rig(*vulkan, true, true, 0, std::nullopt, POOL_CPU_CACHED, false, enabled);
+    rig.memory.supports_disarm = supported;
+    constexpr u64 HOT = 0;
+    constexpr u64 COLD = 2 * 4096;
+    rig.SetVertex(HOT / sizeof(u32), F32_ONE_64TH);
+    rig.SetVertex(COLD / sizeof(u32), F32_ONE_64TH);
+    const auto hot = [](std::vector<u64>& list) { VertexMirrorRig::BindVertices(list); };
+    const auto cold = [](std::vector<u64>& list) {
+        VertexMirrorRig::BindVertices(list);
+        VertexMirrorRig::BindVertexBuffer(list, COLD);
+    };
+    if (!rig.WarmUp(PROGRAM_ATTRIBUTE, 1, 1, 1, hot)) {
+        SKIP("pool mirrors are unavailable on this device (no host import / write tracking)");
+    }
+    const u64 tracker = rig.memory.LatestTracker();
+    const u64 cold_address = VERTEX_POOL_VA + COLD;
+    const u64 independent = rig.memory.Track(cold_address, 4096);
+    rig.memory.Arm(independent, cold_address, 4096);
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 1, 1, cold) == 1);
+    REQUIRE(rig.memory.IsArmed(tracker, cold_address));
+
+    // Collect the dirty cold page while drawing hot data. A later store must be visible even
+    // without a new dirty notification, and only the late draw copies the cold page again.
+    rig.CpuSetVertex(COLD, F32_ONE_64TH);
+    const u64 copy_bytes = rig.context.Stats().vram_copy_in_bytes;
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 1, 1, hot) == 1);
+    CHECK(rig.context.Stats().vram_copy_in_bytes == copy_bytes);
+    CHECK(rig.memory.IsArmed(tracker, cold_address) == !(enabled && supported));
+    CHECK(rig.memory.IsArmed(independent, cold_address));
+    CHECK(rig.memory.AnyWritten(independent, cold_address, 4096));
+    rig.CpuSetVertex(COLD, F32_FIVE);
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 1, 1, cold) == 0);
+    CHECK(rig.context.Stats().vram_copy_in_bytes == copy_bytes + 4096);
+    CHECK(rig.memory.IsArmed(tracker, cold_address));
+
+    // First uniform use of the same pool must restore tracking of a disarmed page outside the
+    // uniform's range. Subsequent vertex draws use stock collection for this mixed pool.
+    rig.CpuSetVertex(COLD, F32_ONE_64TH);
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 1, 1, hot) == 1);
+    CHECK(rig.memory.IsArmed(tracker, cold_address) == !(enabled && supported));
+    REQUIRE(rig.Draw(PROGRAM_UNIFORM, 1, 1, [](std::vector<u64>& list) {
+        VertexMirrorRig::BindUniform(list, HOT, 256);
+    }) == 1);
+    CHECK(rig.memory.IsArmed(tracker, cold_address));
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 1, 1, cold) == 1);
+    rig.CpuSetVertex(COLD, F32_FIVE);
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 1, 1, hot) == 1);
+    CHECK(rig.memory.IsArmed(tracker, cold_address));
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 1, 1, cold) == 0);
+    CHECK(rig.memory.AnyWritten(independent, cold_address, 4096));
+    rig.memory.Untrack(independent);
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    REQUIRE(rig.context.Stats().ops_unsupported == 0);
 }
 
 TEST_CASE("NVN vertex mirror: a raw global store makes the read-only mirror stale",
@@ -6115,7 +6202,7 @@ TEST_CASE("NVN draw: cold pipeline burst preserves pixels after intervening clea
         SKIP("no fast graphics pipeline library support");
     }
     const char* scanner_option = std::getenv("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
-    const bool scanner = scanner_option && std::string_view{scanner_option} == "1";
+    const bool scanner = scanner_option == nullptr || std::string_view{scanner_option} != "0";
     const char* stream_option = std::getenv("HLA64_TEST_TEXTURE_STREAM");
     const char* mixed_option = std::getenv("MKW_TEST_MIXED");
     const bool mixed = mixed_option && std::string_view{mixed_option} == "1";
@@ -6708,7 +6795,7 @@ TEST_CASE("NVN warm indirect workloads from MKW throughput phases",
         const auto batched = StatRow(context, "write-back batched ranges");
         const auto dispatches = StatRow(context, "write-back batch dispatches");
         const char* enabled = std::getenv("EDEN_NX2_NVN_BATCH_WRITEBACK");
-        if (enabled && std::string_view{enabled} == "1") {
+        if (enabled == nullptr || std::string_view{enabled} != "0") {
             REQUIRE(batched == stats.vram_write_ranges);
             REQUIRE(dispatches == (startup_frames + timed_frames) * submissions_per_frame);
         } else {

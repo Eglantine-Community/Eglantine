@@ -11,6 +11,7 @@
 #include "common/boot_counter.h"
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
+#include "common/replay_pilot.h"
 #include "common/game_presets.h"
 #include "common/hdr.h"
 #include "common/logging.h"
@@ -776,6 +777,9 @@ void nvnQueuePresentTexture(Call& c) {
             Common::FrameStats::Cause::GuestPace,
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(paced - entered).count()));
         Common::FrameStats::OnPresent(entered);
+        if (const u64 pilot_context = c.runtime.ReplayPilotContext(); pilot_context != 0) {
+            Common::ReplayPilot::OnPresent(pilot_context, entered);
+        }
         Common::DiagRequest::Poll(entered);
         Core::PerfStats& perf = c.system->GetPerfStats();
         perf.EndSystemFrame();

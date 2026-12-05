@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "common/replay_pilot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 
@@ -208,7 +210,46 @@ void Context::Impl::AttachStorageState(Pool& pool, PoolMirror& mirror) {
     }
 }
 
-PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
+void Context::Impl::ExcludeMirrorDemandRearm(Pool& pool) {
+    if (pool.mirror_demand_rearm_excluded) {
+        return;
+    }
+    pool.mirror_demand_rearm_excluded = true;
+    if (!pool.vram_mirror) {
+        return;
+    }
+    PoolMirror& mirror = *pool.vram_mirror;
+    mirror.collected_since_copy.reset();
+    if (!mirror.demand_rearm) {
+        return;
+    }
+    if (VC::GuestMemory* const memory = guest.load(std::memory_order_acquire)) {
+        thread_local std::vector<std::pair<u64, u64>> disarmed;
+        disarmed.clear();
+        mirror.demand_rearm->TakeInvalid(0, pool.size, disarmed);
+        for (const auto& [begin, end] : disarmed) {
+            // The copy is still invalid; only restore write tracking for this new role.
+            memory->Arm(mirror.track_id, pool.address + begin, end - begin);
+        }
+    }
+    mirror.demand_rearm.reset();
+}
+
+void Context::Impl::ExcludeRawMirrorDemandRearm() {
+    if (!mirror_demand_rearm_trial || mirror_demand_rearm_raw_used) {
+        return;
+    }
+    mirror_demand_rearm_raw_used = true;
+    for (Pool* const pool : vram_mirrored) {
+        ExcludeMirrorDemandRearm(*pool);
+    }
+}
+
+PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, PoolMirrorRole role) {
+    const bool storage = role == PoolMirrorRole::Storage;
+    if (mirror_demand_rearm_trial && role != PoolMirrorRole::VertexIndex) {
+        ExcludeMirrorDemandRearm(pool);
+    }
     // EDEN_NX2_TRY_VTXCOV_BIGPOOL: a read-only mirror of a pool over the TRY_STORAGE_VRAM limit
     // stays read-only, and the pool gets no storage mirror (the limit bounds what raw-global
     // dispatches copy in and snapshot); its storage ranges stay in guest memory, whose writes
@@ -299,6 +340,17 @@ PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
         AttachStorageState(pool, *mirror);
     } else {
         mirror->storage = false;
+        if (mirror_demand_rearm_trial && role == PoolMirrorRole::VertexIndex &&
+            !pool.mirror_demand_rearm_excluded && !mirror_demand_rearm_raw_used &&
+            mirror->write_epoch && memory->SupportsDisarmWritten()) {
+            if (mirror_demand_rearm_enabled) {
+                mirror->demand_rearm = std::make_unique<MirrorPages>(pool.size);
+                mirror->demand_rearm->Set(0, pool.size);
+            }
+            if (Common::ReplayPilot::Enabled()) {
+                mirror->collected_since_copy = std::make_unique<MirrorPages>(pool.size);
+            }
+        }
     }
     pool.vram_mirror = std::move(mirror);
     vram_mirrored.push_back(&pool);
@@ -319,7 +371,7 @@ PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
 }
 
 VtxCov Context::Impl::ReadOnlyMirrorMiss(const Pool& pool) const {
-    // The rules of VramMirror(pool, true, false), in its order.
+    // The rules of VramMirror for a read-only vertex/index mirror, in its order.
     if (!vtx_mirror) {
         return VtxCov::FewDraws;
     }
@@ -370,13 +422,42 @@ void Context::Impl::MirrorCollectCpuWrites(Pool& pool, PoolMirror& mirror, u64 o
     // Pages the CPU wrote since they were copied in are copied again.
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
-    memory->TakeWritten(mirror.track_id, pool.address + offset, size, written);
+    using Clock = std::chrono::steady_clock;
+    using Common::ReplayPilot::Metric;
+    const bool profile = mirror.collected_since_copy != nullptr;
+    const auto started = profile ? Clock::now() : Clock::time_point{};
+    if (mirror.demand_rearm) {
+        memory->DisarmWritten(mirror.track_id, pool.address + offset, size, written);
+    } else {
+        memory->TakeWritten(mirror.track_id, pool.address + offset, size, written);
+    }
+    if (profile) {
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count();
+        Common::ReplayPilot::RecordMetric(Metric::MirrorCollect, static_cast<u64>(elapsed));
+        Common::ReplayPilot::RecordMetric(Metric::MirrorDirtyRuns, 0, written.size());
+    }
+    u64 unused_rearms = 0;
     for (const auto& [begin, end] : written) {
         const u64 first = (std::max)(begin, pool.address);
         if (end > first) {
-            mirror.pages.Invalidate(first - pool.address, end - first);
+            const u64 offset_in_pool = first - pool.address;
+            const u64 bytes = end - first;
+            mirror.pages.Invalidate(offset_in_pool, bytes);
+            if (mirror.demand_rearm) {
+                mirror.demand_rearm->Invalidate(offset_in_pool, bytes);
+            }
+            if (profile) {
+                if (!mirror.demand_rearm) {
+                    unused_rearms += mirror.collected_since_copy->ValidPages(offset_in_pool, bytes);
+                }
+                mirror.collected_since_copy->Set(offset_in_pool, bytes);
+            }
             mirror.wanted_dirty = true;
         }
+    }
+    if (unused_rearms != 0) {
+        Common::ReplayPilot::RecordMetric(Metric::MirrorUnusedRearms, 0, unused_rearms);
     }
     if (mirror.write_epoch) {
         mirror.epoch_clean = epoch; // read before the collect: a write in between shows as a change
@@ -432,12 +513,22 @@ void Context::Impl::MirrorTakeStaleWanted(Pool& pool, std::vector<std::pair<u64,
 
 void Context::Impl::MirrorArmRuns(Pool& pool, PoolMirror& mirror, VC::GuestMemory* memory,
                                   size_t first_new, const std::vector<std::pair<u64, u64>>& runs) {
+    if (mirror.collected_since_copy && first_new != runs.size()) {
+        Common::ReplayPilot::RecordMetric(Common::ReplayPilot::Metric::MirrorDemandRuns, 0,
+                                          runs.size() - first_new);
+    }
     for (size_t i = first_new; i < runs.size(); ++i) {
         const auto [begin, end] = runs[i];
         if (memory != nullptr) {
             // Tracked from now on: a CPU write after this point is seen at the next use. The copy
             // runs on the GPU later and reads the guest bytes as they are then (at least as new).
             memory->Arm(mirror.track_id, pool.address + begin, end - begin);
+            if (mirror.demand_rearm) {
+                mirror.demand_rearm->Set(begin, end - begin);
+            }
+        }
+        if (mirror.collected_since_copy) {
+            mirror.collected_since_copy->Invalidate(begin, end - begin);
         }
         stats.vram_copy_in_runs.fetch_add(1, std::memory_order_relaxed);
         if (mirror.monitor) {
@@ -514,6 +605,23 @@ u64 MirrorPages::ValidPages() const {
         count += static_cast<u64>(std::popcount(word));
     }
     return count;
+}
+
+u64 MirrorPages::ValidPages(u64 offset, u64 length) const {
+    u64 first = 0;
+    u64 last = 0;
+    if (!PageSpan(offset, length, first, last)) {
+        return 0;
+    }
+    u64 total = 0;
+    for (u64 page = first; page <= last;) {
+        const u64 bit = page % 64;
+        const u64 count = (std::min)(64 - bit, last - page + 1);
+        const u64 mask = (count == 64 ? ~u64{0} : ((u64{1} << count) - 1)) << bit;
+        total += static_cast<u64>(std::popcount(valid[page / 64] & mask));
+        page += count;
+    }
+    return total;
 }
 
 } // namespace Vulkan::Nvn

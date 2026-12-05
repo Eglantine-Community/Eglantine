@@ -1465,7 +1465,7 @@ TEST_CASE("NVN immutable submit lists survive guest handle overwrite",
     Fixture f;
     f.recorder.SetCommandListBatching(true);
     const char* const setting = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
-    const bool sharing = setting && std::string_view{setting} == "1";
+    const bool sharing = setting == nullptr || std::string_view{setting} != "0";
     constexpr u32 DRAWS = 2048;
     constexpr u32 REPEATS = 200;
     const auto record = [&](u64 offset, u32 first) {
@@ -1525,7 +1525,7 @@ TEST_CASE("NVN list sharing preserves completion actions and deferred reads",
     Fixture f;
     f.recorder.SetCommandListBatching(true);
     const char* const setting = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
-    const bool sharing = setting && std::string_view{setting} == "1";
+    const bool sharing = setting == nullptr || std::string_view{setting} != "0";
     constexpr u64 event_offset = 0x70000;
     REQUIRE(f.recorder.EventInitialize(Obj(10), Fixture::POOL, event_offset));
     f.memory.Put<u32>(STORAGE + event_offset, 1);
@@ -1566,7 +1566,7 @@ TEST_CASE("NVN list sharing preserves completion actions and deferred reads",
 
 TEST_CASE("NVN recorded words wait for the final replay alias", "[nvn][recorder][nvn-word-recycle]") {
     const char* const share_setting = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
-    const bool sharing = share_setting && std::string_view{share_setting} == "1";
+    const bool sharing = share_setting == nullptr || std::string_view{share_setting} != "0";
     const char* const recycle_setting = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
     const bool recycling = recycle_setting == nullptr || std::string_view{recycle_setting} != "0";
     std::optional<SubmittedList> late;

@@ -257,6 +257,7 @@ struct Config {
     /// VTX_MIRROR_COPY_BYTES per pass, instead of copying every range of every pass with 32+ draws
     /// (VertexStage) or reading it over PCIe (passes of fewer draws).
     bool try_vtx_mirror{true};
+    bool mirror_demand_rearm{};
     /// EDEN_NX2_TRY_VTXCOV_INPASS / _SHADERWRITES / _BOUND / _BIGPOOL: VtxCovSwitch bits
     /// (nvn_vtxcov.h), all on by default (Load sets VTXCOV_ALL); =0 turns one off and
     /// EDEN_NX2_TRY_VTXCOV=0 turns all four off. They act with TRY_VTX_MIRROR.
@@ -294,6 +295,7 @@ struct Config {
     bool upload_log{};
     /// EDEN_NX2_NVN_STORAGE_CENSUS=1 logs a detailed replay-side inventory every 900 presents.
     bool storage_census{};
+    bool texture_writer_index{};
     /// EDEN_NX2_NVN_ASTC_VERIFY=1: every storage decoded on the GPU is also decoded on the CPU,
     /// read back and compared (logs the mismatches; slow, one GPU wait per storage).
     bool astc_verify{};

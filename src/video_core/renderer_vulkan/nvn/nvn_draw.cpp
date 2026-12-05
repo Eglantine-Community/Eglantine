@@ -1742,7 +1742,7 @@ void DrawContext::StageVertexRanges(u32 opening_streams) {
             continue;
         }
         if (!pool->vram_mirror && impl.vtx_mirror) {
-            impl.VramMirror(*pool, true, false); // read-only; null when refused (stays as before)
+            impl.VramMirror(*pool, true, PoolMirrorRole::VertexIndex);
         }
         if (PoolMirror* const mirror = pool->vram_mirror.get()) {
             // The pool's VRAM mirror serves the range: only its stale pages are copied in, and
@@ -1962,7 +1962,7 @@ VtxCov DrawContext::VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, boo
     const u32 bind_switch = pass_shader_writes ? VTXCOV_SHADER_WRITES : VTXCOV_INPASS;
     if ((impl.vtxcov & bind_switch) != 0 && size <= VTXCOV_BIND_MAX_BYTES &&
         !pool.pending.load(std::memory_order_acquire)) {
-        PoolMirror* const mirror = impl.VramMirror(pool, true, false);
+        PoolMirror* const mirror = impl.VramMirror(pool, true, PoolMirrorRole::VertexIndex);
         if (mirror != nullptr) {
             // A read-only mirror does not hold what this draw's raw stores write.
             if (!mirror->storage && plan.raw_global_writes) {
@@ -2613,11 +2613,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
 }
 
 void DrawContext::PrefetchGraphicsAtListStart(std::span<const u64> list) {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
-        return value && std::string_view{value} == "1";
-    }();
-    if (!enabled || !impl.mario_kart_world || list.empty() || prefetch_budget_ns >= 2'000'000 ||
+    if (!impl.mario_kart_world || list.empty() || prefetch_budget_ns >= 2'000'000 ||
         !resources.Cache().PreparesGraphicsBatches()) {
         return;
     }

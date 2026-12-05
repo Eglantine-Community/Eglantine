@@ -56,16 +56,19 @@ They are separate from the emulated GPU's preset switches.
 
 | Variable | Effect |
 | --- | --- |
-| `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=1` | Bounded Mario Kart World list-entry lookahead for both whole Vulkan pipelines and graphics pipeline libraries. Uncertain requests fall back to exact compilation at the draw. |
+| `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=0` | Disables Mario Kart World's default bounded list-entry lookahead for whole Vulkan pipelines and graphics pipeline libraries. |
 | `EDEN_NX2_NVN_GPL_OPTIMIZE=1` | Restores live background whole-pipeline optimization for Mario Kart World on NVIDIA. This is useful for comparing driver contention and GPU throughput. |
-| `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=1` | Allows up to two extra seconds for the initial whole-pipeline loader before publishing its cache. |
-| `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=1` | Lets Mario Kart World submit one ready Vulkan batch during each present interval when the GPU has caught up and replay still has guest commands queued, even if CPU retirement is still busy. Compare on the same route, since the extra submit can also cost driver time. |
-| `EDEN_NX2_NVN_BATCH_WRITEBACK=1` | Batches eligible GPU write-backs to the same imported pool. Keeps the existing whole-word and guarded line semantics; other ranges use the normal path. Requires Vulkan buffer device addresses and push descriptors. Opt-in until tested on hardware. |
+| `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=0` | Bypasses the default wait of up to two seconds for the initial whole-pipeline loader before publishing its cache. |
+| `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=0` | Disables Mario Kart World's default ready-batch flush when the GPU has caught up and replay still has guest commands queued. |
+| `EDEN_NX2_NVN_BATCH_WRITEBACK=0` | Disables default batching for eligible GPU write-backs to the same imported pool. Batching requires Vulkan buffer device addresses and push descriptors. |
 | `EDEN_NX2_NVN_COMPACT_UBO_CAPTURE=0` | Restores the original uniform snapshot scan for an A/B. The default filters exact repeated bindings and reuses CPU page checks; it still takes the snapshot at submit time. |
-| `EDEN_NX2_NVN_SHARE_RECORDED_LISTS=1` | Shares large immutable leaf command lists with replay rather than copying them at each submit. Deferred arrays, syncs and nested lists still expand normally. Use the `shared_list_kib` status counter to check eligibility in a real run. |
+| `EDEN_NX2_NVN_SHARE_RECORDED_LISTS=0` | Disables default sharing of large immutable leaf command lists. Use the `shared_list_kib` status counter to check eligibility when sharing is active. |
 | `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables the default reuse of released word buffers whose capacity fits the next recording allocation. The recorder caches 64 KiB to 12 MiB per buffer and up to 16 MiB idle. Compare independently of immutable list sharing. |
-| `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=1` | Reuses bounded, exact graphics translation data when shader inputs match. New driver pipelines can still be needed. |
-| `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=1` | Reuses a bounded set of identical Vulkan shader modules, not finished Vulkan pipelines. |
+| `EDEN_NX2_NVN_TEXTURE_WRITER_INDEX=0` | Disables the default index of GPU-written textures for alias lookups in eligible dense pools. |
+| `EDEN_NX2_NVN_MIRROR_DEMAND_REARM=0` | Restores immediate write tracking for dirty pages in eligible read-only vertex and index mirrors. |
+| `EDEN_NX2_NVN_REPLAY_PILOT=<path>` | Writes replay experiment counters and fence timings to a writable CSV path. Use a separate diagnostic run to avoid counting instrumentation overhead in the gameplay A/B. |
+| `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=0` | Disables the renderer's default cache of exact non-GPL graphics translations. |
+| `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=0` | Disables default reuse of identical Vulkan graphics shader modules. |
 | `EDEN_NX2_HOST_TIMING_NATIVE_WAIT=1` | On supported Windows systems, use a blocking high-resolution host timer. If creation fails, retain the normal timing path. |
 
 The CPU ASTC decoder packs pairs of LDR endpoint channels while preserving the linear and sRGB
@@ -100,6 +103,12 @@ deadline. These switches do not turn average FPS into a frame pacing guarantee.
 For a useful comparison, use the same game version, save point, scene, emulator build, driver, resolution, and power mode. Let initial shader compilation finish, then repeat the same route or scene several times. Compare frame times and consistency, not just a brief FPS reading. Record the setting changed and whether the shader/pipeline caches were warm; avoid comparing a cold run against a warm one.
 
 Set `EDEN_NX2_FRAME_STATS=1` to log Switch 2 guest frame times and stall counters. Use a writable CSV path as the value to record each interval. On the Vulkan NVN path, `guest_present_depth` measures time spent enforcing the frames-in-flight limit, and `replay_gpu_wait` measures replay waiting for a submitted segment. Waits may overlap across threads, and `replay_gpu_wait` contributes to `replay_exec`.
+
+For the texture writer index and mirror rearming trials, compare each switch with the stock
+path on the same warmed route with the same cache and present mode. Use frame statistics for
+median, p95 and p99 timing and run the replay pilot CSV separately. The pilot can associate a
+guest wait with its submission sequence. Completion observed on the host includes polling or
+notification delay. GPU timestamps are needed to measure completion on the device itself.
 
 The Vulkan `PresentCadence` log reports `dt_over_50`, the exact count of host-present gaps above 50 ms in each logged window. `python tools/nx2/check_pacing.py cadence eden_log.txt` checks those windows. For developers, `python tools/nx2/run_paced.py <tests-executable> <baseline-pixels> <output-directory>` runs the 50 ms gate on a headless Vulkan render fixture. Generate the reference from a known-good build by setting `HLA64_TEST_IMAGE_OUTPUT` to a file path and running its tests executable with `[nvn-64-render]`. The fixture uses synthetic guest work and checks all rendered pixels against that reference. Add `--texture-streaming` to stream and sample ASTC textures in the same submissions as cold graphics pipelines. The CSV separates time before submission, submission time, and the wait for completion.
 

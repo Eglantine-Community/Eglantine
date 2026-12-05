@@ -22,6 +22,7 @@
 #include "common/assert.h"
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "common/replay_pilot.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -191,9 +192,10 @@ void RegisterDiagRequests() {
 
 Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                     std::unique_ptr<PresentTarget> present, ContextOptions options_,
-                    std::unique_ptr<PresentFrameGen> present_frame_gen_)
+                    std::unique_ptr<PresentFrameGen> present_frame_gen_, u64 replay_pilot_context_)
     : device{device_}, dld{device_.GetDispatchLoader()}, logical{*device_.GetLogical()},
       submit_mutex{submit_mutex_}, present_target{std::move(present)}, options{options_},
+      replay_pilot_context{replay_pilot_context_},
       present_frame_gen{std::move(present_frame_gen_)} {
     if (const char* directory = std::getenv("EDEN_NX2_FRAME_CAPTURE"); directory != nullptr) {
         capture_directory = directory;
@@ -237,6 +239,10 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     // The uniform mirrors are pool mirrors: they need the mode's machinery (and the write tracker).
     ubo_mirror = options.ubo_mirror.value_or(Debug::Get().try_ubo_mirror) && pool_mirror_mode != 0;
     vtx_mirror = options.vtx_mirror.value_or(Debug::Get().try_vtx_mirror) && pool_mirror_mode != 0;
+    mirror_demand_rearm_enabled =
+        options.mirror_demand_rearm.value_or(Debug::Get().mirror_demand_rearm);
+    mirror_demand_rearm_trial =
+        vtx_mirror && (mirror_demand_rearm_enabled || Common::ReplayPilot::Enabled());
     vtxcov = vtx_mirror ? options.vtxcov.value_or(Debug::Get().try_vtxcov) & VTXCOV_ALL : 0u;
     vtxcov_diag = options.vtxcov_diag.value_or(Debug::Get().vtxcov_diag);
     if (vtxcov != 0 || vtxcov_diag) {
@@ -777,6 +783,8 @@ Context::Impl::~Impl() {
 }
 
 void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight) {
+    const u64 pilot_seq = replay_pilot_context != 0 && flight ? flight->seq : 0;
+    Common::ReplayPilot::Clock::time_point enqueued{};
     {
         std::scoped_lock lock{state_mutex};
         if (stopping) {
@@ -787,14 +795,22 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
         }
         commands.push_back(std::move(command));
         commands_enqueued.fetch_add(1, std::memory_order_release);
+        if (pilot_seq != 0) {
+            enqueued = Common::ReplayPilot::Clock::now();
+        }
     }
     work_cv.notify_one();
+    if (pilot_seq != 0) {
+        Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::Enqueued, replay_pilot_context,
+                                         pilot_seq, 0, enqueued);
+    }
 }
 
 void Context::Impl::ReplayMain() {
     submit_batch.batching = true;
     const char* idle_batch_option = std::getenv("EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH");
-    const bool enable_idle_batch = idle_batch_option && std::string_view{idle_batch_option} == "1";
+    const bool enable_idle_batch =
+        idle_batch_option == nullptr || std::string_view{idle_batch_option} != "0";
     std::optional<u64> last_idle_flush_present;
     std::chrono::steady_clock::time_point next_idle_probe{};
     SCOPE_EXIT {
@@ -1055,6 +1071,9 @@ void Context::Impl::RetireCompleted() {
 
 void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 value,
                                   bool succeeded) {
+    const u64 seq = flight.seq;
+    const u32 queue_index = flight.pilot_queue;
+    Common::ReplayPilot::Clock::time_point published{};
     {
         std::scoped_lock lock{state_mutex};
         if (flight.submitted) {
@@ -1064,8 +1083,17 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
         flight.value = value;
         flight.execution_succeeded = succeeded;
         flight.submitted = true;
+        if (replay_pilot_context != 0) {
+            published = Common::ReplayPilot::Clock::now();
+        }
     }
     complete_cv.notify_all();
+    if (replay_pilot_context != 0) {
+        const auto event = succeeded ? Common::ReplayPilot::Event::TerminalSubmitted
+                                     : Common::ReplayPilot::Event::TerminalFailed;
+        Common::ReplayPilot::RecordEvent(event, replay_pilot_context, seq, value, published,
+                                         queue_index);
+    }
 }
 
 void Context::Impl::FailFlight(InFlight& flight) {
@@ -1480,6 +1508,12 @@ void Context::Impl::CompleteMain() {
                         : dld.vkWaitSemaphores(logical, &wait_info, 20'000'000);
                 if (result == VK_SUCCESS) {
                     gpu_complete = true;
+                    if (replay_pilot_context != 0) {
+                        Common::ReplayPilot::RecordEvent(
+                            Common::ReplayPilot::Event::GpuObserved, replay_pilot_context,
+                            flight->seq, value, Common::ReplayPilot::Clock::now(),
+                            flight->pilot_queue);
+                    }
                     break;
                 }
                 if (result == VK_ERROR_DEVICE_LOST) {
@@ -1745,14 +1779,18 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
               .shader_notify = &shader_notify,
               .load_progress = &load_progress,
               .on_queue_submit = std::move(on_queue_submit)},
-          std::make_unique<PresentFrameGen>())} {
-}
+          std::make_unique<PresentFrameGen>(),
+          Common::ReplayPilot::RegisterContext(static_cast<VC::Sink*>(this)))} {}
 
 Context::Context(const Device& device, std::mutex& submit_mutex,
                  std::unique_ptr<PresentTarget> present, ContextOptions options)
-    : impl{std::make_unique<Impl>(device, submit_mutex, std::move(present), options)} {}
+    : impl{std::make_unique<Impl>(
+          device, submit_mutex, std::move(present), options, nullptr,
+          Common::ReplayPilot::RegisterContext(static_cast<VC::Sink*>(this)))} {}
 
-Context::~Context() = default;
+Context::~Context() {
+    Common::ReplayPilot::UnregisterContext(static_cast<VC::Sink*>(this));
+}
 
 void Context::CreatePool(const VC::PoolDesc& desc) {
     impl->Enqueue(CmdCreatePool{desc}, nullptr);

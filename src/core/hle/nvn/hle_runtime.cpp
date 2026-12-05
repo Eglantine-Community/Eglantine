@@ -19,6 +19,7 @@
 
 #include "common/boot_counter.h"
 #include "common/frame_stats.h"
+#include "common/replay_pilot.h"
 #include "common/game_presets.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
@@ -315,7 +316,8 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     kernel = kernel_;
     memory = std::move(guest_memory);
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
-    recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
+    replay_pilot_context = Common::ReplayPilot::FindContext(&target);
+    recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate, replay_pilot_context);
     recorder->SetCompletionObserver([this](u64 seq) { WakeWaiters(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
@@ -479,6 +481,7 @@ void Runtime::Release() {
     gate.reset();
     memory.reset();
     kernel = nullptr;
+    replay_pilot_context = 0;
     ClearPoolTable();
     ClearTextureBindings();
 }

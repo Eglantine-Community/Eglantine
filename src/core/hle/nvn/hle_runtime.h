@@ -61,6 +61,9 @@ public:
     /// `[nvn] tl <us> <event> <seq> [detail]` with the replay timeline's time base (steady-clock
     /// microseconds since its epoch), so `rundiag.py timeline` reads both.
     static void TimelineNote(const char* event, u64 seq, std::string_view detail = {});
+    [[nodiscard]] u64 ReplayPilotContext() const {
+        return replay_pilot_context;
+    }
 
     /// Production entry from the bridge: creates the Recorder on first use and runs `handler`.
     /// `observer`: the registers are left alone when the HLE cannot run (the original function
@@ -197,6 +200,7 @@ private:
     std::unique_ptr<VideoCommon::Nvn::SinkGate> gate;
     std::unique_ptr<VideoCommon::Nvn::Recorder> recorder;
     Kernel::KernelCore* kernel{};
+    u64 replay_pilot_context{};
     WaitHook wait_hook;
     std::jthread heartbeat;
     void HeartbeatLoop(std::stop_token token);

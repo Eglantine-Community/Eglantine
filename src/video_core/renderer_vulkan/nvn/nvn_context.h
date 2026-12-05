@@ -140,6 +140,8 @@ struct ContextOptions {
     /// mirrors for vertex, index and uniform ranges; they also need `pool_mirror` != 0).
     std::optional<bool> vtx_mirror{};
     std::optional<bool> ubo_mirror{};
+    /// Test override for EDEN_NX2_NVN_MIRROR_DEMAND_REARM.
+    std::optional<bool> mirror_demand_rearm{};
     /// Test overrides for EDEN_NX2_TRY_VTXCOV_* (VtxCovSwitch bits, nvn_vtxcov.h; they need
     /// `vtx_mirror`) and EDEN_NX2_NVN_VTXCOV_DIAG.
     std::optional<u32> vtxcov{};

@@ -576,6 +576,28 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     s.force_upload = true; // makes the upload treat it as a later one
 }
 
+void Context::Impl::PoolIndex::MaybeCreateTextureWriterIndex() {
+    if (writer_index || !TextureWriterIndexEligible()) {
+        return;
+    }
+    writer_index = std::make_unique<TextureWriterIndex<Storage>>();
+    for (const auto& entry : spans) {
+        if (entry.second->gpu_write_gen != 0) {
+            AddTextureWriter(*entry.second);
+            if (writer_index_disabled) {
+                break;
+            }
+        }
+    }
+}
+
+void Context::Impl::PoolIndex::AddTextureWriter(Storage& storage) {
+    if (writer_index && !writer_index->Add(storage.pool_offset, storage.layout.size, storage)) {
+        writer_index.reset();
+        writer_index_disabled = true;
+    }
+}
+
 bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 seq,
                                          bool scaled_ok) {
     if (!will_overwrite && !s.sparse && s.image && s.contents_valid && !s.force_upload &&
@@ -628,17 +650,8 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     if (s.pool_gen_seen == index.write_gen) {
         return false;
     }
-    const u64 begin = s.pool_offset;
-    const u64 end = begin + s.layout.size;
-    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
-         ++it) {
-        const Storage& other = *it->second;
-        if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&
-            other.gpu_write_gen > s.sync_gen &&
-            it->first + other.layout.size > begin) {
-            return true;
-        }
+    if (index.VisitTextureWriters(s, [](const Storage&) { return true; })) {
+        return true;
     }
     // Nothing newer overlaps: what Recorder::ResolveOverlaps records when it finds no source, so
     // the next check skips the scan until another GPU write to the pool.
@@ -1963,6 +1976,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
             auto range = index->second.spans.equal_range(storage.pool_offset);
             for (auto s = range.first; s != range.second; ++s) {
                 if (s->second == &storage) {
+                    index->second.RemoveTextureWriter(storage);
                     index->second.spans.erase(s);
                     break;
                 }

@@ -207,9 +207,15 @@ DrawResources::DrawResources(Context::Impl& impl_) : impl{impl_}, clears{impl_.d
 }
 
 namespace {
-bool PipelineOptIn(const char* name) {
+bool PipelineOptionEnabled(const char* name) {
     const char* value = std::getenv(name);
-    return value && std::string_view{value} == "1";
+    return value == nullptr || std::string_view{value} != "0";
+}
+
+void SetPipelineReuseOptions(PipelineCacheOptions& options) {
+    options.reuse_graphics_modules = PipelineOptionEnabled("EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES");
+    options.whole_translation_cache_entries =
+        PipelineOptionEnabled("EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE") ? 128 : 0;
 }
 } // namespace
 
@@ -224,7 +230,7 @@ PipelineCache& DrawResources::Cache() {
         options.gpl_optimize_after_presents = 30;
         options.dedup_dynamic_state = true;
         options.sync_diet = Settings::values.nvn_sync_diet.GetValue();
-        options.reuse_graphics_modules = PipelineOptIn("EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES");
+        SetPipelineReuseOptions(options);
         options.shader_notify = impl.options.shader_notify;
         options.load_progress = impl.options.load_progress;
         // DeferDirectPoolBacking defers >= 16 MiB pools even with host import; keep miss reporting on
@@ -255,9 +261,10 @@ void DrawResources::OpenCache(u64 title_id) {
     options.gpl_optimize_after_presents = 30;
     options.dedup_dynamic_state = true;
     options.sync_diet = Settings::values.nvn_sync_diet.GetValue();
-    options.reuse_graphics_modules = PipelineOptIn("EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES");
-    options.prepare_graphics_batches = options.prefetch_graphics &&
-                                       PipelineOptIn("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
+    SetPipelineReuseOptions(options);
+    options.prepare_graphics_batches =
+        options.prefetch_graphics && title_id == Settings::MarioKartWorldProgramId &&
+        PipelineOptionEnabled("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
     options.shader_notify = impl.options.shader_notify;
     options.load_progress = impl.options.load_progress;
     // DeferDirectPoolBacking defers >= 16 MiB pools even with host import; keep miss reporting on
@@ -325,7 +332,7 @@ void DrawResources::OpenCache(u64 title_id) {
         }
     }
     const bool block_for_recipes = !options.directory.empty() && !options.graphics_pipeline_library &&
-                                 PipelineOptIn("EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES");
+                                 PipelineOptionEnabled("EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES");
     auto cache = std::make_unique<PipelineCache>(impl.device, std::move(options));
     if (block_for_recipes) {
         const auto before = std::chrono::steady_clock::now();

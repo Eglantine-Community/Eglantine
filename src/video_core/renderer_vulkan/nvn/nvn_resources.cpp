@@ -1333,6 +1333,9 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
     index.spans.emplace(begin, storage.get());
     index.max_size = (std::max)(index.max_size, layout.size);
     storage->cached = true;
+    if (Debug::Get().texture_writer_index) {
+        index.MaybeCreateTextureWriterIndex();
+    }
     storage_cache.emplace(key, storage);
     texture->storage = std::move(storage);
     stats.textures_created.fetch_add(1, std::memory_order_relaxed);
@@ -1503,6 +1506,7 @@ void Context::Impl::DestroyNow(u64 serial) {
 }
 
 const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
+    ExcludeRawMirrorDemandRearm();
     if (raw_table.generation == pool_generation.load(std::memory_order_acquire)) {
         return raw_table;
     }

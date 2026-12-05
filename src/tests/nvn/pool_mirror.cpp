@@ -101,6 +101,9 @@ TEST_CASE("NVN pool mirror pages: Set marks pages and TakeInvalidWithin takes on
     CHECK(wanted.Set(62 * PAGE, 4 * PAGE));     // pages 62..65
     CHECK(wanted.Set(200 * PAGE, 2 * PAGE));    // pages 200..201
     CHECK(wanted.Set(255 * PAGE + 4000, 5000)); // page 255, clamped at the pool end
+    CHECK(wanted.ValidPages(63 * PAGE + 100, 3 * PAGE) == 3);
+    CHECK(wanted.ValidPages(255 * PAGE + 100, 2 * PAGE) == 1);
+    CHECK(wanted.ValidPages(256 * PAGE, PAGE) == 0);
     CHECK_FALSE(wanted.Set(62 * PAGE, 4 * PAGE)); // already set: no bit changed
     CHECK_FALSE(wanted.Set(0, 0));
     pages.TakeInvalidWithin(wanted, runs);

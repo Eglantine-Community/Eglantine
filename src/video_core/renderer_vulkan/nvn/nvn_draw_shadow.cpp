@@ -383,7 +383,7 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
         PoolMirror* const mirror =
             impl.VramMirror(*use.pool, allow_create && (impl.pool_mirror_mode >= 2 || use.creates_mirror),
-                            !use.creates_mirror);
+                            use.creates_mirror ? PoolMirrorRole::Uniform : PoolMirrorRole::Storage);
         if (mirror == nullptr) {
             continue;
         }
@@ -972,6 +972,9 @@ void DrawContext::NoteExtraRead(const BufferRef& ref, u64 size) {
 void DrawContext::ResolveIndirectSource(BufferRef& ref, u64 size) {
     if (ref.pool == nullptr || ref.pool->backing != Pool::Backing::Imported) {
         return;
+    }
+    if (impl.mirror_demand_rearm_trial) {
+        impl.ExcludeMirrorDemandRearm(*ref.pool);
     }
     if (ref.pool->vram_mirror) {
         // GPU-driven arguments (a culling dispatch writes them) are read where they were written:

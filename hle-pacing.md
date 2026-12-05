@@ -5,7 +5,7 @@ The target is zero host-present intervals above 50 ms on a repeatable drive. The
 ## Changes
 
 - Reuse Vulkan graphics pipeline library parts across shader sets when their compiled modules, layouts, render-pass compatibility, and part state match. The disk warmup builds the parts and leaves executable linking to the first request that needs it. [NVN renderer design](src/video_core/renderer_vulkan/nvn/DESIGN.md)
-- Allow the opt-in bounded graphics lookahead to prepare exact requests on both the whole-pipeline and pipeline-library paths. Mario Kart World also prepares eligible compute pipelines when programs with no texture or image slots register. The dispatch uses the exact request and can take over queued speculative work. [Performance settings](docs/user/Performance.mdx)
+- Mario Kart World uses bounded graphics lookahead to prepare exact requests on both the whole-pipeline and pipeline-library paths. It also prepares eligible compute pipelines when programs with no texture or image slots register. The dispatch uses the exact request and can take over queued speculative work. [Performance settings](docs/user/Performance.mdx)
 - Keep fast-linked pipelines during play by default for Mario Kart World on NVIDIA. This avoids competing with mandatory builds for driver time. `EDEN_NX2_NVN_GPL_OPTIMIZE=1` restores optional background whole-pipeline builds for an A/B comparison. Cached recipes can still build whole pipelines at startup. [Performance settings](docs/user/Performance.mdx)
 - Count host-present gaps above 50 ms in `PresentCadence` and add opt-in guest present-depth and replay GPU wait columns to `EDEN_NX2_FRAME_STATS`. These wait counters can overlap across threads. [Frame statistics](docs/user/Performance.mdx#safe-benchmarking)
 - Recovered the local v19 recipe cache after the prior build changed its translation key. The offline migration checked full overlapping shader payloads and device, driver, and translation profile compatibility. It retained 1,236 graphics and 131 compute recipes under the new build key. The recovered recipes and gameplay captures stayed local.
@@ -65,7 +65,7 @@ The warm headless workload runs five submissions per frame, with 679 indirect dr
 
 - In the vertex staging A/B, 85 vertex-free passes skipped 765 inherited imported vertex ranges per frame. Median headless time fell from 0.862 to 0.766 ms. The pass readbacks matched in both arms.
 - For 275 write-back ranges covering 20.2 MiB, processing line-guard bitmaps by runs reduced median preparation time from 51.9 to 25.1 microseconds. Tests verified matching write-back bytes and guard behavior. Sorted uniform snapshot bindings also reuse overlapping GPU write-history lookups while preserving captured bytes.
-- `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=1` lets a ready batch submit when previous GPU work has completed and more replay commands are queued. A blocked-replay fixture verified earlier retirement with the correct copied bytes. It adds at most one submission per present and produced mixed steady-state timings, so it stays opt-in.
+- Mario Kart World can submit a ready batch when previous GPU work has completed and more replay commands are queued. A blocked-replay fixture verified earlier retirement with the correct copied bytes. The earlier steady-state fixture had mixed timings. Set `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=0` to compare against the normal submission path.
 
 All 252 focused cases passed. Five native A/B pairs had matching pixels and about 1.19 ms median for the simplified driving workload in both builds. The calibrated driving estimate stayed at 25.89 FPS. The candidate recorded two cold first-frame gaps above 50 ms in the mixed replay, with 25–30 ms of pipeline time in those frames. The published checkpoint reproduced the same two cold misses in the paired control. Later paired candidate runs had zero misses over 512 frames. The cold start variation prevents a universal 50 ms guarantee.
 
@@ -294,3 +294,32 @@ Consider detached texture preallocation only if a cold-course trace shows
 create and bind spikes with preparation lead. Consider recording later passes
 on one worker only if warm traces identify independent pass recording on the
 critical path. Keep the first submit serial in that experiment.
+
+## Replay alias and mirror follow-up
+
+The prior warm drive averaged 43.71 FPS over 1,311 frames. Its median was
+22.09 ms, p95 was 29.46 ms, and p99 was 35.28 ms, with no interval above
+50 ms. NVN list recording averaged 15.39 ms per present, including 11.30 ms
+of draw preparation. The new paths target that work.
+
+- Dense texture pools can search an exact index of GPU-written textures.
+  Across six headless RTX 5080 pairs, median completion improved by 1.83 ms
+  and p95 by 1.99 ms. The readbacks matched in every pair.
+- Eligible read-only vertex and index mirrors rearm dirty pages when replay
+  schedules a copy. The late-read Vulkan test reduced page-protection calls
+  from 41 to 22 across 20 draws and verified the returned samples after
+  the cold page was used again.
+- The optional replay CSV records eligibility and fence phases, including
+  terminal queue acceptance, host observation of GPU completion, and publication
+  of guest-visible results. [Capture settings](docs/user/Performance.mdx#safe-benchmarking)
+
+The focused Vulkan synchronization tests reported zero hazards. The broad suite
+with the texture and mirror changes enabled passed 853 cases and reproduced the
+base's seven failing cases and three skips. The later default-switch change was
+built without a new test run. It enables these replay paths and the earlier
+pipeline preparation, reuse, recorded-list sharing, and batching paths under
+their existing eligibility rules. The shader-cache key stayed the same.
+
+Measure the combined defaults on the same warmed gameplay route and cache.
+Use separate diagnostic and frametime captures so CSV overhead stays out of
+the p95 and p99 comparison.

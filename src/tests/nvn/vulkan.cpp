@@ -570,7 +570,7 @@ TEST_CASE("NVN idle GPU can retire a ready batch while later replay is blocked",
     constexpr u64 event_va = 0x3600'0000;
     constexpr u32 payload = 0xaabb'ccdd;
     const char* idle_batch = std::getenv("EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH");
-    const bool flush_ready = idle_batch && std::string_view{idle_batch} == "1";
+    const bool flush_ready = idle_batch == nullptr || std::string_view{idle_batch} != "0";
     const bool delayed_retirement = GENERATE(false, true);
     const bool previous_disk_cache = Settings::values.use_disk_shader_cache.GetValue();
     Settings::values.use_disk_shader_cache.SetValue(false);
