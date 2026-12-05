@@ -41,7 +41,6 @@
 #include <bit>
 #include <limits>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 #include "common/common_types.h"
@@ -86,16 +85,79 @@ struct VertexStageScan {
     /// Where the scan stopped: the first record it did not read (the op that ends the window, the
     /// list's End) or the end of the records; null for an empty list.
     const u64* end{};
-    std::unordered_map<u64, size_t> index; ///< address -> position in `ranges` (scratch)
 
     void Clear() {
         ranges.clear();
-        index.clear();
+        if (++index_epoch == 0) {
+            std::ranges::fill(index, IndexSlot{});
+            index_epoch = 1;
+        }
         draws = 0;
         bytes = 0;
         capped = false;
         end = nullptr;
     }
+
+    void AddRange(VideoCommon::Nvn::BufferRange range, const VertexStageLimits& limits) {
+        if (range.address == 0 || range.size == 0 || range.size > limits.max_range_bytes) {
+            return;
+        }
+        IndexSlot* slot = index.empty() ? nullptr : &FindSlot(range.address);
+        if (slot && slot->epoch == index_epoch) {
+            auto& existing = ranges[slot->position];
+            if (range.size > existing.size) {
+                const u64 extra = range.size - existing.size;
+                if (bytes + extra > limits.max_total_bytes) {
+                    capped = true;
+                    return;
+                }
+                bytes += extra;
+                existing.size = range.size;
+            }
+            return;
+        }
+        if (bytes + range.size > limits.max_total_bytes) {
+            capped = true;
+            return;
+        }
+
+        // Keep the table at most half full. Rebuild from the ordered output only when it grows.
+        if (ranges.size() == index.size() / 2) {
+            index.assign((std::max<size_t>)(16, index.size() * 2), IndexSlot{});
+            for (size_t i = 0; i < ranges.size(); ++i) {
+                FindSlot(ranges[i].address) = {ranges[i].address, i, index_epoch};
+            }
+            slot = &FindSlot(range.address);
+        }
+        const size_t position = ranges.size();
+        ranges.push_back(range);
+        *slot = {range.address, position, index_epoch};
+        bytes += range.size;
+    }
+
+private:
+    struct IndexSlot {
+        u64 address;
+        size_t position;
+        u32 epoch;
+    };
+
+    [[nodiscard]] IndexSlot& FindSlot(u64 address) {
+        // Mix the full guest address before masking: buffer starts are often page aligned.
+        u64 hash = address;
+        hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9u;
+        hash = (hash ^ (hash >> 27)) * 0x94d049bb133111ebu;
+        hash ^= hash >> 31;
+        const size_t mask = index.size() - 1;
+        size_t slot = hash & mask;
+        while (index[slot].epoch == index_epoch && index[slot].address != address) {
+            slot = (slot + 1) & mask;
+        }
+        return index[slot];
+    }
+
+    std::vector<IndexSlot> index; ///< guest address to position in ranges
+    u32 index_epoch{1};
 };
 
 /// The scan predicate of EDEN_NX2_TRY_STAGE_SPAN: `keeps(op)` (ops that can be recorded inside a
@@ -158,31 +220,6 @@ void ScanPassVertexRanges(std::span<const u64> records,
                           u32 opening_streams = ~u32{0}) {
     namespace VC = VideoCommon::Nvn;
     out.Clear();
-    const auto add = [&](const VC::BufferRange& range) {
-        if (range.address == 0 || range.size == 0 || range.size > limits.max_range_bytes) {
-            return;
-        }
-        const auto [it, inserted] = out.index.try_emplace(range.address, out.ranges.size());
-        if (inserted) {
-            if (out.bytes + range.size > limits.max_total_bytes) {
-                out.index.erase(it);
-                out.capped = true;
-                return;
-            }
-            out.ranges.push_back(range);
-            out.bytes += range.size;
-            return;
-        }
-        VC::BufferRange& known = out.ranges[it->second];
-        if (range.size > known.size) {
-            if (out.bytes + (range.size - known.size) <= limits.max_total_bytes) {
-                out.bytes += range.size - known.size;
-                known.size = range.size;
-            } else {
-                out.capped = true;
-            }
-        }
-    };
     std::array<VC::BufferRange, std::numeric_limits<u32>::digits> streams;
     u32 pending = 0;
     for (size_t slot = 0; slot < (std::min)(streams.size(), bound.size()); ++slot) {
@@ -191,7 +228,7 @@ void ScanPassVertexRanges(std::span<const u64> records,
     }
     const auto gather = [&](u32 mask) {
         for (u32 needed = pending & mask; needed != 0; needed &= needed - 1) {
-            add(streams[std::countr_zero(needed)]);
+            out.AddRange(streams[std::countr_zero(needed)], limits);
         }
         pending &= ~mask;
     };
@@ -220,8 +257,9 @@ void ScanPassVertexRanges(std::span<const u64> records,
                 VC::RecordPayloadSize(header) >= sizeof(VC::DrawIndexedPayload)) {
                 const auto* draw = VC::RecordPayload<VC::DrawIndexedPayload>(header);
                 if (VertexStageBindsIndices(*draw, indices.uint8_indices)) {
-                    add({draw->index_address,
-                         u64{draw->count} * VertexStageIndexSize(draw->index_type)});
+                    out.AddRange({draw->index_address,
+                                  u64{draw->count} * VertexStageIndexSize(draw->index_type)},
+                                 limits);
                 }
             }
         } else if (op == VC::Op::CallList) {

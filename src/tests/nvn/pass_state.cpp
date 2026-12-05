@@ -13,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -679,6 +680,101 @@ TEST_CASE("NVN vertex staging: index ranges of the draws that bind their guest i
     REQUIRE(scan.ranges.size() == 4);
     CHECK(scan.ranges[3].address == 0xA0000);
     CHECK(scan.ranges[3].size == 0x20);
+}
+
+TEST_CASE("NVN vertex staging epoch index matches the stock scan output across windows",
+          "[nvn][pass_state]") {
+    Vulkan::Nvn::VertexStageScan scan;
+    u64 seed = 0x55adc0701aeebd85;
+    const auto next = [&] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+
+    for (u32 window = 0; window < 48; ++window) {
+        auto limits = LIMITS;
+        if (window % 3 == 0) {
+            limits.max_total_bytes = 2 << 20;
+        }
+        const bool index8 = (window % 2) == 0;
+        std::vector<VC::BufferRange> stock_ranges;
+        std::unordered_map<u64, size_t> stock_index;
+        u64 stock_bytes = 0;
+        bool stock_capped = false;
+        const auto stock_add = [&](VC::BufferRange range) {
+            if (range.address == 0 || range.size == 0 || range.size > limits.max_range_bytes) {
+                return;
+            }
+            const auto [it, inserted] =
+                stock_index.try_emplace(range.address, stock_ranges.size());
+            if (inserted) {
+                if (stock_bytes + range.size > limits.max_total_bytes) {
+                    stock_index.erase(it);
+                    stock_capped = true;
+                    return;
+                }
+                stock_ranges.push_back(range);
+                stock_bytes += range.size;
+            } else {
+                auto& known = stock_ranges[it->second];
+                if (range.size > known.size) {
+                    const u64 expanded = stock_bytes + (range.size - known.size);
+                    if (expanded <= limits.max_total_bytes) {
+                        stock_bytes = expanded;
+                        known.size = range.size;
+                    } else {
+                        stock_capped = true;
+                    }
+                }
+            }
+        };
+
+        Records list;
+        const std::array<VC::BufferRange, 2> bound{{{0x1000, 0x10}, {0x100001000, 0x40}}};
+        stock_add(bound[1]);
+        stock_add(bound[0]);
+        list.Add(VC::Op::Draw, VC::DrawPayload{});
+        const u32 draws = window % 3 == 0 ? 768 : (window % 3 == 1 ? 64 : 1);
+        for (u32 n = 0; n < draws; ++n) {
+            const u64 start = (next() % 257) << 12;
+            const u64 alias = (next() % 2) << 32;
+            const VC::BufferRange vertex{start + alias, next() % 0x1400};
+            list.BindVertex(0, {{0xd000000001000000, 128}});
+            list.BindVertex(0, {vertex}); // only this binding reaches the draw
+            stock_add(vertex);
+            const u32 type = static_cast<u32>(next() % 3);
+            const u32 count = static_cast<u32>(next() % 0x200);
+            const u64 address = n % 2 == 0 ? vertex.address : 0x1000 + alias;
+            list.DrawIndexed(4, type, count, address);
+            if (type != 0 || index8) {
+                stock_add({address, u64{count} << type});
+            }
+        }
+        const size_t stop_word = list.words.size();
+        if (window % 3 == 0) {
+            list.End();
+        } else if (window % 3 == 1) {
+            list.Add(VC::Op::Dispatch, VC::DispatchPayload{1, 1, 1});
+        } else {
+            list.words.push_back(static_cast<u64>(VC::Op::Draw)); // malformed size
+        }
+        list.BindVertex(0, {{0xc000000001000000, 128}});
+        list.Draws(1);
+
+        Vulkan::Nvn::ScanPassVertexRanges(list.words, bound, limits,
+                                          {.enabled = true, .uint8_indices = index8}, KeepsPass,
+                                          scan, u32{1} << 1);
+        CAPTURE(window);
+        CHECK(std::ranges::equal(scan.ranges, stock_ranges, [](auto a, auto b) {
+            return a.address == b.address && a.size == b.size;
+        }));
+        CHECK(scan.bytes == stock_bytes);
+        CHECK(scan.capped == stock_capped);
+        CHECK(scan.draws == draws + 1);
+        CHECK(scan.end == list.words.data() + stop_word);
+    }
 }
 
 TEST_CASE("NVN vertex staging: neighbouring ranges of a pool share one copy region",
