@@ -51,7 +51,7 @@ Advanced switches can reduce stability, image quality, or performance. Change **
 
 ## VTX-HLE developer experiments
 
-These launch-time environment variables are opt-in and apply to the Vulkan NVN path.
+These launch-time environment variables apply to the Vulkan NVN path.
 They are separate from the emulated GPU's preset switches.
 
 | Variable | Effect |
@@ -63,6 +63,7 @@ They are separate from the emulated GPU's preset switches.
 | `EDEN_NX2_NVN_BATCH_WRITEBACK=1` | Batches eligible GPU write-backs to the same imported pool. Keeps the existing whole-word and guarded line semantics; other ranges use the normal path. Requires Vulkan buffer device addresses and push descriptors. Opt-in until tested on hardware. |
 | `EDEN_NX2_NVN_COMPACT_UBO_CAPTURE=0` | Restores the original uniform snapshot scan for an A/B. The default filters exact repeated bindings and reuses CPU page checks; it still takes the snapshot at submit time. |
 | `EDEN_NX2_NVN_SHARE_RECORDED_LISTS=1` | Shares large immutable leaf command lists with replay rather than copying them at each submit. Deferred arrays, syncs and nested lists still expand normally. Use the `shared_list_kib` status counter to check eligibility in a real run. |
+| `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables the default reuse of released word buffers whose capacity fits the next recording allocation. The recorder caches 64 KiB to 12 MiB per buffer and up to 16 MiB idle. Compare independently of immutable list sharing. |
 | `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=1` | Reuses bounded, exact graphics translation data when shader inputs match. New driver pipelines can still be needed. |
 | `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=1` | Reuses a bounded set of identical Vulkan shader modules, not finished Vulkan pipelines. |
 | `EDEN_NX2_HOST_TIMING_NATIVE_WAIT=1` | On supported Windows systems, use a blocking high-resolution host timer. If creation fails, retain the normal timing path. |

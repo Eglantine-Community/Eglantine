@@ -304,6 +304,25 @@ struct Action {
     u32 d = 0;    ///< signal value / report value
 };
 
+class RecordedWordPool {
+public:
+    [[nodiscard]] static bool Fits(size_t capacity) {
+        return capacity >= MIN_WORDS && capacity <= MAX_WORDS;
+    }
+    [[nodiscard]] std::vector<u64> TryTake(size_t required, size_t limit);
+    void TryPut(std::vector<u64>& words) noexcept;
+
+private:
+    static constexpr size_t MIN_WORDS = (64 * 1024) / sizeof(u64);
+    static constexpr size_t MAX_WORDS = (12 * 1024 * 1024) / sizeof(u64);
+    static constexpr size_t MAX_IDLE_WORDS = (16 * 1024 * 1024) / sizeof(u64);
+
+    std::mutex mutex;
+    std::array<std::vector<u64>, MAX_IDLE_WORDS / MIN_WORDS> idle;
+    size_t idle_count = 0;
+    size_t idle_words = 0;
+};
+
 /// An ended recording: immutable.
 struct List {
     std::vector<u64> words;
@@ -528,6 +547,7 @@ struct Recorder::Impl {
     std::mutex lists_mutex;
     std::map<u64, ListEntry> lists;
     std::unordered_map<u64, ListEntry*> lists_by_handle;
+    const std::shared_ptr<RecordedWordPool> recorded_word_pool;
     /// Synthetic lists by last use (stamp -> handle): the least recently submitted goes first when
     /// the cap is reached.
     std::map<u64, u64> synthetic_lru;

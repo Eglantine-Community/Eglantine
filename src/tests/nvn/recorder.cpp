@@ -5,10 +5,12 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <string_view>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -17,6 +19,7 @@
 
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/recorder.h"
+#include "video_core/nvn/recorder_impl.h"
 #include "video_core/nvn/uniform_snapshot.h"
 
 using namespace VideoCommon::Nvn;
@@ -868,6 +871,9 @@ TEST_CASE("nvn recorder: synthetic lists are kept without a cap and dropped beyo
     f.memory.Put<u64>(SCRATCH, Obj(10));
     const u64 handle = RecordSynthetic(f, SYNTH_CMD, [&] {
         f.recorder.SetRenderTargets(SYNTH_CMD, 1, SCRATCH, 0, 0, 0);
+        for (u32 i = 0; i < 2048; ++i) {
+            f.recorder.DrawArrays(SYNTH_CMD, 4, i, 3, 1, 0);
+        }
     });
     REQUIRE(handle >= (1ULL << 62));
     RecorderStats stats = f.recorder.Stats();
@@ -889,6 +895,8 @@ TEST_CASE("nvn recorder: synthetic lists are kept without a cap and dropped beyo
     f.recorder.SetSyntheticListCap(1, DEFAULT_SYNTHETIC_LIST_IDLE_PRESENTS);
     CHECK(f.recorder.Stats().synthetic_lists == 1);
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) != 0);
+    const auto& submitted = f.sink.submissions.back().lists.front();
+    const auto expected = submitted.Words();
 
     // Idle long enough (no idle requirement here): dropped, its reference released.
     f.recorder.SetSyntheticListCap(1, 0);
@@ -899,6 +907,7 @@ TEST_CASE("nvn recorder: synthetic lists are kept without a cap and dropped beyo
     f.sink.Complete(f.recorder.LastSeq());
     f.recorder.FlushDestroys();
     CHECK(Destroyed(f, serial));
+    CHECK(submitted.Words() == expected);
     counts = f.recorder.PublishTextureHolders();
     CHECK(counts.synthetic_lists == 0);
     CHECK(f.sink.holders.serials.empty());
@@ -1553,4 +1562,96 @@ TEST_CASE("NVN list sharing preserves completion actions and deferred reads",
     f.sink.Complete(2);
     CHECK(f.recorder.EventGetValue(Obj(10)).value() == 12);
     CHECK(f.recorder.Stats().completion_actions == 2);
+}
+
+TEST_CASE("NVN recorded words wait for the final replay alias", "[nvn][recorder][nvn-word-recycle]") {
+    const char* const share_setting = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
+    const bool sharing = share_setting && std::string_view{share_setting} == "1";
+    const char* const recycle_setting = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
+    const bool recycling = recycle_setting == nullptr || std::string_view{recycle_setting} != "0";
+    std::optional<SubmittedList> late;
+    std::vector<u64> expected;
+    {
+        Fixture f;
+        f.recorder.SetCommandListBatching(true);
+        const auto record = [&](u32 first) {
+            return f.Record(0, [&] {
+                for (u32 i = 0; i < 2048; ++i) {
+                    f.recorder.DrawArrays(Fixture::CMD, 4, first + i, 3, 1, 0);
+                }
+            }, 0x20000);
+        };
+        const auto submit = [&](u64 handle) {
+            const u64 seq = f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle});
+            REQUIRE(seq != 0);
+            auto result = std::move(f.sink.submissions.back().lists.front());
+            f.sink.submissions.pop_back();
+            f.sink.Complete(seq);
+            CHECK(result.Shared() == sharing);
+            return result;
+        };
+        const u64 handle = record(0);
+        std::optional<SubmittedList> first{submit(handle)};
+        std::optional<SubmittedList> second{submit(handle)};
+        const auto address = reinterpret_cast<std::uintptr_t>(second->Words().data());
+        const auto original = second->Words();
+        REQUIRE(record(3000) == handle);
+        first.reset();
+        REQUIRE(record(6000) == handle);
+        CHECK(second->Words() == original);
+        second.reset();
+
+        REQUIRE(record(9000) == handle);
+        f.recorder.CommandBufferFinalize(Fixture::CMD);
+        late = submit(handle);
+        CHECK(RequiredPayload<DrawPayload>(late->Words(), Op::Draw)->first == 9000);
+        if (recycling && sharing) {
+            CHECK(reinterpret_cast<std::uintptr_t>(late->Words().data()) == address);
+        }
+        expected = late->Words();
+    }
+    CHECK(late->Words() == expected);
+    std::thread release{[&] { late.reset(); }};
+    release.join();
+}
+
+TEST_CASE("NVN recorded word pool matches capacity and bounds idle storage",
+          "[nvn][recorder][nvn-word-recycle]") {
+    constexpr size_t MIN_WORDS = (64 * 1024) / sizeof(u64);
+    constexpr size_t MAX_WORDS = (12 * 1024 * 1024) / sizeof(u64);
+    constexpr size_t REMAINING_WORDS = (4 * 1024 * 1024) / sizeof(u64);
+    RecordedWordPool pool;
+    CHECK_FALSE(RecordedWordPool::Fits(MIN_WORDS - 1));
+    CHECK(RecordedWordPool::Fits(MIN_WORDS));
+    CHECK(RecordedWordPool::Fits(MAX_WORDS));
+    CHECK_FALSE(RecordedWordPool::Fits(MAX_WORDS + 1));
+
+    std::vector<u64> large;
+    large.reserve(MAX_WORDS);
+    large.push_back(42);
+    const u64* const address = large.data();
+    pool.TryPut(large);
+    CHECK(large.capacity() == 0);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS - 1).capacity() == 0);
+
+    std::vector<u64> remaining;
+    remaining.reserve(REMAINING_WORDS);
+    pool.TryPut(remaining);
+    CHECK(remaining.capacity() == 0);
+
+    std::vector<u64> small;
+    small.reserve(MIN_WORDS);
+    pool.TryPut(small);
+    CHECK(small.capacity() == MIN_WORDS);
+    CHECK(pool.TryTake(MIN_WORDS, MIN_WORDS).capacity() == 0);
+
+    large = pool.TryTake(REMAINING_WORDS + 1, MAX_WORDS);
+    CHECK(large.empty());
+    large.push_back(7);
+    CHECK(large.data() == address);
+    CHECK(large.capacity() == MAX_WORDS);
+    pool.TryPut(small);
+    CHECK(small.capacity() == 0);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == MIN_WORDS);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == REMAINING_WORDS);
 }

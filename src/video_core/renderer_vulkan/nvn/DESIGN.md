@@ -2658,3 +2658,10 @@ of copying their words at each submit. The aliasing owner outlives guest command
 or list eviction. The recorder still retains referenced serials, submits actions, and snapshots
 uniforms in the same order. Lists with calls, deferred reads, or fences/waits stay on expansion;
 undersized and noncanonical lists also take that path.
+
+`EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` disables the default recorder-local word storage pool.
+The final owner of a recorded list may return its cleared word vector to the pool, including
+after replay releases its last alias. On vector growth the recorder takes the smallest match
+within the growth window. Both operations use try-locks and fall back to ordinary allocation or destruction.
+Each cached capacity is between 64 KiB and 12 MiB, and the total idle budget is 16 MiB.
+Recorder teardown releases idle storage. Submitted lists can still outlive the recorder.
