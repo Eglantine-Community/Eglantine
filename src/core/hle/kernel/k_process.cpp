@@ -1339,12 +1339,11 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
 #ifdef HAS_SCARLETNX
     if (Core::ScarletNxProcess::ShouldUse(kernel.System(), *this)) {
         auto scarletnx = std::make_shared<Core::ScarletNxProcess>(kernel.System(), *this);
-        for (auto& interface : m_arm_interfaces) {
+        for (auto& interface : interfaces) {
             interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
         }
         LOG_INFO(Core_ARM, "Using ScarletNX for process {:016X} (Sail x86-64)", m_program_id);
-        return;
-    }
+    } else
 #endif
     if (this->Is64Bit()) {
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {

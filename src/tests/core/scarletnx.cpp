@@ -174,10 +174,11 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     constexpr u64 Entry = 0x10000;
     constexpr u64 Stop = Entry + 0x1000;
     constexpr u64 Tick = 0x123456789abc;
-    constexpr std::array<u32, 9> code{
+    constexpr std::array<u32, 10> code{
         0xd53be001, // mrs x1, cntfrq_el0
         0xd53be047, // mrs x7, cntvct_el0
         0xf9400402, // ldr x2, [x0, #8]
+        0xf8656808, // ldr x8, [x0, x5]
         0x3dc00400, // ldr q0, [x0, #16]
         0x4c408c05, // ld2 {v5.2d, v6.2d}, [x0]
         0xf8230004, // ldadd x3, x4, [x0]
@@ -244,15 +245,17 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
         cpu.cntfrq = Common::WallClock::Switch2CNTFRQ;
         cpu.x[0] = address;
         cpu.x[3] = 3;
+        cpu.x[5] = 8;
         cpu.x[30] = Stop;
         REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
         snx_recompiled_call(module.get(), &cpu, Entry);
         CHECK_FALSE(call.exception);
         CHECK(call.number == 0x47);
-        CHECK(call.pc == Entry + 28);
+        CHECK(call.pc == Entry + 32);
         CHECK(call.address == address);
         CHECK(call.frequency == Common::WallClock::Switch2CNTFRQ);
         CHECK(call.loaded == InitialMemory[confined ? 0 : 3]);
+        CHECK(cpu.x[8] == InitialMemory[confined ? 0 : 3]);
         CHECK(cpu.v[0].d[0] == InitialMemory[confined ? 0 : 4]);
         CHECK(cpu.v[0].d[1] == InitialMemory[confined ? 1 : 5]);
         CHECK(cpu.v[5].d[0] == InitialMemory[confined ? 0 : 2]);

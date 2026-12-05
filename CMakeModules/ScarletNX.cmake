@@ -27,8 +27,8 @@ ExternalProject_Add(scarletnx-project
     PREFIX "${snx_prefix}"
     SOURCE_DIR "${snx_source}"
     BINARY_DIR "${snx_build}"
-    URL https://codeload.github.com/scarletnx/ScarletNX/tar.gz/f9becbd7c15e9ef8e504db0ac863556172d04166
-    URL_HASH SHA512=8c80b2876b51c2db7f2d303315f59de5545c46c14b068f95fd75d2d9b51cc280f927abb68e609e93f32c1abac16f2951bbe3e3ceb9c5215adb3ce9bc89f6baea
+    URL https://codeload.github.com/scarletnx/ScarletNX/tar.gz/e6ab9ea239be4070a7871ece3c77d02e238c6ca5
+    URL_HASH SHA512=fd5be217be4cfc2f6c52c75b6cf9c2b66088d0ccd54a63cf5c1aa5ff63577affce2abf679856229743bd82f8453d34090cba38256c8fb671df0dfe58934a173d
     PATCH_COMMAND "${SCARLETNX_PATCH}" --batch --forward --fuzz=0 -p1 -i "${snx_build_patch}"
           COMMAND "${SCARLETNX_PATCH}" --batch --forward --fuzz=0 -p1 -i "${snx_fastmem_patch}"
           COMMAND "${SCARLETNX_PATCH}" --batch --forward --fuzz=0 -p1 -i "${snx_loader_patch}"
