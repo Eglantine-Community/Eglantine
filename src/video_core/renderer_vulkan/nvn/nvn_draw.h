@@ -314,6 +314,7 @@ struct IndexRange {
     u32 type{}; ///< NVNindexType
     /// The caller already refreshed the range (mirror pools): the draw does not upload it again.
     bool uploaded{};
+    bool operator==(const IndexRange&) const = default;
 };
 
 struct HostIndex {
@@ -343,6 +344,14 @@ public:
     /// The recorder passed a WaitEvent on the event at `event_address` (the uniform snapshot is
     /// dropped when the CPU signalled it after the submit, nvn_uniform_snapshot.h).
     void OnEventWaitPassed(u64 event_address);
+
+    /// The current ordered replay op belongs to a contiguous Draw/DrawIndexed run.
+    void SetPassResourceRun(bool active) noexcept {
+        pass_resource_run = active;
+        if (!active) {
+            pass_resources.pipeline = nullptr;
+        }
+    }
 
     /// Handles a draw-path op. Returns false when the op is not this context's.
     bool Handle(const VC::RecordHeader* header);
@@ -939,7 +948,8 @@ private:
     /// Phase B of the descriptors: creates the image views the plan resolved and patches the
     /// image infos (the images exist and are in layout by now).
     void FinishImages(DrawPlan& plan);
-    bool PushPlan(PipelineBase& pipeline, DrawPlan& plan, VkPipelineBindPoint bind_point);
+    bool PushPlan(PipelineBase& pipeline, DrawPlan& plan, VkPipelineBindPoint bind_point,
+                  bool images_materialized = false);
     VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout);
     /// The handle word of `ref` in global descriptor ids: words of the bind commands were
     /// rebased by the recorder, words read from a uniform buffer are rebased here with the
@@ -1402,6 +1412,28 @@ private:
     /// unreadable: a view of zeros. VK_NULL_HANDLE when no arena space is left.
     [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture);
     DrawPlan draw_plan; ///< the plan of the draw being prepared (capacity kept between draws)
+    /// The ordinary resource uses of the previous draw. Their descriptor writes, image views
+    /// and ordered plan use DrawContext's existing scratch storage in the same open pass.
+    struct PassResources {
+        const GraphicsPipeline* pipeline{};
+        u64 pool_generation{};
+        u64 mapping_generation{};
+        u64 alias_generation{};
+        u64 sampler_epoch{};
+        u64 texture_epoch{};
+        u64 views_epoch{};
+        size_t extra_range_count{};
+        std::optional<IndexRange> index;
+        BufferRef index_ref;
+        std::array<BufferRef, MAX_VERTEX_STREAMS> vertex;
+        std::vector<u32> image_generations;
+    } pass_resources;
+    bool pass_resource_run{};
+    bool pass_resource_candidate{};
+    [[nodiscard]] bool CanReusePassResources(const GraphicsPipeline& active,
+                                             const IndexRange* index, u64 seq) const;
+    void PublishPassResources(const GraphicsPipeline& active, const IndexRange* index);
+    static bool IsDirectPassBuffer(const BufferRef& ref, u64 address) noexcept;
     std::array<u32, 2> fallback_logged{}; ///< DescReason bits logged once, per bind point
 
     /// nvn_draw_dump: read-backs of the textures a dumped draw or dispatch bound, recorded once no

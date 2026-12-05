@@ -20,8 +20,12 @@
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/arm/dynarmic/nvn_scalar_svc.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/physical_core.h"
+#include "core/hle/nvn/bridge.h"
 #include "dynarmic/interface/A64/config.h"
 #include "dynarmic/interface/jit_stats.h"
 #include "video_core/nx2_spikes.h"
@@ -156,9 +160,42 @@ void DynarmicCallbacks64::ExceptionRaised(u64 pc, Dynarmic::A64::Exception excep
 }
 
 void DynarmicCallbacks64::CallSVC(u32 svc) {
+#if defined(ARCHITECTURE_x86_64)
+    if (m_parent.m_scalar_thread && svc >= NvnHle::Thunk::SvcBase &&
+        m_parent.TryScalarSvc(svc)) {
+        return;
+    }
+#endif
     m_parent.m_svc = svc;
     m_parent.m_jit->HaltExecution(SupervisorCall);
 }
+
+#if defined(ARCHITECTURE_x86_64)
+bool ArmDynarmic64::TryScalarSvc(u32 svc) {
+    auto* const bridge = NvnHle::Bridge::ScalarCandidate(svc);
+    if (!bridge) {
+        return false;
+    }
+    auto& kernel = m_system.Kernel();
+    auto* const process = m_cb->m_process;
+    if (m_system.DebuggerEnabled() || kernel.GetCurrentHostThreadID() != m_core_index ||
+        kernel.PhysicalCore(m_core_index).IsInterrupted() ||
+        Kernel::GetCurrentThreadPointer(kernel) != m_scalar_thread ||
+        m_scalar_thread->GetOwnerProcess() != process || process != m_system.ApplicationProcess() ||
+        process->GetArmInterface(m_core_index) != this || m_scalar_thread->HasDpc() ||
+        m_scalar_thread->GetStepState() != Kernel::StepState::NotStepping) {
+        return false;
+    }
+    return TryNvnScalarSvc(
+        *m_jit, svc,
+        [&](u64 pc, auto& words) {
+            return m_cb->m_memory.TryReadNormalPage(pc, words.data(), sizeof(words));
+        },
+        [&](u64 pc, u64 cmd_va, const auto& values) {
+            return bridge->TryHandleScalar(m_system, process, svc, pc, cmd_va, values);
+        });
+}
+#endif
 
 void DynarmicCallbacks64::AddTicks(u64 ticks) {
     ASSERT(!m_parent.m_uses_wall_clock && "Dynarmic ticking disabled");
@@ -444,7 +481,21 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 
 HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
     m_jit->ClearExclusiveState();
+#if defined(ARCHITECTURE_x86_64)
+    static const bool scalar_svc = [] {
+        const char* const value = std::getenv("EDEN_NX2_NVN_FAST_SVC");
+        return value == nullptr || std::string_view{value} != "0";
+    }();
+    // Repeated cycle-accounted Run boundaries and debugger steps use the ordinary exit.
+    const bool use_scalar_svc = scalar_svc && m_uses_wall_clock && !m_cb->m_debugger_enabled &&
+                                m_cb->m_process->IsSwitch2();
+    m_scalar_thread = use_scalar_svc ? thread : nullptr;
+    const auto reason = m_jit->Run();
+    m_scalar_thread = nullptr;
+    return TranslateHaltReason(reason);
+#else
     return TranslateHaltReason(m_jit->Run());
+#endif
 }
 
 HaltReason ArmDynarmic64::StepThread(Kernel::KThread* thread) {

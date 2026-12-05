@@ -691,6 +691,52 @@ TEST_CASE("nvn recorder: short leaf capacity does not follow a large root", "[nv
     CHECK(repeat.capacity() < large.size());
 }
 
+TEST_CASE("nvn recorder: sealed draw runs preserve record words and expansion order",
+          "[nvn][pass_resources]") {
+    Fixture f;
+    const auto draw = [&](u32 first) {
+        f.recorder.DrawArrays(Fixture::CMD, 0, first, 1, 1, 0);
+    };
+    const u64 leaf = f.Record(0, [&] {
+        for (u32 i = 0; i < 40; ++i) {
+            draw(i);
+        }
+        f.recorder.Barrier(Fixture::CMD, 0x11);
+        draw(100);
+        draw(101);
+        f.recorder.SetPointSize(Fixture::CMD, 1.0f);
+        draw(200);
+    });
+    const u64 root = f.Record(0x10000, [&] {
+        f.recorder.CallCommands(Fixture::CMD, std::array{leaf});
+    });
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{leaf, root}) == 1);
+    REQUIRE(f.sink.submissions.back().lists.size() == 2);
+    const auto& direct = f.sink.submissions.back().lists[0];
+    const auto& expanded = f.sink.submissions.back().lists[1];
+    CHECK(expanded.Words() == direct.Words());
+    CHECK(expanded.DrawRuns().empty());
+    const auto runs = direct.DrawRuns();
+    if (PassResourceReuseEnabled() && direct.Shared()) {
+        REQUIRE(runs.size() == 2);
+        CHECK(runs[0].begin == 0);
+        CHECK(runs[0].end == 40 * (sizeof(RecordHeader) + sizeof(DrawPayload)) / sizeof(u64));
+        const auto* separator = reinterpret_cast<const RecordHeader*>(&direct.Words()[runs[0].end]);
+        CHECK(RecordOp(separator) == Op::Barrier);
+        CHECK(runs[1].begin == runs[0].end + separator->size / sizeof(u64));
+        RecordReader reader{direct.Words().data() + runs[1].begin, runs[1].end - runs[1].begin};
+        for (s32 first : {100, 101}) {
+            const auto* draw_header = reader.Next();
+            REQUIRE(draw_header != nullptr);
+            REQUIRE(RecordOp(draw_header) == Op::Draw);
+            CHECK(RecordPayload<DrawPayload>(draw_header)->first == first);
+        }
+        CHECK(reader.Next() == nullptr);
+    } else {
+        CHECK(runs.empty());
+    }
+}
+
 TEST_CASE("nvn recorder: nested deferred uniforms snapshot at submit", "[nvn]") {
     Fixture f;
     f.recorder.SetCommandListBatching(GENERATE(false, true));

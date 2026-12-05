@@ -160,6 +160,16 @@ public:
         return object && object->serial == serial ? object : nullptr;
     }
 
+    template <typename Fn>
+    bool TryWithLive(u64 serial, Fn&& fn) {
+        const std::unique_lock lock{mutex, std::try_to_lock};
+        if (!lock.owns_lock()) {
+            return false;
+        }
+        T* object = Get(serial);
+        return object && fn(*object);
+    }
+
     void Free(u64 serial) {
         std::lock_guard lock{mutex};
         const u32 index = static_cast<u32>(serial);
@@ -330,6 +340,7 @@ struct List {
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
     std::vector<size_t> expansion_offsets; ///< calls, syncs and deferred records in word order
+    std::vector<DrawRun> draw_runs;
     size_t record_end{}; ///< word index of the end marker
     bool has_calls{}; ///< includes non-synthetic callees
 };
@@ -338,7 +349,8 @@ struct List {
 [[nodiscard]] inline u64 ListBytes(const List& list) {
     return sizeof(List) + list.words.size() * sizeof(u64) + list.refs.size() * sizeof(u64) +
            list.actions.size() * sizeof(Action) + list.callees.size() * sizeof(u64) +
-           list.expansion_offsets.size() * sizeof(size_t);
+           list.expansion_offsets.size() * sizeof(size_t) +
+           list.draw_runs.capacity() * sizeof(DrawRun);
 }
 
 struct ListEntry {
@@ -617,7 +629,8 @@ struct Recorder::Impl {
     };
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
                       std::vector<u64>& refs, SubmitSyncs& submit_syncs, u32 depth, u64 presents,
-                      std::shared_ptr<const std::vector<u64>>* shared = nullptr);
+                      std::shared_ptr<const std::vector<u64>>* shared = nullptr,
+                      std::shared_ptr<const std::vector<DrawRun>>* draw_runs = nullptr);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
                            std::vector<Action>&& actions, std::vector<u64>&& refs);
@@ -634,6 +647,8 @@ struct Recorder::Impl {
     void NewSyntheticSegment(CommandBufferObject& cb, u64 needed);
     /// Reserves a record; returns a pointer to its header word (valid until the next call).
     u64* AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 payload_bytes, u32 keep);
+    void RecordScalar(CommandBufferObject& cb, ScalarCommand command,
+                      const std::array<s32, 4>& values);
     void InsertList(u64 handle, const std::vector<std::pair<u64, u64>>& ranges,
                     std::shared_ptr<const List> list);
 

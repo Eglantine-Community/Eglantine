@@ -206,6 +206,9 @@ if (ENABLE_UPDATE_CHECKER)
 endif()
 
 target_link_libraries(tests PRIVATE common core input_common video_core frontend_common Opus::opus)
+if (ARCHITECTURE_x86_64)
+    target_link_libraries(tests PRIVATE dynarmic::dynarmic)
+endif()
 
 if (ENABLE_MCP_SERVER)
     target_sources(tests PRIVATE mcp/protocol.cpp)

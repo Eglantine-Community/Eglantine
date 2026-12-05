@@ -2076,6 +2076,8 @@ struct Context::Impl {
     /// `scaled_ok`: a guest storage whose twin is the newer image does not count as needing
     /// commands (the caller reads the twin); without it such a storage does (its guest-sized
     /// image has to be brought up to date: Recorder::EnsureContents downscales the twin).
+    [[nodiscard]] bool StorageReadReady(const Storage& storage, u64 seq,
+                                        bool scaled_ok = false) const;
     [[nodiscard]] bool StorageNeedsCommands(Storage& s, bool will_overwrite, u64 seq,
                                             bool scaled_ok = false);
 

@@ -123,6 +123,10 @@ public:
         static_cast<void>(va);
         static_cast<void>(size);
     }
+    /// Optional bounded read for the JIT recorder path. No fault handling or diagnostics.
+    [[nodiscard]] virtual bool TryReadNormalPage(u64, void*, size_t) {
+        return false;
+    }
 };
 
 /// Kinds of guest NVN objects that carry a GuestTag.

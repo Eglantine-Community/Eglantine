@@ -724,7 +724,8 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
 bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
                                   std::vector<u64>& refs, SubmitSyncs& submit_syncs, u32 depth,
                                   u64 presents,
-                                  std::shared_ptr<const std::vector<u64>>* shared) {
+                                  std::shared_ptr<const std::vector<u64>>* shared,
+                                  std::shared_ptr<const std::vector<DrawRun>>* draw_runs) {
     const auto* owner = FindListLocked(handle, presents);
     if (owner == nullptr) {
         return false;
@@ -738,6 +739,9 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
         // Retain serials and completion actions independently, just as for expansion.
         actions.insert(actions.end(), list->actions.begin(), list->actions.end());
         *shared = std::shared_ptr<const std::vector<u64>>{*owner, &list->words};
+        if (draw_runs && !list->draw_runs.empty()) {
+            *draw_runs = std::shared_ptr<const std::vector<DrawRun>>{*owner, &list->draw_runs};
+        }
         return true;
     }
     if (depth == 0) {
@@ -1169,14 +1173,17 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
         const char* value = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
         return value == nullptr || std::string_view{value} != "0";
     }();
+    const bool pass_resources = PassResourceReuseEnabled();
     {
         std::lock_guard lists_lock{impl->lists_mutex};
         const u64 presents = impl->stats.presents.load(std::memory_order_relaxed);
         for (const u64 handle : handles) {
             std::vector<u64> words;
             std::shared_ptr<const std::vector<u64>> shared;
+            std::shared_ptr<const std::vector<DrawRun>> draw_runs;
             if (!impl->ExpandLocked(handle, words, actions, refs, syncs, 0, presents,
-                                    share_lists ? &shared : nullptr)) {
+                                    share_lists ? &shared : nullptr,
+                                    pass_resources ? &draw_runs : nullptr)) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
                                  handle);
@@ -1192,7 +1199,7 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             if (shared) {
                 impl->stats.shared_list_bytes.fetch_add(expanded_size * sizeof(u64),
                                                         std::memory_order_relaxed);
-                submission.lists.emplace_back(std::move(shared));
+                submission.lists.emplace_back(std::move(shared), std::move(draw_runs));
             } else {
                 words.push_back(u64{8} << 32); // End record: op 0, flags 0, size 8
                 submission.lists.emplace_back(std::move(words));

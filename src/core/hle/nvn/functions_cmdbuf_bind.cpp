@@ -24,13 +24,9 @@ namespace {
 
 using VideoCommon::Nvn::DepthRange;
 using VideoCommon::Nvn::Op;
-using VideoCommon::Nvn::ScissorRect;
 using VideoCommon::Nvn::SetDepthRangesPayload;
-using VideoCommon::Nvn::SetScissorsPayload;
-using VideoCommon::Nvn::SetViewportsPayload;
 using VideoCommon::Nvn::SetViewportSwizzlesPayload;
 using VideoCommon::Nvn::StateKind;
-using VideoCommon::Nvn::ViewportRect;
 
 #define NVN_LOG_ONCE(level, ...)                                                                   \
     do {                                                                                           \
@@ -92,13 +88,7 @@ void nvnCommandBufferSetViewport(Call& c) {
     const s32 y = c.args.NextS32();
     const s32 width = c.args.NextS32();
     const s32 height = c.args.NextS32();
-    struct {
-        SetViewportsPayload prefix;
-        ViewportRect rect;
-    } record{{0, 1},
-             {static_cast<f32>(x), static_cast<f32>(y), static_cast<f32>(width),
-              static_cast<f32>(height)}};
-    c.rec.EmitRaw(cmd, static_cast<u16>(Op::SetViewports), 0, &record, sizeof(record));
+    c.rec.RecordScalar(VideoCommon::Nvn::ScalarCommand::Viewport, cmd, {x, y, width, height});
 }
 
 void nvnCommandBufferSetViewports(Call& c) {
@@ -115,11 +105,7 @@ void nvnCommandBufferSetScissor(Call& c) {
     const s32 y = c.args.NextS32();
     const s32 width = c.args.NextS32();
     const s32 height = c.args.NextS32();
-    struct {
-        SetScissorsPayload prefix;
-        ScissorRect rect;
-    } record{{0, 1}, {x, y, width, height}};
-    c.rec.EmitRaw(cmd, static_cast<u16>(Op::SetScissors), 0, &record, sizeof(record));
+    c.rec.RecordScalar(VideoCommon::Nvn::ScalarCommand::Scissor, cmd, {x, y, width, height});
 }
 
 void nvnCommandBufferSetScissors(Call& c) {
@@ -503,9 +489,11 @@ void RegisterCommandBufferBindFunctions(Registry& registry) {
     registry.Add<&ClearColorImpl<true>>("nvnCommandBufferClearColorui");
     NVN_HLE(registry, nvnCommandBufferClearDepthStencil);
 
-    NVN_HLE(registry, nvnCommandBufferSetViewport);
+    registry.Add<&nvnCommandBufferSetViewport>("nvnCommandBufferSetViewport",
+        VideoCommon::Nvn::ScalarCommand::Viewport);
     NVN_HLE(registry, nvnCommandBufferSetViewports);
-    NVN_HLE(registry, nvnCommandBufferSetScissor);
+    registry.Add<&nvnCommandBufferSetScissor>("nvnCommandBufferSetScissor",
+        VideoCommon::Nvn::ScalarCommand::Scissor);
     NVN_HLE(registry, nvnCommandBufferSetScissors);
     NVN_HLE(registry, nvnCommandBufferSetDepthRange);
     NVN_HLE(registry, nvnCommandBufferSetDepthRanges);

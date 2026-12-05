@@ -195,6 +195,7 @@ struct ContextOptions {
     std::optional<u32> barrier_merge{};
     /// Interval of the opt-in shader refresh mode (zero: every present, for headless diagnostics).
     std::chrono::seconds shader_refresh_interval{60};
+    std::optional<bool> pass_resource_reuse{};
 };
 
 /// Counters for things the replay cannot do (yet) or had to work around. All monotonic.

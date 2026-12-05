@@ -275,6 +275,9 @@ struct DrawCounters {
     std::atomic<u64> feedback_skipped{};
     std::atomic<u64> elided_push_constants{};
     std::atomic<u64> elided_descriptors{};
+    std::atomic<u64> pass_resource_plans{};
+    std::atomic<u64> pass_resource_draws{};
+    std::atomic<u64> pass_resource_indirect_draws{};
     std::atomic<u64> elided_vertex_binds{};
     std::atomic<u64> elided_index_binds{};
     std::atomic<u64> driver_bank_uploads{};

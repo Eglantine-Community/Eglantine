@@ -146,9 +146,12 @@ public:
         return trackers.at(id - 1).armed.contains(va >> 12);
     }
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
-        return trackers.at(id - 1).epoch;
+        return provide_write_epoch ? trackers.at(id - 1).epoch : nullptr;
     }
     bool AnyWritten(u64 id, u64 va, u64 size) override {
+        if (before_tracker_query) {
+            before_tracker_query(va);
+        }
         const Tracker& t = trackers.at(id - 1);
         for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
             if (t.dirty.contains(page)) {
@@ -159,7 +162,12 @@ public:
     }
     /// A guest CPU store: the bytes change and armed pages become dirty.
     void CpuWrite(u64 va, const void* src, size_t size) {
-        REQUIRE(Write(va, src, size));
+        REQUIRE(StoreFromCpu(va, src, size));
+    }
+    bool StoreFromCpu(u64 va, const void* src, size_t size) {
+        if (!Write(va, src, size)) {
+            return false;
+        }
         for (Tracker& t : trackers) {
             for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
                 if (t.armed.contains(page) && t.dirty.insert(page).second) {
@@ -167,9 +175,12 @@ public:
                 }
             }
         }
+        return true;
     }
     bool tracking{true};
     bool supports_disarm{};
+    bool provide_write_epoch{true};
+    std::function<void(u64)> before_tracker_query;
 
 private:
     void CollectWritten(u64 id, u64 va, u64 size, std::vector<std::pair<u64, u64>>& runs,
@@ -3417,6 +3428,204 @@ TEST_CASE("NVN draw: without render targets a draw rasterizes over NVN's no-targ
     CHECK(StatRow(context, "render_pass_begins") == 1);
     CHECK(WordAt(data, REPORTS) == 1);
     CHECK(WordAt(data, REPORTS + 4) == 0);
+}
+
+namespace {
+void TestPassResourceReads(bool cpu_writes_mirror) {
+    const bool switch2 = Settings::CurrentProgramIsSwitch2();
+    const auto graphics_path = Settings::values.graphics_path.GetValue();
+    Settings::SetCurrentProgramIsSwitch2(true);
+    Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
+    SCOPE_EXIT {
+        Settings::values.graphics_path.SetValue(graphics_path);
+        Settings::SetCurrentProgramIsSwitch2(switch2);
+    };
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool reuse = GENERATE(false, true);
+    INFO("pass resource reuse " << reuse << ", mirrored UBO write " << cpu_writes_mirror);
+    FakeMemory memory;
+    memory.provide_write_epoch = !cpu_writes_mirror;
+    u8* const data = memory.Add(POOL_VA, 64_KiB);
+    constexpr u64 gpu_va = 0x30000000;
+    u8* const gpu_data = memory.Add(gpu_va, 64_KiB);
+    memory.Add(TEXTURE_POOL_VA, 1_MiB);
+    constexpr u64 sample_pool_va = 0x52000000;
+    memory.Add(sample_pool_va, 1_MiB);
+    constexpr u64 uniform_pool_va = 0x50000000;
+    const u64 uniform_base = cpu_writes_mirror ? uniform_pool_va : gpu_va;
+    u8* const uniform_data = cpu_writes_mirror ? memory.Add(uniform_pool_va, 64_KiB, 64_KiB) : gpu_data;
+    const u64 ubo0 = uniform_base + 0x1000;
+    const u64 ubo1 = uniform_base + 0x1100;
+    constexpr u64 args0 = gpu_va + 0x3000;
+    const f32 position0 = -0.4375f;
+    const f32 position1 = 0.5625f;
+    std::memcpy(uniform_data + (ubo0 - uniform_base), &position0, sizeof(position0));
+    std::memcpy(uniform_data + (ubo1 - uniform_base), &position1, sizeof(position1));
+    u32 in_pass_uniform_checks = 0;
+    bool cpu_write_landed = false;
+    const std::array<u32, 4> args{1, 1, 0, 0};
+    for (u32 i = 0; i < 4; ++i) {
+        std::memcpy(gpu_data + (args0 - gpu_va) + i * sizeof(args), args.data(),
+                    sizeof(args));
+    }
+
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                 {.early_submit = false, .pool_mirror = 1,
+                                  .ubo_mirror = cpu_writes_mirror, .pass_resource_reuse = reuse});
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB, .flags = 1});
+    context.CreatePool({.serial = 3, .guest_address = gpu_va, .size = 64_KiB, .flags = 1});
+    context.CreatePool({.serial = 4, .guest_address = sample_pool_va, .size = 1_MiB, .flags = 1});
+    if (cpu_writes_mirror) {
+        context.CreatePool({.serial = 5, .guest_address = uniform_pool_va, .size = 64_KiB,
+                            .flags = POOL_CPU_CACHED});
+    }
+    for (u64 serial : {10u, 11u, 12u}) {
+        const u32 width = serial == 10 ? 16 : 1;
+        context.CreateTexture({.target = 1, .format = 0x25, .width = width, .height = width,
+                               .depth = 1, .levels = 1, .serial = serial,
+                               .pool_serial = serial == 10 ? u64{2} : u64{4},
+                               .pool_offset = (serial - 10) * 64_KiB});
+    }
+    VC::SamplerDesc sampler{};
+    sampler.wrap_s = sampler.wrap_t = sampler.wrap_r = 7;
+    sampler.serial = 20;
+    context.CreateSampler(sampler);
+    constexpr Inst position{{0xff007322, 0x00007000, 0x00000cff, Sched}};
+    const std::array<Inst, 6> point{{{{0xff007624, 3u << 22, 0x078e00ff, Sched}},
+                                    AddImm(1, 255, 0x3d800000), AddImm(2, 255, 0),
+                                    AddImm(3, 255, 0x3f800000), position, Exit}};
+    context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, point));
+    constexpr u64 fragment_id = VERTEX_PROGRAM + 1;
+    // TEX.LZ 2D, c[2][0x20] (combined handle 0), rgba in R0..R3.
+    constexpr Inst sample{{0x04007b60, 0x30800805, 0x049e0fff, 0x000f4800}};
+    const std::array<Inst, 4> rgba{{AddImm(4, 255, 0x3f000000), AddImm(5, 255, 0x3f000000),
+                                   sample, Exit}};
+    auto fragment = MakeVertexProgram(fragment_id, rgba);
+    fragment.stage_mask = 2;
+    fragment.code[1] = std::move(fragment.code[0]);
+    fragment.control[1] = std::move(fragment.control[0]);
+    fragment.control[1][0x56] = 1;
+    Put32(fragment.code[1], 0, 5u << 10);
+    Put32(fragment.code[1], offsetof(Shader::ProgramHeader, ps.omap.target), 0xf);
+    context.CreateProgram(std::move(fragment));
+
+    std::vector<u64> list;
+    for (u32 i = 0; i < 2; ++i) {
+        VC::ClearTexturePayload clear{.texture = {.serial = 11 + i},
+                                      .region = {0, 0, 0, 1, 1, 1}, .layer_count = 1};
+        clear.color[i] = std::bit_cast<u32>(1.0f);
+        clear.color[3] = std::bit_cast<u32>(1.0f);
+        Push(list, VC::Op::ClearTexture, clear, {}, 0xf);
+    }
+    const VC::RenderTargetRef target{.texture = {.serial = 10}};
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+         {reinterpret_cast<const u8*>(&target), sizeof(target)});
+    const VC::ViewportRect viewport{0, 0, 16, 16};
+    Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+    Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
+    Push(list, VC::Op::BindProgram, VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+    Push(list, VC::Op::BindProgram, VC::BindProgramPayload{.program_serial = fragment_id, .stages = 2});
+    VC::ClearColorPayload clear{};
+    clear.mask = 0xf;
+    clear.color[3] = std::bit_cast<u32>(1.0f);
+    Push(list, VC::Op::ClearColor, clear);
+    for (u32 pass = 0; pass < 2; ++pass) {
+        const VC::BufferRange uniform{pass == 0 ? ubo0 : ubo1, 256};
+        Push(list, VC::Op::BindUniformBuffers, VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&uniform), sizeof(uniform)});
+        const u64 handle = (u64{1} << 20) | (3 + pass);
+        Push(list, VC::Op::BindTextures, VC::BindHandlesPayload{.stage = 1, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+        for (u32 draw = 0; draw < 4; ++draw) {
+            const u64 argument = pass == 0 ? 0 : args0 + draw * sizeof(args);
+            Push(list, VC::Op::Draw,
+                 VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1, .max_draws = 1,
+                                 .indirect = argument});
+        }
+    }
+    VC::CopyBufferTexturePayload readback{};
+    readback.texture = {.serial = 10};
+    readback.buffer = POOL_VA;
+    readback.region = {0, 0, 0, 16, 16, 1};
+    Push(list, VC::Op::CopyTextureToBuffer, readback);
+    PushEnd(list);
+    std::vector<u64> retained{1, 2, 3, 4, 10, 11, 12, 20, VERTEX_PROGRAM, fragment_id};
+    if (cpu_writes_mirror) {
+        retained.push_back(5);
+    }
+    const auto submit = [&](u64 seq) {
+        VC::Submission submission = MakeSubmission(seq, list, retained);
+        submission.texture_pool_snapshot = VC::IdSnapshot{
+            std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 0, 0, 11, 12})};
+        submission.sampler_pool_snapshot = VC::IdSnapshot{
+            std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20})};
+        context.Submit(std::move(submission));
+        REQUIRE(context.Wait(seq, 30s));
+    };
+    if (cpu_writes_mirror) {
+        // Complete a real GPU copy before injecting the later CPU write. An unsubmitted
+        // copy would read the new imported bytes just like a direct descriptor.
+        submit(1);
+    }
+    const auto before = context.Stats();
+    const u64 draws_before = StatRow(context, "pass resource reuse: draws");
+    const u64 indirect_before = StatRow(context, "pass resource reuse: indirect draws");
+    if (cpu_writes_mirror) {
+        memory.before_tracker_query = [&](u64 address) {
+            if (address == ubo0 && ++in_pass_uniform_checks == 2) {
+                constexpr f32 new_position = 0.0625f;
+                cpu_write_landed = memory.StoreFromCpu(ubo0, &new_position, sizeof(new_position));
+            }
+        };
+    }
+    submit(cpu_writes_mirror ? 2 : 1);
+    const auto stats = context.Stats();
+    if (cpu_writes_mirror) {
+        if (stats.vram_mirrors_read_only == 0 && stats.pools_mirrored != 0) {
+            SKIP("CPU pool host import unavailable");
+        }
+        CHECK(stats.vram_mirrors_read_only == 1);
+        CHECK(in_pass_uniform_checks == 3);
+        CHECK(cpu_write_landed);
+        CHECK(stats.vram_bindings_host - before.vram_bindings_host >= 2);
+    }
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(stats.indirect_draws - before.indirect_draws == 4);
+    const u64 expected_hits = reuse ? (cpu_writes_mirror ? 3 : 6) : 0;
+    CHECK(StatRow(context, "pass resource reuse: draws") - draws_before == expected_hits);
+    CHECK(StatRow(context, "pass resource reuse: indirect draws") - indirect_before ==
+          (reuse && !cpu_writes_mirror ? 3 : 0));
+
+    // Both resource binds rasterize on row 8. After the tracked write, later reads of the
+    // first UBO reach pixel 8 while the previously recorded mirror read stays at pixel 4.
+    std::array<u32, 16 * 16> expected;
+    expected.fill(0xff000000);
+    expected[8 * 16 + 4] = 0xff0000ff;
+    expected[8 * 16 + 12] = 0xff00ff00;
+    if (cpu_writes_mirror) {
+        expected[8 * 16 + 8] = 0xff0000ff;
+    }
+    CHECK(std::memcmp(data, expected.data(), sizeof(expected)) == 0);
+}
+
+} // namespace
+
+TEST_CASE("NVN pass resources: sampled draws replay exact pixels across rebinds",
+          "[nvn][compute][pass_resources]") {
+    TestPassResourceReads(false);
+}
+
+TEST_CASE("NVN pass resources: tracked writes switch mirror descriptors to imports",
+          "[nvn][compute][pass_resources]") {
+    TestPassResourceReads(true);
 }
 
 TEST_CASE("NVN draw: unchanged dynamic state survives a masked clear",

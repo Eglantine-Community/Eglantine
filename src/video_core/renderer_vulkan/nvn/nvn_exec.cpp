@@ -275,7 +275,7 @@ public:
     /// the wait is looked at again when the list is replayed from `stop` (after something else may
     /// have changed the event). With `release` set the first such wait is passed instead (logged
     /// and counted); `release` is cleared when it was used.
-    bool RecordList(std::span<const u64> list, size_t start, size_t& stop, bool& release);
+    bool RecordList(const VC::SubmittedList& submitted, size_t start, size_t& stop, bool& release);
     /// Records replayed so far (the record a RecordList call stopped at is not one).
     [[nodiscard]] u64 RecordsReplayed() const {
         return records_replayed;
@@ -7165,8 +7165,16 @@ void Recorder::WatchSnapshot(std::string tag, u64 peek_address, u32 size_overrid
     flight.watches.push_back(std::move(entry));
 }
 
-bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop, bool& release) {
+bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size_t& stop,
+                          bool& release) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::ReplayList};
+    const std::span<const u64> list = submitted.Words();
+    const bool use_pass_resources =
+        impl.options.pass_resource_reuse.value_or(VC::PassResourceReuseEnabled());
+    const auto draw_runs = submitted.DrawRuns();
+    auto run = std::ranges::upper_bound(draw_runs, start, {}, &VC::DrawRun::end);
+    bool previous_draw = false;
+    draw.SetPassResourceRun(false);
     const bool resuming = std::exchange(resumed_wait, false);
     if (start == 0 && !resuming) {
         draw.PrefetchGraphicsAtListStart(list);
@@ -7265,6 +7273,25 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         }
         current_list = list;
         next_record = index + words;
+        if (use_pass_resources) {
+            const auto draw_op = [](VC::Op candidate) {
+                return candidate == VC::Op::Draw || candidate == VC::Op::DrawIndexed;
+            };
+            bool in_run = false;
+            if (submitted.Shared()) {
+                while (run != draw_runs.end() && run->end <= index) {
+                    ++run;
+                }
+                in_run = run != draw_runs.end() && run->begin <= index;
+            } else if (draw_op(op)) {
+                // Expansion can shift offsets. Look ahead by one record in the final stream.
+                VC::RecordReader ahead{list.data() + next_record, list.size() - next_record};
+                const auto* next = ahead.Next();
+                in_run = previous_draw || (next && draw_op(VC::RecordOp(next)));
+            }
+            draw.SetPassResourceRun(in_run);
+            previous_draw = draw_op(op);
+        }
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {
             index += words;
@@ -8705,7 +8732,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
         impl.replay_seq.store(submission.seq, std::memory_order_relaxed);
         const u64 replayed_before = recorder->RecordsReplayed();
         while (list_index < submission.lists.size()) {
-            const auto& list = submission.lists[list_index].Words();
+            const auto& list = submission.lists[list_index];
             recorder->SetLookahead(submission, list_index);
             size_t stop = 0;
             if (!recorder->RecordList(list, word, stop, release)) {

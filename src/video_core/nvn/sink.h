@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -151,12 +152,26 @@ struct UniformSnapshot {
     u64 completed_seq{};
 };
 
+/// A contiguous run of ordinary draw records in an ended leaf list. Draw arguments
+/// remain in the records; the interval only marks where replay may reuse resource use.
+struct DrawRun {
+    size_t begin;
+    size_t end;
+};
+
+[[nodiscard]] bool PassResourceReuseEnabled() noexcept;
+
 /// Either expanded at submit or an immutable leaf retained from the recorder.
 class SubmittedList {
 public:
     explicit SubmittedList(std::vector<u64> words) : storage{std::move(words)} {}
-    explicit SubmittedList(std::shared_ptr<const std::vector<u64>> shared)
-        : storage{std::move(shared)} {}
+    explicit SubmittedList(std::shared_ptr<const std::vector<u64>> shared,
+                           std::shared_ptr<const std::vector<DrawRun>> runs = {})
+        : storage{std::move(shared)}, draw_runs{std::move(runs)} {}
+
+    [[nodiscard]] std::span<const DrawRun> DrawRuns() const noexcept {
+        return draw_runs ? std::span<const DrawRun>{*draw_runs} : std::span<const DrawRun>{};
+    }
 
     [[nodiscard]] const std::vector<u64>& Words() const {
         if (const auto* words = std::get_if<std::vector<u64>>(&storage)) {
@@ -170,6 +185,7 @@ public:
 
 private:
     std::variant<std::vector<u64>, std::shared_ptr<const std::vector<u64>>> storage;
+    std::shared_ptr<const std::vector<DrawRun>> draw_runs;
 };
 
 struct Submission {

@@ -66,6 +66,8 @@ They are separate from the emulated GPU's preset switches.
 | `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables the default reuse of released word buffers whose capacity fits the next recording allocation. The recorder caches 64 KiB to 12 MiB per buffer and up to 16 MiB idle. Compare independently of immutable list sharing. |
 | `EDEN_NX2_NVN_TEXTURE_WRITER_INDEX=0` | Disables the default index of GPU-written textures for alias lookups in eligible dense pools. |
 | `EDEN_NX2_NVN_MIRROR_DEMAND_REARM=0` | Restores immediate write tracking for dirty pages in eligible read-only vertex and index mirrors. |
+| `EDEN_NX2_NVN_PASS_RESOURCE_REUSE=0` | Disables resource plan reuse for consecutive draws in the same Vulkan render pass. Eligible plans use proven read-only bindings and keep per-draw ordering. |
+| `EDEN_NX2_NVN_FAST_SVC=0` | Disables the default scalar NVN viewport and scissor fast path on x86-64 Dynarmic. It requires multicore wall-clock execution and available recorder capacity. |
 | `EDEN_NX2_NVN_REPLAY_PILOT=<path>` | Writes replay experiment counters and fence timings to a writable CSV path. Use a separate diagnostic run to avoid counting instrumentation overhead in the gameplay A/B. |
 | `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=0` | Disables the renderer's default cache of exact non-GPL graphics translations. |
 | `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=0` | Disables default reuse of identical Vulkan graphics shader modules. |

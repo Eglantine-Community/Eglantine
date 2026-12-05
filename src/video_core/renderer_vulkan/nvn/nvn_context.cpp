@@ -2693,6 +2693,9 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
                        draw.feedback_disjoint.load()});
         out.push_back({"draw state elided: push constants", draw.elided_push_constants.load()});
         out.push_back({"draw state elided: descriptor sets", draw.elided_descriptors.load()});
+        out.push_back({"pass resource reuse: plans", draw.pass_resource_plans.load()});
+        out.push_back({"pass resource reuse: draws", draw.pass_resource_draws.load()});
+        out.push_back({"pass resource reuse: indirect draws", draw.pass_resource_indirect_draws.load()});
         out.push_back({"draw state elided: vertex buffer binds", draw.elided_vertex_binds.load()});
         out.push_back({"draw state elided: index buffer binds", draw.elided_index_binds.load()});
         out.push_back({"vertex staging: passes", draw.vertex_stage_passes.load()});

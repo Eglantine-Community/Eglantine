@@ -297,7 +297,7 @@ critical path. Keep the first submit serial in that experiment.
 
 ## Replay alias and mirror follow-up
 
-The prior warm drive averaged 43.71 FPS over 1,311 frames. Its median was
+The prior warm standing-still capture averaged 43.71 FPS over 1,311 frames. Its median was
 22.09 ms, p95 was 29.46 ms, and p99 was 35.28 ms, with no interval above
 50 ms. NVN list recording averaged 15.39 ms per present, including 11.30 ms
 of draw preparation. The new paths target that work.
@@ -323,3 +323,29 @@ their existing eligibility rules. The shader-cache key stayed the same.
 Measure the combined defaults on the same warmed gameplay route and cache.
 Use separate diagnostic and frametime captures so CSV overhead stays out of
 the p95 and p99 comparison.
+
+## Prepared draws and scalar recorder calls
+
+The warm driving capture on `e9b64f45` averaged 34.52 FPS, with a 27.75 ms
+median and 38.14 ms p95. NVN replay averaged 19.10 ms per present, including
+13.81 ms of draw preparation. Per-call guest NVN cost remains unmeasured.
+
+- Consecutive draws can reuse a prepared read-only resource plan within the
+  same Vulkan render pass. Indirect arguments still follow their ordered
+  path, and each use of a read-only mirror checks for guest writes. RTX 5080
+  tests matched all readback bytes across resource rebinds and a tracked CPU
+  write. Median completion fell from 0.386 to 0.238 ms in the reuse-heavy
+  fixture. Seven paired runs of the mixed driving fixture had no eligible
+  runs and showed no measurable median change.
+- Eligible scalar viewport and scissor calls can resume inside x86-64
+  Dynarmic, using the normal recorder and preserving the guest return state.
+  An AArch64 JIT fixture matched recorded bytes and guest registers, and
+  exercised exhaustion, interruption, and fallback. Its timing left any
+  speedup unproven.
+
+Both paths are enabled by default under their eligibility checks. Set
+`EDEN_NX2_NVN_PASS_RESOURCE_REUSE=0` or `EDEN_NX2_NVN_FAST_SVC=0` for an A/B.
+The focused suite passed 245 assertions with zero Vulkan synchronization
+hazards. The broad suite reproduced the same seven baseline failures. The
+next warm FIFO drive should measure actual reuse frequency and frame timing
+on the same route and cache.

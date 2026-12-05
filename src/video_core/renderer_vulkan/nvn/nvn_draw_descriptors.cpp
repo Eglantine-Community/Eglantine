@@ -798,6 +798,9 @@ void FillHandleBank(const StageBindings& bindings, u8* out) {
 } // namespace
 
 void DrawContext::NoteFallback(bool graphics, DescReason reason, const std::string& detail) {
+    if (graphics) {
+        pass_resource_candidate = false;
+    }
     if (Debug::Tracing()) {
         dbg_notes += fmt::format("{}[{}] ", static_cast<u32>(reason), detail);
     }
@@ -1014,6 +1017,30 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         compute_thread_group = {};
     }
     const VC::DescriptorLayout& layout = pipe.descriptors;
+    if (graphics && pass_resource_candidate) {
+        const auto recorded_handle = [](VC::HandleSource source) {
+            return source == VC::HandleSource::None || source == VC::HandleSource::Combined ||
+                   source == VC::HandleSource::SeparateTexture ||
+                   source == VC::HandleSource::SeparateSampler;
+        };
+        pass_resource_candidate =
+            !layout.uses_bindless_table && !layout.uses_raw_global_memory &&
+            !layout.stores_raw_global_memory && layout.AllSupported() &&
+            std::ranges::all_of(layout.bindings, [&](const VC::DescriptorBinding& binding) {
+                switch (binding.kind) {
+                case VC::DescriptorKind::UniformBuffer:
+                    return true;
+                case VC::DescriptorKind::StorageBuffer:
+                    return !binding.is_written &&
+                           binding.storage_source == VC::StorageSource::DriverTable;
+                case VC::DescriptorKind::CombinedImageSampler:
+                    return recorded_handle(binding.texture.source) &&
+                           recorded_handle(binding.sampler.source);
+                default:
+                    return false;
+                }
+            });
+    }
     static const bool read_only_depth_probe = [] {
         const char* value = std::getenv("EDEN_NX2_NVN_READ_ONLY_DEPTH");
         return value == nullptr || value[0] != '0';
@@ -1270,6 +1297,12 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             }
         }
         const bool misaligned = resolved && uniform && (ref.offset % 256) != 0;
+        if (graphics && pass_resource_candidate &&
+            (!resolved || write || unsized || overlaps || misaligned ||
+             snapshot_range != UniformSnapshotView::npos ||
+             !IsDirectPassBuffer(ref, binding.address))) {
+            pass_resource_candidate = false;
+        }
         const auto check_needs_gpu_source = [&] {
             return resolved && !write && snapshot_range == UniformSnapshotView::npos &&
                    (ref.pool->backing == Pool::Backing::DeviceLocal ||
@@ -2567,8 +2600,11 @@ void DrawContext::FinishImages(DrawPlan& plan) {
     }
 }
 
-bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoint bind_point) {
-    FinishImages(plan);
+bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoint bind_point,
+                           bool images_materialized) {
+    if (!images_materialized) {
+        FinishImages(plan);
+    }
     vk::CommandBuffer cmd = host->HostCmd();
     if (pipe.descriptors.uses_bindless_table) {
         BindlessBind(pipe, bind_point);
