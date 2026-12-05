@@ -1,5 +1,5 @@
 diff --git a/src/common/cpu/aarch64/cpu.h b/src/common/cpu/aarch64/cpu.h
-index ca331b0e..2b5d07f2 100644
+index d193b4a..ae7bfe0 100644
 --- a/src/common/cpu/aarch64/cpu.h
 +++ b/src/common/cpu/aarch64/cpu.h
 @@ -68,8 +68,9 @@ typedef double f64;
@@ -22,7 +22,7 @@ index ca331b0e..2b5d07f2 100644
  } CPU;
  
  /* The emitters bake these offsets into generated code, so modules built before a layout change would read the
-@@ -140,13 +142,21 @@ typedef char snx_check_cpu_mem[offsetof(CPU, mem) == 848 ? 1 : -1];
+@@ -140,13 +142,22 @@ typedef char snx_check_cpu_mem[offsetof(CPU, mem) == 848 ? 1 : -1];
  typedef char snx_check_cpu_tail[sizeof(void*) != 8 || (offsetof(CPU, disp) == 856 && offsetof(CPU, code_lo) == 864 &&
                                                         offsetof(CPU, code_hi) == 872 && offsetof(CPU, rt) == 880 &&
                                                         offsetof(CPU, thread) == 888 && offsetof(CPU, poll) == 896 &&
@@ -32,8 +32,6 @@ index ca331b0e..2b5d07f2 100644
                                      : -1];
  
 -/* ---- guest memory: a flat mapping at M, no translation, holding the guest's little-endian bytes: a big-endian
--   host (ppc64) swaps what it reads and writes as numbers, as the IR emitters' ir_rd and ir_wr do ---- */
--#define MP(a) (M + (u64)(a))
 +/* Eglantine strips bits 63:48. Page zero handles invalid accesses; the final page leaves room for a fixed-width
 +   access whose first byte was in range. Bulk operations must check their full span. */
 +#define SNX_FASTMEM_MASK  0xffffffffffffULL
@@ -43,13 +41,15 @@ index ca331b0e..2b5d07f2 100644
 +    return a < SNX_FASTMEM_LIMIT ? a : 0;
 +}
 +
-+/* ---- guest memory: a flat mapping at M, holding the guest's little-endian bytes ---- */
++/* ---- guest memory: a flat mapping at M, holding the guest's little-endian bytes: a big-endian
+    host (ppc64) swaps what it reads and writes as numbers, as the big-endian back ends' code does ---- */
+-#define MP(a) (M + (u64)(a))
 +#define MP(a) (M + snx_fastmem_offset(a))
  #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
  #define SNX_GUEST16(v) snx_bswap16(v)
  #define SNX_GUEST32(v) snx_bswap32(v)
 diff --git a/src/common/cpu/aarch64/helpers/integer.c b/src/common/cpu/aarch64/helpers/integer.c
-index 4c72406d..f4eee886 100644
+index 896aa75..9c08f7f 100644
 --- a/src/common/cpu/aarch64/helpers/integer.c
 +++ b/src/common/cpu/aarch64/helpers/integer.c
 @@ -57,7 +57,6 @@ u32 snx_cas128(CPU* c, u64* p, u64 o0, u64 o1, u64 n0, u64 n1) {
@@ -70,7 +70,7 @@ index 4c72406d..f4eee886 100644
          case SYSREG(3, 14, 0, 2): /* CNTVCT_EL0 */
              return c->rt && c->rt->ticks ? c->rt->ticks() : 0;
 diff --git a/src/common/cpu/aarch64/sail/nx.sail b/src/common/cpu/aarch64/sail/nx.sail
-index a687cce4..540e7e3d 100644
+index 95aa035..63a0151 100644
 --- a/src/common/cpu/aarch64/sail/nx.sail
 +++ b/src/common/cpu/aarch64/sail/nx.sail
 @@ -92,22 +92,15 @@ function AuthDA (x, y, is_combined) = x
@@ -101,47 +101,11 @@ index a687cce4..540e7e3d 100644
  }
  
  // ---- loads and stores ----
-diff --git a/src/common/cpu/recompiler/llvm/ir_int.c b/src/common/cpu/recompiler/llvm/ir_int.c
-index 7d026d3f..2fbc1241 100644
---- a/src/common/cpu/recompiler/llvm/ir_int.c
-+++ b/src/common/cpu/recompiler/llvm/ir_int.c
-@@ -18,7 +18,6 @@ typedef LLVMValueRef V;
- /* the values a Switch's Cortex-A57 and its kernel give EL0 (the A57 TRM; helpers/integer.c has the same) */
- #define SWITCH_CTR_EL0   0x8444C004u /* 64-byte cache lines */
- #define SWITCH_DCZID_EL0 4u          /* DC ZVA zeroes 64 bytes */
--#define SWITCH_CNTFRQ    19200000u
- 
- /* ---- operands ---- */
- 
-@@ -77,7 +76,7 @@ static V read_sysreg(SnxIr* ir, SnxU32 key) {
-         case SYSREG(3, 13, 0, 3): return ir_cpu_load(ir, ir->t_i64, offsetof(CPU, tpidrro)); /* TPIDRRO_EL0 */
-         case SYSREG(3, 0, 0, 1): return ir_i64(ir, SWITCH_CTR_EL0);                          /* SCTLR_EL1.UCT */
-         case SYSREG(3, 0, 0, 7): return ir_i64(ir, SWITCH_DCZID_EL0);
--        case SYSREG(3, 14, 0, 0): return ir_i64(ir, SWITCH_CNTFRQ);
-+        case SYSREG(3, 14, 0, 0): return ir_u64(ir, ir_cpu_load(ir, ir->t_i32, offsetof(CPU, cntfrq)));
-         case SYSREG(3, 14, 0, 1): /* CNTPCT_EL0, the SDK's system tick */
-         case SYSREG(3, 14, 0, 2): /* CNTVCT_EL0 */
-             return mrs_helper(ir, key);
-diff --git a/src/common/cpu/recompiler/llvm/ir_state.c b/src/common/cpu/recompiler/llvm/ir_state.c
-index 497db54f..e0e7d3a0 100644
---- a/src/common/cpu/recompiler/llvm/ir_state.c
-+++ b/src/common/cpu/recompiler/llvm/ir_state.c
-@@ -206,7 +206,9 @@ LLVMValueRef ir_guest_order(SnxIr* ir, LLVMValueRef value) {
- }
- 
- LLVMValueRef ir_mp(SnxIr* ir, LLVMValueRef address) {
--    LLVMValueRef index = ir_u64(ir, address);
-+    LLVMValueRef index = LLVMBuildAnd(ir->b, ir_u64(ir, address), ir_i64(ir, SNX_FASTMEM_MASK), "");
-+    LLVMValueRef valid = LLVMBuildICmp(ir->b, LLVMIntULT, index, ir_i64(ir, SNX_FASTMEM_LIMIT), "");
-+    index = LLVMBuildSelect(ir->b, valid, index, ir_i64(ir, 0), "");
-     return LLVMBuildGEP2(ir->b, ir->t_i8, ir->M, &index, 1, "");
- }
- /* Guest addresses carry no alignment the host may rely on: the C dereferences of RDn/WRn compile to the same plain
 diff --git a/src/common/cpu/recompiler/mach/mach_codegen.inc b/src/common/cpu/recompiler/mach/mach_codegen.inc
-index 56503da0..a3371a8f 100644
+index dcad77c..7cd596c 100644
 --- a/src/common/cpu/recompiler/mach/mach_codegen.inc
 +++ b/src/common/cpu/recompiler/mach/mach_codegen.inc
-@@ -714,10 +714,15 @@ static int sys(Unit* u, SnxU32 word) {
+@@ -1009,10 +1009,15 @@ static int sys(Unit* u, SnxU32 word) {
                  break;
              }
              case SYSREG(3, 4, 4, 0):
@@ -159,19 +123,19 @@ index 56503da0..a3371a8f 100644
                  i->def = sgx_vreg(x, x->n - 1, 32);
                  v = sgx_val(64, i->def);
                  break;
-@@ -727,10 +732,9 @@ static int sys(Unit* u, SnxU32 word) {
+@@ -1022,10 +1027,9 @@ static int sys(Unit* u, SnxU32 word) {
                                               sg_d_concat(g, sg_PSTATE_read(g, SG_PSTATE_C), sg_PSTATE_read(g, SG_PSTATE_V))), 64);
                  v = sg_d_lsl(g, v, 28);
                  break;
--            /* the constants ir_int.c's read_sysreg gives: CTR_EL0 (SCTLR_EL1.UCT), DCZID_EL0, CNTFRQ_EL0 */
-+            /* the constants ir_int.c's read_sysreg gives: CTR_EL0 (SCTLR_EL1.UCT) and DCZID_EL0 */
+-            /* the constants EL0 reads: CTR_EL0 (SCTLR_EL1.UCT), DCZID_EL0, CNTFRQ_EL0 */
++            /* the constants EL0 reads: CTR_EL0 (SCTLR_EL1.UCT) and DCZID_EL0 */
              case SYSREG(3, 0, 0, 1): v = sgx_const(64, 0x8444C004u); break;
              case SYSREG(3, 0, 0, 7): v = sgx_const(64, 4); break;
 -            case SYSREG(3, 14, 0, 0): v = sgx_const(64, 19200000u); break;
              /* the counters: the runtime's clock, a call (no other way) */
              case SYSREG(3, 14, 0, 1):
              case SYSREG(3, 14, 0, 2): {
-@@ -785,9 +789,10 @@ static int sys(Unit* u, SnxU32 word) {
+@@ -1080,9 +1084,10 @@ static int sys(Unit* u, SnxU32 word) {
                  for (int d = 0; d < 64; d += 8) sg_GuestMemWrite(g, sg_d_add_int(g, block, d), 8, 0, sgx_const(64, 0));
                  return 1;
              }
@@ -185,10 +149,10 @@ index 56503da0..a3371a8f 100644
          }
          case 5: sgx_call(g, "snx_ic_ivau", 0, 1, &a, 1, 0); return 1;
 diff --git a/src/common/cpu/recompiler/x64/x64_helpers.c b/src/common/cpu/recompiler/x64/x64_helpers.c
-index 3364dd4e..b340ceaf 100644
+index 678d720..f94350c 100644
 --- a/src/common/cpu/recompiler/x64/x64_helpers.c
 +++ b/src/common/cpu/recompiler/x64/x64_helpers.c
-@@ -266,13 +266,30 @@ u64 snx_x64_sm4_box(u64 a) {
+@@ -439,13 +439,30 @@ u64 snx_x64_sm4_box(u64 a) {
  }
  
  /* FEAT_MOPS's SET and CPY: size bytes of guest memory set to value's low byte, or copied as if through another place */
@@ -222,9 +186,9 @@ index 3364dd4e..b340ceaf 100644
 +    memmove(c->mem + to, c->mem + from, (size_t)size);
  }
  
- /* CRC32's (not CRC32C's) reflected table of the bytes: the x86-64 back end's CRC32 a byte at a time (x64_a64.h's
+ /* CRC32's (not CRC32C's) reflected tables: [k * 256 + b] the CRC of the byte b followed by k zero bytes. The x86-64
 diff --git a/tests/module_contract.c b/tests/module_contract.c
-index a0bf7657..c9b713ce 100644
+index a0bf765..c9b713c 100644
 --- a/tests/module_contract.c
 +++ b/tests/module_contract.c
 @@ -24,7 +24,7 @@ typedef struct {
@@ -253,7 +217,7 @@ index a0bf7657..c9b713ce 100644
          VALUE(SNX_FP_SUB),
          VALUE(SNX_FP_MUL),
 diff --git a/tools/sailgen/mach_a64.h b/tools/sailgen/mach_a64.h
-index ebf97e7d..c0bad04b 100644
+index 1b903d2..f73a3fe 100644
 --- a/tools/sailgen/mach_a64.h
 +++ b/tools/sailgen/mach_a64.h
 @@ -686,6 +686,20 @@ static inline const SgXSel* sgx_mem_form(const SgXSel* t, unsigned n, int rm_out
@@ -286,22 +250,27 @@ index ebf97e7d..c0bad04b 100644
      SgX* x = sgx(g);
      int base = sgx_base(g, &address, &disp);
 diff --git a/tools/sailgen/x64.h b/tools/sailgen/x64.h
-index 07dbb722..71aaa483 100644
+index a4be7b4..39a858e 100644
 --- a/tools/sailgen/x64.h
 +++ b/tools/sailgen/x64.h
-@@ -158,6 +158,7 @@ static const signed char sgx_a32_strex_win64[3] = {9, 2, 10};
- #define SGX_A32_STREX_CLOBBER (1u << 1) /* RCX, its compare's */
- #define SGX_CARRY 0
- #define SGX_DIV_ARM 0
+@@ -167,6 +167,7 @@ static const signed char sgx_a32_strex_win64[3] = {9, 2, 10};
+ /* a form's r/m operand reads the state's field at [base + disp] as its register forms read a register: the state's
+    general registers are operands where they are (mach.h's sgx_fold_state) */
+ #define SGX_STATE_RM 1
 +#define SGX_FASTMEM 1
  /* x86's implicit <XMM0> operand (PBLENDVB's): a vector form's operand no field encodes is in XMM0 */
  #define SGX_IMPLICIT_X0 1
  /* the vector forms mach.h's front makes values with: a 16-byte load (of the pool) and store (of the state), a vector
+@@ -202,4 +203,3 @@ static inline int sgx_vf_helped(const SgXVForm* f) {
+ #define SGX_VF_ST8 (&sgx_v_movq_st)
+ #define SGX_VF_LD4 (&sgx_v_movd_xr)
+ #define SGX_VF_ST4 (&sgx_v_movd_rx)
+-
 diff --git a/tools/sailgen/x64_a64.h b/tools/sailgen/x64_a64.h
-index 2303ac11..ab552b1c 100644
+index 02bf297..a3ae8da 100644
 --- a/tools/sailgen/x64_a64.h
 +++ b/tools/sailgen/x64_a64.h
-@@ -420,18 +420,21 @@ static inline int sgx_address_reg(const SgX* x, int pair) { return !SGX_WIN64(x)
+@@ -425,18 +425,21 @@ static inline int sgx_address_reg(const SgX* x, int pair) { return !SGX_WIN64(x)
  
  /* STXR, STLXR, STXP: cpu.h's stx and stxp inline (SGX_M_STX, SGX_M_STXP: LOCK CMPXCHG, CMPXCHG16B) */
  static inline void sg_GuestStoreExclusive(SgCtx* g, SgD address, long long size, SgD value) {
@@ -329,7 +298,7 @@ index 2303ac11..ab552b1c 100644
      }
      sgx(g)->v[g->status].zab = 1;
  }
-@@ -441,7 +444,7 @@ static inline SgD sgx_rmw(SgCtx* g, int op, SgD address, SgD v) {
+@@ -446,7 +449,7 @@ static inline SgD sgx_rmw(SgCtx* g, int op, SgD address, SgD v) {
      unsigned w = v.w;
      SgD in[3];
      in[0] = sgx_val(64, sgx_mem(g));
@@ -338,7 +307,7 @@ index 2303ac11..ab552b1c 100644
      in[2] = sg_d_zext(g, v, 64);
      return sg_d_slice(g, sgx_mach(g, SGX_M_RMW, in, fix, 3, op << 2 | sgx_log2(w / 8),
                                    1u << SGX_RCX | 1u << SGX_RDX | 1u << SGX_R11, 1, 64), w - 1, 0);
-@@ -460,7 +463,7 @@ static inline SgD sg_GuestCompareSwap(SgCtx* g, SgD address, SgD expected, SgD d
+@@ -465,7 +468,7 @@ static inline SgD sg_GuestCompareSwap(SgCtx* g, SgD address, SgD expected, SgD d
      unsigned w = expected.w;
      SgD in[6];
      in[0] = sgx_val(64, sgx_mem(g));
@@ -362,7 +331,7 @@ index 2303ac11..ab552b1c 100644
      sgx_jcc32(b, 5, &fail[1]); /* jne */
      if (pair) {
          sgx_bytes(b, "83 BB"), sgx_d32(b, offsetof(CPU, excl_size)), sgx_byte(b, (unsigned char)(sz | 0x10));
-@@ -654,13 +656,13 @@ static inline void sgx_machine_inline(SgXAsm* a, SgXIns* i) {
+@@ -671,13 +673,13 @@ static inline void sgx_machine_inline(SgXAsm* a, SgXIns* i) {
      size_t fail[3];
      switch (i->op) {
      case SGX_M_STX: /* cpu.h's stx */

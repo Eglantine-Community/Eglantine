@@ -174,11 +174,12 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     constexpr u64 Entry = 0x10000;
     constexpr u64 Stop = Entry + 0x1000;
     constexpr u64 Tick = 0x123456789abc;
-    constexpr std::array<u32, 8> code{
+    constexpr std::array<u32, 9> code{
         0xd53be001, // mrs x1, cntfrq_el0
         0xd53be047, // mrs x7, cntvct_el0
         0xf9400402, // ldr x2, [x0, #8]
         0x3dc00400, // ldr q0, [x0, #16]
+        0x4c408c05, // ld2 {v5.2d, v6.2d}, [x0]
         0xf8230004, // ldadd x3, x4, [x0]
         0xd40008e1, // svc #0x47
         0x91000400, // add x0, x0, #1
@@ -195,7 +196,7 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
 
     REQUIRE(snx_recompiler_abi() == SNX_ABI);
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
@@ -248,12 +249,18 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
         snx_recompiled_call(module.get(), &cpu, Entry);
         CHECK_FALSE(call.exception);
         CHECK(call.number == 0x47);
-        CHECK(call.pc == Entry + 24);
+        CHECK(call.pc == Entry + 28);
         CHECK(call.address == address);
         CHECK(call.frequency == Common::WallClock::Switch2CNTFRQ);
         CHECK(call.loaded == InitialMemory[confined ? 0 : 3]);
         CHECK(cpu.v[0].d[0] == InitialMemory[confined ? 0 : 4]);
         CHECK(cpu.v[0].d[1] == InitialMemory[confined ? 1 : 5]);
+        CHECK(cpu.v[5].d[0] == InitialMemory[confined ? 0 : 2]);
+        CHECK(cpu.v[5].d[1] == InitialMemory[confined ? 0 : 4]);
+        if (!confined) {
+            CHECK(cpu.v[6].d[0] == InitialMemory[3]);
+            CHECK(cpu.v[6].d[1] == InitialMemory[5]);
+        }
         const size_t atomic_index = confined ? 0 : 2;
         CHECK(cpu.x[4] == InitialMemory[atomic_index]);
         CHECK(memory[atomic_index] == InitialMemory[atomic_index] + 3);
@@ -297,7 +304,7 @@ TEST_CASE("ScarletNX matches Dynarmic's PAuth hints and authenticated returns", 
     runtime.brk = runtime.undef;
 
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
 
@@ -374,7 +381,7 @@ TEST_CASE("ScarletNX keeps valid register PAuth operations as identities", "[sca
     runtime.brk = runtime.undef;
     using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
 
@@ -451,7 +458,7 @@ TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pa
     runtime.brk = runtime.undef;
     using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
 
@@ -555,7 +562,7 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     constexpr u64 Failed = Missing + 256 * sizeof(u32);
     using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
@@ -690,7 +697,7 @@ TEST_CASE("ScarletNX batches an additional direct callee at a larger JIT budget"
     const snx_code_range range{Entry, code.data(), code.size() * sizeof(u32)};
 
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
@@ -735,7 +742,7 @@ TEST_CASE("ScarletNX profiles cold compilation and linked cache reuse", "[scarle
     const std::unique_ptr<const char, decltype(cleanup)> cache{mkdtemp(cache_path.data()), cleanup};
     REQUIRE(cache);
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     REQUIRE(snx_recompiler_set_optimization(compiler.get(), '0') == 0);
@@ -914,7 +921,7 @@ TEST_CASE("ScarletNX fresh deltas match cached dlopen dispatch and outlive retir
     const std::unique_ptr<const char, decltype(cleanup)> cache{mkdtemp(cache_path.data()), cleanup};
     REQUIRE(cache);
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
@@ -1009,7 +1016,7 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
     REQUIRE(cache);
 
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     REQUIRE(snx_recompiler_set_cache(compiler.get(), cache.get()) == 0);
     snx_recompiler_set_inprocess_delta_loader(compiler.get(), 1);
@@ -1108,7 +1115,7 @@ TEST_CASE("ScarletNX disk RX preserves dispatch and keeps only an unlinked read-
         CAPTURE(disk);
         const auto cache = std::filesystem::path{workspace.get()} / (disk ? "disk" : "anonymous");
         std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-            snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+            snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
         REQUIRE(compiler);
         REQUIRE(snx_recompiler_set_optimization(compiler.get(), '0') == 0);
         REQUIRE(snx_recompiler_set_cache(compiler.get(), cache.c_str()) == 0);
@@ -1241,7 +1248,7 @@ TEST_CASE("ScarletNX fresh rejections never reach dlopen, dispatch or disk",
     const std::unique_ptr<const char, decltype(cleanup)> cache{mkdtemp(cache_path.data()), cleanup};
     REQUIRE(cache);
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     snx_recompiler_set_inprocess_delta_loader(compiler.get(), 1);
@@ -1295,7 +1302,7 @@ TEST_CASE("ScarletNX rejects even a known cache hit without a verified W^X polic
     const std::unique_ptr<const char, decltype(cleanup)> cache{mkdtemp(cache_path.data()), cleanup};
     REQUIRE(cache);
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     REQUIRE(snx_recompiler_set_cache(compiler.get(), cache.get()) == 0);
@@ -1367,7 +1374,7 @@ TEST_CASE("ScarletNX JIT deltas keep distinct code without retaining descriptors
     };
 
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
-        snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM), &snx_recompiler_free};
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
 

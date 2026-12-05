@@ -381,7 +381,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 {
     InstallScarletNxFaultHandler();
 
-    m_recompiler = snx_recompiler_new(SNX_RECOMPILER_FLAG_LLVM);
+    m_recompiler = snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE);
     ASSERT(m_recompiler && "cannot create the recompiler");
     // The upstream factory uses the legacy LLVM flag for its native backend.
     snx_recompiler_set_backend(m_recompiler, 1);
@@ -459,7 +459,7 @@ bool ScarletNxProcess::ShouldUse(System& system, const Kernel::KProcess& process
         !reason.empty()) {
         return fallback(reason);
     }
-    if (snx_recompiler_abi() != SNX_ABI || !snx_recompiler_has(SNX_RECOMPILER_FLAG_LLVM))
+    if (snx_recompiler_abi() != SNX_ABI || !snx_recompiler_has(SNX_RECOMPILER_FLAG_NATIVE))
         return fallback("incompatible recompiler library");
     return true;
 }

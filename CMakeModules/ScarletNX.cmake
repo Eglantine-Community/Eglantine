@@ -27,8 +27,8 @@ ExternalProject_Add(scarletnx-project
     PREFIX "${snx_prefix}"
     SOURCE_DIR "${snx_source}"
     BINARY_DIR "${snx_build}"
-    URL https://codeload.github.com/scarletnx/ScarletNX/tar.gz/4536c31bfb5219b04c62a928a23947b7fdd0ad3e
-    URL_HASH SHA512=f5d2fdba209e91c77cc737d35a13d64adef1931de93974abb181148dacb80f7a9f51e53ec02cd1a9ad7f37d1c78f6fd2fba5810fb8f998e944d522761992c27a
+    URL https://codeload.github.com/scarletnx/ScarletNX/tar.gz/f9becbd7c15e9ef8e504db0ac863556172d04166
+    URL_HASH SHA512=8c80b2876b51c2db7f2d303315f59de5545c46c14b068f95fd75d2d9b51cc280f927abb68e609e93f32c1abac16f2951bbe3e3ceb9c5215adb3ce9bc89f6baea
     PATCH_COMMAND "${SCARLETNX_PATCH}" --batch --forward --fuzz=0 -p1 -i "${snx_build_patch}"
           COMMAND "${SCARLETNX_PATCH}" --batch --forward --fuzz=0 -p1 -i "${snx_fastmem_patch}"
           COMMAND "${SCARLETNX_PATCH}" --batch --forward --fuzz=0 -p1 -i "${snx_loader_patch}"
@@ -41,7 +41,6 @@ ExternalProject_Add(scarletnx-project
         -DCMAKE_C_COMPILER=${SCARLETNX_CLANG}
         -DCMAKE_CXX_COMPILER=${SCARLETNX_CLANGXX}
         "-DCMAKE_C_COMPILER_LAUNCHER=$<JOIN:${CMAKE_C_COMPILER_LAUNCHER},|>"
-        -DSNX_WITH_LLVM=OFF
         -DSNX_SAIL_X64=ON
         -DSNX_BUILD_NX=OFF
         -DSNX_BUILD_GNUABI=OFF

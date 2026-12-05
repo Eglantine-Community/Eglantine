@@ -5,9 +5,8 @@ recompiler library. It does not use ScarletNX's kernel, services or graphics run
 The dependency is GPL-3.0-or-later and pinned in `CMakeModules/ScarletNX.cmake`.
 
 Enable it at configure time with `-DENABLE_SCARLETNX=ON` on native x86-64 Linux.
-This requires Clang and `patch`. The library uses ScarletNX's Sail x86-64
-recompiler and is built with `SNX_WITH_LLVM=OFF`. When selected, the process log
-reports `Using ScarletNX for process … (Sail x86-64)`.
+This requires Clang and `patch`. When the native Sail x86-64 recompiler is
+selected, the process log reports `Using ScarletNX for process … (Sail x86-64)`.
 
 Then select **ScarletNX (Experimental)** in the CPU settings and disable
 **Enable Reactive Flushing** in the graphics settings for that profile, or add

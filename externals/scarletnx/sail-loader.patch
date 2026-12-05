@@ -1,8 +1,8 @@
 diff --git a/src/common/cpu/recompiler/CMakeLists.txt b/src/common/cpu/recompiler/CMakeLists.txt
-index bfde195..9f12e20 100644
+index b68e81d..82ef16d 100644
 --- a/src/common/cpu/recompiler/CMakeLists.txt
 +++ b/src/common/cpu/recompiler/CMakeLists.txt
-@@ -110,11 +110,13 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/armlib_object.c"
+@@ -104,11 +104,13 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/armlib_object.c"
      DEPENDS "${snx_rtlib_gen}" "${CMAKE_CURRENT_BINARY_DIR}/armlib${CMAKE_C_OUTPUT_EXTENSION}" VERBATIM)
  
  add_library(snx_recompiler_core STATIC object/link.c object/link_elf.c object/link_coff.c object/link_macho.c
@@ -19,7 +19,7 @@ index bfde195..9f12e20 100644
  target_compile_options(snx_recompiler_core PRIVATE -Wall -Wextra -Werror=missing-prototypes)
  target_compile_definitions(snx_recompiler_core PRIVATE _CRT_SECURE_NO_WARNINGS)
 diff --git a/src/common/cpu/recompiler/library.c b/src/common/cpu/recompiler/library.c
-index b7d75c9..bad5c89 100644
+index 0107027..9e44a75 100644
 --- a/src/common/cpu/recompiler/library.c
 +++ b/src/common/cpu/recompiler/library.c
 @@ -19,6 +19,7 @@
@@ -30,7 +30,7 @@ index b7d75c9..bad5c89 100644
  #include "common/cpu/recompiler/loader/code_loader.h"
  #include "common/cpu/recompiler/object/objects_pack.h"
  #include "common/cpu/recompiler/mach/native.h"
-@@ -30,6 +31,7 @@
+@@ -29,6 +30,7 @@
  #include "common/utilities/endian.h"
  #include "common/platform/time.h"
  #include "common/platform/file.h"
@@ -38,7 +38,7 @@ index b7d75c9..bad5c89 100644
  #include <stdarg.h>
  #include <stdio.h>
  #include <stdlib.h>
-@@ -88,6 +90,10 @@ struct snx_recompiler {
+@@ -87,6 +89,10 @@ struct snx_recompiler {
      const SnxU32* without; /* snx_native_without's */
      size_t without_count;
      char error[1024];
@@ -49,7 +49,7 @@ index b7d75c9..bad5c89 100644
      /* PowerPC64: the code arena every module of the recompiler is loaded into, with the runtime library once, so all
         of them share one TOC (code_loader.h): a guest's jump from one module's code into another's keeps r2. Made by
         the first module, freed with the last (an execve frees them all) */
-@@ -95,6 +101,27 @@ struct snx_recompiler {
+@@ -94,6 +100,27 @@ struct snx_recompiler {
      size_t arena_modules;
  };
  
@@ -77,7 +77,7 @@ index b7d75c9..bad5c89 100644
  typedef struct {
      uint64_t start, end, prefix_max_end;
      GuestFn code;
-@@ -116,6 +143,9 @@ struct snx_recompiled {
+@@ -115,6 +142,9 @@ struct snx_recompiled {
      void* image;       /* dlopen/LoadLibrary handle */
      char* image_file;  /* Windows: the DLL's file, deleted after FreeLibrary */
      int image_fd;      /* Linux: the memfd the module was loaded from, kept open while it is (see load_image) */
@@ -87,7 +87,7 @@ index b7d75c9..bad5c89 100644
      _Atomic GuestFn* dispatch; /* (pc - code_lo) >> 2 -> function, NULL for one the JIT compiles when reached */
      /* snx_recompiled_set_fallback's: what a miss runs instead of the module's JIT, NULL for the JIT */
      _Atomic GuestFn fallback;
-@@ -488,6 +518,7 @@ static void report(struct snx_recompiler* r, const char* fmt, ...) {
+@@ -496,6 +526,7 @@ static void report(struct snx_recompiler* r, const char* fmt, ...) {
  
  /* ---- loading the linked module into this process ---- */
  
@@ -95,7 +95,7 @@ index b7d75c9..bad5c89 100644
  #ifndef _WIN32
  static void* open_image(const char* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
  #endif
-@@ -498,21 +529,27 @@ static void* open_image(const char* path) { return dlopen(path, RTLD_NOW | RTLD_
+@@ -506,21 +537,27 @@ static void* open_image(const char* path) { return dlopen(path, RTLD_NOW | RTLD_
     The memfd stays open as long as the module is loaded: dlopen looks a path up among the objects already loaded
     before opening it, and a closed descriptor's number is the next one memfd_create hands out, so two modules
     loaded through the same "/proc/self/fd/N" would be one */
@@ -125,7 +125,7 @@ index b7d75c9..bad5c89 100644
              }
              if (m->image) {
                  m->image_fd = fd;
-@@ -537,15 +574,24 @@ static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const
+@@ -545,15 +582,24 @@ static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const
  #ifdef _WIN32
      char* path = snx_path_join(dir, "recompiled.dll");
  #else
@@ -153,7 +153,7 @@ index b7d75c9..bad5c89 100644
  #ifdef _WIN32
      {
          int wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-@@ -554,15 +600,17 @@ static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const
+@@ -562,15 +608,17 @@ static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const
              m->image = (void*)LoadLibraryW(wpath);
          free(wpath);
      }
@@ -172,7 +172,7 @@ index b7d75c9..bad5c89 100644
  #endif
      snx_remove_tree(dir);
      free(dir);
-@@ -577,8 +625,12 @@ static void* image_symbol(struct snx_recompiled* m, const char* name) {
+@@ -585,8 +633,12 @@ static void* image_symbol(struct snx_recompiled* m, const char* name) {
      return dlsym(m->image, name);
  #endif
  }
@@ -185,7 +185,7 @@ index b7d75c9..bad5c89 100644
      if (!m->image) return;
  #ifdef _WIN32
      FreeLibrary((HMODULE)m->image);
-@@ -589,19 +641,23 @@ static void unload_image(struct snx_recompiled* m) {
+@@ -597,19 +649,23 @@ static void unload_image(struct snx_recompiled* m) {
  #else
      dlclose(m->image);
  #if defined(__linux__)
@@ -214,7 +214,7 @@ index b7d75c9..bad5c89 100644
      /* one slot more, in front of the table: the module, for default_miss to find from cpu->disp. Generated code only
         indexes the table from its start */
      void** block = (void**)calloc(slots + 1, sizeof(void*));
-@@ -623,6 +679,89 @@ static int load_descriptor(struct snx_recompiler* r, struct snx_recompiled* m, c
+@@ -631,6 +687,89 @@ static int load_descriptor(struct snx_recompiler* r, struct snx_recompiled* m, c
      return 0;
  }
  
@@ -304,7 +304,7 @@ index b7d75c9..bad5c89 100644
  /* ---- the native back end's units ---- */
  
  typedef struct {
-@@ -851,33 +990,32 @@ static char* cache_path(struct snx_recompiler* r, SnxCodegen* codegen) {
+@@ -846,33 +985,32 @@ static char* cache_path(struct snx_recompiler* r, SnxCodegen* codegen) {
  /* the cached module at path, loaded; nonzero when there is none or it can't be loaded (then it is made again) */
  static int load_cached(struct snx_recompiler* r, struct snx_recompiled* m, const char* path) {
      size_t size = 0;
@@ -355,7 +355,7 @@ index b7d75c9..bad5c89 100644
  }
  
  #if defined(__powerpc64__)
-@@ -902,24 +1040,24 @@ static int arena_load(struct snx_recompiler* r, struct snx_recompiled* m, const
+@@ -897,24 +1035,24 @@ static int arena_load(struct snx_recompiler* r, struct snx_recompiled* m, const
          fail(r, "loading the recompiled module failed: %s", error);
          return -1;
      }
@@ -389,7 +389,7 @@ index b7d75c9..bad5c89 100644
      free(inputs);
      free(data);
      r->error[0] = 0;
-@@ -927,7 +1065,7 @@ done:
+@@ -922,7 +1060,7 @@ done:
  }
  #endif
  
@@ -398,16 +398,16 @@ index b7d75c9..bad5c89 100644
      Queue q;
      SnxLinkInput* inputs = NULL;
      SnxLinkOutput linked = {0};
-@@ -936,6 +1074,7 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+@@ -931,6 +1069,7 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
      char error[1024];
      int rc = -1;
      char* cached = NULL;
 +    double start;
      memset(&q, 0, sizeof(q));
      error[0] = 0;
-     if (!r->x64 && !snx_fallback_available()) {
-@@ -945,27 +1084,42 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
-              snx_native_name());
+     if (!r->x64) {
+@@ -941,27 +1080,42 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+             snx_native_name());
          return -1;
      }
 +#ifdef SNX_FRESH_IMAGE_SUPPORTED
@@ -420,7 +420,7 @@ index b7d75c9..bad5c89 100644
 +#else
 +    (void)incremental;
 +#endif
-     if (r->cache && r->x64) { /* LLVM alone's modules, the tests' reference, are not kept */
+     if (r->cache) {
 +        start = profile_now(r);
          cached = cache_path(r, codegen);
  #if defined(__powerpc64__)
@@ -454,8 +454,8 @@ index b7d75c9..bad5c89 100644
      }
      for (i = 0; i < count; ++i) {
          q.units[i].first = units[i];
-@@ -983,12 +1137,14 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
-     report(r, "%s: %lu code unit%s and the descriptor\n", r->x64 ? snx_native_name() : "LLVM", (unsigned long)count,
+@@ -982,12 +1136,14 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+     report(r, "%s back end: %lu code unit%s and the descriptor\n", snx_native_name(), (unsigned long)count,
             count == 1 ? "" : "s");
      if (count) run_queue(&q, r->jobs);
 +    profile_end(r, SNX_PROFILE_NATIVE_UNITS, start, 0, !q.failed);
@@ -469,7 +469,7 @@ index b7d75c9..bad5c89 100644
          size_t entry_count = 0;
          Entry* e = entries(codegen, &entry_count);
          uint64_t* addresses = (uint64_t*)calloc(entry_count ? entry_count : 1, sizeof *addresses);
-@@ -1002,6 +1158,7 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+@@ -1001,6 +1157,7 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
          free(e);
          free(addresses);
          free(functions);
@@ -477,7 +477,7 @@ index b7d75c9..bad5c89 100644
          if (failed) {
              fail(r, "%s", error);
              goto done;
-@@ -1048,38 +1205,44 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+@@ -1040,38 +1197,44 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
  #if defined(__powerpc64__)
      /* into the arena instead of a module file of its own (arena_load): the cache keeps the objects */
      (void)exports;
@@ -510,7 +510,7 @@ index b7d75c9..bad5c89 100644
          fail(r, "linking the recompiled module failed: %s", error);
          goto done;
      }
-     report(r, "%s module: %.1f MB\n", r->x64 ? snx_native_name() : "LLVM", (double)linked.size / 1000000.0);
+     report(r, "%s module: %.1f MB\n", snx_native_name(), (double)linked.size / 1000000.0);
 -    if (load_image(r, m, linked.data, linked.size)) goto done;
 -    if (cached) save_cached(cached, linked.data, linked.size);
 -    {
@@ -535,12 +535,12 @@ index b7d75c9..bad5c89 100644
 +#endif
      rc = 0;
  done:
--    for (i = 0; i < count; ++i) {
-+    for (i = 0; q.units && i < count; ++i) {
-         free(q.units[i].object);
-         free(q.units[i].x64);
-     }
-@@ -1242,7 +1405,8 @@ static int keep_invalidation_map(struct snx_recompiler* r, struct snx_recompiled
+-    for (i = 0; i < count; ++i) free(q.units[i].x64);
++    for (i = 0; q.units && i < count; ++i) free(q.units[i].x64);
+     free(q.units);
+     free(units);
+     free(inputs);
+@@ -1231,7 +1394,8 @@ static int keep_invalidation_map(struct snx_recompiler* r, struct snx_recompiled
  }
  
  /* the backend's half of snx_recompile_ranges and snx_recompile_from, for the functions codegen found; frees codegen */
@@ -550,7 +550,7 @@ index b7d75c9..bad5c89 100644
      m->functions = codegen->function_count;
      /* A module that keeps its code has a JIT, and its units go in one file of the cache folder that the modules and
         processes using the folder share. Without the memory for the path there is no file, and the JIT still works */
-@@ -1250,7 +1414,7 @@ static struct snx_recompiled* recompile(struct snx_recompiler* r, struct snx_rec
+@@ -1239,7 +1403,7 @@ static struct snx_recompiled* recompile(struct snx_recompiler* r, struct snx_rec
      m->hook_direct_calls = codegen->hook_direct_calls;
      int rc;
      r->x64_made = 0;
@@ -559,7 +559,7 @@ index b7d75c9..bad5c89 100644
      m->x64_functions = r->x64_made;
      if (!rc) rc = keep_invalidation_map(r, m, codegen);
      snx_codegen_free(codegen);
-@@ -1305,7 +1469,7 @@ struct snx_recompiled* snx_recompile_ranges(struct snx_recompiler* r, const stru
+@@ -1294,7 +1458,7 @@ struct snx_recompiled* snx_recompile_ranges(struct snx_recompiler* r, const stru
      free(views);
      report(r, "%lu functions, %lu instructions\n", (unsigned long)codegen.function_count,
             (unsigned long)codegen.instruction_count);
@@ -568,7 +568,7 @@ index b7d75c9..bad5c89 100644
  }
  
  struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct snx_code_range* ranges,
-@@ -1313,10 +1477,16 @@ struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct
+@@ -1302,10 +1466,16 @@ struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct
                                            int (*skip)(void* context, uint64_t address), void* context) {
      SnxCodegen codegen;
      uint64_t lo, hi;
@@ -587,7 +587,7 @@ index b7d75c9..bad5c89 100644
          fail(r, "no code at the starting addresses");
          snx_codegen_free(&codegen);
          free(views);
-@@ -1344,7 +1514,7 @@ struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct
+@@ -1333,7 +1503,7 @@ struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct
          if (first < m->code_lo) m->code_lo = first;
          if (last > m->code_hi) m->code_hi = last;
      }
@@ -854,7 +854,7 @@ index 0000000..0297644
 +#endif
 +#endif
 diff --git a/src/common/cpu/recompiler/object/link.h b/src/common/cpu/recompiler/object/link.h
-index e9658e4..4233681 100644
+index 0624006..62a886f 100644
 --- a/src/common/cpu/recompiler/object/link.h
 +++ b/src/common/cpu/recompiler/object/link.h
 @@ -16,12 +16,20 @@ typedef struct {
@@ -880,10 +880,10 @@ index e9658e4..4233681 100644
     a dylib's install name and code signature are it). 0, or -1 with the reason in error */
  int snx_link(const SnxLinkInput* inputs, size_t count, const char* const* exports, size_t export_count,
 diff --git a/src/common/cpu/recompiler/object/link_elf.c b/src/common/cpu/recompiler/object/link_elf.c
-index 4d95511..bb10297 100644
+index 05d2867..6903d3e 100644
 --- a/src/common/cpu/recompiler/object/link_elf.c
 +++ b/src/common/cpu/recompiler/object/link_elf.c
-@@ -14,6 +14,7 @@
+@@ -18,6 +18,7 @@
     tags), so only addresses in data take a dynamic relocation, R_MIPS_REL32 with R_MIPS_64. */
  #include "common/cpu/recompiler/object/link_internal.h"
  #include "common/cpu/recompiler/object/elf_hash.h"
@@ -891,7 +891,7 @@ index 4d95511..bb10297 100644
  #include "common/utilities/bits.h"
  #include <stdint.h>
  #include <stdio.h>
-@@ -311,8 +312,8 @@ int snx_link_elf(const SnxLinkInput* inputs, size_t count, const char* const* ex
+@@ -489,8 +490,8 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
      l.error_size = error_size;
      l.nobjs = count;
      l.objs = (SnxElfObject*)calloc(count, sizeof(SnxElfObject));
@@ -902,7 +902,7 @@ index 4d95511..bb10297 100644
      for (size_t i = 0; i < count; ++i)
          if (snx_elf_parse(&l.objs[i], &inputs[i], &l.machine, &l.abi, error, error_size)) goto done;
      l.relative = snx_elf_relative_type(l.machine);
-@@ -492,7 +493,23 @@ int snx_link_elf(const SnxLinkInput* inputs, size_t count, const char* const* ex
+@@ -831,7 +832,23 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
              snprintf(error, error_size, "exported symbol %s is not defined", exports[i]);
              goto done;
          }
@@ -910,7 +910,7 @@ index 4d95511..bb10297 100644
 +        Elf64_Sym* exported = &export_symbols[i];
 +        exported->st_value = symbol_address(&l, found >> 32, found & 0xFFFFFFFFu, &absolute);
 +        exported->st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
-+        exported->st_shndx = S_TEXT;
++        exported->st_shndx = (uint16_t)text_section(&l, exported->st_value);
 +        if (!absolute) {
 +            const SnxElfObject* o = &l.objs[found >> 32];
 +            const Elf64_Sym* symbol = &o->syms[found & 0xFFFFFFFFu];
@@ -927,7 +927,7 @@ index 4d95511..bb10297 100644
      }
      /* .hash: nbucket, nchain, buckets, chains, words in the host's order as the dynamic loader reads them (a
         big-endian host's too) */
-@@ -507,13 +524,9 @@ int snx_link_elf(const SnxLinkInput* inputs, size_t count, const char* const* ex
+@@ -846,13 +863,9 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
      }
      /* .dynsym */
      for (size_t i = 0, k = 1; i < export_count; ++i) {
@@ -937,13 +937,13 @@ index 4d95511..bb10297 100644
          s.st_name = (uint32_t)k;
          k += strlen(exports[i]) + 1;
 -        s.st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
--        s.st_shndx = S_TEXT;
+-        s.st_shndx = (uint16_t)text_section(&l, export_address[i]);
 -        s.st_value = export_address[i];
          memcpy(out.data + dynsym_off + (i + 1) * sizeof(Elf64_Sym), &s, sizeof(s));
      }
      memcpy(out.data + dynstr_off, dynstr.data, dynstr.size);
-@@ -609,12 +622,8 @@ int snx_link_elf(const SnxLinkInput* inputs, size_t count, const char* const* ex
-     }
+@@ -942,12 +955,8 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+        global */
      size_t symbol_count = symtab.size / sizeof(Elf64_Sym);
      for (size_t i = 0; i < export_count; ++i) {
 -        Elf64_Sym s;
@@ -951,28 +951,31 @@ index 4d95511..bb10297 100644
 +        Elf64_Sym s = export_symbols[i];
          s.st_name = (uint32_t)snx_link_append(&strtab, exports[i], strlen(exports[i]) + 1);
 -        s.st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
--        s.st_shndx = S_TEXT;
+-        s.st_shndx = (uint16_t)text_section(&l, export_address[i]);
 -        s.st_value = export_address[i];
          snx_link_append(&symtab, &s, sizeof(s));
      }
      /* trailing, unloaded: symbol table, strings, section names, section headers */
-@@ -690,13 +699,23 @@ int snx_link_elf(const SnxLinkInput* inputs, size_t count, const char* const* ex
-     memcpy(out.data, &eh, sizeof(eh));
-     output->data = out.data;
-     output->size = out.size;
+@@ -1043,6 +1052,18 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+         output->data = out.data;
+         output->size = out.size;
+         out.data = NULL;
 +#ifdef SNX_FRESH_IMAGE_SUPPORTED
-+    if (l.machine == EM_X86_64 && export_count == 1 && ELF64_ST_TYPE(export_symbols[0].st_info) == STT_OBJECT) {
-+        output->fresh = (SnxFreshLayout){
-+            .r_size = end_r, .rx_offset = text_off, .rx_size = ph[1].p_memsz,
-+            .rw_offset = data_off, .rw_file_size = ph[2].p_filesz, .rw_mem_size = ph[2].p_memsz,
-+            .rw_reloc_size = dynamic_off - data_off, .rela_offset = rela_off,
-+            .rela_count = rela.size / sizeof(Elf64_Rela), .descriptor = export_symbols[0].st_value,
-+        };
-+    }
++        /* The in-process loader expects a single contiguous executable segment. */
++        if (l.machine == EM_X86_64 && !l.text_gap && export_count == 1 &&
++            ELF64_ST_TYPE(export_symbols[0].st_info) == STT_OBJECT) {
++            output->fresh = (SnxFreshLayout){
++                .r_size = end_r, .rx_offset = text_off, .rx_size = ph[1].p_memsz,
++                .rw_offset = data_off, .rw_file_size = ph[2].p_filesz, .rw_mem_size = ph[2].p_memsz,
++                .rw_reloc_size = dynamic_off - data_off, .rela_offset = rela_off,
++                .rela_count = rela.size / sizeof(Elf64_Rela), .descriptor = export_symbols[0].st_value,
++            };
++        }
 +#endif
-     out.data = NULL;
+     }
      rc = 0;
  done:
+@@ -1057,7 +1078,7 @@ done:
      for (size_t i = 0; l.objs && i < count; ++i) snx_elf_free(&l.objs[i]);
      free(l.objs);
      free(text);
@@ -982,10 +985,10 @@ index 4d95511..bb10297 100644
      snx_link_names_free(&l.got);
      snx_link_names_free(&l.veneer);
 diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompiler/snx_recompiler.h
-index 7ded822..ef45ebf 100644
+index 20c9818..3fe153f 100644
 --- a/src/common/cpu/recompiler/snx_recompiler.h
 +++ b/src/common/cpu/recompiler/snx_recompiler.h
-@@ -101,6 +101,43 @@ SNX_RECOMPILER_API void snx_recompiler_set_live_code(struct snx_recompiler* r, i
+@@ -104,6 +104,43 @@ SNX_RECOMPILER_API void snx_recompiler_set_live_code(struct snx_recompiler* r, i
  SNX_RECOMPILER_API void snx_recompiler_set_hook_direct_calls(struct snx_recompiler* r, int enabled);
  /* Progress lines on stdout, as the scarletnx command prints them; off by default */
  SNX_RECOMPILER_API void snx_recompiler_set_verbose(struct snx_recompiler* r, int verbose);
@@ -1042,10 +1045,10 @@ index 2169af1..7626cca 100644
      snx_recompile32_ranges;
      snx_recompiled_*;
 diff --git a/src/common/utilities/base.c b/src/common/utilities/base.c
-index d935e74..9a878b6 100644
+index f55c549..6d1becc 100644
 --- a/src/common/utilities/base.c
 +++ b/src/common/utilities/base.c
-@@ -639,8 +639,13 @@ unsigned char* snx_read_file(const char* path, size_t* size) {
+@@ -653,8 +653,13 @@ unsigned char* snx_read_file(const char* path, size_t* size) {
  int snx_write_file(const char* path, const void* data, size_t size) {
      FILE* f = snx_fopen(path, "wb");
      if (!f) return 1;
