@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -121,5 +122,21 @@ Result BuildWarmFilesWith(Core::System& system, const std::filesystem::path& gam
                           u64 title_id, const BuildOptions& options,
                           const std::function<void(const Progress&)>& progress,
                           std::stop_token stop);
+
+struct ArchiveCandidateResult {
+    std::string error;
+    size_t archives{};
+    size_t archive_errors{};
+    size_t earlier_graphics{};
+    size_t eligible_variations{};
+    size_t candidates{};
+    bool capped{};
+};
+
+/// Writes candidates for the game build using a separate earlier observation file.
+ArchiveCandidateResult BuildArchiveCandidates(
+    Core::System& system, const std::filesystem::path& game_path, u64 title_id,
+    const std::array<u8, 32>& build_id, const std::filesystem::path& observations,
+    const std::filesystem::path& output, std::stop_token stop = {});
 
 } // namespace VideoCommon::ShaderWarm

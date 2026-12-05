@@ -503,7 +503,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsFixedState& state, const RenderPassKey& targets,
     const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
     const std::shared_ptr<ShaderSet>& gpl_set, bool* warmed_parts,
-    const GraphicsPipeline* material_stock) {
+    const GraphicsPipeline* material_stock, GraphicsPreload preload) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
         pipeline->render_pass = GetRenderPass(targets);
@@ -680,9 +680,17 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                 description.ci.layout = *layout->layout;
             }
         }
+        bool binary_restored = false;
         if (!pipeline->pipeline) {
-            pipeline->pipeline =
-                device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
+            if (preload != GraphicsPreload::None && binary_cache) {
+                auto created = binary_cache->Create(description.ci, *vk_cache,
+                                                    preload == GraphicsPreload::Startup);
+                pipeline->pipeline = std::move(created.handle);
+                binary_restored = created.restored;
+            } else {
+                pipeline->pipeline =
+                    device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
+            }
         }
         pipeline->shared_layout = layout;
         pipeline->layout = *layout->layout;
@@ -696,6 +704,9 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = push_stages;
         FillStages(*pipeline, ordered);
+        if (binary_restored && pipeline->log) {
+            pipeline->log->binary_ready = std::chrono::steady_clock::now();
+        }
         const auto& descriptors = pipeline->descriptors;
         if (!material_stock && MaterialMultiDrawEnabled() && vertex && !mesh && !has_tessellation &&
             !stages[STAGE_GEOMETRY] && !descriptors.UsesPushConstants() &&

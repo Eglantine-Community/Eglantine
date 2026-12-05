@@ -318,6 +318,82 @@ TEST_CASE("ShaderPrecache: a particle effect without shader programs is not an e
     REQUIRE(errors == 0);
 }
 
+TEST_CASE("ShaderPrecache: embedded graphics variations retain their member and stage order",
+          "[video_core]") {
+    const auto put = []<typename T>(std::vector<u8>& bytes, size_t offset, T value) {
+        std::memcpy(bytes.data() + offset, &value, sizeof(value));
+    };
+    std::vector<u8> bnsh(0x120);
+    const auto append = [&](size_t count) -> u64 {
+        const auto offset = bnsh.size();
+        bnsh.resize(offset + count);
+        return offset;
+    };
+    std::memcpy(bnsh.data(), "BNSH", 4);
+    std::memcpy(bnsh.data() + 0x60, "grsc", 4);
+    bnsh[9] = 4;
+    bnsh[10] = 2;
+    put(bnsh, 0xc, u16{0xfeff});
+    put(bnsh, 0x70, u16{4});
+    put(bnsh, 0x72, u16{200});
+    put(bnsh, 0x7c, u32{2});
+    put(bnsh, 0x80, u64{0xa0});
+    for (u32 variation = 0; variation < 2; ++variation) {
+        const auto program = append(0x38);
+        put(bnsh, 0xb0 + variation * 0x40, program);
+        for (const u32 slot : {0u, 4u, 5u}) {
+            const auto record = append(0x40);
+            const auto code = append(0x90);
+            const auto control = append(0x70);
+            put(bnsh, program + 8 + slot * 8, record);
+            put(bnsh, record + 8, control);
+            put(bnsh, record + 16, code);
+            put(bnsh, record + 24, u32{0x90});
+            put(bnsh, record + 28, u32{0x70});
+            put(bnsh, code, u32{slot + 1} << 10);
+            bnsh[code + 0x80] = static_cast<u8>(10 * variation + slot);
+        }
+    }
+    put(bnsh, 0x1c, static_cast<u32>(bnsh.size()));
+    std::vector<u8> bfsha(0x20);
+    std::memcpy(bfsha.data(), "FSHA", 4);
+    put(bfsha, 0xc, u16{0xfeff});
+    bfsha.insert(bfsha.end(), bnsh.begin(), bnsh.end());
+    bfsha.insert(bfsha.end(), bnsh.begin(), bnsh.end());
+    put(bfsha, 0x1c, static_cast<u32>(bfsha.size()));
+
+    constexpr std::array stages{ShaderWarm::ProgramStage::Vertex, ShaderWarm::ProgramStage::Fragment,
+                                ShaderWarm::ProgramStage::Compute};
+    constexpr std::array slots{0u, 4u, 5u};
+    size_t containers = 0;
+    size_t compute_programs = 0;
+    ShaderWarm::WalkArchive(
+        bfsha, "Shader/Models.bfsha", nullptr,
+        [&](const ShaderWarm::ShaderRecord& record) {
+            if (record.stage == ShaderWarm::ProgramStage::Compute) {
+                ++compute_programs;
+            }
+        },
+        [](const std::string& error) { FAIL(error); }, {},
+        [&](std::span<const ShaderWarm::ShaderRecord> records) {
+            const auto member = fmt::format("Shader/Models.bfsha!BNSH@{:x}",
+                                            0x20 + containers * bnsh.size());
+            ++containers;
+            REQUIRE(records.size() == 6);
+            for (size_t i = 0; i < records.size(); ++i) {
+                const auto& record = records[i];
+                REQUIRE(record.member == member);
+                REQUIRE(record.container == ShaderWarm::ShaderContainer::Bnsh);
+                REQUIRE(record.variation == i / 3);
+                REQUIRE(record.stage == stages[i % 3]);
+                REQUIRE(record.slot == slots[i % 3]);
+                REQUIRE(record.code[0x80] == 10 * (i / 3) + slots[i % 3]);
+            }
+        });
+    REQUIRE(containers == 2);
+    REQUIRE(compute_programs == 4);
+}
+
 TEST_CASE("ShaderPrecache: programs that cannot be lowered are refused", "[video_core]") {
     ShaderWarm::LoweredCode lowered;
     REQUIRE(ShaderWarm::LowerProgram({}, lowered).has_value());

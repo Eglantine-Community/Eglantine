@@ -2398,7 +2398,8 @@ void DrawContext::ResetPipelineMemos(u64 generation) {
 
 std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 element_count,
     bool& awaiting_async, const PipelineLookahead* lookahead) {
-    const u64 generation = resources.Cache().ShaderGeneration();
+    auto& cache = resources.Cache();
+    const u64 generation = cache.ShaderGeneration();
     if (!lookahead && shader_generation != generation) {
         ResetPipelineMemos(generation);
     }
@@ -2549,6 +2550,21 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         request.state.alpha_ref_bits = 0;
     }
     request.targets = targets;
+    std::optional<GuestRenderPassKey> guest_targets;
+    if (!lookahead && cache.RecordsPortableDiscovery()) {
+        auto& guest = guest_targets.emplace();
+        for (u32 slot = 0; slot < color_target_count; ++slot) {
+            const auto& target = color_targets[slot];
+            if (target.texture) {
+                guest.color[slot] = RenderTargetFormat(*target.texture, target.ref);
+            }
+        }
+        if (depth_target.texture) {
+            guest.depth = RenderTargetFormat(*depth_target.texture, depth_target.ref);
+        }
+        guest.samples = targets.samples;
+        request.guest_targets = &guest;
+    }
     request.oracle = &oracle;
     request.inputs = &oracle;
     request.stage_owners = &stage_owners;

@@ -32,6 +32,7 @@
 #include "common/settings_enums.h"
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
+#include "video_core/vulkan_common/pipeline_binary_mode.h"
 #include "video_core/vulkan_common/static_pipeline_cache.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -808,7 +809,91 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     if (host_float16_supported) {
         features.shader_float16_int8.shaderFloat16 = VK_TRUE;
     }
-    logical = vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions), first_next, dld);
+    VkPhysicalDevicePipelineBinaryFeaturesKHR binary_features{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR,
+    };
+#ifdef VK_KHR_extended_flags
+    VkPhysicalDeviceExtendedFlagsFeaturesKHR flags_features{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_FLAGS_FEATURES_KHR,
+    };
+    bool use_extended_flags = false;
+#endif
+    void* const ordinary_features = features2.pNext;
+    bool enable_pipeline_binaries =
+        GetPipelineBinaryMode() == PipelineBinaryMode::Persist &&
+        supported_extensions.contains(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
+#ifdef _WIN32
+    // The proprietary Windows R610 driver can corrupt the caller during the global key query.
+    // NVIDIA confirmed the issue and tested a fix in a separate beta branch.
+    if (enable_pipeline_binaries && driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
+        (properties.properties.driverVersion >> 22) == 610) {
+        LOG_WARNING(Render_Vulkan,
+                    "VK_KHR_pipeline_binary disabled on NVIDIA Windows R610 due to a crash in "
+                    "vkGetPipelineKeyKHR");
+        enable_pipeline_binaries = false;
+    }
+#endif
+    if (enable_pipeline_binaries) {
+        const bool core_flags = dld.application_api_version >= VK_API_VERSION_1_4 &&
+                                instance_version >= VK_API_VERSION_1_4;
+        const bool maintenance_flags = extensions.maintenance5 &&
+            loaded_extensions.contains(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+        VkPhysicalDeviceFeatures2 query{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+            .pNext = &binary_features,
+        };
+#ifdef VK_KHR_extended_flags
+        if (!core_flags && !maintenance_flags &&
+            supported_extensions.contains(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME)) {
+            binary_features.pNext = &flags_features;
+        }
+#endif
+        physical.GetFeatures2(query);
+        bool flags_available = core_flags || maintenance_flags;
+#ifdef VK_KHR_extended_flags
+        use_extended_flags = binary_features.pNext && flags_features.extendedFlags;
+        flags_available |= use_extended_flags;
+#endif
+        if (flags_available && binary_features.pipelineBinaries) {
+            pipeline_binaries = true;
+            loaded_extensions.insert(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
+            binary_features.pNext = ordinary_features;
+#ifdef VK_KHR_extended_flags
+            if (use_extended_flags) {
+                loaded_extensions.insert(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
+                flags_features.pNext = ordinary_features;
+                binary_features.pNext = &flags_features;
+            }
+#endif
+            features2.pNext = &binary_features;
+        }
+    }
+    const auto create_device = [&] {
+        return vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions),
+                                  first_next, dld);
+    };
+    try {
+        logical = create_device();
+    } catch (const vk::Exception& e) {
+        if (!pipeline_binaries) {
+            throw;
+        }
+        LOG_WARNING(Render_Vulkan, "Device creation with pipeline binaries failed ({}), retrying",
+                    e.what());
+        features2.pNext = ordinary_features;
+        loaded_extensions.erase(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
+#ifdef VK_KHR_extended_flags
+        if (use_extended_flags) {
+            loaded_extensions.erase(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
+        }
+#endif
+        pipeline_binaries = false;
+        logical = create_device();
+    }
+    features2.pNext = ordinary_features;
+    pipeline_binaries = pipeline_binaries && dld.vkCreatePipelineBinariesKHR &&
+                        dld.vkDestroyPipelineBinaryKHR && dld.vkGetPipelineBinaryDataKHR &&
+                        dld.vkGetPipelineKeyKHR && dld.vkReleaseCapturedPipelineDataKHR;
     features.shader_float16_int8.shaderFloat16 = float16_math;
 
     if (extensions.depth_clamp_control && !dld.vkCmdSetDepthClampRangeEXT) {

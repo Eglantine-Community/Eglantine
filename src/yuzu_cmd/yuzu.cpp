@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <iterator>
 #include <fstream>
 #include <vector>
@@ -39,6 +40,7 @@
 #include "common/driver_shader_cache.h"
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
+#include "common/hex_util.h"
 #include "common/logging.h"
 #include "common/nx2_sampler.h"
 #include "common/scm_rev.h"
@@ -616,6 +618,41 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
+static bool BuildNvnArchiveCandidates(Core::System& system, int argc, char** argv) {
+    if (argc != 7) {
+        fmt::print(stderr,
+                   "usage: --build-nvn-archive-candidates <game.nup or exefs/main> <title id hex> "
+                   "<build id hex> <earlier discovery file> <new candidate file>\n");
+        return false;
+    }
+    const std::string_view title{argv[3]};
+    const std::string_view build{argv[4]};
+    u64 title_id{};
+    const auto [end, ec] = std::from_chars(title.data(), title.data() + title.size(), title_id, 16);
+    const bool valid_build = build.size() == 64 && std::ranges::all_of(build, [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    });
+    if (title.size() != 16 || ec != std::errc{} || end != title.data() + title.size() ||
+        !valid_build) {
+        fmt::print(stderr, "Expected a 16-digit title ID and a 64-digit main build ID in hex\n");
+        return false;
+    }
+    system.SetFilesystem(std::make_shared<FileSys::RealVfsFilesystem>());
+    const auto result = VideoCommon::ShaderWarm::BuildArchiveCandidates(
+        system, Common::FS::ToU8String(argv[2]), title_id, Common::HexStringToArray<32>(build),
+        Common::FS::ToU8String(argv[5]), Common::FS::ToU8String(argv[6]));
+    if (!result.error.empty()) {
+        fmt::print(stderr, "{}\n", result.error);
+        return false;
+    }
+    fmt::print(
+        "{{\"archives\": {}, \"archive_errors\": {}, \"earlier_graphics\": {}, "
+        "\"eligible_variations\": {}, \"candidates\": {}, \"capped\": {}}}\n",
+        result.archives, result.archive_errors, result.earlier_graphics,
+        result.eligible_variations, result.candidates, result.capped);
+    return true;
+}
+
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
@@ -649,6 +686,10 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 
     if (argc > 1 && std::string_view{argv[1]} == "--build-warm") {
         return BuildWarm(state->system, argc, argv) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+    }
+    if (argc > 1 && std::string_view{argv[1]} == "--build-nvn-archive-candidates") {
+        return BuildNvnArchiveCandidates(state->system, argc, argv) ? SDL_APP_SUCCESS
+                                                                   : SDL_APP_FAILURE;
     }
 
     int option_index = 0;

@@ -112,10 +112,10 @@ void SinkGate::SetDeviceModes(u32 window_origin, u32 depth_mode) {
     }
 }
 
-void SinkGate::SetTitleId(u64 title_id) {
+void SinkGate::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
     std::shared_lock lock{mutex};
     if (target != nullptr) {
-        target->SetTitleId(title_id);
+        target->SetTitleId(title_id, build_id);
     }
 }
 

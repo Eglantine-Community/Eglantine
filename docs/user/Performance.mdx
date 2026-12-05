@@ -97,6 +97,57 @@ still load whole pipelines at startup. Mario Kart World interleaves cached compu
 builds so early dispatches can use cached pipelines while graphics preload continues. First-use
 builds on a cold cache can still miss a frame.
 
+### Experimental NVN pipeline preloading
+
+All four experiments are off by default.
+
+These options use the active Vulkan device on Windows and Linux and require the NVN disk
+shader cache. Use a fresh per-run cache directory for each comparison arm. Keep a separate
+training run for recipe collection and reserve an untouched route or race configuration for
+evaluation.
+
+- Set `EDEN_NX2_NVN_PORTABLE_DISCOVERY=1` to retain observed guest programs, render or
+  dispatch state, and resource query results in the title's local cache. Use `read` to
+  rederive compatible recipes without collecting new observations. Discovery files match
+  the title and main executable build ID. The renderer validates translations and native
+  artifacts for the active configuration. Existing translated recipe files cannot supply the
+  original guest program bytes.
+- Use `eden-cli --build-nvn-archive-candidates <game-path> <title-id-hex> <build-id-hex>
+  <earlier-discovery-file> <new-candidate-file>` to join archive variants with observed pass
+  state from an earlier run. The game path can be a NUP package or a loose `exefs/main` file.
+  Set `EDEN_NX2_NVN_ARCHIVE_CANDIDATES` to the output file for a test launch. The command reports
+  candidate counts. Compare successfully reconstructed exact recipes with the held-out run
+  to measure coverage.
+- Set `EDEN_NX2_NVN_COURSE_INDEX=1` on a training launch to log the title, game build and active
+  whole-pipeline recipe IDs. Use those IDs to group required and optional graphics and compute
+  records. Set `EDEN_NX2_NVN_COURSE_MANIFEST` to the chosen file before launch. The gate runs
+  during title startup and checks live pipeline publication up to the budget in
+  `EDEN_NX2_NVN_COURSE_MANIFEST_MS` (2,000 ms by default). Missing entries use the regular
+  draw and dispatch paths. Optional work can use available workers while required entries
+  are outstanding. Print a fresh recipe index when the active translation profile changes.
+- Set `EDEN_NX2_NVN_PIPELINE_BINARY=1` to capture and restore supported whole graphics
+  pipelines during recipe preload. Use a preload run without a course manifest to populate
+  the binary cache. A course preload can then restore compatible binaries. Use
+  `EDEN_NX2_NVN_PIPELINE_BINARY=uncached` to time ordinary whole graphics preload using a null
+  Vulkan pipeline cache, and leave the variable unset for the stock comparison. The log
+  reports capture, export and restore timings. Binary loading requires device support and
+  matching Vulkan implementation and pipeline keys. The exact recipe path remains available
+  on a miss. Windows NVIDIA R610 drivers use ordinary preload because of a driver crash in the
+  global pipeline key query.
+
+Use the following manifest format. The title ID is 16 hexadecimal digits, the game build ID
+is 64, and each recipe ID is 32. The final header field caps the number of resident manifest
+pipelines. The group names are `common-ui`, `race-start`, `course`, `racer`, `item`, and
+`effect`. Select the course when setting up the launch. The emulator currently has no
+verified in-game course-selection signal.
+
+```text
+NVNCOURSE 1 <title-id> <game-build-id> mario-bros-circuit <resident-limit>
+required race-start graphics <recipe-id>
+required course compute <recipe-id>
+optional effect graphics <recipe-id>
+```
+
 Use fresh per-run directories for native Ampere NVN recipe v19 and any optional driver
 cache; do not rename old v18 files to seed these trials. See the source documentation in
 `tools/nx2/VTX_HLE_CACHE_TRIALS.md`. An uncompiled driver pipeline can still miss a frame

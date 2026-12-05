@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cstring>
 #include <optional>
 
@@ -248,12 +249,21 @@ void DrawResources::CollectCacheRows(std::vector<PipelineCache::Row>& rows) {
     }
 }
 
-void DrawResources::OpenCache(u64 title_id) {
+void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) {
     if (cache_instance) {
         return;
     }
     PipelineCacheOptions options;
     options.title_id = title_id;
+    options.game_build_id = build_id;
+    if (const char* value = std::getenv("EDEN_NX2_NVN_PORTABLE_DISCOVERY")) {
+        options.record_portable_discovery = std::string_view{value} == "1";
+        options.read_portable_discovery =
+            options.record_portable_discovery || std::string_view{value} == "read";
+    }
+    if (const char* value = std::getenv("EDEN_NX2_NVN_ARCHIVE_CANDIDATES")) {
+        options.archive_candidates = value;
+    }
     options.revision = Common::g_scm_rev;
     options.prefetch_graphics = !shader_refresh;
     options.async_compile = !shader_refresh && Settings::values.use_asynchronous_shaders.GetValue();
@@ -331,10 +341,37 @@ void DrawResources::OpenCache(u64 title_id) {
             LOG_ERROR(Render_Vulkan, "[nvn] pipeline cache: cannot create {}", title_dir.string());
         }
     }
-    const bool block_for_recipes = !options.directory.empty() && !options.graphics_pipeline_library &&
+    if (!options.directory.empty()) {
+        const char* manifest = std::getenv("EDEN_NX2_NVN_COURSE_MANIFEST");
+        if (manifest && *manifest) {
+            options.course_manifest = manifest;
+            if (const char* value = std::getenv("EDEN_NX2_NVN_COURSE_MANIFEST_MS")) {
+                const std::string_view input{value};
+                u32 ms{};
+                const auto [end, error] =
+                    std::from_chars(input.data(), input.data() + input.size(), ms);
+                if (error == std::errc{} && end == input.data() + input.size() && ms <= 10'000) {
+                    options.course_manifest_budget = std::chrono::milliseconds{ms};
+                } else {
+                    LOG_WARNING(Render_Vulkan,
+                                "[nvn] invalid EDEN_NX2_NVN_COURSE_MANIFEST_MS (expected 0-10000)");
+                }
+            }
+        }
+        const char* index = std::getenv("EDEN_NX2_NVN_COURSE_INDEX");
+        options.log_course_recipe_index = index && std::string_view{index} == "1";
+    }
+    const bool block_for_course = !options.course_manifest.empty();
+    const auto course_budget = options.course_manifest_budget;
+    const bool block_for_recipes = !block_for_course && !options.directory.empty() &&
+                                 !options.graphics_pipeline_library &&
                                  PipelineOptionEnabled("EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES");
     auto cache = std::make_unique<PipelineCache>(impl.device, std::move(options));
-    if (block_for_recipes) {
+    if (block_for_course) {
+        if (!cache->WaitForInitialPipelines(course_budget)) {
+            LOG_INFO(Render_Vulkan, "[nvn] course manifest loading deadline reached");
+        }
+    } else if (block_for_recipes) {
         const auto before = std::chrono::steady_clock::now();
         const bool loaded = cache->WaitForInitialPipelines(std::chrono::seconds{2});
         LOG_INFO(Render_Vulkan, "[nvn] first-use recipe gate: {} after {} ms, {} pipelines ready",

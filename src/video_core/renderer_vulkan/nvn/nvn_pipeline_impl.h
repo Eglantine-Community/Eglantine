@@ -35,8 +35,10 @@
 #include "shader_recompiler/backend/bindings.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/pipeline_cache_files.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_binary.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
 #include "video_core/shader_log.h"
@@ -406,6 +408,7 @@ struct PipelineCache::Impl {
         const VC::DescriptorLayout& descriptors, bool is_compute, VkShaderStageFlags push_stages);
     VC::DescriptorLayout MergeLayouts(std::span<const StageArtifact* const> stages);
     struct ShaderSet;
+    enum class GraphicsPreload { None, Startup, Course };
     /// Without `gpl_set` the pipeline is compiled whole from modules made for the call. With it
     /// (GPL path) the set's modules are used and the pipeline is fast-linked from library parts
     /// (`fast_linked`), or compiled whole when the parts cannot express it. On GPL preload,
@@ -414,7 +417,8 @@ struct PipelineCache::Impl {
         const GraphicsFixedState& state, const RenderPassKey& targets,
         const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
         const std::shared_ptr<ShaderSet>& gpl_set = {}, bool* warmed_parts = nullptr,
-        const GraphicsPipeline* material_stock = nullptr);
+        const GraphicsPipeline* material_stock = nullptr,
+        GraphicsPreload preload = GraphicsPreload::None);
     std::shared_ptr<GraphicsPipeline> FindMaterialPipeline(
         const std::shared_ptr<GraphicsPipeline>& stock, u32 slot);
     bool MaterialMultiDrawEnabled() const noexcept;
@@ -530,7 +534,9 @@ struct PipelineCache::Impl {
     void LogRuntimeCompile(const GraphicsKey& key, bool had_variants);
     std::shared_ptr<GraphicsPipeline> CompileGraphics(const GraphicsRequest& request,
                                                       const GraphicsKey& key, bool had_variants,
-                                                      bool speculative = false);
+                                                      bool speculative = false,
+                                                      const GraphicsFixedState* observed = nullptr);
+    bool SetGraphicsKeyState(GraphicsRequest& request, bool use_prepared_vertex_only);
     std::shared_ptr<ComputePipeline> CompileCompute(const ComputeRequest& request,
                                                     const ComputeKey& key, bool had_variants,
                                                     bool speculative = false);
@@ -543,6 +549,8 @@ struct PipelineCache::Impl {
     };
     struct AsyncGraphicsJob {
         GraphicsRequest request; ///< points into `programs` and `oracle`
+        std::unique_ptr<GraphicsFixedState> observed_state;
+        GuestRenderPassKey guest_targets;
         std::array<OwnedProgram, GRAPHICS_STAGE_COUNT> programs;
         std::array<std::shared_ptr<const void>, GRAPHICS_STAGE_COUNT> stage_owners;
         std::unique_ptr<TextureOracle> oracle;
@@ -602,20 +610,41 @@ struct PipelineCache::Impl {
     void PostShader(const StageArtifact& artifact);
     void PostGraphicsRecord(const Disk::GraphicsPipelineRecord& record);
     void PostComputeRecord(const Disk::ComputePipelineRecord& record);
+    void ObserveGraphics(const GraphicsRequest& request, const GraphicsFixedState& guest_state,
+                         const TranslateOutput& translation);
+    void ObserveCompute(const ComputeRequest& request, const TranslateOutput& translation);
+    void PostDiscovery(Discovery::Inputs inputs);
+    void LoadDiscovery(Disk::Contents& contents, bool can_record, std::stop_token stop);
     void PostBytes(std::vector<u8> bytes);
     void MaybeWriteVkCache();
     void WriteVkCache();
     std::vector<u8> ReadVkCacheBlob() const;
     void RunLoader(std::stop_token stop);
+    enum class CourseStatus { Missing, Limited, Queued, Failed, Ready, Expired };
+    struct CoursePipeline {
+        Disk::ContentId id;
+        Disk::RecordType type;
+        std::string group;
+        bool required;
+        CourseStatus status{CourseStatus::Missing};
+    };
+    using DiskShaders = std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>;
+    void RunCourseManifest(const Disk::Contents& contents, const DiskShaders& shaders,
+                           size_t saved_graphics_count, size_t saved_compute_count,
+                           std::stop_token stop);
+    bool CanBuildCoursePipeline() const;
+    void FinishCoursePipeline(CoursePipeline& entry, CourseStatus status);
     /// Counts one handled cached record and reports Build done / total (rate limited, always on
     /// the last one).
     void NotePreloadStep();
     void PreloadGraphics(
         const Disk::GraphicsPipelineRecord& record,
-        const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders);
+        const DiskShaders& shaders, CoursePipeline* selected = nullptr,
+        bool persist_derived = false);
     void PreloadCompute(
         const Disk::ComputePipelineRecord& record,
-        const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders);
+        const DiskShaders& shaders, CoursePipeline* selected = nullptr,
+        bool persist_derived = false);
     void WaitPending(const std::shared_ptr<PendingKey>& pending);
     /// Blocks while the loader is still registering the cached pipelines as pending (false
     /// without waiting when it is done or there is no loader): a draw that misses before that
@@ -639,9 +668,15 @@ struct PipelineCache::Impl {
     VideoCommon::NativeTensorLowering tensor_lowering{VideoCommon::NativeTensorLowering::None};
     Shader::HostTranslateInfo host_info;
     Disk::Header disk_header;
+    Disk::Appender discovery_appender;
+    std::unordered_set<Disk::ContentId, Disk::ContentIdHash> discovery_written;
+    size_t discovery_file_bytes{};
+    std::atomic<size_t> discovery_queued_bytes{};
+    std::atomic<bool> discovery_recording{};
     std::filesystem::path disk_path;
     std::filesystem::path vk_cache_path;
     vk::PipelineCache vk_cache;
+    std::optional<GraphicsPipelineBinaryCache> binary_cache;
     std::atomic<u64> shader_generation{};
 
     std::atomic<u64> stat_loaded{};
@@ -725,6 +760,11 @@ struct PipelineCache::Impl {
     std::mutex loader_mutex;
     std::condition_variable loader_cv;
     bool loader_done{};
+    std::chrono::steady_clock::time_point course_deadline;
+    // Publication, readiness counts and gate closure are synchronized by loader_mutex.
+    bool course_gate_closed{};
+    size_t course_required_pending{};
+    std::vector<CoursePipeline> course_entries;
     std::atomic<bool>
         loader_queued{}; ///< every cached pipeline is registered in pending_* (or in the maps)
     /// Preload progress for the loading screen (options.load_progress): one step per cached

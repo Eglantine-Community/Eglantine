@@ -299,9 +299,12 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_quad_indirect.h
     renderer_vulkan/nvn/nvn_pass_state.h
     renderer_vulkan/nvn/nvn_pathdiff.cpp
+    renderer_vulkan/nvn/nvn_pipeline_binary.cpp
+    renderer_vulkan/nvn/nvn_pipeline_binary.h
     renderer_vulkan/nvn/nvn_pipeline_cache.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.h
     renderer_vulkan/nvn/nvn_pipeline_cache_disk.cpp
+    renderer_vulkan/nvn/nvn_pipeline_discovery.h
     renderer_vulkan/nvn/nvn_pipeline_disk.cpp
     renderer_vulkan/nvn/nvn_pipeline_disk.h
     renderer_vulkan/nvn/nvn_pipeline_gpl.cpp
@@ -420,6 +423,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_turbo_mode.h
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h
+    vulkan_common/pipeline_binary_mode.h
     vulkan_common/vulkan_debug_callback.cpp
     vulkan_common/vulkan_debug_callback.h
     vulkan_common/vulkan_device.cpp

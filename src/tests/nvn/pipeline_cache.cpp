@@ -31,8 +31,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <sirit/sirit.h>
 
+#include "common/cityhash.h"
 #include "common/diag_request.h"
 #include "common/dynamic_library.h"
 #include "common/game_presets.h"
@@ -47,7 +49,10 @@
 #include "video_core/native_tensor_programs.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_notify.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_binary.h"
+#include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
@@ -474,7 +479,8 @@ TEST_CASE("Vulkan cache removal includes NVN caches and preserves other files",
     for (const std::string_view name :
          {"vulkan.bin", "vulkan_pipelines.bin", "vulkan.mythos.bin", "vulkan_pipelines.mythos.bin",
           "nvn_pipelines.bin", "nvn_pipelines.vkcache", "nvn_pipelines.k0123456789abcdef.bin",
-          "nvn_pipelines.2b7551f137ab.bin"}) {
+          "nvn_pipelines.2b7551f137ab.bin", "nvn_discovery.v1.0123456789abcdef.bin",
+          "nvn_graphics_binary.00a.vkbin", "nvn_graphics_binary.00a.vkbin.tmp"}) {
         INFO(name);
         CHECK(VideoCommon::IsVulkanPipelineCacheFile(name));
     }
@@ -483,6 +489,68 @@ TEST_CASE("Vulkan cache removal includes NVN caches and preserves other files",
         INFO(name);
         CHECK_FALSE(VideoCommon::IsVulkanPipelineCacheFile(name));
     }
+}
+
+TEST_CASE("Native pipeline binary packets validate their keys and preserve pair order",
+          "[nvn][nvn_pipeline_binary]") {
+    namespace BinaryDisk = Vulkan::Nvn::BinaryDisk;
+    const VkPipelineBinaryKeyKHR global{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR, .keySize = 2, .key = {11, 22},
+    };
+    const VkPipelineBinaryKeyKHR exact{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR, .keySize = 3, .key = {33, 44, 55},
+    };
+    constexpr std::string_view profile = "translation/device/driver";
+    const std::array<BinaryDisk::Binary, 2> input{{
+        {.key = global, .data = {4, 2}},
+        {.key = exact, .data = {1, 2, 3}},
+    }};
+    auto bytes = BinaryDisk::Encode(profile, global, exact, input);
+    REQUIRE_FALSE(bytes.empty());
+    std::vector<BinaryDisk::Binary> output;
+    const auto decode = [&] { return BinaryDisk::Decode(bytes, profile, global, exact, output); };
+    REQUIRE(decode() == BinaryDisk::Status::Loaded);
+    REQUIRE(output.size() == input.size());
+    for (size_t i = 0; i < input.size(); ++i) {
+        CHECK(output[i].key.keySize == input[i].key.keySize);
+        CHECK(std::ranges::equal(std::span{output[i].key.key}.first(output[i].key.keySize),
+                                 std::span{input[i].key.key}.first(input[i].key.keySize)));
+        CHECK(output[i].data == input[i].data);
+    }
+    CHECK(BinaryDisk::Decode(bytes, profile, exact, exact, output) ==
+          BinaryDisk::Status::Incompatible);
+    CHECK(BinaryDisk::Decode(bytes, "other-profile", global, exact, output) ==
+          BinaryDisk::Status::Incompatible);
+    CHECK(BinaryDisk::Decode(bytes, profile, global, global, output) ==
+          BinaryDisk::Status::Collision);
+
+    SECTION("corruption and truncation") {
+        bytes.front() ^= 1;
+        CHECK(decode() == BinaryDisk::Status::Invalid);
+        bytes.front() ^= 1;
+        bytes.pop_back();
+        CHECK(decode() == BinaryDisk::Status::Invalid);
+    }
+    SECTION("an oversized field with a valid CRC") {
+        bytes[8] = 0xff;
+        bytes[9] = 0xff;
+        const size_t checksum = bytes.size() - sizeof(u32);
+        const u32 crc = Disk::Crc32(std::span{bytes}.first(checksum));
+        for (size_t i = 0; i < sizeof(u32); ++i) {
+            bytes[checksum + i] = static_cast<u8>(crc >> (i * 8));
+        }
+        CHECK(decode() == BinaryDisk::Status::Invalid);
+    }
+    SECTION("limits on packet size and pairs") {
+        bytes.resize(BinaryDisk::MAX_ENTRY_SIZE + 1);
+        CHECK(decode() == BinaryDisk::Status::Invalid);
+        auto oversized = input;
+        oversized[0].data.resize(BinaryDisk::MAX_ENTRY_SIZE);
+        CHECK(BinaryDisk::Encode(profile, global, exact, oversized).empty());
+        const std::vector<BinaryDisk::Binary> too_many(BinaryDisk::MAX_BINARIES + 1, input[0]);
+        CHECK(BinaryDisk::Encode(profile, global, exact, too_many).empty());
+    }
+    CHECK(output.empty());
 }
 
 TEST_CASE("MaySkipUnbuiltDraw follows the emulated path's async skip rule", "[nvn]") {
@@ -2298,6 +2366,120 @@ PipelineCacheOptions AsyncOptions(bool async) {
 
 } // Anonymous namespace
 
+TEST_CASE("Portable NVN discovery checks title, build, source and record framing",
+          "[nvn][portable-discovery]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    TempDirectory directory;
+    constexpr u64 title = 0x1234;
+    const Discovery::BuildId build{1, 2, 3};
+    const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
+    Discovery::Inputs input;
+    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {compute.hash, compute.control, compute.code};
+    input.compute_local_memory_size = 0;
+    input.compute_shared_memory_size = 32;
+    const std::array records{input, input};
+    const auto file = directory.path / Discovery::FileName(title, build);
+    REQUIRE(Discovery::Save(file, title, build, records));
+
+    std::vector<Discovery::Inputs> loaded;
+    REQUIRE(Discovery::Load(file, title, build, loaded).records == 2);
+    REQUIRE(loaded[0].programs[Vulkan::Nvn::STAGE_COMPUTE].hash == compute.hash);
+    REQUIRE(loaded[0].programs[Vulkan::Nvn::STAGE_COMPUTE].code == compute.code);
+    REQUIRE(loaded[0].compute_local_memory_size == 0);
+    REQUIRE(loaded[0].compute_shared_memory_size == 32);
+
+    REQUIRE(Discovery::Load(file, title + 1, build, loaded).status == Disk::LoadStatus::Rejected);
+    REQUIRE(Discovery::Load(file, title, {4}, loaded).status == Disk::LoadStatus::Rejected);
+    REQUIRE(Discovery::Load(file, title, build, loaded, Discovery::Source::ArchiveCandidate)
+                .status == Disk::LoadStatus::Rejected);
+    REQUIRE(loaded.empty());
+
+    std::filesystem::resize_file(file, std::filesystem::file_size(file) - 2);
+    const auto prefix = Discovery::Load(file, title, build, loaded);
+    REQUIRE(prefix.HasBadTail());
+    REQUIRE(loaded.size() == 1);
+}
+
+TEST_CASE("Portable NVN discovery rederives exact pipelines after translation cache invalidation",
+          "[nvn][portable-discovery]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    TempDirectory directory;
+    PipelineCacheOptions options;
+    options.directory = directory.path;
+    options.title_id = 0x1234;
+    options.game_build_id = {1, 2, 3};
+    options.record_portable_discovery = true;
+    options.read_portable_discovery = true;
+    options.translation_epoch = "observation-epoch";
+    options.driver_cache_file = false;
+
+    const auto vertex = MakeAddProgram(0, 13);
+    const auto fragment = MakeTexturedFragment();
+    const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 14);
+    UnfreezableOracle oracle;
+    auto graphics = MakeGraphicsRequest(vertex, fragment, &oracle);
+    Vulkan::Nvn::GuestRenderPassKey guest_targets;
+    guest_targets.color[0] = 0x25; // NVN_FORMAT_RGBA8
+    const auto target = Vulkan::Nvn::ResolveHostFormat(*vulkan->device, guest_targets.color[0]);
+    REQUIRE((target && target->attachable));
+    graphics.targets.color[0] = static_cast<s32>(target->format);
+    graphics.guest_targets = &guest_targets;
+    const auto dispatch = MakeComputeRequest(compute, &oracle);
+    {
+        PipelineCache train{*vulkan->device, options};
+        train.Flush();
+        REQUIRE(train.RecordsPortableDiscovery());
+        REQUIRE(train.GetGraphics(graphics));
+        REQUIRE(train.GetCompute(dispatch));
+        train.Flush();
+        REQUIRE(train.Stats().compiled_at_runtime == 2);
+    }
+    const auto path = options.directory / Discovery::FileName(options.title_id, options.game_build_id);
+    std::vector<Discovery::Inputs> loaded;
+    REQUIRE(Discovery::Load(path, options.title_id, options.game_build_id, loaded).records == 2);
+    REQUIRE_FALSE(loaded[0].queries.empty());
+    const auto size = std::filesystem::file_size(path);
+    options.translation_epoch = "upgrade-epoch";
+    options.record_portable_discovery = false;
+    {
+        PipelineCache rebuilt{*vulkan->device, options};
+        rebuilt.Flush();
+        REQUIRE(rebuilt.Stats().loaded == 2);
+        REQUIRE(rebuilt.GetGraphics(graphics));
+        REQUIRE(rebuilt.GetCompute(dispatch));
+        REQUIRE(rebuilt.Stats().compiled_at_runtime == 0);
+        REQUIRE(std::filesystem::file_size(path) == size);
+    }
+
+    SECTION("a subsequent launch uses the newly saved active recipes") {
+        options.read_portable_discovery = false;
+        PipelineCache cached{*vulkan->device, options};
+        cached.Flush();
+        REQUIRE(cached.Stats().loaded == 2);
+        REQUIRE(cached.GetGraphics(graphics));
+        REQUIRE(cached.GetCompute(dispatch));
+        REQUIRE(cached.Stats().compiled_at_runtime == 0);
+    }
+
+    SECTION("an archive candidate cannot guess an unobserved resource query") {
+        options.translation_epoch = "strict-query-epoch";
+        options.read_portable_discovery = false;
+        options.archive_candidates = directory.path / "archive-candidates.bin";
+        loaded[0].queries.clear();
+        REQUIRE(Discovery::Save(options.archive_candidates, options.title_id, options.game_build_id,
+                                std::span{loaded}.first(1), Discovery::Source::ArchiveCandidate));
+        PipelineCache strict{*vulkan->device, options};
+        strict.Flush();
+        REQUIRE(strict.Stats().loaded == 0);
+        REQUIRE(strict.GetGraphics(graphics));
+        REQUIRE(strict.Stats().compiled_at_runtime == 1);
+    }
+}
+
 TEST_CASE("Compute shader cache separates identical code with different bank layouts",
           "[nvn][shader-refresh]") {
     const auto vulkan = MakeHeadlessVulkan();
@@ -3001,6 +3183,99 @@ struct ProgressRecorder {
 };
 
 } // Anonymous namespace
+
+TEST_CASE("Native graphics binaries preload a live pipeline and fall back on corruption",
+          "[nvn][nvn_pipeline_binary][.nvn_pipeline_binary_gpu]") {
+    constexpr const char* variable = "EDEN_NX2_NVN_PIPELINE_BINARY";
+    const auto set_mode = [&](const char* value) {
+#ifdef _WIN32
+        return _putenv_s(variable, value != nullptr ? value : "");
+#else
+        return value != nullptr ? setenv(variable, value, 1) : unsetenv(variable);
+#endif
+    };
+    const char* const old_value = std::getenv(variable);
+    const std::optional<std::string> previous = old_value
+        ? std::optional<std::string>{old_value} : std::nullopt;
+    SCOPE_EXIT {
+        set_mode(previous ? previous->c_str() : nullptr);
+    };
+    REQUIRE(set_mode("1") == 0);
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    TempDirectory directory;
+    auto options = AsyncOptions(false);
+    options.directory = directory.path;
+    options.driver_cache_file = false;
+    const auto vertex = MakeAddProgram(0, 13);
+    const auto fragment = MakeTexturedFragment();
+    FreezableOracle oracle;
+    const auto request = MakeGraphicsRequest(vertex, fragment, &oracle);
+    const auto preload = [&] {
+        PipelineCache cache{*vulkan->device, options};
+        cache.Flush();
+        REQUIRE(cache.Stats().loaded == 1);
+        const auto ready = cache.FindReadyGraphics(request);
+        REQUIRE(ready != nullptr);
+        REQUIRE(ready->Handle() != VK_NULL_HANDLE);
+        CHECK(cache.GetGraphics(request) == ready);
+        CHECK(cache.Stats().compiled_at_runtime == 0);
+        CHECK(cache.Stats().preload_waits == 0);
+        return cache.Stats();
+    };
+
+    REQUIRE(set_mode(nullptr) == 0);
+    {
+        PipelineCache cold{*vulkan->device, options};
+        cold.Flush();
+        REQUIRE(cold.GetGraphics(request) != nullptr);
+        cold.Flush();
+        REQUIRE(cold.Stats().disk_entries_written == 3);
+    }
+    CHECK(preload().binaries_restored == 0);
+
+    REQUIRE(set_mode("uncached") == 0);
+    const auto uncached = preload();
+    CHECK(uncached.graphics_preload_ordinary == 1);
+    CHECK(uncached.graphics_preload_uncached == 1);
+
+    REQUIRE(set_mode("1") == 0);
+    const auto capture = preload();
+    if (!vulkan->device->SupportsPipelineBinaries()) {
+        CHECK(capture.binaries_captured == 0);
+        CHECK(capture.binaries_restored == 0);
+        SKIP("ordinary preload passed, selected Vulkan device cannot enable VK_KHR_pipeline_binary");
+    }
+    REQUIRE(capture.binaries_captured == 1);
+    CHECK(capture.binaries_restored == 0);
+    const auto restore = preload();
+    CHECK(restore.binaries_restored == 1);
+    CHECK(restore.graphics_preload_ordinary == 0);
+    CHECK(restore.binary_restore_errors == 0);
+
+    std::filesystem::path binary_file;
+    for (const auto& entry : std::filesystem::directory_iterator{directory.path}) {
+        if (entry.path().extension() == VideoCommon::NVN_BINARY_CACHE_SUFFIX) {
+            REQUIRE(binary_file.empty());
+            binary_file = entry.path();
+        }
+    }
+    REQUIRE_FALSE(binary_file.empty());
+    {
+        std::ofstream damaged{binary_file, std::ios::binary | std::ios::trunc};
+        damaged << "corrupt";
+        REQUIRE(damaged.good());
+    }
+    const auto fallback = preload();
+    CHECK(fallback.binary_files_rejected == 1);
+    CHECK(fallback.binaries_restored == 0);
+    CHECK(fallback.graphics_preload_ordinary == 1);
+    CHECK(fallback.graphics_preload_uncached == 0);
+    CHECK_FALSE(std::filesystem::exists(binary_file));
+    CHECK_FALSE(std::filesystem::exists(directory.path / VideoCommon::NVN_DRIVER_CACHE_FILE_NAME));
+}
 
 TEST_CASE("Preload reports Prepare, Build done/total and Complete to the loading screen",
           "[nvn]") {
@@ -4172,6 +4447,9 @@ struct RecipePreloadProbe {
                            (infos[0].flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) == 0;
         if (whole && probe.graphics_started.fetch_add(1) == 0) {
             probe.first_graphics_started.set_value();
+            if (probe.first_graphics_gate.valid()) {
+                (void)probe.first_graphics_gate.wait_for(std::chrono::seconds{5});
+            }
         }
         if (whole && probe.graphics_delay.count() != 0) {
             std::this_thread::sleep_for(probe.graphics_delay);
@@ -4212,6 +4490,7 @@ struct RecipePreloadProbe {
     Clock::time_point start{Clock::now()};
     std::chrono::milliseconds graphics_delay{};
     std::promise<void> first_graphics_started;
+    std::shared_future<void> first_graphics_gate;
     std::atomic<u32> graphics_started{};
     std::atomic<u32> graphics_ready{};
     std::atomic<u32> compute_ready{};
@@ -4279,6 +4558,131 @@ TEST_CASE("MKW disk preload starts mandatory compute alongside graphics",
             CHECK(elapsed > 50ms);
             CHECK(probe.first_compute_us > probe.first_graphics_us);
         }
+    }
+}
+
+TEST_CASE("Course manifest publishes only admitted exact variants", "[nvn][nvn-course]") {
+    using namespace std::chrono_literals;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    TempDirectory directory;
+    PipelineCacheOptions options;
+    options.directory = directory.path;
+    options.title_id = Settings::MarioKartWorldProgramId;
+    options.driver_cache_file = false;
+    const auto file = CreateCacheFile(*vulkan->device, options);
+    const auto header_size = std::filesystem::file_size(file);
+
+    const auto vertex = MakeAddProgram(0, 370);
+    const auto fragment = MakeTexturedFragment();
+    const auto compute = MakeAddProgram(5, 370);
+    FreezableOracle oracle;
+    oracle.answer.type = Shader::TextureType::Color2D;
+    const auto graphics_request = MakeGraphicsRequest(vertex, fragment, &oracle);
+    const auto compute_request = MakeComputeRequest(compute, nullptr);
+    {
+        PipelineCache training{*vulkan->device, options};
+        const auto plain = training.GetGraphics(graphics_request);
+        REQUIRE(plain);
+        oracle.answer.type = Shader::TextureType::ColorArray2D;
+        const auto array = training.GetGraphics(graphics_request);
+        REQUIRE(array);
+        REQUIRE(plain != array);
+        REQUIRE(training.GetCompute(compute_request));
+        training.Flush();
+    }
+    oracle.answer.type = Shader::TextureType::Color2D;
+
+    // Extract frame identities from this fixture's training cache, in append order.
+    std::ifstream input(file, std::ios::binary);
+    input.seekg(static_cast<std::streamoff>(header_size));
+    std::vector<u8> bytes(static_cast<size_t>(std::filesystem::file_size(file) - header_size));
+    REQUIRE(input.read(reinterpret_cast<char*>(bytes.data()),
+                       static_cast<std::streamsize>(bytes.size())));
+    const auto u32_at = [&bytes](size_t pos) {
+        return static_cast<u32>(bytes[pos]) | static_cast<u32>(bytes[pos + 1]) << 8 |
+               static_cast<u32>(bytes[pos + 2]) << 16 | static_cast<u32>(bytes[pos + 3]) << 24;
+    };
+    std::vector<std::string> graphics_ids, compute_ids;
+    for (size_t pos = 0; pos < bytes.size();) {
+        REQUIRE(bytes.size() - pos >= Disk::FRAME_BYTES);
+        REQUIRE(u32_at(pos) == Disk::RECORD_TAG);
+        const auto type = static_cast<Disk::RecordType>(u32_at(pos + 4));
+        const size_t frame_size = Disk::FRAME_BYTES + u32_at(pos + 8);
+        REQUIRE(frame_size <= bytes.size() - pos);
+        const auto hash = Common::CityHash128(reinterpret_cast<const char*>(bytes.data() + pos),
+                                              frame_size);
+        if (type == Disk::RecordType::GraphicsPipeline) {
+            graphics_ids.push_back(fmt::format("{:016x}{:016x}", hash[0], hash[1]));
+        } else if (type == Disk::RecordType::ComputePipeline) {
+            compute_ids.push_back(fmt::format("{:016x}{:016x}", hash[0], hash[1]));
+        }
+        pos += frame_size;
+    }
+    REQUIRE(graphics_ids.size() == 2);
+    REQUIRE(compute_ids.size() == 1);
+
+    options.course_manifest = directory.path / "course.txt";
+    {
+        std::ofstream manifest(options.course_manifest);
+        manifest << fmt::format("NVNCOURSE 1 {:016x} {} test-course 2\n"
+                                "optional effect graphics {}\n"
+                                "required race-start compute {}\n"
+                                "required course graphics {}\n",
+                                options.title_id, std::string(64, '0'), graphics_ids[1],
+                                compute_ids[0], graphics_ids[0]);
+    }
+    SECTION("required entries win over an earlier optional texture variant") {
+        PipelineCache warm{*vulkan->device, options};
+        REQUIRE(warm.WaitForInitialPipelines(2s));
+        const auto ready = warm.FindReadyGraphics(graphics_request);
+        REQUIRE(ready);
+        REQUIRE(ready->Handle() != VK_NULL_HANDLE);
+        const auto compute_ready = warm.GetCompute(compute_request);
+        REQUIRE(compute_ready);
+        REQUIRE(compute_ready->pipeline);
+        CHECK(warm.Stats().loaded == 2);
+        CHECK(warm.Stats().compiled_at_runtime == 0);
+        oracle.answer.type = Shader::TextureType::ColorArray2D;
+        REQUIRE_FALSE(warm.FindReadyGraphics(graphics_request));
+        REQUIRE(warm.GetGraphics(graphics_request));
+        CHECK(warm.Stats().compiled_at_runtime == 1);
+    }
+    SECTION("an expired gate preserves the exact demand path") {
+        options.course_manifest_budget = 0ms;
+        PipelineCache warm{*vulkan->device, options};
+        REQUIRE_FALSE(warm.FindReadyGraphics(graphics_request));
+        REQUIRE(warm.GetGraphics(graphics_request));
+        REQUIRE(warm.GetCompute(compute_request));
+        warm.Flush();
+        CHECK(warm.Stats().loaded == 0);
+        CHECK(warm.Stats().compiled_at_runtime == 2);
+        CHECK(warm.Stats().preload_waits == 0);
+    }
+    SECTION("a Vulkan call crossing the deadline cannot publish a late variant") {
+        auto& dispatch =
+            const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
+        RecipePreloadProbe probe{dispatch};
+        std::promise<void> release;
+        probe.first_graphics_gate = release.get_future().share();
+        auto started = probe.first_graphics_started.get_future();
+        options.course_manifest_budget = 1s;
+        PipelineCache warm{*vulkan->device, options};
+        {
+            SCOPE_EXIT { release.set_value(); };
+            REQUIRE(started.wait_for(2s) == std::future_status::ready);
+            const auto start = std::chrono::steady_clock::now();
+            (void)warm.WaitForInitialPipelines(3s);
+            CHECK(std::chrono::steady_clock::now() - start < 2s);
+            CHECK_FALSE(warm.FindReadyGraphics(graphics_request));
+        }
+        warm.Flush();
+        REQUIRE_FALSE(warm.FindReadyGraphics(graphics_request));
+        REQUIRE(warm.GetGraphics(graphics_request));
+        CHECK(warm.Stats().compiled_at_runtime == 1);
+        CHECK(warm.Stats().preload_waits == 0);
     }
 }
 

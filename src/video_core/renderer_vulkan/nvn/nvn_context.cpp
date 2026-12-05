@@ -1031,7 +1031,7 @@ void Context::Impl::Dispatch(Command& command) {
                              probe_error, static_cast<int>(probe_result));
                 }
             }
-            impl.draw_resources->OpenCache(c.title_id);
+            impl.draw_resources->OpenCache(c.title_id, c.build_id);
         }
         void operator()(CmdPresent& c) const {
             impl.ProcessPresent(std::move(c));
@@ -1947,8 +1947,8 @@ void Context::SetDeviceModes(u32 window_origin, u32 depth_mode) {
     impl->device_depth_mode.store(depth_mode, std::memory_order_relaxed);
 }
 
-void Context::SetTitleId(u64 title_id) {
-    impl->Enqueue(CmdSetTitle{title_id}, nullptr);
+void Context::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
+    impl->Enqueue(CmdSetTitle{title_id, build_id}, nullptr);
 }
 
 void Context::SetGuestMemory(VC::GuestMemory* memory) {

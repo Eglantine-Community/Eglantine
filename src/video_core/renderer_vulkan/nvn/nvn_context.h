@@ -375,7 +375,7 @@ public:
     void SetFailureCallback(std::function<void(std::string reason)> callback) override;
     void SetGuestMemory(VideoCommon::Nvn::GuestMemory* memory) override;
     void SetDeviceModes(u32 window_origin, u32 depth_mode) override;
-    void SetTitleId(u64 title_id) override;
+    void SetTitleId(u64 title_id, const std::array<u8, 32>& build_id = {}) override;
 
     /// Serves the renderer's pending screenshot request (RendererBase::RequestScreenshot) from the
     /// next presented frame: the frame is read back and rendered into the request's buffer, then

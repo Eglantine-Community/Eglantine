@@ -19,6 +19,8 @@ inline constexpr std::array<char, 8> NVN_PIPELINE_CACHE_MAGIC{'N', 'V', 'N', 'P'
 inline constexpr std::array<char, 8> NVN_DRIVER_CACHE_MAGIC{'N', 'V', 'N', 'V',
                                                              'K', 'C', 'H', '1'};
 inline constexpr std::string_view NVN_DRIVER_CACHE_FILE_NAME = "nvn_pipelines.vkcache";
+inline constexpr std::string_view NVN_BINARY_CACHE_PREFIX = "nvn_graphics_binary.";
+inline constexpr std::string_view NVN_BINARY_CACHE_SUFFIX = ".vkbin";
 
 inline constexpr std::string_view MKW_EMULATED_CACHE_SUBDIR = "mkw_zero_depth_v1";
 inline constexpr std::array<std::string_view, 8> EMULATED_VULKAN_CACHE_FILES{
@@ -29,7 +31,9 @@ inline constexpr std::array<std::string_view, 8> EMULATED_VULKAN_CACHE_FILES{
 
 [[nodiscard]] constexpr bool IsNvnPipelineCacheFile(std::string_view name) {
     return name == NVN_DRIVER_CACHE_FILE_NAME ||
-           (name.starts_with("nvn_pipelines.") && name.ends_with(".bin"));
+           (name.starts_with("nvn_pipelines.") && name.ends_with(".bin")) ||
+           (name.starts_with(NVN_BINARY_CACHE_PREFIX) &&
+            (name.ends_with(NVN_BINARY_CACHE_SUFFIX) || name.ends_with(".vkbin.tmp")));
 }
 
 /// Files removed by the title's Remove Vulkan Pipeline Cache action, across both graphics paths.
@@ -39,7 +43,8 @@ inline constexpr std::array<std::string_view, 8> EMULATED_VULKAN_CACHE_FILES{
             return true;
         }
     }
-    return IsNvnPipelineCacheFile(name);
+    return IsNvnPipelineCacheFile(name) ||
+           (name.starts_with("nvn_discovery.v1.") && name.ends_with(".bin"));
 }
 
 enum class NvnCacheTransition { Unchanged, Cleared, Failed };

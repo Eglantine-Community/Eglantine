@@ -164,6 +164,13 @@ struct RenderPassKey {
     [[nodiscard]] bool operator==(const RenderPassKey&) const = default;
 };
 
+/// Render-pass inputs from the guest. NVNformat 0 denotes an absent attachment.
+struct GuestRenderPassKey {
+    std::array<s32, MAX_COLOR_TARGETS> color{};
+    s32 depth{};
+    u32 samples{1};
+};
+
 /// The subpass dependencies of every render pass the replay creates: the two ALL_COMMANDS external
 /// ones (before and after the pass) and the by-region self-dependency; with `sync_diet`
 /// (PipelineCacheOptions::sync_diet) only the self-dependency, the explicit barrier between ops
@@ -287,6 +294,7 @@ struct GraphicsRequest {
     const InputsProvider* inputs{}; ///< shader log only, see InputsProvider
     // Optional immutable storage for the stage byte pointers during compilation.
     const std::array<std::shared_ptr<const void>, GRAPHICS_STAGE_COUNT>* stage_owners{};
+    const GuestRenderPassKey* guest_targets{}; ///< borrowed, portable discovery only
 };
 
 /// Whether a stage of `request` stores to memory: the DoesGlobalStore bit (word 0 bit 16) of the
@@ -341,6 +349,7 @@ struct PipelineLogInfo {
     double compile_ms{}; ///< translate + create; 0 for a pipeline from the disk cache
     u32 variant{};       ///< 0 = first pipeline of its key, k = k-th texture-type variant
     bool from_disk{};
+    std::optional<std::chrono::steady_clock::time_point> binary_ready;
 };
 
 
@@ -485,8 +494,16 @@ struct PipelineCacheOptions {
     /// Tests set it to stand for a build whose translation changed.
     std::string translation_epoch;
     u64 title_id{};
+    std::array<u8, 32> game_build_id{};
+    bool read_portable_discovery{};
+    bool record_portable_discovery{};
+    std::filesystem::path archive_candidates;
     /// Translate and compile cached entries on worker threads at construction.
     bool preload{true};
+    /// Operator-selected exact course recipes. An empty path selects ordinary disk preload.
+    std::filesystem::path course_manifest;
+    std::chrono::milliseconds course_manifest_budget{2000};
+    bool log_course_recipe_index{};
     /// Use VK_EXT_vertex_input_dynamic_state when the device has it. False forces the static
     /// path (tests, diagnostics).
     bool allow_dynamic_vertex_input{true};
@@ -555,6 +572,12 @@ struct PipelineCacheStats {
     u64 rejected_shaders{};    ///< `Native ... shader rejected` equivalents (distinct stage hashes)
     u64 disk_entries_written{};
     u64 disk_rejected{};       ///< cache files discarded (format, translation key, corruption)
+    u64 binaries_restored{};
+    u64 binaries_captured{};
+    u64 binary_files_rejected{};
+    u64 binary_restore_errors{};
+    u64 graphics_preload_ordinary{};
+    u64 graphics_preload_uncached{};
     u64 variants_retranslated{}; ///< same stages+state, different texture types
     u64 async_queued{};        ///< compiles handed to the workers
     u64 async_failed{};        ///< worker compiles that produced no pipeline (cached as rejected)
@@ -626,8 +649,8 @@ public:
     [[nodiscard]] std::shared_ptr<GraphicsPipeline> FindMaterialPipeline(
         const std::shared_ptr<GraphicsPipeline>& stock, u32 slot);
     [[nodiscard]] bool MaterialMultiDrawEnabled() const noexcept;
-    /// Waits up to budget for the initial loader, including its whole-pipeline work. A finished
-    /// loader does not mean all requested keys exist: corrupt/unsupported recipes are skipped.
+    /// Waits up to budget for initial preload or the independently bounded course gate. The
+    /// manifest report records which exact variants were published, including unavailable entries.
     [[nodiscard]] bool WaitForInitialPipelines(std::chrono::milliseconds budget);
     void PrefetchCompute(const ComputeRequest& request, u64 skip_hash);
     /// Warms a program declared to have no texture or image slots, before the first dispatch.
@@ -686,6 +709,7 @@ public:
     [[nodiscard]] u64 ShaderGeneration() const noexcept;
 
     [[nodiscard]] PipelineCacheStats Stats() const;
+    [[nodiscard]] bool RecordsPortableDiscovery() const noexcept;
 
     /// One line per distinct reason a stage/pipeline could not be built, with counts
     /// (unsupported-<title>.tsv rows, `where` = shader).

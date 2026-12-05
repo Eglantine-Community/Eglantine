@@ -358,6 +358,9 @@ void PipelineCache::Impl::LogCounts() const {
     logged_compiled = compiled;
     LOG_INFO(Render_Vulkan, "[nvn] pipeline cache: {} loaded, {} compiled at run time", loaded,
              compiled);
+    if (binary_cache) {
+        binary_cache->LogCounts();
+    }
     if (async_workers) {
         LOG_INFO(Render_Vulkan,
                  "[nvn] pipeline cache async: {} compiles queued, {} failed, {} lookups answered "
@@ -541,6 +544,13 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
     });
 
     bool disk = DiskEnabled();
+    if (!options.course_manifest.empty()) {
+        course_deadline = std::chrono::steady_clock::now() +
+                          std::clamp(options.course_manifest_budget, std::chrono::milliseconds{0},
+                                     std::chrono::milliseconds{10'000});
+        // Course work is bounded speculation. Demand always owns an unresolved key after the gate.
+        loader_queued = true;
+    }
     std::vector<u8> blob;
     if (disk) {
         std::error_code error;
@@ -556,6 +566,10 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
         disk_path = options.directory / Disk::FileNameForKey(disk_header.translation_key);
         LOG_INFO(Render_Vulkan, "[nvn] pipeline cache file {} for {}", disk_path.filename().string(),
                  disk_header.translation_key);
+        if (const auto mode = GetPipelineBinaryMode(); options.preload &&
+            mode != PipelineBinaryMode::Off) {
+            binary_cache.emplace(device, options.directory, disk_header.translation_key, mode);
+        }
         if (options.driver_cache_file) {
             vk_cache_path = options.directory / VK_CACHE_FILE_NAME;
             blob = ReadVkCacheBlob();
@@ -589,7 +603,9 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
     } else {
         if (options.preload) {
             const s64 hw = static_cast<s64>(std::thread::hardware_concurrency());
-            const size_t threads = static_cast<size_t>(std::clamp<s64>(hw / 2, 2, 4));
+            const size_t threads = static_cast<size_t>(options.course_manifest.empty()
+                                                           ? std::clamp<s64>(hw / 2, 2, 4)
+                                                           : std::clamp<s64>(hw / 4, 1, 2));
             workers.reset(new Common::ThreadWorker(threads, "NvnPipelineLoader", {},
                                                    Common::ThreadPlacement::Background));
         }
@@ -758,6 +774,15 @@ PipelineCacheStats PipelineCache::Impl::Stats() const {
     stats.rejected_shaders = stat_rejected_shaders;
     stats.disk_entries_written = stat_disk_written;
     stats.disk_rejected = stat_disk_rejected;
+    if (binary_cache) {
+        const auto binary = binary_cache->GetStats();
+        stats.binaries_restored = binary.restored;
+        stats.binaries_captured = binary.captured;
+        stats.binary_files_rejected = binary.rejected;
+        stats.binary_restore_errors = binary.restore_failed;
+        stats.graphics_preload_ordinary = binary.ordinary;
+        stats.graphics_preload_uncached = binary.ordinary_uncached;
+    }
     stats.variants_retranslated = stat_retranslated;
     stats.async_queued = stat_async_queued;
     stats.async_failed = stat_async_failed;
@@ -1378,7 +1403,8 @@ void PipelineCache::Impl::RunAsyncGraphics(AsyncGraphicsJob& job) {
     std::shared_ptr<GraphicsPipeline> pipeline;
     if (!stopping.load()) {
         try {
-            pipeline = CompileGraphics(job.request, job.key, job.had_variants, job.speculative);
+            pipeline = CompileGraphics(job.request, job.key, job.had_variants, job.speculative,
+                                       job.observed_state.get());
         } catch (const UncapturedTextureQuery&) {
             ++stat_prefetch_uncaptured_query;
         } catch (const std::exception& e) {
@@ -1397,6 +1423,47 @@ void PipelineCache::Impl::RunAsyncGraphics(AsyncGraphicsJob& job) {
     // The pipeline (or the failed mark) is visible before the key stops being pending.
     ReleasePending(pending_graphics, job.key, job.pending);
     AsyncDone();
+}
+
+bool PipelineCache::Impl::SetGraphicsKeyState(GraphicsRequest& request,
+                                               bool use_prepared_vertex_only) {
+    // The state words carry guest garbage in the bits no field covers: key on the canonical form
+    // (the same form the disk records hold) and create the pipeline from it. In Dynamic mode that
+    // form holds the vertex type classes instead of the vertex layout.
+    MakeKeyState(request.state, vertex_input_mode, must_emulate_scaled_formats);
+    if (options.dedup_dynamic_state) {
+        if (vertex_input_mode == VertexInputMode::Dynamic &&
+            request.stages[STAGE_VERTEX].hash != 0 &&
+            request.stages[STAGE_VERTEX].control != nullptr &&
+            request.stages[STAGE_VERTEX].code != nullptr) {
+            LoweredEntry vertex_lowered;
+            if (use_prepared_vertex_only) {
+                // Do not prepare an unseen native vertex binary on the replay thread for a
+                // speculative/ready-only key. A mandatory draw establishes the exact key.
+                std::scoped_lock lock{lowered_mutex};
+                const auto found = lowered.find(request.stages[STAGE_VERTEX].hash);
+                if (found == lowered.end()) {
+                    return false;
+                }
+                vertex_lowered = found->second;
+            } else {
+                vertex_lowered = GetLowered(request.stages[STAGE_VERTEX], STAGE_VERTEX);
+            }
+            if (vertex_lowered.program && vertex_lowered.program->error.empty()) {
+                const u32 read_mask = vertex_lowered.program->attributes_read_mask;
+                for (u32 loc = 0; loc < MAX_VERTEX_ATTRIBUTES; ++loc) {
+                    if ((read_mask & (1u << loc)) == 0) {
+                        request.state.vertex_types[loc] =
+                            static_cast<u8>(Shader::AttributeType::Disabled);
+                    }
+                }
+            }
+        }
+        const bool has_tess = request.stages[STAGE_TESS_CONTROL].hash != 0 ||
+                              request.stages[STAGE_TESS_EVAL].hash != 0;
+        StripDynamicKeyState(request.state, dynamic_caps, has_tess);
+    }
+    return true;
 }
 
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const GraphicsRequest& source,
@@ -1424,45 +1491,12 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
             return nullptr;
         }
     }
-    // The state words carry guest garbage in the bits no field covers: key on the canonical form
-    // (the same form the disk records hold) and create the pipeline from it. In Dynamic mode that
-    // form holds the vertex type classes instead of the vertex layout.
     GraphicsRequest request = source;
-    MakeKeyState(request.state, vertex_input_mode, must_emulate_scaled_formats);
-    if (options.dedup_dynamic_state) {
-        if (vertex_input_mode == VertexInputMode::Dynamic &&
-            request.stages[STAGE_VERTEX].hash != 0 &&
-            request.stages[STAGE_VERTEX].control != nullptr &&
-            request.stages[STAGE_VERTEX].code != nullptr) {
-            LoweredEntry vertex_lowered;
-            if (prefetch || intent == GraphicsIntent::ReadyOnly) {
-                // Do not prepare an unseen native vertex binary on the replay thread for a
-                // speculative/ready-only key. A mandatory draw establishes the exact key.
-                std::scoped_lock lock{lowered_mutex};
-                const auto found = lowered.find(request.stages[STAGE_VERTEX].hash);
-                if (found == lowered.end()) {
-                    if (prefetch) {
-                        ++stat_prefetch_capture_declined;
-                    }
-                    return nullptr;
-                }
-                vertex_lowered = found->second;
-            } else {
-                vertex_lowered = GetLowered(request.stages[STAGE_VERTEX], STAGE_VERTEX);
-            }
-            if (vertex_lowered.program && vertex_lowered.program->error.empty()) {
-                const u32 read_mask = vertex_lowered.program->attributes_read_mask;
-                for (u32 loc = 0; loc < MAX_VERTEX_ATTRIBUTES; ++loc) {
-                    if ((read_mask & (1u << loc)) == 0) {
-                        request.state.vertex_types[loc] =
-                            static_cast<u8>(Shader::AttributeType::Disabled);
-                    }
-                }
-            }
+    if (!SetGraphicsKeyState(request, prefetch || intent == GraphicsIntent::ReadyOnly)) {
+        if (prefetch) {
+            ++stat_prefetch_capture_declined;
         }
-        const bool has_tess = request.stages[STAGE_TESS_CONTROL].hash != 0 ||
-                              request.stages[STAGE_TESS_EVAL].hash != 0;
-        StripDynamicKeyState(request.state, dynamic_caps, has_tess);
+        return nullptr;
     }
     const TextureOracle& oracle = request.oracle != nullptr ? *request.oracle : DEFAULT_ORACLE;
     GraphicsKey key;
@@ -1560,6 +1594,9 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
         }
         return hit;
     }
+    const auto* observed = !prefetch && source.guest_targets && discovery_recording.load()
+                               ? &source.state
+                               : nullptr;
     if (async) {
         if (!preload_registered || pending) {
             if (!prefetch) {
@@ -1620,7 +1657,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
         }
         if (!frozen) {
             // An oracle that cannot be copied cannot be used by a worker: compile here.
-            auto result = CompileGraphics(request, key, had_variants);
+            auto result = CompileGraphics(request, key, had_variants, false, observed);
             if (result) {
                 NoteGraphicsUsed(*result);
             }
@@ -1629,6 +1666,11 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
         auto job = std::make_shared<AsyncGraphicsJob>();
         job->request.state = request.state;
         job->request.targets = request.targets;
+        if (observed) {
+            job->observed_state = std::make_unique<GraphicsFixedState>(*observed);
+            job->guest_targets = *request.guest_targets;
+            job->request.guest_targets = &job->guest_targets;
+        }
         for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
             const StageProgram& program = request.stages[stage];
             if (program.hash == 0) {
@@ -1747,7 +1789,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
     if (!had_variants && !demand_claim) {
         scan_ahead();
     }
-    auto result = CompileGraphics(request, key, had_variants);
+    auto result = CompileGraphics(request, key, had_variants, false, observed);
     if (!result && gpl) {
         // Not built again for every later draw of the key (the asynchronous path does the same).
         std::scoped_lock lock{pipeline_mutex};
@@ -1791,7 +1833,8 @@ void PipelineCache::Impl::LogRuntimeCompile(const GraphicsKey& key, bool had_var
 }
 
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
-    const GraphicsRequest& request, const GraphicsKey& key, bool had_variants, bool speculative) {
+    const GraphicsRequest& request, const GraphicsKey& key, bool had_variants, bool speculative,
+    const GraphicsFixedState* observed) {
     const auto start = std::chrono::steady_clock::now();
     CompileFailureNote failure{*this, key.hash};
     // An optional capture can lack a query. Only the actual draw owns a failed-draw log.
@@ -1961,6 +2004,9 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
         record.push_constant_size = pipeline->push_constant_size;
         record.viewport_count = pipeline->viewport_count;
         PostGraphicsRecord(record);
+        if (observed) {
+            ObserveGraphics(request, *observed, translated);
+        }
         ++new_since_vk_write;
         MaybeWriteVkCache();
     }
@@ -2285,6 +2331,9 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::CompileCompute(const Compu
         record.shared_memory_size = key.shared_memory_size;
         record.compute_layout = translated.compute_layout;
         PostComputeRecord(record);
+        if (!speculative && discovery_recording.load()) {
+            ObserveCompute(request, translated);
+        }
         ++new_since_vk_write;
         MaybeWriteVkCache();
     }
@@ -2333,9 +2382,14 @@ bool PipelineCache::MaterialMultiDrawEnabled() const noexcept {
 
 bool PipelineCache::WaitForInitialPipelines(std::chrono::milliseconds budget) {
     std::unique_lock lock{impl->loader_mutex};
-    return impl->loader_cv.wait_for(lock, budget,
-                                   [this] { return impl->loader_done || impl->stopping.load(); }) &&
-           impl->loader_done && !impl->stopping.load();
+    auto deadline = std::chrono::steady_clock::now() + budget;
+    if (!impl->options.course_manifest.empty()) {
+        deadline = (std::min)(deadline, impl->course_deadline);
+    }
+    return impl->loader_cv.wait_until(lock, deadline, [this] {
+               return impl->loader_done || impl->course_gate_closed || impl->stopping.load();
+           }) &&
+           !impl->stopping.load();
 }
 
 void PipelineCache::PrefetchGraphics(const GraphicsRequest& request, u64 current_key,
@@ -2456,6 +2510,10 @@ u64 PipelineCache::ShaderGeneration() const noexcept {
 
 PipelineCacheStats PipelineCache::Stats() const {
     return impl->Stats();
+}
+
+bool PipelineCache::RecordsPortableDiscovery() const noexcept {
+    return impl->discovery_recording.load();
 }
 
 void PipelineCache::CollectRows(std::vector<Row>& out) const {

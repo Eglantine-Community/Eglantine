@@ -342,7 +342,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
         created.store(true, std::memory_order_release);
         return false;
     }
-    sink->SetTitleId(system.GetApplicationProcessProgramID());
+    sink->SetTitleId(system.GetApplicationProcessProgramID(), system.GetApplicationProcessBuildID());
     if (!Start(*sink,
                std::make_unique<ProcessMemory>(system.ApplicationMemory(),
                                                system.DeviceMemory().buffer, stopped),

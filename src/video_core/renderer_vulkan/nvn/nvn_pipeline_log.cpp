@@ -207,6 +207,11 @@ std::string GraphicsStateJson(const GraphicsFixedState& state, const RenderPassK
             "\"texture_queries\":{}",
             pipeline->viewport_count, pipeline->attributes_read, pipeline->color_outputs_written,
             QueriesJson(*pipeline));
+        if (pipeline->log && pipeline->log->binary_ready) {
+            const auto elapsed = std::chrono::steady_clock::now() - *pipeline->log->binary_ready;
+            const double milliseconds = std::chrono::duration<double, std::milli>(elapsed).count();
+            out += fmt::format(",\"vk_binary_ready_to_first_lookup_ms\":{:.3f}", milliseconds);
+        }
     }
     return out + "}";
 }

@@ -1307,6 +1307,10 @@ FN_MAX_LIMIT_LIST
         return extensions.maintenance5;
     }
 
+    bool SupportsPipelineBinaries() const {
+        return pipeline_binaries;
+    }
+
     /// Returns true if polygon mode POINT supports gl_PointSize.
     bool SupportsPolygonModePointSize() const {
         return extensions.maintenance5 && properties.maintenance5.polygonModePointSize;
@@ -1546,6 +1550,7 @@ private:
     std::set<std::string, std::less<>> supported_extensions; ///< Reported Vulkan extensions.
     std::set<std::string, std::less<>> loaded_extensions;    ///< Loaded Vulkan extensions.
     bool streamline_extensions{}; ///< NVIDIA DLSS's extensions are loaded.
+    bool pipeline_binaries{};
     bool streamline_attached{};   ///< Streamline has this device.
     std::vector<size_t> valid_heap_memory;                   ///< Heaps used.
     size_t main_heap{};       ///< Largest device-local heap, where images live.

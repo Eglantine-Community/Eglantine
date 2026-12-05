@@ -15,6 +15,7 @@
 
 #include "common/common_types.h"
 #include "common/logging.h"
+#include "video_core/vulkan_common/pipeline_binary_mode.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -214,6 +215,11 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkCreateFence);
     X(vkCreateFramebuffer);
     X(vkCreateGraphicsPipelines);
+    X(vkCreatePipelineBinariesKHR);
+    X(vkDestroyPipelineBinaryKHR);
+    X(vkGetPipelineBinaryDataKHR);
+    X(vkGetPipelineKeyKHR);
+    X(vkReleaseCapturedPipelineDataKHR);
     X(vkCreateImage);
     X(vkCreateImageView);
     X(vkCreatePipelineCache);
@@ -509,7 +515,10 @@ Instance Instance::Create(u32 version, Span<const char*> layers, Span<const char
         .applicationVersion = VK_MAKE_VERSION(1, 3, 0),
         .pEngineName = "yuzu Emulator",
         .engineVersion = VK_MAKE_VERSION(1, 3, 0),
-        .apiVersion = VK_API_VERSION_1_3,
+        .apiVersion = GetPipelineBinaryMode() == PipelineBinaryMode::Persist &&
+                              version >= VK_API_VERSION_1_4
+                          ? VK_API_VERSION_1_4
+                          : VK_API_VERSION_1_3,
     };
     const VkInstanceCreateInfo ci{
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -523,6 +532,7 @@ Instance Instance::Create(u32 version, Span<const char*> layers, Span<const char
     };
     VkInstance instance;
     Check(dispatch.vkCreateInstance(&ci, nullptr, &instance));
+    dispatch.application_api_version = application_info.apiVersion;
     if (!Proc(dispatch.vkDestroyInstance, dispatch, "vkDestroyInstance", instance)) {
         // We successfully created an instance but the destroy function couldn't be loaded.
         // This is a good moment to panic.

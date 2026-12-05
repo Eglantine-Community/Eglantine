@@ -328,10 +328,10 @@ public:
         static_cast<void>(depth_mode);
     }
 
-    /// The title's program id (before the first CreatePool): the replay opens its per-title
-    /// pipeline cache.
-    virtual void SetTitleId(u64 title_id) {
+    /// The title and main executable build identity, before the first CreatePool.
+    virtual void SetTitleId(u64 title_id, const std::array<u8, 32>& build_id = {}) {
         static_cast<void>(title_id);
+        static_cast<void>(build_id);
     }
 
     /// Appends the counters of unsupported cases (every reason, zero counts included).
