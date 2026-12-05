@@ -262,3 +262,35 @@ recipes from those two clusters were appended to the installed cache. The
 previous cache matched the byte prefix of the expanded file. Removing every
 logged compile overlap from the new capture projects 22.40 FPS and leaves 154
 gaps above 50 ms, so pipeline readiness primarily addresses the longest hitches.
+
+## CPU replay updates
+
+Three default-on changes build on `816e555b`. They use the same shader-cache key
+as the base build.
+
+| Change | Verification on Windows with an RTX 5080 |
+| --- | --- |
+| Inline writes (`ae250b9`) | An ordered scan and a per-buffer prefix-max query find writes fully covered by a single later write. Differential tests matched survivor masks and overlap-barrier indices, including unsigned endpoint wraparound. The 1,024-write shuffled CPU check took 373 → 61 µs. Across six headless GPU A/B pairs, median completion improved by 1.29 ms and p99 by 1.75 ms. Both memory pools matched byte for byte. |
+| Vertex/index staging (`e372929`) | A reusable epoch-tagged table preserves first-use order and the largest range per address. Differential tests matched ranges, staged bytes, scan limits, and the exact stop position. The 180-draw CPU scan took 4.09 → 2.08 µs with reused ranges. GPU oracles matched and end-to-end timings varied between runs. |
+| Recorder buffers (`029d3be`) | The final list owner can return word storage to a bounded try-lock pool. All 32 recorder tests passed with sharing off and on and recycling off, on, and unset. The tests held aliases through overwrite, eviction, and teardown. The repeated 16,384-draw CPU fixture took 1,026 → 894 µs. |
+
+The separate stock sharing A/B counted 214 eligible submit copies totaling
+24,544,944 bytes per arm. Sharing reduced median submit time from 1.60 to
+0.50 µs for that fixture. The recycling change preserves submit copy behavior.
+Set `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` to compare with recycling disabled.
+
+The headless drive fixture produced identical full readbacks across five paired
+runs of 52 measured frames per arm. Khronos Vulkan synchronization validation
+reported zero synchronization hazards in the inline, indexed staging, and
+combined drive fixtures. Both arms reported the same device-extension
+dependency error. The broad suite passed 851 cases and reproduced the base
+build's seven failing cases and three skips.
+
+The CPU and headless results measure fixture performance. The next gameplay
+test is a warm FIFO A/B on the same route and cache. Compare p95 and p99
+present intervals, count gaps over 50 ms, and measure large inline-batch
+frequency and CPU time spent classifying writes in a separate profiling run.
+Consider detached texture preallocation only if a cold-course trace shows
+create and bind spikes with preparation lead. Consider recording later passes
+on one worker only if warm traces identify independent pass recording on the
+critical path. Keep the first submit serial in that experiment.
