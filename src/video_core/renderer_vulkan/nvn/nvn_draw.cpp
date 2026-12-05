@@ -24,6 +24,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
+#include "video_core/renderer_vulkan/nvn/nvn_inline_write.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
@@ -1530,6 +1531,7 @@ void DrawContext::FlushInlineUpdates() {
     // since the last barrier goes behind a transfer barrier.
     thread_local std::vector<BufferRef> targets;
     thread_local std::vector<BufferRef> copied;
+    thread_local InlineWriteCoverage coverage;
     targets.assign(inline_updates.size(), BufferRef{});
     for (size_t i = 0; i < inline_updates.size(); ++i) {
         const InlineUpdate& update = inline_updates[i];
@@ -1538,14 +1540,10 @@ void DrawContext::FlushInlineUpdates() {
         }
         targets[i].range = update.size;
     }
+    const std::span<const BufferRef> destinations{targets};
+    const bool prepared = coverage.Prepare(destinations);
     const auto superseded_at = [&](size_t i) {
-        const BufferRef& target = targets[i];
-        return std::any_of(targets.begin() + static_cast<std::ptrdiff_t>(i) + 1, targets.end(),
-                           [&](const BufferRef& later) {
-                               return later.buffer == target.buffer &&
-                                      later.offset <= target.offset &&
-                                      target.offset + target.range <= later.offset + later.range;
-                           });
+        return coverage.Superseded(destinations, i, prepared);
     };
     if ((host->HostBarrierMerge() & BARRIER_MERGE_INLINE) != 0) {
         // EDEN_NX2_TRY_BARRIER_MERGE: nothing to copy (every update unresolved or rewritten whole
@@ -1580,10 +1578,6 @@ void DrawContext::FlushInlineUpdates() {
     }
     host->HostMarkWritten();
     host->HostFlushBarrier();
-    const auto overlaps = [](const BufferRef& a, const BufferRef& b) {
-        return a.buffer == b.buffer && a.offset < b.offset + b.range &&
-               b.offset < a.offset + a.range;
-    };
     copied.clear();
     for (size_t i = 0; i < inline_updates.size(); ++i) {
         const InlineUpdate& update = inline_updates[i];
@@ -1595,7 +1589,8 @@ void DrawContext::FlushInlineUpdates() {
             ++counters.inline_updates_superseded;
             continue;
         }
-        if (std::ranges::any_of(copied, [&](const BufferRef& c) { return overlaps(c, target); })) {
+        if (std::ranges::any_of(copied,
+                                [&](const BufferRef& c) { return InlineWritesOverlap(c, target); })) {
             const VkMemoryBarrier barrier{
                 .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                 .pNext = nullptr,

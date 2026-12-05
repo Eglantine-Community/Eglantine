@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <tuple>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_barrier.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
+#include "video_core/renderer_vulkan/nvn/nvn_inline_write.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
 
@@ -414,6 +416,117 @@ constexpr Vulkan::Nvn::VertexStageLimits LIMITS{
 constexpr Vulkan::Nvn::IndexStageFilter NO_INDICES{};
 
 } // namespace
+
+TEST_CASE("NVN inline write coverage preserves the stock copies and barriers",
+          "[nvn][pass_state]") {
+    using Vulkan::Nvn::BufferRef;
+    using Vulkan::Nvn::InlineWriteCoverage;
+    using Vulkan::Nvn::InlineWritesOverlap;
+    const VkBuffer a = Handle<VkBuffer>(1);
+    const VkBuffer b = Handle<VkBuffer>(2);
+    constexpr u64 max = (std::numeric_limits<u64>::max)();
+    InlineWriteCoverage coverage;
+
+    const auto compare = [&](std::span<const BufferRef> targets, bool expected_prepared) {
+        const bool prepared = coverage.Prepare(targets);
+        REQUIRE(prepared == expected_prepared);
+        std::vector<u8> stock_mask;
+        std::vector<u8> mask;
+        std::vector<size_t> stock_barriers;
+        std::vector<size_t> barriers;
+        std::vector<BufferRef> stock_copied;
+        std::vector<BufferRef> copied;
+        for (size_t i = 0; i < targets.size(); ++i) {
+            const BufferRef& target = targets[i];
+            const bool stock = std::ranges::any_of(targets.subspan(i + 1), [&](const auto& later) {
+                return target.buffer == later.buffer && later.offset <= target.offset &&
+                       target.offset + target.range <= later.offset + later.range;
+            });
+            const bool superseded = coverage.Superseded(targets, i, prepared);
+            stock_mask.push_back(stock);
+            mask.push_back(superseded);
+            if (!target.buffer) {
+                continue;
+            }
+            if (!stock) {
+                if (std::ranges::any_of(stock_copied, [&](const BufferRef& prior) {
+                        return target.buffer == prior.buffer &&
+                               target.offset < prior.offset + prior.range &&
+                               prior.offset < target.offset + target.range;
+                    })) {
+                    stock_barriers.push_back(i);
+                    stock_copied.clear();
+                }
+                stock_copied.push_back(target);
+            }
+            if (!superseded) {
+                if (std::ranges::any_of(
+                        copied, [&](const BufferRef& prior) {
+                            return InlineWritesOverlap(prior, target);
+                        })) {
+                    barriers.push_back(i);
+                    copied.clear();
+                }
+                copied.push_back(target);
+            }
+        }
+        CHECK(mask == stock_mask);
+        CHECK(barriers == stock_barriers);
+        return std::pair{std::move(mask), std::move(barriers)};
+    };
+
+    // Only one later copy may cover a write. The two halves together still require a copy.
+    // Equal starts, null handles, zero ranges and wrapped ends are deliberately included.
+    const std::vector<BufferRef> mixed{
+        {a, 0, 8},         {b, 0, 64},    {a, 0, 4},             {a, 4, 4},
+        {a, max - 3, 4},   {a, max, 1},   {b, max, 1},           {a, 4, 0},
+        {VK_NULL_HANDLE, 5, 3},           {VK_NULL_HANDLE, 5, 4}, {b, 5, 3},
+    };
+    const auto [mask, barriers] = compare(mixed, false);
+    CHECK(mask == std::vector<u8>{0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 0});
+    CHECK(barriers == std::vector<size_t>{2});
+    for (size_t count : {63, 64, 255, 256, 1293}) {
+        std::vector<BufferRef> ascending;
+        std::vector<BufferRef> descending;
+        std::vector<BufferRef> arbitrary;
+        for (size_t i = 0; i < count; ++i) {
+            ascending.push_back({a, max - (count - 1 - i) / 4, i % 7});
+            descending.push_back({a, max - i / 4, i % 7});
+            arbitrary.push_back(mixed[i % mixed.size()]);
+        }
+        compare(ascending, count >= 64);
+        compare(descending, count >= 64);
+        compare(arbitrary, count >= 256);
+        const std::vector<BufferRef> repeated(count, {a, max, 1});
+        compare(repeated, count >= 64);
+    }
+
+    u64 seed = 0x6c0e7bd795456af0;
+    const auto next = [&] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+    for (size_t trial = 0; trial < 32; ++trial) {
+        std::vector<BufferRef> writes(256 + next() % 1024);
+        for (BufferRef& write : writes) {
+            const std::array buffers{a, b, VkBuffer{}};
+            write.buffer = buffers[next() % buffers.size()];
+            write.offset = trial % 2 == 0 ? next() % 1024 : max - next() % 1024;
+            write.range = next() % 23;
+        }
+        compare(writes, true);
+    }
+
+    std::vector<BufferRef> boundary(65536);
+    for (size_t i = 0; i < boundary.size(); ++i) {
+        boundary[i] = mixed[i % mixed.size()];
+    }
+    compare(boundary, true);
+    boundary.push_back(mixed.front());
+    compare(boundary, false);
+}
 
 TEST_CASE("NVN vertex staging: the pass's ranges up to the first op that ends it",
           "[nvn][pass_state]") {
