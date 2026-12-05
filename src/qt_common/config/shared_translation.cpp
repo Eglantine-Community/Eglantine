@@ -340,6 +340,9 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "time significantly in cases where the Vulkan driver does not store pipeline cache "
               "files internally."));
     INSERT(Settings, private_driver_shader_cache, QString(), QString());
+    INSERT(Settings, nup_cache_mib, tr("NUP decompression cache"),
+           tr("RAM buffer for the decompressed files of a game packed as a NUP.\n"
+               "A bigger value (~4gb) is useful for games that read small batches of compressed data."));
     INSERT(Settings, cold_hint_mode, tr("Release uploaded guest memory"),
            tr("Hands the guest memory of textures and buffers already on the GPU back to the "
               "operating system (Mario Kart World: about 1.2 GB).\n"
