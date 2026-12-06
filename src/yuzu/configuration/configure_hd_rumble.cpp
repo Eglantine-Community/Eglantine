@@ -35,19 +35,40 @@
 
 namespace {
 
+// A note whose muted color follows the theme: the blend is recomputed whenever the
+// palette or style changes (caught on Windows dark themes otherwise).
+class MutedNote final : public QLabel {
+public:
+    explicit MutedNote(const QString& text) : QLabel(text) {
+        setWordWrap(true);
+        // Paths and variable names are things a user copies
+        setTextInteractionFlags(Qt::TextSelectableByMouse);
+        reblend();
+    }
+
+protected:
+    bool event(QEvent* event) override {
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+            reblend();
+        }
+        return QLabel::event(event);
+    }
+
+private:
+    void reblend() {
+        // Muted but legible on every theme: window-text blended 75/25 toward the background
+        const QColor text_c = palette().color(QPalette::WindowText);
+        const QColor back_c = palette().color(QPalette::Window);
+        setStyleSheet(QStringLiteral("color: %1;")
+                          .arg(QColor((text_c.red() * 3 + back_c.red()) / 4,
+                                      (text_c.green() * 3 + back_c.green()) / 4,
+                                      (text_c.blue() * 3 + back_c.blue()) / 4)
+                                   .name(QColor::HexArgb)));
+    }
+};
+
 QLabel* MakeNote(const QString& text) {
-    auto* label = new QLabel(text);
-    label->setWordWrap(true);
-    // Muted but legible on every theme: window-text blended 75/25 toward the background
-    const QColor text_c = label->palette().color(QPalette::WindowText);
-    const QColor back_c = label->palette().color(QPalette::Window);
-    const QColor muted((text_c.red() * 3 + back_c.red()) / 4,
-                       (text_c.green() * 3 + back_c.green()) / 4,
-                       (text_c.blue() * 3 + back_c.blue()) / 4);
-    label->setStyleSheet(QStringLiteral("color: %1;").arg(muted.name(QColor::HexArgb)));
-    // Paths and variable names are things a user copies
-    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    return label;
+    return new MutedNote(text);
 }
 
 // The closest QWidget relative of KMessageWidget without pulling in KDE Frameworks: the
@@ -169,6 +190,16 @@ void ShowSupportedHardware(QWidget* parent) {
     dialog.resize(620, 340);
     dialog.exec();
 }
+
+// A QDialog whose reject path is dead: the no-controller warning leaves only through its
+// confirm button, so Esc and the window system close cannot dismiss it.
+class ConfirmOnlyDialog final : public QDialog {
+public:
+    using QDialog::QDialog;
+
+protected:
+    void reject() override {}
+};
 
 QString DeviceTitle(unsigned device) {
     switch (device) {
@@ -753,7 +784,7 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     const int seen = std::clamp(Settings::values.hd_rumble_warn_count.GetValue(), 0, 2);
     const int countdown = seen == 0 ? 10 : seen == 1 ? 5 : 0;
 
-    QDialog warning(parent);
+    ConfirmOnlyDialog warning(parent);
     warning.setWindowTitle(QObject::tr("No HD Rumble compatible controller detected"));
     // The warning leaves only through its confirm button: no window close button, and Esc
     // presses the confirm rather than rejecting
@@ -799,7 +830,6 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     bottom->addWidget(button);
     outer->addLayout(bottom);
     QObject::connect(button, &QPushButton::clicked, &warning, &QDialog::accept);
-    warning.setEscapeButton(button);
     warning.resize(480, 220);
 
     if (countdown > 0) {
