@@ -56,6 +56,12 @@ protected:
 
 private:
     void reblend() {
+        // setStyleSheet raises a StyleChange at this widget, which would re-enter here
+        // forever: one flag breaks the cycle
+        if (reblending) {
+            return;
+        }
+        reblending = true;
         // Muted but legible on every theme: window-text blended 75/25 toward the background
         const QColor text_c = palette().color(QPalette::WindowText);
         const QColor back_c = palette().color(QPalette::Window);
@@ -64,7 +70,10 @@ private:
                                       (text_c.green() * 3 + back_c.green()) / 4,
                                       (text_c.blue() * 3 + back_c.blue()) / 4)
                                    .name(QColor::HexArgb)));
+        reblending = false;
     }
+
+    bool reblending{false};
 };
 
 QLabel* MakeNote(const QString& text) {
