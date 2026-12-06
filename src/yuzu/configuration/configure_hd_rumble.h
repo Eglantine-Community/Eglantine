@@ -81,7 +81,6 @@ private:
     void UpdateEnabledState();
 
     Core::HID::HIDCore& hid_core;
-    QCheckBox* hd_enabled{};
     QWidget* body{};
     /// Each Test rumble click gets a new one; a stale timed stop from an earlier click must
     /// not cut a newer pulse short.

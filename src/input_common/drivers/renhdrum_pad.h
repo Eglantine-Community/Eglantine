@@ -23,6 +23,12 @@ bool IsRenHDrumLoaded();
 
 /// Kind of the controller RenHDrum connected most recently and still drives: 0 Switch
 /// controller, 1 DualSense, 2 Xbox style, or -1 when none.
+/// Transport of the controller RenHDrum connected most recently and still drives:
+/// 1 Bluetooth, 0 wired, -1 when none.
+int GetRenHDrumConnectedTransport();
+
+/// Kind of the controller RenHDrum connected most recently and still drives: 0 Switch
+/// controller, 1 DualSense, 2 Xbox style, or -1 when none.
 int GetRenHDrumConnectedKind();
 
 /// For connected Xbox-style controllers: 1 when one exposes trigger motors, 0 when none does,

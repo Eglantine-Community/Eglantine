@@ -459,6 +459,7 @@ constexpr std::size_t ConnectedCountIndex(int kind) {
     return static_cast<std::size_t>(kind);
 }
 std::atomic<int> last_connected_kind{-1};
+std::atomic<int> last_connected_transport{-1};
 // Connected Xbox-style controllers that expose trigger motors
 std::atomic<int> xbox_trigger_pads{};
 // Connected official (Microsoft) Xbox controllers whose trigger motors SDL does not expose
@@ -1351,7 +1352,15 @@ std::shared_ptr<RenHDrumPad> RenHDrumPad::Create(SDL_Joystick* joystick, SDL_Gam
         ++xbox_official_no_triggers;
     }
     last_connected_kind = state->kind;
+    last_connected_transport = state->is_bluetooth ? 1 : 0;
     return std::shared_ptr<RenHDrumPad>(new RenHDrumPad(std::move(state)));
+}
+
+int GetRenHDrumConnectedTransport() {
+    if (GetRenHDrumConnectedKind() < 0) {
+        return -1;
+    }
+    return last_connected_transport.load();
 }
 
 int GetRenHDrumConnectedKind() {
@@ -1782,6 +1791,10 @@ bool IsRenHDrumBuilt() {
 
 bool IsRenHDrumLoaded() {
     return false;
+}
+
+int GetRenHDrumConnectedTransport() {
+    return -1;
 }
 
 int GetRenHDrumConnectedKind() {

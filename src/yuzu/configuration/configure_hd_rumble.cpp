@@ -240,10 +240,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     title_font.setPointSizeF(title_font.pointSizeF() * 1.2);
     title_font.setWeight(QFont::DemiBold);
     title->setFont(title_font);
-    hd_enabled = new QCheckBox;
-    hd_enabled->setChecked(true);
-    hd_enabled->setAccessibleName(tr("HD Rumble"));
-    hd_enabled->setToolTip(tr("Off: the controllers use the emulator's standard rumble."));
     header->addWidget(title);
     header->addStretch(1);
     auto* defaults_button = new QPushButton(tr("Defaults"));
@@ -265,7 +261,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     test->setIcon(test_icon);
     connect(test, &QPushButton::clicked, this, &ConfigureHdRumble::TestRumble);
     header->addWidget(test, 0, Qt::AlignVCenter);
-    header->addWidget(hd_enabled, 0, Qt::AlignVCenter);
     root->addLayout(header);
     if (!InputCommon::IsRenHDrumLoaded()) {
         auto* missing = new QLabel(
@@ -356,7 +351,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     footer->addWidget(buttons);
     root->addLayout(footer);
 
-    connect(hd_enabled, &QCheckBox::toggled, this, &ConfigureHdRumble::UpdateEnabledState);
     // Every row can gate another one (requires_row), so every control refreshes the state
     for (const auto& row : rows) {
         if (row.check != nullptr) {
@@ -660,7 +654,9 @@ QWidget* ConfigureHdRumble::CreateDeviceCard(unsigned device, bool connected) {
     header->addWidget(title);
     header->addStretch(1);
     if (connected) {
-        auto* pill = new QLabel(tr("connected"));
+        const QString transport =
+            InputCommon::GetRenHDrumConnectedTransport() == 1 ? tr("Bluetooth") : tr("wired");
+        auto* pill = new QLabel(tr("connected (%1)").arg(transport));
         pill->setStyleSheet(
             QStringLiteral("border: 1px solid palette(midlight); border-radius: 9px; "
                            "padding: 1px 8px;"));
@@ -933,7 +929,6 @@ void ConfigureHdRumble::TestRumble() {
 }
 
 void ConfigureHdRumble::LoadConfiguration() {
-    hd_enabled->setChecked(Settings::values.hd_rumble_enabled.GetValue());
     for (const auto& row : rows) {
         const int value = OptionValue(row.key);
         if (row.check != nullptr) {
@@ -948,7 +943,6 @@ void ConfigureHdRumble::LoadConfiguration() {
 }
 
 void ConfigureHdRumble::RestoreDefaults() {
-    hd_enabled->setChecked(true);
     for (const auto& row : rows) {
         if (row.check != nullptr) {
             row.check->setChecked(row.def != 0);
@@ -962,13 +956,13 @@ void ConfigureHdRumble::RestoreDefaults() {
 }
 
 void ConfigureHdRumble::UpdateEnabledState() {
-    const bool on = hd_enabled->isChecked();
-    body->setEnabled(on);
+
     // The gate reads the row widgets, not the settings store: the store only catches up on OK,
     // and the rows below a mode switch must react while the dialog is open
     auto row_value = [this](const std::string& key) -> int {
         if (key == "enable_hd_rumble") {
-            return hd_enabled->isChecked() ? 1 : 0;
+            // The Vibration tab's regular/HD radio owns the master switch now
+            return Settings::values.hd_rumble_enabled.GetValue() ? 1 : 0;
         }
         for (const auto& row : rows) {
             if (row.key != key) {
@@ -998,7 +992,7 @@ void ConfigureHdRumble::UpdateEnabledState() {
             }
         }
         const bool triggers_ok = row.key != "xbox_trigger_mix" || xbox_triggers_state != 0;
-        const bool enabled = on && parent_on && triggers_ok;
+        const bool enabled = parent_on && triggers_ok;
         if (row.check != nullptr) {
             row.check->setEnabled(enabled);
         }
@@ -1013,8 +1007,6 @@ void ConfigureHdRumble::UpdateEnabledState() {
 }
 
 void ConfigureHdRumble::ApplyConfiguration() {
-    auto& s = Settings::values;
-    s.hd_rumble_enabled.SetValue(hd_enabled->isChecked());
     for (const auto& row : rows) {
         if (row.check != nullptr) {
             SetOptionValue(row.key, row.check->isChecked() ? 1 : 0);
