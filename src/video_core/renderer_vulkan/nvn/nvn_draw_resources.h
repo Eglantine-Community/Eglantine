@@ -411,9 +411,10 @@ struct DrawResources {
         std::string error;
     };
     std::unordered_map<u64, ParsedComputeControl> compute_controls;
-    /// Records the stage hashes of a program the game created; on the GPL path the cache also
-    /// lowers its stages now (PipelineCache::PrepareProgram), ahead of its first draw.
+    /// Records the stage hashes and offers graphics stages for background analysis.
     void OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc>& program);
+    /// Offers programs that arrived before the pipeline cache was initialized.
+    void PrepareRegisteredGraphicsPrograms();
     void ReleaseProgram(u64 serial);
     /// Content hashes of the compute programs dispatched so far (logged once each).
     std::unordered_set<u64> compute_programs;

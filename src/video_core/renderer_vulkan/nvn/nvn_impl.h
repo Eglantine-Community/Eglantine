@@ -30,6 +30,7 @@
 
 #include "common/hdr.h"
 #include "common/replay_pilot.h"
+#include "common/scratch_buffer.h"
 #include "common/thread_worker.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/record.h"
@@ -548,6 +549,39 @@ struct Texture {
 
 struct RawTableBuffer;
 
+struct FaultPipelineHistory {
+    void Add(u64 key) {
+        if (key != 0 && (count == 0 || keys[(count - 1) % keys.size()] != key)) {
+            keys[count++ % keys.size()] = key;
+        }
+    }
+
+    std::array<u64, 4> keys{};
+    size_t count{};
+};
+
+struct FaultUniformWord {
+    u32 slot{};
+    u32 byte_offset{};
+    u64 guest_address{};
+    u64 guest_size{};
+    u64 descriptor_offset{};
+    u64 descriptor_range{};
+    std::optional<u32> value;
+};
+
+struct FaultComputeDispatch {
+    u64 seq{};
+    VkCommandBuffer command{};
+    u64 program{};
+    std::array<u32, 3> local_size{};
+    std::array<u32, 3> groups{};
+    u64 indirect_address{};
+    VkBuffer indirect_buffer{};
+    u64 indirect_offset{};
+    FaultUniformWord uniform;
+};
+
 /// Everything a submission or present holds on to until the GPU is done with it. Resource members
 /// are released by the completion thread.
 struct InFlight {
@@ -564,7 +598,12 @@ struct InFlight {
     u64 seq{};
     /// Set by the replay thread once the work is on the GPU; guarded by Impl::state_mutex.
     bool submitted{false};
-    u32 pilot_queue{~u32{0}}; ///< NVN queue fixed for this flight when replay pilot is enabled.
+    u32 pilot_queue{~u32{0}}; ///< NVN queue fixed when this flight is enqueued.
+    size_t diagnostic_words{};
+    bool diagnostic_present{};
+    bool queue_finish_marker{};
+    bool queue_finish_observed{}; ///< Guarded by state_mutex, independent of ordered retirement.
+    bool queue_finish_wait_error{}; ///< Completion thread only.
     VkSemaphore semaphore{VK_NULL_HANDLE}; ///< Null: nothing was submitted, complete at once.
     u64 value{};
     bool execution_succeeded{false}; // terminal publication, not merely an accepted prefix
@@ -1001,6 +1040,11 @@ struct Context::Impl {
         std::atomic<u64> virtual_maps{};
         std::atomic<u64> virtual_unresolved{};
         std::atomic<u64> virtual_sparse_binds{};
+        std::atomic<u64> sparse_upload_overlap_chunks{};
+        std::atomic<u64> sparse_upload_slot_reuses{};
+        std::atomic<u64> sparse_upload_wait_ns{};
+        std::atomic<u64> sparse_astc_gpu_tiles{};
+        std::atomic<u64> sparse_astc_staging_bytes_saved{};
         std::atomic<u64> sparse_write_pool_checks{};
         std::atomic<u64> texels_flushed{};
         std::atomic<u64> image_transitions{}; ///< image layout transitions recorded (PrepareImagesSpan)
@@ -1030,10 +1074,15 @@ struct Context::Impl {
     std::mutex state_mutex;
     std::condition_variable work_cv;
     std::condition_variable complete_cv;
+    std::map<u64, u64> queue_finish_requests; ///< Exact marker seq to predecessor, under state_mutex.
     std::deque<Command> commands;
+    // Queue timing only. Both fields are guarded by state_mutex.
+    bool measuring_work_wait{};
+    std::chrono::steady_clock::time_point first_work_enqueue{};
     std::deque<std::shared_ptr<InFlight>> inflight;
     std::function<void(u64)> completion_callback;
     std::mutex callback_mutex; ///< Held while completion_callback runs (and while it is replaced).
+    std::function<void(u64)> queue_finish_callback; ///< Also guarded by callback_mutex.
     /// Set once when the Vulkan device was lost; never cleared. From then on the replay completes
     /// submissions and presents without running them.
     std::atomic<bool> device_lost{false};
@@ -1242,7 +1291,7 @@ struct Context::Impl {
     [[nodiscard]] u64 RawCoverageRingFor(u64 seq);
     std::unordered_map<u64, std::shared_ptr<Texture>> textures;
     std::unordered_map<u64, VC::SamplerDesc> samplers;
-    std::unordered_map<u64, std::shared_ptr<VC::ProgramDesc>> programs;
+    std::unordered_map<u64, std::shared_ptr<const VC::ProgramDesc>> programs;
     /// Pipeline cache, samplers, views, arena (nvn_draw_resources.h). Created with the context.
     std::unique_ptr<DrawResources> draw_resources;
     /// GPU writes against the submit-time uniform copies (nvn_uniform_snapshot.h). Replay thread
@@ -1649,8 +1698,16 @@ struct Context::Impl {
         Pool* pool{};
         PoolMirror* mirror{};
         const std::atomic<u64>* write_epoch{};
+        bool watching{};
     };
-    std::vector<PrefetchMirrorEntry> vram_prefetch_mirrors;
+    struct PrefetchMirrorGroup {
+        static constexpr size_t Capacity = 32;
+        MirrorPrefetchEpoch epoch;
+        std::vector<PrefetchMirrorEntry> entries;
+        const VC::GuestMemory* tracker{};
+        size_t unwatched{};
+    };
+    std::vector<std::unique_ptr<PrefetchMirrorGroup>> vram_prefetch_mirrors;
     std::atomic<u64> vram_mirror_bytes{0}; ///< read by DescribeState
     bool vram_mirror_no_tracker_logged{false};
     /// EDEN_NX2_NVN_WB_MONITOR: counters of every mirror created (never removed; DescribeState).
@@ -1891,6 +1948,7 @@ struct Context::Impl {
             VkSemaphore queue_timeline{VK_NULL_HANDLE};
             u64 queue_signal_value{0};
             bool has_gpu_work{false};
+            FaultPipelineHistory fault_pipelines;
         };
         struct Mark {
             InFlight* flight{};
@@ -1905,6 +1963,32 @@ struct Context::Impl {
         bool batching{false};
     } submit_batch;
     void FlushSubmitBatch();
+    struct FaultSubmit {
+        u64 seq{};
+        u64 command{};
+        u64 logical_value{};
+        u64 signal_semaphore{};
+        u64 signal_value{};
+        std::array<std::pair<u64, u64>, 8> waits{};
+        u32 wait_count{};
+        u32 command_count{};
+        VkResult result{};
+        FaultPipelineHistory pipelines;
+    };
+    struct FaultTrace {
+        std::mutex mutex;
+        std::array<FaultSubmit, 32> submits{};
+        size_t count{};
+        u64 compute_program{};
+        u32 compute_uniform_slot{};
+        u32 compute_uniform_offset{};
+        std::array<FaultComputeDispatch, 16> compute_dispatches{};
+        size_t compute_count{};
+    };
+    std::unique_ptr<FaultTrace> fault_trace;
+    void RecordFaultSubmit(u64 seq, VkCommandBuffer command, u64 logical_value,
+                           const VkSubmitInfo& packet, VkResult result,
+                           const FaultPipelineHistory& pipelines);
     /// The Vulkan device was lost at `where`: logs it (once), reports the loss to the device
     /// (Aftermath) and tells the owner to stop the emulation. Callable from any context thread.
     void NotifyFailure(std::string reason);
@@ -1914,8 +1998,7 @@ struct Context::Impl {
     /// Call from inside a catch handler: notes the loss when the exception being handled is a
     /// VK_ERROR_DEVICE_LOST.
     void NoteIfDeviceLost(const char* where);
-    /// Replay thread, after a loss: names the pool, chunk or raw global range of ours that holds
-    /// each address VK_EXT_device_fault reports (or the nearest ones).
+    /// Reports recent queue submissions and any fault addresses available from the device.
     void DescribeDeviceFault();
     /// Pools with a device address that DestroyNow retired last (replay thread only): a fault
     /// address in one of them is a use after the pool's destruction.
@@ -2038,9 +2121,8 @@ struct Context::Impl {
     /// when there is one, else a copy in `scratch` (virtual pools are gathered from the physical
     /// pools; unmapped parts are zero). Null when guest memory cannot be read.
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                       std::vector<u8>& scratch) const;
-    /// Copies the bytes [offset, offset + size) of a virtual pool into `out` (already zeroed): the
-    /// mapped parts come from the physical pools.
+                                       Common::ScratchBuffer<u8>& scratch) const;
+    /// Copies the bytes [offset, offset + size) of a virtual pool into `out`, zeroing holes.
     void GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const;
     void MapVirtualNow(u64 pool_serial, const std::vector<VC::VirtualMapping>& mappings);
     /// True when a run of the virtual pool covers any byte of [offset, offset + size).

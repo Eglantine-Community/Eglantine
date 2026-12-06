@@ -18,6 +18,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_bindless.h"
 #include "video_core/renderer_vulkan/nvn/nvn_material_spirv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
+#include "video_core/vulkan_common/device_address_bindings.h"
 
 namespace Vulkan::Nvn {
 
@@ -503,9 +504,21 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsFixedState& state, const RenderPassKey& targets,
     const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
     const std::shared_ptr<ShaderSet>& gpl_set, bool* warmed_parts,
-    const GraphicsPipeline* material_stock, GraphicsPreload preload) {
+    const GraphicsPipeline* material_stock) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
+        if (device.FaultDiagnosticsEnabled()) {
+            GraphicsKey key;
+            key.state = state;
+            key.targets = targets;
+            for (size_t i = 0; i < stages.size(); ++i) {
+                if (stages[i]) {
+                    key.hashes[i] = stages[i]->record->program_hash;
+                }
+            }
+            key.Finalize();
+            pipeline->fault_key = key.hash;
+        }
         pipeline->render_pass = GetRenderPass(targets);
 
         std::array<const StageArtifact*, PIPELINE_ORDER.size()> ordered{};
@@ -672,6 +685,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             }
             pipeline->fast_linked = static_cast<bool>(pipeline->pipeline);
             if (pipeline->fast_linked) {
+                pipeline->linked_library_cache = library_cache;
                 ++stat_gpl_fast_links;
             } else {
                 // Something the parts cannot express (no fragment program, static rasterizer
@@ -680,17 +694,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                 description.ci.layout = *layout->layout;
             }
         }
-        bool binary_restored = false;
         if (!pipeline->pipeline) {
-            if (preload != GraphicsPreload::None && binary_cache) {
-                auto created = binary_cache->Create(description.ci, *vk_cache,
-                                                    preload == GraphicsPreload::Startup);
-                pipeline->pipeline = std::move(created.handle);
-                binary_restored = created.restored;
-            } else {
-                pipeline->pipeline =
-                    device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
-            }
+            pipeline->pipeline = device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
         }
         pipeline->shared_layout = layout;
         pipeline->layout = *layout->layout;
@@ -704,9 +709,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = push_stages;
         FillStages(*pipeline, ordered);
-        if (binary_restored && pipeline->log) {
-            pipeline->log->binary_ready = std::chrono::steady_clock::now();
-        }
         const auto& descriptors = pipeline->descriptors;
         if (!material_stock && MaterialMultiDrawEnabled() && vertex && !mesh && !has_tessellation &&
             !stages[STAGE_GEOMETRY] && !descriptors.UsesPushConstants() &&
@@ -731,6 +733,9 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             }
             pipeline->material_source = std::move(source);
         }
+        device.RegisterPipelineAddress(*pipeline->pipeline, pipeline->fault_key,
+                                       material_stock ? PipelineAddressKind::Material
+                                                      : PipelineAddressKind::Graphics);
         return pipeline;
     } catch (const vk::Exception& e) {
         ++stat_failures;
@@ -907,6 +912,8 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
         pipeline->push_constant_stages = VK_SHADER_STAGE_COMPUTE_BIT;
         pipeline->compute_layout = compute_layout;
         FillStages(*pipeline, single);
+        device.RegisterPipelineAddress(*pipeline->pipeline, record.program_hash,
+                                       PipelineAddressKind::Compute);
         return pipeline;
     } catch (const vk::Exception& e) {
         ++stat_failures;

@@ -93,6 +93,14 @@ public:
         return nullptr;
     }
 
+    /// Joins a group whose epoch advances on the same events as WriteEpoch(id). The owner keeps
+    /// its group registration until Untrack. False means the caller must check this owner itself.
+    virtual bool WatchWriteEpoch(u64 id, std::shared_ptr<std::atomic<u64>> epoch) {
+        static_cast<void>(id);
+        static_cast<void>(epoch);
+        return false;
+    }
+
     /// Whether SetAccessCallback/ArmAccessTrap/DisarmAccessTrap do anything (the guarded write-back
     /// merge needs them).
     [[nodiscard]] virtual bool SupportsAccessTraps() const {

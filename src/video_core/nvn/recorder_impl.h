@@ -520,15 +520,23 @@ struct Recorder::Impl {
     struct Pending {
         u64 seq;
         std::vector<Action> actions;
+        u64 finish_predecessor{};
+        bool finish_marker{};
+        bool finish_ready{};
     };
     std::mutex completion_mutex;
     std::condition_variable completion_cv;
+    std::condition_variable queue_finish_cv;
+    u32 native_queue_finish_waiters{}; ///< Guarded by completion_mutex.
     /// Serializes the read-modify-write of event ADD signals (CPU thread vs completion thread).
     std::mutex event_mutex;
     std::mutex observer_mutex;
     std::function<void(u64)> completion_observer;
+    std::function<void(u64)> queue_finish_observer;
     std::deque<Pending> pending;
     std::atomic<u64> completed_seq{0};
+    void OnQueueFinish(u64 seq);
+    [[nodiscard]] bool QueueFinishReadyLocked(u64 seq) const;
 
     // Uniform snapshot at submit (uniform_snapshot.h). The pools, pages, scratch and counters are
     // under sink_mutex.

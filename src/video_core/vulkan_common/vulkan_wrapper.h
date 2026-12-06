@@ -31,6 +31,10 @@
 VK_DEFINE_HANDLE(VmaAllocator)
 VK_DEFINE_HANDLE(VmaAllocation)
 
+namespace Vulkan {
+class DeviceAddressBindings;
+}
+
 namespace Vulkan::vk {
 
 /**
@@ -164,6 +168,7 @@ inline constexpr VkPipelineStageFlags PIPELINE_STAGE_HOST = VK_PIPELINE_STAGE_HO
 /// Table holding Vulkan instance function pointers.
 struct InstanceDispatch {
     u32 application_api_version{};
+    bool debug_utils_enabled{};
     PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr{};
 
     PFN_vkCreateInstance vkCreateInstance{};
@@ -202,6 +207,7 @@ struct InstanceDispatch {
 
 /// Table holding Vulkan device function pointers.
 struct DeviceDispatch : InstanceDispatch {
+    DeviceAddressBindings* address_bindings{};
     PFN_vkAcquireNextImageKHR vkAcquireNextImageKHR{};
     PFN_vkAllocateCommandBuffers vkAllocateCommandBuffers{};
     PFN_vkAllocateDescriptorSets vkAllocateDescriptorSets{};
@@ -311,11 +317,6 @@ struct DeviceDispatch : InstanceDispatch {
     PFN_vkCreateFence vkCreateFence{};
     PFN_vkCreateFramebuffer vkCreateFramebuffer{};
     PFN_vkCreateGraphicsPipelines vkCreateGraphicsPipelines{};
-    PFN_vkCreatePipelineBinariesKHR vkCreatePipelineBinariesKHR{};
-    PFN_vkDestroyPipelineBinaryKHR vkDestroyPipelineBinaryKHR{};
-    PFN_vkGetPipelineBinaryDataKHR vkGetPipelineBinaryDataKHR{};
-    PFN_vkGetPipelineKeyKHR vkGetPipelineKeyKHR{};
-    PFN_vkReleaseCapturedPipelineDataKHR vkReleaseCapturedPipelineDataKHR{};
     PFN_vkCreateImage vkCreateImage{};
     PFN_vkCreateImageView vkCreateImageView{};
     PFN_vkCreatePipelineCache vkCreatePipelineCache{};

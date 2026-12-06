@@ -663,13 +663,17 @@ struct Rig {
                  std::optional<bool> vma_device_strict = {},
                  std::unique_ptr<Nvn::PresentTarget> target = {},
                  std::optional<u64> sparse_device_budget = {})
-        : context(*vulkan.device, vulkan.submit_mutex, std::move(target),
-                  {.allow_host_import = allow_import,
-                   .storage_cache_budget_bytes = storage_cache_budget,
-                   .sparse_device_budget_bytes = sparse_device_budget,
-                   .storage_trim_age_presents = trim_age_presents,
-                   .storage_trim_legacy = trim_legacy,
-                   .vma_device_strict = vma_device_strict}) {
+        : Rig(vulkan, {.allow_host_import = allow_import,
+                       .storage_cache_budget_bytes = storage_cache_budget,
+                       .sparse_device_budget_bytes = sparse_device_budget,
+                       .storage_trim_age_presents = trim_age_presents,
+                       .storage_trim_legacy = trim_legacy,
+                       .vma_device_strict = vma_device_strict},
+              texture_pool_flags, std::move(target)) {}
+
+    Rig(HeadlessVulkan& vulkan, Nvn::ContextOptions options, u32 texture_pool_flags = POOL_CPU_CACHED,
+        std::unique_ptr<Nvn::PresentTarget> target = {})
+        : context(*vulkan.device, vulkan.submit_mutex, std::move(target), std::move(options)) {
         texture_bytes = memory.Add(TEXTURE_POOL_VA, 4_MiB);
         readback = memory.Add(BUFFER_POOL_VA, 1_MiB);
         context.SetGuestMemory(&memory);
@@ -1566,6 +1570,19 @@ TEST_CASE("nvn memory: a texture in a virtual pool reads the mapped bytes", "[nv
     std::memcpy(physical + 0x50000, other_guest.data(), other_guest.size());
     rig.context.MapVirtual(VIRTUAL_POOL, {{0x30000, PHYSICAL_POOL, 0x50000, 0x10000}});
     REQUIRE(rig.Read(10, SIZE, SIZE) == other);
+
+    // Gather disjoint backing runs and zero a hole over formerly mapped texels.
+    constexpr u64 GOB_ROW_BYTES = 0x400;
+    REQUIRE(other_guest.size() >= 2 * GOB_ROW_BYTES);
+    rig.context.MapVirtual(VIRTUAL_POOL, {{0x30000, PHYSICAL_POOL, 0x20000, GOB_ROW_BYTES},
+                                         {0x30400, 0, 0, GOB_ROW_BYTES}});
+    auto mixed = other_guest;
+    std::copy_n(guest.begin(), GOB_ROW_BYTES, mixed.begin());
+    std::fill_n(mixed.begin() + GOB_ROW_BYTES, GOB_ROW_BYTES, 0);
+    std::vector<u8> expected(texels.size());
+    const auto plan = Nvn::PlanStorageUpload(reference, mixed.size());
+    Nvn::FillStorageUpload(reference, plan, mixed.data(), mixed.size(), expected.data());
+    CHECK(rig.Read(10, SIZE, SIZE) == expected);
     REQUIRE(rig.context.Stats().pools_unsupported == 0);
 }
 
@@ -1741,7 +1758,14 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
     constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
     constexpr u32 SIZE = 256;
     constexpr u64 TILE = 64_KiB;
-    Rig rig{*vulkan, true};
+    const u32 upload_slots = GENERATE(0u, 1u, 2u);
+    const bool small_chunks = upload_slots != 0;
+    Nvn::ContextOptions options;
+    if (small_chunks) {
+        options.sparse_upload_chunk_bytes = TILE;
+        options.sparse_upload_overlap = upload_slots == 2;
+    }
+    Rig rig{*vulkan, options};
     rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
     u8* physical = rig.memory.Add(PHYSICAL_VA, 4 * TILE);
     rig.context.CreatePool({.serial = PHYSICAL_POOL,
@@ -1795,18 +1819,33 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
     }
     // Refill after reclaiming whole blocks, including allocation slots returned to VMA.
     std::vector<VC::VirtualMapping> burst;
-    constexpr u32 BURST_TILES = 384;
-    for (u32 tile = 0; tile < BURST_TILES; ++tile) {
+    const u32 burst_tiles = small_chunks ? 6 : 384;
+    for (u32 tile = 0; tile < burst_tiles; ++tile) {
         burst.push_back({tile * TILE, PHYSICAL_POOL, (tile % 4) * TILE, TILE});
     }
     for (u32 refill = 0; refill < 2; ++refill) {
+        const auto before = rig.context.Stats();
         rig.context.MapVirtual(VIRTUAL_POOL, std::vector<VC::VirtualMapping>{burst});
         CHECK(read(0) == texels[0]);
         CHECK(read(1) == texels[1]);
         CHECK(read(2) == texels[2]);
-        rig.context.MapVirtual(VIRTUAL_POOL, {{0, 0, 0, BURST_TILES * TILE}});
+        if (small_chunks) {
+            CHECK(read(3) == texels[3]);
+            CHECK(read(4) == texels[0]);
+            CHECK(read(5) == texels[1]);
+            const auto after = rig.context.Stats();
+            CHECK(after.sparse_upload_overlap_chunks - before.sparse_upload_overlap_chunks ==
+                  (upload_slots == 2 ? 4 : 0));
+            CHECK(after.sparse_upload_slot_reuses - before.sparse_upload_slot_reuses ==
+                  (upload_slots == 2 ? 3 : 0));
+        }
+        rig.context.MapVirtual(VIRTUAL_POOL, {{0, 0, 0, burst_tiles * TILE}});
         CHECK(read(0) == std::vector<u8>(TILE, 0));
     }
+    rig.context.Destroy(10);
+    rig.context.Destroy(VIRTUAL_POOL);
+    rig.context.Destroy(PHYSICAL_POOL);
+    rig.Settle();
     CHECK(rig.context.Stats().ops_failed == 0);
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }

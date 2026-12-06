@@ -18,6 +18,7 @@
 #include "common/settings.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sampler_aniso.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 #include "video_core/sampler_overrides.h"
@@ -225,6 +226,8 @@ PipelineCache& DrawResources::Cache() {
         std::scoped_lock lock{cache_mutex};
         PipelineCacheOptions options;
         options.prefetch_graphics = !shader_refresh;
+        options.prepare_graphics_programs =
+            !shader_refresh && PipelineOptionEnabled("EDEN_NX2_NVN_PREPARE_GRAPHICS_PROGRAMS");
         options.async_compile =
             !shader_refresh && Settings::values.use_asynchronous_shaders.GetValue();
         options.graphics_pipeline_library = Settings::values.nvn_pipeline_library.GetValue();
@@ -238,6 +241,7 @@ PipelineCache& DrawResources::Cache() {
         // so raw-global shaders demand-back only the large pools they actually touch.
         options.raw_miss_reporting = true;
         cache_instance = std::make_unique<PipelineCache>(impl.device, std::move(options));
+        PrepareRegisteredGraphicsPrograms();
     }
     return *cache_instance;
 }
@@ -256,16 +260,14 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     PipelineCacheOptions options;
     options.title_id = title_id;
     options.game_build_id = build_id;
-    if (const char* value = std::getenv("EDEN_NX2_NVN_PORTABLE_DISCOVERY")) {
-        options.record_portable_discovery = std::string_view{value} == "1";
-        options.read_portable_discovery =
-            options.record_portable_discovery || std::string_view{value} == "read";
-    }
-    if (const char* value = std::getenv("EDEN_NX2_NVN_ARCHIVE_CANDIDATES")) {
-        options.archive_candidates = value;
-    }
+    const auto discovery = Discovery::PolicyForEnvironment(
+        Discovery::HasIdentity(title_id, build_id), std::getenv("EDEN_NX2_NVN_PORTABLE_DISCOVERY"));
+    options.record_portable_discovery = discovery.record;
+    options.read_portable_discovery = discovery.read;
     options.revision = Common::g_scm_rev;
     options.prefetch_graphics = !shader_refresh;
+    options.prepare_graphics_programs =
+        !shader_refresh && PipelineOptionEnabled("EDEN_NX2_NVN_PREPARE_GRAPHICS_PROGRAMS");
     options.async_compile = !shader_refresh && Settings::values.use_asynchronous_shaders.GetValue();
     options.graphics_pipeline_library = Settings::values.nvn_pipeline_library.GetValue();
     options.gpl_optimize_after_presents = 30;
@@ -277,6 +279,13 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
         PipelineOptionEnabled("EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES");
     options.shader_notify = impl.options.shader_notify;
     options.load_progress = impl.options.load_progress;
+    options.observed_recipe_replay_busy = [this] {
+        if (impl.ReplayFailed()) {
+            return true;
+        }
+        std::unique_lock lock{impl.state_mutex, std::try_to_lock};
+        return !lock.owns_lock() || impl.stopping || impl.commands.size() >= 64;
+    };
     // DeferDirectPoolBacking defers >= 16 MiB pools even with host import; keep miss reporting on
     // so raw-global shaders demand-back only the large pools they actually touch.
     options.raw_miss_reporting = true;
@@ -305,8 +314,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
         LOG_INFO(Render_Vulkan, "[nvn] cleared shader caches for {:016x} on the switch from "
                                 "Emulated GPU to VTX-HLE", title_id);
     }
-    // Isolate MKW's warm-start rendering regression from the opaque NVIDIA cache while keeping
-    // the portable pipeline records available for preload.
+    // The opaque NVIDIA cache can affect MKW's warm-start rendering. Keep the portable recipes.
     if (title_id == Settings::MarioKartWorldProgramId && impl.device.IsNvidia() &&
         options.driver_cache_file && !shader_refresh) {
         options.driver_cache_file = false;
@@ -341,7 +349,18 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
             LOG_ERROR(Render_Vulkan, "[nvn] pipeline cache: cannot create {}", title_dir.string());
         }
     }
+    const bool wait_for_recipes = PipelineOptionEnabled("EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES");
     if (!options.directory.empty()) {
+        const bool learn_from_discovery = options.read_portable_discovery;
+        if (const char* candidates = std::getenv("EDEN_NX2_NVN_ARCHIVE_CANDIDATES")) {
+            options.archive_candidates = candidates;
+        } else if (learn_from_discovery) {
+            const auto candidate = options.directory / Discovery::CandidateFileName(title_id, build_id);
+            std::error_code error;
+            if (std::filesystem::is_regular_file(candidate, error)) {
+                options.archive_candidates = candidate;
+            }
+        }
         const char* manifest = std::getenv("EDEN_NX2_NVN_COURSE_MANIFEST");
         if (manifest && *manifest) {
             options.course_manifest = manifest;
@@ -357,19 +376,27 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
                                 "[nvn] invalid EDEN_NX2_NVN_COURSE_MANIFEST_MS (expected 0-10000)");
                 }
             }
+        } else if (learn_from_discovery && wait_for_recipes) {
+            std::error_code error;
+            options.automatic_course = Discovery::AutomaticReadiness(
+                learn_from_discovery, wait_for_recipes,
+                std::filesystem::is_regular_file(
+                    options.directory / Discovery::FileName(title_id, build_id), error),
+                false);
         }
         const char* index = std::getenv("EDEN_NX2_NVN_COURSE_INDEX");
         options.log_course_recipe_index = index && std::string_view{index} == "1";
     }
-    const bool block_for_course = !options.course_manifest.empty();
+    const bool automatic_course = options.automatic_course;
+    const bool block_for_course = !options.course_manifest.empty() || options.automatic_course;
     const auto course_budget = options.course_manifest_budget;
-    const bool block_for_recipes = !block_for_course && !options.directory.empty() &&
-                                 !options.graphics_pipeline_library &&
-                                 PipelineOptionEnabled("EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES");
+    const bool block_for_recipes = wait_for_recipes && !block_for_course &&
+                                   !options.directory.empty() && !options.graphics_pipeline_library;
     auto cache = std::make_unique<PipelineCache>(impl.device, std::move(options));
     if (block_for_course) {
         if (!cache->WaitForInitialPipelines(course_budget)) {
-            LOG_INFO(Render_Vulkan, "[nvn] course manifest loading deadline reached");
+            LOG_INFO(Render_Vulkan, "[nvn] {} loading deadline reached",
+                     automatic_course ? "learned recipe" : "course manifest");
         }
     } else if (block_for_recipes) {
         const auto before = std::chrono::steady_clock::now();
@@ -382,6 +409,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     }
     std::scoped_lock lock{cache_mutex};
     cache_instance = std::move(cache);
+    PrepareRegisteredGraphicsPrograms();
 }
 DrawResources::~DrawResources() = default;
 
@@ -489,6 +517,9 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
         }
     }
     program_hashes[desc.serial] = hashes;
+    if (cache_instance) {
+        cache_instance->PrepareProgram(program, hashes);
+    }
     if (!desc.control[STAGE_COMPUTE].empty()) {
         ParsedComputeControl parsed;
         parsed.control = VC::ParseControl(desc.control[STAGE_COMPUTE], parsed.error);
@@ -501,6 +532,14 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
                 program);
         }
         compute_controls[desc.serial] = std::move(parsed);
+    }
+}
+
+void DrawResources::PrepareRegisteredGraphicsPrograms() {
+    for (const auto& [serial, program] : impl.programs) {
+        if (const auto it = program_hashes.find(serial); it != program_hashes.end()) {
+            cache_instance->PrepareProgram(program, it->second);
+        }
     }
 }
 

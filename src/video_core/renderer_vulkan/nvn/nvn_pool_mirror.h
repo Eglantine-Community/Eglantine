@@ -165,6 +165,25 @@ enum class PoolMirrorRole {
     VertexIndex,
 };
 
+/// One epoch is shared by a small run of adjacent registrations. Only the epoch is accessed
+/// by guest writers. The replay snapshots it before draining, so writes during a drain make
+/// the group eligible again on the next pass.
+struct MirrorPrefetchEpoch {
+    std::shared_ptr<std::atomic<u64>> guest{std::make_shared<std::atomic<u64>>(0)};
+    u64 checked{};
+    bool replay_dirty{true};
+
+    bool BeginPass() {
+        const u64 current = guest->load(std::memory_order_acquire);
+        if (!replay_dirty && current == checked) {
+            return false;
+        }
+        checked = current;
+        replay_dirty = false;
+        return true;
+    }
+};
+
 /// The device-local copy of an imported pool (whole pool, same offsets) that storage bindings and
 /// indirect arguments read and write instead of the guest memory over PCIe.
 struct PoolMirror {
@@ -197,10 +216,18 @@ struct PoolMirror {
     /// first use).
     std::unique_ptr<MirrorPages> wanted;
     bool wanted_dirty{true};
+    MirrorPrefetchEpoch* prefetch_epoch{}; ///< replay-owned; detached before removing the group
     bool ubo_dynamic{false};
     u64 ubo_thrash_present{~u64{0}};
     u64 ubo_thrash_epoch{0};
     u32 ubo_thrash_streak{0};
+
+    void InvalidateWanted() {
+        wanted_dirty = true;
+        if (prefetch_epoch) {
+            prefetch_epoch->replay_dirty = true;
+        }
+    }
 
     void MarkWanted(u64 pool_size, u64 offset, u64 size) {
         prefetch = true;
@@ -208,7 +235,7 @@ struct PoolMirror {
             wanted = std::make_unique<MirrorPages>(pool_size);
         }
         if (wanted->Set(offset, size) || !pages.AllValid(offset, size)) {
-            wanted_dirty = true;
+            InvalidateWanted();
         }
     }
     /// The tracker's write counter of the pool's registration (GuestMemory::WriteEpoch) and its

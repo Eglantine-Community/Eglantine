@@ -1899,12 +1899,13 @@ TEST_CASE("NVN compute: an R32UI image view of an RGB9E5 texture takes the shade
 namespace {
 
 // Sample the red channel at the centre of column (group x) in a four-wide texture.
-std::array<Inst, 12> SampleTextureRedProgram(f32 y = 0.5f) {
+std::array<Inst, 12> SampleTextureRedProgram(f32 y = 0.5f, f32 x_bias = 0.5f,
+                                           f32 x_scale = 0.25f) {
     const std::array<Inst, 12> reader{{
         S2R(0, SR_CTAID_X),
         {{0x00027245, 0x00000000, 0x00201000, 0x000fe400}},
-        {{0x02047421, 0x3f000000, 0x00010000, Sched}},
-        {{0x04047820, 0x3e800000, 0x00410000, Sched}},
+        {{0x02047421, std::bit_cast<u32>(x_bias), 0x00010000, Sched}},
+        {{0x04047820, std::bit_cast<u32>(x_scale), 0x00410000, Sched}},
         AddImm(3, 255, std::bit_cast<u32>(y)),
         {{0x04047b60, 0x30000803, 0x049e01ff, 0x000f4800}},
         MovC0(6, 0x10),
@@ -2268,6 +2269,157 @@ TEST_CASE("NVN streams a wide ASTC texture through BC3 scratch stripes", "[nvn][
     CHECK(after.astc_bc_striped_uploads == 1);
     CHECK(after.ops_failed == 0);
     CHECK(after.ops_unsupported == 0);
+}
+
+TEST_CASE("NVN sparse ASTC GPU uploads match CPU samples through remaps",
+          "[nvn][mkw][sparse][sparse-astc-gpu]") {
+    namespace Nvn = Vulkan::Nvn;
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || vulkan->device->IsOptimalAstcSupported() ||
+        !vulkan->device->IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D) ||
+        !vulkan->device->CanUseUnbackedSparseImages() ||
+        !Nvn::AstcGpuDecoder::Supported(*vulkan->device) ||
+        !Nvn::BcGpuEncoder::Supported(*vulkan->device)) {
+        SKIP("requires sparse BC3 and compute ASTC decoding");
+    }
+    Settings::SetAstcRecompressionOverride(Settings::AstcRecompression::Uncompressed);
+    SCOPE_EXIT {
+        Settings::SetAstcRecompressionOverride(std::nullopt);
+    };
+    const s32 format = GENERATE(0x80, 0x8e);
+    constexpr u64 TILE = Nvn::SPARSE_TILE_BYTES;
+    constexpr u32 SIZE = 512;
+    constexpr u32 WIDTH = 8192 - 4;
+    constexpr u32 HEIGHT = 8192;
+    constexpr u32 EDGE = WIDTH / SIZE;
+    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr std::array<u8, 16> interpolated{
+        0x23, 0xb0, 0x2f, 0x10, 0xcd, 0xe2, 0x95, 0x1d,
+        0x25, 0x78, 0x3b, 0x5f, 0xcb, 0x07, 0x64, 0x7a,
+    };
+    constexpr std::array<u8, 16> solid{
+        0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0, 0xc0, 0, 0x70, 0, 0x40, 0, 0x90,
+    };
+    constexpr std::array<u8, 16> empty{};
+    const std::array blocks{interpolated, solid, empty, solid};
+    VC::TextureDesc atlas{};
+    atlas.target = 1;
+    atlas.format = format;
+    atlas.flags = 0x20;
+    atlas.width = WIDTH;
+    atlas.height = HEIGHT;
+    atlas.depth = atlas.levels = 1;
+    atlas.serial = 10;
+    atlas.pool_serial = 3;
+    const Nvn::TextureLayoutDesc guest_layout{
+        .target = atlas.target, .format = format, .flags = atlas.flags,
+        .width = WIDTH, .height = HEIGHT, .depth = 1, .levels = 1,
+    };
+    const auto shape = Nvn::SparseTileShape(guest_layout, 1);
+    REQUIRE(shape);
+    REQUIRE(shape->tile_cols * 8 == SIZE);
+    REQUIRE(shape->tile_rows * 8 == SIZE);
+    using Samples = std::array<f32, 4>;
+    const auto read = [&](bool gpu) {
+        FakeMemory memory;
+        u8* const result = memory.Add(POOL_VA, TILE);
+        u8* const data = memory.Add(TEXTURE_POOL_VA, 4 * TILE);
+        std::vector<u8> linear(TILE);
+        for (size_t tile = 0; tile < 4; ++tile) {
+            for (size_t i = 0; i < linear.size() / 16; ++i) {
+                const auto& block = blocks[(i + tile) % blocks.size()];
+                std::memcpy(linear.data() + i * 16, block.data(), block.size());
+            }
+            Tegra::Texture::SwizzleTexture({data + tile * TILE, static_cast<size_t>(TILE)},
+                                          linear, 16, shape->tile_cols, shape->tile_rows, 1,
+                                          shape->tile_h, 0, 0, true);
+        }
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                             {.sparse_upload_chunk_bytes = 1_MiB, .sparse_astc_gpu = gpu});
+        context.SetGuestMemory(&memory);
+        context.SetTitleId(Settings::MarioKartWorldProgramId);
+        context.CreatePool(
+            {.serial = 1, .guest_address = POOL_VA, .size = TILE, .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA,
+                            .size = 4 * TILE, .flags = POOL_CPU_CACHED});
+        context.CreatePool(
+            {.serial = 3, .guest_address = VIRTUAL_VA, .size = 64_MiB, .flags = 0x200});
+        context.CreateTexture(atlas);
+        VC::SamplerDesc sampler{};
+        sampler.serial = 20;
+        sampler.wrap_s = sampler.wrap_t = sampler.wrap_r = 7;
+        context.CreateSampler(sampler);
+        constexpr std::array<u32, 4> tile_x{0, 1, 2, EDGE};
+        for (size_t tile = 0; tile < tile_x.size(); ++tile) {
+            const f32 bias = (static_cast<f32>(tile_x[tile] * SIZE) + 3.5f) / 8.0f;
+            context.CreateProgram(MakeProgram(
+                304 + tile, SampleTextureRedProgram(11.5f / HEIGHT, bias, 8.0f / WIDTH),
+                {.storage = 1, .textures = 1}));
+        }
+        u64 seq = 0;
+        const auto sample = [&](u64 program) {
+            std::vector<u64> list;
+            BindCompute(list, program, POOL_VA, 16);
+            const u64 handle = 1 | u64{1} << 20;
+            Push(list, VC::Op::BindTextures, VC::BindHandlesPayload{.stage = 5, .first = 0, .count = 1},
+                 {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+            Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 4, .y = 1, .z = 1});
+            PushEnd(list);
+            auto submission = MakeSubmission(++seq, std::move(list), {program, 10, 20, 1, 2, 3});
+            submission.texture_pool_snapshot = VC::IdSnapshot{
+                std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 10})};
+            submission.sampler_pool_snapshot = VC::IdSnapshot{
+                std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20})};
+            context.Submit(std::move(submission));
+            REQUIRE(context.Wait(seq, 60s));
+            Samples samples;
+            std::memcpy(samples.data(), result, sizeof(samples));
+            return samples;
+        };
+        std::array<Samples, 6> samples;
+        for (u32 attempt = 0; attempt < 20; ++attempt) {
+            const auto before = context.Stats();
+            context.MapVirtual(3, {{0, 2, 0, 3 * TILE}, {EDGE * TILE, 2, 3 * TILE, TILE}});
+            samples[0] = sample(304);
+            const auto after = context.Stats();
+            if (after.virtual_sparse_binds == 0) {
+                SKIP("this device cannot tile the BC3 atlas");
+            }
+            const u64 count = after.sparse_astc_gpu_tiles - before.sparse_astc_gpu_tiles;
+            if (!gpu || count != 0) {
+                CHECK(count == (gpu ? 3 : 0));
+                CHECK(after.sparse_astc_staging_bytes_saved - before.sparse_astc_staging_bytes_saved ==
+                      count * 15 * TILE);
+                break;
+            }
+            REQUIRE(attempt < 19);
+            context.MapVirtual(3, {{0, 0, 0, 3 * TILE}, {EDGE * TILE, 0, 0, TILE}});
+            CHECK(sample(304) == Samples{});
+            std::this_thread::sleep_for(10ms);
+        }
+        for (size_t tile = 1; tile < tile_x.size(); ++tile) {
+            samples[tile] = sample(304 + tile);
+        }
+        context.MapVirtual(3, {{0, 0, 0, TILE}});
+        CHECK(sample(304) == Samples{});
+        context.MapVirtual(3, {{0, 2, TILE, TILE}});
+        samples[4] = sample(304);
+        samples[5] = sample(307);
+        CHECK(samples[4] != samples[0]);
+        CHECK(samples[5] == samples[3]);
+        CHECK(context.Stats().ops_failed == 0);
+        CHECK(context.Stats().ops_unsupported == 0);
+        return samples;
+    };
+    const auto cpu = read(false);
+    const auto gpu = read(true);
+    for (size_t tile = 0; tile < cpu.size(); ++tile) {
+        for (size_t i = 0; i < cpu[tile].size(); ++i) {
+            CAPTURE(tile, i, format);
+            CHECK(std::abs(cpu[tile][i] - gpu[tile][i]) < 0.035f);
+        }
+    }
 }
 
 TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residency",

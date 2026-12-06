@@ -230,6 +230,7 @@ public:
     /// SAMPLES_PASSED with in-pass queries (CounterEngine::InPassQueries): a draw is about to be
     /// recorded inside the open pass (a query is begun when the draw counts and none is open).
     virtual void HostBeforeDraw() {}
+    virtual void HostFaultPipeline(u64) {}
     /// The open pass is about to end: a query begun inside it ends here.
     virtual void HostPassEnding() {}
     /// The pass ended: the counter reports of the pass are written now.
@@ -394,13 +395,18 @@ public:
     /// skipped (the reason is counted/logged). `element_count`: the vertices or indices of a direct
     /// draw, 0 for indirect and mesh draws (it decides whether the draw may skip a pipeline that is
     /// still compiling, MaySkipUnbuiltDraw).
-    bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
-                     HostIndex& host_index, MaterialDraw* material = nullptr);
+    enum class DrawKind : u8 {
+        Direct, Indexed, Indirect, IndexedIndirect, IndirectCount, IndexedIndirectCount,
+        Mesh, MeshIndirect, MeshIndirectCount, MaterialIndirect, Count,
+    };
+    bool PrepareDraw(DrawKind kind, u32 mode, u32 element_count, const IndexRange* index,
+                     PreparedDraw& out, HostIndex& host_index, MaterialDraw* material = nullptr);
 
     /// Pushes (or allocates and binds) the descriptors of `pipeline` for the bindings of its
     /// stages. Compute dispatches use it too (`bind_point` COMPUTE). Must be called outside a
     /// render pass or, for graphics, inside the pass the draw runs in.
-    bool BindDescriptors(PipelineBase& pipeline, VkPipelineBindPoint bind_point);
+    bool BindDescriptors(PipelineBase& pipeline, VkPipelineBindPoint bind_point,
+                         FaultUniformWord* fault_uniform = nullptr);
 
     [[nodiscard]] const StageBindings& Bindings(u32 stage) const {
         return stages[stage];
@@ -835,7 +841,8 @@ private:
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
     // ---- descriptors (nvn_draw_descriptors.cpp) ----
-    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics);
+    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics,
+                          FaultUniformWord* fault_uniform = nullptr);
     bool PrepareOutsidePass(DrawPlan& plan);
     // ---- bindless texture table (nvn_bindless.cpp) ----
     /// The replay's table of every texture and sampler the game registered, for shaders that
@@ -1450,10 +1457,18 @@ private:
     } pass_resources;
     bool pass_resource_run{};
     bool pass_resource_candidate{};
-    [[nodiscard]] bool CanReusePassResources(const GraphicsPipeline& active,
-                                             const IndexRange* index, u64 seq) const;
+    enum class PassResourceDecision : u8 {
+        Hit, OutsideRun, Topology, Mesh, Diagnostic, Scaling, Ordering, Updates,
+        ArgumentRanges, PassClosed, OtherPipeline, Epoch, IndexOrArguments, ImageState, Count,
+    };
+    [[nodiscard]] PassResourceDecision CheckPassResourceCandidate(const GraphicsPipeline& active,
+                                                                 u32 mode) const;
+    [[nodiscard]] PassResourceDecision CheckPassResources(const GraphicsPipeline& active,
+                                                         const IndexRange* index, u64 seq) const;
     void PublishPassResources(const GraphicsPipeline& active, const IndexRange* index);
     static bool IsDirectPassBuffer(const BufferRef& ref, u64 address) noexcept;
+    struct DrawReuseDiagnostics;
+    std::unique_ptr<DrawReuseDiagnostics> draw_reuse_diagnostics;
     std::array<u32, 2> fallback_logged{}; ///< DescReason bits logged once, per bind point
 
     /// nvn_draw_dump: read-backs of the textures a dumped draw or dispatch bound, recorded once no

@@ -300,7 +300,7 @@ bool Context::Impl::SettleLinearWriteback(Storage& s) {
                 s.pool_offset < pool.size) {
                 const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
                 if (size != 0) {
-                    std::vector<u8> scratch;
+                    Common::ScratchBuffer<u8> scratch;
                     if (const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch)) {
                         s.gpu_guest_sig = SampleGuestBytes(data, size, mario_kart_world);
                         s.gpu_guest_sig_valid = true;
@@ -416,7 +416,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     if (written && s.page_hashes.size() == last_page - first_page + 1 &&
         last_page < check_pool->page_write_gen.size()) {
         ArmPoolMirrorPages(*check_pool, first_page, last_page);
-        std::vector<u8> page_scratch;
+        Common::ScratchBuffer<u8> page_scratch;
         const auto page_begin = std::chrono::steady_clock::now();
         if (const u8* bytes = GuestBytes(pool, s.pool_offset, size, page_scratch)) {
             bool differs = false;
@@ -486,7 +486,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     if (tracked && full && !watching) {
         ArmPoolMirrorPages(*check_pool, first_page, last_page);
     }
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const auto guest_begin = std::chrono::steady_clock::now();
     const u8* data = gathered_lines ? nullptr : GuestBytes(pool, s.pool_offset, size, scratch);
     if (!data && !gathered_lines) {
@@ -500,7 +500,6 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
             return SampleGuestBytes(data, size, mario_kart_world);
         }
         return SampleGuestBytesBy(size, [&](u64 offset, u64 count, u8* destination) {
-            std::memset(destination, 0, static_cast<size_t>(count));
             GatherVirtual(pool, s.pool_offset + offset, count, destination);
         }, mario_kart_world);
     };
@@ -696,7 +695,7 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
         return;
     }
     const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const u8* data = GuestBytes(pool, s.pool_offset, size, scratch);
     if (data == nullptr) {
         return;
@@ -932,7 +931,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
 }
 
 const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                    std::vector<u8>& scratch) const {
+                                    Common::ScratchBuffer<u8>& scratch) const {
     if (size == 0 || offset > pool.size || size > pool.size - offset) {
         return nullptr;
     }
@@ -944,29 +943,35 @@ const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
         if (const u8* pointer = GuestPointer(pool.address + offset, size)) {
             return pointer;
         }
-        scratch.resize(static_cast<size_t>(size));
+        scratch.resize_destructive(static_cast<size_t>(size));
         if (memory && memory->Read(pool.address + offset, scratch.data(), size)) {
             return scratch.data();
         }
         return nullptr;
     }
     // A virtual pool: gather the mapped parts from the physical pools, zero elsewhere.
-    scratch.assign(static_cast<size_t>(size), 0);
+    scratch.resize_destructive(static_cast<size_t>(size));
     GatherVirtual(pool, offset, size, scratch.data());
     return scratch.data();
 }
 
 void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const {
+    const u64 limit = offset + size;
+    if (limit < offset) {
+        std::memset(out, 0, static_cast<size_t>(size));
+        return;
+    }
     VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
+    u64 cursor = offset;
     auto it = pool.virtual_runs.upper_bound(offset);
     if (it != pool.virtual_runs.begin()) {
         --it;
     }
-    for (; it != pool.virtual_runs.end() && it->first < offset + size; ++it) {
+    for (; it != pool.virtual_runs.end() && it->first < limit; ++it) {
         const u64 run_begin = it->first;
         const Pool::VirtualRun& run = it->second;
         const u64 begin = (std::max)(run_begin, offset);
-        const u64 end = (std::min)(run_begin + run.size, offset + size);
+        const u64 end = (std::min)(run_begin + run.size, limit);
         if (begin >= end) {
             continue;
         }
@@ -979,14 +984,25 @@ void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* ou
         if (source_offset > source.size || end - begin > source.size - source_offset) {
             continue;
         }
-        u8* const target = out + (begin - offset);
-        if (const u8* pointer = source.host ? source.host + source_offset
-                                            : GuestPointer(source.address + source_offset,
-                                                           end - begin)) {
-            std::memcpy(target, pointer, static_cast<size_t>(end - begin));
-        } else if (memory) {
-            memory->Read(source.address + source_offset, target, end - begin);
+        if (cursor < begin) {
+            std::memset(out + (cursor - offset), 0, static_cast<size_t>(begin - cursor));
         }
+        u8* const target = out + (begin - offset);
+        const size_t count = static_cast<size_t>(end - begin);
+        if (const u8* pointer = source.host ? source.host + source_offset
+                                            : GuestPointer(source.address + source_offset, count)) {
+            std::memcpy(target, pointer, count);
+        } else {
+            // A failed Read may still copy some bytes.
+            std::memset(target, 0, count);
+            if (memory) {
+                memory->Read(source.address + source_offset, target, count);
+            }
+        }
+        cursor = end;
+    }
+    if (cursor < limit) {
+        std::memset(out + (cursor - offset), 0, static_cast<size_t>(limit - cursor));
     }
 }
 
@@ -1235,8 +1251,8 @@ void Context::Impl::VerifySparse(Storage& s) {
         sparse_verify_tick = tick;
         sparse_verify_count = 0;
     }
-    thread_local std::vector<u8> bytes;
-    bytes.resize(static_cast<size_t>(SPARSE_TILE_BYTES));
+    thread_local Common::ScratchBuffer<u8> bytes;
+    bytes.resize_destructive(static_cast<size_t>(SPARSE_TILE_BYTES));
     u32 hashed = 0;
     for (u32 n = 0; n < TRACKED_SCAN_PER_CALL && hashed < TILES_PER_CALL &&
                     sparse_verify_count < TILES_PER_TICK;
@@ -1269,7 +1285,6 @@ void Context::Impl::VerifySparse(Storage& s) {
         }
         ++hashed;
         ++sparse_verify_count;
-        std::fill(bytes.begin(), bytes.end(), u8{0});
         GatherVirtual(virtual_pool, tile_offset, SPARSE_TILE_BYTES, bytes.data());
         if (Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size()) !=
             sparse.TileHash(id)) {

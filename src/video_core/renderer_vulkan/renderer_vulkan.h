@@ -43,7 +43,7 @@ class GPU;
 namespace Vulkan {
 
 Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld,
-                    VkSurfaceKHR surface);
+                    VkSurfaceKHR surface, bool track_address_bindings = false);
 
 class RendererVulkan final : public VideoCore::RendererBase {
 public:

@@ -48,6 +48,7 @@
 
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "common/replay_pilot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 
@@ -567,21 +568,44 @@ void DrawContext::PrefetchMirrors() {
     if (!impl.ubo_mirror && (impl.vtxcov & (VTXCOV_INPASS | VTXCOV_SHADER_WRITES)) == 0) {
         return;
     }
-    for (const auto& entry : impl.vram_prefetch_mirrors) {
-        if (entry.write_epoch != nullptr &&
-            entry.write_epoch->load(std::memory_order_acquire) == entry.mirror->epoch_clean &&
-            !entry.mirror->wanted_dirty) {
+    namespace Pilot = Common::ReplayPilot;
+    const bool profile = Pilot::Enabled();
+    const auto started = profile ? Pilot::Clock::now() : Pilot::Clock::time_point{};
+    const auto* const memory = impl.guest.load(std::memory_order_acquire);
+    u64 groups = 0;
+    u64 owners = 0;
+    u64 skipped = 0;
+    for (const auto& group : impl.vram_prefetch_mirrors) {
+        if (group->unwatched == 0 && group->tracker == memory && !group->epoch.BeginPass()) {
+            skipped += group->entries.size();
             continue;
         }
-        mirror_runs.clear();
-        impl.MirrorTakeStaleWanted(*entry.pool, mirror_runs);
-        for (const auto& [begin, end] : mirror_runs) {
-            mirror_copies.push_back({entry.pool, begin, end});
+        ++groups;
+        owners += group->entries.size();
+        for (const auto& entry : group->entries) {
+            if (entry.write_epoch != nullptr &&
+                entry.write_epoch->load(std::memory_order_acquire) == entry.mirror->epoch_clean &&
+                !entry.mirror->wanted_dirty) {
+                continue;
+            }
+            mirror_runs.clear();
+            impl.MirrorTakeStaleWanted(*entry.pool, mirror_runs);
+            for (const auto& [begin, end] : mirror_runs) {
+                mirror_copies.push_back({entry.pool, begin, end});
+            }
         }
     }
     // Before the barrier flush of the pass begin: its barrier orders the copies before the draws'
     // uniform reads.
     RecordMirrorCopies();
+    if (profile) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 Pilot::Clock::now() - started)
+                                 .count();
+        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchGroups, elapsed, groups);
+        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchOwners, 0, owners);
+        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchSkipped, 0, skipped);
+    }
 }
 
 size_t DrawContext::FindShadow(const Pool& pool, u64 begin, u64 end) const {

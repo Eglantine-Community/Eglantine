@@ -207,11 +207,6 @@ std::string GraphicsStateJson(const GraphicsFixedState& state, const RenderPassK
             "\"texture_queries\":{}",
             pipeline->viewport_count, pipeline->attributes_read, pipeline->color_outputs_written,
             QueriesJson(*pipeline));
-        if (pipeline->log && pipeline->log->binary_ready) {
-            const auto elapsed = std::chrono::steady_clock::now() - *pipeline->log->binary_ready;
-            const double milliseconds = std::chrono::duration<double, std::milli>(elapsed).count();
-            out += fmt::format(",\"vk_binary_ready_to_first_lookup_ms\":{:.3f}", milliseconds);
-        }
     }
     return out + "}";
 }
@@ -331,7 +326,8 @@ void LogStageProgram(PipelineCache::Impl& impl, u32 stage, const StageProgram& p
     std::string reason = impl.RejectedReason(std::span<const u64>{&program.hash, 1});
     {
         std::scoped_lock lock{impl.lowered_mutex};
-        if (const auto it = impl.lowered.find(program.hash); it != impl.lowered.end()) {
+        const auto& stages = impl.lowered[stage];
+        if (const auto it = stages.find(program.hash); it != stages.end()) {
             const auto& lowered = it->second.program;
             if (lowered && !lowered->error.empty()) {
                 record.failed_instruction = lowered->failed_instruction;

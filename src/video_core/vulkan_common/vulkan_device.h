@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -237,6 +238,8 @@ VK_DEFINE_HANDLE(VmaPool)
 
 namespace Vulkan {
 
+enum class PipelineAddressKind;
+
 class NsightAftermathTracker;
 
 /// Format usage descriptor.
@@ -258,7 +261,7 @@ enum class NvidiaArchitecture {
 class Device {
 public:
     explicit Device(VkInstance instance, vk::PhysicalDevice physical, VkSurfaceKHR surface,
-                    const vk::InstanceDispatch& dld);
+                    const vk::InstanceDispatch& dld, bool track_address_bindings = false);
     ~Device();
 
     /**
@@ -277,6 +280,17 @@ public:
 
     /// Reports a device loss.
     void ReportLoss() const;
+
+    bool FaultDiagnosticsEnabled() const noexcept {
+        return fault_diagnostics_enabled;
+    }
+
+    PFN_vkGetDeviceFaultInfoEXT GetDeviceFaultInfo() const noexcept {
+        return get_device_fault_info;
+    }
+
+    void RegisterPipelineAddress(VkPipeline pipeline, u64 key, PipelineAddressKind kind) const noexcept;
+    void ReportAddressBinding(VkDeviceAddress address, VkDeviceSize precision) const;
 
     /// Reports a shader to Nsight Aftermath.
     void SaveShader(std::span<const u32> spirv) const;
@@ -1307,9 +1321,6 @@ FN_MAX_LIMIT_LIST
         return extensions.maintenance5;
     }
 
-    bool SupportsPipelineBinaries() const {
-        return pipeline_binaries;
-    }
 
     /// Returns true if polygon mode POINT supports gl_PointSize.
     bool SupportsPolygonModePointSize() const {
@@ -1438,6 +1449,9 @@ private:
     mutable std::mutex separate_pools_mutex;
     mutable std::array<std::array<VmaPool, VK_MAX_MEMORY_TYPES>, 3> separate_pools{};
     vk::DeviceDispatch dld;      ///< Device function pointers.
+    // The messenger receives destroy-time reports and retains the tracker as callback user data.
+    std::unique_ptr<DeviceAddressBindings> address_bindings;
+    vk::DebugUtilsMessenger address_binding_callback;
     vk::PhysicalDevice physical; ///< Physical device.
     vk::Device logical;          ///< Logical device.
     vk::Queue graphics_queue;    ///< Main graphics queue.
@@ -1508,6 +1522,8 @@ private:
 
     VkPhysicalDeviceFeatures2 features2{};
     VkPhysicalDeviceProperties2 properties2{};
+    bool fault_diagnostics_enabled{};
+    PFN_vkGetDeviceFaultInfoEXT get_device_fault_info{};
 
     // Misc features
     bool is_optimal_astc_supported{};          ///< Support for all guest ASTC formats.
@@ -1550,7 +1566,6 @@ private:
     std::set<std::string, std::less<>> supported_extensions; ///< Reported Vulkan extensions.
     std::set<std::string, std::less<>> loaded_extensions;    ///< Loaded Vulkan extensions.
     bool streamline_extensions{}; ///< NVIDIA DLSS's extensions are loaded.
-    bool pipeline_binaries{};
     bool streamline_attached{};   ///< Streamline has this device.
     std::vector<size_t> valid_heap_memory;                   ///< Heaps used.
     size_t main_heap{};       ///< Largest device-local heap, where images live.

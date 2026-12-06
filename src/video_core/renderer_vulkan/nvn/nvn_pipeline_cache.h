@@ -55,6 +55,10 @@ class ShaderNotify;
 class LoadProgressSink;
 }
 
+namespace VideoCommon::Nvn {
+struct ProgramDesc;
+}
+
 namespace Vulkan {
 class Device;
 }
@@ -349,7 +353,6 @@ struct PipelineLogInfo {
     double compile_ms{}; ///< translate + create; 0 for a pipeline from the disk cache
     u32 variant{};       ///< 0 = first pipeline of its key, k = k-th texture-type variant
     bool from_disk{};
-    std::optional<std::chrono::steady_clock::time_point> binary_ready;
 };
 
 
@@ -380,7 +383,10 @@ struct SharedPipelineLayout {
 struct PipelineBase {
     // Shared layouts remain alive after the cache is gone.
     std::shared_ptr<const SharedPipelineLayout> shared_layout;
+    /// Linked pipeline libraries remain in use with the executable, even across cache refresh.
+    std::shared_ptr<const void> linked_library_cache;
     vk::Pipeline pipeline;
+    u64 fault_key{}; ///< Canonical graphics key or compute program hash for fault diagnostics.
     VkPipelineLayout layout{VK_NULL_HANDLE};
     VkDescriptorSetLayout set_layout{VK_NULL_HANDLE}; ///< null when the pipeline has no descriptors
     /// Set BINDLESS_SET of the layout when a stage samples through the bindless table.
@@ -502,6 +508,7 @@ struct PipelineCacheOptions {
     bool preload{true};
     /// Operator-selected exact course recipes. An empty path selects ordinary disk preload.
     std::filesystem::path course_manifest;
+    bool automatic_course{};
     std::chrono::milliseconds course_manifest_budget{2000};
     bool log_course_recipe_index{};
     /// Use VK_EXT_vertex_input_dynamic_state when the device has it. False forces the static
@@ -516,6 +523,8 @@ struct PipelineCacheOptions {
     bool prefetch_graphics{false};
     /// Enable explicitly requested, bounded batches of exact graphics pipeline requests.
     bool prepare_graphics_batches{false};
+    /// Capture and analyze owned graphics programs as they are registered.
+    bool prepare_graphics_programs{false};
     /// Reuse immutable Vulkan shader modules on the whole graphics path.
     bool reuse_graphics_modules{false};
     /// The nvn_pipeline_library setting: graphics pipelines are built from
@@ -550,6 +559,8 @@ struct PipelineCacheOptions {
     /// LoadDiskResources), then Complete; nothing when the cache file holds no pipelines. Null:
     /// nothing is reported.
     VideoCore::LoadProgressSink* load_progress{};
+    /// Sampled by opportunistic observed-recipe loading at low frequency.
+    std::function<bool()> observed_recipe_replay_busy;
     /// Emit raw-global miss reporting instructions so unbacked mirror pools can be demand-promoted
     /// when host memory import is disabled or unavailable.
     bool raw_miss_reporting{false};
@@ -572,12 +583,6 @@ struct PipelineCacheStats {
     u64 rejected_shaders{};    ///< `Native ... shader rejected` equivalents (distinct stage hashes)
     u64 disk_entries_written{};
     u64 disk_rejected{};       ///< cache files discarded (format, translation key, corruption)
-    u64 binaries_restored{};
-    u64 binaries_captured{};
-    u64 binary_files_rejected{};
-    u64 binary_restore_errors{};
-    u64 graphics_preload_ordinary{};
-    u64 graphics_preload_uncached{};
     u64 variants_retranslated{}; ///< same stages+state, different texture types
     u64 async_queued{};        ///< compiles handed to the workers
     u64 async_failed{};        ///< worker compiles that produced no pipeline (cached as rejected)
@@ -600,7 +605,11 @@ struct PipelineCacheStats {
     u64 gpl_whole{};           ///< GPL path: pipelines the libraries cannot express, compiled whole
     u64 gpl_optimized{};       ///< whole compiles published in place of a fast-linked pipeline
     u64 gpl_shader_sets_warmed{}; ///< GPL path: shader sets whose library parts the preload compiled
-    u64 programs_prepared{};   ///< program stages lowered when the game created the program
+    u64 programs_prepared{};   ///< graphics stage analyses retained after registration
+    u64 program_preparation_hits{}; ///< demanded stages that reused a registration-time analysis
+    u64 program_preparation_limited{}; ///< registration stages declined for lack of queue space
+    u64 program_preparation_peak{}; ///< most stages pending at once
+    u64 prepared_programs_retained{}; ///< prepared stage analyses still awaiting first use
     u64 graphics_pipelines{};  ///< pipelines held now
     u64 compute_pipelines{};
     u64 lowered_programs{}; ///< lowered stage programs held now
@@ -665,11 +674,10 @@ public:
     /// once per program and reason.
     void LogComputeFallback(const ComputeRequest& request, std::string_view reason);
 
-    /// GPL path only (a no-op otherwise): the game created a program. Its stages (by
-    /// NVNshaderStage, pointing into `owner`, which the call keeps alive until done) are lowered
-    /// on a background thread now, so the draw that first uses the program does not lower them.
-    void PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
-                        std::shared_ptr<const void> owner);
+    /// Queue state-independent analysis of a newly registered program's graphics stages.
+    /// The queued work owns the program snapshot for the lifetime of its reads.
+    void PrepareProgram(std::shared_ptr<const VC::ProgramDesc> program,
+                        const std::array<u64, STAGE_COUNT>& hashes);
     /// Advances the cache's present generation for deferred GPL optimization scheduling.
     void OnPresent();
     /// Notifies the cache that `pipeline` was used in the current present for deferred LTO.
@@ -696,8 +704,8 @@ public:
     /// vertex layout problems of the Dynamic mode through this).
     void NoteIssue(const std::string& reason);
 
-    /// Blocks until the preload and the asynchronous compiles finished and the queued disk writes
-    /// are on disk (shutdown, tests).
+    /// Drains the initial preload, asynchronous compiles and queued disk writes.
+    /// Optional observed-recipe continuation may still prepare and publish later entries.
     void Flush();
 
     /// Replay thread only, with no concurrent lookups: waits for cache workers, then drops all

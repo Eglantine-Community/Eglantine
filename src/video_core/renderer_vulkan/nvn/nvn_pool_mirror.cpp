@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cstdlib>
+#include <string_view>
 
 #include "common/frame_stats.h"
 #include "common/logging.h"
@@ -453,7 +455,7 @@ void Context::Impl::MirrorCollectCpuWrites(Pool& pool, PoolMirror& mirror, u64 o
                 }
                 mirror.collected_since_copy->Set(offset_in_pool, bytes);
             }
-            mirror.wanted_dirty = true;
+            mirror.InvalidateWanted();
         }
     }
     if (unused_rearms != 0) {
@@ -484,7 +486,27 @@ void Context::Impl::MirrorMarkPrefetch(Pool& pool, u64 offset, u64 size) {
         return;
     }
     if (!mirror->prefetch) {
-        vram_prefetch_mirrors.push_back({&pool, mirror, mirror->write_epoch.get()});
+        auto* const memory = guest.load(std::memory_order_acquire);
+        if (vram_prefetch_mirrors.empty() ||
+            vram_prefetch_mirrors.back()->entries.size() == PrefetchMirrorGroup::Capacity) {
+            auto group = std::make_unique<PrefetchMirrorGroup>();
+            group->entries.reserve(PrefetchMirrorGroup::Capacity);
+            group->tracker = memory;
+            vram_prefetch_mirrors.push_back(std::move(group));
+        }
+        auto& group = *vram_prefetch_mirrors.back();
+        static const bool watch_cohorts = [] {
+            const char* value = std::getenv("EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS");
+            return !value || std::string_view{value} != "0";
+        }();
+        const bool watching = watch_cohorts && memory && group.tracker == memory &&
+                              mirror->write_epoch &&
+                              memory->WriteEpoch(mirror->track_id) == mirror->write_epoch &&
+                              memory->WatchWriteEpoch(mirror->track_id, group.epoch.guest);
+        group.entries.push_back({&pool, mirror, mirror->write_epoch.get(), watching});
+        group.unwatched += !watching;
+        group.epoch.replay_dirty = true;
+        mirror->prefetch_epoch = &group.epoch;
     }
     mirror->MarkWanted(pool.size, offset, size);
 }
@@ -542,7 +564,7 @@ void Context::Impl::MirrorArmRuns(Pool& pool, PoolMirror& mirror, VC::GuestMemor
 void Context::Impl::MirrorInvalidate(Pool& pool, u64 offset, u64 size) {
     if (pool.vram_mirror) {
         pool.vram_mirror->pages.Invalidate(offset, (std::max<u64>)(size, 1));
-        pool.vram_mirror->wanted_dirty = true;
+        pool.vram_mirror->InvalidateWanted();
     }
 }
 
@@ -561,7 +583,7 @@ void Context::Impl::MirrorInvalidateReadOnly(bool written_through) {
             through_read_only = true;
         } else {
             mirror.pages.InvalidateAll();
-            mirror.wanted_dirty = true;
+            mirror.InvalidateWanted();
             any = true;
         }
     }
@@ -579,7 +601,7 @@ void Context::Impl::MirrorInvalidateAll() {
     }
     for (Pool* const pool : vram_mirrored) {
         pool->vram_mirror->pages.InvalidateAll();
-        pool->vram_mirror->wanted_dirty = true;
+        pool->vram_mirror->InvalidateWanted();
     }
     stats.vram_invalidate_all.fetch_add(1, std::memory_order_relaxed);
 }
@@ -592,8 +614,22 @@ void Context::Impl::ReleaseVramMirror(Pool& pool) {
         memory->Untrack(pool.vram_mirror->track_id);
     }
     std::erase(vram_mirrored, &pool);
-    std::erase_if(vram_prefetch_mirrors,
-                  [&](const PrefetchMirrorEntry& e) { return e.pool == &pool; });
+    if (auto* epoch = std::exchange(pool.vram_mirror->prefetch_epoch, nullptr)) {
+        const auto group = std::ranges::find_if(vram_prefetch_mirrors, [&](const auto& candidate) {
+            return &candidate->epoch == epoch;
+        });
+        if (group != vram_prefetch_mirrors.end()) {
+            auto& entries = (*group)->entries;
+            const auto entry = std::ranges::find(entries, &pool, &PrefetchMirrorEntry::pool);
+            if (entry != entries.end()) {
+                (*group)->unwatched -= !entry->watching;
+                entries.erase(entry);
+            }
+            if (entries.empty()) {
+                vram_prefetch_mirrors.erase(group);
+            }
+        }
+    }
     ++ro_alias_generation; // the alias table loses this mirror
     vram_mirror_bytes -= pool.size;
     // The buffer goes with the pool, after the last submission that used it completed.

@@ -29,6 +29,8 @@ The Qt app binary is `eglantine`; the CLI build is `eden-cli`. The server accept
 | `EDEN_NX2_FRAME_DUMP_SAMPLED=1` | Includes sampled textures, bound uniform/storage buffers, and compute dispatch group counts in the startup dump. |
 | `EDEN_NX2_REJECT_HASH=<key-or-hash>,...` | Rejects native shader programs at startup by native program key or shader hash. |
 
+For VTX-HLE texture upload diagnostics, set `EDEN_NX2_NVN_NO_SPARSE_ASTC_GPU=1` at launch to decode sparse ASTC tiles on the CPU. Dense ASTC decoding and BC encoding retain their usual settings. Compare runs with this variable unset and set to isolate the sparse ASTC compute path.
+
 :::warning[Keep the server local]
 The debug endpoint can inspect and control a running game. It accepts loopback hosts only; do not expose it through a network proxy or port forward.
 :::
@@ -53,6 +55,15 @@ The adapter exposes tools including `status`, `screenshot`, `log_tail`, `log_fil
 :::danger[Use write access carefully]
 `write_memory` changes guest memory and is disabled unless explicitly enabled at startup. Use it only for controlled experiments, and restore the previous bytes when finished.
 :::
+
+## NVN queue waits
+
+The first independent queue-marker completion is logged as `QueueFinish observed queue`. This
+means the marker's Vulkan timeline reached completion while an earlier sequence on another queue
+was still parked. Ordered resource retirement and ordinary sync waits continue to use the global
+completion sequence. Long-wait warnings identify the requested sequence and QueueFinish queue.
+An event timeout also reports the guest event word and up to eight later submissions with their
+queue and terminal timeline status.
 
 ## Frame dump contents
 

@@ -18,8 +18,6 @@
 //   3. a fast link of the parts (no link-time optimization);
 //   4. if enabled, the same pipeline compiled whole on the background `optimize_workers`, published in
 //      GraphicsPipeline::optimized_handle: draws recorded from then on bind it.
-// Programs are lowered when the game creates them (PrepareProgram), not at their first draw.
-//
 // The disk cache is unchanged: records hold the translated stages and the state, the boot
 // preload compiles them whole, and the optimized compiles fill the VkPipelineCache it reads.
 // After the preload, the library parts of the newest cached shader sets are compiled in the
@@ -39,6 +37,7 @@
 #include "common/game_presets.h"
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
+#include "video_core/vulkan_common/device_address_bindings.h"
 
 namespace Vulkan::Nvn {
 
@@ -271,6 +270,8 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                     description, issues);
                 pipeline->optimized =
                     device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
+                device.RegisterPipelineAddress(*pipeline->optimized, pipeline->fault_key,
+                                               PipelineAddressKind::OptimizedGraphics);
                 // Draws recorded from now on bind the whole compile (GraphicsPipeline::Handle).
                 pipeline->optimized_handle.store(*pipeline->optimized,
                                                  std::memory_order_release);
@@ -351,38 +352,6 @@ void PipelineCache::Impl::NoteGraphicsUsed(GraphicsPipeline& pipeline) {
         QueueOptimize(std::move(ready->pipeline), std::move(ready->set), ready->state,
                       ready->targets);
     }
-}
-
-void PipelineCache::Impl::PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
-                                         std::shared_ptr<const void> owner) {
-    if (!options.graphics_pipeline_library || !prepare_workers) {
-        return;
-    }
-    {
-        std::scoped_lock lock{gpl_mutex};
-        ++gpl_outstanding;
-    }
-    prepare_workers->QueueWork([this, stages, owner = std::move(owner)] {
-        try {
-            for (u32 stage = 0; stage < STAGE_COUNT && !stopping.load(); ++stage) {
-                const StageProgram& program = stages[stage];
-                if (program.hash == 0 || program.control == nullptr || program.code == nullptr) {
-                    continue;
-                }
-                // Cached by stage hash: the first draw of the program finds it (GetLowered).
-                (void)GetLowered(program, stage);
-                ++stat_prepared;
-            }
-        } catch (const std::exception& e) {
-            // The first draw of the program lowers it again and reports.
-            LOG_ERROR(Render_Vulkan, "[nvn] background shader preparation failed: {}", e.what());
-        }
-        {
-            std::scoped_lock lock{gpl_mutex};
-            --gpl_outstanding;
-        }
-        gpl_cv.notify_all();
-    });
 }
 
 std::shared_ptr<PipelineCache::Impl::ShaderSet> PipelineCache::Impl::FindShaderSetOf(

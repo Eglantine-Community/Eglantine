@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <boost/container/deque.hpp>
 
@@ -27,6 +28,7 @@ class EmuWindow;
 namespace Vulkan {
 
 class Device;
+class PresentTimingCapture;
 class Scheduler;
 class Swapchain;
 
@@ -117,9 +119,9 @@ public:
 private:
     void PresentThread(std::stop_token token);
 
-    void CopyToSwapchain(Frame* frame);
+    VkResult CopyToSwapchain(Frame* frame);
 
-    void CopyToSwapchainImpl(Frame* frame);
+    VkResult CopyToSwapchainImpl(Frame* frame);
 
     void RecreateSwapchain(Frame* frame);
 
@@ -144,6 +146,7 @@ private:
     std::mutex swapchain_mutex;
     std::mutex queue_mutex;
     std::mutex free_mutex;
+    std::unique_ptr<PresentTimingCapture> present_timing;
     std::jthread present_thread;
     bool blit_supported;
     bool storage_supported;

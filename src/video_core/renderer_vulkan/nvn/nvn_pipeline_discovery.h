@@ -3,12 +3,42 @@
 
 #pragma once
 
+#include <string_view>
+
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 
 namespace Vulkan::Nvn::Discovery {
 
 using BuildId = std::array<u8, 32>;
 enum class Source : u32 { Observed, ArchiveCandidate };
+
+struct DefaultPolicy {
+    bool read;
+    bool record;
+};
+
+[[nodiscard]] inline DefaultPolicy PolicyForEnvironment(bool has_identity, const char* value) {
+    if (!has_identity) {
+        return {};
+    }
+    if (!value) {
+        return {true, true};
+    }
+    const std::string_view mode{value};
+    return {mode == "1" || mode == "read", mode == "1"};
+}
+
+[[nodiscard]] constexpr bool AutomaticReadiness(bool read, bool wait, bool has_observations,
+                                                 bool manual_manifest) {
+    return read && wait && has_observations && !manual_manifest;
+}
+
+[[nodiscard]] constexpr bool AutomaticArchiveScan(bool read, bool active_nvn, bool disk_cache,
+                                                   bool refresh, bool explicit_candidates,
+                                                   bool supported_format, bool has_observations) {
+    return read && active_nvn && disk_cache && !refresh && !explicit_candidates && supported_format &&
+           has_observations;
+}
 
 inline constexpr size_t MAX_FILE_BYTES = 64 * 1024 * 1024;
 inline constexpr size_t MAX_RECORDS = 4096;
@@ -33,13 +63,26 @@ struct Inputs {
     std::optional<u32> compute_shared_memory_size;
 };
 
+struct ReadSnapshot {
+    /// A previously observed record boundary to reopen, or zero to read the current prefix.
+    size_t limit{};
+    u64 fingerprint{};
+};
+
 [[nodiscard]] bool HasIdentity(u64 title, const BuildId& build);
 [[nodiscard]] std::string FileName(u64 title, const BuildId& build);
+[[nodiscard]] inline std::string CandidateFileName(u64 title, const BuildId& build) {
+    return FileName(title, build) + ".candidates";
+}
 [[nodiscard]] std::vector<u8> Encode(const Inputs& inputs);
 [[nodiscard]] Disk::LoadResult Load(const std::filesystem::path& path, u64 title,
                                     const BuildId& build, std::vector<Inputs>& out,
-                                    Source source = Source::Observed);
+                                    Source source = Source::Observed,
+                                    ReadSnapshot* snapshot = nullptr,
+                                    std::vector<u8>* checkpoint = nullptr,
+                                    bool validate_framing_only = false);
 [[nodiscard]] bool Save(const std::filesystem::path& path, u64 title, const BuildId& build,
-                        std::span<const Inputs> inputs, Source source = Source::Observed);
+                        std::span<const Inputs> inputs, Source source = Source::Observed,
+                        std::span<const u8> checkpoint = {}, std::stop_token stop = {});
 
 } // namespace Vulkan::Nvn::Discovery

@@ -305,6 +305,15 @@ public:
     /// The callback is called in seq order, once per Submit/Present seq, after the GPU finished it.
     virtual void SetCompletionCallback(std::function<void(u64 seq)>) = 0;
 
+    /// Observe one terminal, side-effect-free queue marker without advancing the global prefix.
+    virtual void RequestQueueFinish(u64 seq, u64 predecessor) {
+        static_cast<void>(seq);
+        static_cast<void>(predecessor);
+    }
+    virtual void SetQueueFinishCallback(std::function<void(u64 seq)> callback) {
+        static_cast<void>(callback);
+    }
+
     /// Called once, from a sink thread, when the host GPU can no longer run the game's work (the
     /// Vulkan device was lost). The reason is for the log. From then on the sink completes every
     /// submission without executing it, so no guest wait hangs; the owner is expected to stop the

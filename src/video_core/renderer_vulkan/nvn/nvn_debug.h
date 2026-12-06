@@ -299,6 +299,7 @@ struct Config {
     /// EDEN_NX2_NVN_ASTC_VERIFY=1: every storage decoded on the GPU is also decoded on the CPU,
     /// read back and compared (logs the mismatches; slow, one GPU wait per storage).
     bool astc_verify{};
+    bool no_sparse_astc_gpu{};
     bool equal_lequal{};
     bool flip_viewport{};
     s32 depth_mode{-1};

@@ -313,7 +313,14 @@ void nvnQueueFinish(Call& c) {
     if (seq == 0) {
         return;
     }
-    c.WaitForCompletion(seq, std::chrono::nanoseconds{-1});
+    if (c.rec.RequestQueueFinish(seq)) {
+        c.runtime.WaitUntil(c.system, [&] { return c.rec.QueueFinishReady(seq); },
+                            std::chrono::nanoseconds{-1}, std::source_location::current(), seq,
+                            queue, true);
+    } else {
+        c.WaitForCompletion(seq, std::chrono::nanoseconds{-1}, std::source_location::current(),
+                            queue);
+    }
 }
 
 void nvnQueueFenceSync(Call& c) {

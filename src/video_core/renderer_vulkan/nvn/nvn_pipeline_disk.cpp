@@ -6,6 +6,7 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <random>
 #include <system_error>
 #include <utility>
 
@@ -850,9 +851,15 @@ LoadResult LoadFile(const std::filesystem::path& path, const Header& expected,
     return Parse(bytes, expected, contents);
 }
 
-bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data) {
+bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data,
+                     std::stop_token stop) {
     auto temporary = path;
-    temporary += ".tmp";
+    if (stop.stop_possible()) {
+        std::random_device random;
+        temporary += fmt::format(".{:08x}{:08x}.tmp", random(), random());
+    } else {
+        temporary += ".tmp";
+    }
     {
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) {
@@ -869,6 +876,10 @@ bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data
         }
     }
     std::error_code error;
+    if (stop.stop_requested()) {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
     std::filesystem::rename(temporary, path, error);
     if (error) {
         std::filesystem::remove(temporary, error);
@@ -962,6 +973,8 @@ constexpr std::array<u8, 8> MAGIC{'N', 'V', 'N', 'D', 'I', 'S', 'C', 0};
 constexpr u32 VERSION = 1;
 constexpr size_t HEADER_BYTES = MAGIC.size() + 3 * sizeof(u32) + sizeof(u64) + BuildId{}.size();
 constexpr size_t FRAME_BYTES = 2 * sizeof(u32);
+constexpr size_t MAX_CHECKPOINT_BYTES = 1024 * 1024;
+constexpr u32 CHECKPOINT_FLAG = 1U << 31;
 static_assert(sizeof(GraphicsFixedState) == 440, "update discovery schema for state layout");
 
 std::vector<u8> Header(u64 title, const BuildId& build, Source source) {
@@ -1122,8 +1135,12 @@ std::vector<u8> Encode(const Inputs& inputs) {
 }
 
 Disk::LoadResult Load(const std::filesystem::path& path, u64 title, const BuildId& build,
-                      std::vector<Inputs>& out, Source source) {
+                      std::vector<Inputs>& out, Source source, ReadSnapshot* snapshot,
+                      std::vector<u8>* checkpoint, bool validate_framing_only) {
     out.clear();
+    if (checkpoint) {
+        checkpoint->clear();
+    }
     if (!HasIdentity(title, build)) {
         return {Disk::LoadStatus::Rejected, "missing title or game build identity"};
     }
@@ -1146,9 +1163,20 @@ Disk::LoadResult Load(const std::filesystem::path& path, u64 title, const BuildI
     if (!file || !std::ranges::equal(header, Header(title, build, source))) {
         return {Disk::LoadStatus::Rejected, "schema, source, title or game build mismatch"};
     }
-    Disk::LoadResult result{Disk::LoadStatus::Loaded, {}, HEADER_BYTES, static_cast<size_t>(end)};
+    size_t input_bytes = static_cast<size_t>(end);
+    if (snapshot && snapshot->limit) {
+        if (snapshot->limit < HEADER_BYTES || snapshot->limit > input_bytes) {
+            return {Disk::LoadStatus::Rejected, "snapshot prefix changed size"};
+        }
+        input_bytes = snapshot->limit;
+    }
+    Disk::LoadResult result{Disk::LoadStatus::Loaded, {}, HEADER_BYTES, input_bytes};
     const size_t input_limit = std::min(result.input_bytes, MAX_FILE_BYTES);
-    while (result.valid_bytes < input_limit && out.size() < MAX_RECORDS) {
+    if (snapshot) {
+        snapshot->fingerprint = Common::CityHash64(reinterpret_cast<const char*>(header.data()),
+                                                   header.size());
+    }
+    while (result.valid_bytes < input_limit) {
         const size_t remaining = input_limit - result.valid_bytes;
         if (remaining < FRAME_BYTES) {
             break;
@@ -1156,21 +1184,40 @@ Disk::LoadResult Load(const std::filesystem::path& path, u64 title, const BuildI
         std::array<u8, FRAME_BYTES> frame{};
         file.read(reinterpret_cast<char*>(frame.data()), frame.size());
         Disk::Reader reader{frame};
-        const u32 size = reader.U32();
+        const u32 length = reader.U32();
         const u32 crc = reader.U32();
-        if (!file || size > remaining - FRAME_BYTES || size == 0 || size > MAX_RECORD_BYTES) {
+        const bool is_checkpoint = source == Source::ArchiveCandidate && (length & CHECKPOINT_FLAG);
+        const u32 size = is_checkpoint ? length & ~CHECKPOINT_FLAG : length;
+        if (!file || size > remaining - FRAME_BYTES || size == 0 ||
+            (is_checkpoint ? size > MAX_CHECKPOINT_BYTES || size != remaining - FRAME_BYTES
+                           : size > MAX_RECORD_BYTES || result.records >= MAX_RECORDS)) {
             break;
         }
         std::vector<u8> payload(size);
         file.read(reinterpret_cast<char*>(payload.data()), size);
-        Inputs inputs;
-        if (!file || Disk::Crc32(payload) != crc || !Decode(payload, inputs)) {
+        if (!file || Disk::Crc32(payload) != crc) {
             break;
         }
-        out.push_back(std::move(inputs));
+        if (is_checkpoint) {
+            if (checkpoint) {
+                *checkpoint = std::move(payload);
+            }
+        } else {
+            if (!validate_framing_only) {
+                Inputs inputs;
+                if (!Decode(payload, inputs)) {
+                    break;
+                }
+                out.push_back(std::move(inputs));
+            }
+            ++result.records;
+            if (snapshot) {
+                snapshot->fingerprint = Common::CityHash64WithSeed(
+                    reinterpret_cast<const char*>(payload.data()), size, snapshot->fingerprint);
+            }
+        }
         result.valid_bytes += FRAME_BYTES + size;
     }
-    result.records = out.size();
     if (result.HasBadTail()) {
         result.reason = "invalid or excess record data";
     }
@@ -1178,19 +1225,35 @@ Disk::LoadResult Load(const std::filesystem::path& path, u64 title, const BuildI
 }
 
 bool Save(const std::filesystem::path& path, u64 title, const BuildId& build,
-          std::span<const Inputs> inputs, Source source) {
-    if (!HasIdentity(title, build) || inputs.size() > MAX_RECORDS) {
+          std::span<const Inputs> inputs, Source source, std::span<const u8> checkpoint,
+          std::stop_token stop) {
+    if (!HasIdentity(title, build) || inputs.size() > MAX_RECORDS ||
+        checkpoint.size() > MAX_CHECKPOINT_BYTES ||
+        (!checkpoint.empty() && source != Source::ArchiveCandidate)) {
         return false;
     }
     std::vector<u8> bytes = Header(title, build, source);
     for (const auto& record : inputs) {
+        if (stop.stop_requested()) {
+            return false;
+        }
         const auto encoded = Encode(record);
         if (encoded.empty() || encoded.size() > MAX_FILE_BYTES - bytes.size()) {
             return false;
         }
         bytes.insert(bytes.end(), encoded.begin(), encoded.end());
     }
-    return Disk::WriteFileAtomic(path, bytes);
+    if (!checkpoint.empty()) {
+        if (FRAME_BYTES + checkpoint.size() > MAX_FILE_BYTES - bytes.size()) {
+            return false;
+        }
+        Disk::Writer frame;
+        frame.U32(static_cast<u32>(checkpoint.size()) | CHECKPOINT_FLAG);
+        frame.U32(Disk::Crc32(checkpoint));
+        frame.Raw(checkpoint.data(), checkpoint.size());
+        bytes.insert(bytes.end(), frame.data.begin(), frame.data.end());
+    }
+    return Disk::WriteFileAtomic(path, bytes, stop);
 }
 
 } // namespace Vulkan::Nvn::Discovery

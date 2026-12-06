@@ -41,6 +41,11 @@ exposes it through `NvnSink()`. The core never sees the Vulkan types.
 `Sink::Wait(seq)` waits for `completed_seq >= seq`, i.e. for the callback of `seq` to have returned.
 Neither worker takes a guest lock.
 
+An NVN `QueueFinish` can separately observe a submitted End-only list when the older global
+flight is still parked and the preceding submission on this queue is already guest-visible.
+`NvnComplete` waits for the marker's Vulkan timeline before waking that exact queue waiter.
+Its resources and all ordinary sync and writeback callbacks still retire in global sequence order.
+
 ### Lifecycle across boots (`core/hle/nvn/hle_runtime.*`, tests `src/tests/nvn/lifecycle.cpp`)
 
 A GUI boots and stops games in one process, so nothing here may outlive its boot or assume it is the
@@ -605,7 +610,7 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   their bytes (`VerifySparse`, the CPU may write without flushing). At the next use
   `Recorder::SyncSparse` binds 64 KiB pages (`SparsePagePool`, a budget of 40% of the device-local heaps,
   between 1 and 12 GiB) with `vkQueueBindSparse` for the newly mapped tiles, takes the pages of unmapped
-  tiles back, and uploads only the mapped tiles that are dirty (staging per 64 MiB chunk). A tile
+  tiles back, and uploads only the mapped tiles that are dirty (staging per 32 MiB chunk). A tile
   nobody mapped, or one that found no page, reads as zero (`residencyNonResidentStrict`). Host
   sparse blocks that do not tile the guest's (ASTC with a 5-texel footprint decoded to RGBA8), a
   host mip tail that starts inside the guest's tiled levels, a shared mip tail, or a failing
@@ -615,6 +620,19 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   bound/unbound/uploaded/verified. `EDEN_NX2_NVN_STORAGE_CENSUS=1` enables a replay-side inventory
   of the storages by kind and the largest ones every 900 presents. The `[nvn] replay stage`
   status line has `commit_MB` (process private bytes) next to the device heap usage.
+
+  Bulk uploads drain the first chunk before gathering more guest bytes and drain the last before
+  returning. Between them replay can fill one staging buffer while the GPU reads the other.
+  Each slot waits for its most recent timeline value before reuse. A second slot is allocated only
+  when needed. Oversized pieces and allocation pressure use one slot. The replay status reports
+  overlapped chunks, slot reuses and time spent waiting for staging, including the first and final
+  drains. The sparse residency fence and page retirement remain synchronous.
+
+  A full 512×512 tile of an ASTC 8×8 texture backed by BC3 stages its original 64 KiB of
+  block-linear data when the compute decoder is available. The shader decodes into the existing
+  BC3 encoder scratch, and the encoder copies the blocks into the same sparse image region.
+  Replay still gathers and hashes the guest snapshot on the CPU. Clipped tiles and mip tails
+  use the CPU path. The replay status counts GPU-decoded tiles and the staging bytes avoided.
 
 ### Storage cache budget
 
@@ -1988,6 +2006,14 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   `[nvn] pipeline compile time: ...` totals and `[nvn] pipeline cache async workers: ...` (thread
   count, peak jobs queued or running, first job queued to last done) with the counts. The async
   worker count is `clamp(hardware threads / 4, 2, 6)`; `EDEN_NX2_NVN_ASYNC_WORKERS=<n>` forces it.
+- **Observed recipe continuation.** The loader finishes normal recipes and the initial observed
+  pass before continuing from the same validated title/build snapshot. It inspects up to 1,024
+  further records, with a 40-second preparation budget and a four-minute admission window. The
+  loader works on one recipe at a time and leaves 150 ms after an attempt. It yields to live or
+  queued compiles, a backed-up replay queue, or device memory pressure. Demand that arrives
+  during translation can defer driver creation and leave that record at the cursor. An admitted
+  driver call can finish after the admission window. The foreground cache flush finishes
+  independently, and shader refresh cancels further continuation work before replacing the cache.
 - **Asynchronous compiles** (`PipelineCacheOptions::async_compile`, set from
   `Settings::values.use_asynchronous_shaders` when the cache opens; off = every lookup is
   synchronous exactly as described above). `GetGraphics` / `GetCompute` take an optional
@@ -2109,10 +2135,6 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     `clamp(hardware threads / 8, 1, 4)`) with its own layout, render pass and dynamic states and
     published in `GraphicsPipeline::optimized_handle`; the replay binds `Handle()` (rebinding when it
     changes), the fast-linked one stays alive with the object.
-  - **Program creation:** `CmdCreateProgram` lowers the program's stages on a background thread
-    (`PrepareProgram`, `programs_prepared`): its first draw starts at translation. The translation
-    itself needs the draw (textures behind the handles, targets, vertex formats), so it cannot move
-    to creation.
   - Disk cache unchanged: shader and pipeline records as on the default path, the boot preload
     compiles them whole, the optimized compiles fill `nvn_pipelines.vkcache`. After the preload,
     `QueueWarmShaderParts` compiles the library parts of the newest cached shader sets (one
@@ -2127,6 +2149,13 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     linked`; per pipeline `[nvn] pipeline compile: ... graphics
     fast-linked|graphics whole (gpl)` (the "slow pipeline compile" warning is a replay-thread stall
     unless the compile ran on an async worker).
+- **Graphics program registration.** After `CmdCreateProgram`, `PrepareProgram` deduplicates
+  graphics stages by content hash and stage and queues their immutable `ProgramDesc` for one
+  background worker. The queue admits up to 32 stages and 8 MiB of owned program data, with
+  up to 128 analyses and 16 MiB retained before first use. A draw promotes a completed analysis
+  or performs its own immediately. This works with both GPL and whole graphics pipelines.
+  Translation and compilation use the exact draw state and resource types. Periodic shader
+  refresh mode disables registration-time preparation.
 - Provoking vertex: NVN's is the last vertex (the SDK's initial GPU state sets `SET_PROVOKING_VERTEX`
   0x1684 to 1; `nvnCommandBufferSetProvokingVertexMode` writes the mode into it, OoT sdk+0x686300),
   Vulkan's the first. `GraphicsFixedState::provoking_first` (0 = last, so old disk records keep their

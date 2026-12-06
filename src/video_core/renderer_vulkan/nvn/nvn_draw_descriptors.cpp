@@ -1009,7 +1009,8 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
     return use_twin ? impl.ScaledTextureOf(texture) : nullptr;
 }
 
-bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
+bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics,
+                                   FaultUniformWord* fault_uniform) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::DescriptorBuild};
     plan.graphics = graphics;
     if (graphics) {
@@ -1162,9 +1163,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         u32 stage;
         u32 slot;
     };
+    const auto sample_word = [](FaultUniformWord* sample, const u8* bytes, u64 size) {
+        if (u64{sample->byte_offset} + sizeof(u32) <= size) {
+            std::memcpy(&sample->value.emplace(), bytes + sample->byte_offset, sizeof(u32));
+        }
+    };
     const auto buffer_info = [&](const BufferBinding& binding, bool write, bool uniform,
                                  const SinkSite* sink = nullptr,
-                                 CachedBuffer* slot_cache = nullptr) {
+                                 CachedBuffer* slot_cache = nullptr,
+                                 FaultUniformWord* sample = nullptr) {
         const auto fallback = [&]() {
             if (write && !uniform && sink != nullptr) {
                 return VkDescriptorBufferInfo{
@@ -1366,11 +1373,17 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                     update.data + (begin - update.address), end - begin);
                     }
                 }
+                if (sample && snapshot_range != UniformSnapshotView::npos) [[unlikely]] {
+                    sample_word(sample, pointer, size);
+                }
                 return VkDescriptorBufferInfo{copy.buffer, copy.offset, size};
             }
         }
         if (snapshot_range != UniformSnapshotView::npos) {
             if (const auto info = SnapshotUniform(snapshot_range, binding.address, size)) {
+                if (sample) [[unlikely]] {
+                    sample_word(sample, usnap.Bytes(snapshot_range, binding.address), info->range);
+                }
                 return *info;
             }
         }
@@ -1566,6 +1579,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 default: {
                     const u32 slot = binding.slot + i;
                     const size_t block = binding.stage == VC::ShaderStage::Compute ? 1 : 0;
+                    FaultUniformWord* const sample =
+                        fault_uniform && stage == STAGE_COMPUTE && fault_uniform->slot == slot
+                            ? fault_uniform
+                            : nullptr;
                     if (slot + VC::FirstUniformBank == VC::PushConstantBank &&
                         (slot >= stages[stage].uniform.size() ||
                          stages[stage].uniform[slot].size == 0)) {
@@ -1583,15 +1600,24 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         }
                         scratch_buffers.push_back(
                             {cache.ref.buffer, cache.ref.offset, VC::PushConstantBankSize});
+                        if (sample) [[unlikely]] {
+                            sample->descriptor_offset = cache.ref.offset;
+                            sample->descriptor_range = VC::PushConstantBankSize;
+                        }
                         break;
                     }
                     const SinkSite site{stage, slot};
                     CachedBuffer* const slot_cache =
                         slot < uniform_cache[stage].size() ? &uniform_cache[stage][slot] : nullptr;
-                    scratch_buffers.push_back(buffer_info(
+                    const VkDescriptorBufferInfo info = buffer_info(
                         slot < stages[stage].uniform.size() ? stages[stage].uniform[slot]
-                                                            : BufferBinding{},
-                        false, true, &site, slot_cache));
+                                                           : BufferBinding{},
+                        false, true, &site, slot_cache, sample);
+                    if (sample) [[unlikely]] {
+                        sample->descriptor_offset = info.offset;
+                        sample->descriptor_range = info.range;
+                    }
+                    scratch_buffers.push_back(info);
                     break;
                 }
                 }
@@ -2832,14 +2858,15 @@ VkDescriptorSet DrawContext::AllocateSet(VkDescriptorSetLayout layout) {
     return VK_NULL_HANDLE;
 }
 
-bool DrawContext::BindDescriptors(PipelineBase& pipe, VkPipelineBindPoint bind_point) {
+bool DrawContext::BindDescriptors(PipelineBase& pipe, VkPipelineBindPoint bind_point,
+                                  FaultUniformWord* fault_uniform) {
     // Dispatches run outside render passes.
     EndPass(BreakCause::Dispatch);
     DrawPlan& plan = draw_plan;
     plan.Clear();
     plan.ranges.insert(plan.ranges.end(), extra_uses.begin(), extra_uses.end());
     extra_uses.clear();
-    if (!BuildDescriptors(pipe, plan, bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS)) {
+    if (!BuildDescriptors(pipe, plan, bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS, fault_uniform)) {
         return false;
     }
     if (!PrepareOutsidePass(plan)) {

@@ -35,7 +35,6 @@
 #include "shader_recompiler/backend/bindings.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/pipeline_cache_files.h"
-#include "video_core/renderer_vulkan/nvn/nvn_pipeline_binary.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
@@ -204,6 +203,8 @@ struct PendingKey {
     std::mutex mutex;
     std::condition_variable cv;
     std::atomic<int> outstanding{0};
+    /// Runtime matching for the single active portable background recipe. Immutable once published.
+    std::unique_ptr<const std::vector<TextureQuery>> observed_queries;
 };
 
 inline VC::NvnShaderPools& ThreadPools() {
@@ -380,6 +381,8 @@ struct PipelineCache::Impl {
         u32 cbuf_known{};
     };
     LoweredEntry GetLowered(const StageProgram& program, u32 nvn_stage);
+    LoweredEntry FindLowered(u64 hash, u32 stage, bool promote);
+    LoweredEntry LowerProgram(const StageProgram& program, u32 nvn_stage) const;
     bool Translate(const TranslateInput& in, TranslateOutput& out);
     Shader::RuntimeInfo MakeRuntimeInfo(u32 nvn_stage, const Shader::IR::Program& program,
                                         const Shader::IR::Program* previous,
@@ -408,7 +411,6 @@ struct PipelineCache::Impl {
         const VC::DescriptorLayout& descriptors, bool is_compute, VkShaderStageFlags push_stages);
     VC::DescriptorLayout MergeLayouts(std::span<const StageArtifact* const> stages);
     struct ShaderSet;
-    enum class GraphicsPreload { None, Startup, Course };
     /// Without `gpl_set` the pipeline is compiled whole from modules made for the call. With it
     /// (GPL path) the set's modules are used and the pipeline is fast-linked from library parts
     /// (`fast_linked`), or compiled whole when the parts cannot express it. On GPL preload,
@@ -417,8 +419,7 @@ struct PipelineCache::Impl {
         const GraphicsFixedState& state, const RenderPassKey& targets,
         const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
         const std::shared_ptr<ShaderSet>& gpl_set = {}, bool* warmed_parts = nullptr,
-        const GraphicsPipeline* material_stock = nullptr,
-        GraphicsPreload preload = GraphicsPreload::None);
+        const GraphicsPipeline* material_stock = nullptr);
     std::shared_ptr<GraphicsPipeline> FindMaterialPipeline(
         const std::shared_ptr<GraphicsPipeline>& stock, u32 slot);
     bool MaterialMultiDrawEnabled() const noexcept;
@@ -526,8 +527,8 @@ struct PipelineCache::Impl {
                        const GraphicsFixedState& state, const RenderPassKey& targets);
     void NoteGraphicsUsed(GraphicsPipeline& pipeline);
     void OnPresent();
-    void PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
-                        std::shared_ptr<const void> owner);
+    void PrepareProgram(std::shared_ptr<const VC::ProgramDesc> program,
+                        const std::array<u64, STAGE_COUNT>& hashes);
 
     // --- compile paths ------------------------------------------------------------------------
     /// EDEN_NX2_NVN_CACHE_LOG: why a pipeline is compiled at run time.
@@ -614,12 +615,20 @@ struct PipelineCache::Impl {
                          const TranslateOutput& translation);
     void ObserveCompute(const ComputeRequest& request, const TranslateOutput& translation);
     void PostDiscovery(Discovery::Inputs inputs);
-    void LoadDiscovery(Disk::Contents& contents, bool can_record, std::stop_token stop);
+    struct DiscoveryPreload {
+        Discovery::ReadSnapshot snapshot;
+        size_t startup_prefix{};
+        size_t records{};
+    };
+    void LoadDiscovery(Disk::Contents& contents, bool can_record, std::stop_token stop,
+                       DiscoveryPreload& observed, bool background = false);
     void PostBytes(std::vector<u8> bytes);
     void MaybeWriteVkCache();
     void WriteVkCache();
     std::vector<u8> ReadVkCacheBlob() const;
     void RunLoader(std::stop_token stop);
+    void FinishLoader();
+    [[nodiscard]] bool ObservedRecipeDemandBusy();
     enum class CourseStatus { Missing, Limited, Queued, Failed, Ready, Expired };
     struct CoursePipeline {
         Disk::ContentId id;
@@ -640,11 +649,11 @@ struct PipelineCache::Impl {
     void PreloadGraphics(
         const Disk::GraphicsPipelineRecord& record,
         const DiskShaders& shaders, CoursePipeline* selected = nullptr,
-        bool persist_derived = false);
+        bool persist_derived = false, bool background = false);
     void PreloadCompute(
         const Disk::ComputePipelineRecord& record,
         const DiskShaders& shaders, CoursePipeline* selected = nullptr,
-        bool persist_derived = false);
+        bool persist_derived = false, bool background = false);
     void WaitPending(const std::shared_ptr<PendingKey>& pending);
     /// Blocks while the loader is still registering the cached pipelines as pending (false
     /// without waiting when it is done or there is no loader): a draw that misses before that
@@ -676,7 +685,6 @@ struct PipelineCache::Impl {
     std::filesystem::path disk_path;
     std::filesystem::path vk_cache_path;
     vk::PipelineCache vk_cache;
-    std::optional<GraphicsPipelineBinaryCache> binary_cache;
     std::atomic<u64> shader_generation{};
 
     std::atomic<u64> stat_loaded{};
@@ -711,7 +719,22 @@ struct PipelineCache::Impl {
     std::unordered_map<u64, std::string> rejected_stages; ///< stage hash -> row reason
 
     mutable std::mutex lowered_mutex;
-    std::unordered_map<u64, LoweredEntry> lowered;
+    std::array<std::unordered_map<u64, LoweredEntry>, STAGE_COUNT> lowered;
+    using PreparedStageKey = std::pair<u64, u32>;
+    struct PreparedStage {
+        PreparedStageKey key;
+        LoweredEntry entry;
+        size_t bytes;
+    };
+    std::condition_variable lowering_cv;
+    std::set<PreparedStageKey> lowering_pending;
+    size_t lowering_pending_bytes{};
+    std::deque<PreparedStage> prepared_stages;
+    size_t prepared_stage_bytes{};
+    static constexpr size_t MAX_PENDING_STAGES = 32;
+    static constexpr size_t MAX_PENDING_PROGRAM_BYTES = 8 * 1024 * 1024;
+    static constexpr size_t MAX_PREPARED_STAGES = 128;
+    static constexpr size_t MAX_PREPARED_STAGE_BYTES = 16 * 1024 * 1024;
 
     std::mutex render_pass_mutex;
     std::unordered_map<RenderPassKey, vk::RenderPass, RenderPassKeyHash> render_passes;
@@ -760,6 +783,10 @@ struct PipelineCache::Impl {
     std::mutex loader_mutex;
     std::condition_variable loader_cv;
     bool loader_done{};
+    std::stop_source observed_continuation_stop;
+    std::mutex observed_continuation_mutex; ///< Refresh fences only one admitted recipe.
+    std::atomic<u32> observed_live_compiles{};
+    std::atomic<std::chrono::steady_clock::duration::rep> observed_last_compile_end{};
     std::chrono::steady_clock::time_point course_deadline;
     // Publication, readiness counts and gate closure are synchronized by loader_mutex.
     bool course_gate_closed{};
@@ -791,7 +818,7 @@ struct PipelineCache::Impl {
 
     // Graphics translations; only GPL sets create library objects.
     GraphicsPipelineLibraryCache::Counters gpl_driver_counts;
-    std::unique_ptr<GraphicsPipelineLibraryCache> library_cache;
+    std::shared_ptr<GraphicsPipelineLibraryCache> library_cache;
     /// GPL pipelines declare the DynamicFixedState states dynamic (EDS and EDS2 present).
     bool gpl_dynamic_fixed{};
     std::atomic<u64> stat_pipeline_layouts_created{};
@@ -842,6 +869,9 @@ struct PipelineCache::Impl {
     std::atomic<u64> stat_gpl_optimize_ns{};
     std::atomic<u64> stat_gpl_optimize_slow{}; ///< optimized compiles over 50 ms (background)
     std::atomic<u64> stat_prepared{};
+    std::atomic<u64> stat_program_preparation_hits{};
+    std::atomic<u64> stat_program_preparation_limited{};
+    std::atomic<u64> stat_program_preparation_peak{};
     struct DeferredOptimize {
         std::shared_ptr<GraphicsPipeline> pipeline;
         std::shared_ptr<ShaderSet> set;
@@ -849,7 +879,7 @@ struct PipelineCache::Impl {
         RenderPassKey targets;
     };
     std::atomic<u64> present_counter{1};
-    /// Optimize jobs and program preparations queued and not finished (guarded by gpl_mutex).
+    /// GPL and material variant jobs queued and not finished (guarded by gpl_mutex).
     std::mutex gpl_mutex;
     std::condition_variable gpl_cv;
     u64 gpl_outstanding{};
@@ -860,8 +890,10 @@ struct PipelineCache::Impl {
     std::unique_ptr<Common::ThreadWorker> part_workers;
     /// Whole compiles of fast-linked pipelines (background priority).
     std::unique_ptr<Common::ThreadWorker> optimize_workers;
-    /// Lowering of the programs the game creates (background priority).
+    /// Optional material pipeline variants (background priority).
     std::unique_ptr<Common::ThreadWorker> prepare_workers;
+    /// State-independent graphics program analysis (background priority).
+    std::unique_ptr<Common::ThreadWorker> lowering_worker;
 
     std::jthread loader;
 };

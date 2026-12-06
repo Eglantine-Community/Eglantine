@@ -44,7 +44,10 @@ inline constexpr std::array<std::string_view, 8> EMULATED_VULKAN_CACHE_FILES{
         }
     }
     return IsNvnPipelineCacheFile(name) ||
-           (name.starts_with("nvn_discovery.v1.") && name.ends_with(".bin"));
+           (name.starts_with("nvn_discovery.v1.") &&
+            (name.ends_with(".bin") || name.ends_with(".bin.candidates") ||
+             name.ends_with(".bin.candidates.scan") ||
+             (name.ends_with(".tmp") && name.find(".bin.candidates.") != name.npos)));
 }
 
 enum class NvnCacheTransition { Unchanged, Cleared, Failed };

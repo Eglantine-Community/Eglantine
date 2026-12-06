@@ -31,10 +31,11 @@
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "shader_recompiler/bindless_table.h"
+#include "video_core/vulkan_common/device_address_bindings.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
-#include "video_core/vulkan_common/pipeline_binary_mode.h"
 #include "video_core/vulkan_common/static_pipeline_cache.h"
 #include "video_core/vulkan_common/vma.h"
+#include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -467,7 +468,7 @@ void Device::RemoveExtensionFeatureIfUnsuitable(bool is_suitable, Feature& featu
 }
 
 Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR surface,
-               const vk::InstanceDispatch& dld_)
+               const vk::InstanceDispatch& dld_, bool track_address_bindings)
     : instance{instance_}, dld{dld_}, physical{physical_},
     format_properties(GetFormatProperties(physical)) {
     // Get suitability and device properties.
@@ -809,91 +810,90 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     if (host_float16_supported) {
         features.shader_float16_int8.shaderFloat16 = VK_TRUE;
     }
-    VkPhysicalDevicePipelineBinaryFeaturesKHR binary_features{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR,
+    fault_diagnostics_enabled = FaultDiagnosticsRequested();
+    VkPhysicalDeviceFaultFeaturesEXT fault_features{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,
     };
-#ifdef VK_KHR_extended_flags
-    VkPhysicalDeviceExtendedFlagsFeaturesKHR flags_features{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_FLAGS_FEATURES_KHR,
-    };
-    bool use_extended_flags = false;
-#endif
     void* const ordinary_features = features2.pNext;
-    bool enable_pipeline_binaries =
-        GetPipelineBinaryMode() == PipelineBinaryMode::Persist &&
-        supported_extensions.contains(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
-#ifdef _WIN32
-    // The proprietary Windows R610 driver can corrupt the caller during the global key query.
-    // NVIDIA confirmed the issue and tested a fix in a separate beta branch.
-    if (enable_pipeline_binaries && driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
-        (properties.properties.driverVersion >> 22) == 610) {
-        LOG_WARNING(Render_Vulkan,
-                    "VK_KHR_pipeline_binary disabled on NVIDIA Windows R610 due to a crash in "
-                    "vkGetPipelineKeyKHR");
-        enable_pipeline_binaries = false;
-    }
-#endif
-    if (enable_pipeline_binaries) {
-        const bool core_flags = dld.application_api_version >= VK_API_VERSION_1_4 &&
-                                instance_version >= VK_API_VERSION_1_4;
-        const bool maintenance_flags = extensions.maintenance5 &&
-            loaded_extensions.contains(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+    if (fault_diagnostics_enabled &&
+        supported_extensions.contains(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 query{
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-            .pNext = &binary_features,
+            .pNext = &fault_features,
         };
-#ifdef VK_KHR_extended_flags
-        if (!core_flags && !maintenance_flags &&
-            supported_extensions.contains(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME)) {
-            binary_features.pNext = &flags_features;
-        }
-#endif
         physical.GetFeatures2(query);
-        bool flags_available = core_flags || maintenance_flags;
-#ifdef VK_KHR_extended_flags
-        use_extended_flags = binary_features.pNext && flags_features.extendedFlags;
-        flags_available |= use_extended_flags;
-#endif
-        if (flags_available && binary_features.pipelineBinaries) {
-            pipeline_binaries = true;
-            loaded_extensions.insert(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
-            binary_features.pNext = ordinary_features;
-#ifdef VK_KHR_extended_flags
-            if (use_extended_flags) {
-                loaded_extensions.insert(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
-                flags_features.pNext = ordinary_features;
-                binary_features.pNext = &flags_features;
-            }
-#endif
-            features2.pNext = &binary_features;
+        if (fault_features.deviceFault) {
+            fault_features.deviceFaultVendorBinary = VK_FALSE;
+            fault_features.pNext = ordinary_features;
+            features2.pNext = &fault_features;
+            loaded_extensions.insert(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
         }
     }
-    const auto create_device = [&] {
-        return vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions),
-                                  first_next, dld);
+    VkPhysicalDeviceAddressBindingReportFeaturesEXT address_features{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT,
     };
-    try {
-        logical = create_device();
-    } catch (const vk::Exception& e) {
-        if (!pipeline_binaries) {
-            throw;
+    if (track_address_bindings && fault_features.deviceFault && dld.debug_utils_enabled &&
+        dld.vkCreateDebugUtilsMessengerEXT && dld.vkDestroyDebugUtilsMessengerEXT &&
+        supported_extensions.contains(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+            .pNext = &address_features,
+        };
+        physical.GetFeatures2(query);
+        if (address_features.reportAddressBinding) {
+            try {
+                address_bindings = std::make_unique<DeviceAddressBindings>();
+                address_binding_callback = CreateAddressBindingCallback(instance, dld, *address_bindings);
+                address_features.pNext = features2.pNext;
+                features2.pNext = &address_features;
+                loaded_extensions.insert(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+            } catch (const std::exception& error) {
+                LOG_WARNING(Render_Vulkan, "Device address binding callback unavailable: {}", error.what());
+                features2.pNext = &fault_features;
+                address_binding_callback = {};
+                address_bindings.reset();
+            }
         }
-        LOG_WARNING(Render_Vulkan, "Device creation with pipeline binaries failed ({}), retrying",
-                    e.what());
-        features2.pNext = ordinary_features;
-        loaded_extensions.erase(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
-#ifdef VK_KHR_extended_flags
-        if (use_extended_flags) {
-            loaded_extensions.erase(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
+    }
+    const auto create_logical = [&] {
+        logical = vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions),
+                                     first_next, dld);
+    };
+    if (address_bindings) {
+        try {
+            create_logical();
+            dld.address_bindings = address_bindings.get();
+        } catch (const vk::Exception& error) {
+            LOG_WARNING(Render_Vulkan, "Device address binding reporting unavailable: {}", error.what());
+            features2.pNext = &fault_features;
+            loaded_extensions.erase(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+            address_binding_callback = {};
+            address_bindings.reset();
         }
-#endif
-        pipeline_binaries = false;
-        logical = create_device();
+    }
+    if (!logical) {
+        try {
+            create_logical();
+        } catch (const vk::Exception& error) {
+            if (!fault_features.deviceFault) {
+                throw;
+            }
+            LOG_WARNING(Render_Vulkan, "Device fault reporting unavailable: {}", error.what());
+            features2.pNext = ordinary_features;
+            loaded_extensions.erase(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            fault_features.deviceFault = VK_FALSE;
+            create_logical();
+        }
     }
     features2.pNext = ordinary_features;
-    pipeline_binaries = pipeline_binaries && dld.vkCreatePipelineBinariesKHR &&
-                        dld.vkDestroyPipelineBinaryKHR && dld.vkGetPipelineBinaryDataKHR &&
-                        dld.vkGetPipelineKeyKHR && dld.vkReleaseCapturedPipelineDataKHR;
+    if (fault_features.deviceFault) {
+        get_device_fault_info = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
+            dld.vkGetDeviceProcAddr(*logical, "vkGetDeviceFaultInfoEXT"));
+    }
+    if (track_address_bindings && fault_diagnostics_enabled) {
+        LOG_INFO(Render_Vulkan, "Device address binding reporting {}",
+                 address_bindings ? "enabled" : "unavailable");
+    }
     features.shader_float16_int8.shaderFloat16 = float16_math;
 
     if (extensions.depth_clamp_control && !dld.vkCmdSetDepthClampRangeEXT) {
@@ -1101,6 +1101,54 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
               "doesn't support any of the alternatives",
               wanted_format, wanted_usage, format_type);
     return wanted_format;
+}
+
+void Device::RegisterPipelineAddress(VkPipeline pipeline, u64 key,
+                                     PipelineAddressKind kind) const noexcept {
+    if (address_bindings) {
+        try {
+            address_bindings->RegisterPipeline(
+                {VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(pipeline)}, {kind, key});
+        } catch (...) {
+            address_bindings->Drop();
+        }
+    }
+}
+
+void Device::ReportAddressBinding(VkDeviceAddress address, VkDeviceSize precision) const {
+    if (!address_bindings) {
+        return;
+    }
+    const auto lookup = address_bindings->Find(address, precision);
+    LOG_ERROR(Render_Vulkan,
+              "Device fault binding lookup [{:#x}, {:#x}] precision_valid={} active={} "
+              "retired={} tracked={} reports={} unmatched_unbinds={} dropped={} overwritten={}",
+              lookup.first, lookup.last, lookup.precision_valid, lookup.active_matches,
+              lookup.retired_matches, lookup.active_ranges, lookup.reports, lookup.unmatched_unbinds,
+              lookup.dropped, lookup.retired_overwritten);
+    const auto log = [](const auto& bindings, size_t matches, std::string_view state) {
+        const auto pipeline_kind = [](PipelineAddressKind kind) -> std::string_view {
+            switch (kind) {
+            case PipelineAddressKind::Graphics: return "graphics";
+            case PipelineAddressKind::Compute: return "compute";
+            case PipelineAddressKind::OptimizedGraphics: return "optimized-graphics";
+            case PipelineAddressKind::Material: return "material";
+            case PipelineAddressKind::Unknown: return "unknown";
+            }
+            return "unknown";
+        };
+        for (size_t i = 0; i < std::min(matches, bindings.size()); ++i) {
+            const auto& binding = bindings[i];
+            LOG_ERROR(Render_Vulkan,
+                      "Device fault address overlap {} [{:#x}, {:#x}] type={} handle={:#x} "
+                      "internal={} api_destroyed={} pipeline={} key={:016x} name={}",
+                      state, binding.first, binding.last, binding.object.type, binding.object.handle,
+                      binding.internal, binding.api_destroyed, pipeline_kind(binding.pipeline.kind),
+                      binding.pipeline.key, binding.label.data());
+        }
+    };
+    log(lookup.active, lookup.active_matches, "active");
+    log(lookup.retired, lookup.retired_matches, "retired");
 }
 
 void Device::ReportLoss() const {

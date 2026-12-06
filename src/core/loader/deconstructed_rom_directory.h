@@ -22,6 +22,14 @@ class System;
 
 namespace Loader {
 
+struct LooseRomFS {
+    FileSys::VirtualFile image;
+    FileSys::VirtualDir directory;
+};
+
+/// Resolve the same loose RomFS source the loader uses, without building a RomFS image.
+LooseRomFS FindLooseRomFSSource(const FileSys::VirtualDir& exefs_dir);
+
 /**
  * This class loads a "deconstructed ROM directory", which are the typical format we see for Switch
  * game dumps. The path should be a "main" NSO, which must be in a directory that contains the other

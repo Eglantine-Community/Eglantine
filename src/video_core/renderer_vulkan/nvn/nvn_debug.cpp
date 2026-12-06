@@ -77,6 +77,7 @@ Config Read() {
     config.storage_census = EnvFlag("EDEN_NX2_NVN_STORAGE_CENSUS");
     config.texture_writer_index = EnvFlag("EDEN_NX2_NVN_TEXTURE_WRITER_INDEX", true);
     config.astc_verify = EnvFlag("EDEN_NX2_NVN_ASTC_VERIFY");
+    config.no_sparse_astc_gpu = EnvFlag("EDEN_NX2_NVN_NO_SPARSE_ASTC_GPU");
     config.no_depth = EnvFlag("EDEN_NX2_NVN_NO_DEPTH");
     config.depth_probe = static_cast<u32>(EnvNumber("EDEN_NX2_NVN_DEPTH_PROBE", 0));
     if (const char* list = std::getenv("EDEN_NX2_NVN_ONLY_DRAWS"); list != nullptr && *list != '\0') {

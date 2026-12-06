@@ -148,7 +148,8 @@ public:
 
     /// Same sleep and timeout semantics, without waking on unrelated earlier GPU completions.
     bool WaitForCompletion(u64 target, std::chrono::nanoseconds timeout,
-                           std::source_location where = std::source_location::current());
+                           std::source_location where = std::source_location::current(),
+                           u64 object = 0);
 };
 
 using Handler = void (*)(Call&);

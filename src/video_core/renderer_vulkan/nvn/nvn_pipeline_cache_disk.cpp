@@ -15,9 +15,12 @@
 
 #include "common/game_presets.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
+#include "common/thread.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/load_progress.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
+#include "video_core/renderer_vulkan/nvn/nvn_observed_recipe_continuation.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 
 namespace Vulkan::Nvn {
@@ -61,6 +64,8 @@ void PipelineCache::Impl::PostShader(const StageArtifact& artifact) {
 }
 
 namespace {
+constexpr size_t MAX_LEARNED_RECIPES = 128;
+
 Disk::ContentId SignatureOf(const std::vector<u8>& encoded) {
     const u128 hash =
         Common::CityHash128(reinterpret_cast<const char*>(encoded.data()), encoded.size());
@@ -98,6 +103,32 @@ void LogRecipeId(std::string_view source, std::string_view type, Disk::ContentId
     LOG_INFO(Render_Vulkan, "[nvn] course recipe index: {} {} {}", source, type, FormatRecipeId(id));
 }
 } // Anonymous namespace
+
+bool PipelineCache::Impl::ObservedRecipeDemandBusy() {
+    using Clock = ObservedRecipeContinuation::Clock;
+    if (observed_live_compiles.load(std::memory_order_acquire) != 0) {
+        return true;
+    }
+    const auto last_end = observed_last_compile_end.load(std::memory_order_relaxed);
+    if (last_end != 0 &&
+        Clock::now() - Clock::time_point{Clock::duration{last_end}} <
+            ObservedRecipeContinuation::PRESSURE_POLL) {
+        return true;
+    }
+    {
+        std::scoped_lock lock{async_mutex};
+        if (async_outstanding != 0 || async_preflight != 0) {
+            return true;
+        }
+    }
+    {
+        std::scoped_lock lock{gpl_mutex};
+        if (gpl_outstanding != 0) {
+            return true;
+        }
+    }
+    return options.observed_recipe_replay_busy && options.observed_recipe_replay_busy();
+}
 
 void PipelineCache::Impl::PostGraphicsRecord(const Disk::GraphicsPipelineRecord& record) {
     std::vector<u8> bytes = Disk::EncodeGraphicsPipeline(record);
@@ -207,6 +238,17 @@ Disk::ContentId ProgramInputId(u32 stage, u64 hash, std::span<const TextureQuery
     return Disk::MakeContentId(stage, hash, 0, Disk::HashQueries(queries));
 }
 
+bool HasObservedVariant(const auto& variants, std::span<const TextureQuery> queries) {
+    const auto identity = [](const TextureQuery& query) {
+        return std::tie(query.stage, query.record.bank, query.record.offset,
+                        query.record.storage_image, query.info.type, query.info.format,
+                        query.info.is_integer);
+    };
+    return std::ranges::any_of(variants, [&](const auto& pipeline) {
+        return std::ranges::equal(pipeline->queries, queries, {}, identity, identity);
+    });
+}
+
 Disk::ContentId InputSignature(Disk::GraphicsPipelineRecord record) {
     record.push_constant_size = {};
     record.viewport_count = 1;
@@ -289,7 +331,8 @@ void PipelineCache::Impl::PostDiscovery(Discovery::Inputs inputs) {
 }
 
 void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_record,
-                                        std::stop_token stop) try {
+                                        std::stop_token stop, DiscoveryPreload& observed,
+                                        bool background) try {
     const auto& build = options.game_build_id;
     if (!options.read_portable_discovery && !options.record_portable_discovery &&
         options.archive_candidates.empty()) {
@@ -305,7 +348,19 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
         Disk::ContentId program;
     };
     std::unordered_map<Disk::ContentId, ShaderInputs, Disk::ContentIdHash> shaders;
-    std::unordered_set<Disk::ContentId, Disk::ContentIdHash> covered;
+    struct CoveredRecipe {
+        Disk::ContentId id;
+        Disk::RecordType type;
+    };
+    std::unordered_map<Disk::ContentId, CoveredRecipe, Disk::ContentIdHash> covered;
+    std::unordered_set<Disk::ContentId, Disk::ContentIdHash> recipe_ids;
+    std::unordered_set<Disk::ContentId, Disk::ContentIdHash> learned;
+    std::unordered_set<Disk::ContentId, Disk::ContentIdHash> background_attempted;
+    const auto select_learned = [&](const CoveredRecipe& recipe) {
+        if (course_entries.size() < MAX_LEARNED_RECIPES && learned.insert(recipe.id).second) {
+            course_entries.push_back({recipe.id, recipe.type, "observed", true});
+        }
+    };
     const bool derive = options.preload && workers &&
                         (options.read_portable_discovery || !options.archive_candidates.empty());
     if (derive) {
@@ -315,6 +370,11 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
                 i, ProgramInputId(shader.stage, shader.program_hash, shader.queries)});
         }
         for (auto record : contents.graphics) {
+            if (stop.stop_requested()) {
+                return;
+            }
+            const auto recipe_id = SignatureOf(Disk::EncodeGraphicsPipeline(record));
+            recipe_ids.insert(recipe_id);
             bool complete = true;
             for (size_t stage = 0; stage < record.shaders.size(); ++stage) {
                 auto& shader = record.shaders[stage];
@@ -329,15 +389,22 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
                 shader = found->second.program;
             }
             if (complete) {
-                covered.insert(InputSignature(record));
+                covered.try_emplace(InputSignature(record),
+                                    CoveredRecipe{recipe_id, Disk::RecordType::GraphicsPipeline});
             }
         }
         for (auto record : contents.compute) {
+            if (stop.stop_requested()) {
+                return;
+            }
+            const auto recipe_id = SignatureOf(Disk::EncodeComputePipeline(record));
+            recipe_ids.insert(recipe_id);
             const auto found = shaders.find(record.shader);
             if (found != shaders.end() &&
                 contents.shaders[found->second.index].stage == STAGE_COMPUTE) {
                 record.shader = found->second.program;
-                covered.insert(InputSignature(record));
+                covered.try_emplace(InputSignature(record),
+                                    CoveredRecipe{recipe_id, Disk::RecordType::ComputePipeline});
             }
         }
     }
@@ -348,10 +415,41 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
     size_t covered_count = 0;
     size_t rejected = 0;
     size_t unattempted = 0;
-    constexpr size_t MAX_ATTEMPTS = 128;
+    constexpr size_t STARTUP_ATTEMPTS = 128;
+    constexpr size_t BACKGROUND_ATTEMPTS = 512;
     std::chrono::steady_clock::duration preparation{};
     constexpr auto PREPARATION_BUDGET = std::chrono::milliseconds{250};
-    const auto derive_record = [&](const Discovery::Inputs& observation) {
+    const auto background_deadline = std::chrono::steady_clock::now() + std::chrono::seconds{8};
+    const auto continuation_stop = observed_continuation_stop.get_token();
+    bool continuing = false;
+    bool deferred_for_demand = false;
+    bool attempted_recipe = false;
+    const auto already_ready = [this](const auto& key, const auto& live, const auto& pending,
+                                      const TextureOracle& oracle) {
+        using Variants = typename std::remove_reference_t<decltype(live)>::mapped_type;
+        Variants candidates;
+        {
+            std::scoped_lock lock{pipeline_mutex};
+            if (pending.contains(key)) {
+                return true;
+            }
+            if (const auto it = live.find(key); it != live.end()) {
+                candidates = it->second;
+            }
+        }
+        for (const auto& candidate : candidates) {
+            try {
+                if (candidate->QueriesMatch(oracle)) {
+                    return true;
+                }
+            } catch (const UncapturedTextureQuery&) {
+                // This ready pipeline needs different inputs from the observation.
+            }
+        }
+        return false;
+    };
+    const auto derive_record = [&](const Discovery::Inputs& observation, bool select,
+                                   bool allow_translation) {
         std::array<StageProgram, STAGE_COUNT> programs;
         std::array<std::vector<TextureQuery>, STAGE_COUNT> stage_queries;
         for (const auto& query : observation.queries) {
@@ -389,6 +487,15 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
             compute_record.shader = ProgramInputId(STAGE_COMPUTE, programs[STAGE_COMPUTE].hash,
                                                    stage_queries[STAGE_COMPUTE]);
             signature = InputSignature(compute_record);
+            if (background &&
+                already_ready(ComputeKey{.hash = programs[STAGE_COMPUTE].hash,
+                                         .environment_flags = compute_record.environment_flags,
+                                         .local_memory_size = compute_record.local_memory_size,
+                                         .shared_memory_size = compute_record.shared_memory_size},
+                              compute, pending_compute, oracle)) {
+                ++covered_count;
+                return;
+            }
         } else {
             const auto pass = ResolvePass(device, observation.targets);
             if (!pass) {
@@ -409,26 +516,51 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
                 }
             }
             signature = InputSignature(graphics_record);
+            if (background) {
+                GraphicsKey key;
+                key.state = request.state;
+                key.targets = request.targets;
+                for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
+                    key.hashes[stage] = programs[stage].hash;
+                }
+                key.Finalize();
+                if (already_ready(key, graphics, pending_graphics, oracle)) {
+                    ++covered_count;
+                    return;
+                }
+            }
             translation = MakeTranslationState(request.state, request.targets, vertex_input_mode,
                                                must_emulate_scaled_formats);
             input.translation = &translation;
         }
-        if (covered.contains(signature)) {
+        if (const auto found = covered.find(signature); found != covered.end()) {
+            if (select) select_learned(found->second);
             ++covered_count;
             return;
         }
-        if (attempts >= MAX_ATTEMPTS) {
+        if (!allow_translation) {
             ++unattempted;
             return;
         }
+        if (background && !background_attempted.insert(signature).second) {
+            ++covered_count;
+            return;
+        }
         ++attempts;
+        attempted_recipe = true;
         TranslateOutput translated;
         if (!Translate(input, translated) || !DiskEnabled()) {
             ++rejected;
             return;
         }
+        if (continuing && (continuation_stop.stop_requested() || ObservedRecipeDemandBusy())) {
+            background_attempted.erase(signature);
+            deferred_for_demand = true;
+            return;
+        }
         u32 flags = 0;
         bool uses_push_constants = false;
+        DiskShaders background_shaders;
         for (const auto& artifact : translated.stages) {
             if (!artifact.record) {
                 continue;
@@ -448,7 +580,9 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
                 continue;
             }
             const auto& record = *artifact.record;
-            if (!shaders.contains(record.id)) {
+            if (background) {
+                background_shaders.emplace(record.id, artifact);
+            } else if (!shaders.contains(record.id)) {
                 shaders.emplace(record.id, ShaderInputs{
                     contents.shaders.size(), ProgramInputId(record.stage, record.program_hash,
                                                            record.queries)});
@@ -464,25 +598,66 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
         using Shader::Backend::SPIRV::RescalingLayout;
         constexpr u32 GRAPHICS_PUSH_BYTES = sizeof(RescalingLayout) + sizeof(RenderAreaLayout);
         constexpr u32 COMPUTE_PUSH_BYTES = GRAPHICS_PUSH_BYTES - sizeof(RescalingLayout::down_factor);
+        CoveredRecipe recipe;
         if (is_compute) {
             compute_record.compute_layout = translated.compute_layout;
             compute_record.push_constant_size = uses_push_constants ? COMPUTE_PUSH_BYTES : 0;
-            contents.compute.push_back(compute_record);
+            if (background) {
+                const u64 loaded = stat_loaded.load(std::memory_order_relaxed);
+                PreloadCompute(compute_record, background_shaders, nullptr, true, true);
+                derived += stat_loaded.load(std::memory_order_relaxed) != loaded;
+                return;
+            }
+            recipe = {SignatureOf(Disk::EncodeComputePipeline(compute_record)),
+                      Disk::RecordType::ComputePipeline};
+            if (recipe_ids.insert(recipe.id).second) {
+                contents.compute.push_back(compute_record);
+                ++derived;
+            } else {
+                ++covered_count;
+            }
         } else {
             graphics_record.push_constant_size = uses_push_constants ? GRAPHICS_PUSH_BYTES : 0;
             if ((flags & Disk::SHADER_STORES_VIEWPORT_INDEX) != 0 && device.SupportsMultiViewport()) {
                 graphics_record.viewport_count =
                     std::min<u32>(MAX_VIEWPORTS, device.GetMaxViewports());
             }
-            contents.graphics.push_back(graphics_record);
+            if (background) {
+                const u64 loaded = stat_loaded.load(std::memory_order_relaxed);
+                PreloadGraphics(graphics_record, background_shaders, nullptr, true, true);
+                derived += stat_loaded.load(std::memory_order_relaxed) != loaded;
+                return;
+            }
+            recipe = {SignatureOf(Disk::EncodeGraphicsPipeline(graphics_record)),
+                      Disk::RecordType::GraphicsPipeline};
+            if (recipe_ids.insert(recipe.id).second) {
+                contents.graphics.push_back(graphics_record);
+                ++derived;
+            } else {
+                ++covered_count;
+            }
         }
-        covered.insert(signature);
-        ++derived;
+        covered.try_emplace(signature, recipe);
+        if (select) select_learned(recipe);
     };
     const auto load = [&](const std::filesystem::path& path, Discovery::Source source, bool read,
                           bool write) {
         std::vector<Discovery::Inputs> records;
-        const auto result = Discovery::Load(path, options.title_id, build, records, source);
+        Discovery::ReadSnapshot snapshot = observed.snapshot;
+        const auto result = Discovery::Load(path, options.title_id, build, records, source,
+                                            source == Discovery::Source::Observed ? &snapshot
+                                                                                  : nullptr);
+        if (source == Discovery::Source::Observed) {
+            snapshot.limit = result.valid_bytes;
+            if (background &&
+                (snapshot.limit != observed.snapshot.limit ||
+                 snapshot.fingerprint != observed.snapshot.fingerprint ||
+                 records.size() != observed.records)) {
+                return;
+            }
+            observed.snapshot = snapshot;
+            observed.records = records.size();
+        }
         if (result.status == Disk::LoadStatus::Rejected || result.HasBadTail()) {
             LOG_WARNING(Render_Vulkan, "[nvn] portable discovery {}: {}",
                         path.string(), result.reason);
@@ -509,50 +684,156 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
         if (!read || !derive) {
             return;
         }
-        const size_t previous_attempts = attempts;
-        const size_t previous_derived = derived;
-        const size_t previous_covered = covered_count;
-        const size_t previous_unknown = unknown_queries;
-        const size_t previous_rejected = rejected;
-        const size_t previous_unattempted = unattempted;
-        const auto previous_preparation = preparation;
-        for (const auto& observation : records) {
+        size_t previous_attempts = attempts;
+        size_t previous_derived = derived;
+        size_t previous_covered = covered_count;
+        size_t previous_unknown = unknown_queries;
+        size_t previous_rejected = rejected;
+        size_t previous_unattempted = unattempted;
+        auto previous_preparation = preparation;
+        const auto report = [&](std::string_view label) {
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] portable discovery source={}: records={} derived={} covered={} "
+                     "unknown_query={} rejected={} unattempted={} attempts={} preparation_ms={}",
+                     label, records.size(), derived - previous_derived, covered_count - previous_covered,
+                     unknown_queries - previous_unknown, rejected - previous_rejected,
+                     unattempted - previous_unattempted, attempts - previous_attempts,
+                     std::chrono::duration_cast<std::chrono::milliseconds>(
+                         preparation - previous_preparation).count());
+        };
+        size_t oldest = background ? observed.startup_prefix : 0;
+        size_t newest = records.size();
+        const size_t count = newest - oldest;
+        const auto pressure_update = [&](bool was_high) {
+            const u64 budget = device.GetDeviceMemoryBudget();
+            return budget != 0 && device.GetDeviceMemoryUsage() >=
+                                      budget - (was_high ? budget / 20 * 3 : budget / 8);
+        };
+        using Continuation = ObservedRecipeContinuation;
+        using Clock = Continuation::Clock;
+        std::optional<Continuation> continuation;
+        std::mutex pause_mutex;
+        std::condition_variable_any pause;
+        size_t continuation_visited = 0;
+        size_t demand_pauses = 0;
+        size_t memory_pauses = 0;
+        size_t deferred = 0;
+        bool memory_high = false;
+        auto next_memory_check = Clock::time_point::min();
+        size_t i = 0;
+        for (; i < count;) {
             if (stop.stop_requested() || !DiskEnabled()) {
                 break;
             }
-            if (preparation >= PREPARATION_BUDGET || attempts >= MAX_ATTEMPTS) {
+            if (background) {
+                const auto now = Clock::now();
+                if (!continuing &&
+                    (attempts >= BACKGROUND_ATTEMPTS || now >= background_deadline ||
+                     (i % 32 == 0 && pressure_update(false)))) {
+                    unattempted += count - i;
+                    report("observed-background");
+                    unattempted -= count - i;
+                    previous_attempts = attempts;
+                    previous_derived = derived;
+                    previous_covered = covered_count;
+                    previous_unknown = unknown_queries;
+                    previous_rejected = rejected;
+                    previous_unattempted = unattempted;
+                    previous_preparation = preparation;
+                    continuation.emplace(now);
+                    continuing = true;
+                    FinishLoader();
+                }
+                if (continuation) {
+                    if (now >= next_memory_check) {
+                        memory_high = pressure_update(memory_high);
+                        next_memory_check = now + std::chrono::milliseconds{250};
+                    }
+                    const bool busy = ObservedRecipeDemandBusy();
+                    const auto decision = continuation->Check(now, busy || memory_high,
+                                                              continuation_stop);
+                    if (decision == Continuation::Decision::Stop) {
+                        break;
+                    }
+                    if (decision == Continuation::Decision::Yield) {
+                        demand_pauses += busy;
+                        memory_pauses += memory_high;
+                        std::unique_lock lock{pause_mutex};
+                        pause.wait_for(lock, continuation_stop, Continuation::PRESSURE_POLL,
+                                       [] { return false; });
+                        continue;
+                    }
+                }
+            } else if (preparation - previous_preparation >= PREPARATION_BUDGET) {
                 ++unattempted;
+                ++i;
                 continue;
             }
-            const auto start = std::chrono::steady_clock::now();
+            // Prefer recent work but leave every fourth position to older observations.
+            const bool from_oldest = !background || i % 4 == 3;
+            const auto& observation = records[from_oldest ? oldest : newest - 1];
+            const bool allow_translation = background ||
+                                           attempts - previous_attempts < STARTUP_ATTEMPTS;
+            if (!background && allow_translation && source == Discovery::Source::Observed) {
+                observed.startup_prefix = oldest + 1;
+            }
+            std::unique_lock active_lock{observed_continuation_mutex, std::defer_lock};
+            if (continuing) {
+                active_lock.lock();
+                if (continuation_stop.stop_requested() || stop.stop_requested() || !DiskEnabled()) {
+                    break;
+                }
+                if (ObservedRecipeDemandBusy()) {
+                    continue;
+                }
+            }
+            const auto start = Clock::now();
+            deferred_for_demand = false;
+            attempted_recipe = false;
             try {
-                derive_record(observation);
+                derive_record(observation,
+                              !background && options.automatic_course &&
+                                  source == Discovery::Source::Observed,
+                              allow_translation);
             } catch (const UncapturedTextureQuery&) {
                 ++unknown_queries;
             } catch (const std::exception&) {
                 ++rejected;
             }
-            preparation += std::chrono::steady_clock::now() - start;
+            const auto end = Clock::now();
+            preparation += end - start;
+            if (continuation) {
+                continuation->Complete(start, end, !deferred_for_demand, attempted_recipe);
+                deferred += deferred_for_demand;
+                continuation_visited += !deferred_for_demand;
+            }
+            if (!deferred_for_demand) {
+                oldest += from_oldest;
+                newest -= !from_oldest;
+                ++i;
+            }
         }
-        LOG_INFO(Render_Vulkan,
-                 "[nvn] portable discovery source={}: records={} derived={} covered={} "
-                 "unknown_query={} rejected={} unattempted={} attempts={} preparation_ms={}",
-                 source == Discovery::Source::Observed ? "observed" : "archive",
-                 records.size(), derived - previous_derived, covered_count - previous_covered,
-                 unknown_queries - previous_unknown, rejected - previous_rejected,
-                 unattempted - previous_unattempted, attempts - previous_attempts,
-                 std::chrono::duration_cast<std::chrono::milliseconds>(preparation -
-                                                                      previous_preparation)
-                     .count());
+        if (background) {
+            unattempted += count - i;
+        }
+        report(continuing ? "observed-continuation"
+                          : background ? "observed-background"
+                          : source == Discovery::Source::Observed ? "observed" : "archive");
+        if (continuing) {
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] observed continuation: visited={} demand_pause_polls={} "
+                     "memory_pause_polls={} deferred={}",
+                     continuation_visited, demand_pauses, memory_pauses, deferred);
+        }
     };
-    if (!options.archive_candidates.empty() && !stop.stop_requested()) {
-        load(options.archive_candidates, Discovery::Source::ArchiveCandidate, true, false);
-    }
     if ((options.read_portable_discovery || options.record_portable_discovery) &&
         !stop.stop_requested()) {
         load(options.directory / Discovery::FileName(options.title_id, build),
              Discovery::Source::Observed,
              options.read_portable_discovery, can_record && options.record_portable_discovery);
+    }
+    if (!background && !options.archive_candidates.empty() && !stop.stop_requested()) {
+        load(options.archive_candidates, Discovery::Source::ArchiveCandidate, true, false);
     }
 } catch (const std::exception& e) {
     LOG_WARNING(Render_Vulkan, "[nvn] portable discovery preparation failed: {}", e.what());
@@ -668,7 +949,7 @@ void PipelineCache::Impl::NotePreloadStep() {
 
 void PipelineCache::Impl::PreloadGraphics(
     const Disk::GraphicsPipelineRecord& record, const DiskShaders& shaders,
-    CoursePipeline* selected, bool persist_derived) {
+    CoursePipeline* selected, bool persist_derived, bool background) {
     GraphicsKey key;
     std::array<StageArtifact, GRAPHICS_STAGE_COUNT> artifacts;
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
@@ -694,20 +975,55 @@ void PipelineCache::Impl::PreloadGraphics(
     key.Finalize();
 
     std::shared_ptr<PendingKey> pk;
+    if (background) {
+        std::vector<TextureQuery> queries;
+        for (u32 stage : PIPELINE_ORDER) {
+            const auto& artifact = artifacts[stage];
+            if (artifact.record) {
+                queries.insert(queries.end(), artifact.record->queries.begin(),
+                               artifact.record->queries.end());
+            }
+        }
+        pk = std::make_shared<PendingKey>();
+        pk->observed_queries = std::make_unique<const std::vector<TextureQuery>>(std::move(queries));
+    }
     if (!selected) {
         std::scoped_lock lock{pipeline_mutex};
+        if (background && (pending_graphics.contains(key) || failed_graphics.contains(key))) {
+            return;
+        }
+        if (background) {
+            const auto existing = graphics.find(key);
+            if (existing != graphics.end() &&
+                HasObservedVariant(existing->second, *pk->observed_queries)) {
+                return;
+            }
+        }
         auto& slot = pending_graphics[key];
         if (!slot) {
-            slot = std::make_shared<PendingKey>();
+            slot = pk ? pk : std::make_shared<PendingKey>();
         }
         pk = slot;
         ++pk->outstanding;
     }
-    workers->QueueWork([this, key, pk, artifacts = std::move(artifacts), record, selected,
-                        persist_derived] {
+    auto build_pipeline = [this, key, pk, artifacts = std::move(artifacts), record, selected,
+                           persist_derived, background] {
+        SCOPE_EXIT {
+            if (background && pk->outstanding.load() != 0) {
+                {
+                    std::scoped_lock lock{pipeline_mutex};
+                    --pk->outstanding;
+                    pending_graphics.erase(key);
+                }
+                {
+                    std::scoped_lock lock{pk->mutex};
+                }
+                pk->cv.notify_all();
+            }
+        };
         std::shared_ptr<GraphicsPipeline> pipeline;
         std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
-        bool build = !stopping.load();
+        bool build = !stopping.load() && (!background || DiskEnabled());
         if (selected) {
             std::scoped_lock lock{loader_mutex};
             build = CanBuildCoursePipeline();
@@ -718,9 +1034,7 @@ void PipelineCache::Impl::PreloadGraphics(
                     stages[stage] = &artifacts[stage];
                 }
             }
-            pipeline = AssembleGraphics(record.state, record.targets, stages, {}, nullptr, nullptr,
-                                        selected ? GraphicsPreload::Course
-                                                 : GraphicsPreload::Startup);
+            pipeline = AssembleGraphics(record.state, record.targets, stages);
         }
         std::unique_lock course_lock{loader_mutex, std::defer_lock};
         std::unique_lock pipeline_lock{pipeline_mutex, std::defer_lock};
@@ -733,17 +1047,21 @@ void PipelineCache::Impl::PreloadGraphics(
         } else {
             pipeline_lock.lock();
         }
-        const bool ready = pipeline && pipeline->Handle() != VK_NULL_HANDLE;
+        bool ready = pipeline && pipeline->Handle() != VK_NULL_HANDLE &&
+                     (!background || DiskEnabled());
         if (ready) {
             auto& variants = graphics[key];
-            if (pipeline->log) {
-                pipeline->log->from_disk = true;
-                pipeline->log->variant = static_cast<u32>(variants.size());
+            ready = !background || !HasObservedVariant(variants, *pk->observed_queries);
+            if (ready) {
+                if (pipeline->log) {
+                    pipeline->log->from_disk = true;
+                    pipeline->log->variant = static_cast<u32>(variants.size());
+                }
+                if (options.prepare_graphics_batches || options.prefetch_graphics) {
+                    RememberGraphicsQueryHints(stages);
+                }
+                variants.push_back(pipeline);
             }
-            if (options.prepare_graphics_batches || options.prefetch_graphics) {
-                RememberGraphicsQueryHints(stages);
-            }
-            variants.push_back(pipeline);
         }
         if (pk && --pk->outstanding == 0) {
             pending_graphics.erase(key);
@@ -760,7 +1078,9 @@ void PipelineCache::Impl::PreloadGraphics(
                 std::scoped_lock lock{pk->mutex};
             }
             pk->cv.notify_all();
-            NotePreloadStep();
+            if (!background) {
+                NotePreloadStep();
+            }
         }
         if (ready && persist_derived && DiskEnabled()) {
             for (const auto* stage : stages) {
@@ -770,12 +1090,18 @@ void PipelineCache::Impl::PreloadGraphics(
             }
             PostGraphicsRecord(record);
         }
-    });
+    };
+    if (background) {
+        // Never publish a queue of speculative keys. Demand can join this one active build.
+        build_pipeline();
+    } else {
+        workers->QueueWork(std::move(build_pipeline));
+    }
 }
 
 void PipelineCache::Impl::PreloadCompute(
     const Disk::ComputePipelineRecord& record, const DiskShaders& shaders,
-    CoursePipeline* selected, bool persist_derived) {
+    CoursePipeline* selected, bool persist_derived, bool background) {
     const auto it = shaders.find(record.shader);
     if (it == shaders.end() || it->second.record->stage != STAGE_COMPUTE) {
         NoteRow("disk cache: compute pipeline record refers to a missing shader record");
@@ -793,18 +1119,47 @@ void PipelineCache::Impl::PreloadCompute(
     key.local_memory_size = record.local_memory_size;
     key.shared_memory_size = record.shared_memory_size;
     std::shared_ptr<PendingKey> pk;
+    if (background) {
+        pk = std::make_shared<PendingKey>();
+        pk->observed_queries =
+            std::make_unique<const std::vector<TextureQuery>>(it->second.record->queries);
+    }
     if (!selected) {
         std::scoped_lock lock{pipeline_mutex};
+        if (background && (pending_compute.contains(key) || failed_compute.contains(key))) {
+            return;
+        }
+        if (background) {
+            const auto existing = compute.find(key);
+            if (existing != compute.end() &&
+                HasObservedVariant(existing->second, *pk->observed_queries)) {
+                return;
+            }
+        }
         auto& slot = pending_compute[key];
         if (!slot) {
-            slot = std::make_shared<PendingKey>();
+            slot = pk ? pk : std::make_shared<PendingKey>();
         }
         pk = slot;
         ++pk->outstanding;
     }
-    workers->QueueWork([this, key, pk, artifact = it->second, record, selected, persist_derived] {
+    auto build_pipeline = [this, key, pk, artifact = it->second, record, selected,
+                           persist_derived, background] {
+        SCOPE_EXIT {
+            if (background && pk->outstanding.load() != 0) {
+                {
+                    std::scoped_lock lock{pipeline_mutex};
+                    --pk->outstanding;
+                    pending_compute.erase(key);
+                }
+                {
+                    std::scoped_lock lock{pk->mutex};
+                }
+                pk->cv.notify_all();
+            }
+        };
         std::shared_ptr<ComputePipeline> pipeline;
-        bool build = !stopping.load();
+        bool build = !stopping.load() && (!background || DiskEnabled());
         if (selected) {
             std::scoped_lock lock{loader_mutex};
             build = CanBuildCoursePipeline();
@@ -823,14 +1178,17 @@ void PipelineCache::Impl::PreloadCompute(
         } else {
             pipeline_lock.lock();
         }
-        const bool ready = pipeline && pipeline->pipeline;
+        bool ready = pipeline && pipeline->pipeline && (!background || DiskEnabled());
         if (ready) {
             auto& variants = compute[key];
-            if (pipeline->log) {
-                pipeline->log->from_disk = true;
-                pipeline->log->variant = static_cast<u32>(variants.size());
+            ready = !background || !HasObservedVariant(variants, *pk->observed_queries);
+            if (ready) {
+                if (pipeline->log) {
+                    pipeline->log->from_disk = true;
+                    pipeline->log->variant = static_cast<u32>(variants.size());
+                }
+                variants.push_back(pipeline);
             }
-            variants.push_back(pipeline);
         }
         if (pk && --pk->outstanding == 0) {
             pending_compute.erase(key);
@@ -847,13 +1205,20 @@ void PipelineCache::Impl::PreloadCompute(
                 std::scoped_lock lock{pk->mutex};
             }
             pk->cv.notify_all();
-            NotePreloadStep();
+            if (!background) {
+                NotePreloadStep();
+            }
         }
         if (ready && persist_derived && DiskEnabled()) {
             PostShader(artifact);
             PostComputeRecord(record);
         }
-    });
+    };
+    if (background) {
+        build_pipeline();
+    } else {
+        workers->QueueWork(std::move(build_pipeline));
+    }
 }
 
 bool PipelineCache::Impl::CanBuildCoursePipeline() const {
@@ -882,63 +1247,70 @@ void PipelineCache::Impl::RunCourseManifest(const Disk::Contents& contents,
                     "using demand compilation",
                     options.course_manifest.string());
     };
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(options.course_manifest, error)) {
-        reject();
-        return;
-    }
-    std::ifstream file(options.course_manifest, std::ios::binary | std::ios::ate);
-    const auto size = file.tellg();
-    if (size <= 0 || size > MAX_BYTES) {
-        reject();
-        return;
-    }
-    std::string source(static_cast<size_t>(size), '\0');
-    file.seekg(0);
-    if (!file.read(source.data(), static_cast<std::streamsize>(source.size()))) {
-        reject();
-        return;
-    }
-
-    std::istringstream lines{std::move(source)};
-    std::string line;
-    std::getline(lines, line);
-    std::istringstream header{line};
-    std::string magic, version, title, build, course, extra;
-    size_t resident_limit{};
-    if (!(header >> magic >> version >> title >> build >> course >> resident_limit) ||
-        header >> extra || magic != "NVNCOURSE" || version != "1" ||
-        title != fmt::format("{:016x}", options.title_id) ||
-        build != BuildIdString(options.game_build_id) || course.size() > 80 ||
-        course.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
-        resident_limit == 0 || resident_limit > MAX_ENTRIES) {
-        reject();
-        return;
-    }
-
+    std::string course = "observed";
+    size_t resident_limit = MAX_LEARNED_RECIPES;
     std::unordered_map<Disk::ContentId, size_t, Disk::ContentIdHash> selection;
-    for (; std::getline(lines, line);) {
-        std::istringstream row{line};
-        std::string priority, group, type, raw_id;
-        if (!(row >> priority) || priority.starts_with('#')) {
-            continue;
+    if (options.automatic_course) {
+        for (size_t i = 0; i < course_entries.size(); ++i) {
+            selection.emplace(course_entries[i].id, i);
         }
-        row >> group >> type >> raw_id;
-        const auto id = ReadRecipeId(raw_id);
-        const bool graphics_record = type == "graphics";
-        const bool known_group = group == "common-ui" || group == "race-start" ||
-                                 group == "course" || group == "racer" || group == "item" ||
-                                 group == "effect";
-        if (row >> extra || !id || (priority != "required" && priority != "optional") ||
-            !known_group || (!graphics_record && type != "compute") ||
-            course_entries.size() == MAX_ENTRIES ||
-            !selection.emplace(*id, course_entries.size()).second) {
+    } else {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(options.course_manifest, error)) {
             reject();
             return;
         }
-        course_entries.push_back({*id, graphics_record ? Disk::RecordType::GraphicsPipeline
-                                                        : Disk::RecordType::ComputePipeline,
-                                  std::move(group), priority == "required"});
+        std::ifstream file(options.course_manifest, std::ios::binary | std::ios::ate);
+        const auto size = file.tellg();
+        if (size <= 0 || size > MAX_BYTES) {
+            reject();
+            return;
+        }
+        std::string source(static_cast<size_t>(size), '\0');
+        file.seekg(0);
+        if (!file.read(source.data(), static_cast<std::streamsize>(source.size()))) {
+            reject();
+            return;
+        }
+
+        std::istringstream lines{std::move(source)};
+        std::string line;
+        std::getline(lines, line);
+        std::istringstream header{line};
+        std::string magic, version, title, build, extra;
+        if (!(header >> magic >> version >> title >> build >> course >> resident_limit) ||
+            header >> extra || magic != "NVNCOURSE" || version != "1" ||
+            title != fmt::format("{:016x}", options.title_id) ||
+            build != BuildIdString(options.game_build_id) || course.size() > 80 ||
+            course.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
+            resident_limit == 0 || resident_limit > MAX_ENTRIES) {
+            reject();
+            return;
+        }
+
+        for (; std::getline(lines, line);) {
+            std::istringstream row{line};
+            std::string priority, group, type, raw_id;
+            if (!(row >> priority) || priority.starts_with('#')) {
+                continue;
+            }
+            row >> group >> type >> raw_id;
+            const auto id = ReadRecipeId(raw_id);
+            const bool graphics_record = type == "graphics";
+            const bool known_group = group == "common-ui" || group == "race-start" ||
+                                     group == "course" || group == "racer" || group == "item" ||
+                                     group == "effect";
+            if (row >> extra || !id || (priority != "required" && priority != "optional") ||
+                !known_group || (!graphics_record && type != "compute") ||
+                course_entries.size() == MAX_ENTRIES ||
+                !selection.emplace(*id, course_entries.size()).second) {
+                reject();
+                return;
+            }
+            course_entries.push_back({*id, graphics_record ? Disk::RecordType::GraphicsPipeline
+                                                            : Disk::RecordType::ComputePipeline,
+                                      std::move(group), priority == "required"});
+        }
     }
 
     using CourseRecord = std::variant<std::monostate, const Disk::GraphicsPipelineRecord*,
@@ -1059,20 +1431,21 @@ void PipelineCache::Impl::RunCourseManifest(const Disk::Contents& contents,
     workers->WaitForRequests(stop);
 }
 
+void PipelineCache::Impl::FinishLoader() {
+    {
+        std::scoped_lock lock{loader_mutex};
+        loader_queued = true;
+        loader_done = true;
+    }
+    loader_cv.notify_all();
+}
+
 void PipelineCache::Impl::RunLoader(std::stop_token stop) {
     Common::SetCurrentThreadName("NvnPipelineLoad");
     const auto mark_queued = [this] {
         {
             std::scoped_lock lock{loader_mutex};
             loader_queued = true;
-        }
-        loader_cv.notify_all();
-    };
-    const auto finish = [this, &mark_queued] {
-        mark_queued();
-        {
-            std::scoped_lock lock{loader_mutex};
-            loader_done = true;
         }
         loader_cv.notify_all();
     };
@@ -1117,7 +1490,15 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
         const size_t saved_graphics_count = contents.graphics.size();
         const size_t saved_compute_count = contents.compute.size();
         const size_t saved_shader_count = contents.shaders.size();
-        LoadDiscovery(contents, prepared, stop);
+        DiscoveryPreload observed;
+        LoadDiscovery(contents, prepared, stop, observed);
+        if (options.automatic_course && course_entries.empty()) {
+            {
+                std::scoped_lock lock{loader_mutex};
+                course_gate_closed = true;
+            }
+            loader_cv.notify_all();
+        }
         {
             std::scoped_lock lock{written_mutex};
             for (size_t i = 0; i < saved_shader_count; ++i) {
@@ -1160,27 +1541,33 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 LogRecipeId("cache", "compute", SignatureOf(Disk::EncodeComputePipeline(record)));
             }
         }
-        if (options.preload && workers && !stop.stop_requested() && !options.course_manifest.empty()) {
-            remember_saved_recipes();
+        if (options.preload && workers && !stop.stop_requested() &&
+            (!options.course_manifest.empty() || (options.automatic_course && !course_entries.empty()))) {
+            if (!options.automatic_course) {
+                remember_saved_recipes();
+            }
             RunCourseManifest(contents, shaders, saved_graphics_count, saved_compute_count, stop);
-        } else if (options.preload && workers && !stop.stop_requested()) {
+        }
+        if (options.course_manifest.empty() && options.preload && workers && !stop.stop_requested()) {
             const size_t total = contents.graphics.size() + contents.compute.size();
-            if (options.load_progress != nullptr && total != 0) {
+            if (!options.automatic_course && options.load_progress != nullptr && total != 0) {
                 preload_total = total;
                 preload_reporting = true;
                 options.load_progress->Report(VideoCore::LoadCallbackStage::Prepare, 0, 0);
                 options.load_progress->Report(VideoCore::LoadCallbackStage::Build, 0, total);
             }
-            const bool have_derived = contents.graphics.size() != saved_graphics_count ||
-                                      contents.compute.size() != saved_compute_count;
             std::unordered_set<Disk::ContentId, Disk::ContentIdHash> planned;
+            if (options.automatic_course) {
+                // The startup gate already handled these recipes. A draw can compile any
+                // that missed its deadline without waiting on a second preload attempt.
+                for (const auto& entry : course_entries) {
+                    planned.insert(entry.id);
+                }
+            }
             const auto claim = [&](Disk::ContentId id, bool saved) {
                 if (saved) {
                     std::scoped_lock lock{written_mutex};
-                    const bool fresh = written_pipelines.insert(id).second;
-                    if (!have_derived) {
-                        return fresh;
-                    }
+                    written_pipelines.insert(id);
                 }
                 return planned.insert(id).second;
             };
@@ -1246,6 +1633,21 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             }
             LogCounts();
         }
+        if (options.course_manifest.empty() && options.automatic_course &&
+            options.read_portable_discovery && options.preload && workers &&
+            observed.startup_prefix < observed.records && !stop.stop_requested()) {
+            // The initial recipes and parts have priority over later observations.
+            workers->WaitForRequests(stop);
+            if (!stop.stop_requested()) {
+                shaders.clear();
+                contents = {};
+                Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
+                Common::SetCurrentThreadToBackgroundWork();
+                Disk::Contents background_contents;
+                LoadDiscovery(background_contents, false, stop, observed, true);
+                LogCountsIfChanged();
+            }
+        }
     } catch (const std::exception& e) {
         LOG_ERROR(Render_Vulkan, "[nvn] pipeline cache load failed: {}", e.what());
         writer.SetState(DiskWriter::State::Disabled);
@@ -1253,7 +1655,7 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             options.load_progress->Report(VideoCore::LoadCallbackStage::Complete, 0, 0);
         }
     }
-    finish();
+    FinishLoader();
 }
 
 } // namespace Vulkan::Nvn

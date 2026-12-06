@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "common/replay_pilot.h"
+#include "common/scope_exit.h"
 #include "video_core/nvn/recorder_impl.h"
 #include "video_core/nvn/sealed_list_work.h"
 #include "video_core/textures/texture.h"
@@ -832,6 +833,12 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
     submission.queue = queue.index;
 
     Pending completion{seq, {}};
+    if (actions.empty() && submission.lists.size() == 1 &&
+        (!submission.external_sync_waits || submission.external_sync_waits->empty()) &&
+        IsEndOnlyList(submission.lists.front().Words())) {
+        completion.finish_marker = true;
+        completion.finish_predecessor = queue.last_seq.load();
+    }
     for (const Action& action : actions) {
         if (action.kind == Action::Kind::FenceSync) {
             if (SyncObject* sync = syncs.Get(action.a)) {
@@ -927,6 +934,7 @@ void Recorder::Impl::ApplyAction(const Action& action) {
 
 void Recorder::Impl::OnComplete(u64 seq) {
     Common::ReplayPilot::Clock::time_point visible{};
+    bool notify_queue_finish = false;
     {
         std::lock_guard lock{completion_mutex};
         while (!pending.empty() && pending.front().seq <= seq) {
@@ -941,8 +949,12 @@ void Recorder::Impl::OnComplete(u64 seq) {
                 visible = Common::ReplayPilot::Clock::now();
             }
         }
+        notify_queue_finish = native_queue_finish_waiters != 0;
     }
     completion_cv.notify_all();
+    if (notify_queue_finish) {
+        queue_finish_cv.notify_all();
+    }
     RunRetire();
     std::function<void(u64)> observer;
     {
@@ -958,6 +970,39 @@ void Recorder::Impl::OnComplete(u64 seq) {
     }
 }
 
+void Recorder::Impl::OnQueueFinish(u64 seq) {
+    bool notify_queue_finish;
+    {
+        std::lock_guard lock{completion_mutex};
+        const auto it = std::ranges::lower_bound(pending, seq, {}, &Pending::seq);
+        if (it == pending.end() || it->seq != seq || !it->finish_marker || it->finish_ready ||
+            completed_seq.load() < it->finish_predecessor) {
+            return;
+        }
+        it->finish_ready = true;
+        notify_queue_finish = native_queue_finish_waiters != 0;
+    }
+    if (notify_queue_finish) {
+        queue_finish_cv.notify_all();
+    }
+    std::function<void(u64)> observer;
+    {
+        std::lock_guard lock{observer_mutex};
+        observer = queue_finish_observer;
+    }
+    if (observer) {
+        observer(seq);
+    }
+}
+
+bool Recorder::Impl::QueueFinishReadyLocked(u64 seq) const {
+    if (completed_seq.load() >= seq) {
+        return true;
+    }
+    const auto it = std::ranges::lower_bound(pending, seq, {}, &Pending::seq);
+    return it != pending.end() && it->seq == seq && it->finish_ready;
+}
+
 // ---- Recorder -----------------------------------------------------------------------------------------
 
 Recorder::Recorder(GuestMemory& memory, Sink& sink, u64 replay_pilot_context)
@@ -969,6 +1014,7 @@ Recorder::Recorder(GuestMemory& memory, Sink& sink, u64 replay_pilot_context)
     sink.SetGuestMemory(&memory);
     Impl* state = impl.get();
     sink.SetCompletionCallback([state](u64 seq) { state->OnComplete(seq); });
+    sink.SetQueueFinishCallback([state](u64 seq) { state->OnQueueFinish(seq); });
 }
 
 void Recorder::SetCompletionObserver(std::function<void(u64)> observer) {
@@ -976,8 +1022,14 @@ void Recorder::SetCompletionObserver(std::function<void(u64)> observer) {
     impl->completion_observer = std::move(observer);
 }
 
+void Recorder::SetQueueFinishObserver(std::function<void(u64)> observer) {
+    std::lock_guard lock{impl->observer_mutex};
+    impl->queue_finish_observer = std::move(observer);
+}
+
 Recorder::~Recorder() {
     impl->sink.SetCompletionCallback({});
+    impl->sink.SetQueueFinishCallback({});
     FlushDestroys();
 }
 
@@ -1276,7 +1328,55 @@ u64 Recorder::QueueLastSeq(u64 queue_va) {
 
 bool Recorder::QueueFinish(u64 queue_va, std::chrono::nanoseconds timeout) {
     const QueueObject* queue = impl->Lookup(impl->queues, ObjectKind::Queue, queue_va, __func__);
-    return queue && WaitForSeq(queue->last_seq.load(), timeout);
+    if (!queue) {
+        return false;
+    }
+    const u64 seq = queue->last_seq.load();
+    if (!RequestQueueFinish(seq)) {
+        return WaitForSeq(seq, timeout);
+    }
+    std::unique_lock lock{impl->completion_mutex};
+    const auto ready = [&] { return impl->QueueFinishReadyLocked(seq); };
+    if (ready()) {
+        return true;
+    }
+    ++impl->native_queue_finish_waiters;
+    SCOPE_EXIT { --impl->native_queue_finish_waiters; };
+    if (timeout.count() < 0 || timeout >= std::chrono::hours{24 * 365}) {
+        impl->queue_finish_cv.wait(lock, ready);
+        return true;
+    }
+    return impl->queue_finish_cv.wait_for(lock, timeout, ready);
+}
+
+bool Recorder::RequestQueueFinish(u64 seq) {
+    if (impl->completed_seq.load() >= seq) {
+        return false;
+    }
+    u64 predecessor{};
+    {
+        std::lock_guard lock{impl->completion_mutex};
+        const auto it = std::ranges::lower_bound(impl->pending, seq, {}, &Impl::Pending::seq);
+        if (it == impl->pending.end() || it->seq != seq || !it->finish_marker) {
+            return false;
+        }
+        if (it->finish_ready) {
+            return true;
+        }
+        predecessor = it->finish_predecessor;
+    }
+    // QueueLastSeq is published before Submit reaches the sink. Serialize with that publication.
+    std::lock_guard lock{impl->sink_mutex};
+    impl->sink.RequestQueueFinish(seq, predecessor);
+    return true;
+}
+
+bool Recorder::QueueFinishReady(u64 seq) {
+    if (impl->completed_seq.load() >= seq) {
+        return true;
+    }
+    std::lock_guard lock{impl->completion_mutex};
+    return impl->QueueFinishReadyLocked(seq);
 }
 
 u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {

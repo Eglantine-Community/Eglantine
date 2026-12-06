@@ -146,6 +146,7 @@ void DrawContext::OrderIndirectArguments(const BufferRef& args, u64 args_size,
 
 void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
     const bool counted = p.count_address != 0;
+    const auto kind = counted ? DrawKind::IndirectCount : DrawKind::Indirect;
     QuadIndirectGpu* const quads = p.mode == 7 ? impl.QuadIndirect() : nullptr;
     const IndirectCall call{
         .op = "DrawIndirect",
@@ -220,7 +221,7 @@ void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
         }
         PreparedDraw prepared;
         HostIndex host_index;
-        if (PrepareDraw(p.mode, 0, nullptr, prepared, host_index)) {
+        if (PrepareDraw(kind, p.mode, 0, nullptr, prepared, host_index)) {
             vk::CommandBuffer cmd = host->HostCmd();
             cmd.BindIndexBuffer(quads->IndexBuffer(), 0, VK_INDEX_TYPE_UINT32);
             bound_state.ForgetIndexBuffer();
@@ -243,7 +244,7 @@ void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
     }
     PreparedDraw prepared;
     HostIndex host_index;
-    if (PrepareDraw(p.mode, 0, nullptr, prepared, host_index)) {
+    if (PrepareDraw(kind, p.mode, 0, nullptr, prepared, host_index)) {
         vk::CommandBuffer cmd = host->HostCmd();
         if (counted) {
             cmd.DrawIndirectCount(args.buffer, args.offset, count.buffer, count.offset,
@@ -325,7 +326,8 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
     IndexRange range{p.index_address, index.range, p.index_type, true};
     PreparedDraw prepared;
     HostIndex host_index;
-    if (PrepareDraw(p.mode, 0, &range, prepared, host_index)) {
+    const auto kind = counted ? DrawKind::IndexedIndirectCount : DrawKind::IndexedIndirect;
+    if (PrepareDraw(kind, p.mode, 0, &range, prepared, host_index)) {
         vk::CommandBuffer cmd = host->HostCmd();
         if (counted) {
             cmd.DrawIndexedIndirectCount(args.buffer, args.offset, count.buffer, count.offset,
@@ -511,7 +513,8 @@ size_t DrawContext::TryMaterialDraws(std::span<const u64> records, u32 max_recor
         .slot = slot,
     };
     SetPassResourceRun(false);
-    if (!PrepareDraw(first->mode, 0, &index, prepared, host_index, &material)) {
+    if (!PrepareDraw(DrawKind::MaterialIndirect, first->mode, 0, &index, prepared, host_index,
+                     &material)) {
         return first_end;
     }
     const auto vkcmd = host->HostCmd();
@@ -741,7 +744,8 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
     mesh_indirect_dimensions = p.dims;
     PreparedDraw prepared;
     HostIndex host_index;
-    if (PrepareDraw(MESH_DRAW_MODE, 0, nullptr, prepared, host_index)) {
+    const auto kind = counted ? DrawKind::MeshIndirectCount : DrawKind::MeshIndirect;
+    if (PrepareDraw(kind, MESH_DRAW_MODE, 0, nullptr, prepared, host_index)) {
         vk::CommandBuffer cmd = host->HostCmd();
         if (counted) {
             cmd.DrawMeshTasksIndirectCountEXT(converted.buffer, converted.offset, count.buffer,

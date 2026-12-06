@@ -1,0 +1,38 @@
+{
+  "grid_reference_verified": true,
+  "dropped_records": 0,
+  "grid_idle": {
+    "start_seconds_from_launch": 308.933089,
+    "end_seconds_from_launch": 314.1689427,
+    "n": 187,
+    "fps": 35.86034195578316,
+    "p50_ms": 25.6389,
+    "p95_ms": 39.9532,
+    "p99_ms": 53.3955,
+    "over_50_ms": 3,
+    "max_ms": 75.4036
+  },
+  "a_hold": {
+    "start_seconds_from_launch": 314.1697235,
+    "end_seconds_from_launch": 324.1800762,
+    "n": 369,
+    "fps": 36.9265339302209,
+    "p50_ms": 24.9024,
+    "p95_ms": 41.3991,
+    "p99_ms": 47.0183,
+    "over_50_ms": 4,
+    "max_ms": 74.4283
+  },
+  "release_observation": {
+    "start_seconds_from_launch": 324.1800762,
+    "end_seconds_from_launch": 370.4004156,
+    "n": 1744,
+    "fps": 37.76383282808688,
+    "p50_ms": 23.3411,
+    "p95_ms": 41.6826,
+    "p99_ms": 64.8555,
+    "over_50_ms": 45,
+    "max_ms": 263.8087
+  },
+  "note": "Host presents strictly within phase boundaries; grid verified after the starting countdown and trajectory is not validated across launches."
+}

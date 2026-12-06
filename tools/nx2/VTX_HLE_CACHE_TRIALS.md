@@ -35,8 +35,9 @@ proves the settings accepted a seed. Before using a run in an A/B, verify in the
   directory is the trial's `nvn-cache` directory.
 - The portable seed's key matches this title, host profile, and binary. The driver seed is from
   the same device and compatible driver. Copy seeds from a completed run, not an active writer.
-- The opaque driver-file setting is on for that arm. This branch intentionally disables the
-  file for Mario Kart World on NVIDIA, so those runs cannot exercise the driver-file arm.
+- The opaque driver-file setting is on for that arm. Mario Kart World on NVIDIA starts with an
+  empty driver cache for warm-start rendering compatibility. Use another configuration for the
+  driver-file arm.
 - Match title version, route, settings and driver. If using the optional
   `--disable-mesa-disk-cache`, use it in both arms. That switch is documented for
   [Mesa's own disk shader cache](https://docs.mesa3d.org/envvars.html#envvar-MESA_SHADER_CACHE_DISABLE)

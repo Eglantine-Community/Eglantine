@@ -9,9 +9,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <string_view>
 #include <vector>
 
 #include "common/frame_stats.h"
+#include "common/fs/fs_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -19,6 +22,7 @@
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
 #endif
+#include "video_core/renderer_vulkan/present/present_timing_capture.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
@@ -36,6 +40,10 @@ constexpr u32 MAX_PRESENT_ATTEMPTS = 3;
 #ifdef HAS_LSFG
 static_assert(MAX_FRAMES_IN_FLIGHT <= LSFG_MAX_TARGETS);
 #endif
+
+bool PresentAccepted(VkResult result) {
+    return result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
+}
 
 bool CanStoreToFrame(const vk::PhysicalDevice& physical_device, VkFormat format) {
 #ifdef HAS_LSFG
@@ -170,12 +178,41 @@ PresentManager::PresentManager(const vk::Instance& instance_,
         free_queue.push_back(&frame);
     }
 
+    if (const char* path = std::getenv("EDEN_VK_PRESENT_TIMING");
+        path && *path && std::string_view{path} != "0") {
+        try {
+            auto capture = std::make_unique<PresentTimingCapture>(Common::FS::ToU8String(path));
+            if (capture->IsOpen()) {
+                present_timing = std::move(capture);
+                LOG_INFO(Render_Vulkan, "Host present timing capture: {}", path);
+            } else {
+                LOG_WARNING(Render_Vulkan, "Could not open host present timing capture: {}", path);
+            }
+        } catch (const std::exception& error) {
+            LOG_WARNING(Render_Vulkan, "Could not start host present timing capture: {}",
+                        error.what());
+        }
+    }
+
     if (Settings::values.async_presentation.GetValue()) {
         EnablePresentThread();
     }
 }
 
-PresentManager::~PresentManager() = default;
+PresentManager::~PresentManager() {
+    if (present_timing) {
+        if (present_thread.joinable()) {
+            present_thread.request_stop();
+            present_thread.join();
+        }
+        const auto status = present_timing->Finish();
+        LOG_INFO(Render_Vulkan,
+                 "Host present timing capture finished: {} presents, {} records dropped, "
+                 "{} intervals over 50 ms ({} real-to-real), write_failed={}",
+                 status.presents, status.dropped, status.over_50, status.real_over_50,
+                 status.write_failed);
+    }
+}
 
 void PresentManager::EnablePresentThread() {
     if (!use_present_thread) {
@@ -228,7 +265,10 @@ void PresentManager::Present(Frame* frame) {
         });
     } else {
         scheduler.WaitWorker();
-        CopyToSwapchain(frame);
+        const VkResult result = CopyToSwapchain(frame);
+        if (present_timing && PresentAccepted(result)) {
+            present_timing->Record(PresentTimingCapture::Clock::now(), frame->is_generated);
+        }
         free_queue.push_back(frame);
     }
 }
@@ -240,7 +280,10 @@ void PresentManager::PresentSubmitted(Frame* frame) {
         present_queue.push_back(frame);
         frame_cv.notify_one();
     } else {
-        CopyToSwapchain(frame);
+        const VkResult result = CopyToSwapchain(frame);
+        if (present_timing && PresentAccepted(result)) {
+            present_timing->Record(PresentTimingCapture::Clock::now(), frame->is_generated);
+        }
         std::scoped_lock lock{free_mutex};
         free_queue.push_back(frame);
         free_cv.notify_one();
@@ -500,9 +543,12 @@ void PresentManager::PresentThread(std::stop_token token) {
             // before the queue lock goes out of scope. This way the swapchain
             // lock in WaitPresent is guaranteed to occur after here.
             void(std::exchange(lock, std::unique_lock{swapchain_mutex}));
-            CopyToSwapchain(frame);
+            const VkResult result = CopyToSwapchain(frame);
 
             const auto done_now = Clock::now();
+            if (present_timing && PresentAccepted(result)) {
+                present_timing->Record(done_now, frame->is_generated);
+            }
             if (frame->is_generated && frame->generation_index == 0) {
                 last_generated_present = done_now;
                 pending_generation_count = std::max<u32>(1u, frame->generation_count);
@@ -593,7 +639,7 @@ void PresentManager::DiscardFrame(Frame* frame) {
     void(device.GetGraphicsQueue().Submit(submit_info, *frame->present_done));
 }
 
-void PresentManager::CopyToSwapchain(Frame* frame) {
+VkResult PresentManager::CopyToSwapchain(Frame* frame) {
     bool requires_recreation = false;
 
     for (u32 attempt = 0; attempt < MAX_PRESENT_ATTEMPTS; ++attempt) {
@@ -618,9 +664,10 @@ void PresentManager::CopyToSwapchain(Frame* frame) {
     }
 
     DiscardFrame(frame);
+    return VK_ERROR_SURFACE_LOST_KHR;
 }
 
-void PresentManager::CopyToSwapchainImpl(Frame* frame) {
+VkResult PresentManager::CopyToSwapchainImpl(Frame* frame) {
 
     // If the size of the incoming frames has changed, recreate the swapchain
     // to account for that.
@@ -800,7 +847,7 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
     }
 
     // Present
-    swapchain.Present(render_semaphore);
+    return swapchain.Present(render_semaphore);
 }
 
 } // namespace Vulkan

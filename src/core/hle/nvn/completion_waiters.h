@@ -13,8 +13,8 @@ namespace Core::NvnHle::Hle {
 template <typename Thread>
 class CompletionWaiters {
 public:
-    void Add(Thread* thread, u64 target) {
-        waiters.push_back({thread, target});
+    void Add(Thread* thread, u64 target, bool queue_finish = false) {
+        waiters.push_back({thread, target, queue_finish});
     }
 
     void Remove(Thread* thread) {
@@ -31,6 +31,16 @@ public:
         });
     }
 
+    void WakeQueueFinish(u64 target, auto&& wake) {
+        std::erase_if(waiters, [&](const Entry& entry) {
+            if (!entry.queue_finish || entry.target != target) {
+                return false;
+            }
+            wake(entry.thread);
+            return true;
+        });
+    }
+
     void Clear() {
         waiters.clear();
     }
@@ -39,6 +49,7 @@ private:
     struct Entry {
         Thread* thread{};
         u64 target{};
+        bool queue_finish{};
     };
     std::vector<Entry> waiters;
 };

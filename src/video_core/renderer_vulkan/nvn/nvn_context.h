@@ -124,6 +124,11 @@ struct ContextOptions {
     std::function<bool(u64)> reject_completion_wait{};
     /// Exercise the noncoherent allocation-ownership rule on a coherent test device.
     bool force_seal_upload_chunks{false};
+    /// Bulk sparse uploads may fill a second staging chunk while the first is in use.
+    bool sparse_upload_overlap{true};
+    u64 sparse_upload_chunk_bytes{u64{32} << 20}; ///< Smaller chunks exercise reuse in tests.
+    /// Tests compare the GPU sparse decode against the CPU decode.
+    bool sparse_astc_gpu{true};
     /// Call Device::ReportLoss on a device loss (a log line, then a 15 s wait for the log and
     /// Nsight Aftermath to flush). Tests turn it off.
     bool report_device_loss{true};
@@ -275,6 +280,11 @@ struct ContextStats {
     u64 virtual_maps{};
     u64 virtual_unresolved{};
     u64 virtual_sparse_binds{};
+    u64 sparse_upload_overlap_chunks{};
+    u64 sparse_upload_slot_reuses{};
+    u64 sparse_upload_wait_ns{};
+    u64 sparse_astc_gpu_tiles{};
+    u64 sparse_astc_staging_bytes_saved{};
     u64 sparse_write_pool_checks{};
     u64 driver_bank_uploads{};
     u64 handle_bank_uploads{};
@@ -372,6 +382,8 @@ public:
     bool FlushTextureToGuest(u64 texture_serial) override;
     bool Wait(u64 seq, std::chrono::nanoseconds timeout) override;
     void SetCompletionCallback(std::function<void(u64 seq)> callback) override;
+    void RequestQueueFinish(u64 seq, u64 predecessor) override;
+    void SetQueueFinishCallback(std::function<void(u64 seq)> callback) override;
     void SetFailureCallback(std::function<void(std::string reason)> callback) override;
     void SetGuestMemory(VideoCommon::Nvn::GuestMemory* memory) override;
     void SetDeviceModes(u32 window_origin, u32 depth_mode) override;

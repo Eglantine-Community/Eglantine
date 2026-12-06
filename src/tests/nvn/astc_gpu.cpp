@@ -14,10 +14,12 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/common_types.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
+#include "video_core/textures/astc.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -99,27 +101,31 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
         SKIP("the device cannot run the GPU ASTC decoder");
     }
 
-    // ASTC 4x4 UNORM (NVN format 0x79), 2D array: 70x45 texels is 18x12 blocks, the next levels
-    // are not block multiples either, and the layout picks a block height per level.
-    constexpr s32 FORMAT = 0x79;
-    constexpr u32 WIDTH = 70;
-    constexpr u32 HEIGHT = 45;
+    const s32 format = GENERATE(0x79, 0x80, 0x8e);
+    const bool full_tile = format != 0x79;
+    const bool srgb = format == 0x8e;
+    const u32 width_base = full_tile ? 512 : 70;
+    const u32 height_base = full_tile ? 512 : 45;
+    constexpr std::array<u8, 16> interpolated{
+        0x23, 0xb0, 0x2f, 0x10, 0xcd, 0xe2, 0x95, 0x1d,
+        0x25, 0x78, 0x3b, 0x5f, 0xcb, 0x07, 0x64, 0x7a,
+    };
     constexpr u32 LEVELS = 4;
     constexpr u32 LAYERS = 3;
     Nvn::TextureLayoutDesc desc{
         .target = static_cast<s32>(Nvn::TexTarget::Dim2DArray),
-        .format = FORMAT,
+        .format = format,
         .flags = 0,
         .samples = 0,
-        .width = WIDTH,
-        .height = HEIGHT,
+        .width = width_base,
+        .height = height_base,
         .depth = LAYERS,
         .levels = LEVELS,
         .stride = 0,
         .pkg_block_h = 0,
     };
     const Nvn::TextureLayout layout = Nvn::ComputeTextureLayout(desc);
-    const Nvn::BlockInfo block = Nvn::FormatBlockInfo(FORMAT);
+    const Nvn::BlockInfo block = Nvn::FormatBlockInfo(format);
     REQUIRE(block.bytes == 16);
     REQUIRE(layout.layers == LAYERS);
 
@@ -137,8 +143,8 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
     std::vector<Expected> expected;
     std::vector<AstcGpuDecoder::Level> levels;
     for (u32 level = 0; level < LEVELS; ++level) {
-        const u32 width = (std::max)(WIDTH >> level, 1u);
-        const u32 height = (std::max)(HEIGHT >> level, 1u);
+        const u32 width = (std::max)(width_base >> level, 1u);
+        const u32 height = (std::max)(height_base >> level, 1u);
         const u32 columns = (width + block.width - 1) / block.width;
         const u32 rows = (height + block.height - 1) / block.height;
         u32 tile_h = 0;
@@ -154,7 +160,15 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
                                                    static_cast<u16>(random()),
                                                    static_cast<u16>(random()),
                                                    static_cast<u16>(random())};
-                    const auto encoded = VoidExtentBlock(color);
+                    auto encoded = VoidExtentBlock(color);
+                    if (full_tile) {
+                        const u32 mode = (row + column + layer) % 4;
+                        if (mode == 0) {
+                            encoded = interpolated;
+                        } else if (mode == 1) {
+                            encoded = {}; // padding or an unmapped part of a sparse tile
+                        }
+                    }
                     std::memcpy(&linear[(size_t{row} * columns + column) * 16], encoded.data(), 16);
                     for (u32 y = row * block.height; y < (std::min)((row + 1) * block.height, height);
                          ++y) {
@@ -167,6 +181,10 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
                         }
                     }
                 }
+            }
+            if (full_tile) {
+                Tegra::Texture::ASTC::Decompress(linear, width, height, 1, block.width, block.height,
+                                                texels.texels, srgb);
             }
             const u64 offset = u64{layer} * layout.layer_size + Nvn::TextureLevelOffset(desc, level);
             Tegra::Texture::SwizzleTexture(
@@ -185,6 +203,7 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
             .block_height = block.height,
             .tile_height = tile_h,
             .tile_depth = tile_d,
+            .srgb = srgb,
         });
     }
 
@@ -219,7 +238,7 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
             .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT,
             .imageType = VK_IMAGE_TYPE_2D,
             .format = VK_FORMAT_A8B8G8R8_SRGB_PACK32,
-            .extent = {WIDTH, HEIGHT, 1},
+            .extent = {width_base, height_base, 1},
             .mipLevels = LEVELS,
             .arrayLayers = LAYERS,
             .samples = VK_SAMPLE_COUNT_1_BIT,

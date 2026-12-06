@@ -768,22 +768,27 @@ TEST_CASE("nvn hle bridge: the sdk's name table is found when its blob starts af
 
 TEST_CASE("NVN completion wakes only eligible guest waiters", "[nvn][guest-wake]") {
     Core::NvnHle::Hle::CompletionWaiters<int> waiters;
-    int generic = 0, first = 1, later = 2, timed_out = 3, same = 4;
+    int generic = 0, first = 1, later = 2, timed_out = 3, same = 4, exact = 5, other = 6;
     waiters.Add(&generic, 0);
     waiters.Add(&first, 4);
     waiters.Add(&later, 6);
     waiters.Add(&timed_out, 5);
     waiters.Add(&same, 4);
+    waiters.Add(&exact, 4, true);
+    waiters.Add(&other, 8, true);
     std::vector<int> woken;
     const auto wake = [&](int* thread) { woken.push_back(*thread); };
+    waiters.WakeQueueFinish(4, wake);
+    waiters.WakeQueueFinish(4, wake);
+    CHECK(woken == std::vector{5});
     waiters.WakeThrough(3, wake);
-    CHECK(woken == std::vector{0});
+    CHECK(woken == std::vector{5, 0});
     waiters.Remove(&timed_out);
     waiters.WakeThrough(4, wake);
-    CHECK(woken == std::vector{0, 1, 4});
+    CHECK(woken == std::vector{5, 0, 1, 4});
     waiters.WakeThrough(4, wake);
     waiters.WakeThrough(5, wake);
-    CHECK(woken == std::vector{0, 1, 4});
+    CHECK(woken == std::vector{5, 0, 1, 4});
     waiters.WakeThrough(~u64{0}, wake);
-    CHECK(woken == std::vector{0, 1, 4, 2});
+    CHECK(woken == std::vector{5, 0, 1, 4, 2, 6});
 }

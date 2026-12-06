@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <thread>
 #include <utility>
@@ -107,6 +108,118 @@ TEST_CASE("PageTracker: armed pages trap the first write, then run free until co
         CHECK(sink.Cached(page));
     }
     CHECK(Collect(state, id).empty());
+}
+
+TEST_CASE("PageTracker: overlap queries keep owner order as registrations change",
+          "[core][page_tracker]") {
+    struct Range {
+        u64 begin;
+        u64 end;
+        u64 owner;
+    };
+    FakeSink sink;
+    PageTrackerState state{sink};
+    std::vector<Range> ranges;
+    std::vector<PageTrackerState::AccessHit> hits;
+    const auto add = [&](u64 begin, u64 end) {
+        const auto owner = state.Register(begin, end, false);
+        REQUIRE(owner != 0);
+        state.ArmAccess(owner, begin, end);
+        ranges.push_back({begin, end, owner});
+    };
+    const auto check = [&](u64 begin, u64 end) {
+        std::vector<Range> expected;
+        for (const auto& range : ranges) {
+            if (range.begin < end && range.end > begin) {
+                expected.push_back(range);
+            }
+        }
+        std::sort(expected.begin(), expected.end(), [](const Range& a, const Range& b) {
+            return std::pair{a.begin, a.owner} > std::pair{b.begin, b.owner};
+        });
+        hits.clear();
+        state.CollectAccessHits(begin, end, hits);
+        REQUIRE(hits.size() == expected.size());
+        for (size_t i = 0; i < hits.size(); ++i) {
+            CHECK(hits[i].owner == expected[i].owner);
+            CHECK(hits[i].page_begin == (std::max)(begin, expected[i].begin));
+            CHECK(hits[i].page_end == (std::min)(end, expected[i].end));
+        }
+    };
+
+    add(1, 2048);
+    for (u64 page = 32; page < 1024; page += 16) {
+        add(page, page + 1);
+    }
+    for (size_t i = 0; i < 20; ++i) {
+        add(256, 258);
+    }
+    check(255, 256);
+    check(256, 257);
+    check(258, 259);
+    check(2032, 2048);
+    check(2048, 2049);
+    state.Unregister(ranges.front().owner);
+    ranges.erase(ranges.begin());
+    check(2032, 2048);
+    check(256, 257);
+
+    std::mt19937 rng{20261206};
+    for (size_t step = 0; step < 256; ++step) {
+        if (step % 3 != 0) {
+            const u64 begin = (rng() % 160) * 8;
+            add(begin, begin + 1 + rng() % 24);
+        } else {
+            const size_t index = rng() % ranges.size();
+            state.Unregister(ranges[index].owner);
+            ranges.erase(ranges.begin() + index);
+        }
+        const u64 query = rng() % 1280;
+        check(query, query + 1 + rng() % 96);
+    }
+}
+
+TEST_CASE("PageTracker: shared write epoch follows armed owners through remaps and removal",
+          "[core][page_tracker][mirror-prefetch]") {
+    FakeSink sink;
+    PageTrackerState state{sink};
+    const u64 left = state.Register(100, 102, true);
+    const u64 right = state.Register(100, 103, true);
+    const u64 other = state.Register(200, 201, false);
+    auto group = std::make_shared<std::atomic<u64>>(0);
+    auto separate = std::make_shared<std::atomic<u64>>(0);
+    REQUIRE(state.WatchWriteEpoch(left, group));
+    REQUIRE(state.WatchWriteEpoch(right, group));
+    REQUIRE(state.WatchWriteEpoch(other, separate));
+    CHECK_FALSE(state.WatchWriteEpoch(left, separate));
+
+    state.OnWrite(100, 101);
+    CHECK(group->load() == 2);
+    CHECK(separate->load() == 0);
+    state.OnWrite(100, 101);
+    CHECK(group->load() == 2);
+    CHECK(Collect(state, left) == Runs{{100, 101}});
+    CHECK(Collect(state, right) == Runs{{100, 101}});
+    state.OnRemap(100, 101, false);
+    CHECK(group->load() == 4);
+    CHECK(state.WriteEpoch(left)->load() == 2);
+    CHECK(state.WriteEpoch(right)->load() == 2);
+
+    state.OnWrite(200, 201);
+    CHECK(separate->load() == 0);
+    state.Arm(other, 200, 201);
+    state.OnWrite(200, 201);
+    CHECK(separate->load() == 1);
+
+    state.Unregister(left);
+    state.OnRemap(101, 102, true);
+    CHECK(group->load() == 5);
+    const std::weak_ptr removed_group{group};
+    group.reset();
+    CHECK_FALSE(removed_group.expired());
+    state.Unregister(right);
+    CHECK(removed_group.expired());
+    CHECK_FALSE(state.WatchWriteEpoch(right, separate));
 }
 
 TEST_CASE("PageTracker: PeekDirty and CollectDirtyAndDisarm avoid Protection changes",

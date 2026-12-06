@@ -10,6 +10,9 @@
 add_executable(tests
     core/nx2_frame_interval.cpp
     video_core/upload_batch.cpp
+    video_core/present_timing.cpp
+    video_core/device_address_bindings.cpp
+    video_core/nvn_observed_recipe_continuation.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
     video_core/texture_swizzle.cpp

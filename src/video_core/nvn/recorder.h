@@ -170,6 +170,9 @@ public:
     [[nodiscard]] u64 QueueLastSeq(u64 queue_va);
     /// Blocks until everything submitted on the queue completed and its guest writes landed.
     bool QueueFinish(u64 queue_va, std::chrono::nanoseconds timeout);
+    [[nodiscard]] bool RequestQueueFinish(u64 seq);
+    [[nodiscard]] bool QueueFinishReady(u64 seq);
+    void SetQueueFinishObserver(std::function<void(u64 seq)> observer);
     /// Presents window texture `slot` on the queue. Returns the sequence number, 0 on failure.
     u64 QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot);
 

@@ -134,6 +134,9 @@ public:
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
         return memory.PageTracker().WriteEpoch(id);
     }
+    bool WatchWriteEpoch(u64 id, std::shared_ptr<std::atomic<u64>> epoch) override {
+        return memory.PageTracker().WatchWriteEpoch(id, std::move(epoch));
+    }
     bool SupportsAccessTraps() const override {
         return true;
     }
@@ -293,9 +296,9 @@ bool Call::WaitUntil(const std::function<bool()>& ready, std::chrono::nanosecond
 }
 
 bool Call::WaitForCompletion(u64 target, std::chrono::nanoseconds timeout,
-                             std::source_location where) {
+                             std::source_location where, u64 object) {
     return runtime.WaitUntil(system, [&] { return rec.CompletedSeq() >= target; }, timeout, where,
-                             target);
+                             target, object);
 }
 
 Runtime::Runtime() = default;
@@ -324,6 +327,7 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     replay_pilot_context = Common::ReplayPilot::FindContext(&target);
     recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate, replay_pilot_context);
     recorder->SetCompletionObserver([this](u64 seq) { WakeWaiters(seq); });
+    recorder->SetQueueFinishObserver([this](u64 seq) { WakeQueueFinish(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
 }
@@ -466,6 +470,7 @@ void Runtime::Shutdown() {
     Bridge::Instance().SetUnsupportedProvider({});
     if (recorder) {
         recorder->SetCompletionObserver({});
+        recorder->SetQueueFinishObserver({});
         recorder->FlushDestroys();
         const VideoCommon::Nvn::RecorderStats stats = recorder->Stats();
         LOG_INFO(Core,
@@ -668,6 +673,16 @@ void Runtime::WakeWaiters(u64 completed) {
     });
 }
 
+void Runtime::WakeQueueFinish(u64 seq) {
+    if (kernel == nullptr) {
+        return;
+    }
+    Kernel::KScopedSchedulerLock lock{*kernel};
+    waiters.WakeQueueFinish(seq, [&](Kernel::KThread* thread) {
+        thread->EndWait(*kernel, ResultSuccess);
+    });
+}
+
 bool Runtime::GpuProfileEnabled() {
     return GpuProfileOn();
 }
@@ -697,7 +712,7 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
                         std::chrono::nanoseconds timeout, const std::source_location& where,
-                        u64 target) {
+                        u64 target, u64 object, bool queue_finish) {
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
@@ -735,9 +750,12 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
         }
         if (infinite && std::chrono::steady_clock::now() - begin > std::chrono::seconds{5 * (reports + 1)}) {
             ++reports;
-            const VideoCommon::Nvn::Recorder* rec = recorder.get();
-            LOG_WARNING(Core, "[nvn] {} has waited {} s (last seq {}, completed {})",
-                        where.function_name(), 5 * reports, rec ? rec->LastSeq() : 0,
+            VideoCommon::Nvn::Recorder* rec = recorder.get();
+            const auto queue = rec && object ? rec->QueueIndex(object) : std::nullopt;
+            LOG_WARNING(Core,
+                        "[nvn] {} has waited {} s (target seq {}, queue={}, object {:#x}, last seq {}, completed {})",
+                        where.function_name(), 5 * reports, target,
+                        queue ? std::to_string(*queue) : "-", object, rec ? rec->LastSeq() : 0,
                         rec ? rec->CompletedSeq() : 0);
         }
         if (stopped.load(std::memory_order_acquire)) {
@@ -768,7 +786,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 satisfied = ready_now;
                 break;
             }
-            waiters.Add(thread, target);
+            waiters.Add(thread, target, queue_finish);
             queue.SetHardwareTimer(timer);
             thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);

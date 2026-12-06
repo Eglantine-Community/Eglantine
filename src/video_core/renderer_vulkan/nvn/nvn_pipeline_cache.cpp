@@ -36,6 +36,7 @@
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/program_header.h"
+#include "video_core/nvn/sink.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
@@ -108,7 +109,8 @@ bool StoresGlobalMemory(const GraphicsRequest& request) noexcept {
     return false;
 }
 
-bool PipelineBase::QueriesMatch(const TextureOracle& oracle) const {
+namespace {
+bool TextureQueriesMatch(std::span<const TextureQuery> queries, const TextureOracle& oracle) {
     for (const TextureQuery& query : queries) {
         const TextureInfo now = oracle.Query(query.stage, query.record);
         if (now.type != query.info.type || now.format != query.info.format ||
@@ -117,6 +119,11 @@ bool PipelineBase::QueriesMatch(const TextureOracle& oracle) const {
         }
     }
     return true;
+}
+} // namespace
+
+bool PipelineBase::QueriesMatch(const TextureOracle& oracle) const {
+    return TextureQueriesMatch(queries, oracle);
 }
 
 namespace {
@@ -358,9 +365,6 @@ void PipelineCache::Impl::LogCounts() const {
     logged_compiled = compiled;
     LOG_INFO(Render_Vulkan, "[nvn] pipeline cache: {} loaded, {} compiled at run time", loaded,
              compiled);
-    if (binary_cache) {
-        binary_cache->LogCounts();
-    }
     if (async_workers) {
         LOG_INFO(Render_Vulkan,
                  "[nvn] pipeline cache async: {} compiles queued, {} failed, {} lookups answered "
@@ -417,6 +421,13 @@ void PipelineCache::Impl::LogCounts() const {
                  stat_gpl_optimize_ns.load() / 1'000'000, stat_prepared.load(),
                  stat_gpl_warmed.load(), gpl_driver_counts.compiled_parts.load(std::memory_order_relaxed),
                  gpl_driver_counts.linked_pipelines.load(std::memory_order_relaxed));
+    }
+    if (options.prepare_graphics_programs) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] graphics programs: {} stage analyses prepared at registration, {} "
+                 "reused at first use, {} declined by queue limits, peak {} stages pending",
+                 stat_prepared.load(), stat_program_preparation_hits.load(),
+                 stat_program_preparation_limited.load(), stat_program_preparation_peak.load());
     }
 }
 
@@ -544,7 +555,7 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
     });
 
     bool disk = DiskEnabled();
-    if (!options.course_manifest.empty()) {
+    if (!options.course_manifest.empty() || options.automatic_course) {
         course_deadline = std::chrono::steady_clock::now() +
                           std::clamp(options.course_manifest_budget, std::chrono::milliseconds{0},
                                      std::chrono::milliseconds{10'000});
@@ -566,10 +577,6 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
         disk_path = options.directory / Disk::FileNameForKey(disk_header.translation_key);
         LOG_INFO(Render_Vulkan, "[nvn] pipeline cache file {} for {}", disk_path.filename().string(),
                  disk_header.translation_key);
-        if (const auto mode = GetPipelineBinaryMode(); options.preload &&
-            mode != PipelineBinaryMode::Off) {
-            binary_cache.emplace(device, options.directory, disk_header.translation_key, mode);
-        }
         if (options.driver_cache_file) {
             vk_cache_path = options.directory / VK_CACHE_FILE_NAME;
             blob = ReadVkCacheBlob();
@@ -603,7 +610,7 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
     } else {
         if (options.preload) {
             const s64 hw = static_cast<s64>(std::thread::hardware_concurrency());
-            const size_t threads = static_cast<size_t>(options.course_manifest.empty()
+            const size_t threads = static_cast<size_t>(options.course_manifest.empty() && !options.automatic_course
                                                            ? std::clamp<s64>(hw / 2, 2, 4)
                                                            : std::clamp<s64>(hw / 4, 1, 2));
             workers.reset(new Common::ThreadWorker(threads, "NvnPipelineLoader", {},
@@ -624,13 +631,17 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
         async_workers.reset(new Common::ThreadWorker(threads, "NvnPipelineAsync"));
     }
     constexpr size_t prepare_threads = 1;
-    if (options.graphics_pipeline_library || MaterialMultiDrawEnabled()) {
-        prepare_workers.reset(new Common::ThreadWorker(prepare_threads, "NvnProgramPrepare", {},
+    if (MaterialMultiDrawEnabled()) {
+        prepare_workers.reset(new Common::ThreadWorker(1, "NvnMaterialVariant", {},
                                                        Common::ThreadPlacement::Background));
+    }
+    if (options.prepare_graphics_programs) {
+        lowering_worker.reset(new Common::ThreadWorker(prepare_threads, "NvnProgramPrepare", {},
+                                                        Common::ThreadPlacement::Background));
     }
     if (options.graphics_pipeline_library) {
         if (device.IsExtGraphicsPipelineLibrarySupported()) {
-            library_cache = std::make_unique<GraphicsPipelineLibraryCache>(
+            library_cache = std::make_shared<GraphicsPipelineLibraryCache>(
                 device, true, &gpl_driver_counts);
             gpl_dynamic_fixed = device.IsExtExtendedDynamicStateSupported() &&
                                 device.IsExtExtendedDynamicState2Supported();
@@ -644,7 +655,7 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
                      "pipeline libraries when a draw needs them (cull, depth and stencil state {}), "
                      "then compiled whole on {} background thread(s) ({} prepare worker(s))",
                      gpl_dynamic_fixed ? "dynamic" : "in the parts", optimize_threads,
-                     prepare_threads);
+                     options.prepare_graphics_programs ? prepare_threads : 0);
         } else {
             LOG_WARNING(Render_Vulkan,
                         "[nvn] nvn_pipeline_library is on, but the device has no "
@@ -661,7 +672,13 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
 }
 
 PipelineCache::Impl::~Impl() {
-    stopping = true;
+    observed_continuation_stop.request_stop();
+    {
+        std::scoped_lock lock{lowered_mutex};
+        stopping = true;
+    }
+    lowering_cv.notify_all();
+    lowering_worker.reset();
     {
         std::scoped_lock lock{async_mutex};
     }
@@ -708,10 +725,17 @@ void PipelineCache::Impl::Flush() {
         std::unique_lock lock{gpl_mutex};
         gpl_cv.wait(lock, [this] { return gpl_outstanding == 0 || stopping.load(); });
     }
+    {
+        std::unique_lock lock{lowered_mutex};
+        lowering_cv.wait(lock, [this] { return lowering_pending.empty() || stopping.load(); });
+    }
     writer.Flush();
 }
 
 void PipelineCache::Impl::ClearShaders() {
+    observed_continuation_stop.request_stop();
+    // Fence the admitted recipe before draining writes from cache workers.
+    const std::scoped_lock continuation_lock{observed_continuation_mutex};
     Flush();
     {
         std::scoped_lock lock{graphics_modules_mutex};
@@ -723,7 +747,7 @@ void PipelineCache::Impl::ClearShaders() {
     auto fresh_cache = device.GetLogical().CreatePipelineCache({
         .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
     });
-    auto fresh_libraries = library_cache ? std::make_unique<GraphicsPipelineLibraryCache>(
+    auto fresh_libraries = library_cache ? std::make_shared<GraphicsPipelineLibraryCache>(
                                               device, true, &gpl_driver_counts)
                                          : nullptr;
     const auto before = Stats();
@@ -747,7 +771,11 @@ void PipelineCache::Impl::ClearShaders() {
     library_cache = std::move(fresh_libraries);
     {
         std::scoped_lock lock{lowered_mutex};
-        lowered.clear();
+        for (auto& stages : lowered) {
+            stages.clear();
+        }
+        prepared_stages.clear();
+        prepared_stage_bytes = 0;
     }
     {
         std::scoped_lock lock{reject_mutex};
@@ -774,15 +802,6 @@ PipelineCacheStats PipelineCache::Impl::Stats() const {
     stats.rejected_shaders = stat_rejected_shaders;
     stats.disk_entries_written = stat_disk_written;
     stats.disk_rejected = stat_disk_rejected;
-    if (binary_cache) {
-        const auto binary = binary_cache->GetStats();
-        stats.binaries_restored = binary.restored;
-        stats.binaries_captured = binary.captured;
-        stats.binary_files_rejected = binary.rejected;
-        stats.binary_restore_errors = binary.restore_failed;
-        stats.graphics_preload_ordinary = binary.ordinary;
-        stats.graphics_preload_uncached = binary.ordinary_uncached;
-    }
     stats.variants_retranslated = stat_retranslated;
     stats.async_queued = stat_async_queued;
     stats.async_failed = stat_async_failed;
@@ -810,6 +829,9 @@ PipelineCacheStats PipelineCache::Impl::Stats() const {
     stats.gpl_optimized = stat_gpl_optimized;
     stats.gpl_shader_sets_warmed = stat_gpl_warmed;
     stats.programs_prepared = stat_prepared;
+    stats.program_preparation_hits = stat_program_preparation_hits;
+    stats.program_preparation_limited = stat_program_preparation_limited;
+    stats.program_preparation_peak = stat_program_preparation_peak;
     {
         std::scoped_lock lock{pipeline_mutex};
         for (const auto& [key, pipelines] : graphics) {
@@ -821,7 +843,11 @@ PipelineCacheStats PipelineCache::Impl::Stats() const {
     }
     {
         std::scoped_lock lock{lowered_mutex};
-        stats.lowered_programs = lowered.size();
+        stats.prepared_programs_retained = prepared_stages.size();
+        stats.lowered_programs = prepared_stages.size();
+        for (const auto& stages : lowered) {
+            stats.lowered_programs += stages.size();
+        }
     }
     return stats;
 }
@@ -839,29 +865,15 @@ void PipelineCache::Impl::CollectRows(std::vector<Row>& out) const {
 // translation
 // ================================================================================================
 
-LoweredEntry PipelineCache::Impl::GetLowered(const StageProgram& program, u32 nvn_stage) {
-    {
-        std::scoped_lock lock{lowered_mutex};
-        if (const auto it = lowered.find(program.hash); it != lowered.end()) {
-            return it->second;
-        }
-    }
+LoweredEntry PipelineCache::Impl::LowerProgram(const StageProgram& program, u32 nvn_stage) const {
     LoweredEntry entry;
-    try {
-        entry.program = VC::PrepareNvnProgram(
-            VC::NvnProgramBinary{
-                static_cast<VC::ShaderStage>(nvn_stage),
-                std::span<const u8>{program.control->data(), program.control->size()},
-                std::span<const u8>{program.code->data(), program.code->size()}},
-            // No cooperative matrix lowering in Eglantine: a game's own DLSS network is lowered
-            // for the titles NativeTensorLoweringFor names, otherwise rejected and replaced by the
-            // replay (nvn_upscale.cpp).
-            tensor_lowering);
-    } catch (const std::exception& e) {
-        auto failed = std::make_shared<VC::LoweredNvnProgram>();
-        failed->error = std::string{"exception: "} + e.what();
-        entry.program = std::move(failed);
-    }
+    entry.program = VC::PrepareNvnProgram(
+        VC::NvnProgramBinary{static_cast<VC::ShaderStage>(nvn_stage), *program.control,
+                             *program.code},
+        // No cooperative matrix lowering in Eglantine: a game's own DLSS network is lowered
+        // for the titles NativeTensorLoweringFor names, otherwise rejected and replaced by the
+        // replay (nvn_upscale.cpp).
+        tensor_lowering);
     if (entry.program && entry.program->error.empty()) {
         entry.c1 = std::shared_ptr<const std::vector<u32>>(entry.program, &entry.program->c1);
         // The GPU profile names programs by stage hash, the shader tools by the native key.
@@ -874,8 +886,151 @@ LoweredEntry PipelineCache::Impl::GetLowered(const StageProgram& program, u32 nv
                      program.hash, entry.program->native_key, nvn_stage);
         }
     }
+    return entry;
+}
+
+LoweredEntry PipelineCache::Impl::FindLowered(u64 hash, u32 stage, bool promote) {
     std::scoped_lock lock{lowered_mutex};
-    return lowered.emplace(program.hash, std::move(entry)).first->second;
+    if (const auto it = lowered[stage].find(hash); it != lowered[stage].end()) {
+        return it->second;
+    }
+    const auto it = std::ranges::find(prepared_stages, PreparedStageKey{hash, stage},
+                                      &PreparedStage::key);
+    if (it == prepared_stages.end()) {
+        return {};
+    }
+    LoweredEntry entry = it->entry;
+    if (promote) {
+        lowered[stage].emplace(hash, entry);
+        prepared_stage_bytes -= it->bytes;
+        prepared_stages.erase(it);
+        ++stat_program_preparation_hits;
+    }
+    return entry;
+}
+
+LoweredEntry PipelineCache::Impl::GetLowered(const StageProgram& program, u32 nvn_stage) {
+    if (auto entry = FindLowered(program.hash, nvn_stage, true); entry.program) {
+        return entry;
+    }
+    // A required draw can always start immediately, including when the background worker is
+    // analyzing the same stage. The first publication is sufficient for future draws.
+    LoweredEntry entry;
+    try {
+        entry = LowerProgram(program, nvn_stage);
+    } catch (const std::exception& e) {
+        auto failed = std::make_shared<VC::LoweredNvnProgram>();
+        failed->stage = static_cast<VC::ShaderStage>(nvn_stage);
+        failed->error = std::string{"exception: "} + e.what();
+        entry.program = std::move(failed);
+    }
+    std::scoped_lock lock{lowered_mutex};
+    const auto prepared = std::ranges::find(prepared_stages,
+                                            PreparedStageKey{program.hash, nvn_stage},
+                                            &PreparedStage::key);
+    if (prepared != prepared_stages.end()) {
+        entry = prepared->entry;
+    }
+    const auto result = lowered[nvn_stage].try_emplace(program.hash, std::move(entry)).first;
+    if (prepared != prepared_stages.end()) {
+        prepared_stage_bytes -= prepared->bytes;
+        prepared_stages.erase(prepared);
+    }
+    return result->second;
+}
+
+void PipelineCache::Impl::PrepareProgram(std::shared_ptr<const VC::ProgramDesc> program,
+                                         const std::array<u64, STAGE_COUNT>& hashes) {
+    if (!lowering_worker || stopping.load()) {
+        return;
+    }
+    size_t bytes = sizeof(*program);
+    for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+        bytes += program->control[stage].capacity() + program->code[stage].capacity();
+    }
+    std::scoped_lock lock{lowered_mutex};
+    boost::container::small_vector<PreparedStageKey, STAGE_COUNT> queued;
+    SCOPE_EXIT {
+        for (const auto& key : queued) {
+            lowering_pending.erase(key);
+        }
+    };
+    try {
+        for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+            const u64 hash = hashes[stage];
+            const PreparedStageKey key{hash, stage};
+            if (stage == STAGE_COMPUTE || hash == 0 || lowered[stage].contains(hash) ||
+                lowering_pending.contains(key) ||
+                std::ranges::find(prepared_stages, key, &PreparedStage::key) !=
+                    prepared_stages.end()) {
+                continue;
+            }
+            if (lowering_pending.size() >= MAX_PENDING_STAGES ||
+                bytes > MAX_PENDING_PROGRAM_BYTES - lowering_pending_bytes) {
+                ++stat_program_preparation_limited;
+                continue;
+            }
+            lowering_pending.insert(key);
+            queued.push_back(key);
+        }
+        if (queued.empty()) {
+            return;
+        }
+        lowering_worker->QueueWork([this, program = std::move(program), queued, bytes]() mutable {
+            SCOPE_EXIT {
+                program.reset();
+                {
+                    std::scoped_lock lock{lowered_mutex};
+                    for (const auto& key : queued) {
+                        lowering_pending.erase(key);
+                    }
+                    lowering_pending_bytes -= bytes;
+                }
+                lowering_cv.notify_all();
+            };
+            for (const auto& [hash, stage] : queued) {
+                if (stopping.load()) {
+                    break;
+                }
+                {
+                    std::scoped_lock lock{lowered_mutex};
+                    if (lowered[stage].contains(hash)) {
+                        continue;
+                    }
+                }
+                try {
+                    auto entry = LowerProgram({hash, &program->control[stage], &program->code[stage]},
+                                              stage);
+                    const auto& analysis = *entry.program;
+                    const size_t retained = sizeof(PreparedStage) + sizeof(analysis) +
+                                            sizeof(analysis.native[0]) * analysis.native.capacity() +
+                                            sizeof(u32) * analysis.c1.capacity() +
+                                            analysis.branch_targets.capacity() +
+                                            analysis.error.capacity();
+                    std::scoped_lock lock{lowered_mutex};
+                    if (lowered[stage].contains(hash) || retained > MAX_PREPARED_STAGE_BYTES) {
+                        continue;
+                    }
+                    while (prepared_stages.size() >= MAX_PREPARED_STAGES ||
+                           prepared_stage_bytes > MAX_PREPARED_STAGE_BYTES - retained) {
+                        prepared_stage_bytes -= prepared_stages.front().bytes;
+                        prepared_stages.pop_front();
+                    }
+                    prepared_stages.push_back({{hash, stage}, std::move(entry), retained});
+                    prepared_stage_bytes += retained;
+                    ++stat_prepared;
+                } catch (const std::exception&) {
+                    // A transient failure here leaves the normal demand path free to retry.
+                }
+            }
+        });
+        lowering_pending_bytes += bytes;
+        stat_program_preparation_peak =
+            std::max<u64>(stat_program_preparation_peak.load(), lowering_pending.size());
+        queued.clear(); // The worker now owns the pending keys.
+    } catch (const std::exception&) {
+        // The work was not queued. Roll back the pending keys and let the first draw lower them.
+    }
 }
 
 Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
@@ -1440,12 +1595,11 @@ bool PipelineCache::Impl::SetGraphicsKeyState(GraphicsRequest& request,
             if (use_prepared_vertex_only) {
                 // Do not prepare an unseen native vertex binary on the replay thread for a
                 // speculative/ready-only key. A mandatory draw establishes the exact key.
-                std::scoped_lock lock{lowered_mutex};
-                const auto found = lowered.find(request.stages[STAGE_VERTEX].hash);
-                if (found == lowered.end()) {
+                vertex_lowered = FindLowered(request.stages[STAGE_VERTEX].hash, STAGE_VERTEX,
+                                             false);
+                if (!vertex_lowered.program) {
                     return false;
                 }
-                vertex_lowered = found->second;
             } else {
                 vertex_lowered = GetLowered(request.stages[STAGE_VERTEX], STAGE_VERTEX);
             }
@@ -1545,7 +1699,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
     // run there, and the draw waits for the pipeline like the default path's. Any other lookup
     // (a draw that must not be skipped, asynchronous shaders off) builds on this thread.
     const bool gpl = GplEnabled();
-    const bool async = prefetch || AsyncEnabled(not_ready);
+    bool async = prefetch || AsyncEnabled(not_ready);
     // Read before the search: once the preload has registered every cached key, a miss below is
     // not about to be delivered by it, so the key may be compiled instead of waited for.
     const bool preload_registered = !async || loader_queued.load(std::memory_order_acquire);
@@ -1593,6 +1747,13 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
             NoteGraphicsUsed(*hit);
         }
         return hit;
+    }
+    if (!prefetch && pending && pending->observed_queries &&
+        !TextureQueriesMatch(*pending->observed_queries, oracle)) {
+        // The observed build owns this key for a different texture variant. Run the live
+        // variant independently instead of waiting or reporting it as an async miss.
+        pending.reset();
+        async = false;
     }
     const auto* observed = !prefetch && source.guest_targets && discovery_recording.load()
                                ? &source.state
@@ -1835,6 +1996,19 @@ void PipelineCache::Impl::LogRuntimeCompile(const GraphicsKey& key, bool had_var
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
     const GraphicsRequest& request, const GraphicsKey& key, bool had_variants, bool speculative,
     const GraphicsFixedState* observed) {
+    const bool track_demand = !speculative && options.automatic_course &&
+                              options.read_portable_discovery;
+    if (track_demand) {
+        observed_live_compiles.fetch_add(1, std::memory_order_relaxed);
+    }
+    SCOPE_EXIT {
+        if (track_demand) {
+            observed_last_compile_end.store(
+                std::chrono::steady_clock::now().time_since_epoch().count(),
+                std::memory_order_relaxed);
+            observed_live_compiles.fetch_sub(1, std::memory_order_release);
+        }
+    };
     const auto start = std::chrono::steady_clock::now();
     CompileFailureNote failure{*this, key.hash};
     // An optional capture can lack a query. Only the actual draw owns a failed-draw log.
@@ -2095,7 +2269,7 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
             return nullptr;
         }
     }
-    const bool async = prefetch || AsyncEnabled(not_ready);
+    bool async = prefetch || AsyncEnabled(not_ready);
     const bool preload_registered = !async || loader_queued.load(std::memory_order_acquire);
     std::shared_ptr<PendingKey> pending;
     std::shared_ptr<PendingKey> claim;
@@ -2136,6 +2310,11 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
     };
     if (auto hit = search()) {
         return hit;
+    }
+    if (!prefetch && pending && pending->observed_queries &&
+        !TextureQueriesMatch(*pending->observed_queries, oracle)) {
+        pending.reset();
+        async = false;
     }
     if (async) {
         const u64 hashes[1]{key.hash};
@@ -2267,6 +2446,19 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::CompileCompute(const Compu
                                                                      const ComputeKey& key,
                                                                      bool had_variants,
                                                                      bool speculative) {
+    const bool track_demand = !speculative && options.automatic_course &&
+                              options.read_portable_discovery;
+    if (track_demand) {
+        observed_live_compiles.fetch_add(1, std::memory_order_relaxed);
+    }
+    SCOPE_EXIT {
+        if (track_demand) {
+            observed_last_compile_end.store(
+                std::chrono::steady_clock::now().time_since_epoch().count(),
+                std::memory_order_relaxed);
+            observed_live_compiles.fetch_sub(1, std::memory_order_release);
+        }
+    };
     const auto start = std::chrono::steady_clock::now();
     CompileFailureNote failure{*this, LogBaseKey(key)};
     failure.armed &= !speculative;
@@ -2383,7 +2575,7 @@ bool PipelineCache::MaterialMultiDrawEnabled() const noexcept {
 bool PipelineCache::WaitForInitialPipelines(std::chrono::milliseconds budget) {
     std::unique_lock lock{impl->loader_mutex};
     auto deadline = std::chrono::steady_clock::now() + budget;
-    if (!impl->options.course_manifest.empty()) {
+    if (!impl->options.course_manifest.empty() || impl->options.automatic_course) {
         deadline = (std::min)(deadline, impl->course_deadline);
     }
     return impl->loader_cv.wait_until(lock, deadline, [this] {
@@ -2458,9 +2650,9 @@ void PipelineCache::LogComputeFallback(const ComputeRequest& request, std::strin
     impl->LogComputeFallback(request, reason);
 }
 
-void PipelineCache::PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
-                                   std::shared_ptr<const void> owner) {
-    impl->PrepareProgram(stages, std::move(owner));
+void PipelineCache::PrepareProgram(std::shared_ptr<const VC::ProgramDesc> program,
+                                   const std::array<u64, STAGE_COUNT>& hashes) {
+    impl->PrepareProgram(std::move(program), hashes);
 }
 
 void PipelineCache::OnPresent() {

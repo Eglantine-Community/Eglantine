@@ -267,6 +267,7 @@ struct SdlState {
     InputCommon::InputSubsystem input_subsystem{};
     std::unique_ptr<EmuWindow_SDL3> emu_window;
     bool network_initialized{};
+    std::jthread nvn_archive_scan;
 #ifdef YUZU_ENABLE_MCP
     // Built-in MCP server (only with --mcp): destroyed before the system shuts down.
     std::unique_ptr<CliMcpHost> mcp_host;
@@ -618,11 +619,12 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
-static bool BuildNvnArchiveCandidates(Core::System& system, int argc, char** argv) {
-    if (argc != 7) {
+static bool BuildNvnArchiveCandidates(int argc, char** argv) {
+    const bool progressive = argc == 8 && std::string_view{argv[7]} == "--progressive";
+    if (argc != 7 && !progressive) {
         fmt::print(stderr,
                    "usage: --build-nvn-archive-candidates <game.nup or exefs/main> <title id hex> "
-                   "<build id hex> <earlier discovery file> <new candidate file>\n");
+                   "<build id hex> <earlier discovery file> <candidate file> [--progressive]\n");
         return false;
     }
     const std::string_view title{argv[3]};
@@ -637,19 +639,21 @@ static bool BuildNvnArchiveCandidates(Core::System& system, int argc, char** arg
         fmt::print(stderr, "Expected a 16-digit title ID and a 64-digit main build ID in hex\n");
         return false;
     }
-    system.SetFilesystem(std::make_shared<FileSys::RealVfsFilesystem>());
     const auto result = VideoCommon::ShaderWarm::BuildArchiveCandidates(
-        system, Common::FS::ToU8String(argv[2]), title_id, Common::HexStringToArray<32>(build),
-        Common::FS::ToU8String(argv[5]), Common::FS::ToU8String(argv[6]));
+        Common::FS::ToU8String(argv[2]), title_id, Common::HexStringToArray<32>(build),
+        Common::FS::ToU8String(argv[5]), Common::FS::ToU8String(argv[6]), {}, progressive);
     if (!result.error.empty()) {
         fmt::print(stderr, "{}\n", result.error);
         return false;
     }
     fmt::print(
         "{{\"archives\": {}, \"archive_errors\": {}, \"earlier_graphics\": {}, "
-        "\"eligible_variations\": {}, \"candidates\": {}, \"capped\": {}}}\n",
+        "\"eligible_variations\": {}, \"candidates\": {}, \"capped\": {}, "
+        "\"covered_archives\": {}, \"total_archives\": {}, \"skipped_archives\": {}, "
+        "\"archive_bytes\": {}, \"complete\": {}}}\n",
         result.archives, result.archive_errors, result.earlier_graphics,
-        result.eligible_variations, result.candidates, result.capped);
+        result.eligible_variations, result.candidates, result.capped, result.covered_archives,
+        result.total_archives, result.skipped_archives, result.archive_bytes, result.complete);
     return true;
 }
 
@@ -688,8 +692,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         return BuildWarm(state->system, argc, argv) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
     if (argc > 1 && std::string_view{argv[1]} == "--build-nvn-archive-candidates") {
-        return BuildNvnArchiveCandidates(state->system, argc, argv) ? SDL_APP_SUCCESS
-                                                                   : SDL_APP_FAILURE;
+        return BuildNvnArchiveCandidates(argc, argv) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
 
     int option_index = 0;
@@ -849,7 +852,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     // Core is loaded, start the GPU (makes the GPU contexts current to this thread)
     state->system.GPU().Start();
     state->system.GetCpuManager().OnGpuReady();
-
     if (Settings::values.use_disk_shader_cache.GetValue()) {
         VideoCommon::ShaderWarm::RefreshWarmFiles(
             state->system, state->system.GetApplicationProcessProgramID(), {});
@@ -857,6 +859,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             state->system.GetApplicationProcessProgramID(), std::stop_token{},
             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
     }
+    state->nvn_archive_scan = VideoCommon::ShaderWarm::StartNvnArchiveCandidates(state->system);
 
     // don't do anything, SDL3 already exists for us :D
     state->system.RegisterExitCallback([] {});
@@ -1085,6 +1088,10 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
     state->mcp_server.reset(); // stops serving before the system goes away
     state->mcp_host.reset();
 #endif
+    state->nvn_archive_scan.request_stop();
+    if (state->nvn_archive_scan.joinable()) {
+        state->nvn_archive_scan.join();
+    }
     state->system.DetachDebugger();
     // SDL calls this even when SDL_AppInit never powered the system on (no ROM given, --help or
     // --version): the kernel is uninitialised then, and Pause()/ShutdownMainProcess() would

@@ -109,6 +109,12 @@ public:
     void SetCompletionCallback(std::function<void(u64)> callback_) override {
         callback = std::move(callback_);
     }
+    void RequestQueueFinish(u64 seq, u64 predecessor) override {
+        finish_requests.emplace_back(seq, predecessor);
+    }
+    void SetQueueFinishCallback(std::function<void(u64)> callback_) override {
+        finish_callback = std::move(callback_);
+    }
     void SetGuestMemory(GuestMemory* memory_) override {
         memory = memory_;
     }
@@ -129,6 +135,8 @@ public:
 
     GuestMemory* memory = nullptr;
     std::function<void(u64)> callback;
+    std::function<void(u64)> finish_callback;
+    std::vector<std::pair<u64, u64>> finish_requests;
     u64 completed = 0;
     std::vector<PoolDesc> pools;
     std::vector<TextureDesc> textures;
@@ -204,6 +212,37 @@ struct Fixture {
 };
 
 } // namespace
+
+TEST_CASE("NVN recorder publishes exact queue marker readiness alongside ordered completion",
+          "[nvn][queue-finish-state]") {
+    Fixture f;
+    constexpr u64 other = Obj(10);
+    REQUIRE(f.recorder.QueueInitialize(other));
+    const u64 marker = f.Record(0, [] {});
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{marker}) == 1);
+    REQUIRE(f.recorder.QueueSubmitCommands(other, std::array{marker}) == 2);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{marker}) == 3);
+    std::vector<u64> exact_wakes;
+    f.recorder.SetQueueFinishObserver([&](u64 seq) { exact_wakes.push_back(seq); });
+    REQUIRE(f.recorder.RequestQueueFinish(3));
+    CHECK(f.sink.finish_requests == std::vector<std::pair<u64, u64>>{{3, 1}});
+    f.sink.finish_callback(3);
+    CHECK(exact_wakes.empty());
+    CHECK_FALSE(f.recorder.QueueFinishReady(3));
+    f.sink.Complete(1);
+    f.sink.finish_callback(3);
+    f.sink.finish_callback(3);
+    CHECK(exact_wakes == std::vector<u64>{3});
+    CHECK(f.recorder.QueueFinishReady(3));
+    CHECK(f.recorder.QueueFinish(Fixture::QUEUE, std::chrono::nanoseconds{0}));
+    CHECK(f.recorder.CompletedSeq() == 1);
+    CHECK_FALSE(f.recorder.WaitForSeq(3, std::chrono::nanoseconds{0}));
+    CHECK_FALSE(f.recorder.QueueFinishReady(2));
+    f.sink.Complete(3);
+    CHECK(f.recorder.CompletedSeq() == 3);
+    CHECK(f.recorder.QueueFinishReady(2));
+    CHECK(exact_wakes == std::vector<u64>{3});
+}
 
 TEST_CASE("MKW command-list batching preserves large repeated submissions", "[nvn][mkw]") {
     std::vector<u64> expected;

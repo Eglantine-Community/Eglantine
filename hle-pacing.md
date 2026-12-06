@@ -1,5 +1,7 @@
 # HLE pacing in Mario Kart World
 
+The [subsequent pipeline and queue pacing investigation](tools/nx2/pacing-results/README.md) includes a measured course comparison, the final build's validation status, and experiments to pursue.
+
 The target is zero host-present intervals above 50 ms on a repeatable drive. The focused headless replay passed that threshold. The latest captured gameplay used the preceding build, and the result for the updated build still needs a drive.
 
 ## Changes

@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 #include <fmt/format.h>
 
@@ -103,9 +105,174 @@ bool DrawContext::OpKeepsPass(VC::Op op) noexcept {
            value <= static_cast<u16>(Op::SetProvokingVertex);
 }
 
+struct DrawContext::DrawReuseDiagnostics {
+    using Clock = std::chrono::steady_clock;
+    static constexpr u64 FramesPerWindow = 120;
+    static constexpr u64 SampleStride = 32;
+    enum class Phase : u8 { Pipeline, Streams, BeginPass, BeforeDraw, DynamicState,
+                            StreamBinds, PlanProbe, Count };
+
+    struct Sample {
+        u64 count{};
+        u64 nanoseconds{};
+    };
+
+    struct Row {
+        std::array<u64, static_cast<size_t>(PassResourceDecision::Count)> decision{};
+        std::array<Sample, static_cast<size_t>(Phase::Count)> phases{};
+        u64 prepares{}, drawn{}, published{};
+        u64 descriptor_rejected{}, streams_rejected{}, publication_rejected{};
+        u64 plans{}, stable_bindings{}, stable_across_passes{};
+        u64 raw{}, storage_write{}, bindless{}, feedback{}, copies{}, shadows{}, missing{};
+        u64 samples{}, descriptor_samples{}, outside_samples{}, push_samples{};
+        u64 prepare_ns{}, descriptor_ns{}, outside_ns{}, push_ns{};
+    };
+    struct PreviousPlan {
+        u64 frame{}, pass{}, signature{};
+        bool valid{};
+    };
+    std::array<Row, static_cast<size_t>(DrawKind::Count)> rows{};
+    std::array<PreviousPlan, static_cast<size_t>(DrawKind::Count)> previous{};
+    u64 first_frame{}, last_frame{}, pass{};
+
+    Row& Begin(DrawKind kind, u64 frame, u32 queue_id) {
+        if (first_frame != 0 && (frame - 1) / FramesPerWindow !=
+                                    (first_frame - 1) / FramesPerWindow) {
+            Flush(queue_id);
+        }
+        if (first_frame == 0) {
+            first_frame = frame;
+        }
+        last_frame = frame;
+        auto& row = rows[static_cast<size_t>(kind)];
+        ++row.prepares;
+        return row;
+    }
+
+    void NotePlan(DrawKind kind, Row& row, const GraphicsPipeline& active, const DrawPlan& plan,
+                  std::span<const VkDescriptorImageInfo> images) {
+        ++row.plans;
+        row.raw += plan.raw_global;
+        row.storage_write += plan.image_writes || std::ranges::any_of(plan.ranges, [](const auto& use) {
+            return use.write;
+        });
+        row.bindless += active.descriptors.uses_bindless_table;
+        row.feedback += !plan.feedback.empty();
+        row.copies += !plan.uniform_copies.empty() || plan.flush_inline;
+        row.shadows += plan.shadow_candidates;
+
+        // This compares the resolved descriptor-backed inputs only. It deliberately omits
+        // per-draw driver-bank contents, vertex/index buffers, barriers and argument ranges.
+        u64 signature = std::hash<VkPipelineLayout>{}(active.layout);
+        const auto mix = [&signature](u64 value) {
+            signature ^= value + 0x9e3779b97f4a7c15ULL + (signature << 6) + (signature >> 2);
+        };
+        mix(plan.bindings.size());
+        for (const auto& binding : plan.bindings) {
+            if (binding.index >= images.size()) {
+                ++row.missing;
+                previous[static_cast<size_t>(kind)] = {};
+                return;
+            }
+            const auto& image = plan.images[binding.image_use];
+            mix(reinterpret_cast<std::uintptr_t>(binding.texture));
+            mix(image.owner->image_gen);
+            mix(binding.index);
+            mix(static_cast<u64>(image.layout));
+            mix(std::bit_cast<u64>(images[binding.index].sampler));
+            mix(static_cast<u64>(binding.key.format));
+            mix(static_cast<u64>(binding.key.type));
+            mix(binding.key.aspect);
+            mix(binding.key.base_level);
+            mix(binding.key.levels);
+            mix(binding.key.base_layer);
+            mix(binding.key.layers);
+            mix(binding.key.swizzle);
+        }
+        u64 ranges = 0;
+        for (const auto& range : plan.ranges) {
+            if (range.info_index == DrawPlan::RangeUse::NO_INFO) {
+                continue;
+            }
+            ++ranges;
+            mix(reinterpret_cast<std::uintptr_t>(range.pool));
+            mix(range.offset);
+            mix(range.size);
+            mix(range.info_index);
+        }
+        mix(ranges);
+        const bool comparable = !plan.raw_global && !active.descriptors.uses_bindless_table &&
+                                plan.feedback.empty() && (ranges != 0 || !plan.bindings.empty());
+        row.missing += !comparable;
+        auto& last = previous[static_cast<size_t>(kind)];
+        if (comparable && last.valid && last.frame == last_frame && last.signature == signature) {
+            ++row.stable_bindings;
+            row.stable_across_passes += last.pass != pass;
+        }
+        last = {last_frame, pass, signature, comparable};
+    }
+
+    void Flush(u32 queue_id) {
+        constexpr std::array names{"direct", "indexed", "indirect", "indexed_indirect",
+                                   "indirect_count", "indexed_indirect_count", "mesh",
+                                   "mesh_indirect", "mesh_indirect_count", "material_indirect"};
+        constexpr std::array decisions{
+            "hit", "outside_run", "topology", "mesh_gate", "diagnostic", "scaling", "ordering",
+            "updates", "argument_ranges", "pass_closed", "other_pipeline", "epoch",
+            "index_or_arguments", "image_state"};
+        constexpr std::array phases{"pipeline", "streams", "pass_begin", "before_draw",
+                                    "dynamic_state", "stream_binds", "plan_probe"};
+        static_assert(names.size() == static_cast<size_t>(DrawKind::Count));
+        static_assert(decisions.size() == static_cast<size_t>(PassResourceDecision::Count));
+        static_assert(phases.size() == static_cast<size_t>(Phase::Count));
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            if (row.prepares == 0) {
+                continue;
+            }
+            std::string counts;
+            for (size_t d = 0; d < decisions.size(); ++d) {
+                if (row.decision[d] != 0) {
+                    fmt::format_to(std::back_inserter(counts), " {}={}", decisions[d], row.decision[d]);
+                }
+            }
+            for (size_t phase = 0; phase < phases.size(); ++phase) {
+                const auto& measure = row.phases[phase];
+                if (measure.count != 0) {
+                    fmt::format_to(std::back_inserter(counts), " {}_samples={} {}_ns={}",
+                                   phases[phase], measure.count, phases[phase], measure.nanoseconds);
+                }
+            }
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] replay resources q={} frames={}-{} kind={} prepares={} prepared={} "
+                     "published={} descriptor_rejected={} streams_rejected={} publication_rejected={} "
+                     "plans={} stable_bindings={} across_passes={} raw={} "
+                     "storage_write={} bindless={} feedback={} copies={} shadows={} "
+                     "not_comparable={} samples={} prepare_ns={} descriptor_samples={} "
+                     "descriptor_ns={} outside_samples={} outside_ns={} push_samples={} push_ns={}{}",
+                     queue_id, first_frame, last_frame, names[i], row.prepares, row.drawn,
+                     row.published, row.descriptor_rejected, row.streams_rejected,
+                     row.publication_rejected, row.plans, row.stable_bindings, row.stable_across_passes,
+                     row.raw, row.storage_write, row.bindless, row.feedback, row.copies,
+                     row.shadows, row.missing, row.samples, row.prepare_ns, row.descriptor_samples,
+                     row.descriptor_ns, row.outside_samples, row.outside_ns, row.push_samples,
+                     row.push_ns, counts);
+        }
+        rows = {};
+        first_frame = 0;
+    }
+};
+
 DrawContext::DrawContext(Context::Impl& impl_, u32 queue_)
     : impl{impl_}, resources{*impl_.draw_resources}, queue{queue_},
       costsplit{impl_.costsplit.get()} {
+    static const bool report_resources = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_REPLAY_RESOURCES");
+        return value && std::string_view{value} == "1";
+    }();
+    if (report_resources) {
+        draw_reuse_diagnostics = std::make_unique<DrawReuseDiagnostics>();
+    }
     pipeline_memo.resize(PIPELINE_MEMO_PRIMARY_SLOTS);
     pipeline_memo_overflow.resize(256);
     std::memset(&fixed, 0, sizeof(fixed));
@@ -121,6 +288,9 @@ DrawContext::DrawContext(Context::Impl& impl_, u32 queue_)
 }
 
 DrawContext::~DrawContext() {
+    if (draw_reuse_diagnostics) {
+        draw_reuse_diagnostics->Flush(queue);
+    }
     impl.uniform_snapshots.Deactivate(usnap);
     for (const BindlessState::Entry& entry : bindless.entries) {
         if (const std::shared_ptr<Storage> s = entry.storage_ref.lock()) {
@@ -1437,6 +1607,9 @@ bool DrawContext::BeginPass(bool read_only_depth, u32 opening_vertex_streams) {
         }
     }
     ++counters.pass_begins;
+    if (draw_reuse_diagnostics) {
+        ++draw_reuse_diagnostics->pass;
+    }
     if (VideoCommon::Nvn::TimestampTraceEnabled()) {
         resources.TracePass(extent.width, extent.height);
     }
@@ -3081,22 +3254,63 @@ bool DrawContext::IsDirectPassBuffer(const BufferRef& ref, u64 address) noexcept
            ref.pool->split_runs.empty() && !ref.pool->upload_pending;
 }
 
-bool DrawContext::CanReusePassResources(const GraphicsPipeline& active, const IndexRange* index,
-                                        u64 seq) const {
+DrawContext::PassResourceDecision DrawContext::CheckPassResourceCandidate(
+    const GraphicsPipeline& active, u32 mode) const {
+    using Decision = PassResourceDecision;
+    if (active.mesh) {
+        return Decision::Mesh;
+    }
+    if (mode == 2 || mode == 7 || mode == 8) {
+        return Decision::Topology;
+    }
+    if (!pass_resource_run) {
+        return Decision::OutsideRun;
+    }
+    if (cs_mode != CostSplit::Mode::Count || impl.gpu_profiler || Debug::Tracing() ||
+        Debug::Get().no_state_elide || VideoCommon::NvnDrawProbe::Active() || diag_bindings) {
+        return Decision::Diagnostic;
+    }
+    if (targets_scaled || impl.RescaleFactor().Active()) {
+        return Decision::Scaling;
+    }
+    if (host->HostConditional() || host->HostReportsPending() || pass_shader_writes) {
+        return Decision::Ordering;
+    }
+    if ((pass_open && pending_clears.Any()) || !inline_updates.empty() || !shadows.empty()) {
+        return Decision::Updates;
+    }
+    if (!std::ranges::all_of(extra_uses, [](const DrawPlan::RangeUse& use) {
+            return use.pool->backing == Pool::Backing::Imported && !use.write;
+        })) {
+        return Decision::ArgumentRanges;
+    }
+    return Decision::Hit;
+}
+
+DrawContext::PassResourceDecision DrawContext::CheckPassResources(
+    const GraphicsPipeline& active, const IndexRange* index, u64 seq) const {
+    using Decision = PassResourceDecision;
     const auto& cached = pass_resources;
-    if (cached.pipeline != &active || !pass_open ||
-        cached.pool_generation != impl.pool_generation.load(std::memory_order_acquire) ||
+    if (!pass_open) {
+        return Decision::PassClosed;
+    }
+    if (cached.pipeline != &active) {
+        return Decision::OtherPipeline;
+    }
+    if (cached.pool_generation != impl.pool_generation.load(std::memory_order_acquire) ||
         cached.mapping_generation != impl.mkw_mapping_generation ||
         cached.alias_generation != impl.ro_alias_generation ||
         cached.texture_epoch != impl.texture_epoch || cached.sampler_epoch != resources.samplers_epoch ||
-        cached.views_epoch != resources.views_epoch ||
-        (index ? cached.index != *index : cached.index.has_value()) ||
+        cached.views_epoch != resources.views_epoch) {
+        return Decision::Epoch;
+    }
+    if ((index ? cached.index != *index : cached.index.has_value()) ||
         extra_uses.size() != cached.extra_range_count ||
         !std::ranges::equal(extra_uses, std::span{draw_plan.ranges}.first(cached.extra_range_count),
                             [](const DrawPlan::RangeUse& a, const DrawPlan::RangeUse& b) {
                                 return a.pool == b.pool && a.offset == b.offset && a.size == b.size;
                             })) {
-        return false;
+        return Decision::IndexOrArguments;
     }
     for (size_t i = 0; i < draw_plan.images.size(); ++i) {
         const DrawPlan::ImageUse& use = draw_plan.images[i];
@@ -3104,10 +3318,10 @@ bool DrawContext::CanReusePassResources(const GraphicsPipeline& active, const In
         if (storage.image_gen != cached.image_generations[i] ||
             storage.current_layout != use.layout || storage.pending_unrestricted_formats ||
             !impl.StorageReadReady(storage, seq)) {
-            return false;
+            return Decision::ImageState;
         }
     }
-    return true;
+    return Decision::Hit;
 }
 
 void DrawContext::PublishPassResources(const GraphicsPipeline& active, const IndexRange* index) {
@@ -3166,9 +3380,44 @@ void DrawContext::PublishPassResources(const GraphicsPipeline& active, const Ind
     ++counters.pass_resource_plans;
 }
 
-bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* index,
+bool DrawContext::PrepareDraw(DrawKind kind, u32 mode, u32 element_count, const IndexRange* index,
                               PreparedDraw& out, HostIndex& host_index, MaterialDraw* material) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::DrawPrepare};
+    using DiagnosticRow = DrawReuseDiagnostics::Row;
+    using Clock = DrawReuseDiagnostics::Clock;
+    using Phase = DrawReuseDiagnostics::Phase;
+    DiagnosticRow* diagnostic = draw_reuse_diagnostics
+        ? &draw_reuse_diagnostics->Begin(kind, impl.presents_recorded + 1, queue)
+        : nullptr;
+    const bool sampled = diagnostic && (diagnostic->prepares - 1) % DrawReuseDiagnostics::SampleStride == 0;
+    const auto started = sampled ? Clock::now() : Clock::time_point{};
+    const auto elapsed = [](Clock::time_point begin) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - begin).count();
+    };
+    const auto mark = [sampled] { return sampled ? Clock::now() : Clock::time_point{}; };
+    const auto phase_time = [&](Phase phase, Clock::time_point begin) {
+        if (sampled) {
+            auto& time = diagnostic->phases[static_cast<size_t>(phase)];
+            ++time.count;
+            time.nanoseconds += elapsed(begin);
+        }
+    };
+    SCOPE_EXIT {
+        if (sampled) {
+            ++diagnostic->samples;
+            diagnostic->prepare_ns += elapsed(started);
+        }
+    };
+    const auto time_work = [&](u64 DiagnosticRow::*total, u64 DiagnosticRow::*count, auto work) {
+        if (!sampled) {
+            return work();
+        }
+        const auto begin = Clock::now();
+        const bool ok = work();
+        diagnostic->*total += elapsed(begin);
+        ++(diagnostic->*count);
+        return ok;
+    };
     movie_network_input.reset();
     movie_network_skip = 0;
     ++counters.draws;
@@ -3197,8 +3446,10 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
     } diag_hold_release{diag_hold};
     bool awaiting_async = false;
+    const auto pipeline_begin = mark();
     std::shared_ptr<GraphicsPipeline> active =
         material ? material->stock : ResolvePipeline(mode, element_count, awaiting_async);
+    phase_time(Phase::Pipeline, pipeline_begin);
     if (!active) {
         if (awaiting_async) {
             // The pipeline is compiling on a worker: skip the draw, ask again with the next one.
@@ -3225,25 +3476,30 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     DrawPlan& plan = draw_plan;
     dbg_notes.clear();
     diag_bindings = Common::DiagRequest::TextureBudget().Active();
-    pass_resource_candidate =
-        pass_resource_run && mode != 2 && mode != 7 && mode != 8 && !active->mesh &&
-        cs_mode == CostSplit::Mode::Count && !impl.gpu_profiler && !Debug::Tracing() &&
-        !Debug::Get().no_state_elide &&
-        !VideoCommon::NvnDrawProbe::Active() && !diag_bindings && !targets_scaled &&
-        !impl.RescaleFactor().Active() && !host->HostConditional() && !host->HostReportsPending() && !pass_shader_writes &&
-        (!pass_open || !pending_clears.Any()) && inline_updates.empty() && shadows.empty() &&
-        std::ranges::all_of(extra_uses, [](const DrawPlan::RangeUse& use) {
-            return use.pool->backing == Pool::Backing::Imported && !use.write;
-        });
-    const bool reuse = pass_resource_candidate &&
-                       CanReusePassResources(*active, index, host->HostFlight().seq);
+    const auto candidate = CheckPassResourceCandidate(*active, mode);
+    pass_resource_candidate = candidate == PassResourceDecision::Hit;
+    const auto decision = pass_resource_candidate
+        ? CheckPassResources(*active, index, host->HostFlight().seq)
+        : candidate;
+    const bool reuse = decision == PassResourceDecision::Hit;
+    bool descriptor_candidate = false;
+    if (diagnostic) {
+        ++diagnostic->decision[static_cast<size_t>(decision)];
+    }
     if (!reuse) {
         pass_resources.pipeline = nullptr;
         plan.Clear();
         plan.ranges.insert(plan.ranges.end(), extra_uses.begin(), extra_uses.end());
         pass_resources.extra_range_count = extra_uses.size();
         extra_uses.clear();
-        const bool descriptors_built = BuildDescriptors(*active, plan, true);
+        const bool descriptors_built = time_work(&DiagnosticRow::descriptor_ns,
+                                                &DiagnosticRow::descriptor_samples,
+                                                [&] { return BuildDescriptors(*active, plan, true); });
+        if (diagnostic) {
+            descriptor_candidate = pass_resource_candidate;
+            diagnostic->descriptor_rejected += candidate == PassResourceDecision::Hit &&
+                                               !descriptor_candidate;
+        }
         if (diag_bindings) {
             diag_bindings = false;
             if (descriptors_built) {
@@ -3264,6 +3520,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
     }
     extra_uses.clear();
+    const auto streams_begin = mark();
     // Vertex layout of this draw (rebuilt only when the words or the pipeline's attribute reads
     // changed) and the streams whose buffers it binds. The streams are exactly the bindings the
     // pipeline (static) or the dynamic vertex input (below) declares. Task/mesh pipelines have
@@ -3306,6 +3563,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             }
             ApplyMirrors(plan, false);
         }
+        phase_time(Phase::Streams, streams_begin);
     } else {
         // Vertex buffers of the streams the attributes read.
         const auto try_inpass_mirror_arena = [&](BufferRef& ref, u64 address, u64 size) -> bool {
@@ -3369,13 +3627,19 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             }
         }
 
+        phase_time(Phase::Streams, streams_begin);
         // A conditional-rendering region cannot straddle a render pass begin or end.
         const bool suspended = host->HostSuspendCondition();
         if (pass_open && pass_read_only_depth != plan.read_only_depth) {
             EndPass(BreakCause::LayoutChange);
         }
-        const bool ready =
-            PrepareOutsidePass(plan) && BeginPass(plan.read_only_depth, used_streams);
+        bool ready = time_work(&DiagnosticRow::outside_ns, &DiagnosticRow::outside_samples,
+                               [&] { return PrepareOutsidePass(plan); });
+        if (ready) {
+            const auto pass_begin = mark();
+            ready = BeginPass(plan.read_only_depth, used_streams);
+            phase_time(Phase::BeginPass, pass_begin);
+        }
         if (suspended) {
             host->HostResumeCondition();
         }
@@ -3383,12 +3647,19 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             ++counters.draws_skipped;
             return false;
         }
+        if (diagnostic) {
+            const auto probe_begin = mark();
+            diagnostic->streams_rejected += descriptor_candidate && !pass_resource_candidate;
+            draw_reuse_diagnostics->NotePlan(kind, *diagnostic, *active, plan, scratch_images);
+            phase_time(Phase::PlanProbe, probe_begin);
+        }
         if (pass_resource_candidate) {
             // Keep the original refs; the staging logic below still selects the actual binding.
             pass_resources.vertex = vertex;
             pass_resources.index_ref = index_ref;
         }
     }
+    const auto before_draw_begin = mark();
     host->HostBeforeDraw();
     // Streams (and the index buffer) of imported pools whose range the pass staged read the
     // device-local copy. Once a draw of the pass wrote through shaders, the pool may hold newer
@@ -3467,6 +3738,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             }
         }
     }
+    phase_time(Phase::BeforeDraw, before_draw_begin);
     if (VideoCommon::NvnDrawProbe::Active()) [[unlikely]] {
         if (ProbeDraw(*active, mode, element_count, index, vertex, used_streams, active->mesh)) {
             ++counters.draws_skipped;
@@ -3479,6 +3751,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     if (cs_mode == CostSplit::Mode::NoBind) [[unlikely]] {
         cs_draw_index = cs_pass_draws++;
     }
+    const auto dynamic_begin = mark();
     bool images_materialized = reuse;
     const bool use_material = material &&
         PrepareMaterialDescriptors(*material, vertex, used_streams, images_materialized);
@@ -3490,6 +3763,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     const bool pipeline_changed = bound_pipeline != handle;
     if (pipeline_changed) {
         cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
+        if (binding_pipeline.fault_key != 0) [[unlikely]] {
+            host->HostFaultPipeline(binding_pipeline.fault_key);
+        }
         if (bound_pipeline == VK_NULL_HANDLE) {
             // A masked clear or another untracked graphics pipeline may have replaced dynamic
             // values with static state. Restore all of them before this draw.
@@ -3648,6 +3924,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         cmd.SetScissor(0, std::span{empty.data(), (std::max)(active->viewport_count, 1u)});
         dynamic_dirty |= DIRTY_SCISSOR;
     }
+    phase_time(Phase::DynamicState, dynamic_begin);
     if (use_material) {
         BindMaterialDescriptors(*material);
     } else if (reuse && !pipeline_changed && !plan.shadow_candidates) {
@@ -3657,10 +3934,14 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         if (active->set_layout && !scratch_writes.empty()) {
             ++counters.elided_descriptors;
         }
-    } else if (!PushPlan(*active, plan, VK_PIPELINE_BIND_POINT_GRAPHICS, images_materialized)) {
+    } else if (!time_work(&DiagnosticRow::push_ns, &DiagnosticRow::push_samples, [&] {
+                   return PushPlan(*active, plan, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                   images_materialized);
+               })) {
         ++counters.draws_skipped;
         return false;
     }
+    const auto bind_begin = mark();
     // Vertex buffers: contiguous runs of used streams the pass does not have bound already.
     const bool elide = !Debug::Get().no_state_elide;
     u32 stale_streams = 0;
@@ -3716,6 +3997,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             cs_index_bound = true;
         }
     }
+    phase_time(Phase::StreamBinds, bind_begin);
     if (Debug::Tracing()) {
         if (stages[2].program_serial != 0 && stages[2].storage[0].address != 0) {
             watch_hint = stages[2].storage[0].address;
@@ -3732,6 +4014,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
     } else if (pass_resource_candidate) {
         PublishPassResources(*active, index);
+    }
+    if (diagnostic) {
+        ++diagnostic->drawn;
+        if (!reuse && pass_resource_candidate) {
+            diagnostic->published += pass_resources.pipeline == active.get();
+            diagnostic->publication_rejected += pass_resources.pipeline != active.get();
+        }
     }
     cost_split.recorded = true;
     return true;
@@ -3851,7 +4140,7 @@ void DrawContext::Draw(const VC::DrawPayload& p) {
     if (impl.gpu_profiler) {
         prof_units = u64{p.count} * (p.instance_count != 0 ? p.instance_count : 1);
     }
-    if (PrepareDraw(p.mode, p.count, nullptr, prepared, host_index)) {
+    if (PrepareDraw(DrawKind::Direct, p.mode, p.count, nullptr, prepared, host_index)) {
         const u32 instances = CostSplitInstances(p.instance_count != 0 ? p.instance_count : 1);
         vk::CommandBuffer cmd = host->HostCmd();
         if (prepared.quad_list || prepared.quad_strip || prepared.line_loop) {
@@ -3890,7 +4179,8 @@ void DrawContext::DrawIndexed(const VC::DrawIndexedPayload& p) {
     if (impl.gpu_profiler) {
         prof_units = u64{p.count} * (p.instance_count != 0 ? p.instance_count : 1);
     }
-    if (PrepareDraw(p.mode, p.count, convert ? nullptr : &range, prepared, host_index)) {
+    if (PrepareDraw(DrawKind::Indexed, p.mode, p.count, convert ? nullptr : &range, prepared,
+                    host_index)) {
         const u32 instances = CostSplitInstances(p.instance_count != 0 ? p.instance_count : 1);
         vk::CommandBuffer cmd = host->HostCmd();
         if (convert) {

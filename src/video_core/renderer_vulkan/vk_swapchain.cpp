@@ -257,7 +257,7 @@ bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
     return is_outdated;
 }
 
-void Swapchain::Present(VkSemaphore render_semaphore) {
+VkResult Swapchain::Present(VkSemaphore render_semaphore) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::SwapchainPresent};
     const auto present_queue{device.GetPresentQueue()};
     const VkPresentInfoKHR present_info{
@@ -271,7 +271,8 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
         .pResults = nullptr,
     };
     std::scoped_lock lock{scheduler.submit_mutex};
-    switch (const VkResult result = present_queue.Present(present_info)) {
+    const VkResult result = present_queue.Present(present_info);
+    switch (result) {
     case VK_SUCCESS:
         break;
     case VK_SUBOPTIMAL_KHR:
@@ -291,6 +292,7 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
     if (frame_index >= image_count) {
         frame_index = 0;
     }
+    return result;
 }
 
 void Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities) {

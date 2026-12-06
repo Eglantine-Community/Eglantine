@@ -193,3 +193,44 @@ TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
     CHECK(mirror.wanted_dirty);
 }
+
+TEST_CASE("NVN mirror prefetch groups revisit writes after a clean pass or during a drain",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    Vulkan::Nvn::MirrorPrefetchEpoch group;
+    Vulkan::Nvn::PoolMirror mirror;
+    mirror.prefetch_epoch = &group;
+    mirror.pages = MirrorPages{16 * PAGE};
+    REQUIRE(group.BeginPass());
+    CHECK_FALSE(group.BeginPass());
+
+    group.guest->fetch_add(1, std::memory_order_release);
+    REQUIRE(group.BeginPass());
+    group.guest->fetch_add(1, std::memory_order_release); // arrives after the drain snapshot
+    CHECK(group.BeginPass());
+    CHECK_FALSE(group.BeginPass());
+
+    mirror.MarkWanted(16 * PAGE, PAGE, PAGE);
+    REQUIRE(group.BeginPass());
+    mirror.InvalidateWanted(); // an ordered GPU or replay write during a pass
+    CHECK(group.BeginPass());
+    CHECK_FALSE(group.BeginPass());
+}
+
+TEST_CASE("NVN mirror prefetch skips clean groups and retains cold or all-dirty scans",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    constexpr size_t GroupCount = 41; // about 1,300 wanted pools at 32 owners per group
+    std::vector<Vulkan::Nvn::MirrorPrefetchEpoch> groups(GroupCount);
+    const auto scanned = [&] {
+        return std::ranges::count_if(groups, [](auto& group) { return group.BeginPass(); });
+    };
+    CHECK(scanned() == GroupCount);
+    CHECK(scanned() == 0);
+    groups[3].guest->fetch_add(1, std::memory_order_release);
+    groups[4].replay_dirty = true;
+    CHECK(scanned() == 2);
+    CHECK(scanned() == 0);
+    for (auto& group : groups) {
+        group.guest->fetch_add(1, std::memory_order_release);
+    }
+    CHECK(scanned() == GroupCount);
+}

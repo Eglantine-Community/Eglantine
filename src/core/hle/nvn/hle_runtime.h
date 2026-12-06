@@ -108,9 +108,10 @@ public:
 
     /// Wakes generic predicates and sequence waiters whose target completed. Shutdown wakes all.
     void WakeWaiters(u64 completed = ~u64{0});
+    void WakeQueueFinish(u64 seq);
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
                    std::chrono::nanoseconds timeout, const std::source_location& where,
-                   u64 target = 0);
+                   u64 target = 0, u64 object = 0, bool queue_finish = false);
     void SetWaitHook(WaitHook hook) {
         wait_hook = std::move(hook);
     }

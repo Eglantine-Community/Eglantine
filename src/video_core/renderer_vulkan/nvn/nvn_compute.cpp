@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <set>
@@ -685,7 +686,26 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                              true};
     compute_groups = indirect ? std::array<u32, 3>{} : std::array<u32, 3>{p.x, p.y, p.z};
     compute_thread_group = indirect ? std::array<u32, 3>{} : control->thread_group;
-    if (!BindDescriptors(*compute, VK_PIPELINE_BIND_POINT_COMPUTE)) {
+    std::optional<FaultComputeDispatch> fault_dispatch;
+    if (impl.fault_trace && impl.fault_trace->compute_program == program_hash) [[unlikely]] {
+        const u32 slot = impl.fault_trace->compute_uniform_slot;
+        const BufferBinding& uniform = bound.uniform[slot];
+        fault_dispatch = FaultComputeDispatch{
+            .seq = host->HostFlight().seq,
+            .program = program_hash,
+            .local_size = compute->stages[STAGE_COMPUTE].workgroup_size,
+            .groups = compute_groups,
+            .indirect_address = p.indirect,
+            .indirect_buffer = arguments.buffer,
+            .indirect_offset = arguments.offset,
+            .uniform = {.slot = slot,
+                        .byte_offset = impl.fault_trace->compute_uniform_offset,
+                        .guest_address = uniform.address,
+                        .guest_size = uniform.size},
+        };
+    }
+    if (!BindDescriptors(*compute, VK_PIPELINE_BIND_POINT_COMPUTE,
+                         fault_dispatch ? &fault_dispatch->uniform : nullptr)) {
         skipped();
         return;
     }
@@ -782,20 +802,38 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
              : GpuProf::Tag{},
         0, cs_mode != CostSplit::Mode::Count ? 1u : 0u};
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *compute->pipeline);
+    if (impl.fault_trace) [[unlikely]] {
+        host->HostFaultPipeline(program_hash);
+    }
     if (probe_skip) [[unlikely]] {
         // As the cost split's nogroups: the barriers and bookkeeping stay, the work vanishes.
         cmd.Dispatch(0, 0, 0);
+        if (fault_dispatch) {
+            fault_dispatch->groups = {};
+            fault_dispatch->indirect_address = 0;
+        }
     } else if (cs_mode == CostSplit::Mode::NoGroups || cs_mode == CostSplit::Mode::OneGroup)
         [[unlikely]] {
         // Direct or indirect, the mode's groups.
         const std::array<u32, 3> groups = CostSplit::Groups(cs_mode, {p.x, p.y, p.z});
         cmd.Dispatch(groups[0], groups[1], groups[2]);
+        if (fault_dispatch) {
+            fault_dispatch->groups = groups;
+            fault_dispatch->indirect_address = 0;
+        }
         CostSplitClamped();
     } else if (indirect) {
         cmd.DispatchIndirect(arguments.buffer, arguments.offset);
     } else {
         cmd.Dispatch(p.x, p.y, p.z);
         counters.dispatch_groups += u64{p.x} * p.y * p.z;
+    }
+    if (fault_dispatch) [[unlikely]] {
+        fault_dispatch->command = *cmd;
+        auto& trace = *impl.fault_trace;
+        std::scoped_lock lock{trace.mutex};
+        trace.compute_dispatches[trace.compute_count++ % trace.compute_dispatches.size()] =
+            *fault_dispatch;
     }
     cost_split.recorded = true;
     // The shader may have written buffers and images: later commands order after them (a later
