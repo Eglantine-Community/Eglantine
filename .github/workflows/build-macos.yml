@@ -165,10 +165,12 @@ jobs:
             test "$(lipo -archs "$binary")" = arm64
           done
           cp build/release/bin/eden-cli "$app/Contents/MacOS/eden-cli"
-          # The dlopen'd RenHDrum library rides in the bundle beside the executables;
-          # codesign --deep signs it together with the rest.
+          # The dlopen'd RenHDrum library rides in Contents/Resources/: SDL_GetBasePath()
+          # points there on macOS (not at MacOS/), so the loader's base-path search finds
+          # it. codesign --deep signs it together with the rest.
           test -f build/release/bin/librenhdrum.dylib
-          cp build/release/bin/librenhdrum.dylib "$app/Contents/MacOS/"
+          mkdir -p "$app/Contents/Resources"
+          cp build/release/bin/librenhdrum.dylib "$app/Contents/Resources/"
           "$(brew --prefix qt@6)/bin/macdeployqt" "$app" \
             -executable="$app/Contents/MacOS/eden-cli" -libpath="$(brew --prefix)/lib" \
             -always-overwrite -verbose=1

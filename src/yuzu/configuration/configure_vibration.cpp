@@ -57,7 +57,6 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
     // only ever shaped the regular path, so it lives visibly inside the regular side,
     // greyed out while HD owns the rumble; the HD options grey out the other way.
     auto* regular_radio = new QRadioButton(tr("Regular rumble"));
-    regular_radio->setChecked(true);
     auto* hd_radio = new QRadioButton(tr("HD rumble"));
     hd_radio->setVisible(InputCommon::IsRenHDrumBuilt());
     // The per-player strengths shape both worlds, so they stay above the choice
@@ -77,11 +76,20 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
         regular_sub->setEnabled(regular_radio->isChecked());
         hd_sub->setEnabled(hd_radio->isChecked());
     };
+    // The radio IS the hd_rumble_enabled setting: what the config says opens the dialog,
+    // and switching it drives the setting (the driver re-reads it on every vibration).
+    // The initial state is applied before the handlers connect, so merely opening the tab
+    // neither fires the warning nor rewrites the config.
+    const bool hd_from_config = Settings::values.hd_rumble_enabled.GetValue();
+    regular_radio->setChecked(!hd_from_config);
+    hd_radio->setChecked(hd_from_config);
+    apply_choice();
     connect(regular_radio, &QRadioButton::toggled, regular_sub, apply_choice);
     connect(hd_radio, &QRadioButton::toggled, hd_sub, apply_choice);
     // Reaching for HD rumble with no compatible pad connected gets the warning here, not
     // only later inside the settings dialog
     connect(hd_radio, &QRadioButton::toggled, this, [this](bool on) {
+        Settings::values.hd_rumble_enabled.SetValue(on);
         if (on) {
             ShowRenHDrumNoControllerWarningOnce(this);
         }
