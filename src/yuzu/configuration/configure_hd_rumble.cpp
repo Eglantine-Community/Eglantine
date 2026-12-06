@@ -755,6 +755,9 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
 
     QDialog warning(parent);
     warning.setWindowTitle(QObject::tr("No HD Rumble compatible controller detected"));
+    // The warning leaves only through its confirm button: no window close button, and Esc
+    // presses the confirm rather than rejecting
+    warning.setWindowFlag(Qt::WindowCloseButtonHint, false);
     // The classic warning-dialog anatomy every platform uses: the severity icon left of the
     // text, and one bottom row of buttons
     auto* outer = new QVBoxLayout(&warning);
@@ -796,6 +799,7 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     bottom->addWidget(button);
     outer->addLayout(bottom);
     QObject::connect(button, &QPushButton::clicked, &warning, &QDialog::accept);
+    warning.setEscapeButton(button);
     warning.resize(480, 220);
 
     if (countdown > 0) {
@@ -813,9 +817,10 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
         timer->start(1000);
     }
 
-    warning.exec();
-    Settings::values.hd_rumble_warn_count.SetValue(
-        std::clamp(Settings::values.hd_rumble_warn_count.GetValue() + 1, 0, 2));
+    if (warning.exec() == QDialog::Accepted) {
+        Settings::values.hd_rumble_warn_count.SetValue(
+            std::clamp(Settings::values.hd_rumble_warn_count.GetValue() + 1, 0, 2));
+    }
 }
 
 void ConfigureHdRumble::TestRumble() {
