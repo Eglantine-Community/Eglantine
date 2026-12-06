@@ -488,10 +488,6 @@ int OptionValue(const std::string& key) {
     if (key == "xbox_trigger_mix") {
         return std::clamp(s.xbox_trigger_mix.GetValue(), 0, 100);
     }
-    if (key == "bluetooth_level") {
-        // The setting stores levels 1-3 while the combo carries indices 0-2
-        return std::clamp(s.hd_rumble_bluetooth_level.GetValue(), 1, 3) - 1;
-    }
     if (key == "speaker_volume") {
         return std::clamp(s.dualsense_speaker_volume.GetValue(), 0, 100);
     }
@@ -546,9 +542,7 @@ void SetOptionValue(const std::string& key, int value) {
         s.xbox_hit_accents.SetValue(std::clamp(value, 0, 100));
     } else if (key == "xbox_trigger_mix") {
         s.xbox_trigger_mix.SetValue(std::clamp(value, 0, 100));
-    } else if (key == "bluetooth_level") {
-        s.hd_rumble_bluetooth_level.SetValue(std::clamp(value, 0, 2) + 1);
-    } else if (key == "speaker_volume") {
+    }    } else if (key == "speaker_volume") {
         s.dualsense_speaker_volume.SetValue(std::clamp(value, 0, 100));
     }
 }
@@ -755,18 +749,6 @@ QWidget* ConfigureHdRumble::CreateAdvancedRows(unsigned device) {
             continue;
         }
         AddRow(col, first, opt, i, opt.def);
-    }
-    // A setting the engine's table does not carry, a long-standing Eglantine row
-    if (device == 1u) {
-        InputCommon::RenHDrumOption extra{};
-        extra.key = "bluetooth_level";
-        extra.label = "Bluetooth pacing";
-        extra.help = "Lower levels send less often, which keeps input lag down on a busy "
-                     "Bluetooth link. (Bluetooth only)";
-        extra.choices = {"1 - Stable (60 ms)", "2 - Balanced (45 ms)", "3 - Quality (35 ms)"};
-        extra.kind = 2;
-        // def is the combo index of level 3 ("Quality"), see OptionValue for the mapping
-        AddRow(col, first, extra, -1, 2);
     }
     return host;
 }
