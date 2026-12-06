@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <QPixmap>
 #include <QRectF>
 #include <QSizeF>
@@ -44,6 +45,9 @@ public:
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
                const QModelIndex& index) const override;
 
+    bool suppress_paint = false;
+    std::function<qreal(const QModelIndex&)> appearance_opacity;
+
     QRect getCardRect(const QStyleOptionViewItem &option, const QModelIndex &index) const;
 
     bool hitTest(const QPoint& point, const QModelIndex& index,
@@ -52,8 +56,9 @@ public:
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     void setSize(const QSize& newSize, const QSize& contentSize, const int padding, const int columns);
 
-private:
     static constexpr int cardMargin = 8;
+
+private:
 
     QSize m_size;
     QSize m_contentSize;

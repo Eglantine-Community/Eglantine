@@ -19,6 +19,7 @@
 #include "common/settings_enums.h"
 #include "frontend_common/settings_generator.h"
 #include "render/performance_overlay.h"
+#include "render/shader_status_overlay.h"
 #ifdef HAS_RESHADE
 #include "configuration/configure_post_processing.h"
 #include "video_core/post_processing/fx_preset.h"
@@ -28,6 +29,7 @@
 #include "main_window.h"
 #include "network/network.h"
 #include "qt_common/discord/discord.h"
+#include "qt_common/icons.h"
 #include "ui_main.h"
 
 // Other Yuzu stuff //
@@ -411,9 +413,7 @@ const int MainWindow::max_recent_files_item;
 
 namespace {
 
-constexpr std::array<std::pair<u32, const char*>, 5> default_game_icon_sizes{
-    std::make_pair(0, QT_TRANSLATE_NOOP("MainWindow", "None")),
-    std::make_pair(32, QT_TRANSLATE_NOOP("MainWindow", "Small (32x32)")),
+constexpr std::array<std::pair<u32, const char*>, 3> default_game_icon_sizes{
     std::make_pair(64, QT_TRANSLATE_NOOP("MainWindow", "Standard (64x64)")),
     std::make_pair(128, QT_TRANSLATE_NOOP("MainWindow", "Large (128x128)")),
     std::make_pair(256, QT_TRANSLATE_NOOP("MainWindow", "Full Size (256x256)")),
@@ -472,12 +472,6 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 #endif
     statusBar()->hide();
 
-    auto fallback_icon_paths = QIcon::fallbackSearchPaths();
-    fallback_icon_paths.append(QStringLiteral(":/icons"));
-    QIcon::setFallbackSearchPaths(fallback_icon_paths);
-    auto icon_theme_paths = QIcon::themeSearchPaths();
-    icon_theme_paths.append(QStringLiteral(":/icons"));
-    QIcon::setThemeSearchPaths(icon_theme_paths);
     qApp->installEventFilter(this);
     UpdateUITheme();
 
@@ -495,6 +489,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     RestoreUIState();
 
     ConnectMenuEvents();
+    InitializeMenuIcons();
     ConnectWidgetEvents();
 
     QtCommon::SetupHID();
@@ -1749,8 +1744,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup Refresh Button
     refresh_button = new QPushButton();
-    refresh_button->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh-symbolic"),
-                                             QIcon::fromTheme(QStringLiteral("view-refresh"))));
+    refresh_button->setIcon(QtCommon::Icons::Get(QStringLiteral("view-refresh")));
     refresh_button->setObjectName(QStringLiteral("RefreshButton"));
     refresh_button->setFocusPolicy(Qt::NoFocus);
     connect(refresh_button, &QPushButton::clicked, this, &MainWindow::OnGameListRefresh);
@@ -1943,6 +1937,9 @@ void MainWindow::RestoreUIState() {
         UISettings::values.show_perf_overlay.GetValue());
     if (perf_overlay)
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
+    ui->action_Show_Shader_Status_Overlay->setChecked(
+        UISettings::values.show_shader_status_overlay.GetValue());
+    UpdateShaderStatusOverlay();
     Debugger::ToggleConsole();
 }
 
@@ -2039,6 +2036,8 @@ void MainWindow::ConnectWidgetEvents() {
             [this] { multiplayer_state->UpdateGameList(game_list->GetModel()); });
     connect(game_list, &GameList::SaveConfig, this, &MainWindow::OnSaveConfig);
     connect(game_list, &GameList::GameListModeRequested, this, &MainWindow::SetGameListMode);
+    connect(game_list, &GameList::ShowGameNameToggleRequested, this,
+            &MainWindow::ToggleShowGameName);
     connect(game_list, &GameList::GameIconSizeRequested, this, &MainWindow::SetGameIconSize);
 
     connect(game_list, &GameList::OpenPerGameGeneralRequested, this,
@@ -2062,6 +2061,82 @@ void MainWindow::ConnectWidgetEvents() {
 
     connect(this, &MainWindow::UpdateThemedIcons, multiplayer_state,
             &MultiplayerState::UpdateThemedIcons);
+}
+
+void MainWindow::InitializeMenuIcons() {
+    // Checkable actions keep no icon: Fusion draws a checked action's icon in place of its
+    // check mark, which hides the state.
+    const std::initializer_list<std::pair<QAction*, const char*>> icons{
+        // File
+        {ui->action_Install_File_NAND, "hard-drive-download"},
+        {ui->action_Load_File, "file-input"},
+        {ui->action_Load_Folder, "folder-open"},
+        {ui->menu_recent_files->menuAction(), "history"},
+        {ui->action_Load_Amiibo, "nfc"},
+        {ui->menuOpen_Eden_Folders->menuAction(), "folders"},
+        {ui->action_Root_Data_Folder, "folder-root"},
+        {ui->action_NAND_Folder, "chip"},
+        {ui->action_SDMC_Folder, "sd_card"},
+        {ui->action_Mod_Folder, "folder-cog"},
+        {ui->action_Log_Folder, "scroll-text"},
+        {ui->action_Exit, "log-out"},
+        // Emulation
+        {ui->action_Pause, "pause"},
+        {ui->action_Stop, "square"},
+        {ui->action_Restart, "rotate-ccw"},
+        {ui->action_Configure, "settings"},
+        {ui->action_Configure_Current_Game, "sliders-vertical"},
+        // View
+        {ui->action_Customize_Home_Screen, "customize"},
+        {ui->action_Post_Processing_Shaders, "sparkles"},
+        {ui->menu_Reset_Window_Size->menuAction(), "scaling"},
+        {ui->menu_View_Debugging->menuAction(), "bug"},
+        {ui->menu_Game_List_Mode->menuAction(), "layout-list"},
+        {ui->menuGame_Icon_Size->menuAction(), "image"},
+        // Tools
+        {ui->action_Install_Keys, "key-round"},
+        {ui->menuInstall_Firmware->menuAction(), "microchip"},
+        {ui->action_Firmware_From_Folder, "folder"},
+        {ui->action_Firmware_From_ZIP, "file-archive"},
+        {ui->action_Verify_installed_contents, "shield-check"},
+        {ui->action_Data_Manager, "database"},
+        {ui->menu_cabinet_applet->menuAction(), "nfc"},
+        {ui->action_Launch_Cabinet_Nickname_Owner, "user-pen"},
+        {ui->action_Launch_Cabinet_Eraser, "user-trash"},
+        {ui->action_Launch_Cabinet_Restorer, "archive-restore"},
+        {ui->action_Launch_Cabinet_Formatter, "eraser"},
+        {ui->menu_Applets->menuAction(), "app-window"},
+        {ui->action_Launch_QLaunch, "house"},
+        {ui->action_Launch_MiiEdit, "smile"},
+        {ui->action_Launch_Controller, "gamepad-2"},
+        {ui->action_Launch_PhotoViewer, "images"},
+        {ui->menu_Create_Shortcuts->menuAction(), "link"},
+        {ui->action_Desktop, "monitor"},
+        {ui->action_Application_Menu, "layout-grid"},
+        {ui->action_Capture_Screenshot, "camera"},
+        {ui->menuTAS->menuAction(), "keyboard"},
+        {ui->action_TAS_Start, "play"},
+        {ui->action_TAS_Record, "circle-dot"},
+        {ui->action_TAS_Reset, "rotate-ccw"},
+        {ui->action_Configure_Tas, "settings"},
+        // Multiplayer
+        {ui->action_View_Lobby, "globe"},
+        {ui->action_Start_Room, "circle-plus"},
+        {ui->action_Connect_To_Room, "plug"},
+        {ui->action_Show_Room, "users"},
+        {ui->action_Leave_Room, "door-open"},
+        // Help
+        {ui->action_Open_Mods_Page, "puzzle"},
+        {ui->action_Open_UserHandbook, "book-open"},
+        {ui->action_Check_For_Updates, "circle-fading-arrow-up"},
+        {ui->action_Version_Manager, "layers"},
+        {ui->action_About, "info"},
+        {ui->action_Eden_Dependencies, "package"},
+        {ui->action_Restore_Previous_Version, "undo-2"},
+    };
+    for (const auto& [action, name] : icons) {
+        action->setIcon(QtCommon::Icons::Get(QString::fromLatin1(name)));
+    }
 }
 
 void MainWindow::ConnectMenuEvents() {
@@ -2098,6 +2173,7 @@ void MainWindow::ConnectMenuEvents() {
     connect(ui->action_Customize_Home_Screen, &QAction::triggered, this,
             [this] { game_list->ShowCustomizePanel(true); });
     connect_menu(ui->action_Show_Performance_Overlay, &MainWindow::OnTogglePerfOverlay);
+    connect_menu(ui->action_Show_Shader_Status_Overlay, &MainWindow::UpdateShaderStatusOverlay);
 #ifdef HAS_RESHADE
     connect_menu(ui->action_Post_Processing_Shaders, &MainWindow::OnPostProcessingShaders);
 #else
@@ -2116,17 +2192,13 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Carousel_View, &MainWindow::SetCarouselView);
 
     game_size_actions = new QActionGroup(this);
-    game_size_actions->setExclusive(true);
+    // The bar's slider also reaches the sizes between these, which leave none checked.
+    game_size_actions->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
 
     for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        const auto current_size = UISettings::values.game_icon_size.GetValue();
         const auto size = default_game_icon_sizes[i].first;
         QAction* action = ui->menuGame_Icon_Size->addAction(GetTranslatedGameIconSize(i));
         action->setCheckable(true);
-
-        if (current_size == size)
-            action->setChecked(true);
-
         game_size_actions->addAction(action);
 
         connect(action, &QAction::triggered, this, [this, size](bool checked) {
@@ -2136,7 +2208,7 @@ void MainWindow::ConnectMenuEvents() {
         });
     }
 
-    CheckIconSize();
+    SyncIconSizeActions();
 
     ui->action_Show_Game_Name->setChecked(UISettings::values.show_game_name.GetValue());
     connect(ui->action_Show_Game_Name, &QAction::triggered, this, &MainWindow::ToggleShowGameName);
@@ -2311,8 +2383,10 @@ void MainWindow::UpdateMenuState() {
 
     if (emulation_running && is_paused) {
         ui->action_Pause->setText(tr("&Continue"));
+        ui->action_Pause->setIcon(QtCommon::Icons::Get(QStringLiteral("play")));
     } else {
         ui->action_Pause->setText(tr("&Pause"));
+        ui->action_Pause->setIcon(QtCommon::Icons::Get(QStringLiteral("pause")));
     }
 
     multiplayer_state->UpdateNotificationStatus();
@@ -2871,6 +2945,12 @@ bool MainWindow::OnShutdownBegin() {
         perf_overlay->hide();
         perf_overlay->deleteLater();
         perf_overlay = nullptr;
+    }
+
+    if (shader_status_overlay) {
+        shader_status_overlay->SetStatus({});
+        shader_status_overlay->deleteLater();
+        shader_status_overlay = nullptr;
     }
 
     QtCommon::system->SetShuttingDown(true);
@@ -4546,6 +4626,7 @@ bool MainWindow::ConfirmShutdownGame() {
 void MainWindow::OnLoadComplete() {
     loading_screen->OnLoadComplete();
 
+    shader_status_overlay = new ShaderStatusOverlay(render_window);
     perf_overlay = new PerformanceOverlay(*QtCommon::system, this, render_window);
     perf_overlay->SetOptionsProvider([] {
         PerfOverlayOptions options;
@@ -4858,7 +4939,7 @@ void MainWindow::SetGameListMode(Settings::GameListMode mode) {
     UISettings::values.game_list_mode = mode;
     ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
 
-    CheckIconSize();
+    SyncIconSizeActions();
     game_list->ResetViewMode();
 }
 
@@ -4875,41 +4956,18 @@ void MainWindow::SetCarouselView() {
 }
 
 void MainWindow::SetGameIconSize(u32 size) {
-    UISettings::values.game_icon_size.SetValue(size);
+    // Each game list mode keeps its own size; the model holds icons at the largest one, so
+    // nothing needs rescanning.
+    UISettings::GameIconSizeSetting(UISettings::values.game_list_mode.GetValue()).SetValue(size);
+    SyncIconSizeActions();
+    game_list->UpdateIconSizes();
+}
+
+void MainWindow::SyncIconSizeActions() {
+    const u32 size = UISettings::GameIconSize();
     const auto actions = game_size_actions->actions();
     for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
         actions.at(i)->setChecked(default_game_icon_sizes[i].first == size);
-    }
-    CheckIconSize();
-
-    game_list->UpdateIconSizes();
-    game_list->RefreshGameDirectory();
-}
-
-void MainWindow::CheckIconSize() {
-    // When in grid/carousel view mode, with text off
-    // there is no point in having icons turned off
-    auto actions = game_size_actions->actions();
-    if (UISettings::values.game_list_mode.GetValue() != Settings::GameListMode::TreeView &&
-        !UISettings::values.show_game_name.GetValue()) {
-        u32 newSize = UISettings::values.game_icon_size.GetValue();
-        if (newSize == 0) {
-            newSize = 64;
-            UISettings::values.game_icon_size.SetValue(newSize);
-        }
-
-        // Then disable the "none" action and update that menu.
-        for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-            const auto current_size = newSize;
-            const auto size = default_game_icon_sizes[i].first;
-            if (current_size == size)
-                actions.at(i)->setChecked(true);
-        }
-
-        // Update this if you add anything before None.
-        actions.at(0)->setEnabled(false);
-    } else {
-        actions.at(0)->setEnabled(true);
     }
 }
 
@@ -4918,8 +4976,6 @@ void MainWindow::ToggleShowGameName() {
     const bool newValue = !setting.GetValue();
     ui->action_Show_Game_Name->setChecked(newValue);
     setting.SetValue(newValue);
-
-    CheckIconSize();
 
     game_list->UpdateIconSizes();
     game_list->RefreshGameDirectory();
@@ -5480,6 +5536,19 @@ void MainWindow::OnToggleStatusBar() {
 void MainWindow::OnTogglePerfOverlay() {
     if (perf_overlay)
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
+    UpdateShaderStatusOverlay();
+}
+
+void MainWindow::UpdateShaderStatusOverlay() {
+    if (!shader_status_overlay) {
+        return;
+    }
+    if (ui->action_Show_Shader_Status_Overlay->isChecked() && !shader_building_label->isHidden()) {
+        shader_status_overlay->SetStatus(shader_building_label->text(),
+                                        perf_overlay ? perf_overlay->VisibleGeometry() : QRect{});
+    } else {
+        shader_status_overlay->SetStatus({});
+    }
 }
 
 #ifdef HAS_RESHADE
@@ -6391,6 +6460,7 @@ void MainWindow::UpdateStatusBar() {
     } else {
         shader_building_label->setVisible(false);
     }
+    UpdateShaderStatusOverlay();
 
     const auto res_info = Settings::values.resolution_info;
     const auto res_scale = res_info.up_factor;
@@ -6539,6 +6609,8 @@ void MainWindow::UpdateUISettings() {
     UISettings::values.show_filter_bar = ui->action_Show_Filter_Bar->isChecked();
     UISettings::values.show_status_bar = ui->action_Show_Status_Bar->isChecked();
     UISettings::values.show_perf_overlay = ui->action_Show_Performance_Overlay->isChecked();
+    UISettings::values.show_shader_status_overlay =
+        ui->action_Show_Shader_Status_Overlay->isChecked();
 
     UISettings::values.first_start = false;
 
@@ -6935,11 +7007,6 @@ void MainWindow::RequestGameExit() {
     QtCommon::system->GetAppletManager().RequestExit();
 }
 
-void MainWindow::filterBarSetChecked(bool state) {
-    ui->action_Show_Filter_Bar->setChecked(state);
-    emit(OnToggleFilterBar());
-}
-
 #ifdef Q_OS_LINUX
 /// Writes a KDE colour scheme matching `palette` and returns its path. KWin reads the scheme
 /// named by the KDE_COLOR_SCHEME_PATH application property and paints server-side decorations
@@ -7134,13 +7201,9 @@ void MainWindow::UpdateUITheme() {
 #endif
     const auto palette = qApp->palette();
     const auto window = palette.color(QPalette::Window);
-    const bool dark = qGray(window.rgb()) < qGray(palette.color(QPalette::WindowText).rgb());
     const bool dark_check_ink = qGray(palette.color(QPalette::HighlightedText).rgb()) < 128;
     const bool window_color_changed = theme_window_color != window;
     theme_window_color = window;
-    QIcon::setFallbackThemeName(dark ? QStringLiteral("default_dark")
-                                     : QStringLiteral("default_dark"));
-
     QFile stylesheet(QStringLiteral(":/appearance/widgets.qss"));
     if (stylesheet.open(QFile::ReadOnly)) {
         auto rules = QString::fromUtf8(stylesheet.readAll());
@@ -7216,8 +7279,10 @@ void MainWindow::UpdateUITheme() {
     }
 
 #ifdef _WIN32
+    const bool titlebar_dark =
+        qGray(window.rgb()) < qGray(palette.color(QPalette::WindowText).rgb());
     RemoveTitlebarFilter();
-    ApplyGlobalDarkTitlebar(dark);
+    ApplyGlobalDarkTitlebar(titlebar_dark);
 #endif
 }
 

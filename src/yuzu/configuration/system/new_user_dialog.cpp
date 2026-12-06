@@ -21,6 +21,7 @@
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "new_user_dialog.h"
+#include "qt_common/icons.h"
 #include "qt_common/qt_common.h"
 #include "ui_new_user_dialog.h"
 
@@ -380,8 +381,8 @@ void NewUserDialog::verifyUser() {
         return;
     }
 
-    const QPixmap checked = QIcon::fromTheme(QStringLiteral("checked")).pixmap(16);
-    const QPixmap failed = QIcon::fromTheme(QStringLiteral("failed")).pixmap(16);
+    const QPixmap checked = QtCommon::Icons::Pixmap(QStringLiteral("checked"), 16);
+    const QPixmap failed = QtCommon::Icons::Pixmap(QStringLiteral("failed"), 16);
 
     const bool uuid_good = ui->uuid->hasAcceptableInput();
     const bool username_shape_good = ui->username->hasAcceptableInput();

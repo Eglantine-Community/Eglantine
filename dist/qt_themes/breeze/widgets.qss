@@ -73,13 +73,13 @@ QAbstractSpinBox::down-button {
 }
 
 QComboBox::down-arrow, QAbstractSpinBox::down-arrow {
-    image: url(:/appearance/chevron-down.png);
+    image: url(:/appearance/chevron-down.svg);
     width: 12px;
     height: 12px;
 }
 
 QAbstractSpinBox::up-arrow {
-    image: url(:/appearance/chevron-up.png);
+    image: url(:/appearance/chevron-up.svg);
     width: 12px;
     height: 12px;
 }
@@ -349,11 +349,11 @@ QGroupBox::indicator:checked {
 }
 
 QCheckBox::indicator:checked, QGroupBox::indicator:checked {
-    image: url(:/appearance/check-@check-ink@.png);
+    image: url(:/appearance/check-@check-ink@.svg);
 }
 
 QCheckBox::indicator:indeterminate {
-    image: url(:/appearance/mixed-@check-ink@.png);
+    image: url(:/appearance/mixed-@check-ink@.svg);
 }
 
 QCheckBox::indicator:disabled, QGroupBox::indicator:disabled {
@@ -391,12 +391,12 @@ QTableView::indicator:checked, QTableView::indicator:indeterminate {
 }
 
 QTreeView::indicator:checked, QListView::indicator:checked, QTableView::indicator:checked {
-    image: url(:/appearance/check-@check-ink@.png);
+    image: url(:/appearance/check-@check-ink@.svg);
 }
 
 QTreeView::indicator:indeterminate, QListView::indicator:indeterminate,
 QTableView::indicator:indeterminate {
-    image: url(:/appearance/mixed-@check-ink@.png);
+    image: url(:/appearance/mixed-@check-ink@.svg);
 }
 
 QSlider::groove {
@@ -515,15 +515,14 @@ QStatusBar QPushButton:enabled:hover {
 }
 
 HomeCustomizePanel QToolButton,
-QFrame#gameDetailsActions QToolButton, QToolButton#gameTechnicalDetails,
-QToolButton#homeCustomizeButton {
+QFrame#gameDetailsActions QToolButton, QToolButton#gameTechnicalDetails {
     background: palette(button);
     border: 1px solid transparent;
     border-radius: 9px;
     padding: 4px;
 }
 
-HomeCustomizePanel QToolButton:checked, QToolButton#homeCustomizeButton:checked {
+HomeCustomizePanel QToolButton:checked {
     background: palette(midlight);
     border-color: palette(highlight);
 }
@@ -533,8 +532,7 @@ HomeCustomizePanel QToolButton:focus,
 QFrame#gameDetailsActions QToolButton:enabled:hover,
 QFrame#gameDetailsActions QToolButton:focus,
 QToolButton#gameTechnicalDetails:enabled:hover,
-QToolButton#gameTechnicalDetails:focus,
-QToolButton#homeCustomizeButton:enabled:hover, QToolButton#homeCustomizeButton:focus {
+QToolButton#gameTechnicalDetails:focus {
     border-color: palette(highlight);
 }
 

@@ -166,14 +166,16 @@ signals:
     void SaveConfig();
     void GameListModeRequested(Settings::GameListMode mode);
     void GameIconSizeRequested(u32 size);
+    void ShowGameNameToggleRequested();
 
 private slots:
     void OnTextChanged(const QString& new_text);
-    void OnFilterCloseClicked();
     void OnPopulatingCompleted(const QStringList& watch_list);
 
 private:
     void SetupViews();
+    /// Brings the bar's view controls in line with the settings and the sort order.
+    void SyncBar();
     void SetupScrollAnimation();
     bool eventFilter(QObject* obj, QEvent* event) override;
     void changeEvent(QEvent*) override;
@@ -213,7 +215,6 @@ private:
     void UpdateControllerHints();
     /// Docks the sidebars beside the games, or lays them over the games on narrow windows.
     void UpdatePanelPlacement();
-    void RefreshCustomizeButtonIcon();
 
     friend class GameListSearchField;
 
@@ -230,11 +231,13 @@ private:
     QToolButton* customize_button = nullptr;
     GameDetailsPanel* details_panel = nullptr;
     QPropertyAnimation* details_animation = nullptr;
+    QSpacerItem* customize_panel_space = nullptr;
+    QSpacerItem* details_panel_space = nullptr;
     QPersistentModelIndex details_index;
     QTimer* details_timer = nullptr;
-    /// Holds a click's details sidebar back until it can no longer become a double-click.
-    QTimer* click_timer = nullptr;
     QPersistentModelIndex clicked_index;
+    QPoint clicked_global_pos;
+    QTimer* double_click_timer = nullptr;
     QThreadPool* details_pool = nullptr;
     QLabel* controller_hints = nullptr;
     bool controller_used = false;

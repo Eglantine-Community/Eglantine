@@ -41,7 +41,6 @@ constexpr int SideGap = 16;
 constexpr int TitleReserve = 36;
 /// Room under the title for the pager row, which is always shown.
 constexpr int PagerReserve = 44;
-constexpr int MinCenterSize = 160;
 /// The narrowest a stacked card may peek past the one in front of it. Below this the stack
 /// shows fewer cards instead of slivers nobody can recognise.
 constexpr qreal MinPeek = 40.0;
@@ -268,15 +267,10 @@ CarouselMetrics MetricsFor(const QSize& area) {
     CarouselMetrics m;
     m.names = UISettings::values.show_game_name.GetValue();
     const qreal title = (m.names ? TitleReserve : 0.0) + PagerReserve;
-    // The stored index picks a share of the available height; anything out of range reads as
-    // full, so a stale value can never shrink the card away.
-    const auto fractions = GameCarousel::CardSizeFractions;
-    size_t size_index = UISettings::values.carousel_card_size.GetValue();
-    if (size_index >= fractions.size()) {
-        size_index = 0;
-    }
+    // The centered card is the carousel's icon size, shrunk only when the view is too short.
     const qreal available = std::max<qreal>(0.0, area.height() - 2 * SideGap - title);
-    m.card_h = std::max<qreal>(MinCenterSize, available * fractions[size_index]);
+    const qreal icon = UISettings::GameIconSize(Settings::GameListMode::CarouselView);
+    m.card_h = std::max<qreal>(UISettings::MinGameIconSize, std::min(icon, available));
     // The cartridge frame is portrait, and its slot is too: the stack, the peeks and the title
     // all space a rectangle instead of a square with a rectangle painted inside it.
     const bool cartridge = UISettings::values.game_icon_borders.GetValue() &&
@@ -675,7 +669,13 @@ void GameCarousel::SetModel(GameListModel* model) {
     };
     connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, this, remember_center);
     connect(model, &QAbstractItemModel::modelAboutToBeReset, this, remember_center);
-    connect(model, &GameListModel::PopulatingStarted, this, [this] { m_populating = true; });
+    connect(model, &GameListModel::PopulatingStarted, this, [this, remember_center] {
+        remember_center();
+        m_populating = true;
+        m_position_anim->stop();
+        m_visible.clear();
+        viewport()->update();
+    });
     connect(model, &GameListModel::PopulatingCompleted, this, [this] {
         m_populating = false;
         ScheduleRelayout();
@@ -751,7 +751,7 @@ u64 GameCarousel::CenteredProgramId() const {
 }
 
 void GameCarousel::UpdateIconSize() {
-    // The card sizes follow the viewport, so there is nothing to recompute.
+    // The metrics are worked out per paint, from the setting and the viewport.
     viewport()->update();
 }
 
@@ -817,7 +817,7 @@ void GameCarousel::Bounce(int direction) {
 }
 
 void GameCarousel::ScheduleRelayout() {
-    if (m_relayout_queued) {
+    if (m_relayout_queued || m_populating) {
         return;
     }
     m_relayout_queued = true;
@@ -825,6 +825,9 @@ void GameCarousel::ScheduleRelayout() {
         this,
         [this] {
             m_relayout_queued = false;
+            if (m_populating) {
+                return;
+            }
             m_pending_center = -1;
             if (auto* model = qobject_cast<GameListModel*>(this->model())) {
                 ApplyFilter(m_filter_text, model);
