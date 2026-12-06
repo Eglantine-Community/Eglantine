@@ -542,7 +542,7 @@ void SetOptionValue(const std::string& key, int value) {
         s.xbox_hit_accents.SetValue(std::clamp(value, 0, 100));
     } else if (key == "xbox_trigger_mix") {
         s.xbox_trigger_mix.SetValue(std::clamp(value, 0, 100));
-    }    } else if (key == "speaker_volume") {
+    } else if (key == "speaker_volume") {
         s.dualsense_speaker_volume.SetValue(std::clamp(value, 0, 100));
     }
 }
