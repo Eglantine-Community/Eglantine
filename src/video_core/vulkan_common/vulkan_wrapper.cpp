@@ -363,9 +363,7 @@ bool Load(VkInstance instance, InstanceDispatch& dld) noexcept {
     X(vkDestroyDebugReportCallbackEXT);
     X(vkDestroySurfaceKHR);
     X(vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR);
-    X(vkGetPhysicalDeviceFeatures2);
     X(vkGetPhysicalDeviceFormatProperties2);
-    X(vkGetPhysicalDeviceProperties2);
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
     X(vkGetPhysicalDeviceSurfaceFormatsKHR);
     X(vkGetPhysicalDeviceSurfacePresentModesKHR);
@@ -373,6 +371,15 @@ bool Load(VkInstance instance, InstanceDispatch& dld) noexcept {
     X(vkGetPhysicalDeviceToolProperties);
     X(vkGetSwapchainImagesKHR);
     X(vkQueuePresentKHR);
+
+    if (!X(vkGetPhysicalDeviceFeatures2)) {
+        LOG_ERROR(Render_Vulkan, "Required Vulkan function vkGetPhysicalDeviceFeatures2 is unavailable");
+        return false;
+    }
+    if (!X(vkGetPhysicalDeviceProperties2)) {
+        LOG_ERROR(Render_Vulkan, "Required Vulkan function vkGetPhysicalDeviceProperties2 is unavailable");
+        return false;
+    }
 
     return X(vkCreateDevice) && X(vkDestroyDevice) && X(vkDestroyDevice) &&
            X(vkEnumerateDeviceExtensionProperties) && X(vkEnumeratePhysicalDevices) &&

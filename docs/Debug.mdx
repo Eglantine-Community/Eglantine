@@ -92,6 +92,10 @@ RenderDoc is a free, cross-platform graphics debugger with Vulkan support. Get i
 
 RenderDoc must be loaded before the emulator creates its Vulkan device. The reliable approach is to launch the emulator from RenderDoc. Check for Vulkan validation errors as well; RenderDoc can also help investigate them.
 
+If Vulkan initialization reports that `vkGetPhysicalDeviceFeatures2` or
+`vkGetPhysicalDeviceProperties2` is unavailable, check the Vulkan loader, driver, and active
+capture layers. These functions are required to query extended device capabilities.
+
 <Tabs groupId="os">
 <TabItem value="windows" label="Windows">
 
