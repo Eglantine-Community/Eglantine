@@ -143,6 +143,8 @@ VkResult Swapchain::TryCreate(
         return SwapchainError(result, "query swapchain surface capabilities");
     }
     if (capabilities.maxImageExtent.width == 0 || capabilities.maxImageExtent.height == 0) {
+        LOG_WARNING(Render_Vulkan, "Surface maxImageExtent is {}x{}; swapchain is out of date",
+                    capabilities.maxImageExtent.width, capabilities.maxImageExtent.height);
         return VK_ERROR_OUT_OF_DATE_KHR;
     }
 
@@ -280,11 +282,20 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
     }
     swapchain_ci.imageExtent = ChooseSwapExtent(updated_capabilities, width, height);
     if (swapchain_ci.imageExtent.width == 0 || swapchain_ci.imageExtent.height == 0) {
+        LOG_WARNING(Render_Vulkan, "Surface swapchain extent is {}x{} (maxImageExtent {}x{}); "
+                                   "swapchain is out of date",
+                    swapchain_ci.imageExtent.width, swapchain_ci.imageExtent.height,
+                    updated_capabilities.maxImageExtent.width, updated_capabilities.maxImageExtent.height);
         return VK_ERROR_OUT_OF_DATE_KHR;
     }
     // Don't add code within this and the swapchain creation.
     if (const VkResult result = device.GetLogical().CreateSwapchainKHR(swapchain_ci, swapchain);
         result != VK_SUCCESS) {
+        if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+            LOG_WARNING(Render_Vulkan, "vkCreateSwapchainKHR returned VK_ERROR_OUT_OF_DATE_KHR "
+                                       "for extent {}x{}",
+                        swapchain_ci.imageExtent.width, swapchain_ci.imageExtent.height);
+        }
         return SwapchainError(result, "create Vulkan swapchain");
     }
 

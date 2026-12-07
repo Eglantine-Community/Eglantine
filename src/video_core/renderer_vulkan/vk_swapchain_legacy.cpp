@@ -39,7 +39,11 @@ Swapchain::Swapchain(
             .flags = 0,
         });
     }
-    const VkResult result = TryCreate(surface, width_, height_);
+    VkResult result = TryCreate(surface, width_, height_);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+        LOG_WARNING(Render_Vulkan, "Initial swapchain is out of date; retrying once");
+        result = TryCreate(surface, width_, height_);
+    }
     if (result != VK_SUCCESS) {
         LOG_ERROR(Render_Vulkan, "Initial swapchain creation failed at {}x{}: {}", width_, height_,
                   string_VkResult(result));

@@ -22,6 +22,8 @@ First update the GPU driver from the vendor's official source, restart the emula
 
 For a Vulkan crash, check `eden_log.txt` for critical `Render.Vulkan` messages near the crash report. Presentation and queue failures can include the Vulkan result, frame slot and dimensions, or GPU tick. The last lines may still be in the log file when redirected terminal output ends abruptly.
 
+If initial swapchain creation reports `VK_ERROR_OUT_OF_DATE_KHR`, Eglantine retries once with refreshed surface capabilities. A zero surface extent and an out-of-date result from `vkCreateSwapchainKHR` are logged separately. If the retry also fails, initialization still stops; include these messages in the report.
+
 <Tabs>
 <TabItem value="amd" label="AMD">
 
