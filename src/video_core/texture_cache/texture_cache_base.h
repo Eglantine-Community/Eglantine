@@ -340,6 +340,9 @@ public:
     /// Fill image_view_ids with the graphics/compute images in indices
     void FillImageViews(std::span<ImageViewInOut> views, bool compute, bool blacklist = true,
                         bool replace_feedback = true);
+    /// EDEN_NX2_FONT_DIAG: describe the small single/dual-channel textures a draw samples, with
+    /// their view type and the first guest bytes at their address.
+    void LogSampledFontCandidates(std::span<const ImageViewInOut> views);
     bool ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
                               std::span<ImageViewInOut> views, std::span<SamplerId> samplers,
                               bool verify);

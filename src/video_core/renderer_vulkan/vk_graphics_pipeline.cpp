@@ -904,6 +904,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         const std::span view_span{views.data(), views.size()};
         const std::span sampler_span{samplers.data(), samplers.size()};
         texture_cache.FillImageViews(view_span, false, Spec::has_images, !use_sampled_memo);
+        texture_cache.LogSampledFontCandidates(view_span);
         if (use_sampled_memo) {
             static thread_local u64 verified_hits{};
             static thread_local u64 eligible{};

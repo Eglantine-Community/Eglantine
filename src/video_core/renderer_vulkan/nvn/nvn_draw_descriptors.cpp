@@ -384,6 +384,22 @@ TextureInfo InfoOfTexture(const Texture& texture) {
     info.type = TypeOfTarget(target);
     info.format = ShaderFormatOf(texture.host.pixel_format);
     info.is_integer = VideoCore::Surface::IsPixelFormatInteger(texture.host.pixel_format);
+    static const bool font_diag = std::getenv("EDEN_NX2_FONT_DIAG") != nullptr;
+    if (font_diag && texture.desc.width <= 512 && texture.desc.height <= 512 &&
+        (texture.host.pixel_format == VideoCore::Surface::PixelFormat::R8_UNORM ||
+         texture.host.pixel_format == VideoCore::Surface::PixelFormat::R8G8_UNORM)) {
+        static thread_local std::vector<u64> logged;
+        if (std::ranges::find(logged, texture.serial) == logged.end()) {
+            logged.push_back(texture.serial);
+            LOG_INFO(Render_Vulkan,
+                     "[font-diag] nvn texture serial={:#x} target={} size={}x{} fmt={} flags={:#x} "
+                     "stride={} pool={:#x}+{:#x} rect={}",
+                     texture.serial, target, texture.desc.width, texture.desc.height,
+                     static_cast<u32>(texture.host.pixel_format), texture.desc.flags,
+                     texture.desc.stride, texture.desc.pool_serial, texture.desc.pool_offset,
+                     static_cast<TexTarget>(target) == TexTarget::Rectangle);
+        }
+    }
     return info;
 }
 

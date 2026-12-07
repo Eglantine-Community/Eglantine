@@ -859,6 +859,53 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
 }
 
 template <class P>
+void TextureCache<P>::LogSampledFontCandidates(std::span<const ImageViewInOut> views) {
+    static const bool enabled = std::getenv("EDEN_NX2_FONT_DIAG") != nullptr;
+    if (!enabled || views.empty()) {
+        return;
+    }
+    static thread_local std::vector<u64> logged;
+    for (const ImageViewInOut& in : views) {
+        if (in.id == NULL_IMAGE_VIEW_ID) {
+            continue;
+        }
+        const ImageViewBase& view = slot_image_views[in.id];
+        if (view.image_id == NULL_IMAGE_ID) {
+            continue;
+        }
+        const ImageBase& image = slot_images[view.image_id];
+        const PixelFormat format = image.info.format;
+        if (format != PixelFormat::R8_UNORM && format != PixelFormat::R8G8_UNORM) {
+            continue;
+        }
+        if (image.info.size.width > 512 || image.info.size.height > 512) {
+            continue;
+        }
+        const u64 key = image.gpu_addr ^ (u64{static_cast<u32>(format)} << 48) ^
+                        (u64{image.info.size.width} << 24) ^ u64{image.info.size.height};
+        if (std::ranges::find(logged, key) != logged.end()) {
+            continue;
+        }
+        logged.push_back(key);
+        std::array<u8, 32> bytes{};
+        gpu_memory->ReadBlock(image.gpu_addr, bytes.data(), bytes.size());
+        std::string hex;
+        for (const u8 byte : bytes) {
+            hex += fmt::format("{:02x}", static_cast<u32>(byte));
+        }
+        const auto nonzero = std::ranges::count_if(bytes, [](u8 byte) { return byte != 0; });
+        LOG_INFO(Render_Vulkan,
+                 "[font-diag] sampled {}x{} fmt={} view={} addr={:#x} tile={} block={}x{} "
+                 "native={} first32={} nonzero={}/32",
+                 image.info.size.width, image.info.size.height,
+                 static_cast<u32>(format),
+                 view.type == ImageViewType::Rect ? "rect" : "2d", image.gpu_addr,
+                 static_cast<u32>(image.info.type), image.info.block.width, image.info.block.height,
+                 image.info.native_tiling, hex, nonzero);
+    }
+}
+
+template <class P>
 bool TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
                                            std::span<ImageViewInOut> views,
                                            std::span<SamplerId> samplers, bool verify) {

@@ -352,6 +352,32 @@ UploadPlan PlanStorageUpload(const Storage& s, u64 guest_size) {
 
 void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest, u64 guest_size,
                        u8* staging, UploadStats* stats) {
+    static const bool font_diag = std::getenv("EDEN_NX2_FONT_DIAG") != nullptr;
+    if (font_diag && s.extent.width <= 512 && s.extent.height <= 512 &&
+        (s.host.pixel_format == PixelFormat::R8_UNORM ||
+         s.host.pixel_format == PixelFormat::R8G8_UNORM)) {
+        static thread_local std::vector<u64> logged;
+        const u64 key = s.pool_serial ^ (s.pool_offset << 1);
+        if (std::ranges::find(logged, key) == logged.end()) {
+            logged.push_back(key);
+            std::array<u8, 32> bytes{};
+            const size_t first = static_cast<size_t>((std::min)(guest_size, u64{bytes.size()}));
+            if (guest != nullptr) {
+                std::memcpy(bytes.data(), guest, first);
+            }
+            std::string hex;
+            for (const u8 byte : bytes) {
+                hex += fmt::format("{:02x}", static_cast<u32>(byte));
+            }
+            const auto nonzero = std::ranges::count_if(bytes, [](u8 byte) { return byte != 0; });
+            LOG_INFO(Render_Vulkan,
+                     "[font-diag] nvn upload {}x{} fmt={} pool={:#x}+{:#x} bytes={} host={} "
+                     "first32={} nonzero={}/32",
+                     s.extent.width, s.extent.height,
+                     static_cast<u32>(s.host.pixel_format), s.pool_serial, s.pool_offset,
+                     guest_size, guest != nullptr, hex, nonzero);
+        }
+    }
     const BlockInfo block = FormatBlockInfo(s.desc.format);
     const auto begin = std::chrono::steady_clock::now();
     const auto fill = [&](size_t index) {
