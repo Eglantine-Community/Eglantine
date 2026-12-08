@@ -47,6 +47,11 @@ lldb:  pro hand -p true -s false -n false SIGSEGV
 
 Each emulated core compiles guest code into its own code cache. When a cache is full, that core drops all of its compiled code and recompiles everything it runs next, which shows up as one to five frames of 100–300 ms with the guest busy and the GPU idle. On x64 hosts the cache is 512 MiB per core by default; `EDEN_JIT_CODE_CACHE_MB=<n>` sets it (32–1024). Memory is used only as code is emitted, so a game that compiles 130 MiB per core uses 130 MiB per core whatever the limit. Other hosts use a fixed 128 MiB.
 
+With the frame spike recorder on (`EDEN_NX2_SPIKES=<ms>` or the MCP `frame_spikes` tool), these events appear in each spike:
+
+- `JIT code cache full (all code dropped)`: a core's cache filled and was emptied. The recompile burst usually lands in the next few frames.
+- `JIT blocks compiled`, `JIT invalidations`, `JIT cache clears`: compiles, and drops requested by the guest (code unmapped or made executable).
+
 ### GDB
 
 Use an AArch64-capable GDB and connect it to the emulator's GDB stub. The stub is disabled by default; enable **Enable GDB Stub** in **Settings > Debug**. Its default port is `6543` (configurable in the same setting).

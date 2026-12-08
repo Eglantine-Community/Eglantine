@@ -282,6 +282,7 @@ private:
         constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
         if (block_of_code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
             // Immediately evacuate cache
+            g_jit_stats.code_cache_full.fetch_add(1, std::memory_order_relaxed);
             invalidate_entire_cache = true;
             if (!PerformRequestedCacheInvalidation(HaltReason::CacheInvalidation)) {
                 return nullptr;
