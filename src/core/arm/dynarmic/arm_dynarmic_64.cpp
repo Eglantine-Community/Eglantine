@@ -501,6 +501,10 @@ ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProc
             Event::JitFastmemRecompile,
             [] { return u64{Dynarmic::g_jit_stats.fastmem_recompiles.load(std::memory_order_relaxed)}; },
             nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCacheFull,
+            [] { return u64{Dynarmic::g_jit_stats.code_cache_full.load(std::memory_order_relaxed)}; },
+            nullptr);
     });
 }
 

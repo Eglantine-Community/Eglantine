@@ -52,6 +52,7 @@ enum class Event : u32 {
     JitFastmemRecompile, ///< Blocks recompiled after a fastmem fault (polled from the JIT)
     JitInvalidate,      ///< Guest code cache range invalidations (amount: bytes)
     JitClear,           ///< Whole guest code cache clears
+    JitCacheFull,       ///< Whole code cache dropped because it was full (polled from the JIT)
     Svc,                ///< Every SVC (time: inside the call, blocked time included)
     SvcSleep,           ///< SleepThread, yields included
     SvcWaitSync,        ///< WaitSynchronization
