@@ -626,4 +626,29 @@ TEST_CASE("Ampere MOV with a one-lane quad mask writes only that lane", "[video_
     }};
     REQUIRE(!static_cast<bool>(AnalyzeProgram(two_lanes)));
 }
+
+TEST_CASE("Ampere STL.128 through a uniform base lowers as a local store", "[video_core][ampere]") {
+    // STL.128 [UR8+0x40], R4 (opcode 0x987): the spill store that rejected the two Kirby Air
+    // Riders title-screen shaders of #987. nvdisasm decodes these words as STL.128 too.
+    const std::array<Instruction, 3> store{{
+        {{0x00087882, 0x00000000, 0x00000000, Sched}}, // UMOV UR8, 0
+        {{0xff007987, 0x00004004, 0x08100c08, 0x0001e200}},
+        EXIT,
+    }};
+    IrPools pools;
+    CHECK(CountOpcode(TranslateDirect(pools, store), Shader::IR::Opcode::WriteLocal) == 4);
+
+    // LDL.128 R4, [UR8+0x40]: the load half of the same addressing form, stored out so the
+    // dead-code pass keeps it.
+    const std::array<Instruction, 9> load{{
+        PTR0,
+        PTR1,
+        {{0x00087882, 0x00000000, 0x00000000, Sched}}, // UMOV UR8, 0
+        {{0xff047983, 0x00004008, 0x08100c00, Sched}},
+        Stg(4), Stg(5), Stg(6), Stg(7),
+        EXIT,
+    }};
+    IrPools load_pools;
+    CHECK(CountOpcode(TranslateDirect(load_pools, load), Shader::IR::Opcode::LoadLocal) == 4);
+}
 } // namespace
