@@ -29,6 +29,18 @@
 
 namespace Core {
 
+namespace {
+/// Debug > JIT compile diagnostics, or EDEN_JIT_COMPILE_ORIGIN=1: compile origin counts, per-core
+/// code cache use and guest code cache drops in the log. Read when a process's JITs are created.
+bool JitCompileDiagnostics() {
+    if (Settings::values.jit_compile_diagnostics.GetValue()) {
+        return true;
+    }
+    const char* const value = std::getenv("EDEN_JIT_COMPILE_ORIGIN");
+    return value != nullptr && value[0] != '\0' && value[0] != '0';
+}
+} // Anonymous namespace
+
 using namespace Common::Literals;
 
 DynarmicCallbacks64::DynarmicCallbacks64(ArmDynarmic64& parent, Kernel::KProcess* process)
@@ -332,6 +344,8 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     }();
 #endif
 
+    config.compile_origin_diagnostics = JitCompileDiagnostics();
+
     // Allow memory fault handling to work
     if (m_system.DebuggerEnabled()) {
         config.check_halt_on_memory_access = true;
@@ -505,6 +519,18 @@ ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProc
             Event::JitCacheFull,
             [] { return u64{Dynarmic::g_jit_stats.code_cache_full.load(std::memory_order_relaxed)}; },
             nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCompileOtherCore,
+            [] { return u64{Dynarmic::g_jit_stats.compiled_on_other_core.load(std::memory_order_relaxed)}; },
+            nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCompileSameCore,
+            [] { return u64{Dynarmic::g_jit_stats.compiled_again_same_core.load(std::memory_order_relaxed)}; },
+            nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCompileSameDescriptor,
+            [] { return u64{Dynarmic::g_jit_stats.compiled_again_same_descriptor.load(std::memory_order_relaxed)}; },
+            nullptr);
     });
 }
 
@@ -554,7 +580,14 @@ void ArmDynarmic64::SignalInterrupt(Kernel::KThread* thread) {
     m_jit->HaltExecution(BreakLoop);
 }
 
+namespace {
+std::atomic<u32> logged_code_cache_drops{};
+} // Anonymous namespace
+
 void ArmDynarmic64::ClearInstructionCache() {
+    if (JitCompileDiagnostics() && logged_code_cache_drops.fetch_add(1) < 400) {
+        LOG_INFO(Core_ARM, "JIT core {}: whole code cache cleared", m_core_index);
+    }
     m_cb->last_code_addr = u64(-1);
     m_jit->ClearCache();
     VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::JitClear);
@@ -564,6 +597,10 @@ void ArmDynarmic64::InvalidateCacheRange(u64 addr, std::size_t size) {
     // Drop the cached code page too: blocks recompiled after the invalidation would
     // otherwise still decode the old instructions (e.g. a gdbstub breakpoint written
     // into or removed from that page).
+    if (JitCompileDiagnostics() && logged_code_cache_drops.fetch_add(1) < 400) {
+        LOG_INFO(Core_ARM, "JIT core {}: code cache range invalidated [{:#x}, {:#x})", m_core_index,
+                 addr, addr + size);
+    }
     m_cb->last_code_addr = u64(-1);
     m_jit->InvalidateCacheRange(addr, size);
     VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::JitInvalidate, {}, size);
