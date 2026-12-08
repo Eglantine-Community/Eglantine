@@ -2452,7 +2452,11 @@ void PipelineCache::EvictUnusedPipelines() {
         cold.push_back(pipeline);
     }
 
-    const size_t evicted = built > keep_limit ? std::min(built - keep_limit, cold.size()) : 0;
+    // The target applies to the pipelines this session drew with: counting the kept preloaded ones
+    // too would hold the cache over target and evict every idle pipeline the game used.
+    const size_t evictable = built - kept;
+    const size_t evicted =
+        evictable > keep_limit ? std::min(evictable - keep_limit, cold.size()) : 0;
     if (keep_preloaded && VideoCommon::Nx2Perf::Verify()) {
         LOG_INFO(Render_Vulkan,
                  "Nx2Perf pipeline eviction: {} cold, {} kept preloaded, {} evicted (target {})",
