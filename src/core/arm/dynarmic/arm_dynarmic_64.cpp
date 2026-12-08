@@ -317,13 +317,15 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     config.code_cache_size = std::uint32_t(128_MiB);
 #else
     config.code_cache_size = [] {
-        constexpr u64 default_mb = 128;
+        // A full cache drops all compiled code and the guest stalls while it recompiles; Switch 2
+        // games outgrow 128 MiB per core within minutes. Memory is committed as code is emitted.
+        constexpr u64 default_mb = 512;
         if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
             char* end = nullptr;
             const unsigned long parsed = std::strtoul(env, &end, 10);
             if (end != env && *end == '\0') {
                 return static_cast<std::uint32_t>(
-                    std::clamp<u64>(parsed, 32, 512) * 1024ULL * 1024ULL);
+                    std::clamp<u64>(parsed, 32, 1024) * 1024ULL * 1024ULL);
             }
         }
         return static_cast<std::uint32_t>(default_mb * 1024ULL * 1024ULL);
