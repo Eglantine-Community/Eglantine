@@ -1069,7 +1069,8 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     if (frame_dump.Capturing()) {
         frame_dump.NoteKeys(pipeline->ShaderHashes(),
                             pipeline_cache.GraphicsNativeKeys(pipeline->ShaderHashes()));
-        FrameDumpPass(texture_cache.GetFramebuffer());
+        const Framebuffer* const framebuffer = pipeline->DrawFramebuffer();
+        FrameDumpPass(framebuffer);
         frame_dump.NoteDraw(pipeline->ShaderHashes());
         bool recorded = false;
         if (frame_dump.CapturingSampled()) {
@@ -1084,7 +1085,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
             recorded |= FrameDumpBuffers(false, pipeline->ShaderHashes());
         }
         if (recorded) {
-            scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
+            scheduler.RequestRenderpass(framebuffer);
         }
     }
 
@@ -3051,7 +3052,8 @@ void RasterizerVulkan::FrameDumpPass(const Framebuffer* framebuffer) {
     std::array<ImageView*, VideoCommon::NUM_RT> colors{};
     const auto& ids = texture_cache.GetRenderTargets().color_buffer_ids;
     for (size_t slot = 0; slot < ids.size(); ++slot) {
-        if (ids[slot]) {
+        if (ids[slot] && framebuffer->RenderPassKeyBase().color_formats[slot] !=
+                             VideoCore::Surface::PixelFormat::Invalid) {
             colors[slot] = &texture_cache.GetImageView(ids[slot]);
         }
     }
