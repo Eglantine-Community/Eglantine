@@ -358,8 +358,10 @@ Status SftpHost::List(std::string_view prefix, std::vector<Entry>& out) const {
         return Status::Fail(Error::Protocol, "invalid path");
     }
 
-    const Status walked = Walk(prefix.empty() ? std::string{} : std::string{prefix}, std::string{},
-                               out);
+    // Walk reports paths relative to the directory it starts in, while List promises paths
+    // relative to the host root, so the prefix has to be part of the reported path too.
+    const std::string start{prefix};
+    const Status walked = Walk(start, start, out);
     if (!walked) {
         return walked;
     }

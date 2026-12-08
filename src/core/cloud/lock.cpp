@@ -156,11 +156,18 @@ Lock::Result Lock::Acquire(std::chrono::milliseconds settle, std::chrono::millis
 
         std::vector<Claim> claims;
         std::vector<Entry> listing;
-        if (const Status listed = host.List(ClaimsPrefix, listing); listed) {
-            for (const Entry& entry : listing) {
-                if (auto claim = ReadClaim(host, entry); claim && claim->profile_id == profile_id) {
-                    claims.push_back(std::move(*claim));
-                }
+        const Status listed = host.List(ClaimsPrefix, listing);
+        if (!listed) {
+            // A failed listing is not proof that our claim vanished; retry until the deadline.
+            if (now - start > give_up) {
+                return fail(listed.message);
+            }
+            std::this_thread::sleep_for(poll);
+            continue;
+        }
+        for (const Entry& entry : listing) {
+            if (auto claim = ReadClaim(host, entry); claim && claim->profile_id == profile_id) {
+                claims.push_back(std::move(*claim));
             }
         }
 
