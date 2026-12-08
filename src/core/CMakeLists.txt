@@ -1452,6 +1452,24 @@ if (NOT EGLANTINE_LIBSSH2_TARGET)
     include(FetchContent)
     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(ENABLE_ZLIB_COMPRESSION OFF CACHE BOOL "" FORCE)
+    # libssh2 enables OpenSSL only when its find_package() sees the legacy OPENSSL_FOUND
+    # variable, which OpenSSL's config package does not set. Point the find at the copy the
+    # rest of the build links so the fetched library gets a usable crypto backend.
+    if (TARGET OpenSSL::Crypto)
+        set(OPENSSL_FOUND TRUE)
+        get_target_property(_openssl_crypto OpenSSL::Crypto IMPORTED_LOCATION)
+        get_target_property(_openssl_include OpenSSL::Crypto INTERFACE_INCLUDE_DIRECTORIES)
+        if (_openssl_crypto AND _openssl_include)
+            set(OPENSSL_CRYPTO_LIBRARY "${_openssl_crypto}")
+            set(OPENSSL_INCLUDE_DIR "${_openssl_include}")
+        endif()
+        if (TARGET OpenSSL::SSL)
+            get_target_property(_openssl_ssl OpenSSL::SSL IMPORTED_LOCATION)
+            if (_openssl_ssl)
+                set(OPENSSL_SSL_LIBRARY "${_openssl_ssl}")
+            endif()
+        endif()
+    endif()
     set(CRYPTO_BACKEND OpenSSL CACHE STRING "" FORCE)
     FetchContent_Declare(libssh2
         GIT_REPOSITORY https://github.com/libssh2/libssh2.git
