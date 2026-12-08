@@ -124,6 +124,8 @@ switch leaves drawing and the existing reuse settings active.
 
 Portable discovery runs automatically for NVN titles with a known title and executable build ID when the disk shader cache is enabled. On a later launch, startup selects up to 128 graphics and compute recipes in observation order for the same executable build and waits up to two seconds for them to become ready. Ordinary preload continues in the background, and draws and dispatches can compile missing recipes as needed. The selection reflects what earlier sessions drew, including menus and gameplay. A manually selected course manifest overrides the learned set.
 
+A required draw or dispatch can build its exact queued recipe immediately during ordinary preload. It can reuse a recipe already being built when the saved texture and image query answers match the current bindings. This avoids waiting behind other queued recipes, while the Vulkan driver's creation time still applies.
+
 After the startup preload, the background loader can rebuild additional exact recipes from
 the same observed input file, including after shader translation changes invalidate older
 translated files. It favours newer observations and also visits earlier ones. It starts up to

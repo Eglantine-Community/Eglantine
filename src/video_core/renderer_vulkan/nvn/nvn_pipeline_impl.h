@@ -198,6 +198,12 @@ struct StageArtifact {
 };
 
 struct PendingKey {
+    struct SavedRecipe {
+        std::vector<TextureQuery> queries;
+        std::function<void(const std::shared_ptr<PendingKey>&)> build;
+        std::once_flag once;
+    };
+
     enum class PrefetchPhase : u8 { None, Queued, Running, TakenByDemand };
     std::atomic<PrefetchPhase> prefetch{PrefetchPhase::None};
     std::mutex mutex;
@@ -205,6 +211,8 @@ struct PendingKey {
     std::atomic<int> outstanding{0};
     /// Runtime matching for the single active portable background recipe. Immutable once published.
     std::unique_ptr<const std::vector<TextureQuery>> observed_queries;
+    /// Native startup recipes for this key, guarded by pipeline_mutex.
+    std::vector<std::shared_ptr<SavedRecipe>> saved_recipes;
 };
 
 inline VC::NvnShaderPools& ThreadPools() {
@@ -578,7 +586,21 @@ struct PipelineCache::Impl {
     void RunAsyncCompute(AsyncComputeJob& job);
     /// Drops one claim on `pending` (and the map entry when it was the last), wakes waiters.
     template <typename Map, typename Key>
-    void ReleasePending(Map& map, const Key& key, const std::shared_ptr<PendingKey>& pending);
+    void ReleasePending(Map& map, const Key& key, const std::shared_ptr<PendingKey>& pending) {
+        {
+            std::scoped_lock lock{pipeline_mutex};
+            if (--pending->outstanding == 0) {
+                const auto it = map.find(key);
+                if (it != map.end() && it->second == pending) {
+                    map.erase(it);
+                }
+            }
+        }
+        {
+            std::scoped_lock lock{pending->mutex};
+        }
+        pending->cv.notify_all();
+    }
     bool AsyncQueued(u64 limit = 0, bool* reserved = nullptr);
     void AsyncDone();
 
@@ -646,6 +668,10 @@ struct PipelineCache::Impl {
     /// Counts one handled cached record and reports Build done / total (rate limited, always on
     /// the last one).
     void NotePreloadStep();
+    template <typename Map, typename Key>
+    void QueueSavedRecipe(Map& pending, const Key& key,
+                          std::shared_ptr<PendingKey::SavedRecipe> saved);
+    bool RunSavedRecipe(PendingKey::SavedRecipe& saved, const std::shared_ptr<PendingKey>& pending);
     void PreloadGraphics(
         const Disk::GraphicsPipelineRecord& record,
         const DiskShaders& shaders, CoursePipeline* selected = nullptr,
@@ -655,6 +681,8 @@ struct PipelineCache::Impl {
         const DiskShaders& shaders, CoursePipeline* selected = nullptr,
         bool persist_derived = false, bool background = false);
     void WaitPending(const std::shared_ptr<PendingKey>& pending);
+    /// Resolve startup work for this exact texture variant and consume its pending group.
+    bool LoadMatchingSavedRecipe(std::shared_ptr<PendingKey>& pending, const TextureOracle& oracle);
     /// Blocks while the loader is still registering the cached pipelines as pending (false
     /// without waiting when it is done or there is no loader): a draw that misses before that
     /// would compile a pipeline the preload is about to deliver.

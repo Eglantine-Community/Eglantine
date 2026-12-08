@@ -75,6 +75,8 @@ Config Read() {
     config.async_workers = static_cast<u32>(EnvNumber("EDEN_NX2_NVN_ASYNC_WORKERS", 0));
     config.upload_log = EnvFlag("EDEN_NX2_NVN_UPLOADLOG");
     config.storage_census = EnvFlag("EDEN_NX2_NVN_STORAGE_CENSUS");
+    config.capture_present = EnvFlag("EDEN_NX2_NVN_CAPTURE_PRESENT");
+    config.area_minification = EnvFlag("EDEN_NX2_NVN_AREA_MINIFICATION", true);
     config.texture_writer_index = EnvFlag("EDEN_NX2_NVN_TEXTURE_WRITER_INDEX", true);
     config.astc_verify = EnvFlag("EDEN_NX2_NVN_ASTC_VERIFY");
     config.no_sparse_astc_gpu = EnvFlag("EDEN_NX2_NVN_NO_SPARSE_ASTC_GPU");

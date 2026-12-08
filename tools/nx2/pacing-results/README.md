@@ -1,5 +1,11 @@
 # NVN pipeline readiness and Mario Kart World frame pacing
 
+## December 8 follow-up
+
+The follow-up build gives live draws priority for exact saved pipeline recipes. It also corrects cropped image reduction and resolves a 5120×2880 host raster image into a 1280×720 window using all 16 contributing source pixels. On the verified 2× circuit comparison, acceleration improved from 30.29 to 32.57 real FPS against the preceding ScaleForce build, while the release phase fell from 34.56 to 31.93 FPS. The original December 6 measurements follow below. [Pipeline research](pipeline-followup.md) · [Image quality and measured frame times](nvn-image-quality.md) · [Lichii release comparison](lichii-comparison.md)
+
+## December 6 course measurements
+
 The 10-second Mario Bros. Circuit acceleration improved from 28.03 to 36.93 real FPS across two development builds. Its 95th-percentile frame interval fell from 53.80 to 41.40 ms. A steady 60 FPS requires 16.67 ms per frame. The last packaged build adds a queue-finish correction after this comparison.
 
 ## What ships
@@ -24,6 +30,8 @@ The 10-second Mario Bros. Circuit acceleration improved from 28.03 to 36.93 real
 Both recorders dropped zero samples. Race time, other racers and subsequent trajectories varied. Cache maturity and multiple code changes also differed between runs. The updated run still had a 263.81 ms interval after releasing A. The original five-minute no-input attract capture averaged 33.2 real FPS overall and 28.94 FPS from 110 to 260 seconds. The rotating demo changes scenes between launches. [Earlier phase statistics](earlier-course.json) · [Updated phase statistics](updated-course.json)
 
 ## Open issues and next experiments
+
+[Pipeline preload follow-up](pipeline-followup.md) covers exact-recipe demand priority and related implementations in ANGLE, Fossilize, Dolphin and PPSSPP.
 
 1. **Prove warm readiness on a newly discovered hitch.** A graphics fast link took 154.0 ms, including 152.5 ms in driver creation, inside a 177.0 ms real-present interval. Both constituent shaders were missing from the seed. The resulting native cache contains the exact recipe and both shaders. Repeat the course from a copy of that cache and record the first actual bind and whether it waited. Pairing a successful bind with a ready timestamp distinguishes a cache hit from a route that simply missed the effect.
 2. **Find an earlier source of exact draw state.** At command-list sealing or material activation, measure the lead before the first draw at which shaders, fixed state, attachments and live texture-query answers are all available. Compare that lead with driver creation time on held-out routes. Registration alone predicted only one of 117 slow builds under strict validation in one study. Four sampled archives supplied none of the stage identities for a separate set of 19 slow builds. A course readiness check becomes worthwhile when it reliably covers real demand at an acceptable loading cost. [Registration experiments](registration-predictions.md) · [Archive coverage](archive-coverage.md)

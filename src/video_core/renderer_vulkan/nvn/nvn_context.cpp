@@ -818,10 +818,9 @@ Context::Impl::~Impl() {
     // The frame generation chains record through the presentation passes' recorder.
     present_frame_gen.reset();
     present_scratch = {};
-    window_filter.reset();
-    window_fsr.reset();
-    window_fsr3.reset();
-    window_sgsr.reset();
+    window_filter = {};
+    area_filter = {};
+    aligned_area_filter = {};
 
     final_fsr.reset();
     upscaler_fsr.reset();

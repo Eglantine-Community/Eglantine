@@ -4466,14 +4466,14 @@ struct RecipePreloadProbe {
         auto& probe = *active;
         const bool whole = infos[0].stageCount != 0 &&
                            (infos[0].flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) == 0;
-        if (whole && probe.graphics_started.fetch_add(1) == 0) {
-            probe.first_graphics_started.set_value();
-            if (probe.first_graphics_gate.valid()) {
+        if (whole) {
+            const u32 started = probe.graphics_started.fetch_add(1);
+            if (started == 0) {
+                probe.first_graphics_started.set_value();
+            }
+            if (started < probe.graphics_gate_count && probe.first_graphics_gate.valid()) {
                 (void)probe.first_graphics_gate.wait_for(std::chrono::seconds{5});
             }
-        }
-        if (whole && probe.graphics_delay.count() != 0) {
-            std::this_thread::sleep_for(probe.graphics_delay);
         }
         const auto result = probe.create_graphics(device, cache, count, infos, allocator, pipelines);
         if (whole && result == VK_SUCCESS && probe.graphics_ready.fetch_add(1) == 0) {
@@ -4509,9 +4509,9 @@ struct RecipePreloadProbe {
     PFN_vkCreateGraphicsPipelines create_graphics;
     PFN_vkCreateComputePipelines create_compute;
     Clock::time_point start{Clock::now()};
-    std::chrono::milliseconds graphics_delay{};
     std::promise<void> first_graphics_started;
     std::shared_future<void> first_graphics_gate;
+    u32 graphics_gate_count{1};
     std::atomic<u32> graphics_started{};
     std::atomic<u32> graphics_ready{};
     std::atomic<u32> compute_ready{};
@@ -4522,7 +4522,7 @@ struct RecipePreloadProbe {
 
 } // namespace
 
-TEST_CASE("MKW disk preload starts mandatory compute alongside graphics",
+TEST_CASE("Mandatory compute can take over its saved recipe behind graphics",
           "[.][nvn-mkw-preload-order]") {
     using namespace std::chrono_literals;
     const auto vulkan = MakeHeadlessVulkan();
@@ -4553,33 +4553,88 @@ TEST_CASE("MKW disk preload starts mandatory compute alongside graphics",
         CAPTURE(mkw);
         options.title_id = mkw ? Settings::MarioKartWorldProgramId : 0;
         RecipePreloadProbe probe{dispatch};
-        probe.graphics_delay = 80ms;
+        std::promise<void> release;
+        probe.first_graphics_gate = release.get_future().share();
+        probe.graphics_gate_count = graphics_count;
         auto first_graphics_started = probe.first_graphics_started.get_future();
         PipelineCache warm{*vulkan->device, options};
-        REQUIRE(first_graphics_started.wait_for(2s) == std::future_status::ready);
-        const auto start = RecipePreloadProbe::Clock::now();
-        const auto required = warm.GetCompute(compute_request);
-        const auto elapsed = RecipePreloadProbe::Clock::now() - start;
+        if (first_graphics_started.wait_for(2s) != std::future_status::ready) {
+            release.set_value();
+            FAIL("graphics preload did not reach the driver");
+        }
+        auto lookup = std::async(std::launch::async, [&] { return warm.GetCompute(compute_request); });
+        const bool ready = lookup.wait_for(2s) == std::future_status::ready;
+        const auto graphics_ready = probe.graphics_ready.load();
+        release.set_value();
+        const auto required = lookup.get();
+        CHECK(ready);
+        CHECK(graphics_ready == 0);
         REQUIRE(required);
         REQUIRE(required->pipeline);
         warm.Flush();
-        const auto wait_us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
-        std::printf("mkw_mixed_recipe_lookup,%s,%lld,%lld,%lld\n", mkw ? "mkw" : "control",
-                    static_cast<long long>(wait_us), probe.first_graphics_us.load(),
+        std::printf("mixed_recipe_lookup,%s,%lld,%lld\n", mkw ? "mkw" : "control",
+                    probe.first_graphics_us.load(),
                     probe.first_compute_us.load());
         CHECK(warm.Stats().loaded == graphics_count + 1);
         CHECK(warm.Stats().compiled_at_runtime == 0);
         CHECK(probe.graphics_ready == graphics_count);
         CHECK(probe.compute_ready == 1);
-        if (mkw) {
-            CHECK(elapsed <= 50ms);
-            CHECK(probe.first_compute_us < probe.first_graphics_us);
-            CHECK(probe.first_graphics_us < 200'000);
-        } else {
-            CHECK(elapsed > 50ms);
-            CHECK(probe.first_compute_us > probe.first_graphics_us);
-        }
+        CHECK(probe.first_compute_us < probe.first_graphics_us);
     }
+}
+
+TEST_CASE("Mandatory graphics waits only for its matching saved texture variant",
+          "[nvn][nvn-preload-demand]") {
+    using namespace std::chrono_literals;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    TempDirectory directory;
+    PipelineCacheOptions options;
+    options.directory = directory.path;
+    options.driver_cache_file = false;
+    const auto vertex = MakeAddProgram(0, 406);
+    const auto fragment = MakeTexturedFragment();
+    FreezableOracle saved_oracle;
+    FreezableOracle live_oracle;
+    saved_oracle.answer.type = Shader::TextureType::Color2D;
+    live_oracle.answer.type = Shader::TextureType::ColorArray2D;
+    const auto saved = MakeGraphicsRequest(vertex, fragment, &saved_oracle);
+    const auto live = MakeGraphicsRequest(vertex, fragment, &live_oracle);
+    {
+        PipelineCache cold{*vulkan->device, options};
+        REQUIRE(cold.GetGraphics(saved));
+        cold.Flush();
+    }
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
+    RecipePreloadProbe probe{dispatch};
+    std::promise<void> release;
+    probe.first_graphics_gate = release.get_future().share();
+    auto started = probe.first_graphics_started.get_future();
+    PipelineCache warm{*vulkan->device, options};
+    if (started.wait_for(2s) != std::future_status::ready) {
+        release.set_value();
+        FAIL("graphics preload did not reach the driver");
+    }
+    auto exact = std::async(std::launch::async, [&] { return warm.GetGraphics(saved); });
+    auto different = std::async(std::launch::async, [&] { return warm.GetGraphics(live); });
+    const auto exact_state = exact.wait_for(20ms);
+    const auto different_state = different.wait_for(2s);
+    release.set_value();
+    const auto saved_pipeline = exact.get();
+    const auto live_pipeline = different.get();
+    CHECK(exact_state == std::future_status::timeout);
+    CHECK(different_state == std::future_status::ready);
+    REQUIRE(saved_pipeline);
+    REQUIRE(live_pipeline);
+    CHECK(saved_pipeline != live_pipeline);
+    warm.Flush();
+    CHECK(probe.graphics_started == 2);
+    CHECK(warm.Stats().loaded == 1);
+    CHECK(warm.Stats().compiled_at_runtime == 1);
+    CHECK(warm.GetGraphics(saved) == saved_pipeline);
+    CHECK(warm.GetGraphics(live) == live_pipeline);
 }
 
 TEST_CASE("Observed recipe tail exposes only the active build to demand",

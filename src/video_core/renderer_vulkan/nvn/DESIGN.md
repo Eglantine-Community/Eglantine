@@ -807,8 +807,8 @@ has one writer) and `EmuWindow::OnFrameDisplayed()`.
 
 The picture is the part of the texture the window's crop shows (`nvnWindowSetCrop`, kept by
 `Recorder::WindowSetCrop` and carried in `PresentRequest::crop`; zero size = the whole texture;
-`CropRectOf` clips it): Mario Kart World renders a dynamic-resolution part of its 3840x2160 present
-texture and sets the crop to it. The blit, the passes (`PresentImage::crop`, normalised), the aspect fit
+`CropRectOf` clips it). A title can change its visible crop independently of the texture it presents.
+The blit, the window filter's normalized coordinates, the aspect fit
 and the captures/screenshots all use that part. It goes into the window layout's screen rectangle
 (`PresentTarget::ScreenLayout()`, i.e. the
 Aspect Ratio setting, as on the emulated GPU; `PresentRectOf` falls back to fitting the picture's own
@@ -816,9 +816,16 @@ aspect when the layout is not the frame's) and the rest of the frame is the back
 ways to draw it:
 - **Blit**: nearest or bilinear `vkCmdBlitImage` of level 0 / layer 0
   (`UNDEFINED -> TRANSFER_DST -> GENERAL`). Also the fallback when the requested filter cannot
-  run, or when the native-size ScaleForce bypass preserves the source without a conversion.
+  run, when the native-size ScaleForce bypass preserves the source, or when aligned Area sampling
+  has 1:1 or 2:1 ratios on both axes. The Area bypass requires linear blit support and the image's
+  format to match the view format that the shader would sample.
 - **Window filter**: `RecordWindowFilter` uses `MakeWindowAdaptPass` and records its supported
-  spatial filter directly into the replay command buffer. FSR, FSR3 spatial, and SGSR variants
+  spatial filter directly into the replay command buffer. ScaleForce uses area sampling for
+  minification up to 2× along both axes and for aligned reductions with 1:1, 2:1 or 4:1 ratios
+  on each axis. The general area pass derives its source pixel footprint from the interpolated
+  crop coordinates and clamps it to the crop edges. The aligned pass samples the chosen format
+  view once unless an axis is 4:1. It divides a 4:1 axis into two linear pairs, for at most
+  four bilinear samples. FSR, FSR3 spatial, and SGSR variants
   have an additional upscale pass. The device must support sampling the selected 2D source
   format with linear filtering, and the frame must have a framebuffer. The flight retains
   recorded resources through GPU retirement. FXAA/SMAA and the post-processing chain are not
@@ -892,13 +899,13 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
 `RendererVulkan::Composite`, so `RecordPresent` serves the pending request itself
 (`Context::SetScreenshotRequests(renderer_settings)`). Both paths ask `RendererSettings::ClaimScreenshot()`
 first, so exactly one serves a request. Screenshots and the `EDEN_NX2_FRAME_CAPTURE` / `frame [N]`
-captures are the guest's picture as the emulated path's `RendererVulkan::RenderScreenshot` renders it
-(the guest layer through the scaling filter, stretched into `layout.screen`, black elsewhere), not the
-frame: `RecordPictureReadback` clears an image of the requested size (captures: the nx2:vi2 path's
+captures normally read the cropped guest picture. `RecordPictureReadback` clears an image of the
+requested size (captures: the nx2:vi2 path's
 `Layout::DefaultFrameLayout(1280, 720)`) and the frame's format, blits the present blit's source into
-`ScreenRect(layout.screen)` with the present's filter, and copies it to a host buffer. The frame is
-not read: it has the window's size (a second resample), and DLAA, DLSS 5 neural rendering and the
-final FSR change it, none of which the emulated path's screenshots contain. The request is claimed
+`ScreenRect(layout.screen)` with nearest or bilinear sampling, and copies it to a host buffer.
+`EDEN_NX2_NVN_CAPTURE_PRESENT=1` instead reads the filtered host frame and logs the guest and
+host rectangles. A screenshot request at another size adds a nearest-neighbour resize in this
+diagnostic mode. The request is claimed
 once the image and host buffer exist (a request replaced meanwhile by one of another size is given
 back); the completion thread hands the bytes to a worker that converts them (`ConvertPicture`: BGRA,
 opaque, an HDR R16G16B16A16_SFLOAT picture tone mapped with `Common::Hdr::ToneMapToSdr`), calls the
@@ -2065,9 +2072,10 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     machinery).
   - **Preload:** with the option on, a lookup that misses before the loader finished registering the
     cached keys (`loader_queued`), or that finds its key pending (preload or a worker), answers
-    "not ready" instead of waiting; it never claims a key the preload may still deliver. Synchronous
-    lookups keep waiting (`WaitLoaderQueued` / `WaitPending`) and add the wait to `Stats().preload_waits`
-    / `preload_wait_ns` (`[nvn] pipeline cache: N lookups waited ...`).
+    "not ready". A synchronous lookup can execute an already registered native preload recipe on
+    demand. The lookup compares that recipe's texture and image query answers with the live oracle.
+    It shares completion with the worker for that recipe and leaves other variants in the queue.
+    Indexing and in-flight waits count toward `Stats().preload_waits` and `preload_wait_ns`.
   - `Flush()` also waits for the asynchronous jobs. `[nvn] pipeline cache async: N compiles queued, M
     failed, K lookups answered not ready` follows the counts line.
   - Debug: `EDEN_NX2_NVN_CACHE_DIR=<dir>` keeps the cache files in `<dir>` instead of the profile's

@@ -6,6 +6,7 @@
 // background loader that rebuilds the cached pipelines.
 
 #include <charconv>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -947,6 +948,53 @@ void PipelineCache::Impl::NotePreloadStep() {
     options.load_progress->Report(VideoCore::LoadCallbackStage::Build, done, total);
 }
 
+template <typename Map, typename Key>
+void PipelineCache::Impl::QueueSavedRecipe(Map& pending, const Key& key,
+                                           std::shared_ptr<PendingKey::SavedRecipe> saved) {
+    std::scoped_lock lock{pipeline_mutex};
+    const auto it = pending.find(key);
+    const auto group = it == pending.end() ? std::make_shared<PendingKey>() : it->second;
+    group->saved_recipes.push_back(saved);
+    if (it == pending.end()) {
+        pending.emplace(key, group);
+    }
+    ++group->outstanding;
+    try {
+        workers->QueueWork([this, group, saved] { RunSavedRecipe(*saved, group); });
+    } catch (...) {
+        group->saved_recipes.pop_back();
+        if (--group->outstanding == 0) {
+            pending.erase(key);
+        }
+        throw;
+    }
+}
+
+bool PipelineCache::Impl::RunSavedRecipe(PendingKey::SavedRecipe& saved,
+                                         const std::shared_ptr<PendingKey>& pending) {
+    bool built_here = false;
+    std::exception_ptr failure;
+    std::call_once(saved.once, [&] {
+        built_here = true;
+        const auto work = std::move(saved.build);
+        try {
+            work(pending);
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+    if (failure) {
+        try {
+            std::rethrow_exception(failure);
+        } catch (const std::exception& error) {
+            LOG_WARNING(Render_Vulkan, "[nvn] saved pipeline recipe failed: {}", error.what());
+        } catch (...) {
+            LOG_WARNING(Render_Vulkan, "[nvn] saved pipeline recipe failed");
+        }
+    }
+    return built_here;
+}
+
 void PipelineCache::Impl::PreloadGraphics(
     const Disk::GraphicsPipelineRecord& record, const DiskShaders& shaders,
     CoursePipeline* selected, bool persist_derived, bool background) {
@@ -975,7 +1023,8 @@ void PipelineCache::Impl::PreloadGraphics(
     key.Finalize();
 
     std::shared_ptr<PendingKey> pk;
-    if (background) {
+    std::shared_ptr<PendingKey::SavedRecipe> saved;
+    if (!selected) {
         std::vector<TextureQuery> queries;
         for (u32 stage : PIPELINE_ORDER) {
             const auto& artifact = artifacts[stage];
@@ -984,41 +1033,33 @@ void PipelineCache::Impl::PreloadGraphics(
                                artifact.record->queries.end());
             }
         }
-        pk = std::make_shared<PendingKey>();
-        pk->observed_queries = std::make_unique<const std::vector<TextureQuery>>(std::move(queries));
+        if (background) {
+            pk = std::make_shared<PendingKey>();
+            pk->observed_queries =
+                std::make_unique<const std::vector<TextureQuery>>(std::move(queries));
+        } else {
+            saved = std::make_shared<PendingKey::SavedRecipe>();
+            saved->queries = std::move(queries);
+        }
     }
-    if (!selected) {
+    if (background) {
         std::scoped_lock lock{pipeline_mutex};
-        if (background && (pending_graphics.contains(key) || failed_graphics.contains(key))) {
+        if (pending_graphics.contains(key) || failed_graphics.contains(key)) {
             return;
         }
-        if (background) {
-            const auto existing = graphics.find(key);
-            if (existing != graphics.end() &&
-                HasObservedVariant(existing->second, *pk->observed_queries)) {
-                return;
-            }
+        const auto existing = graphics.find(key);
+        if (existing != graphics.end() &&
+            HasObservedVariant(existing->second, *pk->observed_queries)) {
+            return;
         }
-        auto& slot = pending_graphics[key];
-        if (!slot) {
-            slot = pk ? pk : std::make_shared<PendingKey>();
-        }
-        pk = slot;
-        ++pk->outstanding;
+        pk->outstanding = 1;
+        pending_graphics.emplace(key, pk);
     }
-    auto build_pipeline = [this, key, pk, artifacts = std::move(artifacts), record, selected,
-                           persist_derived, background] {
+    auto build_pipeline = [this, key, artifacts = std::move(artifacts), record, selected,
+                           persist_derived, background](const std::shared_ptr<PendingKey>& pk) {
         SCOPE_EXIT {
-            if (background && pk->outstanding.load() != 0) {
-                {
-                    std::scoped_lock lock{pipeline_mutex};
-                    --pk->outstanding;
-                    pending_graphics.erase(key);
-                }
-                {
-                    std::scoped_lock lock{pk->mutex};
-                }
-                pk->cv.notify_all();
+            if (pk) {
+                ReleasePending(pending_graphics, key, pk);
             }
         };
         std::shared_ptr<GraphicsPipeline> pipeline;
@@ -1063,9 +1104,6 @@ void PipelineCache::Impl::PreloadGraphics(
                 variants.push_back(pipeline);
             }
         }
-        if (pk && --pk->outstanding == 0) {
-            pending_graphics.erase(key);
-        }
         pipeline_lock.unlock();
         if (ready) {
             ++stat_loaded;
@@ -1073,14 +1111,8 @@ void PipelineCache::Impl::PreloadGraphics(
         if (selected) {
             FinishCoursePipeline(*selected, ready ? CourseStatus::Ready : CourseStatus::Failed);
             course_lock.unlock();
-        } else {
-            {
-                std::scoped_lock lock{pk->mutex};
-            }
-            pk->cv.notify_all();
-            if (!background) {
-                NotePreloadStep();
-            }
+        } else if (!background) {
+            NotePreloadStep();
         }
         if (ready && persist_derived && DiskEnabled()) {
             for (const auto* stage : stages) {
@@ -1093,9 +1125,12 @@ void PipelineCache::Impl::PreloadGraphics(
     };
     if (background) {
         // Never publish a queue of speculative keys. Demand can join this one active build.
-        build_pipeline();
+        build_pipeline(pk);
+    } else if (selected) {
+        workers->QueueWork([build = std::move(build_pipeline)] { build(nullptr); });
     } else {
-        workers->QueueWork(std::move(build_pipeline));
+        saved->build = std::move(build_pipeline);
+        QueueSavedRecipe(pending_graphics, key, std::move(saved));
     }
 }
 
@@ -1119,43 +1154,33 @@ void PipelineCache::Impl::PreloadCompute(
     key.local_memory_size = record.local_memory_size;
     key.shared_memory_size = record.shared_memory_size;
     std::shared_ptr<PendingKey> pk;
+    std::shared_ptr<PendingKey::SavedRecipe> saved;
     if (background) {
         pk = std::make_shared<PendingKey>();
         pk->observed_queries =
             std::make_unique<const std::vector<TextureQuery>>(it->second.record->queries);
+    } else if (!selected) {
+        saved = std::make_shared<PendingKey::SavedRecipe>();
+        saved->queries = it->second.record->queries;
     }
-    if (!selected) {
+    if (background) {
         std::scoped_lock lock{pipeline_mutex};
-        if (background && (pending_compute.contains(key) || failed_compute.contains(key))) {
+        if (pending_compute.contains(key) || failed_compute.contains(key)) {
             return;
         }
-        if (background) {
-            const auto existing = compute.find(key);
-            if (existing != compute.end() &&
-                HasObservedVariant(existing->second, *pk->observed_queries)) {
-                return;
-            }
+        const auto existing = compute.find(key);
+        if (existing != compute.end() &&
+            HasObservedVariant(existing->second, *pk->observed_queries)) {
+            return;
         }
-        auto& slot = pending_compute[key];
-        if (!slot) {
-            slot = pk ? pk : std::make_shared<PendingKey>();
-        }
-        pk = slot;
-        ++pk->outstanding;
+        pk->outstanding = 1;
+        pending_compute.emplace(key, pk);
     }
-    auto build_pipeline = [this, key, pk, artifact = it->second, record, selected,
-                           persist_derived, background] {
+    auto build_pipeline = [this, key, artifact = it->second, record, selected,
+                           persist_derived, background](const std::shared_ptr<PendingKey>& pk) {
         SCOPE_EXIT {
-            if (background && pk->outstanding.load() != 0) {
-                {
-                    std::scoped_lock lock{pipeline_mutex};
-                    --pk->outstanding;
-                    pending_compute.erase(key);
-                }
-                {
-                    std::scoped_lock lock{pk->mutex};
-                }
-                pk->cv.notify_all();
+            if (pk) {
+                ReleasePending(pending_compute, key, pk);
             }
         };
         std::shared_ptr<ComputePipeline> pipeline;
@@ -1190,9 +1215,6 @@ void PipelineCache::Impl::PreloadCompute(
                 variants.push_back(pipeline);
             }
         }
-        if (pk && --pk->outstanding == 0) {
-            pending_compute.erase(key);
-        }
         pipeline_lock.unlock();
         if (ready) {
             ++stat_loaded;
@@ -1200,14 +1222,8 @@ void PipelineCache::Impl::PreloadCompute(
         if (selected) {
             FinishCoursePipeline(*selected, ready ? CourseStatus::Ready : CourseStatus::Failed);
             course_lock.unlock();
-        } else {
-            {
-                std::scoped_lock lock{pk->mutex};
-            }
-            pk->cv.notify_all();
-            if (!background) {
-                NotePreloadStep();
-            }
+        } else if (!background) {
+            NotePreloadStep();
         }
         if (ready && persist_derived && DiskEnabled()) {
             PostShader(artifact);
@@ -1215,9 +1231,12 @@ void PipelineCache::Impl::PreloadCompute(
         }
     };
     if (background) {
-        build_pipeline();
+        build_pipeline(pk);
+    } else if (selected) {
+        workers->QueueWork([build = std::move(build_pipeline)] { build(nullptr); });
     } else {
-        workers->QueueWork(std::move(build_pipeline));
+        saved->build = std::move(build_pipeline);
+        QueueSavedRecipe(pending_compute, key, std::move(saved));
     }
 }
 

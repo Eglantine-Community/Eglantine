@@ -35,6 +35,8 @@ The scaling filter controls how the rendered image is adapted to the window. Ava
 | Snapdragon Game Super Resolution (SGSR) | Snapdragon Game Super Resolution scaling filter. |
 | Snapdragon Game Super Resolution EdgeDir | SGSR variant with edge-direction handling. |
 
+On VTX-HLE, ScaleForce uses area sampling when the visible game image is reduced by up to 2× on each axis. It also uses area sampling for exact reductions such as 4×, where each axis covers one, two or four source pixels per window pixel. This averages the covered source pixels and reduces aliasing on fine details. The Vulkan Area filter uses the visible crop when calculating that coverage.
+
 :::note
 NVIDIA DLSS is a separate option that can replace a game's DLSS, anti-aliasing, or upscaling path. It needs NVIDIA's Streamline loader and DLSS files; Eglantine does not ship those files. The current UI describes support for The Legend of Zelda: Ocarina of Time. DLAA is one of its quality choices. Frame generation is separate and offers Lossless Scaling (LSFG) or built-in optical-flow interpolation.
 :::
@@ -42,6 +44,8 @@ NVIDIA DLSS is a separate option that can replace a game's DLSS, anti-aliasing, 
 ### Resolution and aspect ratio
 
 Resolution scaling ranges from 0.25x to 8x; the UI marks 0.25x, 0.5x, 0.75x, 1.25x, and 1.5x as experimental. Lower-than-native settings can cause artifacts, and higher settings need more VRAM and bandwidth. Aspect ratio choices are Default (16:9), Force 4:3, Force 21:9, Force 16:10, and Stretch to Window.
+
+VTX-HLE applies the Resolution setting to compatible raster targets on the host. At 1× the game uses its own render-target sizes and can still change its rendering resolution dynamically. Compute outputs, incompatible targets, and guest-visible texture sizes stay at the sizes the game requests. The size of the window in physical pixels determines the final output size. VTX-HLE applies the window scaling filter, and currently lacks the FXAA, SMAA, and post-processing passes.
 
 ### Anisotropy values
 

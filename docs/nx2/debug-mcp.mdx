@@ -27,6 +27,8 @@ The Qt app binary is `eglantine`; the CLI build is `eden-cli`. The server accept
 | `EDEN_NX2_FRAME_DUMP=<dir>` | Arms a Vulkan frame dump at startup. |
 | `EDEN_NX2_FRAME_DUMP_AT=<seconds>\|<frame>f\|file` | Selects when the startup dump runs; defaults to 60 seconds. `file` waits for `<dir>/capture.now`, checked every 30 presented frames. |
 | `EDEN_NX2_FRAME_DUMP_SAMPLED=1` | Includes sampled textures, bound uniform/storage buffers, and compute dispatch group counts in the startup dump. |
+| `EDEN_NX2_NVN_CAPTURE_PRESENT=1` | Reads the host window frame after VTX-HLE presentation filters. Each capture logs the guest texture, guest crop, sampled image and crop, destination rectangle, framebuffer extent, and effective filter. Request the exact window pixel dimensions for a one-to-one screenshot. |
+| `EDEN_NX2_NVN_AREA_MINIFICATION=0` | Keeps ScaleForce for reduced VTX-HLE pictures when comparing the window filters. |
 | `EDEN_NX2_REJECT_HASH=<key-or-hash>,...` | Rejects native shader programs at startup by native program key or shader hash. |
 
 For VTX-HLE texture upload diagnostics, set `EDEN_NX2_NVN_NO_SPARSE_ASTC_GPU=1` at launch to decode sparse ASTC tiles on the CPU. Dense ASTC decoding and BC encoding retain their usual settings. Compare runs with this variable unset and set to isolate the sparse ASTC compute path.

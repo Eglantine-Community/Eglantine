@@ -1414,6 +1414,34 @@ void PipelineCache::Impl::WaitPending(const std::shared_ptr<PendingKey>& pending
     pending->cv.wait(lock, [&] { return pending->outstanding.load() == 0; });
 }
 
+bool PipelineCache::Impl::LoadMatchingSavedRecipe(std::shared_ptr<PendingKey>& pending,
+                                                  const TextureOracle& oracle) {
+    if (!pending) {
+        return false;
+    }
+    std::vector<std::shared_ptr<PendingKey::SavedRecipe>> recipes;
+    {
+        std::scoped_lock lock{pipeline_mutex};
+        if (pending->saved_recipes.empty()) {
+            return false;
+        }
+        recipes = pending->saved_recipes;
+    }
+    // Probe the live oracle and build without the registry lock. A different variant
+    // of the same base key cannot make this request ready.
+    const auto group = std::move(pending);
+    for (const auto& recipe : recipes) {
+        if (TextureQueriesMatch(recipe->queries, oracle)) {
+            const auto start = std::chrono::steady_clock::now();
+            if (!RunSavedRecipe(*recipe, group)) {
+                NoteWait(start);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PipelineCache::Impl::WaitLoaderQueued() {
     if (!loader.joinable()) {
         return false;
@@ -1488,21 +1516,6 @@ void PipelineCache::Impl::AsyncDone() {
         --async_outstanding;
     }
     async_cv.notify_all();
-}
-
-template <typename Map, typename Key>
-void PipelineCache::Impl::ReleasePending(Map& map, const Key& key,
-                                         const std::shared_ptr<PendingKey>& pending) {
-    {
-        std::scoped_lock lock{pipeline_mutex};
-        if (--pending->outstanding == 0) {
-            map.erase(key);
-        }
-    }
-    {
-        std::scoped_lock lock{pending->mutex};
-    }
-    pending->cv.notify_all();
 }
 
 void PipelineCache::Impl::RememberGraphicsQueryHints(
@@ -1702,7 +1715,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
     bool async = prefetch || AsyncEnabled(not_ready);
     // Read before the search: once the preload has registered every cached key, a miss below is
     // not about to be delivered by it, so the key may be compiled instead of waited for.
-    const bool preload_registered = !async || loader_queued.load(std::memory_order_acquire);
+    const bool preload_registered = loader_queued.load(std::memory_order_acquire);
     std::shared_ptr<PendingKey> pending;
     std::shared_ptr<PendingKey> claim; ///< async: this lookup owns the compile of the key
     bool had_variants = false;
@@ -1885,13 +1898,34 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
         }
         return nullptr;
     }
-    // A miss while the loader is still registering the cached pipelines: wait for it, then
-    // look again (the key may be about to be delivered).
-    if (const auto wait_start = std::chrono::steady_clock::now(); WaitLoaderQueued()) {
-        NoteWait(wait_start);
+    const auto resolve_saved = [&]() -> std::shared_ptr<GraphicsPipeline> {
+        if (!LoadMatchingSavedRecipe(pending, oracle)) {
+            return nullptr;
+        }
+        auto hit = search();
+        pending.reset();
+        return hit;
+    };
+    if (auto hit = resolve_saved()) {
+        NoteGraphicsUsed(*hit);
+        return hit;
+    }
+    // Keys already registered can be built immediately. A remaining miss may still be indexed.
+    if (!preload_registered) {
+        if (const auto wait_start = std::chrono::steady_clock::now(); WaitLoaderQueued()) {
+            NoteWait(wait_start);
+        }
         if (auto hit = search()) {
             NoteGraphicsUsed(*hit);
             return hit;
+        }
+        if (auto hit = resolve_saved()) {
+            NoteGraphicsUsed(*hit);
+            return hit;
+        }
+        if (pending && pending->observed_queries &&
+            !TextureQueriesMatch(*pending->observed_queries, oracle)) {
+            pending.reset();
         }
     }
     bool scanned_ahead = false;
@@ -2270,7 +2304,7 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
         }
     }
     bool async = prefetch || AsyncEnabled(not_ready);
-    const bool preload_registered = !async || loader_queued.load(std::memory_order_acquire);
+    const bool preload_registered = loader_queued.load(std::memory_order_acquire);
     std::shared_ptr<PendingKey> pending;
     std::shared_ptr<PendingKey> claim;
     bool had_variants = false;
@@ -2383,10 +2417,30 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
         }
         return nullptr;
     }
-    if (const auto wait_start = std::chrono::steady_clock::now(); WaitLoaderQueued()) {
-        NoteWait(wait_start);
+    const auto resolve_saved = [&]() -> std::shared_ptr<ComputePipeline> {
+        if (!LoadMatchingSavedRecipe(pending, oracle)) {
+            return nullptr;
+        }
+        auto hit = search();
+        pending.reset();
+        return hit;
+    };
+    if (auto hit = resolve_saved()) {
+        return hit;
+    }
+    if (!preload_registered) {
+        if (const auto wait_start = std::chrono::steady_clock::now(); WaitLoaderQueued()) {
+            NoteWait(wait_start);
+        }
         if (auto hit = search()) {
             return hit;
+        }
+        if (auto hit = resolve_saved()) {
+            return hit;
+        }
+        if (pending && pending->observed_queries &&
+            !TextureQueriesMatch(*pending->observed_queries, oracle)) {
+            pending.reset();
         }
     }
     bool scanned_ahead = false;
