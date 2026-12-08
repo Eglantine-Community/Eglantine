@@ -3644,13 +3644,14 @@ void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action
                         std::strtoull(version_text.c_str(), &end, 10);
                     const bool version_ok = end != nullptr && *end == '\0' &&
                                             !version_text.empty();
-                    std::vector<u8> data;
-                    if (!version_ok || !source.host->host->Download(entry.path, data)) {
+                    std::vector<u8> downloaded;
+                    if (!version_ok || !source.host->host->Download(entry.path, downloaded)) {
                         continue;
                     }
                     std::string parse_error;
                     const auto manifest = Core::Cloud::ParseManifest(
-                        std::string_view{reinterpret_cast<const char*>(data.data()), data.size()},
+                        std::string_view{reinterpret_cast<const char*>(downloaded.data()),
+                                         downloaded.size()},
                         parse_error);
                     if (!manifest) {
                         continue;

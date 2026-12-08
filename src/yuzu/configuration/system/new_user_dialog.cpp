@@ -681,9 +681,10 @@ bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config
         buffer.open(QIODevice::WriteOnly);
         if (m_pixmap.save(&buffer, "JPEG", 100)) {
             const auto* bytes = reinterpret_cast<const u8*>(encoded.constData());
-            const std::span<const u8> data{bytes, static_cast<size_t>(encoded.size())};
+            const std::span<const u8> avatar_bytes{bytes, static_cast<size_t>(encoded.size())};
             if (const Core::Cloud::Status uploaded =
-                    opened.host->Upload(Core::Cloud::JoinPath(opened.base, "avatar.jpg"), data);
+                    opened.host->Upload(Core::Cloud::JoinPath(opened.base, "avatar.jpg"),
+                                        avatar_bytes);
                 !uploaded) {
                 LOG_WARNING(Frontend, "cloud: cannot upload the profile picture: {}",
                             uploaded.message);
