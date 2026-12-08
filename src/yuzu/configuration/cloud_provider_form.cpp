@@ -38,9 +38,6 @@ QSpinBox* MakePort(QWidget* parent, u16 fallback) {
     return spin;
 }
 
-QString PortText(u16 port) {
-    return port == 0 ? QStringLiteral("default") : QString::number(port);
-}
 } // Anonymous namespace
 
 CloudProviderForm::CloudProviderForm(QWidget* parent) : QWidget(parent) {
