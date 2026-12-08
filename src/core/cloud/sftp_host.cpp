@@ -34,12 +34,14 @@ constexpr int ConnectTimeoutSeconds = 15;
 
 #ifdef _WIN32
 using SocketHandle = SOCKET;
+using SockLen = int;
 constexpr SocketHandle InvalidSocket = INVALID_SOCKET;
 void CloseSocket(SocketHandle socket) {
     closesocket(socket);
 }
 #else
 using SocketHandle = int;
+using SockLen = socklen_t;
 constexpr SocketHandle InvalidSocket = -1;
 void CloseSocket(SocketHandle socket) {
     close(socket);
@@ -47,7 +49,7 @@ void CloseSocket(SocketHandle socket) {
 #endif
 
 /// connect() with a deadline, so a wrong address fails in seconds instead of minutes.
-int ConnectWithTimeout(SocketHandle socket, const sockaddr* address, socklen_t length) {
+int ConnectWithTimeout(SocketHandle socket, const sockaddr* address, SockLen length) {
 #ifdef _WIN32
     u_long non_blocking = 1;
     ioctlsocket(socket, FIONBIO, &non_blocking);
@@ -72,7 +74,7 @@ int ConnectWithTimeout(SocketHandle socket, const sockaddr* address, socklen_t l
         }
 
         int error = 0;
-        socklen_t error_length = sizeof(error);
+        SockLen error_length = sizeof(error);
         if (getsockopt(socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error),
                        &error_length) != 0 ||
             error != 0) {
@@ -225,7 +227,7 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
             continue;
         }
         if (ConnectWithTimeout(socket, address->ai_addr,
-                               static_cast<socklen_t>(address->ai_addrlen)) == 0) {
+                               static_cast<SockLen>(address->ai_addrlen)) == 0) {
             break;
         }
         CloseSocket(socket);

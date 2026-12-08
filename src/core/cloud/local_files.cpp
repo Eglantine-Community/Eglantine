@@ -22,15 +22,18 @@ constexpr std::string_view TempSuffix = ".eglantine-tmp";
 
 std::atomic<u64> temp_counter{0};
 
-#ifdef _WIN32
-FILE* OpenBinary(const fs::path& path, const wchar_t* mode) {
-    return _wfopen(path.c_str(), mode);
-}
-#else
 FILE* OpenBinary(const fs::path& path, const char* mode) {
+#ifdef _WIN32
+    // _wfopen keeps non-ASCII paths working; the modes used here are plain ASCII.
+    wchar_t wide_mode[8]{};
+    for (size_t i = 0; i + 1 < sizeof(wide_mode) / sizeof(wide_mode[0]) && mode[i] != '\0'; ++i) {
+        wide_mode[i] = static_cast<wchar_t>(static_cast<unsigned char>(mode[i]));
+    }
+    return _wfopen(path.c_str(), wide_mode);
+#else
     return std::fopen(path.c_str(), mode);
-}
 #endif
+}
 } // Anonymous namespace
 
 bool IsLocalTempName(std::string_view name) {
