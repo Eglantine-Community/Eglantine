@@ -15,6 +15,8 @@ namespace Core::Cloud {
 /// One device's claim on a shared profile.
 struct Claim {
     std::string device_id;
+    /// Human-readable name of the machine, so a denied launch can say which device is playing.
+    std::string device_name;
     std::string nickname;
     std::string profile_id;
     /// Ordering between claims. A new claim gets one more than the highest seen, so an incumbent
@@ -44,7 +46,8 @@ public:
         std::string message;
     };
 
-    Lock(Host& host, std::string profile_id, std::string device_id, std::string nickname);
+    Lock(Host& host, std::string profile_id, std::string device_id, std::string nickname,
+         std::string device_name);
 
     /// Wins the profile, or explains who holds it.
     ///
@@ -79,6 +82,7 @@ private:
     std::string profile_id;
     std::string device_id;
     std::string nickname;
+    std::string device_name;
     Claim own{};
     bool held{};
 };

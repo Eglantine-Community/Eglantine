@@ -147,6 +147,7 @@
 #include <QScreen>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QSysInfo>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -3381,7 +3382,8 @@ bool MainWindow::SyncCloudBeforeLaunch() {
             }
 
             cloud_lock = std::make_unique<Core::Cloud::Lock>(
-                *cloud_host->host, link->profile_id, cloud.Config().device_id, nickname);
+                *cloud_host->host, link->profile_id, cloud.Config().device_id, nickname,
+                QSysInfo::machineHostName().toStdString());
             const Core::Cloud::Lock::Result taken =
                 cloud_lock->Acquire(std::chrono::seconds{2}, std::chrono::seconds{90});
             LOG_INFO(Frontend, "cloud: shared profile lock {} after {} ms",
@@ -3391,13 +3393,18 @@ bool MainWindow::SyncCloudBeforeLaunch() {
                      elapsed_ms());
 
             if (taken.state == Core::Cloud::Lock::State::Denied) {
-                const std::string holder = taken.holder.nickname.empty() ? taken.holder.device_id
-                                                                         : taken.holder.nickname;
+                const std::string name = taken.holder.nickname.empty() ? taken.holder.device_id
+                                                                       : taken.holder.nickname;
+                QString holder = QString::fromStdString(name);
+                if (!taken.holder.device_name.empty() && taken.holder.device_name != name) {
+                    holder += QStringLiteral(" (%1)").arg(
+                        QString::fromStdString(taken.holder.device_name));
+                }
                 QMessageBox::information(
                     this, tr("Shared profile in use"),
-                    tr("%1 is playing this shared profile on another device. Try again when they "
+                    tr("%1 is currently playing this game on the %2 ⇄ Profile. Try again when they "
                        "are done.")
-                        .arg(QString::fromStdString(holder)));
+                        .arg(holder, QString::fromStdString(link->name)));
                 cloud_lock.reset();
                 cloud_host.reset();
                 return false;

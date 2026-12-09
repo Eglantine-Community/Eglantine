@@ -43,7 +43,7 @@ TEST_CASE("An empty profile is taken straight away", "[cloud][lock]") {
     LocalHost cloud{host_dir.path};
     LocalHost pc{pc_dir.path};
 
-    Lock lock{cloud, "profile", "device-a", "Sam"};
+    Lock lock{cloud, "profile", "device-a", "Sam", "sam-pc"};
     const Lock::Result result = lock.Acquire(20ms, 200ms);
 
     INFO(result.message);
@@ -64,7 +64,7 @@ TEST_CASE("A holder that keeps heartbeating keeps the profile", "[cloud][lock]")
     LocalHost host_a{host_dir.path};
     LocalHost host_b{host_dir.path};
 
-    Lock holder{host_a, "profile", "device-a", "Sam"};
+    Lock holder{host_a, "profile", "device-a", "Sam", "sam-pc"};
     REQUIRE(holder.Acquire(20ms, 200ms).state == Lock::State::Granted);
 
     std::atomic<bool> stop{false};
@@ -75,7 +75,7 @@ TEST_CASE("A holder that keeps heartbeating keeps the profile", "[cloud][lock]")
         }
     }};
 
-    Lock other{host_b, "profile", "device-b", "Alex"};
+    Lock other{host_b, "profile", "device-b", "Alex", "alex-pc"};
     const Lock::Result result = other.Acquire(20ms, 400ms);
     stop.store(true);
     beat.join();
@@ -83,6 +83,7 @@ TEST_CASE("A holder that keeps heartbeating keeps the profile", "[cloud][lock]")
     CHECK(result.state == Lock::State::Denied);
     CHECK(result.holder.device_id == "device-a");
     CHECK(result.message.find("Sam") != std::string::npos);
+    CHECK(result.message.find("sam-pc") != std::string::npos);
     CHECK_FALSE(other.Held());
 }
 
@@ -91,11 +92,11 @@ TEST_CASE("A crashed holder's claim goes stale", "[cloud][lock]") {
     LocalHost host_a{host_dir.path};
     LocalHost host_b{host_dir.path};
 
-    Lock crashed{host_a, "profile", "device-a", "Sam"};
+    Lock crashed{host_a, "profile", "device-a", "Sam", "sam-pc"};
     REQUIRE(crashed.Acquire(20ms, 200ms).state == Lock::State::Granted);
     // No heartbeats from here on: the process died.
 
-    Lock other{host_b, "profile", "device-b", "Alex"};
+    Lock other{host_b, "profile", "device-b", "Alex", "alex-pc"};
     const Lock::Result result = other.Acquire(20ms, 200ms);
 
     INFO(result.message);
@@ -111,7 +112,7 @@ TEST_CASE("A claim that is taken away costs the holder the lock", "[cloud][lock]
     const TempDirectory host_dir;
     LocalHost host{host_dir.path};
 
-    Lock lock{host, "profile", "device-a", "Sam"};
+    Lock lock{host, "profile", "device-a", "Sam", "sam-pc"};
     REQUIRE(lock.Acquire(20ms, 200ms).state == Lock::State::Granted);
     REQUIRE(host.Delete(Lock::ClaimPath("device-a")));
 

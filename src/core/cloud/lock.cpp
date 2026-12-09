@@ -25,9 +25,10 @@ std::string Lock::ClaimPath(std::string_view device_id) {
     return fmt::format("{}/{}.json", ClaimsPrefix, device_id);
 }
 
-Lock::Lock(Host& host_, std::string profile_id_, std::string device_id_, std::string nickname_)
+Lock::Lock(Host& host_, std::string profile_id_, std::string device_id_, std::string nickname_,
+           std::string device_name_)
     : host{host_}, profile_id{std::move(profile_id_)}, device_id{std::move(device_id_)},
-      nickname{std::move(nickname_)} {}
+      nickname{std::move(nickname_)}, device_name{std::move(device_name_)} {}
 
 std::optional<Claim> Lock::ReadClaim(Host& host, const Entry& entry) {
     const std::string_view name = entry.path;
@@ -51,6 +52,7 @@ std::optional<Claim> Lock::ReadClaim(Host& host, const Entry& entry) {
 
     Claim claim{};
     claim.device_id = parsed.value("device_id", std::string{});
+    claim.device_name = parsed.value("device_name", std::string{});
     claim.nickname = parsed.value("nickname", std::string{});
     claim.profile_id = parsed.value("profile_id", std::string{});
     claim.seq = parsed.value("seq", u64{0});
@@ -72,6 +74,7 @@ Status Lock::WriteClaim(u64 seq, u64 heartbeat) const {
     const Json json{
         {"format_version", ClaimFormatVersion},
         {"device_id", device_id},
+        {"device_name", device_name},
         {"nickname", nickname},
         {"profile_id", profile_id},
         {"seq", seq},
@@ -103,9 +106,11 @@ Lock::Result Lock::DeniedBy(const std::vector<Claim>& claims) const {
             holder = &claim;
         }
     }
-    return {State::Denied, *holder,
-            fmt::format("{} is playing this profile", holder->nickname.empty() ? holder->device_id
-                                                                               : holder->nickname)};
+    std::string who = holder->nickname.empty() ? holder->device_id : holder->nickname;
+    if (!holder->device_name.empty() && holder->device_name != who) {
+        who += fmt::format(" ({})", holder->device_name);
+    }
+    return {State::Denied, *holder, fmt::format("{} is playing this profile", who)};
 }
 
 Lock::Result Lock::Acquire(std::chrono::milliseconds settle, std::chrono::milliseconds stale) {
@@ -126,6 +131,7 @@ Lock::Result Lock::Acquire(std::chrono::milliseconds settle, std::chrono::millis
 
     own = Claim{};
     own.device_id = device_id;
+    own.device_name = device_name;
     own.nickname = nickname;
     own.profile_id = profile_id;
     own.seq = max_seq + 1;
