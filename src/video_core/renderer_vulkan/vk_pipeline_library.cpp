@@ -5,22 +5,39 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <exception>
 #include <span>
+#include <string_view>
 #include <type_traits>
 
 #include <boost/container/static_vector.hpp>
 
 #include "common/cityhash.h"
+#include "common/logging.h"
 #include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
 namespace Vulkan {
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+void TracePipelineSpan(u64 pipeline, size_t part_key, u32 subset, std::string_view event,
+                       Clock::time_point start) {
+    using namespace std::chrono;
+    const auto stop = Clock::now();
+    LOG_INFO(Render_Vulkan,
+             "[nvn] pipeline driver trace {} pipeline={:016x} part={:x} subset={} "
+             "start_ns={} end_ns={}",
+             event, pipeline, part_key, subset,
+             duration_cast<nanoseconds>(start.time_since_epoch()).count(),
+             duration_cast<nanoseconds>(stop.time_since_epoch()).count());
+}
 
 // Writes create info contents as 32-bit words. Pointers are followed, never stored: two equal
 // states built in different places give equal words.
@@ -456,7 +473,7 @@ GraphicsPipelineLibraryCache::~GraphicsPipelineLibraryCache() = default;
 std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
     const VkGraphicsPipelineCreateInfo& ci, VkPipelineCache pipeline_cache,
     const std::shared_ptr<const void>& shaders, bool cached_parts_only,
-    Common::ThreadWorker* part_workers) {
+    Common::ThreadWorker* part_workers, u64 trace_key) {
     // Descriptor buffers are the only creation flag the parts can share: every part of a
     // pipeline must have it when one has (VUID-VkPipelineLibraryCreateInfoKHR-pLibraries-08096).
     // Other flags (statistics capture with renderer_debug) are left to monolithic compiles.
@@ -551,7 +568,7 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
                 join->shaders = nullptr;
             };
             for (size_t i = 1; i < missing.size(); ++i) {
-                part_workers->QueueWork([join, index = missing[i]] {
+                part_workers->QueueWork([join, index = missing[i], trace_key] {
                     std::unique_lock lock{join->mutex};
                     if (join->parts.empty()) {
                         return;
@@ -561,7 +578,7 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
                     lock.unlock();
                     try {
                         (void)join->cache->GetLibrary(part.key, part.ci, join->driver_cache,
-                                                      *join->shaders);
+                                                      *join->shaders, trace_key);
                     } catch (...) {
                         // Left uncompiled: the calling thread compiles it again and reports.
                     }
@@ -577,7 +594,8 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
             for (size_t i = missing.size(); i-- > 0;) {
                 const size_t index = missing[i == missing.size() - 1 ? 0 : i + 1];
                 try {
-                    (void)GetLibrary(parts[index].key, parts[index].ci, pipeline_cache, shaders);
+                    (void)GetLibrary(parts[index].key, parts[index].ci, pipeline_cache, shaders,
+                                     trace_key);
                 } catch (...) {
                     // As above: compiled again (and thrown) by the loop below.
                 }
@@ -591,8 +609,8 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
                 return {};
             }
         } else {
-            handles[index] =
-                GetLibrary(std::move(parts[index].key), parts[index].ci, pipeline_cache, shaders);
+            handles[index] = GetLibrary(std::move(parts[index].key), parts[index].ci, pipeline_cache,
+                                        shaders, trace_key);
         }
     }
 
@@ -601,16 +619,18 @@ std::optional<std::array<VkPipeline, 4>> GraphicsPipelineLibraryCache::GetParts(
 
 bool GraphicsPipelineLibraryCache::WarmParts(const VkGraphicsPipelineCreateInfo& ci,
                                              VkPipelineCache pipeline_cache,
-                                             const std::shared_ptr<const void>& shaders) {
-    return GetParts(ci, pipeline_cache, shaders, false, nullptr).has_value();
+                                             const std::shared_ptr<const void>& shaders,
+                                             u64 trace_key) {
+    return GetParts(ci, pipeline_cache, shaders, false, nullptr, trace_key).has_value();
 }
 
 vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateInfo& ci,
                                                 VkPipelineCache pipeline_cache,
                                                 const std::shared_ptr<const void>& shaders,
                                                 bool cached_parts_only,
-                                                Common::ThreadWorker* part_workers) {
-    const auto handles = GetParts(ci, pipeline_cache, shaders, cached_parts_only, part_workers);
+                                                Common::ThreadWorker* part_workers, u64 trace_key) {
+    const auto handles =
+        GetParts(ci, pipeline_cache, shaders, cached_parts_only, part_workers, trace_key);
     if (!handles) {
         return {};
     }
@@ -625,6 +645,12 @@ vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateIn
     // VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT, this is the fast link that
     // graphicsPipelineLibraryFastLinking promises; the optimized pipeline is a monolithic compile
     // made later (GraphicsPipeline::QueueOptimizedPipeline).
+    const auto start = trace_key != 0 ? Clock::now() : Clock::time_point{};
+    SCOPE_EXIT {
+        if (trace_key != 0) {
+            TracePipelineSpan(trace_key, 0, 0, "link", start);
+        }
+    };
     auto pipeline = device.GetLogical().CreateGraphicsPipeline(
         {
             .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -657,7 +683,8 @@ vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateIn
 
 VkPipeline GraphicsPipelineLibraryCache::GetLibrary(
     Key key, const VkGraphicsPipelineCreateInfo& part_ci, VkPipelineCache pipeline_cache,
-    const std::shared_ptr<const void>& shaders) {
+    const std::shared_ptr<const void>& shaders, u64 trace_key) {
+    const size_t part_key = trace_key != 0 ? KeyHash{}(key) : 0;
     std::shared_ptr<Library> library;
     {
         std::scoped_lock lock{mutex};
@@ -669,7 +696,22 @@ VkPipeline GraphicsPipelineLibraryCache::GetLibrary(
     }
     // Compiled without the lock: other parts compile meanwhile, and threads needing this very
     // part wait in call_once until it is done.
+    const auto begin = trace_key != 0 && !library->ready.load(std::memory_order_acquire)
+                           ? Clock::now()
+                           : Clock::time_point{};
+    const u32 subset = trace_key != 0
+                           ? static_cast<const VkGraphicsPipelineLibraryCreateInfoEXT*>(part_ci.pNext)
+                                 ->flags
+                           : 0;
+    bool created_here = false;
     std::call_once(library->compiled, [&] {
+        created_here = true;
+        const auto start = trace_key != 0 ? Clock::now() : Clock::time_point{};
+        SCOPE_EXIT {
+            if (trace_key != 0) {
+                TracePipelineSpan(trace_key, part_key, subset, "part_create", start);
+            }
+        };
         library->pipeline = device.GetLogical().CreateGraphicsPipeline(part_ci, pipeline_cache);
         if (!library->pipeline) {
             // Some drivers report VK_INCOMPLETE without returning a handle. Keep the part
@@ -684,6 +726,9 @@ VkPipeline GraphicsPipelineLibraryCache::GetLibrary(
         }
         library->ready.store(true, std::memory_order_release);
     });
+    if (!created_here && begin != Clock::time_point{}) {
+        TracePipelineSpan(trace_key, part_key, subset, "part_wait", begin);
+    }
     return *library->pipeline;
 }
 

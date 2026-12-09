@@ -52,6 +52,7 @@ struct Frame {
     /// user (PresentSubmitted, VTX-HLE): only those frames are paced by the scheduler's ticks.
     bool renderer_paced{true};
     bool is_generated{};
+    u64 nvn_seq{};
     u32 generation_index{};
     u32 generation_count{};
 };

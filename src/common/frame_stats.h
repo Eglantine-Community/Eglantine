@@ -16,9 +16,9 @@
 /// Off unless `EDEN_NX2_FRAME_STATS` is set (anything but `0`); then every guest present calls
 /// `OnPresent` and the subsystems add the time they spent stalling the frame with `AddStall` or
 /// `Scope`. A value other than `1` is also the path of a CSV with one line per present
-/// (`present,t_ms,dt_us,<cause us...>`). Every 600 presents one log line gives the present-to-present
-/// percentiles, the counts over 16.7/33/50/100 ms and, for the frames over 33 ms, which causes
-/// were active and for how long.
+/// (`present,t_ms,dt_us,<cause us...>,steady_ns,nvn_seq`). Every 600 presents one log line gives
+/// the present-to-present percentiles, the counts over 16.7/33/50/100 ms and, for the frames over
+/// 33 ms, which causes were active and for how long.
 namespace Common::FrameStats {
 
 enum class Cause : u32 {
@@ -106,7 +106,7 @@ private:
 };
 
 /// Called by the guest present on either path (the frame boundary). No-op when disabled.
-void OnPresent(std::chrono::steady_clock::time_point now);
+void OnPresent(std::chrono::steady_clock::time_point now, u64 nvn_seq);
 /// Guest presents observed by this instance, for request/event logs.
 [[nodiscard]] u64 PresentCount();
 

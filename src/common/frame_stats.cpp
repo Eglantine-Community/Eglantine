@@ -124,7 +124,7 @@ void LogThreadRole([[maybe_unused]] std::string_view role) {
 #endif
 }
 
-void OnPresent(std::chrono::steady_clock::time_point now) {
+void OnPresent(std::chrono::steady_clock::time_point now, u64 nvn_seq) {
     Detail::g_present_count.fetch_add(1, std::memory_order_relaxed);
     if (!Detail::g_enabled) {
         return;
@@ -149,7 +149,7 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
                 for (const char* name : CauseNames) {
                     state.csv << ',' << name;
                 }
-                state.csv << '\n';
+                state.csv << ",steady_ns,nvn_seq\n";
             } else {
                 LOG_ERROR(Core, "[framestats] cannot open {}", env);
             }
@@ -181,7 +181,10 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
         for (size_t i = 0; i < CauseCount; ++i) {
             state.csv << ',' << delta[i] / 1000;
         }
-        state.csv << '\n';
+        state.csv << ','
+                  << std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch())
+                         .count()
+                  << ',' << nvn_seq << '\n';
     }
     if (state.window.size() >= WindowPresents) {
         FlushWindow(state);

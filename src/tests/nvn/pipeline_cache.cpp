@@ -55,6 +55,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
+#include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
@@ -2456,6 +2457,168 @@ TEST_CASE("Portable NVN discovery pins an observed prefix and atomically saves s
     CHECK(std::ranges::equal(state, checkpoint));
 }
 
+TEST_CASE("Portable discovery overflow rotates without losing the startup prefix",
+          "[nvn][portable-discovery][discovery-overflow]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    TempDirectory directory;
+    constexpr u64 title = 0x1234;
+    const Discovery::BuildId build{1, 2, 3};
+    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
+    Discovery::Inputs input;
+    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
+    const auto path = directory.path / "overflow";
+    REQUIRE(Discovery::Save(path, title, build, {}));
+    Discovery::RotatingWriter writer{4, 1024 * 1024, 2};
+    REQUIRE(writer.Lock(path));
+    Discovery::RotatingWriter concurrent{4, 1024 * 1024, 2};
+    CHECK_FALSE(concurrent.Lock(path));
+    REQUIRE(writer.Open(title, build, {}, false));
+    for (u32 i = 1; i <= 4; ++i) {
+        input.compute_shared_memory_size = i;
+        CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
+    }
+    CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Duplicate);
+    input.compute_shared_memory_size = 5;
+    CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
+    std::vector<Discovery::Inputs> records;
+    const auto result = Discovery::Load(path, title, build, records);
+    REQUIRE_FALSE(result.HasBadTail());
+    REQUIRE(records.size() == 3);
+    CHECK(records[0].compute_shared_memory_size == 1);
+    CHECK(records[1].compute_shared_memory_size == 2);
+    CHECK(records[2].compute_shared_memory_size == 5);
+    CHECK(writer.Append(std::vector<u8>(1024 * 1024, 0)) ==
+          Discovery::RotatingWriter::Result::TooLarge);
+    input.compute_shared_memory_size = 6;
+    CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
+}
+
+TEST_CASE("Portable discovery overflow repairs tails and preserves old file on rewrite failure",
+          "[nvn][portable-discovery][discovery-overflow]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    TempDirectory directory;
+    constexpr u64 title = 0x1234;
+    const Discovery::BuildId build{1, 2, 3};
+    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
+    Discovery::Inputs input;
+    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
+    input.compute_shared_memory_size = 1;
+    const std::array original{input};
+    const auto path = directory.path / "overflow";
+    REQUIRE(Discovery::Save(path, title, build, original));
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::app);
+        file.put('\0');
+    }
+    std::vector<Discovery::Inputs> loaded;
+    const auto broken = Discovery::Load(path, title, build, loaded);
+    REQUIRE(broken.HasBadTail());
+    REQUIRE(loaded.size() == 1);
+    const size_t one_frame = Discovery::Encode(input).size();
+    Discovery::RotatingWriter writer{2, 60 + one_frame * 2, 1};
+    REQUIRE(writer.Lock(path));
+    REQUIRE(writer.Open(title, build, loaded, true));
+    CHECK_FALSE(Discovery::Load(path, title, build, loaded).HasBadTail());
+    input.compute_shared_memory_size = 2;
+    REQUIRE(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
+    const auto before = std::filesystem::file_size(path);
+    auto blocker = path;
+    blocker += ".tmp";
+    REQUIRE(std::filesystem::create_directory(blocker));
+    input.compute_shared_memory_size = 3;
+    Discovery::RetryQueue retry;
+    REQUIRE(retry.Push(Discovery::Encode(input)));
+    size_t rejected = 0;
+    CHECK_FALSE(retry.Drain(writer, rejected));
+    CHECK(retry.Size() == 1);
+    CHECK(std::filesystem::file_size(path) == before);
+    REQUIRE(Discovery::Load(path, title, build, loaded).records == 2);
+    REQUIRE(std::filesystem::remove(blocker));
+    CHECK(retry.Drain(writer, rejected));
+    CHECK(retry.Size() == 0);
+    REQUIRE(Discovery::Load(path, title, build, loaded).records == 2);
+    CHECK(loaded[0].compute_shared_memory_size == 1);
+    CHECK(loaded[1].compute_shared_memory_size == 3);
+}
+
+TEST_CASE("Portable discovery preserves primary history before overflow",
+          "[nvn][portable-discovery][discovery-overflow]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    TempDirectory directory;
+    constexpr u64 title = 0x1234;
+    const Discovery::BuildId build{1, 2, 3};
+    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
+    Discovery::Inputs input;
+    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
+    for (const u32 initial_count : {0u, 3u}) {
+        const auto path = directory.path / std::to_string(initial_count);
+        std::vector<Discovery::Inputs> existing;
+        for (u32 i = 0; i < initial_count; ++i) {
+            input.compute_shared_memory_size = i;
+            existing.push_back(input);
+        }
+        REQUIRE(Discovery::Save(path, title, build, existing));
+        Discovery::RotatingWriter writer{4, 1024 * 1024, 2};
+        REQUIRE(writer.Lock(path));
+        REQUIRE(writer.Open(title, build, existing, false));
+        for (u32 i = initial_count; i < 4; ++i) {
+            input.compute_shared_memory_size = i;
+            CHECK(writer.Append(Discovery::Encode(input), false) ==
+                  Discovery::RotatingWriter::Result::Written);
+        }
+        const auto before = std::filesystem::file_size(path);
+        input.compute_shared_memory_size = 99;
+        CHECK(writer.Append(Discovery::Encode(input), false) ==
+              Discovery::RotatingWriter::Result::Full);
+        CHECK(std::filesystem::file_size(path) == before);
+        std::vector<Discovery::Inputs> loaded;
+        CHECK(Discovery::Load(path, title, build, loaded).records == 4);
+    }
+
+    const auto path = directory.path / "bytes";
+    input.compute_shared_memory_size = 0;
+    const auto small = Discovery::Encode(input);
+    input.compute_local_memory_size = 7;
+    const auto large = Discovery::Encode(input);
+    REQUIRE(large.size() > small.size());
+    REQUIRE(Discovery::Save(path, title, build, {}));
+    Discovery::RotatingWriter writer{10, 60 + 2 * small.size(), 1};
+    REQUIRE(writer.Lock(path));
+    REQUIRE(writer.Open(title, build, {}, false));
+    input.compute_local_memory_size.reset();
+    CHECK(writer.Append(Discovery::Encode(input), false) == Discovery::RotatingWriter::Result::Written);
+    CHECK(writer.Append(large, false) == Discovery::RotatingWriter::Result::Full);
+    input.compute_shared_memory_size = 1;
+    CHECK(writer.Append(Discovery::Encode(input), false) == Discovery::RotatingWriter::Result::Written);
+}
+
+TEST_CASE("Portable discovery keeps appending a 1321-entry primary archive",
+          "[nvn][portable-discovery][discovery-overflow]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    TempDirectory directory;
+    constexpr u64 title = 0x1234;
+    const Discovery::BuildId build{1, 2, 3};
+    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
+    Discovery::Inputs input;
+    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
+    std::vector<Discovery::Inputs> records;
+    for (u32 i = 0; i < 1321; ++i) {
+        input.compute_shared_memory_size = i;
+        records.push_back(input);
+    }
+    const auto path = directory.path / "primary";
+    REQUIRE(Discovery::Save(path, title, build, records));
+    Discovery::RotatingWriter writer;
+    REQUIRE(writer.Lock(path));
+    REQUIRE(writer.Open(title, build, records, false));
+    input.compute_shared_memory_size = 1321;
+    CHECK(writer.Append(Discovery::Encode(input), false) == Discovery::RotatingWriter::Result::Written);
+    std::vector<Discovery::Inputs> loaded;
+    CHECK(Discovery::Load(path, title, build, loaded).records == 1322);
+    CHECK(loaded.front().compute_shared_memory_size == 0);
+    CHECK(loaded.back().compute_shared_memory_size == 1321);
+}
+
 TEST_CASE("Portable NVN discovery rederives exact pipelines after translation cache invalidation",
           "[nvn][portable-discovery]") {
     namespace Discovery = Vulkan::Nvn::Discovery;
@@ -4693,11 +4856,11 @@ TEST_CASE("Observed recipe tail exposes only the active build to demand",
         input.programs[5] = {program.hash, program.control, program.code};
         observations.push_back(std::move(input));
     }
+    observations.push_back(std::move(recorded.front()));
     const auto compute = MakeAddProgram(5, 9999);
     Discovery::Inputs later_compute;
     later_compute.programs[5] = {compute.hash, compute.control, compute.code};
     observations.push_back(std::move(later_compute));
-    observations.push_back(std::move(recorded.front()));
     REQUIRE(Discovery::Save(path, options.title_id, options.game_build_id, observations));
 
     auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
@@ -4743,6 +4906,50 @@ TEST_CASE("Observed recipe tail exposes only the active build to demand",
     CHECK(warm.Stats().loaded >= 1);
     CHECK(warm.Stats().compiled_at_runtime == 2);
     CHECK(std::filesystem::file_size(old_file) == old_size);
+}
+
+TEST_CASE("Table-only graphics lookahead does not block a different live variant",
+          "[nvn][pipeline-lookahead]") {
+    using namespace std::chrono_literals;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    auto options = AsyncOptions(false);
+    options.prepare_graphics_batches = true;
+    options.driver_cache_file = false;
+    const auto vertex = MakeAddProgram(0, 2000);
+    const auto fragment = MakeTexturedFragment();
+    FreezableOracle oracle;
+    oracle.answer.type = Shader::TextureType::Color2D;
+    auto request = MakeGraphicsRequest(vertex, fragment, &oracle);
+    request.state = TrianglesState();
+
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
+    RecipePreloadProbe probe{dispatch};
+    std::promise<void> release;
+    probe.first_graphics_gate = release.get_future().share();
+    auto compiling = probe.first_graphics_started.get_future();
+    PipelineCache cache{*vulkan->device, options};
+    bool released = false;
+    SCOPE_EXIT {
+        if (!released) {
+            release.set_value();
+        }
+    };
+    cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + 1s, true);
+    REQUIRE(compiling.wait_for(2s) == std::future_status::ready);
+    oracle.answer.type = Shader::TextureType::ColorArray2D;
+    auto actual = std::async(std::launch::async, [&] { return cache.GetGraphics(request); });
+    const auto before_release = actual.wait_for(2s);
+    release.set_value();
+    released = true;
+    const auto live = actual.get();
+    REQUIRE(live);
+    CHECK(before_release == std::future_status::ready);
+    CHECK(cache.GetGraphics(request) == live);
+    cache.Flush();
+    CHECK(probe.graphics_started == 2);
 }
 
 TEST_CASE("Course manifest publishes only admitted exact variants", "[nvn][nvn-course]") {
@@ -5529,6 +5736,7 @@ TEST_CASE("NVN bounded speculative admission falls back without poisoning a live
     struct QueryOnlyOracle final : TextureOracle {
         explicit QueryOnlyOracle(bool frozen_ = false) : frozen{frozen_} {}
         TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
+            ++queries;
             if (frozen && record.bank == VC::FirstUniformBank &&
                 std::ranges::none_of(known, [&](const TextureQuery& q) {
                     return q.stage == stage && q.record.bank == record.bank &&
@@ -5542,15 +5750,17 @@ TEST_CASE("NVN bounded speculative admission falls back without poisoning a live
             u32, std::span<const TextureQuery> hints,
             std::chrono::steady_clock::time_point) const override {
             ++captures;
-            auto result = std::make_unique<QueryOnlyOracle>(true);
+            auto result = std::make_unique<QueryOnlyOracle>(!allow_uncaptured);
             result->known.assign(hints.begin(), hints.end());
             hint_count = hints.size();
             return result;
         }
         bool frozen{};
+        bool allow_uncaptured{};
         std::vector<TextureQuery> known;
         mutable size_t captures{};
         mutable size_t hint_count{};
+        mutable size_t queries{};
     } oracle;
     PipelineCache cache{*vk->device, options};
     auto vertex = MakeBurstVertex(201);
@@ -5568,8 +5778,9 @@ TEST_CASE("NVN bounded speculative admission falls back without poisoning a live
     fragment.hash = HashProgramStage(fragment.control, fragment.code);
     auto request = MakeGraphicsRequest(vertex, fragment, &oracle);
     request.state = TrianglesState();
-    auto prepare = [&] {
-        cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + 1s);
+    auto prepare = [&](bool table_only = false) {
+        cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + 1s,
+                              table_only);
         cache.Flush();
     };
     cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() - 1ns);
@@ -5588,14 +5799,27 @@ TEST_CASE("NVN bounded speculative admission falls back without poisoning a live
     CHECK(cache.Stats().prefetch_uncaptured_query == 1);
     CHECK(cache.Stats().translation_failures == 0);
     CHECK_FALSE(cache.FindReadyGraphics(request));
+    oracle.allow_uncaptured = true;
+    prepare(true);
+    CHECK(oracle.hint_count == 0);
+    CHECK(cache.Stats().prefetch_uncaptured_query == 2);
+    CHECK_FALSE(cache.FindReadyGraphics(request));
+    oracle.allow_uncaptured = false;
     const auto demand = cache.GetGraphics(request);
     REQUIRE(demand);
     CHECK_FALSE(demand->queries.empty());
+    const auto queries_before_probe = oracle.queries;
+    prepare(true);
+    CHECK(oracle.queries == queries_before_probe);
 
     request.targets.color[0] = VK_FORMAT_B8G8R8A8_UNORM;
+    const auto captures = oracle.captures;
+    prepare(true);
+    CHECK(oracle.captures == captures);
+    CHECK_FALSE(cache.FindReadyGraphics(request));
     prepare();
     CHECK(oracle.hint_count > 0);
-    CHECK(cache.Stats().prefetch_uncaptured_query == 1);
+    CHECK(cache.Stats().prefetch_uncaptured_query == 2);
     const auto ready = cache.FindReadyGraphics(request);
     REQUIRE(ready);
     CHECK(ready == cache.GetGraphics(request));
@@ -5848,6 +6072,51 @@ TEST_CASE("NVN speculative dynamic keys never analyse a cold vertex binary on re
     CHECK(cache.Stats().prepared_graphics_queued == 1);
     CHECK(cache.FindReadyGraphics(request) != nullptr);
 }
+
+TEST_CASE("NVN exact vertex keys outlive their prepared program", "[nvn][nvn-admission-budget]") {
+    const auto vk = MakeHeadlessVulkanWithGpl();
+    if (!vk || !vk->device->IsExtVertexInputDynamicStateSupported()) {
+        SKIP("no dynamic vertex-input device");
+    }
+    auto options = AsyncOptions(false);
+    options.prepare_graphics_batches = true;
+    options.prepare_graphics_programs = true;
+    options.dedup_dynamic_state = true;
+    options.allow_dynamic_vertex_input = true;
+    options.driver_cache_file = false;
+    PipelineCache cache{*vk->device, options};
+    REQUIRE(cache.VertexInput() == VertexInputMode::Dynamic);
+
+    const auto first = MakeBurstVertex(800);
+    for (u32 i = 0; i < 130; ++i) {
+        const auto vertex = MakeBurstVertex(800 + i);
+        auto program = std::make_shared<VC::ProgramDesc>();
+        program->stage_mask = 1;
+        program->control[0] = vertex.control;
+        program->code[0] = vertex.code;
+        std::array<u64, Vulkan::Nvn::STAGE_COUNT> hashes{};
+        hashes[0] = vertex.hash;
+        cache.PrepareProgram(std::move(program), hashes);
+        cache.Flush();
+    }
+    REQUIRE(cache.Stats().programs_prepared == 130);
+    REQUIRE(cache.Stats().prepared_programs_retained < 130);
+    REQUIRE(cache.Stats().graphics_pipelines == 0);
+
+    FreezableOracle oracle;
+    const auto fragment = MakeTexturedFragment();
+    auto request = MakeGraphicsRequest(first, fragment, &oracle);
+    request.state = TrianglesState();
+    cache.PrepareGraphics(std::span{&request, 1},
+                          std::chrono::steady_clock::now() + std::chrono::seconds{5});
+    cache.Flush();
+    REQUIRE(cache.Stats().prepared_graphics_queued == 1);
+    const auto prepared = cache.FindReadyGraphics(request);
+    REQUIRE(prepared);
+    REQUIRE(cache.GetGraphics(request) == prepared);
+    CHECK(cache.Stats().graphics_pipelines == 1);
+}
+
 
 TEST_CASE("NVN mandatory graphics bursts model new scenery during a drive",
           "[.][nvn-mkw-pipeline-bench]") {

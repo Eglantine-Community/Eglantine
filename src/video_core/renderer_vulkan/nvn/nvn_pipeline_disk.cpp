@@ -1256,4 +1256,22 @@ bool Save(const std::filesystem::path& path, u64 title, const BuildId& build,
     return Disk::WriteFileAtomic(path, bytes, stop);
 }
 
+bool SaveFramed(const std::filesystem::path& path, u64 title, const BuildId& build,
+                std::span<const std::vector<u8>> frames) {
+    if (!HasIdentity(title, build) || frames.size() > MAX_RECORDS) return false;
+    auto bytes = Header(title, build, Source::Observed);
+    for (const auto& frame : frames) {
+        if (frame.size() < FRAME_BYTES || frame.size() > MAX_FILE_BYTES - bytes.size()) return false;
+        Disk::Reader reader{frame};
+        const u32 size = reader.U32();
+        const u32 crc = reader.U32();
+        if (size == 0 || size > MAX_RECORD_BYTES || size != frame.size() - FRAME_BYTES) return false;
+        const auto payload = reader.View(size);
+        Inputs decoded;
+        if (!reader.Ok() || !reader.AtEnd() || Disk::Crc32(payload) != crc || !Decode(payload, decoded)) return false;
+        bytes.insert(bytes.end(), frame.begin(), frame.end());
+    }
+    return Disk::WriteFileAtomic(path, bytes);
+}
+
 } // namespace Vulkan::Nvn::Discovery

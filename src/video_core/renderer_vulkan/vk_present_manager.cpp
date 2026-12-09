@@ -22,6 +22,7 @@
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
 #endif
+#include "video_core/renderer_vulkan/present/free_frame_queue.h"
 #include "video_core/renderer_vulkan/present/present_timing_capture.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -222,20 +223,10 @@ void PresentManager::EnablePresentThread() {
 }
 
 Frame* PresentManager::GetRenderFrame() {
-
-    // Wait for free presentation frames
-    std::unique_lock lock{free_mutex};
-    free_cv.wait(lock, [this] { return !free_queue.empty(); });
-
-    // Take the frame from the queue
-    Frame* frame = free_queue.front();
-    free_queue.pop_front();
-
-    // Wait for the presentation to be finished so all frame resources are free
-    frame->present_done.Wait();
-    frame->present_done.Reset();
-
-    return frame;
+    return AcquireFreeFrame(free_queue, free_mutex, free_cv, [](Frame* frame) {
+        frame->present_done.Wait();
+        frame->present_done.Reset();
+    });
 }
 
 Frame* PresentManager::TryGetRenderFrame() {
@@ -267,7 +258,7 @@ void PresentManager::Present(Frame* frame) {
         scheduler.WaitWorker();
         const VkResult result = CopyToSwapchain(frame);
         if (present_timing && PresentAccepted(result)) {
-            present_timing->Record(PresentTimingCapture::Clock::now(), frame->is_generated);
+            present_timing->Record(PresentTimingCapture::Clock::now(), frame->is_generated, 0);
         }
         free_queue.push_back(frame);
     }
@@ -282,7 +273,8 @@ void PresentManager::PresentSubmitted(Frame* frame) {
     } else {
         const VkResult result = CopyToSwapchain(frame);
         if (present_timing && PresentAccepted(result)) {
-            present_timing->Record(PresentTimingCapture::Clock::now(), frame->is_generated);
+            present_timing->Record(PresentTimingCapture::Clock::now(), frame->is_generated,
+                                   frame->nvn_seq);
         }
         std::scoped_lock lock{free_mutex};
         free_queue.push_back(frame);
@@ -547,7 +539,8 @@ void PresentManager::PresentThread(std::stop_token token) {
 
             const auto done_now = Clock::now();
             if (present_timing && PresentAccepted(result)) {
-                present_timing->Record(done_now, frame->is_generated);
+                present_timing->Record(done_now, frame->is_generated,
+                                       frame->renderer_paced ? 0 : frame->nvn_seq);
             }
             if (frame->is_generated && frame->generation_index == 0) {
                 last_generated_present = done_now;

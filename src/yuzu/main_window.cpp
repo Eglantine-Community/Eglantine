@@ -11,6 +11,7 @@
 #undef VMA_IMPLEMENTATION
 #endif
 
+#include <algorithm>
 #include <boost/algorithm/string/split.hpp>
 #include "common/driver_shader_cache.h"
 #include "common/fs/path_util.h"
@@ -2026,12 +2027,14 @@ void MainWindow::ConnectMenuEvents() {
     ui->action_Post_Processing_Shaders->setVisible(false);
 #endif
 
-    connect_menu(ui->action_Reset_Window_Size_720, &MainWindow::ResetWindowSize720);
-    connect_menu(ui->action_Reset_Window_Size_900, &MainWindow::ResetWindowSize900);
-    connect_menu(ui->action_Reset_Window_Size_1080, &MainWindow::ResetWindowSize1080);
+    connect_menu(ui->action_Reset_Window_Size_720, [this] { ResetWindowSizePhysical(1280, 720); });
+    connect_menu(ui->action_Reset_Window_Size_1080, [this] { ResetWindowSizePhysical(1920, 1080); });
+    connect_menu(ui->action_Reset_Window_Size_1440, [this] { ResetWindowSizePhysical(2560, 1440); });
+    connect_menu(ui->action_Reset_Window_Size_2160, [this] { ResetWindowSizePhysical(3840, 2160); });
     ui->menu_Reset_Window_Size->addActions({ui->action_Reset_Window_Size_720,
-                                            ui->action_Reset_Window_Size_900,
-                                            ui->action_Reset_Window_Size_1080});
+                                            ui->action_Reset_Window_Size_1080,
+                                            ui->action_Reset_Window_Size_1440,
+                                            ui->action_Reset_Window_Size_2160});
 
     connect_menu(ui->action_Grid_View, &MainWindow::SetGridView);
     connect_menu(ui->action_Tree_View, &MainWindow::SetTreeView);
@@ -2752,6 +2755,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
+    } else if (Settings::CurrentProgramIsSwitch2()) {
+        FitWindowToDisplay();
     } else {
         if (Settings::IsDockedMode()) {
             ResetWindowSize1080();
@@ -4087,12 +4092,63 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
     }
 }
 
-void MainWindow::ResetWindowSize720() {
-    ResetWindowSize(Layout::ScreenUndocked::Width, Layout::ScreenUndocked::Height);
+void MainWindow::ResetWindowSizePhysical(u32 width, u32 height) {
+    const bool single_window = ui->action_Single_Window_Mode->isChecked();
+    QWidget* const target = single_window ? static_cast<QWidget*>(this) : render_window;
+    if (target->isFullScreen() || target->isMaximized()) {
+        return;
+    }
+    QScreen* const screen = target->screen();
+    const QRect available = screen ? screen->availableGeometry() : QRect();
+    const QSize decoration = (target->frameGeometry().size() - target->size()).expandedTo(QSize(0, 0));
+    const int ui_height = single_window
+                              ? menuBar()->height() + (ui->action_Show_Status_Bar->isChecked()
+                                                           ? statusBar()->height()
+                                                           : 0)
+                              : 0;
+    const auto fit = Layout::FitRequestedWindowSize(
+        width, height, target->devicePixelRatioF(),
+        available.isEmpty() ? 1000000U : static_cast<u32>(available.width()),
+        available.isEmpty() ? 1000000U : static_cast<u32>(available.height()),
+        decoration.width(), decoration.height(), ui_height, Settings::values.aspect_ratio.GetValue());
+    target->resize(fit.width, fit.height);
+    if (!available.isEmpty()) {
+        const QRect frame = target->frameGeometry();
+        const int x = (std::clamp)(frame.x(), available.left(),
+                                   (std::max)(available.left(), available.right() - frame.width() + 1));
+        const int y = (std::clamp)(frame.y(), available.top(),
+                                   (std::max)(available.top(), available.bottom() - frame.height() + 1));
+        target->move(target->pos() + QPoint(x - frame.x(), y - frame.y()));
+    }
 }
 
-void MainWindow::ResetWindowSize900() {
-    ResetWindowSize(1600U, 900U);
+void MainWindow::FitWindowToDisplay() {
+    const bool single_window = ui->action_Single_Window_Mode->isChecked();
+    QWidget* const target = single_window ? static_cast<QWidget*>(this) : render_window;
+    if (target->isFullScreen() || target->isMaximized()) {
+        return;
+    }
+    QScreen* const screen = target->screen();
+    if (!screen || screen->availableGeometry().isEmpty()) {
+        Settings::IsDockedMode() ? ResetWindowSize1080() : ResetWindowSize720();
+        return;
+    }
+    const QRect available = screen->availableGeometry();
+    const QSize decoration = (target->frameGeometry().size() - target->size()).expandedTo(QSize(0, 0));
+    const int extra_height = single_window
+                                 ? menuBar()->height() + (ui->action_Show_Status_Bar->isChecked()
+                                                              ? statusBar()->height()
+                                                              : 0)
+                                 : 0;
+    const auto fit = Layout::FitWindowToDisplay(
+        available.x(), available.y(), available.width(), available.height(), decoration.width(),
+        decoration.height(), extra_height, Settings::values.aspect_ratio.GetValue());
+    target->resize(fit.width, fit.height);
+    target->move(fit.x, fit.y);
+}
+
+void MainWindow::ResetWindowSize720() {
+    ResetWindowSize(Layout::ScreenUndocked::Width, Layout::ScreenUndocked::Height);
 }
 
 void MainWindow::ResetWindowSize1080() {
@@ -4332,6 +4388,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 
     // Restart camera config
     if (emulation_running) {
+        render_window->OnFramebufferSizeChanged();
         render_window->FinalizeCamera();
         render_window->InitializeCamera();
     }
@@ -4548,6 +4605,9 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
     const bool is_powered_on = QtCommon::system->IsPoweredOn();
     Settings::RestoreGlobalState(is_powered_on);
     QtCommon::system->HIDCore().ReloadInputDevices();
+    if (is_powered_on) {
+        render_window->OnFramebufferSizeChanged();
+    }
 
     UISettings::values.configuration_applied = false;
 

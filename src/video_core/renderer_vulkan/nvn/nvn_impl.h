@@ -393,6 +393,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
                (view_format_count > 1 && fmt == view_formats[1]);
     }
     bool image_failed{false};
+    bool image_demoted{false};
     u64 vram_bytes{}; ///< Estimated size of the image once created.
 
     // Coherency with guest memory and with overlapping storages.
@@ -981,13 +982,16 @@ struct Context::Impl {
         std::atomic<u64> overlaps_skipped_cpu_rewrite{};
         /// Counters of the memory work (nvn_storage.cpp / nvn_upload.cpp).
         std::atomic<u64> storages_created{};     ///< VkImages created (first use of a storage)
+        std::atomic<u64> storages_restored{};    ///< images restored after demotion
         std::atomic<u64> storages_recycled{};    ///< VkImages taken from the exact-shape recycle pool
         std::atomic<u64> storages_reused{};      ///< textures that found a cached storage
         std::atomic<u64> storages_evicted{};
         std::atomic<u64> storages_superseded_evicted{}; ///< ... GPU-written ones a later GPU write replaced
         std::atomic<u64> storages_aged_evicted{};       ///< ... idle render targets past the age limit
-        std::atomic<u64> storages_pressure_evicted{};   ///< ... under the budget, for the device budget
-        std::atomic<u64> storage_trim_pressure_passes{}; ///< trim passes that found the device over budget
+        std::atomic<u64> storages_pressure_evicted{};   ///< ... during a device-pressure trim
+        std::atomic<u64> storages_demoted{};             ///< ... retaining the live storage
+        std::atomic<u64> storage_trim_passes{};          ///< full scans, including scans with no victim
+        std::atomic<u64> storage_trim_pressure_passes{}; ///< trim passes triggered by device pressure
         std::atomic<u64> storage_cache_bytes{};         ///< storage_cache_bytes of the replay thread, as a gauge
         std::atomic<u64> alias_transfers{};      ///< overlapping textures' contents copied over
         std::atomic<u64> alias_byte_transfers{}; ///< ... through the pool's bytes (alias shader)
@@ -1003,6 +1007,9 @@ struct Context::Impl {
         std::atomic<u64> rescale_upscales{};
         std::atomic<u64> rescale_copies{};
         std::atomic<u64> rescale_twin_samples{};
+        std::atomic<u64> rescale_twins_reclaimed{};
+        std::atomic<u64> rescale_twin_bytes_reclaimed{};
+        std::atomic<u64> rescale_twins_restored{};
         std::atomic<u64> dispatch_barriers_left{}; ///< dispatches after a dispatch the game did not order (no barrier)
         std::atomic<u64> memory_barriers{};        ///< full memory barriers the recorder emitted (MemoryBarrier, PrepareImages)
         // EDEN_NX2_TRY_BARRIER_MERGE: replay commands with known buffer ranges (HostBeginBufferOp).
@@ -1205,9 +1212,27 @@ struct Context::Impl {
     std::optional<bool> mkw_bc3_atlas_supported;
     bool MkwBc3AtlasSupported();
     bool mkw_coalesce_early_submit{};
-    // Sparse binds on the Vulkan queue must wait for older command buffers using the image.
-    VkSemaphore mkw_last_submit_semaphore{VK_NULL_HANDLE};
-    u64 mkw_last_submit_value{};
+    // Sparse binds on the physical Vulkan queue wait for older replay command buffers.
+    VkSemaphore last_replay_submit_semaphore{VK_NULL_HANDLE};
+    u64 last_replay_submit_value{};
+    struct SparseBindFlight {
+        u64 value{};
+        std::shared_ptr<const Storage> storage;
+        std::vector<u32> detached_pages;
+        std::chrono::steady_clock::time_point submitted{};
+        u32 image_binds{};
+    };
+    vk::Semaphore sparse_bind_timeline;
+    /// Updated under submit_mutex; also read by the replay thread.
+    u64 sparse_bind_submitted{};
+    std::atomic<u64> sparse_bind_completed{};
+    std::deque<SparseBindFlight> sparse_bind_flights;
+    VkResult SubmitSparseBind(VkBindSparseInfo info, std::shared_ptr<const Storage> storage,
+                              std::span<const u32> detached_pages, u32 image_binds, bool& queued);
+    /// For replay submissions or callers holding submit_mutex.
+    [[nodiscard]] std::pair<VkSemaphore, u64> SparseSubmitWait() const noexcept;
+    void RetireSparseBinds(bool drain = false);
+    void WaitSparseImageBinds(const Storage& storage);
     std::unordered_map<u64, std::shared_ptr<Pool>> pools;
     std::map<u64, std::shared_ptr<Pool>> pools_by_address;
     /// Bumped whenever a pool is created, destroyed or backed (the raw global table depends on
@@ -1548,6 +1573,7 @@ struct Context::Impl {
     u64 trim_floor_bytes{0};
     u64 trim_next_present{0};
     u64 trim_hard_next_present{0};
+    u64 trim_scaled_next_present{0};
     u64 census_next_present{0};
     /// EDEN_NX2_NVN_TRIM_LEGACY: only the over-budget pass at image creation, without the age and
     /// device budget rules or the passes at presents.
@@ -1555,11 +1581,14 @@ struct Context::Impl {
     /// Idle render targets that can be rebuilt are dropped after this many presents without a use
     /// (0: never).
     u64 trim_age_presents{DEFAULT_STORAGE_TRIM_AGE_PRESENTS};
-    /// Device usage over the device budget at the last pass (0: within it, or not reported).
+    /// Device usage over the soft pressure threshold at the last pass.
     u64 trim_device_excess{0};
     /// Strict mode's over-budget allocations seen by the last pass: a new one brings the next
     /// pass at a present forward.
     u64 trim_seen_over_budget{0};
+    u32 trim_seen_allocator_pressure{0};
+    u64 trim_allocator_next_present{0};
+    u64 trim_slack_credit_resume_present{0};
     /// Who keeps the textures the game no longer names alive (Sink::NoteTextureHolders, the
     /// recorder's last report), by serial; absent: the game's own texture. Replay thread only.
     std::unordered_map<u64, VC::TextureHolder> texture_holders;
@@ -1699,18 +1728,10 @@ struct Context::Impl {
     /// Pools with a VRAM mirror (MirrorInvalidateAll) and their bytes (budget).
     std::vector<Pool*> vram_mirrored;
     /// Subset of `vram_mirrored` whose `prefetch` flag is set (`PrefetchMirrors`).
-    struct PrefetchMirrorEntry {
-        Pool* pool{};
-        PoolMirror* mirror{};
-        const std::atomic<u64>* write_epoch{};
-        bool watching{};
-    };
     struct PrefetchMirrorGroup {
-        static constexpr size_t Capacity = 32;
-        MirrorPrefetchEpoch epoch;
-        std::vector<PrefetchMirrorEntry> entries;
+        MirrorPrefetchMask pending;
+        std::array<Pool*, MirrorPrefetchMask::Capacity> pools{};
         const VC::GuestMemory* tracker{};
-        size_t unwatched{};
     };
     std::vector<std::unique_ptr<PrefetchMirrorGroup>> vram_prefetch_mirrors;
     std::atomic<u64> vram_mirror_bytes{0}; ///< read by DescribeState
@@ -2213,6 +2234,8 @@ struct Context::Impl {
     /// or the device over its memory budget, and idle render targets past the age limit.
     /// `at_present`: the periodic pass of a present (the cache need not have grown).
     void TrimStorageCache(bool at_present = false, u64 retire_seq = 0);
+    void ReleaseStorageImage(Storage& storage, u64 retire_seq);
+    u64 ReclaimIdleScaledTwins(u64 present, u64 retire_seq, u64 target_bytes);
     /// True when the GPU wrote every byte of the storage's span again after the storage's own last
     /// write, through other storages of the pool that took its contents over first (overlap
     /// resolution at their use): its image holds nothing the pool's bytes do not, so a later

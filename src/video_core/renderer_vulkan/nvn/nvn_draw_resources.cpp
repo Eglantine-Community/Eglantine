@@ -514,6 +514,10 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
     for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
         if (!desc.control[stage].empty() && !desc.code[stage].empty()) {
             hashes[stage] = HashProgramStage(desc.control[stage], desc.code[stage]);
+            if (Debug::PipelineTraceEnabled()) {
+                Debug::TimelineEvent("pipeline_program", desc.serial,
+                                     fmt::format("stage={} hash={:016x}", stage, hashes[stage]));
+            }
         }
     }
     program_hashes[desc.serial] = hashes;

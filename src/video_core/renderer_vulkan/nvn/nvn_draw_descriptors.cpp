@@ -1010,7 +1010,7 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 }
 
 bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics,
-                                   FaultUniformWord* fault_uniform) {
+                                   FaultUniformWord* fault_uniform, bool need_writes) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::DescriptorBuild};
     plan.graphics = graphics;
     if (graphics) {
@@ -1019,28 +1019,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     }
     const VC::DescriptorLayout& layout = pipe.descriptors;
     if (graphics && pass_resource_candidate) {
-        const auto recorded_handle = [](VC::HandleSource source) {
-            return source == VC::HandleSource::None || source == VC::HandleSource::Combined ||
-                   source == VC::HandleSource::SeparateTexture ||
-                   source == VC::HandleSource::SeparateSampler;
-        };
-        pass_resource_candidate =
-            !layout.uses_bindless_table && !layout.uses_raw_global_memory &&
-            !layout.stores_raw_global_memory && layout.AllSupported() &&
-            std::ranges::all_of(layout.bindings, [&](const VC::DescriptorBinding& binding) {
-                switch (binding.kind) {
-                case VC::DescriptorKind::UniformBuffer:
-                    return true;
-                case VC::DescriptorKind::StorageBuffer:
-                    return !binding.is_written &&
-                           binding.storage_source == VC::StorageSource::DriverTable;
-                case VC::DescriptorKind::CombinedImageSampler:
-                    return recorded_handle(binding.texture.source) &&
-                           recorded_handle(binding.sampler.source);
-                default:
-                    return false;
-                }
-            });
+        pass_resource_candidate = pipe.pass_resource_layout;
     }
     static const bool read_only_depth_probe = [] {
         const char* value = std::getenv("EDEN_NX2_NVN_READ_ONLY_DEPTH");
@@ -1056,10 +1035,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         depth_attachment->aspect == VK_IMAGE_ASPECT_DEPTH_BIT &&
         depth_attachment->samples == VK_SAMPLE_COUNT_1_BIT && depth_attachment->levels == 1 &&
         depth_attachment->layers == 1 && !layout.stores_raw_global_memory &&
-        !MakeDynamicFixedState(fixed).depth_write_enable &&
-        std::ranges::none_of(layout.bindings, [](const VC::DescriptorBinding& binding) {
-            return binding.is_written;
-        });
+        !MakeDynamicFixedState(fixed).depth_write_enable && !pipe.descriptor_writes;
     if (pass_open && pass_read_only_depth && allow_read_only_depth) {
         plan.read_only_depth = true;
     }
@@ -1068,14 +1044,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     scratch_images.clear();
     scratch_views.clear();
     scratch_template_ok = pipe.update_template != VK_NULL_HANDLE;
-    size_t total = 0;
-    for (const VC::DescriptorBinding& binding : layout.bindings) {
-        total += binding.count;
+    const auto& sections = pipe.shared_layout->descriptor_scratch.counts;
+    need_writes |= !scratch_template_ok || !pipe.push_descriptors ||
+                   sections[DescriptorTemplateLayout::Views] != 0;
+    if (need_writes) {
+        scratch_writes.reserve(layout.bindings.size());
     }
-    scratch_writes.reserve(layout.bindings.size());
-    scratch_buffers.reserve(total);
-    scratch_images.reserve(total);
-    scratch_views.reserve(total);
+    scratch_buffers.reserve(sections[DescriptorTemplateLayout::Buffers]);
+    scratch_images.reserve(sections[DescriptorTemplateLayout::Images]);
+    scratch_views.reserve(sections[DescriptorTemplateLayout::Views]);
 
     prof_zero_size = false;
     std::array<BufferRef, BIND_STAGES> driver_bank{};
@@ -1438,19 +1415,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     for (const VC::DescriptorBinding& binding : layout.bindings) {
         const u32 stage = static_cast<u32>(binding.stage);
         const u32 count = binding.count;
-        scratch_template_ok &= count >= 1;
-        VkWriteDescriptorSet write{
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .pNext = nullptr,
-            .dstSet = VK_NULL_HANDLE,
-            .dstBinding = binding.binding,
-            .dstArrayElement = 0,
-            .descriptorCount = count,
-            .descriptorType = static_cast<VkDescriptorType>(binding.kind),
-            .pImageInfo = nullptr,
-            .pBufferInfo = nullptr,
-            .pTexelBufferView = nullptr,
-        };
+        const VkDescriptorBufferInfo* buffer_info_base = nullptr;
+        const VkDescriptorImageInfo* image_info_base = nullptr;
+        const VkBufferView* view_base = nullptr;
         switch (binding.kind) {
         case VC::DescriptorKind::UniformBuffer: {
             const size_t first = scratch_buffers.size();
@@ -1622,7 +1589,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 }
                 }
             }
-            write.pBufferInfo = &scratch_buffers[first];
+            buffer_info_base = count != 0 ? scratch_buffers.data() + first : nullptr;
             break;
         }
         case VC::DescriptorKind::StorageBuffer: {
@@ -1645,7 +1612,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 scratch_buffers.push_back(
                     buffer_info(resolved, binding.is_written, false, &site, slot_cache));
             }
-            write.pBufferInfo = &scratch_buffers[first];
+            buffer_info_base = count != 0 ? scratch_buffers.data() + first : nullptr;
             break;
         }
         case VC::DescriptorKind::CombinedImageSampler:
@@ -2009,7 +1976,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 }
             }
             ++(is_image ? image_index : texture_index);
-            write.pImageInfo = &scratch_images[first];
+            image_info_base = count != 0 ? scratch_images.data() + first : nullptr;
             break;
         }
         case VC::DescriptorKind::UniformTexelBuffer: {
@@ -2039,7 +2006,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 scratch_template_ok = false;
                 continue;
             }
-            write.pTexelBufferView = &scratch_views[first];
+            view_base = count != 0 ? scratch_views.data() + first : nullptr;
             break;
         }
         default:
@@ -2050,7 +2017,20 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             scratch_template_ok = false;
             continue;
         }
-        scratch_writes.push_back(write);
+        if (need_writes) {
+            scratch_writes.push_back({
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = VK_NULL_HANDLE,
+                .dstBinding = binding.binding,
+                .dstArrayElement = 0,
+                .descriptorCount = count,
+                .descriptorType = static_cast<VkDescriptorType>(binding.kind),
+                .pImageInfo = image_info_base,
+                .pBufferInfo = buffer_info_base,
+                .pTexelBufferView = view_base,
+            });
+        }
     }
     return true;
 }
@@ -2682,11 +2662,10 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
                               area.data());
         }
     }
-    if (scratch_writes.empty() || !pipe.set_layout) {
+    const bool use_template = scratch_template_ok && pipe.update_template != VK_NULL_HANDLE;
+    if (!pipe.set_layout || (!use_template && scratch_writes.empty())) {
         return true;
     }
-    const bool use_template = scratch_template_ok && pipe.update_template != VK_NULL_HANDLE &&
-                              scratch_writes.size() == pipe.descriptors.bindings.size();
     const bool need_sigs =
         (track && (!use_template || !scratch_views.empty())) || !pipe.push_descriptors;
     bool comparable = false;
@@ -2717,40 +2696,22 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
             return true;
         }
     }
-    bool template_ready = false;
-    if (use_template) {
-        scratch_template_entries.clear();
-        scratch_template_entries.reserve(pipe.template_entry_count);
-        for (const VkWriteDescriptorSet& write : scratch_writes) {
-            if (write.pBufferInfo != nullptr) {
-                for (u32 i = 0; i < write.descriptorCount; ++i) {
-                    DescriptorTemplateEntry entry{};
-                    entry.buffer = write.pBufferInfo[i];
-                    scratch_template_entries.push_back(entry);
-                }
-            } else if (write.pImageInfo != nullptr) {
-                for (u32 i = 0; i < write.descriptorCount; ++i) {
-                    DescriptorTemplateEntry entry{};
-                    entry.image = write.pImageInfo[i];
-                    scratch_template_entries.push_back(entry);
-                }
-            } else if (write.pTexelBufferView != nullptr) {
-                for (u32 i = 0; i < write.descriptorCount; ++i) {
-                    DescriptorTemplateEntry entry{};
-                    entry.texel_view = write.pTexelBufferView[i];
-                    scratch_template_entries.push_back(entry);
-                }
-            }
-        }
-        template_ready = scratch_template_entries.size() == pipe.template_entry_count;
-        if (template_ready && pipe.push_descriptors) {
-            cmd.PushDescriptorSetWithTemplateKHR(pipe.update_template, pipe.layout, 0,
-                                                 scratch_template_entries.data());
-            return true;
-        }
-    }
+    const auto pack_template = [&] {
+        return use_template ? pipe.shared_layout->descriptor_scratch.Pack(
+                                  scratch_buffers, scratch_images, scratch_views,
+                                  scratch_template_data)
+                            : nullptr;
+    };
     if (pipe.push_descriptors) {
-        cmd.PushDescriptorSetKHR(bind_point, pipe.layout, 0, scratch_writes);
+        if (const void* data = pack_template()) {
+            cmd.PushDescriptorSetWithTemplateKHR(pipe.update_template, pipe.layout, 0, data);
+        } else if (!scratch_writes.empty()) {
+            cmd.PushDescriptorSetKHR(bind_point, pipe.layout, 0, scratch_writes);
+        } else {
+            bound_state.ForgetDescriptors();
+            host->HostFailed("Draw", "descriptor template does not match the resolved bindings");
+            return false;
+        }
         return true;
     }
     // An allocated set, kept alive by the submission. Reuse an identical set allocated earlier in
@@ -2800,9 +2761,8 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
         host->HostFailed("Draw", "descriptor set allocation failed");
         return false;
     }
-    if (template_ready) {
-        impl.device.GetLogical().UpdateDescriptorSet(set, pipe.update_template,
-                                                     scratch_template_entries.data());
+    if (const void* data = pack_template()) {
+        impl.device.GetLogical().UpdateDescriptorSet(set, pipe.update_template, data);
     } else {
         for (VkWriteDescriptorSet& write : scratch_writes) {
             write.dstSet = set;

@@ -1245,6 +1245,16 @@ FN_MAX_LIMIT_LIST
     /// subtracted: see GetDeviceMemorySlack().
     u64 GetDeviceMemoryBudget() const;
 
+    struct DeviceMemoryPressure {
+        u64 budget{};
+        u64 occupied{};
+        u64 replay_allocator_slack{};
+    };
+
+    /// Reads matching usage and budget for the device-local heap, including occupied block space.
+    [[nodiscard]] DeviceMemoryPressure GetDeviceMemoryPressure(
+        VmaAllocator replay_allocator = nullptr) const;
+
     /// Memory the allocator holds from the driver in the main device-local heap but has no
     /// allocation in (the unused part of its blocks). GetDeviceMemoryUsage() does not count it,
     /// yet the driver does: with the heap at its budget it is not available to new images.

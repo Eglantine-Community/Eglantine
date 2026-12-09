@@ -776,6 +776,7 @@ Context::Impl::~Impl() {
         raw_coverage.reset();
     }
     // Release every Vulkan object before the allocator they came from.
+    RetireSparseBinds(true);
     raw_table = {};
     raw_write_through_table = {};
     if (present_target) {
@@ -949,7 +950,7 @@ void Context::Impl::ReplayMain() {
                                         [](const auto& entry) { return entry.has_gpu_work; })) {
                     flush_ready = gpu_completed_seq.load(std::memory_order_acquire) >=
                                   gpu_submitted_seq.load(std::memory_order_relaxed);
-                    if (!flush_ready && mkw_last_submit_semaphore != VK_NULL_HANDLE &&
+                    if (!flush_ready && last_replay_submit_semaphore != VK_NULL_HANDLE &&
                         dld.vkGetSemaphoreCounterValue) {
                         // A parked stream or readback can hold CPU retirement behind the GPU.
                         // Probe only while this opt-in batch has useful work and polls are due.
@@ -958,9 +959,9 @@ void Context::Impl::ReplayMain() {
                             next_idle_probe = now + std::chrono::microseconds{250};
                             u64 value{};
                             flush_ready =
-                                dld.vkGetSemaphoreCounterValue(logical, mkw_last_submit_semaphore,
+                                dld.vkGetSemaphoreCounterValue(logical, last_replay_submit_semaphore,
                                                                &value) == VK_SUCCESS &&
-                                value >= mkw_last_submit_value;
+                                value >= last_replay_submit_value;
                         }
                     }
                     if (flush_ready) {
@@ -1235,6 +1236,7 @@ void Context::Impl::Dispatch(Command& command) {
 }
 
 void Context::Impl::RetireCompleted() {
+    RetireSparseBinds();
     if (!retired.empty()) {
         retired.ReleaseCompleted(completed_seq.load(std::memory_order_acquire));
     }
@@ -2874,7 +2876,8 @@ std::string Context::DescribeState() const {
         "cpu check/trusted/pages/change={}/{}/{}/{} pages_rehashed={} "
         "hash_ms={} hash_MB={} (compressed {} dynamic {}) decode_ms={} decode_MB={} alias_xfer={} "
         "alias_seen={} virt={} astc gpu/fallback/bc={}/{}/{} untile gpu/direct/fallback={}/{}/{} "
-        "untile_gpu_MB={} storage_cache(MB/superseded/aged/pressure_evicted)={}/{}/{}/{})",
+        "untile_gpu_MB={} storage_cache(MB/superseded/aged/pressure_evicted)={}/{}/{}/{} "
+        "storage_trim(scans/pressure_passes/demoted/restored)={}/{}/{}/{})",
         s.storages_created.load(), s.storages_reused.load(), s.storages_evicted.load(),
         s.storages_recycled.load(), s.pools_split_imported.load(), s.split_runs.load(),
         s.uploads.load(), s.upload_bytes.load() >> 20, s.cpu_checks.load(),
@@ -2887,7 +2890,9 @@ std::string Context::DescribeState() const {
         s.untile_gpu_direct.load(),
         s.untile_cpu_fallbacks.load(), s.untile_gpu_bytes.load() >> 20,
         s.storage_cache_bytes.load() >> 20, s.storages_superseded_evicted.load(),
-        s.storages_aged_evicted.load(), s.storages_pressure_evicted.load());
+        s.storages_aged_evicted.load(), s.storages_pressure_evicted.load(),
+        s.storage_trim_passes.load(), s.storage_trim_pressure_passes.load(),
+        s.storages_demoted.load(), s.storages_restored.load());
     if (const LineGuardStats& g = *impl->line_guard_stats;
         g.line_bytes.load() + g.exact_bytes.load() != 0) {
         // Line-mode write-back merges (EDEN_NX2_TRY_WB_LINES, nvn_line_guard.h), cumulative: MiB
@@ -3034,6 +3039,12 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
                        impl->stats.rescale_copies.load()});
         out.push_back({"resolution scale: sampled bindings served by a twin",
                        impl->stats.rescale_twin_samples.load()});
+        out.push_back({"resolution scale: idle twin images dropped",
+                       impl->stats.rescale_twins_reclaimed.load()});
+        out.push_back({"resolution scale: allocation bytes of dropped twin images",
+                       impl->stats.rescale_twin_bytes_reclaimed.load()});
+        out.push_back({"resolution scale: dropped twin images restored",
+                       impl->stats.rescale_twins_restored.load()});
     }
     out.push_back({"dispatches after a dispatch with no barrier between (no game barrier, no "
                    "replay command; EDEN_NX2_TRY_DISPATCH_ORDER)",

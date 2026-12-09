@@ -33,6 +33,8 @@ enum class Metric {
     MirrorPrefetchGroups,
     MirrorPrefetchOwners,
     MirrorPrefetchSkipped,
+    MirrorPrefetchCollect,
+    MirrorPrefetchRecord,
     Count,
 };
 

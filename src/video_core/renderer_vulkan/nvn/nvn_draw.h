@@ -829,6 +829,7 @@ private:
         RenderPassKey targets;
         bool exact_batch{};
         std::chrono::steady_clock::time_point deadline;
+        bool table_only{};
     };
     void ResetPipelineMemos(u64 generation);
     std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
@@ -842,7 +843,7 @@ private:
 
     // ---- descriptors (nvn_draw_descriptors.cpp) ----
     bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics,
-                          FaultUniformWord* fault_uniform = nullptr);
+                          FaultUniformWord* fault_uniform = nullptr, bool need_writes = true);
     bool PrepareOutsidePass(DrawPlan& plan);
     // ---- bindless texture table (nvn_bindless.cpp) ----
     /// The replay's table of every texture and sampler the game registered, for shaders that
@@ -1422,7 +1423,7 @@ private:
     std::vector<VkDescriptorBufferInfo> scratch_buffers;
     std::vector<VkDescriptorImageInfo> scratch_images;
     std::vector<VkBufferView> scratch_views;
-    std::vector<DescriptorTemplateEntry> scratch_template_entries;
+    std::vector<std::byte> scratch_template_data;
     std::vector<MirrorUploadSpan> mirror_upload_scratch;
     bool scratch_template_ok{false};
     /// Texture buffers bound in the current submission: a view over an arena copy of the guest

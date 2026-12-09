@@ -488,9 +488,9 @@ void Context::Impl::MirrorMarkPrefetch(Pool& pool, u64 offset, u64 size) {
     if (!mirror->prefetch) {
         auto* const memory = guest.load(std::memory_order_acquire);
         if (vram_prefetch_mirrors.empty() ||
-            vram_prefetch_mirrors.back()->entries.size() == PrefetchMirrorGroup::Capacity) {
+            vram_prefetch_mirrors.back()->tracker != memory ||
+            vram_prefetch_mirrors.back()->pending.next_slot == MirrorPrefetchMask::Capacity) {
             auto group = std::make_unique<PrefetchMirrorGroup>();
-            group->entries.reserve(PrefetchMirrorGroup::Capacity);
             group->tracker = memory;
             vram_prefetch_mirrors.push_back(std::move(group));
         }
@@ -499,14 +499,15 @@ void Context::Impl::MirrorMarkPrefetch(Pool& pool, u64 offset, u64 size) {
             const char* value = std::getenv("EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS");
             return !value || std::string_view{value} != "0";
         }();
-        const bool watching = watch_cohorts && memory && group.tracker == memory &&
-                              mirror->write_epoch &&
+        const size_t slot = group.pending.next_slot;
+        const bool watching = watch_cohorts && memory && mirror->write_epoch &&
                               memory->WriteEpoch(mirror->track_id) == mirror->write_epoch &&
-                              memory->WatchWriteEpoch(mirror->track_id, group.epoch.guest);
-        group.entries.push_back({&pool, mirror, mirror->write_epoch.get(), watching});
-        group.unwatched += !watching;
-        group.epoch.replay_dirty = true;
-        mirror->prefetch_epoch = &group.epoch;
+                              memory->WatchWriteMask(mirror->track_id, group.pending.guest,
+                                                     u64{1} << slot);
+        group.pools[slot] = &pool;
+        group.pending.Add(watching);
+        mirror->prefetch_mask = &group.pending;
+        mirror->prefetch_slot = slot;
     }
     mirror->MarkWanted(pool.size, offset, size);
 }
@@ -614,18 +615,15 @@ void Context::Impl::ReleaseVramMirror(Pool& pool) {
         memory->Untrack(pool.vram_mirror->track_id);
     }
     std::erase(vram_mirrored, &pool);
-    if (auto* epoch = std::exchange(pool.vram_mirror->prefetch_epoch, nullptr)) {
+    if (auto* pending = std::exchange(pool.vram_mirror->prefetch_mask, nullptr)) {
         const auto group = std::ranges::find_if(vram_prefetch_mirrors, [&](const auto& candidate) {
-            return &candidate->epoch == epoch;
+            return &candidate->pending == pending;
         });
         if (group != vram_prefetch_mirrors.end()) {
-            auto& entries = (*group)->entries;
-            const auto entry = std::ranges::find(entries, &pool, &PrefetchMirrorEntry::pool);
-            if (entry != entries.end()) {
-                (*group)->unwatched -= !entry->watching;
-                entries.erase(entry);
-            }
-            if (entries.empty()) {
+            const size_t slot = pool.vram_mirror->prefetch_slot;
+            (*group)->pools[slot] = nullptr;
+            pending->Remove(slot);
+            if (pending->occupied == 0) {
                 vram_prefetch_mirrors.erase(group);
             }
         }

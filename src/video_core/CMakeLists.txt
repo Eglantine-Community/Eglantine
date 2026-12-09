@@ -246,6 +246,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_raw_coverage.cpp
     renderer_vulkan/vk_raw_coverage.h
     renderer_vulkan/vk_viewport_scale.h
+    renderer_vulkan/present/free_frame_queue.h
     renderer_vulkan/nvn/nvn_alias_gpu.cpp
     renderer_vulkan/nvn/nvn_alias_gpu.h
     renderer_vulkan/nvn/nvn_astc_gpu.cpp
@@ -303,9 +304,12 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pathdiff.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.h
+    renderer_vulkan/nvn/nvn_descriptor_template.h
     renderer_vulkan/nvn/nvn_pipeline_cache_disk.cpp
     renderer_vulkan/nvn/nvn_observed_recipe_continuation.h
     renderer_vulkan/nvn/nvn_pipeline_discovery.h
+    renderer_vulkan/nvn/nvn_discovery_writer.cpp
+    renderer_vulkan/nvn/nvn_discovery_writer.h
     renderer_vulkan/nvn/nvn_pipeline_disk.cpp
     renderer_vulkan/nvn/nvn_pipeline_disk.h
     renderer_vulkan/nvn/nvn_pipeline_gpl.cpp

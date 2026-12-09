@@ -32,7 +32,7 @@ public:
     [[nodiscard]] bool IsOpen() const noexcept;
 
     /// One producer at a time, on the thread that owns the swapchain.
-    void Record(Clock::time_point time, bool generated) noexcept;
+    void Record(Clock::time_point time, bool generated, u64 nvn_seq) noexcept;
     /// Call after the producer has stopped. Flushes the remaining records and closes the file.
     Status Finish();
 
@@ -45,6 +45,7 @@ private:
         u64 dropped;
         u64 over_50;
         u64 real_over_50;
+        u64 nvn_seq;
         bool generated;
     };
 

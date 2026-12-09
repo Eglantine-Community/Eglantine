@@ -67,7 +67,8 @@ They are separate from the emulated GPU's preset switches.
 | `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables the default reuse of released word buffers whose capacity fits the next recording allocation. The recorder caches 64 KiB to 12 MiB per buffer and up to 16 MiB idle. Compare independently of immutable list sharing. |
 | `EDEN_NX2_NVN_TEXTURE_WRITER_INDEX=0` | Disables the default index of GPU-written textures for alias lookups in eligible dense pools. |
 | `EDEN_NX2_NVN_MIRROR_DEMAND_REARM=0` | Restores immediate write tracking for dirty pages in eligible read-only vertex and index mirrors. |
-| `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` | Checks every registered wanted mirror before a pass. By default, write tracking lets replay skip groups of unchanged mirrors while preserving their copy order when work is needed. |
+| `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` | Checks every registered wanted mirror before a pass. By default, write tracking identifies the individual mirrors to check. Mirrors without write tracking are still checked, and replay preserves the order of the selected copies. |
+| `EDEN_NX2_NVN_STORAGE_CENSUS=1` | Logs texture memory and scaled-image allocation counts. The scaled allocation census includes bytes by current image plane, time since use, and eligibility for release. |
 | `EDEN_NX2_NVN_PASS_RESOURCE_REUSE=0` | Disables resource plan reuse for consecutive draws in the same Vulkan render pass. Eligible plans use proven read-only bindings and keep per-draw ordering. |
 | `EDEN_NX2_NVN_MATERIAL_MULTI_DRAW=0` | Disables default batching of eligible indexed indirect draws that change one vertex uniform buffer. The renderer uses the original draw path while the batched pipeline is unavailable. |
 | `EDEN_NX2_NVN_SEALED_LIST_WORK=0` | Disables default background preparation of eligible immutable command lists. Replay and submit use the original path when the prepared result is still pending. |
@@ -124,16 +125,35 @@ switch leaves drawing and the existing reuse settings active.
 
 Portable discovery runs automatically for NVN titles with a known title and executable build ID when the disk shader cache is enabled. On a later launch, startup selects up to 128 graphics and compute recipes in observation order for the same executable build and waits up to two seconds for them to become ready. Ordinary preload continues in the background, and draws and dispatches can compile missing recipes as needed. The selection reflects what earlier sessions drew, including menus and gameplay. A manually selected course manifest overrides the learned set.
 
+New observations continue to append to the existing discovery file until they no longer fit its 4,096-record or 64 MiB limit. Such observations go into a separate local overflow file, bounded to 512 records and 12 MiB; later small records may still fit the original. The original discovery file is never rewritten for overflow and remains readable by older versions. When overflow fills, a background writer preserves up to its first 128 observations and rotates older later entries to retain recent ones. Startup reserves part of its recipe selection for the overflow when it contains records; the background pass also checks it first. Two updated instances cannot write the same file simultaneously; an instance that cannot acquire the writer lock reads it without recording there. Older versions do not read the overflow and do not honor the new writer lock for the original file. Archive changes still have to pass the existing title, build, checksum and recipe validation. A damaged overflow tail is repaired to its valid prefix when the writer can replace it. This is a storage policy, not a guarantee that any particular recipe will be ready before use.
+
 A required draw or dispatch can build its exact queued recipe immediately during ordinary preload. It can reuse a recipe already being built when the saved texture and image query answers match the current bindings. This avoids waiting behind other queued recipes, while the Vulkan driver's creation time still applies.
+
+The NVN texture storage cache uses the Vulkan memory budget to choose when to release idle images. Soft cleanup accounts for a bounded amount of space NVN may reuse inside its existing allocation blocks. Hard cleanup still uses physical device memory occupation.
+
+On a graphics queue that supports sparse residency, NVN can overlap eligible texture residency changes with CPU recording. Vulkan orders subsequent uploads and draws after those changes, and NVN retains the pages until the residency work completes.
+
+Set `EDEN_NX2_NVN_TABLE_ONLY_LOOKAHEAD=1` to test extending Mario Kart World's list-entry
+lookahead across recorded clears,
+barriers, draws and direct dispatches using a snapshot of the bound texture and image handle tables.
+After those commands the compiler declines any query that would read a guest uniform buffer.
+This work only uses available compiler worker slots. Draws still check the live binding answers
+and use the normal required compilation path if necessary. A table-only worker publishes its
+query answers before driver creation, so a draw with changed bindings can create its own variant
+while that worker is in the driver.
 
 After the startup preload, the background loader can rebuild additional exact recipes from
 the same observed input file, including after shader translation changes invalidate older
-translated files. It favours newer observations and also visits earlier ones. It starts up to
-512 rebuilds, checks GPU memory pressure, and stops starting work after eight seconds. An
+translated files. This initial background pass follows observation order, so recipes discovered
+near launch get the first opportunities to rebuild. It starts up to 512 rebuilds, checks GPU
+memory pressure, and ends the initial pass after eight seconds. An
 active driver build can finish after that window. It builds one executable at a time, so
 required draws can use ready results or compile their own missing pipeline without waiting
 for a queue of recipes. A draw can join the active build when both its pipeline key and
 texture queries match.
+
+The longer continuation samples more recent observations as well as earlier ones. It yields to
+live demand, replay backlog and GPU memory pressure.
 
 With VTX-HLE active and earlier observations available, a low-priority worker scans supported game shader archives. Automatic archive scans support NUP packages and loose ExeFS/RomFS dumps; other input formats skip the scan and keep the normal discovery and demand-compilation paths. It starts with the `Shader` directory, saves its place across launches, and publishes candidates for later launches after a pass through the archive list. New observations appended during a pass are included in the next pass. Each launch attempts up to eight archive paths, with a 64 MiB input budget and a time check between archives. An archive up to 128 MiB can run on its own. The scan reports skipped paths and errors, and uses the archive parser's existing decompression size limits. On shutdown, cancellation takes effect between reads and parser operations.
 
@@ -201,6 +221,8 @@ notification delay. GPU timestamps are needed to measure completion on the devic
 
 The Vulkan `PresentCadence` log reports `dt_over_50`, the exact count of host-present gaps above 50 ms in each logged window. `python tools/nx2/check_pacing.py cadence eden_log.txt` checks those windows. For developers, `python tools/nx2/run_paced.py <tests-executable> <baseline-pixels> <output-directory>` runs the 50 ms gate on a headless Vulkan render fixture. Generate the reference from a known-good build by setting `HLA64_TEST_IMAGE_OUTPUT` to a file path and running its tests executable with `[nvn-64-render]`. The fixture uses synthetic guest work and checks all rendered pixels against that reference. Add `--texture-streaming` to stream and sample ASTC textures in the same submissions as cold graphics pipelines. The CSV separates time before submission, submission time, and the wait for completion.
 
+Vulkan removes a free presentation frame from the queue before waiting for its GPU fence. The presenter can return other frames while the selected frame waits for its GPU work to finish.
+
 Set `EDEN_VK_PRESENT_TIMING` to a writable CSV path before launch to record individual Vulkan
 host presents. The capture works without the NVN timeline or GPU profiler. Each `present` row
 has a steady-clock timestamp in nanoseconds, an interval since the previous accepted host present,
@@ -208,6 +230,17 @@ and a real or generated frame label. Real frames also report their interval sinc
 frame, across any generated frames in between. The sequence and cumulative drop counters expose
 gaps in the recorder, and the cumulative counts include every interval over 50 ms. These timestamps
 measure host present calls accepted by Vulkan. They do not measure monitor scanout.
+
+With both captures enabled, match guest and real Vulkan presents using the NVN submission number
+in `nvn_seq`. Both CSVs use the same monotonic clock for `steady_ns`. A guest row timestamps the
+start of guest frame pacing and reports aggregate scope time since the previous guest sample.
+The host sequence counts accepted Vulkan presents. The NVN submission field is blank for
+generated frames and presents outside the NVN path.
+
+Set `EDEN_NX2_NVN_PIPELINE_TRACE=1` in a separate diagnostic run to log graphics program
+publication, frozen requests, first demand and use, worker starts and pipeline readiness. The Vulkan
+graphics library rows include the start and end of each part creation, wait and final link. They use
+the same steady clock, with nanoseconds in driver rows and microseconds in the NVN timeline rows.
 
 Use the `start` row's clock pair to align other sources. Add the elapsed time since the
 `start` row's `steady_ns` to its `unix_ns`. The writer flushes buffered rows about every

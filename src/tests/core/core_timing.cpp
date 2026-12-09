@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <chrono>
@@ -15,10 +16,16 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#undef CreateEvent
+#endif
 
 namespace {
 // Numbers are chosen randomly to make sure the correct one is given.
@@ -179,6 +186,30 @@ TEST_CASE("CoreTiming wakes for an earlier deadline inserted while waiting", "[c
     CHECK_FALSE(timing.IsRunning());
 }
 
+TEST_CASE("CoreTiming drops a canceled deadline and still fires its successor", "[core]") {
+    using namespace std::chrono_literals;
+    std::atomic<bool> canceled_ran{false};
+    std::promise<void> completion;
+    auto result = completion.get_future();
+    ScopeInit guard;
+    auto& timing = guard.core_timing;
+    const auto head = Core::Timing::CreateEvent("canceled deadline", [&](s64, auto) {
+        canceled_ran.store(true, std::memory_order_relaxed);
+        return std::nullopt;
+    });
+    const auto successor = Core::Timing::CreateEvent("successor deadline", [&](s64, auto) {
+        completion.set_value();
+        return std::nullopt;
+    });
+    timing.SyncPause(false);
+    timing.ScheduleEvent(100ms, head);
+    timing.ScheduleEvent(120ms, successor);
+    std::this_thread::sleep_for(5ms);
+    timing.UnscheduleEvent(head);
+    REQUIRE(result.wait_for(500ms) == std::future_status::ready);
+    CHECK_FALSE(canceled_ran.load(std::memory_order_relaxed));
+}
+
 TEST_CASE("CoreTiming keeps the Switch 2 guest counter independent of CPU clock", "[core][guest_counter]") {
     struct RestoreSettings {
         Settings::CpuClock cpu_clock = Settings::values.cpu_clock.GetValue();
@@ -211,6 +242,67 @@ TEST_CASE("CoreTiming keeps the Switch 2 guest counter independent of CPU clock"
         }
     }
 }
+
+#ifdef _WIN32
+TEST_CASE("CoreTiming Windows callback latency and timer-thread CPU", "[.][host-timing-bench]") {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    constexpr size_t sample_count = 400;
+    const auto thread_cpu = []() -> std::optional<std::chrono::nanoseconds> {
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+            return std::nullopt;
+        }
+        const auto ticks = [](const FILETIME& time) {
+            return (u64{time.dwHighDateTime} << 32) | time.dwLowDateTime;
+        };
+        return std::chrono::nanoseconds{100 * static_cast<s64>(ticks(kernel) + ticks(user))};
+    };
+    for (const auto period : {250us, 1000us, 4000us}) {
+        std::vector<s64> samples;
+        samples.reserve(sample_count);
+        Clock::time_point wall_start;
+        std::optional<std::chrono::nanoseconds> cpu_start;
+        std::promise<std::array<double, 2>> completion;
+        auto result = completion.get_future();
+        ScopeInit guard;
+        auto& timing = guard.core_timing;
+        const auto loop = Core::Timing::CreateEvent(
+            "Host timing benchmark", [&](s64, std::chrono::nanoseconds late) {
+                if (!cpu_start) {
+                    wall_start = Clock::now();
+                    cpu_start = thread_cpu().value_or(-1ns);
+                } else if (samples.size() < sample_count) {
+                    samples.push_back(late.count());
+                    if (samples.size() == sample_count) {
+                        const auto cpu_finish = thread_cpu().value_or(-1ns);
+                        completion.set_value({
+                            std::chrono::duration<double, std::milli>(cpu_finish - *cpu_start).count(),
+                            std::chrono::duration<double, std::milli>(Clock::now() - wall_start).count(),
+                        });
+                    }
+                }
+                return std::nullopt;
+            });
+        timing.SyncPause(false);
+        timing.ScheduleLoopingEvent(period, period, loop);
+        REQUIRE(result.wait_for(5s) == std::future_status::ready);
+        const auto [cpu_ms, wall_ms] = result.get();
+        timing.UnscheduleEvent(loop);
+        REQUIRE(cpu_start.has_value());
+        REQUIRE(*cpu_start >= 0ns);
+        REQUIRE(cpu_ms >= 0);
+        std::ranges::sort(samples);
+        CHECK(samples.front() >= 0);
+        const auto percentile_us = [&](size_t percentile) {
+            return static_cast<double>(samples[(samples.size() - 1) * percentile / 100]) / 1000.0;
+        };
+        printf("HostTiming period_us=%lld wall_ms=%.3f cpu_ms=%.3f late_us_p50=%.3f p95=%.3f p99=%.3f\n",
+               static_cast<long long>(period.count()), wall_ms, cpu_ms, percentile_us(50),
+               percentile_us(95), percentile_us(99));
+    }
+}
+#endif
 
 TEST_CASE("CoreTiming preserves equal-deadline FIFO across event types", "[core]") {
     using namespace std::chrono_literals;

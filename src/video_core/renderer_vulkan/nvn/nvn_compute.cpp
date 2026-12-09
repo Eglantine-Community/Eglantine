@@ -179,8 +179,8 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     static Common::BootCounter scale_logged;
     if (scale_logged.First()) {
         LOG_INFO(Render_Vulkan,
-                 "[nvn] active scene scale: up={} shift={} ({}x), setting={}, info.active={}",
-                 scale.up, scale.shift, scale.UpFactor(),
+                 "[nvn] active scene scale: up={} denominator={} ({}x), setting={}, info.active={}",
+                 scale.up, scale.Divisor(), scale.UpFactor(),
                  static_cast<u32>(Settings::values.resolution_setup.GetValue()),
                  Settings::values.resolution_info.active);
     }

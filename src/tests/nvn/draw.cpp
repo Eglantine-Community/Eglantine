@@ -19,6 +19,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/literals.h"
+#include "common/scope_exit.h"
+#include "common/settings.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/sink.h"
@@ -291,6 +293,96 @@ TEST_CASE("NVN draw: a render target pass clears with a scissor", "[nvn]") {
     const auto stats = rig.context.Stats();
     CHECK(stats.ops_failed == 0);
     CHECK(stats.ops_unsupported == 0);
+}
+
+TEST_CASE("NVN draw: pressure can drop a stale scaled image and restore an exact guest view",
+          "[nvn][rescale][scaled-twin-pressure]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto previous_scale = Settings::values.resolution_info;
+    SCOPE_EXIT { Settings::values.resolution_info = previous_scale; };
+    Settings::TranslateResolutionInfo(Settings::ResolutionSetup::Res2X,
+                                      Settings::values.resolution_info);
+    Rig rig{*vulkan, {.test_reclaim_idle_scaled_twins = true}};
+    constexpr u32 WIDTH = 304;
+    constexpr u32 HEIGHT = 304;
+    constexpr size_t GUEST_BYTES = 4 * WIDTH * HEIGHT;
+    constexpr u64 SECONDARY = 512_KiB;
+    auto primary = MakeTexture(10, 0x25, 0);
+    primary.width = WIDTH;
+    primary.height = HEIGHT;
+    auto secondary = primary;
+    secondary.serial = 11;
+    secondary.pool_offset = SECONDARY;
+    rig.context.CreateTexture(primary);
+    rig.context.CreateTexture(secondary);
+
+    const auto stat = [&](std::string_view name) {
+        std::vector<VC::SinkStat> stats;
+        rig.context.CollectStats(stats);
+        const auto it = std::ranges::find_if(stats, [&](const VC::SinkStat& item) {
+            return item.reason == name;
+        });
+        REQUIRE(it != stats.end());
+        return it->count;
+    };
+    const std::array<u8, 4> green{0, 255, 0, 255};
+    const std::array<u8, 4> blue{0, 0, 255, 255};
+    const std::array<u8, 4> magenta{255, 0, 255, 255};
+    for (size_t i = 0; i < GUEST_BYTES; i += green.size()) {
+        std::memcpy(rig.readback + i, green.data(), green.size());
+    }
+    std::vector<u64> list;
+    SetTargets(list, {Target(10)});
+    ClearColor(list, {1.f, 0.f, 0.f, 1.f});
+    SetTargets(list, {Target(11)});
+    ClearColor(list, {0.f, 0.f, 1.f, 1.f});
+
+    // The unscaled copy makes only the first storage's guest-sized image authoritative.
+    const VC::CopyBufferTexturePayload upload{
+        .buffer = BUFFER_POOL_VA,
+        .texture = {.serial = 10, .level = 0, .layer = 0},
+        .region = {0, 0, 0, WIDTH, HEIGHT, 1},
+    };
+    Push(list, VC::Op::CopyBufferToTexture, upload);
+    rig.Run(std::move(list), {10, 11});
+    CHECK(stat("resolution scale: passes drawn at the scaled size") >= 2);
+    for (u32 i = 0; i < 70; ++i) {
+        rig.context.Present({.seq = ++rig.seq, .queue = 0, .texture_serial = 0});
+        REQUIRE(rig.context.Wait(rig.seq, 20s));
+    }
+    CHECK(stat("resolution scale: idle twin images dropped") == 1);
+    CHECK(stat("resolution scale: allocation bytes of dropped twin images") >= 4 * GUEST_BYTES);
+    CHECK(stat("resolution scale: dropped twin images restored") == 0);
+
+    // A scissored clear opens the scaled pass and loads the green pixels back into the twin.
+    std::vector<u64> restore;
+    SetTargets(restore, {Target(10)});
+    Push(restore, VC::Op::SetScissors, VC::SetScissorsPayload{0, 1},
+         Bytes(VC::ScissorRect{16, 16, 48, 40}));
+    ClearColor(restore, {1.f, 0.f, 1.f, 1.f});
+    auto read = upload;
+    Push(restore, VC::Op::CopyTextureToBuffer, read);
+    read.texture.serial = 11;
+    read.buffer += SECONDARY;
+    Push(restore, VC::Op::CopyTextureToBuffer, read);
+    rig.Run(std::move(restore), {10, 11});
+
+    const auto pixel = [&](size_t base, u32 x, u32 y) {
+        std::array<u8, 4> value;
+        std::memcpy(value.data(), rig.readback + base + 4 * (y * WIDTH + x), value.size());
+        return value;
+    };
+    CHECK(pixel(0, 32, 32) == magenta);
+    CHECK(pixel(0, 0, 0) == green);
+    CHECK(pixel(0, WIDTH - 1, HEIGHT - 1) == green);
+    CHECK(pixel(SECONDARY, WIDTH - 1, HEIGHT - 1) == blue);
+    CHECK(rig.readback[GUEST_BYTES] == 0xCD);
+    CHECK(rig.readback[SECONDARY + GUEST_BYTES] == 0xCD);
+    CHECK(stat("resolution scale: dropped twin images restored") == 1);
+    CHECK(rig.context.Stats().ops_failed == 0);
 }
 
 TEST_CASE("NVN draw: a color clear honours the channel write mask", "[nvn]") {

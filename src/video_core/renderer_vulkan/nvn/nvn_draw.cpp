@@ -2741,9 +2741,13 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     request.oracle = &oracle;
     request.inputs = &oracle;
     request.stage_owners = &stage_owners;
+    if (Debug::PipelineTraceEnabled() && submission != nullptr) {
+        request.trace_submission = submission->seq;
+    }
     if (lookahead) {
         if (lookahead->exact_batch) {
-            resources.Cache().PrepareGraphics(std::span{&request, 1}, lookahead->deadline);
+            resources.Cache().PrepareGraphics(std::span{&request, 1}, lookahead->deadline,
+                                              lookahead->table_only);
         } else {
             resources.Cache().PrefetchGraphics(request, lookahead->skip_key, lookahead->deadline);
         }
@@ -2824,6 +2828,12 @@ void DrawContext::PrefetchGraphicsAtListStart(std::span<const u64> list) {
 void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
                                            std::span<const u64> list_entry, u64 skip_compute_hash) {
     const bool exact_batch = !list_entry.empty();
+    static const bool table_only_enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_NVN_TABLE_ONLY_LOOKAHEAD");
+        return value != nullptr && std::string_view{value} == "1";
+    }();
+    const bool extend_batch =
+        exact_batch && (table_only_enabled || impl.options.table_only_pipeline_lookahead);
     auto records = exact_batch ? list_entry : host->HostRecordsAhead();
     if (records.empty() || VideoCommon::ShaderLog::Enabled()) {
         return;
@@ -2874,6 +2884,13 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         const size_t bytes = header->size - sizeof(*header);
         u32 mode{};
         const auto last_op = static_cast<Op>(header->op);
+        const auto note_boundary = [&] {
+            if (Debug::PipelineTraceEnabled() && current_key != 0) {
+                Debug::TimelineEvent("pipeline_scan_boundary", current_key,
+                                     fmt::format("op={} submit={} scanned={} draws={}", header->op,
+                                                 host->HostFlight().seq, i, draws));
+            }
+        };
         switch (last_op) {
         case Op::End:
             if (following.empty()) {
@@ -2963,11 +2980,20 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::PushConstants:
         case Op::BindVertexBuffers:
         case Op::BindStorageBuffers:
+            if (exact_batch && !extend_batch) {
+                return;
+            }
+            continue;
         case Op::ClearColor:
         case Op::ClearDepthStencil:
         case Op::Barrier:
+            if (exact_batch && !extend_batch) {
+                return;
+            }
+            // These commands can affect guest memory but do not rebind c2 handle tables.
+            lookahead.table_only |= extend_batch;
+            continue;
         case Op::SetRenderCondition:
-            // Let replay establish these effects before predicting later texture queries.
             if (exact_batch) {
                 return;
             }
@@ -2991,13 +3017,18 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             mode = MESH_DRAW_MODE;
             break;
         case Op::Dispatch:
-            if (exact_batch || bytes < sizeof(VC::DispatchPayload)) {
+            if ((exact_batch && !extend_batch) || bytes < sizeof(VC::DispatchPayload)) {
                 return;
             }
-            PrefetchBoundCompute(skip_compute_hash);
+            if (exact_batch) {
+                lookahead.table_only = true;
+            } else {
+                PrefetchBoundCompute(skip_compute_hash);
+            }
             ++draws;
             continue;
         default:
+            note_boundary();
             return;
         }
         ++draws;
@@ -3007,6 +3038,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             changed = false;
             previous_mode = mode;
         }
+        lookahead.table_only |= extend_batch;
     }
 }
 
@@ -3492,9 +3524,10 @@ bool DrawContext::PrepareDraw(DrawKind kind, u32 mode, u32 element_count, const 
         plan.ranges.insert(plan.ranges.end(), extra_uses.begin(), extra_uses.end());
         pass_resources.extra_range_count = extra_uses.size();
         extra_uses.clear();
-        const bool descriptors_built = time_work(&DiagnosticRow::descriptor_ns,
-                                                &DiagnosticRow::descriptor_samples,
-                                                [&] { return BuildDescriptors(*active, plan, true); });
+        const bool descriptors_built =
+            time_work(&DiagnosticRow::descriptor_ns, &DiagnosticRow::descriptor_samples, [&] {
+                return BuildDescriptors(*active, plan, true, nullptr, material != nullptr);
+            });
         if (diagnostic) {
             descriptor_candidate = pass_resource_candidate;
             diagnostic->descriptor_rejected += candidate == PassResourceDecision::Hit &&
@@ -3931,7 +3964,7 @@ bool DrawContext::PrepareDraw(DrawKind kind, u32 mode, u32 element_count, const 
         if (active->layout && active->descriptors.UsesPushConstants()) {
             ++counters.elided_push_constants;
         }
-        if (active->set_layout && !scratch_writes.empty()) {
+        if (active->set_layout && (scratch_template_ok || !scratch_writes.empty())) {
             ++counters.elided_descriptors;
         }
     } else if (!time_work(&DiagnosticRow::push_ns, &DiagnosticRow::push_samples, [&] {

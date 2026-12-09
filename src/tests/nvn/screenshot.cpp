@@ -9,11 +9,13 @@
 #include <array>
 #include <cmath>
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/hdr.h"
+#include "common/settings_enums.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
@@ -89,6 +91,88 @@ TEST_CASE("NVN present rectangle follows the window layout's screen", "[nvn][scr
                         1080) == FitPresentRect(1280, 720, 1920, 1080));
     CHECK(PresentRectOf(Common::Rectangle<u32>{1920, 0, 2000, 1080}, 1920, 1080, 1280, 720, 1920,
                         1080) == FitPresentRect(1280, 720, 1920, 1080));
+}
+
+TEST_CASE("NVN presentation uses the physical layout once", "[nvn][screenshot]") {
+    struct Case {
+        u32 width;
+        u32 height;
+        Settings::AspectRatio aspect;
+        PixelRect expected;
+    };
+    const std::array cases{
+        Case{1920, 1080, Settings::AspectRatio::R16_9, {0, 0, 1920, 1080}},
+        Case{1920, 1200, Settings::AspectRatio::R16_9, {0, 60, 1920, 1080}},
+        Case{2560, 1080, Settings::AspectRatio::R16_9, {320, 0, 1920, 1080}},
+        Case{1000, 1000, Settings::AspectRatio::R16_9, {0, 218, 1000, 563}},
+        Case{2560, 1080, Settings::AspectRatio::Stretch, {0, 0, 2560, 1080}},
+        Case{1920, 1080, Settings::AspectRatio::R4_3, {240, 0, 1440, 1080}},
+        Case{1920, 1200, Settings::AspectRatio::R16_10, {0, 0, 1920, 1200}},
+        Case{2520, 1080, Settings::AspectRatio::R21_9, {0, 0, 2520, 1080}},
+        Case{1440, 810, Settings::AspectRatio::R16_9, {0, 0, 1440, 810}},
+    };
+    for (const auto& item : cases) {
+        const auto layout = Layout::DefaultFrameLayout(item.width, item.height, item.aspect);
+        // The guest crop may have a different aspect; it must not cause a second fit.
+        CHECK(PresentRectOf(layout.screen, layout.width, layout.height, 640, 480, item.width,
+                            item.height) == item.expected);
+    }
+}
+
+TEST_CASE("Switch 2 startup window fits available monitor area", "[nvn][screenshot]") {
+    const auto fit = Layout::FitWindowToDisplay(2560, -120, 2560, 1400, 16, 39, 46,
+                                                 Settings::AspectRatio::R16_9);
+    CHECK(fit.x >= 2560);
+    CHECK(fit.y >= -120);
+    CHECK(fit.x + static_cast<s32>(fit.width) + 16 <= 5120);
+    CHECK(fit.y + static_cast<s32>(fit.height) + 39 <= 1280);
+    const auto layout = Layout::DefaultFrameLayout(fit.width, fit.height - 46,
+                                                    Settings::AspectRatio::R16_9);
+    const auto rect = PresentRectOf(layout.screen, layout.width, layout.height, 1280, 720,
+                                    layout.width, layout.height);
+    CHECK(rect.width >= 2300);
+    CHECK(rect.height >= 1300);
+    const auto stretch = Layout::FitWindowToDisplay(-1920, 0, 1920, 1200, 16, 39, 46,
+                                                     Settings::AspectRatio::Stretch);
+    CHECK(stretch.x == -1920);
+    CHECK(stretch.y == 0);
+    CHECK(stretch.width == 1904);
+    CHECK(stretch.height == 1161);
+    for (const auto& [width, height] : std::array{std::pair{1920U, 1200U},
+                                                  std::pair{3440U, 1440U},
+                                                  std::pair{1200U, 1200U},
+                                                  std::pair{1707U, 960U}}) {
+        const auto window = Layout::FitWindowToDisplay(0, 0, width, height, 16, 39, 46,
+                                                        Settings::AspectRatio::R16_9);
+        const auto picture = Layout::DefaultFrameLayout(window.width, window.height - 46,
+                                                         Settings::AspectRatio::R16_9);
+        const auto destination = PresentRectOf(picture.screen, picture.width, picture.height,
+                                               640, 480, picture.width, picture.height);
+        CHECK(destination.width >= picture.width - 1);
+        CHECK(destination.height >= picture.height - 1);
+        CHECK(window.width + 16 <= width);
+        CHECK(window.height + 39 <= height);
+    }
+}
+
+TEST_CASE("Requested picture size uses display DPI and fits the window", "[nvn][screenshot]") {
+    const auto at_one = Layout::FitRequestedWindowSize(1920, 1080, 1.0, 3000, 1800, 16, 39, 46,
+                                                       Settings::AspectRatio::R16_9);
+    CHECK(at_one.width == 1920);
+    CHECK(at_one.height == 1126);
+    const auto at_one_and_half = Layout::FitRequestedWindowSize(
+        1920, 1080, 1.5, 3000, 1800, 16, 39, 46, Settings::AspectRatio::R16_9);
+    CHECK(at_one_and_half.width == 1280);
+    CHECK(at_one_and_half.height == 766);
+    const auto clamped = Layout::FitRequestedWindowSize(3840, 2160, 2.0, 1400, 900, 16, 39, 46,
+                                                        Settings::AspectRatio::R16_9);
+    CHECK(clamped.width + 16 <= 1400);
+    CHECK(clamped.height + 39 <= 900);
+    CHECK(clamped.width == 1384);
+    const auto four_three = Layout::FitRequestedWindowSize(1920, 1080, 1.0, 3000, 1800, 16, 39, 0,
+                                                           Settings::AspectRatio::R4_3);
+    CHECK(four_three.width == 1440);
+    CHECK(four_three.height == 1080);
 }
 
 TEST_CASE("CropRectOf is the part of the texture nvnWindowSetCrop shows", "[nvn][screenshot]") {

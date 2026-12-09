@@ -6,6 +6,7 @@
 // background loader that rebuilds the cached pipelines.
 
 #include <charconv>
+#include <bit>
 #include <exception>
 #include <fstream>
 #include <iterator>
@@ -20,6 +21,7 @@
 #include "common/thread.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/load_progress.h"
+#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_observed_recipe_continuation.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
@@ -307,6 +309,12 @@ void PipelineCache::Impl::PostDiscovery(Discovery::Inputs inputs) {
     constexpr size_t MAX_QUEUED_BYTES = 8 * 1024 * 1024;
     if (discovery_queued_bytes.fetch_add(size) + size > MAX_QUEUED_BYTES) {
         discovery_queued_bytes.fetch_sub(size);
+        const u64 dropped = discovery_queue_dropped.fetch_add(1) + 1;
+        if (std::has_single_bit(dropped)) {
+            LOG_WARNING(Render_Vulkan,
+                        "[nvn] portable discovery writer queue full: {} observations skipped",
+                        dropped);
+        }
         return;
     }
     writer.Post([this, encoded = std::move(bytes), size] {
@@ -314,20 +322,60 @@ void PipelineCache::Impl::PostDiscovery(Discovery::Inputs inputs) {
         if (!discovery_recording.load()) {
             return;
         }
-        const auto signature = SignatureOf(encoded);
-        if (discovery_written.contains(signature)) {
+        std::scoped_lock file_lock{discovery_file_mutex};
+        using Result = Discovery::RotatingWriter::Result;
+        const auto drain = [&] {
+            if (!discovery_overflow_ready) return;
+            size_t rejected = 0;
+            if (!discovery_retry.Drain(discovery_appender, rejected) &&
+                std::has_single_bit(++discovery_retry_failures)) {
+                LOG_WARNING(Render_Vulkan,
+                            "[nvn] portable discovery overflow retry failed {} times; "
+                            "{} observations remain queued",
+                            discovery_retry_failures, discovery_retry.Size());
+            }
+            if (rejected != 0) LOG_WARNING(Render_Vulkan,
+                                          "[nvn] portable discovery: {} observations exceed overflow limit",
+                                          rejected);
+        };
+        const auto defer = [&](std::vector<u8> value) {
+            if (!discovery_retry.Push(std::move(value))) {
+                if (std::has_single_bit(++discovery_write_dropped)) {
+                    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery retry queue full: {} observations skipped",
+                                discovery_write_dropped);
+                }
+            }
+        };
+        drain();
+        if (discovery_retry.Contains(encoded)) return;
+        if (discovery_overflow_ready) {
+            bool found = false;
+            if (!discovery_appender.Contains(encoded, found)) {
+                defer(std::move(encoded));
+                drain();
+                return;
+            } else if (found) {
+                return;
+            }
+        }
+        if (discovery_primary_ready) {
+            const auto primary = discovery_primary.Append(encoded, false);
+            if (primary == Result::Written || primary == Result::Duplicate) return;
+            if (primary == Result::IoError) {
+                discovery_primary_ready = false;
+                LOG_WARNING(Render_Vulkan, "[nvn] portable discovery primary changed or cannot be written; using overflow");
+            }
+        }
+        if (!discovery_overflow_ready) {
+            if (std::has_single_bit(++discovery_write_dropped)) {
+                LOG_WARNING(Render_Vulkan,
+                            "[nvn] portable discovery: {} observations could not be recorded",
+                            discovery_write_dropped);
+            }
             return;
         }
-        if (discovery_written.size() >= Discovery::MAX_RECORDS ||
-            discovery_file_bytes + size > Discovery::MAX_FILE_BYTES ||
-            !discovery_appender.Append(encoded)) {
-            discovery_recording = false;
-            LOG_WARNING(Render_Vulkan,
-                        "[nvn] portable discovery recording stopped (full or write failure)");
-            return;
-        }
-        discovery_file_bytes += size;
-        discovery_written.insert(signature);
+        defer(std::move(encoded));
+        drain();
     });
 }
 
@@ -357,8 +405,9 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
     std::unordered_set<Disk::ContentId, Disk::ContentIdHash> recipe_ids;
     std::unordered_set<Disk::ContentId, Disk::ContentIdHash> learned;
     std::unordered_set<Disk::ContentId, Disk::ContentIdHash> background_attempted;
+    size_t learned_limit = MAX_LEARNED_RECIPES;
     const auto select_learned = [&](const CoveredRecipe& recipe) {
-        if (course_entries.size() < MAX_LEARNED_RECIPES && learned.insert(recipe.id).second) {
+        if (course_entries.size() < learned_limit && learned.insert(recipe.id).second) {
             course_entries.push_back({recipe.id, recipe.type, "observed", true});
         }
     };
@@ -425,6 +474,7 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
     bool continuing = false;
     bool deferred_for_demand = false;
     bool attempted_recipe = false;
+    bool split_startup_budget = false;
     const auto already_ready = [this](const auto& key, const auto& live, const auto& pending,
                                       const TextureOracle& oracle) {
         using Variants = typename std::remove_reference_t<decltype(live)>::mapped_type;
@@ -642,22 +692,31 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
         if (select) select_learned(recipe);
     };
     const auto load = [&](const std::filesystem::path& path, Discovery::Source source, bool read,
-                          bool write) {
+                          bool write, size_t observed_index) {
+        auto& observed_file = observed[observed_index];
+        auto& target_writer = observed_index == 0 ? discovery_primary : discovery_appender;
+        if (write && !target_writer.Lock(path)) {
+            LOG_WARNING(Render_Vulkan, "[nvn] portable discovery overflow is locked; reading only");
+            write = false;
+        }
         std::vector<Discovery::Inputs> records;
-        Discovery::ReadSnapshot snapshot = observed.snapshot;
-        const auto result = Discovery::Load(path, options.title_id, build, records, source,
-                                            source == Discovery::Source::Observed ? &snapshot
-                                                                                  : nullptr);
+        Discovery::ReadSnapshot snapshot = observed_file.snapshot;
+        Disk::LoadResult result;
+        {
+            std::scoped_lock file_lock{discovery_file_mutex};
+            result = Discovery::Load(path, options.title_id, build, records, source,
+                                     source == Discovery::Source::Observed ? &snapshot : nullptr);
+        }
         if (source == Discovery::Source::Observed) {
             snapshot.limit = result.valid_bytes;
             if (background &&
-                (snapshot.limit != observed.snapshot.limit ||
-                 snapshot.fingerprint != observed.snapshot.fingerprint ||
-                 records.size() != observed.records)) {
+                (snapshot.limit != observed_file.snapshot.limit ||
+                 snapshot.fingerprint != observed_file.snapshot.fingerprint ||
+                 records.size() != observed_file.records)) {
                 return;
             }
-            observed.snapshot = snapshot;
-            observed.records = records.size();
+            observed_file.snapshot = snapshot;
+            observed_file.records = records.size();
         }
         if (result.status == Disk::LoadStatus::Rejected || result.HasBadTail()) {
             LOG_WARNING(Render_Vulkan, "[nvn] portable discovery {}: {}",
@@ -671,15 +730,10 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
             const bool prepared = result.status == Disk::LoadStatus::Missing
                                       ? Discovery::Save(path, options.title_id, build, {}, source)
                                       : result.status == Disk::LoadStatus::Loaded &&
-                                            !result.HasBadTail();
-            if (prepared && discovery_appender.Open(path)) {
-                discovery_file_bytes = result.valid_bytes == 0
-                                           ? static_cast<size_t>(std::filesystem::file_size(path))
-                                           : result.valid_bytes;
-                for (const auto& observation : records) {
-                    discovery_written.insert(SignatureOf(Discovery::Encode(observation)));
-                }
-                discovery_recording = true;
+                                            (observed_index != 0 || !result.HasBadTail());
+            if (prepared && target_writer.Open(options.title_id, build, records,
+                                               observed_index != 0 && result.HasBadTail())) {
+                (observed_index == 0 ? discovery_primary_ready : discovery_overflow_ready) = true;
             }
         }
         if (!read || !derive) {
@@ -702,7 +756,7 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
                      std::chrono::duration_cast<std::chrono::milliseconds>(
                          preparation - previous_preparation).count());
         };
-        size_t oldest = background ? observed.startup_prefix : 0;
+        size_t oldest = background ? observed_file.startup_prefix : 0;
         size_t newest = records.size();
         const size_t count = newest - oldest;
         const auto pressure_update = [&](bool was_high) {
@@ -765,18 +819,22 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
                         continue;
                     }
                 }
-            } else if (preparation - previous_preparation >= PREPARATION_BUDGET) {
+            } else if (preparation - previous_preparation >=
+                       (split_startup_budget ? PREPARATION_BUDGET / 2 : PREPARATION_BUDGET)) {
                 ++unattempted;
                 ++i;
                 continue;
             }
-            // Prefer recent work but leave every fourth position to older observations.
-            const bool from_oldest = !background || i % 4 == 3;
+            // Both launch passes follow first-observation order. Once the bounded
+            // startup work ends, let recent observations compete for idle time.
+            const bool from_oldest = !continuation || continuation_visited % 4 == 3;
             const auto& observation = records[from_oldest ? oldest : newest - 1];
+            const size_t startup_attempts = split_startup_budget ? STARTUP_ATTEMPTS / 2
+                                                                 : STARTUP_ATTEMPTS;
             const bool allow_translation = background ||
-                                           attempts - previous_attempts < STARTUP_ATTEMPTS;
+                                           attempts - previous_attempts < startup_attempts;
             if (!background && allow_translation && source == Discovery::Source::Observed) {
-                observed.startup_prefix = oldest + 1;
+                observed_file.startup_prefix = oldest + 1;
             }
             std::unique_lock active_lock{observed_continuation_mutex, std::defer_lock};
             if (continuing) {
@@ -829,12 +887,30 @@ void PipelineCache::Impl::LoadDiscovery(Disk::Contents& contents, bool can_recor
     };
     if ((options.read_portable_discovery || options.record_portable_discovery) &&
         !stop.stop_requested()) {
-        load(options.directory / Discovery::FileName(options.title_id, build),
-             Discovery::Source::Observed,
-             options.read_portable_discovery, can_record && options.record_portable_discovery);
+        const auto primary = options.directory / Discovery::FileName(options.title_id, build);
+        auto overflow = primary;
+        overflow += ".overflow";
+        std::error_code exists_error;
+        const auto overflow_bytes = std::filesystem::file_size(overflow, exists_error);
+        split_startup_budget = options.read_portable_discovery && !exists_error &&
+                               overflow_bytes > 60;
+        if (split_startup_budget) {
+            learned_limit = MAX_LEARNED_RECIPES / 2;
+        }
+        if (background) {
+            load(overflow, Discovery::Source::Observed, options.read_portable_discovery, false, 1);
+            load(primary, Discovery::Source::Observed, options.read_portable_discovery, false, 0);
+        } else {
+            load(primary, Discovery::Source::Observed, options.read_portable_discovery,
+                 can_record && options.record_portable_discovery, 0);
+            learned_limit = MAX_LEARNED_RECIPES;
+            load(overflow, Discovery::Source::Observed, options.read_portable_discovery,
+                 can_record && options.record_portable_discovery, 1);
+            discovery_recording = discovery_primary_ready || discovery_overflow_ready;
+        }
     }
     if (!background && !options.archive_candidates.empty() && !stop.stop_requested()) {
-        load(options.archive_candidates, Discovery::Source::ArchiveCandidate, true, false);
+        load(options.archive_candidates, Discovery::Source::ArchiveCandidate, true, false, 0);
     }
 } catch (const std::exception& e) {
     LOG_WARNING(Render_Vulkan, "[nvn] portable discovery preparation failed: {}", e.what());
@@ -1107,6 +1183,10 @@ void PipelineCache::Impl::PreloadGraphics(
         pipeline_lock.unlock();
         if (ready) {
             ++stat_loaded;
+            if (Debug::PipelineTraceEnabled()) {
+                Debug::TimelineEvent("pipeline_saved_ready", key.hash,
+                                     persist_derived ? "portable" : "native");
+            }
         }
         if (selected) {
             FinishCoursePipeline(*selected, ready ? CourseStatus::Ready : CourseStatus::Failed);
@@ -1654,7 +1734,9 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
         }
         if (options.course_manifest.empty() && options.automatic_course &&
             options.read_portable_discovery && options.preload && workers &&
-            observed.startup_prefix < observed.records && !stop.stop_requested()) {
+            std::ranges::any_of(observed, [](const auto& file) {
+                return file.startup_prefix < file.records;
+            }) && !stop.stop_requested()) {
             // The initial recipes and parts have priority over later observations.
             workers->WaitForRequests(stop);
             if (!stop.stop_requested()) {

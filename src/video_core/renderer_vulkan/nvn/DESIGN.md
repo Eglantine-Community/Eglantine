@@ -694,8 +694,10 @@ mips; these do not establish that every reported gameplay artifact is fixed.
 
 Every `Storage` (one VkImage per pool, offset and shape) stays in `storage_cache` after its textures
 died, so the game's transient render targets reuse their image. `TrimStorageCache` keeps the
-cache under `ContextOptions::storage_cache_budget_bytes` (6 GiB): a pass runs when the cache is over
-the budget and has grown by 1/32 of it since the last pass or 30 presents went by, and drops
+cache near `ContextOptions::storage_cache_budget_bytes`. Known titles use 45% when the Vulkan
+device budget is at most 6 GiB, or 60% on larger budgets, with a 4 GiB ceiling. Without a reported
+budget the fallback is 6 GiB. A pass runs when the cache is over the budget and has grown by 1/32
+of it since the last pass or 120 presents went by, and drops
 storages only the cache holds, oldest first, until the cache is at 90% of the budget. First the
 GPU-written ones that a later GPU write replaced (`StorageSuperseded`: the later-written storages
 of the pool, which took the bytes over at their own use, cover every byte of its span; a storage
@@ -705,19 +707,25 @@ the same pool bytes in ever other shapes (a changing resolution, a frame graph) 
 one image per shape until the pool is finalized (`EvictPoolStorages`).
 
 Two more rules (`EDEN_NX2_NVN_TRIM_LEGACY=1` turns them and the passes at presents off). A pass
-also runs every 30 presents, cache over the budget or not: textures die and storages age without
+also runs every 120 presents, cache over the budget or not: textures die and storages age without
 a new image being made. **Age**: an idle render target (colour or depth attachment usage) unused
 for `EDEN_NX2_NVN_TRIM_AGE_PRESENTS` presents (300, 0 off; `Storage::last_used_present`) is
 dropped under the budget too when it costs nothing to rebuild: it holds guest bytes or nothing
 (the next texture over them uploads them again), or it is GPU-written and superseded. **Device
-budget**: when the device's usage plus the allocator's empty block space is over the
-VK_EXT_memory_budget budget (the heartbeat's `device(usage/budget/slack)_MB`), the pass drops the
-same kinds as over the cache budget (superseded, then guest bytes, oldest first) by the excess and
-1/32 of the device budget, sparing storages used in the last 4 presents (the transient targets a
-game re-creates every frame). GPU-written storages that are not superseded stay in every case:
+budget**: the soft trim starts at 85% of the Vulkan memory budget after a limited credit for
+unused space in NVN's allocator on the main device-local heap. The credit is capped at 1/16 of
+the budget because the free space may be fragmented or tied to another memory type. A new
+over-budget allocator fallback disables credit for 120 presents. Hard pressure uses physical
+occupation with no credit. Soft trim drops the same kinds as over the storage cap by the excess
+and 1/32 of the device budget, sparing recently used storages when the cache is below its own
+target. GPU-written storages that are not superseded stay in every case:
 the replay never writes GPU texels to guest memory, so nothing could rebuild them, and a texture
 re-created over the same bytes in the same shape gets them back. `EDEN_NX2_NVN_STORAGE_BUDGET_MIB`
 replaces the 6144 MiB budget.
+
+The replay heartbeat reports storage scans, device-pressure passes, demotions and restores.
+A demotion leaves the Storage object alive and releases its image. A restore counts when
+that same object acquires an image again. Fully evicted records can also be created again.
 
 `mem(... storage_cache(MB/superseded/aged/pressure_evicted)=` in the `[nvn] replay` status line
 and the `[nvn] storage census` lines show it: the second has the idle GPU-written images and how

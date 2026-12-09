@@ -42,6 +42,7 @@
 // (vk_memory.c: VRAM mirror of buffer-bound pools, write-back merge).
 
 #include <algorithm>
+#include <bit>
 
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
@@ -576,35 +577,38 @@ void DrawContext::PrefetchMirrors() {
     u64 owners = 0;
     u64 skipped = 0;
     for (const auto& group : impl.vram_prefetch_mirrors) {
-        if (group->unwatched == 0 && group->tracker == memory && !group->epoch.BeginPass()) {
-            skipped += group->entries.size();
-            continue;
+        u64 pending = group->pending.Drain(group->tracker == memory);
+        if (profile) {
+            groups += pending != 0;
+            const u64 count = std::popcount(pending);
+            owners += count;
+            skipped += std::popcount(group->pending.occupied) - count;
         }
-        ++groups;
-        owners += group->entries.size();
-        for (const auto& entry : group->entries) {
-            if (entry.write_epoch != nullptr &&
-                entry.write_epoch->load(std::memory_order_acquire) == entry.mirror->epoch_clean &&
-                !entry.mirror->wanted_dirty) {
-                continue;
-            }
+        while (pending != 0) {
+            Pool* const pool = group->pools[std::countr_zero(pending)];
+            pending &= pending - 1;
             mirror_runs.clear();
-            impl.MirrorTakeStaleWanted(*entry.pool, mirror_runs);
+            impl.MirrorTakeStaleWanted(*pool, mirror_runs);
             for (const auto& [begin, end] : mirror_runs) {
-                mirror_copies.push_back({entry.pool, begin, end});
+                mirror_copies.push_back({pool, begin, end});
             }
         }
     }
+    const auto record_begin = profile ? Pilot::Clock::now() : Pilot::Clock::time_point{};
     // Before the barrier flush of the pass begin: its barrier orders the copies before the draws'
     // uniform reads.
     RecordMirrorCopies();
     if (profile) {
-        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 Pilot::Clock::now() - started)
-                                 .count();
-        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchGroups, elapsed, groups);
+        const auto ended = Pilot::Clock::now();
+        const auto ns = [](auto duration) {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count();
+        };
+        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchGroups, ns(ended - started), groups);
         Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchOwners, 0, owners);
         Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchSkipped, 0, skipped);
+        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchCollect, ns(record_begin - started),
+                            impl.vram_prefetch_mirrors.size());
+        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchRecord, ns(ended - record_begin));
     }
 }
 

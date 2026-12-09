@@ -26,3 +26,91 @@ A CRC-checked join of the final native recipes to earlier fast links in the same
 Program registration can prepare native stage analysis. Full translation uses the linked stages, relevant draw state and live texture and image answers. Shader-library creation also needs a compatible pipeline layout and render pass. Command-list sealing retains stable records and can collect uniform address ranges. The submitted list can inherit bindings, and recorded handles or uniform addresses alone do not establish the later contents used for texture queries. Replay lookahead can resolve exact requests with a frozen oracle across supported state commands, with a 350 µs scan deadline. Its opt-in list-entry path stops at controls such as barriers, clears and dispatches, where later answers can depend on earlier execution. The saved trace does not show whether the cold key was eligible for lookahead or how far before demand its full request first became available. [Sealed lists](../../../src/video_core/nvn/sealed_list_work.cpp) · [Replay lookahead](../../../src/video_core/renderer_vulkan/nvn/nvn_draw.cpp)
 
 For a cold repeat, record the first registration and list-seal times and the first successful exact frozen request for each slow key. Record the first reason lookahead abstains, worker start, each Vulkan library hit, library creation or wait, final link, and first actual bind on the same clock as accepted presents. Compare the lead from the earliest exact request with the longest dependent creation path. A fixed-function warmup is worth testing if one of those subsets misses and accounts for a material share of the gap. If shader creation dominates, only move it earlier when the trace supplies sufficient exact stage, layout and oracle lead. A repeat with the recorded recipe can isolate readiness from cold creation.
+
+## Startup recipe order
+
+The initial background pass now resumes at the first observation left by the startup gate and reads
+forward. A new native cache profile can then prepare recipes for the title and menus during the
+same bounded startup window. The later continuation still alternates between recent and older
+observations, pauses for GPU memory pressure and live work, and retains its time and work limits.
+
+Three December 8 Windows/RTX 4070 launches used a fresh 2× native profile with an existing portable
+seed and reached the verified Mario Bros. Circuit. The comparison joined CRC-checked final graphics
+recipes to the documented seed by their stage tuple, normalized fixed state, host attachment formats
+and complete stored query answers. Seed file hashes matched the launch manifests. The table counts
+logged synchronous graphics builds lasting at least 50 ms. The two ordering columns use each run's
+actual initial background visit count and calculate how many of those exact seed observations each
+ordering could reach. Translation time, driver work and memory pressure can change the actual
+number of visits and readiness time.
+
+| December 8 run | Slow synchronous builds | Exact in seed | Initial background visits | Prior mixed order | Chronological order |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline 2× | 133 | 71 | 242 | 0 | 12 |
+| Refined 2× | 36 | 9 | 513 | 0 | 5 |
+| Final 2× | 38 | 22 | 513 | 0 | 18 |
+
+The newly reachable builds took 852.0, 360.6 and 1,261.6 ms summed across the respective runs. This
+measures the opportunity to move known exact work earlier. In the final run, none of the 19 accepted
+real-present intervals over 50 ms inside the verified grid, acceleration or released windows overlapped
+a logged graphics compile after aligning the log's capture-start marker to the host clock. The title
+window had graphics builds inside several of its largest gaps. Those results distinguish pipeline
+readiness during startup from the remaining circuit pacing problem.
+
+The guest frame statistics and accepted Vulkan present CSVs can be matched by exact NVN submission
+sequence in `nvn_seq`. Their `steady_ns` fields share a monotonic clock. Guest rows aggregate scopes
+sampled between guest presents, so nested scopes and work across threads can overlap. [Capture procedure](../../../docs/user/Performance.mdx)
+
+## First encounters on the longer circuit route
+
+The December 9 baseline held the accelerator for 30 seconds on the same verified 50cc circuit.
+About 22 seconds into acceleration, three consecutive real-present intervals lasted 370.72,
+160.00 and 225.24 ms. Synchronous graphics compiles overlapped approximately 345.8, 137.8 and
+201.5 ms, respectively, using the capture-start clock alignment. The two largest individual
+builds spent 98.6 and 139.7 ms creating Vulkan objects. A separate diagnostic run also recorded
+bursts of first-time graphics compiles, with up to 310.8 ms of pipeline scope time in one guest
+frame. Its specific keys and time into the route varied. Nearby BC uploads in the first run took
+8.1 ms total on the GPU in the enclosing 60-present reporting window.
+
+None of the 15 graphics keys building in the first burst had an exact recipe or a matching
+graphics stage tuple in the SHA-verified starting seed. Both shaders were absent for 13 of the
+15 keys. The CRC-checked final records for all 15 use either no texture queries or only the
+explicit handle tables in bank 2. The eight synchronous keys inside the main diagnostic-run
+burst use the same bank. This permits replay to take an owned snapshot of handle-table answers
+across commands that can change uniform memory. The opt-in table-only experiment keeps the
+existing scan budgets and admits jobs only while a compiler slot is available. The compiler
+rejects unexpected uniform queries, and required draws compare all actual query answers before
+using a prepared pipeline.
+
+The 13 synchronous recipes from the first burst occupy a consecutive block near the end of the
+extended portable seed. On the next diagnostic launch, a changed translation epoch selected a
+new native file. By about 100 seconds, while that launch was still selecting menus, the new file
+contained all 13 exact recipes. The comparison checked stage identities, canonical graphics
+state, attachment formats and all stored query answers. Derived records are appended only
+after the corresponding Vulkan objects have been built and published. This verifies pre-course
+readiness across the cache migration. The extended seed cannot cover a different effect that
+has yet to be observed.
+
+A further 30-second cold repeat traced registration, demand and individual Vulkan library calls.
+No list-entry request reached the compiler under the widened rule. Demand-triggered lookahead
+still ran. Two previously unseen graphics variants on submission 42201 built during the 269.74 ms
+real-present gap ending at host sequence 6998. Their matching programs had been registered about
+169 seconds earlier. Neither variant had a frozen request before demand.
+
+| Graphics key | Pre-raster part | Fragment part | Final link | Vertex queries |
+| --- | ---: | ---: | ---: | ---: |
+| `5c19e31f50f39061` | 126.814 ms | 19.399 ms | 0.014 ms | 5 |
+| `8368b4e38253b744` | 104.936 ms | 10.232 ms | 0.013 ms | 6 |
+
+Each pre-raster part ran alongside its fragment part. The two pre-raster builds ran in sequence.
+The vertex shaders themselves need actual bound handle-table answers. A seed-only study compared
+vertex or fragment identity and shader-header or interface matches. It ranked donor observations
+without reading the held-out draw's state. The top two entries per rule yielded zero matching
+pre-raster projections across the baseline's 13 synchronous keys and these two later keys. The
+projection checked the stage set, attachment formats and samples, reconstructed descriptor
+layout, raster and translation state, and stored vertex query answers. Even discarding raster
+and SPIR-V differences and checking every seed donor yielded no matching layout, render targets
+and vertex query set for either of the two new keys. These are offline coverage tests.
+
+The same cold repeat also recorded a larger 400.89 ms host interval. Its exact guest submission
+42029 reported 388.47 ms of guest synchronization wait and zero pipeline scope time. The scope
+does not identify the waited producer by itself.

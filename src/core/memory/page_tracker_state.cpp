@@ -361,12 +361,14 @@ std::shared_ptr<const std::atomic<u64>> PageTrackerState::WriteEpoch(u64 id) con
     return owner != nullptr ? owner->epoch : nullptr;
 }
 
-bool PageTrackerState::WatchWriteEpoch(u64 id, std::shared_ptr<std::atomic<u64>> epoch) {
+bool PageTrackerState::WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit) {
     Owner* const owner = Find(id);
-    if (!owner || !epoch || (owner->watched_epoch && owner->watched_epoch != epoch)) {
+    if (!owner || !mask || !std::has_single_bit(bit) ||
+        (owner->watched_mask && (owner->watched_mask != mask || owner->watched_bit != bit))) {
         return false;
     }
-    owner->watched_epoch = std::move(epoch);
+    owner->watched_mask = std::move(mask);
+    owner->watched_bit = bit;
     return true;
 }
 

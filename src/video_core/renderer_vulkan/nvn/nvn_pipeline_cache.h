@@ -48,6 +48,7 @@
 #include "shader_recompiler/shader_info.h"
 #include "video_core/nvn/shader/nvn_descriptor_layout.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
+#include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace VideoCore {
@@ -299,6 +300,7 @@ struct GraphicsRequest {
     // Optional immutable storage for the stage byte pointers during compilation.
     const std::array<std::shared_ptr<const void>, GRAPHICS_STAGE_COUNT>* stage_owners{};
     const GuestRenderPassKey* guest_targets{}; ///< borrowed, portable discovery only
+    u64 trace_submission{};
 };
 
 /// Whether a stage of `request` stores to memory: the DoesGlobalStore bit (word 0 bit 16) of the
@@ -356,15 +358,6 @@ struct PipelineLogInfo {
 };
 
 
-/// Flat descriptor entry passed to vkCmdPushDescriptorSetWithTemplateKHR /
-/// vkUpdateDescriptorSetWithTemplate in binding declaration order.
-union DescriptorTemplateEntry {
-    VkDescriptorBufferInfo buffer;
-    VkDescriptorImageInfo image;
-    VkBufferView texel_view;
-};
-static_assert(sizeof(DescriptorTemplateEntry) == sizeof(VkDescriptorBufferInfo));
-
 /// Descriptor set layout, pipeline layout and descriptor update template shared across
 /// pipelines with an identical descriptor signature.
 struct SharedPipelineLayout {
@@ -375,7 +368,7 @@ struct SharedPipelineLayout {
     vk::DescriptorUpdateTemplate update_template;
     bool push_descriptors{};
     u32 push_constant_size{};
-    u32 template_entry_count{};
+    DescriptorTemplateLayout descriptor_scratch;
 };
 
 /// A created pipeline. Immutable after creation (but for a GPL pipeline's `optimized` handle,
@@ -395,9 +388,11 @@ struct PipelineBase {
     /// The descriptor set is pushed with vkCmdPushDescriptorSetWithTemplateKHR / KHR; otherwise
     /// it is allocated.
     bool push_descriptors{};
-    u32 template_entry_count{};
     /// Descriptor bindings of every stage in pipeline order, numbered as in the SPIR-V.
     VC::DescriptorLayout descriptors;
+    bool pass_resource_layout{};
+    bool descriptor_writes{};
+    void SetDescriptors(VC::DescriptorLayout layout);
     /// Push-constant range size in bytes (rescaling / render-area words), 0 if none.
     u32 push_constant_size{};
     /// Stages of the push-constant range (VK_SHADER_STAGE_ALL_GRAPHICS, task|mesh|fragment for a
@@ -456,6 +451,7 @@ struct GraphicsPipeline : PipelineBase {
     /// in flight may use it) until the pipeline is destroyed.
     bool fast_linked{};
     std::atomic<bool> prefetched_unused{};
+    std::atomic<bool> trace_used{};
     std::atomic<bool> optimize_deferred{false};
     std::atomic<u64> optimize_last_present{0};
     u32 optimize_present_count{0};
@@ -649,8 +645,10 @@ public:
                           std::chrono::steady_clock::time_point deadline = {});
     /// Queues available exact requests without waiting or making optional draws mandatory.
     /// Preparing is opt-in. The shared asynchronous queue is capped for these requests.
+    /// A table-only request declines any guest uniform buffer query.
     void PrepareGraphics(std::span<const GraphicsRequest> requests,
-                         std::chrono::steady_clock::time_point deadline = {});
+                         std::chrono::steady_clock::time_point deadline = {},
+                         bool table_only = false);
     [[nodiscard]] bool PreparesGraphicsBatches() const;
     /// Neither enqueues a compile nor waits for a pending key; validates live texture answers.
     [[nodiscard]] std::shared_ptr<GraphicsPipeline> FindReadyGraphics(

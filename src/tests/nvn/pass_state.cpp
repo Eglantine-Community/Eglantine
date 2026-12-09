@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/renderer_vulkan/nvn/nvn_barrier.h"
+#include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_inline_write.h"
@@ -165,6 +166,59 @@ TEST_CASE("NVN pass state: template descriptors elide identical buffer and image
         state.OnPipelineBind(layout, true);
         REQUIRE_FALSE(state.TakeTemplateDescriptors(layout, buffers, images));
     }
+}
+
+TEST_CASE("NVN descriptor templates read interleaved bindings from typed scratch arrays",
+          "[nvn][pass_state][descriptor-template]") {
+    using Vulkan::Nvn::DescriptorTemplateLayout;
+    const DescriptorTemplateLayout layout{{2, 3, 1}};
+    const std::array<VkDescriptorSetLayoutBinding, 5> bindings{{
+        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2, {}, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, {}, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1, {}, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, {}, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, {}, nullptr},
+    }};
+    const std::array buffers{
+        VkDescriptorBufferInfo{Handle<VkBuffer>(8), 0, 256},
+        VkDescriptorBufferInfo{Handle<VkBuffer>(9), 64, 32},
+    };
+    std::array images{
+        VkDescriptorImageInfo{Handle<VkSampler>(2), Handle<VkImageView>(3),
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        VkDescriptorImageInfo{Handle<VkSampler>(4), Handle<VkImageView>(5),
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        VkDescriptorImageInfo{VK_NULL_HANDLE, Handle<VkImageView>(6), VK_IMAGE_LAYOUT_GENERAL},
+    };
+    const std::array views{Handle<VkBufferView>(7)};
+    std::vector<std::byte> scratch;
+    auto offsets = layout.Offsets();
+    std::array<VkDescriptorUpdateTemplateEntry, bindings.size()> entries;
+    for (size_t i = 0; i < bindings.size(); ++i) {
+        entries[i] = DescriptorTemplateLayout::Entry(bindings[i], offsets);
+        CHECK(entries[i].dstBinding == bindings[i].binding);
+        CHECK(entries[i].descriptorType == bindings[i].descriptorType);
+        CHECK(entries[i].descriptorCount == bindings[i].descriptorCount);
+    }
+
+    const auto check = [&] {
+        const auto* data =
+            static_cast<const std::byte*>(layout.Pack(buffers, images, views, scratch));
+        REQUIRE(data == scratch.data());
+        CHECK(std::memcmp(data + entries[0].offset, &images[0], entries[0].stride) == 0);
+        CHECK(std::memcmp(data + entries[0].offset + entries[0].stride, &images[1],
+                          entries[0].stride) == 0);
+        CHECK(std::memcmp(data + entries[1].offset, &buffers[0], entries[1].stride) == 0);
+        CHECK(std::memcmp(data + entries[2].offset, &views[0], entries[2].stride) == 0);
+        CHECK(std::memcmp(data + entries[3].offset, &buffers[1], entries[3].stride) == 0);
+        CHECK(std::memcmp(data + entries[4].offset, &images[2], entries[4].stride) == 0);
+    };
+    check();
+    images[2].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    check();
+    CHECK(layout.Pack(buffers, images, {}, scratch) == nullptr);
+    const DescriptorTemplateLayout buffers_only{{2, 0, 0}};
+    CHECK(buffers_only.Pack(buffers, {}, {}, scratch) == buffers.data());
 }
 
 TEST_CASE("NVN pass state: bindless descriptor set elides identical same-layout binds",

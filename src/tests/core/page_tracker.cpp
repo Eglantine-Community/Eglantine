@@ -179,7 +179,7 @@ TEST_CASE("PageTracker: overlap queries keep owner order as registrations change
     }
 }
 
-TEST_CASE("PageTracker: shared write epoch follows armed owners through remaps and removal",
+TEST_CASE("PageTracker: pending owner mask follows writes, remaps and removal",
           "[core][page_tracker][mirror-prefetch]") {
     FakeSink sink;
     PageTrackerState state{sink};
@@ -188,20 +188,22 @@ TEST_CASE("PageTracker: shared write epoch follows armed owners through remaps a
     const u64 other = state.Register(200, 201, false);
     auto group = std::make_shared<std::atomic<u64>>(0);
     auto separate = std::make_shared<std::atomic<u64>>(0);
-    REQUIRE(state.WatchWriteEpoch(left, group));
-    REQUIRE(state.WatchWriteEpoch(right, group));
-    REQUIRE(state.WatchWriteEpoch(other, separate));
-    CHECK_FALSE(state.WatchWriteEpoch(left, separate));
+    REQUIRE(state.WatchWriteMask(left, group, 1));
+    REQUIRE(state.WatchWriteMask(right, group, 2));
+    REQUIRE(state.WatchWriteMask(other, separate, 1));
+    CHECK_FALSE(state.WatchWriteMask(left, separate, 1));
+    CHECK_FALSE(state.WatchWriteMask(left, group, 2));
+    CHECK_FALSE(state.WatchWriteMask(left, group, 3));
 
     state.OnWrite(100, 101);
-    CHECK(group->load() == 2);
+    CHECK(group->exchange(0) == 3);
     CHECK(separate->load() == 0);
     state.OnWrite(100, 101);
-    CHECK(group->load() == 2);
+    CHECK(group->load() == 0);
     CHECK(Collect(state, left) == Runs{{100, 101}});
     CHECK(Collect(state, right) == Runs{{100, 101}});
     state.OnRemap(100, 101, false);
-    CHECK(group->load() == 4);
+    CHECK(group->exchange(0) == 3);
     CHECK(state.WriteEpoch(left)->load() == 2);
     CHECK(state.WriteEpoch(right)->load() == 2);
 
@@ -213,13 +215,13 @@ TEST_CASE("PageTracker: shared write epoch follows armed owners through remaps a
 
     state.Unregister(left);
     state.OnRemap(101, 102, true);
-    CHECK(group->load() == 5);
+    CHECK(group->load() == 2);
     const std::weak_ptr removed_group{group};
     group.reset();
     CHECK_FALSE(removed_group.expired());
     state.Unregister(right);
     CHECK(removed_group.expired());
-    CHECK_FALSE(state.WatchWriteEpoch(right, separate));
+    CHECK_FALSE(state.WatchWriteMask(right, separate, 1));
 }
 
 TEST_CASE("PageTracker: PeekDirty and CollectDirtyAndDisarm avoid Protection changes",

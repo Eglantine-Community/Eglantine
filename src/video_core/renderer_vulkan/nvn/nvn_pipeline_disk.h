@@ -220,6 +220,7 @@ struct LoadResult {
 class Appender {
 public:
     [[nodiscard]] bool Open(const std::filesystem::path& path);
+    void Close() { file.close(); }
     [[nodiscard]] bool Append(std::span<const u8> record);
     [[nodiscard]] bool IsOpen() const noexcept {
         return file.is_open();

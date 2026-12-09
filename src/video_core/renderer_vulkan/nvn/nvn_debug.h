@@ -327,6 +327,7 @@ struct Config {
 /// (`[nvn] tl ... guest_wait_*`) share the time base.
 extern bool g_timeline;
 void TimelineEvent(const char* event, u64 seq, std::string_view detail = {});
+[[nodiscard]] bool PipelineTraceEnabled();
 [[nodiscard]] inline bool Timeline() {
     return g_timeline;
 }

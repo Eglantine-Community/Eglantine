@@ -102,7 +102,7 @@ public:
     [[nodiscard]] std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) const;
     /// Also advances a shared epoch when a page of this owner turns dirty. A registration can
     /// join only one group, whose epoch remains alive until it is unregistered.
-    bool WatchWriteEpoch(u64 id, std::shared_ptr<std::atomic<u64>> epoch);
+    bool WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit);
 
     void SetAccessCallback(u64 id, AccessCallback callback);
     void ArmAccess(u64 id, u64 page_begin, u64 page_end);
@@ -138,12 +138,13 @@ private:
         size_t dirty_count{};
         /// Counts every page that turned dirty (WriteEpoch).
         std::shared_ptr<std::atomic<u64>> epoch{std::make_shared<std::atomic<u64>>(0)};
-        std::shared_ptr<std::atomic<u64>> watched_epoch;
+        std::shared_ptr<std::atomic<u64>> watched_mask;
+        u64 watched_bit{};
         void NoteWrite() {
             ++dirty_count;
             epoch->fetch_add(1, std::memory_order_release);
-            if (watched_epoch) {
-                watched_epoch->fetch_add(1, std::memory_order_release);
+            if (watched_mask) {
+                watched_mask->fetch_or(watched_bit, std::memory_order_release);
             }
         }
         ReadTraps access;

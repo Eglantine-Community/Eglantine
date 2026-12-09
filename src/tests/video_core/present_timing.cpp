@@ -20,11 +20,11 @@ TEST_CASE("Host present capture preserves actual and real-only intervals", "[pre
     REQUIRE(capture.IsOpen());
 
     const PresentTimingCapture::Clock::time_point start{1'000ms};
-    capture.Record(start, false);
-    capture.Record(start + 15ms, true);
-    capture.Record(start + 65ms, true);
-    capture.Record(start + 70ms, false);
-    capture.Record(start + 123ms, false);
+    capture.Record(start, false, 200);
+    capture.Record(start + 15ms, true, 201);
+    capture.Record(start + 65ms, true, 202);
+    capture.Record(start + 70ms, false, 203);
+    capture.Record(start + 123ms, false, 0);
     const auto status = capture.Finish();
     CHECK(status.presents == 5);
     CHECK(status.dropped == 0);
@@ -38,12 +38,12 @@ TEST_CASE("Host present capture preserves actual and real-only intervals", "[pre
     CHECK(line.starts_with("event,steady_ns,unix_ns,sequence,kind,"));
     REQUIRE(std::getline(csv, line));
     CHECK(line.starts_with("start,"));
-    for (const char* expected : {"present,1000000000,,1,real,,,0,0,0",
-                                 "present,1015000000,,2,generated,15000000,,0,0,0",
-                                 "present,1065000000,,3,generated,50000000,,0,0,0",
-                                 "present,1070000000,,4,real,5000000,70000000,0,0,1",
-                                 "present,1123000000,,5,real,53000000,53000000,0,1,2",
-                                 "end,,,5,,,,0,1,2"}) {
+    for (const char* expected : {"present,1000000000,,1,real,,,0,0,0,200",
+                                 "present,1015000000,,2,generated,15000000,,0,0,0,",
+                                 "present,1065000000,,3,generated,50000000,,0,0,0,",
+                                 "present,1070000000,,4,real,5000000,70000000,0,0,1,203",
+                                 "present,1123000000,,5,real,53000000,53000000,0,1,2,",
+                                 "end,,,5,,,,0,1,2,"}) {
         REQUIRE(std::getline(csv, line));
         CHECK(line == expected);
     }

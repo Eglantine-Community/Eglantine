@@ -1113,7 +1113,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     u8* data = memory.Add(POOL_VA, 64_KiB);
     memory.Add(TEXTURE_POOL_VA, 1_MiB);
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
-                                 {.early_submit = false});
+                                 {.early_submit = false, .table_only_pipeline_lookahead = true});
     context.SetTitleId(Settings::MarioKartWorldProgramId);
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
@@ -1155,12 +1155,33 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
          {reinterpret_cast<const u8*>(&range), sizeof(range)});
     draw(first);
     PushEnd(first);
-    auto submission = MakeSubmission(1, std::move(first), {VERTEX_PROGRAM, 10, 11, 1, 2});
+    context.Submit(MakeSubmission(1, std::move(first), {VERTEX_PROGRAM, 10, 1, 2}));
+    REQUIRE(context.Wait(1, 60s));
+    const auto queued_graphics = [&] {
+        constexpr std::string_view label = "exact graphics queued ";
+        const std::string summary = context.DescribeMemory();
+        const size_t pos = summary.find(label);
+        REQUIRE(pos != std::string::npos);
+        return std::stoull(summary.substr(pos + label.size()));
+    };
+    const auto before = queued_graphics();
+
+    std::vector<u64> prefix;
+    Push(prefix, VC::Op::Barrier, VC::BarrierPayload{0});
+    PushEnd(prefix);
+    auto submission = MakeSubmission(2, std::move(prefix), {VERTEX_PROGRAM, 10, 11, 1, 2});
 
     std::vector<u64> next;
     bind_target(next, 11);
     Push(next, VC::Op::ClearColor,
          VC::ClearColorPayload{.index = 0, .mask = 0xF, .is_integer = 1, .color = {0x1234}});
+    Push(next, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+    Push(next, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+    const VC::BufferRange next_range{POOL_VA + 0x3000, 4096};
+    Push(next, VC::Op::BindStorageBuffers,
+         VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&next_range), sizeof(next_range)});
     draw(next);
     bind_target(next, 10);
     draw(next);
@@ -1172,11 +1193,13 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     PushEnd(next);
     submission.lists.emplace_back(std::move(next));
     context.Submit(std::move(submission));
-    REQUIRE(context.Wait(1, 60s));
+    REQUIRE(context.Wait(2, 60s));
+    CHECK(queued_graphics() == before + 1);
     CHECK(context.Stats().ops_failed == 0);
     CHECK(context.Stats().ops_unsupported == 0);
     CHECK(WordAt(data, 0x1000) == 0x1337);
     CHECK(WordAt(data, 0x2000) == 0x1234);
+    CHECK(WordAt(data, 0x3000) == 0x1337);
 }
 
 TEST_CASE("NVN draw: vertex programs read the draw's base instance from c0[0x644]",

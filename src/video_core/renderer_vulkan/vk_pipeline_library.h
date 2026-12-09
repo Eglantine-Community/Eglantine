@@ -79,13 +79,14 @@ public:
                                     VkPipelineCache pipeline_cache,
                                     const std::shared_ptr<const void>& shaders,
                                     bool cached_parts_only,
-                                    Common::ThreadWorker* part_workers = nullptr);
+                                    Common::ThreadWorker* part_workers = nullptr,
+                                    u64 trace_key = 0);
 
     /// Compiles any missing parts without linking an executable. Returns false if `ci` is
     /// incompatible with library parts and throws vk::Exception if a part fails to compile.
     [[nodiscard]] bool WarmParts(const VkGraphicsPipelineCreateInfo& ci,
                                  VkPipelineCache pipeline_cache,
-                                 const std::shared_ptr<const void>& shaders);
+                                 const std::shared_ptr<const void>& shaders, u64 trace_key = 0);
 
 private:
     /// Everything the driver reads from the create info of one part, as 32-bit words.
@@ -104,12 +105,12 @@ private:
     [[nodiscard]] std::optional<std::array<VkPipeline, 4>> GetParts(
         const VkGraphicsPipelineCreateInfo& ci, VkPipelineCache pipeline_cache,
         const std::shared_ptr<const void>& shaders, bool cached_parts_only,
-        Common::ThreadWorker* part_workers);
+        Common::ThreadWorker* part_workers, u64 trace_key);
 
     /// Returns the part `part_ci` creates, compiling it if it is not cached.
     VkPipeline GetLibrary(Key key, const VkGraphicsPipelineCreateInfo& part_ci,
                           VkPipelineCache pipeline_cache,
-                          const std::shared_ptr<const void>& shaders);
+                          const std::shared_ptr<const void>& shaders, u64 trace_key);
 
     /// Returns the part if it is compiled already, else a null handle.
     VkPipeline FindLibrary(const Key& key);

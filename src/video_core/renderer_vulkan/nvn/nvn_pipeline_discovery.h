@@ -84,5 +84,7 @@ struct ReadSnapshot {
 [[nodiscard]] bool Save(const std::filesystem::path& path, u64 title, const BuildId& build,
                         std::span<const Inputs> inputs, Source source = Source::Observed,
                         std::span<const u8> checkpoint = {}, std::stop_token stop = {});
+[[nodiscard]] bool SaveFramed(const std::filesystem::path& path, u64 title, const BuildId& build,
+                              std::span<const std::vector<u8>> frames);
 
 } // namespace Vulkan::Nvn::Discovery

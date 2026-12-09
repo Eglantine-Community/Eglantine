@@ -432,6 +432,11 @@ void TimelineEvent(const char* event, u64 seq, std::string_view detail) {
     }
 }
 
+bool PipelineTraceEnabled() {
+    static const bool enabled = EnvFlag("EDEN_NX2_NVN_PIPELINE_TRACE");
+    return enabled;
+}
+
 bool FrameSelected(u64 present_index) {
     const Config& config = Get();
     if (config.dump_frames.empty()) {

@@ -16,6 +16,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bindless.h"
+#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_material_spirv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 #include "video_core/vulkan_common/device_address_bindings.h"
@@ -197,10 +198,9 @@ bool PipelineCache::Impl::CanUsePush(u32 descriptor_count) const {
 std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObjects(
     const VC::DescriptorLayout& descriptors, bool is_compute, VkShaderStageFlags push_stages) {
     boost::container::small_vector<VkDescriptorSetLayoutBinding, 32> bindings;
-    boost::container::small_vector<VkDescriptorUpdateTemplateEntry, 32> template_entries;
     u32 total = 0;
-    u32 slot_offset = 0;
     bool can_template = !descriptors.bindings.empty();
+    DescriptorTemplateLayout descriptor_scratch;
     for (const VC::DescriptorBinding& binding : descriptors.bindings) {
         const VkDescriptorType type = static_cast<VkDescriptorType>(binding.kind);
         bindings.push_back({
@@ -211,24 +211,10 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
             .pImmutableSamplers = nullptr,
         });
         total += std::max<u32>(binding.count, 1);
-        const bool supported_template_kind =
-            binding.count >= 1 && (type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
-                                   type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
-                                   type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
-                                   type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
-                                   type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER);
-        if (!supported_template_kind) {
-            can_template = false;
-        } else {
-            template_entries.push_back({
-                .dstBinding = binding.binding,
-                .dstArrayElement = 0,
-                .descriptorCount = binding.count,
-                .descriptorType = type,
-                .offset = static_cast<size_t>(slot_offset) * sizeof(DescriptorTemplateEntry),
-                .stride = sizeof(DescriptorTemplateEntry),
-            });
-            slot_offset += binding.count;
+        const auto section = DescriptorTemplateLayout::SectionOf(type);
+        can_template &= binding.count != 0 && section != DescriptorTemplateLayout::Count;
+        if (section != DescriptorTemplateLayout::Count) {
+            descriptor_scratch.counts[section] += binding.count;
         }
     }
     const bool push_descriptors = !bindings.empty() && CanUsePush(total);
@@ -250,9 +236,10 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
                            can_template ? 1u : 0u,
                            static_cast<u32>(push_stages), push_constant_size,
                            static_cast<u32>(bindings.size())});
-    for (const VkDescriptorSetLayoutBinding& entry : bindings) {
+    for (size_t i = 0; i < bindings.size(); ++i) {
+        const auto& entry = bindings[i];
         key.insert(key.end(), {entry.binding, static_cast<u32>(entry.descriptorType),
-                               entry.descriptorCount, static_cast<u32>(entry.stageFlags)});
+                               descriptors.bindings[i].count, static_cast<u32>(entry.stageFlags)});
     }
     const auto find_layout = [&]() -> std::shared_ptr<const SharedPipelineLayout> {
         std::scoped_lock lock{layout_cache_mutex};
@@ -275,6 +262,7 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
     }
 
     auto out = std::make_shared<SharedPipelineLayout>();
+    out->descriptor_scratch = descriptor_scratch;
     out->push_descriptors = push_descriptors;
     out->push_constant_size = push_constant_size;
     if (!bindings.empty()) {
@@ -332,7 +320,12 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
         .pushConstantRangeCount = range.size != 0 ? 1u : 0u,
         .pPushConstantRanges = range.size != 0 ? &range : nullptr,
     });
-    if (can_template && !template_entries.empty()) {
+    if (can_template) {
+        boost::container::small_vector<VkDescriptorUpdateTemplateEntry, 32> template_entries;
+        auto offsets = descriptor_scratch.Offsets();
+        for (const auto& binding : bindings) {
+            template_entries.push_back(DescriptorTemplateLayout::Entry(binding, offsets));
+        }
         out->update_template = device.GetLogical().CreateDescriptorUpdateTemplate({
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO,
             .pNext = nullptr,
@@ -348,12 +341,38 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
             .pipelineLayout = *out->layout,
             .set = 0,
         });
-        out->template_entry_count = slot_offset;
     }
     std::scoped_lock lock{layout_cache_mutex};
     ++stat_pipeline_layouts_created;
     layout_cache.emplace(std::move(key), out);
     return out;
+}
+
+void PipelineBase::SetDescriptors(VC::DescriptorLayout layout) {
+    const auto recorded_handle = [](VC::HandleSource source) {
+        return source == VC::HandleSource::None || source == VC::HandleSource::Combined ||
+               source == VC::HandleSource::SeparateTexture ||
+               source == VC::HandleSource::SeparateSampler;
+    };
+    pass_resource_layout =
+        !layout.uses_bindless_table && !layout.uses_raw_global_memory &&
+        !layout.stores_raw_global_memory && layout.AllSupported() &&
+        std::ranges::all_of(layout.bindings, [&](const VC::DescriptorBinding& binding) {
+            switch (binding.kind) {
+            case VC::DescriptorKind::UniformBuffer:
+                return true;
+            case VC::DescriptorKind::StorageBuffer:
+                return !binding.is_written &&
+                       binding.storage_source == VC::StorageSource::DriverTable;
+            case VC::DescriptorKind::CombinedImageSampler:
+                return recorded_handle(binding.texture.source) &&
+                       recorded_handle(binding.sampler.source);
+            default:
+                return false;
+            }
+        });
+    descriptor_writes = std::ranges::any_of(layout.bindings, &VC::DescriptorBinding::is_written);
+    descriptors = std::move(layout);
 }
 
 VC::DescriptorLayout PipelineCache::Impl::MergeLayouts(
@@ -507,7 +526,10 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsPipeline* material_stock) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
-        if (device.FaultDiagnosticsEnabled()) {
+        u64 trace_key = 0;
+        const bool trace = Debug::PipelineTraceEnabled();
+        const bool fault_diagnostics = device.FaultDiagnosticsEnabled();
+        if (trace || fault_diagnostics) {
             GraphicsKey key;
             key.state = state;
             key.targets = targets;
@@ -516,8 +538,15 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                     key.hashes[i] = stages[i]->record->program_hash;
                 }
             }
-            key.Finalize();
-            pipeline->fault_key = key.hash;
+            if (fault_diagnostics) {
+                key.Finalize();
+                pipeline->fault_key = key.hash;
+            }
+            if (trace) {
+                key.try_switch_hash = TrySwitchesHash();
+                key.Finalize();
+                trace_key = key.hash;
+            }
         }
         pipeline->render_pass = GetRenderPass(targets);
 
@@ -536,7 +565,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             mesh ? VkShaderStageFlags{VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT |
                                       VK_SHADER_STAGE_FRAGMENT_BIT}
                  : VkShaderStageFlags{VK_SHADER_STAGE_ALL_GRAPHICS};
-        pipeline->descriptors = MergeLayouts(ordered);
+        pipeline->SetDescriptors(MergeLayouts(ordered));
         const std::shared_ptr<const SharedPipelineLayout> layout =
             CreateLayoutObjects(pipeline->descriptors, false, push_stages);
         if (gpl_set) {
@@ -665,17 +694,19 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             NoteIssue(issue);
         }
         if (gpl_set && warmed_parts != nullptr) {
-            *warmed_parts = library_cache->WarmParts(description.ci, *vk_cache, gpl_set);
+            *warmed_parts = library_cache->WarmParts(description.ci, *vk_cache, gpl_set,
+                                                    trace_key);
             return {};
         }
         if (gpl_set) {
             try {
-                pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, true);
+                pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, true,
+                                                         nullptr, trace_key);
                 if (pipeline->pipeline) {
                     ++stat_gpl_cached_links;
                 } else {
                     pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set,
-                                                             false, part_workers.get());
+                                                             false, part_workers.get(), trace_key);
                 }
             } catch (const vk::Exception& e) {
                 // A part or the link failed: compiled whole below.
@@ -705,7 +736,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->update_template =
             layout->update_template ? *layout->update_template : VK_NULL_HANDLE;
         pipeline->push_descriptors = layout->push_descriptors;
-        pipeline->template_entry_count = layout->template_entry_count;
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = push_stages;
         FillStages(*pipeline, ordered);
@@ -858,7 +888,7 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
     try {
         auto pipeline = std::make_shared<ComputePipeline>();
         const std::array<const StageArtifact*, 1> single{&stage};
-        pipeline->descriptors = MergeLayouts(single);
+        pipeline->SetDescriptors(MergeLayouts(single));
         const std::shared_ptr<const SharedPipelineLayout> layout =
             CreateLayoutObjects(pipeline->descriptors, true, VK_SHADER_STAGE_COMPUTE_BIT);
         const Disk::ShaderRecord& record = *stage.record;
@@ -907,7 +937,6 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
         pipeline->update_template =
             layout->update_template ? *layout->update_template : VK_NULL_HANDLE;
         pipeline->push_descriptors = layout->push_descriptors;
-        pipeline->template_entry_count = layout->template_entry_count;
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = VK_SHADER_STAGE_COMPUTE_BIT;
         pipeline->compute_layout = compute_layout;

@@ -31,6 +31,7 @@ constexpr std::array MetricNames{
     "texture_stock_scan", "texture_writer_scan", "texture_writer_eligible", "mirror_collect",
     "mirror_dirty_runs",  "mirror_demand_runs", "mirror_unused_rearms",
     "mirror_prefetch_groups", "mirror_prefetch_owners", "mirror_prefetch_skipped",
+    "mirror_prefetch_collect", "mirror_prefetch_record",
 };
 static_assert(MetricNames.size() == static_cast<size_t>(Metric::Count));
 

@@ -38,6 +38,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
+#include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
 #include "video_core/shader_log.h"
@@ -206,9 +207,12 @@ struct PendingKey {
 
     enum class PrefetchPhase : u8 { None, Queued, Running, TakenByDemand };
     std::atomic<PrefetchPhase> prefetch{PrefetchPhase::None};
+    bool table_only{};
     std::mutex mutex;
     std::condition_variable cv;
     std::atomic<int> outstanding{0};
+    /// Table-only jobs publish the queried values before entering the Vulkan driver.
+    std::optional<std::vector<TextureQuery>> translated_queries;
     /// Runtime matching for the single active portable background recipe. Immutable once published.
     std::unique_ptr<const std::vector<TextureQuery>> observed_queries;
     /// Native startup recipes for this key, guarded by pipeline_mutex.
@@ -340,7 +344,8 @@ struct PipelineCache::Impl {
                                                   const std::function<void(u64)>& look_ahead = {},
                                                   std::optional<u64> prefetch_skip = {},
                                                   GraphicsIntent intent = GraphicsIntent::Draw,
-                                                  std::chrono::steady_clock::time_point deadline = {});
+                                                  std::chrono::steady_clock::time_point deadline = {},
+                                                  bool table_only = false);
     std::shared_ptr<ComputePipeline> GetCompute(const ComputeRequest& request, bool* not_ready,
                                                 const std::function<void(u64)>& look_ahead = {},
                                                 std::optional<u64> prefetch_skip = {});
@@ -391,6 +396,7 @@ struct PipelineCache::Impl {
     LoweredEntry GetLowered(const StageProgram& program, u32 nvn_stage);
     LoweredEntry FindLowered(u64 hash, u32 stage, bool promote);
     LoweredEntry LowerProgram(const StageProgram& program, u32 nvn_stage) const;
+    void RememberVertexKey(u64 hash, u32 stage, const LoweredEntry& entry);
     bool Translate(const TranslateInput& in, TranslateOutput& out);
     Shader::RuntimeInfo MakeRuntimeInfo(u32 nvn_stage, const Shader::IR::Program& program,
                                         const Shader::IR::Program* previous,
@@ -451,7 +457,7 @@ struct PipelineCache::Impl {
         std::array<u64, GRAPHICS_STAGE_COUNT> hashes{};
         TranslationState state{};
         u64 try_switch_hash{};
-        std::array<u32, 5> live_settings{}; ///< shader options live in whole pipeline reuse mode
+        std::array<u32, 6> live_settings{}; ///< shader options live in whole pipeline reuse mode
         u64 hash{};
         void Finalize() {
             u64 h =
@@ -544,7 +550,8 @@ struct PipelineCache::Impl {
     std::shared_ptr<GraphicsPipeline> CompileGraphics(const GraphicsRequest& request,
                                                       const GraphicsKey& key, bool had_variants,
                                                       bool speculative = false,
-                                                      const GraphicsFixedState* observed = nullptr);
+                                                      const GraphicsFixedState* observed = nullptr,
+                                                      PendingKey* table_prefetch = nullptr);
     bool SetGraphicsKeyState(GraphicsRequest& request, bool use_prepared_vertex_only);
     std::shared_ptr<ComputePipeline> CompileCompute(const ComputeRequest& request,
                                                     const ComputeKey& key, bool had_variants,
@@ -637,11 +644,12 @@ struct PipelineCache::Impl {
                          const TranslateOutput& translation);
     void ObserveCompute(const ComputeRequest& request, const TranslateOutput& translation);
     void PostDiscovery(Discovery::Inputs inputs);
-    struct DiscoveryPreload {
+    struct DiscoveryFilePreload {
         Discovery::ReadSnapshot snapshot;
         size_t startup_prefix{};
         size_t records{};
     };
+    using DiscoveryPreload = std::array<DiscoveryFilePreload, 2>;
     void LoadDiscovery(Disk::Contents& contents, bool can_record, std::stop_token stop,
                        DiscoveryPreload& observed, bool background = false);
     void PostBytes(std::vector<u8> bytes);
@@ -681,6 +689,7 @@ struct PipelineCache::Impl {
         const DiskShaders& shaders, CoursePipeline* selected = nullptr,
         bool persist_derived = false, bool background = false);
     void WaitPending(const std::shared_ptr<PendingKey>& pending);
+    bool TablePrefetchMatches(PendingKey& pending, const TextureOracle& oracle);
     /// Resolve startup work for this exact texture variant and consume its pending group.
     bool LoadMatchingSavedRecipe(std::shared_ptr<PendingKey>& pending, const TextureOracle& oracle);
     /// Blocks while the loader is still registering the cached pipelines as pending (false
@@ -705,10 +714,16 @@ struct PipelineCache::Impl {
     VideoCommon::NativeTensorLowering tensor_lowering{VideoCommon::NativeTensorLowering::None};
     Shader::HostTranslateInfo host_info;
     Disk::Header disk_header;
-    Disk::Appender discovery_appender;
-    std::unordered_set<Disk::ContentId, Disk::ContentIdHash> discovery_written;
-    size_t discovery_file_bytes{};
+    Discovery::RotatingWriter discovery_primary;
+    Discovery::RotatingWriter discovery_appender{512, 12 * 1024 * 1024, 128};
+    bool discovery_primary_ready{};
+    bool discovery_overflow_ready{};
+    std::mutex discovery_file_mutex;
     std::atomic<size_t> discovery_queued_bytes{};
+    std::atomic<u64> discovery_queue_dropped{};
+    u64 discovery_write_dropped{};
+    u64 discovery_retry_failures{};
+    Discovery::RetryQueue discovery_retry;
     std::atomic<bool> discovery_recording{};
     std::filesystem::path disk_path;
     std::filesystem::path vk_cache_path;
@@ -748,6 +763,10 @@ struct PipelineCache::Impl {
 
     mutable std::mutex lowered_mutex;
     std::array<std::unordered_map<u64, LoweredEntry>, STAGE_COUNT> lowered;
+    /// Successful vertex analysis survives eviction of the heavier prepared program.
+    /// Protected by lowered_mutex. A missing entry asks the normal lowering path.
+    std::unordered_map<u64, u32> vertex_key_masks;
+    static constexpr size_t MAX_VERTEX_KEY_MASKS = 8192;
     using PreparedStageKey = std::pair<u64, u32>;
     struct PreparedStage {
         PreparedStageKey key;

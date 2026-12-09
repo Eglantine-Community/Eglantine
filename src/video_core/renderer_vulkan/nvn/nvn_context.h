@@ -186,6 +186,8 @@ struct ContextOptions {
     std::optional<u64> storage_trim_age_presents{};
     /// The trim of before the age and device budget rules. Unset: EDEN_NX2_NVN_TRIM_LEGACY.
     std::optional<bool> storage_trim_legacy{};
+    /// Tests exercise scaled-image trimming without exhausting the host device budget.
+    bool test_reclaim_idle_scaled_twins{};
     /// Device-local allocations require device-local memory (MemoryAllocator::TrackSpills).
     /// Unset: EDEN_NX2_TRY_VMA_DEVICE_STRICT.
     std::optional<bool> vma_device_strict{};
@@ -203,6 +205,7 @@ struct ContextOptions {
     std::optional<bool> pass_resource_reuse{};
     /// Test override for parallel secondary encoding of prepared sealed lists.
     std::optional<bool> sealed_transfer_work{};
+    bool table_only_pipeline_lookahead{};
 };
 
 /// Counters for things the replay cannot do (yet) or had to work around. All monotonic.
@@ -259,7 +262,7 @@ struct ContextStats {
     u64 storages_evicted{};
     u64 storages_superseded_evicted{}; ///< ... of which GPU-written ones a later GPU write replaced
     u64 storages_aged_evicted{};       ///< ... of which idle render targets past the age limit
-    u64 storages_pressure_evicted{};   ///< ... of which ones under the budget, for the device budget
+    u64 storages_pressure_evicted{};   ///< ... of which occurred during a device-pressure trim
     u64 storage_cache_bytes{};         ///< image bytes the storage cache holds now (estimate)
     u64 alias_transfers{};
     u64 alias_byte_transfers{}; ///< alias transfers made through the pool's bytes (nvn_alias_gpu.h)

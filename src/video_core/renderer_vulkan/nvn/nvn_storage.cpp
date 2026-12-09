@@ -33,6 +33,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
+#include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/textures/decoders.h"
 
@@ -919,6 +920,11 @@ bool Context::Impl::EnsureImage(Storage& s) {
     NoteBindlessStorageChanged(s);
     s.last_used_present = stats.presents.load(std::memory_order_relaxed);
     stats.storages_created.fetch_add(1, std::memory_order_relaxed);
+    if (s.image_demoted) {
+        auto& restores = s.scale_owner ? stats.rescale_twins_restored : stats.storages_restored;
+        restores.fetch_add(1, std::memory_order_relaxed);
+        s.image_demoted = false;
+    }
     if (!s.sparse && s.image && s.image.IsUnbacked()) {
         s.vram_bytes = 0;
     }
@@ -1853,15 +1859,98 @@ bool Context::Impl::StorageSuperseded(const Storage& s) const {
     return RangesCover(covers, begin, end);
 }
 
+namespace {
+
+constexpr u64 SCALED_TWIN_KEEP_PRESENTS = 60;
+
+bool CanReclaimScaledTwin(const Storage& native, u64 present, u64 completed) {
+    const auto& twin = native.scaled;
+    if (!twin || !twin->image || !native.image || !native.contents_valid || native.force_upload ||
+        native.origin == StorageOrigin::None || native.last_used_seq > completed ||
+        native.touched_seq > completed ||
+        native.scale_state != Rescale::State::Native || twin->sparse ||
+        twin->bindless_active_count != 0 || twin->last_used_seq > completed ||
+        twin->touched_seq > completed) {
+        return false;
+    }
+    const u64 last = (std::max)(native.last_used_present, twin->last_used_present);
+    return present >= last && present - last >= SCALED_TWIN_KEEP_PRESENTS;
+}
+
+} // namespace
+
+void Context::Impl::ReleaseStorageImage(Storage& s, u64 retire_seq) {
+    const u64 fb_epoch = draw_resources ? draw_resources->framebuffer_views_epoch : 0;
+    std::vector<vk::ImageView> views;
+    if (draw_resources) {
+        views = draw_resources->TakeStorageViews(s);
+    }
+    if (draw_resources && draw_resources->framebuffer_views_epoch != fb_epoch) {
+        auto old_image = std::make_shared<vk::Image>(std::move(s.image));
+        auto old_views = std::make_shared<std::vector<vk::ImageView>>(std::move(views));
+        const u64 after_seq = retire_seq != 0 ? retire_seq : s.last_used_seq;
+        retired.push_back({after_seq, [old_image, old_views]() mutable {
+                               old_views->clear();
+                               *old_image = vk::Image{};
+                           }});
+    } else {
+        views.clear();
+    }
+    s.image = vk::Image{};
+    s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    ++s.image_gen;
+    s.image_demoted = true;
+    NoteBindlessStorageChanged(s);
+}
+
+u64 Context::Impl::ReclaimIdleScaledTwins(u64 present, u64 retire_seq, u64 target_bytes) {
+    const u64 done = completed_seq.load(std::memory_order_acquire);
+    std::vector<Storage*> candidates;
+    for (const auto& [key, storage] : storage_cache) {
+        if (CanReclaimScaledTwin(*storage, present, done)) {
+            candidates.push_back(storage.get());
+        }
+    }
+    std::ranges::sort(candidates, [](const Storage* a, const Storage* b) {
+        const u64 last_a = (std::max)(a->last_used_present, a->scaled->last_used_present);
+        const u64 last_b = (std::max)(b->last_used_present, b->scaled->last_used_present);
+        return last_a != last_b ? last_a < last_b : a->scaled->vram_bytes > b->scaled->vram_bytes;
+    });
+    u64 bytes = 0;
+    for (Storage* native : candidates) {
+        if (bytes >= target_bytes) {
+            break;
+        }
+        Storage& twin = *native->scaled;
+        const u64 size = twin.image.GetMemoryBlock().size;
+        if (size == 0) {
+            continue;
+        }
+        // Keep the wrapper: existing texture views point at it. The native image has the
+        // current contents, and PrepareScaledTarget rebuilds the twin on its next use.
+        ReleaseStorageImage(twin, retire_seq);
+        bytes += size;
+        stats.rescale_twins_reclaimed.fetch_add(1, std::memory_order_relaxed);
+    }
+    stats.rescale_twin_bytes_reclaimed.fetch_add(bytes, std::memory_order_relaxed);
+    return bytes;
+}
+
 void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     // A pass walks the whole cache: it runs when the cache has grown since the last one or after
     // a few presents, not at every storage created.
     constexpr u64 PASS_INTERVAL_PRESENTS = 120;
     constexpr u64 HARD_PRESSURE_INTERVAL_PRESENTS = 2;
+    constexpr u64 SOFT_PRESSURE_INTERVAL_PRESENTS = 4;
+    constexpr u64 ALLOCATION_PRESSURE_CREDIT_COOLDOWN = 120;
     // Superseded-storage tests per pass (each scans the storages over the tested one's bytes).
     constexpr size_t MAX_SUPERSEDED_TESTS = 1024;
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    if (at_present && options.test_reclaim_idle_scaled_twins) {
+        ReclaimIdleScaledTwins(presents, retire_seq, ~u64{0});
+    }
     const bool over_budget = storage_cache_bytes > storage_cache_budget;
+    std::optional<Device::DeviceMemoryPressure> memory;
     if (trim_legacy) {
         if (at_present || !over_budget ||
             (storage_cache_bytes < trim_floor_bytes && presents < trim_next_present)) {
@@ -1873,18 +1962,28 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         // device-local allocations over the budget (EDEN_NX2_TRY_VMA_DEVICE_STRICT) bring it
         // forward: the driver pages until the cache sheds what it can rebuild.
         const u64 strict_over_budget = spills.over_budget_count.load(std::memory_order_relaxed);
+        const u32 allocator_pressure = allocator->MemoryPressureEvents();
+        const bool allocation_pressure = allocator_pressure != trim_seen_allocator_pressure;
+        const bool allocator_pressure_due = allocation_pressure &&
+                                            presents >= trim_allocator_next_present;
+        if (allocation_pressure) {
+            trim_slack_credit_resume_present = presents + ALLOCATION_PRESSURE_CREDIT_COOLDOWN;
+        }
+        if (allocator_pressure_due) {
+            trim_seen_allocator_pressure = allocator_pressure;
+            trim_allocator_next_present = presents + SOFT_PRESSURE_INTERVAL_PRESENTS;
+        }
         bool hard_pressure_due = false;
         if (presents >= trim_hard_next_present) {
-            const u64 budget = device.GetDeviceMemoryBudget();
-            if (budget != 0 &&
-                device.GetDeviceMemoryUsage() + device.GetDeviceMemorySlack() > budget) {
+            memory = device.GetDeviceMemoryPressure(vma);
+            if (memory->budget != 0 && memory->occupied > memory->budget) {
                 hard_pressure_due = true;
             } else {
                 trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
             }
         }
         if (presents < trim_next_present && strict_over_budget == trim_seen_over_budget &&
-            !hard_pressure_due) {
+            !allocator_pressure_due && !hard_pressure_due) {
             return;
         }
         trim_seen_over_budget = strict_over_budget;
@@ -1892,47 +1991,51 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
                (storage_cache_bytes < trim_floor_bytes && presents < trim_next_present)) {
         return;
     }
-    // The device near its memory budget (85% soft threshold, 100% hard threshold via
-    // VK_EXT_memory_budget; the allocator's empty block space counts and the driver counts it too)
-    // sheds rebuildable storages before spills begin.
-    u64 device_budget = 0;
-    u64 device_used = 0;
+    // Hard pressure follows physical use. Soft pressure allows bounded reuse of this allocator's
+    // existing blocks, unless recent allocation failures show that the holes cannot be used.
     trim_device_excess = 0;
-    bool hard_pressure = false;
-    const auto refresh_pressure = [&](bool count_pass) {
-        if (trim_legacy || device_budget == 0) {
-            return;
-        }
-        device_used = device.GetDeviceMemoryUsage() + device.GetDeviceMemorySlack();
-        const u64 pressure_threshold = device_budget - (device_budget * 15) / 100;
-        hard_pressure = device_used > device_budget;
-        if (device_used > pressure_threshold) {
-            trim_device_excess = device_used - pressure_threshold;
-            if (count_pass && !(!at_present && !over_budget && !hard_pressure)) {
-                stats.storage_trim_pressure_passes.fetch_add(1, std::memory_order_relaxed);
-            }
-        } else {
-            trim_device_excess = 0;
-        }
+    const auto pressure = [&](const Device::DeviceMemoryPressure& snapshot) {
+        const u64 slack = presents >= trim_slack_credit_resume_present
+                              ? snapshot.replay_allocator_slack
+                              : 0;
+        return MeasureStoragePressure(snapshot.budget, snapshot.occupied, slack);
     };
+    StoragePressure current_pressure{};
     if (!trim_legacy) {
-        device_budget = device.GetDeviceMemoryBudget();
-        refresh_pressure(true);
+        if (!memory) {
+            memory = device.GetDeviceMemoryPressure(vma);
+        }
+        current_pressure = pressure(*memory);
     }
-    if (!at_present && !over_budget && !hard_pressure) {
+    trim_device_excess = current_pressure.excess;
+    if (!at_present && !over_budget && !current_pressure.hard) {
         return;
     }
-    if (trim_device_excess != 0) {
+    if (current_pressure.excess != 0) {
+        stats.storage_trim_pressure_passes.fetch_add(1, std::memory_order_relaxed);
         RetireCompleted();
         if (image_recycle_count != 0) {
             ClearRecycledImages();
         }
-        refresh_pressure(false);
+        memory = device.GetDeviceMemoryPressure(vma);
+        current_pressure = pressure(*memory);
+        trim_device_excess = current_pressure.excess;
     }
+    if (current_pressure.hard && at_present && RescaleFactor().Active() &&
+        presents >= trim_scaled_next_present) {
+        trim_scaled_next_present = presents + 30;
+        if (ReclaimIdleScaledTwins(presents, retire_seq, memory->occupied - memory->budget) != 0) {
+            memory = device.GetDeviceMemoryPressure(vma);
+            current_pressure = pressure(*memory);
+            trim_device_excess = current_pressure.excess;
+        }
+    }
+    const bool hard_pressure = current_pressure.hard;
+    const u64 device_budget = memory ? memory->budget : 0;
+    const u64 device_used = memory ? memory->occupied : 0;
     const bool emergency_pressure =
         hard_pressure && device_budget != 0 && device_used > device_budget + device_budget / 4;
     constexpr size_t MAX_SOFT_PRESSURE_OPS_PER_PASS = 48;
-    constexpr u64 SOFT_PRESSURE_INTERVAL_PRESENTS = 4;
     const bool soft_pressure_capped = trim_device_excess != 0 && !hard_pressure;
     size_t pressure_ops = 0;
     const u64 budget_target = storage_cache_budget / 10 * 9;
@@ -1963,20 +2066,22 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     };
     std::vector<Candidate> gpu_written;
     std::vector<Candidate> from_guest;
-    for (const auto& [key, storage] : storage_cache) {
-        // Only the cache holds it: no texture and no submission in flight uses it.
-        if (storage.use_count() != 1 || !storage->image || storage->sparse) {
-            continue;
-        }
-        const bool gpu = storage->origin == StorageOrigin::Gpu;
-        if (!trim_for_budget &&
-            (!trim_for_age || !aged(*storage) || (!gpu && (storage->usage & TARGET_USAGE) == 0))) {
-            continue;
-        }
-        if (gpu) {
-            gpu_written.push_back({storage->last_used_seq, key});
-        } else {
-            from_guest.push_back({storage->last_used_seq, key});
+    if (trim_for_budget || trim_for_age) {
+        stats.storage_trim_passes.fetch_add(1, std::memory_order_relaxed);
+        for (const auto& [key, storage] : storage_cache) {
+            // Only the cache holds it: no texture and no submission in flight uses it.
+            if (storage.use_count() != 1 || !storage->image || storage->sparse) {
+                continue;
+            }
+            const bool gpu = storage->origin == StorageOrigin::Gpu;
+            if (!trim_for_budget && (!aged(*storage) || (!gpu && (storage->usage & TARGET_USAGE) == 0))) {
+                continue;
+            }
+            if (gpu) {
+                gpu_written.push_back({storage->last_used_seq, key});
+            } else {
+                from_guest.push_back({storage->last_used_seq, key});
+            }
         }
     }
     const auto by_age = [](const Candidate& a, const Candidate& b) { return a.last_used < b.last_used; };
@@ -1987,7 +2092,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
             return;
         }
         Storage& storage = *it->second;
-        if (reason != Reason::Aged && storage_cache_bytes <= budget_target) {
+        if (reason != Reason::Aged && trim_device_excess != 0) {
             stats.storages_pressure_evicted.fetch_add(1, std::memory_order_relaxed);
         }
         storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
@@ -2104,40 +2209,18 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
             }
         }
         const auto demote_storage = [&](Storage& s, bool is_superseded) {
-            const u64 fb_epoch_before =
-                draw_resources ? draw_resources->framebuffer_views_epoch : 0;
-            std::vector<vk::ImageView> views = draw_resources
-                                                   ? draw_resources->TakeStorageViews(s)
-                                                   : std::vector<vk::ImageView>{};
-            const bool had_fb_view =
-                draw_resources && draw_resources->framebuffer_views_epoch != fb_epoch_before;
-            if (had_fb_view) {
-                auto old_image = std::make_shared<vk::Image>(std::move(s.image));
-                auto old_views = std::make_shared<std::vector<vk::ImageView>>(std::move(views));
-                const u64 after_seq = retire_seq != 0 ? retire_seq : s.last_used_seq;
-                retired.push_back({after_seq, [old_image, old_views]() mutable {
-                                       old_views->clear();
-                                       *old_image = vk::Image{};
-                                   }});
-            } else {
-                // GPU already completed every submission touching `s` and no framebuffer holds it:
-                // drop views before the image right now to release device memory immediately.
-                views.clear();
-            }
-            s.image = vk::Image{};
-            s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             s.contents_valid = false;
             s.origin = StorageOrigin::None;
-            ++s.image_gen;
-            NoteBindlessStorageChanged(s);
+            ReleaseStorageImage(s, retire_seq);
             if (is_superseded) {
                 stats.storages_superseded_evicted.fetch_add(1, std::memory_order_relaxed);
             }
-            if (trim_device_excess != 0 || storage_cache_bytes <= budget_target) {
+            if (trim_device_excess != 0) {
                 stats.storages_pressure_evicted.fetch_add(1, std::memory_order_relaxed);
             }
             storage_cache_bytes -= (std::min)(storage_cache_bytes, s.vram_bytes);
             stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
+            stats.storages_demoted.fetch_add(1, std::memory_order_relaxed);
             ++pressure_ops;
             ++demote_ops;
         };
@@ -2272,11 +2355,46 @@ void Context::Impl::LogStorageCensus() {
         u64 count{};
         u64 bytes{};
     };
+    struct TwinAllocations {
+        Kind recent;
+        Kind idle;
+        Kind reclaimable;
+        u64 dedicated_bytes{};
+        u64 in_flight_bytes{};
+    };
+    std::array<TwinAllocations, 3> native_scaled_both;
+    std::unordered_set<const Storage*> seen_twins;
+    const u64 present = stats.presents.load(std::memory_order_relaxed);
+    const u64 completed = completed_seq.load(std::memory_order_acquire);
+    const auto measure_twin = [&](const Storage& native) {
+        const auto& twin = native.scaled;
+        if (!twin || !twin->image || !seen_twins.insert(twin.get()).second) {
+            return;
+        }
+        const auto allocation = twin->image.GetMemoryBlock();
+        auto& state = native_scaled_both[static_cast<size_t>(native.scale_state)];
+        const u64 last = (std::max)(native.last_used_present, twin->last_used_present);
+        const bool idle = present >= last && present - last >= SCALED_TWIN_KEEP_PRESENTS;
+        Kind& age = idle ? state.idle : state.recent;
+        ++age.count;
+        age.bytes += allocation.size;
+        if (allocation.block == 0) {
+            state.dedicated_bytes += allocation.size;
+        }
+        if (twin->touched_seq > completed || twin->last_used_seq > completed) {
+            state.in_flight_bytes += allocation.size;
+        }
+        if (CanReclaimScaledTwin(native, present, completed)) {
+            ++state.reclaimable.count;
+            state.reclaimable.bytes += allocation.size;
+        }
+    };
     Kind sparse, targets, depth, astc, other, gpu_written;
     std::array<Kind, ASTC_STANDIN_COUNT> astc_bc{}; // by AstcStandin
     u64 sparse_bound = 0;
     std::vector<const Storage*> largest;
     const auto add = [&](const Storage& s) {
+        measure_twin(s);
         if (!s.image || !seen.insert(&s).second) {
             return;
         }
@@ -2313,6 +2431,21 @@ void Context::Impl::LogStorageCensus() {
     std::partial_sort(largest.begin(), largest.begin() + top, largest.end(),
                       [](const Storage* a, const Storage* b) { return a->vram_bytes > b->vram_bytes; });
     const auto mib = [](u64 bytes) { return bytes >> 20; };
+    if (!seen_twins.empty()) {
+        constexpr std::array Authority{"native", "scaled", "both"};
+        for (size_t i = 0; i < Authority.size(); ++i) {
+            const auto& state = native_scaled_both[i];
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] scaled allocation census present={} current={} recent_bytes={} recent={} "
+                     "idle_bytes={} idle={} reclaimable_bytes={} reclaimable={} dedicated_bytes={} "
+                     "in_flight_bytes={} dropped_bytes={} restored={}",
+                     present, Authority[i], state.recent.bytes, state.recent.count,
+                     state.idle.bytes, state.idle.count, state.reclaimable.bytes,
+                     state.reclaimable.count, state.dedicated_bytes, state.in_flight_bytes,
+                     stats.rescale_twin_bytes_reclaimed.load(std::memory_order_relaxed),
+                     stats.rescale_twins_restored.load(std::memory_order_relaxed));
+        }
+    }
     // The BC stand-ins by format ("as BC3 <MiB> (<n>)", one entry per format held), else what
     // new ones become.
     std::string as_bc;

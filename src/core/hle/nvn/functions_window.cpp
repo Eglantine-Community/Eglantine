@@ -776,7 +776,7 @@ void nvnQueuePresentTexture(Call& c) {
         Common::FrameStats::AddStall(
             Common::FrameStats::Cause::GuestPace,
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(paced - entered).count()));
-        Common::FrameStats::OnPresent(entered);
+        Common::FrameStats::OnPresent(entered, present_seq);
         if (const u64 pilot_context = c.runtime.ReplayPilotContext(); pilot_context != 0) {
             Common::ReplayPilot::OnPresent(pilot_context, entered);
         }

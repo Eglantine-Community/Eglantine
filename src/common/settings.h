@@ -33,23 +33,26 @@ const char* TranslateCategory(Settings::Category category);
 struct ResolutionScalingInfo {
     u32 up_scale{1};
     u32 down_shift{0};
+    u32 down_divisor{1};
     f32 up_factor{1.0f};
     f32 down_factor{1.0f};
     bool active{};
     bool downscale{};
+    bool preserve_guest_dimensions{};
 
     s32 ScaleUp(s32 value) const {
         if (value == 0) {
             return 0;
         }
-        return (std::max)((value * static_cast<s32>(up_scale)) >> static_cast<s32>(down_shift), 1);
+        return (std::max)(((value * static_cast<s32>(up_scale)) >> static_cast<s32>(down_shift)) /
+                              static_cast<s32>(down_divisor), 1);
     }
 
     u32 ScaleUp(u32 value) const {
         if (value == 0U) {
             return 0U;
         }
-        return (std::max)((value * up_scale) >> down_shift, 1U);
+        return (std::max)(((value * up_scale) >> down_shift) / down_divisor, 1U);
     }
 };
 
@@ -409,6 +412,9 @@ struct Values {
     ResolutionScalingInfo resolution_info{};
     SwitchableSetting<ResolutionSetup> resolution_setup{linkage, ResolutionSetup::Res1X,
                                                         "resolution_setup", Category::Renderer};
+    SwitchableSetting<Nx2RenderTarget> nx2_render_target{linkage, Nx2RenderTarget::Legacy,
+                                                         "nx2_render_target", Category::Renderer,
+                                                         Specialization::Default, true, true};
 
     SwitchableSetting<VSyncMode, true> vsync_mode{linkage,
                                                   VSyncMode::Fifo,
@@ -1247,6 +1253,8 @@ std::string GetTimeZoneString(TimeZone time_zone);
 void LogSettings();
 
 void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info);
+void TranslateNx2ResolutionInfo(Nx2RenderTarget target, bool docked, ResolutionScalingInfo& info);
+std::optional<Nx2RenderTarget> MatchingNx2RenderTarget(ResolutionSetup setup, bool docked);
 void UpdateRescalingInfo();
 
 // Restore the global state of all applicable settings in the Values struct

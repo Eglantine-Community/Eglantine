@@ -29,9 +29,9 @@ PresentTimingCapture::PresentTimingCapture(const std::filesystem::path& path)
     const auto after = Clock::now();
     const auto steady = before + (after - before) / 2;
     file << "event,steady_ns,unix_ns,sequence,kind,interval_ns,real_interval_ns,dropped_total,"
-            "over_50_total,real_over_50_total\n";
+            "over_50_total,real_over_50_total,nvn_seq\n";
     file << "start," << ToNs(steady.time_since_epoch()) << ',' << ToNs(wall.time_since_epoch())
-         << ",0,,,,0,0,0\n";
+         << ",0,,,,0,0,0,\n";
     file.flush();
     if (file) {
         writer = std::jthread([this](std::stop_token stop) { WriteLoop(stop); });
@@ -46,7 +46,7 @@ bool PresentTimingCapture::IsOpen() const noexcept {
     return writer.joinable();
 }
 
-void PresentTimingCapture::Record(Clock::time_point time, bool generated) noexcept {
+void PresentTimingCapture::Record(Clock::time_point time, bool generated, u64 nvn_seq) noexcept {
     const s64 interval = sequence == 0 ? -1 : ToNs(time - last);
     s64 real_interval = -1;
     if (!generated) {
@@ -66,7 +66,8 @@ void PresentTimingCapture::Record(Clock::time_point time, bool generated) noexce
     }
     samples[write % CAPACITY] = {
         ToNs(time.time_since_epoch()), interval, real_interval, sequence,
-        dropped.load(std::memory_order_relaxed), over_50, real_over_50, generated,
+        dropped.load(std::memory_order_relaxed), over_50, real_over_50,
+        generated ? 0 : nvn_seq, generated,
     };
     write_index.store(write + 1, std::memory_order_release);
 }
@@ -86,7 +87,11 @@ void PresentTimingCapture::Drain() {
         if (sample.real_interval_ns >= 0) {
             file << sample.real_interval_ns;
         }
-        file << ',' << sample.dropped << ',' << sample.over_50 << ',' << sample.real_over_50 << '\n';
+        file << ',' << sample.dropped << ',' << sample.over_50 << ',' << sample.real_over_50 << ',';
+        if (sample.nvn_seq != 0) {
+            file << sample.nvn_seq;
+        }
+        file << '\n';
     }
 }
 
@@ -104,7 +109,7 @@ void PresentTimingCapture::WriteLoop(std::stop_token stop) {
         }
         const u64 drops = dropped.load(std::memory_order_relaxed);
         if (drops != reported_drops) {
-            file << "dropped,,,,,,," << drops << ",,\n";
+            file << "dropped,,,,,,," << drops << ",,,\n";
         }
         if (pending || drops != reported_drops) {
             file.flush();
@@ -120,7 +125,7 @@ PresentTimingCapture::Status PresentTimingCapture::Finish() {
         writer.request_stop();
         writer.join();
         file << "end,,," << sequence << ",,,," << lost << ',' << over_50 << ',' << real_over_50
-             << '\n';
+             << ",\n";
         file.close();
     }
     return {sequence, lost, over_50, real_over_50, !file};
