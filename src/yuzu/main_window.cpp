@@ -3279,9 +3279,17 @@ bool MainWindow::SyncCloudTitles(Core::Cloud::Host& host, const std::string& sou
         target.closing = closing;
         target.prompt = MakeCloudConflictPrompt(this);
 
+        const auto title_start = std::chrono::steady_clock::now();
         Core::Cloud::SyncResult result{};
         const Core::Cloud::Status synced =
             Core::Cloud::RunSync(target, CloudConfigPath() / "conflicts" / source_id, result);
+        const auto title_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - title_start)
+                                  .count();
+        if (synced) {
+            LOG_INFO(Frontend, "cloud: {} {} in {} ms", Core::Cloud::FormatTitleId(title),
+                     result.message, title_ms);
+        }
         if (!synced) {
             ok = false;
             failures << QStringLiteral("%1: %2")
@@ -3341,6 +3349,14 @@ bool MainWindow::SyncCloudBeforeLaunch() {
     // A shared profile: take the baton, then pull the games this PC has synced before.
     if (const auto link = cloud.FindByAccount(uuid->RawString());
         link && Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
+        const auto started = std::chrono::steady_clock::now();
+        const auto elapsed_ms = [&started]() -> long long {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now() - started)
+                .count();
+        };
+        LOG_INFO(Frontend, "cloud: launch sync starting for \"{}\"", link->name);
+
         std::string error;
         Core::Cloud::OpenedHost opened;
         const Core::Cloud::Status connected =
@@ -3351,6 +3367,7 @@ bool MainWindow::SyncCloudBeforeLaunch() {
                                      .arg(QString::fromStdString(link->name))
                                      .arg(QString::fromStdString(connected.message)));
         } else {
+            LOG_INFO(Frontend, "cloud: connected to \"{}\" in {} ms", link->name, elapsed_ms());
             cloud_host = std::make_unique<Core::Cloud::OpenedHost>();
             cloud_host->host = std::move(opened.host);
             cloud_host->base = std::move(opened.base);
@@ -3367,6 +3384,11 @@ bool MainWindow::SyncCloudBeforeLaunch() {
                 *cloud_host->host, link->profile_id, cloud.Config().device_id, nickname);
             const Core::Cloud::Lock::Result taken =
                 cloud_lock->Acquire(std::chrono::seconds{2}, std::chrono::seconds{90});
+            LOG_INFO(Frontend, "cloud: shared profile lock {} after {} ms",
+                     taken.state == Core::Cloud::Lock::State::Granted ? "granted"
+                     : taken.state == Core::Cloud::Lock::State::Denied ? "denied"
+                                                                      : "failed",
+                     elapsed_ms());
 
             if (taken.state == Core::Cloud::Lock::State::Denied) {
                 const std::string holder = taken.holder.nickname.empty() ? taken.holder.device_id
@@ -3396,6 +3418,7 @@ bool MainWindow::SyncCloudBeforeLaunch() {
             const auto state_dir = CloudConfigPath() / "state" / link->profile_id;
             SyncCloudTitles(*cloud_host->host, link->profile_id, cloud.Config().device_id,
                             CloudTitlesWithState(state_dir), *uuid, false, failures);
+            LOG_INFO(Frontend, "cloud: launch sync finished in {} ms", elapsed_ms());
         }
     }
 

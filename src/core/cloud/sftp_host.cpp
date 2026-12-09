@@ -253,6 +253,9 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
         return nullptr;
     }
     libssh2_session_set_blocking(host->impl->session, 1);
+    // Blocking libssh2 retries socket reads forever, which would freeze the launcher when a
+    // connection dies mid-operation; give each blocking call a bounded wait instead.
+    libssh2_session_set_timeout(host->impl->session, 30'000L);
 
     if (libssh2_session_handshake(host->impl->session, static_cast<libssh2_socket_t>(socket)) != 0) {
         error = "SSH handshake failed";
