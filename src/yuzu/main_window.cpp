@@ -3393,18 +3393,19 @@ bool MainWindow::SyncCloudBeforeLaunch() {
                      elapsed_ms());
 
             if (taken.state == Core::Cloud::Lock::State::Denied) {
-                const std::string name = taken.holder.nickname.empty() ? taken.holder.device_id
-                                                                       : taken.holder.nickname;
-                QString holder = QString::fromStdString(name);
-                if (!taken.holder.device_name.empty() && taken.holder.device_name != name) {
-                    holder += QStringLiteral(" (%1)").arg(
-                        QString::fromStdString(taken.holder.device_name));
-                }
+                // The nickname is the shared account's name, the same on every device; only the
+                // machine name says who is actually playing.
+                const std::string name = !taken.holder.device_name.empty()
+                                             ? taken.holder.device_name
+                                             : taken.holder.nickname.empty()
+                                                   ? taken.holder.device_id
+                                                   : taken.holder.nickname;
                 QMessageBox::information(
                     this, tr("Shared profile in use"),
                     tr("%1 is currently playing this game on the %2 ⇄ Profile. Try again when they "
                        "are done.")
-                        .arg(holder, QString::fromStdString(link->name)));
+                        .arg(QString::fromStdString(name),
+                             QString::fromStdString(link->name)));
                 cloud_lock.reset();
                 cloud_host.reset();
                 return false;
