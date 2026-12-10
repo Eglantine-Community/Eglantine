@@ -187,6 +187,46 @@ std::vector<Packet> Packets(std::span<const u8> stream = clip) {
     return packets;
 }
 
+// Removes the SPS/PPS NAL units from an Annex-B packet, as a stream that carries them only in
+// Configure would arrive.
+Packet StripParameterSets(const Packet& packet) {
+    Packet stripped;
+    size_t i = 0;
+    while (i < packet.size()) {
+        size_t start_code = 0;
+        if (i + 3 < packet.size() && packet[i] == 0 && packet[i + 1] == 0 &&
+            packet[i + 2] == 0 && packet[i + 3] == 1) {
+            start_code = 4;
+        } else if (i + 2 < packet.size() && packet[i] == 0 && packet[i + 1] == 0 &&
+                   packet[i + 2] == 1) {
+            start_code = 3;
+        }
+        if (start_code == 0) {
+            stripped.push_back(packet[i++]);
+            continue;
+        }
+        const size_t nal = i + start_code;
+        size_t end = nal + 1;
+        while (end < packet.size()) {
+            const bool next_four = end + 3 < packet.size() && packet[end] == 0 &&
+                                   packet[end + 1] == 0 && packet[end + 2] == 0 &&
+                                   packet[end + 3] == 1;
+            const bool next_three = end + 2 < packet.size() && packet[end] == 0 &&
+                                    packet[end + 1] == 0 && packet[end + 2] == 1;
+            if (next_four || next_three) {
+                break;
+            }
+            ++end;
+        }
+        const u8 nal_type = packet[nal] & 0x1F;
+        if (nal_type != 7 && nal_type != 8) {
+            stripped.insert(stripped.end(), packet.begin() + i, packet.begin() + end);
+        }
+        i = end;
+    }
+    return stripped;
+}
+
 class Decoder {
 public:
     Decoder(Settings::NvdecEmulation mode, Fault initial_fault, std::string_view mime)
@@ -203,12 +243,13 @@ public:
         using Access = Tegra::Host1x::Nx2VideoDecoderTestAccess;
         decoder = Access::Open(mime, {
             .initialize_hardware = [](auto&, auto&, const auto&) { return true; },
-            .open = [this](auto& context, const auto& codec, bool gpu) {
+            .open = [this](auto& context, const auto& codec, bool gpu,
+                           std::span<const u8> extradata) {
                 if (!gpu) {
                     cpu_sends = 0;
                 }
                 return !(gpu ? fault == Fault::Open : fault == Fault::NoCpu) &&
-                       context.OpenContext(codec);
+                       context.OpenContext(codec, extradata);
             },
             .send = [this](auto& context, const AVPacket* packet, bool gpu) {
                 if (!packet) {
@@ -315,6 +356,37 @@ TEST_CASE("Nx2 video decodes on the CPU when the host GPU decoder fails", "[nx2_
             CHECK(decoder.decoder->IsOpen());
             CHECK(decoder.Play(Packets(), fault) == all_frames);
         }
+    }
+}
+
+TEST_CASE("Nx2 video uses Configure parameter sets as H.264 extradata", "[nx2_video]") {
+    auto packets = Packets();
+    const auto extradata = FFmpeg::ExtractH264ParameterSetExtradata(packets[0]);
+    REQUIRE(!extradata.empty());
+    packets[0] = StripParameterSets(packets[0]);
+    CHECK(FFmpeg::ExtractH264ParameterSetExtradata(packets[0]).empty());
+
+    constexpr std::array<u8, 9> codec_name{'v', 'i', 'd', 'e', 'o', '/', 'a', 'v', 'c'};
+    CHECK(FFmpeg::ExtractH264ParameterSetExtradata(codec_name).empty());
+
+    const auto previous = Settings::values.nvdec_emulation.GetValue();
+    Settings::values.nvdec_emulation.SetValue(Settings::NvdecEmulation::Cpu);
+    SCOPE_EXIT {
+        Settings::values.nvdec_emulation.SetValue(previous);
+    };
+
+    Nx2VideoDecoder decoder{"video/avc", extradata};
+    REQUIRE(decoder.IsOpen());
+    std::vector<Nx2Picture> pictures;
+    for (size_t i = 0; i < packets.size(); ++i) {
+        decoder.Decode(packets[i], i, pictures);
+    }
+    decoder.Drain(pictures);
+    REQUIRE(pictures.size() == all_frames.size());
+    for (size_t i = 0; i < pictures.size(); ++i) {
+        CHECK(pictures[i].width == 64);
+        CHECK(pictures[i].height == 64);
+        CHECK(pictures[i].pts == all_frames[i]);
     }
 }
 

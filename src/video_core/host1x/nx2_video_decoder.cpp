@@ -95,6 +95,7 @@ struct Nx2VideoDecoder::Impl {
 
     const CodecBackend backend;
     std::string name;
+    std::vector<u8> extradata; ///< Annex-B SPS/PPS from Configure
     std::optional<FFmpeg::Decoder> decoder;
     std::optional<FFmpeg::HardwareContext> hardware;
     std::unique_ptr<FFmpeg::DecoderContext> context;
@@ -116,16 +117,23 @@ struct Nx2VideoDecoder::Impl {
         hardware.reset();
     }
 
+    std::span<const u8> DecoderExtradata() const {
+        if (decoder && decoder->GetCodec() && decoder->GetCodec()->id == AV_CODEC_ID_H264) {
+            return extradata;
+        }
+        return {};
+    }
+
     bool OpenGpu() {
         context = std::make_unique<FFmpeg::DecoderContext>(*decoder);
         hardware.emplace();
         on_gpu = backend.initialize_hardware(*hardware, *context, *decoder);
-        return backend.open(*context, *decoder, on_gpu);
+        return backend.open(*context, *decoder, on_gpu, DecoderExtradata());
     }
 
     std::unique_ptr<FFmpeg::DecoderContext> OpenCpu() const {
         auto cpu = std::make_unique<FFmpeg::DecoderContext>(*decoder);
-        if (!backend.open(*cpu, *decoder, false)) {
+        if (!backend.open(*cpu, *decoder, false, DecoderExtradata())) {
             return {};
         }
         return cpu;
@@ -214,7 +222,7 @@ struct Nx2VideoDecoder::Impl {
     }
 };
 
-Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime)
+Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime, std::span<const u8> extradata)
     : Nx2VideoDecoder{mime, {
           // A host GPU decoder shares the GPU with the renderer: CUDA decoding on NVIDIA kept
           // Mario Kart World at 6 fps while its looping 640x360 movie played. Movies decode on
@@ -226,7 +234,9 @@ Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime)
               }();
               return gpu_decode && hardware.InitializeForDecoder(context, decoder);
           },
-          .open = [](auto& context, const auto& decoder, bool) { return context.OpenContext(decoder); },
+          .open = [](auto& context, const auto& decoder, bool, std::span<const u8> extradata) {
+              return context.OpenContext(decoder, extradata);
+          },
           .send = [](auto& context, const AVPacket* packet, bool) {
               return avcodec_send_packet(context.GetCodecContext(), packet);
           },
@@ -234,11 +244,14 @@ Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime)
               auto frame = context.ReceiveFrame();
               return ReceiveResult{std::move(frame), context.ReceiveFailed()};
           },
-      }} {}
+      },
+      extradata} {}
 
-Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime, CodecBackend backend)
+Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime, CodecBackend backend,
+                                 std::span<const u8> extradata)
     : impl{std::make_unique<Impl>(std::move(backend))} {
     impl->name = std::string{mime};
+    impl->extradata.assign(extradata.begin(), extradata.end());
     const auto codec = CodecFromMime(mime);
     if (!codec) {
         LOG_ERROR(HW_GPU, "nx2 video: no decoder for codec \"{}\"", mime);

@@ -45,6 +45,10 @@ class HardwareContext;
 class DecoderContext;
 class DeinterlaceFilter;
 
+/// The Annex-B SPS/PPS NAL units at the start of an H.264 stream, for use as extradata.
+/// Returns an empty vector when the data holds no parameter sets.
+std::vector<u8> ExtractH264ParameterSetExtradata(std::span<const u8> data);
+
 // Wraps an AVPacket, a container for compressed bitstream data.
 class Packet {
 public:

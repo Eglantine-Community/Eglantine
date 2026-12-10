@@ -48,7 +48,8 @@ bool IsH264Stream(std::span<const u8> data);
 class Nx2VideoDecoder {
 public:
     /// mime: the codec name nn::codec sends with Configure ("video/vp9", "video/vp8", ...).
-    explicit Nx2VideoDecoder(std::string_view mime);
+    /// extradata: Annex-B parameter sets from Configure when it carried them instead of a name.
+    explicit Nx2VideoDecoder(std::string_view mime, std::span<const u8> extradata = {});
     ~Nx2VideoDecoder();
 
     bool IsOpen() const;
@@ -75,12 +76,15 @@ private:
     struct CodecBackend {
         std::function<bool(FFmpeg::HardwareContext&, FFmpeg::DecoderContext&,
                            const FFmpeg::Decoder&)> initialize_hardware;
-        std::function<bool(FFmpeg::DecoderContext&, const FFmpeg::Decoder&, bool)> open;
+        std::function<bool(FFmpeg::DecoderContext&, const FFmpeg::Decoder&, bool,
+                           std::span<const u8>)>
+            open;
         std::function<int(FFmpeg::DecoderContext&, const AVPacket*, bool)> send;
         std::function<ReceiveResult(FFmpeg::DecoderContext&, bool)> receive;
     };
 
-    Nx2VideoDecoder(std::string_view mime, CodecBackend backend);
+    Nx2VideoDecoder(std::string_view mime, CodecBackend backend,
+                    std::span<const u8> extradata = {});
 
     struct Impl;
     std::unique_ptr<Impl> impl;

@@ -91,7 +91,6 @@ std::string AVError(int errnum) {
     return errbuf;
 }
 
-#if defined(__ANDROID__)
 size_t FindNalStartCode(std::span<const u8> data, size_t i) {
     const size_t n = data.size();
     if (i + 3 < n && data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 0 && data[i + 3] == 1) {
@@ -102,6 +101,8 @@ size_t FindNalStartCode(std::span<const u8> data, size_t i) {
     }
     return 0;
 }
+
+} // namespace
 
 std::vector<u8> ExtractH264ParameterSetExtradata(std::span<const u8> packet) {
     std::vector<u8> extradata;
@@ -134,9 +135,6 @@ std::vector<u8> ExtractH264ParameterSetExtradata(std::span<const u8> packet) {
         i = j;
     }
     return extradata;
-}
-#endif
-
 }
 
 Packet::Packet(std::span<const u8> data) {

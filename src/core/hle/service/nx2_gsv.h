@@ -67,6 +67,7 @@
 #include "core/hle/nvn/hle_running.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/memory.h"
+#include "video_core/host1x/ffmpeg.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/nx2_video_decoder.h"
 #include "video_core/nx2.h"
@@ -3188,6 +3189,7 @@ private:
     void Configure(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
         std::string codec;
+        std::vector<u8> extradata;
         std::span<const u8> name_buf;
         if (!ctx.BufferDescriptorA().empty()) {
             name_buf = ctx.ReadBufferA(0);
@@ -3200,18 +3202,28 @@ private:
                          strnlen(reinterpret_cast<const char*>(name_buf.data()), name_buf.size()));
         }
         if (!name_buf.empty()) {
-            if (codec.empty()) {
-                const std::string_view sv{reinterpret_cast<const char*>(name_buf.data()), name_buf.size()};
-                for (const auto& candidate : {"video/avc", "video/vp9", "video/vp8", "video/hevc"}) {
-                    if (sv.find(candidate) != std::string_view::npos) {
-                        codec = candidate;
-                        break;
+            // Some titles put the H.264 parameter sets here instead of a codec name.
+            extradata = FFmpeg::ExtractH264ParameterSetExtradata(name_buf);
+            if (!extradata.empty()) {
+                codec.clear();
+                LOG_INFO(Service, "{} configure: H.264 parameter sets ({} bytes)",
+                         GetServiceName(), extradata.size());
+            } else {
+                if (codec.empty()) {
+                    const std::string_view sv{reinterpret_cast<const char*>(name_buf.data()),
+                                              name_buf.size()};
+                    for (const auto& candidate :
+                         {"video/avc", "video/vp9", "video/vp8", "video/hevc"}) {
+                        if (sv.find(candidate) != std::string_view::npos) {
+                            codec = candidate;
+                            break;
+                        }
                     }
                 }
-            }
-            if (codec.empty()) {
-                LOG_INFO(Service, "{} configure: no codec name in {:02x}", GetServiceName(),
-                         fmt::join(name_buf, " "));
+                if (codec.empty()) {
+                    LOG_INFO(Service, "{} configure: no codec name in {:02x}", GetServiceName(),
+                             fmt::join(name_buf, " "));
+                }
             }
         }
         Log(ctx, "configure");
@@ -3220,6 +3232,7 @@ private:
         {
             std::scoped_lock lk{m_mutex};
             m_codec = std::move(codec);
+            m_extradata = std::move(extradata);
             m_width = w[5];
             m_height = w[6];
             m_clock_offset.reset();
@@ -3581,6 +3594,7 @@ private:
                 m_ready->room.store(m_inputs.size() < MaxQueuedInputs, std::memory_order_relaxed);
             }
             std::string codec = m_codec;
+            std::vector<u8> extradata = m_extradata;
             if (codec.empty() && Tegra::Host1x::IsH264Stream(input.data)) {
                 codec = "video/avc";
                 m_codec = codec;
@@ -3589,7 +3603,7 @@ private:
             }
             lk.unlock();
             if (!decoder || decoder->Name() != codec) {
-                decoder = std::make_unique<Tegra::Host1x::Nx2VideoDecoder>(codec);
+                decoder = std::make_unique<Tegra::Host1x::Nx2VideoDecoder>(codec, extradata);
             }
             pictures.clear();
             decoder->Decode(input.data, input.pts, pictures);
@@ -3748,6 +3762,7 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_cv;
     std::string m_codec;
+    std::vector<u8> m_extradata; ///< H.264 SPS/PPS Configure provided in place of a codec name
     u32 m_width{};
     u32 m_height{};
     u64 m_movie_program_id{};
