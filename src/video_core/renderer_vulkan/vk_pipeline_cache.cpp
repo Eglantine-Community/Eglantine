@@ -3679,6 +3679,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         PhaseTimer module_timer{BuildPhase::Module, build_in_parallel};
         const VkResult status = FindOrMakeShaderSet(stage_code, shader_set);
         if (status == VK_ERROR_INVALID_SHADER_NV) {
+            constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+            if (key.unique_hashes[vertex_stage] != 0) {
+                RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+                DropShader(key.unique_hashes[vertex_stage]);
+            }
             LOG_ERROR(Render_Vulkan, "Vulkan rejected a shader for graphics pipeline {:016x}: {}",
                       hash, vk::Exception(status).what());
             return nullptr;
@@ -3721,6 +3726,13 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     return pipeline;
 
 } catch (const Shader::Exception& exception) {
+    constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+    if (key.unique_hashes[vertex_stage] != 0) {
+        // The direct vertex program failed to translate: rebuild it through the Maxwell
+        // lowering on the next draw instead of keeping the direct one cached.
+        RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+        DropShader(key.unique_hashes[vertex_stage]);
+    }
     const auto hash = key.Hash();
     LOG_ERROR(Render_Vulkan, "Graphics shader translation for pipeline {:016x} failed: {}", hash,
               exception.what());
@@ -3729,6 +3741,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 } catch (const vk::Exception& exception) {
     if (exception.GetResult() != VK_ERROR_INVALID_SHADER_NV) {
         throw;
+    }
+    constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+    if (key.unique_hashes[vertex_stage] != 0) {
+        RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+        DropShader(key.unique_hashes[vertex_stage]);
     }
     LOG_ERROR(Render_Vulkan, "Vulkan rejected a shader for graphics pipeline {:016x}: {}",
               key.Hash(), exception.what());
