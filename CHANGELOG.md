@@ -21,6 +21,7 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 - Added Nix Builds
 - General performance fixes
 - A random bullet point to trigger ci
+- Bounded the emulation thread wait when closing, so a stuck shutdown can no longer hang the window (#1005)
 
 ## [0.1.0]
 

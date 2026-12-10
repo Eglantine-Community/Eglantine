@@ -380,6 +380,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 constexpr int default_mouse_hide_timeout = 2500;
 constexpr int default_input_update_timeout = 1;
 constexpr int EmuThreadStopTimeoutMs = 10'000;
+// terminate() cannot interrupt a thread stuck in host code, so the wait after it must stay
+// bounded: blocking the GUI thread forever leaves a window that cannot be closed.
+constexpr int EmuThreadTerminateWaitMs = 5'000;
 
 constexpr size_t CopyBufferSize = 1_MiB;
 
@@ -2977,26 +2980,43 @@ void MainWindow::OnEmulationStopTimeout() {
 }
 
 void MainWindow::TerminateEmulationThread() {
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
-        LOG_ERROR(Frontend, "Emulation thread failed to stop, terminating it");
-        QtCommon::emu_thread->terminate();
-        QtCommon::emu_thread->wait();
+    if (!QtCommon::emu_thread || !QtCommon::emu_thread->isRunning()) {
+        return;
     }
+    LOG_ERROR(Frontend, "Emulation thread failed to stop, terminating it");
+    QtCommon::emu_thread->terminate();
+    if (QtCommon::emu_thread->wait(EmuThreadTerminateWaitMs)) {
+        return;
+    }
+    // The thread did not observe terminate(): finish the shutdown anyway instead of hanging the
+    // window, and leave the thread behind until the process exits.
+    emu_thread_abandoned = true;
+    LOG_ERROR(Frontend,
+              "Emulation thread still running {} ms after terminate; abandoning it to finish "
+              "shutdown",
+              EmuThreadTerminateWaitMs);
 }
 
 void MainWindow::OnEmulationStopped() {
+    const bool abandoned = std::exchange(emu_thread_abandoned, false);
     if (!emulation_running) {
         return;
     }
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
+    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning() && !abandoned) {
         return;
     }
     shutdown_timer.stop();
     emu_terminate_timer.stop();
     if (QtCommon::emu_thread) {
         QtCommon::emu_thread->disconnect();
-        QtCommon::emu_thread->wait();
-        QtCommon::emu_thread.reset();
+        if (abandoned) {
+            // Destroying a running QThread aborts the process, and the remaining teardown still
+            // has to run, so leak it until exit.
+            QtCommon::emu_thread.release();
+        } else {
+            QtCommon::emu_thread->wait();
+            QtCommon::emu_thread.reset();
+        }
     }
 
     if (shutdown_dialog) {

@@ -551,6 +551,7 @@ private:
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     QTimer emu_terminate_timer;
+    bool emu_thread_abandoned = false;
     OverlayDialog* shutdown_dialog{};
     PerformanceOverlay* perf_overlay = nullptr;
     ShaderStatusOverlay* shader_status_overlay = nullptr;
