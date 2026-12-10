@@ -6,6 +6,10 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+- Closing the window no longer hangs on an emulation thread that survives terminate(): the
+  abandoned worker is never queried again, the normal teardown is skipped, settings are saved and
+  the process exits (#1005)
+
 ## [0.1.0] - 2026-12-10
 
 The first stable release of Eglantine, the Switch 2 (NX2) emulator.

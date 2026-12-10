@@ -11,6 +11,8 @@
 #undef VMA_IMPLEMENTATION
 #endif
 
+#include <cstdlib>
+
 #include <boost/algorithm/string/split.hpp>
 #include "common/driver_shader_cache.h"
 #include "common/fs/path_util.h"
@@ -380,6 +382,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 constexpr int default_mouse_hide_timeout = 2500;
 constexpr int default_input_update_timeout = 1;
 constexpr int EmuThreadStopTimeoutMs = 10'000;
+// terminate() cannot interrupt a thread stuck in host code, so the wait after it must stay
+// bounded: blocking the GUI thread forever leaves a window that cannot be closed.
+constexpr int EmuThreadTerminateWaitMs = 5'000;
 
 constexpr size_t CopyBufferSize = 1_MiB;
 
@@ -2977,15 +2982,57 @@ void MainWindow::OnEmulationStopTimeout() {
 }
 
 void MainWindow::TerminateEmulationThread() {
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
-        LOG_ERROR(Frontend, "Emulation thread failed to stop, terminating it");
-        QtCommon::emu_thread->terminate();
-        QtCommon::emu_thread->wait();
+    if (!QtCommon::emu_thread || emu_thread_abandoned || !QtCommon::emu_thread->isRunning()) {
+        return;
     }
+    LOG_ERROR(Frontend, "Emulation thread failed to stop, terminating it");
+    QtCommon::emu_thread->terminate();
+    if (QtCommon::emu_thread->wait(EmuThreadTerminateWaitMs)) {
+        return;
+    }
+    // terminate() cannot interrupt a thread stuck in host code. Querying the QThread again
+    // (isRunning(), wait(), disconnect()) can block on state that worker still holds, so the
+    // shutdown stops talking to it from here on.
+    emu_thread_abandoned = true;
+    LOG_CRITICAL(Frontend, "Emulation thread still running {} ms after terminate; abandoning it",
+                 EmuThreadTerminateWaitMs);
+}
+
+void MainWindow::FinishAbandonedShutdown() {
+    // The worker never observed terminate() and still owns the guest, GPU and system state that
+    // the normal teardown releases. Running that teardown here is what deadlocked the window
+    // (#1005), so save the frontend state only, leak the QThread and let the process exit.
+    shutdown_timer.stop();
+    emu_terminate_timer.stop();
+    status_bar_update_timer.stop();
+    emulation_running = false;
+
+    UpdateUISettings();
+    game_list->SaveInterfaceLayout();
+    UISettings::SaveWindowState();
+    hotkey_registry.SaveHotkeys();
+    if (config) {
+        config->SaveAllValues();
+    }
+
+    // Destroying a running QThread aborts the process; releasing it leaves the abandoned worker
+    // untouched until exit terminates it with the rest of the process.
+    if (QtCommon::emu_thread) {
+        QtCommon::emu_thread.release();
+    }
+
+    LOG_CRITICAL(Frontend,
+                 "Emulation thread abandoned; saved settings and exiting without emulation teardown");
+    Common::Log::Stop();
+    std::_Exit(EXIT_SUCCESS);
 }
 
 void MainWindow::OnEmulationStopped() {
     if (!emulation_running) {
+        return;
+    }
+    if (emu_thread_abandoned) {
+        FinishAbandonedShutdown();
         return;
     }
     if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
@@ -6199,6 +6246,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     if (QtCommon::emu_thread && emulation_running) {
         event->ignore();
+        // The shutdown is already finishing with an abandoned worker: never query it again.
+        if (emu_thread_abandoned) {
+            return;
+        }
         if (!QtCommon::emu_thread->isRunning()) {
             OnEmulationStopped();
             return;
