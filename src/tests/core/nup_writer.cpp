@@ -21,6 +21,7 @@
 #include <fmt/format.h>
 #include <openssl/evp.h>
 
+#include "common/fs/fs_util.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/file_sys/nup_container.h"
@@ -785,7 +786,9 @@ TEST_CASE("NUP extract fails on a member whose contents do not match its SHA-256
     REQUIRE(FileSys::Nup::ExtractNup(archive, out, {}, nullptr, &error) ==
             FileSys::Nup::ExtractResult::InvalidSource);
     INFO(error);
-    REQUIRE(error.find("base/romfs/random.bin") != std::string::npos);
+    const auto label =
+        Common::FS::PathToUTF8String(fs::path{"base"} / "romfs" / "random.bin");
+    REQUIRE(error.find(label) != std::string::npos);
     REQUIRE(error.find("SHA-256") != std::string::npos);
     REQUIRE_FALSE(fs::exists(out));
 }
