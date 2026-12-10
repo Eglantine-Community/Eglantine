@@ -15,7 +15,7 @@ Refreshing the library rescans configured game directories and content. In grid 
 
 The emulator and graphics driver compile shaders and pipelines as a game uses them. The first time an effect appears, compilation can cause a pause or uneven frame time. Later visits may be smoother when the persistent shader and pipeline caches are enabled. A game update, emulator update, driver change, or cleared cache can make compilation happen again.
 
-If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. Do not clear caches repeatedly as a routine performance tweak.
+If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. If a replacement cache cannot be saved, Eglantine keeps the previous cache. Do not clear caches repeatedly as a routine performance tweak.
 
 ## Resolution, upscaling, and frame generation
 
