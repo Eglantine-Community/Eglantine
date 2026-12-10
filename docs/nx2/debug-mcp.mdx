@@ -69,6 +69,14 @@ effect on VTX-HLE.
 
 ## Shader probes
 
+The emulated Vulkan renderer lowers native vertex programs to Maxwell
+instructions before translating them to the shared IR. Compute, fragment,
+task, and mesh programs continue to use the direct Ampere frontend. The
+established vertex lowering avoids NVIDIA Xid 13 failures observed with large
+direct vertex modules. Both packed Ampere and lowered Maxwell programs remain
+supported in shader caches, including native register remaps and indirect
+branch address translation.
+
 The emulated Vulkan renderer uses signed indexed constant-buffer offsets both
 when translating Ampere loads and when resolving indirect branch targets.
 

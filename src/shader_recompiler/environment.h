@@ -28,6 +28,10 @@ namespace Shader::IR {
 class Inst;
 }
 
+namespace Shader::Ampere {
+struct NativeRegisterRemap;
+}
+
 namespace Shader {
 
 struct CbufWordKey {
@@ -104,6 +108,10 @@ public:
 
     [[nodiscard]] virtual u64 ReadInstruction(u32 address) = 0;
 
+    [[nodiscard]] virtual u32 TranslateProgramAddress(u32 address) const {
+        return address;
+    }
+
     /// A Switch 2 native Ampere program. Its storage buffer pointers are raw 8-byte arguments in
     /// constant buffers, without the NVN descriptor layout.
     [[nodiscard]] virtual bool IsNativeProgram() const { return false; }
@@ -111,6 +119,10 @@ public:
     /// Native Ampere instruction stream when this environment holds a Switch 2 native program.
     [[nodiscard]] virtual std::optional<Ampere::NativeAmpereView> NativeAmpereProgram() const {
         return std::nullopt;
+    }
+
+    [[nodiscard]] virtual std::span<const Ampere::NativeRegisterRemap> NativeRegisterRemaps() const {
+        return {};
     }
 
     /// Native programs: whether the 8-byte constant at (index, offset) is a mapped GPU address.
