@@ -158,6 +158,49 @@ struct MirrorMonitor {
     std::atomic<u64> copy_in_runs{};
 };
 
+/// Only the guest mask is shared with guest writers. A cohort never reuses a slot.
+struct MirrorPrefetchMask {
+    static constexpr size_t Capacity = 64;
+
+    void Add(bool watching) {
+        const u64 bit = u64{1} << next_slot++;
+        occupied |= bit;
+        replay |= bit;
+        if (!watching) {
+            unwatched |= bit;
+        }
+    }
+
+    void Remove(size_t slot) {
+        const u64 bit = u64{1} << slot;
+        occupied &= ~bit;
+        replay &= ~bit;
+        unwatched &= ~bit;
+    }
+
+    void MarkReplayWrite(size_t slot) {
+        replay |= u64{1} << slot;
+    }
+
+    [[nodiscard]] u64 Drain(bool tracker_current) {
+        if (!tracker_current) {
+            return occupied;
+        }
+        // Avoid taking exclusive ownership of a clean cohort's cache line on every pass.
+        // The exchange leaves any writes published after it for the following pass.
+        const u64 reported = guest->load(std::memory_order_acquire) != 0
+                                 ? guest->exchange(0, std::memory_order_acquire)
+                                 : 0;
+        return occupied & (reported | std::exchange(replay, 0) | unwatched);
+    }
+
+    std::shared_ptr<std::atomic<u64>> guest{std::make_shared<std::atomic<u64>>(0)};
+    size_t next_slot{};
+    u64 occupied{};
+    u64 replay{};
+    u64 unwatched{};
+};
+
 /// The device-local copy of an imported pool (whole pool, same offsets) that storage bindings and
 /// indirect arguments read and write instead of the guest memory over PCIe.
 struct PoolMirror {
@@ -185,10 +228,19 @@ struct PoolMirror {
     /// first use).
     std::unique_ptr<MirrorPages> wanted;
     bool wanted_dirty{true};
+    MirrorPrefetchMask* prefetch_mask{};
+    size_t prefetch_slot{};
     bool ubo_dynamic{false};
     u64 ubo_thrash_present{~u64{0}};
     u64 ubo_thrash_epoch{0};
     u32 ubo_thrash_streak{0};
+
+    void InvalidateWanted() {
+        wanted_dirty = true;
+        if (prefetch_mask) {
+            prefetch_mask->MarkReplayWrite(prefetch_slot);
+        }
+    }
 
     void MarkWanted(u64 pool_size, u64 offset, u64 size) {
         prefetch = true;
@@ -196,7 +248,7 @@ struct PoolMirror {
             wanted = std::make_unique<MirrorPages>(pool_size);
         }
         if (wanted->Set(offset, size) || !pages.AllValid(offset, size)) {
-            wanted_dirty = true;
+            InvalidateWanted();
         }
     }
     /// The tracker's write counter of the pool's registration (GuestMemory::WriteEpoch) and its

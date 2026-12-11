@@ -437,8 +437,9 @@ private slots:
     void HideFullscreen();
     void ToggleWindowMode();
     void ResetWindowSize(u32 width, u32 height);
+    void ResetWindowSizePhysical(u32 width, u32 height);
+    void FitWindowToDisplay();
     void ResetWindowSize720();
-    void ResetWindowSize900();
     void ResetWindowSize1080();
 
     void SetGameListMode(Settings::GameListMode mode);

@@ -299,6 +299,9 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pathdiff.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.h
+    renderer_vulkan/nvn/nvn_discovery_writer.cpp
+    renderer_vulkan/nvn/nvn_discovery_writer.h
+    renderer_vulkan/nvn/nvn_pipeline_discovery.h
     renderer_vulkan/nvn/nvn_pipeline_cache_disk.cpp
     renderer_vulkan/nvn/nvn_pipeline_disk.cpp
     renderer_vulkan/nvn/nvn_pipeline_disk.h

@@ -2555,37 +2555,14 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
             return true;
         }
     }
-    bool template_ready = false;
-    if (use_template) {
-        scratch_template_entries.clear();
-        scratch_template_entries.reserve(pipe.template_entry_count);
-        for (const VkWriteDescriptorSet& write : scratch_writes) {
-            if (write.pBufferInfo != nullptr) {
-                for (u32 i = 0; i < write.descriptorCount; ++i) {
-                    DescriptorTemplateEntry entry{};
-                    entry.buffer = write.pBufferInfo[i];
-                    scratch_template_entries.push_back(entry);
-                }
-            } else if (write.pImageInfo != nullptr) {
-                for (u32 i = 0; i < write.descriptorCount; ++i) {
-                    DescriptorTemplateEntry entry{};
-                    entry.image = write.pImageInfo[i];
-                    scratch_template_entries.push_back(entry);
-                }
-            } else if (write.pTexelBufferView != nullptr) {
-                for (u32 i = 0; i < write.descriptorCount; ++i) {
-                    DescriptorTemplateEntry entry{};
-                    entry.texel_view = write.pTexelBufferView[i];
-                    scratch_template_entries.push_back(entry);
-                }
-            }
-        }
-        template_ready = scratch_template_entries.size() == pipe.template_entry_count;
-        if (template_ready && pipe.push_descriptors) {
-            cmd.PushDescriptorSetWithTemplateKHR(pipe.update_template, pipe.layout, 0,
-                                                 scratch_template_entries.data());
-            return true;
-        }
+    const void* template_data = use_template
+                                    ? pipe.shared_layout->descriptor_scratch.Pack(
+                                          scratch_buffers, scratch_images, scratch_views,
+                                          scratch_template_data)
+                                    : nullptr;
+    if (template_data && pipe.push_descriptors) {
+        cmd.PushDescriptorSetWithTemplateKHR(pipe.update_template, pipe.layout, 0, template_data);
+        return true;
     }
     if (pipe.push_descriptors) {
         cmd.PushDescriptorSetKHR(bind_point, pipe.layout, 0, scratch_writes);
@@ -2638,9 +2615,9 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
         host->HostFailed("Draw", "descriptor set allocation failed");
         return false;
     }
-    if (template_ready) {
+    if (template_data) {
         impl.device.GetLogical().UpdateDescriptorSet(set, pipe.update_template,
-                                                     scratch_template_entries.data());
+                                                     template_data);
     } else {
         for (VkWriteDescriptorSet& write : scratch_writes) {
             write.dstSet = set;

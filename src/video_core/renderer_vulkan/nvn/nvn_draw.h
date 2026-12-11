@@ -20,6 +20,7 @@
 #include <array>
 #include <bitset>
 #include <chrono>
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <memory>
@@ -1366,7 +1367,7 @@ private:
     std::vector<VkDescriptorBufferInfo> scratch_buffers;
     std::vector<VkDescriptorImageInfo> scratch_images;
     std::vector<VkBufferView> scratch_views;
-    std::vector<DescriptorTemplateEntry> scratch_template_entries;
+    std::vector<std::byte> scratch_template_data;
     std::vector<MirrorUploadSpan> mirror_upload_scratch;
     bool scratch_template_ok{false};
     /// Texture buffers bound in the current submission: a view over an arena copy of the guest

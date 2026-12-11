@@ -23,7 +23,66 @@ std::vector<u8>& Scratch() {
     return scratch;
 }
 
+// Return the storage only when no recorder list still owns it.
+struct RecyclableList final : List {
+    explicit RecyclableList(const std::shared_ptr<RecordedWordPool>& pool_) : pool{pool_} {}
+
+    ~RecyclableList() {
+        if (auto owner = pool.lock()) {
+            owner->TryPut(words);
+        }
+    }
+
+    std::weak_ptr<RecordedWordPool> pool;
+};
+
 } // namespace
+
+std::vector<u64> RecordedWordPool::TryTake(size_t required, size_t limit) {
+    if (required > MAX_WORDS || limit < MIN_WORDS) {
+        return {};
+    }
+    const std::unique_lock lock{mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+        return {};
+    }
+    size_t best = idle_count;
+    for (size_t index = idle_count; index > 0; --index) {
+        const size_t capacity = idle[index - 1].capacity();
+        if (capacity >= required && capacity <= limit &&
+            (best == idle_count || capacity < idle[best].capacity())) {
+            best = index - 1;
+            if (capacity == required) {
+                break;
+            }
+        }
+    }
+    if (best == idle_count) {
+        return {};
+    }
+    std::vector<u64> words;
+    words.swap(idle[best]);
+    --idle_count;
+    if (best != idle_count) {
+        idle[best].swap(idle[idle_count]);
+    }
+    idle_words -= words.capacity();
+    return words;
+}
+
+void RecordedWordPool::TryPut(std::vector<u64>& words) noexcept {
+    const size_t capacity = words.capacity();
+    if (!Fits(capacity)) {
+        return;
+    }
+    const std::unique_lock lock{mutex, std::try_to_lock};
+    if (!lock.owns_lock() || capacity > MAX_IDLE_WORDS - idle_words) {
+        return;
+    }
+    words.clear();
+    idle[idle_count++].swap(words);
+    idle_words += capacity;
+}
 
 // ---- Command memory and records ------------------------------------------------------------------
 
@@ -79,7 +138,18 @@ u64* Recorder::Impl::AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 
     cb.cur += size;
     cb.used += size;
     const size_t index = cb.words.size();
-    cb.words.resize(index + size / 8);
+    const size_t added_words = size / sizeof(u64);
+    const size_t end = index + added_words;
+    if (end > cb.words.capacity() && recorded_word_pool) {
+        // Borrow only at actual growth, within the vector's geometric growth window.
+        const size_t limit = index + (std::max)(index, added_words);
+        auto words = recorded_word_pool->TryTake(end, limit);
+        if (words.capacity() != 0) {
+            words.assign(cb.words.begin(), cb.words.end());
+            cb.words.swap(words);
+        }
+    }
+    cb.words.resize(end);
     *reinterpret_cast<RecordHeader*>(&cb.words[index]) =
         RecordHeader{static_cast<u16>(op), flags, size};
     ++stats.records_recorded;
@@ -268,7 +338,12 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     impl->AllocRecord(*cb, Op::End, 0, 0, 0); // nothing follows: the End may take the last bytes
     cb->pieces.emplace_back(cb->piece_start, cb->cur);
 
-    auto list = std::make_shared<List>();
+    std::shared_ptr<List> list;
+    if (impl->recorded_word_pool && RecordedWordPool::Fits(cb->words.capacity())) {
+        list = std::make_shared<RecyclableList>(impl->recorded_word_pool);
+    } else {
+        list = std::make_shared<List>();
+    }
     list->words = std::move(cb->words);
     list->refs = std::move(cb->refs);
     list->actions = std::move(cb->actions);
@@ -347,6 +422,69 @@ void Recorder::EmitRaw(u64 cmd_va, u16 op, u16 flags, const void* payload, u32 p
     if (payload_bytes) {
         std::memcpy(header + 1, payload, payload_bytes);
     }
+}
+
+void Recorder::Impl::RecordScalar(CommandBufferObject& cb, ScalarCommand command,
+                                  const std::array<s32, 4>& values) {
+    if (command == ScalarCommand::Viewport) {
+        const struct {
+            SetViewportsPayload prefix;
+            ViewportRect rect;
+        } record{{0, 1},
+                 {static_cast<f32>(values[0]), static_cast<f32>(values[1]),
+                  static_cast<f32>(values[2]), static_cast<f32>(values[3])}};
+        u64* header = AllocRecord(cb, Op::SetViewports, 0, sizeof(record), COMMAND_RESERVE);
+        std::memcpy(header + 1, &record, sizeof(record));
+    } else {
+        const struct {
+            SetScissorsPayload prefix;
+            ScissorRect rect;
+        } record{{0, 1}, {values[0], values[1], values[2], values[3]}};
+        u64* header = AllocRecord(cb, Op::SetScissors, 0, sizeof(record), COMMAND_RESERVE);
+        std::memcpy(header + 1, &record, sizeof(record));
+    }
+}
+
+void Recorder::RecordScalar(ScalarCommand command, u64 cmd_va,
+                            const std::array<s32, 4>& values) {
+    if (auto* cb = impl->Recording(cmd_va, "EmitRaw")) {
+        impl->RecordScalar(*cb, command, values);
+    }
+}
+
+bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va,
+                               const std::array<s32, 4>& values) {
+    if (command == ScalarCommand::None || cmd_va == 0) {
+        return false;
+    }
+    // The JIT callback runs with the guest's FP controls. Admit viewport coordinates that
+    // convert exactly, independent of rounding mode and without altering exception flags.
+    constexpr s32 exact_limit = 1 << 24;
+    if (command == ScalarCommand::Viewport && std::ranges::any_of(values, [](s32 value) {
+            return value < -exact_limit || value > exact_limit;
+        })) {
+        return false;
+    }
+    GuestTag tag{};
+    if (!impl->memory.TryReadNormalPage(cmd_va, &tag, sizeof(tag)) || tag.magic != GUEST_TAG_MAGIC ||
+        tag.kind != static_cast<u32>(ObjectKind::CommandBuffer)) {
+        return false;
+    }
+    static_assert(sizeof(SetViewportsPayload) + sizeof(ViewportRect) ==
+                  sizeof(SetScissorsPayload) + sizeof(ScissorRect));
+    constexpr size_t record_bytes = sizeof(RecordHeader) +
+                                   Align8(sizeof(SetViewportsPayload) + sizeof(ViewportRect));
+    // NVN requires external synchronization of an individual command buffer. Hold its slab
+    // generation live while appending, including against slot removal or replacement.
+    return impl->command_buffers.TryWithLive(tag.serial, [&](CommandBufferObject& cb) {
+        if (cb.recording == 0 || !cb.cur || cb.cur > cb.end ||
+            cb.end - cb.cur < record_bytes + COMMAND_RESERVE ||
+            cb.words.capacity() - cb.words.size() < record_bytes / sizeof(u64)) {
+            return false;
+        }
+        impl->RecordScalar(cb, command, values);
+        return true;
+    });
 }
 
 // ---- Transfer and synchronization -----------------------------------------------------------------

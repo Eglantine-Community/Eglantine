@@ -8,9 +8,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 add_executable(tests
+    main.cpp
     audio_core/opus_mailbox.cpp
+    common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
     video_core/upload_batch.cpp
+    video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
     video_core/texture_swizzle.cpp
@@ -213,12 +216,15 @@ if (ENABLE_UPDATE_CHECKER)
 endif()
 
 target_link_libraries(tests PRIVATE common core input_common video_core frontend_common Opus::opus)
+if (ARCHITECTURE_x86_64)
+    target_link_libraries(tests PRIVATE dynarmic::dynarmic)
+endif()
 
 if (ENABLE_MCP_SERVER)
     target_sources(tests PRIVATE mcp/protocol.cpp)
     target_link_libraries(tests PRIVATE mcp)
 endif()
-target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
+target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2 Threads::Threads)
 
 target_compile_definitions(tests PRIVATE
     EGLANTINE_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")
