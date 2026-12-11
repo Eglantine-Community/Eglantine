@@ -5,11 +5,13 @@
 // Disk cache of the NVN pipeline cache: record posting, the driver VkPipelineCache blob and the
 // background loader that rebuilds the cached pipelines.
 
+#include <exception>
 #include <fstream>
 
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "video_core/load_progress.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 
@@ -185,6 +187,53 @@ void PipelineCache::Impl::NotePreloadStep() {
     options.load_progress->Report(VideoCore::LoadCallbackStage::Build, done, total);
 }
 
+template <typename Map, typename Key>
+void PipelineCache::Impl::QueueSavedRecipe(Map& pending, const Key& key,
+                                           std::shared_ptr<PendingKey::SavedRecipe> saved) {
+    std::scoped_lock lock{pipeline_mutex};
+    const auto it = pending.find(key);
+    const auto group = it == pending.end() ? std::make_shared<PendingKey>() : it->second;
+    group->saved_recipes.push_back(saved);
+    if (it == pending.end()) {
+        pending.emplace(key, group);
+    }
+    ++group->outstanding;
+    try {
+        workers->QueueWork([this, group, saved] { RunSavedRecipe(*saved, group); });
+    } catch (...) {
+        group->saved_recipes.pop_back();
+        if (--group->outstanding == 0) {
+            pending.erase(key);
+        }
+        throw;
+    }
+}
+
+bool PipelineCache::Impl::RunSavedRecipe(PendingKey::SavedRecipe& saved,
+                                         const std::shared_ptr<PendingKey>& pending) {
+    bool built_here = false;
+    std::exception_ptr failure;
+    std::call_once(saved.once, [&] {
+        built_here = true;
+        const auto work = std::move(saved.build);
+        try {
+            work(pending);
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+    if (failure) {
+        try {
+            std::rethrow_exception(failure);
+        } catch (const std::exception& error) {
+            LOG_WARNING(Render_Vulkan, "[nvn] saved pipeline recipe failed: {}", error.what());
+        } catch (...) {
+            LOG_WARNING(Render_Vulkan, "[nvn] saved pipeline recipe failed");
+        }
+    }
+    return built_here;
+}
+
 void PipelineCache::Impl::PreloadGraphics(
     const Disk::GraphicsPipelineRecord& record,
     const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
@@ -207,17 +256,18 @@ void PipelineCache::Impl::PreloadGraphics(
     key.targets = record.targets;
     key.Finalize();
 
-    std::shared_ptr<PendingKey> pk;
-    {
-        std::scoped_lock lock{pipeline_mutex};
-        auto& slot = pending_graphics[key];
-        if (!slot) {
-            slot = std::make_shared<PendingKey>();
+    auto saved = std::make_shared<PendingKey::SavedRecipe>();
+    for (const u32 stage : PIPELINE_ORDER) {
+        if (const auto& artifact = artifacts[stage]; artifact.record) {
+            saved->queries.insert(saved->queries.end(), artifact.record->queries.begin(),
+                                  artifact.record->queries.end());
         }
-        pk = slot;
-        ++pk->outstanding;
     }
-    workers->QueueWork([this, key, pk, artifacts = std::move(artifacts), record] {
+    saved->build = [this, key, artifacts = std::move(artifacts), record](
+                       const std::shared_ptr<PendingKey>& pending) {
+        SCOPE_EXIT {
+            ReleasePending(pending_graphics, key, pending);
+        };
         std::shared_ptr<GraphicsPipeline> pipeline;
         if (!stopping.load()) {
             std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
@@ -238,19 +288,13 @@ void PipelineCache::Impl::PreloadGraphics(
                 }
                 variants.push_back(pipeline);
             }
-            if (--pk->outstanding == 0) {
-                pending_graphics.erase(key);
-            }
         }
-        {
-            std::scoped_lock lock{pk->mutex};
-        }
-        pk->cv.notify_all();
         if (pipeline) {
             ++stat_loaded;
         }
         NotePreloadStep();
-    });
+    };
+    QueueSavedRecipe(pending_graphics, key, std::move(saved));
 }
 
 void PipelineCache::Impl::PreloadCompute(
@@ -267,17 +311,13 @@ void PipelineCache::Impl::PreloadCompute(
     key.environment_flags = record.environment_flags;
     key.local_memory_size = record.local_memory_size;
     key.shared_memory_size = record.shared_memory_size;
-    std::shared_ptr<PendingKey> pk;
-    {
-        std::scoped_lock lock{pipeline_mutex};
-        auto& slot = pending_compute[key];
-        if (!slot) {
-            slot = std::make_shared<PendingKey>();
-        }
-        pk = slot;
-        ++pk->outstanding;
-    }
-    workers->QueueWork([this, key, pk, artifact = it->second, layout = record.compute_layout] {
+    auto saved = std::make_shared<PendingKey::SavedRecipe>();
+    saved->queries = it->second.record->queries;
+    saved->build = [this, key, artifact = it->second, layout = record.compute_layout](
+                       const std::shared_ptr<PendingKey>& pending) {
+        SCOPE_EXIT {
+            ReleasePending(pending_compute, key, pending);
+        };
         std::shared_ptr<ComputePipeline> pipeline;
         if (!stopping.load()) {
             pipeline = AssembleCompute(artifact, layout);
@@ -292,19 +332,13 @@ void PipelineCache::Impl::PreloadCompute(
                 }
                 variants.push_back(pipeline);
             }
-            if (--pk->outstanding == 0) {
-                pending_compute.erase(key);
-            }
         }
-        {
-            std::scoped_lock lock{pk->mutex};
-        }
-        pk->cv.notify_all();
         if (pipeline) {
             ++stat_loaded;
         }
         NotePreloadStep();
-    });
+    };
+    QueueSavedRecipe(pending_compute, key, std::move(saved));
 }
 
 void PipelineCache::Impl::RunLoader(std::stop_token stop) {
