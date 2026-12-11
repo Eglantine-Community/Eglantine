@@ -33,6 +33,7 @@
 #include "qt_common/util/game_art.h"
 #include "yuzu/game/common.h"
 #include "yuzu/game/game_card.h"
+#include "yuzu/game/flat_game_list.h"
 
 namespace {
 
@@ -668,7 +669,7 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     RefreshPagerPalette();
 }
 
-void GameCarousel::SetModel(GameListModel* model) {
+void GameCarousel::SetModel(GameListModel* source, FlatGameList* model) {
     QListView::setModel(model);
     // A repopulate replaces the rows, so the stored filter has to run over the new ones. The
     // centered game is remembered before its row goes, so the reload does not land elsewhere.
@@ -682,7 +683,7 @@ void GameCarousel::SetModel(GameListModel* model) {
     };
     connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, this, remember_center);
     connect(model, &QAbstractItemModel::modelAboutToBeReset, this, remember_center);
-    connect(model, &GameListModel::PopulatingStarted, this, [this, remember_center] {
+    connect(source, &GameListModel::PopulatingStarted, this, [this, remember_center] {
         remember_center();
         m_populating = true;
         m_reveal_anim->stop();
@@ -692,7 +693,7 @@ void GameCarousel::SetModel(GameListModel* model) {
         m_visible.clear();
         viewport()->update();
     });
-    connect(model, &GameListModel::PopulatingCompleted, this, [this] {
+    connect(source, &GameListModel::PopulatingCompleted, this, [this] {
         m_populating = false;
         m_loading_timer->stop();
         m_reveal_opacity = 0.0;
@@ -702,15 +703,16 @@ void GameCarousel::SetModel(GameListModel* model) {
     connect(model, &QAbstractItemModel::rowsInserted, this, [this] { ScheduleRelayout(); });
     connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { ScheduleRelayout(); });
     connect(model, &QAbstractItemModel::modelReset, this, [this] { ScheduleRelayout(); });
+    connect(model, &QAbstractItemModel::layoutChanged, this, [this] { ScheduleRelayout(); });
     ApplyFilter({}, model);
 }
 
-void GameCarousel::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
+void GameCarousel::ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model) {
     m_filter_text = edit_filter_text;
     m_visible.clear();
     for (int row = 0; row < model->rowCount(); ++row) {
-        QStandardItem* item = model->item(row, 0);
-        if (!item || Yuzu::FilterMatches(edit_filter_text, item)) {
+        const QModelIndex item = model->index(row, 0);
+        if (item.isValid() && Yuzu::FilterMatches(edit_filter_text, item)) {
             m_visible.push_back(row);
         }
     }
@@ -848,7 +850,7 @@ void GameCarousel::ScheduleRelayout() {
                 return;
             }
             m_pending_center = -1;
-            if (auto* model = qobject_cast<GameListModel*>(this->model())) {
+            if (auto* model = this->model()) {
                 ApplyFilter(m_filter_text, model);
             }
         },

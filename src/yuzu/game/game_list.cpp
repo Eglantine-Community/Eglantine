@@ -61,8 +61,10 @@
 #include "qt_common/util/game.h"
 #include "qt_common/util/game_art.h"
 #include "yuzu/game/carousel.h"
+#include "yuzu/game/common.h"
 #include "yuzu/game/game_details_panel.h"
 #include "yuzu/game/game_grid.h"
+#include "yuzu/game/flat_game_list.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_tree.h"
 #include "yuzu/game/home_background.h"
@@ -338,6 +340,7 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     layout->setSpacing(0);
 
     item_model = new GameListModel(vfs, provider, play_time_manager, system, this);
+    flat_model = new FlatGameList(item_model, this);
 
     SetupViews();
 
@@ -438,12 +441,25 @@ void GameList::SetupViews() {
     carousel_view = new GameCarousel(this);
 
     tree_view->SetModel(item_model);
-    grid_view->SetModel(item_model);
-    carousel_view->SetModel(item_model);
+    grid_view->SetModel(item_model, flat_model);
+    carousel_view->SetModel(item_model, flat_model);
+    connect(tree_view->header(), &QHeaderView::sortIndicatorChanged, flat_model,
+            &FlatGameList::sort);
+    flat_model->sort(tree_view->header()->sortIndicatorSection(),
+                     tree_view->header()->sortIndicatorOrder());
 }
 
 QString GameList::GetLastFilterResultItem() const {
-    return tree_view->GetLastFilterResultItem();
+    if (m_isTreeMode) {
+        return tree_view->GetLastFilterResultItem();
+    }
+    for (int row = 0; row < flat_model->rowCount(); ++row) {
+        const QModelIndex index = flat_model->index(row, 0);
+        if (Yuzu::FilterMatches(search_field->filterText().toLower(), index)) {
+            return index.data(GameListItemPath::FullPathRole).toString();
+        }
+    }
+    return {};
 }
 
 void GameList::ClearFilter() {
@@ -513,8 +529,13 @@ void GameList::UnloadController() {
 void GameList::ResetViewMode() {
     const auto mode = UISettings::values.game_list_mode.GetValue();
     const bool switching = m_currentView && mode != game_list_mode;
+    QModelIndex previous;
     if (switching) {
         view_transition->Capture(m_currentView->viewport());
+        previous = m_currentView->currentIndex();
+        if (previous.model() == flat_model) {
+            previous = flat_model->mapToSource(previous);
+        }
     }
     game_list_mode = mode;
 
@@ -582,11 +603,23 @@ void GameList::ResetViewMode() {
         scroller->setScrollerProperties(props);
     }
 
-    if (m_isTreeMode != newTreeMode) {
-        m_isTreeMode = newTreeMode;
-        item_model->SetFlat(!m_isTreeMode);
-        if (!UISettings::values.game_dirs.empty()) {
-            item_model->PopulateAsync(UISettings::values.game_dirs);
+    m_isTreeMode = newTreeMode;
+    const QString filter = search_field->filterText().toLower();
+    if (m_isTreeMode) {
+        tree_view->ApplyFilter(filter, item_model);
+    } else {
+        grid_view->ApplyFilter(filter, flat_model);
+        carousel_view->ApplyFilter(filter, flat_model);
+    }
+    if (previous.isValid()) {
+        QModelIndex next = m_isTreeMode ? previous : flat_model->mapFromSource(previous);
+        if (!m_isTreeMode && !next.isValid()) {
+            next = flat_model->mapFromSource(
+                FindGame(previous.data(GameListItemPath::FullPathRole).toString()));
+        }
+        if (next.isValid()) {
+            m_currentView->setCurrentIndex(next);
+            m_currentView->scrollTo(next);
         }
     }
 
@@ -1123,7 +1156,10 @@ bool GameList::RevealPendingGame() {
     if (pending_details_path.isEmpty()) {
         return false;
     }
-    const QModelIndex index = FindGame(pending_details_path);
+    QModelIndex index = FindGame(pending_details_path);
+    if (!m_isTreeMode) {
+        index = flat_model->mapFromSource(index);
+    }
     if (!index.isValid()) {
         return false;
     }
@@ -1386,8 +1422,8 @@ void GameList::OnTextChanged(const QString& new_text) {
     if (m_isTreeMode) {
         tree_view->ApplyFilter(edit_filter_text, item_model);
     } else {
-        grid_view->ApplyFilter(edit_filter_text, item_model);
-        carousel_view->ApplyFilter(edit_filter_text, item_model);
+        grid_view->ApplyFilter(edit_filter_text, flat_model);
+        carousel_view->ApplyFilter(edit_filter_text, flat_model);
     }
     view_transition->Play();
 }
@@ -1396,7 +1432,7 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     emit ShowList(!item_model->IsEmpty());
 
     // favorites row
-    if (m_isTreeMode) {
+    if (item_model->rowCount() > 0) {
         tree_view->setRowHidden(0, item_model->invisibleRootItem()->index(),
                                 UISettings::values.favorited_ids.size() == 0);
         tree_view->setExpanded(item_model->invisibleRootItem()->child(0)->index(),
@@ -1404,7 +1440,7 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     }
 
     // restore collapsed/expanded flags
-    if (m_isTreeMode) {
+    {
         const auto* root = item_model->invisibleRootItem();
         for (int i = 1; i < root->rowCount() - 1; ++i) {
             const auto* dir_item = root->child(i);

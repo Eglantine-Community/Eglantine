@@ -15,6 +15,7 @@
 #include "common/common_types.h"
 
 class GameListModel;
+class FlatGameList;
 class QLabel;
 class QPushButton;
 class QTimer;
@@ -32,8 +33,8 @@ class GameCarousel : public QListView {
 public:
     explicit GameCarousel(QWidget* parent = nullptr);
 
-    void SetModel(GameListModel* model);
-    void ApplyFilter(const QString& edit_filter_text, GameListModel* model);
+    void SetModel(GameListModel* source, FlatGameList* model);
+    void ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model);
     /// Kept for the surrounding wiring: the card sizes follow the viewport, not this setting.
     void UpdateIconSize();
 

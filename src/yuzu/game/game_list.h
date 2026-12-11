@@ -34,6 +34,7 @@ class GameCard;
 class GameListModel;
 class GameTree;
 class GameGrid;
+class FlatGameList;
 class GameListSearchField;
 class ControllerNavigation;
 class GameListWorker;
@@ -218,6 +219,7 @@ private:
     QHBoxLayout* outer_layout = nullptr;
     HomeSurface* surface = nullptr;
     HomeViewTransition* view_transition = nullptr;
+    FlatGameList* flat_model = nullptr;
     QVBoxLayout* layout = nullptr;
     HomeBackground* background = nullptr;
     HomeCustomizePanel* customize_panel = nullptr;
