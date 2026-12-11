@@ -1417,15 +1417,12 @@ void GameList::UpdateViewTransparency() {
 
 void GameList::OnTextChanged(const QString& new_text) {
     const QString edit_filter_text = new_text.toLower();
-    view_transition->Capture(m_currentView ? m_currentView->viewport() : nullptr);
-
     if (m_isTreeMode) {
         tree_view->ApplyFilter(edit_filter_text, item_model);
     } else {
-        grid_view->ApplyFilter(edit_filter_text, flat_model);
+        grid_view->ApplyFilter(edit_filter_text, flat_model, m_currentView == grid_view);
         carousel_view->ApplyFilter(edit_filter_text, flat_model);
     }
-    view_transition->Play();
 }
 
 void GameList::OnPopulatingCompleted(const QStringList& watch_list) {

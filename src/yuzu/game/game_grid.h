@@ -22,7 +22,8 @@ public:
     explicit GameGrid(QWidget* parent = nullptr);
 
     void SetModel(GameListModel* source, FlatGameList* model);
-    void ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model);
+    void ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model,
+                     bool animate = false);
     void UpdateIconSize();
     void CaptureCardPositions();
     void AnimateCardPositions();

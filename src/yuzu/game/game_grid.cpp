@@ -180,6 +180,9 @@ void GameGrid::AnimateCardPositions() {
         return;
     }
     doItemsLayout();
+    motions.removeIf([this](const CardMotion& item) {
+        return !item.index.isValid() || isRowHidden(item.index.row());
+    });
     bool changed = false;
     QSet<QPersistentModelIndex> captured;
     for (auto& item : motions) {
@@ -291,20 +294,29 @@ void GameGrid::SetModel(GameListModel* source, FlatGameList* model) {
     UpdateIconSize();
 }
 
-void GameGrid::ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model) {
+void GameGrid::ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model,
+                           bool animate) {
     filter_text = edit_filter_text;
-    int row_count = model->rowCount();
-
+    const int row_count = model->rowCount();
+    QVector<bool> hidden;
+    hidden.reserve(row_count);
+    bool changed = false;
     for (int i = 0; i < row_count; ++i) {
         const QModelIndex item = model->index(i, 0);
-        if (!item.isValid())
-            continue;
-
-        if (Yuzu::FilterMatches(edit_filter_text, item)) {
-            setRowHidden(i, false);
-        } else {
-            setRowHidden(i, true);
+        const bool hide = item.isValid() && !Yuzu::FilterMatches(edit_filter_text, item);
+        hidden.push_back(hide);
+        changed |= isRowHidden(i) != hide;
+    }
+    if (animate && changed) {
+        CaptureCardPositions();
+    }
+    for (int i = 0; i < row_count; ++i) {
+        if (isRowHidden(i) != hidden[i]) {
+            setRowHidden(i, hidden[i]);
         }
+    }
+    if (animate && changed) {
+        AnimateCardPositions();
     }
 }
 
