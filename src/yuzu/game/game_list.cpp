@@ -672,6 +672,7 @@ void GameList::SetupCustomization() {
             [this](bool show) {
                 UISettings::values.carousel_banner_background = show;
                 surface->SetBannerGame(carousel_view->CenteredProgramId());
+                surface->update();
                 carousel_view->viewport()->update();
                 emit SaveConfig();
             });
