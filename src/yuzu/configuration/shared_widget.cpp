@@ -167,7 +167,7 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
 
     const bool nx2_target = type == Settings::EnumMetadata<Settings::Nx2RenderTarget>::Index();
     const auto legacy = static_cast<u32>(Settings::Nx2RenderTarget::Legacy);
-    const auto select_value = [this, find_index, nx2_target, legacy](u32 value) {
+    const auto select_value = [this, find_index, nx2_target](u32 value) {
         const bool use_multiplier = nx2_target && value == legacy;
         if (nx2_target) {
             combobox->setProperty("nx2Legacy", use_multiplier);
@@ -192,7 +192,7 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
                           [this] { combobox->setProperty("nx2Legacy", false); });
     }
 
-    serializer = [this, nx2_target, legacy]() {
+    serializer = [this, nx2_target]() {
         if (nx2_target && combobox->property("nx2Legacy").toBool()) {
             return std::to_string(legacy);
         }
