@@ -79,6 +79,61 @@ constexpr int BannerFadeMs = 260;
 /// How far up from the bottom the filter bar's fade into the panel surface reaches.
 constexpr int BarFadeHeight = 80;
 
+class HomeViewTransition : public QWidget {
+public:
+    explicit HomeViewTransition(QWidget* parent) : QWidget{parent} {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        hide();
+        animation.setDuration(180);
+        animation.setStartValue(1.0);
+        animation.setEndValue(0.0);
+        animation.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&animation, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant& value) {
+                    opacity = value.toReal();
+                    update();
+                });
+        connect(&animation, &QVariantAnimation::finished, this, [this] {
+            hide();
+            frame = {};
+        });
+    }
+
+    void Capture(QWidget* view) {
+        animation.stop();
+        hide();
+        frame = {};
+        if (!view || !view->isVisible() || view->size().isEmpty()) {
+            return;
+        }
+        setGeometry(QRect(view->mapTo(parentWidget(), QPoint{}), view->size()));
+        frame = view->grab();
+    }
+
+    void Play() {
+        if (frame.isNull()) {
+            return;
+        }
+        opacity = 1.0;
+        show();
+        raise();
+        animation.start();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setOpacity(opacity);
+        painter.drawPixmap(rect(), frame);
+    }
+
+private:
+    QVariantAnimation animation;
+    QPixmap frame;
+    qreal opacity = 1.0;
+};
+
 /// Holds the game views and paints the home screen background behind them.
 class HomeSurface : public QWidget {
 public:
@@ -275,6 +330,7 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
 
     background = new HomeBackground(this);
     surface = new HomeSurface(background, this);
+    view_transition = new HomeViewTransition(surface);
     outer_layout->addWidget(surface, 1);
 
     layout = new QVBoxLayout(surface);
@@ -410,6 +466,7 @@ bool GameList::IsEmpty() const {
 
 void GameList::OnPopulate() {
     m_populating = true;
+    emit ShowList(true);
     m_currentView->setEnabled(false);
 
     switch (game_list_mode) {
@@ -455,6 +512,10 @@ void GameList::UnloadController() {
 
 void GameList::ResetViewMode() {
     const auto mode = UISettings::values.game_list_mode.GetValue();
+    const bool switching = m_currentView && mode != game_list_mode;
+    if (switching) {
+        view_transition->Capture(m_currentView->viewport());
+    }
     game_list_mode = mode;
 
     if (m_currentView)
@@ -533,6 +594,9 @@ void GameList::ResetViewMode() {
         customize_panel->SyncFromSettings();
     }
     SyncBar();
+    if (switching) {
+        view_transition->Play();
+    }
 }
 
 void GameList::SyncBar() {
@@ -1317,6 +1381,7 @@ void GameList::UpdateViewTransparency() {
 
 void GameList::OnTextChanged(const QString& new_text) {
     const QString edit_filter_text = new_text.toLower();
+    view_transition->Capture(m_currentView ? m_currentView->viewport() : nullptr);
 
     if (m_isTreeMode) {
         tree_view->ApplyFilter(edit_filter_text, item_model);
@@ -1324,6 +1389,7 @@ void GameList::OnTextChanged(const QString& new_text) {
         grid_view->ApplyFilter(edit_filter_text, item_model);
         carousel_view->ApplyFilter(edit_filter_text, item_model);
     }
+    view_transition->Play();
 }
 
 void GameList::OnPopulatingCompleted(const QStringList& watch_list) {

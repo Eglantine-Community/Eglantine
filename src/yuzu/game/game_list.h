@@ -49,6 +49,7 @@ class HomeBackground;
 class HomeCustomizePanel;
 class HomeSidePanel;
 class HomeSurface;
+class HomeViewTransition;
 class QHBoxLayout;
 class QPropertyAnimation;
 class QThreadPool;
@@ -216,6 +217,7 @@ private:
     MainWindow* main_window = nullptr;
     QHBoxLayout* outer_layout = nullptr;
     HomeSurface* surface = nullptr;
+    HomeViewTransition* view_transition = nullptr;
     QVBoxLayout* layout = nullptr;
     HomeBackground* background = nullptr;
     HomeCustomizePanel* customize_panel = nullptr;

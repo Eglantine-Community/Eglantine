@@ -488,6 +488,14 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
         return;
     }
 
+    painter->save();
+    const auto appearance = appearance_times.constFind(index.sibling(index.row(), 0));
+    if (appearance != appearance_times.cend()) {
+        const qreal progress = std::clamp(qreal(appearance_clock.elapsed() - *appearance) / 220.0,
+                                          0.0, 1.0);
+        painter->setOpacity(painter->opacity() * (1.0 - (1.0 - progress) * (1.0 - progress)));
+    }
+
     const QRect card = row.adjusted(CardMarginX, CardMarginY, -CardMarginX, -CardMarginY);
     const bool selected = selectionModel() && selectionModel()->isRowSelected(index.row(),
                                                                                 index.parent());
@@ -538,6 +546,7 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
                               QPointF(cell.right() + 0.5, cell.bottom() - CardPadding));
         }
     }
+    painter->restore();
 }
 
 int GameTree::LastVisibleColumn() const {
@@ -746,6 +755,54 @@ void GameTree::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void GameTree::SetModel(GameListModel* model) {
     QTreeView::setModel(model);
+    appearance_timer.setInterval(16);
+    connect(&appearance_timer, &QTimer::timeout, this, [this] {
+        const qint64 now = appearance_clock.elapsed();
+        for (auto it = appearance_times.begin(); it != appearance_times.end();) {
+            if (!it.key().isValid() || now - it.value() >= 220) {
+                it = appearance_times.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        viewport()->update();
+        if (appearance_times.isEmpty()) {
+            appearance_timer.stop();
+        }
+    });
+    const auto clear = [this] {
+        appearance_timer.stop();
+        appearance_times.clear();
+    };
+    connect(model, &QAbstractItemModel::modelAboutToBeReset, this, clear);
+    connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, this, clear);
+    connect(model, &GameListModel::PopulatingStarted, this, [this, clear] {
+        clear();
+        populating = true;
+        appearance_clock.start();
+    });
+    connect(model, &GameListModel::PopulatingCompleted, this, [this] { populating = false; });
+    connect(model, &QAbstractItemModel::rowsInserted, this,
+            [this, model](const QModelIndex& parent, int first, int last) {
+                if (!populating || !isVisible() || !parent.isValid()) {
+                    return;
+                }
+                const QVariant dir_role = parent.data(GameListDir::GameDirRole);
+                const int dir_index = dir_role.toInt();
+                if (first == 0 && dir_role.isValid() && dir_index >= 0 &&
+                    dir_index < UISettings::values.game_dirs.size() &&
+                    UISettings::values.game_dirs[dir_index].expanded) {
+                    setExpanded(parent, true);
+                }
+                const qint64 now = appearance_clock.elapsed();
+                for (int row = first; row <= last; ++row) {
+                    appearance_times.insert(model->index(row, 0, parent), now);
+                }
+                if (!appearance_timer.isActive()) {
+                    appearance_timer.start();
+                }
+                viewport()->update();
+            });
     LoadInterfaceLayout();
     UpdateColumnVisibility(model);
 }

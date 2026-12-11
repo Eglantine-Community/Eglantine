@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QPainter>
@@ -108,8 +109,14 @@ protected:
         p.drawRoundedRect(box, 8, 8);
 
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(hasFocus() ? accent : border, 1));
+        p.setPen(QPen(border, 1));
         p.drawRoundedRect(box, 8, 8);
+
+        if (hasFocus() && keyboard_focus) {
+            p.setPen(QPen(text, 2, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(width() / 2.0 - 4, height() - 3),
+                       QPointF(width() / 2.0 + 4, height() - 3));
+        }
 
         const QSize glyph = iconSize();
         const QRect glyph_rect(
@@ -127,6 +134,22 @@ protected:
         update();
         QToolButton::leaveEvent(event);
     }
+
+    void focusInEvent(QFocusEvent* event) override {
+        keyboard_focus = event->reason() == Qt::TabFocusReason ||
+                         event->reason() == Qt::BacktabFocusReason;
+        QToolButton::focusInEvent(event);
+        update();
+    }
+
+    void focusOutEvent(QFocusEvent* event) override {
+        keyboard_focus = false;
+        QToolButton::focusOutEvent(event);
+        update();
+    }
+
+private:
+    bool keyboard_focus = false;
 };
 
 /// The sort drop-down, painted like the settings' combo boxes (button fill, rounded, chevron at
