@@ -45,7 +45,7 @@ Version pushes and scheduled builds request both PGO variants. Branch builds def
 
 ## Platform jobs and artifacts
 
-The reusable workflows upload artifacts named with the build commit SHA. The release workflow strips that SHA and puts the release tag in its place, so every published file names the release it came from: `eglantine-<sha>-linux-x86_64.AppImage` is published as `eglantine_v1.0.1_linux-x86_64.AppImage`, the Windows ZIP as `eglantine_v1.0.1_windows-x86_64.zip`, and a daily build as `eglantine_daily-20261211_windows-x86_64.zip`. The v1.0.1 release also publishes the pre-rename names (`eglantine-windows-x86_64.zip`, …) as duplicates so installs from before the change can update themselves; later releases publish only the tagged names.
+The reusable workflows upload artifacts named with the build commit SHA. The release workflow strips that SHA and puts the release tag in its place, so every published file names the release it came from: `eglantine-<sha>-linux-x86_64.AppImage` is published as `eglantine_v1.0.1_linux-x86_64.AppImage`, the Windows ZIP as `eglantine_v1.0.1_windows-x86_64.zip`, and a daily build as `eglantine_daily-20261211_windows-x86_64.zip`.
 
 | Platform | Jobs and outputs | Artifact name |
 | --- | --- | --- |
