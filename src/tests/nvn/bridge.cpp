@@ -1537,7 +1537,7 @@ TEST_CASE("Dynarmic scalar NVN SVC continues at LR and submits identical records
     CHECK(stock.recorder.GetCommandMemoryUsed(ScalarBuffer) ==
           fast.recorder.GetCommandMemoryUsed(ScalarBuffer));
     CHECK(stock.recorder.Stats().records_recorded == fast.recorder.Stats().records_recorded);
-    CHECK(stock.sink.submitted.lists[0].Words() == fast.sink.submitted.lists[0].Words());
+    CHECK(stock.sink.submitted.lists[0] == fast.sink.submitted.lists[0]);
 }
 
 TEST_CASE("Dynarmic scalar NVN SVC declines before recording and honors pending halt",
