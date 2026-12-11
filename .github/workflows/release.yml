@@ -135,17 +135,6 @@ jobs:
               (cd release-assets && zsyncmake -u "$name" -o "$name.zsync" "$name")
             done
           fi
-          # Builds released before the tag became part of the asset name (v0.1.0) only look for
-          # eglantine-<platform>.<ext>. For v1.0.1, publish a second copy of every file under that
-          # old name so those installs can update, then embed the new feed. Later releases carry
-          # only the tagged names. Remove this block once v1.0.1 is out.
-          if [[ "$TAG" == v1.0.1 || "$TAG" == v1.0.1-rc* ]]; then
-            for file in release-assets/*; do
-              name=$(basename "$file")
-              [[ $name == eglantine_${TAG}_* ]] || continue
-              cp "$file" "release-assets/eglantine-${name#eglantine_${TAG}_}"
-            done
-          fi
           files=(release-assets/*)
           ((${#files[@]} > 0)) || { echo "Build artifacts contained no release files" >&2; exit 1; }
           printf 'Prepared %s release assets\n' "${#files[@]}"
