@@ -209,6 +209,9 @@ public:
     [[nodiscard]] bool IsHleActive() const {
         return hle_active.load(std::memory_order_acquire);
     }
+    [[nodiscard]] bool IsRenderEntryReady() const {
+        return IsActive() && IsHleActive() && render_entry_hooked.load(std::memory_order_acquire);
+    }
     [[nodiscard]] u64 SlotCalls(u32 slot) const;
     [[nodiscard]] SlotKind GetSlotKind(u32 slot) const;
     [[nodiscard]] std::string_view SlotName(u32 slot) const;
@@ -314,6 +317,7 @@ private:
     u64 title_id{};
     std::string build_id;
     std::atomic<bool> hle_active{false};
+    std::atomic<bool> render_entry_hooked{false};
     std::atomic<u8> hle_state{0}; // 0 undecided, 1 active, 2 backend unavailable
     BackendProbe backend_probe;
 

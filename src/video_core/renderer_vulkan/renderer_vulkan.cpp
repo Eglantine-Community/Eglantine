@@ -25,6 +25,7 @@
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/frontend/graphics_context.h"
+#include "core/hle/nvn/hle_running.h"
 #include "video_core/capture.h"
 #include "video_core/gpu.h"
 #include "video_core/present.h"
@@ -213,7 +214,7 @@ try
                         "addresses or 64-bit shader integers, which the HLE needs)");
         } else {
             try {
-                if (Settings::CurrentProgramIsSwitch2()) {
+                if (Settings::CurrentProgramIsSwitch2() && Core::NvnHle::HleRenderEntryReady()) {
                     Settings::TranslateNx2ResolutionInfo(Settings::values.nx2_render_target.GetValue(),
                                                          Settings::IsDockedMode(),
                                                          Settings::values.resolution_info);

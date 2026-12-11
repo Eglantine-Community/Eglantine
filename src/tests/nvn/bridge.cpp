@@ -814,6 +814,21 @@ TEST_CASE("NVN bridge: census rows and TSV formatting", "[nvn][bridge]") {
     REQUIRE(content.str().starts_with("name\tcalls\tcalls_per_frame\n_ZN2nv9InitCheckEv\t5\t0.5000\n"));
 }
 
+TEST_CASE("NVN render entry requires a bootstrap or proc-address hook", "[nvn][bridge]") {
+    Config config;
+    config.hle = true;
+    SECTION("initialization observer alone") {
+        BridgeFixture fx{config, "observer-only", {{"_ZN2nv18InitializeGraphicsEPvm", 0x1200}}};
+        CHECK(fx.hooks == 1);
+        CHECK_FALSE(fx.bridge->IsRenderEntryReady());
+    }
+    SECTION("proc-address entry") {
+        BridgeFixture fx{config, "proc-only", {{"nvnDeviceGetProcAddress", 0x1200}}};
+        CHECK(fx.hooks == 1);
+        CHECK(fx.bridge->IsRenderEntryReady());
+    }
+}
+
 TEST_CASE("NVN bridge: HLE bootstrap hands out HLE thunks", "[nvn][bridge]") {
     Config config;
     config.hle = true;
