@@ -47,6 +47,7 @@
 #include "shader_recompiler/shader_info.h"
 #include "video_core/nvn/shader/nvn_descriptor_layout.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
+#include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace VideoCore {
@@ -331,15 +332,6 @@ struct PipelineLogInfo {
 };
 
 
-/// Flat descriptor entry passed to vkCmdPushDescriptorSetWithTemplateKHR /
-/// vkUpdateDescriptorSetWithTemplate in binding declaration order.
-union DescriptorTemplateEntry {
-    VkDescriptorBufferInfo buffer;
-    VkDescriptorImageInfo image;
-    VkBufferView texel_view;
-};
-static_assert(sizeof(DescriptorTemplateEntry) == sizeof(VkDescriptorBufferInfo));
-
 /// Descriptor set layout, pipeline layout and descriptor update template shared across
 /// pipelines with an identical descriptor signature.
 struct SharedPipelineLayout {
@@ -350,14 +342,16 @@ struct SharedPipelineLayout {
     vk::DescriptorUpdateTemplate update_template;
     bool push_descriptors{};
     u32 push_constant_size{};
-    u32 template_entry_count{};
+    DescriptorTemplateLayout descriptor_scratch;
 };
 
 /// A created pipeline. Immutable after creation (but for a GPL pipeline's `optimized` handle,
 /// see GraphicsPipeline); shared_ptr so in-flight submissions keep it alive.
 struct PipelineBase {
-    vk::Pipeline pipeline;
     std::shared_ptr<const SharedPipelineLayout> shared_layout;
+    /// Keep linked library parts alive until the executable has been destroyed.
+    std::shared_ptr<const void> linked_library_cache;
+    vk::Pipeline pipeline;
     VkPipelineLayout layout{VK_NULL_HANDLE};
     VkDescriptorSetLayout set_layout{VK_NULL_HANDLE}; ///< null when the pipeline has no descriptors
     /// Set BINDLESS_SET of the layout when a stage samples through the bindless table.
@@ -366,7 +360,6 @@ struct PipelineBase {
     /// The descriptor set is pushed with vkCmdPushDescriptorSetWithTemplateKHR / KHR; otherwise
     /// it is allocated.
     bool push_descriptors{};
-    u32 template_entry_count{};
     /// Descriptor bindings of every stage in pipeline order, numbered as in the SPIR-V.
     VC::DescriptorLayout descriptors;
     /// Push-constant range size in bytes (rescaling / render-area words), 0 if none.

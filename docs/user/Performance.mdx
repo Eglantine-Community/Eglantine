@@ -51,7 +51,12 @@ Hard pressure continues to use physical memory usage.
 
 On the Vulkan NVN path, a required draw or compute dispatch can immediately prepare its
 matching saved native pipeline recipe. It can also join preparation already in progress for that
-exact variant, including its texture query results.
+exact variant, including its texture query results. Mario Kart World interleaves cached graphics
+and compute work during startup so both are eligible as soon as the workers begin.
+
+On NVIDIA, Mario Kart World keeps fast-linked graphics pipelines during play to leave driver
+time for required builds. Set `EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional
+whole-pipeline optimization during play.
 
 ## Performance overlay
 

@@ -32,6 +32,7 @@
 
 #include "common/diag_request.h"
 #include "common/dynamic_library.h"
+#include "common/game_presets.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/frontend/emu_window.h"

@@ -741,7 +741,7 @@ struct PipelineCache::Impl {
     u64 async_outstanding{}; ///< jobs queued and not finished (guarded by async_mutex)
 
     // GPL path (null / empty unless options.graphics_pipeline_library and the device allows it).
-    std::unique_ptr<GraphicsPipelineLibraryCache> library_cache;
+    std::shared_ptr<GraphicsPipelineLibraryCache> library_cache;
     /// GPL pipelines declare the DynamicFixedState states dynamic (EDS and EDS2 present).
     bool gpl_dynamic_fixed{};
     std::mutex translation_mutex;

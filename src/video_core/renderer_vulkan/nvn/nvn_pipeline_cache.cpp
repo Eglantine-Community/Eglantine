@@ -606,7 +606,7 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
         prepare_workers.reset(new Common::ThreadWorker(prepare_threads, "NvnProgramPrepare", {},
                                                        Common::ThreadPlacement::Background));
         if (device.IsExtGraphicsPipelineLibrarySupported()) {
-            library_cache = std::make_unique<GraphicsPipelineLibraryCache>(device);
+            library_cache = std::make_shared<GraphicsPipelineLibraryCache>(device);
             gpl_dynamic_fixed = device.IsExtExtendedDynamicStateSupported() &&
                                 device.IsExtExtendedDynamicState2Supported();
             constexpr size_t optimize_threads = 1;
@@ -693,7 +693,7 @@ void PipelineCache::Impl::ClearShaders() {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
     });
     auto fresh_libraries =
-        library_cache ? std::make_unique<GraphicsPipelineLibraryCache>(device) : nullptr;
+        library_cache ? std::make_shared<GraphicsPipelineLibraryCache>(device) : nullptr;
     const auto before = Stats();
     {
         std::scoped_lock lock{pipeline_mutex};

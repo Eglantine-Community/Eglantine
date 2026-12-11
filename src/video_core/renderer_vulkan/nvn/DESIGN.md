@@ -2370,6 +2370,10 @@ names the plan's layout (`DrawPlan::LayoutOf`; a sampled descriptor of an image 
 storage said SHADER_READ_ONLY while the image was in GENERAL). Rows: `image layout transitions`,
 `sampled bindings left in GENERAL`.
 
+Descriptor update templates read type-grouped buffer, image, and texel-view arrays. Replay
+packs these by contiguous region after resolving the final image layouts. Draws using only one
+descriptor type group can pass that array directly.
+
 ## Newgame "cracked tunnel" (M2 blocker) was a key-script timing artifact
 
 The grey, cracked, high-contrast frames at presents ~4,201-6,841 of the newgame run are DK's
