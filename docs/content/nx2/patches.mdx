@@ -1,0 +1,39 @@
+---
+title: Built-in patches
+description: The per-game patches Eglantine applies itself, what they change, and how to verify them.
+---
+
+Eglantine ships a few patches for supported titles. They appear per game under **Properties → Add-Ons**
+and are applied when the module loads; the log lists each one:
+
+```
+PatchNSO:     - Applying built-in patch "Real-time speed (built-in)" at main+0x6e6cc4
+```
+
+A patch either applies completely or not at all, and only to the build whose module ID it was written
+for, so a game update silently turns it off until the offsets are refreshed.
+
+## Ocarina of Time
+
+| Patch | What it changes |
+|---|---|
+| Max Resolution (built-in) | Keeps the 3D at full scale instead of following the GPU-time controller down to its 480p floor |
+| Real-time speed (built-in) | The game advances by wall time instead of one 60th of a second per rendered frame |
+
+**Real-time speed** matters below 60 fps. The game's frame loop takes its per-frame delta from a word
+in its own code instead of the clock, so at 11 fps everything — physics, animations, timers — runs at
+about a fifth of real speed. The patch points the loop at a word the emulator owns and rewrites it on
+every present with the measured frame time:
+
+| measured rate | delta | result |
+|---|---|---|
+| ~60 fps | `1.0` | the game's own fixed step (no jitter) |
+| 22 fps | `2.676` | real time |
+| 2 fps | `30` | real time |
+| longer than 2 s between presents | previous value | treated as a stall, not caught up |
+
+That last row is the guard: a shader compile or a pause is not time the game should fast-forward over.
+
+Before VTX-HLE support, the delta was only written on the emulated GPU path, so with VTX-HLE the game
+always read `1.0` and stayed in slow motion however the setting was toggled. If the game ever runs in
+slow motion with the patch on, check the graphics path in the log first.

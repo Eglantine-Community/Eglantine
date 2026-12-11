@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <mutex>
 #include <span>
@@ -24,6 +25,7 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/hle/nvn/present_pacing.h"
+#include "core/hle/service/nx2_oot_time.h"
 #include "core/perf_stats.h"
 
 // Window family: NVNwindow, its builder (kept in place using the NVN2 SDK layout), acquire and
@@ -31,6 +33,10 @@
 // again once its present has completed on the GPU.
 namespace Core::NvnHle::Hle {
 namespace {
+
+// The delta the built-in "Real-time speed" patch feeds the game (see nx2_oot_time.h). The present
+// thread is this path's only caller, so no lock is needed.
+Service::Nx2OotTime::FrameDelta oot_frame_delta;
 
 // NVN2 window builder in place. Offsets and defaults are from Donkey Kong Bananza's sdk NSO
 // (nvnWindowBuilder* at 0x5cbcd0..0x5cbea0); the older nxnative win_builder_t has a different ABI.
@@ -785,6 +791,16 @@ void nvnQueuePresentTexture(Call& c) {
         perf.EndGameFrame();
         perf.BeginSystemFrame();
         LogPresentStats(entered, paced);
+        // The built-in "Real-time speed" patch makes the game load its frame delta from a word the
+        // emulator owns, so the game advances by wall time instead of one 60th of a second per
+        // rendered frame. The emulated-GPU path writes it from the gsv present; this path presents
+        // here instead, and without this the delta stays 1.0 and everything runs in slow motion.
+        if (const auto* const process = c.system->ApplicationProcess(); process != nullptr) {
+            if (const u64 address = process->GetOotDeltaAddress(); address != 0) {
+                c.system->ApplicationMemory().Write32(
+                    address, std::bit_cast<u32>(oot_frame_delta.Update(entered)));
+            }
+        }
     }
 }
 
