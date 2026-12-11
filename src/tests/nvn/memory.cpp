@@ -40,6 +40,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
+#include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/renderer_vulkan/present/util.h"
@@ -50,6 +51,7 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
+#include "video_core/vulkan_common/vulkan_memory_budget.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace {
@@ -68,6 +70,40 @@ constexpr u32 NVN_FORMAT_D24S8 = 0x35;
 constexpr u32 POOL_CPU_CACHED = 4;
 constexpr u32 POOL_VIRTUAL = 0x200;
 constexpr u32 POOL_CPU_NO_ACCESS = 1;
+
+TEST_CASE("NVN storage trim separates allocator slack from hard device pressure",
+          "[nvn][nvn-storage-pressure]") {
+    using Nvn::MeasureStoragePressure;
+    constexpr u64 budget = 10'000;
+    CHECK(MeasureStoragePressure(0, 9'000, 1'000).excess == 0);
+    CHECK_FALSE(MeasureStoragePressure(0, 9'000, 1'000).hard);
+    CHECK(MeasureStoragePressure(budget, 8'600, 0).excess == 100);
+    CHECK(MeasureStoragePressure(budget, 8'600, 500).excess == 0);
+    // Never assume all same-heap holes can satisfy an allocation.
+    CHECK(MeasureStoragePressure(budget, 9'500, 2'050).excess == 375);
+    const auto hard = MeasureStoragePressure(budget, 10'001, 2'050);
+    CHECK(hard.hard);
+    CHECK(hard.excess == 1'501);
+}
+
+TEST_CASE("NVN storage trim credits only the main heap of its own allocator",
+          "[nvn][nvn-storage-pressure]") {
+    constexpr size_t main_heap = 1;
+    constexpr std::array<size_t, 2> counted_heaps{0, main_heap};
+    constexpr std::array<VkDeviceSize, 3> reported_usage{800, 8'600, 4'000};
+    std::array<VmaBudget, 3> renderer{};
+    std::array<VmaBudget, 3> replay{};
+    renderer[0].statistics = {.blockBytes = 500, .allocationBytes = 300};
+    renderer[1].statistics = {.blockBytes = 1'000, .allocationBytes = 750};
+    replay[0].statistics = {.blockBytes = 700, .allocationBytes = 100};
+    replay[1].statistics = {.blockBytes = 7'800, .allocationBytes = 7'300};
+    replay[2].statistics = {.blockBytes = 3'000, .allocationBytes = 100};
+    const auto memory = Vulkan::CalculateDeviceMemoryPressure(
+        counted_heaps, main_heap, 10'000, reported_usage, renderer, replay);
+    CHECK(memory.budget == 10'600);
+    CHECK(memory.occupied == 9'200);
+    CHECK(memory.replay_allocator_slack == 500);
+}
 
 TEST_CASE("Mirror page ownership requires complete coverage of the actual page",
           "[nvn][mirror][mirror-owned]") {

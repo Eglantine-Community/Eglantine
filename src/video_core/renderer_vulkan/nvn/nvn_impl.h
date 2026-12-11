@@ -1411,6 +1411,9 @@ struct Context::Impl {
     /// Strict mode's over-budget allocations seen by the last pass: a new one brings the next
     /// pass at a present forward.
     u64 trim_seen_over_budget{0};
+    u32 trim_seen_allocator_pressure{};
+    u64 trim_allocator_next_present{};
+    u64 trim_slack_credit_resume_present{};
     /// Who keeps the textures the game no longer names alive (Sink::NoteTextureHolders, the
     /// recorder's last report), by serial; absent: the game's own texture. Replay thread only.
     std::unordered_map<u64, VC::TextureHolder> texture_holders;
