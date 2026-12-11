@@ -73,7 +73,22 @@ public:
     }
 
     Frame* AcquireFrame() override {
-        Frame* frame = present_manager.GetRenderFrame();
+        // Never park the replay thread here. If every frame is held by work that cannot retire
+        // (a submission suspended at an event wait that its own later piece would signal), blocking
+        // in the present manager turns that stall into a deadlock: the replay thread is the only
+        // one that could resume the submission, and it is asleep in this call.
+        Frame* frame = nullptr;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+        while (frame == nullptr) {
+            frame = present_manager.TryGetRenderFrame();
+            if (frame != nullptr) {
+                break;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return nullptr;
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
         const auto layout = window.GetFramebufferLayout();
         const VkFormat format = present_manager.FrameFormat();
         if (format != render_pass_format) {
