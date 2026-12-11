@@ -69,6 +69,15 @@ effect on VTX-HLE.
 
 ## Shader probes
 
+The emulated Vulkan renderer translates native vertex programs with the
+direct Ampere frontend. When a direct vertex program is rejected, or its
+Vulkan pipeline fails to build, that program is lowered to Maxwell instead
+and rebuilt once. Compute, fragment, task, and mesh programs always use the
+direct Ampere frontend. A GPU fault while executing a shader (such as NVIDIA
+Xid 13) cannot be caught and retried this way. Both packed Ampere and lowered
+Maxwell programs remain supported in shader caches, including native register
+remaps and indirect branch address translation.
+
 The emulated Vulkan renderer uses signed indexed constant-buffer offsets both
 when translating Ampere loads and when resolving indirect branch targets.
 

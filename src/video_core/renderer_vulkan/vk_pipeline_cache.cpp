@@ -996,6 +996,7 @@ PipelineCache::~PipelineCache() {
         translated_graphics.clear();
     }
     StopBackgroundPipelines();
+    serialization_thread.WaitForRequests();
     SaveUsedPipelines();
     SavePipelineLayouts();
     if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
@@ -3679,6 +3680,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         PhaseTimer module_timer{BuildPhase::Module, build_in_parallel};
         const VkResult status = FindOrMakeShaderSet(stage_code, shader_set);
         if (status == VK_ERROR_INVALID_SHADER_NV) {
+            constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+            if (key.unique_hashes[vertex_stage] != 0) {
+                RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+                DropShader(key.unique_hashes[vertex_stage]);
+            }
             LOG_ERROR(Render_Vulkan, "Vulkan rejected a shader for graphics pipeline {:016x}: {}",
                       hash, vk::Exception(status).what());
             return nullptr;
@@ -3721,6 +3727,13 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     return pipeline;
 
 } catch (const Shader::Exception& exception) {
+    constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+    if (key.unique_hashes[vertex_stage] != 0) {
+        // The direct vertex program failed to translate: rebuild it through the Maxwell
+        // lowering on the next draw instead of keeping the direct one cached.
+        RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+        DropShader(key.unique_hashes[vertex_stage]);
+    }
     const auto hash = key.Hash();
     LOG_ERROR(Render_Vulkan, "Graphics shader translation for pipeline {:016x} failed: {}", hash,
               exception.what());
@@ -3729,6 +3742,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 } catch (const vk::Exception& exception) {
     if (exception.GetResult() != VK_ERROR_INVALID_SHADER_NV) {
         throw;
+    }
+    constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+    if (key.unique_hashes[vertex_stage] != 0) {
+        RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+        DropShader(key.unique_hashes[vertex_stage]);
     }
     LOG_ERROR(Render_Vulkan, "Vulkan rejected a shader for graphics pipeline {:016x}: {}",
               key.Hash(), exception.what());
@@ -4457,7 +4475,7 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
     auto temporary = filename;
     temporary += ".tmp";
     std::ofstream file(temporary, std::ios::binary);
-    file.exceptions(std::ifstream::failbit);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
     if (!file.is_open()) {
         LOG_ERROR(Common_Filesystem, "Failed to open Vulkan driver pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
@@ -4489,9 +4507,11 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
 
 } catch (const std::ios_base::failure& e) {
     LOG_ERROR(Common_Filesystem, "{}", e.what());
-    if (!Common::FS::RemoveFile(filename)) {
-        LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
-                  Common::FS::PathToUTF8String(filename));
+    auto temporary = filename;
+    temporary += ".tmp";
+    if (!Common::FS::RemoveFile(temporary)) {
+        LOG_ERROR(Common_Filesystem, "Failed to delete temporary Vulkan driver pipeline cache file {}",
+                  Common::FS::PathToUTF8String(temporary));
     }
 }
 

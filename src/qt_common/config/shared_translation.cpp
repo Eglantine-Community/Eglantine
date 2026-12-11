@@ -335,6 +335,12 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Experimental: the gain is limited to pipelines new to the driver's cache, and "
               "shader modules are kept in memory for reuse.\n"
               "Needs fast linking support from the driver. Takes effect when a game starts."));
+    INSERT(Settings, force_maxwell_vertex, tr("Force Maxwell lowering for vertex shaders"),
+           tr("Lowers native vertex programs from Ampere SASS to Maxwell before translating "
+              "them, instead of using the direct Ampere frontend.\n"
+              "The same lowering is used automatically for a vertex program whose direct "
+              "translation is rejected or whose pipeline fails to build.\n"
+              "Takes effect for shaders translated afterwards."));
     INSERT(Settings, use_vulkan_driver_pipeline_cache, tr("Use Vulkan pipeline cache"),
            tr("Enables GPU vendor-specific pipeline cache.\nThis option can improve shader loading "
               "time significantly in cases where the Vulkan driver does not store pipeline cache "

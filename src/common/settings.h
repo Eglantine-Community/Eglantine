@@ -705,6 +705,12 @@ struct Values {
     SwitchableSetting<bool> graphics_pipeline_library{linkage, false, "graphics_pipeline_library",
                                                       Category::RendererAdvanced};
 
+    // Lowers native vertex programs from Ampere SASS to Maxwell before translating them, rather
+    // than using the direct Ampere frontend. The same lowering is picked automatically for a
+    // program whose direct translation is rejected or whose pipeline fails to build.
+    SwitchableSetting<bool> force_maxwell_vertex{linkage, false, "force_maxwell_vertex",
+                                                 Category::RendererAdvanced};
+
     // Linux: the NVIDIA or Mesa driver's shader cache in a folder of our own
     // (ConfigureDriverShaderCache),
     // with its size limit in GiB. Applied at startup, before anything loads a driver.
