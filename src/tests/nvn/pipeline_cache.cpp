@@ -43,6 +43,8 @@
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_notify.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
+#include "video_core/renderer_vulkan/nvn/nvn_format.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
@@ -4283,4 +4285,70 @@ TEST_CASE("Mandatory graphics waits only for its matching saved texture variant"
     CHECK(warm.Stats().compiled_at_runtime == 1);
     CHECK(warm.GetGraphics(saved) == saved_pipeline);
     CHECK(warm.GetGraphics(live) == live_pipeline);
+}
+
+TEST_CASE("Portable NVN discovery rederives exact pipelines after translation cache invalidation",
+          "[nvn][portable-discovery]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    TempDirectory directory;
+    PipelineCacheOptions options;
+    options.directory = directory.path;
+    options.title_id = 0x1234;
+    options.game_build_id = {1, 2, 3};
+    options.record_portable_discovery = true;
+    options.read_portable_discovery = true;
+    options.translation_epoch = "observation-epoch";
+    options.driver_cache_file = false;
+
+    const auto vertex = MakeAddProgram(0, 13);
+    const auto fragment = MakeTexturedFragment();
+    const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 14);
+    UnfreezableOracle oracle;
+    auto graphics = MakeGraphicsRequest(vertex, fragment, &oracle);
+    Vulkan::Nvn::GuestRenderPassKey guest_targets;
+    guest_targets.color[0] = 0x25; // NVN_FORMAT_RGBA8
+    const auto target = Vulkan::Nvn::ResolveHostFormat(*vulkan->device, guest_targets.color[0]);
+    REQUIRE((target && target->attachable));
+    graphics.targets.color[0] = static_cast<s32>(target->format);
+    graphics.guest_targets = &guest_targets;
+    const auto dispatch = MakeComputeRequest(compute, &oracle);
+    {
+        PipelineCache train{*vulkan->device, options};
+        train.Flush();
+        REQUIRE(train.RecordsPortableDiscovery());
+        REQUIRE(train.GetGraphics(graphics));
+        REQUIRE(train.GetCompute(dispatch));
+        train.Flush();
+        REQUIRE(train.Stats().compiled_at_runtime == 2);
+    }
+    const auto path = options.directory / Discovery::FileName(options.title_id, options.game_build_id);
+    std::vector<Discovery::Inputs> loaded;
+    REQUIRE(Discovery::Load(path, options.title_id, options.game_build_id, loaded).records == 2);
+    REQUIRE_FALSE(loaded[0].queries.empty());
+    const auto size = std::filesystem::file_size(path);
+    options.translation_epoch = "upgrade-epoch";
+    options.record_portable_discovery = false;
+    {
+        PipelineCache rebuilt{*vulkan->device, options};
+        rebuilt.Flush();
+        REQUIRE(rebuilt.Stats().loaded == 2);
+        REQUIRE(rebuilt.GetGraphics(graphics));
+        REQUIRE(rebuilt.GetCompute(dispatch));
+        REQUIRE(rebuilt.Stats().compiled_at_runtime == 0);
+        REQUIRE(std::filesystem::file_size(path) == size);
+    }
+
+    SECTION("a subsequent launch uses the newly saved active recipes") {
+        options.read_portable_discovery = false;
+        PipelineCache cached{*vulkan->device, options};
+        cached.Flush();
+        REQUIRE(cached.Stats().loaded == 2);
+        REQUIRE(cached.GetGraphics(graphics));
+        REQUIRE(cached.GetCompute(dispatch));
+        REQUIRE(cached.Stats().compiled_at_runtime == 0);
+    }
 }

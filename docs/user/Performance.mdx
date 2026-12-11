@@ -62,6 +62,12 @@ Vulkan sparse texture residency can keep replay recording while an accepted bind
 the GPU. The next GPU work waits for that bind, and its image and released pages stay alive
 until completion.
 
+With the NVN disk shader cache enabled, Eglantine can record portable observations for a title
+with a known game build ID. It validates and re-translates saved observations against the current
+Vulkan and translation profile. Startup preparation has a time and work limit. Set
+`EDEN_NX2_NVN_PORTABLE_DISCOVERY=read` to reuse saved observations without collecting new ones,
+or set it to `0` to disable observation loading and recording.
+
 ## Performance overlay
 
 **View > Show Performance Overlay** (default hotkey `Ctrl+V`) draws the **EGL PERF** panel over the running game. It shows emulation speed, FPS and frame-time statistics, a frame-time graph, host CPU and GPU load, RAM and VRAM use, busy emulator threads, and a limiter verdict.

@@ -164,6 +164,13 @@ struct RenderPassKey {
     [[nodiscard]] bool operator==(const RenderPassKey&) const = default;
 };
 
+/// Render-pass inputs from the guest. NVNformat 0 denotes an absent attachment.
+struct GuestRenderPassKey {
+    std::array<s32, MAX_COLOR_TARGETS> color{};
+    s32 depth{};
+    u32 samples{1};
+};
+
 /// The subpass dependencies of every render pass the replay creates: the two ALL_COMMANDS external
 /// ones (before and after the pass) and the by-region self-dependency; with `sync_diet`
 /// (PipelineCacheOptions::sync_diet) only the self-dependency, the explicit barrier between ops
@@ -275,6 +282,7 @@ struct GraphicsRequest {
     RenderPassKey targets;
     const TextureOracle* oracle{};
     const InputsProvider* inputs{}; ///< shader log only, see InputsProvider
+    const GuestRenderPassKey* guest_targets{};
 };
 
 /// Whether a stage of `request` stores to memory: the DoesGlobalStore bit (word 0 bit 16) of the
@@ -443,6 +451,9 @@ struct ComputePipeline : PipelineBase {
 };
 
 struct PipelineCacheOptions {
+    std::array<u8, 32> game_build_id{};
+    bool read_portable_discovery{};
+    bool record_portable_discovery{};
     /// Directory of the per-title files (`nvn_pipelines.k<key>.bin`, `nvn_pipelines.vkcache`);
     /// empty disables the disk cache (the use_disk_shader_cache setting: the renderer gives no
     /// directory when it is off).
@@ -549,6 +560,7 @@ class PipelineCache {
 public:
     PipelineCache(const Device& device, PipelineCacheOptions options);
     ~PipelineCache();
+    [[nodiscard]] bool RecordsPortableDiscovery() const;
 
     PipelineCache(const PipelineCache&) = delete;
     PipelineCache& operator=(const PipelineCache&) = delete;

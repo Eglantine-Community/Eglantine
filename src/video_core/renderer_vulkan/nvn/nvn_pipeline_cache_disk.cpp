@@ -5,7 +5,9 @@
 // Disk cache of the NVN pipeline cache: record posting, the driver VkPipelineCache blob and the
 // background loader that rebuilds the cached pipelines.
 
+#include <bit>
 #include <exception>
+#include <iterator>
 #include <fstream>
 
 #include <fmt/format.h>
@@ -15,6 +17,7 @@
 #include "common/scope_exit.h"
 #include "video_core/load_progress.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
+#include "video_core/renderer_vulkan/nvn/nvn_format.h"
 
 namespace Vulkan::Nvn {
 
@@ -237,7 +240,8 @@ bool PipelineCache::Impl::RunSavedRecipe(PendingKey::SavedRecipe& saved,
 
 void PipelineCache::Impl::PreloadGraphics(
     const Disk::GraphicsPipelineRecord& record,
-    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
+    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders,
+    bool persist_derived) {
     GraphicsKey key;
     std::array<StageArtifact, GRAPHICS_STAGE_COUNT> artifacts;
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
@@ -247,7 +251,7 @@ void PipelineCache::Impl::PreloadGraphics(
         const auto it = shaders.find(record.shaders[stage]);
         if (it == shaders.end() || it->second.record->stage != stage) {
             NoteRow("disk cache: pipeline record refers to a missing shader record");
-            NotePreloadStep();
+            if (!persist_derived) NotePreloadStep();
             return;
         }
         artifacts[stage] = it->second;
@@ -264,7 +268,7 @@ void PipelineCache::Impl::PreloadGraphics(
                                   artifact.record->queries.end());
         }
     }
-    saved->build = [this, key, artifacts = std::move(artifacts), record](
+    saved->build = [this, key, artifacts = std::move(artifacts), record, persist_derived](
                        const std::shared_ptr<PendingKey>& pending) {
         SCOPE_EXIT {
             ReleasePending(pending_graphics, key, pending);
@@ -292,19 +296,29 @@ void PipelineCache::Impl::PreloadGraphics(
         }
         if (pipeline) {
             ++stat_loaded;
+            if (persist_derived) {
+                for (const auto& artifact : artifacts) {
+                    if (artifact.record) PostShader(artifact);
+                }
+                auto native = record;
+                native.push_constant_size = pipeline->push_constant_size;
+                native.viewport_count = pipeline->viewport_count;
+                PostGraphicsRecord(native);
+            }
         }
-        NotePreloadStep();
+        if (!persist_derived) NotePreloadStep();
     };
     QueueSavedRecipe(pending_graphics, key, std::move(saved));
 }
 
 void PipelineCache::Impl::PreloadCompute(
     const Disk::ComputePipelineRecord& record,
-    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
+    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders,
+    bool persist_derived) {
     const auto it = shaders.find(record.shader);
     if (it == shaders.end() || it->second.record->stage != STAGE_COMPUTE) {
         NoteRow("disk cache: compute pipeline record refers to a missing shader record");
-        NotePreloadStep();
+        if (!persist_derived) NotePreloadStep();
         return;
     }
     ComputeKey key;
@@ -314,14 +328,14 @@ void PipelineCache::Impl::PreloadCompute(
     key.shared_memory_size = record.shared_memory_size;
     auto saved = std::make_shared<PendingKey::SavedRecipe>();
     saved->queries = it->second.record->queries;
-    saved->build = [this, key, artifact = it->second, layout = record.compute_layout](
+    saved->build = [this, key, artifact = it->second, record, persist_derived](
                        const std::shared_ptr<PendingKey>& pending) {
         SCOPE_EXIT {
             ReleasePending(pending_compute, key, pending);
         };
         std::shared_ptr<ComputePipeline> pipeline;
         if (!stopping.load()) {
-            pipeline = AssembleCompute(artifact, layout);
+            pipeline = AssembleCompute(artifact, record.compute_layout);
         }
         {
             std::scoped_lock lock{pipeline_mutex};
@@ -336,10 +350,381 @@ void PipelineCache::Impl::PreloadCompute(
         }
         if (pipeline) {
             ++stat_loaded;
+            if (persist_derived) {
+                PostShader(artifact);
+                auto native = record;
+                native.push_constant_size = pipeline->push_constant_size;
+                PostComputeRecord(native);
+            }
         }
-        NotePreloadStep();
+        if (!persist_derived) NotePreloadStep();
     };
     QueueSavedRecipe(pending_compute, key, std::move(saved));
+}
+
+namespace {
+
+std::optional<RenderPassKey> ResolvePass(const Device& device, const GuestRenderPassKey& guest) {
+    RenderPassKey pass;
+    pass.samples = guest.samples;
+    const auto resolve = [&](s32 format, bool depth, s32& out) {
+        if (format == 0) {
+            return true;
+        }
+        const auto host = ResolveHostFormat(device, format);
+        if (!host || !host->attachable || (host->depth || host->stencil) != depth) {
+            return false;
+        }
+        const auto& limits = device.GetPhysical().GetProperties().limits;
+        const auto samples = depth ? limits.framebufferDepthSampleCounts
+                                   : limits.framebufferColorSampleCounts;
+        if ((samples & guest.samples) == 0) {
+            return false;
+        }
+        out = static_cast<s32>(host->format);
+        return true;
+    };
+    for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
+        if (!resolve(guest.color[slot], false, pass.color[slot])) {
+            return std::nullopt;
+        }
+    }
+    return resolve(guest.depth, true, pass.depth) ? std::optional{pass} : std::nullopt;
+}
+
+bool CopyObservation(Discovery::Inputs& inputs, u32 stage, const StageProgram& source,
+                     const StageArtifact& artifact) {
+    if (source.hash == 0) {
+        return true;
+    }
+    if (!source.control || source.control->size() > Discovery::MAX_CONTROL_BYTES ||
+        !source.code || source.code->size() > Discovery::MAX_CODE_BYTES || !artifact.record ||
+        artifact.record->queries.size() > Discovery::MAX_QUERIES - inputs.queries.size()) {
+        return false;
+    }
+    inputs.programs[stage] = {source.hash, *source.control, *source.code};
+    inputs.queries.insert(inputs.queries.end(), artifact.record->queries.begin(),
+                          artifact.record->queries.end());
+    return true;
+}
+
+struct UncapturedTextureQuery {};
+
+class DiscoveryOracle final : public TextureOracle {
+public:
+    explicit DiscoveryOracle(std::span<const TextureQuery> queries_) : queries(queries_) {}
+
+    TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
+        std::optional<TextureInfo> found;
+        for (const auto& query : queries) {
+            const auto& saved = query.record;
+            if (query.stage != stage || saved.bank != record.bank ||
+                saved.offset != record.offset || saved.storage_image != record.storage_image) {
+                continue;
+            }
+            if (found && (found->type != query.info.type || found->format != query.info.format ||
+                          found->is_integer != query.info.is_integer)) {
+                throw UncapturedTextureQuery{};
+            }
+            found = query.info;
+        }
+        if (!found) {
+            throw UncapturedTextureQuery{};
+        }
+        return *found;
+    }
+
+private:
+    std::span<const TextureQuery> queries;
+};
+
+} // namespace
+
+void PipelineCache::Impl::ObserveGraphics(const GraphicsRequest& request,
+                                           const GraphicsFixedState& guest_state,
+                                           const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages) try {
+    const auto pass = ResolvePass(device, *request.guest_targets);
+    if (!pass || *pass != request.targets) {
+        return;
+    }
+    Discovery::Inputs inputs;
+    inputs.state = guest_state;
+    inputs.targets = *request.guest_targets;
+    for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
+        if (request.stages[stage].hash != 0 &&
+            (!stages[stage] || !CopyObservation(inputs, stage, request.stages[stage], *stages[stage]))) {
+            return;
+        }
+    }
+    PostDiscovery(std::move(inputs));
+} catch (const std::exception& e) {
+    discovery_recording = false;
+    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery observation failed: {}", e.what());
+}
+
+void PipelineCache::Impl::ObserveCompute(const ComputeRequest& request,
+                                          const TranslateOutput& translation) try {
+    Discovery::Inputs inputs;
+    inputs.compute_local_memory_size = request.environment.compute_local_memory_size;
+    inputs.compute_shared_memory_size = request.environment.compute_shared_memory_size;
+    if (CopyObservation(inputs, STAGE_COMPUTE, request.program, translation.stages[STAGE_COMPUTE])) {
+        PostDiscovery(std::move(inputs));
+    }
+} catch (const std::exception& e) {
+    discovery_recording = false;
+    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery observation failed: {}", e.what());
+}
+
+void PipelineCache::Impl::PostDiscovery(Discovery::Inputs inputs) {
+    auto bytes = Discovery::Encode(inputs);
+    if (bytes.empty()) {
+        return;
+    }
+    const size_t size = bytes.size();
+    constexpr size_t MAX_QUEUED_BYTES = 8 * 1024 * 1024;
+    if (discovery_queued_bytes.fetch_add(size) + size > MAX_QUEUED_BYTES) {
+        discovery_queued_bytes.fetch_sub(size);
+        const u64 dropped = discovery_queue_dropped.fetch_add(1) + 1;
+        if (std::has_single_bit(dropped)) {
+            LOG_WARNING(Render_Vulkan,
+                        "[nvn] portable discovery writer queue full: {} observations skipped",
+                        dropped);
+        }
+        return;
+    }
+    writer.Post([this, encoded = std::move(bytes), size] {
+        discovery_queued_bytes.fetch_sub(size);
+        if (!discovery_recording.load()) {
+            return;
+        }
+        std::scoped_lock file_lock{discovery_file_mutex};
+        using Result = Discovery::RotatingWriter::Result;
+        const auto drain = [&] {
+            if (!discovery_overflow_ready) return;
+            size_t rejected = 0;
+            if (!discovery_retry.Drain(discovery_appender, rejected) &&
+                std::has_single_bit(++discovery_retry_failures)) {
+                LOG_WARNING(Render_Vulkan,
+                            "[nvn] portable discovery overflow retry failed {} times; "
+                            "{} observations remain queued",
+                            discovery_retry_failures, discovery_retry.Size());
+            }
+            if (rejected != 0) LOG_WARNING(Render_Vulkan,
+                                          "[nvn] portable discovery: {} observations exceed overflow limit",
+                                          rejected);
+        };
+        const auto defer = [&](std::vector<u8> value) {
+            if (!discovery_retry.Push(std::move(value))) {
+                if (std::has_single_bit(++discovery_write_dropped)) {
+                    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery retry queue full: {} observations skipped",
+                                discovery_write_dropped);
+                }
+            }
+        };
+        drain();
+        if (discovery_retry.Contains(encoded)) return;
+        if (discovery_overflow_ready) {
+            bool found = false;
+            if (!discovery_appender.Contains(encoded, found)) {
+                defer(std::move(encoded));
+                drain();
+                return;
+            } else if (found) {
+                return;
+            }
+        }
+        if (discovery_primary_ready) {
+            const auto primary = discovery_primary.Append(encoded, false);
+            if (primary == Result::Written || primary == Result::Duplicate) return;
+            if (primary == Result::IoError) {
+                discovery_primary_ready = false;
+                LOG_WARNING(Render_Vulkan, "[nvn] portable discovery primary changed or cannot be written; using overflow");
+            }
+        }
+        if (!discovery_overflow_ready) {
+            if (std::has_single_bit(++discovery_write_dropped)) {
+                LOG_WARNING(Render_Vulkan,
+                            "[nvn] portable discovery: {} observations could not be recorded",
+                            discovery_write_dropped);
+            }
+            return;
+        }
+        defer(std::move(encoded));
+        drain();
+    });
+}
+
+std::vector<Discovery::Inputs> PipelineCache::Impl::ReadObservedInputs(bool can_record) try {
+    std::vector<Discovery::Inputs> observations;
+    const auto& build = options.game_build_id;
+    if ((!options.read_portable_discovery && !options.record_portable_discovery) ||
+        !Discovery::HasIdentity(options.title_id, build)) {
+        return observations;
+    }
+    const auto primary = options.directory / Discovery::FileName(options.title_id, build);
+    auto overflow = primary;
+    overflow += ".overflow";
+    const auto load = [&](const auto& path, auto& target_writer, bool repair) {
+        std::vector<Discovery::Inputs> records;
+        const bool write = can_record && options.record_portable_discovery && target_writer.Lock(path);
+        const auto result = Discovery::Load(path, options.title_id, build, records);
+        const bool prepared =
+            write && (result.status == Disk::LoadStatus::Missing
+                          ? Discovery::Save(path, options.title_id, build, records)
+                          : result.status == Disk::LoadStatus::Loaded &&
+                                (repair || !result.HasBadTail()));
+        const bool ready = prepared && target_writer.Open(options.title_id, build, records,
+                                                           repair && result.HasBadTail());
+        if (options.read_portable_discovery) {
+            observations.insert(observations.end(), std::make_move_iterator(records.begin()),
+                                std::make_move_iterator(records.end()));
+        }
+        return ready;
+    };
+    discovery_primary_ready = load(primary, discovery_primary, false);
+    discovery_overflow_ready = load(overflow, discovery_appender, true);
+    discovery_recording.store(discovery_primary_ready || discovery_overflow_ready,
+                              std::memory_order_release);
+    return observations;
+} catch (const std::exception& error) {
+    LOG_WARNING(Render_Vulkan, "[nvn] could not open portable observations: {}", error.what());
+    return {};
+}
+
+void PipelineCache::Impl::PrepareObservedInputs(std::span<const Discovery::Inputs> observations,
+                                               std::stop_token stop) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{8};
+    size_t attempted = 0;
+    const auto needed = [this](const auto& key, const auto& live, const auto& pending,
+                              const TextureOracle& oracle) {
+        using Variants = typename std::remove_reference_t<decltype(live)>::mapped_type;
+        Variants variants;
+        {
+            std::scoped_lock lock{pipeline_mutex};
+            if (pending.contains(key)) {
+                return false;
+            }
+            if (const auto it = live.find(key); it != live.end()) {
+                variants = it->second;
+            }
+        }
+        for (const auto& pipeline : variants) {
+            try {
+                if (pipeline->QueriesMatch(oracle)) {
+                    return false;
+                }
+            } catch (const UncapturedTextureQuery&) {
+            }
+        }
+        return true;
+    };
+    size_t first = 0;
+    size_t last = observations.size();
+    bool earlier = true;
+    while (first < last && attempted < 512 && !stop.stop_requested() &&
+           std::chrono::steady_clock::now() < deadline && DiskEnabled()) {
+        if (live_recipe_compiles.load(std::memory_order_acquire) != 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{8});
+            continue;
+        }
+        // Prime startup material first, then visit recent observations alongside older ones.
+        const bool use_earlier = first < 32 || earlier;
+        const auto& observation = observations[use_earlier ? first++ : --last];
+        earlier = !earlier;
+        try {
+            std::array<StageProgram, STAGE_COUNT> programs{};
+            DiscoveryOracle oracle{observation.queries};
+            TranslateInput input;
+            input.speculative = true;
+            input.oracle = &oracle;
+            for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+                const auto& source = observation.programs[stage];
+                if (source.hash != 0) {
+                    programs[stage] = {source.hash, &source.control, &source.code};
+                    input.programs[stage] = &programs[stage];
+                }
+            }
+            const bool is_compute = input.programs[STAGE_COMPUTE] != nullptr;
+            VC::NvnEnvironmentOptions environment;
+            TranslationState translation;
+            Disk::ComputePipelineRecord compute_record;
+            Disk::GraphicsPipelineRecord graphics_record;
+            if (is_compute) {
+                environment.compute_local_memory_size = observation.compute_local_memory_size;
+                environment.compute_shared_memory_size = observation.compute_shared_memory_size;
+                input.environment = &environment;
+                ComputeKey key;
+                key.hash = programs[STAGE_COMPUTE].hash;
+                key.environment_flags = (environment.compute_local_memory_size ? ENV_LOCAL_MEMORY : 0u) |
+                                        (environment.compute_shared_memory_size ? ENV_SHARED_MEMORY : 0u);
+                key.local_memory_size = environment.compute_local_memory_size.value_or(0);
+                key.shared_memory_size = environment.compute_shared_memory_size.value_or(0);
+                if (!needed(key, compute, pending_compute, oracle)) {
+                    continue;
+                }
+                compute_record.environment_flags = key.environment_flags;
+                compute_record.local_memory_size = key.local_memory_size;
+                compute_record.shared_memory_size = key.shared_memory_size;
+                input.extra_key = key.environment_flags | (u64{key.local_memory_size} << 8) |
+                                  (u64{key.shared_memory_size} << 40);
+            } else {
+                const auto pass = ResolvePass(device, observation.targets);
+                if (!pass) {
+                    continue;
+                }
+                GraphicsRequest request;
+                std::copy_n(programs.begin(), request.stages.size(), request.stages.begin());
+                request.targets = *pass;
+                request.state = observation.state;
+                SetGraphicsKeyState(request);
+                GraphicsKey key;
+                for (size_t stage = 0; stage < request.stages.size(); ++stage) {
+                    key.hashes[stage] = programs[stage].hash;
+                }
+                key.targets = *pass;
+                key.state = request.state;
+                key.Finalize();
+                if (!needed(key, graphics, pending_graphics, oracle)) {
+                    continue;
+                }
+                graphics_record.targets = *pass;
+                graphics_record.state = request.state;
+                translation = MakeTranslationState(request.state, *pass, vertex_input_mode,
+                                                   must_emulate_scaled_formats);
+                input.translation = &translation;
+            }
+            ++attempted;
+            TranslateOutput translated;
+            if (!Translate(input, translated) || stop.stop_requested()) {
+                continue;
+            }
+            std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash> shaders;
+            for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+                const auto& artifact = translated.stages[stage];
+                if (!artifact.record) {
+                    continue;
+                }
+                shaders.emplace(artifact.record->id, artifact);
+                if (is_compute) {
+                    compute_record.shader = artifact.record->id;
+                } else {
+                    graphics_record.shaders[stage] = artifact.record->id;
+                }
+            }
+            if (is_compute) {
+                compute_record.compute_layout = translated.compute_layout;
+                PreloadCompute(compute_record, shaders, true);
+            } else {
+                PreloadGraphics(graphics_record, shaders, true);
+            }
+            workers->WaitForRequests(stop);
+        } catch (const UncapturedTextureQuery&) {
+            // Current translation requested a texture answer absent from this observation.
+        } catch (const std::exception& error) {
+            LOG_WARNING(Render_Vulkan, "[nvn] could not prepare portable observation: {}", error.what());
+            break;
+        }
+    }
 }
 
 void PipelineCache::Impl::RunLoader(std::stop_token stop) {
@@ -394,6 +779,7 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
 
         std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash> shaders;
         shaders.reserve(contents.shaders.size());
+        const auto observations = ReadObservedInputs(prepared);
         for (Disk::ShaderRecord& record : contents.shaders) {
             StageArtifact artifact;
             if (record.has_program_constants) {
@@ -486,6 +872,9 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             // Whatever ended the preload (finished, stopped), the screen moves on.
             options.load_progress->Report(VideoCore::LoadCallbackStage::Complete, 0, 0);
             complete_reported = true;
+        }
+        if (options.preload && workers && !observations.empty()) {
+            PrepareObservedInputs(observations, stop);
         }
         if (!stop.stop_requested()) {
             if (result.status == Disk::LoadStatus::Loaded) {

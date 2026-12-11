@@ -2513,6 +2513,21 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         request.state.alpha_ref_bits = 0;
     }
     request.targets = targets;
+    std::optional<GuestRenderPassKey> guest_targets;
+    if (!lookahead && resources.Cache().RecordsPortableDiscovery()) {
+        auto& guest = guest_targets.emplace();
+        for (u32 slot = 0; slot < color_target_count; ++slot) {
+            const auto& target = color_targets[slot];
+            if (target.texture) {
+                guest.color[slot] = RenderTargetFormat(*target.texture, target.ref);
+            }
+        }
+        if (depth_target.texture) {
+            guest.depth = RenderTargetFormat(*depth_target.texture, depth_target.ref);
+        }
+        guest.samples = targets.samples;
+        request.guest_targets = &guest;
+    }
     request.oracle = &oracle;
     request.inputs = &oracle;
     if (lookahead) {

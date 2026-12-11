@@ -46,7 +46,7 @@ public:
     void SetFailureCallback(std::function<void(std::string reason)> callback) override;
     void SetGuestMemory(GuestMemory* memory) override;
     void SetDeviceModes(u32 window_origin, u32 depth_mode) override;
-    void SetTitleId(u64 title_id) override;
+    void SetTitleId(u64 title_id, const std::array<u8, 32>& build_id = {}) override;
     void CollectStats(std::vector<SinkStat>& out) const override;
     void MapVirtual(u64 pool_serial, std::vector<VirtualMapping>&& mappings) override;
     void NotifyCpuWrite(u64 guest_address, u64 size) override;

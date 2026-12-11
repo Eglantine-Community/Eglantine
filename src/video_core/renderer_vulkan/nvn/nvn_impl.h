@@ -690,6 +690,7 @@ struct CmdPresent {
 };
 struct CmdSetTitle {
     u64 title_id;
+    std::array<u8, 32> build_id{};
 };
 struct CmdMapVirtual {
     u64 pool_serial;

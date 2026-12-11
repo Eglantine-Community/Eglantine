@@ -36,6 +36,7 @@
 #include "video_core/native_tensor_programs.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
+#include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
@@ -505,7 +506,8 @@ struct PipelineCache::Impl {
     void LogRuntimeCompile(const GraphicsKey& key, bool had_variants);
     std::shared_ptr<GraphicsPipeline> CompileGraphics(const GraphicsRequest& request,
                                                       const GraphicsKey& key, bool had_variants,
-                                                      bool speculative = false);
+                                                      bool speculative = false,
+                                                      const GraphicsFixedState* guest_state = nullptr);
     std::shared_ptr<ComputePipeline> CompileCompute(const ComputeRequest& request,
                                                     const ComputeKey& key, bool had_variants,
                                                     bool speculative = false);
@@ -517,6 +519,8 @@ struct PipelineCache::Impl {
         std::vector<u8> code;
     };
     struct AsyncGraphicsJob {
+        std::optional<GuestRenderPassKey> guest_targets;
+        std::unique_ptr<const GraphicsFixedState> guest_state;
         GraphicsRequest request; ///< points into `programs` and `oracle`
         std::array<OwnedProgram, GRAPHICS_STAGE_COUNT> programs;
         std::unique_ptr<TextureOracle> oracle;
@@ -588,6 +592,25 @@ struct PipelineCache::Impl {
                try_generation_at_init == Common::DiagRequest::TrySwitchGeneration();
     }
     void PostShader(const StageArtifact& artifact);
+    void SetGraphicsKeyState(GraphicsRequest& request);
+    void ObserveGraphics(const GraphicsRequest& request, const GraphicsFixedState& guest_state,
+                         const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages);
+    void ObserveCompute(const ComputeRequest& request, const TranslateOutput& translated);
+    void PostDiscovery(Discovery::Inputs inputs);
+    std::vector<Discovery::Inputs> ReadObservedInputs(bool can_record);
+    void PrepareObservedInputs(std::span<const Discovery::Inputs> observations, std::stop_token stop);
+    Discovery::RotatingWriter discovery_primary;
+    Discovery::RotatingWriter discovery_appender{512, 12 * 1024 * 1024, 128};
+    Discovery::RetryQueue discovery_retry;
+    std::atomic<bool> discovery_recording{};
+    std::atomic<u32> live_recipe_compiles{};
+    std::mutex discovery_file_mutex;
+    bool discovery_primary_ready{};
+    bool discovery_overflow_ready{};
+    std::atomic<size_t> discovery_queued_bytes{};
+    std::atomic<u64> discovery_queue_dropped{};
+    u64 discovery_write_dropped{};
+    u64 discovery_retry_failures{};
     void PostGraphicsRecord(const Disk::GraphicsPipelineRecord& record);
     void PostComputeRecord(const Disk::ComputePipelineRecord& record);
     void PostBytes(std::vector<u8> bytes);
@@ -604,10 +627,12 @@ struct PipelineCache::Impl {
     bool RunSavedRecipe(PendingKey::SavedRecipe& saved, const std::shared_ptr<PendingKey>& pending);
     void PreloadGraphics(
         const Disk::GraphicsPipelineRecord& record,
-        const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders);
+        const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders,
+        bool persist_derived = false);
     void PreloadCompute(
         const Disk::ComputePipelineRecord& record,
-        const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders);
+        const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders,
+        bool persist_derived = false);
     void WaitPending(const std::shared_ptr<PendingKey>& pending);
     bool LoadMatchingSavedRecipe(std::shared_ptr<PendingKey>& pending, const TextureOracle& oracle);
     /// Blocks while the loader is still registering the cached pipelines as pending (false
