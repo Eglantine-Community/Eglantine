@@ -787,10 +787,6 @@ void Context::Impl::RetireSparseBinds(bool drain) {
     while (!sparse_bind_flights.empty() && sparse_bind_flights.front().value <= completed) {
         auto flight = std::move(sparse_bind_flights.front());
         sparse_bind_flights.pop_front();
-        if (!drain && flight.hitch_id != 0) {
-            Hitch::Emit(Hitch::SparseObserved, hitch_queue, flight.hitch_id, hitch_sparse_timeline,
-                        flight.value, completed);
-        }
         for (const u32 page : flight.detached_pages) {
             sparse_pages->Free(page);
             detached = true;
@@ -808,7 +804,7 @@ void Context::Impl::RetireSparseBinds(bool drain) {
     }
 }
 
-void Context::Impl::WaitSparseImageBinds(const Storage& storage, const InFlight& parent) {
+void Context::Impl::WaitSparseImageBinds(const Storage& storage) {
     RetireSparseBinds();
     const auto flight = std::find_if(sparse_bind_flights.rbegin(), sparse_bind_flights.rend(),
                                      [&storage](const auto& entry) {
@@ -817,12 +813,7 @@ void Context::Impl::WaitSparseImageBinds(const Storage& storage, const InFlight&
     if (flight != sparse_bind_flights.rend()) {
         // Replacing an image changes which handle its Storage owns. The old image must first
         // finish any submitted residency operation even if no consuming draw was submitted.
-        Hitch::Emit(Hitch::SparseWaitBegin, parent.hitch_recorder, parent.seq, flight->hitch_id,
-                    hitch_sparse_timeline, flight->value, 0);
-        const bool reached = sparse_bind_timeline.Wait(flight->value);
-        Hitch::Emit(Hitch::SparseWaitEnd, parent.hitch_recorder, parent.seq, flight->hitch_id,
-                    hitch_sparse_timeline, flight->value, 0,
-                    static_cast<u32>(reached ? VK_SUCCESS : VK_TIMEOUT));
+        static_cast<void>(sparse_bind_timeline.Wait(flight->value));
         RetireSparseBinds();
     }
 }
@@ -830,10 +821,9 @@ void Context::Impl::WaitSparseImageBinds(const Storage& storage, const InFlight&
 VkResult Context::Impl::SubmitSparseBind(VkBindSparseInfo info,
                                         std::shared_ptr<const Storage> storage,
                                         std::span<const u32> detached_pages, u32 image_binds,
-                                        bool& queued, const InFlight& parent) {
+                                        bool& queued) {
     constexpr size_t MAX_PENDING_BINDS = 8;
     RetireSparseBinds();
-    const u64 trace_id = Hitch::NewId();
     queued = false;
     vk::Fence fence;
     VkResult result;
@@ -882,7 +872,6 @@ VkResult Context::Impl::SubmitSparseBind(VkBindSparseInfo info,
         if (asynchronous) {
             sparse_bind_flights.push_back({
                 .value = signal_value,
-                .hitch_id = trace_id,
                 .storage = std::move(storage),
                 .detached_pages = {detached_pages.begin(), detached_pages.end()},
                 .image_binds = image_binds,
@@ -890,22 +879,9 @@ VkResult Context::Impl::SubmitSparseBind(VkBindSparseInfo info,
         } else {
             fence = device.GetLogical().CreateFence({.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
         }
-        if (trace_id != 0) {
-            for (u32 i = 0; i < wait_count; ++i) {
-                Hitch::Emit(Hitch::SparseDependency, hitch_queue, trace_id,
-                            TraceTimelineId(waits[i]), wait_values[i]);
-            }
-        }
         const auto begin = std::chrono::steady_clock::now();
         result = queue.BindSparse(info, fence ? *fence : VK_NULL_HANDLE);
         const auto accepted = std::chrono::steady_clock::now();
-        if (trace_id != 0) {
-            Hitch::EmitAt(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                              accepted.time_since_epoch()).count(),
-                          Hitch::SparseBindResult, parent.hitch_recorder, parent.seq, trace_id,
-                          hitch_queue, asynchronous ? hitch_sparse_timeline : 0,
-                          asynchronous ? signal_value : 0, image_binds, static_cast<u32>(result));
-        }
         if (asynchronous) {
             if (result == VK_SUCCESS) {
                 sparse_bind_submitted = signal_value;
@@ -929,14 +905,7 @@ VkResult Context::Impl::SubmitSparseBind(VkBindSparseInfo info,
     }
     if (result == VK_SUCCESS && !queued) {
         const auto begin = std::chrono::steady_clock::now();
-        if (trace_id != 0) {
-            Hitch::Emit(Hitch::SparseWaitBegin, parent.hitch_recorder, parent.seq, trace_id, 0, 0, 1);
-        }
         result = fence.Wait();
-        if (trace_id != 0) {
-            Hitch::Emit(Hitch::SparseWaitEnd, parent.hitch_recorder, parent.seq, trace_id, 0, 0, 1,
-                        static_cast<u32>(result));
-        }
         const auto wait = std::chrono::steady_clock::now() - begin;
         if (wait >= std::chrono::milliseconds{20}) {
             LOG_INFO(Render_Vulkan, "[nvn] sparse residency fence: {:.1f} ms, {} image binds",
@@ -945,15 +914,7 @@ VkResult Context::Impl::SubmitSparseBind(VkBindSparseInfo info,
         if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
             // An accepted bind is still owned by the queue if a host fence query failed.
             std::scoped_lock lock{submit_mutex};
-            if (trace_id != 0) {
-                Hitch::Emit(Hitch::SparseWaitBegin, parent.hitch_recorder, parent.seq, trace_id, 0,
-                            0, 2);
-            }
             result = device.GetLogical().WaitIdle();
-            if (trace_id != 0) {
-                Hitch::Emit(Hitch::SparseWaitEnd, parent.hitch_recorder, parent.seq, trace_id, 0, 0,
-                            2, static_cast<u32>(result));
-            }
         }
     }
     if (result == VK_ERROR_DEVICE_LOST) {
@@ -963,7 +924,7 @@ VkResult Context::Impl::SubmitSparseBind(VkBindSparseInfo info,
 }
 
 bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uploads,
-                            std::shared_ptr<const Storage> retain, const InFlight& parent) {
+                            std::shared_ptr<const Storage> retain) {
     std::vector<VkSparseImageMemoryBind> image_binds;
     std::vector<VkSparseMemoryBind> opaque_binds;
     std::vector<std::pair<bool, u32>> bound_now;
@@ -1104,7 +1065,7 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
                 }
             }
             result = impl.SubmitSparseBind(info, std::move(retain), detached,
-                                           static_cast<u32>(image_binds.size()), queued, parent);
+                                           static_cast<u32>(image_binds.size()), queued);
         } catch (const std::bad_alloc&) {
             if (queued) {
                 result = VK_SUCCESS;

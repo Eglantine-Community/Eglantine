@@ -16,6 +16,7 @@
 #include <vector>
 #include <QByteArray>
 #include <QMetaType>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -93,6 +94,7 @@ struct Values {
     QByteArray renderwindow_geometry;
 
     QByteArray gamelist_header_state;
+    QSize game_properties_size;
 
     Setting<bool> single_window_mode{linkage, true, "singleWindowMode", Category::Ui};
     Setting<bool> fullscreen{linkage, false, "fullscreen", Category::Ui};
@@ -217,7 +219,12 @@ struct Values {
 
     // Game List
     Setting<bool> show_add_ons{linkage, true, "show_add_ons", Category::UiGameList};
+    /// Icon sizes per game list mode; game_icon_size is the tree's. Read them through
+    /// GameIconSize(), which keeps old configs (None, Small) inside the current range.
     Setting<u32, true> game_icon_size{linkage, 64, 0, 512, "game_icon_size", Category::UiGameList};
+    Setting<u32, true> grid_icon_size{linkage, 128, 0, 512, "grid_icon_size", Category::UiGameList};
+    Setting<u32, true> carousel_icon_size{
+        linkage, 256, 0, 512, "carousel_icon_size", Category::UiGameList};
     Setting<u32, true> folder_icon_size{
         linkage, 48, 8, 512, "folder_icon_size", Category::UiGameList};
     Setting<u8> row_1_text_id{linkage, 3, "row_1_text_id", Category::UiGameList};
@@ -230,8 +237,6 @@ struct Values {
     /// The frame game cards wear when icon borders are on: 0 the console border, 1 the
     /// cartridge.
     Setting<u8> game_cartridge_kind{linkage, 0, "game_cartridge_kind", Category::UiGameList};
-    /// The carousel's centered card size: an index into GameCarousel::CardSizeFractions.
-    Setting<u8> carousel_card_size{linkage, 2, "carousel_card_size", Category::UiGameList};
     /// The carousel shows the centered game's banner, blurred, behind the cards when it has one.
     Setting<bool> carousel_banner_background{linkage, false, "carousel_banner_background",
                                              Category::UiGameList};
@@ -259,8 +264,18 @@ struct Values {
     QVector<u64> favorited_ids;
     QMap<u64, QDir> ryujinx_link_paths;
 
+    Setting<bool> show_shader_status_overlay{linkage, false, "show_shader_status_overlay",
+                                             Category::UiGameList};
+
     // perf overlay
     Setting<bool> show_perf_overlay{linkage, false, "show_perf_overlay", Category::UiGameList};
+    /// Item order and visibility for the overlay; a leading '-' hides an item. The default must
+    /// match PerfOverlayDefaultLayout in yuzu/render/perf_overlay_layout.h.
+    Setting<std::string> perf_overlay_layout{
+        linkage, "stats,graph,-specs,resources,-temps,threads,limiter", "perf_overlay_layout",
+        Category::UiGameList};
+    /// The overlay's starting corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
+    Setting<u8> perf_overlay_position{linkage, 0, "perf_overlay_position", Category::UiGameList};
 
     // Size & File Types Column
     Setting<bool> show_size{linkage, true, "show_size", Category::UiGameList};
@@ -283,6 +298,21 @@ struct Values {
 extern Values values;
 
 u32 CalculateWidth(u32 height, Settings::AspectRatio ratio);
+
+/// Game icon sizes use GameIconSizeStep steps, with a larger limit for the carousel.
+constexpr u32 MinGameIconSize = 64;
+constexpr u32 MaxGameIconSize = 256;
+constexpr u32 GameIconSizeStep = 32;
+
+constexpr u32 MaxGameIconSizeForMode(Settings::GameListMode mode) {
+    return mode == Settings::GameListMode::CarouselView ? 512 : MaxGameIconSize;
+}
+
+Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode);
+/// The mode's icon size, snapped into its allowed range.
+u32 GameIconSize(Settings::GameListMode mode);
+/// The icon size of the current game list mode.
+u32 GameIconSize();
 
 void SaveWindowState();
 void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig);

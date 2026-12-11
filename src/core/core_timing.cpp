@@ -8,7 +8,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <tuple>
@@ -16,9 +15,7 @@
 #include "common/cpu_features.h"
 
 #ifdef _WIN32
-#include <windows.h>
-#undef CreateEvent
-#include "common/logging.h"
+#include "common/windows/timer_resolution.h"
 #endif
 
 #include "common/settings.h"
@@ -66,122 +63,9 @@ struct CoreTiming::Event {
     }
 };
 
-#ifdef _WIN32
-class CoreTiming::WindowsHostTimer {
-public:
-    WindowsHostTimer() {
-        // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION is absent from some older SDK headers.
-        constexpr DWORD HighResolution = 0x00000002;
-        wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        deadline = CreateWaitableTimerExW(nullptr, nullptr, HighResolution,
-                                          SYNCHRONIZE | TIMER_MODIFY_STATE);
-    }
-
-    ~WindowsHostTimer() {
-        if (deadline) {
-            CloseHandle(deadline);
-        }
-        if (wake) {
-            CloseHandle(wake);
-        }
-    }
-
-    [[nodiscard]] bool IsValid() const {
-        return wake && deadline;
-    }
-
-    void Signal() const {
-        SetEvent(wake);
-    }
-
-    void Wait() {
-        if (WaitForSingleObject(wake, INFINITE) == WAIT_FAILED) {
-            ReportFailure(GetLastError());
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
-        }
-    }
-
-    void WaitFor(std::chrono::nanoseconds remaining) {
-        // Negative times are relative to the current time and expressed in 100 ns units.
-        // The caller checks the emulated deadline again after either handle is signaled.
-        using TimerTicks = std::chrono::duration<s64, std::ratio<1, 10'000'000>>;
-        LARGE_INTEGER due;
-        due.QuadPart = -std::chrono::ceil<TimerTicks>(remaining).count();
-        if (SetWaitableTimerEx(deadline, &due, 0, nullptr, nullptr, nullptr, 0)) {
-            const HANDLE handles[] = {wake, deadline};
-            const DWORD result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
-            if (result == WAIT_OBJECT_0) {
-                CancelWaitableTimer(deadline);
-                return;
-            }
-            if (result == WAIT_OBJECT_0 + 1) {
-                return;
-            }
-        }
-        ReportFailure(GetLastError());
-        // The wake event remains usable if the timer cannot arm. Recheck the queue after at
-        // most one system timeout rather than waiting on a deadline that was not armed.
-        if (WaitForSingleObject(wake, 1) == WAIT_FAILED) {
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
-        }
-    }
-
-private:
-    void ReportFailure(DWORD error) {
-        if (!reported_failure) {
-            LOG_WARNING(Core, "Host timing wait failed (Windows error {})", error);
-            reported_failure = true;
-        }
-    }
-
-    HANDLE wake{};
-    HANDLE deadline{};
-    bool reported_failure{};
-};
-#endif
-
-CoreTiming::CoreTiming() {
-#ifdef _WIN32
-    const char* option = std::getenv("EDEN_NX2_HOST_TIMING_NATIVE_WAIT");
-    if (option && option[0] == '1' && option[1] == '\0') {
-        auto native_timer = std::make_unique<WindowsHostTimer>();
-        if (native_timer->IsValid()) {
-            windows_host_timer = std::move(native_timer);
-        }
-    }
-#endif
-}
-
+CoreTiming::CoreTiming() = default;
 CoreTiming::~CoreTiming() {
     Reset();
-}
-
-void CoreTiming::WakeTimerThread() {
-#ifdef _WIN32
-    if (windows_host_timer) {
-        windows_host_timer->Signal();
-        return;
-    }
-#endif
-    event.Set();
-}
-
-void CoreTiming::WaitForTimerWake(std::optional<std::chrono::nanoseconds> remaining) {
-#ifdef _WIN32
-    if (windows_host_timer) {
-        if (remaining) {
-            windows_host_timer->WaitFor(*remaining);
-        } else {
-            windows_host_timer->Wait();
-        }
-        return;
-    }
-#endif
-    if (remaining) {
-        event.WaitFor(*remaining);
-    } else {
-        event.Wait();
-    }
 }
 
 void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
@@ -195,11 +79,6 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
             Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
             Common::SetCurrentThreadToPerformanceCores();
             on_thread_init();
-#ifdef _WIN32
-            if (windows_host_timer) {
-                LOG_INFO(Core, "Using a high-resolution Windows timer for HostTiming waits");
-            }
-#endif
             has_started = true;
 
             // base frequency in MHz: 1ns (10^-9) = 1GHz (10^9)
@@ -210,13 +89,13 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
                         // There are more events left in the queue, wait until the next event.
                         auto const wait_time = *next_time - GetGlobalTimeNs().count();
                         if (wait_time > 0) {
-                            WaitForTimerWake(std::chrono::nanoseconds{wait_time});
+                            event.WaitFor(std::chrono::nanoseconds(wait_time));
                         }
                     } else {
                         // Queue is empty, wait until another event is scheduled and signals us to
                         // continue.
                         wait_set = true;
-                        WaitForTimerWake(std::nullopt);
+                        event.Wait();
                     }
                     wait_set = false;
                 }
@@ -230,7 +109,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
 void CoreTiming::ClearPendingEvents() {
     std::scoped_lock lock{advance_lock, basic_lock};
     event_queue.clear();
-    WakeTimerThread();
+    event.Set();
 }
 
 void CoreTiming::Pause(bool is_paused) {
@@ -252,7 +131,7 @@ void CoreTiming::SyncPause(bool is_paused) {
         if (!is_paused) {
             pause_event.Set();
         }
-        WakeTimerThread();
+        event.Set();
         while (paused_set != is_paused)
             ;
     }
@@ -273,37 +152,31 @@ bool CoreTiming::HasPendingEvents() const {
 
 void CoreTiming::ScheduleEvent(std::chrono::nanoseconds ns_into_future,
                                const std::shared_ptr<EventType>& event_type, bool absolute_time) {
-    bool wake;
     {
         std::scoped_lock scope{basic_lock};
         const auto next_time{absolute_time ? ns_into_future : GetGlobalTimeNs() + ns_into_future};
-        // The timer is either already awake or will recheck at the original head. Only an
-        // empty queue or an earlier deadline can make its current sleep too long.
-        wake = event_queue.empty() || next_time.count() < event_queue.top().time;
+
         auto h{event_queue.emplace(Event{next_time.count(), event_fifo_id++, event_type, 0})};
         (*h).handle = h;
     }
-    if (wake) {
-        WakeTimerThread();
-    }
+
+    event.Set();
 }
 
 void CoreTiming::ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
                                       std::chrono::nanoseconds resched_time,
                                       const std::shared_ptr<EventType>& event_type,
                                       bool absolute_time) {
-    bool wake;
     {
         std::scoped_lock scope{basic_lock};
         const auto next_time{absolute_time ? start_time : GetGlobalTimeNs() + start_time};
-        wake = event_queue.empty() || next_time.count() < event_queue.top().time;
+
         auto h{event_queue.emplace(
             Event{next_time.count(), event_fifo_id++, event_type, resched_time.count()})};
         (*h).handle = h;
     }
-    if (wake) {
-        WakeTimerThread();
-    }
+
+    event.Set();
 }
 
 void CoreTiming::UnscheduleEvent(const std::shared_ptr<EventType>& event_type,
@@ -441,7 +314,7 @@ void CoreTiming::Reset() {
         timer_thread.request_stop();
     }
     pause_event.Set();
-    WakeTimerThread();
+    event.Set();
     if (timer_thread.joinable()) {
         timer_thread.join();
     }

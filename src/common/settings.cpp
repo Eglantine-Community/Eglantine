@@ -7,14 +7,9 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <version>
-#if __cpp_lib_chrono >= 201907L
-#include <chrono>
-#include <exception>
-#include <stdexcept>
-#endif
 #include <compare>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <string_view>
@@ -24,6 +19,7 @@
 
 #include "common/settings_enums.h"
 #include "common/assert.h"
+#include "common/exception_boundary.h"
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
@@ -86,35 +82,32 @@ SWITCHABLE(ConfirmStop, true);
 
 Values values;
 
+u32 EffectiveJitCodeCacheSizeMiB(u32 configured_size_mib) {
+    if constexpr (!JitCodeCacheSizeConfigurable) {
+        return 128;
+    }
+
+    if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(env, &end, 10);
+        if (end != env && *end == '\0') {
+            return static_cast<u32>(std::clamp<u64>(parsed, JitCodeCacheMinMiB, JitCodeCacheMaxMiB));
+        }
+    }
+    return configured_size_mib;
+}
+
 std::string GetTimeZoneString(TimeZone time_zone) {
     const auto time_zone_index = static_cast<std::size_t>(time_zone);
     ASSERT(time_zone_index < Common::TimeZone::GetTimeZoneStrings().size());
 
-    std::string location_name;
-    if (time_zone_index == 0) { // Auto
-#if __cpp_lib_chrono >= 201907L && !defined(MINGW)
-        // Disabled for MinGW -- tzdb always returns Etc/UTC
-        try {
-            const struct std::chrono::tzdb& time_zone_data = std::chrono::get_tzdb();
-            const std::chrono::time_zone* current_zone = time_zone_data.current_zone();
-            std::string_view current_zone_name = current_zone->name();
-            location_name = current_zone_name;
-        } catch (std::runtime_error& runtime_error) {
-            // VCRUNTIME will throw a runtime_error if the operating system's selected time zone
-            // cannot be found
-            location_name = Common::TimeZone::FindSystemTimeZone();
-            LOG_WARNING(Common,
-                        "Error occurred when trying to determine system time zone:\n{}\nFalling "
-                        "back to hour offset \"{}\"",
-                        runtime_error.what(), location_name);
-        }
-#else
-        location_name = Common::TimeZone::FindSystemTimeZone();
-#endif
-    } else {
-        location_name = Common::TimeZone::GetTimeZoneStrings()[time_zone_index];
+    if (time_zone_index != 0) {
+        return Common::TimeZone::GetTimeZoneStrings()[time_zone_index];
     }
-    return location_name;
+    if (auto location = Common::TryGetHostTimeZone()) {
+        return std::move(*location);
+    }
+    return Common::TimeZone::FindSystemTimeZone();
 }
 
 /// Logs every setting's value, modified ones first, hiding the token secrets.
@@ -256,6 +249,12 @@ NvnHleChoice ChooseNvnHle(const char* environment, GraphicsPath setting, bool sw
 NvnHleChoice ResolveNvnHle() {
     return ChooseNvnHle(std::getenv("EDEN_NX2_NVN_HLE"), values.graphics_path.GetValue(),
                         current_program_is_switch2);
+}
+
+bool EmulatedBindlessTable() {
+    const char* const environment = std::getenv("EDEN_NX2_BINDLESS_TABLE");
+    const bool enabled = environment == nullptr || environment[0] != '0';
+    return enabled && current_program_is_switch2 && !ResolveNvnHle().hle;
 }
 
 const char* NvnHleReasonText(NvnHleReason reason) {
@@ -496,12 +495,7 @@ std::optional<Nx2RenderTarget> MatchingNx2RenderTarget(ResolutionSetup setup, bo
 }
 
 void UpdateRescalingInfo() {
-    auto& info = values.resolution_info;
-    TranslateResolutionInfo(values.resolution_setup.GetValue(), info);
-    if (CurrentProgramIsSwitch2() && ResolveNvnHle().hle &&
-        values.renderer_backend.GetValue() == RendererBackend::Vulkan) {
-        TranslateNx2ResolutionInfo(values.nx2_render_target.GetValue(), IsDockedMode(), info);
-    }
+    TranslateResolutionInfo(values.resolution_setup.GetValue(), values.resolution_info);
 }
 
 u32 FrameGenMultiplier() {

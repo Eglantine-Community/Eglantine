@@ -68,7 +68,7 @@ ConfigureGraphics::ConfigureGraphics(
 
     Setup(builder);
 
-    if (nx2_target_combobox) {
+    if (nx2_target_combobox && resolution_combobox) {
         connect(resolution_combobox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this] {
                     if (!nx2_target_combobox->property("nx2Legacy").toBool()) {

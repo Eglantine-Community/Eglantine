@@ -28,18 +28,6 @@ struct DefaultPolicy {
     return {mode == "1" || mode == "read", mode == "1"};
 }
 
-[[nodiscard]] constexpr bool AutomaticReadiness(bool read, bool wait, bool has_observations,
-                                                 bool manual_manifest) {
-    return read && wait && has_observations && !manual_manifest;
-}
-
-[[nodiscard]] constexpr bool AutomaticArchiveScan(bool read, bool active_nvn, bool disk_cache,
-                                                   bool refresh, bool explicit_candidates,
-                                                   bool supported_format, bool has_observations) {
-    return read && active_nvn && disk_cache && !refresh && !explicit_candidates && supported_format &&
-           has_observations;
-}
-
 inline constexpr size_t MAX_FILE_BYTES = 64 * 1024 * 1024;
 inline constexpr size_t MAX_RECORDS = 4096;
 inline constexpr size_t MAX_RECORD_BYTES = 2 * 1024 * 1024;
@@ -71,9 +59,6 @@ struct ReadSnapshot {
 
 [[nodiscard]] bool HasIdentity(u64 title, const BuildId& build);
 [[nodiscard]] std::string FileName(u64 title, const BuildId& build);
-[[nodiscard]] inline std::string CandidateFileName(u64 title, const BuildId& build) {
-    return FileName(title, build) + ".candidates";
-}
 [[nodiscard]] std::vector<u8> Encode(const Inputs& inputs);
 [[nodiscard]] Disk::LoadResult Load(const std::filesystem::path& path, u64 title,
                                     const BuildId& build, std::vector<Inputs>& out,

@@ -43,7 +43,7 @@ class GPU;
 namespace Vulkan {
 
 Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld,
-                    VkSurfaceKHR surface, bool track_address_bindings = false);
+                    VkSurfaceKHR surface);
 
 class RendererVulkan final : public VideoCore::RendererBase {
 public:
@@ -62,6 +62,10 @@ public:
 
     [[nodiscard]] std::string GetDeviceVendor() const override {
         return device.GetDriverName();
+    }
+
+    [[nodiscard]] std::string GetDeviceName() const override {
+        return std::string{device.GetModelName()};
     }
 
     [[nodiscard]] VideoCommon::Nvn::Sink* NvnSink() override {

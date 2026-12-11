@@ -11,7 +11,6 @@
 
 #include <functional>
 #include <limits>
-#include <memory>
 #include <typeindex>
 #include <typeinfo>
 #include <utility>
@@ -168,13 +167,12 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
 
     const bool nx2_target = type == Settings::EnumMetadata<Settings::Nx2RenderTarget>::Index();
     const auto legacy = static_cast<u32>(Settings::Nx2RenderTarget::Legacy);
-    auto legacy_unchanged = std::make_shared<bool>(false);
-    const auto select_value = [this, find_index, nx2_target, legacy, legacy_unchanged](u32 value) {
-        *legacy_unchanged = nx2_target && value == legacy;
+    const auto select_value = [this, find_index, nx2_target](u32 value) {
+        const bool use_multiplier = nx2_target && value == legacy;
         if (nx2_target) {
-            combobox->setProperty("nx2Legacy", *legacy_unchanged);
+            combobox->setProperty("nx2Legacy", use_multiplier);
         }
-        if (*legacy_unchanged) {
+        if (use_multiplier) {
             const auto matching = Settings::MatchingNx2RenderTarget(
                 Settings::values.resolution_setup.GetValue(), Settings::IsDockedMode());
             if (matching) {
@@ -191,14 +189,11 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
     select_value(setting_value);
     if (nx2_target) {
         combobox->connect(combobox, QOverload<int>::of(&QComboBox::activated),
-                          [this, legacy_unchanged]() {
-                              *legacy_unchanged = false;
-                              combobox->setProperty("nx2Legacy", false);
-                          });
+                          [this] { combobox->setProperty("nx2Legacy", false); });
     }
 
-    serializer = [this, legacy_unchanged, legacy]() {
-        if (*legacy_unchanged) {
+    serializer = [this, nx2_target]() {
+        if (nx2_target && combobox->property("nx2Legacy").toBool()) {
             return std::to_string(legacy);
         }
         return std::to_string(combobox->currentData().toUInt());

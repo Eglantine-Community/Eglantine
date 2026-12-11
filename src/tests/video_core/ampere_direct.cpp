@@ -42,8 +42,8 @@ constexpr Instruction NOP{{0x00007918, 0, 0, Sched}};
 class TestEnv : public Shader::Environment {
 public:
     explicit TestEnv(std::vector<u32> c1_words = {}, u32 tex_bound = 2,
-                     Shader::Stage s = Shader::Stage::Compute)
-        : c1{std::move(c1_words)}, texture_bound{tex_bound} {
+                     Shader::Stage s = Shader::Stage::Compute, u32 c1_start_ = 0)
+        : c1{std::move(c1_words)}, texture_bound{tex_bound}, c1_start{c1_start_} {
         stage = s;
         is_proprietary_driver = true;
         start_address = (s == Shader::Stage::Compute) ? sizeof(Shader::ProgramHeader) : 0;
@@ -63,7 +63,7 @@ public:
     }
     u32 ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) override {
         if (cbuf_index == 1) {
-            const size_t w = cbuf_offset / 4;
+            const size_t w = (cbuf_offset - c1_start) / 4;
             return w < c1.size() ? c1[w] : 0;
         }
         return 0x101 + cbuf_index * 16 + cbuf_offset;
@@ -103,6 +103,7 @@ public:
 private:
     std::vector<u32> c1;
     u32 texture_bound;
+    u32 c1_start;
 };
 
 Shader::HostTranslateInfo MakeHostInfo() {
@@ -139,14 +140,14 @@ struct IrPools {
 Shader::IR::Program TranslateDirect(IrPools& pools, std::span<const Instruction> code,
                                     std::vector<u32> c1 = {},
                                     const LoweringOptions& options = {},
-                                    Shader::Stage stage = Shader::Stage::Compute) {
+                                    Shader::Stage stage = Shader::Stage::Compute, u32 c1_start = 0) {
     const auto analysis = AnalyzeProgram(code, options);
     INFO(analysis.error);
     REQUIRE(static_cast<bool>(analysis));
 
     const u32 tex_bound =
         analysis.required_texture_buffer != ~0U ? analysis.required_texture_buffer : 2U;
-    TestEnv env{std::move(c1), tex_bound, stage};
+    TestEnv env{std::move(c1), tex_bound, stage, c1_start};
     Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
     auto program = TranslateProgram(pools.inst, pools.block, flow_pool, env, code, options,
                                     analysis.uses_async_copy, &analysis.branch_targets,
@@ -574,47 +575,6 @@ TEST_CASE("ValueNumberingPass collapses bitcast sign-XOR, known bits, and GVN",
     CHECK(CountOpcode(program, Shader::IR::Opcode::GetCbufU32) == 1);
 }
 
-TEST_CASE("ValueNumberingPass keeps expressions scoped to their dominators",
-          "[ampere_direct][video_core]") {
-    namespace IR = Shader::IR;
-    Shader::ObjectPool<IR::Inst> instructions;
-    Shader::ObjectPool<IR::Block> blocks{4};
-    IR::Block* const entry = blocks.Create(instructions);
-    IR::Block* const left = blocks.Create(instructions);
-    IR::Block* const right = blocks.Create(instructions);
-    IR::Block* const join = blocks.Create(instructions);
-    entry->AddBranch(left);
-    entry->AddBranch(right);
-    left->AddBranch(join);
-    right->AddBranch(join);
-
-    IR::Program program;
-    program.blocks = {entry, left, right, join};
-    program.post_order_blocks = {join, left, right, entry};
-
-    IR::IREmitter root{*entry};
-    const IR::U32 root_load = root.GetCbuf(root.Imm32(0U), root.Imm32(16U));
-    const auto emit_expression = [](IR::Block& block) {
-        IR::IREmitter ir{block};
-        const IR::U32 load = ir.GetCbuf(ir.Imm32(0U), ir.Imm32(16U));
-        const IR::U32 sum = ir.IAdd(load, ir.Imm32(7U));
-        ir.SetAttribute(IR::Attribute::PositionX, ir.BitCast<IR::F32>(sum), ir.Imm32(0U));
-        return sum.Inst();
-    };
-    const IR::Inst* const left_sum = emit_expression(*left);
-    const IR::Inst* const right_sum = emit_expression(*right);
-    const IR::Inst* const join_sum = emit_expression(*join);
-
-    Shader::Optimization::ValueNumberingPass(program);
-    Shader::Optimization::VerificationPass(program);
-
-    CHECK(CountOpcode(program, IR::Opcode::GetCbufU32) == 1);
-    for (const IR::Inst* sum : {left_sum, right_sum, join_sum}) {
-        REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
-        CHECK(sum->Arg(0) == root_load);
-    }
-}
-
 TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/UR0",
           "[ampere_direct][video_core]") {
     SECTION("BRXU on UR0 with interleaved GPR arithmetic matching destination bits") {
@@ -623,7 +583,7 @@ TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/
         // ULDC UR0, c[1][UR0] ; MOV R0, 9 ; BRXU UR0, 0x0 ; target1 ; EXIT ; target2 ; EXIT ; BRA .
         const auto brxu_rel = Rel50(-9 * 16);
         const auto self_rel = Rel50(-16);
-        const std::array<Instruction, 14> code{{
+        std::array<Instruction, 14> code{{
             {{0x0400788cU, 1U, 0x0bf01070U, Sched}},                            // 0: UISETP.LT.U32 UP0, UR4, 1
             {{0x01007210U, 2U, 0x07ffe0ffU, Sched}},                            // 1: IADD3 R0, R1, R2, RZ
             {{0x04007887U, 1U, 0x08000000U, Sched}},                            // 2: USEL UR0, UR4, 1, UP0
@@ -639,10 +599,14 @@ TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/
             EXIT,                                                               // 12
             {{0x00007947U, self_rel[0], 0x03800000U | self_rel[1], Sched}},     // 13
         }};
-        const std::vector<u32> table_c1{9U * 16U, 11U * 16U};
-        IrPools direct_pools;
-        const auto direct = TranslateDirect(direct_pools, code, table_c1);
-        CHECK(direct.syntax_list.size() > 0);
+        for (const u32 offset : {0U, 0xfffffffcU}) {
+            CAPTURE(offset);
+            code[6].words[1] = (1U << 22) | ((offset & 0xffffU) << 6);
+            IrPools pools;
+            const auto program = TranslateDirect(pools, code, {9U * 16U, 11U * 16U}, {},
+                                                 Shader::Stage::Compute, offset);
+            CHECK(CountSyntaxNodes(program, Shader::IR::AbstractSyntaxNode::Type::If) >= 2);
+        }
     }
 
     SECTION("BRX on R0 with interleaved ISETP/NOP before LDC") {
@@ -651,7 +615,7 @@ TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/
         // @!PT NOP ; BRX R0, 0x0 ; target1 ; EXIT ; target2 ; EXIT ; BRA .
         const auto brx_rel = Rel50(-7 * 16);
         const auto self_rel = Rel50(-16);
-        const std::array<Instruction, 12> code{{
+        std::array<Instruction, 12> code{{
             {{0x04047817U, 1U, 0x03800000U, Sched}},                            // 0: IMNMX R4, R4, 1, PT
             {{0x00007882U, 3U, 0U, Sched}},                                     // 1: UMOV UR0, 3
             {{0x04047819U, 2U, 0x000006ffU, Sched}},                            // 2: SHF.L.U32 R4, R4, 2, RZ
@@ -665,10 +629,14 @@ TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/
             EXIT,                                                               // 10
             {{0x00007947U, self_rel[0], 0x03800000U | self_rel[1], Sched}},     // 11
         }};
-        const std::vector<u32> table_c1{7U * 16U, 9U * 16U};
-        IrPools direct_pools;
-        const auto direct = TranslateDirect(direct_pools, code, table_c1);
-        CHECK(direct.syntax_list.size() > 0);
+        for (const u32 offset : {0U, 0xfffffffcU}) {
+            CAPTURE(offset);
+            code[4].words[1] = (1U << 22) | ((offset & 0xffffU) << 6);
+            IrPools pools;
+            const auto program = TranslateDirect(pools, code, {7U * 16U, 9U * 16U}, {},
+                                                 Shader::Stage::Compute, offset);
+            CHECK(CountSyntaxNodes(program, Shader::IR::AbstractSyntaxNode::Type::If) >= 2);
+        }
     }
 }
 
@@ -1258,6 +1226,64 @@ TEST_CASE("Direct Ampere tracks ULDC.64 + LDG/STG [UR + R] and IMAD.WIDE pointer
     CHECK(CountOpcode(direct, Shader::IR::Opcode::WriteGlobal32) == 0U);
 }
 
+TEST_CASE("Direct Ampere indexed constant loads sign-extend the immediate offset",
+          "[ampere_direct][video_core]") {
+    // Ocarina of Time's foliage culling (e49677fd8db2a7cb) reads LDC.U16 R49, c[0x4][R15-0x1e]
+    // after R15 = (R13 << 6) + 0x9e. A zero-extended offset reads 0x10000 bytes past the record.
+    const std::array<Instruction, 5> code{{
+        {{0x000f7919U, 0U, 0x00002100U, Sched}},                // S2R R15, SR_TID.X
+        {{0x0f317b82U, 0x013ff880U, 0x00000400U, Sched}},       // LDC.U16 R49, c[0x4][R15-0x1e]
+        {{0x00047ab9U, 0x100U << 6, 5U << 9, Sched}},           // ULDC.64 UR4, c[0x0][0x100]
+        {{0xff007986U, (0x18U << 8) | 49U, 0x0810a904U, Sched}}, // STG.E.32 [UR4+0x18], R49
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    size_t loads{};
+    for (const Shader::IR::Block* block : program.blocks) {
+        for (const Shader::IR::Inst& inst : block->Instructions()) {
+            if (inst.GetOpcode() != Shader::IR::Opcode::GetCbufU16) {
+                continue;
+            }
+            ++loads;
+            CHECK(inst.Arg(0).U32() == 4U);
+            const Shader::IR::Value offset = inst.Arg(1).Resolve();
+            REQUIRE_FALSE(offset.IsImmediate());
+            const Shader::IR::Inst* const add = offset.InstRecursive();
+            REQUIRE(add->GetOpcode() == Shader::IR::Opcode::IAdd32);
+            REQUIRE(add->Arg(1).IsImmediate());
+            CHECK(add->Arg(1).U32() == static_cast<u32>(-0x1e));
+        }
+    }
+    CHECK(loads == 1U);
+}
+
+TEST_CASE("Direct Ampere indexed uniform constant loads sign-extend the immediate offset",
+          "[ampere_direct][video_core]") {
+    const Instruction workgroup_id{{0x000f79c3U, 0U, 0x00002500U, Sched}};
+    const Instruction indexed_uldc{{0x0f070abbU, 0x013fffc0U, 0x08000000U, Sched}};
+    const Instruction copy_to_gpr{{0x00087c02U, 7U, 0x08000f00U, Sched}};
+    const Instruction output_address{{0x00047ab9U, 0x100U << 6, 5U << 9, Sched}};
+    const Instruction store_result{{0xff007986U, (0x18U << 8) | 8U, 0x0810a904U, Sched}};
+    IrPools pools;
+    const auto program = TranslateDirect(
+        pools, std::array{workgroup_id, indexed_uldc, copy_to_gpr, output_address, store_result, EXIT});
+    REQUIRE(CountOpcode(program, Shader::IR::Opcode::GetCbufU8) == 1U);
+    for (const Shader::IR::Block* block : program.blocks) {
+        for (const Shader::IR::Inst& inst : block->Instructions()) {
+            if (inst.GetOpcode() != Shader::IR::Opcode::GetCbufU8) {
+                continue;
+            }
+            CHECK(inst.Arg(0).U32() == 4U);
+            const Shader::IR::Value offset = inst.Arg(1).Resolve();
+            REQUIRE_FALSE(offset.IsImmediate());
+            const Shader::IR::Inst* const add = offset.InstRecursive();
+            REQUIRE(add->GetOpcode() == Shader::IR::Opcode::IAdd32);
+            CHECK(add->Arg(1).U32() == 0xffffffffU);
+        }
+    }
+}
+
 TEST_CASE("AnalyzeProgram records generic_attributes_read from native ALD instructions",
           "[ampere_direct][video_core]") {
     const auto ald = [](u32 dest_reg, u32 address, u32 components) -> Instruction {
@@ -1397,4 +1423,41 @@ TEST_CASE("SPIR-V backend deduplicates bindless texture lookups per basic block"
     // Note: entry block dedups 2 -> 1, block 2 emits 1 => 2 OpSampledImage total.
     CHECK(count_spv_op(spirv, spv::Op::OpImageSampleExplicitLod) == 3U);
     CHECK(count_spv_op(spirv, spv::Op::OpSampledImage) == 2U);
+}
+
+TEST_CASE("Emulated bindless table takes run-time depth-compare samples only",
+          "[ampere_direct][video_core]") {
+    // A fragment shader sampling 2D through a per-pixel handle R6 (from IPA): with the depth
+    // comparison (bit 78, reference in R7) it goes to the emulated table. Without it (or without
+    // the table) it takes the constant buffer fallback as before, which finds no load here.
+    const auto translate = [](bool depth_compare, bool table) {
+        const u32 dc = depth_compare ? 0x4000U : 0U;
+        const std::array<Instruction, 3> code{{
+            {{0x00067326U, 0x000000ffU,
+              (7U << 17) | static_cast<u32>(Shader::IR::Attribute::Generic0X), Sched}},
+            {{0x04127361U, 0x28000006U, 0x008e01ffU | dc, Sched}}, // TEX.B.LZ[.DC] R18, R4..5, R6
+            EXIT,
+        }};
+        const auto analysis = AnalyzeProgram(code, {});
+        INFO(analysis.error);
+        REQUIRE(static_cast<bool>(analysis));
+        TestEnv env{{},
+                    analysis.required_texture_buffer != ~0U ? analysis.required_texture_buffer
+                                                            : 2U,
+                    Shader::Stage::Fragment};
+        auto host = MakeHostInfo();
+        host.emulated_bindless_table = table;
+        IrPools pools;
+        Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+        auto program = TranslateProgram(pools.inst, pools.block, flow_pool, env, code, {},
+                                        analysis.uses_async_copy, &analysis.branch_targets, host);
+        Shader::Optimization::VerificationPass(program);
+        REQUIRE(program.info.texture_descriptors.size() == 1U);
+        const auto& desc = program.info.texture_descriptors[0];
+        CHECK(desc.is_depth == depth_compare);
+        return desc.bindless;
+    };
+    CHECK(translate(true, true));
+    CHECK_THROWS_AS(translate(false, true), Shader::NotImplementedException);
+    CHECK_THROWS_AS(translate(true, false), Shader::NotImplementedException);
 }

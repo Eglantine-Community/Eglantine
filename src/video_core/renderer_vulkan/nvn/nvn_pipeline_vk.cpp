@@ -6,20 +6,16 @@
 // assembly of graphics and compute VkPipelines from translated stages.
 
 #include <array>
-#include <cstdlib>
 #include <span>
 
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
-#include "common/scope_exit.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bindless.h"
-#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
-#include "video_core/renderer_vulkan/nvn/nvn_material_spirv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
-#include "video_core/vulkan_common/device_address_bindings.h"
+#include "video_core/renderer_vulkan/vk_shader_util.h"
 
 namespace Vulkan::Nvn {
 
@@ -33,7 +29,7 @@ std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet) {
             .srcSubpass = VK_SUBPASS_EXTERNAL,
             .dstSubpass = 0,
             .srcStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             .srcAccessMask = ALL_ACCESS,
             .dstAccessMask = ALL_ACCESS,
             .dependencyFlags = 0,
@@ -41,7 +37,7 @@ std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet) {
         {
             .srcSubpass = 0,
             .dstSubpass = VK_SUBPASS_EXTERNAL,
-            .srcStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+            .srcStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             .dstStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             .srcAccessMask = ALL_ACCESS,
             .dstAccessMask = ALL_ACCESS,
@@ -241,24 +237,11 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
         key.insert(key.end(), {entry.binding, static_cast<u32>(entry.descriptorType),
                                descriptors.bindings[i].count, static_cast<u32>(entry.stageFlags)});
     }
-    const auto find_layout = [&]() -> std::shared_ptr<const SharedPipelineLayout> {
+    {
         std::scoped_lock lock{layout_cache_mutex};
-        const auto it = layout_cache.find(key);
-        if (it == layout_cache.end()) {
-            return {};
+        if (const auto it = layout_cache.find(key); it != layout_cache.end()) {
+            return it->second;
         }
-        ++stat_pipeline_layouts_reused;
-        return it->second;
-    };
-    if (auto shared = find_layout()) {
-        return shared;
-    }
-    // Serialize misses for the exact key without holding the registry lock in Vulkan.
-    const size_t lane = Common::CityHash64(reinterpret_cast<const char*>(key.data()),
-                                          key.size() * sizeof(u32)) % layout_create_lanes.size();
-    std::scoped_lock create_lock{layout_create_lanes[lane]};
-    if (auto shared = find_layout()) {
-        return shared;
     }
 
     auto out = std::make_shared<SharedPipelineLayout>();
@@ -343,36 +326,8 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
         });
     }
     std::scoped_lock lock{layout_cache_mutex};
-    ++stat_pipeline_layouts_created;
-    layout_cache.emplace(std::move(key), out);
-    return out;
-}
-
-void PipelineBase::SetDescriptors(VC::DescriptorLayout layout) {
-    const auto recorded_handle = [](VC::HandleSource source) {
-        return source == VC::HandleSource::None || source == VC::HandleSource::Combined ||
-               source == VC::HandleSource::SeparateTexture ||
-               source == VC::HandleSource::SeparateSampler;
-    };
-    pass_resource_layout =
-        !layout.uses_bindless_table && !layout.uses_raw_global_memory &&
-        !layout.stores_raw_global_memory && layout.AllSupported() &&
-        std::ranges::all_of(layout.bindings, [&](const VC::DescriptorBinding& binding) {
-            switch (binding.kind) {
-            case VC::DescriptorKind::UniformBuffer:
-                return true;
-            case VC::DescriptorKind::StorageBuffer:
-                return !binding.is_written &&
-                       binding.storage_source == VC::StorageSource::DriverTable;
-            case VC::DescriptorKind::CombinedImageSampler:
-                return recorded_handle(binding.texture.source) &&
-                       recorded_handle(binding.sampler.source);
-            default:
-                return false;
-            }
-        });
-    descriptor_writes = std::ranges::any_of(layout.bindings, &VC::DescriptorBinding::is_written);
-    descriptors = std::move(layout);
+    const auto [it, inserted] = layout_cache.try_emplace(std::move(key), std::move(out));
+    return it->second;
 }
 
 VC::DescriptorLayout PipelineCache::Impl::MergeLayouts(
@@ -451,103 +406,12 @@ void PipelineCache::Impl::FillStages(PipelineBase& pipeline,
     }
 }
 
-std::shared_ptr<const PipelineCache::Impl::GraphicsModule>
-PipelineCache::Impl::GetGraphicsModule(const std::shared_ptr<const Disk::ShaderRecord>& record,
-                                       bool for_library) {
-    constexpr size_t max_bytes = 8 * 1024 * 1024;
-    constexpr size_t max_modules = 128;
-    const auto& code = record->spirv;
-    const size_t bytes = code.capacity() * sizeof(u32);
-    const bool cacheable = for_library || bytes <= max_bytes;
-    auto& modules = for_library ? gpl_graphics_modules : graphics_modules;
-    const u64 key = cacheable ? Common::CityHash64(reinterpret_cast<const char*>(code.data()),
-                                                  code.size() * sizeof(u32))
-                              : 0;
-    const auto find = [&]() -> std::shared_ptr<const GraphicsModule> {
-        const auto it = modules.find(key);
-        if (it != modules.end() && it->second->record->spirv == code) {
-            ++stat_graphics_modules_reused;
-            return it->second;
-        }
-        return {};
-    };
-    if (cacheable) {
-        std::scoped_lock lock{graphics_modules_mutex};
-        if (auto hit = find()) {
-            return hit;
-        }
-    }
-    // Driver work never holds the interning lock. Callers own a reference through pipeline
-    // creation, so eviction is safe even when another worker uses this module.
-    auto made = std::make_shared<const GraphicsModule>(GraphicsModule{
-        record, device.GetLogical().CreateShaderModule({
-                    .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                    .codeSize = code.size() * sizeof(u32),
-                    .pCode = code.data(),
-                }),
-        bytes});
-    ++stat_graphics_modules_created;
-    if (!cacheable) {
-        return made;
-    }
-    std::scoped_lock lock{graphics_modules_mutex};
-    if (auto hit = find()) {
-        return hit;
-    }
-    if (modules.contains(key)) {
-        return made; // same hash, different bytecode
-    }
-    if (for_library) {
-        modules.emplace(key, made);
-        return made;
-    }
-    while (graphics_modules_fifo.size() >= max_modules ||
-           graphics_module_bytes > max_bytes - bytes) {
-        const auto it = graphics_modules.find(graphics_modules_fifo.front());
-        graphics_module_bytes -= it->second->bytes;
-        graphics_modules.erase(it);
-        graphics_modules_fifo.pop_front();
-    }
-    auto [it, inserted] = graphics_modules.try_emplace(key, made);
-    try {
-        graphics_modules_fifo.push_back(key);
-    } catch (...) {
-        graphics_modules.erase(it);
-        throw;
-    }
-    graphics_module_bytes += bytes;
-    return made;
-}
-
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsFixedState& state, const RenderPassKey& targets,
     const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
-    const std::shared_ptr<ShaderSet>& gpl_set, bool* warmed_parts,
-    const GraphicsPipeline* material_stock) {
+    const std::shared_ptr<ShaderSet>& gpl_set, bool warm_parts) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
-        u64 trace_key = 0;
-        const bool trace = Debug::PipelineTraceEnabled();
-        const bool fault_diagnostics = device.FaultDiagnosticsEnabled();
-        if (trace || fault_diagnostics) {
-            GraphicsKey key;
-            key.state = state;
-            key.targets = targets;
-            for (size_t i = 0; i < stages.size(); ++i) {
-                if (stages[i]) {
-                    key.hashes[i] = stages[i]->record->program_hash;
-                }
-            }
-            if (fault_diagnostics) {
-                key.Finalize();
-                pipeline->fault_key = key.hash;
-            }
-            if (trace) {
-                key.try_switch_hash = TrySwitchesHash();
-                key.Finalize();
-                trace_key = key.hash;
-            }
-        }
         pipeline->render_pass = GetRenderPass(targets);
 
         std::array<const StageArtifact*, PIPELINE_ORDER.size()> ordered{};
@@ -565,7 +429,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             mesh ? VkShaderStageFlags{VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT |
                                       VK_SHADER_STAGE_FRAGMENT_BIT}
                  : VkShaderStageFlags{VK_SHADER_STAGE_ALL_GRAPHICS};
-        pipeline->SetDescriptors(MergeLayouts(ordered));
+        pipeline->descriptors = MergeLayouts(ordered);
         const std::shared_ptr<const SharedPipelineLayout> layout =
             CreateLayoutObjects(pipeline->descriptors, false, push_stages);
         if (gpl_set) {
@@ -574,10 +438,13 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
 
         u32 flags = 0;
         boost::container::small_vector<vk::ShaderModule, GRAPHICS_STAGE_COUNT> modules;
-        boost::container::small_vector<std::shared_ptr<const GraphicsModule>, GRAPHICS_STAGE_COUNT>
-            shared_modules;
         boost::container::small_vector<VkPipelineShaderStageCreateInfo, GRAPHICS_STAGE_COUNT>
             stage_infos;
+        const VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT subgroup_size_ci{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO_EXT,
+            .pNext = nullptr,
+            .requiredSubgroupSize = GuestWarpSize,
+        };
         bool has_tessellation = false;
         for (const StageArtifact* stage : ordered) {
             if (stage == nullptr) {
@@ -590,25 +457,26 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             VkShaderModule module = VK_NULL_HANDLE;
             if (gpl_set) {
                 // The set's modules: their handles are part of the library keys.
-                module = *gpl_set->modules[record.stage]->handle;
-            } else if (options.reuse_graphics_modules) {
-                shared_modules.push_back(GetGraphicsModule(stage->record));
-                module = *shared_modules.back()->handle;
+                module = *gpl_set->modules[record.stage];
             } else {
-                modules.push_back(device.GetLogical().CreateShaderModule({
-                    .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                    .pNext = nullptr,
-                    .flags = 0,
-                    .codeSize = record.spirv.size() * sizeof(u32),
-                    .pCode = record.spirv.data(),
-                }));
+                const VkResult status = BuildShader(device, record.spirv, modules.emplace_back());
+                if (status != VK_SUCCESS) {
+                    ++stat_failures;
+                    NoteIssue(fmt::format("pipeline: Vulkan rejected graphics shader {:016x}: {}",
+                                          record.program_hash, vk::Exception(status).what()));
+                    return nullptr;
+                }
                 module = *modules.back();
             }
+            const VkShaderStageFlagBits vk_stage = VkStageOf(record.stage);
+            const bool guest_warp = record.layout.requires_guest_warp &&
+                                    device.IsExtSubgroupSizeControlSupported() &&
+                                    device.IsGuestWarpSizeSupported(vk_stage);
             stage_infos.push_back({
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .pNext = nullptr,
+                .pNext = guest_warp ? &subgroup_size_ci : nullptr,
                 .flags = 0,
-                .stage = VkStageOf(record.stage),
+                .stage = vk_stage,
                 .module = module,
                 .pName = "main",
                 .pSpecializationInfo = nullptr,
@@ -633,16 +501,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             }
         }
         pipeline->color_attachment_count = color_attachment_count;
-        if (material_stock) {
-            pipeline->dynamic_fixed = material_stock->dynamic_fixed;
-            pipeline->dynamic_polygon_mode = material_stock->dynamic_polygon_mode;
-            pipeline->dynamic_depth_clamp = material_stock->dynamic_depth_clamp;
-            pipeline->dynamic_provoking_vertex = material_stock->dynamic_provoking_vertex;
-            pipeline->dynamic_patch_control_points = material_stock->dynamic_patch_control_points;
-            pipeline->dynamic_blend = material_stock->dynamic_blend;
-            pipeline->dynamic_alpha_to_coverage = material_stock->dynamic_alpha_to_coverage;
-            pipeline->fixed_values = material_stock->fixed_values;
-        } else if (options.dedup_dynamic_state) {
+        if (options.dedup_dynamic_state) {
             pipeline->dynamic_fixed = dynamic_caps.fixed;
             pipeline->dynamic_polygon_mode = dynamic_caps.fixed && dynamic_caps.polygon_mode;
             pipeline->dynamic_depth_clamp = dynamic_caps.fixed && dynamic_caps.depth_clamp;
@@ -693,20 +552,20 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         for (const std::string& issue : issues) {
             NoteIssue(issue);
         }
-        if (gpl_set && warmed_parts != nullptr) {
-            *warmed_parts = library_cache->WarmParts(description.ci, *vk_cache, gpl_set,
-                                                    trace_key);
-            return {};
+        if (gpl_set && warm_parts) {
+            // Preload: compile the parts (on this background thread) and keep them in the
+            // library cache; the linked pipeline is not used.
+            pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, false);
+            return pipeline->pipeline ? pipeline : nullptr;
         }
         if (gpl_set) {
             try {
-                pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, true,
-                                                         nullptr, trace_key);
+                pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, true);
                 if (pipeline->pipeline) {
                     ++stat_gpl_cached_links;
                 } else {
                     pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set,
-                                                             false, part_workers.get(), trace_key);
+                                                             false, part_workers.get());
                 }
             } catch (const vk::Exception& e) {
                 // A part or the link failed: compiled whole below.
@@ -726,7 +585,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             }
         }
         if (!pipeline->pipeline) {
-            pipeline->pipeline = device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
+            pipeline->pipeline =
+                device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
         }
         pipeline->shared_layout = layout;
         pipeline->layout = *layout->layout;
@@ -739,33 +599,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = push_stages;
         FillStages(*pipeline, ordered);
-        const auto& descriptors = pipeline->descriptors;
-        if (!material_stock && MaterialMultiDrawEnabled() && vertex && !mesh && !has_tessellation &&
-            !stages[STAGE_GEOMETRY] && !descriptors.UsesPushConstants() &&
-            !descriptors.uses_bindless_table && !descriptors.uses_raw_global_memory &&
-            descriptors.AllSupported() && pipeline->queries_handle_bank_only &&
-            std::ranges::all_of(descriptors.bindings, [](const VC::DescriptorBinding& binding) {
-                return binding.kind == VC::DescriptorKind::UniformBuffer ||
-                       (binding.kind == VC::DescriptorKind::CombinedImageSampler &&
-                        binding.texture.source != VC::HandleSource::UniformBuffer &&
-                        binding.sampler.source != VC::HandleSource::UniformBuffer &&
-                        binding.texture.source != VC::HandleSource::Program);
-            }) && std::ranges::any_of(descriptors.bindings, [](const VC::DescriptorBinding& binding) {
-                return binding.stage == VC::ShaderStage::Vertex && binding.count == 1 &&
-                       binding.role == VC::DescriptorRole::UniformBuffer;
-            })) {
-            auto source = std::make_shared<MaterialPipelineSource>();
-            source->state = state;
-            source->targets = targets;
-            source->stages[STAGE_VERTEX] = *vertex;
-            if (fragment) {
-                source->stages[STAGE_FRAGMENT] = *fragment;
-            }
-            pipeline->material_source = std::move(source);
-        }
-        device.RegisterPipelineAddress(*pipeline->pipeline, pipeline->fault_key,
-                                       material_stock ? PipelineAddressKind::Material
-                                                      : PipelineAddressKind::Graphics);
         return pipeline;
     } catch (const vk::Exception& e) {
         ++stat_failures;
@@ -779,126 +612,23 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     return nullptr;
 }
 
-bool PipelineCache::Impl::MaterialMultiDrawEnabled() const noexcept {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_MATERIAL_MULTI_DRAW");
-        return !value || std::string_view(value) != "0";
-    }();
-    return enabled && device.SupportsIndexedMaterialDraws() &&
-           device.SupportedSpirvVersion() >= 0x00010300u;
-}
-
-std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::FindMaterialPipeline(
-    const std::shared_ptr<GraphicsPipeline>& stock, u32 slot) {
-    const auto& source = stock->material_source;
-    if (!source || !prepare_workers) {
-        return {};
-    }
-    if (source->requested_slot == slot) {
-        return source->ready.load(std::memory_order_acquire);
-    }
-    if (source->requested_slot != ~u32{0}) {
-        return {};
-    }
-    const auto& bindings = stock->descriptors.bindings;
-    const auto binding = std::ranges::find_if(bindings, [&](const VC::DescriptorBinding& entry) {
-        return entry.stage == VC::ShaderStage::Vertex && entry.stage_mask == (1u << STAGE_VERTEX) &&
-               entry.role == VC::DescriptorRole::UniformBuffer && entry.count == 1 && entry.slot == slot;
-    });
-    if (binding == bindings.end()) {
-        return {};
-    }
-    const auto& limits = device.GetLimits();
-    u32 set_uniforms = MaterialDrawCapacity - 1;
-    u32 vertex_uniforms = MaterialDrawCapacity - 1;
-    u32 vertex_resources = MaterialDrawCapacity - 1;
-    for (const auto& entry : bindings) {
-        if (entry.kind == VC::DescriptorKind::UniformBuffer) {
-            set_uniforms += entry.count;
-        }
-        if (entry.stage_mask & (1u << STAGE_VERTEX)) {
-            vertex_resources += entry.count;
-            if (entry.kind == VC::DescriptorKind::UniformBuffer) {
-                vertex_uniforms += entry.count;
-            }
-        }
-    }
-    if (set_uniforms > limits.maxDescriptorSetUniformBuffers ||
-        vertex_uniforms > limits.maxPerStageDescriptorUniformBuffers ||
-        vertex_resources > limits.maxPerStageResources) {
-        return {};
-    }
-    const u32 binding_index = binding->binding;
-    auto build = [this, stock, source, binding_index] {
-        SCOPE_EXIT {
-            std::scoped_lock lock{gpl_mutex};
-            --material_jobs;
-            --gpl_outstanding;
-            gpl_cv.notify_all();
-        };
-        if (stopping.load()) {
-            return;
-        }
-        try {
-            const StageArtifact& stock_vertex = source->stages[STAGE_VERTEX];
-            auto spirv = MaterialVertexModule(stock_vertex.record->spirv, binding_index);
-            if (spirv.empty()) {
-                return;
-            }
-            auto record = std::make_shared<Disk::ShaderRecord>(*stock_vertex.record);
-            record->spirv = std::move(spirv);
-            auto entry = std::ranges::find(record->layout.bindings, binding_index,
-                                           &VC::DescriptorBinding::binding);
-            if (entry == record->layout.bindings.end()) {
-                return;
-            }
-            entry->count = MaterialDrawCapacity;
-            const StageArtifact variant{std::move(record), stock_vertex.constants};
-            std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
-            stages[STAGE_VERTEX] = &variant;
-            if (source->stages[STAGE_FRAGMENT].record) {
-                stages[STAGE_FRAGMENT] = &source->stages[STAGE_FRAGMENT];
-            }
-            auto ready = AssembleGraphics(source->state, source->targets, stages, {}, nullptr,
-                                          stock.get());
-            source->ready.store(std::move(ready), std::memory_order_release);
-        } catch (const std::exception&) {
-            // This pipeline is optional. A draw can always use the stock pipeline.
-        }
-    };
-    std::unique_lock lock{gpl_mutex, std::try_to_lock};
-    if (!lock.owns_lock() || material_jobs != 0 || material_variants >= 64 || stopping.load()) {
-        return {};
-    }
-    try {
-        if (prepare_workers->TryQueueWork(std::move(build), 8)) {
-            source->requested_slot = slot;
-            ++material_jobs;
-            ++material_variants;
-            ++gpl_outstanding;
-        }
-    } catch (const std::exception&) {
-        // The queue did not take ownership. Replay remains on the original pipeline.
-    }
-    return {};
-}
-
 std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
     const StageArtifact& stage, const VC::ComputeDriverLayout& compute_layout) {
     try {
         auto pipeline = std::make_shared<ComputePipeline>();
         const std::array<const StageArtifact*, 1> single{&stage};
-        pipeline->SetDescriptors(MergeLayouts(single));
+        pipeline->descriptors = MergeLayouts(single);
         const std::shared_ptr<const SharedPipelineLayout> layout =
             CreateLayoutObjects(pipeline->descriptors, true, VK_SHADER_STAGE_COMPUTE_BIT);
         const Disk::ShaderRecord& record = *stage.record;
-        vk::ShaderModule shader_module = device.GetLogical().CreateShaderModule({
-            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .codeSize = record.spirv.size() * sizeof(u32),
-            .pCode = record.spirv.data(),
-        });
+        vk::ShaderModule shader_module;
+        const VkResult status = BuildShader(device, record.spirv, shader_module);
+        if (status != VK_SUCCESS) {
+            ++stat_failures;
+            NoteIssue(fmt::format("pipeline: Vulkan rejected compute shader {:016x}: {}",
+                                  record.program_hash, vk::Exception(status).what()));
+            return nullptr;
+        }
         // As vk_compute_pipeline.cpp: only programs that need whole warps ask for 32 threads per
         // subgroup (forcing it elsewhere makes Intel compile SIMD32).
         const VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT subgroup_size_ci{
@@ -941,8 +671,6 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
         pipeline->push_constant_stages = VK_SHADER_STAGE_COMPUTE_BIT;
         pipeline->compute_layout = compute_layout;
         FillStages(*pipeline, single);
-        device.RegisterPipelineAddress(*pipeline->pipeline, record.program_hash,
-                                       PipelineAddressKind::Compute);
         return pipeline;
     } catch (const vk::Exception& e) {
         ++stat_failures;

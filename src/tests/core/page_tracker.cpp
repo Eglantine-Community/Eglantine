@@ -7,39 +7,30 @@
 #include <barrier>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
 #include <random>
 #include <set>
-#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "common/hitch_trace.h"
 #include "common/page_table.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/core_timing.h"
-#include "core/hle/kernel/k_address_arbiter.h"
-#include "core/hle/kernel/k_condition_variable.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_resource_limit.h"
-#include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
-#include "core/hle/kernel/svc_results.h"
 #include "core/memory.h"
 #include "core/memory/page_tracker.h"
 #include "core/memory/page_tracker_state.h"
 #include "tests/core/system_test_context.h"
-#include "tests/temp_path.h"
 #include "video_core/renderer_vulkan/nvn/nvn_line_guard.h"
 
 #ifdef _WIN32
@@ -526,7 +517,7 @@ constexpr u64 RIG_BASE = 0x40000000;
 /// A process whose page table maps `pages` host pages at RIG_BASE (no fastmem: the page types
 /// route accesses exactly as under fastmem's slow path).
 template <typename Body>
-void WithKernelProcessMemory(size_t pages, Body&& body, bool enable_tracker) {
+void WithProcessMemory(size_t pages, Body&& body, bool enable_tracker = true) {
     ScopedSystemTestContext environment;
     Core::System system;
     system.Initialize();
@@ -585,16 +576,7 @@ void WithKernelProcessMemory(size_t pages, Body&& body, bool enable_tracker) {
                 .Store(false, Common::PageType::Unmapped, 1, 0);
         }
     };
-    body(system, process, memory, table, host);
-}
-
-template <typename Body>
-void WithProcessMemory(size_t pages, Body&& body, bool enable_tracker = true) {
-    WithKernelProcessMemory(
-        pages, [&](Core::System&, Kernel::KProcess&, auto& memory, auto& table, u8* host) {
-            body(memory, table, host);
-        },
-        enable_tracker);
+    body(memory, table, host);
 }
 
 Common::PageType TypeOf(const Common::PageTable& table, u64 va) {
@@ -603,280 +585,7 @@ Common::PageType TypeOf(const Common::PageTable& table, u64 va) {
 
 constexpr u64 PAGE = Core::Memory::YUZU_PAGESIZE;
 
-bool WaitForGuestWait(const Kernel::KThread& thread) {
-    using namespace std::chrono_literals;
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
-    while (thread.GetState() != Kernel::ThreadState::Waiting) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        std::this_thread::sleep_for(1ms);
-    }
-    return true;
-}
-
-struct GuestWakeOutcomes {
-    std::array<u32, 9> results{};
-    bool suspended_after_signal{};
-    bool waiting_after_transfer{};
-    bool operator==(const GuestWakeOutcomes&) const = default;
-};
-
-GuestWakeOutcomes RunGuestWakeFixture() {
-    using namespace Kernel;
-    GuestWakeOutcomes outcomes;
-    WithKernelProcessMemory(
-        1,
-        [&](Core::System& system, KProcess& process, auto& memory, auto&, u8*) {
-            constexpr u64 mutex_address = RIG_BASE + 8;
-            constexpr u64 condition_address = RIG_BASE + 16;
-            auto& kernel = system.Kernel();
-            auto* bootstrap = GetCurrentThreadPointer(kernel);
-            process.InitializeInterfaces(kernel);
-
-            KThread signaler{kernel};
-            KThread first{kernel};
-            KThread second{kernel};
-            const auto actors = std::array{&signaler, &first, &second};
-            for (auto* actor : actors) {
-                KAutoObject::Create(actor);
-                REQUIRE(KThread::InitializeDummyThread(system, actor, &process).IsSuccess());
-            }
-            kernel.SetCurrentEmuThread(&signaler);
-            SCOPE_EXIT {
-                kernel.SetCurrentEmuThread(bootstrap);
-                for (auto* actor : actors) {
-                    actor->SetState(kernel, ThreadState::Terminated);
-                    actor->Finalize(kernel);
-                    process.Close(kernel);
-                    kernel.UnregisterKernelObject(actor);
-                }
-            };
-
-            auto& handle_table = process.GetHandleTable();
-            REQUIRE(handle_table.Initialize(kernel, 8).IsSuccess());
-            SCOPE_EXIT {
-                handle_table.Finalize(kernel);
-            };
-            Handle owner_handle{};
-            REQUIRE(handle_table.Add(kernel, &owner_handle, &signaler).IsSuccess());
-
-            KAddressArbiter arbiter{system};
-            KConditionVariable condition{system};
-            std::jthread first_runner;
-            std::jthread second_runner;
-            const auto signal = [&] {
-                return arbiter.SignalToAddress(RIG_BASE, Svc::SignalType::Signal, 0, 0);
-            };
-            SCOPE_EXIT {
-                if (first_runner.joinable() || second_runner.joinable()) {
-                    KScopedSchedulerLock lock{kernel};
-                    memory.Write32(RIG_BASE, 1);
-                    signal();
-                    first.Resume(kernel, SuspendType::Thread);
-                    first.CancelWait(kernel, ResultCancelled, true);
-                }
-            };
-            const auto launch = [&](KThread& actor, u32& result, auto call) {
-                return std::jthread{[&kernel, &actor, &result, call = std::move(call)] {
-                    Common::HitchTrace::RegisterLane();
-                    kernel.SetCurrentEmuThread(&actor);
-                    result = call().GetInnerValue();
-                    kernel.SetCurrentEmuThread(nullptr);
-                }};
-            };
-            const auto wait = [&] {
-                return arbiter.WaitForAddress(RIG_BASE, Svc::ArbitrationType::WaitIfEqual, 0, -1);
-            };
-
-            outcomes.results[0] = signal().GetInnerValue();
-            first.SetPriority(20);
-            second.SetPriority(40);
-            first_runner = launch(first, outcomes.results[1], wait);
-            REQUIRE(WaitForGuestWait(first));
-            second_runner = launch(second, outcomes.results[2], wait);
-            REQUIRE(WaitForGuestWait(second));
-            outcomes.results[3] =
-                arbiter
-                    .SignalToAddress(RIG_BASE, Svc::SignalType::SignalAndModifyByWaitingCountIfEqual,
-                                     7, 1)
-                    .GetInnerValue();
-            {
-                KScopedSchedulerLock lock{kernel};
-                first.RequestSuspend(kernel, SuspendType::Thread);
-                outcomes.results[4] = signal().GetInnerValue();
-                outcomes.suspended_after_signal = first.GetState() == ThreadState::Runnable &&
-                                                  first.GetRawState() != ThreadState::Runnable;
-                // Model the core assignment of a blocked guest without running a guest CPU.
-                first.SetActiveCore(2);
-                first.SetCurrentCore(2);
-            }
-            second_runner.join();
-            first.Resume(kernel, SuspendType::Thread);
-            first_runner.join();
-
-            for (const bool timer_first : {true, false}) {
-                first_runner = launch(first, outcomes.results[timer_first ? 5 : 6], wait);
-                REQUIRE(WaitForGuestWait(first));
-                {
-                    KScopedSchedulerLock lock{kernel};
-                    if (timer_first) {
-                        first.OnTimer(kernel);
-                        signal();
-                    } else {
-                        signal();
-                        first.OnTimer(kernel);
-                    }
-                }
-                first_runner.join();
-            }
-
-            first_runner = launch(first, outcomes.results[7], [&] {
-                return condition.Wait(mutex_address, condition_address, 1, -1);
-            });
-            REQUIRE(WaitForGuestWait(first));
-            {
-                KScopedSchedulerLock lock{kernel};
-                memory.Write32(mutex_address, owner_handle);
-                condition.Signal(condition_address, 1);
-                outcomes.waiting_after_transfer = first.GetState() == ThreadState::Waiting &&
-                                                  first.GetLockOwner(kernel) == &signaler;
-                outcomes.results[8] =
-                    KConditionVariable::SignalToAddress(kernel, mutex_address).GetInnerValue();
-            }
-            first_runner.join();
-        },
-        false);
-    return outcomes;
-}
-
-struct GuestWakeRecord {
-    u64 ns;
-    u64 ordinal;
-    u64 lane;
-    u16 event;
-    u16 reserved16;
-    u32 reserved32;
-    std::array<u64, 8> payload;
-};
-static_assert(sizeof(GuestWakeRecord) == 96);
-
 } // Anonymous namespace
-
-TEST_CASE("Address and condition wakes keep their identities across tracing",
-          "[core][guest-wake]") {
-    using namespace Kernel;
-    namespace Trace = Common::HitchTrace;
-    const auto disabled = RunGuestWakeFixture();
-    const auto path = Tests::UniqueTempPath("guest-hitch-chain", ".bin");
-
-#ifdef _WIN32
-    const auto* value = _wgetenv(L"EDEN_NX2_HITCH_CHAIN");
-    const std::wstring previous = value ? value : L"";
-    REQUIRE(_wputenv_s(L"EDEN_NX2_HITCH_CHAIN", path.c_str()) == 0);
-#else
-    const auto* value = std::getenv("EDEN_NX2_HITCH_CHAIN");
-    const std::string previous = value ? value : "";
-    REQUIRE(setenv("EDEN_NX2_HITCH_CHAIN", path.c_str(), 1) == 0);
-#endif
-    Trace::Initialize();
-    SCOPE_EXIT {
-        Trace::Close();
-#ifdef _WIN32
-        _wputenv_s(L"EDEN_NX2_HITCH_CHAIN", previous.c_str());
-#else
-        if (previous.empty()) {
-            unsetenv("EDEN_NX2_HITCH_CHAIN");
-        } else {
-            setenv("EDEN_NX2_HITCH_CHAIN", previous.c_str(), 1);
-        }
-#endif
-        std::error_code ignored;
-        std::filesystem::remove(path, ignored);
-    };
-    REQUIRE(Trace::Enabled());
-    const auto enabled = RunGuestWakeFixture();
-    Trace::Close();
-    CHECK(enabled == disabled);
-    CHECK(enabled.suspended_after_signal);
-    CHECK(enabled.waiting_after_transfer);
-    const std::array<u32, 9> expected{0, 0, 0, ResultInvalidState.GetInnerValue(), 0,
-                                      ResultTimedOut.GetInnerValue(), 0, 0, 0};
-    CHECK(enabled.results == expected);
-
-    std::ifstream output{path, std::ios::binary};
-    std::array<char, 8> magic{};
-    REQUIRE(output.read(magic.data(), magic.size()));
-    CHECK(std::string(magic.data(), magic.size()) == "EDHITCH1");
-
-    std::vector<GuestWakeRecord> records;
-    GuestWakeRecord record{};
-    while (output.read(reinterpret_cast<char*>(&record), sizeof(record))) {
-        records.push_back(record);
-    }
-    CHECK(output.gcount() == 0);
-    REQUIRE_FALSE(records.empty());
-    CHECK(records.back().event == 65535);
-    CHECK(records.back().payload[1] == 0);
-
-    const auto find_events = [&](u16 event) {
-        std::vector<GuestWakeRecord> events;
-        std::ranges::copy_if(records, std::back_inserter(events),
-                             [event](const auto& row) { return row.event == event; });
-        return events;
-    };
-    const auto same_wait = [](const GuestWakeRecord& lhs, const GuestWakeRecord& rhs) {
-        return std::equal(lhs.payload.begin(), lhs.payload.begin() + 3, rhs.payload.begin());
-    };
-    const auto selected = find_events(HitchSelected);
-    const auto begin = find_events(HitchWaitBegin);
-    const auto ends = find_events(HitchWaitEnd);
-    const auto runnable = find_events(HitchEffectiveRunnable);
-    const auto transfers = find_events(HitchConditionTransfer);
-    const auto returns = find_events(HitchSvcReturn);
-    const auto signal_results = find_events(HitchSignalResult);
-    for (const auto& lane : find_events(65528)) {
-        CHECK(lane.payload[1] == 0);
-    }
-
-    REQUIRE(selected.size() == 3);
-    REQUIRE(returns.size() == 4);
-    REQUIRE(transfers.size() == 1);
-    CHECK(selected[0].payload[5] == selected[1].payload[5]);
-    CHECK(selected[0].payload[1] != selected[1].payload[1]);
-    CHECK(selected[0].ordinal < selected[1].ordinal);
-    CHECK(selected[2].payload[1] == selected[0].payload[1]);
-    CHECK(selected[2].payload[2] > selected[0].payload[2]);
-    CHECK(std::ranges::any_of(signal_results, [](const auto& row) {
-        return row.payload[3] == ResultInvalidState.GetInnerValue() && row.payload[4] == 0;
-    }));
-    CHECK(std::ranges::any_of(signal_results, [](const auto& row) {
-        return row.payload[3] == 0 && row.payload[4] == 0;
-    }));
-    for (const auto& wake : selected) {
-        CHECK(std::ranges::count_if(begin, [&](const auto& row) { return same_wait(row, wake); }) ==
-              1);
-        CHECK(std::ranges::count_if(ends, [&](const auto& row) { return same_wait(row, wake); }) ==
-              1);
-    }
-    CHECK(std::ranges::any_of(runnable, [&](const auto& row) {
-        return same_wait(row, selected[0]) && row.payload[3] == 2 &&
-               selected[1].ordinal < row.ordinal;
-    }));
-    CHECK(std::ranges::any_of(returns, [&](const auto& row) {
-        return same_wait(row, selected[0]) && row.payload[4] == 2 &&
-               row.lane != selected[0].lane;
-    }));
-    CHECK(std::ranges::count_if(ends, [&](const auto& row) {
-        return row.payload[3] == static_cast<u64>(HitchWaitEndReason::Timer) &&
-               std::ranges::none_of(selected, [&](const auto& wake) { return same_wait(row, wake); });
-    }) == 1);
-    CHECK(std::ranges::any_of(ends, [&](const auto& row) {
-        const auto& transfer = transfers.front();
-        return same_wait(row, transfer) && row.payload[6] == transfer.payload[6] &&
-               transfer.ordinal < row.ordinal;
-    }));
-}
 
 TEST_CASE("PageTracker: PeekDirty and CollectDirtyAndDisarm with process memory",
           "[core][page_tracker]") {

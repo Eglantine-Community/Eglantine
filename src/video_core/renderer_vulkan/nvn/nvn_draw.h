@@ -20,6 +20,7 @@
 #include <array>
 #include <bitset>
 #include <chrono>
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <memory>
@@ -32,7 +33,6 @@
 #include <vector>
 
 #include "shader_recompiler/bindless_table.h"
-#include "video_core/renderer_vulkan/nvn/nvn_shadow_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier_track.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/nvn/record.h"
@@ -230,7 +230,6 @@ public:
     /// SAMPLES_PASSED with in-pass queries (CounterEngine::InPassQueries): a draw is about to be
     /// recorded inside the open pass (a query is begun when the draw counts and none is open).
     virtual void HostBeforeDraw() {}
-    virtual void HostFaultPipeline(u64) {}
     /// The open pass is about to end: a query begun inside it ends here.
     virtual void HostPassEnding() {}
     /// The pass ended: the counter reports of the pass are written now.
@@ -264,7 +263,7 @@ public:
         return {};
     }
     /// Following command lists in the current submission, sharing its descriptor snapshots.
-    [[nodiscard]] virtual std::span<const VC::SubmittedList> HostFollowingLists() {
+    [[nodiscard]] virtual std::span<const std::vector<u64>> HostFollowingLists() {
         return {};
     }
     /// Diagnostics (EDEN_NX2_NVN_DUMP_TARGETS): records a copy of one subresource of `storage`
@@ -315,7 +314,6 @@ struct IndexRange {
     u32 type{}; ///< NVNindexType
     /// The caller already refreshed the range (mirror pools): the draw does not upload it again.
     bool uploaded{};
-    bool operator==(const IndexRange&) const = default;
 };
 
 struct HostIndex {
@@ -325,18 +323,6 @@ struct HostIndex {
 };
 
 class DrawContext {
-    struct MaterialDraw {
-        std::shared_ptr<GraphicsPipeline> stock;
-        std::shared_ptr<GraphicsPipeline> variant;
-        std::span<const BufferBinding> bindings;
-        std::span<const size_t> snapshots;
-        std::span<Pool* const> pools;
-        std::span<VkDescriptorBufferInfo> descriptors;
-        u32 slot;
-        size_t write_index{};
-        VkDescriptorSet set{};
-    };
-
 public:
     DrawContext(Context::Impl& impl, u32 queue);
     ~DrawContext();
@@ -344,7 +330,6 @@ public:
     /// Binds the submission (descriptor pool snapshots) and host for the duration of its recording.
     void BeginSubmission(DrawHost& host, const VC::Submission& submission);
     void EndSubmission();
-    void PrefetchGraphicsAtListStart(std::span<const u64> list);
 
     /// The recorder starts / ends a command buffer.
     void OnSegmentBegin(bool keep_shadows = false);
@@ -357,18 +342,6 @@ public:
     /// The recorder passed a WaitEvent on the event at `event_address` (the uniform snapshot is
     /// dropped when the CPU signalled it after the submit, nvn_uniform_snapshot.h).
     void OnEventWaitPassed(u64 event_address);
-
-    /// The current ordered replay op belongs to a contiguous Draw/DrawIndexed run.
-    void SetPassResourceRun(bool active) noexcept {
-        pass_resource_run = active;
-        if (!active) {
-            pass_resources.pipeline = nullptr;
-        }
-    }
-
-    /// When the first indirect draw and following material binds can share one Vulkan draw,
-    /// returns the number of replay words consumed and gives the number of additional records.
-    size_t TryMaterialDraws(std::span<const u64> records, u32 max_records, u32& additional);
 
     /// Handles a draw-path op. Returns false when the op is not this context's.
     bool Handle(const VC::RecordHeader* header);
@@ -395,18 +368,13 @@ public:
     /// skipped (the reason is counted/logged). `element_count`: the vertices or indices of a direct
     /// draw, 0 for indirect and mesh draws (it decides whether the draw may skip a pipeline that is
     /// still compiling, MaySkipUnbuiltDraw).
-    enum class DrawKind : u8 {
-        Direct, Indexed, Indirect, IndexedIndirect, IndirectCount, IndexedIndirectCount,
-        Mesh, MeshIndirect, MeshIndirectCount, MaterialIndirect, Count,
-    };
-    bool PrepareDraw(DrawKind kind, u32 mode, u32 element_count, const IndexRange* index,
-                     PreparedDraw& out, HostIndex& host_index, MaterialDraw* material = nullptr);
+    bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
+                     HostIndex& host_index);
 
     /// Pushes (or allocates and binds) the descriptors of `pipeline` for the bindings of its
     /// stages. Compute dispatches use it too (`bind_point` COMPUTE). Must be called outside a
     /// render pass or, for graphics, inside the pass the draw runs in.
-    bool BindDescriptors(PipelineBase& pipeline, VkPipelineBindPoint bind_point,
-                         FaultUniformWord* fault_uniform = nullptr);
+    bool BindDescriptors(PipelineBase& pipeline, VkPipelineBindPoint bind_point);
 
     [[nodiscard]] const StageBindings& Bindings(u32 stage) const {
         return stages[stage];
@@ -437,9 +405,6 @@ public:
     /// moved on. Used by the pipeline cache for asynchronous compiles.
     [[nodiscard]] std::unique_ptr<TextureOracle> FreezeOracle(
         u32 stage_mask, const VC::ComputeHandleTables* compute = nullptr) const;
-    [[nodiscard]] std::unique_ptr<TextureOracle> FreezeSpeculativeOracle(
-        u32 stage_mask, std::span<const TextureQuery> hints,
-        std::chrono::steady_clock::time_point deadline) const;
 
     /// Host buffer space for this submission (host visible; uniform/storage/index/vertex/transfer
     /// source). Valid until the submission completes.
@@ -516,10 +481,6 @@ public:
     u64 peek_chase_address{0};
 
 private:
-    bool PrepareMaterialDescriptors(MaterialDraw& material, std::span<const BufferRef> vertex,
-                                    u32 used_streams, bool& images_materialized);
-    void BindMaterialDescriptors(const MaterialDraw& material);
-    [[nodiscard]] bool MaterialTouchesTarget(const Pool& pool) const;
     struct InlineUpdate {
         u64 address{};
         u64 size{};
@@ -577,7 +538,7 @@ private:
         bool snapshot_pending{false};
     };
     /// What PrepareOutsidePass does about the shadows for the current plan.
-    static constexpr size_t MAX_LIVE_SHADOWS = ShadowPoolIndex::capacity;
+    static constexpr size_t MAX_LIVE_SHADOWS = 128;
     struct ShadowDecision {
         std::bitset<MAX_LIVE_SHADOWS> flush_mask{}; ///< live shadows (by index) a use conflicts with
         bool flush_needed{false};      ///< flush_mask is not empty
@@ -644,12 +605,7 @@ private:
     /// Writes the GPU's changes of mirror entries back into their pools (one barrier, word merge
     /// when available) and forgets the entries. Outside a pass only.
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
-    void ClearShadows() {
-        shadows.clear();
-        shadow_pool_index.Invalidate();
-    }
     std::vector<Shadow> shadows;
-    ShadowPoolIndex shadow_pool_index;
     /// Ranges the next draw or dispatch reads outside its descriptors (NoteExtraRead).
     std::vector<DrawPlan::RangeUse> extra_uses;
     std::set<std::tuple<u64, u64, u64>> shadow_logged; ///< EDEN_NX2_NVN_SHADOW_LOG only
@@ -774,7 +730,7 @@ private:
     void FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const;
 
     // ---- passes (nvn_draw.cpp) ----
-    bool BeginPass(bool read_only_depth = false, u32 opening_vertex_streams = 0);
+    bool BeginPass(bool read_only_depth = false);
     /// Where a render target attaches: the view, its extent, layer count.
     struct AttachmentShape {
         ViewKey key;
@@ -827,23 +783,15 @@ private:
     struct PipelineLookahead {
         u64 skip_key;
         RenderPassKey targets;
-        bool exact_batch{};
-        std::chrono::steady_clock::time_point deadline;
-        bool table_only{};
     };
-    void ResetPipelineMemos(u64 generation);
     std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
                                                       const PipelineLookahead* lookahead = nullptr);
-    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
-                                  std::span<const u64> list_entry = {},
-                                  u64 skip_compute_hash = 0);
-    u64 prefetch_budget_ns{};
+    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key, u64 skip_compute_hash = 0);
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
     // ---- descriptors (nvn_draw_descriptors.cpp) ----
-    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics,
-                          FaultUniformWord* fault_uniform = nullptr, bool need_writes = true);
+    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics);
     bool PrepareOutsidePass(DrawPlan& plan);
     // ---- bindless texture table (nvn_bindless.cpp) ----
     /// The replay's table of every texture and sampler the game registered, for shaders that
@@ -976,8 +924,7 @@ private:
     /// Phase B of the descriptors: creates the image views the plan resolved and patches the
     /// image infos (the images exist and are in layout by now).
     void FinishImages(DrawPlan& plan);
-    bool PushPlan(PipelineBase& pipeline, DrawPlan& plan, VkPipelineBindPoint bind_point,
-                  bool images_materialized = false);
+    bool PushPlan(PipelineBase& pipeline, DrawPlan& plan, VkPipelineBindPoint bind_point);
     VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout);
     /// The handle word of `ref` in global descriptor ids: words of the bind commands were
     /// rebased by the recorder, words read from a uniform buffer are rebased here with the
@@ -1248,7 +1195,7 @@ private:
     std::vector<VkBufferCopy> stage_regions;
     /// Records the copies of the ranges the pass about to begin reads (outside a pass, after the
     /// pending barrier was flushed).
-    void StageVertexRanges(u32 opening_streams);
+    void StageVertexRanges();
     /// EDEN_NX2_NVN_VTXCOV_DIAG: notes the scan just made of `ahead` (stage_outcomes cleared,
     /// stage_unscanned from the op that ended it).
     void VtxCovNoteScan(std::span<const u64> ahead);
@@ -1302,10 +1249,7 @@ private:
         u64 query_sub_seq{~u64{0}};
         u64 query_tex_epoch{~u64{0}};
     };
-    static constexpr size_t PIPELINE_MEMO_PRIMARY_SLOTS = 1024;
     std::vector<PipelineMemo> pipeline_memo;
-    std::vector<PipelineMemo> pipeline_memo_overflow;
-    std::bitset<PIPELINE_MEMO_PRIMARY_SLOTS> pipeline_memo_displaced;
     struct QueryCache {
         u64 sub_seq{~u64{0}};
         u64 tex_epoch{~u64{0}};
@@ -1440,36 +1384,6 @@ private:
     /// unreadable: a view of zeros. VK_NULL_HANDLE when no arena space is left.
     [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture);
     DrawPlan draw_plan; ///< the plan of the draw being prepared (capacity kept between draws)
-    /// The ordinary resource uses of the previous draw. Their descriptor writes, image views
-    /// and ordered plan use DrawContext's existing scratch storage in the same open pass.
-    struct PassResources {
-        const GraphicsPipeline* pipeline{};
-        u64 pool_generation{};
-        u64 mapping_generation{};
-        u64 alias_generation{};
-        u64 sampler_epoch{};
-        u64 texture_epoch{};
-        u64 views_epoch{};
-        size_t extra_range_count{};
-        std::optional<IndexRange> index;
-        BufferRef index_ref;
-        std::array<BufferRef, MAX_VERTEX_STREAMS> vertex;
-        std::vector<u32> image_generations;
-    } pass_resources;
-    bool pass_resource_run{};
-    bool pass_resource_candidate{};
-    enum class PassResourceDecision : u8 {
-        Hit, OutsideRun, Topology, Mesh, Diagnostic, Scaling, Ordering, Updates,
-        ArgumentRanges, PassClosed, OtherPipeline, Epoch, IndexOrArguments, ImageState, Count,
-    };
-    [[nodiscard]] PassResourceDecision CheckPassResourceCandidate(const GraphicsPipeline& active,
-                                                                 u32 mode) const;
-    [[nodiscard]] PassResourceDecision CheckPassResources(const GraphicsPipeline& active,
-                                                         const IndexRange* index, u64 seq) const;
-    void PublishPassResources(const GraphicsPipeline& active, const IndexRange* index);
-    static bool IsDirectPassBuffer(const BufferRef& ref, u64 address) noexcept;
-    struct DrawReuseDiagnostics;
-    std::unique_ptr<DrawReuseDiagnostics> draw_reuse_diagnostics;
     std::array<u32, 2> fallback_logged{}; ///< DescReason bits logged once, per bind point
 
     /// nvn_draw_dump: read-backs of the textures a dumped draw or dispatch bound, recorded once no

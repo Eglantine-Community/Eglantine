@@ -152,7 +152,9 @@ public:
     [[nodiscard]] std::optional<VideoCore::GameDlssProbe> ProbeGameDlssOutput(ImageView& input,
                                                                               ImageView& output);
 
-    void CopyImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
+    /// Discard the destination only when the copies overwrite the subresources they touch.
+    void CopyImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies,
+                   bool discard_destination = false);
 
     void CopyImageMSAA(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
     bool PreserveDepthClear(Image& dst, const Image& src);
@@ -177,7 +179,7 @@ public:
                                 std::span<const VkBuffer> packed_buffers,
                                 std::span<const size_t> offsets,
                                 std::span<const VideoCommon::BufferImageCopy> copies,
-                                bool upload, bool initialized);
+                                bool upload, bool initialized, bool host_download = false);
 
     void AccelerateImageUpload(Image&, const StagingBufferRef&,
                                std::span<const VideoCommon::SwizzleParameters>,
@@ -323,6 +325,7 @@ public:
     std::optional<BlockLinearUnswizzle3DPass> bl3d_unswizzle_pass;
     std::optional<PlainUnswizzlePass> plain_unswizzle_pass;
     std::optional<DepthStencilPackPass> depth_stencil_pack_pass;
+    bool depth_stencil_pack_rejected{};
     VkBuffer DispatchPlainUnswizzle(const VideoCommon::PlainUnswizzleParameters& parameters,
                                    const StagingBufferRef& source);
     const Settings::ResolutionScalingInfo& resolution;
@@ -500,7 +503,8 @@ public:
                         std::span<const VideoCommon::BufferImageCopy> copies);
 
     void DownloadMemory(std::span<VkBuffer> buffers, std::span<size_t> offsets,
-                        std::span<const VideoCommon::BufferImageCopy> copies);
+                        std::span<const VideoCommon::BufferImageCopy> copies,
+                        bool host_download = false);
 
     void DownloadMemory(const StagingBufferRef& map,
                         std::span<const VideoCommon::BufferImageCopy> copies);
@@ -576,7 +580,7 @@ public:
 
     bool IsRescaled() const noexcept;
 
-    bool ScaleUp(bool ignore = false);
+    bool ScaleUp(bool ignore = false, bool discard_contents = false);
 
     bool ScaleDown(bool ignore = false);
 

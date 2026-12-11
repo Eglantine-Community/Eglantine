@@ -95,7 +95,7 @@ struct Fx : Rig {
         Call("nvnQueueSubmitCommands", {I(QUEUE), I(1), I(HANDLE_ARRAY)});
         REQUIRE(sink.submissions.size() == before + 1);
         REQUIRE(sink.submissions.back().lists.size() == 1);
-        return sink.submissions.back().lists[0].Words();
+        return sink.submissions.back().lists[0];
     }
     /// Records `commands` and returns the submitted list.
     std::vector<u64> Run(const std::function<void()>& commands) {

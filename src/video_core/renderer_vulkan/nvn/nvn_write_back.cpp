@@ -6,13 +6,9 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
-#include <cstdlib>
-#include <limits>
-#include <vector>
 
 #include "common/assert.h"
 #include "common/logging.h"
-#include "video_core/host_shaders/nvn_wb_batch_comp_spv.h"
 #include "video_core/host_shaders/nvn_wb_merge_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -91,14 +87,6 @@ u64 MergeChangedWords(std::span<u8> guest, std::span<const u8> snapshot,
         merge_byte(i);
     }
     return written;
-}
-
-bool BatchWriteBackRequested() {
-    static const bool requested = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_BATCH_WRITEBACK");
-        return value == nullptr || std::strcmp(value, "0") != 0;
-    }();
-    return requested;
 }
 
 bool WriteBackMerge::Supported(const Device& device) {
@@ -195,181 +183,6 @@ bool WriteBackMerge::Init(const Device& device) {
         set_layout = {};
         return false;
     }
-    return true;
-}
-
-namespace {
-struct MergeTile {
-    VkDeviceAddress result;
-    VkDeviceAddress snapshot;
-    VkDeviceAddress guest;
-    u32 words;
-    u32 line;
-};
-static_assert(sizeof(MergeTile) == 32);
-
-constexpr u64 TILE_BYTES = 4096;
-constexpr u32 GROUPS_PER_TILE = 4;
-constexpr size_t MIN_BATCH_RANGES = 4;
-} // namespace
-
-bool WriteBackMerge::InitBatch(const Device& device) {
-    if (batch_pipeline) {
-        return true;
-    }
-    if (!pipeline || !device.IsBufferDeviceAddressSupported() || !device.IsShaderInt64Supported()) {
-        return false;
-    }
-    const vk::Device& logical = device.GetLogical();
-    max_batch_tiles = (std::min<u64>)(
-        device.GetMaxComputeWorkGroupCount()[0] / GROUPS_PER_TILE,
-        device.GetMaxStorageBufferRange() / sizeof(MergeTile));
-    try {
-        const VkDescriptorSetLayoutBinding binding{
-            .binding = 0,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-        };
-        batch_set_layout = logical.CreateDescriptorSetLayout({
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
-            .bindingCount = 1,
-            .pBindings = &binding,
-        });
-        batch_layout = logical.CreatePipelineLayout({
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .setLayoutCount = 1,
-            .pSetLayouts = batch_set_layout.address(),
-        });
-        const std::span<const u32> code = NVN_WB_BATCH_COMP_SPV;
-        const auto shader = logical.CreateShaderModule({
-            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-            .codeSize = code.size_bytes(),
-            .pCode = code.data(),
-        });
-        const auto create = [&](u32 groups) {
-            const VkSpecializationMapEntry entry{.constantID = 0, .offset = 0,
-                                                 .size = sizeof(groups)};
-            const VkSpecializationInfo constants{.mapEntryCount = 1,
-                                                 .pMapEntries = &entry,
-                                                 .dataSize = sizeof(groups), .pData = &groups};
-            return logical.CreateComputePipeline({
-                .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                .stage{
-                    .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                    .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                    .module = *shader,
-                    .pName = "main",
-                    .pSpecializationInfo = &constants,
-                },
-                .layout = *batch_layout,
-                .basePipelineIndex = -1,
-            }, VK_NULL_HANDLE);
-        };
-        exact_batch_pipeline = create(1);
-        batch_pipeline = create(GROUPS_PER_TILE);
-    } catch (const vk::Exception& exception) {
-        LOG_WARNING(Render_Vulkan, "[nvn] batched word merge unavailable: {}", exception.what());
-        exact_batch_pipeline = {};
-        batch_layout = {};
-        batch_set_layout = {};
-        return false;
-    }
-    batch_device = &logical;
-    return true;
-}
-
-bool WriteBackMerge::RecordBatch(vk::CommandBuffer cmd, std::span<const MergeRange> ranges,
-                                 const AllocateBatchTable& allocate) const {
-    if (!batch_pipeline || stats != VK_NULL_HANDLE || ranges.size() < MIN_BATCH_RANGES ||
-        ranges.size() > max_batch_tiles) {
-        return false;
-    }
-    const VkBuffer guest = ranges.front().guest;
-    u64 tile_count = 0;
-    bool guarded = false;
-    // Results/snapshots in this path live in separate device-local allocations. Validate the
-    // destination intervals before recording: two invocations must never write the same word.
-    thread_local std::vector<std::pair<u64, u64>> intervals;
-    intervals.clear();
-    for (const MergeRange& range : ranges) {
-        if (range.guest != guest || range.size == 0 ||
-            ((range.size | range.result_off | range.snapshot_off | range.guest_off) & 3) != 0 ||
-            range.size > max_batch_tiles * TILE_BYTES ||
-            range.guest_off > std::numeric_limits<u64>::max() - range.size) {
-            return false;
-        }
-        intervals.emplace_back(range.guest_off, range.guest_off + range.size);
-        const bool use_lines = line_mode && range.lines;
-        guarded |= use_lines;
-        const u64 phase = use_lines ? (range.guest_off / 4) % unit_words : 0;
-        tile_count += (range.size + phase * 4 + TILE_BYTES - 1) / TILE_BYTES;
-        if (tile_count > max_batch_tiles) {
-            return false;
-        }
-    }
-    std::ranges::sort(intervals);
-    for (size_t i = 1; i < intervals.size(); ++i) {
-        if (intervals[i].first < intervals[i - 1].second) {
-            return false;
-        }
-    }
-
-    const auto address = [&](VkBuffer buffer, VkBuffer& cached_buffer, VkDeviceAddress& cached) {
-        if (cached_buffer != buffer) {
-            cached_buffer = buffer;
-            cached = batch_device->GetBufferDeviceAddress(buffer);
-        }
-        return cached;
-    };
-    const VkDeviceAddress guest_addr = batch_device->GetBufferDeviceAddress(guest);
-    if (guest_addr == 0) {
-        return false;
-    }
-    VkBuffer result_buffer{}, snapshot_buffer{};
-    VkDeviceAddress result_addr{}, snapshot_addr{};
-    thread_local std::vector<MergeTile> tiles;
-    tiles.clear();
-    tiles.reserve(tile_count);
-    for (const MergeRange& range : ranges) {
-        const auto result = address(range.result, result_buffer, result_addr);
-        const auto snapshot = address(range.snapshot, snapshot_buffer, snapshot_addr);
-        if (result == 0 || snapshot == 0) {
-            return false;
-        }
-        const u32 unit = line_mode && range.lines ? unit_words : 0;
-        u32 phase = unit != 0 ? static_cast<u32>((range.guest_off / 4) % unit) : 0;
-        for (u64 offset = 0; offset < range.size;) {
-            const u64 size = (std::min)(TILE_BYTES - phase * 4, range.size - offset);
-            tiles.push_back({
-                result + range.result_off + offset,
-                snapshot + range.snapshot_off + offset,
-                guest_addr + range.guest_off + offset,
-                static_cast<u32>(size / 4),
-                (unit << 8) | phase,
-            });
-            offset += size;
-            phase = 0;
-        }
-    }
-    const u64 bytes = tiles.size() * sizeof(MergeTile);
-    const BatchTable table = allocate(bytes, alignment);
-    if (!table.binding.buffer || table.mapped == nullptr || table.binding.range < bytes) {
-        return false;
-    }
-    std::memcpy(table.mapped, tiles.data(), bytes);
-    const VkWriteDescriptorSet write{
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstBinding = 0,
-        .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .pBufferInfo = &table.binding,
-    };
-    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE,
-                     guarded ? *batch_pipeline : *exact_batch_pipeline);
-    cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *batch_layout, 0, write);
-    cmd.Dispatch(static_cast<u32>(tile_count * (guarded ? GROUPS_PER_TILE : 1)), 1, 1);
     return true;
 }
 

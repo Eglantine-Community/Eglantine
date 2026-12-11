@@ -6,14 +6,12 @@
 
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <optional>
 #include <stop_token>
 #include <string>
-#include <thread>
 
 #include "common/common_types.h"
 
@@ -123,29 +121,5 @@ Result BuildWarmFilesWith(Core::System& system, const std::filesystem::path& gam
                           u64 title_id, const BuildOptions& options,
                           const std::function<void(const Progress&)>& progress,
                           std::stop_token stop);
-
-struct ArchiveCandidateResult {
-    std::string error;
-    size_t archives{};
-    size_t archive_errors{};
-    size_t earlier_graphics{};
-    size_t eligible_variations{};
-    size_t candidates{};
-    size_t total_archives{};
-    size_t covered_archives{};
-    size_t skipped_archives{};
-    u64 archive_bytes{};
-    bool complete{};
-    bool capped{};
-};
-
-/// Writes candidates for the game build using a separate earlier observation file.
-ArchiveCandidateResult BuildArchiveCandidates(
-    const std::filesystem::path& game_path, u64 title_id,
-    const std::array<u8, 32>& build_id, const std::filesystem::path& observations,
-    const std::filesystem::path& output, std::stop_token stop = {}, bool progressive = false);
-
-/// Starts one low-priority archive slice for the current MKW build. The worker owns its inputs.
-std::jthread StartNvnArchiveCandidates(Core::System& system);
 
 } // namespace VideoCommon::ShaderWarm

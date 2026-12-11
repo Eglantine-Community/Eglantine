@@ -7,7 +7,6 @@
 #include "core/hle/kernel/k_hardware_timer.h"
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/kernel.h"
-#include "core/hle/kernel/svc_results.h"
 
 namespace Kernel {
 
@@ -16,12 +15,6 @@ void KThreadQueue::NotifyAvailable(KernelCore& kernel, KThread* waiting_thread, 
 }
 
 void KThreadQueue::EndWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result) {
-    if (waiting_thread->GetPendingHitchTraceWait() != 0) {
-        waiting_thread->TraceHitchWaitEnd(kernel, wait_result, wait_result.IsSuccess()
-                                                                ? HitchWaitEndReason::Signal
-                                                                : HitchWaitEndReason::SignalError);
-    }
-
     // Set the thread's wait result.
     waiting_thread->SetWaitResult(wait_result);
 
@@ -38,18 +31,6 @@ void KThreadQueue::EndWait(KernelCore& kernel, KThread* waiting_thread, Result w
 }
 
 void KThreadQueue::CancelWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result, bool cancel_timer_task) {
-    if (waiting_thread->GetPendingHitchTraceWait() != 0) {
-        auto reason = HitchWaitEndReason::Cancel;
-        if (wait_result == ResultTerminationRequested) {
-            reason = HitchWaitEndReason::Termination;
-        } else if (wait_result == ResultTimedOut && !cancel_timer_task) {
-            reason = HitchWaitEndReason::Timer;
-        } else if (kernel.IsShuttingDown()) {
-            reason = HitchWaitEndReason::Stop;
-        }
-        waiting_thread->TraceHitchWaitEnd(kernel, wait_result, reason);
-    }
-
     // Set the thread's wait result.
     waiting_thread->SetWaitResult(wait_result);
 

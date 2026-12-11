@@ -275,11 +275,6 @@ struct DrawCounters {
     std::atomic<u64> feedback_skipped{};
     std::atomic<u64> elided_push_constants{};
     std::atomic<u64> elided_descriptors{};
-    std::atomic<u64> pass_resource_plans{};
-    std::atomic<u64> pass_resource_draws{};
-    std::atomic<u64> pass_resource_indirect_draws{};
-    std::atomic<u64> material_multi_draw_calls{};
-    std::atomic<u64> material_multi_draw_draws{};
     std::atomic<u64> elided_vertex_binds{};
     std::atomic<u64> elided_index_binds{};
     std::atomic<u64> driver_bank_uploads{};
@@ -411,10 +406,9 @@ struct DrawResources {
         std::string error;
     };
     std::unordered_map<u64, ParsedComputeControl> compute_controls;
-    /// Records the stage hashes and offers graphics stages for background analysis.
+    /// Records the stage hashes of a program the game created; on the GPL path the cache also
+    /// lowers its stages now (PipelineCache::PrepareProgram), ahead of its first draw.
     void OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc>& program);
-    /// Offers programs that arrived before the pipeline cache was initialized.
-    void PrepareRegisteredGraphicsPrograms();
     void ReleaseProgram(u64 serial);
     /// Content hashes of the compute programs dispatched so far (logged once each).
     std::unordered_set<u64> compute_programs;

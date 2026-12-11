@@ -8,7 +8,6 @@
 #include <limits>
 #include <random>
 #include <system_error>
-#include <utility>
 
 #include <fmt/format.h>
 
@@ -16,8 +15,8 @@
 #include "common/zstd_compression.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/nvn/state_layouts.h"
-#include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 
 namespace Vulkan::Nvn::Disk {
 namespace {

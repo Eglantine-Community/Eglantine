@@ -84,44 +84,4 @@ counter alone does not establish an FPS gain; no locked-60-FPS result is claimed
 
 :::
 
-## Standing-still NVN workload
-
-`mkw_throughput.py writeback` can compare two headless Vulkan test executables on
-the same warm workload. Build both arms with the standing-still test fixture and
-use an unused output directory.
-
-```sh
-python tools/nx2/mkw_throughput.py writeback <baseline-tests> <output-directory> \
-    --candidate <candidate-tests> --phase standing --replicates 7 --require-no-gaps
-```
-
-This profile runs five submissions, 776 indirect draws, 187 pass groups, and
-200 real write-back ranges covering 20.9 MiB per frame. Each run verifies the
-full write-back pool and framebuffer output. The runner alternates the order of
-the two executables and records median, P95, P99, and gaps over 50 ms. The frame
-completion times describe synthetic Vulkan replay.
-
-With `--trace-frames <standing-frames.csv>`, the runner applies only the measured
-replay delta to saved standing-still capture intervals. The result is a conditional
-estimate that leaves unmodeled guest work and renderer time in each interval.
-
-## Correlating a live capture
-
-Set `EDEN_NX2_FRAME_STATS` to a writable absolute CSV path before launching the
-game. The CSV records separate elapsed times for active replay lists, draw
-preparation, descriptor building, mirror copy preparation, and mirror write-back.
-The `swapchain_acquire`, `swapchain_submit`, and `swapchain_present` columns
-capture work on the actual presentation path. Existing guest-depth, renderer
-submission, and replay GPU-wait columns still apply. These scopes can overlap
-or nest, so their columns should not be added to obtain a frame time.
-
-On Windows the log gives the ETW thread IDs for `NvnReplay`, `NvnComplete`,
-and `VulkanPresent` when frame stats are enabled. Mario Kart World enables the
-presentation worker on the Vulkan HLE path. Capture CPU scheduling and DXG events
-in the same session to distinguish a runnable replay thread from a waiting one.
-Use `EDEN_NX2_NVN_TIMELINE=1` and `EDEN_NX2_NVN_GPU_PROFILE=frame` in a separate
-diagnostic recording when individual GPU segments need to be correlated. The
-`batch_queued` marker logs finished segments entering the CPU batch. The
-`batch_accepted` marker logs a successful Vulkan submission of that batch.
-
 Assisted by Codex.

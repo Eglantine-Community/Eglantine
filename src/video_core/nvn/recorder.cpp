@@ -2,19 +2,16 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
+#include <string_view>
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iterator>
 #include <cstring>
-#include <cstdlib>
-#include <string_view>
 
-#include "common/replay_pilot.h"
 #include "common/scope_exit.h"
-#include "video_core/nvn/hitch_trace.h"
 #include "video_core/nvn/recorder_impl.h"
-#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/textures/texture.h"
 
 namespace VideoCommon::Nvn {
@@ -102,9 +99,8 @@ IdSnapshot DescriptorTable::Snapshot() {
 
 // ---- Impl -----------------------------------------------------------------------------------------
 
-Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_, u64 replay_pilot_context_)
-    : memory{memory_}, sink{sink_}, replay_pilot_context{replay_pilot_context_},
-      hitch_id{Hitch::NewId()}, recorded_word_pool{[] {
+Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_)
+    : memory{memory_}, sink{sink_}, recorded_word_pool{[] {
           const char* value = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
           return value == nullptr || std::string_view{value} != "0"
                      ? std::make_shared<RecordedWordPool>()
@@ -520,8 +516,7 @@ u64 Recorder::Impl::AnonymousSamplerSerial(const SamplerDesc& desc) {
 
 // ---- Handle -> list map -----------------------------------------------------------------------------
 
-const std::shared_ptr<const List>* Recorder::Impl::FindListLocked(u64 handle,
-                                                                 u64 presents) {
+const List* Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
     const auto it = lists_by_handle.find(handle);
     if (it == lists_by_handle.end()) {
         return nullptr;
@@ -534,7 +529,7 @@ const std::shared_ptr<const List>* Recorder::Impl::FindListLocked(u64 handle,
         entry.stamp = ++lru_clock;
         synthetic_lru.emplace(entry.stamp, handle);
     }
-    return &entry.list;
+    return entry.list.get();
 }
 
 void Recorder::Impl::NoteCalleesLocked(const List& list, bool add) {
@@ -726,38 +721,15 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
 }
 
 bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                                  std::vector<u64>& refs, SubmitSyncs& submit_syncs, u32 depth,
-                                  u64 presents,
-                                  std::shared_ptr<const std::vector<u64>>* shared,
-                                  std::shared_ptr<const std::vector<DrawRun>>* draw_runs,
-                                  std::shared_ptr<const SealedListWork>* sealed_work) {
-    const auto* owner = FindListLocked(handle, presents);
-    if (owner == nullptr) {
+                                  std::vector<u64>& refs, u32 depth, u64 presents) {
+    const List* const list = FindListLocked(handle, presents);
+    if (list == nullptr) {
         return false;
     }
-    const List* const list = owner->get();
     refs.insert(refs.end(), list->refs.begin(), list->refs.end());
     const std::vector<u64>& words = list->words;
-    if (shared && words.size() >= 256 && list->expansion_offsets.empty() &&
-        words.size() == list->record_end + 1 && words.back() == (u64{8} << 32)) {
-        // The submitted view owns the immutable storage, not the guest's mutable list handle.
-        // Retain serials and completion actions independently, just as for expansion.
-        actions.insert(actions.end(), list->actions.begin(), list->actions.end());
-        *shared = std::shared_ptr<const std::vector<u64>>{*owner, &list->words};
-        if (draw_runs && !list->draw_runs.empty()) {
-            *draw_runs = std::shared_ptr<const std::vector<DrawRun>>{*owner, &list->draw_runs};
-        }
-        if (sealed_work) {
-            *sealed_work = list->sealed_work;
-        }
-        return true;
-    }
     if (depth == 0) {
-        // A leaf just copies its records and gains the submission's End word.
-        const size_t root_words = list->record_end + 1;
-        const size_t estimate = list->has_calls ? (std::max)(root_words, last_expanded_words)
-                                                : root_words;
-        out.reserve(estimate);
+        out.reserve(out.size() + words.size()); // about as long as the list itself
     }
     size_t action_index = 0;
     const auto copy = [&](size_t begin, size_t end) {
@@ -776,21 +748,11 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
             const u64 callee = RecordPayload<CallListPayload>(header)->handle;
             if (depth + 1 > MAX_CALL_DEPTH) {
                 ++stats.call_depth_exceeded;
-            } else if (!ExpandLocked(callee, out, actions, refs, submit_syncs, depth + 1, presents)) {
+            } else if (!ExpandLocked(callee, out, actions, refs, depth + 1, presents)) {
                 NVN_WARN_LIMITED(stats.unknown_call_handle,
                                  "[nvn] CallList of unknown command handle {:#x}", callee);
             }
         } else {
-            if (op == Op::FenceSync &&
-                header->size >= sizeof(RecordHeader) + sizeof(FenceSyncPayload)) {
-                submit_syncs.fences.insert(RecordPayload<FenceSyncPayload>(header)->sync_serial);
-            } else if (op == Op::WaitSync &&
-                       header->size >= sizeof(RecordHeader) + sizeof(WaitSyncPayload)) {
-                const u64 serial = RecordPayload<WaitSyncPayload>(header)->sync_serial;
-                if (!submit_syncs.fences.contains(serial)) {
-                    submit_syncs.external_waits.push_back(serial);
-                }
-            }
             const size_t start = out.size();
             copy(offset, next);
             if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
@@ -832,13 +794,11 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
     CaptureUniformsLocked(submission);
     const u64 seq = ++next_seq;
     submission.seq = seq;
-    submission.hitch_recorder = hitch_id;
     submission.queue = queue.index;
 
     Pending completion{seq, {}};
     if (actions.empty() && submission.lists.size() == 1 &&
-        (!submission.external_sync_waits || submission.external_sync_waits->empty()) &&
-        IsEndOnlyList(submission.lists.front().Words())) {
+        IsEndOnlyList(submission.lists.front())) {
         completion.finish_marker = true;
         completion.finish_predecessor = queue.last_seq.load();
     }
@@ -869,13 +829,9 @@ void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
     const auto start = std::chrono::steady_clock::now();
     // Read before the bytes: a submission completing meanwhile only makes the replay drop more.
     const u64 completed = completed_seq.load(std::memory_order_acquire);
-    static const bool compact = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_COMPACT_UBO_CAPTURE");
-        return value == nullptr || std::string_view{value} != "0";
-    }();
     submission.uniform_snapshot = CaptureUniformSnapshot(
         submission.lists, snapshot_pools, snapshot_cpu, SharedUniformSnapshot(), memory,
-        completed, snapshot_scratch, snapshot_totals, compact);
+        completed, snapshot_scratch, snapshot_totals);
     const auto now = std::chrono::steady_clock::now();
     snapshot_ns += static_cast<u64>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(now - start).count());
@@ -883,14 +839,12 @@ void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
     if (now - snapshot_log_time >= std::chrono::seconds{1}) {
         if (snapshot_log_time != std::chrono::steady_clock::time_point{}) {
             LOG_DEBUG(Render_Vulkan,
-                      "[nvn] uniform snapshot: {} submissions, {} prepared lists, {} bindings ({} left live: not "
-                      "CPU-written lately, {} left live: GPU-written pages, {} exact repeats removed), "
-                      "{} ranges, {} KiB "
+                      "[nvn] uniform snapshot: {} submissions, {} bindings ({} left live: not "
+                      "CPU-written lately, {} left live: GPU-written pages), {} ranges, {} KiB "
                       "copied, {:.3f} ms on the submit threads in the last second ({} GPU-written "
                       "runs known)",
-                      snapshot_submissions, snapshot_totals.prepared_lists, snapshot_totals.bindings,
-                      snapshot_totals.not_cpu,
-                      snapshot_totals.gpu_written, snapshot_totals.repeated, snapshot_totals.ranges,
+                      snapshot_submissions, snapshot_totals.bindings, snapshot_totals.not_cpu,
+                      snapshot_totals.gpu_written, snapshot_totals.ranges,
                       snapshot_totals.bytes / 1024, static_cast<double>(snapshot_ns) / 1e6,
                       SharedUniformSnapshot().Runs());
         }
@@ -902,13 +856,11 @@ void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
 }
 
 u64 Recorder::Impl::SubmitInternal(QueueObject& queue, std::vector<u64>&& list_words,
-                                   std::vector<Action>&& actions, std::vector<u64>&& refs,
-                                   std::vector<u64> external_waits) {
+                                   std::vector<Action>&& actions, std::vector<u64>&& refs) {
     std::lock_guard lock{sink_mutex};
     FlushDestroysLocked();
     Submission submission{};
-    submission.lists.emplace_back(std::move(list_words));
-    submission.external_sync_waits = std::move(external_waits);
+    submission.lists.push_back(std::move(list_words));
     return FinishSubmitLocked(queue, std::move(submission), std::move(actions), std::move(refs));
 }
 
@@ -936,25 +888,17 @@ void Recorder::Impl::ApplyAction(const Action& action) {
 }
 
 void Recorder::Impl::OnComplete(u64 seq) {
-    Hitch::Emit(Hitch::RecorderCallback, hitch_id, seq, false);
-    Common::ReplayPilot::Clock::time_point visible{};
     bool notify_queue_finish = false;
     {
         std::lock_guard lock{completion_mutex};
-        Hitch::Emit(Hitch::WritebackBegin, hitch_id, seq, 1);
         while (!pending.empty() && pending.front().seq <= seq) {
             for (const Action& action : pending.front().actions) {
                 ApplyAction(action);
             }
             pending.pop_front();
         }
-        Hitch::Emit(Hitch::WritebackEnd, hitch_id, seq, 1);
         if (seq > completed_seq.load()) {
             completed_seq.store(seq);
-            Hitch::Emit(Hitch::RecorderPrefix, hitch_id, seq);
-            if (replay_pilot_context != 0) {
-                visible = Common::ReplayPilot::Clock::now();
-            }
         }
         notify_queue_finish = native_queue_finish_waiters != 0;
     }
@@ -969,17 +913,11 @@ void Recorder::Impl::OnComplete(u64 seq) {
         observer = completion_observer;
     }
     if (observer) {
-        Hitch::Emit(Hitch::RecorderObserver, hitch_id, seq, false);
         observer(seq);
-    }
-    if (visible != Common::ReplayPilot::Clock::time_point{}) {
-        Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::GuestVisible,
-                                         replay_pilot_context, seq, 0, visible);
     }
 }
 
 void Recorder::Impl::OnQueueFinish(u64 seq) {
-    Hitch::Emit(Hitch::RecorderCallback, hitch_id, seq, true);
     bool notify_queue_finish;
     {
         std::lock_guard lock{completion_mutex};
@@ -989,7 +927,6 @@ void Recorder::Impl::OnQueueFinish(u64 seq) {
             return;
         }
         it->finish_ready = true;
-        Hitch::Emit(Hitch::RecorderFinishReady, hitch_id, seq, it->finish_predecessor);
         notify_queue_finish = native_queue_finish_waiters != 0;
     }
     if (notify_queue_finish) {
@@ -1001,34 +938,21 @@ void Recorder::Impl::OnQueueFinish(u64 seq) {
         observer = queue_finish_observer;
     }
     if (observer) {
-        Hitch::Emit(Hitch::RecorderObserver, hitch_id, seq, true);
         observer(seq);
     }
 }
 
-bool Recorder::Impl::QueueFinishReadyLocked(u64 seq, u64 hitch_wait) const {
-    const u64 prefix = completed_seq.load();
-    if (prefix >= seq) {
-        if (hitch_wait != 0) {
-            Hitch::Emit(Hitch::QueueFinishPredicate, hitch_id, hitch_wait, seq, prefix, 1);
-        }
+bool Recorder::Impl::QueueFinishReadyLocked(u64 seq) const {
+    if (completed_seq.load() >= seq) {
         return true;
     }
     const auto it = std::ranges::lower_bound(pending, seq, {}, &Pending::seq);
-    const bool ready = it != pending.end() && it->seq == seq && it->finish_ready;
-    if (hitch_wait != 0) {
-        Hitch::Emit(Hitch::QueueFinishPredicate, hitch_id, hitch_wait, seq, prefix, ready ? 2 : 0);
-    }
-    return ready;
+    return it != pending.end() && it->seq == seq && it->finish_ready;
 }
 
 // ---- Recorder -----------------------------------------------------------------------------------------
 
-Recorder::Recorder(GuestMemory& memory, Sink& sink, u64 replay_pilot_context)
-    : impl{std::make_unique<Impl>(memory, sink, replay_pilot_context)} {
-    if (ShareRecordedListsEnabled()) {
-        StartSealedListWorker();
-    }
+Recorder::Recorder(GuestMemory& memory, Sink& sink) : impl{std::make_unique<Impl>(memory, sink)} {
     SharedUniformSnapshot().Reset(UniformSnapshotMode::Off);
     sink.SetGuestMemory(&memory);
     Impl* state = impl.get();
@@ -1077,8 +1001,7 @@ RecorderStats Recorder::Stats() const {
         s.synthetic_segments.load(), s.unknown_call_handle.load(),  s.call_depth_exceeded.load(),
         s.deferred_read_failed.load(), s.program_code_unavailable.load(), s.stage_fallback.load(),
         s.reinitialized_objects.load(), s.submissions.load(),       s.presents.load(),
-        s.lists_submitted.load(),    s.shared_list_bytes.load(),
-        s.records_recorded.load(),     s.records_dropped.load(),
+        s.lists_submitted.load(),    s.records_recorded.load(),     s.records_dropped.load(),
         s.completion_actions.load(), s.retired_objects.load(), s.synthetic_evictions.load(),
         s.finalized_pool_lists.load(), s.synthetic_lists.load(), s.synthetic_list_bytes.load(),
         s.synthetic_cap_evictions.load(),
@@ -1243,25 +1166,17 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     std::lock_guard lock{impl->sink_mutex};
     impl->FlushDestroysLocked();
     Submission submission{};
-    submission.lists.reserve(handles.size());
     std::vector<Action> actions;
     std::vector<u64> refs;
     actions.reserve(64);
     refs.reserve(256);
-    Impl::SubmitSyncs syncs;
-    const bool share_lists = ShareRecordedListsEnabled();
-    const bool pass_resources = PassResourceReuseEnabled();
     {
         std::lock_guard lists_lock{impl->lists_mutex};
         const u64 presents = impl->stats.presents.load(std::memory_order_relaxed);
         for (const u64 handle : handles) {
             std::vector<u64> words;
-            std::shared_ptr<const std::vector<u64>> shared;
-            std::shared_ptr<const std::vector<DrawRun>> draw_runs;
-            std::shared_ptr<const SealedListWork> sealed_work;
-            if (!impl->ExpandLocked(handle, words, actions, refs, syncs, 0, presents,
-                                    share_lists ? &shared : nullptr,
-                                    pass_resources ? &draw_runs : nullptr, &sealed_work)) {
+            words.reserve(impl->last_expanded_words);
+            if (!impl->ExpandLocked(handle, words, actions, refs, 0, presents)) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
                                  handle);
@@ -1271,24 +1186,16 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
                 impl->last_expanded_words =
                     (std::max<size_t>)(4096, impl->last_expanded_words * 15 / 16);
             }
-            const size_t expanded_size = shared ? shared->size() : words.size() + 1;
             impl->last_expanded_words = (std::min<size_t>)(
-                (std::max)(expanded_size, impl->last_expanded_words), size_t{4} << 20);
-            if (shared) {
-                impl->stats.shared_list_bytes.fetch_add(expanded_size * sizeof(u64),
-                                                        std::memory_order_relaxed);
-                submission.lists.emplace_back(std::move(shared), std::move(draw_runs),
-                                              std::move(sealed_work));
-            } else {
-                words.push_back(u64{8} << 32); // End record: op 0, flags 0, size 8
-                submission.lists.emplace_back(std::move(words));
-            }
+                (std::max)(words.size() + 1, impl->last_expanded_words), size_t{4} << 20);
+            words.push_back(0); // End record: op 0, flags 0, size 8
+            words.back() = u64{8} << 32;
+            submission.lists.push_back(std::move(words));
         }
     }
     if (submission.lists.empty()) {
         return queue->last_seq.load();
     }
-    submission.external_sync_waits = std::move(syncs.external_waits);
     return impl->FinishSubmitLocked(*queue, std::move(submission), std::move(actions),
                                     std::move(refs));
 }
@@ -1320,7 +1227,7 @@ u64 Recorder::QueueFenceSync(u64 queue_va, u64 sync_va, u32 condition, u32 flags
     Action action;
     action.kind = Action::Kind::FenceSync;
     action.a = sync->serial;
-    return impl->SubmitInternal(*queue, std::move(words), {action}, {sync->serial}, {});
+    return impl->SubmitInternal(*queue, std::move(words), {action}, {sync->serial});
 }
 
 u64 Recorder::QueueWaitSync(u64 queue_va, u64 sync_va) {
@@ -1334,15 +1241,12 @@ u64 Recorder::QueueWaitSync(u64 queue_va, u64 sync_va) {
     *header = RecordHeader{static_cast<u16>(Op::WaitSync), 0, 8 + sizeof(WaitSyncPayload)};
     *reinterpret_cast<WaitSyncPayload*>(words.data() + 1) = WaitSyncPayload{sync->serial};
     words[2] = u64{8} << 32; // End
-    return impl->SubmitInternal(*queue, std::move(words), {}, {sync->serial}, {sync->serial});
+    return impl->SubmitInternal(*queue, std::move(words), {}, {sync->serial});
 }
 
-u64 Recorder::QueueLastSeq(u64 queue_va, u64* hitch_queue) {
+u64 Recorder::QueueLastSeq(u64 queue_va) {
     if (const QueueObject* queue =
             impl->Lookup(impl->queues, ObjectKind::Queue, queue_va, __func__)) {
-        if (hitch_queue != nullptr) {
-            *hitch_queue = queue->index;
-        }
         return queue->last_seq.load();
     }
     return 0;
@@ -1393,19 +1297,15 @@ bool Recorder::RequestQueueFinish(u64 seq) {
     return true;
 }
 
-bool Recorder::QueueFinishReady(u64 seq, u64 hitch_wait) {
-    const u64 prefix = impl->completed_seq.load();
-    if (prefix >= seq) {
-        if (hitch_wait != 0) {
-            Hitch::Emit(Hitch::QueueFinishPredicate, impl->hitch_id, hitch_wait, seq, prefix, 1);
-        }
+bool Recorder::QueueFinishReady(u64 seq) {
+    if (impl->completed_seq.load() >= seq) {
         return true;
     }
     std::lock_guard lock{impl->completion_mutex};
-    return impl->QueueFinishReadyLocked(seq, hitch_wait);
+    return impl->QueueFinishReadyLocked(seq);
 }
 
-u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot, u64 hitch_call) {
+u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
     QueueObject* queue = impl->Lookup(impl->queues, ObjectKind::Queue, queue_va, __func__);
     WindowObject* window = impl->Lookup(impl->windows, ObjectKind::Window, window_va, __func__);
     if (!queue || !window || slot >= window->count) {
@@ -1416,14 +1316,9 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot, u64 hit
                          window != nullptr ? window->count : 0u);
         return 0;
     }
-    Hitch::Emit(Hitch::PresentSinkEnter, impl->hitch_id, hitch_call, queue->index, window->serial,
-                slot);
     std::lock_guard lock{impl->sink_mutex};
-    Hitch::Emit(Hitch::PresentSinkLocked, impl->hitch_id, hitch_call);
     impl->FlushDestroysLocked();
     const u64 seq = ++impl->next_seq;
-    Hitch::Emit(Hitch::PresentSequence, impl->hitch_id, hitch_call, seq, queue->index,
-                window->serial, slot);
     {
         std::lock_guard completion_lock{impl->completion_mutex};
         impl->pending.push_back(Impl::Pending{seq, {}});
@@ -1439,7 +1334,7 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot, u64 hit
     ++impl->snapshot_cpu.presents;
     impl->snapshot_cpu.last_rearm_presents = impl->snapshot_cpu.presents;
     impl->sink.Present(PresentRequest{seq, queue->index, window->textures[slot], slot,
-                                      window->interval, window->crop, impl->hitch_id});
+                                      window->interval, window->crop});
     return seq;
 }
 
@@ -1451,10 +1346,6 @@ u64 Recorder::LastSeq() const {
 
 u64 Recorder::CompletedSeq() const {
     return impl->completed_seq.load();
-}
-
-u64 Recorder::HitchTraceId() const {
-    return impl->hitch_id;
 }
 
 bool Recorder::WaitForSeq(u64 seq, std::chrono::nanoseconds timeout) {
@@ -2300,10 +2191,9 @@ std::optional<SyncState> Recorder::GetSyncState(u64 sync_va) {
     }
     const u64 fence = sync->fence_seq.load();
     if (fence == SYNC_SIGNALED_WITHOUT_FENCE) {
-        return SyncState{false, true, 0, sync->serial};
+        return SyncState{false, true, 0};
     }
-    return SyncState{fence != 0, fence != 0 && impl->completed_seq.load() >= fence, fence,
-                     sync->serial};
+    return SyncState{fence != 0, fence != 0 && impl->completed_seq.load() >= fence, fence};
 }
 
 SyncWaitResult Recorder::SyncWait(u64 sync_va, std::chrono::nanoseconds timeout) {
@@ -2381,7 +2271,7 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
 // ---- Window ------------------------------------------------------------------------------------------
 
 bool Recorder::WindowInitialize(u64 window_va, std::span<const u64> texture_vas,
-                                u32 present_interval, u64* hitch_window) {
+                                u32 present_interval) {
     if (texture_vas.size() > 4) {
         NVN_BAD_ARGUMENT(impl->stats, "{} window textures (limit 4)", texture_vas.size());
         return false;
@@ -2402,9 +2292,6 @@ bool Recorder::WindowInitialize(u64 window_va, std::span<const u64> texture_vas,
     window->count = static_cast<u32>(texture_vas.size());
     std::copy(serials.begin(), serials.end(), window->textures);
     window->interval = present_interval;
-    if (hitch_window != nullptr) {
-        *hitch_window = window->serial;
-    }
     return true;
 }
 

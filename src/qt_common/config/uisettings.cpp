@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: 2016 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <QSettings>
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
@@ -73,17 +74,17 @@ const std::array<Theme, 5> themes{{
     {QT_TRANSLATE_NOOP("ConfigureUi", "System"), system_theme, false, false},
     {QT_TRANSLATE_NOOP("ConfigureUi", "Default Light"), "default_light", false, false},
     {QT_TRANSLATE_NOOP("ConfigureUi", "Default Dark"), "default_dark", true, false},
-    {QT_TRANSLATE_NOOP("ConfigureUi", "Eglantine Light"), "eglantine_light", false, true,
-     0xffb2b8, 0xe6bdbe},
-    {QT_TRANSLATE_NOOP("ConfigureUi", "Eglantine Dark"), "eglantine_dark", true, true,
-     0x561d25, 0x44292b},
+    {QT_TRANSLATE_NOOP("ConfigureUi", "Eglantine Light"), "eglantine_light", false, true, 0xffb2b8,
+     0xe6bdbe},
+    {QT_TRANSLATE_NOOP("ConfigureUi", "Eglantine Dark"), "eglantine_dark", true, true, 0x561d25,
+     0x44292b},
 }};
 
 const Theme& GetTheme(std::string_view id) {
     if (id == "default" || id == "colorful") {
-        id = "default_light";
-    } else if (id == "qdarkstyle" || id == "colorful_dark" ||
-               id == "qdarkstyle_midnight_blue" || id == "colorful_midnight_blue") {
+        id = "default_dark";
+    } else if (id == "qdarkstyle" || id == "colorful_dark" || id == "qdarkstyle_midnight_blue" ||
+               id == "colorful_midnight_blue") {
         id = "default_dark";
     }
 
@@ -113,6 +114,28 @@ u32 CalculateWidth(u32 height, Settings::AspectRatio ratio) {
     return height * 16 / 9;
 }
 
+Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode) {
+    switch (mode) {
+    case Settings::GameListMode::GridView:
+        return values.grid_icon_size;
+    case Settings::GameListMode::CarouselView:
+        return values.carousel_icon_size;
+    default:
+        return values.game_icon_size;
+    }
+}
+
+u32 GameIconSize(Settings::GameListMode mode) {
+    const u32 size = std::clamp(GameIconSizeSetting(mode).GetValue(), MinGameIconSize,
+                                MaxGameIconSizeForMode(mode));
+    return MinGameIconSize +
+           (size - MinGameIconSize + GameIconSizeStep / 2) / GameIconSizeStep * GameIconSizeStep;
+}
+
+u32 GameIconSize() {
+    return GameIconSize(values.game_list_mode.GetValue());
+}
+
 void SaveWindowState() {
     const auto window_state_config_loc =
         FS::PathToUTF8String(FS::GetEdenPath(FS::EdenPath::ConfigDir) / "window_state.ini");
@@ -124,6 +147,7 @@ void SaveWindowState() {
     config.setValue(QStringLiteral("state"), values.state);
     config.setValue(QStringLiteral("geometryRenderWindow"), values.renderwindow_geometry);
     config.setValue(QStringLiteral("gameListHeaderState"), values.gamelist_header_state);
+    config.setValue(QStringLiteral("gamePropertiesSize"), values.game_properties_size);
 
     config.sync();
 }
@@ -160,6 +184,7 @@ void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig) {
         config.value(QStringLiteral("geometryRenderWindow")).toByteArray();
     values.gamelist_header_state =
         config.value(QStringLiteral("gameListHeaderState")).toByteArray();
+    values.game_properties_size = config.value(QStringLiteral("gamePropertiesSize")).toSize();
 }
 
 } // namespace UISettings

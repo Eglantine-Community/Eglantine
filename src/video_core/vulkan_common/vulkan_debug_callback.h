@@ -7,11 +7,6 @@
 
 namespace Vulkan {
 
-class DeviceAddressBindings;
-[[nodiscard]] bool FaultDiagnosticsRequested() noexcept;
 vk::DebugUtilsMessenger CreateDebugUtilsCallback(const vk::Instance& instance);
-vk::DebugUtilsMessenger CreateAddressBindingCallback(VkInstance instance,
-                                                    const vk::InstanceDispatch& dispatch,
-                                                    DeviceAddressBindings& bindings);
 
 } // namespace Vulkan

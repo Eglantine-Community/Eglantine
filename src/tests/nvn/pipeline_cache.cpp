@@ -12,14 +12,12 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
-#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,35 +29,25 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <fmt/format.h>
-#include <sirit/sirit.h>
 
-#include "common/cityhash.h"
 #include "common/diag_request.h"
 #include "common/dynamic_library.h"
 #include "common/game_presets.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/frontend/emu_window.h"
-#include "shader_recompiler/program_header.h"
 #include "tests/temp_path.h"
-#include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/load_progress.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_notify.h"
-#include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
-#include "video_core/renderer_vulkan/nvn/nvn_format.h"
-#include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
+#include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
-#include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
-#include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
@@ -482,17 +470,12 @@ TEST_CASE("Vulkan cache removal includes NVN caches and preserves other files",
     for (const std::string_view name :
          {"vulkan.bin", "vulkan_pipelines.bin", "vulkan.mythos.bin", "vulkan_pipelines.mythos.bin",
           "nvn_pipelines.bin", "nvn_pipelines.vkcache", "nvn_pipelines.k0123456789abcdef.bin",
-          "nvn_pipelines.2b7551f137ab.bin", "nvn_discovery.v1.0123456789abcdef.bin",
-          "nvn_discovery.v1.0123456789abcdef.bin.candidates",
-          "nvn_discovery.v1.0123456789abcdef.bin.candidates.scan",
-          "nvn_discovery.v1.0123456789abcdef.bin.candidates.scan.00a.tmp",
-          "nvn_graphics_binary.00a.vkbin", "nvn_graphics_binary.00a.vkbin.tmp"}) {
+          "nvn_pipelines.2b7551f137ab.bin"}) {
         INFO(name);
         CHECK(VideoCommon::IsVulkanPipelineCacheFile(name));
     }
     for (const std::string_view name :
-         {"opengl.bin", "nvn_pipelines.bin.backup", "nvn_pipelines_backup.bin", "unrelated.bin",
-          "nvn_discovery.v1.0123456789abcdef.bin.candidates.scan.lock"}) {
+         {"opengl.bin", "nvn_pipelines.bin.backup", "nvn_pipelines_backup.bin", "unrelated.bin"}) {
         INFO(name);
         CHECK_FALSE(VideoCommon::IsVulkanPipelineCacheFile(name));
     }
@@ -1689,16 +1672,16 @@ TEST_CASE("PipelineCache::GetRenderPass caches by key", "[nvn]") {
 TEST_CASE("Render pass dependencies: the sync diet keeps only the self-dependency", "[nvn]") {
     const auto legacy = Vulkan::Nvn::RenderPassDependencies(false);
     const auto diet = Vulkan::Nvn::RenderPassDependencies(true);
-    // External sides cover all commands; subpass sides can only use graphics stages.
-    // The by-region self-dependency still permits an attachment feedback barrier.
+    // Legacy: external -> 0, 0 -> external (both ALL_COMMANDS with every access), then the
+    // by-region self-dependency that lets a pass hold a texture/attachment feedback barrier.
     REQUIRE(legacy.size() == 3);
     REQUIRE(legacy[0].srcSubpass == VK_SUBPASS_EXTERNAL);
     REQUIRE(legacy[0].dstSubpass == 0);
     REQUIRE(legacy[0].srcStageMask == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-    REQUIRE(legacy[0].dstStageMask == VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT);
+    REQUIRE(legacy[0].dstStageMask == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     REQUIRE(legacy[1].srcSubpass == 0);
     REQUIRE(legacy[1].dstSubpass == VK_SUBPASS_EXTERNAL);
-    REQUIRE(legacy[1].srcStageMask == VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT);
+    REQUIRE(legacy[1].srcStageMask == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     REQUIRE(legacy[1].dstStageMask == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     REQUIRE(legacy[2].srcSubpass == 0);
     REQUIRE(legacy[2].dstSubpass == 0);
@@ -1804,15 +1787,15 @@ TEST_CASE("Tensor programs are lowered for the titles the emulated GPU lowers th
     using VideoCommon::NativeTensorLowering;
     using VideoCommon::NativeTensorLoweringFor;
     // Ocarina of Time: compact where compute shaders can be 32 threads wide, else the expansion.
-    CHECK(NativeTensorLoweringFor(VideoCommon::OcarinaOfTimeProgramId, true) ==
+    CHECK(NativeTensorLoweringFor(Common::GameIds::OcarinaOfTimeProgramId, true) ==
           NativeTensorLowering::Compact);
-    CHECK(NativeTensorLoweringFor(VideoCommon::OcarinaOfTimeProgramId, false) ==
+    CHECK(NativeTensorLoweringFor(Common::GameIds::OcarinaOfTimeProgramId, false) ==
           NativeTensorLowering::Full);
     // Yoshi and the Mysterious Book: the expansion (the compact form smears in handheld mode).
-    CHECK(NativeTensorLoweringFor(VideoCommon::YoshiMysteriousBookProgramId, true) ==
+    CHECK(NativeTensorLoweringFor(Common::GameIds::YoshiProgramId, true) ==
           NativeTensorLowering::Full);
     // Donkey Kong Bananza: the expansion.
-    CHECK(NativeTensorLoweringFor(VideoCommon::DonkeyKongBananzaProgramId, true) ==
+    CHECK(NativeTensorLoweringFor(Common::GameIds::DonkeyKongBananzaProgramId, true) ==
           NativeTensorLowering::Full);
     // Everyone else: rejected, as before.
     CHECK(NativeTensorLoweringFor(0x0100000000010000ULL, true) == NativeTensorLowering::None);
@@ -2311,426 +2294,6 @@ PipelineCacheOptions AsyncOptions(bool async) {
 
 } // Anonymous namespace
 
-TEST_CASE("Portable NVN defaults require identity and honor explicit controls", "[nvn][portable-discovery]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    const Discovery::BuildId build{1};
-    CHECK_FALSE(Discovery::HasIdentity(0, build));
-    CHECK_FALSE(Discovery::HasIdentity(42, {}));
-    REQUIRE(Discovery::HasIdentity(42, build));
-    const auto defaults = Discovery::PolicyForEnvironment(true, nullptr);
-    CHECK(defaults.read);
-    CHECK(defaults.record);
-    const auto missing_identity = Discovery::PolicyForEnvironment(false, "1");
-    CHECK_FALSE(missing_identity.read);
-    CHECK_FALSE(missing_identity.record);
-    const auto explicitly_enabled = Discovery::PolicyForEnvironment(true, "1");
-    CHECK(explicitly_enabled.read);
-    CHECK(explicitly_enabled.record);
-    const auto read_only = Discovery::PolicyForEnvironment(true, "read");
-    CHECK(read_only.read);
-    CHECK_FALSE(read_only.record);
-    CHECK_FALSE(Discovery::PolicyForEnvironment(true, "0").read);
-    CHECK_FALSE(Discovery::PolicyForEnvironment(true, "other").record);
-
-    CHECK(Discovery::AutomaticReadiness(true, true, true, false));
-    CHECK_FALSE(Discovery::AutomaticReadiness(false, true, true, false));
-    CHECK_FALSE(Discovery::AutomaticReadiness(true, false, true, false));
-    CHECK_FALSE(Discovery::AutomaticReadiness(true, true, false, false));
-    CHECK_FALSE(Discovery::AutomaticReadiness(true, true, true, true));
-    CHECK(Discovery::AutomaticArchiveScan(true, true, true, false, false, true, true));
-    CHECK_FALSE(Discovery::AutomaticArchiveScan(false, true, true, false, false, true, true));
-    CHECK_FALSE(Discovery::AutomaticArchiveScan(true, false, true, false, false, true, true));
-    CHECK_FALSE(Discovery::AutomaticArchiveScan(true, true, false, false, false, true, true));
-    CHECK_FALSE(Discovery::AutomaticArchiveScan(true, true, true, true, false, true, true));
-    CHECK_FALSE(Discovery::AutomaticArchiveScan(true, true, true, false, true, true, true));
-    CHECK_FALSE(Discovery::AutomaticArchiveScan(true, true, true, false, false, false, true));
-    CHECK_FALSE(Discovery::AutomaticArchiveScan(true, true, true, false, false, true, false));
-}
-
-TEST_CASE("Portable NVN discovery checks title, build, source and record framing",
-          "[nvn][portable-discovery]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    TempDirectory directory;
-    constexpr u64 title = 0x1234;
-    const Discovery::BuildId build{1, 2, 3};
-    const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
-    Discovery::Inputs input;
-    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {compute.hash, compute.control, compute.code};
-    input.compute_local_memory_size = 0;
-    input.compute_shared_memory_size = 32;
-    const std::array records{input, input};
-    const auto file = directory.path / Discovery::FileName(title, build);
-    REQUIRE(Discovery::Save(file, title, build, records));
-
-    std::vector<Discovery::Inputs> loaded;
-    REQUIRE(Discovery::Load(file, title, build, loaded).records == 2);
-    REQUIRE(loaded[0].programs[Vulkan::Nvn::STAGE_COMPUTE].hash == compute.hash);
-    REQUIRE(loaded[0].programs[Vulkan::Nvn::STAGE_COMPUTE].code == compute.code);
-    REQUIRE(loaded[0].compute_local_memory_size == 0);
-    REQUIRE(loaded[0].compute_shared_memory_size == 32);
-
-    REQUIRE(Discovery::Load(file, title + 1, build, loaded).status == Disk::LoadStatus::Rejected);
-    REQUIRE(Discovery::Load(file, title, {4}, loaded).status == Disk::LoadStatus::Rejected);
-    REQUIRE(Discovery::Load(file, title, build, loaded, Discovery::Source::ArchiveCandidate)
-                .status == Disk::LoadStatus::Rejected);
-    REQUIRE(loaded.empty());
-
-    std::filesystem::resize_file(file, std::filesystem::file_size(file) - 2);
-    const auto prefix = Discovery::Load(file, title, build, loaded);
-    REQUIRE(prefix.HasBadTail());
-    REQUIRE(loaded.size() == 1);
-}
-
-TEST_CASE("Portable NVN discovery pins an observed prefix and atomically saves scan progress",
-          "[nvn][portable-discovery]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    TempDirectory directory;
-    constexpr u64 title = 0x1234;
-    const Discovery::BuildId build{1, 2, 3};
-    const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
-    Discovery::Inputs input;
-    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {compute.hash, compute.control, compute.code};
-    input.compute_shared_memory_size = 32;
-    const std::array records{input, input};
-    const auto observed = directory.path / Discovery::FileName(title, build);
-    REQUIRE(Discovery::Save(observed, title, build, std::span{records}.first(1)));
-
-    Discovery::ReadSnapshot first;
-    std::vector<Discovery::Inputs> loaded;
-    const auto initial = Discovery::Load(observed, title, build, loaded,
-                                         Discovery::Source::Observed, &first);
-    REQUIRE(initial.records == 1);
-    first.limit = initial.valid_bytes;
-
-    const auto framed = Discovery::Encode(input);
-    {
-        std::ofstream append(observed, std::ios::binary | std::ios::app);
-        append.write(reinterpret_cast<const char*>(framed.data()), framed.size());
-        append.put('\0');
-        REQUIRE(append.good());
-    }
-    Discovery::ReadSnapshot current;
-    const auto appended = Discovery::Load(observed, title, build, loaded,
-                                          Discovery::Source::Observed, &current);
-    REQUIRE(appended.records == 2);
-    CHECK(appended.HasBadTail());
-    CHECK(current.fingerprint != first.fingerprint);
-
-    current = {first.limit};
-    const auto pinned = Discovery::Load(observed, title, build, loaded,
-                                        Discovery::Source::Observed, &current);
-    REQUIRE(pinned.records == 1);
-    CHECK_FALSE(pinned.HasBadTail());
-    CHECK(current.fingerprint == first.fingerprint);
-
-    const auto candidate = directory.path / Discovery::CandidateFileName(title, build);
-    const std::array<u8, 3> checkpoint{1, 2, 3};
-    const std::stop_source running;
-    REQUIRE(Discovery::Save(candidate, title, build, std::span{records}.first(1),
-                            Discovery::Source::ArchiveCandidate, checkpoint, running.get_token()));
-    std::vector<u8> state;
-    const auto saved = Discovery::Load(candidate, title, build, loaded,
-                                       Discovery::Source::ArchiveCandidate, nullptr, &state);
-    REQUIRE(saved.records == 1);
-    CHECK_FALSE(saved.HasBadTail());
-    CHECK(std::ranges::equal(state, checkpoint));
-    const auto framing = Discovery::Load(candidate, title, build, loaded,
-                                          Discovery::Source::ArchiveCandidate, nullptr, &state,
-                                          true);
-    CHECK(framing.records == 1);
-    CHECK_FALSE(framing.HasBadTail());
-    CHECK(loaded.empty());
-    CHECK(std::ranges::equal(state, checkpoint));
-
-    std::stop_source stopped;
-    stopped.request_stop();
-    CHECK_FALSE(Discovery::Save(candidate, title, build, {}, Discovery::Source::ArchiveCandidate,
-                                checkpoint, stopped.get_token()));
-    CHECK(Discovery::Load(candidate, title, build, loaded, Discovery::Source::ArchiveCandidate)
-              .records == 1);
-    REQUIRE(Discovery::Save(candidate, title, build, {}, Discovery::Source::ArchiveCandidate,
-                            checkpoint, running.get_token()));
-    const auto next = Discovery::Load(candidate, title, build, loaded,
-                                       Discovery::Source::ArchiveCandidate, nullptr, &state);
-    CHECK(next.records == 0);
-    CHECK_FALSE(next.HasBadTail());
-    CHECK(std::ranges::equal(state, checkpoint));
-}
-
-TEST_CASE("Portable discovery overflow rotates without losing the startup prefix",
-          "[nvn][portable-discovery][discovery-overflow]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    TempDirectory directory;
-    constexpr u64 title = 0x1234;
-    const Discovery::BuildId build{1, 2, 3};
-    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
-    Discovery::Inputs input;
-    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
-    const auto path = directory.path / "overflow";
-    REQUIRE(Discovery::Save(path, title, build, {}));
-    Discovery::RotatingWriter writer{4, 1024 * 1024, 2};
-    REQUIRE(writer.Lock(path));
-    Discovery::RotatingWriter concurrent{4, 1024 * 1024, 2};
-    CHECK_FALSE(concurrent.Lock(path));
-    REQUIRE(writer.Open(title, build, {}, false));
-    for (u32 i = 1; i <= 4; ++i) {
-        input.compute_shared_memory_size = i;
-        CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
-    }
-    CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Duplicate);
-    input.compute_shared_memory_size = 5;
-    CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
-    std::vector<Discovery::Inputs> records;
-    const auto result = Discovery::Load(path, title, build, records);
-    REQUIRE_FALSE(result.HasBadTail());
-    REQUIRE(records.size() == 3);
-    CHECK(records[0].compute_shared_memory_size == 1);
-    CHECK(records[1].compute_shared_memory_size == 2);
-    CHECK(records[2].compute_shared_memory_size == 5);
-    CHECK(writer.Append(std::vector<u8>(1024 * 1024, 0)) ==
-          Discovery::RotatingWriter::Result::TooLarge);
-    input.compute_shared_memory_size = 6;
-    CHECK(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
-}
-
-TEST_CASE("Portable discovery overflow repairs tails and preserves old file on rewrite failure",
-          "[nvn][portable-discovery][discovery-overflow]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    TempDirectory directory;
-    constexpr u64 title = 0x1234;
-    const Discovery::BuildId build{1, 2, 3};
-    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
-    Discovery::Inputs input;
-    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
-    input.compute_shared_memory_size = 1;
-    const std::array original{input};
-    const auto path = directory.path / "overflow";
-    REQUIRE(Discovery::Save(path, title, build, original));
-    {
-        std::ofstream file(path, std::ios::binary | std::ios::app);
-        file.put('\0');
-    }
-    std::vector<Discovery::Inputs> loaded;
-    const auto broken = Discovery::Load(path, title, build, loaded);
-    REQUIRE(broken.HasBadTail());
-    REQUIRE(loaded.size() == 1);
-    const size_t one_frame = Discovery::Encode(input).size();
-    Discovery::RotatingWriter writer{2, 60 + one_frame * 2, 1};
-    REQUIRE(writer.Lock(path));
-    REQUIRE(writer.Open(title, build, loaded, true));
-    CHECK_FALSE(Discovery::Load(path, title, build, loaded).HasBadTail());
-    input.compute_shared_memory_size = 2;
-    REQUIRE(writer.Append(Discovery::Encode(input)) == Discovery::RotatingWriter::Result::Written);
-    const auto before = std::filesystem::file_size(path);
-    auto blocker = path;
-    blocker += ".tmp";
-    REQUIRE(std::filesystem::create_directory(blocker));
-    input.compute_shared_memory_size = 3;
-    Discovery::RetryQueue retry;
-    REQUIRE(retry.Push(Discovery::Encode(input)));
-    size_t rejected = 0;
-    CHECK_FALSE(retry.Drain(writer, rejected));
-    CHECK(retry.Size() == 1);
-    CHECK(std::filesystem::file_size(path) == before);
-    REQUIRE(Discovery::Load(path, title, build, loaded).records == 2);
-    REQUIRE(std::filesystem::remove(blocker));
-    CHECK(retry.Drain(writer, rejected));
-    CHECK(retry.Size() == 0);
-    REQUIRE(Discovery::Load(path, title, build, loaded).records == 2);
-    CHECK(loaded[0].compute_shared_memory_size == 1);
-    CHECK(loaded[1].compute_shared_memory_size == 3);
-}
-
-TEST_CASE("Portable discovery preserves primary history before overflow",
-          "[nvn][portable-discovery][discovery-overflow]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    TempDirectory directory;
-    constexpr u64 title = 0x1234;
-    const Discovery::BuildId build{1, 2, 3};
-    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
-    Discovery::Inputs input;
-    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
-    for (const u32 initial_count : {0u, 3u}) {
-        const auto path = directory.path / std::to_string(initial_count);
-        std::vector<Discovery::Inputs> existing;
-        for (u32 i = 0; i < initial_count; ++i) {
-            input.compute_shared_memory_size = i;
-            existing.push_back(input);
-        }
-        REQUIRE(Discovery::Save(path, title, build, existing));
-        Discovery::RotatingWriter writer{4, 1024 * 1024, 2};
-        REQUIRE(writer.Lock(path));
-        REQUIRE(writer.Open(title, build, existing, false));
-        for (u32 i = initial_count; i < 4; ++i) {
-            input.compute_shared_memory_size = i;
-            CHECK(writer.Append(Discovery::Encode(input), false) ==
-                  Discovery::RotatingWriter::Result::Written);
-        }
-        const auto before = std::filesystem::file_size(path);
-        input.compute_shared_memory_size = 99;
-        CHECK(writer.Append(Discovery::Encode(input), false) ==
-              Discovery::RotatingWriter::Result::Full);
-        CHECK(std::filesystem::file_size(path) == before);
-        std::vector<Discovery::Inputs> loaded;
-        CHECK(Discovery::Load(path, title, build, loaded).records == 4);
-    }
-
-    const auto path = directory.path / "bytes";
-    input.compute_shared_memory_size = 0;
-    const auto small = Discovery::Encode(input);
-    input.compute_local_memory_size = 7;
-    const auto large = Discovery::Encode(input);
-    REQUIRE(large.size() > small.size());
-    REQUIRE(Discovery::Save(path, title, build, {}));
-    Discovery::RotatingWriter writer{10, 60 + 2 * small.size(), 1};
-    REQUIRE(writer.Lock(path));
-    REQUIRE(writer.Open(title, build, {}, false));
-    input.compute_local_memory_size.reset();
-    CHECK(writer.Append(Discovery::Encode(input), false) == Discovery::RotatingWriter::Result::Written);
-    CHECK(writer.Append(large, false) == Discovery::RotatingWriter::Result::Full);
-    input.compute_shared_memory_size = 1;
-    CHECK(writer.Append(Discovery::Encode(input), false) == Discovery::RotatingWriter::Result::Written);
-}
-
-TEST_CASE("Portable discovery keeps appending a 1321-entry primary archive",
-          "[nvn][portable-discovery][discovery-overflow]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    TempDirectory directory;
-    constexpr u64 title = 0x1234;
-    const Discovery::BuildId build{1, 2, 3};
-    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 12);
-    Discovery::Inputs input;
-    input.programs[Vulkan::Nvn::STAGE_COMPUTE] = {program.hash, program.control, program.code};
-    std::vector<Discovery::Inputs> records;
-    for (u32 i = 0; i < 1321; ++i) {
-        input.compute_shared_memory_size = i;
-        records.push_back(input);
-    }
-    const auto path = directory.path / "primary";
-    REQUIRE(Discovery::Save(path, title, build, records));
-    Discovery::RotatingWriter writer;
-    REQUIRE(writer.Lock(path));
-    REQUIRE(writer.Open(title, build, records, false));
-    input.compute_shared_memory_size = 1321;
-    CHECK(writer.Append(Discovery::Encode(input), false) == Discovery::RotatingWriter::Result::Written);
-    std::vector<Discovery::Inputs> loaded;
-    CHECK(Discovery::Load(path, title, build, loaded).records == 1322);
-    CHECK(loaded.front().compute_shared_memory_size == 0);
-    CHECK(loaded.back().compute_shared_memory_size == 1321);
-}
-
-TEST_CASE("Portable NVN discovery rederives exact pipelines after translation cache invalidation",
-          "[nvn][portable-discovery]") {
-    namespace Discovery = Vulkan::Nvn::Discovery;
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    TempDirectory directory;
-    PipelineCacheOptions options;
-    options.directory = directory.path;
-    options.title_id = 0x1234;
-    options.game_build_id = {1, 2, 3};
-    options.record_portable_discovery = true;
-    options.read_portable_discovery = true;
-    options.translation_epoch = "observation-epoch";
-    options.driver_cache_file = false;
-
-    const auto vertex = MakeAddProgram(0, 13);
-    const auto fragment = MakeTexturedFragment();
-    const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 14);
-    UnfreezableOracle oracle;
-    auto graphics = MakeGraphicsRequest(vertex, fragment, &oracle);
-    Vulkan::Nvn::GuestRenderPassKey guest_targets;
-    guest_targets.color[0] = 0x25; // NVN_FORMAT_RGBA8
-    const auto target = Vulkan::Nvn::ResolveHostFormat(*vulkan->device, guest_targets.color[0]);
-    REQUIRE((target && target->attachable));
-    graphics.targets.color[0] = static_cast<s32>(target->format);
-    graphics.guest_targets = &guest_targets;
-    const auto dispatch = MakeComputeRequest(compute, &oracle);
-    {
-        PipelineCache train{*vulkan->device, options};
-        train.Flush();
-        REQUIRE(train.RecordsPortableDiscovery());
-        REQUIRE(train.GetGraphics(graphics));
-        REQUIRE(train.GetCompute(dispatch));
-        train.Flush();
-        REQUIRE(train.Stats().compiled_at_runtime == 2);
-    }
-    const auto path = options.directory / Discovery::FileName(options.title_id, options.game_build_id);
-    std::vector<Discovery::Inputs> loaded;
-    REQUIRE(Discovery::Load(path, options.title_id, options.game_build_id, loaded).records == 2);
-    REQUIRE_FALSE(loaded[0].queries.empty());
-    const auto size = std::filesystem::file_size(path);
-    options.translation_epoch = "upgrade-epoch";
-    options.record_portable_discovery = false;
-    {
-        PipelineCache rebuilt{*vulkan->device, options};
-        rebuilt.Flush();
-        REQUIRE(rebuilt.Stats().loaded == 2);
-        REQUIRE(rebuilt.GetGraphics(graphics));
-        REQUIRE(rebuilt.GetCompute(dispatch));
-        REQUIRE(rebuilt.Stats().compiled_at_runtime == 0);
-        REQUIRE(std::filesystem::file_size(path) == size);
-    }
-
-    SECTION("automatic readiness uses validated observations") {
-        auto overlapping = loaded.front();
-        auto unused_query = overlapping.queries.front();
-        unused_query.record.offset = (std::numeric_limits<u32>::max)();
-        overlapping.queries.push_back(unused_query);
-        loaded.push_back(std::move(overlapping));
-        REQUIRE(Discovery::Save(path, options.title_id, options.game_build_id, loaded));
-        options.translation_epoch = "learned-epoch";
-        options.automatic_course = true;
-        options.course_manifest_budget = std::chrono::seconds{10};
-        PipelineCache ready{*vulkan->device, options};
-        REQUIRE(ready.WaitForInitialPipelines(options.course_manifest_budget));
-        REQUIRE(ready.Stats().loaded == 2);
-        REQUIRE(ready.GetGraphics(graphics));
-        REQUIRE(ready.GetCompute(dispatch));
-        ready.Flush();
-        CHECK(ready.Stats().loaded == 2);
-        CHECK(ready.Stats().compiled_at_runtime == 0);
-    }
-
-    SECTION("an expired automatic gate leaves its recipes to demand compilation") {
-        options.translation_epoch = "expired-learned-epoch";
-        options.automatic_course = true;
-        options.course_manifest_budget = std::chrono::milliseconds{0};
-        PipelineCache expired{*vulkan->device, options};
-        expired.Flush();
-        CHECK(expired.Stats().loaded == 0);
-        REQUIRE(expired.GetGraphics(graphics));
-        REQUIRE(expired.GetCompute(dispatch));
-        CHECK(expired.Stats().compiled_at_runtime == 2);
-    }
-
-    SECTION("a subsequent launch uses the newly saved active recipes") {
-        options.read_portable_discovery = false;
-        PipelineCache cached{*vulkan->device, options};
-        cached.Flush();
-        REQUIRE(cached.Stats().loaded == 2);
-        REQUIRE(cached.GetGraphics(graphics));
-        REQUIRE(cached.GetCompute(dispatch));
-        REQUIRE(cached.Stats().compiled_at_runtime == 0);
-    }
-
-    SECTION("an archive candidate cannot guess an unobserved resource query") {
-        options.translation_epoch = "strict-query-epoch";
-        options.read_portable_discovery = false;
-        options.archive_candidates = directory.path / "archive-candidates.bin";
-        loaded[0].queries.clear();
-        REQUIRE(Discovery::Save(options.archive_candidates, options.title_id, options.game_build_id,
-                                std::span{loaded}.first(1), Discovery::Source::ArchiveCandidate));
-        PipelineCache strict{*vulkan->device, options};
-        strict.Flush();
-        REQUIRE(strict.Stats().loaded == 0);
-        REQUIRE(strict.GetGraphics(graphics));
-        REQUIRE(strict.Stats().compiled_at_runtime == 1);
-    }
-}
-
 TEST_CASE("Compute shader cache separates identical code with different bank layouts",
           "[nvn][shader-refresh]") {
     const auto vulkan = MakeHeadlessVulkan();
@@ -2815,39 +2378,6 @@ TEST_CASE("TextureOracle cannot be frozen unless it says so", "[nvn]") {
     REQUIRE(freezable.freeze_masks == std::vector<u32>{0x3});
 }
 
-TEST_CASE("Compute registration prewarm is reused by the first mandatory lookup",
-          "[nvn][compute-prewarm]") {
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.prefetch_graphics = true;
-    PipelineCache cache{*vulkan->device, options};
-    auto program = std::make_shared<const TestProgram>(MakeAddProgram(5, 43));
-    const auto view = program->View();
-    cache.PrepareComputeProgram(view, std::move(program));
-    cache.Flush();
-    REQUIRE(cache.Stats().prefetch_queued == 1);
-    REQUIRE(cache.Stats().compiled_at_runtime == 1);
-    CHECK(cache.Stats().prefetch_used == 0);
-
-    const auto live_program = MakeAddProgram(5, 43);
-    FreezableOracle live;
-    auto request = MakeComputeRequest(live_program, &live);
-    const auto warmed = cache.GetCompute(request);
-    REQUIRE(warmed);
-    CHECK(warmed->queries.empty());
-    CHECK(cache.Stats().prefetch_used == 1);
-    CHECK(cache.Stats().compiled_at_runtime == 1);
-
-    request.environment.compute_shared_memory_size = 32;
-    const auto overridden = cache.GetCompute(request);
-    REQUIRE(overridden);
-    CHECK(overridden != warmed);
-    CHECK(cache.Stats().compiled_at_runtime == 2);
-}
-
 TEST_CASE("Async compile: a miss is not ready, then a hit; the worker never sees the live oracle",
           "[nvn]") {
     const auto vulkan = MakeHeadlessVulkan();
@@ -2919,178 +2449,6 @@ TEST_CASE("Async compile: many programs compile concurrently and each is deliver
     REQUIRE(stats.async_queued == COUNT); // three rounds of requests, one compile per key
     REQUIRE(stats.compiled_at_runtime == COUNT);
     REQUIRE(stats.async_failed == 0);
-}
-
-
-namespace {
-
-GraphicsRequest WholeTranslationVariant(GraphicsRequest base, u32 blend_factor) {
-    base.state.color = VC::ColorState::Defaults();
-    base.state.channel_mask = 0xffff'ffffu;
-    base.state.blend.fill(VC::BlendState::Defaults());
-    base.state.color = VC::ColorState::WithBlendEnabled(base.state.color, 0, true);
-    base.state.blend[0] = VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), blend_factor);
-    return base;
-}
-
-} // Anonymous namespace
-
-TEST_CASE("Whole graphics translations reuse variants only when texture answers match", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.whole_translation_cache_entries = 128;
-    PipelineCache cache{*vulkan->device, options};
-    const auto vertex = MakeAddProgram(0, 900);
-    const auto fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    auto base = MakeGraphicsRequest(vertex, fragment, &oracle);
-    const auto one = WholeTranslationVariant(base, 3);
-    const auto two = WholeTranslationVariant(base, 4);
-    const auto three = WholeTranslationVariant(base, 5);
-    const auto four = WholeTranslationVariant(base, 6);
-
-    const auto first = cache.GetGraphics(one);
-    REQUIRE(first != nullptr);
-    REQUIRE_FALSE(first->queries.empty());
-    REQUIRE(cache.Stats().whole_translations_reused == 0);
-
-    oracle.answer.format = Shader::TexturePixelFormat::R16G16B16A16_FLOAT;
-    const auto second = cache.GetGraphics(two);
-    REQUIRE(second != nullptr);
-    REQUIRE(second != first);
-    REQUIRE(second->QueriesMatch(oracle));
-    REQUIRE_FALSE(first->QueriesMatch(oracle));
-    REQUIRE(cache.Stats().whole_translations_reused == 0);
-
-    const auto third = cache.GetGraphics(three);
-    REQUIRE(third != nullptr);
-    REQUIRE(third != second);
-    REQUIRE(third->QueriesMatch(oracle));
-    REQUIRE(cache.Stats().whole_translations_reused == 1);
-
-    oracle.answer = {};
-    const auto fourth = cache.GetGraphics(four);
-    REQUIRE(fourth != nullptr);
-    REQUIRE(fourth != first);
-    REQUIRE(fourth->QueriesMatch(oracle));
-    REQUIRE(cache.GetGraphics(one) == first);
-    const auto stats = cache.Stats();
-    REQUIRE(stats.compiled_at_runtime == 4);
-    REQUIRE(stats.whole_translations_reused == 2);
-    REQUIRE(stats.whole_translation_cache_entries == 2);
-    REQUIRE(stats.gpl_translations_reused == 0);
-}
-
-TEST_CASE("Whole graphics translation workers compile one set per matching key", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    auto options = AsyncOptions(true);
-    options.whole_translation_cache_entries = 128;
-    PipelineCache cache{*vulkan->device, options};
-    const auto vertex = MakeAddProgram(0, 901);
-    const auto fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    const auto base = MakeGraphicsRequest(vertex, fragment, &oracle);
-    constexpr std::array factors{3u, 4u, 5u, 6u};
-    oracle.SetGate(false);
-    SCOPE_EXIT { oracle.SetGate(true); };
-    for (const u32 factor : factors) {
-        bool not_ready = false;
-        REQUIRE(cache.GetGraphics(WholeTranslationVariant(base, factor), &not_ready) == nullptr);
-        REQUIRE(not_ready);
-    }
-    oracle.SetGate(true);
-    cache.Flush();
-
-    std::vector<std::shared_ptr<Vulkan::Nvn::GraphicsPipeline>> distinct;
-    for (const u32 factor : factors) {
-        const auto result = cache.GetGraphics(WholeTranslationVariant(base, factor));
-        REQUIRE(result != nullptr);
-        REQUIRE(result->Handle() != VK_NULL_HANDLE);
-        REQUIRE(std::ranges::find(distinct, result) == distinct.end());
-        distinct.push_back(result);
-    }
-    const auto stats = cache.Stats();
-    REQUIRE(stats.async_queued == factors.size());
-    REQUIRE(stats.async_failed == 0);
-    REQUIRE(stats.compiled_at_runtime == factors.size());
-    REQUIRE(stats.whole_translations_reused == factors.size() - 1);
-    REQUIRE(stats.whole_translation_cache_entries == 1);
-}
-
-TEST_CASE("Whole graphics translation reuse separates live settings and supports opt-out", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    const auto vertex = MakeAddProgram(0, 904);
-    const auto fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    const auto base = MakeGraphicsRequest(vertex, fragment, &oracle);
-    auto options = AsyncOptions(false);
-    options.whole_translation_cache_entries = 128;
-    {
-        auto& setting = Settings::values.disable_shader_loop_safety_checks;
-        const bool original = setting.GetValue();
-        SCOPE_EXIT { setting.SetValue(original); };
-        PipelineCache cache{*vulkan->device, options};
-        REQUIRE(cache.GetGraphics(WholeTranslationVariant(base, 3)) != nullptr);
-        setting.SetValue(!original);
-        REQUIRE(cache.GetGraphics(WholeTranslationVariant(base, 4)) != nullptr);
-        REQUIRE(cache.Stats().whole_translation_cache_entries == 2);
-        REQUIRE(cache.Stats().whole_translations_reused == 0);
-        setting.SetValue(original);
-        REQUIRE(cache.GetGraphics(WholeTranslationVariant(base, 5)) != nullptr);
-        REQUIRE(cache.Stats().whole_translations_reused == 1);
-    }
-    options.whole_translation_cache_entries = 0;
-    PipelineCache disabled{*vulkan->device, options};
-    REQUIRE(disabled.GetGraphics(WholeTranslationVariant(base, 3)) != nullptr);
-    REQUIRE(disabled.GetGraphics(WholeTranslationVariant(base, 4)) != nullptr);
-    REQUIRE(disabled.Stats().compiled_at_runtime == 2);
-    REQUIRE(disabled.Stats().whole_translation_cache_entries == 0);
-    REQUIRE(disabled.Stats().whole_translations_reused == 0);
-}
-
-TEST_CASE("Whole graphics translation reuse is bounded and cleared by refresh", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.whole_translation_cache_entries = 1;
-    PipelineCache cache{*vulkan->device, options};
-    const auto first_vertex = MakeAddProgram(0, 902);
-    const auto other_vertex = MakeAddProgram(0, 903);
-    const auto fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    const auto first = MakeGraphicsRequest(first_vertex, fragment, &oracle);
-    const auto other = MakeGraphicsRequest(other_vertex, fragment, &oracle);
-    const auto request = WholeTranslationVariant(first, 3);
-    const auto held = cache.GetGraphics(request);
-    REQUIRE(held != nullptr);
-    REQUIRE(cache.GetGraphics(WholeTranslationVariant(other, 3)) != nullptr);
-    REQUIRE(cache.Stats().whole_translation_cache_entries == 1);
-    REQUIRE(cache.Stats().whole_translation_cache_evictions == 1);
-    REQUIRE(cache.GetGraphics(request) == held); // evicts artifacts, not pipelines
-    REQUIRE(cache.GetGraphics(WholeTranslationVariant(first, 4)) != nullptr);
-    REQUIRE(cache.Stats().whole_translation_cache_evictions == 2);
-    REQUIRE(cache.Stats().whole_translations_reused == 0);
-    REQUIRE(cache.Stats().whole_translation_cache_bytes > 0);
-    REQUIRE(cache.Stats().whole_translation_cache_bytes <= 16 * 1024 * 1024);
-
-    const auto generation = cache.ShaderGeneration();
-    cache.ClearShaders();
-    REQUIRE(cache.ShaderGeneration() == generation + 1);
-    REQUIRE(cache.Stats().whole_translation_cache_entries == 0);
-    REQUIRE(cache.Stats().whole_translation_cache_bytes == 0);
-    REQUIRE(held->Handle() != VK_NULL_HANDLE);
-    REQUIRE(cache.GetGraphics(request) != held);
 }
 
 TEST_CASE("Async compile: graphics answers at request time and keeps variants", "[nvn]") {
@@ -3252,11 +2610,10 @@ TEST_CASE("Graphics lookahead builds the next pipeline without skipping a draw",
         cache.PrefetchGraphics(next, current_key);
         cache.PrefetchGraphics(next, current_key);
     }));
-    // Test consuming a completed prefetch, independently of queued-job demand takeover.
-    cache.Flush();
     bool waiting = true;
     REQUIRE(cache.GetGraphics(next, &waiting));
     CHECK_FALSE(waiting);
+    cache.Flush();
     const auto stats = cache.Stats();
     CHECK(stats.compiled_at_runtime == 2);
     CHECK(stats.prefetch_queued == 1);
@@ -3716,32 +3073,6 @@ GraphicsFixedState TrianglesState() {
 
 } // Anonymous namespace
 
-TEST_CASE("GPL library cache generation follows retained NVN graphics executables",
-          "[nvn][gpl-lifetime]") {
-    auto library_generation = std::make_shared<int>(1);
-    const std::weak_ptr original{library_generation};
-    static thread_local std::weak_ptr<int> observed_generation;
-    static thread_local bool parts_alive_at_destroy{};
-    observed_generation = original;
-    parts_alive_at_destroy = false;
-    Vulkan::vk::DeviceDispatch dispatch{};
-    dispatch.vkDestroyPipeline = [](VkDevice, VkPipeline, const VkAllocationCallbacks*) {
-        parts_alive_at_destroy = !observed_generation.expired();
-    };
-    auto executable = std::make_shared<Vulkan::Nvn::GraphicsPipeline>();
-    executable->linked_library_cache = library_generation;
-    executable->pipeline = Vulkan::vk::Pipeline{std::bit_cast<VkPipeline>(u64{1}), VK_NULL_HANDLE,
-                                                dispatch};
-    std::vector<std::shared_ptr<void>> pending_flight{executable};
-
-    library_generation = std::make_shared<int>(2);
-    executable.reset();
-    REQUIRE_FALSE(original.expired());
-    pending_flight.clear();
-    CHECK(parts_alive_at_destroy);
-    CHECK(original.expired());
-}
-
 TEST_CASE("Shader refresh rebuilds GPL shader parts and drains optimization workers",
           "[nvn][shader-refresh]") {
     const auto vulkan = MakeHeadlessVulkanWithGpl();
@@ -4123,128 +3454,6 @@ TEST_CASE("GPL: the vertex input part of a mesh pipeline has valid vertex input 
     CHECK(*created != VK_NULL_HANDLE);
 }
 
-TEST_CASE("GPL: a cold link does not wait for unrelated work on saturated part workers",
-          "[nvn][gpl-part-workers]") {
-    using Clock = std::chrono::steady_clock;
-    using namespace std::chrono_literals;
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
-    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
-        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
-    }
-    const auto& device = *vulkan->device;
-    const bool saturated = GENERATE(false, true);
-    CAPTURE(saturated);
-    const auto make_shader = [&](bool vertex) {
-        Sirit::Module module{0x00010000};
-        module.AddCapability(spv::Capability::Shader);
-        module.SetMemoryModel(spv::AddressingModel::Logical, spv::MemoryModel::GLSL450);
-        const auto f32_type = module.TypeFloat(32);
-        const auto vec4 = module.TypeVector(f32_type, 4);
-        const auto output = module.AddGlobalVariable(
-            module.TypePointer(spv::StorageClass::Output, vec4), spv::StorageClass::Output);
-        if (vertex) {
-            module.Decorate(output, spv::Decoration::BuiltIn, spv::BuiltIn::Position);
-        } else {
-            module.Decorate(output, spv::Decoration::Location, 0u);
-        }
-        const auto zero = module.Constant(f32_type, 0.0f);
-        const auto one = module.Constant(f32_type, 1.0f);
-        const auto value = module.ConstantComposite(vec4, zero, zero, zero, one);
-        const auto void_type = module.TypeVoid();
-        const auto fn = module.OpFunction(void_type, spv::FunctionControlMask::MaskNone,
-                                          module.TypeFunction(void_type));
-        module.AddLabel();
-        module.OpStore(output, value);
-        module.OpReturn();
-        module.OpFunctionEnd();
-        module.AddEntryPoint(vertex ? spv::ExecutionModel::Vertex : spv::ExecutionModel::Fragment,
-                             fn, "main", output);
-        if (!vertex) {
-            module.AddExecutionMode(fn, spv::ExecutionMode::OriginUpperLeft);
-        }
-        return Vulkan::BuildShader(device, module.Assemble());
-    };
-    struct ShaderObjects {
-        Vulkan::vk::ShaderModule vertex;
-        Vulkan::vk::ShaderModule fragment;
-        Vulkan::vk::PipelineLayout layout;
-    };
-    const auto shaders = std::make_shared<ShaderObjects>(ShaderObjects{
-        make_shader(true), make_shader(false),
-        device.GetLogical().CreatePipelineLayout({
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        }),
-    });
-    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-         .stage = VK_SHADER_STAGE_VERTEX_BIT,
-         .module = *shaders->vertex,
-         .pName = "main"},
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-         .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-         .module = *shaders->fragment,
-         .pName = "main"},
-    }};
-    PipelineCache passes{device, {}};
-    RenderPassKey targets{};
-    targets.color[0] = VK_FORMAT_R8G8B8A8_UNORM;
-    GraphicsFixedState state{};
-    state.topology = 4;
-    state.window_origin = 1;
-    state.sample_mask = 0xFFFF'FFFFu;
-    state.polygon = VC::PolygonState::Defaults();
-    state.color = VC::ColorState::Defaults();
-    state.depth_stencil = VC::DepthStencilState::Defaults();
-    state.blend.fill(VC::BlendState::Defaults());
-    state.channel_mask = 0xFFFF'FFFFu;
-    Vulkan::Nvn::GraphicsPipelineDescription description;
-    std::vector<std::string> issues;
-    Vulkan::Nvn::DescribeGraphicsPipeline(device,
-                                         {
-                                             .state = &state,
-                                             .targets = &targets,
-                                             .render_pass = passes.GetRenderPass(targets),
-                                             .layout = *shaders->layout,
-                                             .stages = stages,
-                                             .color_outputs_written = 1,
-                                         },
-                                         description, issues);
-    Vulkan::GraphicsPipelineLibraryCache::Counters calls;
-    Vulkan::GraphicsPipelineLibraryCache libraries{device, true, &calls};
-    std::promise<void> entered;
-    auto entered_future = entered.get_future();
-    std::promise<void> begin;
-    auto begin_future = begin.get_future();
-    std::atomic<bool> unrelated_done{false};
-    Common::ThreadWorker helpers{1, "TestPipelineParts"};
-    if (saturated) {
-        helpers.QueueWork([&] {
-            entered.set_value();
-            if (begin_future.wait_for(2s) != std::future_status::ready) {
-                return;
-            }
-            std::this_thread::sleep_for(200ms);
-            unrelated_done.store(true, std::memory_order_release);
-        });
-        REQUIRE(entered_future.wait_for(2s) == std::future_status::ready);
-    }
-    const auto started = Clock::now();
-    begin.set_value();
-    const auto pipeline = libraries.Link(description.ci, VK_NULL_HANDLE, shaders, false, &helpers);
-    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started);
-    const bool done_during_link = unrelated_done.load(std::memory_order_acquire);
-    helpers.WaitForRequests();
-
-    std::printf("gpl_part_link,%s,%lld\n", saturated ? "saturated" : "idle",
-                static_cast<long long>(elapsed.count()));
-    REQUIRE(pipeline);
-    CHECK(calls.compiled_parts == 4);
-    CHECK(calls.linked_pipelines == 1);
-    if (saturated) {
-        CHECK_FALSE(done_during_link);
-    }
-}
-
 TEST_CASE("GPL: a miss is fast-linked on the calling thread and the whole compile is swapped in",
           "[nvn]") {
     const auto vulkan = MakeHeadlessVulkanWithGpl();
@@ -4488,76 +3697,6 @@ TEST_CASE("GPL: state variants reuse the translation and the shader parts", "[nv
     }
 }
 
-TEST_CASE("GPL: distinct shader sets reuse only identical modules and library parts", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
-    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
-        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
-    }
-    PipelineCache cache{*vulkan->device, GplOptions()};
-    const TestProgram vertex = MakeAddProgram(0, 12);
-    const auto solid_fragment = [](u32 red) {
-        constexpr u32 schedule = 0x000fe200;
-        const std::array<u32, 20> words{
-            0x00007802, red,         0x00000f00, schedule,
-            0x00017802, 0,           0x00000f00, schedule,
-            0x00027802, 0,           0x00000f00, schedule,
-            0x00037802, 0x3f800000,  0x00000f00, schedule,
-            EXIT_INSTRUCTION[0], EXIT_INSTRUCTION[1], EXIT_INSTRUCTION[2], EXIT_INSTRUCTION[3],
-        };
-        TestProgram program = MakeTestProgram(1, words);
-        PutWord(program.code, offsetof(Shader::ProgramHeader, ps.omap.target), 0xf);
-        program.hash = HashProgramStage(program.control, program.code);
-        return program;
-    };
-    const TestProgram fragment = solid_fragment(0x3f000000);
-    FreezableOracle oracle;
-    const GraphicsRequest request = MakeGraphicsRequest(vertex, fragment, &oracle);
-
-    const auto first = cache.GetGraphics(request);
-    REQUIRE(first != nullptr);
-    REQUIRE(first->fast_linked);
-    const auto cold = cache.Stats();
-    REQUIRE(cold.graphics_modules_created == 2);
-    REQUIRE(cold.gpl_cached_links == 0);
-    REQUIRE(cold.gpl_parts_compiled == 4);
-
-    // The second guest program key forces a new translation set with the same SPIR-V.
-    auto alias = request;
-    alias.stages[0].hash ^= 0x8000'0000'0000'0000ULL;
-    const auto second = cache.GetGraphics(alias);
-    REQUIRE(second != nullptr);
-    REQUIRE(second != first);
-    REQUIRE(second->fast_linked);
-    REQUIRE(second->layout == first->layout);
-    const auto reused = cache.Stats();
-    CHECK(reused.gpl_translations_reused == 0);
-    CHECK(reused.graphics_modules_created == cold.graphics_modules_created);
-    CHECK(reused.graphics_modules_reused == cold.graphics_modules_reused + 2);
-    CHECK(reused.gpl_cached_links == cold.gpl_cached_links + 1);
-    CHECK(reused.gpl_parts_compiled == cold.gpl_parts_compiled);
-
-    // A different constant color needs a new fragment module and keeps the same layout.
-    const TestProgram other_fragment = solid_fragment(0x3f400000);
-    auto other = alias;
-    other.stages[1] = other_fragment.View();
-    const auto different = cache.GetGraphics(other);
-    REQUIRE(different != nullptr);
-    REQUIRE(different != second);
-    REQUIRE(different->fast_linked);
-    REQUIRE(different->layout == second->layout);
-    const auto changed = cache.Stats();
-    CHECK(changed.graphics_modules_created == reused.graphics_modules_created + 1);
-    CHECK(changed.graphics_modules_reused == reused.graphics_modules_reused + 1);
-    CHECK(changed.gpl_cached_links == reused.gpl_cached_links);
-    CHECK(changed.gpl_parts_compiled == reused.gpl_parts_compiled + 1);
-
-    cache.ClearShaders();
-    REQUIRE(cache.GetGraphics(alias) != second);
-    CHECK(cache.Stats().graphics_modules_created == changed.graphics_modules_created + 2);
-    CHECK(cache.Stats().gpl_cached_links == changed.gpl_cached_links);
-    CHECK(cache.Stats().gpl_parts_compiled == changed.gpl_parts_compiled + 4);
-}
-
 TEST_CASE("GPL: the disk cache keeps working; a warm start loads whole pipelines", "[nvn]") {
     const auto vulkan = MakeHeadlessVulkanWithGpl();
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
@@ -4600,6 +3739,354 @@ TEST_CASE("GPL: the disk cache keeps working; a warm start loads whole pipelines
         REQUIRE(next.Stats().loaded == 0);
         REQUIRE(next.GetGraphics(request) != nullptr);
         REQUIRE(next.Stats().gpl_fast_links == 1);
+    }
+}
+
+TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets", "[nvn]") {
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    TempDirectory directory;
+    PipelineCacheOptions options = GplOptions();
+    options.directory = directory.path;
+    options.translation_epoch = "gpl-warm-epoch";
+    const TestProgram vertex = MakeAddProgram(0, 31);
+    const TestProgram fragment = MakeTexturedFragment();
+    FreezableOracle oracle;
+    GraphicsRequest request = MakeGraphicsRequest(vertex, fragment, &oracle);
+    request.state.polygon = VC::PolygonState::Defaults();
+    request.state.color = VC::ColorState::Defaults();
+    request.state.channel_mask = 0xFFFF'FFFFu;
+    request.state.depth_stencil = VC::DepthStencilState::Defaults();
+    request.state.blend.fill(VC::BlendState::Defaults());
+    request.targets.depth = VK_FORMAT_D32_SFLOAT;
+    // Three pipelines of one shader set (they differ in the blend function only) are cached.
+    constexpr u32 FIRST_FUNC = 3;
+    constexpr u32 RECORDS = 3;
+    {
+        PipelineCache cold{*vulkan->device, options};
+        cold.Flush();
+        for (u32 i = 0; i < RECORDS; ++i) {
+            GraphicsRequest blended = request;
+            blended.state.color = VC::ColorState::WithBlendEnabled(request.state.color, 0, true);
+            blended.state.blend[0] =
+                VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), FIRST_FUNC + i);
+            REQUIRE(cold.GetGraphics(blended) != nullptr);
+        }
+        cold.Flush();
+    }
+
+    SECTION("one shader set is warmed; the first run-time pipeline of it links cached parts") {
+        PipelineCache warm{*vulkan->device, options};
+        warm.Flush(); // the preload and the part warm-up finished
+        auto stats = warm.Stats();
+        REQUIRE(stats.loaded == RECORDS);
+        REQUIRE(stats.gpl_shader_sets_warmed == 1); // one record per set, not per pipeline
+        // The warm-up is no run-time work: nothing counted as compiled or linked.
+        REQUIRE(stats.compiled_at_runtime == 0);
+        REQUIRE(stats.gpl_fast_links == 0);
+        REQUIRE(stats.gpl_cached_links == 0);
+        REQUIRE(stats.gpl_whole == 0);
+
+        // A new key of the set (another cull and depth state: dynamic, so not in the parts):
+        // the translation is the warmed set's and, when the state is dynamic, every part was
+        // compiled by the warm-up.
+        GraphicsRequest culled = request;
+        culled.state.color = VC::ColorState::WithBlendEnabled(request.state.color, 0, true);
+        // The warm-up takes the newest record of the set (the last one the cold run cached): the
+        // blend function of the fragment output part is that record's.
+        culled.state.blend[0] =
+            VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), FIRST_FUNC + RECORDS - 1);
+        culled.state.polygon = VC::PolygonState::WithCullFace(request.state.polygon,
+                                                              VC::STATE_FACE_BACK);
+        culled.state.depth_stencil =
+            VC::DepthStencilState::WithDepthTestEnable(request.state.depth_stencil, 1);
+        const auto pipeline = warm.GetGraphics(culled);
+        REQUIRE(pipeline != nullptr);
+        REQUIRE(pipeline->fast_linked);
+        stats = warm.Stats();
+        REQUIRE(stats.gpl_translations_reused == 1);
+        if (pipeline->dynamic_fixed) {
+            REQUIRE(stats.gpl_cached_links == 1);
+        }
+    }
+    SECTION("pipeline library off: the preload warms nothing") {
+        options.graphics_pipeline_library = false;
+        PipelineCache plain{*vulkan->device, options};
+        plain.Flush();
+        REQUIRE_FALSE(plain.UsesGraphicsPipelineLibrary());
+        REQUIRE(plain.Stats().loaded == RECORDS);
+        REQUIRE(plain.Stats().gpl_shader_sets_warmed == 0);
+    }
+    SECTION("without the preload nothing is warmed") {
+        options.preload = false;
+        PipelineCache lazy{*vulkan->device, options};
+        lazy.Flush();
+        REQUIRE(lazy.Stats().loaded == 0);
+        REQUIRE(lazy.Stats().gpl_shader_sets_warmed == 0);
+    }
+}
+
+TEST_CASE("GPL: programs are lowered when created; nothing happens with the switch off", "[nvn]") {
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    auto program = std::make_shared<std::array<TestProgram, 2>>(
+        std::array<TestProgram, 2>{MakeAddProgram(0, 14), MakeTexturedFragment()});
+    std::array<StageProgram, Vulkan::Nvn::STAGE_COUNT> stages{};
+    stages[0] = (*program)[0].View();
+    stages[1] = (*program)[1].View();
+    {
+        PipelineCache cache{*vulkan->device, GplOptions()};
+        cache.PrepareProgram(stages, program);
+        cache.Flush();
+        REQUIRE(cache.Stats().programs_prepared == 2);
+    }
+    {
+        PipelineCacheOptions options = GplOptions();
+        options.graphics_pipeline_library = false;
+        PipelineCache cache{*vulkan->device, options};
+        REQUIRE_FALSE(cache.UsesGraphicsPipelineLibrary());
+        cache.PrepareProgram(stages, program);
+        cache.Flush();
+        REQUIRE(cache.Stats().programs_prepared == 0);
+        // The default path: compiled whole, the draw skipped until then (asynchronous setting).
+        FreezableOracle oracle;
+        bool not_ready = false;
+        REQUIRE(cache.GetGraphics(MakeGraphicsRequest((*program)[0], (*program)[1], &oracle),
+                                  &not_ready) == nullptr);
+        REQUIRE(not_ready);
+        cache.Flush();
+        const auto pipeline =
+            cache.GetGraphics(MakeGraphicsRequest((*program)[0], (*program)[1], &oracle));
+        REQUIRE(pipeline != nullptr);
+        REQUIRE_FALSE(pipeline->fast_linked);
+        REQUIRE_FALSE(pipeline->dynamic_fixed);
+        REQUIRE(pipeline->Handle() == *pipeline->pipeline);
+        REQUIRE(cache.Stats().gpl_fast_links == 0);
+    }
+}
+
+TEST_CASE("GPL: the emulated GPU path ignores nvn_pipeline_library", "[nvn]") {
+    // The extension costs memory (VK_EXT_graphics_pipeline_library, see vulkan_device.cpp) and
+    // only the NVN HLE uses it for this setting: on the emulated GPU the device leaves it off.
+    bool hle_has_it = false;
+    {
+        const auto hle = MakeHeadlessVulkanWithGpl(Settings::GraphicsPath::Hle);
+        hle_has_it = hle && hle->device->IsExtGraphicsPipelineLibrarySupported();
+    }
+    if (!hle_has_it) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    const auto emulated = MakeHeadlessVulkanWithGpl(Settings::GraphicsPath::Emulated);
+    REQUIRE(emulated);
+    REQUIRE_FALSE(emulated->device->IsExtGraphicsPipelineLibrarySupported());
+}
+
+TEST_CASE("GPL: background optimization waits for gpl_optimize_after_presents", "[nvn]") {
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    PipelineCacheOptions options = GplOptions();
+    options.gpl_optimize_after_presents = 3;
+    PipelineCache cache{*vulkan->device, options};
+    const TestProgram vertex = MakeAddProgram(0, 15);
+    const TestProgram fragment = MakeTexturedFragment();
+    FreezableOracle oracle;
+    const GraphicsRequest request = MakeGraphicsRequest(vertex, fragment, &oracle);
+
+    bool not_ready = false;
+    REQUIRE(cache.GetGraphics(request, &not_ready) == nullptr);
+    REQUIRE(not_ready);
+    cache.Flush();
+
+    // Present 1 (sync/hit counts as 1 present) -> not optimized yet.
+    const auto pipeline = cache.GetGraphics(request, &not_ready);
+    REQUIRE(pipeline != nullptr);
+    REQUIRE(pipeline->fast_linked);
+    cache.Flush();
+    REQUIRE(cache.Stats().gpl_optimized == 0);
+    REQUIRE(pipeline->optimized_handle.load() == VK_NULL_HANDLE);
+
+    // Same present repeated use -> still present 1.
+    REQUIRE(cache.GetGraphics(request, &not_ready) == pipeline);
+    cache.Flush();
+    REQUIRE(cache.Stats().gpl_optimized == 0);
+
+    // Present 2 -> still deferred.
+    cache.OnPresent();
+    REQUIRE(cache.GetGraphics(request, &not_ready) == pipeline);
+    cache.Flush();
+    REQUIRE(cache.Stats().gpl_optimized == 0);
+
+    // Present 3 -> queues background optimization.
+    cache.OnPresent();
+    REQUIRE(cache.GetGraphics(request, &not_ready) == pipeline);
+    cache.Flush();
+    REQUIRE(cache.Stats().gpl_optimized == 1);
+    REQUIRE(pipeline->optimized_handle.load() != VK_NULL_HANDLE);
+    REQUIRE(pipeline->Handle() == *pipeline->optimized);
+}
+
+TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share one pipeline",
+          "[nvn]") {
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto& dev = *vulkan->device;
+    if (!dev.IsExtVertexInputDynamicStateSupported()) {
+        SKIP("no VK_EXT_vertex_input_dynamic_state");
+    }
+
+    // Vertex shader that reads Generic0 (address 0x80) only and stores Position (address 0x70).
+    constexpr u32 Sched = 0x000fe200;
+    const std::array<u32, 12> vert_words{
+        0xff047321U, (0x80U << 8) | 0xffU, (3U << 10),         Sched, // ALD R4..7, a[0x80], RZ
+        0xff007322U, (0x70U << 8) | 4U,    (3U << 10) | 0xffU, Sched, // AST a[0x70], R4..7, RZ
+        EXIT_INSTRUCTION[0], EXIT_INSTRUCTION[1], EXIT_INSTRUCTION[2], EXIT_INSTRUCTION[3],
+    };
+    const TestProgram vertex = MakeTestProgram(0, vert_words);
+    const TestProgram fragment = MakeTexturedFragment();
+
+    constexpr u32 F_RGBA8 = 0x25;
+    constexpr u32 F_RGBA8UI = 0x27;
+
+    TempDirectory directory;
+    PipelineCacheOptions options = GplOptions();
+    options.directory = directory.path;
+    options.translation_epoch = "dedup-dynamic-state-test";
+    options.dedup_dynamic_state = true;
+    options.async_compile = false;
+
+    FreezableOracle oracle;
+    GraphicsRequest base = MakeGraphicsRequest(vertex, fragment, &oracle);
+    base.state.polygon = VC::PolygonState::Defaults();
+    base.state.color = VC::ColorState::Defaults();
+    base.state.channel_mask = 0xFFFF'FFFFu;
+    base.state.depth_stencil = VC::DepthStencilState::Defaults();
+    base.state.blend.fill(VC::BlendState::Defaults());
+    base.state.multisample.fill(0);
+    base.state.attributes[0] = F_RGBA8;
+    base.targets.depth = VK_FORMAT_D32_SFLOAT;
+
+    {
+        PipelineCache cold{*vulkan->device, options};
+        cold.Flush();
+
+        const auto first = cold.GetGraphics(base);
+        REQUIRE(first != nullptr);
+        REQUIRE(cold.Stats().compiled_at_runtime == 1);
+
+        // Vary unread vertex attribute slot 1 -> same pipeline!
+        GraphicsRequest unread_attr = base;
+        unread_attr.state.attributes[1] = F_RGBA8UI;
+        REQUIRE(cold.GetGraphics(unread_attr) == first);
+
+        if (dev.IsExtExtendedDynamicStateSupported() && dev.IsExtExtendedDynamicState2Supported()) {
+            GraphicsRequest ds_var = base;
+            ds_var.state.polygon = VC::PolygonState::WithCullFace(ds_var.state.polygon, 2);
+            ds_var.state.polygon = VC::PolygonState::WithFrontFace(ds_var.state.polygon, 0);
+            ds_var.state.depth_stencil =
+                VC::DepthStencilState::WithDepthTestEnable(ds_var.state.depth_stencil, 1);
+            ds_var.state.depth_stencil =
+                VC::DepthStencilState::WithDepthWriteEnable(ds_var.state.depth_stencil, 1);
+            ds_var.state.depth_stencil =
+                VC::DepthStencilState::WithDepthFunc(ds_var.state.depth_stencil, 4);
+            REQUIRE(cold.GetGraphics(ds_var) == first);
+        }
+        if (dev.SupportsDynamicState3PolygonMode()) {
+            GraphicsRequest poly_var = base;
+            poly_var.state.polygon = VC::PolygonState::WithPolygonMode(poly_var.state.polygon, 1);
+            REQUIRE(cold.GetGraphics(poly_var) == first);
+        }
+        if (dev.SupportsDynamicState3DepthClampEnable()) {
+            GraphicsRequest clamp_var = base;
+            clamp_var.state.depth_clamp = 1;
+            REQUIRE(cold.GetGraphics(clamp_var) == first);
+        }
+        if (dev.SupportsDynamicState3ProvokingVertexMode() &&
+            dev.SupportsProvokingVertexLastMode()) {
+            GraphicsRequest prov_var = base;
+            prov_var.state.provoking_first = 1;
+            REQUIRE(cold.GetGraphics(prov_var) == first);
+        }
+        if (dev.SupportsDynamicState3AlphaToCoverageEnable()) {
+            GraphicsRequest a2c_var = base;
+            a2c_var.state.multisample[VC::MultisampleState::OFFSET_ALPHA_TO_COVERAGE] = 1;
+            a2c_var.state.multisample[VC::MultisampleState::OFFSET_ALPHA_TO_COVERAGE_DITHER] = 1;
+            REQUIRE(cold.GetGraphics(a2c_var) == first);
+        }
+        if (dev.IsExtExtendedDynamicState3BlendingSupported() &&
+            dev.SupportsDynamicState3LogicOpEnable() &&
+            dev.IsExtExtendedDynamicState2ExtrasSupported()) {
+            GraphicsRequest blend_var = base;
+            blend_var.state.color = VC::ColorState::WithBlendEnabled(blend_var.state.color, 0, true);
+            blend_var.state.color = VC::ColorState::WithLogicOp(blend_var.state.color, 6);
+            blend_var.state.channel_mask = VC::ChannelMaskState::WithChannels(0, 0, 0x5);
+            blend_var.state.blend[0] =
+                VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 5);
+            REQUIRE(cold.GetGraphics(blend_var) == first);
+        }
+        REQUIRE(cold.Stats().compiled_at_runtime == 1);
+
+        // Real shader differences MUST still allocate distinct pipelines:
+        // 1) Read vertex attribute slot 0 type class changed (Float -> UInt)
+        GraphicsRequest read_attr = base;
+        read_attr.state.attributes[0] = F_RGBA8UI;
+        const auto p_attr = cold.GetGraphics(read_attr);
+        REQUIRE(p_attr != nullptr);
+        REQUIRE(p_attr != first);
+
+        // 2) Alpha test function changed (ALWAYS -> GREATER)
+        GraphicsRequest alpha_test = base;
+        alpha_test.state.color = VC::ColorState::WithAlphaFunc(alpha_test.state.color, 5);
+        alpha_test.state.alpha_ref_bits = 0x3F000000u;
+        const auto p_alpha = cold.GetGraphics(alpha_test);
+        REQUIRE(p_alpha != nullptr);
+        REQUIRE(p_alpha != first);
+
+        // 3) Dual-source blend state changed (Src1)
+        GraphicsRequest dual_src = base;
+        dual_src.state.color = VC::ColorState::WithBlendEnabled(dual_src.state.color, 0, true);
+        dual_src.state.blend[0] =
+            VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 0x10);
+        const auto p_dual = cold.GetGraphics(dual_src);
+        REQUIRE(p_dual != nullptr);
+        REQUIRE(p_dual != first);
+        REQUIRE(cold.Stats().compiled_at_runtime == 4);
+
+        cold.Flush();
+    }
+
+    // Warm reload: all 4 pipelines preload and hit with 0 runtime compiles.
+    {
+        PipelineCache warm{*vulkan->device, options};
+        warm.Flush();
+        REQUIRE(warm.Stats().loaded == 4);
+
+        const auto w_first = warm.GetGraphics(base);
+        REQUIRE(w_first != nullptr);
+        if (dev.IsExtExtendedDynamicState3BlendingSupported() &&
+            dev.SupportsDynamicState3LogicOpEnable() &&
+            dev.IsExtExtendedDynamicState2ExtrasSupported()) {
+            GraphicsRequest blend_var = base;
+            blend_var.state.color = VC::ColorState::WithBlendEnabled(blend_var.state.color, 0, true);
+            blend_var.state.blend[0] =
+                VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 5);
+            REQUIRE(warm.GetGraphics(blend_var) == w_first);
+        }
+        GraphicsRequest dual_src = base;
+        dual_src.state.color = VC::ColorState::WithBlendEnabled(dual_src.state.color, 0, true);
+        dual_src.state.blend[0] =
+            VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 0x10);
+        const auto w_dual = warm.GetGraphics(dual_src);
+        REQUIRE(w_dual != nullptr);
+        REQUIRE(w_dual != w_first);
+        REQUIRE(warm.Stats().compiled_at_runtime == 0);
     }
 }
 
@@ -4800,9 +4287,8 @@ TEST_CASE("Mandatory graphics waits only for its matching saved texture variant"
     CHECK(warm.GetGraphics(live) == live_pipeline);
 }
 
-TEST_CASE("Observed recipe tail exposes only the active build to demand",
-          "[nvn][portable-discovery][observed-recipe-tail]") {
-    using namespace std::chrono_literals;
+TEST_CASE("Portable NVN discovery rederives exact pipelines after translation cache invalidation",
+          "[nvn][portable-discovery]") {
     namespace Discovery = Vulkan::Nvn::Discovery;
     const auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -4811,1410 +4297,58 @@ TEST_CASE("Observed recipe tail exposes only the active build to demand",
     TempDirectory directory;
     PipelineCacheOptions options;
     options.directory = directory.path;
-    options.title_id = Settings::MarioKartWorldProgramId;
-    options.game_build_id = {0x29, 0xa1};
+    options.title_id = 0x1234;
+    options.game_build_id = {1, 2, 3};
+    options.record_portable_discovery = true;
     options.read_portable_discovery = true;
-    options.automatic_course = true;
-    options.async_compile = true;
-    options.course_manifest_budget = 0ms;
+    options.translation_epoch = "observation-epoch";
     options.driver_cache_file = false;
-    options.translation_epoch = "observed-tail-test";
 
-    const auto vertex = MakeAddProgram(0, 2000);
+    const auto vertex = MakeAddProgram(0, 13);
     const auto fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    oracle.answer.type = Shader::TextureType::Color2D;
-    auto request = MakeGraphicsRequest(vertex, fragment, &oracle);
+    const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 14);
+    UnfreezableOracle oracle;
+    auto graphics = MakeGraphicsRequest(vertex, fragment, &oracle);
     Vulkan::Nvn::GuestRenderPassKey guest_targets;
     guest_targets.color[0] = 0x25; // NVN_FORMAT_RGBA8
-    const auto format = Vulkan::Nvn::ResolveHostFormat(*vulkan->device, guest_targets.color[0]);
-    REQUIRE((format && format->attachable));
-    request.targets.color[0] = static_cast<s32>(format->format);
-    request.guest_targets = &guest_targets;
-    auto old_options = options;
-    old_options.translation_epoch = "old-observed-tail-test";
-    old_options.automatic_course = false;
-    old_options.read_portable_discovery = false;
-    old_options.record_portable_discovery = true;
-    const auto old_file = CreateCacheFile(*vulkan->device, old_options);
+    const auto target = Vulkan::Nvn::ResolveHostFormat(*vulkan->device, guest_targets.color[0]);
+    REQUIRE((target && target->attachable));
+    graphics.targets.color[0] = static_cast<s32>(target->format);
+    graphics.guest_targets = &guest_targets;
+    const auto dispatch = MakeComputeRequest(compute, &oracle);
     {
-        PipelineCache old{*vulkan->device, old_options};
-        old.Flush();
-        REQUIRE(old.GetGraphics(request));
-        old.Flush();
+        PipelineCache train{*vulkan->device, options};
+        train.Flush();
+        REQUIRE(train.RecordsPortableDiscovery());
+        REQUIRE(train.GetGraphics(graphics));
+        REQUIRE(train.GetCompute(dispatch));
+        train.Flush();
+        REQUIRE(train.Stats().compiled_at_runtime == 2);
     }
-    const auto old_size = std::filesystem::file_size(old_file);
-    const auto path = directory.path / Discovery::FileName(options.title_id, options.game_build_id);
-    std::vector<Discovery::Inputs> recorded;
-    REQUIRE(Discovery::Load(path, options.title_id, options.game_build_id, recorded).records == 1);
-    REQUIRE_FALSE(recorded.front().queries.empty());
-
-    std::vector<Discovery::Inputs> observations;
-    for (u32 i = 0; i < 128; ++i) {
-        const auto program = MakeAddProgram(5, 1000 + i);
-        Discovery::Inputs input;
-        input.programs[5] = {program.hash, program.control, program.code};
-        observations.push_back(std::move(input));
-    }
-    observations.push_back(std::move(recorded.front()));
-    const auto compute = MakeAddProgram(5, 9999);
-    Discovery::Inputs later_compute;
-    later_compute.programs[5] = {compute.hash, compute.control, compute.code};
-    observations.push_back(std::move(later_compute));
-    REQUIRE(Discovery::Save(path, options.title_id, options.game_build_id, observations));
-
-    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
-    RecipePreloadProbe probe{dispatch};
-    std::promise<void> release;
-    probe.first_graphics_gate = release.get_future().share();
-    auto active = probe.first_graphics_started.get_future();
-    PipelineCache warm{*vulkan->device, options};
-    bool released = false;
-    SCOPE_EXIT {
-        if (!released) {
-            release.set_value();
-        }
-    };
-    REQUIRE(active.wait_for(4s) == std::future_status::ready);
-    CHECK(warm.Stats().loaded == 0);
-    CHECK(probe.graphics_started == 1);
-    CHECK(probe.compute_ready == 0);
-    // This recipe is later in the background pass. A mandatory lookup can build it now.
-    const auto required_compute = warm.GetCompute(MakeComputeRequest(compute, nullptr));
-    REQUIRE(required_compute);
-    CHECK(probe.compute_ready == 1);
-    CHECK(warm.Stats().compiled_at_runtime == 1);
-
-    oracle.answer.type = Shader::TextureType::ColorArray2D;
-    bool not_ready = true;
-    const auto retranslated = warm.GetGraphics(request, &not_ready);
-    REQUIRE(retranslated);
-    CHECK_FALSE(not_ready);
-    CHECK(probe.graphics_started == 2);
-    CHECK(warm.Stats().compiled_at_runtime == 2);
-    oracle.answer.type = Shader::TextureType::Color2D;
-    auto joined = std::async(std::launch::async, [&] { return warm.GetGraphics(request); });
-    CHECK(joined.wait_for(20ms) == std::future_status::timeout);
-    release.set_value();
-    released = true;
-    const auto observed_graphics = joined.get();
-    REQUIRE(observed_graphics);
-    warm.Flush();
-    CHECK(observed_graphics != retranslated);
-    CHECK(probe.graphics_started == 2);
-    CHECK(warm.GetCompute(MakeComputeRequest(compute, nullptr)) == required_compute);
-    CHECK(warm.Stats().loaded >= 1);
-    CHECK(warm.Stats().compiled_at_runtime == 2);
-    CHECK(std::filesystem::file_size(old_file) == old_size);
-}
-
-TEST_CASE("Table-only graphics lookahead does not block a different live variant",
-          "[nvn][pipeline-lookahead]") {
-    using namespace std::chrono_literals;
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.prepare_graphics_batches = true;
-    options.driver_cache_file = false;
-    const auto vertex = MakeAddProgram(0, 2000);
-    const auto fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    oracle.answer.type = Shader::TextureType::Color2D;
-    auto request = MakeGraphicsRequest(vertex, fragment, &oracle);
-    request.state = TrianglesState();
-
-    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
-    RecipePreloadProbe probe{dispatch};
-    std::promise<void> release;
-    probe.first_graphics_gate = release.get_future().share();
-    auto compiling = probe.first_graphics_started.get_future();
-    PipelineCache cache{*vulkan->device, options};
-    bool released = false;
-    SCOPE_EXIT {
-        if (!released) {
-            release.set_value();
-        }
-    };
-    cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + 1s, true);
-    REQUIRE(compiling.wait_for(2s) == std::future_status::ready);
-    oracle.answer.type = Shader::TextureType::ColorArray2D;
-    auto actual = std::async(std::launch::async, [&] { return cache.GetGraphics(request); });
-    const auto before_release = actual.wait_for(2s);
-    release.set_value();
-    released = true;
-    const auto live = actual.get();
-    REQUIRE(live);
-    CHECK(before_release == std::future_status::ready);
-    CHECK(cache.GetGraphics(request) == live);
-    cache.Flush();
-    CHECK(probe.graphics_started == 2);
-}
-
-TEST_CASE("Course manifest publishes only admitted exact variants", "[nvn][nvn-course]") {
-    using namespace std::chrono_literals;
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    TempDirectory directory;
-    PipelineCacheOptions options;
-    options.directory = directory.path;
-    options.title_id = Settings::MarioKartWorldProgramId;
-    options.driver_cache_file = false;
-    const auto file = CreateCacheFile(*vulkan->device, options);
-    const auto header_size = std::filesystem::file_size(file);
-
-    const auto vertex = MakeAddProgram(0, 370);
-    const auto fragment = MakeTexturedFragment();
-    const auto compute = MakeAddProgram(5, 370);
-    FreezableOracle oracle;
-    oracle.answer.type = Shader::TextureType::Color2D;
-    const auto graphics_request = MakeGraphicsRequest(vertex, fragment, &oracle);
-    const auto compute_request = MakeComputeRequest(compute, nullptr);
+    const auto path = options.directory / Discovery::FileName(options.title_id, options.game_build_id);
+    std::vector<Discovery::Inputs> loaded;
+    REQUIRE(Discovery::Load(path, options.title_id, options.game_build_id, loaded).records == 2);
+    REQUIRE_FALSE(loaded[0].queries.empty());
+    const auto size = std::filesystem::file_size(path);
+    options.translation_epoch = "upgrade-epoch";
+    options.record_portable_discovery = false;
     {
-        PipelineCache training{*vulkan->device, options};
-        const auto plain = training.GetGraphics(graphics_request);
-        REQUIRE(plain);
-        oracle.answer.type = Shader::TextureType::ColorArray2D;
-        const auto array = training.GetGraphics(graphics_request);
-        REQUIRE(array);
-        REQUIRE(plain != array);
-        REQUIRE(training.GetCompute(compute_request));
-        training.Flush();
-    }
-    oracle.answer.type = Shader::TextureType::Color2D;
-
-    // Extract frame identities from this fixture's training cache, in append order.
-    std::ifstream input(file, std::ios::binary);
-    input.seekg(static_cast<std::streamoff>(header_size));
-    std::vector<u8> bytes(static_cast<size_t>(std::filesystem::file_size(file) - header_size));
-    REQUIRE(input.read(reinterpret_cast<char*>(bytes.data()),
-                       static_cast<std::streamsize>(bytes.size())));
-    const auto u32_at = [&bytes](size_t pos) {
-        return static_cast<u32>(bytes[pos]) | static_cast<u32>(bytes[pos + 1]) << 8 |
-               static_cast<u32>(bytes[pos + 2]) << 16 | static_cast<u32>(bytes[pos + 3]) << 24;
-    };
-    std::vector<std::string> graphics_ids, compute_ids;
-    for (size_t pos = 0; pos < bytes.size();) {
-        REQUIRE(bytes.size() - pos >= Disk::FRAME_BYTES);
-        REQUIRE(u32_at(pos) == Disk::RECORD_TAG);
-        const auto type = static_cast<Disk::RecordType>(u32_at(pos + 4));
-        const size_t frame_size = Disk::FRAME_BYTES + u32_at(pos + 8);
-        REQUIRE(frame_size <= bytes.size() - pos);
-        const auto hash = Common::CityHash128(reinterpret_cast<const char*>(bytes.data() + pos),
-                                              frame_size);
-        if (type == Disk::RecordType::GraphicsPipeline) {
-            graphics_ids.push_back(fmt::format("{:016x}{:016x}", hash[0], hash[1]));
-        } else if (type == Disk::RecordType::ComputePipeline) {
-            compute_ids.push_back(fmt::format("{:016x}{:016x}", hash[0], hash[1]));
-        }
-        pos += frame_size;
-    }
-    REQUIRE(graphics_ids.size() == 2);
-    REQUIRE(compute_ids.size() == 1);
-
-    options.course_manifest = directory.path / "course.txt";
-    {
-        std::ofstream manifest(options.course_manifest);
-        manifest << fmt::format("NVNCOURSE 1 {:016x} {} test-course 2\n"
-                                "optional effect graphics {}\n"
-                                "required race-start compute {}\n"
-                                "required course graphics {}\n",
-                                options.title_id, std::string(64, '0'), graphics_ids[1],
-                                compute_ids[0], graphics_ids[0]);
-    }
-    SECTION("required entries win over an earlier optional texture variant") {
-        PipelineCache warm{*vulkan->device, options};
-        REQUIRE(warm.WaitForInitialPipelines(2s));
-        const auto ready = warm.FindReadyGraphics(graphics_request);
-        REQUIRE(ready);
-        REQUIRE(ready->Handle() != VK_NULL_HANDLE);
-        const auto compute_ready = warm.GetCompute(compute_request);
-        REQUIRE(compute_ready);
-        REQUIRE(compute_ready->pipeline);
-        CHECK(warm.Stats().loaded == 2);
-        CHECK(warm.Stats().compiled_at_runtime == 0);
-        oracle.answer.type = Shader::TextureType::ColorArray2D;
-        REQUIRE_FALSE(warm.FindReadyGraphics(graphics_request));
-        REQUIRE(warm.GetGraphics(graphics_request));
-        CHECK(warm.Stats().compiled_at_runtime == 1);
-    }
-    SECTION("an expired gate preserves the exact demand path") {
-        options.course_manifest_budget = 0ms;
-        PipelineCache warm{*vulkan->device, options};
-        REQUIRE_FALSE(warm.FindReadyGraphics(graphics_request));
-        REQUIRE(warm.GetGraphics(graphics_request));
-        REQUIRE(warm.GetCompute(compute_request));
-        warm.Flush();
-        CHECK(warm.Stats().loaded == 0);
-        CHECK(warm.Stats().compiled_at_runtime == 2);
-        CHECK(warm.Stats().preload_waits == 0);
-    }
-    SECTION("a Vulkan call crossing the deadline cannot publish a late variant") {
-        auto& dispatch =
-            const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
-        RecipePreloadProbe probe{dispatch};
-        std::promise<void> release;
-        probe.first_graphics_gate = release.get_future().share();
-        auto started = probe.first_graphics_started.get_future();
-        options.course_manifest_budget = 1s;
-        PipelineCache warm{*vulkan->device, options};
-        {
-            SCOPE_EXIT { release.set_value(); };
-            REQUIRE(started.wait_for(2s) == std::future_status::ready);
-            const auto start = std::chrono::steady_clock::now();
-            (void)warm.WaitForInitialPipelines(3s);
-            CHECK(std::chrono::steady_clock::now() - start < 2s);
-            CHECK_FALSE(warm.FindReadyGraphics(graphics_request));
-        }
-        warm.Flush();
-        REQUIRE_FALSE(warm.FindReadyGraphics(graphics_request));
-        REQUIRE(warm.GetGraphics(graphics_request));
-        CHECK(warm.Stats().compiled_at_runtime == 1);
-        CHECK(warm.Stats().preload_waits == 0);
-    }
-}
-
-TEST_CASE("MKW saved recipes preload headlessly using the production cache key",
-          "[.][nvn-mkw-recipe-preload]") {
-    const char* recipe_file = std::getenv("NVN_MKW_TEST_RECIPE_FILE");
-    if (!recipe_file) {
-        SKIP("set NVN_MKW_TEST_RECIPE_FILE to a saved Mario Kart World recipe cache");
-    }
-    const char* recipe_count = std::getenv("NVN_MKW_TEST_RECIPE_COUNT");
-    REQUIRE(recipe_count);
-    const auto expected = std::stoull(recipe_count);
-    REQUIRE(expected > 0);
-
-    const auto previous_title = Settings::GetCurrentProgramID();
-    Settings::SetCurrentProgramID(Settings::MarioKartWorldProgramId);
-    SCOPE_EXIT {
-        Settings::SetCurrentProgramID(previous_title);
-    };
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
-    REQUIRE(vulkan);
-    REQUIRE(vulkan->device->IsExtGraphicsPipelineLibrarySupported());
-    TempDirectory directory;
-    const std::filesystem::path saved{recipe_file};
-    REQUIRE(std::filesystem::copy_file(saved, directory.path / saved.filename()));
-    auto options = GplOptions();
-    options.directory = directory.path;
-    const bool original_order = std::getenv("NVN_MKW_TEST_RECIPE_LEGACY_ORDER") != nullptr;
-    options.title_id = original_order ? 0 : Settings::MarioKartWorldProgramId;
-    options.driver_cache_file = false;
-    options.dedup_dynamic_state = true;
-    options.raw_miss_reporting = true;
-    options.sync_diet = true;
-    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
-    RecipePreloadProbe probe{dispatch};
-    PipelineCache cache{*vulkan->device, options};
-    cache.Flush();
-    const auto stats = cache.Stats();
-    std::printf("mkw_recipe_preload,%llu,%lld,%lld,%lld,%lld,%u,%u,%s\n",
-                static_cast<unsigned long long>(stats.loaded), probe.ElapsedUs() / 1000,
-                probe.first_graphics_us.load(), probe.first_compute_us.load(),
-                probe.last_compute_us.load(), probe.graphics_ready.load(), probe.compute_ready.load(),
-                original_order ? "original" : "interleaved");
-    CHECK(stats.loaded == expected);
-    CHECK(stats.compiled_at_runtime == 0);
-    CHECK(stats.disk_rejected == 0);
-}
-
-TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
-    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
-        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
-    }
-    TempDirectory directory;
-    PipelineCacheOptions options = GplOptions();
-    options.directory = directory.path;
-    options.translation_epoch = "gpl-warm-epoch";
-    const TestProgram vertex = MakeAddProgram(0, 31);
-    const TestProgram fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    GraphicsRequest request = MakeGraphicsRequest(vertex, fragment, &oracle);
-    request.state.polygon = VC::PolygonState::Defaults();
-    request.state.color = VC::ColorState::Defaults();
-    request.state.channel_mask = 0xFFFF'FFFFu;
-    request.state.depth_stencil = VC::DepthStencilState::Defaults();
-    request.state.blend.fill(VC::BlendState::Defaults());
-    request.targets.depth = VK_FORMAT_D32_SFLOAT;
-    // Three pipelines of one shader set (they differ in the blend function only) are cached.
-    constexpr u32 FIRST_FUNC = 3;
-    constexpr u32 RECORDS = 3;
-    {
-        PipelineCache cold{*vulkan->device, options};
-        cold.Flush();
-        for (u32 i = 0; i < RECORDS; ++i) {
-            GraphicsRequest blended = request;
-            blended.state.color = VC::ColorState::WithBlendEnabled(request.state.color, 0, true);
-            blended.state.blend[0] =
-                VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), FIRST_FUNC + i);
-            REQUIRE(cold.GetGraphics(blended) != nullptr);
-        }
-        cold.Flush();
+        PipelineCache rebuilt{*vulkan->device, options};
+        rebuilt.Flush();
+        REQUIRE(rebuilt.Stats().loaded == 2);
+        REQUIRE(rebuilt.GetGraphics(graphics));
+        REQUIRE(rebuilt.GetCompute(dispatch));
+        REQUIRE(rebuilt.Stats().compiled_at_runtime == 0);
+        REQUIRE(std::filesystem::file_size(path) == size);
     }
 
-    SECTION("one shader set is warmed; the first run-time pipeline of it links cached parts") {
-        PipelineCache warm{*vulkan->device, options};
-        warm.Flush(); // the preload and the part warm-up finished
-        auto stats = warm.Stats();
-        REQUIRE(stats.loaded == RECORDS);
-        REQUIRE(stats.gpl_shader_sets_warmed == 1); // one record per set, not per pipeline
-        // Warm-up reaches the driver for every part and creates no executable link.
-        REQUIRE(stats.gpl_parts_compiled == 4);
-        REQUIRE(stats.gpl_executables_linked == 0);
-        REQUIRE(stats.compiled_at_runtime == 0);
-        REQUIRE(stats.gpl_fast_links == 0);
-        REQUIRE(stats.gpl_cached_links == 0);
-        REQUIRE(stats.gpl_whole == 0);
-
-        // A new key of the set (another cull and depth state: dynamic, so not in the parts):
-        // the translation is the warmed set's and, when the state is dynamic, every part was
-        // compiled by the warm-up.
-        GraphicsRequest culled = request;
-        culled.state.color = VC::ColorState::WithBlendEnabled(request.state.color, 0, true);
-        // The warm-up takes the newest record of the set (the last one the cold run cached): the
-        // blend function of the fragment output part is that record's.
-        culled.state.blend[0] =
-            VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), FIRST_FUNC + RECORDS - 1);
-        culled.state.polygon = VC::PolygonState::WithCullFace(request.state.polygon,
-                                                              VC::STATE_FACE_BACK);
-        culled.state.depth_stencil =
-            VC::DepthStencilState::WithDepthTestEnable(request.state.depth_stencil, 1);
-        const auto pipeline = warm.GetGraphics(culled);
-        REQUIRE(pipeline != nullptr);
-        REQUIRE(pipeline->fast_linked);
-        stats = warm.Stats();
-        REQUIRE(stats.gpl_translations_reused == 1);
-        REQUIRE(stats.gpl_executables_linked == 1);
-        if (pipeline->dynamic_fixed) {
-            REQUIRE(stats.gpl_cached_links == 1);
-            REQUIRE(stats.gpl_parts_compiled == 4);
-        }
-    }
-    SECTION("pipeline library off: the preload warms nothing") {
-        options.graphics_pipeline_library = false;
-        PipelineCache plain{*vulkan->device, options};
-        plain.Flush();
-        REQUIRE_FALSE(plain.UsesGraphicsPipelineLibrary());
-        REQUIRE(plain.Stats().loaded == RECORDS);
-        REQUIRE(plain.Stats().gpl_shader_sets_warmed == 0);
-    }
-    SECTION("without the preload nothing is warmed") {
-        options.preload = false;
-        PipelineCache lazy{*vulkan->device, options};
-        lazy.Flush();
-        REQUIRE(lazy.Stats().loaded == 0);
-        REQUIRE(lazy.Stats().gpl_shader_sets_warmed == 0);
-    }
-}
-
-TEST_CASE("NVN registered graphics programs prepare bounded stage analyses",
-          "[nvn][program-preparation]") {
-    namespace Nvn = Vulkan::Nvn;
-    if (const char* disabled = std::getenv("EDEN_NX2_NVN_PREPARE_GRAPHICS_PROGRAMS");
-        disabled && std::string_view{disabled} == "0") {
-        SKIP("registration-time graphics program preparation is disabled");
-    }
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    std::mutex submit_mutex;
-    Nvn::Context::Impl context{*vulkan->device, submit_mutex, nullptr, {}};
-    const auto register_program = [&](u64 serial, const TestProgram& vertex,
-                                      const TestProgram& fragment, bool oversized = false) {
-        VC::ProgramDesc desc{.serial = serial, .stage_mask = 3};
-        desc.control[0] = vertex.control;
-        desc.control[1] = fragment.control;
-        desc.code[0] = vertex.code;
-        desc.code[1] = fragment.code;
-        if (oversized) {
-            desc.code[0].reserve(8 * 1024 * 1024);
-        }
-        Nvn::Command command = Nvn::CmdCreateProgram{std::move(desc)};
-        context.Dispatch(command);
-    };
-    const auto vertex = MakeAddProgram(0, 14);
-    const auto fragment = MakeTexturedFragment();
-    register_program(1, vertex, fragment);
-    auto& cache = context.draw_resources->Cache();
-
-    SECTION("shared bytes survive finalization and identical stages are prepared once") {
-        std::weak_ptr<const VC::ProgramDesc> owner = context.programs.at(1);
-        Nvn::Command destroy = Nvn::CmdDestroy{1};
-        context.Dispatch(destroy);
-        for (u64 serial = 2; serial <= 16; ++serial) {
-            register_program(serial, vertex, fragment);
-        }
-        cache.Flush();
-        CHECK(owner.expired());
-        CHECK(cache.Stats().programs_prepared == 2);
-        CHECK(cache.Stats().program_preparation_peak <= 2);
-        CHECK(cache.Stats().compiled_at_runtime == 0);
-        FreezableOracle oracle;
-        REQUIRE(cache.GetGraphics(MakeGraphicsRequest(vertex, fragment, &oracle)));
-        CHECK(cache.Stats().program_preparation_hits == 2);
-        CHECK(cache.Stats().prepared_programs_retained == 0);
-    }
-    SECTION("admission and retention limits preserve demand compilation and cache refresh") {
-        cache.Flush();
-        cache.ClearShaders();
-        CHECK(cache.Stats().lowered_programs == 0);
-        register_program(2, vertex, fragment, true);
-        CHECK(cache.Stats().program_preparation_limited == 2);
-        FreezableOracle oracle;
-        REQUIRE(cache.GetGraphics(MakeGraphicsRequest(vertex, fragment, &oracle)));
-        CHECK(cache.Stats().program_preparation_hits == 0);
-        for (u32 i = 1; i <= 144; ++i) {
-            register_program(2 + i, MakeAddProgram(0, 14 + i), fragment);
-            if (i % 16 == 0) {
-                cache.Flush();
-            }
-        }
-        CHECK(cache.Stats().programs_prepared == 146);
-        CHECK(cache.Stats().program_preparation_peak <= 32);
-        CHECK(cache.Stats().prepared_programs_retained == 128);
-        REQUIRE(cache.GetGraphics(MakeGraphicsRequest(MakeAddProgram(0, 158), fragment, &oracle)));
-        CHECK(cache.Stats().program_preparation_hits == 1);
-    }
-}
-
-TEST_CASE("GPL: the emulated GPU path ignores nvn_pipeline_library", "[nvn]") {
-    // The extension costs memory (VK_EXT_graphics_pipeline_library, see vulkan_device.cpp) and
-    // only the NVN HLE uses it for this setting: on the emulated GPU the device leaves it off.
-    bool hle_has_it = false;
-    {
-        const auto hle = MakeHeadlessVulkanWithGpl(Settings::GraphicsPath::Hle);
-        hle_has_it = hle && hle->device->IsExtGraphicsPipelineLibrarySupported();
-    }
-    if (!hle_has_it) {
-        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
-    }
-    const auto emulated = MakeHeadlessVulkanWithGpl(Settings::GraphicsPath::Emulated);
-    REQUIRE(emulated);
-    REQUIRE_FALSE(emulated->device->IsExtGraphicsPipelineLibrarySupported());
-}
-
-TEST_CASE("GPL: background optimization waits for gpl_optimize_after_presents", "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
-    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
-        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
-    }
-    PipelineCacheOptions options = GplOptions();
-    options.gpl_optimize_after_presents = 3;
-    PipelineCache cache{*vulkan->device, options};
-    const TestProgram vertex = MakeAddProgram(0, 15);
-    const TestProgram fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    const GraphicsRequest request = MakeGraphicsRequest(vertex, fragment, &oracle);
-
-    bool not_ready = false;
-    REQUIRE(cache.GetGraphics(request, &not_ready) == nullptr);
-    REQUIRE(not_ready);
-    cache.Flush();
-
-    // Present 1 (sync/hit counts as 1 present) -> not optimized yet.
-    const auto pipeline = cache.GetGraphics(request, &not_ready);
-    REQUIRE(pipeline != nullptr);
-    REQUIRE(pipeline->fast_linked);
-    cache.Flush();
-    REQUIRE(cache.Stats().gpl_optimized == 0);
-    REQUIRE(pipeline->optimized_handle.load() == VK_NULL_HANDLE);
-
-    // Same present repeated use -> still present 1.
-    REQUIRE(cache.GetGraphics(request, &not_ready) == pipeline);
-    cache.Flush();
-    REQUIRE(cache.Stats().gpl_optimized == 0);
-
-    // Present 2 -> still deferred.
-    cache.OnPresent();
-    REQUIRE(cache.GetGraphics(request, &not_ready) == pipeline);
-    cache.Flush();
-    REQUIRE(cache.Stats().gpl_optimized == 0);
-
-    // Present 3 -> queues background optimization.
-    cache.OnPresent();
-    REQUIRE(cache.GetGraphics(request, &not_ready) == pipeline);
-    cache.Flush();
-    REQUIRE(cache.Stats().gpl_optimized == 1);
-    REQUIRE(pipeline->optimized_handle.load() != VK_NULL_HANDLE);
-    REQUIRE(pipeline->Handle() == *pipeline->optimized);
-}
-
-namespace {
-
-struct GplDriverPressure {
-    PFN_vkCreateGraphicsPipelines create;
-    std::mutex driver;
-    std::promise<void> optional_started;
-    std::promise<void> required_arrived;
-    std::future<void> required = required_arrived.get_future();
-    std::atomic<u32> whole_builds{};
-    std::atomic_bool required_signalled{};
-};
-
-GplDriverPressure* gpl_driver_pressure{};
-
-VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsUnderPressure(
-    VkDevice device, VkPipelineCache cache, u32 count, const VkGraphicsPipelineCreateInfo* infos,
-    const VkAllocationCallbacks* allocator, VkPipeline* pipelines) {
-    using namespace std::chrono_literals;
-    auto& pressure = *gpl_driver_pressure;
-    const bool whole = infos[0].stageCount != 0 &&
-                       (infos[0].flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) == 0;
-    if (!whole && pressure.whole_builds.load() != 0 && !pressure.required_signalled.exchange(true)) {
-        pressure.required_arrived.set_value();
-    }
-    std::scoped_lock lock{pressure.driver};
-    if (whole && pressure.whole_builds.fetch_add(1) == 0) {
-        pressure.optional_started.set_value();
-        // Keep the mock driver lock through 65 ms of optional compilation once the required
-        // caller reaches it. Only the lock and duration are injected. Vulkan builds the pipelines.
-        (void)pressure.required.wait_for(2s);
-        std::this_thread::sleep_for(65ms);
-    }
-    return pressure.create(device, cache, count, infos, allocator, pipelines);
-}
-
-} // namespace
-
-TEST_CASE("GPL: MKW NVIDIA avoids optional driver contention on a required draw",
-          "[.][nvn-gpl-driver-contention]") {
-    using Clock = std::chrono::steady_clock;
-    using namespace std::chrono_literals;
-
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
-    if (!vulkan || !vulkan->device->IsNvidia() ||
-        !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
-        SKIP("the MKW pacing policy requires an NVIDIA Vulkan device with GPL");
-    }
-    const char* override = std::getenv("EDEN_NX2_NVN_GPL_OPTIMIZE");
-    if (override && std::string_view{override} == "1") {
-        SKIP("the launch environment explicitly enables live optimization");
-    }
-
-    const TestProgram first_vertex = MakeAddProgram(0, 15);
-    const TestProgram next_vertex = MakeAddProgram(0, 16);
-    const TestProgram fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    const auto first = MakeGraphicsRequest(first_vertex, fragment, &oracle);
-    const auto next = MakeGraphicsRequest(next_vertex, fragment, &oracle);
-
-    for (const bool mkw : {false, true}) {
-        CAPTURE(mkw);
-        auto& dispatch =
-            const_cast<Vulkan::vk::DeviceDispatch&>(vulkan->device->GetDispatchLoader());
-        GplDriverPressure pressure{dispatch.vkCreateGraphicsPipelines};
-        auto optional_started = pressure.optional_started.get_future();
-        gpl_driver_pressure = &pressure;
-        dispatch.vkCreateGraphicsPipelines = CreateGraphicsUnderPressure;
-        SCOPE_EXIT {
-            dispatch.vkCreateGraphicsPipelines = pressure.create;
-            gpl_driver_pressure = nullptr;
-        };
-
-        auto options = GplOptions();
-        options.title_id = mkw ? Settings::MarioKartWorldProgramId : 0;
-        options.gpl_optimize_after_presents = 1;
-        PipelineCache cache{*vulkan->device, options};
-        const auto pipeline = cache.GetGraphics(first);
-        REQUIRE(pipeline);
-        REQUIRE(pipeline->fast_linked);
-        cache.OnPresent();
-        REQUIRE(cache.GetGraphics(first) == pipeline);
-
-        if (!mkw) {
-            REQUIRE(optional_started.wait_for(2s) == std::future_status::ready);
-        }
-        const auto start = Clock::now();
-        const auto required = cache.GetGraphics(next);
-        const auto elapsed = Clock::now() - start;
-        REQUIRE(required);
-        REQUIRE(required->fast_linked);
-        cache.Flush();
-
-        const auto whole_builds = pressure.whole_builds.load();
-        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
-        std::printf("nvn_gpl_driver_contention,%s,%lld,%u\n", mkw ? "mkw" : "control",
-                    static_cast<long long>(us), whole_builds);
-        if (mkw) {
-            CHECK(whole_builds == 0);
-            CHECK(elapsed <= 50ms);
-            CHECK(pipeline->Handle() == *pipeline->pipeline);
-        } else {
-            CHECK(whole_builds > 0);
-            CHECK(elapsed > 50ms);
-        }
-    }
-}
-
-TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share one pipeline",
-          "[nvn]") {
-    const auto vulkan = MakeHeadlessVulkanWithGpl();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    const auto& dev = *vulkan->device;
-    if (!dev.IsExtVertexInputDynamicStateSupported()) {
-        SKIP("no VK_EXT_vertex_input_dynamic_state");
-    }
-
-    // Vertex shader that reads Generic0 (address 0x80) only and stores Position (address 0x70).
-    constexpr u32 Sched = 0x000fe200;
-    const std::array<u32, 12> vert_words{
-        0xff047321U, (0x80U << 8) | 0xffU, (3U << 10),         Sched, // ALD R4..7, a[0x80], RZ
-        0xff007322U, (0x70U << 8) | 4U,    (3U << 10) | 0xffU, Sched, // AST a[0x70], R4..7, RZ
-        EXIT_INSTRUCTION[0], EXIT_INSTRUCTION[1], EXIT_INSTRUCTION[2], EXIT_INSTRUCTION[3],
-    };
-    const TestProgram vertex = MakeTestProgram(0, vert_words);
-    const TestProgram fragment = MakeTexturedFragment();
-
-    constexpr u32 F_RGBA8 = 0x25;
-    constexpr u32 F_RGBA8UI = 0x27;
-
-    TempDirectory directory;
-    PipelineCacheOptions options = GplOptions();
-    options.directory = directory.path;
-    options.translation_epoch = "dedup-dynamic-state-test";
-    options.dedup_dynamic_state = true;
-    options.async_compile = false;
-
-    FreezableOracle oracle;
-    GraphicsRequest base = MakeGraphicsRequest(vertex, fragment, &oracle);
-    base.state.polygon = VC::PolygonState::Defaults();
-    base.state.color = VC::ColorState::Defaults();
-    base.state.channel_mask = 0xFFFF'FFFFu;
-    base.state.depth_stencil = VC::DepthStencilState::Defaults();
-    base.state.blend.fill(VC::BlendState::Defaults());
-    base.state.multisample.fill(0);
-    base.state.attributes[0] = F_RGBA8;
-    base.targets.depth = VK_FORMAT_D32_SFLOAT;
-
-    {
-        PipelineCache cold{*vulkan->device, options};
-        cold.Flush();
-
-        const auto first = cold.GetGraphics(base);
-        REQUIRE(first != nullptr);
-        REQUIRE(cold.Stats().compiled_at_runtime == 1);
-
-        // Vary unread vertex attribute slot 1 -> same pipeline!
-        GraphicsRequest unread_attr = base;
-        unread_attr.state.attributes[1] = F_RGBA8UI;
-        REQUIRE(cold.GetGraphics(unread_attr) == first);
-
-        if (dev.IsExtExtendedDynamicStateSupported() && dev.IsExtExtendedDynamicState2Supported()) {
-            GraphicsRequest ds_var = base;
-            ds_var.state.polygon = VC::PolygonState::WithCullFace(ds_var.state.polygon, 2);
-            ds_var.state.polygon = VC::PolygonState::WithFrontFace(ds_var.state.polygon, 0);
-            ds_var.state.depth_stencil =
-                VC::DepthStencilState::WithDepthTestEnable(ds_var.state.depth_stencil, 1);
-            ds_var.state.depth_stencil =
-                VC::DepthStencilState::WithDepthWriteEnable(ds_var.state.depth_stencil, 1);
-            ds_var.state.depth_stencil =
-                VC::DepthStencilState::WithDepthFunc(ds_var.state.depth_stencil, 4);
-            REQUIRE(cold.GetGraphics(ds_var) == first);
-        }
-        if (dev.SupportsDynamicState3PolygonMode()) {
-            GraphicsRequest poly_var = base;
-            poly_var.state.polygon = VC::PolygonState::WithPolygonMode(poly_var.state.polygon, 1);
-            REQUIRE(cold.GetGraphics(poly_var) == first);
-        }
-        if (dev.SupportsDynamicState3DepthClampEnable()) {
-            GraphicsRequest clamp_var = base;
-            clamp_var.state.depth_clamp = 1;
-            REQUIRE(cold.GetGraphics(clamp_var) == first);
-        }
-        if (dev.SupportsDynamicState3ProvokingVertexMode() &&
-            dev.SupportsProvokingVertexLastMode()) {
-            GraphicsRequest prov_var = base;
-            prov_var.state.provoking_first = 1;
-            REQUIRE(cold.GetGraphics(prov_var) == first);
-        }
-        if (dev.SupportsDynamicState3AlphaToCoverageEnable()) {
-            GraphicsRequest a2c_var = base;
-            a2c_var.state.multisample[VC::MultisampleState::OFFSET_ALPHA_TO_COVERAGE] = 1;
-            a2c_var.state.multisample[VC::MultisampleState::OFFSET_ALPHA_TO_COVERAGE_DITHER] = 1;
-            REQUIRE(cold.GetGraphics(a2c_var) == first);
-        }
-        if (dev.IsExtExtendedDynamicState3BlendingSupported() &&
-            dev.SupportsDynamicState3LogicOpEnable() &&
-            dev.IsExtExtendedDynamicState2ExtrasSupported()) {
-            GraphicsRequest blend_var = base;
-            blend_var.state.color = VC::ColorState::WithBlendEnabled(blend_var.state.color, 0, true);
-            blend_var.state.color = VC::ColorState::WithLogicOp(blend_var.state.color, 6);
-            blend_var.state.channel_mask = VC::ChannelMaskState::WithChannels(0, 0, 0x5);
-            blend_var.state.blend[0] =
-                VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 5);
-            REQUIRE(cold.GetGraphics(blend_var) == first);
-        }
-        REQUIRE(cold.Stats().compiled_at_runtime == 1);
-
-        // Real shader differences MUST still allocate distinct pipelines:
-        // 1) Read vertex attribute slot 0 type class changed (Float -> UInt)
-        GraphicsRequest read_attr = base;
-        read_attr.state.attributes[0] = F_RGBA8UI;
-        const auto p_attr = cold.GetGraphics(read_attr);
-        REQUIRE(p_attr != nullptr);
-        REQUIRE(p_attr != first);
-
-        // 2) Alpha test function changed (ALWAYS -> GREATER)
-        GraphicsRequest alpha_test = base;
-        alpha_test.state.color = VC::ColorState::WithAlphaFunc(alpha_test.state.color, 5);
-        alpha_test.state.alpha_ref_bits = 0x3F000000u;
-        const auto p_alpha = cold.GetGraphics(alpha_test);
-        REQUIRE(p_alpha != nullptr);
-        REQUIRE(p_alpha != first);
-
-        // 3) Dual-source blend state changed (Src1)
-        GraphicsRequest dual_src = base;
-        dual_src.state.color = VC::ColorState::WithBlendEnabled(dual_src.state.color, 0, true);
-        dual_src.state.blend[0] =
-            VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 0x10);
-        const auto p_dual = cold.GetGraphics(dual_src);
-        REQUIRE(p_dual != nullptr);
-        REQUIRE(p_dual != first);
-        REQUIRE(cold.Stats().compiled_at_runtime == 4);
-
-        cold.Flush();
-    }
-
-    // Warm reload: all 4 pipelines preload and hit with 0 runtime compiles.
-    {
-        PipelineCache warm{*vulkan->device, options};
-        warm.Flush();
-        REQUIRE(warm.Stats().loaded == 4);
-
-        const auto w_first = warm.GetGraphics(base);
-        REQUIRE(w_first != nullptr);
-        if (dev.IsExtExtendedDynamicState3BlendingSupported() &&
-            dev.SupportsDynamicState3LogicOpEnable() &&
-            dev.IsExtExtendedDynamicState2ExtrasSupported()) {
-            GraphicsRequest blend_var = base;
-            blend_var.state.color = VC::ColorState::WithBlendEnabled(blend_var.state.color, 0, true);
-            blend_var.state.blend[0] =
-                VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 5);
-            REQUIRE(warm.GetGraphics(blend_var) == w_first);
-        }
-        GraphicsRequest dual_src = base;
-        dual_src.state.color = VC::ColorState::WithBlendEnabled(dual_src.state.color, 0, true);
-        dual_src.state.blend[0] =
-            VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 0x10);
-        const auto w_dual = warm.GetGraphics(dual_src);
-        REQUIRE(w_dual != nullptr);
-        REQUIRE(w_dual != w_first);
-        REQUIRE(warm.Stats().compiled_at_runtime == 0);
-    }
-}
-
-namespace {
-TestProgram MakeBurstVertex(u32 i) {
-    constexpr u32 sched = 0x000fe200;
-    // Load Generic0 into R4..R7, overwrite x with 0.25 + i/8192, then store Position.
-    const auto x = std::bit_cast<u32>(0.25f + static_cast<float>(i) / 8192.0f);
-    const std::array<u32, 16> words{
-        0xff047321U, (0x80U << 8) | 0xffU, (3U << 10),         sched,
-        0x00047802U, x,                     0x00000f00U,         sched,
-        0xff007322U, (0x70U << 8) | 4U,    (3U << 10) | 0xffU, sched,
-        EXIT_INSTRUCTION[0], EXIT_INSTRUCTION[1], EXIT_INSTRUCTION[2], EXIT_INSTRUCTION[3],
-    };
-    return MakeTestProgram(0, words);
-}
-
-} // namespace
-
-TEST_CASE("Branch exact batch keeps a 64-request backlog; incomplete keys are not accepted",
-          "[nvn][nvn-64-check]") {
-    using namespace std::chrono_literals;
-    const bool gpl = GENERATE(false, true);
-    const auto vk = gpl ? MakeHeadlessVulkanWithGpl() : MakeHeadlessVulkan();
-    if (!vk) {
-        SKIP("no compatible Vulkan device");
-    }
-    if (gpl && !vk->device->IsExtGraphicsPipelineLibrarySupported()) {
-        SKIP("no fast graphics pipeline library support");
-    }
-    auto options = AsyncOptions(false);
-    options.driver_cache_file = false;
-    options.graphics_pipeline_library = gpl;
-    options.prepare_graphics_batches = true;
-    auto gate = std::make_shared<FreezableOracle::Gate>();
-    gate->open = false;
-    FreezableOracle oracle;
-    oracle.gate = gate;
-    PipelineCache cache{*vk->device, options};
-    SCOPE_EXIT {
-        { std::lock_guard lock{gate->mutex}; gate->open = true; }
-        gate->cv.notify_all();
-    };
-    REQUIRE(cache.WaitForInitialPipelines(0ms));
-    REQUIRE(cache.UsesGraphicsPipelineLibrary() == gpl);
-    auto fragment = MakeTexturedFragment();
-    std::vector<TestProgram> programs;
-    std::vector<GraphicsRequest> requests;
-    programs.reserve(65);
-    requests.reserve(65);
-    for (u32 i=0;i<65;++i) {
-        programs.push_back(MakeBurstVertex(i));
-        requests.push_back(MakeGraphicsRequest(programs.back(),fragment,&oracle));
-        requests.back().state = TrianglesState();
-    }
-    CHECK_FALSE(cache.FindReadyGraphics(requests[0]));
-    cache.PrepareGraphics(requests, std::chrono::steady_clock::now() + 1s);
-    CHECK(cache.Stats().async_queued == 64);
-    CHECK_FALSE(cache.FindReadyGraphics(requests[0]));
-    CHECK_FALSE(cache.FindReadyGraphics(requests[64]));
-    { std::lock_guard lock{gate->mutex}; gate->open=true; }
-    gate->cv.notify_all();
-    cache.Flush();
-    REQUIRE(cache.Stats().compiled_at_runtime == 64);
-    for (const auto& request : std::span{requests}.first(64)) {
-        const auto exact=cache.FindReadyGraphics(request);
-        REQUIRE(exact);
-        CHECK(exact == cache.GetGraphics(request));
-    }
-    CHECK_FALSE(cache.FindReadyGraphics(requests.back()));
-    REQUIRE(cache.GetGraphics(requests.back()));
-    CHECK(cache.Stats().compiled_at_runtime == 65);
-    oracle.answer.type = Shader::TextureType::ColorCube;
-    CHECK_FALSE(cache.FindReadyGraphics(requests[0]));
-}
-
-TEST_CASE("NVN whole graphics module reuse uses exact bytes and survives bounded eviction",
-          "[nvn][nvn-64-check]") {
-    const auto vk = MakeHeadlessVulkan();
-    if (!vk) {
-        SKIP("no compatible Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.reuse_graphics_modules = true;
-    options.driver_cache_file = false;
-    PipelineCache cache{*vk->device,options};
-    FreezableOracle oracle;
-    const auto fragment = MakeTexturedFragment();
-    const auto first = MakeBurstVertex(0);
-    auto req = MakeGraphicsRequest(first,fragment,&oracle);
-    req.state = TrianglesState();
-    auto keep = cache.GetGraphics(req);
-    REQUIRE(keep);
-    for (u32 i=1; i<=140; ++i) {
-        const auto vertex=MakeBurstVertex(i);
-        auto another=MakeGraphicsRequest(vertex,fragment,&oracle);
-        another.state=TrianglesState();
-        const auto pipeline=cache.GetGraphics(another);
-        REQUIRE(pipeline);
-        CHECK(pipeline->Handle()!=keep->Handle());
-    }
-    const auto before=cache.Stats();
-    CHECK(before.compiled_at_runtime==141);
-    CHECK(before.graphics_modules_created>=142);
-    CHECK(before.graphics_modules_created<=144);
-    CHECK(before.graphics_modules_reused>=138);
-    CHECK(cache.GetGraphics(req)==keep);
-    cache.ClearShaders();
-    const auto after=cache.GetGraphics(req);
-    REQUIRE(after);
-    CHECK(after!=keep);
-    CHECK(cache.Stats().graphics_modules_created==before.graphics_modules_created+2);
-    CHECK(keep->Handle()!=VK_NULL_HANDLE);
-}
-
-TEST_CASE("NVN bounded speculative admission falls back without poisoning a live draw",
-          "[nvn][nvn-admission-budget]") {
-    using namespace std::chrono_literals;
-    const auto vk = MakeHeadlessVulkan();
-    if (!vk) {
-        SKIP("no compatible Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.driver_cache_file = false;
-    options.prepare_graphics_batches = true;
-    struct QueryOnlyOracle final : TextureOracle {
-        explicit QueryOnlyOracle(bool frozen_ = false) : frozen{frozen_} {}
-        TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
-            ++queries;
-            if (frozen && record.bank == VC::FirstUniformBank &&
-                std::ranges::none_of(known, [&](const TextureQuery& q) {
-                    return q.stage == stage && q.record.bank == record.bank &&
-                           q.record.offset == record.offset;
-                })) {
-                throw Vulkan::Nvn::UncapturedTextureQuery{};
-            }
-            return {};
-        }
-        std::unique_ptr<TextureOracle> FreezeForPrefetch(
-            u32, std::span<const TextureQuery> hints,
-            std::chrono::steady_clock::time_point) const override {
-            ++captures;
-            auto result = std::make_unique<QueryOnlyOracle>(!allow_uncaptured);
-            result->known.assign(hints.begin(), hints.end());
-            hint_count = hints.size();
-            return result;
-        }
-        bool frozen{};
-        bool allow_uncaptured{};
-        std::vector<TextureQuery> known;
-        mutable size_t captures{};
-        mutable size_t hint_count{};
-        mutable size_t queries{};
-    } oracle;
-    PipelineCache cache{*vk->device, options};
-    auto vertex = MakeBurstVertex(201);
-    auto fragment = MakeTexturedFragment();
-    // In the captured fragment ULDC encodes the bank in instruction bits 54–58.
-    constexpr u32 opcode_field = 0x1fU << 22;
-    constexpr u32 bank = VC::FirstUniformBank << 22;
-    for (size_t word : {1, 5, 9}) {
-        const size_t offset = VC::GraphicsHeaderBytes + word * sizeof(u32);
-        u32 encoded{};
-        std::memcpy(&encoded, fragment.code.data() + offset, sizeof(encoded));
-        REQUIRE((encoded & opcode_field) == (VC::HandleBank << 22));
-        PutWord(fragment.code, offset, (encoded & ~opcode_field) | bank);
-    }
-    fragment.hash = HashProgramStage(fragment.control, fragment.code);
-    auto request = MakeGraphicsRequest(vertex, fragment, &oracle);
-    request.state = TrianglesState();
-    auto prepare = [&](bool table_only = false) {
-        cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + 1s,
-                              table_only);
-        cache.Flush();
-    };
-    cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() - 1ns);
-    CHECK(oracle.captures == 0);
-    CHECK(cache.Stats().prefetch_capture_declined == 1);
-    auto oversized = vertex;
-    oversized.code.resize(129 * 1024);
-    request.stages[0] = oversized.View();
-    prepare();
-    CHECK(oracle.captures == 0);
-    CHECK(cache.Stats().prefetch_capture_declined == 2);
-
-    request.stages[0] = vertex.View();
-    prepare();
-    CHECK(oracle.hint_count == 0);
-    CHECK(cache.Stats().prefetch_uncaptured_query == 1);
-    CHECK(cache.Stats().translation_failures == 0);
-    CHECK_FALSE(cache.FindReadyGraphics(request));
-    oracle.allow_uncaptured = true;
-    prepare(true);
-    CHECK(oracle.hint_count == 0);
-    CHECK(cache.Stats().prefetch_uncaptured_query == 2);
-    CHECK_FALSE(cache.FindReadyGraphics(request));
-    oracle.allow_uncaptured = false;
-    const auto demand = cache.GetGraphics(request);
-    REQUIRE(demand);
-    CHECK_FALSE(demand->queries.empty());
-    const auto queries_before_probe = oracle.queries;
-    prepare(true);
-    CHECK(oracle.queries == queries_before_probe);
-
-    request.targets.color[0] = VK_FORMAT_B8G8R8A8_UNORM;
-    const auto captures = oracle.captures;
-    prepare(true);
-    CHECK(oracle.captures == captures);
-    CHECK_FALSE(cache.FindReadyGraphics(request));
-    prepare();
-    CHECK(oracle.hint_count > 0);
-    CHECK(cache.Stats().prefetch_uncaptured_query == 2);
-    const auto ready = cache.FindReadyGraphics(request);
-    REQUIRE(ready);
-    CHECK(ready == cache.GetGraphics(request));
-    CHECK(ready->queries.size() == demand->queries.size());
-}
-
-TEST_CASE("NVN bounded speculative admission pins immutable stage bytes",
-          "[nvn][nvn-admission-budget]") {
-    using namespace std::chrono_literals;
-    const auto vk = MakeHeadlessVulkan();
-    if (!vk) {
-        SKIP("no compatible Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.driver_cache_file = false;
-    options.prepare_graphics_batches = true;
-    FreezableOracle oracle;
-    PipelineCache cache{*vk->device, options};
-    oracle.SetGate(false);
-    SCOPE_EXIT { oracle.SetGate(true); };
-    auto vertex = std::make_shared<TestProgram>(MakeBurstVertex(202));
-    std::weak_ptr<TestProgram> lifetime = vertex;
-    auto fragment = MakeTexturedFragment();
-    auto request = MakeGraphicsRequest(*vertex, fragment, &oracle);
-    request.state = TrianglesState();
-    std::array<std::shared_ptr<const void>, Vulkan::Nvn::GRAPHICS_STAGE_COUNT> owners{};
-    owners[0] = vertex;
-    request.stage_owners = &owners;
-    cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + 1s);
-    REQUIRE(cache.Stats().async_queued == 1);
-    vertex.reset();
-    owners[0].reset();
-    CHECK_FALSE(lifetime.expired());
-    oracle.SetGate(true);
-    cache.Flush();
-    CHECK(cache.Stats().compiled_at_runtime == 1);
-    // The lookup only needs the hashes once the job has finished.
-    request.stages[0].control = nullptr;
-    request.stages[0].code = nullptr;
-    REQUIRE(cache.FindReadyGraphics(request));
-}
-
-TEST_CASE("NVN speculative producers share the worker backlog cap before capture",
-          "[nvn][nvn-admission-budget]") {
-    using namespace std::chrono_literals;
-    const auto vk = MakeHeadlessVulkan();
-    if (!vk) {
-        SKIP("no compatible Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.driver_cache_file = false;
-    options.prepare_graphics_batches = true;
-    FreezableOracle workers;
-    PipelineCache cache{*vk->device, options};
-    workers.SetGate(false);
-    SCOPE_EXIT { workers.SetGate(true); };
-
-    struct HoldCapture final : TextureOracle {
-        TextureInfo Query(u32, const VC::NvnHandleRecord&) const override {
-            return {};
-        }
-        std::unique_ptr<TextureOracle> FreezeForPrefetch(
-            u32, std::span<const TextureQuery>,
-            std::chrono::steady_clock::time_point) const override {
-            std::unique_lock lock{mutex};
-            const bool first = ++captures == 1;
-            cv.notify_all();
-            if (first) {
-                cv.wait_for(lock, 2s, [this] { return release; });
-            }
-            return nullptr;
-        }
-        mutable std::mutex mutex;
-        mutable std::condition_variable cv;
-        mutable unsigned captures{};
-        bool release{};
-    } held;
-    const auto fragment = MakeTexturedFragment();
-    std::vector<TestProgram> vertices;
-    std::vector<GraphicsRequest> requests;
-    vertices.reserve(65);
-    requests.reserve(65);
-    for (u32 i = 0; i < 65; ++i) {
-        vertices.push_back(MakeBurstVertex(300 + i));
-        auto request = MakeGraphicsRequest(vertices.back(), fragment, i < 63
-                                              ? static_cast<const TextureOracle*>(&workers)
-                                              : static_cast<const TextureOracle*>(&held));
-        request.state = TrianglesState();
-        requests.push_back(request);
-    }
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
-    cache.PrepareGraphics(std::span{requests}.first(63), deadline);
-    REQUIRE(cache.Stats().async_queued == 63);
-    std::jthread producer{[&] { cache.PrepareGraphics(std::span{requests}.subspan(63, 1), deadline); }};
-    {
-        std::unique_lock lock{held.mutex};
-        CHECK(held.cv.wait_for(lock, 1s, [&] { return held.captures == 1; }));
-    }
-    cache.PrepareGraphics(std::span{requests}.last(1), deadline);
-    {
-        std::scoped_lock lock{held.mutex};
-        CHECK(held.captures == 1);
-        held.release = true;
-    }
-    held.cv.notify_all();
-    producer.join();
-    CHECK(cache.Stats().prefetch_capture_declined == 1);
-    workers.SetGate(true);
-    cache.Flush();
-    CHECK(cache.Stats().compiled_at_runtime == 63);
-}
-
-TEST_CASE("NVN mandatory draw does not wait behind a queued speculative compile",
-          "[nvn][nvn-admission-budget]") {
-    using namespace std::chrono_literals;
-    const auto vk = MakeHeadlessVulkan();
-    if (!vk) {
-        SKIP("no compatible Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.driver_cache_file = false;
-    options.prepare_graphics_batches = true;
-    FreezableOracle workers;
-    PipelineCache cache{*vk->device, options};
-    workers.SetGate(false);
-    SCOPE_EXIT { workers.SetGate(true); };
-
-    constexpr u32 BURST = 64;
-    std::array<TestProgram, BURST> vertices;
-    std::array<GraphicsRequest, BURST> requests;
-    const auto fragment = MakeTexturedFragment();
-    for (u32 i = 0; i < BURST; ++i) {
-        vertices[i] = MakeBurstVertex(400 + i);
-        requests[i] = MakeGraphicsRequest(vertices[i], fragment, &workers);
-        requests[i].state = TrianglesState();
-    }
-    cache.PrepareGraphics(requests, std::chrono::steady_clock::now() + 5s);
-    REQUIRE(cache.Stats().async_queued == BURST);
-
-    std::packaged_task<std::shared_ptr<Vulkan::Nvn::GraphicsPipeline>()> demand{
-        [&] { return cache.GetGraphics(requests.back()); }};
-    auto result = demand.get_future();
-    std::jthread replay{std::move(demand)};
-    const bool bypassed = result.wait_for(3s) == std::future_status::ready;
-    CHECK(bypassed);
-    workers.SetGate(true);
-    REQUIRE(result.get());
-    cache.Flush();
-    CHECK(cache.Stats().compiled_at_runtime == BURST); // the disposed job did not compile twice
-}
-
-TEST_CASE("NVN exact layout interning shares 64 pipeline layouts without merging pipelines",
-          "[nvn][nvn-layout-intern]") {
-    using namespace std::chrono_literals;
-    const auto vk = MakeHeadlessVulkan();
-    if (!vk) {
-        SKIP("no compatible Vulkan device");
-    }
-    auto options = AsyncOptions(false);
-    options.driver_cache_file = false;
-    options.prepare_graphics_batches = true;
-    const auto fragment = MakeTexturedFragment();
-    FreezableOracle oracle;
-    constexpr u32 BURST = 64;
-    std::array<TestProgram, BURST> vertices;
-    std::array<GraphicsRequest, BURST> requests;
-    for (u32 i = 0; i < BURST; ++i) {
-        vertices[i] = MakeBurstVertex(600 + i);
-        requests[i] = MakeGraphicsRequest(vertices[i], fragment, &oracle);
-        requests[i].state = TrianglesState();
-    }
-    std::vector<std::shared_ptr<Vulkan::Nvn::GraphicsPipeline>> retained;
-    VkPipelineLayout kept_layout{};
-    {
-        PipelineCache cache{*vk->device, options};
-        cache.PrepareGraphics(requests, std::chrono::steady_clock::now() + 5s);
-        cache.Flush();
-        std::set<VkPipeline> handles;
-        std::set<VkPipelineLayout> layouts;
-        for (const auto& request : requests) {
-            auto pipeline = cache.FindReadyGraphics(request);
-            REQUIRE(pipeline);
-            REQUIRE(pipeline->set_layout != VK_NULL_HANDLE);
-            handles.insert(pipeline->Handle());
-            layouts.insert(pipeline->layout);
-            retained.push_back(std::move(pipeline));
-        }
-        CHECK(handles.size() == BURST);
-        CHECK(layouts.size() == 1);
-        CHECK(cache.Stats().pipeline_layouts_created == 1);
-        CHECK(cache.Stats().pipeline_layouts_reused == BURST - 1);
-        kept_layout = retained.front()->layout;
-
-        auto vertex_only = requests.front();
-        vertex_only.stages[1] = {};
-        const auto vertex_pipeline = cache.GetGraphics(vertex_only);
-        REQUIRE(vertex_pipeline);
-        CHECK(vertex_pipeline->set_layout != retained.front()->set_layout);
-        CHECK(vertex_pipeline->layout != kept_layout);
-
-        const auto compute_a = MakeAddProgram(5, 11);
-        const auto compute_b = MakeAddProgram(5, 12);
-        const auto a = cache.GetCompute(MakeComputeRequest(compute_a, &oracle), nullptr);
-        const auto b = cache.GetCompute(MakeComputeRequest(compute_b, &oracle), nullptr);
-        REQUIRE(a);
-        REQUIRE(b);
-        CHECK(a->layout != vertex_pipeline->layout);
-        CHECK(a->layout == b->layout);
-        CHECK(cache.Stats().pipeline_layouts_created == 3);
-        CHECK(cache.Stats().pipeline_layouts_reused == BURST);
-    }
-    // Owners remain reachable after the cache and its slots have been destroyed.
-    REQUIRE(retained.front()->shared_layout);
-    CHECK(retained.front()->layout == kept_layout);
-    CHECK(retained.front()->Handle() != VK_NULL_HANDLE);
-}
-
-TEST_CASE("NVN speculative dynamic keys never analyse a cold vertex binary on replay",
-          "[nvn][nvn-admission-budget]") {
-    const auto vk = MakeHeadlessVulkanWithGpl();
-    if (!vk || !vk->device->IsExtVertexInputDynamicStateSupported()) {
-        SKIP("no dynamic vertex-input device");
-    }
-    auto options = AsyncOptions(false);
-    options.prepare_graphics_batches = true;
-    options.dedup_dynamic_state = true;
-    options.allow_dynamic_vertex_input = true;
-    options.driver_cache_file = false;
-    PipelineCache cache{*vk->device, options};
-    REQUIRE(cache.VertexInput() == VertexInputMode::Dynamic);
-
-    FreezableOracle oracle;
-    const auto vertex = MakeBurstVertex(711);
-    const auto fragment = MakeTexturedFragment();
-    auto request = MakeGraphicsRequest(vertex, fragment, &oracle);
-    request.state = TrianglesState();
-    cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + std::chrono::seconds{5});
-    cache.Flush();
-    CHECK(cache.Stats().lowered_programs == 0);
-    CHECK(cache.Stats().prepared_graphics_queued == 0);
-    CHECK(cache.Stats().prefetch_capture_declined == 1);
-    CHECK_FALSE(cache.FindReadyGraphics(request));
-    REQUIRE(cache.GetGraphics(request));
-
-    // Keep state outside the upstream dynamic-state stripping. The prepared program
-    // supplies the exact vertex read mask even though this pipeline has a new key.
-    request.state.topology = 3;
-    cache.PrepareGraphics(std::span{&request, 1}, std::chrono::steady_clock::now() + std::chrono::seconds{5});
-    cache.Flush();
-    CHECK(cache.Stats().prepared_graphics_queued == 1);
-    CHECK(cache.FindReadyGraphics(request) != nullptr);
-}
-
-TEST_CASE("NVN exact vertex keys outlive their prepared program", "[nvn][nvn-admission-budget]") {
-    const auto vk = MakeHeadlessVulkanWithGpl();
-    if (!vk || !vk->device->IsExtVertexInputDynamicStateSupported()) {
-        SKIP("no dynamic vertex-input device");
-    }
-    auto options = AsyncOptions(false);
-    options.prepare_graphics_batches = true;
-    options.prepare_graphics_programs = true;
-    options.dedup_dynamic_state = true;
-    options.allow_dynamic_vertex_input = true;
-    options.driver_cache_file = false;
-    PipelineCache cache{*vk->device, options};
-    REQUIRE(cache.VertexInput() == VertexInputMode::Dynamic);
-
-    const auto first = MakeBurstVertex(800);
-    for (u32 i = 0; i < 130; ++i) {
-        const auto vertex = MakeBurstVertex(800 + i);
-        auto program = std::make_shared<VC::ProgramDesc>();
-        program->stage_mask = 1;
-        program->control[0] = vertex.control;
-        program->code[0] = vertex.code;
-        std::array<u64, Vulkan::Nvn::STAGE_COUNT> hashes{};
-        hashes[0] = vertex.hash;
-        cache.PrepareProgram(std::move(program), hashes);
-        cache.Flush();
-    }
-    REQUIRE(cache.Stats().programs_prepared == 130);
-    REQUIRE(cache.Stats().prepared_programs_retained < 130);
-    REQUIRE(cache.Stats().graphics_pipelines == 0);
-
-    FreezableOracle oracle;
-    const auto fragment = MakeTexturedFragment();
-    auto request = MakeGraphicsRequest(first, fragment, &oracle);
-    request.state = TrianglesState();
-    cache.PrepareGraphics(std::span{&request, 1},
-                          std::chrono::steady_clock::now() + std::chrono::seconds{5});
-    cache.Flush();
-    REQUIRE(cache.Stats().prepared_graphics_queued == 1);
-    const auto prepared = cache.FindReadyGraphics(request);
-    REQUIRE(prepared);
-    REQUIRE(cache.GetGraphics(request) == prepared);
-    CHECK(cache.Stats().graphics_pipelines == 1);
-}
-
-
-TEST_CASE("NVN mandatory graphics bursts model new scenery during a drive",
-          "[.][nvn-mkw-pipeline-bench]") {
-    using Clock = std::chrono::steady_clock;
-    using namespace std::chrono_literals;
-
-    const bool gpl = std::getenv("NVN_MKW_BENCH_WHOLE") == nullptr;
-    const bool distinct = std::getenv("NVN_MKW_BENCH_DISTINCT") != nullptr;
-    const char* prepare_option = std::getenv("NVN_MKW_BENCH_PREPARE");
-    const bool prepare = prepare_option != nullptr;
-    const auto lead = prepare && std::string_view{prepare_option} == "0" ? 0ms : 20ms;
-    const auto vk = gpl ? MakeHeadlessVulkanWithGpl() : MakeHeadlessVulkan();
-    if (!vk || (gpl && !vk->device->IsExtGraphicsPipelineLibrarySupported())) {
-        SKIP("no compatible Vulkan device for the selected pipeline mode");
-    }
-
-    auto options = gpl ? GplOptions() : AsyncOptions(true);
-    options.driver_cache_file = false;
-    options.allow_dynamic_vertex_input = false;
-    options.dedup_dynamic_state = false;
-    options.prepare_graphics_batches = prepare;
-    options.gpl_optimize_after_presents = std::getenv("NVN_MKW_BENCH_LIVE_OPTIMIZE_DELAY") ? 30 : 0;
-
-    // Each entry introduces this many exact keys at once. The route also reuses one common draw
-    // on every frame. Run the same route twice without changing the generated programs.
-    constexpr std::array route{0u, 0u, 1u, 0u, 0u, 1u, 2u, 4u, 8u, 4u, 2u, 1u,
-                               0u, 0u, 0u, 1u, 0u, 3u, 0u, 2u, 0u, 4u, 0u, 0u,
-                               0u, 1u, 0u, 0u, 2u, 6u, 4u, 1u, 0u, 0u, 1u, 0u};
-    constexpr u32 variants = 48;
-    std::vector<TestProgram> vertices;
-    std::vector<GraphicsRequest> requests;
-    vertices.reserve(variants);
-    requests.reserve(variants);
-    FreezableOracle oracle;
-    const auto fragment = MakeTexturedFragment();
-    const auto shared = MakeBurstVertex(0);
-    auto common = MakeGraphicsRequest(shared, fragment, &oracle);
-    common.state = TrianglesState();
-    constexpr std::array factors{1u, 2u, 5u, 6u};
-    for (u32 index = 0; index < variants; ++index) {
-        vertices.push_back(MakeBurstVertex(index + 1));
-        auto request = MakeGraphicsRequest(distinct ? vertices.back() : shared, fragment, &oracle);
-        request.state = TrianglesState();
-        request.state.color = VC::ColorState::WithBlendEnabled(request.state.color, 0, true);
-        auto blend = VC::BlendState::Defaults();
-        blend = VC::BlendState::WithSrcRgbFunc(blend, factors[index & 3]);
-        blend = VC::BlendState::WithDstRgbFunc(blend, factors[(index >> 2) & 3]);
-        blend = VC::BlendState::WithSrcAlphaFunc(blend, factors[(index >> 4) & 3]);
-        request.state.blend[0] = blend;
-        requests.push_back(request);
-    }
-
-    PipelineCache cache{*vk->device, options};
-    REQUIRE(cache.UsesGraphicsPipelineLibrary() == gpl);
-    REQUIRE(cache.GetGraphics(common));
-    std::vector<std::shared_ptr<Vulkan::Nvn::GraphicsPipeline>> expected(requests.size());
-    for (const auto* phase : {"cold", "warm"}) {
-        const bool warm = std::string_view{phase} == "warm";
-        std::size_t index = 0;
-        for (std::size_t frame = 0; frame < route.size(); ++frame) {
-            const auto draw_list = std::span{requests}.subspan(index, route[frame]);
-            const auto discovered = Clock::now();
-            if (prepare && !draw_list.empty()) {
-                cache.PrepareGraphics(draw_list, discovered + 2ms);
-            }
-            const auto admission_us =
-                std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - discovered);
-            if (prepare && lead > 0ms) {
-                std::this_thread::sleep_until(discovered + lead);
-            }
-            const auto draw_begin = Clock::now();
-            REQUIRE(cache.GetGraphics(common));
-            for (const auto& draw : draw_list) {
-                auto pipeline = cache.GetGraphics(draw);
-                REQUIRE(pipeline);
-                if (warm) {
-                    CHECK(pipeline == expected[index]);
-                } else {
-                    expected[index] = std::move(pipeline);
-                }
-                ++index;
-            }
-            const auto draw_us =
-                std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - draw_begin);
-            const auto stats = cache.Stats();
-            std::printf("nvn_mkw_frame,%s,%s,%s,%s,%zu,%u,%lld,%llu,%llu,%llu,%llu,%lld,%llu\n",
-                        gpl ? "gpl" : "whole", distinct ? "distinct" : "shared",
-                        prepare ? "prepare" : "demand", phase, frame, route[frame],
-                        static_cast<long long>(draw_us.count()),
-                        static_cast<unsigned long long>(stats.compiled_at_runtime),
-                        static_cast<unsigned long long>(stats.prepared_graphics_queued),
-                        static_cast<unsigned long long>(stats.gpl_cached_links),
-                        static_cast<unsigned long long>(stats.preload_wait_ns),
-                        static_cast<long long>(admission_us.count()),
-                        static_cast<unsigned long long>(stats.gpl_parts_compiled));
-            cache.OnPresent();
-        }
-        cache.Flush();
-        REQUIRE(cache.Stats().compiled_at_runtime == index + 1);
+    SECTION("a subsequent launch uses the newly saved active recipes") {
+        options.read_portable_discovery = false;
+        PipelineCache cached{*vulkan->device, options};
+        cached.Flush();
+        REQUIRE(cached.Stats().loaded == 2);
+        REQUIRE(cached.GetGraphics(graphics));
+        REQUIRE(cached.GetCompute(dispatch));
+        REQUIRE(cached.Stats().compiled_at_runtime == 0);
     }
 }

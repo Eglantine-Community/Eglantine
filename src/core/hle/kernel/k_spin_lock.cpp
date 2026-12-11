@@ -5,7 +5,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/hle/kernel/k_spin_lock.h"
-#include "common/hitch_trace.h"
 
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
@@ -51,16 +50,8 @@ void KSpinLock::Lock() {
     }
 }
 
-void KSpinLock::Unlock(SpinReleaseTrace* trace) {
-    if (trace) {
-        trace->before = Common::HitchTrace::NowNs();
-    }
-    const bool contended = m_state.exchange(0, std::memory_order_release) == 2;
-    if (trace) {
-        trace->after = Common::HitchTrace::NowNs();
-        trace->contended = contended;
-    }
-    if (contended) {
+void KSpinLock::Unlock() {
+    if (m_state.exchange(0, std::memory_order_release) == 2) {
         m_state.notify_one();
     }
 }

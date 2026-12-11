@@ -18,7 +18,6 @@
 #include <shared_mutex>
 #include <type_traits>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "common/boot_counter.h"
@@ -334,26 +333,20 @@ private:
 };
 
 /// An ended recording: immutable.
-[[nodiscard]] bool ShareRecordedListsEnabled() noexcept;
-
 struct List {
     std::vector<u64> words;
     std::vector<u64> refs; ///< sorted, unique serials referenced by the records
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
-    std::vector<size_t> expansion_offsets; ///< calls, syncs and deferred records in word order
-    std::vector<DrawRun> draw_runs;
-    std::shared_ptr<const SealedListWork> sealed_work;
+    std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
     size_t record_end{}; ///< word index of the end marker
-    bool has_calls{}; ///< includes non-synthetic callees
 };
 
 /// Host memory a list takes.
 [[nodiscard]] inline u64 ListBytes(const List& list) {
     return sizeof(List) + list.words.size() * sizeof(u64) + list.refs.size() * sizeof(u64) +
            list.actions.size() * sizeof(Action) + list.callees.size() * sizeof(u64) +
-           list.expansion_offsets.size() * sizeof(size_t) +
-           list.draw_runs.capacity() * sizeof(DrawRun);
+           list.expansion_offsets.size() * sizeof(size_t);
 }
 
 struct ListEntry {
@@ -458,7 +451,6 @@ struct AtomicStats {
     std::atomic<u64> submissions{};
     std::atomic<u64> presents{};
     std::atomic<u64> lists_submitted{};
-    std::atomic<u64> shared_list_bytes{};
     std::atomic<u64> records_recorded{};
     std::atomic<u64> records_dropped{};
     std::atomic<u64> completion_actions{};
@@ -471,12 +463,10 @@ struct AtomicStats {
 };
 
 struct Recorder::Impl {
-    Impl(GuestMemory& memory_, Sink& sink_, u64 replay_pilot_context_);
+    Impl(GuestMemory& memory_, Sink& sink_);
 
     GuestMemory& memory;
     Sink& sink;
-    const u64 replay_pilot_context;
-    const u64 hitch_id;
     AtomicStats stats;
 
     Slab<DeviceObject> devices{ObjectKind::Device};
@@ -536,8 +526,6 @@ struct Recorder::Impl {
     std::function<void(u64)> queue_finish_observer;
     std::deque<Pending> pending;
     std::atomic<u64> completed_seq{0};
-    void OnQueueFinish(u64 seq);
-    [[nodiscard]] bool QueueFinishReadyLocked(u64 seq, u64 hitch_wait = 0) const;
 
     // Uniform snapshot at submit (uniform_snapshot.h). The pools, pages, scratch and counters are
     // under sink_mutex.
@@ -633,24 +621,17 @@ struct Recorder::Impl {
     u64 AnonymousSamplerSerial(const SamplerDesc& desc);
 
     // ---- submission -----------------------------------------------------------------------------
-    [[nodiscard]] const std::shared_ptr<const List>* FindListLocked(u64 handle,
-                                                                       u64 presents);
-    struct SubmitSyncs {
-        std::unordered_set<u64> fences;
-        std::vector<u64> external_waits;
-    };
+    [[nodiscard]] const List* FindListLocked(u64 handle, u64 presents);
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                      std::vector<u64>& refs, SubmitSyncs& submit_syncs, u32 depth, u64 presents,
-                      std::shared_ptr<const std::vector<u64>>* shared = nullptr,
-                      std::shared_ptr<const std::vector<DrawRun>>* draw_runs = nullptr,
-                      std::shared_ptr<const SealedListWork>* sealed_work = nullptr);
+                      std::vector<u64>& refs, u32 depth, u64 presents);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
                            std::vector<Action>&& actions, std::vector<u64>&& refs);
     u64 SubmitInternal(QueueObject& queue, std::vector<u64>&& list_words,
-                       std::vector<Action>&& actions, std::vector<u64>&& refs,
-                       std::vector<u64> external_waits);
+                       std::vector<Action>&& actions, std::vector<u64>&& refs);
     void OnComplete(u64 seq);
+    void OnQueueFinish(u64 seq);
+    [[nodiscard]] bool QueueFinishReadyLocked(u64 seq) const;
     void ApplyAction(const Action& action);
 
     // ---- command buffers ---------------------------------------------------------------------

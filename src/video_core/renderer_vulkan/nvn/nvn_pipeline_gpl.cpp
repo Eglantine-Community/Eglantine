@@ -11,13 +11,15 @@
 //      TranslationState (what the translation reads of the state) whose texture answers still
 //      hold (ShaderSet), else translated now (one translation per key at a time, TranslationHold);
 //   2. the four library parts (GraphicsPipelineLibraryCache): vertex input and fragment output
-//      parts per state, pre-rasterization and fragment shader parts per module and layout (with the
+//      parts per state, pre-rasterization and fragment shader parts per shader set (with the
 //      DynamicFixedState states dynamic they do not depend on cull, depth or stencil state);
 //      parts not compiled yet are compiled side by side on `part_workers`; they are the cost of a
 //      "fast link" (a shader part is a full shader compile), the link itself is cheap;
 //   3. a fast link of the parts (no link-time optimization);
-//   4. if enabled, the same pipeline compiled whole on the background `optimize_workers`, published in
+//   4. the same pipeline compiled whole on the background `optimize_workers`, published in
 //      GraphicsPipeline::optimized_handle: draws recorded from then on bind it.
+// Programs are lowered when the game creates them (PrepareProgram), not at their first draw.
+//
 // The disk cache is unchanged: records hold the translated stages and the state, the boot
 // preload compiles them whole, and the optimized compiles fill the VkPipelineCache it reads.
 // After the preload, the library parts of the newest cached shader sets are compiled in the
@@ -37,7 +39,6 @@
 #include "common/game_presets.h"
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
-#include "video_core/vulkan_common/device_address_bindings.h"
 
 namespace Vulkan::Nvn {
 
@@ -77,95 +78,25 @@ bool PipelineCache::Impl::ShaderSet::QueriesMatch(const TextureOracle& oracle) c
 
 std::shared_ptr<PipelineCache::Impl::ShaderSet> PipelineCache::Impl::FindShaderSet(
     const TranslationKey& key, const TextureOracle& oracle) {
-    const auto match = [&oracle](const auto& candidates) -> std::shared_ptr<ShaderSet> {
-        for (const auto& set : candidates) {
-            if (set->QueriesMatch(oracle)) {
-                return set;
-            }
-        }
+    std::scoped_lock lock{translation_mutex};
+    const auto it = translations.find(key);
+    if (it == translations.end()) {
         return nullptr;
-    };
-    std::vector<std::shared_ptr<ShaderSet>> candidates;
-    {
-        std::scoped_lock lock{translation_mutex};
-        const auto it = translations.find(key);
-        if (it == translations.end()) {
-            return nullptr;
-        }
-        if (GplEnabled()) {
-            return match(it->second); // preserve the GPL lookup path
-        }
-        // A live texture oracle can consult current replay resources. Keep their lookup outside
-        // the global registry lock; the bounded cache may evict a candidate in the meantime.
-        candidates = it->second;
     }
-    return match(candidates);
+    for (const std::shared_ptr<ShaderSet>& set : it->second) {
+        if (set->QueriesMatch(oracle)) {
+            return set;
+        }
+    }
+    return nullptr;
 }
 
 std::shared_ptr<PipelineCache::Impl::ShaderSet> PipelineCache::Impl::AddShaderSet(
     const TranslationKey& key, TranslateOutput translated) {
     auto set = std::make_shared<ShaderSet>();
     set->translated = std::move(translated);
-    // Keep GPL translations available to future state variants.
-    if (GplEnabled()) {
-        std::scoped_lock lock{translation_mutex};
-        translations[key].push_back(set);
-        return set;
-    }
-
-    constexpr size_t max_bytes = 16 * 1024 * 1024;
-    size_t bytes = sizeof(ShaderSet) + sizeof(WholeTranslationEntry);
-    for (const auto& stage : set->translated.stages) {
-        if (!stage.record) {
-            continue;
-        }
-        const auto& record = *stage.record;
-        bytes += sizeof(record) + sizeof(u32) * (record.spirv.capacity() +
-                                                 record.program_constants.capacity());
-        bytes += sizeof(TextureQuery) * record.queries.capacity();
-        bytes += sizeof(VC::DescriptorBinding) * record.layout.bindings.capacity();
-        for (const auto& binding : record.layout.bindings) {
-            bytes += sizeof(u32) * binding.handle_program.capacity() + binding.issue.capacity();
-        }
-        if (stage.constants) {
-            bytes += sizeof(*stage.constants) + sizeof(u32) * stage.constants->capacity();
-        }
-    }
-    if (*options.whole_translation_cache_entries == 0 || bytes > max_bytes) {
-        return set;
-    }
-
-    // Keep an owned reference in the FIFO and in the index. Eviction only removes cache
-    // ownership: a concurrent pipeline assembly or disk-write task can finish with its reference.
     std::scoped_lock lock{translation_mutex};
-    while (whole_translation_order.size() >= *options.whole_translation_cache_entries ||
-           whole_translation_bytes > max_bytes - bytes) {
-        const auto& old = whole_translation_order.front();
-        const auto it = translations.find(old.key);
-        std::erase(it->second, old.set);
-        if (it->second.empty()) {
-            translations.erase(it);
-        }
-        whole_translation_bytes -= old.bytes;
-        whole_translation_order.pop_front();
-        ++stat_whole_translation_evictions;
-    }
-    auto [it, inserted] = translations.try_emplace(key);
-    try {
-        it->second.push_back(set);
-        try {
-            whole_translation_order.push_back({key, set, bytes});
-        } catch (...) {
-            it->second.pop_back();
-            throw;
-        }
-    } catch (...) {
-        if (inserted) {
-            translations.erase(it);
-        }
-        throw;
-    }
-    whole_translation_bytes += bytes;
+    translations[key].push_back(set);
     return set;
 }
 
@@ -201,7 +132,14 @@ void PipelineCache::Impl::CreateShaderSetObjects(ShaderSet& set,
             if (!stage.record) {
                 continue;
             }
-            set.modules[stage.record->stage] = GetGraphicsModule(stage.record, true);
+            const Disk::ShaderRecord& record = *stage.record;
+            set.modules[record.stage] = device.GetLogical().CreateShaderModule({
+                .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .codeSize = record.spirv.size() * sizeof(u32),
+                .pCode = record.spirv.data(),
+            });
         }
         set.layout = CreateLayoutObjects(descriptors, false, push_stages);
     });
@@ -241,7 +179,7 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                         .pNext = nullptr,
                         .flags = 0,
                         .stage = VkStageOf(stage),
-                        .module = *set->modules[stage]->handle,
+                        .module = *set->modules[stage],
                         .pName = "main",
                         .pSpecializationInfo = nullptr,
                     });
@@ -270,8 +208,6 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                     description, issues);
                 pipeline->optimized =
                     device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
-                device.RegisterPipelineAddress(*pipeline->optimized, pipeline->fault_key,
-                                               PipelineAddressKind::OptimizedGraphics);
                 // Draws recorded from now on bind the whole compile (GraphicsPipeline::Handle).
                 pipeline->optimized_handle.store(*pipeline->optimized,
                                                  std::memory_order_release);
@@ -354,6 +290,38 @@ void PipelineCache::Impl::NoteGraphicsUsed(GraphicsPipeline& pipeline) {
     }
 }
 
+void PipelineCache::Impl::PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
+                                         std::shared_ptr<const void> owner) {
+    if (!prepare_workers) {
+        return;
+    }
+    {
+        std::scoped_lock lock{gpl_mutex};
+        ++gpl_outstanding;
+    }
+    prepare_workers->QueueWork([this, stages, owner = std::move(owner)] {
+        try {
+            for (u32 stage = 0; stage < STAGE_COUNT && !stopping.load(); ++stage) {
+                const StageProgram& program = stages[stage];
+                if (program.hash == 0 || program.control == nullptr || program.code == nullptr) {
+                    continue;
+                }
+                // Cached by stage hash: the first draw of the program finds it (GetLowered).
+                (void)GetLowered(program, stage);
+                ++stat_prepared;
+            }
+        } catch (const std::exception& e) {
+            // The first draw of the program lowers it again and reports.
+            LOG_ERROR(Render_Vulkan, "[nvn] background shader preparation failed: {}", e.what());
+        }
+        {
+            std::scoped_lock lock{gpl_mutex};
+            --gpl_outstanding;
+        }
+        gpl_cv.notify_all();
+    });
+}
+
 std::shared_ptr<PipelineCache::Impl::ShaderSet> PipelineCache::Impl::FindShaderSetOf(
     const TranslationKey& key, const std::array<StageArtifact, GRAPHICS_STAGE_COUNT>& stages) {
     std::scoped_lock lock{translation_mutex};
@@ -397,9 +365,7 @@ void PipelineCache::Impl::WarmShaderParts(
             stages[stage] = &set->translated.stages[stage];
         }
     }
-    bool warmed_parts = false;
-    AssembleGraphics(record.state, record.targets, stages, set, &warmed_parts);
-    if (warmed_parts) {
+    if (AssembleGraphics(record.state, record.targets, stages, set, true)) {
         ++stat_gpl_warmed;
     }
 }

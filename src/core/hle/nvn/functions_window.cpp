@@ -11,7 +11,6 @@
 #include "common/boot_counter.h"
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
-#include "common/replay_pilot.h"
 #include "common/game_presets.h"
 #include "common/hdr.h"
 #include "common/logging.h"
@@ -326,10 +325,8 @@ void nvnWindowInitialize(Call& c) {
     for (u32 i = 0; i < used; ++i) {
         textures[i] = c.Load<u64>(texture_array + 8 * i);
     }
-    Runtime::WindowState state;
     if (!c.rec.WindowInitialize(window, std::span<const u64>{textures.data(), used},
-                                static_cast<u32>(interval),
-                                Hitch::Enabled() ? &state.hitch_birth : nullptr)) {
+                                static_cast<u32>(interval))) {
         LOG_ERROR(Core, "[nvn] WindowInitialize failed ({} textures)", count);
         c.ret.SetBool(false);
         return;
@@ -337,6 +334,7 @@ void nvnWindowInitialize(Call& c) {
     const auto metadata = LoadMetadata(c, builder + WbHdrDisplayMetadata);
     StoreDisplayMetadata(c, window + WindowHdrDisplayMetadata, metadata);
     StoreContentMetadata(c, window + WindowHdrContentMetadata, metadata);
+    Runtime::WindowState state;
     state.count = used;
     const u32 active = c.Load<u32>(builder + WbActiveTextureCount);
     state.active_count = active > 0 && active <= used ? active : used;
@@ -474,23 +472,12 @@ u64 HostNanoseconds() {
 /// hold it (acquired and not yet presented), its last present completed on the GPU and its
 /// texture left the display (the next frame replaced it). Sets the slot's acquired bit. When no
 /// slot is free yet only because of the display, `*wait_ns` receives the time until the first one.
-enum class SlotCheck : u64 { MissingWindow, Owned, Fence, Display, Eligible, Claimed };
-
-int TryAcquireSlot(Call& c, u64 window, u64* wait_ns, u64 operation, u64 wait, u64 check,
-                   u64& window_birth) {
+int TryAcquireSlot(Call& c, u64 window, u64* wait_ns) {
     const u64 completed = c.rec.CompletedSeq();
     const u64 now = HostNanoseconds();
     std::scoped_lock lock{c.runtime.window_mutex};
     const auto it = c.runtime.windows.find(window);
-    window_birth = it != c.runtime.windows.end() ? it->second.hitch_birth : 0;
-    const auto note = [&](u64 slot, SlotCheck status, u64 dependency = 0, u64 observed = 0) {
-        if (operation != 0) {
-            Hitch::Emit(Hitch::AcquireSlotCheck, operation, wait, check, window_birth, slot,
-                        static_cast<u64>(status), dependency, observed);
-        }
-    };
     if (it == c.runtime.windows.end()) {
-        note(~u64{0}, SlotCheck::MissingWindow);
         return -2;
     }
     Runtime::WindowState& state = it->second;
@@ -498,12 +485,10 @@ int TryAcquireSlot(Call& c, u64 window, u64* wait_ns, u64 operation, u64 wait, u
     u64 best_seq = 0;
     for (u32 slot = 0; slot < state.active_count; ++slot) {
         if ((state.acquired_mask >> slot) & 1) {
-            note(slot, SlotCheck::Owned);
             continue;
         }
         const u64 seq = c.rec.WindowSlotSeq(window, slot);
         if (seq > completed) {
-            note(slot, SlotCheck::Fence, seq, completed);
             continue;
         }
         u64 avail = state.avail_ns[slot];
@@ -511,13 +496,11 @@ int TryAcquireSlot(Call& c, u64 window, u64* wait_ns, u64 operation, u64 wait, u
             avail = state.last_display_ns + state.last_display_period_ns;
         }
         if (avail > now) {
-            note(slot, SlotCheck::Display, avail, now);
             if (avail != OnDisplay && wait_ns != nullptr && (*wait_ns == ~u64{0} || avail - now < *wait_ns)) {
                 *wait_ns = avail - now;
             }
             continue;
         }
-        note(slot, SlotCheck::Eligible, seq, avail);
         if (best < 0 || seq < best_seq) {
             best = static_cast<int>(slot);
             best_seq = seq;
@@ -525,26 +508,15 @@ int TryAcquireSlot(Call& c, u64 window, u64* wait_ns, u64 operation, u64 wait, u
     }
     if (best >= 0) {
         state.acquired_mask |= 1u << best;
-        note(static_cast<u64>(best), SlotCheck::Claimed, best_seq);
     }
     return best;
 }
 
 bool AcquireTexture(Call& c, u64 window, u64 index_out) {
     int slot = -1;
-    const u64 operation = Hitch::NewId();
-    if (operation != 0) {
-        const Kernel::KThread* thread =
-            c.system ? Kernel::GetCurrentThreadPointer(c.system->Kernel()) : nullptr;
-        Hitch::Emit(Hitch::AcquireStart, c.rec.HitchTraceId(), operation,
-                    thread ? thread->GetHitchTraceProcessBirth() : 0,
-                    thread ? thread->GetHitchTraceBirth() : 0);
-    }
-    u64 window_birth = 0;
-    u64 check = 0;
     while (true) {
         u64 wait_ns = ~u64{0};
-        slot = TryAcquireSlot(c, window, &wait_ns, operation, 0, ++check, window_birth);
+        slot = TryAcquireSlot(c, window, &wait_ns);
         if (slot != -1) {
             break;
         }
@@ -552,19 +524,16 @@ bool AcquireTexture(Call& c, u64 window, u64 index_out) {
         // wait also ends when a display deadline appears (nothing notifies at that time), so the
         // loop rearms with that deadline.
         u64 next_wait_ns = ~u64{0};
-        const u64 trace_wait = Hitch::NewId();
         bool ready;
         {
             ready = c.WaitUntil(
                 [&] {
                     next_wait_ns = ~u64{0};
-                    slot = TryAcquireSlot(c, window, &next_wait_ns, operation, trace_wait, ++check,
-                                          window_birth);
+                    slot = TryAcquireSlot(c, window, &next_wait_ns);
                     return slot != -1 || (wait_ns == ~u64{0} && next_wait_ns != ~u64{0});
                 },
                 wait_ns == ~u64{0} ? std::chrono::nanoseconds{-1}
-                                   : std::chrono::nanoseconds{static_cast<s64>(wait_ns)},
-                {Hitch::WaitReason::AcquireSlot, window_birth, wait_ns, trace_wait});
+                                   : std::chrono::nanoseconds{static_cast<s64>(wait_ns)});
         }
         if (ready) {
             if (slot == -1) {
@@ -667,20 +636,8 @@ PresentPaceInputs PaceInputsFor(Call& c, s32 present_interval) {
     };
 }
 
-void PacePresent(Call& c, const PresentPaceInputs& pace, u64 seq) {
+void PacePresent(Call& c, const PresentPaceInputs& pace) {
     const PacePlan plan = PlanPresentPacing(pace);
-    if (Hitch::Enabled()) {
-        const auto interval = static_cast<u64>(plan.interval.count());
-        Hitch::Emit(Hitch::PresentPaceConfig, c.rec.HitchTraceId(), seq,
-                    static_cast<u64>(plan.mode), interval, pace.present_interval,
-                    pace.frame_rate_cap, pace.speed_limit_percent, pace.video_framerate);
-        thread_local std::optional<PacePlan> previous;
-        if (!previous || previous->mode != plan.mode || previous->interval != plan.interval) {
-            Common::HitchTrace::RecordCadence(interval == 0 ? 0 : 1'000'000'000,
-                                               interval == 0 ? 1 : interval);
-            previous = plan;
-        }
-    }
     if (plan.mode == PaceMode::SpeedLimiter) {
         c.system->SpeedLimiter().DoSpeedLimiting(c.system->CoreTiming().GetGlobalTimeUs());
         return;
@@ -707,7 +664,6 @@ void PacePresent(Call& c, const PresentPaceInputs& pace, u64 seq) {
 /// the present `n` frames earlier has completed on the GPU. Unset defaults to 1.
 /// `self` waits for this present itself (n = 0); 0 or off opts out.
 void WaitPresentDepth(Call& c, u64 seq) {
-    Hitch::Emit(Hitch::PresentDepthBegin, c.rec.HitchTraceId(), seq);
     u64 target = 0;
     {
         std::scoped_lock lock{c.runtime.window_mutex};
@@ -740,21 +696,17 @@ void WaitPresentDepth(Call& c, u64 seq) {
             }
         }
         if (!c.runtime.present_depth) {
-            Hitch::Emit(Hitch::PresentDepthEnd, c.rec.HitchTraceId(), seq, target, false, false);
             return;
         }
         target = c.runtime.present_depth->OnPresent(seq);
     }
     if (target == 0 || c.rec.CompletedSeq() >= target) {
-        Hitch::Emit(Hitch::PresentDepthEnd, c.rec.HitchTraceId(), seq, target, true, false);
         return;
     }
     // Bounded: a present the GPU can only finish after a guest signal that follows this return
     // must not deadlock the game; say so once and let it run ahead.
-    const bool satisfied = c.WaitForCompletion(target, std::chrono::seconds{1},
-                                               {Hitch::WaitReason::PresentDepth, seq});
-    Hitch::Emit(Hitch::PresentDepthEnd, c.rec.HitchTraceId(), seq, target, satisfied, true);
-    if (!satisfied && !c.runtime.HasFailed()) {
+    if (!c.WaitUntil([&] { return c.rec.CompletedSeq() >= target; }, std::chrono::seconds{1}) &&
+        !c.runtime.HasFailed()) {
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true)) {
             LOG_WARNING(Core, "[nvn] MAX_FRAMES_IN_FLIGHT: seq {} not done after 1 s (completed "
@@ -768,17 +720,8 @@ void nvnQueuePresentTexture(Call& c) {
     const u64 queue = c.args.NextPointer();
     const u64 window = c.args.NextPointer();
     const s32 slot = c.args.NextS32();
-    const u64 trace_call = Hitch::NewId();
-    if (trace_call != 0) {
-        const Kernel::KThread* thread =
-            c.system ? Kernel::GetCurrentThreadPointer(c.system->Kernel()) : nullptr;
-        Hitch::Emit(Hitch::PresentApi, c.rec.HitchTraceId(), trace_call,
-                    thread ? thread->GetHitchTraceProcessBirth() : 0,
-                    thread ? thread->GetHitchTraceBirth() : 0, static_cast<u32>(slot));
-    }
     const u64 present_seq =
-        slot < 0 ? 0 : c.rec.QueuePresentTexture(queue, window, static_cast<u32>(slot), trace_call);
-    Hitch::Emit(Hitch::PresentApiResult, c.rec.HitchTraceId(), trace_call, present_seq);
+        slot < 0 ? 0 : c.rec.QueuePresentTexture(queue, window, static_cast<u32>(slot));
     if (present_seq == 0) {
         LOG_ERROR(Core, "[nvn] QueuePresentTexture failed (window {:#x}, slot {})", window, slot);
         if (slot >= 0 && slot < 4) {
@@ -826,18 +769,13 @@ void nvnQueuePresentTexture(Call& c) {
     Core::g_nx2_present_count.fetch_add(1, std::memory_order_relaxed);
     WaitPresentDepth(c, present_seq);
     if (c.system != nullptr) {
-        Hitch::Emit(Hitch::PresentPaceBegin, c.rec.HitchTraceId(), present_seq);
         const auto entered = std::chrono::steady_clock::now();
-        PacePresent(c, pace, present_seq);
+        PacePresent(c, pace);
         const auto paced = std::chrono::steady_clock::now();
-        Hitch::Emit(Hitch::PresentPaceEnd, c.rec.HitchTraceId(), present_seq);
         Common::FrameStats::AddStall(
             Common::FrameStats::Cause::GuestPace,
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(paced - entered).count()));
-        Common::FrameStats::OnPresent(entered, present_seq);
-        if (const u64 pilot_context = c.runtime.ReplayPilotContext(); pilot_context != 0) {
-            Common::ReplayPilot::OnPresent(pilot_context, entered);
-        }
+        Common::FrameStats::OnPresent(entered);
         Common::DiagRequest::Poll(entered);
         Core::PerfStats& perf = c.system->GetPerfStats();
         perf.EndSystemFrame();

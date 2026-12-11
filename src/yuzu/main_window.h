@@ -69,6 +69,7 @@ class QSlider;
 class QHBoxLayout;
 class WaitTreeWidget;
 class PerformanceOverlay;
+class ShaderStatusOverlay;
 #ifdef HAS_RESHADE
 class ConfigurePostProcessing;
 #endif
@@ -187,7 +188,6 @@ class MainWindow : public QMainWindow {
     static const int max_recent_files_item = 10;
 
 public:
-    void filterBarSetChecked(bool state);
     void UpdateUITheme();
     explicit MainWindow(bool has_broken_vulkan);
     ~MainWindow() override;
@@ -284,6 +284,7 @@ private:
 
     void ConnectWidgetEvents();
     void ConnectMenuEvents();
+    void InitializeMenuIcons();
     void UpdateMenuState();
 
     void SetupPrepareForSleep();
@@ -405,6 +406,7 @@ private slots:
     void OnToggleGraphicsAPI();
     void OnToggleDockedMode();
     void OnToggleGpuAccuracy();
+    void OnToggleGraphicsPath();
     void OnToggleAdaptingFilter();
     void OnConfigurePerGame();
     void OnLoadAmiibo();
@@ -423,6 +425,7 @@ private slots:
     void OnToggleFilterBar();
     void OnToggleStatusBar();
     void OnTogglePerfOverlay();
+    void UpdateShaderStatusOverlay();
 #ifdef HAS_RESHADE
     void OnPostProcessingShaders();
 #endif
@@ -445,7 +448,7 @@ private slots:
     void SetCarouselView();
 
     void SetGameIconSize(u32 size);
-    void CheckIconSize();
+    void SyncIconSizeActions();
     void ToggleShowGameName();
 
     void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
@@ -490,6 +493,7 @@ private:
     void UpdateStatusBar();
     void UpdateSessionTimer();
     void UpdateGPUAccuracyButton();
+    void UpdateGraphicsPathButton();
     void UpdateStatusButtons();
     void UpdateUISettings();
     void UpdateInputDrivers();
@@ -550,6 +554,7 @@ private:
     QTimer emu_terminate_timer;
     OverlayDialog* shutdown_dialog{};
     PerformanceOverlay* perf_overlay = nullptr;
+    ShaderStatusOverlay* shader_status_overlay = nullptr;
 #ifdef HAS_RESHADE
     ConfigurePostProcessing* post_processing_dialog = nullptr;
 #endif
@@ -569,6 +574,7 @@ private:
     QLabel* tas_label = nullptr;
     QLabel* firmware_label = nullptr;
     QPushButton* gpu_accuracy_button = nullptr;
+    QPushButton* graphics_path_button = nullptr;
     QPushButton* renderer_status_button = nullptr;
     QPushButton* refresh_button = nullptr;
     QPushButton* dock_status_button = nullptr;
@@ -636,6 +642,7 @@ private:
     QAction* mcp_status_action = nullptr;
     QAction* mcp_enable_action = nullptr;
     QAction* mcp_writes_action = nullptr;
+    QAction* mcp_debug_server_action = nullptr;
 #endif
     // The path to the game currently running
     QString current_game_path;

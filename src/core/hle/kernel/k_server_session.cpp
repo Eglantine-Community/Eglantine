@@ -1414,7 +1414,7 @@ Result KServerSession::OnRequest(KernelCore& kernel, KSessionRequest* request) {
 
         // This is a synchronous request, so we should wait for our request to complete.
         GetCurrentThread(kernel).SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::IPC);
-        GetCurrentThread(kernel).BeginWait(kernel, std::addressof(wait_queue), HitchWaitType::Ipc);
+        GetCurrentThread(kernel).BeginWait(kernel, std::addressof(wait_queue));
     }
 
     return GetCurrentThread(kernel).GetWaitResult();

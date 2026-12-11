@@ -188,13 +188,14 @@ u64 PageTrackerState::Register(u64 page_begin, u64 page_end, bool armed) {
         owner_block_ends.size() == owner_block_ends.capacity()) {
         owner_block_ends.reserve(owner_block_ends.size() * 2 + 1);
     }
-    const auto inserted = owners.insert(position, std::move(owner));
-    try {
-        owners_by_id.emplace(id, inserted->get());
-    } catch (...) {
-        owners.erase(inserted);
-        throw;
+    // Complete the allocating operations before publishing the owner in the sorted index.
+    if (owners.size() == owners.capacity()) {
+        const size_t size = owners.size();
+        const size_t doubled = size + (std::min)(size, owners.max_size() - size);
+        owners.reserve((std::max)(size + 1, doubled));
     }
+    owners_by_id.emplace(id, owner.get());
+    owners.insert(owners.begin() + first, std::move(owner));
     RebuildOwnerBlockEnds(first);
     owner_count.fetch_add(1, std::memory_order_release);
     if (armed) {

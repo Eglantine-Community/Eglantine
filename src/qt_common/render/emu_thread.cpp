@@ -53,8 +53,6 @@ void EmuThread::run() {
 
     gpu.ReleaseContext();
     gpu.Start();
-    auto archive_scan = VideoCommon::ShaderWarm::StartNvnArchiveCandidates(*QtCommon::system);
-    const std::stop_callback stop_archive_scan{stop_token, [&] { archive_scan.request_stop(); }};
 
     QtCommon::system->GetCpuManager().OnGpuReady();
 
@@ -91,10 +89,6 @@ void EmuThread::run() {
     }
 
     // Shutdown the main emulated process
-    archive_scan.request_stop();
-    if (archive_scan.joinable()) {
-        archive_scan.join();
-    }
     gpu.LoadProgress().Clear();
     QtCommon::system->DetachDebugger();
     QtCommon::system->ShutdownMainProcess();

@@ -35,10 +35,12 @@ public:
     ~Swapchain();
 
     /// Creates (or recreates) the swapchain with a given size.
-    void Create(
+    [[nodiscard]] VkResult TryCreate(
         VkSurfaceKHR_T* surface,
         u32 width,
         u32 height);
+
+    [[nodiscard]] VkResult Retire();
 
     /// Acquires the next image in the swapchain, waits as needed.
     /// `may_flush`: false on the async present thread (see Scheduler::Wait).
@@ -46,8 +48,7 @@ public:
     /// image. False for frames another submitter rendered (VTX-HLE's replay): the renderer's
     /// scheduler holds none of their work, so those frames are paced by their own fences and by
     /// the present timeline (`PresentTimeline`).
-    bool AcquireNextImage(bool may_flush = true, bool renderer_paced = true, u64 hitch_presenter = 0,
-                          u64 hitch_ordinal = 0);
+    [[nodiscard]] VkResult AcquireNextImage(bool may_flush = true, bool renderer_paced = true);
 
     /// Timeline semaphore the submission that waits on `CurrentPresentSemaphore` of a frame that
     /// is not renderer paced signals, with `NextPresentTimelineValue`; null unless VTX-HLE runs.
@@ -67,15 +68,11 @@ public:
     }
 
     /// Presents the rendered image to the swapchain.
-    VkResult Present(VkSemaphore render_semaphore, u64 hitch_presenter = 0, u64 hitch_ordinal = 0);
-
-    [[nodiscard]] u64 HitchGeneration() const {
-        return hitch_generation;
-    }
+    [[nodiscard]] VkResult Present(VkSemaphore render_semaphore);
 
     /// Returns true when the swapchain needs to be recreated.
     bool NeedsRecreation() const {
-        return IsSubOptimal() || NeedsPresentModeUpdate();
+        return IsOutDated() || IsSubOptimal() || NeedsPresentModeUpdate();
     }
 
     /// Returns true when the swapchain is outdated.
@@ -141,9 +138,9 @@ public:
     }
 
 private:
-    void CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities);
-    void CreateSemaphores();
-    void CreateImageViews();
+    [[nodiscard]] VkResult WaitForRendererTick(u64 tick, bool may_flush);
+    [[nodiscard]] VkResult CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities);
+    [[nodiscard]] VkResult CreateSemaphores();
 
     void Destroy();
 
@@ -175,8 +172,6 @@ private:
     VkFormat image_view_format{};
     VkExtent2D extent{};
     VkPresentModeKHR present_mode{};
-    const u64 hitch_birth;
-    u64 hitch_generation{};
     VkSurfaceFormatKHR surface_format{};
     bool has_imm{false};
     bool has_mailbox{false};

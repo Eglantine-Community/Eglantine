@@ -12,7 +12,7 @@ void SinkGate::Detach() {
     if (target == nullptr) {
         return;
     }
-    // The setters wait for callbacks that are running on a sink thread: none runs after
+    // Clearing callbacks waits for any callback that is already running. None runs after
     // this, and the callbacks (which point into the Recorder) can be destroyed.
     target->SetCompletionCallback({});
     target->SetQueueFinishCallback({});

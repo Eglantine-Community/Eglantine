@@ -12,16 +12,18 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "common/game_ids.h"
 #include "common/settings.h"
 
 namespace Settings {
 
-inline constexpr u64 MarioKartWorldProgramId = 0x0400C3F00006E000ULL;
-inline constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
-inline constexpr u64 HyruleWarriorsProgramId = 0x04003F40232DE000ULL;
-inline constexpr u64 DonkeyKongBananzaProgramId = 0x040074A01BF12000ULL;
-
-inline constexpr u64 YoshiProgramId = 0x0400245021D2C000ULL;
+// The program IDs themselves live in common/game_ids.h.
+inline constexpr u64 MarioKartWorldProgramId = Common::GameIds::MarioKartWorldProgramId;
+inline constexpr u64 OcarinaOfTimeProgramId = Common::GameIds::OcarinaOfTimeProgramId;
+inline constexpr u64 HyruleWarriorsProgramId = Common::GameIds::HyruleWarriorsProgramId;
+inline constexpr u64 DonkeyKongBananzaProgramId = Common::GameIds::DonkeyKongBananzaProgramId;
+inline constexpr u64 SplatoonRaidersProgramId = Common::GameIds::SplatoonRaidersProgramId;
+inline constexpr u64 YoshiProgramId = Common::GameIds::YoshiProgramId;
 
 struct RecommendedSetting {
     std::string key;
@@ -54,9 +56,9 @@ inline const std::map<u64, GamePreset> game_presets{
        {"gpu_accuracy", GpuAccuracy::Low},
        {"use_asynchronous_shaders", true},
        {"astc_recompression", AstcRecompression::Bc3},
-       {"vram_usage_mode", VramUsageMode::Conservative},
-       {"use_reactive_flushing", false},
-       {"use_vsync", VSyncMode::FifoRelaxed},
+        {"vram_usage_mode", VramUsageMode::Conservative},
+        {"use_reactive_flushing", false},
+        {"use_vsync", VSyncMode::Mailbox},
        {"use_docked_mode", ConsoleMode::Docked},
        {"scaling_filter", ScalingFilter::ScaleForce},
        {"anti_aliasing", AntiAliasing::Fxaa}}}},
@@ -122,6 +124,7 @@ inline const std::map<u64, GamePreset> game_presets{
        {"use_docked_mode", ConsoleMode::Docked},
        {"scaling_filter", ScalingFilter::ScaleForce},
        {"anti_aliasing", AntiAliasing::None}}}},
+    {SplatoonRaidersProgramId, {"Splatoon Raiders", {{"use_vsync", VSyncMode::Mailbox}}}},
 };
 
 // Settings that only affect one game. Per-game configuration shows them in that game's Tweaks tab.

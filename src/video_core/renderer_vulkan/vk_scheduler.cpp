@@ -30,10 +30,10 @@
 #include "video_core/renderer_vulkan/vk_command_pool.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
-#include "video_core/nvn/hitch_trace.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -75,7 +75,6 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore);
     AllocateNewContext();
     last_flush = std::chrono::steady_clock::now();
-    flush_pending = false;
     return signal_value;
 }
 
@@ -96,7 +95,7 @@ bool Scheduler::DeferFlush() {
         std::chrono::steady_clock::now() - last_flush >= std::chrono::microseconds{interval_us}) {
         return false;
     }
-    flush_pending = true;
+    deferred_flush_tick.store(CurrentTick(), std::memory_order_release);
     return true;
 }
 
@@ -109,14 +108,24 @@ bool Scheduler::DeferListCopyFlush() {
         std::chrono::steady_clock::now() - last_flush >= std::chrono::microseconds{100}) {
         return false;
     }
-    flush_pending = true;
+    deferred_flush_tick.store(CurrentTick(), std::memory_order_release);
     return true;
 }
 
 void Scheduler::FlushDeferred() {
-    if (flush_pending) {
-        Flush();
+    const u64 tick = deferred_flush_tick.load(std::memory_order_acquire);
+    if (tick == 0) {
+        return;
     }
+    // Outside the back, a flush would record its submit closure into a chunk the back owns.
+    // Wait for the recorded tick: CurrentTick() can advance while the back submits it.
+    auto& split = VideoCommon::GpuSplit::Get();
+    if (!VideoCommon::GpuSplit::OnBackThread() && split.BackRunning()) {
+        if (WaitSubmitted(tick) || split.BackRunning()) {
+            return;
+        }
+    }
+    Flush();
 }
 
 bool Scheduler::WaitSubmitted(u64 tick) {
@@ -147,6 +156,15 @@ bool Scheduler::WaitSubmitted(u64 tick) {
                     tick);
         split.RequestIdleHook();
     }
+}
+
+VkResult Scheduler::FlushForWait(u64 tick) try {
+    Flush();
+    return VK_SUCCESS;
+} catch (const vk::Exception& exception) {
+    LOG_CRITICAL(Render_Vulkan, "Flushing commands to wait for GPU tick {} failed: {}", tick,
+                 exception.what());
+    return exception.GetResult();
 }
 
 void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
@@ -402,7 +420,6 @@ bool Scheduler::UpdateGraphicsPipelineImpl(GraphicsPipeline* pipeline) {
 }
 
 void Scheduler::WorkerThread(std::stop_token stop_token) {
-    VideoCommon::Nvn::Hitch::RegisterLane();
     Common::SetCurrentThreadName("VulkanWorker");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
@@ -545,30 +562,34 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             on_submit();
         }
 
-        std::scoped_lock lock{submit_mutex};
-        switch (const VkResult result = master_semaphore->SubmitQueue(
-                    cmdbuf, current_upload_cmdbuf, signal_semaphore, wait_semaphore, signal_value)) {
-        case VK_SUCCESS:
+        VkResult result;
+        {
+            std::scoped_lock lock{submit_mutex};
+            result = master_semaphore->SubmitQueue(cmdbuf, current_upload_cmdbuf, signal_semaphore,
+                                                   wait_semaphore, signal_value);
+        }
+        if (result == VK_SUCCESS) {
             // Log successful queue submission
             if (GPU::Logging::IsActive() &&
                 Settings::values.gpu_log_vulkan_calls.GetValue()) {
                 GPU::Logging::GPULogger::GetInstance().LogVulkanCall(
                     "vkQueueSubmit", "", VK_SUCCESS);
             }
-            break;
-        case VK_ERROR_DEVICE_LOST:
-            device.ReportLoss();
-            [[fallthrough]];
-        default:
-            vk::Check(result);
-            break;
+            return;
         }
+        LOG_CRITICAL(Render_Vulkan, "Submitting GPU tick {} failed: {}", signal_value,
+                     string_VkResult(result));
+        if (result == VK_ERROR_DEVICE_LOST) {
+            device.ReportLoss();
+        }
+        vk::Check(result);
     });
     commands_pending = false;
     chunk->MarkSubmit();
     DispatchWork();
     // Handed to the worker: wakes threads in WaitSubmitted.
     submitted_ticks.AdvanceAtLeast(master_semaphore->CurrentTick());
+    deferred_flush_tick.store(0, std::memory_order_release);
     return signal_value;
 }
 

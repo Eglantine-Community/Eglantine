@@ -44,12 +44,9 @@
 #include <algorithm>
 #include <bit>
 
-#include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
-#include "common/frame_stats.h"
 #include "common/logging.h"
-#include "common/replay_pilot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 
@@ -99,10 +96,10 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
             continue;
         }
         const u64 use_end = use.offset + use.size;
-        (void)shadow_pool_index.Find(shadows, use.pool, [&](size_t i) {
+        for (size_t i = 0; i < shadows.size(); ++i) {
             const Shadow& shadow = shadows[i];
             if (shadow.pool != use.pool || !Overlaps(use.offset, use_end, shadow.begin, shadow.end)) {
-                return false;
+                continue;
             }
             decision.any = true;
             // A descriptor binding inside the shadow is served from it; anything else would read or
@@ -122,13 +119,12 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
                     if (pass_open && !impl.MirrorCurrent(*use.pool, use.offset, use.size)) {
                         decision.need_outside_pass = true;
                     }
-                    return false;
+                    continue;
                 }
                 decision.flush_mask.set(i);
                 decision.flush_needed = true;
             }
-            return false;
-        });
+        }
     }
     return decision;
 }
@@ -262,6 +258,18 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             impl.stats.vram_write_bytes.fetch_add(pool->size, std::memory_order_relaxed);
         }
     }
+    // A written range served from guest memory makes every other range of the plan it overlaps
+    // stay there too: one draw must not see the same bytes in two places.
+    const auto host_write_overlaps = [&](const DrawPlan::RangeUse& use) {
+        for (const DrawPlan::RangeUse& other : plan.ranges) {
+            if (&other != &use && other.write && other.pool == use.pool && !other.redirected &&
+                Overlaps(use.offset, use.offset + use.size, other.offset,
+                         other.offset + other.size)) {
+                return true;
+            }
+        }
+        return false;
+    };
     // Pass 1: written ranges (entries), so that pass 2 knows which writes stay in guest memory.
     for (DrawPlan::RangeUse& use : plan.ranges) {
         if (!use.shadowable || !use.write) {
@@ -359,14 +367,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
         serve(use, *mirror->buffer);
     }
-    // Pass 1 finalized the write locations. Read-only bindings only need to check writes
-    // that still target guest memory, not every descriptor in the draw.
-    boost::container::small_vector<const DrawPlan::RangeUse*, 8> host_writes;
-    for (const auto& use : plan.ranges) {
-        if (use.write && !use.redirected) {
-            host_writes.push_back(&use);
-        }
-    }
     // Pass 2: read-only ranges.
     for (DrawPlan::RangeUse& use : plan.ranges) {
         if (!use.shadowable || use.write) {
@@ -377,15 +377,12 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             serve_entry(use, shadows[index]);
             continue;
         }
-        if (std::ranges::any_of(host_writes, [&](const DrawPlan::RangeUse* other) {
-                return other->pool == use.pool &&
-                       Overlaps(use.offset, use_end, other->offset, other->offset + other->size);
-            })) {
+        if (host_write_overlaps(use)) {
             continue;
         }
         PoolMirror* const mirror =
             impl.VramMirror(*use.pool, allow_create && (impl.pool_mirror_mode >= 2 || use.creates_mirror),
-                            use.creates_mirror ? PoolMirrorRole::Uniform : PoolMirrorRole::Storage);
+                            !use.creates_mirror);
         if (mirror == nullptr) {
             continue;
         }
@@ -569,21 +566,9 @@ void DrawContext::PrefetchMirrors() {
     if (!impl.ubo_mirror && (impl.vtxcov & (VTXCOV_INPASS | VTXCOV_SHADER_WRITES)) == 0) {
         return;
     }
-    namespace Pilot = Common::ReplayPilot;
-    const bool profile = Pilot::Enabled();
-    const auto started = profile ? Pilot::Clock::now() : Pilot::Clock::time_point{};
     const auto* const memory = impl.guest.load(std::memory_order_acquire);
-    u64 groups = 0;
-    u64 owners = 0;
-    u64 skipped = 0;
     for (const auto& group : impl.vram_prefetch_mirrors) {
         u64 pending = group->pending.Drain(group->tracker == memory);
-        if (profile) {
-            groups += pending != 0;
-            const u64 count = std::popcount(pending);
-            owners += count;
-            skipped += std::popcount(group->pending.occupied) - count;
-        }
         while (pending != 0) {
             Pool* const pool = group->pools[std::countr_zero(pending)];
             pending &= pending - 1;
@@ -594,29 +579,18 @@ void DrawContext::PrefetchMirrors() {
             }
         }
     }
-    const auto record_begin = profile ? Pilot::Clock::now() : Pilot::Clock::time_point{};
     // Before the barrier flush of the pass begin: its barrier orders the copies before the draws'
     // uniform reads.
     RecordMirrorCopies();
-    if (profile) {
-        const auto ended = Pilot::Clock::now();
-        const auto ns = [](auto duration) {
-            return std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count();
-        };
-        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchGroups, ns(ended - started), groups);
-        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchOwners, 0, owners);
-        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchSkipped, 0, skipped);
-        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchCollect, ns(record_begin - started),
-                            impl.vram_prefetch_mirrors.size());
-        Pilot::RecordMetric(Pilot::Metric::MirrorPrefetchRecord, ns(ended - record_begin));
-    }
 }
 
 size_t DrawContext::FindShadow(const Pool& pool, u64 begin, u64 end) const {
-    return shadow_pool_index.Find(shadows, &pool, [&](size_t i) {
-        const Shadow& shadow = shadows[i];
-        return shadow.pool == &pool && begin >= shadow.begin && end <= shadow.end;
-    });
+    for (size_t i = 0; i < shadows.size(); ++i) {
+        if (shadows[i].pool == &pool && begin >= shadows[i].begin && end <= shadows[i].end) {
+            return i;
+        }
+    }
+    return shadows.size();
 }
 
 bool DrawContext::ShadowIsAloneIn(const DrawPlan& plan, const DrawPlan::RangeUse& candidate) const {
@@ -742,7 +716,6 @@ void DrawContext::OnCpuWrite(Pool& pool, u64 offset, u64 size) {
 void DrawContext::FlushShadow(size_t index, std::atomic<u64> DrawCounters::*cause) {
     const Shadow shadow = shadows[index];
     shadows.erase(shadows.begin() + static_cast<std::ptrdiff_t>(index));
-    shadow_pool_index.Invalidate();
     if (shadow.mirror) {
         WriteBackMirrorEntries({&shadow, 1}, cause);
         return;
@@ -791,7 +764,6 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
     if (entries.empty()) {
         return;
     }
-    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::MirrorWriteback};
     u64 bytes = 0;
     for (const Shadow& entry : entries) {
         bytes += entry.end - entry.begin;
@@ -866,42 +838,7 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
                 add_range(run.begin, run.end, run.lines);
             }
         }
-        const vk::CommandBuffer cmd = host->HostCmd();
-        if (merge->BatchReady()) {
-            // Keep original ordering across pools; imported buffers may alias guest memory.
-            const std::span<const MergeRange> all{ranges};
-            for (size_t i = 0; i < all.size();) {
-                size_t end = i + 1;
-                while (end < all.size() && all[end].guest == all[i].guest) {
-                    ++end;
-                }
-                const auto group = all.subspan(i, end - i);
-                const auto allocate = [&](u64 bytes, u64 alignment) {
-                    u8* mapped = nullptr;
-                    try {
-                        const BufferRef buffer = AllocArena(bytes, alignment, &mapped);
-                        return WriteBackMerge::BatchTable{
-                            {buffer.buffer, buffer.offset, buffer.range}, mapped};
-                    } catch (const vk::Exception& exception) {
-                        if (exception.GetResult() != VK_ERROR_OUT_OF_HOST_MEMORY &&
-                            exception.GetResult() != VK_ERROR_OUT_OF_DEVICE_MEMORY) {
-                            throw;
-                        }
-                        return WriteBackMerge::BatchTable{};
-                    }
-                };
-                if (!merge->RecordBatch(cmd, group, allocate)) {
-                    merge->Record(cmd, group);
-                } else {
-                    impl.stats.vram_write_back_batches.fetch_add(1, std::memory_order_relaxed);
-                    impl.stats.vram_write_back_batched_ranges.fetch_add(group.size(),
-                                                                        std::memory_order_relaxed);
-                }
-                i = end;
-            }
-        } else {
-            merge->Record(cmd, ranges);
-        }
+        merge->Record(host->HostCmd(), ranges);
     } else {
         // No merge shader: the whole ranges go back (the storage shadows' behaviour).
         for (const Shadow& entry : entries) {
@@ -954,9 +891,7 @@ void DrawContext::FlushShadows() {
             entries.push_back(shadow);
         }
     }
-    if (std::erase_if(shadows, [](const Shadow& shadow) { return shadow.mirror; }) != 0) {
-        shadow_pool_index.Invalidate();
-    }
+    std::erase_if(shadows, [](const Shadow& shadow) { return shadow.mirror; });
     WriteBackMirrorEntries(entries, &DrawCounters::shadow_flush_segment);
     const ShadowCopyBatch batch{*this};
     while (!shadows.empty()) {
@@ -1000,9 +935,6 @@ void DrawContext::NoteExtraRead(const BufferRef& ref, u64 size) {
 void DrawContext::ResolveIndirectSource(BufferRef& ref, u64 size) {
     if (ref.pool == nullptr || ref.pool->backing != Pool::Backing::Imported) {
         return;
-    }
-    if (impl.mirror_demand_rearm_trial) {
-        impl.ExcludeMirrorDemandRearm(*ref.pool);
     }
     if (ref.pool->vram_mirror) {
         // GPU-driven arguments (a culling dispatch writes them) are read where they were written:

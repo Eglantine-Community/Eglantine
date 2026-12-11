@@ -41,6 +41,7 @@ void DrawContext::DrawMeshTasks(const VC::DrawMeshTasksPayload& p) {
         ++mesh_draw_gen;
     }
     if (p.x == 0 || p.y == 0 || p.z == 0) {
+        ++counters.draws_skipped;
         return; // no workgroups: the GPU launches nothing
     }
     const u64 groups_xy = u64{p.x} * p.y;
@@ -56,7 +57,7 @@ void DrawContext::DrawMeshTasks(const VC::DrawMeshTasksPayload& p) {
     if (impl.gpu_profiler) {
         prof_units = groups;
     }
-    if (PrepareDraw(DrawKind::Mesh, MESH_DRAW_MODE, 0, nullptr, prepared, host_index)) {
+    if (PrepareDraw(MESH_DRAW_MODE, 0, nullptr, prepared, host_index)) {
         // The workgroups the device can launch in one dimension: of the task stage, or of the
         // mesh stage when the pipeline has no task program.
         const VkPhysicalDeviceMeshShaderPropertiesEXT& limits = impl.device.MeshShaderProperties();

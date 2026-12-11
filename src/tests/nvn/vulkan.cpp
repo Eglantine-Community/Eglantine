@@ -9,18 +9,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <functional>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -28,20 +23,14 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "common/host_memory.h"
-#include "common/game_presets.h"
 #include "common/literals.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
-#include "tests/nvn/hitch_capture.h"
 #include "video_core/nvn/guest_memory.h"
-#include "video_core/nvn/hitch_trace.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/recorder.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
-#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
-#include "video_core/renderer_vulkan/nvn/nvn_retire_queue.h"
 #include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -85,9 +74,6 @@ public:
     }
 
     bool Read(u64 va, void* dst, size_t size) override {
-        if (before_read) {
-            before_read(va);
-        }
         const u8* source = Find(va, size);
         if (!source) {
             return false;
@@ -108,8 +94,6 @@ public:
     u8* Pointer(u64 va) override {
         return Find(va, 1);
     }
-
-    std::function<void(u64)> before_read;
 
 private:
     struct Region {
@@ -203,7 +187,7 @@ VC::Submission MakeSubmission(u64 seq, u32 queue, std::vector<u64> list,
     VC::Submission submission{};
     submission.seq = seq;
     submission.queue = queue;
-    submission.lists.emplace_back(std::move(list));
+    submission.lists.push_back(std::move(list));
     submission.retained_serials = std::move(retained);
     return submission;
 }
@@ -363,8 +347,7 @@ void RunClearAndCopy(HeadlessVulkan& vulkan, bool allow_import, const char* labe
 
 /// Buffer to buffer copy on queue 0, then a second copy on queue 1 that waits for queue 0's fence.
 /// With `consumer_first` queue 1's submission reaches the sink before the fence is submitted.
-void RunCrossQueueCopy(HeadlessVulkan& vulkan, bool allow_import, bool consumer_first,
-                       bool indexed) {
+void RunCrossQueueCopy(HeadlessVulkan& vulkan, bool allow_import, bool consumer_first) {
     constexpr u64 POOL = 1;
     constexpr u64 POOL_VA = 0x3000'0000;
     constexpr u64 SYNC = 100;
@@ -399,18 +382,12 @@ void RunCrossQueueCopy(HeadlessVulkan& vulkan, bool allow_import, bool consumer_
          VC::CopyBufferToBufferPayload{.src = POOL_VA + 4096, .dst = POOL_VA + 8192, .size = BYTES});
     PushEnd(consumer);
 
-    auto before = MakeSubmission(consumer_first ? 2 : 1, 0, std::move(producer), {SYNC});
-    auto after = MakeSubmission(consumer_first ? 1 : 2, 1, std::move(consumer), {SYNC});
-    if (indexed) {
-        before.external_sync_waits.emplace();
-        after.external_sync_waits = std::vector<u64>{SYNC};
-    }
     if (consumer_first) {
-        context.Submit(std::move(after));
-        context.Submit(std::move(before));
+        context.Submit(MakeSubmission(1, 1, std::move(consumer), {SYNC}));
+        context.Submit(MakeSubmission(2, 0, std::move(producer), {SYNC}));
     } else {
-        context.Submit(std::move(before));
-        context.Submit(std::move(after));
+        context.Submit(MakeSubmission(1, 0, std::move(producer), {SYNC}));
+        context.Submit(MakeSubmission(2, 1, std::move(consumer), {SYNC}));
     }
     REQUIRE(context.Wait(2, 20s));
 
@@ -563,135 +540,6 @@ bool Filled(const u8* data, u32 value) {
         }
     }
     return true;
-}
-
-TEST_CASE("NVN idle GPU can retire a ready batch while later replay is blocked",
-          "[.][nvn-idle-submit-batch]") {
-    const auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    constexpr u64 pool_va = 0x3500'0000;
-    constexpr u64 event_va = 0x3600'0000;
-    constexpr u32 payload = 0xaabb'ccdd;
-    const char* idle_batch = std::getenv("EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH");
-    const bool flush_ready = idle_batch == nullptr || std::string_view{idle_batch} != "0";
-    const bool delayed_retirement = GENERATE(false, true);
-    const bool previous_disk_cache = Settings::values.use_disk_shader_cache.GetValue();
-    Settings::values.use_disk_shader_cache.SetValue(false);
-    SCOPE_EXIT {
-        Settings::values.use_disk_shader_cache.SetValue(previous_disk_cache);
-    };
-    {
-        CAPTURE(flush_ready, delayed_retirement);
-        FakeMemory memory;
-        u8* const data = memory.Add(pool_va, 64_KiB);
-        memory.Add(event_va, 4_KiB);
-        std::array<std::promise<void>, 2> arrived;
-        std::array<std::atomic_bool, 3> opened{};
-        std::promise<void> retire_wait;
-        const auto open = [&](size_t index) {
-            opened[index] = true;
-            opened[index].notify_all();
-        };
-        memory.before_read = [&](u64 address) {
-            if (address == event_va || address == event_va + 4) {
-                const size_t index = (address - event_va) / 4;
-                arrived[index].set_value();
-                opened[index].wait(false);
-            }
-        };
-        std::atomic<u32> submits{};
-        Vulkan::Nvn::Context context(
-            *vulkan->device, vulkan->submit_mutex, nullptr,
-            {.early_submit = false,
-             .reject_completion_wait = [&](u64 seq) {
-                 if (delayed_retirement && seq == 2 && !opened[2].load()) {
-                     retire_wait.set_value();
-                     opened[2].wait(false);
-                 }
-                 return false;
-             },
-             .on_queue_submit = [&] { ++submits; }});
-        SCOPE_EXIT {
-            open(0);
-            open(1);
-            open(2);
-        };
-        context.SetGuestMemory(&memory);
-        context.SetTitleId(Settings::MarioKartWorldProgramId);
-        context.CreatePool({.serial = 1, .guest_address = pool_va, .size = 64_KiB,
-                            .flags = POOL_CPU_CACHED});
-        std::vector<u64> warmup;
-        PushFill(warmup, pool_va + 512, 1);
-        PushEnd(warmup);
-        context.Submit(MakeSubmission(1, 0, std::move(warmup), {1}));
-        REQUIRE(context.Wait(1, 5s));
-        if (delayed_retirement) {
-            std::vector<u64> marker;
-            PushFill(marker, pool_va + 512, 2);
-            PushEnd(marker);
-            context.Submit(MakeSubmission(2, 0, std::move(marker), {1}));
-            REQUIRE(retire_wait.get_future().wait_for(2s) == std::future_status::ready);
-            auto physical = vulkan->device->GetLogical().CreateFence(
-                {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
-            const VkSubmitInfo drain{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
-            {
-                std::scoped_lock lock{vulkan->submit_mutex};
-                REQUIRE(vulkan->device->GetGraphicsQueue().Submit(drain, *physical) == VK_SUCCESS);
-            }
-            // Same VkQueue: it already passed the renderer's timeline point; CPU retirement
-            // for the marker is still held before vkWaitSemaphores.
-            const VkResult gpu_done = physical.Wait(2'000'000'000);
-            if (gpu_done == VK_TIMEOUT) {
-                // Keep the fence alive if the slow host missed the test's deadline.
-                static_cast<void>(physical.Wait());
-            }
-            REQUIRE(gpu_done == VK_SUCCESS);
-            REQUIRE_FALSE(context.Wait(2, 0ms));
-        }
-        const u64 first_seq = delayed_retirement ? 3 : 2;
-        const u32 warm_submits = submits.load();
-
-        std::vector<u64> first;
-        PushWaitEvent(first, event_va, VC::EVENT_WAIT_EQUAL, 0);
-        PushFill(first, pool_va, payload);
-        PushSignalEvent(first, event_va + 8, VC::EVENT_SIGNAL_WRITE, 7);
-        PushEnd(first);
-        std::vector<u64> second;
-        PushWaitEvent(second, event_va + 4, VC::EVENT_WAIT_EQUAL, 0);
-        PushWaitEvent(second, event_va + 8, VC::EVENT_WAIT_EQUAL, 7);
-        PushCopy(second, pool_va, pool_va + 256);
-        PushEnd(second);
-        context.Submit(MakeSubmission(first_seq, 0, std::move(first), {1}));
-        REQUIRE(arrived[0].get_future().wait_for(2s) == std::future_status::ready);
-        context.Submit(MakeSubmission(first_seq + 1, 1, std::move(second), {1}));
-        open(0);
-        REQUIRE(arrived[1].get_future().wait_for(2s) == std::future_status::ready);
-        const auto start = std::chrono::steady_clock::now();
-        const bool submitted_while_blocked = submits.load() != warm_submits;
-        if (delayed_retirement) {
-            CHECK_FALSE(context.Wait(2, 0ms));
-        }
-        CHECK(submitted_while_blocked == flush_ready);
-        open(2);
-        const bool retired = context.Wait(first_seq, 50ms);
-        const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                                   std::chrono::steady_clock::now() - start).count();
-        CHECK(retired == flush_ready);
-        CHECK_FALSE(context.Wait(first_seq + 1, 0ms));
-        open(1);
-        REQUIRE(context.Wait(first_seq + 1, 5s));
-        CHECK(Filled(data, payload));
-        CHECK(Filled(data + 256, payload));
-        CHECK(context.Stats().ops_failed == 0);
-        CHECK(context.Stats().event_waits == 3);
-        CHECK(context.Stats().event_signals == 1);
-        const u32 actual_submits = submits.load() - warm_submits;
-        CHECK(actual_submits == (flush_ready ? 2u : 1u));
-        std::printf("nvn_idle_submit_batch,%s,%lld,%u\n", flush_ready ? "idle" : "original",
-                    static_cast<long long>(waited_us), actual_submits);
-    }
 }
 
 /// DK's two-queue frame, three times, with a data dependency through pool memory at every stage
@@ -1027,61 +875,19 @@ TEST_CASE("NVN Vulkan: clear a texture and copy it to a buffer", "[nvn]") {
     }
 }
 
-TEST_CASE("NVN retirement skips future entries and preserves ready callback order",
-          "[nvn][nvn-vulkan-retirement]") {
-    Vulkan::Nvn::RetireQueue queue;
-    std::vector<u64> order;
-    const auto append = [&](u64 count, u64 after) {
-        queue.push_back({after, [&, count] { order.push_back(count); }});
-    };
-    append(1, 12);
-    append(2, 8);
-    append(3, 9);
-    append(4, 5);
-    queue.ReleaseCompleted(4);
-    CHECK(order.empty());
-    queue.ReleaseCompleted(9);
-    CHECK(order == std::vector<u64>{2, 3, 4});
-    append(5, 2); // A new already-completed entry invalidates the previous earliest token.
-    queue.ReleaseCompleted(9);
-    CHECK(order == std::vector<u64>{2, 3, 4, 5});
-    queue.ReleaseCompleted(12);
-    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1});
-    CHECK(queue.empty());
-    append(6, 12);
-    queue.clear();
-    append(7, 12);
-    queue.ReleaseCompleted(12);
-    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7});
-
-    append(8, 1000);
-    queue.push_back({1, [&] {
-        order.push_back(9);
-        append(10, 0); // Enqueue from a release callback after the pending list is compacted.
-    }});
-    append(11, 2);
-    queue.ReleaseCompleted(900);
-    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7, 9, 11});
-    queue.ReleaseCompleted(900);
-    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7, 9, 11, 10});
-    queue.ReleaseCompleted(9000);
-    CHECK(order == std::vector<u64>{2, 3, 4, 5, 1, 7, 9, 11, 10, 8});
-    CHECK(queue.empty());
-}
-
 TEST_CASE("NVN Vulkan: buffer copy, second queue waits for the first queue's fence", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
     SECTION("producer submitted first") {
-        RunCrossQueueCopy(*vulkan, true, false, GENERATE(false, true));
+        RunCrossQueueCopy(*vulkan, true, false);
     }
     SECTION("consumer submitted first, held back until the fence exists") {
-        RunCrossQueueCopy(*vulkan, true, true, GENERATE(false, true));
+        RunCrossQueueCopy(*vulkan, true, true);
     }
     SECTION("mirror pools") {
-        RunCrossQueueCopy(*vulkan, false, true, GENERATE(false, true));
+        RunCrossQueueCopy(*vulkan, false, true);
     }
 }
 
@@ -1305,88 +1111,6 @@ TEST_CASE("NVN Vulkan: pools backed in the background see bytes the game wrote l
     }
 }
 
-TEST_CASE("NVN split host imports can defer background work until first demand",
-          "[nvn][split-backing-progress]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    namespace Nvn = Vulkan::Nvn;
-    namespace Hitch = VC::Hitch;
-    const char* no_import = std::getenv("EDEN_NX2_NVN_NO_HOST_IMPORT");
-    const Nvn::HostImporter importer{*vulkan->device, nullptr};
-    if ((no_import != nullptr && no_import[0] != '0') || !importer.Available() ||
-        !Nvn::Debug::Get().raw_split_import) {
-        SKIP("split host import unavailable or disabled");
-    }
-
-    const bool defer = GENERATE(false, true);
-    CAPTURE(defer);
-    constexpr char variable[] = "EDEN_NX2_NVN_DEFER_SPLIT_BACKING";
-    const char* old = std::getenv(variable);
-    const std::optional<std::string> previous = old ? std::optional<std::string>{old} : std::nullopt;
-#ifdef _WIN32
-    REQUIRE(_putenv_s(variable, defer ? "1" : "0") == 0);
-#else
-    REQUIRE(setenv(variable, defer ? "1" : "0", 1) == 0);
-#endif
-    SCOPE_EXIT {
-#ifdef _WIN32
-        _putenv_s(variable, previous ? previous->c_str() : "");
-#else
-        if (previous) {
-            setenv(variable, previous->c_str(), 1);
-        } else {
-            unsetenv(variable);
-        }
-#endif
-    };
-
-    constexpr u64 SPLIT = 0x5A00'0000;
-    constexpr u64 CONTROL = 0x5B00'0000;
-    constexpr u64 RUN = 64_KiB;
-    FakeMemory memory;
-    u8* first = memory.Add(SPLIT, RUN, RUN);
-    u8* second = memory.Add(SPLIT + RUN, RUN, RUN);
-    memory.Add(CONTROL, RUN);
-    REQUIRE(first + RUN != second);
-    Tests::HitchCapture capture{true};
-    {
-        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr);
-        context.SetGuestMemory(&memory);
-        context.CreatePool({.serial = 1, .guest_address = SPLIT, .size = 2 * RUN,
-                            .flags = POOL_CPU_CACHED});
-        context.CreatePool({.serial = 2, .guest_address = CONTROL, .size = RUN,
-                            .flags = POOL_CPU_NO_ACCESS});
-
-        const std::string_view expected = defer ? "backed_in_background=1 " : "backed_in_background=2 ";
-        const auto backed = [&] { return context.DescribeState().find(expected) != std::string::npos; };
-        const auto limit = std::chrono::steady_clock::now() + 10s;
-        while (!backed() && std::chrono::steady_clock::now() < limit) {
-            std::this_thread::sleep_for(10ms);
-        }
-        REQUIRE(backed());
-
-        std::vector<u64> list;
-        PushFill(list, SPLIT, 0xA1A1A1A1);
-        PushFill(list, SPLIT + RUN, 0xB2B2B2B2);
-        PushEnd(list);
-        context.Submit(MakeSubmission(1, 0, std::move(list)));
-        REQUIRE(context.Wait(1, 10s));
-        CHECK(context.Stats().ops_failed == 0);
-        CHECK(first[0] == 0xA1);
-        CHECK(second[0] == 0xB2);
-    }
-
-    const auto records = capture.Finish();
-    const auto split = std::ranges::find_if(records, [](const Tests::HitchRecord& row) {
-        return row.event == Hitch::PoolImportBegin && row.payload[3] == 1 && row.payload[4] == 2;
-    });
-    REQUIRE(split != records.end());
-    CHECK(split->payload[2] == (defer ? 1 : 0));
-    CHECK((split->payload[1] != 0) == defer);
-}
-
 TEST_CASE("NVN Vulkan: submissions on one queue are ordered after each other", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -1528,211 +1252,6 @@ TEST_CASE("NVN Vulkan: the GPU's unfinished writes to a range are known once the
         CHECK(context.PollGpuWrites(marker, POOL_VA, 0x40, 2).writer_seq == 0);
         CHECK(context.PollGpuWrites(marker, POOL_VA + 0x100, 0x40, 2).writer_seq == 0);
         CHECK(context.Stats().ops_failed == 0);
-    }
-}
-
-TEST_CASE("NVN Vulkan: split uploads seal old mapped staging tails", "[nvn][nvn-flight-retirement]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    constexpr u64 SRC = 0x7200'0000;
-    constexpr u64 DST = 0x7300'0000;
-    constexpr u64 EVENT = DST + 64_KiB;
-    FakeMemory memory;
-    u8* source = memory.Add(SRC, 64_KiB);
-    u8* destination = memory.Add(DST, 64_KiB);
-    memory.Add(EVENT, 4_KiB);
-    std::memset(source, 0x31, 4_KiB);
-    std::memset(source + 4_KiB, 0x62, 4_KiB);
-    std::memset(destination, 0xFE, 64_KiB);
-
-    std::atomic<u32> accepted{};
-    Vulkan::Nvn::ContextOptions options;
-    options.early_submit = false;
-    options.allow_host_import = false;
-    options.force_seal_upload_chunks = true;
-    options.on_queue_submit = [&] { ++accepted; };
-    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
-    context.SetGuestMemory(&memory);
-    context.CreatePool({.serial = 1, .guest_address = SRC, .size = 64_KiB, .flags = POOL_CPU_CACHED});
-    context.CreatePool({.serial = 2, .guest_address = DST, .size = 64_KiB, .flags = POOL_CPU_CACHED});
-    std::vector<u64> list;
-    Push(list, VC::Op::CopyBufferToBuffer, VC::CopyBufferToBufferPayload{SRC, DST, 4_KiB});
-    PushWaitEvent(list, EVENT, VC::EVENT_WAIT_EQUAL, 1);
-    Push(list, VC::Op::CopyBufferToBuffer,
-         VC::CopyBufferToBufferPayload{SRC + 4_KiB, DST + 4_KiB, 4_KiB});
-    PushEnd(list);
-    context.Submit(MakeSubmission(1, 0, std::move(list)));
-    const auto deadline = std::chrono::steady_clock::now() + 4s;
-    while (accepted.load() == 0 && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(1ms);
-    }
-    REQUIRE(accepted.load() == 1);
-    CHECK(context.Stats().staging_tails_sealed == 1);
-    context.NotifyEventCpu(EVENT, VC::EventCpuChange::Write, 1);
-    REQUIRE(context.Wait(1, 5s));
-    CHECK(accepted.load() == 2);
-    CHECK(context.Stats().staging_tails_sealed == 2);
-    CHECK(context.Stats().mirror_upload_bytes == 8_KiB);
-    CHECK(std::memcmp(source, destination, 8_KiB) == 0);
-    CHECK(destination[8_KiB] == 0xFE);
-    CHECK(context.Stats().ops_failed == 0);
-}
-
-TEST_CASE("NVN Vulkan: a rejected tail waits for the accepted prefix without publishing readback",
-          "[nvn][nvn-flight-retirement][queue-finish-progress]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    constexpr u64 POOL_VA = 0x7400'0000;
-    constexpr u64 EVENT_VA = 0x7500'0000;
-    const bool reject_tail = GENERATE(false, true);
-    const bool tracing = GENERATE(false, true);
-    CAPTURE(reject_tail, tracing);
-    Tests::HitchCapture capture{tracing};
-
-    FakeMemory memory;
-    u8* bytes = memory.Add(POOL_VA, 64_KiB);
-    memory.Add(EVENT_VA, 4_KiB);
-    std::memset(bytes, 0x5D, 64_KiB);
-    std::atomic<u32> accepted{};
-    std::atomic<u32> wait_attempts{};
-    std::atomic<bool> permit_wait{};
-    std::atomic<bool> rejected{};
-    std::atomic<u32> failures{};
-    const auto guard_deadline = std::chrono::steady_clock::now() + 20s;
-    Vulkan::Nvn::ContextOptions options;
-    options.allow_host_import = false;
-    options.parked_timeout = 15s;
-    options.early_submit = false;
-    options.reject_queue_submit = [&](u64 seq, u64 accepted_value) {
-        const bool reject = reject_tail && seq == 1 && accepted_value != 0;
-        if (reject) {
-            rejected.store(true);
-        }
-        return reject;
-    };
-    options.reject_completion_wait = [&](u64 seq) {
-        if (seq != 1) {
-            return false;
-        }
-        ++wait_attempts;
-        return !permit_wait.load() && std::chrono::steady_clock::now() < guard_deadline;
-    };
-    options.on_queue_submit = [&] { ++accepted; };
-    auto& device = *vulkan->device;
-    const auto& dld = device.GetDispatchLoader();
-    const VkDevice logical = *device.GetLogical();
-    const auto signal = reinterpret_cast<PFN_vkSignalSemaphore>(
-        dld.vkGetDeviceProcAddr(logical, "vkSignalSemaphore"));
-    REQUIRE(signal);
-    const VkSemaphoreTypeCreateInfo timeline_type{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
-        .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
-    };
-    const auto gate = device.GetLogical().CreateSemaphore({
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-        .pNext = &timeline_type,
-    });
-    const VkSemaphore semaphore = *gate;
-    auto context_owner = std::make_unique<Vulkan::Nvn::Context>(device, vulkan->submit_mutex,
-                                                               nullptr, options);
-    auto& context = *context_owner;
-    context.SetFailureCallback([&](std::string) { ++failures; });
-    context.SetGuestMemory(&memory);
-    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
-                        .flags = POOL_CPU_CACHED});
-
-    // Keep the real queue from completing the accepted piece until the host opens the gate.
-    const u64 value = 1;
-    const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    const VkTimelineSemaphoreSubmitInfo timeline{
-        .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
-        .waitSemaphoreValueCount = 1,
-        .pWaitSemaphoreValues = &value,
-    };
-    const VkSubmitInfo wait{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .pNext = &timeline,
-        .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &semaphore,
-        .pWaitDstStageMask = &stage,
-    };
-    const VkSemaphoreSignalInfo release{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
-        .semaphore = semaphore,
-        .value = value,
-    };
-    bool gate_closed = false;
-    SCOPE_EXIT {
-        if (gate_closed) {
-            void(signal(logical, &release));
-        }
-    };
-    {
-        std::scoped_lock lock{vulkan->submit_mutex};
-        REQUIRE(device.GetGraphicsQueue().Submit(wait) == VK_SUCCESS);
-        gate_closed = true;
-    }
-
-    std::vector<u64> list;
-    PushFill(list, POOL_VA, 0xAAAAAAAA);
-    PushWaitEvent(list, EVENT_VA, VC::EVENT_WAIT_EQUAL, 1);
-    PushFill(list, POOL_VA + 0x100, 0xBBBBBBBB);
-    PushEnd(list);
-    context.Submit(MakeSubmission(1, 0, std::move(list)));
-
-    const auto wait_until = [&](auto&& ready) {
-        const auto end = std::chrono::steady_clock::now() + 5s;
-        while (!ready() && std::chrono::steady_clock::now() < end) {
-            std::this_thread::sleep_for(1ms);
-        }
-        return ready();
-    };
-    REQUIRE(wait_until([&] { return accepted.load() == 1; }));
-    context.NotifyEventCpu(EVENT_VA, VC::EventCpuChange::Write, 1);
-    REQUIRE(wait_until([&] { return wait_attempts.load() != 0; }));
-    CHECK_FALSE(context.Wait(1, 25ms));
-    CHECK(wait_attempts.load() > 1);
-    CHECK(bytes[0] == 0x5D);
-    CHECK(bytes[0x100] == 0x5D);
-    permit_wait.store(true);
-    CHECK_FALSE(context.Wait(1, 30ms)); // now an actual Vulkan timeout, not the simulated error
-    REQUIRE(signal(logical, &release) == VK_SUCCESS);
-    gate_closed = false;
-    REQUIRE(context.Wait(1, 5s));
-    CHECK(rejected.load() == reject_tail);
-    CHECK(accepted.load() == (reject_tail ? 1 : 2));
-    CHECK(bytes[0] == (reject_tail ? 0x5D : 0xAA));
-    CHECK(bytes[0x100] == (reject_tail ? 0x5D : 0xBB));
-    CHECK(context.Stats().ops_failed == (reject_tail ? 1 : 0));
-    CHECK(context.Stats().device_lost == 0);
-    CHECK(failures.load() == (reject_tail ? 1 : 0));
-
-    std::vector<u64> later;
-    PushFill(later, POOL_VA + 0x200, 0xCCCCCCCC);
-    PushEnd(later);
-    context.Submit(MakeSubmission(2, 0, std::move(later)));
-    REQUIRE(context.Wait(2, 5s));
-    CHECK(bytes[0x200] == (reject_tail ? 0x5D : 0xCC));
-    CHECK(accepted.load() == (reject_tail ? 1 : 3));
-    context_owner.reset();
-    if (tracing) {
-        const auto rows = capture.Finish();
-        namespace Hitch = VC::Hitch;
-        using Row = Tests::HitchRecord;
-        const auto count = [&](Hitch::Event event, bool terminal) {
-            return std::ranges::count_if(rows, [&](const Row& row) {
-                return row.event == event && row.payload[1] == 1 && row.payload[7] == terminal;
-            });
-        };
-        CHECK(count(Hitch::QueueAccepted, false) >= 1);
-        CHECK(count(Hitch::QueueAccepted, true) == (reject_tail ? 0 : 1));
-        CHECK(count(Hitch::QueueRejected, true) == (reject_tail ? 1 : 0));
-        CHECK(count(Hitch::GpuObserved, reject_tail) == 0);
-        CHECK(count(Hitch::GpuObserved, !reject_tail) == 1);
     }
 }
 
@@ -2142,29 +1661,15 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
     constexpr u64 READY = OBJECTS + 0x5000;
     constexpr u64 PUBLISHED = OBJECTS + 0x6000;
     const u64 peer_queue = GENERATE_COPY(Q0, Q2);
-    const bool tracing = GENERATE(false, true);
-    Tests::HitchCapture capture{tracing};
     FakeMemory memory;
     memory.Add(OBJECTS, 64_KiB);
     memory.Add(STORAGE, 64_KiB);
-    std::atomic<bool> reject_peer_wait{false};
-    std::atomic<u32> rejected_waits{0};
     std::atomic<u32> accepted_submits{0};
     Nvn::ContextOptions options{.parked_timeout = 15s};
     options.allow_host_import = false;
     options.on_queue_submit = [&] { ++accepted_submits; };
-    options.reject_completion_wait = [&](u64 seq) {
-        if (seq != 2 || !reject_peer_wait.load()) {
-            return false;
-        }
-        ++rejected_waits;
-        return true;
-    };
-    auto context_owner = std::make_unique<Nvn::Context>(*vulkan->device, vulkan->submit_mutex,
-                                                       nullptr, options);
-    auto& context = *context_owner;
-    auto recorder_owner = std::make_unique<VC::Recorder>(memory, context);
-    auto& recorder = *recorder_owner;
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
+    VC::Recorder recorder(memory, context);
     REQUIRE(recorder.MemoryPoolInitialize(POOL, STORAGE, 64_KiB, POOL_CPU_CACHED));
     for (const u64 queue : {Q0, Q1, Q2}) {
         REQUIRE(recorder.QueueInitialize(queue));
@@ -2191,12 +1696,9 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
     const u64 publish = record([&] {
         recorder.SignalEvent(CMD, PUBLISHED, VC::EVENT_SIGNAL_WRITE, 0, 0, 5);
     });
-    const u64 report = record([&] { recorder.ReportValue(CMD, 17, STORAGE + 0x100); });
 
     REQUIRE(recorder.QueueSubmitCommands(Q1, std::array{parked}) == 1);
-    bool expect_exact_observation = false;
     SECTION("a peer marker waits for the actual GPU timeline") {
-        expect_exact_observation = true;
         auto& device = *vulkan->device;
         const auto& dld = device.GetDispatchLoader();
         const VkDevice logical = *device.GetLogical();
@@ -2275,182 +1777,4 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
         REQUIRE(recorder.WaitForSeq(producer, 5s));
         CHECK(recorder.EventGetValue(PUBLISHED) == 5u);
     }
-    SECTION("queue reinitialization publishes a new queue identity") {
-        REQUIRE(recorder.QueueSubmitCommands(peer_queue, std::array{marker}) == 2);
-        CHECK(recorder.QueueFinish(peer_queue, 3s));
-        const auto old_index = recorder.QueueIndex(peer_queue);
-        recorder.QueueFinalize(peer_queue);
-        REQUIRE(recorder.QueueInitialize(peer_queue));
-        CHECK(recorder.QueueIndex(peer_queue) != old_index);
-        CHECK(recorder.QueueLastSeq(peer_queue) == 0);
-        CHECK(recorder.QueueFinish(peer_queue, 0ns));
-        CHECK(recorder.CompletedSeq() == 0);
-        REQUIRE(recorder.QueueSubmitCommands(Q0, std::array{signal}) == 3);
-        REQUIRE(recorder.WaitForSeq(3, 5s));
-    }
-    SECTION("a peer wait error does not starve the global front") {
-        reject_peer_wait = true;
-        SCOPE_EXIT { reject_peer_wait = false; };
-        REQUIRE(recorder.QueueSubmitCommands(peer_queue, std::array{marker}) == 2);
-        CHECK_FALSE(recorder.QueueFinish(peer_queue, 150ms));
-        CHECK(rejected_waits.load() > 0);
-        REQUIRE(recorder.QueueSubmitCommands(Q0, std::array{signal}) == 3);
-        const bool front_retired = recorder.WaitForSeq(1, 3s);
-        reject_peer_wait = false;
-        CHECK(front_retired);
-        REQUIRE(recorder.WaitForSeq(3, 5s));
-    }
-    SECTION("a renderer writeback still completes in the ordered lane") {
-        REQUIRE(recorder.QueueSubmitCommands(peer_queue, std::array{report}) == 2);
-        CHECK_FALSE(recorder.QueueFinish(peer_queue, 50ms));
-        u32 word = 0;
-        REQUIRE(memory.Read(STORAGE + 0x100, &word, sizeof(word)));
-        CHECK(word == 0);
-        REQUIRE(recorder.QueueSubmitCommands(Q0, std::array{signal}) == 3);
-        REQUIRE(recorder.WaitForSeq(3, 5s));
-        REQUIRE(memory.Read(STORAGE + 0x100, &word, sizeof(word)));
-        CHECK(word == 17);
-    }
-    CHECK(recorder.EventGetValue(READY) == 1u);
-    CHECK(context.Stats().waits_unsatisfied == 0);
-    recorder_owner.reset();
-    context_owner.reset();
-    if (tracing) {
-        const auto rows = capture.Finish();
-        if (expect_exact_observation) {
-            namespace Hitch = VC::Hitch;
-            using Row = Tests::HitchRecord;
-            const auto observed = std::ranges::find_if(rows, [](const Row& row) {
-                return row.event == Hitch::GpuObserved && row.payload[1] == 2 && row.payload[6];
-            });
-            const auto ready = std::ranges::find_if(rows, [](const Row& row) {
-                return row.event == Hitch::RecorderFinishReady && row.payload[1] == 2;
-            });
-            const auto prefix = std::ranges::find_if(rows, [](const Row& row) {
-                return row.event == Hitch::RecorderPrefix;
-            });
-            REQUIRE(observed != rows.end());
-            REQUIRE(ready != rows.end());
-            REQUIRE(prefix != rows.end());
-            CHECK(observed->lane == ready->lane);
-            CHECK(ready->lane == prefix->lane);
-            CHECK(observed->ordinal < ready->ordinal);
-            CHECK(ready->ordinal < prefix->ordinal);
-        }
-    }
-}
-
-TEST_CASE("NVN exact QueueFinish notification requires successful terminal submission",
-          "[nvn][queue-finish-progress]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    constexpr u64 EVENT_VA = 0x3900'0000;
-    FakeMemory memory;
-    memory.Add(EVENT_VA, 4_KiB);
-    std::atomic<u32> exact_wakes{0};
-    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
-                                 {.parked_timeout = 15s, .simulate_device_loss_from_seq = 2,
-                                  .report_device_loss = false});
-    context.SetGuestMemory(&memory);
-    context.SetQueueFinishCallback([&](u64) { ++exact_wakes; });
-    std::vector<u64> parked;
-    PushWaitEvent(parked, EVENT_VA, VC::EVENT_WAIT_EQUAL, 1);
-    PushEnd(parked);
-    context.Submit(MakeSubmission(1, 1, std::move(parked)));
-    std::vector<u64> marker;
-    PushEnd(marker);
-    context.Submit(MakeSubmission(2, 0, std::move(marker)));
-    context.RequestQueueFinish(2, 0);
-    REQUIRE(context.Wait(2, 5s));
-    CHECK(exact_wakes.load() == 0);
-    CHECK(context.Stats().waits_unsatisfied == 0);
-}
-
-TEST_CASE("NVN coalesced submit records a prefix separately from its terminal segment",
-          "[nvn][queue-finish-progress]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    namespace Hitch = VC::Hitch;
-    Tests::HitchCapture capture{true};
-    constexpr u64 POOL_VA = 0x7400'0000;
-    constexpr u64 EVENT_VA = 0x7500'0000;
-    FakeMemory memory;
-    u8* bytes = memory.Add(POOL_VA, 64_KiB);
-    memory.Add(EVENT_VA, 4_KiB);
-    std::mutex gate_mutex;
-    std::condition_variable gate;
-    std::atomic<u32> submits{};
-    bool released = false;
-    const auto release = [&] {
-        std::scoped_lock lock{gate_mutex};
-        released = true;
-        gate.notify_one();
-    };
-    Vulkan::Nvn::ContextOptions options{.allow_host_import = false, .early_submit = false};
-    options.on_queue_submit = [&] {
-        if (++submits == 1) {
-            std::unique_lock lock{gate_mutex};
-            gate.wait_for(lock, 5s, [&] { return released; });
-        }
-    };
-    {
-        Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
-        SCOPE_EXIT { release(); };
-        context.SetGuestMemory(&memory);
-        context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
-                            .flags = POOL_CPU_CACHED});
-        const auto submit_marker = [&](u64 seq) {
-            std::vector<u64> marker;
-            PushEnd(marker);
-            context.Submit(MakeSubmission(seq, 0, std::move(marker)));
-        };
-        const auto wait_for_submits = [&](u32 count) {
-            const auto deadline = std::chrono::steady_clock::now() + 5s;
-            while (submits.load() < count && std::chrono::steady_clock::now() < deadline) {
-                std::this_thread::sleep_for(1ms);
-            }
-            return submits.load() >= count;
-        };
-        submit_marker(1);
-        REQUIRE(wait_for_submits(1));
-        submit_marker(2);
-        std::vector<u64> then_wait;
-        PushFill(then_wait, POOL_VA, 0xAAAAAAAB);
-        PushWaitEvent(then_wait, EVENT_VA, VC::EVENT_WAIT_EQUAL, 1);
-        PushFill(then_wait, POOL_VA + 0x100, 0xBBBBBBBC);
-        PushEnd(then_wait);
-        context.Submit(MakeSubmission(3, 0, std::move(then_wait)));
-        release();
-        REQUIRE(wait_for_submits(2));
-        context.NotifyEventCpu(EVENT_VA, VC::EventCpuChange::Write, 1);
-        REQUIRE(context.Wait(3, 5s));
-        CHECK(bytes[0] == 0xAB);
-        CHECK(bytes[0x100] == 0xBC);
-    }
-
-    const auto rows = capture.Finish();
-    const auto accepted = [&](u64 seq, bool terminal) -> Tests::HitchRecord {
-        const auto found = std::ranges::find_if(rows, [&](const auto& record) {
-            return record.event == Hitch::QueueAccepted && record.payload[1] == seq &&
-                   record.payload[7] == terminal;
-        });
-        REQUIRE(found != rows.end());
-        return *found;
-    };
-    const auto marker = accepted(2, true);
-    const auto prefix = accepted(3, false);
-    const auto terminal = accepted(3, true);
-    CHECK(marker.lane == prefix.lane);
-    CHECK(marker.ns == prefix.ns);
-    CHECK(marker.payload[6] == prefix.payload[6]);
-    CHECK(prefix.payload[4] < terminal.payload[4]);
-    CHECK(prefix.payload[6] < terminal.payload[6]);
-    CHECK(std::ranges::any_of(rows, [](const auto& record) {
-        return record.event == Hitch::QueueCoalesced && record.payload[1] == 2 &&
-               record.payload[5] == 3;
-    }));
 }

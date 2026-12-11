@@ -9,13 +9,11 @@
 
 add_executable(tests
     main.cpp
+    audio_core/opus_mailbox.cpp
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
     video_core/upload_batch.cpp
-    video_core/present_timing.cpp
     video_core/free_frame_queue.cpp
-    video_core/device_address_bindings.cpp
-    video_core/nvn_observed_recipe_continuation.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
     video_core/texture_swizzle.cpp
@@ -27,7 +25,6 @@ add_executable(tests
     video_core/macro_dma_forward.cpp
     video_core/gpu_timestamp.cpp
     video_core/maxwell_fast_method.cpp
-    video_core/maxwell_decode.cpp
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp
@@ -59,6 +56,7 @@ add_executable(tests
     common/page_table.cpp
     common/progress_counter.cpp
     common/param_package.cpp
+    common/log_ring.cpp
     common/range_map.cpp
     common/range_set_subtract.cpp
     common/ring_buffer.cpp
@@ -71,6 +69,9 @@ add_executable(tests
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
+    core/ncz_decompressor.cpp
+    core/firmware_manager.cpp
+    core/capture_album.cpp
     core/music_extract.cpp
     core/nup_zstd_read.cpp
     core/nx2_debug_server.cpp
@@ -93,7 +94,6 @@ add_executable(tests
     video_core/nx2_sparse_residency.cpp
     video_core/spirv_storage_alignment.cpp
     video_core/pipeline_cache_dir.cpp
-    video_core/static_pipeline_cache.cpp
     video_core/pipeline_optimization.cpp
     video_core/spirv_atomic_retry.cpp
     video_core/spirv_fragment_shuffle.cpp
@@ -129,6 +129,9 @@ add_executable(tests
     video_core/pipeline_layout_cache.cpp
     video_core/nx2_backx.cpp
     video_core/descriptor_table.cpp
+    video_core/vp9_range_encoder.cpp
+    video_core/vulkan_surface.cpp
+    video_core/vk_timeline_waits.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp
     video_core/nvn_storage_descriptor.cpp
@@ -139,6 +142,7 @@ add_executable(tests
     video_core/indirect_reset.cpp
     video_core/ocarina_upscale.cpp
     input_common/calibration_configuration_job.cpp
+    input_common/input_engine.cpp
     common/vtx_hle_settings.cpp
     nvn/ampere_exec.cpp
     nvn/ampere_direct_exec.cpp

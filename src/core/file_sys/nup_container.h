@@ -21,6 +21,7 @@
 
 #include "common/common_types.h"
 #include "common/fs/file.h"
+#include "common/scratch_buffer.h"
 #include "core/file_sys/vfs/vfs_types.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/loader/loader.h"
@@ -41,7 +42,8 @@ struct NupSpillFile {
 struct NupDecompressCache {
     static constexpr std::size_t DefaultCap = 128 * 1024 * 1024;
 
-    using Entry = std::pair<std::size_t, std::vector<u8>>;
+    using Buffer = Common::ScratchBuffer<u8>;
+    using Entry = std::pair<std::size_t, Buffer>;
 
     std::mutex mutex;
     std::list<Entry> lru;
@@ -51,7 +53,7 @@ struct NupDecompressCache {
     std::filesystem::path spill_dir;
     std::unordered_map<std::size_t, std::shared_ptr<NupSpillFile>> spills;
 
-    std::vector<u8>* Find(std::size_t file_index) {
+    Buffer* Find(std::size_t file_index) {
         const auto it = index.find(file_index);
         if (it == index.end()) {
             return nullptr;
@@ -61,7 +63,7 @@ struct NupDecompressCache {
     }
 
     /// Takes ownership of `data` only when it is inserted.
-    void Insert(std::size_t file_index, std::vector<u8>& data) {
+    void Insert(std::size_t file_index, Buffer& data) {
         if (index.contains(file_index)) {
             return;
         }
@@ -192,11 +194,12 @@ public:
         u32 version{};
     };
 
-    /// Add-on packages belonging to this application, newest per DLC title, without mounting.
-    [[nodiscard]] std::vector<AddonPackage> GetAddonPackages(u64 program_id) const;
+    /// Newest add-on packages for the application, preferring its ID over the alternate's.
+    [[nodiscard]] std::vector<AddonPackage> GetAddonPackages(u64 program_id,
+                                                           u64 alternate_id = 0) const;
 
-    /// Newest usable add-on RomFS per title belonging to this application.
-    std::vector<std::pair<u64, VirtualFile>> GetAddonRomFS(u64 program_id);
+    /// Newest usable add-on RomFS per title, including both IDs when an alternate is supplied.
+    std::vector<std::pair<u64, VirtualFile>> GetAddonRomFS(u64 program_id, u64 alternate_id = 0);
 
     /// Stream-hashes every member file against its stored SHA-256.
     Loader::ResultStatus VerifyIntegrity(
@@ -225,8 +228,9 @@ private:
     bool Parse();
     bool ParseMeta(PackageInfo& package);
     bool ValidateDirTree() const;
-    /// Package index of the newest usable add-on per DLC title belonging to program_id.
-    [[nodiscard]] std::map<u64, std::size_t> SelectAddonPackages(u64 program_id) const;
+    /// Package index of the newest usable add-on for each matching DLC title.
+    [[nodiscard]] std::map<u64, std::size_t> SelectAddonPackages(u64 program_id,
+                                                                u64 alternate_id) const;
     /// With serve_stand_ins, a .zs member with no zstd header is served from a sound sibling.
     void BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool serve_stand_ins);
     VirtualFile OpenFileAs(std::size_t file_index, const std::string& name);

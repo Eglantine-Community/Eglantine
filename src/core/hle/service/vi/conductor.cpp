@@ -7,7 +7,6 @@
 #include <algorithm>
 
 #include "common/adpf.h"
-#include "common/hitch_trace.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/core.h"
@@ -85,7 +84,6 @@ void Conductor::ProcessVsync() {
 }
 
 void Conductor::VsyncThread(std::stop_token token) {
-    Common::HitchTrace::RegisterLane();
     Common::SetCurrentThreadName("VSyncThread");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::VeryHigh);
     Common::SetCurrentThreadToPerformanceCores();

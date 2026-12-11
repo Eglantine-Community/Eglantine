@@ -25,6 +25,7 @@
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/frontend/graphics_context.h"
+#include "core/hle/nvn/hle_running.h"
 #include "video_core/capture.h"
 #include "video_core/gpu.h"
 #include "video_core/present.h"
@@ -119,8 +120,7 @@ std::string BuildCommaSeparatedExtensions(
 
 } // Anonymous namespace
 
-Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld,
-                    VkSurfaceKHR surface, bool track_address_bindings) {
+Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld, VkSurfaceKHR surface) {
     const std::vector<VkPhysicalDevice> devices = instance.EnumeratePhysicalDevices();
     const u32 device_index = Settings::values.vulkan_device.GetValue();
     if (device_index >= u32(devices.size())) {
@@ -128,7 +128,7 @@ Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dl
         throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
     }
     const vk::PhysicalDevice physical_device(devices[device_index], dld);
-    return Device(*instance, physical_device, surface, dld, track_address_bindings);
+    return Device(*instance, physical_device, surface, dld);
 }
 
 RendererVulkan::RendererVulkan(Core::Frontend::EmuWindow& emu_window,
@@ -155,7 +155,7 @@ try
                                                     : vk::DebugUtilsMessenger{})
     // Create surface
     , surface(CreateSurface(instance, render_window.GetWindowInfo()))
-    , device(CreateDevice(instance, dld, *surface, true))
+    , device(CreateDevice(instance, dld, *surface))
     , memory_allocator(device)
     , state_tracker()
     , scheduler(device, state_tracker)
@@ -214,6 +214,11 @@ try
                         "addresses or 64-bit shader integers, which the HLE needs)");
         } else {
             try {
+                if (Settings::CurrentProgramIsSwitch2() && Core::NvnHle::HleRenderEntryReady()) {
+                    Settings::TranslateNx2ResolutionInfo(Settings::values.nx2_render_target.GetValue(),
+                                                         Settings::IsDockedMode(),
+                                                         Settings::values.resolution_info);
+                }
                 // Force maximum clocks: the replay submits to the queue itself, so it feeds
                 // TurboMode (the scheduler's submit hook never fires for its work).
                 nvn_context.emplace(
@@ -246,6 +251,7 @@ try
                 }
             } catch (const std::exception& exception) {
                 nvn_context.reset();
+                Settings::UpdateRescalingInfo();
                 LOG_ERROR(Render_Vulkan,
                           "[nvn] graphics path: emulated GPU (the Vulkan replay context failed: {})",
                           exception.what());

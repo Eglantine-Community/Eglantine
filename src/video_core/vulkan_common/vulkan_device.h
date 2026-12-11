@@ -12,7 +12,6 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -233,12 +232,9 @@ VK_DEFINE_HANDLE(VmaPool)
 // These features are not required but can be helpful for drivers that can use it.
 #define FOR_EACH_VK_OPTIONAL_FEATURE(FEATURE_NAME)                                                 \
     FEATURE_NAME(bit16_storage, uniformAndStorageBuffer16BitAccess)                                \
-    FEATURE_NAME(bit8_storage, uniformAndStorageBuffer8BitAccess)                                  \
-    FEATURE_NAME(features, shaderUniformBufferArrayDynamicIndexing)
+    FEATURE_NAME(bit8_storage, uniformAndStorageBuffer8BitAccess)
 
 namespace Vulkan {
-
-enum class PipelineAddressKind;
 
 class NsightAftermathTracker;
 
@@ -261,7 +257,7 @@ enum class NvidiaArchitecture {
 class Device {
 public:
     explicit Device(VkInstance instance, vk::PhysicalDevice physical, VkSurfaceKHR surface,
-                    const vk::InstanceDispatch& dld, bool track_address_bindings = false);
+                    const vk::InstanceDispatch& dld);
     ~Device();
 
     /**
@@ -280,17 +276,6 @@ public:
 
     /// Reports a device loss.
     void ReportLoss() const;
-
-    bool FaultDiagnosticsEnabled() const noexcept {
-        return fault_diagnostics_enabled;
-    }
-
-    PFN_vkGetDeviceFaultInfoEXT GetDeviceFaultInfo() const noexcept {
-        return get_device_fault_info;
-    }
-
-    void RegisterPipelineAddress(VkPipeline pipeline, u64 key, PipelineAddressKind kind) const noexcept;
-    void ReportAddressBinding(VkDeviceAddress address, VkDeviceSize precision) const;
 
     /// Reports a shader to Nsight Aftermath.
     void SaveShader(std::span<const u32> spirv) const;
@@ -749,16 +734,6 @@ FN_MAX_LIMIT_LIST
         return features.features.multiDrawIndirect;
     }
 
-    bool SupportsIndexedMaterialDraws() const {
-        return IsMultiDrawIndirectSupported() && features.features.drawIndirectFirstInstance &&
-               features.shader_draw_parameters.shaderDrawParameters &&
-               features.features.shaderUniformBufferArrayDynamicIndexing;
-    }
-
-    const VkPhysicalDeviceLimits& GetLimits() const {
-        return properties.properties.limits;
-    }
-
     /// Returns true if vkCmdDrawIndirectCount / vkCmdDrawIndexedIndirectCount are usable
     /// (VK_KHR_draw_indirect_count is enabled).
     bool IsKhrDrawIndirectCountSupported() const {
@@ -1168,6 +1143,17 @@ FN_MAX_LIMIT_LIST
     /// non-uniform values, and holds the table's descriptors in one set.
     bool IsBindlessTableSupported() const;
 
+    /// Texture arrays of the emulated path's table (renderer_vulkan/vk_bindless_table.h).
+    static constexpr u32 EMULATED_BINDLESS_TABLE_ARRAYS = 4;
+
+    /// The emulated path's bindless table: the same features as VTX-HLE's table, with limits for
+    /// its EMULATED_BINDLESS_TABLE_ARRAYS texture arrays only.
+    bool IsEmulatedBindlessTableSupported() const;
+
+    const VkPhysicalDeviceDescriptorIndexingProperties& GetDescriptorIndexingProperties() const {
+        return properties.descriptor_indexing;
+    }
+
     /// Returns true if descriptor bindings is partially bound.
     bool IsDescriptorBindingPartiallyBoundSupported() const {
         return features.descriptor_indexing.descriptorBindingPartiallyBound;
@@ -1331,7 +1317,6 @@ FN_MAX_LIMIT_LIST
         return extensions.maintenance5;
     }
 
-
     /// Returns true if polygon mode POINT supports gl_PointSize.
     bool SupportsPolygonModePointSize() const {
         return extensions.maintenance5 && properties.maintenance5.polygonModePointSize;
@@ -1415,6 +1400,9 @@ FN_MAX_LIMIT_LIST
 private:
     VmaAllocator CreateAllocator(bool externally_synchronized) const;
 
+    /// The bindless table features, with limits for `images` sampled images in one set and stage.
+    bool SupportsBindlessTableOf(u32 images) const;
+
     /// Checks if the physical device is suitable and configures the object state
     /// with all necessary info about its properties.
     bool GetSuitability(bool requires_swapchain);
@@ -1459,9 +1447,6 @@ private:
     mutable std::mutex separate_pools_mutex;
     mutable std::array<std::array<VmaPool, VK_MAX_MEMORY_TYPES>, 3> separate_pools{};
     vk::DeviceDispatch dld;      ///< Device function pointers.
-    // The messenger receives destroy-time reports and retains the tracker as callback user data.
-    std::unique_ptr<DeviceAddressBindings> address_bindings;
-    vk::DebugUtilsMessenger address_binding_callback;
     vk::PhysicalDevice physical; ///< Physical device.
     vk::Device logical;          ///< Logical device.
     vk::Queue graphics_queue;    ///< Main graphics queue.
@@ -1532,8 +1517,6 @@ private:
 
     VkPhysicalDeviceFeatures2 features2{};
     VkPhysicalDeviceProperties2 properties2{};
-    bool fault_diagnostics_enabled{};
-    PFN_vkGetDeviceFaultInfoEXT get_device_fault_info{};
 
     // Misc features
     bool is_optimal_astc_supported{};          ///< Support for all guest ASTC formats.

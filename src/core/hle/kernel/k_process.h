@@ -121,7 +121,6 @@ private:
     s64 m_schedule_count{};
     u64 m_program_id{};
     u64 m_process_id{};
-    u64 m_hitch_trace_birth{};
 
     std::atomic<s64> m_cpu_time{};
     std::atomic_bool m_mkw_dynamic_fps_patch_applied{};
@@ -225,10 +224,6 @@ public:
 
     u64 GetProcessId() const {
         return m_process_id;
-    }
-
-    u64 GetHitchTraceBirth() const {
-        return m_hitch_trace_birth;
     }
 
     State GetState() const {
@@ -569,7 +564,7 @@ public:
 
     void LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress base_addr);
 
-    void InitializeInterfaces(KernelCore& kernel);
+    Result InitializeInterfaces(KernelCore& kernel);
 
     Core::Memory::Memory& GetMemory() {
         return m_memory;

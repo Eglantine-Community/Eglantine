@@ -8,10 +8,19 @@
 
 namespace Shader::Ampere {
 
+namespace {
+thread_local const std::vector<RegisterTap>* register_taps{};
+} // Anonymous namespace
+
+void SetRegisterTaps(const std::vector<RegisterTap>* taps) {
+    register_taps = taps;
+}
+
 void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruction> code,
                     u32 begin_offset, u32 end_offset, const LoweringOptions& options,
                     bool uses_async_copy, u32& required_texture_buffer,
-                    const std::vector<u8>* branch_targets, bool mkw_zero_depth_fallback) {
+                    const std::vector<u8>* branch_targets, bool mkw_zero_depth_fallback,
+                    bool strict_fp_contraction) {
     if (begin_offset >= end_offset || begin_offset < AmpereLocationBase) {
         return;
     }
@@ -21,7 +30,8 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
                               options,
                               uses_async_copy,
                               required_texture_buffer,
-                              branch_targets};
+                              branch_targets,
+                              strict_fp_contraction};
     if (((begin_offset - AmpereLocationBase) & 15U) == 8U) {
         const u32 index = (begin_offset - AmpereLocationBase) / static_cast<u32>(sizeof(Instruction));
         if (index < code.size()) {
@@ -48,6 +58,20 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             const IR::U32 fallback = IR::U32{
                 visitor.ir.Select(is_empty, visitor.ir.Imm32(0x3f800000U), visitor.ir.Imm32(0U))};
             visitor.R(4U, visitor.ir.BitwiseOr(visitor.R(4U), fallback));
+        }
+        if (register_taps != nullptr) {
+            for (const RegisterTap& tap : *register_taps) {
+                if (tap.pc == index * sizeof(Instruction)) {
+                    IR::U32 value{tap.is_register ? visitor.R(tap.value)
+                                                  : visitor.ir.Imm32(tap.value)};
+                    if (tap.to_float) {
+                        const IR::F32 converted{visitor.ir.ConvertUToF(32, 32, value)};
+                        value = visitor.ir.BitCast<IR::U32>(
+                            IR::F32{visitor.ir.FPMul(converted, visitor.ir.Imm32(tap.scale))});
+                    }
+                    visitor.R(tap.dst, value);
+                }
+            }
         }
         const Instruction& insn = code[index];
         const u32 pred_bits = insn.Bits(12, 4);

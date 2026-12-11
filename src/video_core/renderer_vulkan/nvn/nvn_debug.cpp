@@ -72,14 +72,11 @@ Config Read() {
     config.face = static_cast<u32>(EnvNumber("EDEN_NX2_NVN_FACE", 0));
     config.equal_lequal = EnvFlag("EDEN_NX2_NVN_RELAX_DEPTH_EQUAL");
     config.cache_log = EnvFlag("EDEN_NX2_NVN_CACHE_LOG");
-    config.async_workers = static_cast<u32>(EnvNumber("EDEN_NX2_NVN_ASYNC_WORKERS", 0));
     config.upload_log = EnvFlag("EDEN_NX2_NVN_UPLOADLOG");
     config.storage_census = EnvFlag("EDEN_NX2_NVN_STORAGE_CENSUS");
     config.capture_present = EnvFlag("EDEN_NX2_NVN_CAPTURE_PRESENT");
     config.area_minification = EnvFlag("EDEN_NX2_NVN_AREA_MINIFICATION", true);
-    config.texture_writer_index = EnvFlag("EDEN_NX2_NVN_TEXTURE_WRITER_INDEX", true);
     config.astc_verify = EnvFlag("EDEN_NX2_NVN_ASTC_VERIFY");
-    config.no_sparse_astc_gpu = EnvFlag("EDEN_NX2_NVN_NO_SPARSE_ASTC_GPU");
     config.no_depth = EnvFlag("EDEN_NX2_NVN_NO_DEPTH");
     config.depth_probe = static_cast<u32>(EnvNumber("EDEN_NX2_NVN_DEPTH_PROBE", 0));
     if (const char* list = std::getenv("EDEN_NX2_NVN_ONLY_DRAWS"); list != nullptr && *list != '\0') {
@@ -159,7 +156,6 @@ Config Read() {
     // Vertex/index ranges from VRAM: on by default (OoT Kokiri village 39-40 -> 36-37 ms GPU, every
     // range served). =0 turns a switch off; EDEN_NX2_TRY_VTXCOV=0 turns all four coverage switches off.
     config.try_vtx_mirror = EnvFlag("EDEN_NX2_TRY_VTX_MIRROR", true);
-    config.mirror_demand_rearm = EnvFlag("EDEN_NX2_NVN_MIRROR_DEMAND_REARM", true);
     config.try_vtxcov = EnvFlag("EDEN_NX2_TRY_VTXCOV", true) ? VTXCOV_ALL : 0u;
     const auto vtxcov_switch = [&](const char* name, u32 bit) {
         if (const char* value = std::getenv(name); value != nullptr && *value != '\0') {
@@ -430,11 +426,6 @@ void TimelineEvent(const char* event, u64 seq, std::string_view detail) {
     } else {
         LOG_INFO(Render_Vulkan, "[nvn] tl {} {} {} {}", us, event, seq, detail);
     }
-}
-
-bool PipelineTraceEnabled() {
-    static const bool enabled = EnvFlag("EDEN_NX2_NVN_PIPELINE_TRACE");
-    return enabled;
 }
 
 bool FrameSelected(u64 present_index) {

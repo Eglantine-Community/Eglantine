@@ -71,7 +71,6 @@
 #include "common/div_ceil.h"
 #include "common/free_region_manager.h"
 #include "common/host_memory.h"
-#include "common/hitch_trace.h"
 #include "common/logging.h"
 #include "common/settings.h"
 
@@ -86,13 +85,6 @@ static int memfd_create(const char* name, unsigned int flags) {
 #endif
 
 namespace Common {
-
-namespace {
-enum : u16 {
-    HitchFastmemArena = 300,
-    HitchFastmemBackingError = 301,
-};
-}
 
 [[maybe_unused]] constexpr size_t PageAlignment = 0x1000;
 [[maybe_unused]] constexpr size_t HugePageSize = 0x200000;
@@ -182,10 +174,7 @@ public:
         // Allocate backing file map
         backing_handle = pfn_CreateFileMapping2(INVALID_HANDLE_VALUE, nullptr, FILE_MAP_WRITE | FILE_MAP_READ, PAGE_READWRITE, SEC_COMMIT, backing_size, nullptr, nullptr, 0);
         if (!backing_handle) {
-            const DWORD error = GetLastError();
-            HitchTrace::Emit(HitchFastmemBackingError, backing_size, virtual_size, error);
-            LOG_CRITICAL(HW_Memory, "Failed to allocate {} MiB of backing memory, error {}",
-                         backing_size >> 20, error);
+            LOG_CRITICAL(HW_Memory, "Failed to allocate {} MiB of backing memory", backing_size >> 20);
             return false;
         }
         // Allocate a virtual memory for the backing file map as placeholder
@@ -819,8 +808,6 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
         impl.reset();
     }
 #endif
-    HitchTrace::Emit(HitchFastmemArena, backing_size, virtual_size, virtual_base != nullptr,
-                     fallback_buffer);
 }
 
 HostMemory::~HostMemory() {

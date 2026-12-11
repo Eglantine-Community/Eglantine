@@ -19,7 +19,6 @@
 
 #include "common/boot_counter.h"
 #include "common/frame_stats.h"
-#include "common/replay_pilot.h"
 #include "common/game_presets.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
@@ -35,7 +34,6 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/kernel.h"
-#include "core/hle/kernel/svc_results.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/memory.h"
@@ -54,16 +52,6 @@ namespace {
 class NvnWaitQueue final : public Kernel::KThreadQueue {
 public:
     explicit NvnWaitQueue(Kernel::KernelCore& kernel) : KThreadQueue(kernel) {}
-
-    void CancelWait(Kernel::KernelCore& kernel, Kernel::KThread* thread, Result result,
-                    bool cancel_timer) override {
-        source = result == Kernel::ResultTimedOut ? Hitch::WakeSource::Timer
-                 : result == Kernel::ResultTerminationRequested ? Hitch::WakeSource::Stop
-                                                               : Hitch::WakeSource::Cancel;
-        KThreadQueue::CancelWait(kernel, thread, result, cancel_timer);
-    }
-
-    Hitch::WakeSource source{};
 };
 
 /// EDEN_NX2_NVN_GPU_PROFILE is set (read once): the heartbeat also reports where the guest blocked.
@@ -302,15 +290,8 @@ u64 Call::CallNvn(std::string_view name, std::initializer_list<u64> int_args) {
 }
 
 bool Call::WaitUntil(const std::function<bool()>& ready, std::chrono::nanoseconds timeout,
-                     WaitTrace trace, std::source_location where) {
-    return runtime.WaitUntil(system, ready, timeout, trace, where, 0, 0, false, rec.HitchTraceId());
-}
-
-bool Call::WaitForCompletion(u64 target, std::chrono::nanoseconds timeout, WaitTrace trace,
-                             std::source_location where, u64 object) {
-    trace.value = target;
-    return runtime.WaitUntil(system, [&] { return rec.CompletedSeq() >= target; }, timeout, trace,
-                             where, target, object, false, rec.HitchTraceId());
+                     std::source_location where) {
+    return runtime.WaitUntil(system, ready, timeout, where);
 }
 
 Runtime::Runtime() = default;
@@ -336,9 +317,8 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     kernel = kernel_;
     memory = std::move(guest_memory);
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
-    replay_pilot_context = Common::ReplayPilot::FindContext(&target);
-    recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate, replay_pilot_context);
-    recorder->SetCompletionObserver([this](u64 seq) { WakeWaiters(Hitch::WakeSource::Prefix, seq); });
+    recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
+    recorder->SetCompletionObserver([this](u64) { WakeWaiters(); });
     recorder->SetQueueFinishObserver([this](u64 seq) { WakeQueueFinish(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
@@ -456,7 +436,6 @@ VideoCommon::Nvn::Recorder* Runtime::ReadyScalarRecorder(Core::System& system) {
 
 void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Handler handler,
                        bool observer) {
-    Hitch::RegisterLane();
     if (stopped.load(std::memory_order_acquire) || !EnsureRecorder(system)) {
         if (!observer) {
             ctx.r[0] = 0;
@@ -470,13 +449,11 @@ void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Ha
 
 void Runtime::Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory_,
                   VideoCommon::Nvn::Recorder& recorder_, Handler handler) {
-    Hitch::RegisterLane();
     Call call{*this, nullptr, ctx, memory_, recorder_};
     handler(call);
 }
 
 void Runtime::Shutdown() {
-    Hitch::RegisterLane();
     if (stopped.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
@@ -499,7 +476,7 @@ void Runtime::Shutdown() {
         heartbeat.request_stop();
         heartbeat.join();
     }
-    WakeWaiters(Hitch::WakeSource::Shutdown);
+    WakeWaiters();
     // The renderer is destroyed after this (while a guest thread can still be inside an NVN call,
     // using the Recorder): from here on the Recorder's calls end at the gate. The completion
     // thread can no longer be in the Recorder's callback once Detach returned.
@@ -515,7 +492,6 @@ void Runtime::Release() {
     gate.reset();
     memory.reset();
     kernel = nullptr;
-    replay_pilot_context = 0;
     ClearPoolTable();
     ClearTextureBindings();
 }
@@ -552,13 +528,11 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
         }
         LOG_INFO(Core,
                  "[nvn] status: presents={}{} seq last={} completed={} submissions={} lists={} "
-                 "shared_list_kib={} dropped={} bad_argument={} tag_mismatch={} "
-                 "waits_unsatisfied={} waiters={} "
+                 "dropped={} bad_argument={} tag_mismatch={} waits_unsatisfied={} waiters={} "
                  "waits={} wait_ms={} timeouts={} replay_ops_unsupported={}",
                  presents.load(), presents.load() == last_presents ? " (no progress)" : "",
                  recorder->LastSeq(), recorder->CompletedSeq(), s.submissions, s.lists_submitted,
-                 s.shared_list_bytes >> 10, s.records_dropped, s.bad_argument, s.tag_mismatch,
-                 replay_waits_unsatisfied,
+                 s.records_dropped, s.bad_argument, s.tag_mismatch, replay_waits_unsatisfied,
                  waiter_count.load(), blocking_waits.load(), blocking_wait_ns.load() / 1'000'000,
                  wait_timeouts.load(), replay_ops_unsupported);
         if (GpuProfileOn()) {
@@ -674,55 +648,32 @@ void Runtime::ResetForNewProcess() {
         wait_by_function.clear();
     }
     waiter_count = 0;
-    waiters.Clear();
+    waiters.clear();
     stopped.store(false, std::memory_order_release);
 }
 
-void Runtime::WakeWaiters(Hitch::WakeSource source, u64 completed) {
-    const u64 trace_id = Hitch::NewId();
-    if (trace_id != 0) {
-        Hitch::Emit(Hitch::WakeEnter, trace_id, static_cast<u64>(source), completed,
-                    recorder ? recorder->HitchTraceId() : 0);
-    }
+void Runtime::WakeWaiters() {
     if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    if (trace_id != 0) {
-        const auto& scheduler_lock = Kernel::KScheduler::GetHitchTraceLock(*kernel);
-        Hitch::Emit(Hitch::WakeLocked, trace_id, scheduler_lock.GetHitchTraceBirth(),
-                    scheduler_lock.GetHitchTraceGeneration());
+    for (const Waiter& waiter : waiters) {
+        waiter.thread->EndWait(*kernel, ResultSuccess);
     }
-    waiters.WakeThrough(completed, [&](Kernel::KThread* thread) {
-        if (trace_id != 0 && thread->GetState() == Kernel::ThreadState::Waiting) {
-            Hitch::Emit(Hitch::WaitSelected, trace_id, thread->GetHitchTraceProcessBirth(),
-                        thread->GetHitchTraceBirth(), thread->GetHitchTraceWaitGeneration());
-        }
-        thread->EndWait(*kernel, ResultSuccess);
-    });
+    waiters.clear();
 }
 
 void Runtime::WakeQueueFinish(u64 seq) {
-    const u64 trace_id = Hitch::NewId();
-    if (trace_id != 0) {
-        Hitch::Emit(Hitch::WakeEnter, trace_id, static_cast<u64>(Hitch::WakeSource::QueueFinish),
-                    seq, recorder ? recorder->HitchTraceId() : 0);
-    }
-    if (kernel == nullptr) {
+    if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    if (trace_id != 0) {
-        const auto& scheduler_lock = Kernel::KScheduler::GetHitchTraceLock(*kernel);
-        Hitch::Emit(Hitch::WakeLocked, trace_id, scheduler_lock.GetHitchTraceBirth(),
-                    scheduler_lock.GetHitchTraceGeneration());
-    }
-    waiters.WakeQueueFinish(seq, [&](Kernel::KThread* thread) {
-        if (trace_id != 0 && thread->GetState() == Kernel::ThreadState::Waiting) {
-            Hitch::Emit(Hitch::WaitSelected, trace_id, thread->GetHitchTraceProcessBirth(),
-                        thread->GetHitchTraceBirth(), thread->GetHitchTraceWaitGeneration());
+    std::erase_if(waiters, [&](const Waiter& waiter) {
+        if (waiter.queue_finish_seq != seq) {
+            return false;
         }
-        thread->EndWait(*kernel, ResultSuccess);
+        waiter.thread->EndWait(*kernel, ResultSuccess);
+        return true;
     });
 }
 
@@ -754,54 +705,25 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 }
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                        std::chrono::nanoseconds timeout, WaitTrace trace,
-                        const std::source_location& where, u64 target, u64 object, bool queue_finish,
-                        u64 trace_recorder) {
-    if (trace.id == 0) {
-        trace.id = Hitch::NewId();
-    }
-    Kernel::KThread* const thread =
-        !wait_hook && system != nullptr && kernel != nullptr ? Kernel::GetCurrentThreadPointer(*kernel)
-                                                           : nullptr;
-    u64 sleep_generation = 0;
-    if (trace.id != 0) {
-        Hitch::Emit(Hitch::WaitBegin, trace.id, static_cast<u64>(trace.reason), trace_recorder,
-                    trace.object, trace.value, static_cast<u64>(timeout.count()),
-                    thread ? thread->GetHitchTraceProcessBirth() : 0,
-                    thread ? thread->GetHitchTraceBirth() : 0);
-    }
-    const auto note_check = [&](bool result, u64 site) {
-        if (trace.id != 0) {
-            Hitch::Emit(Hitch::WaitCheck, trace.id, sleep_generation, site, result);
-        }
-        return result;
-    };
-    const auto end = [&](bool result, Hitch::WaitEndReason reason) {
-        if (trace.id != 0) {
-            Hitch::Emit(Hitch::WaitEnd, trace.id, sleep_generation, result, static_cast<u64>(reason));
-        }
-        return result;
-    };
+                        std::chrono::nanoseconds timeout, const std::source_location& where,
+                        u64 queue_finish_seq) {
     if (wait_hook) {
-        if (trace.id == 0) {
-            return wait_hook(ready, timeout);
-        }
-        return end(wait_hook([&] { return note_check(ready(), 4); }, timeout),
-                   Hitch::WaitEndReason::Hook);
+        return wait_hook(ready, timeout);
     }
     if (system == nullptr || kernel == nullptr) {
         // No kernel to sleep in: poll on the host.
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        while (!note_check(ready(), 3)) {
+        while (!ready()) {
             if (timeout.count() >= 0 && std::chrono::steady_clock::now() >= deadline) {
-                return end(false, Hitch::WaitEndReason::Deadline);
+                return false;
             }
             std::this_thread::sleep_for(std::chrono::microseconds{100});
         }
-        return end(true, Hitch::WaitEndReason::Satisfied);
+        return true;
     }
     const auto begin = std::chrono::steady_clock::now();
     Kernel::KernelCore& kernel_ref = *kernel;
+    Kernel::KThread* const thread = Kernel::GetCurrentThreadPointer(kernel_ref);
     const bool infinite = timeout.count() < 0;
     s64 deadline_tick = 0;
     if (!infinite) {
@@ -812,45 +734,35 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                             : now_tick + offset + 2;
     }
     bool satisfied = false;
-    auto end_reason = Hitch::WaitEndReason::Deadline;
     // Infinite waits sleep in slices so a wait that never ends is reported.
     constexpr s64 SliceTicks = 2'000'000'000;
     int reports = 0;
     while (true) {
-        if (note_check(ready(), 1)) {
+        if (ready()) {
             satisfied = true;
             break;
         }
         if (infinite && std::chrono::steady_clock::now() - begin > std::chrono::seconds{5 * (reports + 1)}) {
             ++reports;
-            VideoCommon::Nvn::Recorder* rec = recorder.get();
-            const auto queue = rec && object ? rec->QueueIndex(object) : std::nullopt;
-            LOG_WARNING(Core,
-                        "[nvn] {} has waited {} s (target seq {}, queue={}, object {:#x}, last seq {}, completed {})",
-                        where.function_name(), 5 * reports, target,
-                        queue ? std::to_string(*queue) : "-", object, rec ? rec->LastSeq() : 0,
+            const VideoCommon::Nvn::Recorder* rec = recorder.get();
+            LOG_WARNING(Core, "[nvn] {} has waited {} s (last seq {}, completed {})",
+                        where.function_name(), 5 * reports, rec ? rec->LastSeq() : 0,
                         rec ? rec->CompletedSeq() : 0);
         }
         if (stopped.load(std::memory_order_acquire)) {
-            end_reason = Hitch::WaitEndReason::Shutdown;
             break;
         }
         if (!infinite && kernel_ref.HardwareTimer().GetTick() >= deadline_tick) {
             break;
         }
-        if (trace.id != 0 && sleep_generation != 0) {
-            Hitch::Emit(Hitch::WaitRearm, trace.id, sleep_generation);
-        }
         NvnWaitQueue queue{kernel_ref};
         {
             Kernel::KHardwareTimer* timer{};
-            const s64 sleep_deadline =
-                infinite ? kernel_ref.HardwareTimer().GetTick() + SliceTicks : deadline_tick;
             Kernel::KScopedSchedulerLockAndSleep sleep{
-                kernel_ref, &timer, thread, sleep_deadline};
+                kernel_ref, &timer, thread,
+                infinite ? kernel_ref.HardwareTimer().GetTick() + SliceTicks : deadline_tick};
             if (thread->IsTerminationRequested()) {
                 sleep.CancelSleep();
-                end_reason = Hitch::WaitEndReason::Termination;
                 break;
             }
             // The waiter is registered before the final check: a completion that lands after the
@@ -859,63 +771,59 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
             // `ready` may have side effects (a window slot is claimed): it runs once per check, and
             // a success here is final (never re-evaluated by the loop).
             const bool ready_now = ready();
-            note_check(ready_now, 2);
             if (ready_now || stopped.load(std::memory_order_acquire)) {
                 waiter_count.fetch_sub(1, std::memory_order_seq_cst);
                 sleep.CancelSleep();
                 satisfied = ready_now;
-                end_reason = Hitch::WaitEndReason::Shutdown;
                 break;
             }
-            waiters.Add(thread, target, queue_finish);
+            waiters.push_back({thread, queue_finish_seq});
             queue.SetHardwareTimer(timer);
-            thread->BeginWait(kernel_ref, std::addressof(queue), Kernel::HitchWaitType::Nvn,
-                              trace.object, trace.id);
-            if (trace.id != 0) {
-                ++sleep_generation;
-                Hitch::Emit(Hitch::WaitSleep, trace.id, sleep_generation,
-                            thread->GetHitchTraceWaitGeneration(), infinite,
-                            static_cast<u64>(sleep_deadline), queue_finish);
-            }
+            thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);
         }
         // The thread slept here (the scheduler lock is released and the host fiber switched) and
         // was woken by a completion or by the timer.
-        if (trace.id != 0) {
-            Hitch::Emit(Hitch::WaitResumed, trace.id, sleep_generation,
-                        static_cast<u64>(queue.source), thread->GetWaitResult().raw);
-        }
         {
             Kernel::KScopedSchedulerLock lock{kernel_ref};
-            waiters.Remove(thread);
+            if (const auto it = std::ranges::find(waiters, thread, &Waiter::thread); it != waiters.end()) {
+                waiters.erase(it);
+            }
             waiter_count.fetch_sub(1, std::memory_order_seq_cst);
         }
     }
-    const bool acquire = std::strstr(where.function_name(), "AcquireTexture") != nullptr;
-    const u64 waited_ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                              std::chrono::steady_clock::now() - begin)
-                                              .count());
     if (Common::FrameStats::Enabled()) {
-        using Common::FrameStats::Cause;
-        Cause cause = acquire ? Cause::GuestAcquireWait : Cause::GuestSyncWait;
-        if (std::strstr(where.function_name(), "WaitPresentDepth") != nullptr) {
-            cause = Cause::GuestPresentDepth;
-        }
-        Common::FrameStats::AddStall(cause, waited_ns);
+        Common::FrameStats::AddStall(
+            std::strstr(where.function_name(), "AcquireTexture") != nullptr
+                ? Common::FrameStats::Cause::GuestAcquireWait
+                : Common::FrameStats::Cause::GuestSyncWait,
+            static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - begin)
+                                 .count()));
     }
     blocking_waits.fetch_add(1, std::memory_order_relaxed);
-    blocking_wait_ns.fetch_add(waited_ns, std::memory_order_relaxed);
-    (acquire ? acquire_wait_ns : sync_wait_ns).fetch_add(waited_ns, std::memory_order_relaxed);
+    blocking_wait_ns.fetch_add(
+        static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now() - begin)
+                             .count()),
+        std::memory_order_relaxed);
+    (std::strstr(where.function_name(), "AcquireTexture") != nullptr ? acquire_wait_ns : sync_wait_ns)
+        .fetch_add(static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now() - begin)
+                                        .count()),
+                   std::memory_order_relaxed);
     if (GpuProfileOn()) {
         std::scoped_lock lock{wait_by_mutex};
         auto& row = wait_by_function[where.function_name()];
         ++row.first;
-        row.second += waited_ns;
+        row.second += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now() - begin)
+                                           .count());
     }
     if (!satisfied) {
         wait_timeouts.fetch_add(1, std::memory_order_relaxed);
     }
-    return end(satisfied, satisfied ? Hitch::WaitEndReason::Satisfied : end_reason);
+    return satisfied;
 }
 
 std::vector<UnsupportedRow> Runtime::UnsupportedRows() {

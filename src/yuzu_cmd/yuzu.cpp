@@ -10,17 +10,18 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <charconv>
 #include <iterator>
 #include <fstream>
 #include <vector>
 #include <cstdlib>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <csignal>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -40,8 +41,6 @@
 #include "common/driver_shader_cache.h"
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
-#include "common/hex_util.h"
-#include "common/hitch_trace.h"
 #include "common/logging.h"
 #include "common/nx2_sampler.h"
 #include "common/scm_rev.h"
@@ -268,7 +267,6 @@ struct SdlState {
     InputCommon::InputSubsystem input_subsystem{};
     std::unique_ptr<EmuWindow_SDL3> emu_window;
     bool network_initialized{};
-    std::jthread nvn_archive_scan;
 #ifdef YUZU_ENABLE_MCP
     // Built-in MCP server (only with --mcp): destroyed before the system shuts down.
     std::unique_ptr<CliMcpHost> mcp_host;
@@ -447,7 +445,7 @@ static bool PackNup(const std::string& source, const std::string& output) {
     fmt::print(stderr, "\n");
     switch (result) {
     case FileSys::Nup::PackResult::Success:
-        fmt::print(stderr, "Wrote {} in {:.1f} s\n", archive.string(), seconds);
+        fmt::print(stderr, "Wrote {} in {:.1f} s\n", Common::FS::PathToUTF8String(archive), seconds);
         return true;
     case FileSys::Nup::PackResult::Cancelled:
         fmt::print(stderr, "Cancelled\n");
@@ -488,7 +486,8 @@ static bool UnpackNup(const std::string& source, const std::string& output) {
     fmt::print(stderr, "\n");
     switch (result) {
     case FileSys::Nup::ExtractResult::Success:
-        fmt::print(stderr, "Extracted to {} in {:.1f} s\n", out_dir.string(), seconds);
+        fmt::print(stderr, "Extracted to {} in {:.1f} s\n", Common::FS::PathToUTF8String(out_dir),
+                   seconds);
         return true;
     case FileSys::Nup::ExtractResult::Cancelled:
         fmt::print(stderr, "Cancelled\n");
@@ -540,7 +539,7 @@ static bool EditNup(const Core::LaunchParams& lp) {
     std::string error;
     switch (FileSys::Nup::EditNupMetadata(archive, edit, &error, &edit_nup_cancel)) {
     case FileSys::Nup::EditResult::Success:
-        fmt::print(stderr, "Updated {}\n", archive.string());
+        fmt::print(stderr, "Updated {}\n", Common::FS::PathToUTF8String(archive));
         return true;
     case FileSys::Nup::EditResult::NoChange:
         fmt::print(stderr, "No changes to apply\n");
@@ -620,44 +619,6 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
-static bool BuildNvnArchiveCandidates(int argc, char** argv) {
-    const bool progressive = argc == 8 && std::string_view{argv[7]} == "--progressive";
-    if (argc != 7 && !progressive) {
-        fmt::print(stderr,
-                   "usage: --build-nvn-archive-candidates <game.nup or exefs/main> <title id hex> "
-                   "<build id hex> <earlier discovery file> <candidate file> [--progressive]\n");
-        return false;
-    }
-    const std::string_view title{argv[3]};
-    const std::string_view build{argv[4]};
-    u64 title_id{};
-    const auto [end, ec] = std::from_chars(title.data(), title.data() + title.size(), title_id, 16);
-    const bool valid_build = build.size() == 64 && std::ranges::all_of(build, [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    });
-    if (title.size() != 16 || ec != std::errc{} || end != title.data() + title.size() ||
-        !valid_build) {
-        fmt::print(stderr, "Expected a 16-digit title ID and a 64-digit main build ID in hex\n");
-        return false;
-    }
-    const auto result = VideoCommon::ShaderWarm::BuildArchiveCandidates(
-        Common::FS::ToU8String(argv[2]), title_id, Common::HexStringToArray<32>(build),
-        Common::FS::ToU8String(argv[5]), Common::FS::ToU8String(argv[6]), {}, progressive);
-    if (!result.error.empty()) {
-        fmt::print(stderr, "{}\n", result.error);
-        return false;
-    }
-    fmt::print(
-        "{{\"archives\": {}, \"archive_errors\": {}, \"earlier_graphics\": {}, "
-        "\"eligible_variations\": {}, \"candidates\": {}, \"capped\": {}, "
-        "\"covered_archives\": {}, \"total_archives\": {}, \"skipped_archives\": {}, "
-        "\"archive_bytes\": {}, \"complete\": {}}}\n",
-        result.archives, result.archive_errors, result.earlier_graphics,
-        result.eligible_variations, result.candidates, result.capped, result.covered_archives,
-        result.total_archives, result.skipped_archives, result.archive_bytes, result.complete);
-    return true;
-}
-
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
@@ -688,13 +649,9 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     Common::Log::Initialize();
     Common::Log::SetColorConsoleBackendEnabled(true);
     Common::Log::Start();
-    Common::HitchTrace::Initialize();
 
     if (argc > 1 && std::string_view{argv[1]} == "--build-warm") {
         return BuildWarm(state->system, argc, argv) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
-    }
-    if (argc > 1 && std::string_view{argv[1]} == "--build-nvn-archive-candidates") {
-        return BuildNvnArchiveCandidates(argc, argv) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
 
     int option_index = 0;
@@ -854,6 +811,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     // Core is loaded, start the GPU (makes the GPU contexts current to this thread)
     state->system.GPU().Start();
     state->system.GetCpuManager().OnGpuReady();
+
     if (Settings::values.use_disk_shader_cache.GetValue()) {
         VideoCommon::ShaderWarm::RefreshWarmFiles(
             state->system, state->system.GetApplicationProcessProgramID(), {});
@@ -861,7 +819,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             state->system.GetApplicationProcessProgramID(), std::stop_token{},
             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
     }
-    state->nvn_archive_scan = VideoCommon::ShaderWarm::StartNvnArchiveCandidates(state->system);
 
     // don't do anything, SDL3 already exists for us :D
     state->system.RegisterExitCallback([] {});
@@ -1012,6 +969,30 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
     };
     static const std::vector<KeyEvent> script = [] {
         std::vector<KeyEvent> events;
+        const auto parse_event = [](const std::string& when,
+                                    const std::string& key) -> std::optional<KeyEvent> {
+            long code{};
+            constexpr int max_code = (std::numeric_limits<int>::max)();
+            if (Common::ParseNumberPrefix(key.c_str(), code, std::strtol, 10) != std::errc{} ||
+                code < -max_code || code > max_code) {
+                return std::nullopt;
+            }
+
+            KeyEvent event{.seconds = 0.0, .frame = 0, .code = static_cast<int>(code)};
+            if (when.starts_with('f')) {
+                const auto digits = when.find_first_not_of(" \t\r\n\v\f", 1);
+                if (digits == std::string::npos || when[digits] == '-' ||
+                    Common::ParseNumberPrefix(when.c_str() + digits, event.frame, std::strtoull,
+                                              10) != std::errc{}) {
+                    return std::nullopt;
+                }
+            } else if (Common::ParseNumberPrefix(when.c_str(), event.seconds, std::strtod) !=
+                           std::errc{} ||
+                       !std::isfinite(event.seconds)) {
+                return std::nullopt;
+            }
+            return event;
+        };
         if (const char* text = std::getenv("EDEN_NX2_KEY_SCRIPT")) {
             // "@<file>" reads the list from a file: long scripts in the environment slow down
             // every getenv in the process.
@@ -1024,14 +1005,14 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
             while (start < list.size()) {
                 const size_t end = (std::min)(list.find(',', start), list.size());
                 const std::string item = list.substr(start, end - start);
-                if (const size_t colon = item.find(':'); colon != std::string::npos) {
-                    const std::string when = item.substr(0, colon);
-                    const int code = std::stoi(item.substr(colon + 1));
-                    if (!when.empty() && when[0] == 'f') {
-                        events.push_back({0.0, std::stoull(when.substr(1)), code});
-                    } else {
-                        events.push_back({std::stod(when), 0, code});
-                    }
+                const size_t colon = item.find(':');
+                const auto event = colon == std::string::npos
+                                       ? std::nullopt
+                                       : parse_event(item.substr(0, colon), item.substr(colon + 1));
+                if (event) {
+                    events.push_back(*event);
+                } else {
+                    LOG_WARNING(Frontend, "Ignoring invalid key script entry: {}", item);
                 }
                 start = end + 1;
             }
@@ -1090,10 +1071,6 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
     state->mcp_server.reset(); // stops serving before the system goes away
     state->mcp_host.reset();
 #endif
-    state->nvn_archive_scan.request_stop();
-    if (state->nvn_archive_scan.joinable()) {
-        state->nvn_archive_scan.join();
-    }
     state->system.DetachDebugger();
     // SDL calls this even when SDL_AppInit never powered the system on (no ROM given, --help or
     // --version): the kernel is uninitialised then, and Pause()/ShutdownMainProcess() would
@@ -1107,7 +1084,6 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
     if (network_initialized) {
         Network::Shutdown();
     }
-    Common::HitchTrace::Close();
     if (restart_requested) {
         // SDL3 maps SDL_APP_SUCCESS to exit code 0; quit SDL ourselves to return the restart code.
         SDL_Quit();

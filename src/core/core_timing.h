@@ -141,15 +141,11 @@ public:
     struct Event;
 
     void Reset();
-    void WakeTimerThread();
-    void WaitForTimerWake(std::optional<std::chrono::nanoseconds> remaining);
 
     using heap_t = boost::heap::fibonacci_heap<CoreTiming::Event, boost::heap::compare<std::greater<>>>;
     heap_t event_queue;
     s64 global_timer = 0;
 #ifdef _WIN32
-    class WindowsHostTimer;
-    std::unique_ptr<WindowsHostTimer> windows_host_timer;
     s64 timer_resolution_ns;
 #endif
     u64 event_fifo_id = 0;

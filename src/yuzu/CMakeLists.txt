@@ -169,6 +169,7 @@ add_executable(yuzu
     debugger/controller.h
 
     game/game_list.cpp game/game_list.h
+    game/flat_game_list.cpp game/flat_game_list.h
     game/game_grid.cpp game/game_grid.h
 
     game/game_tree.h game/game_tree.cpp
@@ -254,7 +255,10 @@ add_executable(yuzu
     configuration/system/profile_avatar_dialog.h configuration/system/profile_avatar_dialog.cpp
     configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp configuration/addon/mod_select_dialog.ui
 
+    render/game_overlay_surface.h
     render/performance_overlay.h render/performance_overlay.cpp
+    render/shader_status_overlay.h render/shader_status_overlay.cpp
+    render/perf_overlay_layout.h
     render/perf_sampler.h render/perf_sampler.cpp
     updater/download.h updater/download.cpp
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
@@ -318,9 +322,8 @@ endif()
 
 file(GLOB_RECURSE ICONS ${PROJECT_SOURCE_DIR}/dist/icons/*)
 set(THEMES
-    ${PROJECT_SOURCE_DIR}/dist/qt_themes/colorful/style.qrc
-    ${PROJECT_SOURCE_DIR}/dist/qt_themes/colorful_dark/style.qrc
     ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
+    ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
 )
 
 if (ENABLE_UPDATE_CHECKER)
@@ -553,13 +556,24 @@ if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 endif()
 
+if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
+    set_property(SOURCE startup_checks.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
+endif()
+
 # Remember that the linker is incredibly stupid.
 target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
 
-# NX archive conversion and editing (nx_tools.cpp) runs nxformat in the process, linked statically.
-if (TARGET nxformat::static_nozstd)
+# NX archive conversion and editing (nx_tools.cpp) runs nxformat in the process, linked statically,
+# or in MinGW builds loaded from nxformat.dll next to the executable.
+if (TARGET eglantine_nxformat)
     target_sources(yuzu PRIVATE nx_tools.h nx_tools.cpp)
-    target_link_libraries(yuzu PRIVATE nxformat::static_nozstd)
+    target_link_libraries(yuzu PRIVATE eglantine_nxformat)
     target_compile_definitions(yuzu PRIVATE EGLANTINE_NX_TOOLS)
+    if (MINGW)
+        target_sources(yuzu PRIVATE nx_tools_loader.cpp)
+        add_custom_command(TARGET yuzu POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${EGLANTINE_NXFORMAT_DLL}"
+                    "$<TARGET_FILE_DIR:yuzu>")
+    endif()
 endif()
 create_target_directory_groups(yuzu)

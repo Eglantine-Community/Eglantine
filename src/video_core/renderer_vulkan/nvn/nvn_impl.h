@@ -10,7 +10,6 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
-#include <compare>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -29,11 +28,7 @@
 #include <vector>
 
 #include "common/hdr.h"
-#include "common/replay_pilot.h"
-#include "common/scratch_buffer.h"
-#include "common/thread_worker.h"
 #include "video_core/game_frame_size.h"
-#include "video_core/nvn/hitch_trace.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/sink.h"
@@ -59,9 +54,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
-#include "video_core/renderer_vulkan/nvn/nvn_retire_queue.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
-#include "video_core/renderer_vulkan/nvn/nvn_texture_writer_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
@@ -91,7 +84,6 @@ class DrawContext;
 class PresentChain;
 
 namespace VC = VideoCommon::Nvn;
-namespace Hitch = VideoCommon::Nvn::Hitch;
 
 /// NVNmemoryPoolFlags.
 namespace PoolFlag {
@@ -274,7 +266,6 @@ struct Pool {
     /// arguments use (EDEN_NX2_NVN_POOL_MIRROR, nvn_pool_mirror.h; not Backing::Mirror). Null until
     /// the first use that wants one. Replay thread only.
     std::unique_ptr<PoolMirror> vram_mirror;
-    bool mirror_demand_rearm_excluded{}; ///< a mixed role permanently disqualifies this pool
     /// A VRAM mirror was refused (budget, allocation, no CPU write tracking): not tried again.
     bool vram_mirror_refused{false};
     /// Non-host-import devices: this Mirror pool was promoted into `RawGlobalMemoryTable` after a
@@ -395,7 +386,6 @@ struct Storage : std::enable_shared_from_this<Storage> {
                (view_format_count > 1 && fmt == view_formats[1]);
     }
     bool image_failed{false};
-    bool image_demoted{false};
     u64 vram_bytes{}; ///< Estimated size of the image once created.
 
     // Coherency with guest memory and with overlapping storages.
@@ -552,39 +542,6 @@ struct Texture {
 
 struct RawTableBuffer;
 
-struct FaultPipelineHistory {
-    void Add(u64 key) {
-        if (key != 0 && (count == 0 || keys[(count - 1) % keys.size()] != key)) {
-            keys[count++ % keys.size()] = key;
-        }
-    }
-
-    std::array<u64, 4> keys{};
-    size_t count{};
-};
-
-struct FaultUniformWord {
-    u32 slot{};
-    u32 byte_offset{};
-    u64 guest_address{};
-    u64 guest_size{};
-    u64 descriptor_offset{};
-    u64 descriptor_range{};
-    std::optional<u32> value;
-};
-
-struct FaultComputeDispatch {
-    u64 seq{};
-    VkCommandBuffer command{};
-    u64 program{};
-    std::array<u32, 3> local_size{};
-    std::array<u32, 3> groups{};
-    u64 indirect_address{};
-    VkBuffer indirect_buffer{};
-    u64 indirect_offset{};
-    FaultUniformWord uniform;
-};
-
 /// Everything a submission or present holds on to until the GPU is done with it. Resource members
 /// are released by the completion thread.
 struct InFlight {
@@ -599,22 +556,15 @@ struct InFlight {
     };
 
     u64 seq{};
-    u64 hitch_recorder{};
-    u64 hitch_timeline{};
     /// Set by the replay thread once the work is on the GPU; guarded by Impl::state_mutex.
     bool submitted{false};
-    u32 pilot_queue{~u32{0}}; ///< NVN queue fixed when this flight is enqueued.
-    size_t diagnostic_words{};
-    bool diagnostic_present{};
     bool queue_finish_marker{};
-    bool queue_finish_observed{}; ///< Guarded by state_mutex, independent of ordered retirement.
-    bool queue_finish_wait_error{}; ///< Completion thread only.
+    bool queue_finish_observed{};
+    bool queue_finish_wait_error{};
     VkSemaphore semaphore{VK_NULL_HANDLE}; ///< Null: nothing was submitted, complete at once.
     u64 value{};
-    bool execution_succeeded{false}; // terminal publication, not merely an accepted prefix
     /// Replay thread only: highest timeline value actually accepted by vkQueueSubmit for this
     /// flight, and whether a batched submit containing a piece of this flight failed.
-    VkSemaphore gpu_submitted_semaphore{VK_NULL_HANDLE};
     u64 gpu_submitted_value{0};
     bool failed{false};
 
@@ -624,7 +574,6 @@ struct InFlight {
     std::vector<std::shared_ptr<Pool>> dirty_pools;
     std::vector<VkCommandBuffer> command_buffers;
     std::vector<std::shared_ptr<void>> keepalive;
-    u32 sealed_transfer_bodies{};
     /// The raw global table the draws of this submission use (kept alive once through keepalive).
     const RawTableBuffer* raw_table_kept{nullptr};
     /// A draw or dispatch of this submission stored to raw global memory (Impl::split_raw_epoch).
@@ -741,7 +690,7 @@ struct CmdPresent {
 };
 struct CmdSetTitle {
     u64 title_id;
-    std::array<u8, 32> build_id;
+    std::array<u8, 32> build_id{};
 };
 struct CmdMapVirtual {
     u64 pool_serial;
@@ -778,7 +727,6 @@ using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, 
 struct QueueState {
     vk::Semaphore timeline;
     u64 next_value{1};
-    u64 hitch_timeline{};
     /// SAMPLES_PASSED is being counted on this queue (set by its first ResetCounter/ReportCounter).
     bool occlusion_counting{false};
     /// Draws recorded on this queue since its last SAMPLES_PASSED reset while counting was off.
@@ -791,6 +739,10 @@ struct SyncPoint {
     u32 queue{};
 };
 
+struct Retired {
+    u64 after_seq;
+    std::function<void()> release;
+};
 
 /// One range of the raw global memory table: guest (GPU) addresses [guest, guest + size) are the
 /// device addresses [device, device + size). Layout fixed by Shader::Profile::RAW_GLOBAL_TABLE_*.
@@ -847,8 +799,7 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
 
 struct Context::Impl {
     Impl(const Device& device, std::mutex& submit_mutex, std::unique_ptr<PresentTarget> present,
-         ContextOptions options, std::unique_ptr<PresentFrameGen> present_frame_gen = {},
-         u64 replay_pilot_context = 0);
+         ContextOptions options, std::unique_ptr<PresentFrameGen> present_frame_gen = {});
     ~Impl();
 
     // --- construction-time constants ---
@@ -858,10 +809,6 @@ struct Context::Impl {
     std::mutex& submit_mutex;
     std::unique_ptr<PresentTarget> present_target;
     ContextOptions options;
-    const u64 replay_pilot_context; ///< Registered before starting the replay threads.
-    const u64 hitch_queue;
-    const u64 hitch_sparse_timeline;
-    static inline thread_local const InFlight* hitch_active_flight{};
     VmaAllocator vma{};
     /// What `allocator` placed outside device-local memory (`[nvn] memory:` line).
     AllocationSpills spills;
@@ -923,8 +870,6 @@ struct Context::Impl {
     std::unordered_map<u64, bool> program_tensor_math;
     vk::Queue queue;
     vk::CommandPool command_pool;
-    std::unique_ptr<Common::ThreadWorker> sealed_transfer_worker;
-    PFN_vkCmdExecuteCommands execute_sealed_transfers{};
 
     std::atomic<VC::GuestMemory*> guest{nullptr};
     /// The device's window origin / depth mode as the game set them (Sink::SetDeviceModes).
@@ -933,10 +878,6 @@ struct Context::Impl {
 
     struct AtomicStats {
         std::atomic<u64> pools_imported{};
-        std::atomic<u64> sealed_transfers_posted{};
-        std::atomic<u64> sealed_transfers_ready{};
-        std::atomic<u64> sealed_transfers_late{};
-        std::atomic<u64> sealed_transfer_commands{};
         std::atomic<u64> pools_mirrored{};
         std::atomic<u64> pools_mirrored_discontiguous{}; ///< ... guest storage is several host runs
         std::atomic<u64> pools_mirrored_no_import{};     ///< ... host import unavailable or failed
@@ -946,8 +887,6 @@ struct Context::Impl {
         std::atomic<u64> mirror_upload_runs{};           ///< ... in this many copies
         std::atomic<u64> mirror_uploads{};               ///< UploadRange calls that copied anything
         std::atomic<u64> staging_chunks_reused{};
-        std::atomic<u64> staging_tails_sealed{};
-        std::atomic<u64> arena_tails_sealed{};
         std::atomic<u64> mirror_pages_hashed{};          ///< guest pages compared with the mirror
         std::atomic<u64> mirror_pages_trusted{}; ///< ... not compared: the tracker saw no write
         std::atomic<u64>
@@ -962,8 +901,6 @@ struct Context::Impl {
         std::atomic<u64> vram_bindings_host{};      ///< ... kept in guest memory in an open pass
         std::atomic<u64> vram_write_ranges{};       ///< written ranges snapshotted and merged back
         std::atomic<u64> vram_write_bytes{};        ///< ... their bytes
-        std::atomic<u64> vram_write_back_batches{};
-        std::atomic<u64> vram_write_back_batched_ranges{};
         std::atomic<u64> vram_write_backs_plain{};  ///< ... merged by a plain copy (no merge shader)
         std::atomic<u64> vram_invalidate_all{};     ///< aborts invalidated every mirror
         std::atomic<u64> vram_mirrors_read_only{};  ///< mirrors made for vertex/index/uniform ranges
@@ -990,16 +927,13 @@ struct Context::Impl {
         std::atomic<u64> overlaps_skipped_cpu_rewrite{};
         /// Counters of the memory work (nvn_storage.cpp / nvn_upload.cpp).
         std::atomic<u64> storages_created{};     ///< VkImages created (first use of a storage)
-        std::atomic<u64> storages_restored{};    ///< images restored after demotion
         std::atomic<u64> storages_recycled{};    ///< VkImages taken from the exact-shape recycle pool
         std::atomic<u64> storages_reused{};      ///< textures that found a cached storage
         std::atomic<u64> storages_evicted{};
         std::atomic<u64> storages_superseded_evicted{}; ///< ... GPU-written ones a later GPU write replaced
         std::atomic<u64> storages_aged_evicted{};       ///< ... idle render targets past the age limit
-        std::atomic<u64> storages_pressure_evicted{};   ///< ... during a device-pressure trim
-        std::atomic<u64> storages_demoted{};             ///< ... retaining the live storage
-        std::atomic<u64> storage_trim_passes{};          ///< full scans, including scans with no victim
-        std::atomic<u64> storage_trim_pressure_passes{}; ///< trim passes triggered by device pressure
+        std::atomic<u64> storages_pressure_evicted{};   ///< ... under the budget, for the device budget
+        std::atomic<u64> storage_trim_pressure_passes{}; ///< trim passes that found the device over budget
         std::atomic<u64> storage_cache_bytes{};         ///< storage_cache_bytes of the replay thread, as a gauge
         std::atomic<u64> alias_transfers{};      ///< overlapping textures' contents copied over
         std::atomic<u64> alias_byte_transfers{}; ///< ... through the pool's bytes (alias shader)
@@ -1015,9 +949,6 @@ struct Context::Impl {
         std::atomic<u64> rescale_upscales{};
         std::atomic<u64> rescale_copies{};
         std::atomic<u64> rescale_twin_samples{};
-        std::atomic<u64> rescale_twins_reclaimed{};
-        std::atomic<u64> rescale_twin_bytes_reclaimed{};
-        std::atomic<u64> rescale_twins_restored{};
         std::atomic<u64> dispatch_barriers_left{}; ///< dispatches after a dispatch the game did not order (no barrier)
         std::atomic<u64> memory_barriers{};        ///< full memory barriers the recorder emitted (MemoryBarrier, PrepareImages)
         // EDEN_NX2_TRY_BARRIER_MERGE: replay commands with known buffer ranges (HostBeginBufferOp).
@@ -1029,11 +960,9 @@ struct Context::Impl {
         std::atomic<u64> barrier_merge_emitted{};            ///< barrier commands recorded for waiting requests (each stands for one or more)
         std::atomic<u64> uploads{};              ///< storage uploads from guest memory
         std::atomic<u64> astc_gpu_uploads{};     ///< ASTC storages decoded on the GPU (no CPU work)
-        std::atomic<u64> astc_bc_striped_uploads{}; ///< GPU BC3 uploads with tiled scratch reuse
         std::atomic<u64> astc_gpu_bytes{};       ///< ... guest bytes they read
         std::atomic<u64> astc_cpu_fallbacks{};   ///< ASTC storages with GPU decode enabled that took the CPU path
         std::atomic<u64> astc_bc_encodes{};      ///< ASTC uploads re-encoded into a BC stand-in
-        std::atomic<u64> bc_encoder_init_wait_ns{}; ///< replay time waiting for BC shader creation
         std::atomic<u64> untile_gpu_uploads{};   ///< block-linear storages untiled on the GPU
         std::atomic<u64> untile_gpu_direct{};    ///< ... read in place (imported / GPU-only pool)
         std::atomic<u64> untile_gpu_bytes{};     ///< ... linear bytes they produced
@@ -1055,11 +984,6 @@ struct Context::Impl {
         std::atomic<u64> virtual_maps{};
         std::atomic<u64> virtual_unresolved{};
         std::atomic<u64> virtual_sparse_binds{};
-        std::atomic<u64> sparse_upload_overlap_chunks{};
-        std::atomic<u64> sparse_upload_slot_reuses{};
-        std::atomic<u64> sparse_upload_wait_ns{};
-        std::atomic<u64> sparse_astc_gpu_tiles{};
-        std::atomic<u64> sparse_astc_staging_bytes_saved{};
         std::atomic<u64> sparse_write_pool_checks{};
         std::atomic<u64> texels_flushed{};
         std::atomic<u64> image_transitions{}; ///< image layout transitions recorded (PrepareImagesSpan)
@@ -1089,28 +1013,18 @@ struct Context::Impl {
     std::mutex state_mutex;
     std::condition_variable work_cv;
     std::condition_variable complete_cv;
-    std::map<u64, u64> queue_finish_requests; ///< Exact marker seq to predecessor, under state_mutex.
     std::deque<Command> commands;
-    // Queue timing only. Both fields are guarded by state_mutex.
-    bool measuring_work_wait{};
-    std::chrono::steady_clock::time_point first_work_enqueue{};
     std::deque<std::shared_ptr<InFlight>> inflight;
     std::function<void(u64)> completion_callback;
+    std::map<u64, u64> queue_finish_requests; ///< Marker and predecessor, guarded by state_mutex.
+    std::function<void(u64)> queue_finish_callback;
     std::mutex callback_mutex; ///< Held while completion_callback runs (and while it is replaced).
-    std::function<void(u64)> queue_finish_callback; ///< Also guarded by callback_mutex.
     /// Set once when the Vulkan device was lost; never cleared. From then on the replay completes
     /// submissions and presents without running them.
     std::atomic<bool> device_lost{false};
-    std::atomic<bool> replay_failed{false};
-    [[nodiscard]] bool ReplayFailed() const {
-        return replay_failed.load(std::memory_order_acquire) ||
-               device_lost.load(std::memory_order_acquire);
-    }
     std::function<void(std::string)> failure_callback;
     std::mutex failure_mutex; ///< Held while failure_callback runs (and while it is replaced).
-    bool failure_notified{false};
     bool stopping{false};
-    std::atomic<bool> device_idle_on_shutdown{false};
     std::atomic<u64> completed_seq{0};
     /// Newest submission whose GPU commands and mirror readbacks have finished (published right
     /// before `completion_callback`, whereas `completed_seq` is published right after it).
@@ -1150,7 +1064,6 @@ struct Context::Impl {
     void BackingMain();
     /// Backs the pool (backing_mutex held): host import / mirror / device-local buffer.
     void BackPoolLocked(Pool& pool);
-    void TracePool(Hitch::Event event, u64 pool, u64 mode, u64 value = 0, u64 detail = 0) const;
     /// True when [host, host + size) lies in an imported chunk (backing_mutex held).
     [[nodiscard]] bool InImportedChunk(const u8* host, u64 size) const;
     std::atomic<u64> chunk_imports{0};
@@ -1180,7 +1093,7 @@ struct Context::Impl {
     /// Completion thread: answers `flight`'s screenshot, or gives its request back when the frame
     /// never reached the GPU. The conversion runs on `screenshot_thread`, not on the completion
     /// thread (a 4K HDR frame takes tens of milliseconds, and the guest waits on completions).
-    void DeliverScreenshot(InFlight& flight, bool gpu_results_valid);
+    void DeliverScreenshot(InFlight& flight);
     std::thread screenshot_thread;
     std::mutex wait_mutex;
     std::condition_variable wait_cv;
@@ -1226,7 +1139,6 @@ struct Context::Impl {
     u64 last_replay_submit_value{};
     struct SparseBindFlight {
         u64 value{};
-        u64 hitch_id{};
         std::shared_ptr<const Storage> storage;
         std::vector<u32> detached_pages;
         std::chrono::steady_clock::time_point submitted{};
@@ -1238,12 +1150,11 @@ struct Context::Impl {
     std::atomic<u64> sparse_bind_completed{};
     std::deque<SparseBindFlight> sparse_bind_flights;
     VkResult SubmitSparseBind(VkBindSparseInfo info, std::shared_ptr<const Storage> storage,
-                              std::span<const u32> detached_pages, u32 image_binds, bool& queued,
-                              const InFlight& parent);
+                              std::span<const u32> detached_pages, u32 image_binds, bool& queued);
     /// For replay submissions or callers holding submit_mutex.
     [[nodiscard]] std::pair<VkSemaphore, u64> SparseSubmitWait() const noexcept;
     void RetireSparseBinds(bool drain = false);
-    void WaitSparseImageBinds(const Storage& storage, const InFlight& parent);
+    void WaitSparseImageBinds(const Storage& storage);
     std::unordered_map<u64, std::shared_ptr<Pool>> pools;
     std::map<u64, std::shared_ptr<Pool>> pools_by_address;
     /// Bumped whenever a pool is created, destroyed or backed (the raw global table depends on
@@ -1327,7 +1238,7 @@ struct Context::Impl {
     [[nodiscard]] u64 RawCoverageRingFor(u64 seq);
     std::unordered_map<u64, std::shared_ptr<Texture>> textures;
     std::unordered_map<u64, VC::SamplerDesc> samplers;
-    std::unordered_map<u64, std::shared_ptr<const VC::ProgramDesc>> programs;
+    std::unordered_map<u64, std::shared_ptr<VC::ProgramDesc>> programs;
     /// Pipeline cache, samplers, views, arena (nvn_draw_resources.h). Created with the context.
     std::unique_ptr<DrawResources> draw_resources;
     /// GPU writes against the submit-time uniform copies (nvn_uniform_snapshot.h). Replay thread
@@ -1397,7 +1308,7 @@ struct Context::Impl {
             return word;
         }
         return std::nullopt;
-    }, hitch_queue != 0};
+    }};
     std::unordered_map<u64, u64> last_use; ///< serial -> last seq that retained it
     /// Bumped whenever an entry of `textures` is erased (cached node pointers die).
     u64 texture_epoch{1};
@@ -1438,7 +1349,7 @@ struct Context::Impl {
     u64 mkw_mapping_generation{};
     mutable u64 mkw_resolve_hits{};
     mutable u64 mkw_resolve_misses{};
-    RetireQueue retired;
+    std::vector<Retired> retired;
     /// Stand-ins whose format change waits for the next submission (Storage::pending_standin).
     std::vector<std::weak_ptr<Storage>> pending_standins;
     /// Storages of one pool, for overlap resolution.
@@ -1447,76 +1358,10 @@ struct Context::Impl {
         u64 max_size{};
         /// Bumped at every GPU write to a storage of the pool (see Storage::pool_gen_seen).
         u64 write_gen{};
-
-        [[nodiscard]] bool TextureWriterIndexEligible() const {
-            return !writer_index_disabled && spans.size() >= 64 &&
-                   max_size > TextureWriterIndex<Storage>::SMALL_SPAN_LIMIT;
-        }
-
-        void MaybeCreateTextureWriterIndex();
-        void AddTextureWriter(Storage& storage);
-        void RemoveTextureWriter(const Storage& storage) {
-            if (writer_index) {
-                writer_index->Remove(storage.pool_offset, storage.layout.size, storage);
-            }
-        }
-
-        [[nodiscard]] bool VisitTextureWriters(const Storage& storage, const auto& visitor) const {
-            const u64 begin = storage.pool_offset;
-            const u64 end = begin + storage.layout.size;
-            const bool use_index = writer_index && end > begin;
-            const auto newer_overlap = [&](u64 offset, Storage& other) {
-                return &other != &storage &&
-                       (other.image || Rescale::NativeIsStale(other.scale_state)) &&
-                       other.gpu_write_gen > storage.sync_gen &&
-                       offset + other.layout.size > begin && visitor(other);
-            };
-            const auto scan = [&](const auto& match) {
-                if (use_index) {
-                    return writer_index->Visit(begin, end, match);
-                }
-                const u64 start = begin > max_size ? begin - max_size : 0;
-                for (auto it = spans.lower_bound(start); it != spans.end() && it->first < end;
-                     ++it) {
-                    if (match(it->first, *it->second)) {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            namespace Pilot = Common::ReplayPilot;
-            if (!Pilot::Enabled()) {
-                return scan(newer_overlap);
-            }
-            u64 examined = 0;
-            const auto start = Pilot::Clock::now();
-            const bool found = scan([&](u64 offset, Storage& other) {
-                ++examined;
-                return newer_overlap(offset, other);
-            });
-            const u64 elapsed = static_cast<u64>(std::chrono::duration_cast<
-                std::chrono::nanoseconds>(Pilot::Clock::now() - start).count());
-            Pilot::RecordMetric(use_index ? Pilot::Metric::TextureWriterScan
-                                          : Pilot::Metric::TextureStockScan,
-                                elapsed, examined);
-            if (end > begin && (use_index || TextureWriterIndexEligible())) {
-                Pilot::RecordMetric(Pilot::Metric::TextureWriterEligible, elapsed, examined);
-            }
-            return found;
-        }
-
-    private:
-        std::unique_ptr<TextureWriterIndex<Storage>> writer_index;
-        bool writer_index_disabled{};
     };
     /// pool serial -> storages, for sharing and overlap detection.
     std::map<u64, PoolIndex> storage_index;
     struct StorageKey {
-        struct PoolStart {
-            u64 serial;
-            auto operator<=>(const PoolStart&) const = default;
-        };
-
         u64 pool_serial;
         u64 offset;
         u64 size;
@@ -1536,16 +1381,10 @@ struct Context::Impl {
         u32 vk_format;     ///< host VkFormat for depth/stencil, else 0
         u32 host_caps;     ///< attachable | storage << 1
         auto operator<=>(const StorageKey&) const = default;
-
-        // The lower-bound marker sorts immediately before every storage of its pool.
-        std::strong_ordering operator<=>(PoolStart start) const noexcept {
-            const auto order = pool_serial <=> start.serial;
-            return order == 0 ? std::strong_ordering::greater : order;
-        }
     };
     /// Every storage created, kept after its textures died (strong references) so that the next
     /// texture over the same bytes reuses the image. Replay thread only.
-    std::map<StorageKey, std::shared_ptr<Storage>, std::less<>> storage_cache;
+    std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;
     u64 storage_cache_bytes{0};
     /// Exact-shape VkImage recycler for non-sparse storage images (avoids WDDM vmaCreateImage /
     /// vmaDestroyImage kernel overhead when storages churn). Replay thread only.
@@ -1584,7 +1423,6 @@ struct Context::Impl {
     u64 trim_floor_bytes{0};
     u64 trim_next_present{0};
     u64 trim_hard_next_present{0};
-    u64 trim_scaled_next_present{0};
     u64 census_next_present{0};
     /// EDEN_NX2_NVN_TRIM_LEGACY: only the over-budget pass at image creation, without the age and
     /// device budget rules or the passes at presents.
@@ -1592,14 +1430,14 @@ struct Context::Impl {
     /// Idle render targets that can be rebuilt are dropped after this many presents without a use
     /// (0: never).
     u64 trim_age_presents{DEFAULT_STORAGE_TRIM_AGE_PRESENTS};
-    /// Device usage over the soft pressure threshold at the last pass.
+    /// Device usage over the device budget at the last pass (0: within it, or not reported).
     u64 trim_device_excess{0};
     /// Strict mode's over-budget allocations seen by the last pass: a new one brings the next
     /// pass at a present forward.
     u64 trim_seen_over_budget{0};
-    u32 trim_seen_allocator_pressure{0};
-    u64 trim_allocator_next_present{0};
-    u64 trim_slack_credit_resume_present{0};
+    u32 trim_seen_allocator_pressure{};
+    u64 trim_allocator_next_present{};
+    u64 trim_slack_credit_resume_present{};
     /// Who keeps the textures the game no longer names alive (Sink::NoteTextureHolders, the
     /// recorder's last report), by serial; absent: the game's own texture. Replay thread only.
     std::unordered_map<u64, VC::TextureHolder> texture_holders;
@@ -1703,9 +1541,7 @@ struct Context::Impl {
     /// `storage`: the mirror is for storage bindings and the raw global table (the default); false
     /// makes a read-only one (vertex, index and uniform ranges: PoolMirror::storage), and a
     /// written storage range (`storage` with `create`) promotes a read-only mirror.
-    PoolMirror* VramMirror(Pool& pool, bool create, PoolMirrorRole role = PoolMirrorRole::Storage);
-    void ExcludeMirrorDemandRearm(Pool& pool);
-    void ExcludeRawMirrorDemandRearm();
+    PoolMirror* VramMirror(Pool& pool, bool create, bool storage = true);
     /// Turns a mirror into a storage mirror: write-back monitor and merge guard.
     void AttachStorageState(Pool& pool, PoolMirror& mirror);
     /// Moves the pages of [offset, offset + size) the guest CPU wrote since they were copied in
@@ -1766,9 +1602,6 @@ struct Context::Impl {
     /// are served from (read-only) pool mirrors, which StageVertexRanges creates and keeps
     /// current page by page.
     bool vtx_mirror{false};
-    bool mirror_demand_rearm_enabled{};
-    bool mirror_demand_rearm_trial{};
-    bool mirror_demand_rearm_raw_used{};
     /// ContextOptions::vtxcov, else EDEN_NX2_TRY_VTXCOV_*: VtxCovSwitch bits (nvn_vtxcov.h); 0
     /// unless vtx_mirror.
     u32 vtxcov{0};
@@ -1791,7 +1624,7 @@ struct Context::Impl {
     [[nodiscard]] VtxCovCounts VtxCovSnapshot() const;
     /// Every present (replay thread): the `[nvn] vtxcov:` line once 10 s passed since the last.
     void VtxCovOnPresent();
-    /// Why VramMirror makes no read-only vertex/index mirror for `pool` (EDEN_NX2_NVN_VTXCOV_DIAG).
+    /// Why VramMirror(pool, true, false) makes no read-only mirror for `pool` (EDEN_NX2_NVN_VTXCOV_DIAG).
     [[nodiscard]] VtxCov ReadOnlyMirrorMiss(const Pool& pool) const;
     /// ContextOptions::try_storage_vram, else EDEN_NX2_TRY_STORAGE_VRAM.
     bool try_storage_vram{false};
@@ -1970,7 +1803,7 @@ struct Context::Impl {
     void Dispatch(Command& command);
     void RetireCompleted();
     void FailFlight(InFlight& flight);
-    void MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 value, bool succeeded = true);
+    void MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 value);
     struct SubmitBatch {
         struct Entry {
             VkTimelineSemaphoreSubmitInfo timeline{};
@@ -1978,16 +1811,14 @@ struct Context::Impl {
             std::array<u64, 16> signal_values{};
             std::vector<VkSemaphore> wait_semaphores;
             std::vector<u64> wait_values;
+            std::vector<VkPipelineStageFlags> wait_stages;
             VkCommandBuffer cmd{VK_NULL_HANDLE};
             u32 signal_count{0};
             u64 flight_seq{0};
             InFlight* flight{nullptr};
             VkSemaphore queue_timeline{VK_NULL_HANDLE};
             u64 queue_signal_value{0};
-            size_t hitch_segment{};
-            bool hitch_terminal{};
             bool has_gpu_work{false};
-            FaultPipelineHistory fault_pipelines;
         };
         struct Mark {
             InFlight* flight{};
@@ -1996,52 +1827,18 @@ struct Context::Impl {
         };
         std::vector<Entry> entries;
         std::vector<Mark> marks;
-        std::vector<VkCommandBuffer> commands;
-        std::vector<VkSubmitInfo> infos;
-        std::vector<VkPipelineStageFlags> wait_stages;
         bool batching{false};
     } submit_batch;
     void FlushSubmitBatch();
-    void TraceSubmitDependencies(const InFlight& flight, size_t segment,
-                                 std::span<const VkSemaphore> waits,
-                                 std::span<const u64> values) const;
-    u64 TraceTimelineId(VkSemaphore semaphore) const;
-    struct FaultSubmit {
-        u64 seq{};
-        u64 command{};
-        u64 logical_value{};
-        u64 signal_semaphore{};
-        u64 signal_value{};
-        std::array<std::pair<u64, u64>, 8> waits{};
-        u32 wait_count{};
-        u32 command_count{};
-        VkResult result{};
-        FaultPipelineHistory pipelines;
-    };
-    struct FaultTrace {
-        std::mutex mutex;
-        std::array<FaultSubmit, 32> submits{};
-        size_t count{};
-        u64 compute_program{};
-        u32 compute_uniform_slot{};
-        u32 compute_uniform_offset{};
-        std::array<FaultComputeDispatch, 16> compute_dispatches{};
-        size_t compute_count{};
-    };
-    std::unique_ptr<FaultTrace> fault_trace;
-    void RecordFaultSubmit(u64 seq, VkCommandBuffer command, u64 logical_value,
-                           const VkSubmitInfo& packet, VkResult result,
-                           const FaultPipelineHistory& pipelines);
     /// The Vulkan device was lost at `where`: logs it (once), reports the loss to the device
     /// (Aftermath) and tells the owner to stop the emulation. Callable from any context thread.
-    void NotifyFailure(std::string reason);
-    void NoteReplayFailure(std::string_view reason);
     void NoteDeviceLost(const char* where);
     /// `exception` is a Vulkan error: a lost device is noted, any other error is left to the caller.
     /// Call from inside a catch handler: notes the loss when the exception being handled is a
     /// VK_ERROR_DEVICE_LOST.
     void NoteIfDeviceLost(const char* where);
-    /// Reports recent queue submissions and any fault addresses available from the device.
+    /// Replay thread, after a loss: names the pool, chunk or raw global range of ours that holds
+    /// each address VK_EXT_device_fault reports (or the nearest ones).
     void DescribeDeviceFault();
     /// Pools with a device address that DestroyNow retired last (replay thread only): a fault
     /// address in one of them is a use after the pool's destruction.
@@ -2164,8 +1961,9 @@ struct Context::Impl {
     /// when there is one, else a copy in `scratch` (virtual pools are gathered from the physical
     /// pools; unmapped parts are zero). Null when guest memory cannot be read.
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                       Common::ScratchBuffer<u8>& scratch) const;
-    /// Copies the bytes [offset, offset + size) of a virtual pool into `out`, zeroing holes.
+                                       std::vector<u8>& scratch) const;
+    /// Copies the bytes [offset, offset + size) of a virtual pool into `out` (already zeroed): the
+    /// mapped parts come from the physical pools.
     void GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const;
     void MapVirtualNow(u64 pool_serial, const std::vector<VC::VirtualMapping>& mappings);
     /// True when a run of the virtual pool covers any byte of [offset, offset + size).
@@ -2210,8 +2008,6 @@ struct Context::Impl {
     /// `scaled_ok`: a guest storage whose twin is the newer image does not count as needing
     /// commands (the caller reads the twin); without it such a storage does (its guest-sized
     /// image has to be brought up to date: Recorder::EnsureContents downscales the twin).
-    [[nodiscard]] bool StorageReadReady(const Storage& storage, u64 seq,
-                                        bool scaled_ok = false) const;
     [[nodiscard]] bool StorageNeedsCommands(Storage& s, bool will_overwrite, u64 seq,
                                             bool scaled_ok = false);
 
@@ -2251,8 +2047,6 @@ struct Context::Impl {
     /// or the device over its memory budget, and idle render targets past the age limit.
     /// `at_present`: the periodic pass of a present (the cache need not have grown).
     void TrimStorageCache(bool at_present = false, u64 retire_seq = 0);
-    void ReleaseStorageImage(Storage& storage, u64 retire_seq);
-    u64 ReclaimIdleScaledTwins(u64 present, u64 retire_seq, u64 target_bytes);
     /// True when the GPU wrote every byte of the storage's span again after the storage's own last
     /// write, through other storages of the pool that took its contents over first (overlap
     /// resolution at their use): its image holds nothing the pool's bytes do not, so a later

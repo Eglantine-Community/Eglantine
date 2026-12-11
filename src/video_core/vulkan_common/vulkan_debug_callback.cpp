@@ -1,69 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <algorithm>
-#include <cstdlib>
 #include <string_view>
 #include "common/logging.h"
 #include "common/settings.h"
 #include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/gpu_logging/gpu_logging.h"
-#include "video_core/vulkan_common/device_address_bindings.h"
 
 namespace Vulkan {
 namespace {
-
-VKAPI_ATTR VkBool32 VKAPI_CALL AddressBindingCallback(
-    VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT type,
-    const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) noexcept {
-    auto& tracker = *static_cast<DeviceAddressBindings*>(user);
-    if (!(type & VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT) || !data) {
-        return VK_FALSE;
-    }
-    auto* next = static_cast<const VkBaseInStructure*>(data->pNext);
-    while (next && next->sType != VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT) {
-        next = next->pNext;
-    }
-    if (!next) {
-        tracker.Drop();
-        return VK_FALSE;
-    }
-    const auto& address = *reinterpret_cast<const VkDeviceAddressBindingCallbackDataEXT*>(next);
-    const auto report = [&](DeviceAddressBindings::Object object, const char* name) {
-        try {
-            if (address.bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT) {
-                tracker.Unbind(object, address.baseAddress, address.size);
-            } else if (address.bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT) {
-                size_t length = 0;
-                if (name) {
-                    while (length < 47 && name[length] != '\0') {
-                        ++length;
-                    }
-                }
-                tracker.Bind(object, address.baseAddress, address.size,
-                             (address.flags & VK_DEVICE_ADDRESS_BINDING_INTERNAL_OBJECT_BIT_EXT) != 0,
-                             name ? std::string_view{name, length} : std::string_view{});
-            } else {
-                tracker.Drop();
-            }
-        } catch (...) {
-            tracker.Drop();
-        }
-    };
-    if (!data->pObjects || data->objectCount == 0) {
-        report({}, nullptr);
-    } else {
-        const u32 count = (std::min)(data->objectCount, 16u);
-        for (u32 i = 0; i < count; ++i) {
-            const auto& object = data->pObjects[i];
-            report({static_cast<u32>(object.objectType), object.objectHandle}, object.pObjectName);
-        }
-        if (data->objectCount > count) {
-            tracker.Drop(data->objectCount - count);
-        }
-    }
-    return VK_FALSE;
-}
 
 // Helper to get message type as string for GPU logging
 const char* GetMessageTypeName(VkDebugUtilsMessageTypeFlagsEXT type) {
@@ -155,26 +100,6 @@ VkBool32 DebugUtilCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
 }
 
 } // Anonymous namespace
-
-bool FaultDiagnosticsRequested() noexcept {
-    const char* value = std::getenv("EDEN_NX2_NVN_FAULT_DIAGNOSTICS");
-    return value && std::string_view{value} == "1";
-}
-
-vk::DebugUtilsMessenger CreateAddressBindingCallback(VkInstance instance,
-                                                    const vk::InstanceDispatch& dispatch,
-                                                    DeviceAddressBindings& bindings) {
-    const VkDebugUtilsMessengerCreateInfoEXT info{
-        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
-        .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT,
-        .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT,
-        .pfnUserCallback = AddressBindingCallback,
-        .pUserData = &bindings,
-    };
-    VkDebugUtilsMessengerEXT messenger{};
-    vk::Check(dispatch.vkCreateDebugUtilsMessengerEXT(instance, &info, nullptr, &messenger));
-    return vk::DebugUtilsMessenger(messenger, instance, dispatch);
-}
 
 vk::DebugUtilsMessenger CreateDebugUtilsCallback(const vk::Instance& instance) {
     return instance.CreateDebugUtilsMessenger(VkDebugUtilsMessengerCreateInfoEXT{

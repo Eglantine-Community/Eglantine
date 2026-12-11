@@ -8,11 +8,8 @@
 #include <chrono>
 #include <functional>
 #include <memory>
-#include <optional>
-#include <span>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "common/common_types.h"
@@ -152,58 +149,12 @@ struct UniformSnapshot {
     u64 completed_seq{};
 };
 
-/// A contiguous run of ordinary draw records in an ended leaf list. Draw arguments
-/// remain in the records; the interval only marks where replay may reuse resource use.
-struct DrawRun {
-    size_t begin;
-    size_t end;
-};
-
-[[nodiscard]] bool PassResourceReuseEnabled() noexcept;
-class SealedListWork;
-
-/// Either expanded at submit or an immutable leaf retained from the recorder.
-class SubmittedList {
-public:
-    explicit SubmittedList(std::vector<u64> words) : storage{std::move(words)} {}
-    explicit SubmittedList(std::shared_ptr<const std::vector<u64>> shared,
-                           std::shared_ptr<const std::vector<DrawRun>> runs = {},
-                           std::shared_ptr<const SealedListWork> sealed = {})
-        : storage{std::move(shared)}, draw_runs{std::move(runs)}, sealed_work{std::move(sealed)} {}
-
-    [[nodiscard]] const std::shared_ptr<const SealedListWork>& SealedWork() const noexcept {
-        return sealed_work;
-    }
-
-    [[nodiscard]] std::span<const DrawRun> DrawRuns() const noexcept {
-        return draw_runs ? std::span<const DrawRun>{*draw_runs} : std::span<const DrawRun>{};
-    }
-
-    [[nodiscard]] const std::vector<u64>& Words() const {
-        if (const auto* words = std::get_if<std::vector<u64>>(&storage)) {
-            return *words;
-        }
-        return *std::get<std::shared_ptr<const std::vector<u64>>>(storage);
-    }
-    [[nodiscard]] bool Shared() const noexcept {
-        return std::holds_alternative<std::shared_ptr<const std::vector<u64>>>(storage);
-    }
-
-private:
-    std::variant<std::vector<u64>, std::shared_ptr<const std::vector<u64>>> storage;
-    std::shared_ptr<const std::vector<DrawRun>> draw_runs;
-    std::shared_ptr<const SealedListWork> sealed_work;
-};
-
 struct Submission {
     u64 seq;   // global, monotonic, shared with PresentRequest
     u32 queue; // recorder queue index
     /// One entry per submitted command handle; CallList records are expanded inline and deferred
     /// handle arrays are resolved. Every list ends with an End record.
-    std::vector<SubmittedList> lists;
-    /// WaitSync serials without an earlier FenceSync in this submission, in replay order.
-    /// Empty means no external waits; nullopt means the supplied records must be scanned.
-    std::optional<std::vector<u64>> external_sync_waits{};
+    std::vector<std::vector<u64>> lists;
     /// Serials of the objects the lists reference (textures, view objects, programs, syncs,
     /// events, samplers), deduplicated.
     std::vector<u64> retained_serials;
@@ -214,7 +165,6 @@ struct Submission {
     /// Null when the snapshot is off or the lists bind no uniform buffer it covers. Not const:
     /// the replay layers the submission's inline uniform updates into the bytes in command order.
     std::shared_ptr<UniformSnapshot> uniform_snapshot;
-    u64 hitch_recorder{};
 };
 
 /// nvnWindowSetCrop: the part of the presented texture that is shown. Zero width or height (the
@@ -233,7 +183,6 @@ struct PresentRequest {
     u32 window_slot;
     u32 present_interval;
     PresentCrop crop{};
-    u64 hitch_recorder{};
 };
 
 /// What a CPU write to an event's memory did (Sink::NotifyEventCpu).
@@ -306,15 +255,9 @@ public:
     virtual bool Wait(u64 seq, std::chrono::nanoseconds timeout) = 0;
     /// The callback is called in seq order, once per Submit/Present seq, after the GPU finished it.
     virtual void SetCompletionCallback(std::function<void(u64 seq)>) = 0;
-
-    /// Observe one terminal, side-effect-free queue marker without advancing the global prefix.
-    virtual void RequestQueueFinish(u64 seq, u64 predecessor) {
-        static_cast<void>(seq);
-        static_cast<void>(predecessor);
-    }
-    virtual void SetQueueFinishCallback(std::function<void(u64 seq)> callback) {
-        static_cast<void>(callback);
-    }
+    // A queue-local end-only marker may complete before the global retirement prefix.
+    virtual void RequestQueueFinish(u64, u64) {}
+    virtual void SetQueueFinishCallback(std::function<void(u64)>) {}
 
     /// Called once, from a sink thread, when the host GPU can no longer run the game's work (the
     /// Vulkan device was lost). The reason is for the log. From then on the sink completes every
@@ -339,7 +282,8 @@ public:
         static_cast<void>(depth_mode);
     }
 
-    /// The title and main executable build identity, before the first CreatePool.
+    /// The title's program id (before the first CreatePool): the replay opens its per-title
+    /// pipeline cache.
     virtual void SetTitleId(u64 title_id, const std::array<u8, 32>& build_id = {}) {
         static_cast<void>(title_id);
         static_cast<void>(build_id);

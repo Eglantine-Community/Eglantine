@@ -41,17 +41,25 @@
 
 namespace FileSys {
 
-std::vector<NupContainer::AddonPackage> NupContainer::GetAddonPackages(u64 program_id) const {
+std::vector<NupContainer::AddonPackage> NupContainer::GetAddonPackages(u64 program_id,
+                                                                     u64 alternate_id) const {
     std::vector<AddonPackage> entries;
-    for (const auto& [title_id, index] : SelectAddonPackages(program_id)) {
+    const auto selected = SelectAddonPackages(program_id, alternate_id);
+    for (const auto& [title_id, index] : selected) {
+        const auto preferred_id = GetAOCBaseTitleID(program_id) + GetAOCID(title_id);
+        if (GetBaseTitleID(title_id) != GetBaseTitleID(program_id) &&
+            selected.contains(preferred_id)) {
+            continue;
+        }
         entries.push_back({.title_id = title_id, .version = packages[index].version});
     }
     return entries;
 }
 
-std::vector<std::pair<u64, VirtualFile>> NupContainer::GetAddonRomFS(u64 program_id) {
+std::vector<std::pair<u64, VirtualFile>> NupContainer::GetAddonRomFS(u64 program_id,
+                                                                   u64 alternate_id) {
     std::vector<std::pair<u64, VirtualFile>> entries;
-    for (const auto& [title_id, index] : SelectAddonPackages(program_id)) {
+    for (const auto& [title_id, index] : SelectAddonPackages(program_id, alternate_id)) {
         if (auto romfs = CreateRomFS(GetRomFSDir(index))) {
             LOG_INFO(Loader, "NUP add-on content {:016X} (v{}) mounted", title_id,
                      packages[index].version);
@@ -309,8 +317,8 @@ public:
         }
 
         // Miss: decompress without holding the lock, then publish and copy.
-        std::vector<u8> scratch = Decompress();
-        if (scratch.empty()) {
+        auto scratch = Decompress();
+        if (scratch.size() == 0) {
             return 0;
         }
         {
@@ -386,8 +394,8 @@ private:
 
         std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(),
                                                                   &ZSTD_freeDCtx};
-        std::vector<u8> in_buffer(ZSTD_DStreamInSize());
-        std::vector<u8> out_buffer(ZSTD_DStreamOutSize());
+        Common::ScratchBuffer<u8> in_buffer(ZSTD_DStreamInSize());
+        Common::ScratchBuffer<u8> out_buffer(ZSTD_DStreamOutSize());
         u64 read = 0;
         u64 written = 0;
         bool frame_done = false;
@@ -423,16 +431,16 @@ private:
         }
     }
 
-    std::vector<u8> Decompress() const {
+    NupDecompressCache::Buffer Decompress() const {
         if (extent_size > backing->GetSize() || extent_offset > backing->GetSize() - extent_size) {
             return {};
         }
-        const auto compressed = backing->ReadBytes(static_cast<std::size_t>(extent_size),
-                                                   static_cast<std::size_t>(extent_offset));
-        if (compressed.size() != extent_size) {
+        Common::ScratchBuffer<u8> compressed(static_cast<std::size_t>(extent_size));
+        if (backing->Read(compressed.data(), compressed.size(),
+                          static_cast<std::size_t>(extent_offset)) != compressed.size()) {
             return {};
         }
-        std::vector<u8> out(static_cast<std::size_t>(uncompressed_size));
+        NupDecompressCache::Buffer out(static_cast<std::size_t>(uncompressed_size));
         const std::size_t result =
             ZSTD_decompress(out.data(), out.size(), compressed.data(), compressed.size());
         if (ZSTD_isError(result) || result != out.size()) {
@@ -454,14 +462,16 @@ private:
 
 } // namespace
 
-std::map<u64, std::size_t> NupContainer::SelectAddonPackages(u64 program_id) const {
+std::map<u64, std::size_t> NupContainer::SelectAddonPackages(u64 program_id,
+                                                           u64 alternate_id) const {
     std::map<u64, std::size_t> selected;
     for (std::size_t i = 0; i < packages.size(); ++i) {
         const auto& package = packages[i];
         // A package with no RomFS directory carries no add-on content to mount or list.
-        if (package.kind != PackageKind::Addon ||
-            GetBaseTitleID(package.title_id) != GetBaseTitleID(program_id) ||
-            package.title_id < GetAOCBaseTitleID(program_id) || package.romfs_dir == NoDir) {
+        const u64 base = GetBaseTitleID(package.title_id);
+        if (package.kind != PackageKind::Addon || package.romfs_dir == NoDir ||
+            package.title_id < GetAOCBaseTitleID(base) ||
+            (base != GetBaseTitleID(program_id) && (alternate_id == 0 || base != alternate_id))) {
             continue;
         }
         const auto it = selected.find(package.title_id);

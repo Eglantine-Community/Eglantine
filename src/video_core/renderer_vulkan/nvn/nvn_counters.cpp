@@ -615,12 +615,7 @@ u64 CounterEngine::TicksToNanoseconds(u64 ticks) {
         clock_map.Map(gpu_ns, static_cast<s64>(VideoCommon::Nvn::GuestClockNanoseconds())));
 }
 
-void CounterEngine::Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory,
-                             bool publish_results) {
-    if (!publish_results) {
-        flight.timestamps.clear();
-        flight.traced_samples.clear();
-    }
+void CounterEngine::Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory) {
     const bool legacy =
         VideoCommon::Nvn::CurrentTimestampMode() == VideoCommon::Nvn::TimestampMode::Legacy;
     for (TimestampReport& report : flight.timestamps) {

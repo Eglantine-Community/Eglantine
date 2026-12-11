@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <thread>
 #include <tuple>
@@ -31,11 +32,8 @@
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "shader_recompiler/bindless_table.h"
-#include "video_core/vulkan_common/device_address_bindings.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
-#include "video_core/vulkan_common/static_pipeline_cache.h"
 #include "video_core/vulkan_common/vma.h"
-#include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_budget.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -411,6 +409,9 @@ std::vector<const char*> ExtensionListForVulkan(
     return output;
 }
 
+constexpr std::array<char, 8> STATIC_CACHE_MAGIC_NUMBER{'e', 'd', 'e', 'n', 's', 't', 'p', 'c'};
+constexpr u32 STATIC_CACHE_VERSION = 1;
+
 std::filesystem::path StaticPipelineCacheFilename() {
     const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
     if (!Common::FS::CreateDir(shader_dir)) {
@@ -459,7 +460,7 @@ void Device::RemoveExtensionFeatureIfUnsuitable(bool is_suitable, Feature& featu
 }
 
 Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR surface,
-               const vk::InstanceDispatch& dld_, bool track_address_bindings)
+               const vk::InstanceDispatch& dld_)
     : instance{instance_}, dld{dld_}, physical{physical_},
     format_properties(GetFormatProperties(physical)) {
     // Get suitability and device properties.
@@ -742,9 +743,11 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         descriptor_indexing.shaderStorageBufferArrayNonUniformIndexing = false;
         descriptor_indexing.shaderInputAttachmentArrayNonUniformIndexing = false;
         descriptor_indexing.descriptorBindingUniformBufferUpdateAfterBind = false;
-        // VTX-HLE's bindless texture table is updated while earlier frames may still be in
-        // flight (bindless_table.h); nothing else uses the update-after-bind bits.
-        const bool bindless_table = Settings::ResolveNvnHle().hle;
+        // The bindless texture tables (VTX-HLE's and the emulated path's) are updated while
+        // earlier frames may still be in flight (bindless_table.h); nothing else uses the
+        // update-after-bind bits.
+        const bool bindless_table =
+            Settings::ResolveNvnHle().hle || Settings::EmulatedBindlessTable();
         descriptor_indexing.descriptorBindingSampledImageUpdateAfterBind =
             bindless_table && descriptor_indexing.descriptorBindingSampledImageUpdateAfterBind;
         descriptor_indexing.descriptorBindingStorageImageUpdateAfterBind = false;
@@ -801,90 +804,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     if (host_float16_supported) {
         features.shader_float16_int8.shaderFloat16 = VK_TRUE;
     }
-    fault_diagnostics_enabled = FaultDiagnosticsRequested();
-    VkPhysicalDeviceFaultFeaturesEXT fault_features{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,
-    };
-    void* const ordinary_features = features2.pNext;
-    if (fault_diagnostics_enabled &&
-        supported_extensions.contains(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
-        VkPhysicalDeviceFeatures2 query{
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-            .pNext = &fault_features,
-        };
-        physical.GetFeatures2(query);
-        if (fault_features.deviceFault) {
-            fault_features.deviceFaultVendorBinary = VK_FALSE;
-            fault_features.pNext = ordinary_features;
-            features2.pNext = &fault_features;
-            loaded_extensions.insert(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
-        }
-    }
-    VkPhysicalDeviceAddressBindingReportFeaturesEXT address_features{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT,
-    };
-    if (track_address_bindings && fault_features.deviceFault && dld.debug_utils_enabled &&
-        dld.vkCreateDebugUtilsMessengerEXT && dld.vkDestroyDebugUtilsMessengerEXT &&
-        supported_extensions.contains(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
-        VkPhysicalDeviceFeatures2 query{
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-            .pNext = &address_features,
-        };
-        physical.GetFeatures2(query);
-        if (address_features.reportAddressBinding) {
-            try {
-                address_bindings = std::make_unique<DeviceAddressBindings>();
-                address_binding_callback = CreateAddressBindingCallback(instance, dld, *address_bindings);
-                address_features.pNext = features2.pNext;
-                features2.pNext = &address_features;
-                loaded_extensions.insert(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
-            } catch (const std::exception& error) {
-                LOG_WARNING(Render_Vulkan, "Device address binding callback unavailable: {}", error.what());
-                features2.pNext = &fault_features;
-                address_binding_callback = {};
-                address_bindings.reset();
-            }
-        }
-    }
-    const auto create_logical = [&] {
-        logical = vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions),
-                                     first_next, dld);
-    };
-    if (address_bindings) {
-        try {
-            create_logical();
-            dld.address_bindings = address_bindings.get();
-        } catch (const vk::Exception& error) {
-            LOG_WARNING(Render_Vulkan, "Device address binding reporting unavailable: {}", error.what());
-            features2.pNext = &fault_features;
-            loaded_extensions.erase(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
-            address_binding_callback = {};
-            address_bindings.reset();
-        }
-    }
-    if (!logical) {
-        try {
-            create_logical();
-        } catch (const vk::Exception& error) {
-            if (!fault_features.deviceFault) {
-                throw;
-            }
-            LOG_WARNING(Render_Vulkan, "Device fault reporting unavailable: {}", error.what());
-            features2.pNext = ordinary_features;
-            loaded_extensions.erase(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
-            fault_features.deviceFault = VK_FALSE;
-            create_logical();
-        }
-    }
-    features2.pNext = ordinary_features;
-    if (fault_features.deviceFault) {
-        get_device_fault_info = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
-            dld.vkGetDeviceProcAddr(*logical, "vkGetDeviceFaultInfoEXT"));
-    }
-    if (track_address_bindings && fault_diagnostics_enabled) {
-        LOG_INFO(Render_Vulkan, "Device address binding reporting {}",
-                 address_bindings ? "enabled" : "unavailable");
-    }
+    logical = vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions), first_next, dld);
     features.shader_float16_int8.shaderFloat16 = float16_math;
 
     if (extensions.depth_clamp_control && !dld.vkCmdSetDepthClampRangeEXT) {
@@ -1013,50 +933,83 @@ VmaPool Device::GetSeparatePool(SeparatePool kind, u32 memory_type,
 }
 
 void Device::LoadStaticPipelineCache() {
-    const auto create = [this](std::span<const u8> data) {
+    const auto create = [this](size_t size, const void* data) {
         static_pipeline_cache = logical.CreatePipelineCache({
             .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .initialDataSize = data.size(),
-            .pInitialData = data.empty() ? nullptr : data.data(),
+            .initialDataSize = size,
+            .pInitialData = data,
         });
     };
-    const auto filename = owns_static_pipeline_cache ? StaticPipelineCacheFilename()
-                                                      : std::filesystem::path{};
-    if (filename.empty()) {
-        create({});
+    if (!owns_static_pipeline_cache) {
+        create(0, nullptr);
         return;
     }
-    const auto data = Vulkan::StaticPipelineCache::Read(filename, properties.properties);
-    Vulkan::StaticPipelineCache::LoadOrEmpty(data, create, [](const vk::Exception& error) {
-        LOG_WARNING(Render_Vulkan, "Static pipeline cache declined by driver: {}", error.what());
-    });
+    const auto filename = StaticPipelineCacheFilename();
+    if (filename.empty()) {
+        create(0, nullptr);
+        return;
+    }
+    std::vector<char> data;
+    try {
+        std::ifstream file(filename, std::ios::binary | std::ios::ate);
+        if (!file.is_open()) {
+            create(0, nullptr);
+            return;
+        }
+        file.exceptions(std::ifstream::failbit | std::ifstream::badbit);
+        const size_t total = static_cast<size_t>(file.tellg());
+        file.seekg(0, std::ios::beg);
+        std::array<char, 8> magic{};
+        u32 version{};
+        if (total < magic.size() + sizeof(version)) {
+            create(0, nullptr);
+            return;
+        }
+        file.read(magic.data(), magic.size())
+            .read(reinterpret_cast<char*>(&version), sizeof(version));
+        if (magic != STATIC_CACHE_MAGIC_NUMBER || version != STATIC_CACHE_VERSION) {
+            create(0, nullptr);
+            return;
+        }
+        data.resize(total - magic.size() - sizeof(version));
+        file.read(data.data(), static_cast<std::streamsize>(data.size()));
+    } catch (const std::ios_base::failure& e) {
+        create(0, nullptr);
+        return;
+    }
+    create(data.size(), data.empty() ? nullptr : data.data());
 }
 
 void Device::SaveStaticPipelineCache() const {
     if (!owns_static_pipeline_cache || !static_pipeline_cache) {
         return;
     }
+    const auto filename = StaticPipelineCacheFilename();
+    if (filename.empty()) {
+        return;
+    }
+    size_t size = 0;
+    std::vector<char> data;
+    static_pipeline_cache.Read(&size, nullptr);
+    if (size == 0) {
+        return;
+    }
+    data.resize(size);
+    static_pipeline_cache.Read(&size, data.data());
     try {
-        size_t size = 0;
-        if (static_pipeline_cache.Read(&size, nullptr) != VK_SUCCESS ||
-            size < Vulkan::StaticPipelineCache::HeaderSize ||
-            size > Vulkan::StaticPipelineCache::MaxPayloadSize) {
+        std::ofstream file(filename, std::ios::binary | std::ios::trunc);
+        file.exceptions(std::ofstream::failbit);
+        if (!file.is_open()) {
             return;
         }
-        std::vector<u8> data(size);
-        if (static_pipeline_cache.Read(&size, data.data()) != VK_SUCCESS || size > data.size()) {
-            return;
-        }
-        data.resize(size);
-        const auto filename = StaticPipelineCacheFilename();
-        if (!filename.empty() && Vulkan::StaticPipelineCache::MatchesDevice(data, properties.properties) &&
-            !Vulkan::StaticPipelineCache::Write(filename, data)) {
-            LOG_WARNING(Render_Vulkan, "Could not replace the static pipeline cache");
-        }
-    } catch (const std::exception& error) {
-        LOG_WARNING(Render_Vulkan, "Could not save the static pipeline cache: {}", error.what());
+        file.write(STATIC_CACHE_MAGIC_NUMBER.data(), STATIC_CACHE_MAGIC_NUMBER.size())
+            .write(reinterpret_cast<const char*>(&STATIC_CACHE_VERSION),
+                   sizeof(STATIC_CACHE_VERSION))
+            .write(data.data(), static_cast<std::streamsize>(size));
+    } catch (const std::ios_base::failure& e) {
+        Common::FS::RemoveFile(filename);
     }
 }
 
@@ -1092,54 +1045,6 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
               "doesn't support any of the alternatives",
               wanted_format, wanted_usage, format_type);
     return wanted_format;
-}
-
-void Device::RegisterPipelineAddress(VkPipeline pipeline, u64 key,
-                                     PipelineAddressKind kind) const noexcept {
-    if (address_bindings) {
-        try {
-            address_bindings->RegisterPipeline(
-                {VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(pipeline)}, {kind, key});
-        } catch (...) {
-            address_bindings->Drop();
-        }
-    }
-}
-
-void Device::ReportAddressBinding(VkDeviceAddress address, VkDeviceSize precision) const {
-    if (!address_bindings) {
-        return;
-    }
-    const auto lookup = address_bindings->Find(address, precision);
-    LOG_ERROR(Render_Vulkan,
-              "Device fault binding lookup [{:#x}, {:#x}] precision_valid={} active={} "
-              "retired={} tracked={} reports={} unmatched_unbinds={} dropped={} overwritten={}",
-              lookup.first, lookup.last, lookup.precision_valid, lookup.active_matches,
-              lookup.retired_matches, lookup.active_ranges, lookup.reports, lookup.unmatched_unbinds,
-              lookup.dropped, lookup.retired_overwritten);
-    const auto log = [](const auto& bindings, size_t matches, std::string_view state) {
-        const auto pipeline_kind = [](PipelineAddressKind kind) -> std::string_view {
-            switch (kind) {
-            case PipelineAddressKind::Graphics: return "graphics";
-            case PipelineAddressKind::Compute: return "compute";
-            case PipelineAddressKind::OptimizedGraphics: return "optimized-graphics";
-            case PipelineAddressKind::Material: return "material";
-            case PipelineAddressKind::Unknown: return "unknown";
-            }
-            return "unknown";
-        };
-        for (size_t i = 0; i < std::min(matches, bindings.size()); ++i) {
-            const auto& binding = bindings[i];
-            LOG_ERROR(Render_Vulkan,
-                      "Device fault address overlap {} [{:#x}, {:#x}] type={} handle={:#x} "
-                      "internal={} api_destroyed={} pipeline={} key={:016x} name={}",
-                      state, binding.first, binding.last, binding.object.type, binding.object.handle,
-                      binding.internal, binding.api_destroyed, pipeline_kind(binding.pipeline.kind),
-                      binding.pipeline.key, binding.label.data());
-        }
-    };
-    log(lookup.active, lookup.active_matches, "active");
-    log(lookup.retired, lookup.retired_matches, "retired");
 }
 
 void Device::ReportLoss() const {
@@ -1836,6 +1741,8 @@ void Device::RemoveUnsuitableExtensions() {
     const bool amd_task_on_compute_queue{mesh_driver == VK_DRIVER_ID_MESA_RADV ||
                                          mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY ||
                                          mesh_driver == VK_DRIVER_ID_AMD_OPEN_SOURCE};
+    const bool intel_mesh_driver{mesh_driver == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS ||
+                                 mesh_driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA};
     const Settings::MeshShaderMode mesh_mode{Settings::values.mesh_shader_mode.GetValue()};
     if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::ComputeFallback) {
         LOG_INFO(Render_Vulkan, "Task/mesh shaders set to the compute fallback: "
@@ -1846,6 +1753,8 @@ void Device::RemoveUnsuitableExtensions() {
         LOG_INFO(Render_Vulkan, "AMD driver: VK_EXT_mesh_shader disabled, task/mesh draws use the "
                                 "compute fallback (set task/mesh shaders to keep it)");
         extensions.mesh_shader = false;
+    } else if (extensions.mesh_shader && intel_mesh_driver) {
+        LOG_INFO(Render_Vulkan, "Intel mesh-capable GPU detected: VK_EXT_mesh_shader enabled");
     }
     RemoveExtensionFeatureIfUnsuitable(extensions.mesh_shader, features.mesh_shader,
                                        VK_EXT_MESH_SHADER_EXTENSION_NAME);
@@ -1865,8 +1774,10 @@ void Device::RemoveUnsuitableExtensions() {
                       (Settings::values.nvn_pipeline_library.GetValue() &&
                        Settings::ResolveNvnHle().hle);
         const auto& gpl_properties = properties.graphics_pipeline_library;
+        const bool intel_win_mesh_gpl_bug =
+            extensions.mesh_shader && mesh_driver == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS;
         const bool gpl_usable =
-            features.graphics_pipeline_library.graphicsPipelineLibrary &&
+            !intel_win_mesh_gpl_bug && features.graphics_pipeline_library.graphicsPipelineLibrary &&
             extensions.pipeline_library &&
             gpl_properties.graphicsPipelineLibraryFastLinking &&
             gpl_properties.graphicsPipelineLibraryIndependentInterpolationDecoration &&
@@ -2331,14 +2242,11 @@ void Device::ShutdownGPULogging() {
 
 namespace Vulkan {
 
-bool Device::IsBindlessTableSupported() const {
+bool Device::SupportsBindlessTableOf(u32 images) const {
     const auto& indexing = features.descriptor_indexing;
     const auto& limits = properties.descriptor_indexing;
-    // One set holds a texture array per image type and class plus the sampler array: the update
-    // after bind limits count the whole set and each stage.
-    constexpr u32 images = Shader::BINDLESS_TEXTURE_CAPACITY * Shader::BINDLESS_CLASS_COUNT *
-                           Shader::BINDLESS_TYPE_COUNT;
-    return Settings::ResolveNvnHle().hle && indexing.shaderSampledImageArrayNonUniformIndexing &&
+    // The update after bind limits count the table's set and each stage.
+    return indexing.shaderSampledImageArrayNonUniformIndexing &&
            indexing.descriptorBindingPartiallyBound &&
            indexing.descriptorBindingSampledImageUpdateAfterBind &&
            indexing.descriptorBindingUpdateUnusedWhilePending &&
@@ -2349,6 +2257,21 @@ bool Device::IsBindlessTableSupported() const {
                Shader::BINDLESS_SAMPLER_CAPACITY &&
            limits.maxDescriptorSetUpdateAfterBindSamplers >= Shader::BINDLESS_SAMPLER_CAPACITY &&
            limits.maxPerStageUpdateAfterBindResources >= images + Shader::BINDLESS_SAMPLER_CAPACITY;
+}
+
+bool Device::IsBindlessTableSupported() const {
+    // One set holds a texture array per image type and class plus the sampler array.
+    constexpr u32 images = Shader::BINDLESS_TEXTURE_CAPACITY * Shader::BINDLESS_CLASS_COUNT *
+                           Shader::BINDLESS_TYPE_COUNT;
+    return Settings::ResolveNvnHle().hle && SupportsBindlessTableOf(images);
+}
+
+bool Device::IsEmulatedBindlessTableSupported() const {
+    // Only the depth arrays of the emulated table's types, plus room for the descriptors set 0
+    // binds in the same stage (the per-stage limits count every set of the layout).
+    constexpr u32 images =
+        Shader::BINDLESS_TEXTURE_CAPACITY * EMULATED_BINDLESS_TABLE_ARRAYS + 1024;
+    return Settings::EmulatedBindlessTable() && SupportsBindlessTableOf(images);
 }
 
 } // namespace Vulkan

@@ -66,7 +66,7 @@ struct BindRig {
     /// Submits an ended recording; returns the submitted (expanded) list.
     const std::vector<u64>& Submit(u64 handle) {
         REQUIRE(rig.recorder.QueueSubmitCommands(QUEUE, std::array{handle}) != 0);
-        return rig.sink.submissions.back().lists.at(0).Words();
+        return rig.sink.submissions.back().lists.at(0);
     }
 
     /// Ends the recording and submits it; returns the submitted (expanded) list.

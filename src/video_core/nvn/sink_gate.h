@@ -42,7 +42,7 @@ public:
     bool Wait(u64 seq, std::chrono::nanoseconds timeout) override;
     void SetCompletionCallback(std::function<void(u64 seq)> callback) override;
     void RequestQueueFinish(u64 seq, u64 predecessor) override;
-    void SetQueueFinishCallback(std::function<void(u64 seq)> callback) override;
+    void SetQueueFinishCallback(std::function<void(u64)> callback) override;
     void SetFailureCallback(std::function<void(std::string reason)> callback) override;
     void SetGuestMemory(GuestMemory* memory) override;
     void SetDeviceModes(u32 window_origin, u32 depth_mode) override;

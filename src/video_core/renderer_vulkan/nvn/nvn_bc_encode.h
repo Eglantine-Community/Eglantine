@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "common/common_types.h"
-#include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -64,10 +63,9 @@ public:
     [[nodiscard]] static bool SupportsBc45(const Device& device);
 
     /// `bc7`: also build the BC7 pipelines (RecordBc7). `bc_code`: SPIR-V of another build's
-    /// bc_encoder.comp instead of this one's (tests compare their blocks). `prepare_refined`
-    /// builds the optional refined endpoint pipeline.
+    /// bc_encoder.comp instead of this one's (tests compare their blocks).
     explicit BcGpuEncoder(const Device& device, bool bc7 = false,
-                          std::span<const u32> bc_code = {}, bool prepare_refined = true);
+                          std::span<const u32> bc_code = {});
     ~BcGpuEncoder();
 
     /// Records one dispatch into `cmd` (outside a render pass): the first `layers` layers of
@@ -164,7 +162,7 @@ inline constexpr u64 BC_TIMED_LOG_BYTES = u64{16} << 20;
     return u64{(width + 3) / 4} * ((height + 3) / 4) * layers * block_bytes;
 }
 
-/// The usual RGBA8 budget of a scratch fill. Some single layers need more.
+/// The RGBA8 texels of one scratch fill at most (a single layer may need more: it is never split).
 inline constexpr u64 BC_SCRATCH_BUDGET = u64{64} << 20;
 
 /// One scratch fill of a BC stand-in upload: `layers` consecutive layers of one level, written at
@@ -183,16 +181,6 @@ struct BcChunk {
 /// BC_SCRATCH_BUDGET (at least one layer each).
 [[nodiscard]] std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 width,
                                                  u32 height, u32 x = 0, u32 y = 0);
-
-struct AstcBcStripe {
-    BcChunk destination;
-    AstcGpuDecoder::Level source;
-};
-
-/// Split the large single-layer 8x8 ASTC base levels seen in texture streaming at whole GOB tile
-/// rows. Each fill starts at a block-aligned destination y and the matching guest byte offset.
-[[nodiscard]] std::vector<AstcBcStripe> SplitLargeAstcBcBase(
-    const AstcGpuDecoder::Level& level, u32 width, u32 height, u64 input_alignment);
 
 /// Whether a copy of `width` x `height` texels at (`x`, `y`) of a `level_width` x `level_height`
 /// level of a BC image is block aligned: offsets on 4-texel boundaries, sizes multiples of 4 unless

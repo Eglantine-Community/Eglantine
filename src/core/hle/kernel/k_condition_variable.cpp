@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/hitch_trace.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_condition_variable.h"
@@ -185,8 +184,7 @@ Result KConditionVariable::WaitForAddress(KernelCore& kernel, Handle handle, KPr
         owner_thread->AddWaiter(kernel, cur_thread);
 
         // Begin waiting.
-        cur_thread->BeginWait(kernel, std::addressof(wait_queue), HitchWaitType::Mutex,
-                              GetInteger(addr), 0, owner_thread->GetHitchTraceBirth());
+        cur_thread->BeginWait(kernel, std::addressof(wait_queue));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
     }
 
@@ -232,15 +230,6 @@ void KConditionVariable::SignalImpl(KernelCore& kernel, KThread* thread) {
             if (owner_thread) {
                 // Add the thread as a waiter on the owner.
                 owner_thread->AddWaiter(kernel, thread);
-                if (const auto generation = thread->GetPendingHitchTraceWait(); generation != 0) {
-                    const auto& signaler = GetCurrentThread(kernel);
-                    Common::HitchTrace::Emit(
-                        HitchConditionTransfer, thread->GetHitchTraceProcessBirth(),
-                        thread->GetHitchTraceBirth(), generation,
-                        signaler.GetHitchTraceProcessBirth(), signaler.GetHitchTraceBirth(),
-                        owner_thread->GetHitchTraceProcessBirth(), owner_thread->GetHitchTraceBirth(),
-                        GetInteger(address));
-                }
                 owner_thread->Close(kernel);
             } else {
                 // The lock was tagged with a thread that doesn't exist.
@@ -338,9 +327,7 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
 
         // Begin waiting.
         wait_queue.SetHardwareTimer(timer);
-        cur_thread->BeginWait(m_system.Kernel(), std::addressof(wait_queue),
-                              HitchWaitType::Condition, key, GetInteger(addr),
-                              static_cast<u64>(timeout));
+        cur_thread->BeginWait(m_system.Kernel(), std::addressof(wait_queue));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
     }
 

@@ -68,10 +68,9 @@ does not have:
 
 - NVIDIA DLSS / DLAA / DLSS neural rendering through FUKKO's Streamline loader. A game's own DLSS
   network is replaced by FSR1 (cooperative-matrix lowering of the network is not available).
-- FXAA/SMAA and the post-processing chain are not applied on this replay path. Nearest and
-  bilinear use a blit; other window filters can run on supported source formats and devices, with
-  a blit fallback. For a pacing comparison, record the filter that actually ran and keep frame
-  generation disabled.
+- Frame generation and Eglantine's presentation passes (window filters past bilinear, FXAA/SMAA,
+  post-processing) on the replay's frames: the replay presents with its plain blit. These settings
+  are greyed out while VTX-HLE is selected.
 - HDR output.
 - FUKKO's performance HUD, GPU command capture and native shader registry. The MCP server is
   ported separately with a subset of its tools (see [`tools/mcp/README.md`](../tools/mcp/README.md)).

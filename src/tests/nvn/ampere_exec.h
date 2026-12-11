@@ -289,7 +289,7 @@ public:
         VC::Submission submission{};
         submission.seq = ++next_seq;
         submission.queue = 0;
-        submission.lists.emplace_back(std::move(list));
+        submission.lists.push_back(std::move(list));
         submission.retained_serials = {serial, 1};
         if (sampled_texture) {
             submission.retained_serials.push_back(sampled_texture->texture.serial);

@@ -22,14 +22,12 @@
 #include "common/diag_request.h"
 #include "common/frame_capture_list.h"
 #include "common/frame_stats.h"
-#include "common/replay_pilot.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/perf_stats.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/nvn_types.h"
-#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/timestamp_mode.h"
 #include "video_core/nvn_draw_probe.h"
 #include "video_core/nx2.h"
@@ -229,43 +227,12 @@ struct CopyGeometry {
     bool padded{};
 };
 
-/// Encodes only immutable operations over one retained, directly backed buffer. The owner
-/// still records the surrounding barriers and publishes writes at their normal replay point.
-struct SealedTransferBody {
-    VC::SealedTransferRun run;
-    u64 pool_generation{};
-    u64 mapping_generation{};
-    std::shared_ptr<Pool> pool;
-    VkBuffer buffer{};
-    vk::CommandPool commands;
-    vk::CommandBuffers buffers;
-    std::atomic<bool> ready{};
-};
-
-class HitchFlightScope {
-public:
-    explicit HitchFlightScope(const InFlight& flight)
-        : active{flight.hitch_recorder != 0},
-          previous{active ? std::exchange(Context::Impl::hitch_active_flight, &flight) : nullptr} {}
-
-    ~HitchFlightScope() {
-        if (active) {
-            Context::Impl::hitch_active_flight = previous;
-        }
-    }
-
-private:
-    bool active;
-    const InFlight* previous;
-};
-
 /// Records one submission (or a present) into one or more command buffers and submits them.
 class Recorder final : public DrawHost {
 public:
     Recorder(Context::Impl& impl_, u32 queue_index_, InFlight& flight_, bool present = false)
         : impl{impl_}, queue_index{queue_index_}, flight{flight_},
           queue{impl_.GetQueue(queue_index_)}, draw{impl_.GetDrawContext(queue_index_)} {
-        flight.hitch_timeline = queue.hitch_timeline;
         if (impl.gpu_profiler && !flight.gpu_prof) {
             flight.gpu_prof = impl.gpu_profiler->NewFlight(present);
             if (flight.gpu_prof) {
@@ -304,7 +271,7 @@ public:
     /// the wait is looked at again when the list is replayed from `stop` (after something else may
     /// have changed the event). With `release` set the first such wait is passed instead (logged
     /// and counted); `release` is cleared when it was used.
-    bool RecordList(const VC::SubmittedList& submitted, size_t start, size_t& stop, bool& release);
+    bool RecordList(std::span<const u64> list, size_t start, size_t& stop, bool& release);
     /// Records replayed so far (the record a RecordList call stopped at is not one).
     [[nodiscard]] u64 RecordsReplayed() const {
         return records_replayed;
@@ -513,7 +480,7 @@ public:
         return next_record < current_list.size() ? current_list.subspan(next_record)
                                                  : std::span<const u64>{};
     }
-    std::span<const VC::SubmittedList> HostFollowingLists() override {
+    std::span<const std::vector<u64>> HostFollowingLists() override {
         if (lookahead_submission == nullptr) {
             return {};
         }
@@ -599,9 +566,6 @@ public:
             // report or at a reset).
             occlusion = impl.counters_engine->BeginOcclusion(Cmd(), Counters());
         }
-    }
-    void HostFaultPipeline(u64 key) override {
-        segments.back().fault_pipelines.Add(key);
     }
     void HostPassEnding() override {
         if (occlusion && InPassCounters()) {
@@ -809,7 +773,6 @@ private:
         std::vector<u64> wait_values;
         u64 signal_value{};
         u32 prof_begin{GpuProf::NONE}; ///< timestamp at the start of the command buffer
-        FaultPipelineHistory fault_pipelines;
     };
 
     /// The command buffer of the open segment. A barrier request still waiting for its next
@@ -885,7 +848,6 @@ private:
                                   std::vector<std::pair<u64, u64>>& parts);
     bool MirrorNeedsUpload(Pool& pool, u64 offset, u64 size);
     bool MirrorHasPendingGpuWrites(Pool& pool, u64 offset, u64 size);
-    [[nodiscard]] bool MirrorNeedsSplitEpochCheck(const Pool& pool) const;
     u64 GuestPageHash(const Pool& pool, u64 page) const;
     /// Mirror pools: registers the pool with the page tracker at the first call, then turns the
     /// pages the guest CPU wrote since the last call into untrusted ones. False: no tracking (every
@@ -1033,10 +995,6 @@ private:
     void ClearTexturePartial(Storage& s, u32 level, u32 layer, u32 layer_count, u32 x, u32 y,
                              u32 width, u32 height, const VC::ClearTexturePayload& p);
     void ClearBuffer(const VC::ClearBufferPayload& p);
-    [[nodiscard]] std::shared_ptr<SealedTransferBody> ScheduleTransferBody(
-        const VC::SubmittedList& list, VC::SealedTransferRun run);
-    bool ExecuteTransferBody(const VC::PreparedSealedList& work,
-                             const std::shared_ptr<SealedTransferBody>& body);
     void CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p);
     void CopyBufferToTexture(const VC::CopyBufferTexturePayload& p);
     void CopyTextureToBuffer(const VC::CopyBufferTexturePayload& p);
@@ -1045,8 +1003,7 @@ private:
     void WaitSync(const VC::WaitSyncPayload& p);
     void SignalEvent(const VC::SignalEventPayload& p);
     /// False when the event model does not satisfy the wait and `release` is not set.
-    [[nodiscard]] bool WaitEvent(const VC::WaitEventPayload& p, bool& release, size_t word);
-    void LogBlockedEventPeers(u64 address);
+    [[nodiscard]] bool WaitEvent(const VC::WaitEventPayload& p, bool& release);
     void ReportValue(const VC::ReportValuePayload& p);
     void ReportCounter(const VC::ReportCounterPayload& p);
     void ResetCounter(const VC::ResetCounterPayload& p);
@@ -1081,11 +1038,9 @@ private:
     /// counter engine).
     [[nodiscard]] bool CounterOpKeepsPass(VC::Op op, const void* payload, size_t payload_size);
     /// Submits the segments recorded so far and waits for them (CPU render conditions).
-    u64 SubmitCurrentSegment();
-    void WaitForQueueValue(u64 value, u64* wait_ns = nullptr);
-    void FlushAndWait(u64* wait_ns = nullptr);
+    void FlushAndWait();
     /// Submits segments[submitted_segments..]; `binary_signals` go on the last one.
-    void SubmitSegments(std::span<const VkSemaphore> binary_signals, bool terminal = false);
+    void SubmitSegments(std::span<const VkSemaphore> binary_signals);
     bool RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
                             const PixelRect& crop, const PixelRect& picture,
                             Settings::ScalingFilter filter, bool aligned_area);
@@ -1181,7 +1136,6 @@ private:
     std::vector<VC::SignalPoint> event_deps;
     /// EDEN_NX2_NVN_TIMELINE: the current blocked wait was logged (`wait_blocked` once per wait).
     bool wait_block_noted{false};
-    u64 hitch_parked_event{};
     u32 early_pieces{0};
     size_t flushed_arena{0};   ///< flight.arena chunks before this index were flushed already
     size_t flushed_staging{0}; ///< the same for flight.staging
@@ -1328,6 +1282,21 @@ void Recorder::Abort() {
                   [&](const Context::Impl::SubmitBatch::Entry& e) { return e.flight_seq == flight.seq; });
     std::erase_if(impl.submit_batch.marks,
                   [&](const Context::Impl::SubmitBatch::Mark& m) { return m.flight == &flight; });
+    if (flight.gpu_submitted_value != 0) {
+        // Early pieces of this submission are on the GPU and use its arena, staging and
+        // resources, which a failed flight releases at once: let them finish first.
+        const VkSemaphore semaphore = *queue.timeline;
+        const u64 value = flight.gpu_submitted_value;
+        const VkSemaphoreWaitInfo wait_info{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .semaphoreCount = 1,
+            .pSemaphores = &semaphore,
+            .pValues = &value,
+        };
+        void(impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 5'000'000'000ull));
+    }
     // The commands never ran, so the layouts they would have left are not real.
     for (const auto& storage : touched) {
         storage->current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1463,9 +1432,6 @@ void Recorder::NoteTouched(const std::shared_ptr<Storage>& storage) {
         return;
     }
     storage->touched_seq = flight.seq;
-    if (storage->scale_owner != nullptr) {
-        storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
-    }
     if (touched_set.insert(storage.get()).second) {
         touched.push_back(storage);
     }
@@ -1649,15 +1615,6 @@ bool Recorder::MirrorTakeCpuWrites(Pool& pool) {
     return impl.TakePoolCpuWrites(pool);
 }
 
-bool Recorder::MirrorNeedsSplitEpochCheck(const Pool& pool) const {
-    // Before the first raw epoch, all mirror page stamps are zero. The trusted bits are enough
-    // once the CPU tracker has consumed writes. A raw write may leave pages from different epochs
-    // in the same pool, so keep the per-page check after any raw epoch is observed.
-    return impl.mario_kart_world && !pool.split_runs.empty() &&
-           (pool.split_raw_epoch_seen != 0 || pool.split_raw_epoch_unaliased_seen != 0 ||
-            impl.mirror_raw_write_epoch != 0);
-}
-
 MirrorWriteCoverage Recorder::MirrorPageWrites(Pool& pool, u64 page, MirrorWriteCursor& writes) {
     if (!writes.snapshot_ready) {
         // Taken before the page is hashed: the completion writes a range back before it drops it
@@ -1695,7 +1652,7 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
     const u32 stamp = static_cast<u32>(flight.seq) + 1;
     const u64 first = offset / Pool::MIRROR_PAGE;
     const u64 last_page = ((std::min)(offset + size, pool.size) - 1) / Pool::MIRROR_PAGE;
-    const bool no_epoch_check = !MirrorNeedsSplitEpochCheck(pool);
+    const bool no_epoch_check = !impl.mario_kart_world || pool.split_runs.empty();
     if (no_epoch_check && pool.MirrorRangeAllTrusted(first, last_page)) {
         impl.stats.mirror_pages_trusted.fetch_add(last_page - first + 1,
                                                   std::memory_order_relaxed);
@@ -1804,7 +1761,7 @@ bool Recorder::CollectMirrorUploadParts(Pool& pool, u64 offset, u64 size,
     const u32 stamp = static_cast<u32>(flight.seq) + 1;
     const u64 first = offset / Pool::MIRROR_PAGE;
     const u64 last_page = ((std::min)(offset + size, pool.size) - 1) / Pool::MIRROR_PAGE;
-    const bool no_epoch_check = !MirrorNeedsSplitEpochCheck(pool);
+    const bool no_epoch_check = !impl.mario_kart_world || pool.split_runs.empty();
     if (no_epoch_check && pool.MirrorRangeAllTrusted(first, last_page)) {
         impl.stats.mirror_pages_trusted.fetch_add(last_page - first + 1,
                                                   std::memory_order_relaxed);
@@ -2472,7 +2429,7 @@ std::optional<u64> GuestSignatureOf(Context::Impl& impl, const Storage& s) {
     if (size == 0) {
         return std::nullopt;
     }
-    Common::ScratchBuffer<u8> scratch;
+    std::vector<u8> scratch;
     const u8* const data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
     if (data == nullptr) {
         return std::nullopt;
@@ -2537,7 +2494,7 @@ bool Recorder::UpgradeImageCaps(Storage& s, bool need_storage, bool need_unrestr
         track_writes = saved;
     }
     if (s.sparse) {
-        impl.WaitSparseImageBinds(s, flight);
+        impl.WaitSparseImageBinds(s);
     }
     auto old_image = std::make_shared<vk::Image>(std::move(s.image));
     auto old_views = std::make_shared<std::vector<vk::ImageView>>(
@@ -2675,15 +2632,9 @@ void Recorder::NoteGpuWrite(Storage& s) {
         impl.NoteBindlessStorageChanged(s);
     }
     s.watch_valid = false;
-    const bool first_write = s.gpu_write_gen == 0;
     s.gpu_write_gen = s.sync_gen = ++impl.write_clock;
     if (const auto it = impl.storage_index.find(s.pool_serial); it != impl.storage_index.end()) {
         s.pool_gen_seen = ++it->second.write_gen;
-        // Cached storage is registered in spans. A retained image can still receive writes
-        // after its original span has been evicted and must not re-enter the writer index.
-        if (first_write && s.cached) {
-            it->second.AddTextureWriter(s);
-        }
     }
     if (s.scaled) {
         s.scale_state = Rescale::AfterNativeWrite();
@@ -2903,13 +2854,6 @@ bool Recorder::CopyTextureScaled(Storage& src, Storage& dst, u32 src_layer, u32 
 
 void Recorder::UploadStorage(Storage& s) {
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
-    const u64 trace_begin = flight.hitch_recorder != 0 ? Hitch::NowNs() : 0;
-    SCOPE_EXIT {
-        if (trace_begin != 0) {
-            Hitch::EmitWorkSpan(Hitch::TextureWork, trace_begin, flight.hitch_recorder, flight.seq,
-                                0, s.pool_serial, s.layout.size);
-        }
-    };
     const bool again = s.origin != StorageOrigin::None || s.force_upload;
     s.force_upload = false;
     s.force_check = false;
@@ -2967,7 +2911,7 @@ void Recorder::UploadStorage(Storage& s) {
         }
     }
     const auto log_begin = std::chrono::steady_clock::now();
-    Common::ScratchBuffer<u8> scratch;
+    std::vector<u8> scratch;
     const u8* data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
     const auto log_guest = std::chrono::steady_clock::now();
     if (!data) {
@@ -3150,18 +3094,10 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         return;
     }
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
-    const u64 trace_begin = flight.hitch_recorder != 0 ? Hitch::NowNs() : 0;
-    SCOPE_EXIT {
-        if (trace_begin != 0) {
-            Hitch::EmitWorkSpan(Hitch::TextureWork, trace_begin, flight.hitch_recorder, flight.seq,
-                                1, s.pool_serial, s.layout.size);
-        }
-    };
     SparseBacking::Uploads uploads;
-    // Keep the established path for an atlas already touched by the current recording.
-    // Prepare can run after draw state is assembled, where splitting the segment is unsafe.
+    // Keep the existing synchronous path if this flight already referenced the image.
     auto retain = used_in_flight ? std::shared_ptr<Storage>{} : s.weak_from_this().lock();
-    if (!sparse.Prepare(impl, s, uploads, std::move(retain), flight)) {
+    if (!sparse.Prepare(impl, s, uploads, std::move(retain))) {
         return;
     }
     // Unmapped coarse levels have real memory on MKW. Initialize it once on residency,
@@ -3214,134 +3150,55 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
     const u64 tile_bytes = SparseTileStagingBytes(s, layout);
     const UploadPlan& tail_plan = sparse.TailPlan();
     const u64 tail_bytes = layout.TailSize();
-    AstcGpuDecoder* decoder = nullptr;
-    if (impl.astc_gpu_enabled && impl.options.sparse_astc_gpu && !uploads.tiles.empty() &&
-        s.host.bc_standin && BcStandinOf(s.host) == AstcStandin::Bc3 &&
-        VideoCore::Surface::IsPixelFormatASTC(s.host.pixel_format) &&
-        layout.tile_width == 512 && layout.tile_height == 512 &&
-        layout.block.bytes == 16 && layout.block.width == 8 && layout.block.height == 8 &&
-        impl.device.GetMaxStorageBufferRange() >= SPARSE_TILE_BYTES) {
-        decoder = impl.AstcDecoder();
-        if (decoder && SPARSE_TILE_BYTES % decoder->OffsetAlignment() != 0) {
-            decoder = nullptr;
-        }
-    }
-    const AstcGpuDecoder::Level astc_tile{
-        .columns = layout.shape.tile_cols,
-        .rows = layout.shape.tile_rows,
-        .layer_stride = static_cast<u32>(SPARSE_TILE_BYTES),
-        .block_width = layout.block.width,
-        .block_height = layout.block.height,
-        .tile_height = layout.shape.tile_h,
-        .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
-    };
-    const u64 staging_alignment = decoder ? (std::max)(u64{64}, decoder->OffsetAlignment()) : 64;
     const auto align = [](u64 value) { return (value + 63) / 64 * 64; };
-    const u64 chunk_bytes = impl.options.sparse_upload_chunk_bytes;
+    // One staging buffer per chunk of at most 32 MiB; bulk multi-chunk uploads reuse a single
+    // local upload buffer and flush between chunks so staging never piles up on host-visible heaps.
+    constexpr u64 CHUNK_BYTES = u64{32} << 20;
     const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(tile_bytes) +
                           static_cast<u64>(uploads.tails.size()) * align(tail_plan.staging_size);
-    const bool bulk_upload = est_bytes > chunk_bytes && !draw.PassOpen() && !condition_open;
-    bool overlap = bulk_upload && impl.options.sparse_upload_overlap &&
-                   !in_segment_end && tile_bytes <= chunk_bytes &&
-                   tail_plan.staging_size <= chunk_bytes;
-    struct UploadSlot {
-        vk::Buffer buffer;
-        u64 size{};
-        u64 pending_value{};
-    };
-    std::shared_ptr<std::array<UploadSlot, 2>> slots;
-    size_t slot_index = 0;
-    bool initial_drain_done = false;
-    u64 last_async_value = 0;
-    u64 overlap_chunks = 0;
-    u64 slot_reuses = 0;
-    u64 wait_ns = 0;
-    u64 gpu_tiles = 0;
-    struct TileUpload {
-        u64 offset;
-        SparseTileRef ref;
-        SparseRect rect;
-        bool gpu_decode;
-    };
-    Common::ScratchBuffer<u8> tail_scratch;
+    const bool bulk_upload = est_bytes > CHUNK_BYTES && !draw.PassOpen() && !condition_open;
+    vk::Buffer local_staging;
+    u64 local_staging_size = 0;
     size_t next_tile = 0;
     size_t next_tail = 0;
     while (next_tile < uploads.tiles.size() || next_tail < uploads.tails.size()) {
-        // Preserve the transfer size and order of each batch even when its staging is compressed.
-        u64 expanded_total = 0;
         u64 total = 0;
         const size_t first_tile = next_tile;
-        std::vector<TileUpload> tiles;
+        std::vector<u64> tile_offsets;
         while (next_tile < uploads.tiles.size() &&
-               (expanded_total == 0 || align(expanded_total) + tile_bytes <= chunk_bytes)) {
-            const SparseTileRef ref = layout.Tile(uploads.tiles[next_tile]);
-            const SparseRect rect = layout.TileRect(ref);
-            const bool gpu_decode = decoder && rect.width == layout.tile_width &&
-                                    rect.height == layout.tile_height;
+               (total == 0 || total + tile_bytes <= CHUNK_BYTES)) {
             total = align(total);
-            tiles.push_back({total, ref, rect, gpu_decode});
-            total += gpu_decode ? SPARSE_TILE_BYTES : tile_bytes;
-            expanded_total = align(expanded_total) + tile_bytes;
+            tile_offsets.push_back(total);
+            total += tile_bytes;
             ++next_tile;
         }
         const size_t first_tail = next_tail;
         std::vector<u64> tail_offsets;
         while (next_tail < uploads.tails.size() &&
-               (expanded_total == 0 ||
-                align(expanded_total) + tail_plan.staging_size <= chunk_bytes)) {
+               (total == 0 || total + tail_plan.staging_size <= CHUNK_BYTES)) {
             total = align(total);
             tail_offsets.push_back(total);
             total += tail_plan.staging_size;
-            expanded_total = align(expanded_total) + tail_plan.staging_size;
             ++next_tail;
         }
-        UploadSlot* slot = nullptr;
         StagingRange staging{};
         if (bulk_upload) {
-            if (!slots) {
-                slots = std::make_shared<std::array<UploadSlot, 2>>();
-                flight.keepalive.push_back(slots);
+            if (!local_staging || local_staging_size < total) {
+                const u64 alloc_size = (std::max)(total, CHUNK_BYTES);
+                local_staging = impl.CreateHostBuffer(alloc_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                      MemoryUsage::Upload, AllocationKind::Staging);
+                local_staging_size = alloc_size;
             }
-            const auto allocate = [&](UploadSlot& target) {
-                const u64 bytes = (std::max)(total, chunk_bytes);
-                const VkBufferUsageFlags usage =
-                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                    (decoder ? VkBufferUsageFlags{VK_BUFFER_USAGE_STORAGE_BUFFER_BIT} : 0);
-                target.buffer = impl.CreateHostBuffer(bytes, usage,
-                                                     MemoryUsage::Upload, AllocationKind::Staging);
-                target.size = bytes;
-            };
-            if (slot_index != 0 && !(*slots)[slot_index].buffer) {
-                try {
-                    allocate((*slots)[slot_index]);
-                } catch (const vk::Exception& exception) {
-                    if (exception.GetResult() != VK_ERROR_OUT_OF_DEVICE_MEMORY &&
-                        exception.GetResult() != VK_ERROR_OUT_OF_HOST_MEMORY &&
-                        exception.GetResult() != VK_ERROR_MEMORY_MAP_FAILED) {
-                        throw;
-                    }
-                    overlap = false;
-                    slot_index = 0;
-                }
-            }
-            slot = &(*slots)[slot_index];
-            if (slot->pending_value != 0) {
-                WaitForQueueValue(std::exchange(slot->pending_value, 0), &wait_ns);
-                ++slot_reuses;
-            }
-            if (!slot->buffer || slot->size < total) {
-                allocate(*slot);
-            }
-            staging.buffer = *slot->buffer;
+            staging.buffer = *local_staging;
             staging.offset = 0;
-            staging.pointer = slot->buffer.Mapped().data();
+            staging.pointer = local_staging.Mapped().data();
         } else {
-            staging = AllocStaging(total, staging_alignment);
+            staging = AllocStaging(total, 64);
         }
-        std::vector<u64> tile_pools(tiles.size(), 0);
-        std::vector<u32> tile_gens(tiles.size(), 0);
+        std::vector<u64> tile_pools(tile_offsets.size(), 0);
+        std::vector<u32> tile_gens(tile_offsets.size(), 0);
         if (impl.tex_hash_tracked) {
-            for (size_t i = 0; i < tiles.size(); ++i) {
+            for (size_t i = 0; i < tile_offsets.size(); ++i) {
                 const u32 id = uploads.tiles[first_tile + i];
                 Pool* phys = nullptr;
                 u64 phys_offset = 0;
@@ -3357,34 +3214,27 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 }
             }
         }
-        std::vector<u64> hashes(tiles.size());
+        std::vector<u64> hashes(tile_offsets.size());
         const auto log_begin = std::chrono::steady_clock::now();
-        RunParallel(tiles.size(), [&](size_t i) {
+        RunParallel(tile_offsets.size(), [&](size_t i) {
             const u32 id = uploads.tiles[first_tile + i];
-            thread_local Common::ScratchBuffer<u8> bytes;
-            bytes.resize_destructive(static_cast<size_t>(SPARSE_TILE_BYTES));
+            std::vector<u8> bytes(static_cast<size_t>(SPARSE_TILE_BYTES), 0);
             impl.GatherVirtual(pool, s.pool_offset + layout.TileOffset(id), SPARSE_TILE_BYTES,
                                bytes.data());
             hashes[i] =
                 Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            const TileUpload& tile = tiles[i];
-            u8* const destination = staging.pointer + tile.offset;
-            if (tile.gpu_decode) {
-                std::memcpy(destination, bytes.data(), bytes.size());
-            } else {
-                DecodeSparseTile(s, layout, {bytes.data(), bytes.size()},
-                                 {destination, static_cast<size_t>(tile_bytes)});
-            }
+            DecodeSparseTile(
+                s, layout, bytes,
+                std::span<u8>{staging.pointer + tile_offsets[i], static_cast<size_t>(tile_bytes)});
         });
         std::vector<VkBufferImageCopy> regions;
-        regions.reserve(tiles.size() + tail_offsets.size() * tail_plan.pieces.size());
-        for (size_t i = 0; i < tiles.size(); ++i) {
+        regions.reserve(tile_offsets.size() + tail_offsets.size() * tail_plan.pieces.size());
+        for (size_t i = 0; i < tile_offsets.size(); ++i) {
             const u32 id = uploads.tiles[first_tile + i];
-            const TileUpload& tile = tiles[i];
-            const SparseTileRef& ref = tile.ref;
-            const SparseRect& rect = tile.rect;
+            const SparseTileRef ref = layout.Tile(id);
+            const SparseRect rect = layout.TileRect(ref);
             regions.push_back({
-                .bufferOffset = staging.offset + tile.offset,
+                .bufferOffset = staging.offset + tile_offsets[i],
                 .bufferRowLength = layout.tile_width,
                 .bufferImageHeight = layout.tile_height,
                 .imageSubresource{
@@ -3401,12 +3251,12 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
         for (size_t i = 0; i < tail_offsets.size(); ++i) {
             const u32 layer = uploads.tails[first_tail + i];
-            tail_scratch.resize_destructive(static_cast<size_t>(tail_bytes));
+            std::vector<u8> bytes(static_cast<size_t>(tail_bytes), 0);
             impl.GatherVirtual(pool,
                                s.pool_offset + static_cast<u64>(layer) * layout.layer_size +
                                    layout.tail_offset,
-                               tail_bytes, tail_scratch.data());
-            FillStorageUpload(s, tail_plan, tail_scratch.data(), tail_scratch.size(),
+                               tail_bytes, bytes.data());
+            FillStorageUpload(s, tail_plan, bytes.data(), bytes.size(),
                               staging.pointer + tail_offsets[i]);
             for (VkBufferImageCopy region :
                  MakeUploadRegions(s, tail_plan, staging.offset + tail_offsets[i])) {
@@ -3414,7 +3264,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 regions.push_back(region);
             }
         }
-        impl.stats.uploads.fetch_add(tiles.size() + tail_offsets.size(),
+        impl.stats.uploads.fetch_add(tile_offsets.size() + tail_offsets.size(),
                                      std::memory_order_relaxed);
         impl.stats.upload_bytes.fetch_add(total, std::memory_order_relaxed);
         if (Debug::Get().upload_log) {
@@ -3422,14 +3272,14 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                      "[nvn] sparse upload: {}x{}x{} fmt {:#x}: {} tiles, {} tails, {:.2f} MB "
                      "staged in {:.2f} ms ({} tiles mapped, {:.0f} MiB bound)",
                      s.extent.width, s.extent.height, layout.layers, s.desc.format,
-                     tiles.size(), tail_offsets.size(), total / 1048576.0,
+                     tile_offsets.size(), tail_offsets.size(), total / 1048576.0,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                log_begin)
                          .count(),
                      sparse.MappedTiles(), sparse.BoundBytes() / 1048576.0);
         }
-        if (slot) {
-            slot->buffer.Flush();
+        if (bulk_upload) {
+            local_staging.Flush();
         }
         if (regions.empty()) {
             continue;
@@ -3450,14 +3300,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             }
             size_t next = 0;
             if (!RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
-                    const size_t i = next++;
-                    VkBufferImageCopy region = regions[i];
-                    if (i < tiles.size() && tiles[i].gpu_decode) {
-                        decoder->RecordWithView(Cmd(), staging.buffer, region.bufferOffset,
-                                                SPARSE_TILE_BYTES, *scratch.view, astc_tile);
-                        ++gpu_tiles;
-                        return;
-                    }
+                    VkBufferImageCopy region = regions[next++];
                     region.imageSubresource.mipLevel = 0;
                     region.imageSubresource.baseArrayLayer = 0;
                     region.imageOffset = {0, 0, 0};
@@ -3469,6 +3312,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 if (std::exchange(s.contents_valid, false)) {
                     impl.NoteBindlessStorageChanged(s);
                 }
+                if (bulk_upload && local_staging) {
+                    flight.keepalive.push_back(std::make_shared<vk::Buffer>(std::move(local_staging)));
+                }
                 return;
             }
         } else {
@@ -3476,35 +3322,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                                     regions);
         }
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        if (slot) {
-            const bool last = next_tile == uploads.tiles.size() && next_tail == uploads.tails.size();
-            // The first wait settles earlier guest-buffer writes before the next tile snapshot.
-            // Later pieces only write this image and encoder scratch. Keep the final drain.
-            if (overlap && initial_drain_done && !last) {
-                last_async_value = slot->pending_value = SubmitCurrentSegment();
-                BeginSegment();
-                slot_index ^= 1;
-                ++overlap_chunks;
-            } else {
-                FlushAndWait(&wait_ns);
-                initial_drain_done = true;
-                last_async_value = 0;
-            }
+        if (bulk_upload) {
+            FlushAndWait();
         }
-    }
-    if (slots) {
-        if (last_async_value != 0) {
-            WaitForQueueValue(last_async_value, &wait_ns);
-        }
-        *slots = {}; // All readers finished. Keep the allocations on failure until flight retirement.
-        impl.stats.sparse_upload_overlap_chunks.fetch_add(overlap_chunks, std::memory_order_relaxed);
-        impl.stats.sparse_upload_slot_reuses.fetch_add(slot_reuses, std::memory_order_relaxed);
-        impl.stats.sparse_upload_wait_ns.fetch_add(wait_ns, std::memory_order_relaxed);
-    }
-    if (gpu_tiles != 0) {
-        impl.stats.sparse_astc_gpu_tiles.fetch_add(gpu_tiles, std::memory_order_relaxed);
-        impl.stats.sparse_astc_staging_bytes_saved.fetch_add(
-            gpu_tiles * (tile_bytes - SPARSE_TILE_BYTES), std::memory_order_relaxed);
     }
     // From here on the contents are the guest's bytes (a texture the GPU wrote keeps its origin).
     if (s.origin == StorageOrigin::None) {
@@ -3637,64 +3457,45 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     std::vector<BcChunk> chunks;
     std::vector<AstcGpuDecoder::Level> chunk_levels;
     std::vector<u64> chunk_bytes;
-    bool striped = false;
-    const auto add_chunk = [&](const BcChunk& chunk, AstcGpuDecoder::Level part) {
-        part.level = 0;
-        if (part.offset >= size) {
-            return false;
-        }
-        const u32 stride = part.columns * 16u;
-        const u32 gobs_in_x =
-            (stride + Tegra::Texture::GOB_SIZE_X - 1u) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
-        const u32 tile_y_shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + part.tile_height;
-        const u32 tile_rows = (part.rows + ((1u << tile_y_shift) - 1u)) >> tile_y_shift;
-        const u64 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth;
-        const u64 single_layer_bytes = (u64{gobs_in_x} << x_shift) * tile_rows;
-        const u64 bytes_needed = u64{part.layers - 1} * part.layer_stride + single_layer_bytes;
-        const u64 part_bytes = (std::min)(size - part.offset, bytes_needed);
-        if (part_bytes == 0) {
-            return false;
-        }
-        if (from_pool) {
-            if ((input_offset + part.offset) % align != 0) {
-                return false;
-            }
-        } else {
-            if (stage_whole && (part.offset % align) != 0) {
-                stage_whole = false;
-                stage_per_chunk = true;
-            }
-            if (stage_per_chunk && part_bytes > max_chunk_staged) {
-                return false;
-            }
-        }
-        chunks.push_back(chunk);
-        chunk_levels.push_back(part);
-        chunk_bytes.push_back(part_bytes);
-        return true;
-    };
     for (const AstcGpuDecoder::Level& level : levels) {
         const u32 width = (std::max)(s.extent.width >> level.level, 1u);
         const u32 height = (std::max)(s.extent.height >> level.level, 1u);
-        if (BcStandinOf(s.host) == AstcStandin::Bc3) {
-            const auto stripes = SplitLargeAstcBcBase(level, width, height, align);
-            if (!stripes.empty()) {
-                striped = true;
-                for (const AstcBcStripe& stripe : stripes) {
-                    if (!add_chunk(stripe.destination, stripe.source)) {
-                        return false;
-                    }
-                }
-                continue;
-            }
-        }
         for (const BcChunk& chunk : SplitBcLayers(level.level, 0, s.layers, width, height)) {
             AstcGpuDecoder::Level part = level;
+            part.level = 0;
             part.layers = chunk.layers;
             part.offset += u64{chunk.first_layer} * level.layer_stride;
-            if (!add_chunk(chunk, part)) {
+            if (part.offset >= size) {
                 return false;
             }
+            const u32 stride = part.columns * 16u;
+            const u32 gobs_in_x =
+                (stride + Tegra::Texture::GOB_SIZE_X - 1u) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
+            const u32 tile_y_shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + part.tile_height;
+            const u32 tile_rows = (part.rows + ((1u << tile_y_shift) - 1u)) >> tile_y_shift;
+            const u64 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth;
+            const u64 single_layer_bytes = (u64{gobs_in_x} << x_shift) * tile_rows;
+            const u64 bytes_needed = u64{part.layers - 1} * part.layer_stride + single_layer_bytes;
+            const u64 part_bytes = (std::min)(size - part.offset, bytes_needed);
+            if (part_bytes == 0) {
+                return false;
+            }
+            if (from_pool) {
+                if ((input_offset + part.offset) % align != 0) {
+                    return false;
+                }
+            } else {
+                if (stage_whole && (part.offset % align) != 0) {
+                    stage_whole = false;
+                    stage_per_chunk = true;
+                }
+                if (stage_per_chunk && part_bytes > max_chunk_staged) {
+                    return false;
+                }
+            }
+            chunks.push_back(chunk);
+            chunk_levels.push_back(part);
+            chunk_bytes.push_back(part_bytes);
         }
     }
     if (stage_whole) {
@@ -3753,9 +3554,6 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
                                     chunk_levels[idx]);
         }
     });
-    if (recorded && !chunk_oom && striped) {
-        impl.stats.astc_bc_striped_uploads.fetch_add(1, std::memory_order_relaxed);
-    }
     return recorded && !chunk_oom;
 }
 
@@ -3830,7 +3628,7 @@ bool Recorder::Restandin(Storage& s, AstcStandin standin, bool deferred) {
     }
     if (s.image) {
         if (s.sparse) {
-            impl.WaitSparseImageBinds(s, flight);
+            impl.WaitSparseImageBinds(s);
         }
         // Earlier submissions and this one may still read the old image through its views.
         auto old_image = std::make_shared<vk::Image>(std::move(s.image));
@@ -4861,10 +4659,16 @@ void Recorder::ResolveOverlaps(Storage& s) {
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
-    (void)index.VisitTextureWriters(s, [&](Storage& other) {
-        sources.push_back(&other);
-        return false;
-    });
+    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
+    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+         ++it) {
+        Storage* const other = it->second;
+        if (other == &s || (!other->image && !Rescale::NativeIsStale(other->scale_state)) ||
+            other->gpu_write_gen <= s.sync_gen || it->first + other->layout.size <= begin) {
+            continue;
+        }
+        sources.push_back(other);
+    }
     std::sort(sources.begin(), sources.end(), [](const Storage* a, const Storage* b) {
         return a->gpu_write_gen < b->gpu_write_gen;
     });
@@ -5733,7 +5537,7 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
             .layerCount = is_3d ? 1u : layer_count,
         };
         Cmd().ClearColorImage(*s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, color, range);
-        if (everything && s.scaled && s.scaled->image) {
+        if (everything && s.scaled && impl.EnsureImage(*s.scaled)) {
             // A twin of this texture exists: it takes the same clear instead of being made from
             // the cleared guest-sized image by a blit later.
             Storage& twin = *s.scaled;
@@ -5903,124 +5707,6 @@ void Recorder::ClearBuffer(const VC::ClearBufferPayload& p) {
     MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 }
 
-std::shared_ptr<SealedTransferBody> Recorder::ScheduleTransferBody(
-    const VC::SubmittedList& list, VC::SealedTransferRun run) {
-    constexpr u32 max_bodies_per_flight = 8;
-    if (flight.sealed_transfer_bodies >= max_bodies_per_flight) {
-        return {};
-    }
-
-    // One direct device-local pool must cover the complete span. A mapping boundary, alias,
-    // separate pool or first-use upload belongs to the normal owner-side resolution path.
-    const auto next = impl.pools_by_address.upper_bound(run.low);
-    if (next == impl.pools_by_address.begin() ||
-        (next != impl.pools_by_address.end() && next->first < run.high)) {
-        return {};
-    }
-    const auto& pool = std::prev(next)->second;
-    if (pool->pending.load(std::memory_order_acquire) ||
-        pool->released.load(std::memory_order_relaxed) || pool->upload_pending ||
-        pool->backing != Pool::Backing::DeviceLocal || !pool->Handle() ||
-        !pool->split_runs.empty() ||
-        (pool->flags & (PoolFlag::Physical | PoolFlag::Virtual)) != 0 ||
-        run.low < pool->address || run.high - pool->address > pool->size) {
-        return {};
-    }
-
-    try {
-        auto body = std::make_shared<SealedTransferBody>();
-        body->run = run;
-        body->pool_generation = impl.pool_generation.load(std::memory_order_acquire);
-        body->mapping_generation = impl.mkw_mapping_generation;
-        body->pool = pool;
-        body->buffer = pool->Handle();
-        const u64 base = pool->address;
-        const bool queued = impl.sealed_transfer_worker->TryQueueWork(
-            [context = &impl, owner = list.SealedWork(),
-             weak = std::weak_ptr{body}, run, base] {
-                const auto task = weak.lock();
-                if (!task) {
-                    return;
-                }
-                try {
-                    task->commands = context->device.GetLogical().CreateCommandPool({
-                        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-                        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-                        .queueFamilyIndex = context->device.GetGraphicsFamily(),
-                    });
-                    task->buffers = task->commands.Allocate(1, VK_COMMAND_BUFFER_LEVEL_SECONDARY);
-                    const vk::CommandBuffer cmd{task->buffers[0], context->dld};
-                    const VkCommandBufferInheritanceInfo inheritance{
-                        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO,
-                    };
-                    cmd.Begin({
-                        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-                        .pInheritanceInfo = &inheritance,
-                    });
-                    for (const auto& op :
-                         std::span{owner->Ready()->transfers}.subspan(run.first, run.count)) {
-                        if (op.src != 0) {
-                            const VkBufferCopy copy{op.src - base, op.dst - base, op.size};
-                            cmd.CopyBuffer(task->buffer, task->buffer, copy);
-                        } else {
-                            cmd.FillBuffer(task->buffer, op.dst - base, op.size, op.value);
-                        }
-                    }
-                    cmd.End();
-                    task->ready.store(true, std::memory_order_release);
-                } catch (...) {
-                    // The owner can still record the original commands.
-                }
-            },
-            4);
-        if (queued) {
-            ++flight.sealed_transfer_bodies;
-            impl.stats.sealed_transfers_posted.fetch_add(1, std::memory_order_relaxed);
-            return body;
-        }
-    } catch (...) {
-        // Keep the ordinary path if speculative recording cannot be queued.
-    }
-    return {};
-}
-
-bool Recorder::ExecuteTransferBody(const VC::PreparedSealedList& work,
-                                   const std::shared_ptr<SealedTransferBody>& body) {
-    if (!body->ready.load(std::memory_order_acquire)) {
-        impl.stats.sealed_transfers_late.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    }
-    if (body->pool_generation != impl.pool_generation.load(std::memory_order_acquire) ||
-        body->mapping_generation != impl.mkw_mapping_generation ||
-        body->pool->released.load(std::memory_order_relaxed) || body->pool->upload_pending ||
-        body->pool->Handle() != body->buffer || !linear_writebacks.empty() ||
-        counter_batch.HasReports() || !deferred_zero.empty() || occlusion || condition_open ||
-        draw.HasShadows() || draw.HasPendingClears() || draw.HasInlineUpdates() ||
-        (impl.options.early_submit && flight.gpu_submitted_value == 0 &&
-         ops_since_check + body->run.count - 1 >= 32)) {
-        return false;
-    }
-
-    flight.keepalive.push_back(body);
-    EndDrawPass(BreakCause::OtherOp);
-    FlushPending();
-    const vk::CommandBuffer primary = Cmd();
-    const VkCommandBuffer secondary = body->buffers[0];
-    impl.execute_sealed_transfers(*primary, 1, &secondary);
-    // Executing a secondary leaves the primary's pipeline binding undefined.
-    primary.ForgetComputePipeline();
-    Pool& pool = *body->pool;
-    impl.NoteUse(pool, flight.seq);
-    for (const auto& op : std::span{work.transfers}.subspan(body->run.first, body->run.count)) {
-        NotePoolWrite(pool, op.dst - pool.address, op.size);
-    }
-    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-    impl.stats.sealed_transfers_ready.fetch_add(1, std::memory_order_relaxed);
-    impl.stats.sealed_transfer_commands.fetch_add(body->run.count, std::memory_order_relaxed);
-    return true;
-}
-
 void Recorder::CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p) {
     if (p.size == 0) {
         return;
@@ -6181,7 +5867,7 @@ bool Recorder::DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
             }
         }
     }
-    Common::ScratchBuffer<u8> scratch;
+    std::vector<u8> scratch;
     const u8* data = impl.GuestBytes(pool, offset, span, scratch);
     if (!data) {
         Failed("CopyBufferToTexture", "source bytes are not readable");
@@ -6564,8 +6250,6 @@ void Recorder::FenceSync(const VC::FenceSyncPayload& p) {
     impl.NoteUse(p.sync_serial, flight.seq);
     impl.syncs[p.sync_serial] =
         SyncPoint{*queue.timeline, segments.back().signal_value, queue_index};
-    Hitch::Emit(Hitch::ReplayFenceUpdate, flight.hitch_recorder, flight.seq, p.sync_serial,
-                queue_index, queue.hitch_timeline, segments.back().signal_value);
     segment_signaled = true;
 }
 
@@ -6592,13 +6276,8 @@ void Recorder::SignalEvent(const VC::SignalEventPayload& p) {
     // The guest word is written by the completion action of the recorder, when the GPU is done; the
     // model has the value as of this record, which is what later waits of the replay are checked
     // against. The signal executes with the segment that contains it.
-    const auto update = impl.events.Signal(p.event_address, p.mode, p.value,
-                                         VC::SignalPoint{queue_index, segments.back().signal_value});
-    if (update.update != 0) {
-        Hitch::Emit(Hitch::ReplayEventUpdate, impl.hitch_queue, update.object, update.update,
-                    flight.hitch_recorder, flight.seq, queue.hitch_timeline,
-                    segments.back().signal_value, (static_cast<u64>(p.mode) << 32) | p.value);
-    }
+    impl.events.Signal(p.event_address, p.mode, p.value,
+                       VC::SignalPoint{queue_index, segments.back().signal_value});
     segment_signaled = true;
     impl.stats.event_signals.fetch_add(1, std::memory_order_relaxed);
     if (Debug::Timeline()) {
@@ -6609,30 +6288,10 @@ void Recorder::SignalEvent(const VC::SignalEventPayload& p) {
     }
 }
 
-bool Recorder::WaitEvent(const VC::WaitEventPayload& p, bool& release, size_t word) {
+bool Recorder::WaitEvent(const VC::WaitEventPayload& p, bool& release) {
     event_deps.clear();
     const VC::EventModel::WaitCheck check =
         impl.events.Wait(p.event_address, p.mode, p.value, event_deps);
-    if (impl.hitch_queue != 0) {
-        const u64 position = (static_cast<u64>(lookahead_list) << 32) | static_cast<u32>(word);
-        if (!check.satisfied && !release && hitch_parked_event == 0) {
-            hitch_parked_event = check.trace.object;
-            Hitch::Emit(Hitch::ReplayPark, flight.hitch_recorder, flight.seq, 2,
-                        hitch_parked_event, p.value, p.mode, check.current, position);
-        } else if ((check.satisfied || release) && hitch_parked_event != 0) {
-            Hitch::Emit(Hitch::ReplayUnpark, flight.hitch_recorder, flight.seq, 2,
-                        hitch_parked_event, check.trace.update, check.trace.object, check.satisfied,
-                        position);
-            for (const VC::SignalPoint& dep : event_deps) {
-                const auto source = impl.queues.find(dep.queue);
-                const u64 timeline = source != impl.queues.end() ? source->second.hitch_timeline : 0;
-                Hitch::Emit(Hitch::ReplayEventDependency, flight.hitch_recorder, flight.seq,
-                            check.trace.object, check.trace.update, dep.queue, timeline, dep.value,
-                            position);
-            }
-            hitch_parked_event = 0;
-        }
-    }
     const auto note = [&](const char* what) {
         std::string deps;
         for (const VC::SignalPoint& dep : event_deps) {
@@ -6665,7 +6324,6 @@ bool Recorder::WaitEvent(const VC::WaitEventPayload& p, bool& release, size_t wo
                 : p.mode == VC::EVENT_WAIT_GEQUAL_WRAP ? ">= (wrapping)"
                                                        : "(unknown mode)",
                 p.value, check.current);
-            LogBlockedEventPeers(p.event_address);
         }
         return true;
     }
@@ -6688,54 +6346,6 @@ bool Recorder::WaitEvent(const VC::WaitEventPayload& p, bool& release, size_t wo
     }
     MarkWritten(ALL_STAGES, ALL_WRITES);
     return true;
-}
-
-void Recorder::LogBlockedEventPeers(u64 address) {
-    u32 raw_word{};
-    VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
-    const bool raw_read = memory && memory->Read(address, &raw_word, sizeof(raw_word));
-    LOG_INFO(Render_Vulkan, "[nvn] event stall seq={} q={} addr={:#x} guest_read={} guest_word={:#x}",
-             flight.seq, queue_index, address, raw_read, raw_word);
-    struct Peer {
-        u64 seq;
-        u64 value;
-        VkSemaphore semaphore;
-        size_t words;
-        u32 queue;
-        bool terminal;
-        bool present;
-        bool replay_writeback;
-    };
-    std::array<Peer, 8> peers;
-    size_t count = 0;
-    {
-        std::scoped_lock lock{impl.state_mutex};
-        for (const auto& peer : impl.inflight) {
-            // A later flight cannot enter CompleteMain's ordered retirement while this wait parks.
-            if (peer->seq <= flight.seq) {
-                continue;
-            }
-            peers[count++] = {peer->seq, peer->value, peer->semaphore, peer->diagnostic_words,
-                              peer->pilot_queue, peer->submitted, peer->diagnostic_present,
-                              peer->submitted && (!peer->readbacks.empty() || peer->counters ||
-                                                  peer->raw_writes || !peer->dirty_pools.empty())};
-            if (count == peers.size()) {
-                break;
-            }
-        }
-    }
-    for (const Peer& peer : std::span{peers}.first(count)) {
-        u64 observed{};
-        VkResult result = VK_NOT_READY;
-        if (peer.semaphore != VK_NULL_HANDLE && impl.dld.vkGetSemaphoreCounterValue) {
-            result = impl.dld.vkGetSemaphoreCounterValue(impl.logical, peer.semaphore, &observed);
-        }
-        LOG_INFO(Render_Vulkan,
-                 "[nvn] event stall peer seq={} q={} present={} words={} terminal={} "
-                 "gpu_value={}/{} read_result={} replay_writeback={}",
-                 peer.seq, peer.queue, peer.present, peer.words, peer.terminal, observed, peer.value,
-                 static_cast<int>(result), peer.replay_writeback);
-    }
 }
 
 void Recorder::Suspend() {
@@ -7066,7 +6676,7 @@ bool Recorder::SamplesReportFollows() const {
     }
     if (lookahead_submission != nullptr) {
         for (size_t i = lookahead_list + 1; i < lookahead_submission->lists.size(); ++i) {
-            const bool later = scan(lookahead_submission->lists[i].Words(), 0, decided);
+            const bool later = scan(lookahead_submission->lists[i], 0, decided);
             if (decided) {
                 return later;
             }
@@ -7544,73 +7154,19 @@ void Recorder::WatchSnapshot(std::string tag, u64 peek_address, u32 size_overrid
     flight.watches.push_back(std::move(entry));
 }
 
-bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size_t& stop,
-                          bool& release) {
-    const std::span<const u64> list = submitted.Words();
-    const u64 trace_start = flight.hitch_recorder ? Common::HitchTrace::NowNs() : 0;
-    SCOPE_EXIT {
-        if (trace_start != 0) {
-            const u64 end = Common::HitchTrace::NowNs();
-            constexpr u16 ReplayListSpan = 163;
-            if (end - trace_start >= 1'000'000) {
-                Common::HitchTrace::EmitAt(end, ReplayListSpan, flight.hitch_recorder, flight.seq,
-                                           trace_start, queue_index, start, list.size());
-            }
-        }
-    };
-    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::ReplayList};
-    const bool use_pass_resources =
-        impl.options.pass_resource_reuse.value_or(VC::PassResourceReuseEnabled());
-    const auto draw_runs = submitted.DrawRuns();
-    auto run = std::ranges::upper_bound(draw_runs, start, {}, &VC::DrawRun::end);
-    bool previous_draw = false;
-    draw.SetPassResourceRun(false);
+bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop, bool& release) {
     const bool resuming = std::exchange(resumed_wait, false);
-    if (start == 0 && !resuming) {
-        draw.PrefetchGraphicsAtListStart(list);
-    }
     if (resuming) {
         // The time other streams ran is not this piece's recording time.
         piece_start = std::chrono::steady_clock::now();
     }
-    const auto& sealed = submitted.SealedWork();
-    const bool allow_transfer_worker = sealed && impl.sealed_transfer_worker && !flight.gpu_prof &&
-                                       !Debug::Get().op_log && Debug::Get().watch_address == 0;
-    const auto* const prepared = allow_transfer_worker ? sealed->Ready() : nullptr;
-    std::span<const VC::SealedTransferRun> upcoming =
-        prepared ? std::span{prepared->transfer_runs} : std::span<const VC::SealedTransferRun>{};
-    std::shared_ptr<SealedTransferBody> transfer_body;
     size_t index = start;
     while (index < list.size()) {
-        const bool check_piece = ++ops_since_check >= 32;
-        if (check_piece) {
+        if (++ops_since_check >= 32) {
             ops_since_check = 0;
             current_list = list;
             next_record = index;
             MaybeSubmitEarly();
-        }
-        if (transfer_body && transfer_body->run.begin == index) {
-            if (ExecuteTransferBody(*prepared, transfer_body)) {
-                draw.SetPassResourceRun(false);
-                previous_draw = false;
-                records_replayed += transfer_body->run.count;
-                ops_since_check = (std::min)(ops_since_check + transfer_body->run.count - 1, 31u);
-                index = transfer_body->run.end;
-                transfer_body.reset();
-                continue;
-            }
-            transfer_body.reset();
-        }
-        if (!transfer_body && !upcoming.empty() && (check_piece || index == start)) {
-            constexpr size_t min_lead_words = 64;
-            constexpr size_t max_lead_words = 4096;
-            while (!upcoming.empty() && upcoming.front().begin < index + min_lead_words) {
-                upcoming = upcoming.subspan(1);
-            }
-            if (!upcoming.empty() && upcoming.front().begin <= index + max_lead_words) {
-                transfer_body = ScheduleTransferBody(submitted, upcoming.front());
-                upcoming = upcoming.subspan(1);
-            }
         }
         const auto* header = reinterpret_cast<const VC::RecordHeader*>(&list[index]);
         const size_t words = header->size / sizeof(u64);
@@ -7694,37 +7250,6 @@ bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size
         }
         current_list = list;
         next_record = index + words;
-        if (use_pass_resources) {
-            const auto draw_op = [](VC::Op candidate) {
-                return candidate == VC::Op::Draw || candidate == VC::Op::DrawIndexed;
-            };
-            bool in_run = false;
-            if (submitted.Shared()) {
-                while (run != draw_runs.end() && run->end <= index) {
-                    ++run;
-                }
-                in_run = run != draw_runs.end() && run->begin <= index;
-            } else if (draw_op(op)) {
-                // Expansion can shift offsets. Look ahead by one record in the final stream.
-                VC::RecordReader ahead{list.data() + next_record, list.size() - next_record};
-                const auto* next = ahead.Next();
-                in_run = previous_draw || (next && draw_op(VC::RecordOp(next)));
-            }
-            draw.SetPassResourceRun(in_run);
-            previous_draw = draw_op(op);
-        }
-        if (op == VC::Op::DrawIndexed && payload_size >= sizeof(VC::DrawIndexedPayload) &&
-            VC::RecordPayload<VC::DrawIndexedPayload>(header)->indirect != 0) {
-            u32 additional = 0;
-            const size_t consumed = draw.TryMaterialDraws(list.subspan(index),
-                                                         32 - ops_since_check, additional);
-            if (consumed != 0) {
-                records_replayed += additional;
-                ops_since_check += additional;
-                index += consumed;
-                continue;
-            }
-        }
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {
             index += words;
@@ -7814,7 +7339,7 @@ bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size
             condition_prefetch.Clear();
             if (require(sizeof(VC::WaitEventPayload))) {
                 const auto& wait = *static_cast<const VC::WaitEventPayload*>(payload);
-                if (!WaitEvent(wait, release, index)) {
+                if (!WaitEvent(wait, release)) {
                     stop = index;
                     --records_replayed;
                     resumed_wait = true;
@@ -8543,12 +8068,8 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                        (present_index - 1) % schedule.every == 0) ||
                       Common::FrameCapture::Listed(present_index);
     }
-    // Captures and screenshots are the guest's picture, rendered from the present blit's source
-    // by the same blit and filter into an image of their own size: what the emulated path's
-    // RequestScreenshot renders from the guest framebuffer (the layer through the scaling filter,
-    // stretched into the layout's screen rectangle). The frame is not read: it has the window's
-    // size, and DLAA, DLSS 5 neural rendering and the final FSR above change it, none of which
-    // the emulated path's captures and screenshots contain.
+    // By default, capture the guest picture at the requested size. The optional present capture
+    // instead reads the window frame, including the window filter and any later upscaling.
     // `frame [N]` diag request: every present that claims a unit of the budget is saved too,
     // into the request's folder and independent of EDEN_NX2_FRAME_CAPTURE.
     const bool environment_due = !impl.capture_directory.empty() && capture_due;
@@ -8773,12 +8294,7 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     WriteReadbacks();
     EndSegment();
     draw.EndSubmission();
-    if (impl.replay_pilot_context != 0) {
-        Common::ReplayPilot::RecordEvent(
-            Common::ReplayPilot::Event::RecordTerminal, impl.replay_pilot_context, flight.seq,
-            segments.back().signal_value, Common::ReplayPilot::Clock::now(), queue_index);
-    }
-    SubmitSegments(binary_signals, true);
+    SubmitSegments(binary_signals);
     finished = true;
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
         impl.submit_batch.marks.push_back({&flight, *queue.timeline, segments.back().signal_value});
@@ -8787,33 +8303,17 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     }
 }
 
-void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool terminal) {
-    // Don't reuse a noncoherent tail in another piece: its next whole-allocation flush
-    // would cover bytes the GPU may still be reading from this piece.
-    if (flushed_arena < flight.arena.size()) {
-        for (size_t i = flushed_arena; i < flight.arena.size(); ++i) {
-            flight.arena[i]->buffer.Flush();
-        }
-        auto& tail = *flight.arena.back();
-        const bool seal = impl.options.force_seal_upload_chunks || !tail.buffer.IsHostCoherent();
-        flushed_arena = flight.arena.size() - (seal ? 0 : 1);
-        if (seal) {
-            tail.used = tail.size; // AllocArena obtains a fresh chunk on its next allocation.
-            ++impl.stats.arena_tails_sealed;
-        }
+void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
+    // Chunks before the last one are full (only the last is still filled); an early submission
+    // flushed them already.
+    for (size_t i = flushed_arena; i < flight.arena.size(); ++i) {
+        flight.arena[i]->buffer.Flush();
     }
-    if (flushed_staging < flight.staging.size()) {
-        for (size_t i = flushed_staging; i < flight.staging.size(); ++i) {
-            flight.staging[i].Flush();
-        }
-        const bool seal = impl.options.force_seal_upload_chunks ||
-                          !flight.staging.back().IsHostCoherent();
-        flushed_staging = flight.staging.size() - (seal ? 0 : 1);
-        if (seal) {
-            chunk_used = chunk_size;
-            ++impl.stats.staging_tails_sealed;
-        }
+    flushed_arena = flight.arena.empty() ? 0 : flight.arena.size() - 1;
+    for (size_t i = flushed_staging; i < flight.staging.size(); ++i) {
+        flight.staging[i].Flush();
     }
+    flushed_staging = flight.staging.empty() ? 0 : flight.staging.size() - 1;
 
     constexpr size_t MaxSignals = MaxPresentSignals + 1; // + the queue's timeline semaphore
     ASSERT(binary_signals.size() <= MaxPresentSignals);
@@ -8822,7 +8322,7 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool 
     if (impl.submit_batch.batching && !Debug::Get().upload_log &&
         impl.options.simulate_device_loss_from_seq == 0) {
         for (size_t k = 0; k < count; ++k) {
-            Segment& segment = segments[first + k];
+            const Segment& segment = segments[first + k];
             const bool last = first + k + 1 == segments.size();
             Context::Impl::SubmitBatch::Entry entry;
             entry.signals[0] = *queue.timeline;
@@ -8838,39 +8338,24 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool 
                 }
             }
             entry.signal_count = signal_count;
-            // This segment will not be submitted again. Keep its waits with the batch.
-            entry.wait_semaphores = std::move(segment.wait_semaphores);
-            entry.wait_values = std::move(segment.wait_values);
+            entry.wait_semaphores = segment.wait_semaphores;
+            entry.wait_values = segment.wait_values;
+            entry.wait_stages.assign(segment.wait_semaphores.size(), ALL_STAGES);
             entry.cmd = segment.raw;
             entry.flight_seq = flight.seq;
             entry.flight = &flight;
             entry.queue_timeline = *queue.timeline;
             entry.queue_signal_value = segment.signal_value;
-            entry.hitch_segment = first + k;
-            entry.hitch_terminal = terminal && last;
             entry.has_gpu_work = segment.has_gpu_work;
-            if (impl.fault_trace) {
-                entry.fault_pipelines = segment.fault_pipelines;
-            }
             impl.submit_batch.entries.push_back(std::move(entry));
         }
         submitted_segments = segments.size();
-        if (Debug::Timeline()) {
-            if (count != 0) {
-                try {
-                    Debug::TimelineEvent("batch_queued", flight.seq,
-                                         fmt::format("q={} segments={}", queue_index, count));
-                } catch (...) {
-                    // Optional logging must preserve the queued segments on failure.
-                }
-            }
-            if (flight.gpu_prof) {
-                flight.gpu_prof->NoteSubmitted(
-                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                         std::chrono::steady_clock::now().time_since_epoch())
-                                         .count()),
-                    queue_index);
-            }
+        if (flight.gpu_prof && Debug::Timeline()) {
+            flight.gpu_prof->NoteSubmitted(
+                static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count()),
+                queue_index);
         }
         if (!binary_signals.empty() || impl.submit_batch.entries.size() >= 64) {
             impl.FlushSubmitBatch();
@@ -8892,10 +8377,6 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool 
         if (sparse_wait != VK_NULL_HANDLE) {
             segment.wait_semaphores.push_back(sparse_wait);
             segment.wait_values.push_back(sparse_value);
-        }
-        if (impl.hitch_queue != 0) {
-            impl.TraceSubmitDependencies(flight, first + k, segment.wait_semaphores,
-                                         segment.wait_values);
         }
         Info& info = infos[k];
         const bool last = first + k + 1 == segments.size();
@@ -8932,45 +8413,15 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool 
             .pSignalSemaphores = info.signals.data(),
         };
     }
-    Common::ReplayPilot::Clock::time_point accepted{};
     {
         const auto submit_begin = std::chrono::steady_clock::now();
         const Common::FrameStats::Scope submit_stall{Common::FrameStats::Cause::QueueSubmit};
         std::scoped_lock lock{impl.submit_mutex};
         const auto submit_locked = std::chrono::steady_clock::now();
-        const u64 simulated_loss = impl.options.simulate_device_loss_from_seq;
-        const bool rejected = impl.options.reject_queue_submit &&
-                              impl.options.reject_queue_submit(flight.seq, flight.gpu_submitted_value);
-        const VkResult result = simulated_loss != 0 && flight.seq >= simulated_loss
-                                    ? VK_ERROR_DEVICE_LOST
-                                    : rejected ? VK_ERROR_OUT_OF_HOST_MEMORY
-                                               : impl.queue.Submit(submits);
-        if (impl.hitch_queue != 0) {
-            const u64 observed = Hitch::NowNs();
-            Hitch::EmitAt(observed, Hitch::QueueSubmitResult, impl.hitch_queue, flight.hitch_recorder,
-                          flight.seq, first, count, count, static_cast<u32>(result), false);
-            for (size_t k = 0; k < count; ++k) {
-                Hitch::EmitAt(observed,
-                              result == VK_SUCCESS ? Hitch::QueueAccepted : Hitch::QueueRejected,
-                              flight.hitch_recorder, flight.seq, queue_index, impl.hitch_queue,
-                              first + k, queue.hitch_timeline, segments[first + k].signal_value,
-                              terminal && k + 1 == count);
-            }
-        }
-        if (impl.fault_trace) {
-            for (size_t k = 0; k < count; ++k) {
-                const Segment& segment = segments[first + k];
-                impl.RecordFaultSubmit(flight.seq, segment.raw, segment.signal_value, submits[k],
-                                       result, segment.fault_pipelines);
-            }
-        }
-        if (impl.replay_pilot_context != 0 && result == VK_SUCCESS) {
-            accepted = Common::ReplayPilot::Clock::now();
-        }
-        if (result == VK_SUCCESS && count != 0) {
-            flight.gpu_submitted_semaphore = *queue.timeline;
-            flight.gpu_submitted_value =
-                (std::max)(flight.gpu_submitted_value, segments.back().signal_value);
+        VkResult result = impl.queue.Submit(submits);
+        if (const u64 from = impl.options.simulate_device_loss_from_seq;
+            from != 0 && flight.seq >= from) {
+            result = VK_ERROR_DEVICE_LOST;
         }
         if (Debug::Get().upload_log) {
             const auto submit_end = std::chrono::steady_clock::now();
@@ -8996,20 +8447,11 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool 
         }
         if (result == VK_ERROR_DEVICE_LOST) {
             impl.NoteDeviceLost("queue submit");
-        } else if (result != VK_SUCCESS) {
-            impl.NoteReplayFailure(fmt::format("Vulkan queue submit failed ({})",
-                                             static_cast<int>(result)));
         }
         vk::Check(result);
     }
     bool any_gpu_work = false;
     for (size_t k = 0; k < count; ++k) {
-        if (impl.replay_pilot_context != 0) {
-            Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::QueueAccepted,
-                                             impl.replay_pilot_context, flight.seq,
-                                             segments[first + k].signal_value, accepted,
-                                             queue_index);
-        }
         any_gpu_work |= segments[first + k].has_gpu_work;
     }
     if (any_gpu_work) {
@@ -9018,6 +8460,10 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool 
                                        cur, flight.seq, std::memory_order_release,
                                        std::memory_order_relaxed)) {
         }
+    }
+    if (count != 0) {
+        flight.gpu_submitted_value =
+            (std::max)(flight.gpu_submitted_value, segments.back().signal_value);
     }
     if (count != 0) {
         impl.last_replay_submit_semaphore = *queue.timeline;
@@ -9038,15 +8484,12 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool 
     }
 }
 
-u64 Recorder::SubmitCurrentSegment() {
+void Recorder::FlushAndWait() {
     EndSegment();
     SubmitSegments({});
     impl.FlushSubmitBatch();
-    return segments.back().signal_value;
-}
-
-void Recorder::WaitForQueueValue(u64 value, u64* wait_ns) {
     const VkSemaphore semaphore = *queue.timeline;
+    const u64 value = segments.back().signal_value;
     const VkSemaphoreWaitInfo wait_info{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
         .pNext = nullptr,
@@ -9055,32 +8498,14 @@ void Recorder::WaitForQueueValue(u64 value, u64* wait_ns) {
         .pSemaphores = &semaphore,
         .pValues = &value,
     };
-    const auto begin = wait_ns ? std::chrono::steady_clock::now()
-                               : std::chrono::steady_clock::time_point{};
-    const u64 trace_start = flight.hitch_recorder ? Common::HitchTrace::NowNs() : 0;
-    const Common::FrameStats::Scope stall{Common::FrameStats::Cause::ReplayGpuWait};
     for (;;) {
         const VkResult result = impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 20'000'000);
         if (result == VK_TIMEOUT) {
             continue;
         }
-        if (trace_start != 0) {
-            constexpr u16 ReplayTimelineWait = 164;
-            Hitch::Emit(ReplayTimelineWait, flight.hitch_recorder, flight.seq, trace_start,
-                        queue.hitch_timeline, value, queue_index, static_cast<u32>(result));
-        }
         vk::Check(result);
         break;
     }
-    if (wait_ns) {
-        *wait_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                        std::chrono::steady_clock::now() - begin)
-                                        .count());
-    }
-}
-
-void Recorder::FlushAndWait(u64* wait_ns) {
-    WaitForQueueValue(SubmitCurrentSegment(), wait_ns);
     BeginSegment();
 }
 
@@ -9182,21 +8607,17 @@ private:
     size_t word{0};         ///< where the replay of lists[list_index] goes on
     bool list_noted{false}; ///< the GPU capture has seen lists[list_index]
     bool held_counted{false};
-    u64 hitch_missing_sync{};
     /// The wait the last suspension was counted for (event_waits_blocked counts a wait once).
     size_t blocked_list{~size_t{0}};
     size_t blocked_word{~size_t{0}};
 };
 
 VC::StreamItem::Step SubmissionItem::Advance(bool release) {
-    const HitchFlightScope hitch_scope{*flight};
-    if (impl.ReplayFailed()) {
-        // The renderer cannot execute further work: complete the work without running it (a suspended submission
+    if (impl.device_lost.load(std::memory_order_acquire)) {
+        // The device is gone: complete the work without running it (a suspended submission
         // included), so no guest wait hangs.
         recorder.reset();
-        if (impl.device_lost.load(std::memory_order_acquire)) {
-            impl.stats.dropped_after_device_loss.fetch_add(1, std::memory_order_relaxed);
-        }
+        impl.stats.dropped_after_device_loss.fetch_add(1, std::memory_order_relaxed);
         impl.FailFlight(*flight);
         return {.done = true, .progressed = true};
     }
@@ -9214,22 +8635,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
         bool released_here = false;
         if (!recorder) {
             u64 missing = 0;
-            const bool known = impl.DependenciesKnown(submission, &missing);
-            if (impl.hitch_queue != 0 && hitch_missing_sync != missing) {
-                if (hitch_missing_sync != 0) {
-                    const auto producer = impl.syncs.find(hitch_missing_sync);
-                    if (producer != impl.syncs.end()) {
-                        Hitch::Emit(Hitch::ReplayUnpark, flight->hitch_recorder, flight->seq, 1,
-                                    hitch_missing_sync, impl.TraceTimelineId(producer->second.semaphore),
-                                    producer->second.value, true);
-                    }
-                }
-                if (missing != 0) {
-                    Hitch::Emit(Hitch::ReplayPark, flight->hitch_recorder, flight->seq, 1, missing);
-                }
-                hitch_missing_sync = missing;
-            }
-            if (!known) {
+            if (!impl.DependenciesKnown(submission, &missing)) {
                 if (!held_counted) {
                     held_counted = true;
                     impl.stats.held_back_submissions.fetch_add(1, std::memory_order_relaxed);
@@ -9237,8 +8643,6 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
                 if (!release) {
                     return step;
                 }
-                Hitch::Emit(Hitch::ReplayUnpark, flight->hitch_recorder, flight->seq, 1, missing,
-                            0, 0, false);
                 release = false;
                 released_here = true;
                 impl.stats.parked_timeouts.fetch_add(1, std::memory_order_relaxed);
@@ -9250,25 +8654,21 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
                 }
             }
             impl.replay_stage.store("submission: record", std::memory_order_relaxed);
-            if (impl.replay_pilot_context != 0) {
-                Common::ReplayPilot::RecordEvent(
-                    Common::ReplayPilot::Event::RecordBegin, impl.replay_pilot_context,
-                    submission.seq, 0, Common::ReplayPilot::Clock::now(), submission.queue);
-            }
             if (Debug::Timeline()) {
                 Debug::TimelineEvent("rec_begin", submission.seq,
                                      fmt::format("q={}", submission.queue));
             }
             recorder = std::make_unique<Recorder>(impl, submission.queue, *flight);
             recorder->BindSubmission(submission);
-        } else {
-            impl.replay_stage.store("submission: record", std::memory_order_relaxed);
         }
         impl.replay_seq.store(submission.seq, std::memory_order_relaxed);
         const u64 replayed_before = recorder->RecordsReplayed();
         while (list_index < submission.lists.size()) {
-            const auto& list = submission.lists[list_index];
+            const std::vector<u64>& list = submission.lists[list_index];
             recorder->SetLookahead(submission, list_index);
+            if (!list_noted) {
+                list_noted = true;
+            }
             size_t stop = 0;
             if (!recorder->RecordList(list, word, stop, release)) {
                 word = stop;
@@ -9284,6 +8684,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
                 return step;
             }
             word = 0;
+            list_noted = false;
             ++list_index;
         }
         impl.replay_stage.store("submission: finish", std::memory_order_relaxed);
@@ -9298,9 +8699,6 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
         LOG_ERROR(Render_Vulkan, "[nvn] submission {} failed: {}", submission.seq,
                   exception.what());
         impl.NoteIfDeviceLost("a submission");
-        if (!impl.ReplayFailed() && flight->gpu_submitted_value != 0) {
-            impl.NoteReplayFailure("recording failed after an earlier piece was submitted");
-        }
         failed = true;
     }
     if (failed) {
@@ -9343,57 +8741,21 @@ private:
 
 } // Anonymous namespace
 
-u64 Context::Impl::TraceTimelineId(VkSemaphore semaphore) const {
-    if (semaphore == VK_NULL_HANDLE) {
-        return 0;
-    }
-    if (semaphore == *sparse_bind_timeline) {
-        return hitch_sparse_timeline;
-    }
-    const auto source = std::ranges::find_if(queues, [semaphore](const auto& queue) {
-        return *queue.second.timeline == semaphore;
-    });
-    return source != queues.end() ? source->second.hitch_timeline : 0;
-}
-
-void Context::Impl::TraceSubmitDependencies(const InFlight& flight, size_t segment,
-                                            std::span<const VkSemaphore> waits,
-                                            std::span<const u64> values) const {
-    for (size_t i = 0; i < waits.size(); ++i) {
-        const u64 timeline = TraceTimelineId(waits[i]);
-        Hitch::Emit(Hitch::QueueDependency, flight.hitch_recorder, flight.seq, segment, timeline,
-                    values[i], timeline == hitch_sparse_timeline ? 2 : timeline != 0 ? 1 : 0,
-                    hitch_queue);
-    }
-}
-
 void Context::Impl::FlushSubmitBatch() {
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
     }
-    // The replay thread is the only producer and flusher. Keep capacity for the next batch.
-    auto& entries = submit_batch.entries;
-    auto& marks = submit_batch.marks;
-    auto& all_cmds = submit_batch.commands;
-    auto& submits = submit_batch.infos;
-    auto& wait_stages = submit_batch.wait_stages;
-    SCOPE_EXIT {
-        entries.clear();
-        marks.clear();
-        all_cmds.clear();
-        submits.clear();
-    };
+    auto entries = std::move(submit_batch.entries);
+    auto marks = std::move(submit_batch.marks);
+    submit_batch.entries.clear();
+    submit_batch.marks.clear();
     try {
         if (!entries.empty()) {
+            std::vector<VkCommandBuffer> all_cmds;
             all_cmds.reserve(entries.size());
+            std::vector<VkSubmitInfo> submits;
             submits.reserve(entries.size());
-            size_t max_waits = 0;
-            for (const SubmitBatch::Entry& entry : entries) {
-                max_waits = (std::max)(max_waits, entry.wait_semaphores.size());
-            }
-            // Every wait uses the same stage mask. All infos may share this immutable array.
             const auto [sparse_wait, sparse_value] = SparseSubmitWait();
-            wait_stages.resize(max_waits + (sparse_wait != VK_NULL_HANDLE), ALL_STAGES);
             u64 max_seq = 0;
             size_t first = 0;
             while (first < entries.size()) {
@@ -9418,10 +8780,7 @@ void Context::Impl::FlushSubmitBatch() {
                 if (sparse_wait != VK_NULL_HANDLE) {
                     head.wait_semaphores.push_back(sparse_wait);
                     head.wait_values.push_back(sparse_value);
-                }
-                if (hitch_queue != 0 && head.flight) {
-                    TraceSubmitDependencies(*head.flight, head.hitch_segment, head.wait_semaphores,
-                                            head.wait_values);
+                    head.wait_stages.push_back(ALL_STAGES);
                 }
                 head.timeline = {
                     .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
@@ -9436,7 +8795,7 @@ void Context::Impl::FlushSubmitBatch() {
                     .pNext = &head.timeline,
                     .waitSemaphoreCount = static_cast<u32>(head.wait_semaphores.size()),
                     .pWaitSemaphores = head.wait_semaphores.data(),
-                    .pWaitDstStageMask = wait_stages.data(),
+                    .pWaitDstStageMask = head.wait_stages.data(),
                     .commandBufferCount = static_cast<u32>(last - first + 1),
                     .pCommandBuffers = &all_cmds[first],
                     .signalSemaphoreCount = tail.signal_count,
@@ -9444,93 +8803,23 @@ void Context::Impl::FlushSubmitBatch() {
                 });
                 first = last + 1;
             }
-            Common::ReplayPilot::Clock::time_point accepted{};
             {
                 const Common::FrameStats::Scope submit_stall{
                     Common::FrameStats::Cause::QueueSubmit};
                 std::scoped_lock lock{submit_mutex};
-                const u64 simulated_loss = options.simulate_device_loss_from_seq;
-                const bool rejected = options.reject_queue_submit &&
-                    std::ranges::any_of(entries, [&](const auto& entry) {
-                        return entry.flight && options.reject_queue_submit(
-                            entry.flight_seq, entry.flight->gpu_submitted_value);
-                    });
-                const VkResult result = simulated_loss != 0 && max_seq >= simulated_loss
-                                            ? VK_ERROR_DEVICE_LOST
-                                            : rejected ? VK_ERROR_OUT_OF_HOST_MEMORY
-                                                       : queue.Submit(submits);
-                if (hitch_queue != 0) {
-                    const u64 observed = Hitch::NowNs();
-                    const auto& first_entry = entries.front();
-                    Hitch::EmitAt(observed, Hitch::QueueSubmitResult, hitch_queue,
-                                  first_entry.flight ? first_entry.flight->hitch_recorder : 0,
-                                  first_entry.flight_seq, first_entry.hitch_segment, entries.size(),
-                                  submits.size(), static_cast<u32>(result), true);
-                    size_t entry_index = 0;
-                    for (const auto& submit : submits) {
-                        const size_t tail = entry_index + submit.commandBufferCount - 1;
-                        const u64 signal = entries[tail].queue_signal_value;
-                        for (; entry_index <= tail; ++entry_index) {
-                            const auto& entry = entries[entry_index];
-                            if (!entry.flight) {
-                                continue;
-                            }
-                            const InFlight& flight = *entry.flight;
-                            Hitch::EmitAt(observed, result == VK_SUCCESS ? Hitch::QueueAccepted
-                                                                        : Hitch::QueueRejected,
-                                          flight.hitch_recorder, entry.flight_seq, flight.pilot_queue,
-                                          hitch_queue, entry.hitch_segment, flight.hitch_timeline,
-                                          signal, entry.hitch_terminal);
-                            if (signal != entry.queue_signal_value) {
-                                Hitch::EmitAt(observed, Hitch::QueueCoalesced, flight.hitch_recorder,
-                                              entry.flight_seq, entry.hitch_segment,
-                                              entry.queue_signal_value, signal,
-                                              entries[tail].flight_seq, entries[tail].hitch_segment);
-                            }
-                        }
-                    }
-                }
-                if (fault_trace) {
-                    size_t entry_index = 0;
-                    for (const auto& submit : submits) {
-                        for (u32 k = 0; k < submit.commandBufferCount; ++k) {
-                            const auto& entry = entries[entry_index++];
-                            RecordFaultSubmit(entry.flight_seq, entry.cmd, entry.queue_signal_value,
-                                              submit, result, entry.fault_pipelines);
-                        }
-                    }
-                }
-                if (replay_pilot_context != 0 && result == VK_SUCCESS) {
-                    accepted = Common::ReplayPilot::Clock::now();
+                VkResult result = queue.Submit(submits);
+                if (const u64 from = options.simulate_device_loss_from_seq;
+                    from != 0 && max_seq >= from) {
+                    result = VK_ERROR_DEVICE_LOST;
                 }
                 if (result == VK_ERROR_DEVICE_LOST) {
                     NoteDeviceLost("queue submit");
-                } else if (result != VK_SUCCESS) {
-                    NoteReplayFailure(fmt::format("Vulkan queue submit failed ({})",
-                                                  static_cast<int>(result)));
                 }
                 vk::Check(result);
-            }
-            if (Debug::Timeline()) {
-                try {
-                    Debug::TimelineEvent("batch_accepted", entries.front().flight_seq,
-                                         fmt::format("last_seq={} segments={} infos={}",
-                                                     entries.back().flight_seq, entries.size(),
-                                                     submits.size()));
-                } catch (...) {
-                    // The accepted Vulkan work must still be tracked and retired.
-                }
             }
             u64 max_gpu_seq = 0;
             for (const SubmitBatch::Entry& entry : entries) {
                 if (entry.flight) {
-                    if (replay_pilot_context != 0) {
-                        Common::ReplayPilot::RecordEvent(
-                            Common::ReplayPilot::Event::QueueAccepted, replay_pilot_context,
-                            entry.flight_seq, entry.queue_signal_value, accepted,
-                            entry.flight->pilot_queue);
-                    }
-                    entry.flight->gpu_submitted_semaphore = entry.queue_timeline;
                     entry.flight->gpu_submitted_value =
                         (std::max)(entry.flight->gpu_submitted_value, entry.queue_signal_value);
                 }
@@ -9562,68 +8851,26 @@ void Context::Impl::FlushSubmitBatch() {
                 FailFlight(*mark.flight);
             }
         }
-        if (!ReplayFailed()) {
-            NoteReplayFailure("an exception interrupted batched submit bookkeeping");
-        }
         throw;
     }
     if (!marks.empty()) {
-        struct PilotMark {
-            u64 sequence;
-            u64 value;
-            u32 queue_index;
-        };
-        std::vector<PilotMark> pilot_marks;
-        if (replay_pilot_context != 0) {
-            try {
-                pilot_marks.reserve(marks.size());
-            } catch (...) {
-                // Losing a diagnostic row must not skip terminal publication.
-            }
-        }
-        Common::ReplayPilot::Clock::time_point published{};
         {
             std::scoped_lock lock{state_mutex};
             for (const SubmitBatch::Mark& mark : marks) {
-                if (mark.flight && !mark.flight->submitted) {
+                if (mark.flight) {
                     mark.flight->semaphore = mark.semaphore;
                     mark.flight->value = mark.value;
-                    mark.flight->execution_succeeded = true;
                     mark.flight->submitted = true;
-                    if (pilot_marks.size() < pilot_marks.capacity()) {
-                        pilot_marks.push_back({mark.flight->seq, mark.value,
-                                               mark.flight->pilot_queue});
-                    }
                 }
-            }
-            if (!pilot_marks.empty()) {
-                published = Common::ReplayPilot::Clock::now();
             }
         }
         complete_cv.notify_all();
-        for (const auto& mark : pilot_marks) {
-            Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::TerminalSubmitted,
-                                             replay_pilot_context, mark.sequence, mark.value,
-                                             published, mark.queue_index);
-        }
     }
 }
 
 bool Context::Impl::DependenciesKnown(const VC::Submission& submission, u64* missing) const {
-    if (submission.external_sync_waits) {
-        for (const u64 serial : *submission.external_sync_waits) {
-            if (!syncs.contains(serial)) {
-                if (missing) {
-                    *missing = serial;
-                }
-                return false;
-            }
-        }
-        return true;
-    }
     std::unordered_set<u64> local;
-    for (const VC::SubmittedList& submitted : submission.lists) {
-        const auto& list = submitted.Words();
+    for (const std::vector<u64>& list : submission.lists) {
         size_t index = 0;
         while (index < list.size()) {
             const auto* header = reinterpret_cast<const VC::RecordHeader*>(&list[index]);
@@ -9694,22 +8941,15 @@ void Context::Impl::NotifyEventCpuNow(const CmdEventCpu& command) {
     if (Debug::Timeline()) {
         Debug::TimelineEvent("eventcpu", 0, fmt::format("addr={:#x}", command.address));
     }
-    const auto update = events.CpuChange(command.address, command.change, command.value);
-    if (update.update != 0) {
-        Hitch::Emit(Hitch::ReplayEventUpdate, hitch_queue, update.object, update.update, 0, 0, 0, 0,
-                    (static_cast<u64>(command.change) << 32) | command.value);
-    }
+    events.CpuChange(command.address, command.change, command.value);
     uniform_snapshots.NoteCpuEvent(command.address);
     // A CPU signal can unblock a suspended stream.
     PumpStreams(false);
 }
 
 void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& flight) {
-    const HitchFlightScope hitch_scope{flight};
-    if (ReplayFailed()) {
-        if (device_lost.load(std::memory_order_acquire)) {
-            stats.dropped_after_device_loss.fetch_add(1, std::memory_order_relaxed);
-        }
+    if (device_lost.load(std::memory_order_acquire)) {
+        stats.dropped_after_device_loss.fetch_add(1, std::memory_order_relaxed);
         FailFlight(flight);
         return;
     }
@@ -9743,11 +8983,6 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
         }
         if (Debug::Timeline()) {
             Debug::TimelineEvent("pres_acquired", request.seq);
-        }
-        if (replay_pilot_context != 0) {
-            Common::ReplayPilot::RecordEvent(
-                Common::ReplayPilot::Event::RecordBegin, replay_pilot_context, request.seq, 0,
-                Common::ReplayPilot::Clock::now(), request.queue);
         }
         Recorder recorder(*this, request.queue, flight, true);
         recorder.gpu_capture_png = std::move(gpu_capture_png);
@@ -9786,13 +9021,8 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
             const Common::FrameStats::Scope hand_over{Common::FrameStats::Cause::PresentHandOver};
             // The generated frames lie between the previous picture and this one: they come first.
             for (Frame* extra : generated) {
-                extra->hitch_nvn_seq = request.seq;
-                extra->hitch_recorder = flight.hitch_recorder;
                 present_target->PresentFrame(extra);
             }
-            frame->nvn_seq = request.seq;
-            frame->hitch_nvn_seq = request.seq;
-            frame->hitch_recorder = flight.hitch_recorder;
             present_target->PresentFrame(frame);
         }
         if (draw_resources) {
@@ -9809,8 +9039,9 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
             Debug::TimelineEvent("pres_end", request.seq);
         }
     } catch (const std::exception& exception) {
-        if (!work_submitted && flight.gpu_submitted_value == 0) {
-            // Vulkan did not accept use of these frames or signal their render-ready semaphores.
+        if (!work_submitted) {
+            // Nothing uses the frames: give them back, or the replay runs out of frames after
+            // `image_count` failures and blocks in AcquireFrame forever.
             if (frame != nullptr) {
                 present_target->ReleaseFrame(frame);
             }
@@ -9821,11 +9052,6 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
         stats.ops_failed.fetch_add(1, std::memory_order_relaxed);
         LOG_ERROR(Render_Vulkan, "[nvn] present {} failed: {}", request.seq, exception.what());
         NoteIfDeviceLost("a present");
-        if (flight.gpu_submitted_value != 0 && !ReplayFailed()) {
-            // Some frames may still be owned by the GPU or the presenter. Stop rather than
-            // recycle them with pending or unconsumed render-ready signals.
-            NoteReplayFailure("presentation failed after Vulkan accepted its work");
-        }
         FailFlight(flight);
     }
 }

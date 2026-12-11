@@ -22,6 +22,7 @@
 
 #include "common/alignment.h"
 #include "common/common_types.h"
+#include "common/swap.h"
 #include <ranges>
 #include "video_core/textures/astc.h"
 #include "video_core/textures/workers.h"
@@ -1703,6 +1704,10 @@ static void FillError(std::span<const u8, 16> block, std::span<u32> outBuf,
     std::ranges::fill(outBuf.first(blockWidth * blockHeight), empty ? 0u : 0xffff00ffu);
 }
 
+static constexpr bool ValidVoidExtent(u32 low_s, u32 high_s, u32 low_t, u32 high_t) {
+    return (low_s & high_s & low_t & high_t) == 0x1fff || (low_s < high_s && low_t < high_t);
+}
+
 static void DecompressBlock(std::span<const u8, 16> inBuf, const u32 blockWidth,
                             const u32 blockHeight, std::span<u32, 12 * 12> outBuf, bool srgb) {
     InputBitStream strm(inBuf);
@@ -1719,7 +1724,7 @@ static void DecompressBlock(std::span<const u8, 16> inBuf, const u32 blockWidth,
         const u32 high_s = strm.ReadBits<13>();
         const u32 low_t = strm.ReadBits<13>();
         const u32 high_t = strm.ReadBits<13>();
-        if ((low_s & high_s & low_t & high_t) != 0x1fff && (low_s >= high_s || low_t >= high_t)) {
+        if (!ValidVoidExtent(low_s, high_s, low_t, high_t)) {
             FillError(inBuf, outBuf, blockWidth, blockHeight);
             return;
         }
@@ -1920,60 +1925,37 @@ static void DecompressBlock(std::span<const u8, 16> inBuf, const u32 blockWidth,
     u32 weights[2][144];
     UnquantizeTexelWeights(weights, texelWeightValues, weightParams, blockWidth, blockHeight);
 
-    struct LdrPairs {
-        std::array<u64, 2> first;
-        std::array<u64, 2> second;
-        bool unsupported;
-    };
-    const auto pack = [srgb](const Pixel& pixel, u32 channel) {
-        const auto expand = [srgb](u32 component) -> u64 {
-            return srgb ? (component << 8) | 0x80 : ReplicateByteTo16(component);
-        };
-        return expand(pixel.Component(channel)) |
-               (expand(pixel.Component(channel + 2)) << 32);
-    };
-    std::array<LdrPairs, 4> pairs{};
-    for (u32 p = 0; p < nPartitions; ++p) {
-        pairs[p].unsupported = IsHDRColorEndpointMode(colorEndpointMode[p]);
-        if (!pairs[p].unsupported) {
-            pairs[p].first = {pack(endpoints[p][0], 0), pack(endpoints[p][0], 1)};
-            pairs[p].second = {pack(endpoints[p][1], 0), pack(endpoints[p][1], 1)};
-        }
-    }
-    // The two 32-bit lanes hold independent weighted 16-bit endpoints. Each sum
-    // is below 2^22, so neither the weighting nor the rounding crosses a lane.
-    const auto blend = [](u64 first, u64 second, u32 weight) {
-        const u64 sum = (first << 6) + (second - first) * weight + 0x0000002000000020ULL;
-        const u64 channels = (sum >> 14) & 0x000000ff000000ffULL;
-        return static_cast<u32>(channels | (channels >> 16));
-    };
-    const bool dual_plane = weightParams.m_bDualPlane;
-    const u32 dual_channel = (planeIdx + 1) & 3;
-    const u32 dual_pair = dual_channel & 1;
-    const u32 dual_mask = 0xffu << (dual_channel * 8);
-    for (u32 j = 0; j < blockHeight; ++j) {
-        for (u32 i = 0; i < blockWidth; ++i) {
-            const u32 partition = Select2DPartition(partitionIndex, i, j, nPartitions,
-                                                    (blockHeight * blockWidth) < 32);
+    // Now that we have endpoints and weights, we can interpolate and generate
+    // the proper decoding...
+    for (u32 j = 0; j < blockHeight; j++)
+        for (u32 i = 0; i < blockWidth; i++) {
+            u32 partition = Select2DPartition(partitionIndex, i, j, nPartitions,
+                                              (blockHeight * blockWidth) < 32);
             assert(partition < nPartitions);
-            const u32 index = j * blockWidth + i;
-            const auto& p = pairs[partition];
-            if (p.unsupported) {
-                outBuf[index] = 0xffff00ff;
+            if (IsHDRColorEndpointMode(colorEndpointMode[partition])) {
+                outBuf[j * blockWidth + i] = 0xffff00ff;
                 continue;
             }
-            const u32 w = weights[0][index];
-            u32 color = blend(p.first[0], p.second[0], w) |
-                        (blend(p.first[1], p.second[1], w) << 8);
-            if (dual_plane && weights[1][index] != w) {
-                const u32 alt = blend(p.first[dual_pair], p.second[dual_pair],
-                                      weights[1][index]) << (dual_pair * 8);
-                color = (color & ~dual_mask) | (alt & dual_mask);
+
+            Pixel p;
+            for (u32 c = 0; c < 4; c++) {
+                u32 C0 = endpoints[partition][0].Component(c);
+                u32 C1 = endpoints[partition][1].Component(c);
+
+                u32 plane = 0;
+                if (weightParams.m_bDualPlane && (((planeIdx + 1) & 3) == c)) {
+                    plane = 1;
+                }
+                u32 weight = weights[plane][j * blockWidth + i];
+
+                C0 = srgb ? (C0 << 8) | 0x80 : ReplicateByteTo16(C0);
+                C1 = srgb ? (C1 << 8) | 0x80 : ReplicateByteTo16(C1);
+                const u32 interpolated = (C0 * (64 - weight) + C1 * weight + 32) / 64;
+                p.Component(c) = static_cast<u16>(interpolated >> 8);
             }
-            // Pixel components are A, R, G, B; the output packs R in the low byte.
-            outBuf[index] = (color >> 8) | (color << 24);
+
+            outBuf[j * blockWidth + i] = p.Pack();
         }
-    }
 }
 
 void Decompress(std::span<const uint8_t> data, uint32_t width, uint32_t height, uint32_t depth,
@@ -2014,8 +1996,12 @@ void Decompress(std::span<const uint8_t> data, uint32_t width, uint32_t height, 
         return;
     }
 
+    Common::ThreadWorker& workers{GetThreadWorkers()};
     for (u32 z = 0; z < depth; ++z) {
-        RunTranscodeRows(rows, [&](u32 row) { decode_row(z, row); });
+        for (u32 y = 0; y < rows; ++y) {
+            workers.QueueWork([decode_row, z, y] { decode_row(z, y); });
+        }
+        workers.WaitForRequests();
     }
 }
 
@@ -2192,6 +2178,15 @@ Channels ClassifyChannels(std::span<const uint8_t> data, uint32_t block_width,
         any_block = true;
         if (info.void_extent) {
             if ((low & 0xC00) != 0xC00 || info.void_extent_hdr) {
+                return Channels::Rgba;
+            }
+            // Both decoders use magenta for invalid bounds, even if the stored endpoints are grey.
+            u64_le header;
+            std::memcpy(&header, block.data(), sizeof(header));
+            const u64 coordinates = static_cast<u64>(header) >> 12;
+            constexpr u64 mask = 0x1fff;
+            if (!ValidVoidExtent(coordinates & mask, (coordinates >> 13) & mask,
+                                 (coordinates >> 26) & mask, (coordinates >> 39) & mask)) {
                 return Channels::Rgba;
             }
             // One RGBA16 UNORM colour in bits 64-127.

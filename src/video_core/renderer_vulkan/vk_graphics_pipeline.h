@@ -41,6 +41,8 @@ class ShaderNotify;
 
 namespace Vulkan {
 
+class EmulatedBindlessTable;
+
 struct GraphicsPipelineCacheKey {
     std::array<u64, 6> unique_hashes;
     FixedPipelineState state;
@@ -135,7 +137,8 @@ public:
         std::shared_ptr<const GraphicsShaderSet> shader_set = {},
         GraphicsPipelineLibraryCache* library_cache = nullptr,
         Common::ThreadWorker* library_part_workers = nullptr,
-        PipelineLayoutCache* layout_cache = nullptr, bool fill_library_parts = false);
+        PipelineLayoutCache* layout_cache = nullptr, bool fill_library_parts = false,
+        EmulatedBindlessTable* bindless_table = nullptr);
     ~GraphicsPipeline();
 
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
@@ -251,7 +254,7 @@ public:
     void AddTransition(GraphicsPipeline* transition);
 
     bool Configure(bool is_indexed, bool use_generated_indices) {
-        return configure_func(this, is_indexed, use_generated_indices);
+        return !IsRejected() && configure_func(this, is_indexed, use_generated_indices);
     }
 
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept;
@@ -276,7 +279,11 @@ public:
     }
 
     [[nodiscard]] bool IsBuilt() const noexcept {
-        return is_built.load(std::memory_order::relaxed);
+        return is_built.load(std::memory_order::acquire);
+    }
+
+    [[nodiscard]] bool IsRejected() const noexcept {
+        return IsBuilt() && !pipeline;
     }
 
     /// The host pipeline, null until built (frame dump "pipeline" entries).
@@ -306,6 +313,10 @@ public:
 
     void SetStageDebug(std::array<StageDebug, NUM_STAGES> stage_debug_) {
         stage_debug = std::move(stage_debug_);
+    }
+
+    void SetDepthFeedback(VideoCommon::DepthFeedback feedback) {
+        depth_feedback = feedback;
     }
 
     /// The stages as a JSON field (`,"stages":[...]`) for the frame dump.
@@ -367,6 +378,8 @@ private:
     std::array<VkShaderModule, NUM_STAGES> modules{};
     std::shared_ptr<const GraphicsShaderSet> shader_set;
     GraphicsPipelineLibraryCache* library_cache{};
+    /// The emulated bindless table, when a stage samples through it (set Shader::BINDLESS_SET).
+    EmulatedBindlessTable* bindless_table{};
     Common::ThreadWorker* library_part_workers{};
     /// The pipeline cache's build workers (null for builds on the calling thread).
     Common::ThreadWorker* build_workers{};
@@ -385,6 +398,7 @@ private:
     std::shared_ptr<LibraryPartsTask> library_parts_task;
 
     std::array<Shader::Info, NUM_STAGES> stage_infos;
+    VideoCommon::DepthFeedback depth_feedback{};
     std::array<std::vector<VideoCommon::TextureHandleCache>, NUM_STAGES> handle_caches;
     VideoCommon::SampledBindingMemo sampled_bindings;
     bool direct_sampled_bindings{};

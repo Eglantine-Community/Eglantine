@@ -10,16 +10,11 @@
 
 #include <cstring>
 #include <algorithm>
-#include <array>
-#include <limits>
 #include <string>
 
 #include <fmt/format.h>
 
-#include "common/diag_request.h"
-#include "video_core/nvn_draw_probe.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
-#include "video_core/renderer_vulkan/nvn/nvn_material_spirv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 
 namespace Vulkan::Nvn {
@@ -32,7 +27,6 @@ constexpr u32 ARRAYS_COMMAND_SIZE = 16;
 constexpr u32 ELEMENTS_COMMAND_SIZE = 20;
 /// The draw count is a 32-bit word.
 constexpr u32 COUNT_SIZE = 4;
-constexpr u32 VERTEX_STAGE = static_cast<u32>(VC::ShaderStage::Vertex);
 
 /// QUADS, QUAD_STRIP and LINE_LOOP have no Vulkan topology: a direct draw converts them with
 /// generated indices, which need the count that an indirect draw's GPU-written arguments hold.
@@ -146,7 +140,6 @@ void DrawContext::OrderIndirectArguments(const BufferRef& args, u64 args_size,
 
 void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
     const bool counted = p.count_address != 0;
-    const auto kind = counted ? DrawKind::IndirectCount : DrawKind::Indirect;
     QuadIndirectGpu* const quads = p.mode == 7 ? impl.QuadIndirect() : nullptr;
     const IndirectCall call{
         .op = "DrawIndirect",
@@ -221,7 +214,7 @@ void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
         }
         PreparedDraw prepared;
         HostIndex host_index;
-        if (PrepareDraw(kind, p.mode, 0, nullptr, prepared, host_index)) {
+        if (PrepareDraw(p.mode, 0, nullptr, prepared, host_index)) {
             vk::CommandBuffer cmd = host->HostCmd();
             cmd.BindIndexBuffer(quads->IndexBuffer(), 0, VK_INDEX_TYPE_UINT32);
             bound_state.ForgetIndexBuffer();
@@ -244,7 +237,7 @@ void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
     }
     PreparedDraw prepared;
     HostIndex host_index;
-    if (PrepareDraw(kind, p.mode, 0, nullptr, prepared, host_index)) {
+    if (PrepareDraw(p.mode, 0, nullptr, prepared, host_index)) {
         vk::CommandBuffer cmd = host->HostCmd();
         if (counted) {
             cmd.DrawIndirectCount(args.buffer, args.offset, count.buffer, count.offset,
@@ -326,8 +319,7 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
     IndexRange range{p.index_address, index.range, p.index_type, true};
     PreparedDraw prepared;
     HostIndex host_index;
-    const auto kind = counted ? DrawKind::IndexedIndirectCount : DrawKind::IndexedIndirect;
-    if (PrepareDraw(kind, p.mode, 0, &range, prepared, host_index)) {
+    if (PrepareDraw(p.mode, 0, &range, prepared, host_index)) {
         vk::CommandBuffer cmd = host->HostCmd();
         if (counted) {
             cmd.DrawIndexedIndirectCount(args.buffer, args.offset, count.buffer, count.offset,
@@ -339,306 +331,6 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
         impl.stats.indirect_draws.fetch_add(1, std::memory_order_relaxed);
     }
     host->HostEndRenderCondition();
-}
-
-bool DrawContext::MaterialTouchesTarget(const Pool& pool) const {
-    const auto overlaps = [&](const TargetBinding& target) {
-        if (!target.texture || !target.texture->storage) {
-            return false;
-        }
-        const auto backing = impl.pools.find(target.texture->storage->pool_serial);
-        if (backing == impl.pools.end() || backing->second->IsVirtual()) {
-            return true;
-        }
-        const Pool& target_pool = *backing->second;
-        return target_pool.address < pool.address
-                   ? pool.address - target_pool.address < target_pool.size
-                   : target_pool.address - pool.address < pool.size;
-    };
-    return overlaps(depth_target) || std::ranges::any_of(color_targets, overlaps);
-}
-
-size_t DrawContext::TryMaterialDraws(std::span<const u64> records, u32 max_records, u32& additional) {
-    if (max_records < 3 || !pass_open || !resources.Cache().MaterialMultiDrawEnabled() ||
-        pass_shader_writes || pass_buffer_writes || pass_read_only_depth || pending_clears.Any() ||
-        !shadows.empty() || !inline_updates.empty() || !extra_uses.empty() ||
-        host->HostConditional() || host->HostReportsPending() || targets_scaled ||
-        impl.RescaleFactor().Active() || impl.gpu_profiler || impl.vtxcov_diag ||
-        cs_mode != CostSplit::Mode::Count || Debug::Tracing() || Debug::Get().op_log ||
-        Debug::Get().no_state_elide || VideoCommon::NvnDrawProbe::Active() ||
-        Common::DiagRequest::TextureBudget().Active()) {
-        return 0;
-    }
-    const auto draw_record = [](const VC::RecordHeader* header) -> const VC::DrawIndexedPayload* {
-        if (!header || header->flags || VC::RecordOp(header) != VC::Op::DrawIndexed ||
-            VC::RecordPayloadSize(header) != sizeof(VC::DrawIndexedPayload)) {
-            return nullptr;
-        }
-        const auto* draw = VC::RecordPayload<VC::DrawIndexedPayload>(header);
-        return draw->indirect && !draw->count_address ? draw : nullptr;
-    };
-    VC::RecordReader reader{records.data(), records.size()};
-    const auto* first = draw_record(reader.Next());
-    if (!first || NeedsGeneratedIndices(first->mode) || first->mode >= 14 || !first->index_address ||
-        (first->index_type == 0 && !impl.device.IsExtIndexTypeUint8Supported()) ||
-        first->index_type > 2 || first->indirect % 4 != 0) {
-        return 0;
-    }
-    const size_t first_end = static_cast<size_t>(reader.Cursor() - records.data());
-    size_t end = first_end;
-    const u32 capacity = std::min({MaterialDrawCapacity, impl.device.GetLimits().maxDrawIndirectCount,
-                                  (max_records + 1) / 2});
-    std::array<BufferBinding, MaterialDrawCapacity> materials{};
-    u32 slot = ~u32{0};
-    u32 count = 1;
-    u32 stride = 0;
-    for (; count < capacity; ++count) {
-        const auto* header = reader.Next();
-        if (!header || header->flags || VC::RecordOp(header) != VC::Op::BindUniformBuffers ||
-            VC::RecordPayloadSize(header) != sizeof(VC::BindBuffersPayload) + sizeof(VC::BufferRange)) {
-            break;
-        }
-        const auto* bind = VC::RecordPayload<VC::BindBuffersPayload>(header);
-        if (bind->stage != VERTEX_STAGE || bind->count != 1 ||
-            bind->first >= stages[VERTEX_STAGE].uniform.size() ||
-            (slot != ~u32{0} && slot != bind->first)) {
-            break;
-        }
-        const auto* draw = draw_record(reader.Next());
-        if (!draw || draw->mode != first->mode || draw->index_address != first->index_address ||
-            draw->index_type != first->index_type || draw->count != first->count ||
-            draw->indirect <= first->indirect) {
-            break;
-        }
-        const u64 distance = draw->indirect - first->indirect;
-        if (count == 1) {
-            if (distance < ELEMENTS_COMMAND_SIZE || distance % 4 != 0 ||
-                distance > std::numeric_limits<u32>::max()) {
-                break;
-            }
-            stride = static_cast<u32>(distance);
-        } else if (distance != u64{stride} * count) {
-            break;
-        }
-        const auto* range = VC::TrailingArray<VC::BufferRange>(bind);
-        slot = bind->first;
-        materials[count] = {range->address, range->size};
-        end = static_cast<size_t>(reader.Cursor() - records.data());
-    }
-    if (count < 2) {
-        return 0;
-    }
-    materials[0] = stages[VERTEX_STAGE].uniform[slot];
-    if (std::ranges::all_of(std::span{materials}.first(count), [&](const BufferBinding& material) {
-            return material.address == materials[0].address && material.size == materials[0].size;
-        })) {
-        return 0;
-    }
-    std::array<const Pool*, MaterialDrawCapacity + 2> validated_pools{};
-    u32 validated_count = 0;
-    const auto backed = [&](const Pool* pool, u64 address, u64 offset) {
-        if (!pool || address < pool->address || address - pool->address != offset) {
-            return false;
-        }
-        const auto validated = std::span{validated_pools}.first(validated_count);
-        if (std::ranges::find(validated, pool) != validated.end()) {
-            return true;
-        }
-        if (pool->pending.load(std::memory_order_acquire) || pool->upload_pending ||
-            !pool->split_runs.empty() || !pool->Handle() || MaterialTouchesTarget(*pool)) {
-            return false;
-        }
-        validated_pools[validated_count++] = pool;
-        return true;
-    };
-    Pool* args = nullptr;
-    Pool* indices = nullptr;
-    u64 args_offset = 0;
-    u64 index_offset = 0;
-    const u64 args_size = u64{stride} * (count - 1) + ELEMENTS_COMMAND_SIZE;
-    if (!impl.ResolveBuffer(first->indirect, args_size, args, args_offset) ||
-        !backed(args, first->indirect, args_offset) || args->backing != Pool::Backing::DeviceLocal ||
-        !impl.ResolveBuffer(first->index_address, 1, indices, index_offset) ||
-        !backed(indices, first->index_address, index_offset) ||
-        indices->backing != Pool::Backing::DeviceLocal || args_offset % 4 != 0 ||
-        index_offset % (u64{1} << first->index_type) != 0) {
-        return 0;
-    }
-    const u64 index_bytes = indices->size - index_offset;
-    const IndexRange index{first->index_address,
-                           first->count ? (std::min<u64>)(index_bytes, first->count) : index_bytes,
-                           first->index_type, true};
-
-    std::array<Pool*, MaterialDrawCapacity> pools{};
-    std::array<size_t, MaterialDrawCapacity> snapshots{};
-    std::array<VkDescriptorBufferInfo, MaterialDrawCapacity> descriptors{};
-    const u64 alignment = (std::max<u64>)(256, impl.device.GetUniformBufferAlignment());
-    for (u32 i = 0; i < count; ++i) {
-        const auto& [address, size] = materials[i];
-        u64 offset = 0;
-        if (!address || !size || address % alignment || size > 65536 ||
-            size > impl.device.GetMaxUniformBufferRange() ||
-            !impl.ResolveBuffer(address, size, pools[i], offset) || !backed(pools[i], address, offset) ||
-            offset % alignment) {
-            return 0;
-        }
-        snapshots[i] = usnap.Find(address, size);
-        if (snapshots[i] == UniformSnapshotView::npos &&
-            pools[i]->backing != Pool::Backing::DeviceLocal) {
-            return 0;
-        }
-        descriptors[i] = {pools[i]->Handle(), offset, size};
-    }
-    bool awaiting_async = false;
-    auto stock = ResolvePipeline(first->mode, 0, awaiting_async);
-    if (!stock) {
-        return 0;
-    }
-    auto variant = resources.Cache().FindMaterialPipeline(stock, slot);
-    if (!variant) {
-        return 0;
-    }
-    const u64 seq = host->HostFlight().seq;
-    impl.NoteUse(*args, seq);
-    impl.NoteUse(*indices, seq);
-    PreparedDraw prepared;
-    HostIndex host_index;
-    MaterialDraw material{
-        .stock = std::move(stock),
-        .variant = std::move(variant),
-        .bindings = std::span{materials}.first(count),
-        .snapshots = std::span{snapshots}.first(count),
-        .pools = std::span{pools}.first(count),
-        .descriptors = descriptors,
-        .slot = slot,
-    };
-    SetPassResourceRun(false);
-    if (!PrepareDraw(DrawKind::MaterialIndirect, first->mode, 0, &index, prepared, host_index,
-                     &material)) {
-        return first_end;
-    }
-    const auto vkcmd = host->HostCmd();
-    if (prepared.pipeline != material.variant.get()) {
-        vkcmd.DrawIndexedIndirect(args->Handle(), args_offset, 1, stride);
-        ++impl.stats.indirect_draws;
-        return first_end;
-    }
-    vkcmd.DrawIndexedIndirect(args->Handle(), args_offset, count, stride);
-    stages[VERTEX_STAGE].uniform[slot] = materials[count - 1];
-    impl.stats.indirect_draws += count;
-    counters.draws += count - 1;
-    ++counters.material_multi_draw_calls;
-    counters.material_multi_draw_draws += count;
-    additional = (count - 1) * 2;
-    return end;
-}
-
-bool DrawContext::PrepareMaterialDescriptors(MaterialDraw& material, std::span<const BufferRef> vertex,
-                                              u32 used_streams, bool& images_materialized) {
-    const auto& stock = material.stock->descriptors;
-    const auto binding = std::ranges::find_if(stock.bindings, [&](const auto& entry) {
-        return entry.stage == VC::ShaderStage::Vertex && entry.role == VC::DescriptorRole::UniformBuffer &&
-               entry.slot == material.slot && entry.count == 1;
-    });
-    if (binding == stock.bindings.end()) {
-        return false;
-    }
-    const u64 seq = host->HostFlight().seq;
-    if (!pass_open || draw_plan.raw_global || draw_plan.shadow_candidates || draw_plan.image_writes ||
-        !draw_plan.feedback.empty() || !draw_plan.uniform_copies.empty() ||
-        draw_plan.bindings.size() != scratch_images.size() ||
-        std::ranges::any_of(draw_plan.ranges, [&](const auto& use) {
-            return use.write || use.redirected || use.pool->backing == Pool::Backing::Mirror ||
-                   MaterialTouchesTarget(*use.pool);
-        }) || std::ranges::any_of(draw_plan.bindings, [&](const auto& item) {
-            return item.scratch || item.texture->storage != draw_plan.images[item.image_use].owner;
-        }) || std::ranges::any_of(draw_plan.images, [&](const auto& use) {
-            const auto& storage = *use.owner;
-            return !use.sample_only || use.skip || use.needs_contents || use.needs_upgrade_storage ||
-                   use.needs_upgrade_formats || storage.current_layout != use.layout ||
-                   storage.pending_unrestricted_formats || !impl.StorageReadReady(storage, seq);
-        })) {
-        return false;
-    }
-    for (u32 stream = 0; stream < vertex.size(); ++stream) {
-        if ((used_streams & (1u << stream)) == 0) {
-            continue;
-        }
-        const auto& ref = vertex[stream];
-        if (!IsDirectPassBuffer(ref, vertex_buffers[stream].address) ||
-            ref.pool->backing != Pool::Backing::DeviceLocal || ref.buffer != ref.pool->Handle() ||
-            ref.offset != ref.pool_offset) {
-            return false;
-        }
-    }
-    if (!draw_plan.images.empty()) {
-        const u64 unavailable = counters.descriptors_unsupported.load(std::memory_order_relaxed);
-        FinishImages(draw_plan);
-        images_materialized = true;
-        if (counters.descriptors_unsupported.load(std::memory_order_relaxed) != unavailable ||
-            std::ranges::any_of(draw_plan.bindings, [&](const auto& item) {
-                return !scratch_images[item.index].imageView;
-            })) {
-            return false;
-        }
-    }
-    const auto write = std::ranges::find(scratch_writes, binding->binding, &VkWriteDescriptorSet::dstBinding);
-    if (write == scratch_writes.end() || !write->pBufferInfo || write->descriptorCount != 1 ||
-        write->pBufferInfo->range != material.bindings[0].size) {
-        return false;
-    }
-    auto& descriptors = material.descriptors;
-    descriptors[0] = *write->pBufferInfo;
-    u32 snapshot_binds = 0;
-    const size_t count = material.bindings.size();
-    for (u32 i = 1; i < count; ++i) {
-        if (material.snapshots[i] != UniformSnapshotView::npos) {
-            const auto& [address, size] = material.bindings[i];
-            const auto upload = SnapshotUniform(material.snapshots[i], address, size);
-            if (!upload) {
-                counters.uniform_snapshot_binds -= snapshot_binds;
-                return false;
-            }
-            descriptors[i] = *upload;
-            ++snapshot_binds;
-        }
-    }
-    std::fill(descriptors.begin() + count, descriptors.end(), descriptors[count - 1]);
-    if (!material.variant->push_descriptors) {
-        material.set = AllocateSet(material.variant->set_layout);
-        if (!material.set) {
-            counters.uniform_snapshot_binds -= snapshot_binds;
-            return false;
-        }
-    }
-    for (u32 i = 1; i < count; ++i) {
-        impl.NoteUse(*material.pools[i], seq);
-    }
-    material.write_index = static_cast<size_t>(write - scratch_writes.begin());
-    host->HostFlight().keepalive.push_back(material.variant);
-    return true;
-}
-
-void DrawContext::BindMaterialDescriptors(const MaterialDraw& material) {
-    const auto vkcmd = host->HostCmd();
-    const VkPipelineLayout layout = material.variant->layout;
-    auto& write = scratch_writes[material.write_index];
-    const auto* original_info = write.pBufferInfo;
-    write.pBufferInfo = material.descriptors.data();
-    write.descriptorCount = MaterialDrawCapacity;
-    if (!material.set) {
-        vkcmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, scratch_writes);
-    } else {
-        for (auto& update : scratch_writes) {
-            update.dstSet = material.set;
-        }
-        impl.dld.vkUpdateDescriptorSets(impl.logical, static_cast<u32>(scratch_writes.size()),
-                                        scratch_writes.data(), 0, nullptr);
-        vkcmd.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0,
-                                 std::span{&material.set, 1}, {});
-    }
-    write.pBufferInfo = original_info;
-    write.descriptorCount = 1;
 }
 
 void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
@@ -744,8 +436,7 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
     mesh_indirect_dimensions = p.dims;
     PreparedDraw prepared;
     HostIndex host_index;
-    const auto kind = counted ? DrawKind::MeshIndirectCount : DrawKind::MeshIndirect;
-    if (PrepareDraw(kind, MESH_DRAW_MODE, 0, nullptr, prepared, host_index)) {
+    if (PrepareDraw(MESH_DRAW_MODE, 0, nullptr, prepared, host_index)) {
         vk::CommandBuffer cmd = host->HostCmd();
         if (counted) {
             cmd.DrawMeshTasksIndirectCountEXT(converted.buffer, converted.offset, count.buffer,

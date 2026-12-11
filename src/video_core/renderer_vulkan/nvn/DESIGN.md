@@ -41,11 +41,6 @@ exposes it through `NvnSink()`. The core never sees the Vulkan types.
 `Sink::Wait(seq)` waits for `completed_seq >= seq`, i.e. for the callback of `seq` to have returned.
 Neither worker takes a guest lock.
 
-An NVN `QueueFinish` can separately observe a submitted End-only list when the older global
-flight is still parked and the preceding submission on this queue is already guest-visible.
-`NvnComplete` waits for the marker's Vulkan timeline before waking that exact queue waiter.
-Its resources and all ordinary sync and writeback callbacks still retire in global sequence order.
-
 ### Lifecycle across boots (`core/hle/nvn/hle_runtime.*`, tests `src/tests/nvn/lifecycle.cpp`)
 
 A GUI boots and stops games in one process, so nothing here may outlive its boot or assume it is the
@@ -127,9 +122,6 @@ its queue's FIFO of `Impl::streams`:
   while a `WaitSync` names a sync nobody has fenced yet (`DependenciesKnown`, `held_back_submissions`
   once per submission; released by the timeout: `parked_timeouts`, logged once per sync). Then
   `Recorder::RecordList(list, start, stop, release)` replays the records from a cursor (list, word).
-  Guest submissions carry an ordered index of external sync waits, built as command lists are
-  expanded. An earlier fence, including one in an expanded callee or earlier submitted list,
-  satisfies a local wait. Manually constructed submissions without the index still scan the stream.
 - **Event model** (`Impl::events`, `video_core/nvn/queue_sync.h`, unit tested without Vulkan): the
   value of every event word as of the replay position, and for each the GPU signals (queue, timeline
   value of the segment holding the signal) it is built from. Event identity is the event's memory
@@ -169,26 +161,19 @@ Invariants:
 
 Shutdown: `~Impl` joins the replay thread first, then `StreamScheduler::Clear()` destroys the
 suspended items there, while every Vulkan object still exists and before the unsubmitted flights are
-released to the completion thread. `Recorder::~Recorder` aborts recording. The terminal flight
-keeps its last accepted timeline point and its owners even when a later piece failed. Only the
-completion thread retires them, after that point or confirmed device-idle/loss. A timeout or a
-recoverable host wait error does not prove retirement. A failed flight drains its sequence but
-does not publish readbacks, counters or diagnostic pixels from a discarded tail.
-
-A rejected Vulkan queue submission stops replay rather than continuing with image layouts and
-events from commands that never ran. This is distinct from device loss: an accepted prefix
-still needs to retire. Upload tails in noncoherent staging buffers and draw arenas are sealed
-at every submission boundary, because the next whole-allocation flush would overlap the
-previous GPU use. Coherent tails can still be reused.
+released to the completion thread. `Recorder::~Recorder` aborts: it ends the open command buffers and
+waits for the pieces that were already submitted (the wait names only submitted segments, so it
+ends).
 
 ### Pass boundary syncs (setting `nvn_sync_diet`)
 
-Per render pass the replay used to put three broad syncs between two consecutive passes: the render pass's external dependency out (`GetRenderPass`), the explicit
+Per render pass the replay used to put three full syncs (`ALL_COMMANDS`, every memory access) between
+two consecutive passes: the render pass's external dependency out (`GetRenderPass`), the explicit
 memory barrier of the next op (`EndPass` -> `HostMarkWritten` -> `FlushPending` / `PrepareImages` in
 `BeginPass`, `Recorder::MemoryBarrier`), and the render pass's external dependency in. The first and
 third add nothing to the middle one: a pipeline barrier recorded after `vkCmdEndRenderPass` has the
-whole pass in its first scope and everything after it in its second. The external dependency
-sides outside the subpass use `ALL_COMMANDS`; the sides inside it use `ALL_GRAPHICS`.
+whole pass in its first scope and everything after it in its second, with the same stage and access
+masks.
 
 With `nvn_sync_diet` (the default; `PipelineCacheOptions::sync_diet`) `RenderPassDependencies` returns only the by-region self-dependency
 (texture/attachment feedback inside a pass), so Vulkan's implicit external dependencies apply
@@ -463,10 +448,7 @@ eighth / a quarter of the RGBA8 memory. Their upload decodes into a reused RGBA8
 the emulated path's `bc_encoder.comp` into the scratch's block buffer and copies the blocks into the
 level (`Recorder::RecordBcUpload`): the GPU decoder fills the scratch from the pool, the CPU path's
 decoded staging is copied into it, a partial CopyBufferToTexture likewise (4x4-aligned regions
-only). For the 8192-wide single-layer 8x8 ASTC base levels seen in streaming, the BC3 path fills
-one reused scratch in whole GOB tile rows and copies each stripe to its corresponding BC rows.
-This caps the RGBA8 scratch for these levels at 64 MiB plus 16 MiB for the BC3 blocks. Tile-backed
-sparse, 3D and multisampled ASTC storages stay RGBA8. A BC stand-in cannot be
+only). Tile-backed sparse, 3D and multisampled ASTC storages stay RGBA8. A BC stand-in cannot be
 cleared, bound as an image, viewed in a non-BC format, or copied to/from another stand-in in regions
 that cut its 4x4 blocks (unsupported, logged); the storage census counts them per format as
 `as BC3 ...`, `as BC7 ...`. `renderer_vulkan.cpp` still pins the setting's override to
@@ -610,7 +592,7 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   their bytes (`VerifySparse`, the CPU may write without flushing). At the next use
   `Recorder::SyncSparse` binds 64 KiB pages (`SparsePagePool`, a budget of 40% of the device-local heaps,
   between 1 and 12 GiB) with `vkQueueBindSparse` for the newly mapped tiles, takes the pages of unmapped
-  tiles back, and uploads only the mapped tiles that are dirty (staging per 32 MiB chunk). A tile
+  tiles back, and uploads only the mapped tiles that are dirty (staging per 64 MiB chunk). A tile
   nobody mapped, or one that found no page, reads as zero (`residencyNonResidentStrict`). Host
   sparse blocks that do not tile the guest's (ASTC with a 5-texel footprint decoded to RGBA8), a
   host mip tail that starts inside the guest's tiled levels, a shared mip tail, or a failing
@@ -620,19 +602,6 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   bound/unbound/uploaded/verified. `EDEN_NX2_NVN_STORAGE_CENSUS=1` enables a replay-side inventory
   of the storages by kind and the largest ones every 900 presents. The `[nvn] replay stage`
   status line has `commit_MB` (process private bytes) next to the device heap usage.
-
-  Bulk uploads drain the first chunk before gathering more guest bytes and drain the last before
-  returning. Between them replay can fill one staging buffer while the GPU reads the other.
-  Each slot waits for its most recent timeline value before reuse. A second slot is allocated only
-  when needed. Oversized pieces and allocation pressure use one slot. The replay status reports
-  overlapped chunks, slot reuses and time spent waiting for staging, including the first and final
-  drains. The sparse residency fence and page retirement remain synchronous.
-
-  A full 512×512 tile of an ASTC 8×8 texture backed by BC3 stages its original 64 KiB of
-  block-linear data when the compute decoder is available. The shader decodes into the existing
-  BC3 encoder scratch, and the encoder copies the blocks into the same sparse image region.
-  Replay still gathers and hashes the guest snapshot on the CPU. Clipped tiles and mip tails
-  use the CPU path. The replay status counts GPU-decoded tiles and the staging bytes avoided.
 
 ### Storage cache budget
 
@@ -694,10 +663,8 @@ mips; these do not establish that every reported gameplay artifact is fixed.
 
 Every `Storage` (one VkImage per pool, offset and shape) stays in `storage_cache` after its textures
 died, so the game's transient render targets reuse their image. `TrimStorageCache` keeps the
-cache near `ContextOptions::storage_cache_budget_bytes`. Known titles use 45% when the Vulkan
-device budget is at most 6 GiB, or 60% on larger budgets, with a 4 GiB ceiling. Without a reported
-budget the fallback is 6 GiB. A pass runs when the cache is over the budget and has grown by 1/32
-of it since the last pass or 120 presents went by, and drops
+cache under `ContextOptions::storage_cache_budget_bytes` (6 GiB): a pass runs when the cache is over
+the budget and has grown by 1/32 of it since the last pass or 30 presents went by, and drops
 storages only the cache holds, oldest first, until the cache is at 90% of the budget. First the
 GPU-written ones that a later GPU write replaced (`StorageSuperseded`: the later-written storages
 of the pool, which took the bytes over at their own use, cover every byte of its span; a storage
@@ -707,25 +674,19 @@ the same pool bytes in ever other shapes (a changing resolution, a frame graph) 
 one image per shape until the pool is finalized (`EvictPoolStorages`).
 
 Two more rules (`EDEN_NX2_NVN_TRIM_LEGACY=1` turns them and the passes at presents off). A pass
-also runs every 120 presents, cache over the budget or not: textures die and storages age without
+also runs every 30 presents, cache over the budget or not: textures die and storages age without
 a new image being made. **Age**: an idle render target (colour or depth attachment usage) unused
 for `EDEN_NX2_NVN_TRIM_AGE_PRESENTS` presents (300, 0 off; `Storage::last_used_present`) is
 dropped under the budget too when it costs nothing to rebuild: it holds guest bytes or nothing
 (the next texture over them uploads them again), or it is GPU-written and superseded. **Device
-budget**: the soft trim starts at 85% of the Vulkan memory budget after a limited credit for
-unused space in NVN's allocator on the main device-local heap. The credit is capped at 1/16 of
-the budget because the free space may be fragmented or tied to another memory type. A new
-over-budget allocator fallback disables credit for 120 presents. Hard pressure uses physical
-occupation with no credit. Soft trim drops the same kinds as over the storage cap by the excess
-and 1/32 of the device budget, sparing recently used storages when the cache is below its own
-target. GPU-written storages that are not superseded stay in every case:
+budget**: when the device's usage plus the allocator's empty block space is over the
+VK_EXT_memory_budget budget (the heartbeat's `device(usage/budget/slack)_MB`), the pass drops the
+same kinds as over the cache budget (superseded, then guest bytes, oldest first) by the excess and
+1/32 of the device budget, sparing storages used in the last 4 presents (the transient targets a
+game re-creates every frame). GPU-written storages that are not superseded stay in every case:
 the replay never writes GPU texels to guest memory, so nothing could rebuild them, and a texture
 re-created over the same bytes in the same shape gets them back. `EDEN_NX2_NVN_STORAGE_BUDGET_MIB`
 replaces the 6144 MiB budget.
-
-The replay heartbeat reports storage scans, device-pressure passes, demotions and restores.
-A demotion leaves the Storage object alive and releases its image. A restore counts when
-that same object acquires an image again. Fully evicted records can also be created again.
 
 `mem(... storage_cache(MB/superseded/aged/pressure_evicted)=` in the `[nvn] replay` status line
 and the `[nvn] storage census` lines show it: the second has the idle GPU-written images and how
@@ -815,29 +776,33 @@ has one writer) and `EmuWindow::OnFrameDisplayed()`.
 
 The picture is the part of the texture the window's crop shows (`nvnWindowSetCrop`, kept by
 `Recorder::WindowSetCrop` and carried in `PresentRequest::crop`; zero size = the whole texture;
-`CropRectOf` clips it). A title can change its visible crop independently of the texture it presents.
-The blit, the window filter's normalized coordinates, the aspect fit
+`CropRectOf` clips it): Mario Kart World renders a dynamic-resolution part of its 3840x2160 present
+texture and sets the crop to it. The blit, the passes (`PresentImage::crop`, normalised), the aspect fit
 and the captures/screenshots all use that part. It goes into the window layout's screen rectangle
 (`PresentTarget::ScreenLayout()`, i.e. the
 Aspect Ratio setting, as on the emulated GPU; `PresentRectOf` falls back to fitting the picture's own
 aspect when the layout is not the frame's) and the rest of the frame is the background colour. Two
 ways to draw it:
-- **Blit**: nearest or bilinear `vkCmdBlitImage` of level 0 / layer 0
-  (`UNDEFINED -> TRANSFER_DST -> GENERAL`). Also the fallback when the requested filter cannot
-  run, when the native-size ScaleForce bypass preserves the source, or when aligned Area sampling
-  has 1:1 or 2:1 ratios on both axes. The Area bypass requires linear blit support and the image's
-  format to match the view format that the shader would sample.
-- **Window filter**: `RecordWindowFilter` uses `MakeWindowAdaptPass` and records its supported
-  spatial filter directly into the replay command buffer. ScaleForce uses area sampling for
-  minification up to 2× along both axes and for aligned reductions with 1:1, 2:1 or 4:1 ratios
-  on each axis. The general area pass derives its source pixel footprint from the interpolated
-  crop coordinates and clamps it to the crop edges. The aligned pass samples the chosen format
-  view once unless an axis is 4:1. It divides a 4:1 axis into two linear pairs, for at most
-  four bilinear samples. FSR, FSR3 spatial, and SGSR variants
-  have an additional upscale pass. The device must support sampling the selected 2D source
-  format with linear filtering, and the frame must have a framebuffer. The flight retains
-  recorded resources through GPU retirement. FXAA/SMAA and the post-processing chain are not
-  applied here.
+- **Blit** (Window Adapting Filter Nearest or Bilinear, no anti-aliasing, no post-processing):
+  `vkCmdBlitImage` of level 0 / layer 0 (`UNDEFINED -> TRANSFER_DST -> GENERAL`), nearest or linear.
+- **Presentation passes** (every other filter, FXAA / SMAA, the ReShade chain; `PresentNeedsPasses`):
+  the emulated GPU's own passes, not a copy of them. `PresentChain` (`nvn_present_chain.{h,cpp}`) owns a
+  `BlitScreen` built over a `PassRecorder` (`present/pass_recorder.h`) in Replay mode, and
+  `BlitScreen::DrawImageToFrame` runs `Layer` (anti-aliasing, post-processing, FSR / SGSR / FSR3
+  scaling) and `WindowAdaptPass` on a host image instead of a guest framebuffer. The texture is
+  copied raw (UNORM view of sRGB bytes) into the scratch image, which the passes sample in GENERAL.
+  The frames' framebuffers use `CreateWrappedRenderPass(format, UNDEFINED)`, the window adapting
+  pass's render pass, so they are compatible. Host images are not scaled by the resolution setting.
+
+`PassRecorder` is the passes' "where do my commands go": the legacy scheduler (deferred, `Finish()`
+submits and waits) or the replay's open command buffer (`Bind`/`Unbind` around every present; `Record`
+runs at once; `CurrentTick()` is the flight's sequence number; `KeepAlive` puts objects into the
+flight's keepalive). Resource rotation (`Layer`'s per-image resource ticks) waits through
+`Context::Impl::WaitFlight`, which waits for that one flight's timeline value. A present is replayed
+whole (it is a stream item that never suspends), so every present flight a pass recorded into was
+submitted before the next present was recorded and the wait never waits for the replay thread; a
+flight of a submission that is held back or suspended is not submitted and is skipped (logged).
+`Finish()` (pass rebuilds only, never per frame) waits for every submitted flight but the open one.
 
 **Resolution setting** (`nvn_rescale.{h,cpp}`, tests `src/tests/nvn/rescale.cpp`). The render targets the
 game draws into are drawn at the scaled size on the host; nothing the game can observe changes (texture
@@ -907,13 +872,13 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
 `RendererVulkan::Composite`, so `RecordPresent` serves the pending request itself
 (`Context::SetScreenshotRequests(renderer_settings)`). Both paths ask `RendererSettings::ClaimScreenshot()`
 first, so exactly one serves a request. Screenshots and the `EDEN_NX2_FRAME_CAPTURE` / `frame [N]`
-captures normally read the cropped guest picture. `RecordPictureReadback` clears an image of the
-requested size (captures: the nx2:vi2 path's
+captures are the guest's picture as the emulated path's `RendererVulkan::RenderScreenshot` renders it
+(the guest layer through the scaling filter, stretched into `layout.screen`, black elsewhere), not the
+frame: `RecordPictureReadback` clears an image of the requested size (captures: the nx2:vi2 path's
 `Layout::DefaultFrameLayout(1280, 720)`) and the frame's format, blits the present blit's source into
-`ScreenRect(layout.screen)` with nearest or bilinear sampling, and copies it to a host buffer.
-`EDEN_NX2_NVN_CAPTURE_PRESENT=1` instead reads the filtered host frame and logs the guest and
-host rectangles. A screenshot request at another size adds a nearest-neighbour resize in this
-diagnostic mode. The request is claimed
+`ScreenRect(layout.screen)` with the present's filter, and copies it to a host buffer. The frame is
+not read: it has the window's size (a second resample), and DLAA, DLSS 5 neural rendering and the
+final FSR change it, none of which the emulated path's screenshots contain. The request is claimed
 once the image and host buffer exist (a request replaced meanwhile by one of another size is given
 back); the completion thread hands the bytes to a worker that converts them (`ConvertPicture`: BGRA,
 opaque, an HDR R16G16B16A16_SFLOAT picture tone mapped with `Common::Hdr::ToneMapToSdr`), calls the
@@ -1392,17 +1357,6 @@ allocators keep the pool offset's phase); a range that is not is refused and log
 after the TotK recompilation's write-back merge (vk_memory.c 1464-1640, MIT). Only changed words cross
 PCIe. The pool mirror's completion readbacks also use `WriteBackMerge`.
 
-**Batched merge** (enabled by default, `EDEN_NX2_NVN_BATCH_WRITEBACK=0` opts out): consecutive ranges in the same imported
-destination can share a compute dispatch. The CPU validates that their complete guest words do
-not overlap, then uploads 4 KiB tile addresses for result, snapshot and guest to the flight's
-draw arena. Exact-mode workgroups compare multiple words per lane; guarded-line workgroups keep
-the existing page guard and never store outside a complete guarded unit. The draw host keeps
-the original read/write ordering, resource ownership and end-of-segment host barrier. Small,
-unaligned, oversized, diagnostic-counter, unsupported and allocation-failed batches fall back to
-the existing shader. The host pipelines are created at context startup when batching is enabled.
-The `write-back batch dispatches` and `write-back batched ranges` counters show whether a run used it.
-
-
 ## Pool mirrors (`nvn_pool_mirror.{h,cpp}`, `nvn_draw_shadow.cpp`, tests `pool_mirror.cpp`, `compute_vulkan.cpp` "NVN pool mirror")
 
 `EDEN_NX2_NVN_POOL_MIRROR=0|1|2` (default 0; `ContextOptions::pool_mirror` overrides it): an imported pool
@@ -1759,10 +1713,6 @@ wrong objects. After MacNativeGames' TotK layer (MIT; `CREDITS.md`):
   whole-pool merge at the end of the command buffer (noted only then, after the binds of that command
   buffer) or reach unmirrored pools without any note. Round 1 copied such ranges and bound stale
   GPU results (OoT build 6: the whole scene blown out white).
-- **Submit scanning**: identical address/size bindings can be dropped before sorting; a hash
-  collision never drops a binding. The tracked page test reuses the checked prefix of overlapping
-  sorted ranges after all page peeks. `EDEN_NX2_NVN_COMPACT_UBO_CAPTURE=0` restores the older scan.
-  Submit-time copies, GPU history and replay layering are unchanged.
 - **GPU write history** (`UniformSnapshotShared`, process-wide, page intervals, sticky until the pool is
   finalized): every write the replay notes (`NoteWrite`; not inline updates, not mirror write-backs,
   which repeat stores noted at their draw) and, in the strict mode, every guest range of the raw table
@@ -1877,19 +1827,6 @@ queue's local pipeline and memo before its next draw, including its binding-stat
 The diagnostic memory summary and log expose the refresh count. `ContextOptions` can shorten
 the interval for headless tests; the UI mode uses 60 seconds. Disk files remain untouched in
 this mode. The game-list Vulkan cache removal includes the emulated and NVN cache file names.
-
-With the opt-in translation reuse experiment, whole graphics pipelines (without GPL) reuse an already translated **complete set** of stages
-on a miss for a new pipeline key. The key includes all stage hashes, shader-visible fixed state
-and live translation switches; every recorded texture query must match. The set retains the
-coordinated inter-stage interface, binding numbering, descriptors and SPIR-V. Vulkan still
-creates a separate complete pipeline for a distinct fixed-state key. One worker translates a
-given key at a time; eviction never destroys a set still used by another worker. Only the
-whole-pipeline translation cache has a bounded FIFO (128 sets, at most 16 MiB of charged retained
-payload, whichever is smaller). Shader refresh also clears it. Shader-log sessions bypass the
-whole-pipeline cache so they still capture each translation. Set
-`EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=0` to disable the renderer's default translation cache. The
-`[nvn] whole-pipeline translations:` log counts runtime reuse and FIFO evictions. This cache does
-not change disk record layout or eliminate the need to create new pipelines from unseen states.
 
 Files: `nvn_pipeline_cache.cpp` (lookups, translation: lower -> `NvnEnvironment` + `TranslateNvnStage`
 -> `ConvertLegacyToGeneric` + `EmitSPIRV`), `nvn_pipeline_vk.cpp` (render passes, descriptor and
@@ -2021,14 +1958,6 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   `[nvn] pipeline compile time: ...` totals and `[nvn] pipeline cache async workers: ...` (thread
   count, peak jobs queued or running, first job queued to last done) with the counts. The async
   worker count is `clamp(hardware threads / 4, 2, 6)`; `EDEN_NX2_NVN_ASYNC_WORKERS=<n>` forces it.
-- **Observed recipe continuation.** The loader finishes normal recipes and the initial observed
-  pass before continuing from the same validated title/build snapshot. It inspects up to 1,024
-  further records, with a 40-second preparation budget and a four-minute admission window. The
-  loader works on one recipe at a time and leaves 150 ms after an attempt. It yields to live or
-  queued compiles, a backed-up replay queue, or device memory pressure. Demand that arrives
-  during translation can defer driver creation and leave that record at the cursor. An admitted
-  driver call can finish after the admission window. The foreground cache flush finishes
-  independently, and shader refresh cancels further continuation work before replacing the cache.
 - **Asynchronous compiles** (`PipelineCacheOptions::async_compile`, set from
   `Settings::values.use_asynchronous_shaders` when the cache opens; off = every lookup is
   synchronous exactly as described above). `GetGraphics` / `GetCompute` take an optional
@@ -2080,10 +2009,9 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     machinery).
   - **Preload:** with the option on, a lookup that misses before the loader finished registering the
     cached keys (`loader_queued`), or that finds its key pending (preload or a worker), answers
-    "not ready". A synchronous lookup can execute an already registered native preload recipe on
-    demand. The lookup compares that recipe's texture and image query answers with the live oracle.
-    It shares completion with the worker for that recipe and leaves other variants in the queue.
-    Indexing and in-flight waits count toward `Stats().preload_waits` and `preload_wait_ns`.
+    "not ready" instead of waiting; it never claims a key the preload may still deliver. Synchronous
+    lookups keep waiting (`WaitLoaderQueued` / `WaitPending`) and add the wait to `Stats().preload_waits`
+    / `preload_wait_ns` (`[nvn] pipeline cache: N lookups waited ...`).
   - `Flush()` also waits for the asynchronous jobs. `[nvn] pipeline cache async: N compiles queued, M
     failed, K lookups answered not ready` follows the counts line.
   - Debug: `EDEN_NX2_NVN_CACHE_DIR=<dir>` keeps the cache files in `<dir>` instead of the profile's
@@ -2119,11 +2047,9 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     the same stage hashes and `TranslationState` share one `ShaderSet` (translated stages, their
     `VkShaderModule`s, the layout the shader parts are compiled with) as long as the oracle still
     gives its texture answers; others translate (and are a new set).
-  - **Parts** (`GraphicsPipelineLibraryCache`, shared with the legacy renderer): vertex input and
-    fragment output parts are keyed by their state. NVN pre-rasterization and fragment shader
-    parts are keyed by exact shader-module handles, pipeline-layout handle, render pass, and part
-    state. NVN interns byte-identical SPIR-V modules across translation sets and retains their
-    handles and layouts for the lifetime of the library cache. The vertex
+  - **Parts** (`GraphicsPipelineLibraryCache`, shared with the legacy renderer; the owner pointer
+    of a set stands for its layout): vertex input and fragment output parts are keyed by their state,
+    pre-rasterization and fragment shader parts by set + render pass + their state. The vertex
     input part always has vertex input and input assembly state: a mesh pipeline has none, and a
     part cannot know it is one (VUID-VkGraphicsPipelineCreateInfo-pStages-02097), so it gets an
     empty vertex input and a triangle list (`MakeLibraryPartCreateInfo`); the NVIDIA driver 621.01
@@ -2133,10 +2059,7 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     function that fills the static create info of the default path), so the shader parts do not
     depend on them; the replay sets them after binding such a pipeline (`fixed_state_set`, unknown
     after a static pipeline or an unknown predecessor). Missing parts are compiled side by side
-    by the calling thread, with help from idle part workers, then fast-linked without link-time
-    optimization. A saturated helper queue leaves the calling thread to build the parts. Once it
-    has them, queued helpers for that link are canceled and active helpers finish before their
-    borrowed create info is released.
+    (`part_workers`, 3 threads plus the calling thread), then fast-linked (no link-time optimization).
     A shader part is a full shader compile (100 ms to seconds on a cold driver cache), so a "fast
     link" of a new shader set costs that, not the link: with `use_asynchronous_shaders` a draw that
     may be skipped (`MaySkipUnbuiltDraw`) takes the default path's route: the translation, the parts
@@ -2151,27 +2074,22 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     `clamp(hardware threads / 8, 1, 4)`) with its own layout, render pass and dynamic states and
     published in `GraphicsPipeline::optimized_handle`; the replay binds `Handle()` (rebinding when it
     changes), the fast-linked one stays alive with the object.
+  - **Program creation:** `CmdCreateProgram` lowers the program's stages on a background thread
+    (`PrepareProgram`, `programs_prepared`): its first draw starts at translation. The translation
+    itself needs the draw (textures behind the handles, targets, vertex formats), so it cannot move
+    to creation.
   - Disk cache unchanged: shader and pipeline records as on the default path, the boot preload
     compiles them whole, the optimized compiles fill `nvn_pipelines.vkcache`. After the preload,
     `QueueWarmShaderParts` compiles the library parts of the newest cached shader sets (one
     record per set, at most `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers;
-    the loading screen does not wait). Prewarming saves the parts without linking an executable.
-    The sets are made from the cached stages (`FindShaderSetOf`
+    the loading screen does not wait): the sets are made from the cached stages (`FindShaderSetOf`
     dedupes against run-time sets by shader record ids), so the first run-time pipeline of a known
     set finds it (`gpl_translations_reused`) and links without compiling shaders. A failed key is
     remembered (`failed_graphics`) and not built again per draw. Counts:
     `[nvn] pipeline libraries: N fast links (M from parts compiled already), ... optimized compiles
-    swapped in (... over 50 ms, ... background); ... library parts compiled, ... executables
-    linked`; per pipeline `[nvn] pipeline compile: ... graphics
+    swapped in (... over 50 ms, ... background)`; per pipeline `[nvn] pipeline compile: ... graphics
     fast-linked|graphics whole (gpl)` (the "slow pipeline compile" warning is a replay-thread stall
     unless the compile ran on an async worker).
-- **Graphics program registration.** After `CmdCreateProgram`, `PrepareProgram` deduplicates
-  graphics stages by content hash and stage and queues their immutable `ProgramDesc` for one
-  background worker. The queue admits up to 32 stages and 8 MiB of owned program data, with
-  up to 128 analyses and 16 MiB retained before first use. A draw promotes a completed analysis
-  or performs its own immediately. This works with both GPL and whole graphics pipelines.
-  Translation and compilation use the exact draw state and resource types. Periodic shader
-  refresh mode disables registration-time preparation.
 - Provoking vertex: NVN's is the last vertex (the SDK's initial GPU state sets `SET_PROVOKING_VERTEX`
   0x1684 to 1; `nvnCommandBufferSetProvokingVertexMode` writes the mode into it, OoT sdk+0x686300),
   Vulkan's the first. `GraphicsFixedState::provoking_first` (0 = last, so old disk records keep their
@@ -2448,9 +2366,13 @@ dispatch or pass), and without one the console does not order it either. Rules
 an image already in its layout and never moves an image into GENERAL (that would note a GPU write;
 when loading the contents moved the image out of GENERAL it is sampled read-only); uses of one
 image in two layouts merge to GENERAL (`DrawPlan::UseImage`) and every descriptor of the image
-uses the merged layout through its stored plan index (a sampled descriptor of an image also bound for
+names the plan's layout (`DrawPlan::LayoutOf`; a sampled descriptor of an image also bound for
 storage said SHADER_READ_ONLY while the image was in GENERAL). Rows: `image layout transitions`,
 `sampled bindings left in GENERAL`.
+
+Descriptor update templates read type-grouped buffer, image, and texel-view arrays. Replay
+packs these by contiguous region after resolving the final image layouts. Draws using only one
+descriptor type group can pass that array directly.
 
 ## Newgame "cracked tunnel" (M2 blocker) was a key-script timing artifact
 
@@ -2486,14 +2408,6 @@ each cache exact:
   the arena/staging chunks it has not flushed yet. A recorder that fails after an early piece
   waits for the pieces before it lets the flight go (`Recorder::Abort`). Counted in the log line
   `[nvn] early submits: N ...` at shutdown.
-  Mario Kart World may also flush one useful batch per
-  present interval while replay has a backlog. When CPU retirement trails submitted work, replay
-  checks its latest accepted queue timeline at most once per 250 µs. A missing point or failed
-  query does not qualify. The queue timelines stay alive until replay stops.
-  `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=0` disables this path.
-- **Resource retirement.** The replay retire queue caches the earliest sequence. Dispatch does not
-  scan the queue until a release is possible, then it invokes the ready callbacks in their original
-  enqueue order.
 - **Buffer range lookups** (`Impl::ResolveBuffer`): 16 recent results, valid while
   `pool_generation` is unchanged, each limited to the part of its pool in which no other pool
   starts (the address map's answer is the same for every address in it). `EnsureBacking` returns
@@ -2539,10 +2453,6 @@ regression of that tree dominated), so the speed effect is not demonstrated; the
 (1.3-1.6 us in the shadow passes) is still open, see the gpuprof numbers above.
 
 ## Vertex staging (`nvn_vertex_stage.h`, `nvn_vertex_stage_gpu.h`, `DrawContext::StageVertexRanges`, tests `pass_state.cpp`)
-
-Staging begins with the vertex streams the opening shader reads. The lookahead collects later
-bindings when conventional draws and nested lists can use them. A clear or mesh-only pass avoids
-staging inherited vertex buffers unless the lookahead finds a consumer in its span.
 
 Guest geometry lives in imported host memory (`Pool::Backing::Imported`), so every vertex fetch crosses
 PCIe. Measured at DK's Ingot Isle city spot (3.2.0, RTX 5090, `EDEN_NX2_NVN_GPU_PROFILE=1`, run dirs
@@ -2667,47 +2577,3 @@ that EARLIER DRAWS OF THE SAME EPOCH wrote: the hardware gives no order for that
 texture cache is not coherent with ROP writes), and a game that needs it issues a Barrier, which bumps
 the epoch. Counters: `feedback_copy: skipped (...)`, `...overlaps an attached subresource` / `disjoint`
 (EDEN_NX2_NVN_FEEDBACK_LOG=1 logs the first 40 with the sampled view and the attached levels).
-
-### Experimental cold graphics bursts
-
-The native Ampere renderer keeps the upstream layout signature and descriptor update templates.
-`pipeline_layouts_created/reused` counts Vulkan layout creation and exact hits; these are not
-graphics pipeline counts. Layout ownership belongs to each pipeline while it is live.
-
-- MKW uses bounded list-entry preparation for whole Vulkan pipelines and graphics pipeline
-  libraries by default. `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=0` disables it. The scan can cross lists
-  in the same submission and stops at replay-sensitive operations. The
-  scan gets up to 350 µs at a time and 2 ms per submission, both cooperative limits.
-  Array and oracle captures are bounded, and the shared admission cap includes active
-  captures as well as queued jobs. No whole UBO is copied. If dynamic vertex key
-  normalization needs a vertex analysis that is not cached, speculation declines the job
-  instead of running native program preparation on replay. The exact mandatory draw falls
-  back to the live path. Queued but unstarted speculative compilation can be claimed by
-  demand; it does not duplicate a running job.
-- The initial loader gets up to two seconds before publishing a whole-pipeline cache.
-  `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=0` bypasses that wait. A timed-out, incomplete, rejected, or empty
-  cache leaves normal fallback in place.
-- Whole graphics assembly interns exact SPIR-V modules (128 entries and 8 MiB of retained
-  SPIR-V capacity). `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=0` disables this cache.
-- The renderer separately caches whole translated stage sets under exact translation-state and
-  texture-query dependencies. `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=0` disables it. It does not cache
-  driver compilation. The 128-entry / 16 MiB bound applies to retained translation artifacts.
-
-Do not reuse v18 recipe seeds on the native v19 renderer; the
-opaque Vulkan cache has a separate device/driver ABI. Use the isolated trial runner and
-the same driver, scene and applied settings when comparing cold versus warm behavior.
-
-### Immutable command-list submission
-
-The recorder shares eligible large leaf lists (`SubmittedList`) by default.
-`EDEN_NX2_NVN_SHARE_RECORDED_LISTS=0` restores submit-time word copies. The aliasing owner outlives
-guest command-memory overwrite or list eviction. The recorder still retains referenced serials, submits actions, and snapshots
-uniforms in the same order. Lists with calls, deferred reads, or fences/waits stay on expansion;
-undersized and noncanonical lists also take that path.
-
-`EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` disables the default recorder-local word storage pool.
-The final owner of a recorded list may return its cleared word vector to the pool, including
-after replay releases its last alias. On vector growth the recorder takes the smallest match
-within the growth window. Both operations use try-locks and fall back to ordinary allocation or destruction.
-Each cached capacity is between 64 KiB and 12 MiB, and the total idle budget is 16 MiB.
-Recorder teardown releases idle storage. Submitted lists can still outlive the recorder.

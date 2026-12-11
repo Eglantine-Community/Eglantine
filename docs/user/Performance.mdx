@@ -7,11 +7,26 @@ sidebar_label: Performance
 
 Performance depends on the game, graphics driver, CPU, GPU, and settings. Start with the current release and the defaults; experimental switches are not guaranteed improvements.
 
+On the home screen, clicking a game opens its details immediately; double-clicking starts it. Game details and customization panels slide over the game list while opening or closing. In wider windows, an open panel is docked beside the list. Grid cards recenter as the available width changes and animate when the number of columns changes.
+
+Carousel icon size can be set up to 512 pixels in the home screen size slider or customization panel. The displayed card shrinks when there is not enough vertical space.
+
+Refreshing the library rescans configured game directories and content. In grid and tree views, games fade in as they are found; grid cards move into their sorted positions after the scan. The carousel shows a scanning indicator, then fades in the results and returns to the previously centered game when it is still present. Refresh time depends on the number of files and storage speed.
+
+In grid view, the hover and selection highlight fits around the artwork and title, with titles wrapped to fit the card.
+Switching library views briefly fades the previous game area into the updated view. When a search changes the grid results, remaining cards move to their new positions.
+Tree, Grid, and Carousel share the same library, so switching views does not rescan game directories.
+During window or sidebar resizing, photo and carousel banner backgrounds reuse their current image and refresh at the new size once resizing stops.
+
 ## First-run stutter and caches
 
 The emulator and graphics driver compile shaders and pipelines as a game uses them. The first time an effect appears, compilation can cause a pause or uneven frame time. Later visits may be smoother when the persistent shader and pipeline caches are enabled. A game update, emulator update, driver change, or cleared cache can make compilation happen again.
 
-If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. Do not clear caches repeatedly as a routine performance tweak.
+If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. If a replacement cache cannot be saved, Eglantine keeps the previous cache. Do not clear caches repeatedly as a routine performance tweak.
+
+Under **Performance > RAM > Cache**, **JIT code cache size per core** offers **Minimum (128 MiB)**, **Default (512 MiB)**, **RAM Altman (1,024 MiB)**, and **Custom**. Custom accepts 32–1,024 MiB per core. The disabled **JIT code cache budget** field estimates how much RAM the compiled code could use in one emulated process if all six core caches filled. At 1,024 MiB per core, that estimate is 6 GiB per process. RAM is committed as code is compiled.
+
+A larger cache can reduce stalls from recompiling code when the cache fills. On upgrade, configurations without a saved cache size start at **Default (512 MiB)**. The saved value takes effect the next time you start a game. `EDEN_JIT_CODE_CACHE_MB` overrides it for that emulator launch, and the preview reflects the effective size. Hosts with a fixed cache size, including ARM64, omit the control.
 
 ## Resolution, upscaling, and frame generation
 
@@ -25,17 +40,69 @@ For Ocarina of Time, `EDEN_NX2_OOT_AA=0` replaces the game's anti-aliasing pass 
 
 VSync controls synchronization with display refresh and can affect tearing and perceived smoothness. Frame pacing also depends on the game, GPU workload, and queues, so a high average FPS does not guarantee even frame times. Change one setting at a time, test the same scene, and compare frame-time consistency as well as FPS.
 
+Vulkan releases the free presentation frame queue while waiting for the selected frame's fence so
+the presenter can return other frames. NVN replay uses pending-write masks to skip unchanged
+pool mirrors during pass preparation. `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` restores per-owner
+checks for comparison.
+
+NVN texture trimming accounts for a bounded amount of reusable space in its Vulkan allocator
+before trimming for soft memory pressure. A recent allocation failure suspends this allowance.
+Hard pressure continues to use physical memory usage.
+
+On the Vulkan NVN path, a required draw or compute dispatch can immediately prepare its
+matching saved native pipeline recipe. It can also join preparation already in progress for that
+exact variant, including its texture query results. Mario Kart World interleaves cached graphics
+and compute work during startup so both are eligible as soon as the workers begin.
+
+On NVIDIA, Mario Kart World keeps fast-linked graphics pipelines during play to leave driver
+time for required builds. Set `EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional
+whole-pipeline optimization during play.
+
+Vulkan sparse texture residency can keep replay recording while an accepted bind completes on
+the GPU. The next GPU work waits for that bind, and its image and released pages stay alive
+until completion.
+
+With the NVN disk shader cache enabled, Eglantine can record portable observations for a title
+with a known game build ID. It validates and re-translates saved observations against the current
+Vulkan and translation profile. Startup preparation has a time and work limit. Set
+`EDEN_NX2_NVN_PORTABLE_DISCOVERY=read` to reuse saved observations without collecting new ones,
+or set it to `0` to disable observation loading and recording.
+
+## Performance overlay
+
+**View > Show Performance Overlay** (default hotkey `Ctrl+V`) draws the **EGL PERF** panel over the running game. It shows emulation speed, FPS and frame-time statistics, a frame-time graph, host CPU and GPU load, RAM and VRAM use, busy emulator threads, and a limiter verdict.
+
+The **UI** configuration page has a **Performance Overlay** section. Its **Items** list controls which blocks the panel draws and in what order: check an item to show it, clear it to hide it, and drag the row to move it. Each row has a small grip on the left to show it can be dragged, and a highlight line shows where it will land. The available items are frame statistics, the frame-time graph, CPU and GPU names, host resources, CPU and GPU temperatures, host threads with their percentages, and the limiter verdict. The panel header stays at the top.
+
+Temperatures appear where the system reports them. On Linux, the CPU package temperature comes from hwmon or thermal zones, and the GPU temperature from NVIDIA's NVML driver or the AMD GPU's hwmon interface. On Windows, NVIDIA GPU temperatures come from NVML; there is no dependable CPU temperature source outside vendor tools. macOS exposes neither through a supported interface. The panel omits readings that are unavailable.
+
+**Position** selects the corner the panel starts in: top left, top right, bottom left, or bottom right. Dragging the panel moves it elsewhere for that session; choosing another position, or starting the next game, puts it back in the selected corner.
+
+## Shader status overlay
+
+**View > Show Shader Status Overlay** shows the status bar's shader compilation count in the
+bottom-right corner of the game while shaders are building. The badge disappears when compilation
+finishes and works with the status bar hidden. The toggle is off by default and is saved between
+sessions. If the performance overlay occupies the same corner, the shader badge moves above it
+when there is room.
+
+Hover over either overlay to make it nearly transparent and see the game underneath. Moving the
+pointer away restores the overlay's normal appearance.
+
 ## Performance tab and NX2 switches
 
-The **Performance** tab in configuration has **Shaders**, **GPU**, and **RAM** pages. The GPU page presents hardware-specific switches, their status, and explanations; use the detected GPU's recommendations rather than selecting another vendor's options. Changes are saved to `nx2_switches.txt` and take effect after restarting the emulator. The file is in the emulator's user configuration directory. An environment variable with the same name overrides the file for that launch.
+The **Performance** tab in configuration has **Shaders**, **GPU**, and **RAM** pages. The GPU page presents hardware-specific switches, their status, and explanations; use the detected GPU's recommendations rather than selecting another vendor's options. The GPU page saves its switches to `nx2_switches.txt`, and they take effect after restarting the emulator. The **Shaders** and **RAM** pages instead save ordinary settings to the configuration file, like the rest of the configuration. `nx2_switches.txt` is in the emulator's user configuration directory. An environment variable with the same name overrides the file for that launch.
 
 The following NX2 switches are verified in the current source:
 
 | Switch | Meaning and caution |
 | --- | --- |
 | `EDEN_NX2_SPLIT=2` | Default. Splits GPU command processing across threads and is listed in the Performance tab as recommended. `=0` runs on one thread and has been reported to improve stability in some cases, at a performance cost; treat it as a workaround, not a general speed setting. |
+| `EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS=0` | Makes NVN `QueueFinish` wait for the global completion order even when its queue-local marker has completed. This is useful when comparing how a parked submission affects another queue. |
+| `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables reuse of released NVN command recording storage. By default, the recorder can retain up to 16 MiB of idle storage for subsequent recordings. |
+| `EDEN_NX2_NVN_FAST_SVC=0` | Disables the scalar NVN viewport and scissor fast path on x86-64 Dynarmic. The fast path requires multicore wall-clock execution and available recorder capacity. |
 | `EDEN_NX2_FENCE_BATCH=1` | Recommended batching of GPU fence releases to smooth frame times. |
-| `EDEN_NX2_FRAMES_AHEAD=2` | Experimental frame-queue setting; reported to improve frame times in one Ocarina of Time case, not a universal recommendation. |
+| `EDEN_NX2_FRAMES_AHEAD=1` | Experimental frame-queue setting: waits for the previous frame's fence, so the game prepares the next frame while the GPU finishes the current one. `=0` waits for the current frame instead; unset is automatic, waiting for this frame when possible and for the previous one when a suspended channel would otherwise stall. Only the first character of the value is read, so only values starting with `1` (`1`, `10`, and so on) select the frame-ahead behavior; anything else, including `0` and `2`, behaves as `0`. Unset is pinned to `0` for Ocarina of Time and Donkey Kong Bananza, which rewrote data the GPU thread still read when running a frame ahead. With `=1`, when the previous frame is still on the GPU, the present also waits for the current frame. Use it as a per-game test, not a general speed setting. |
 | `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` | Texture-cache memory thresholds in MiB. Raising thresholds may help with eviction under VRAM pressure, but can worsen out-of-memory problems. Adjust cautiously and only when investigating memory pressure. |
 | `EDEN_NX2_TENSOR=1` or `stub` | Experimental emulation of native tensor/matrix-multiply programs. `stub` is cheaper but may affect image output. Leave unset unless testing a game-specific issue. |
 | `EDEN_NX2_DLSS_REPLACEMENT=fsr` | Replaces a game's DLSS path with an FSR-style path; reported as a workaround for some boot crashes, not a general DLSS performance option. |
@@ -43,223 +110,14 @@ The following NX2 switches are verified in the current source:
 | `EDEN_NX2_HOST_IMPORT=1` | Reads eligible native 64 KiB uniform banks directly from guest memory rather than copying. Requires driver support; unsupported drivers fall back to copying. The Performance tab recommends it only for supported NVIDIA configurations. |
 | `EDEN_NX2_BANK_REUPLOAD=0` | Skips the once-per-frame bank re-upload; NVIDIA-specific optional setting. It may improve performance in a measured scene, but can bring back occasional one-frame white flashes. |
 | `EDEN_NX2_BUFFER_DOWNLOADS=0/1` | Forces (`1`) or disables (`0`) copying GPU-written buffer ranges back to guest memory at the next fence. Switch 2 titles skip those copies by default because they cost roughly a fence per compute dispatch; force them on only when a title reads GPU output and you see stale or zeroed results. |
-| `EDEN_NX2_FENCE_WAIT=host` | Makes the host wait for the frame fence. The Performance tab offers this as an AMD option; the reported testing was on Linux RADV and behavior may differ on other drivers. |
+| `EDEN_NX2_FENCE_WAIT=host` | Makes the host wait for the frame fence. **Performance > GPU** offers this as **Wait for the frame fence on the host**, and only on AMD; the reported testing was on Linux RADV and behavior may differ on other drivers. |
 
 :::warning
 Advanced switches can reduce stability, image quality, or performance. Change **one option at a time**, restart, and revert it if the issue worsens. Do not copy an entire switch list from another system: vendor, driver, and game differences matter.
 :::
 
-## VTX-HLE developer experiments
-
-These launch-time environment variables apply to the Vulkan NVN path.
-They are separate from the emulated GPU's preset switches.
-
-| Variable | Effect |
-| --- | --- |
-| `EDEN_NX2_NVN_PREPARE_GRAPHICS_BATCHES=0` | Disables Mario Kart World's default bounded list-entry lookahead for whole Vulkan pipelines and graphics pipeline libraries. |
-| `EDEN_NX2_NVN_PREPARE_GRAPHICS_PROGRAMS=0` | Disables default background analysis of newly registered NVN graphics shader programs. |
-| `EDEN_NX2_NVN_GPL_OPTIMIZE=1` | Restores live background whole-pipeline optimization for Mario Kart World on NVIDIA. This is useful for comparing driver contention and GPU throughput. |
-| `EDEN_NX2_NVN_WAIT_FOR_PIPELINE_RECIPES=0` | Bypasses the automatic startup wait and skips background preparation of observed recipes. With the default enabled, the loader can continue preparing earlier observations after its initial pass. It pauses for live pipeline work, a backed-up replay queue, or device memory pressure. |
-| `EDEN_NX2_NVN_MKW_FLUSH_IDLE_BATCH=0` | Disables Mario Kart World's default ready-batch flush when the GPU has caught up and replay still has guest commands queued. |
-| `EDEN_NX2_NVN_BATCH_WRITEBACK=0` | Disables default batching for eligible GPU write-backs to the same imported pool. Batching requires Vulkan buffer device addresses and push descriptors. |
-| `EDEN_NX2_NVN_COMPACT_UBO_CAPTURE=0` | Restores the original uniform snapshot scan for an A/B. The default filters exact repeated bindings and reuses CPU page checks; it still takes the snapshot at submit time. |
-| `EDEN_NX2_NVN_SHARE_RECORDED_LISTS=0` | Disables default sharing of large immutable leaf command lists. Use the `shared_list_kib` status counter to check eligibility when sharing is active. |
-| `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables the default reuse of released word buffers whose capacity fits the next recording allocation. The recorder caches 64 KiB to 12 MiB per buffer and up to 16 MiB idle. Compare independently of immutable list sharing. |
-| `EDEN_NX2_NVN_TEXTURE_WRITER_INDEX=0` | Disables the default index of GPU-written textures for alias lookups in eligible dense pools. |
-| `EDEN_NX2_NVN_MIRROR_DEMAND_REARM=0` | Restores immediate write tracking for dirty pages in eligible read-only vertex and index mirrors. |
-| `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` | Checks every registered wanted mirror before a pass. By default, write tracking identifies the individual mirrors to check. Mirrors without write tracking are still checked, and replay preserves the order of the selected copies. |
-| `EDEN_NX2_NVN_STORAGE_CENSUS=1` | Logs texture memory and scaled-image allocation counts. The scaled allocation census includes bytes by current image plane, time since use, and eligibility for release. |
-| `EDEN_NX2_NVN_PASS_RESOURCE_REUSE=0` | Disables resource plan reuse for consecutive draws in the same Vulkan render pass. Eligible plans use proven read-only bindings and keep per-draw ordering. |
-| `EDEN_NX2_NVN_MATERIAL_MULTI_DRAW=0` | Disables default batching of eligible indexed indirect draws that change one vertex uniform buffer. The renderer uses the original draw path while the batched pipeline is unavailable. |
-| `EDEN_NX2_NVN_SEALED_LIST_WORK=0` | Disables default background preparation of eligible immutable command lists. Replay and submit use the original path when the prepared result is still pending. |
-| `EDEN_NX2_NVN_FAST_SVC=0` | Disables the default scalar NVN viewport and scissor fast path on x86-64 Dynarmic. It requires multicore wall-clock execution and available recorder capacity. |
-| `EDEN_NX2_NVN_REPLAY_PILOT=<path>` | Writes replay experiment counters and fence timings to a writable CSV path. Use a separate diagnostic run to avoid counting instrumentation overhead in the gameplay A/B. |
-| `EDEN_NX2_NVN_REPLAY_QUEUE_TIMING=1` | Logs replay queue waits, wake latency, backlog and dispatch wall time in roughly one-second windows. |
-| `EDEN_NX2_NVN_FAULT_DIAGNOSTICS=1` | On Vulkan device loss, logs the last NVN submissions, their timeline waits and signals, and recent pipeline keys. Where supported, it includes driver fault information and overlaps between fault addresses and a bounded history of driver-reported address bindings. This works with validation disabled. Overlaps identify candidate objects. A driver may report only internal objects or may report no binding for a faulting instruction address. |
-| `EDEN_NX2_NVN_FAULT_COMPUTE=<hex program>:<uniform slot>:<byte offset>` | With fault diagnostics enabled, logs up to 16 recent dispatches of the selected compute program on device loss. Slots and offsets use decimal. Logs direct group counts or the indirect source range and reports a 32-bit uniform word when replay bound it from a submit snapshot. |
-| `EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE=0` | Disables the renderer's default cache of exact non-GPL graphics translations. |
-| `EDEN_NX2_NVN_REUSE_GRAPHICS_MODULES=0` | Disables default reuse of identical Vulkan graphics shader modules. |
-| `EDEN_NX2_HOST_TIMING_NATIVE_WAIT=1` | On supported Windows systems, use a blocking high-resolution host timer. If creation fails, retain the normal timing path. |
-
-The CPU ASTC decoder packs pairs of LDR endpoint channels while preserving the linear and sRGB
-results. On the Vulkan NVN path, selected 8192-wide single-layer ASTC uploads that use a BC3
-stand-in reuse a smaller scratch image across tile-aligned stripes. Refined BC endpoints are
-prepared only when `EDEN_NX2_NVN_BC_REFINE` enables them.
-
-CPU texture transcodes wait for their own rows instead of draining the shared workers. Packed
-linear texture staging copies the contiguous span and still zero-fills missing bytes.
-
-With the NVN pipeline library enabled, different graphics programs can reuse a shader library
-part when its translated shader, Vulkan layout, render pass, and part state match. The pipeline
-library counters in the log report part compiles, executable links, and links that already had
-every part available. Prewarming prepares the parts without linking an executable.
-When the part workers are busy, a required pipeline builds its missing parts on the draw thread.
-
-On Windows and Linux, the NVN replay can capture and analyze graphics shader bytes on one
-background worker as games register programs. Both the whole-pipeline path and the pipeline
-library path reuse completed analyses. The queue and retained results have size limits, and
-the first draw can do the analysis immediately when its result is unavailable. Translation
-and Vulkan compilation still use the exact draw state. The graphics program log counts prepared
-analyses, first-use reuses, and stages declined by the queue limits.
-
-Mario Kart World can prepare compute pipelines with no texture or image slots as programs are
-registered. The first dispatch uses the prepared pipeline when it is ready and still requires
-the exact pipeline before it runs.
-Mario Kart World on NVIDIA keeps fast-linked pipelines during play by default. Cached recipes can
-still load whole pipelines at startup. Mario Kart World interleaves cached compute and graphics
-builds so early dispatches can use cached pipelines while graphics preload continues. First-use
-builds on a cold cache can still miss a frame.
-
-Set `EDEN_NX2_NVN_REPLAY_RESOURCES=1` for a replay resource breakdown. The log groups preparation
-attempts into groups of 120 guest presents, including counted indirect and mesh-task draws. It
-counts the first failed full-reuse check for each attempt that reaches resource selection. It also
-counts repeated resolved buffer ranges and texture bindings across render passes, and samples
-the CPU phases of draw preparation once per 32 preparation attempts of each kind. Sampled
-phases include pipeline lookup, input stream resolution, render pass begin, outside-pass work,
-dynamic state, descriptor and stream binding, and the diagnostic comparison itself. Repeated
-bindings are an estimate of potential partial reuse. Per-draw
-driver-bank data, argument buffers and the ordering of resource transitions still matter. This
-switch leaves drawing and the existing reuse settings active.
-
-### Portable NVN pipeline preloading
-
-Portable discovery runs automatically for NVN titles with a known title and executable build ID when the disk shader cache is enabled. On a later launch, startup selects up to 128 graphics and compute recipes in observation order for the same executable build and waits up to two seconds for them to become ready. Ordinary preload continues in the background, and draws and dispatches can compile missing recipes as needed. The selection reflects what earlier sessions drew, including menus and gameplay. A manually selected course manifest overrides the learned set.
-
-New observations continue to append to the existing discovery file until they no longer fit its 4,096-record or 64 MiB limit. Such observations go into a separate local overflow file, bounded to 512 records and 12 MiB; later small records may still fit the original. The original discovery file is never rewritten for overflow and remains readable by older versions. When overflow fills, a background writer preserves up to its first 128 observations and rotates older later entries to retain recent ones. Startup reserves part of its recipe selection for the overflow when it contains records; the background pass also checks it first. Two updated instances cannot write the same file simultaneously; an instance that cannot acquire the writer lock reads it without recording there. Older versions do not read the overflow and do not honor the new writer lock for the original file. Archive changes still have to pass the existing title, build, checksum and recipe validation. A damaged overflow tail is repaired to its valid prefix when the writer can replace it. This is a storage policy, not a guarantee that any particular recipe will be ready before use.
-
-A required draw or dispatch can build its exact queued recipe immediately during ordinary preload. It can reuse a recipe already being built when the saved texture and image query answers match the current bindings. This avoids waiting behind other queued recipes, while the Vulkan driver's creation time still applies.
-
-The NVN texture storage cache uses the Vulkan memory budget to choose when to release idle images. Soft cleanup accounts for a bounded amount of space NVN may reuse inside its existing allocation blocks. Hard cleanup still uses physical device memory occupation.
-
-On a graphics queue that supports sparse residency, NVN can overlap eligible texture residency changes with CPU recording. Vulkan orders subsequent uploads and draws after those changes, and NVN retains the pages until the residency work completes.
-
-Set `EDEN_NX2_NVN_TABLE_ONLY_LOOKAHEAD=1` to test extending Mario Kart World's list-entry
-lookahead across recorded clears,
-barriers, draws and direct dispatches using a snapshot of the bound texture and image handle tables.
-After those commands the compiler declines any query that would read a guest uniform buffer.
-This work only uses available compiler worker slots. Draws still check the live binding answers
-and use the normal required compilation path if necessary. A table-only worker publishes its
-query answers before driver creation, so a draw with changed bindings can create its own variant
-while that worker is in the driver.
-
-After the startup preload, the background loader can rebuild additional exact recipes from
-the same observed input file, including after shader translation changes invalidate older
-translated files. This initial background pass follows observation order, so recipes discovered
-near launch get the first opportunities to rebuild. It starts up to 512 rebuilds, checks GPU
-memory pressure, and ends the initial pass after eight seconds. An
-active driver build can finish after that window. It builds one executable at a time, so
-required draws can use ready results or compile their own missing pipeline without waiting
-for a queue of recipes. A draw can join the active build when both its pipeline key and
-texture queries match.
-
-The longer continuation samples more recent observations as well as earlier ones. It yields to
-live demand, replay backlog and GPU memory pressure.
-
-With VTX-HLE active and earlier observations available, a low-priority worker scans supported game shader archives. Automatic archive scans support NUP packages and loose ExeFS/RomFS dumps; other input formats skip the scan and keep the normal discovery and demand-compilation paths. It starts with the `Shader` directory, saves its place across launches, and publishes candidates for later launches after a pass through the archive list. New observations appended during a pass are included in the next pass. Each launch attempts up to eight archive paths, with a 64 MiB input budget and a time check between archives. An archive up to 128 MiB can run on its own. The scan reports skipped paths and errors, and uses the archive parser's existing decompression size limits. On shutdown, cancellation takes effect between reads and parser operations.
-
-A completed candidate file can skip the archive inventory when its record checksums, observation file size and timestamp, and source metadata still match. This applies to NUP packages and loose dumps with a `romfs` directory or image next to `exefs`. The worker checks the full inventory again after an observation or source metadata change, or on the first launch at least 24 hours after the last check. Changes deeper in a loose RomFS and same-size observation rewrites that preserve the timestamp can take until that next inventory check to appear.
-
-Mario Kart World starts with an empty Vulkan driver pipeline cache on NVIDIA to preserve warm-start rendering. The portable discovery and recipe caches work independently of the driver's cache file.
-
-These options use the active Vulkan device on Windows and Linux and require the NVN disk
-shader cache. Use a fresh per-run cache directory for each comparison arm. Keep a separate
-training run for recipe collection and reserve an untouched route or race configuration for
-evaluation.
-
-- Portable discovery retains observed guest programs, render or
-  dispatch state, and resource query results in the title's local cache. Set
-  `EDEN_NX2_NVN_PORTABLE_DISCOVERY=read` to rederive compatible recipes without collecting new
-  observations or `EDEN_NX2_NVN_PORTABLE_DISCOVERY=0` to turn off automatic discovery. Discovery files match
-  the title and main executable build ID. The renderer validates translations and native
-  artifacts for the active configuration. Existing translated recipe files cannot supply the
-  original guest program bytes.
-- Use `eden-cli --build-nvn-archive-candidates <game-path> <title-id-hex> <build-id-hex>
-  <earlier-discovery-file> <new-candidate-file>` to join archive variants with observed pass
-  state from an earlier run. The game path can be a NUP package or a loose `exefs/main` file.
-  Add `--progressive` and use the same output path each time to exercise the launch-sized scan
-  and check its cumulative archive coverage without running the game. Set
-  `EDEN_NX2_NVN_ARCHIVE_CANDIDATES` to the finished output file for a test launch. An explicit
-  candidate path takes precedence over automatic scanning. Compare successfully reconstructed
-  exact recipes with the held-out run to measure coverage.
-- Set `EDEN_NX2_NVN_COURSE_INDEX=1` on a training launch to log the title, game build and active
-  whole-pipeline recipe IDs. Use those IDs to group required and optional graphics and compute
-  records. Set `EDEN_NX2_NVN_COURSE_MANIFEST` to the chosen file before launch. The gate runs
-  during title startup and checks live pipeline publication up to the budget in
-  `EDEN_NX2_NVN_COURSE_MANIFEST_MS` (2,000 ms by default). Missing entries use the regular
-  draw and dispatch paths. Optional work can use available workers while required entries
-  are outstanding. Print a fresh recipe index when the active translation profile changes.
-
-Use the following manifest format. The title ID is 16 hexadecimal digits, the game build ID
-is 64, and each recipe ID is 32. The final header field caps the number of resident manifest
-pipelines. The group names are `common-ui`, `race-start`, `course`, `racer`, `item`, and
-`effect`. Select the course when setting up the launch. The emulator currently has no
-verified in-game course-selection signal.
-
-```text
-NVNCOURSE 1 <title-id> <game-build-id> mario-bros-circuit <resident-limit>
-required race-start graphics <recipe-id>
-required course compute <recipe-id>
-optional effect graphics <recipe-id>
-```
-
-Use fresh per-run directories for native Ampere NVN recipe v19 and any optional driver
-cache; do not rename old v18 files to seed these trials. See the source documentation in
-`tools/nx2/VTX_HLE_CACHE_TRIALS.md`. An uncompiled driver pipeline can still miss a frame
-deadline. These switches do not turn average FPS into a frame pacing guarantee.
-
 ## Safe benchmarking
 
 For a useful comparison, use the same game version, save point, scene, emulator build, driver, resolution, and power mode. Let initial shader compilation finish, then repeat the same route or scene several times. Compare frame times and consistency, not just a brief FPS reading. Record the setting changed and whether the shader/pipeline caches were warm; avoid comparing a cold run against a warm one.
-
-Set `EDEN_NX2_FRAME_STATS=1` to log Switch 2 guest frame times and stall counters. Use a writable CSV path as the value to record each interval. On the Vulkan NVN path, `guest_present_depth` measures time spent enforcing the frames-in-flight limit, and `replay_gpu_wait` measures replay waiting for a submitted segment. Waits may overlap across threads, and `replay_gpu_wait` contributes to `replay_exec`.
-
-For the texture writer index and mirror rearming trials, compare each switch with the stock
-path on the same warmed route with the same cache and present mode. Use frame statistics for
-median, p95 and p99 timing and run the replay pilot CSV separately. The pilot can associate a
-guest wait with its submission sequence. Completion observed on the host includes polling or
-notification delay. GPU timestamps are needed to measure completion on the device itself.
-
-The Vulkan `PresentCadence` log reports `dt_over_50`, the exact count of host-present gaps above 50 ms in each logged window. `python tools/nx2/check_pacing.py cadence eden_log.txt` checks those windows. For developers, `python tools/nx2/run_paced.py <tests-executable> <baseline-pixels> <output-directory>` runs the 50 ms gate on a headless Vulkan render fixture. Generate the reference from a known-good build by setting `HLA64_TEST_IMAGE_OUTPUT` to a file path and running its tests executable with `[nvn-64-render]`. The fixture uses synthetic guest work and checks all rendered pixels against that reference. Add `--texture-streaming` to stream and sample ASTC textures in the same submissions as cold graphics pipelines. The CSV separates time before submission, submission time, and the wait for completion.
-
-Vulkan removes a free presentation frame from the queue before waiting for its GPU fence. The presenter can return other frames while the selected frame waits for its GPU work to finish.
-
-Set `EDEN_VK_PRESENT_TIMING` to a writable CSV path before launch to record individual Vulkan
-host presents. The capture works without the NVN timeline or GPU profiler. Each `present` row
-has a steady-clock timestamp in nanoseconds, an interval since the previous accepted host present,
-and a real or generated frame label. Real frames also report their interval since the previous real
-frame, across any generated frames in between. The sequence and cumulative drop counters expose
-gaps in the recorder, and the cumulative counts include every interval over 50 ms. These timestamps
-measure host present calls accepted by Vulkan. They do not measure monitor scanout.
-
-With both captures enabled, match guest and real Vulkan presents using the NVN submission number
-in `nvn_seq`. Both CSVs use the same monotonic clock for `steady_ns`. A guest row timestamps the
-start of guest frame pacing and reports aggregate scope time since the previous guest sample.
-The host sequence counts accepted Vulkan presents. The NVN submission field is blank for
-generated frames and presents outside the NVN path.
-
-Set `EDEN_NX2_NVN_PIPELINE_TRACE=1` in a separate diagnostic run to log graphics program
-publication, frozen requests, first demand and use, worker starts and pipeline readiness. The Vulkan
-graphics library rows include the start and end of each part creation, wait and final link. They use
-the same steady clock, with nanoseconds in driver rows and microseconds in the NVN timeline rows.
-
-Use the `start` row's clock pair to align other sources. Add the elapsed time since the
-`start` row's `steady_ns` to its `unix_ns`. The writer flushes buffered rows about every
-100 ms. A clean shutdown adds an `end` row with the totals. After an abrupt stop, the last
-unflushed rows may be missing. Give each run its own file path.
-
-When diagnosing NVN replay stalls, `EDEN_NX2_NVN_REPLAY_QUEUE_TIMING=1` adds rows to the
-Vulkan log with the same steady-clock nanoseconds and the replay present counts. `idle_ns`
-counts time waiting for commands with no pending streams. `parked_ns` covers the same
-queue wait while streams have pending work. Both include reacquiring the queue lock after
-waking. `wake_ns` is the sum from the first enqueue into an empty waiting queue to the
-replay thread regaining that queue. It is part of the wait time. `depth_max` is the maximum
-command depth at dequeue, and `remaining_sum` is the sum of the depths after the dequeues.
-`dispatch_ns` includes command dispatch and retirement. `idle_batch_ns` and
-`timeout_pump_ns` cover submit-batch flushes and stream pumps outside dispatch. Reports
-are emitted when replay wakes or handles work. A fully idle window can span more than a second.
-
-Use `python tools/nx2/mkw_throughput.py native <baseline-tests> <candidate-tests> <output-directory>` to compare warm Vulkan replay loads drawn from two measured phases of Mario Kart World. The driving workload uses the recorded order of magnitude for indirect draws, pass changes, and memory traffic. The lighter menu workload serves as a control. The fixture simplifies shaders and substitutes buffer copies for shadow traffic. Its raw timing measures replay capacity for those commands. Given a joined ETW frame CSV, `--trace-frames` applies only the measured replay timing change and preserves the remaining live frame time in a separate estimate. With `--require-60`, the driving phase must average at least 59.5 FPS with zero intervals above 50 ms.
-
-For a combined streaming and replay check, run `python tools/nx2/mkw_mixed_replay.py BASE_TESTS CANDIDATE_TESTS OUTPUT` against builds with the same fixture. It alternates run order, checks sample and pixel digests, and separates scheduled texture bursts from new graphics keys. Its completion intervals are not displayed gameplay frame times.
 
 Stop testing if the GPU driver resets, the emulator repeatedly crashes, or the device overheats. Restore the last known-good setting, update to the latest release and GPU driver, and consult [GPU troubleshooting](./GpuTroubleshooting.mdx) and [Graphics](./Graphics.mdx). When reporting a problem, include your GPU and driver version, emulator build, game, affected setting, steps to reproduce, and logs; see [Troubleshooting](./Troubleshoot.mdx).

@@ -4,8 +4,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
 #include <array>
-#include <chrono>
-#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
@@ -215,7 +213,7 @@ private:
 };
 
 /// One list binding uniform ranges {address, size} to the vertex stage.
-std::vector<SubmittedList> BindList(std::span<const BufferRange> ranges) {
+std::vector<std::vector<u64>> BindList(std::initializer_list<BufferRange> ranges) {
     const u32 count = static_cast<u32>(ranges.size());
     const u32 size = static_cast<u32>(sizeof(RecordHeader) + sizeof(BindBuffersPayload) +
                                       sizeof(BufferRange) * count);
@@ -224,16 +222,10 @@ std::vector<SubmittedList> BindList(std::span<const BufferRange> ranges) {
     std::memcpy(words.data(), &header, sizeof(header));
     const BindBuffersPayload payload{0, 0, count, 0, 0};
     std::memcpy(words.data() + 1, &payload, sizeof(payload));
-    std::memcpy(words.data() + 1 + sizeof(payload) / 8, ranges.data(),
+    std::memcpy(words.data() + 1 + sizeof(payload) / 8, ranges.begin(),
                 sizeof(BufferRange) * count);
     words.back() = u64{8} << 32; // End
-    std::vector<SubmittedList> lists;
-    lists.emplace_back(std::move(words));
-    return lists;
-}
-
-std::vector<SubmittedList> BindList(std::initializer_list<BufferRange> ranges) {
-    return BindList(std::span{ranges.begin(), ranges.size()});
+    return {words};
 }
 
 } // namespace
@@ -342,136 +334,4 @@ TEST_CASE("nvn uniform snapshot: PeekWritten avoids intra-frame re-arm and rearm
     ++cpu.presents;
     cpu.last_rearm_presents = cpu.presents;
     CHECK(capture() == nullptr);
-}
-
-TEST_CASE("NVN uniform snapshot filters sorted bindings against the current GPU history",
-          "[nvn][uniform-snapshot-history]") {
-    constexpr u64 base = 0x10000;
-    constexpr u64 page = 0x1000;
-    const std::vector<UniformSnapshot::Range> bindings{
-        {base, base + 256, 0},
-        {base + page - 256, base + page, 1},
-        {base + page - 256, base + page + 1, 2},
-        {base + page, base + page + 256, 3},
-        {base + 2 * page, base + 3 * page, 4},
-        {base + 3 * page, base + 4 * page, 5},
-        {base + 3 * page + 256, base + 4 * page + 1, 6},
-        {base + 4 * page, base + 5 * page, 7},
-        {base + 5 * page, base + 5 * page + 256, 8},
-        {base + 6 * page, base + 7 * page, 9},
-    };
-    UniformSnapshotShared shared;
-    shared.Reset(UniformSnapshotMode::Strict);
-    const auto kept = [&] {
-        auto filtered = bindings;
-        const u64 excluded = shared.ExcludeGpuWritten(filtered);
-        CHECK(excluded == bindings.size() - filtered.size());
-        std::vector<u64> offsets;
-        for (const auto& range : filtered) {
-            offsets.push_back(range.offset);
-        }
-        return offsets;
-    };
-
-    CHECK(kept().size() == bindings.size());
-    shared.NoteGpuWrite(base + page + 77, base + 2 * page);
-    shared.NoteGpuWrite(base + 4 * page, base + 6 * page);
-    CHECK(kept() == std::vector<u64>{0, 1, 4, 5, 9});
-
-    shared.NoteGpuWrite(base + 3 * page + 1, base + 3 * page + 2);
-    CHECK(kept() == std::vector<u64>{0, 1, 4, 9});
-    shared.Forget(base + 4 * page, base + 5 * page);
-    CHECK(kept() == std::vector<u64>{0, 1, 4, 7, 9});
-}
-
-TEST_CASE("NVN uniform capture compacts repeated exact binds", "[.][nvn-ubo-burst]") {
-    using Clock = std::chrono::steady_clock;
-    constexpr u64 B = TrackingMemory::BASE;
-    constexpr u32 SUBMISSIONS = 5;
-    constexpr u32 DRAWS = 679;
-    constexpr u32 REPEATS = 120;
-    for (u32 workload = 0; workload < 4; ++workload) {
-        INFO("workload " << workload);
-        std::array<std::vector<SubmittedList>, SUBMISSIONS> frames;
-        for (u32 draw = 0; draw < DRAWS; ++draw) {
-            std::array<BufferRange, 12> binds{};
-            for (u32 slot = 0; slot < binds.size(); ++slot) {
-                u64 k = draw * binds.size() + slot;
-                if (workload == 0 || (workload == 1 && slot < 9)) {
-                    k = (draw % 4) * binds.size() + slot;
-                }
-                // Also exercise exact addresses with different sizes and multi-page bindings.
-                const u64 offset = (k * 80 % 0xE0000) + 0x100;
-                const u64 size = workload == 3 ? (draw % 2 == 0 ? 0x3200 : 0x4100)
-                                               : (slot % 2 == 0 ? 0x100 : 0x200);
-                binds[slot] = {B + offset, size};
-            }
-            frames[draw % SUBMISSIONS].push_back(std::move(BindList(binds).front()));
-        }
-        std::array<TrackingMemory, 2> memory;
-        std::array<UniformSnapshotPools, 2> pools{
-            UniformSnapshotPools{{B, UniformSnapshotPool{B + 0x100000}}},
-            UniformSnapshotPools{{B, UniformSnapshotPool{B + 0x100000}}},
-        };
-        std::array<UniformSnapshotCpuPages, 2> cpu;
-        std::array<UniformSnapshotScratch, 2> scratch;
-        UniformSnapshotShared shared;
-        shared.Reset(UniformSnapshotMode::Strict);
-        // Some pages have GPU write history. These and their overlapping bindings must stay live
-        // even after a guest store, regardless of dedup and sorting.
-        for (u32 page = 21; page < 220; page += 13) {
-            shared.NoteGpuWrite(B + page * 4096, B + page * 4096 + 4);
-        }
-        for (size_t arm = 0; arm < memory.size(); ++arm) {
-            memory[arm].use_peek_and_epoch = true;
-            UniformSnapshotTotals ignored;
-            for (const auto& lists : frames) {
-                CHECK_FALSE(CaptureUniformSnapshot(lists, pools[arm], cpu[arm], shared,
-                                                  memory[arm], 0, scratch[arm], ignored, arm != 0));
-            }
-            memory[arm].Fill(B, 0x100000, 0x3d);
-        }
-        for (u32 pair = 0; pair < REPEATS + 4; ++pair) {
-            std::array<Clock::duration, 2> elapsed{};
-            u64 repeated = 0;
-            if (pair % 30 == 0) {
-                for (size_t arm = 0; arm < memory.size(); ++arm) {
-                    ++cpu[arm].presents;
-                    memory[arm].Fill(B, 0x100000, static_cast<u8>(pair + workload));
-                }
-            }
-            for (const auto& lists : frames) {
-                std::array<std::shared_ptr<UniformSnapshot>, 2> captured;
-                for (u32 step = 0; step < 2; ++step) {
-                    const auto arm = (pair + step) & 1u;
-                    UniformSnapshotTotals totals;
-                    const auto start = Clock::now();
-                    captured[arm] = CaptureUniformSnapshot(
-                        lists, pools[arm], cpu[arm], shared, memory[arm], pair, scratch[arm],
-                        totals, arm != 0);
-                    elapsed[arm] += Clock::now() - start;
-                    repeated += totals.repeated;
-                }
-                REQUIRE((captured[0] && captured[1]));
-                REQUIRE(captured[0]->bytes == captured[1]->bytes);
-                REQUIRE(captured[0]->ranges.size() == captured[1]->ranges.size());
-                REQUIRE(captured[0]->completed_seq == captured[1]->completed_seq);
-                for (size_t i = 0; i < captured[0]->ranges.size(); ++i) {
-                    const auto& a = captured[0]->ranges[i];
-                    const auto& b = captured[1]->ranges[i];
-                    REQUIRE((a.begin == b.begin && a.end == b.end && a.offset == b.offset));
-                }
-            }
-            if (workload == 0) {
-                CHECK(repeated > 5000);
-            }
-            if (pair >= 4) {
-                const auto us = [](Clock::duration value) {
-                    return std::chrono::duration<double, std::micro>(value).count();
-                };
-                std::printf("ubo_capture,%u,%u,%llu,%.3f,%.3f\n", workload, pair - 4,
-                            static_cast<unsigned long long>(repeated), us(elapsed[0]), us(elapsed[1]));
-            }
-        }
-    }
 }

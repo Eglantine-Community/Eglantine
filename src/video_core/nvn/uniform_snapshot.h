@@ -26,7 +26,6 @@
 
 #include <atomic>
 #include <map>
-#include <span>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -112,8 +111,6 @@ struct UniformSnapshotScratch {
 /// What the captures did (counters for the log).
 struct UniformSnapshotTotals {
     u64 bindings{};    ///< uniform buffer bindings looked at
-    u64 prepared_lists{}; ///< list binding templates ready when the submit call consumed them
-    u64 repeated{};    ///< exact repeated binds skipped before sorting
     u64 not_cpu{};     ///< left live: a page the CPU did not write recently
     u64 gpu_written{}; ///< left live: a page with GPU write history
     u64 ranges{};      ///< ranges copied after the merge
@@ -138,9 +135,8 @@ void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPa
 /// already resolved) that lie in `pools`, whose pages the CPU wrote recently and the GPU never.
 /// `completed_seq` must be read before the call. Null when nothing was copied.
 [[nodiscard]] std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
-    std::span<const SubmittedList> lists, UniformSnapshotPools& pools,
+    const std::vector<std::vector<u64>>& lists, UniformSnapshotPools& pools,
     UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared, GuestMemory& memory,
-    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals,
-    bool compact = true);
+    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals);
 
 } // namespace VideoCommon::Nvn

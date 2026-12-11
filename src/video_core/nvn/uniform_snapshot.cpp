@@ -9,7 +9,6 @@
 #include <mutex>
 
 #include "video_core/nvn/record.h"
-#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/uniform_snapshot.h"
 
 namespace VideoCommon::Nvn {
@@ -63,47 +62,8 @@ SnapshotRecycler& Recycler() {
 
 /// The uniform ranges the lists bind (usnap_collect). Bindings without an address or a size read
 /// zero and need no copy.
-template <bool Compact>
-void Collect(std::span<const SubmittedList> lists, std::vector<Range>& out,
-             UniformSnapshotTotals& totals) {
-    struct Seen {
-        u64 address;
-        u64 size;
-    };
-    // Only a successful exact match can omit work. On collision keep the binding and
-    // replace the slot; the later merging stage still handles any missed duplicates.
-    std::array<Seen, Compact ? 256 : 0> seen{};
-    u64 repeated = 0;
-    const auto append = [&](Range range, u64 size) {
-        if constexpr (Compact) {
-            const u64 address = range.begin;
-            const u64 key = (address ^ (address >> 17) ^ (size << 5)) * 0x9E3779B97F4A7C15ull;
-            Seen& entry = seen[key >> 56];
-            if (entry.address == address && entry.size == size) {
-                ++repeated;
-                return;
-            }
-            entry = {address, size};
-        }
-        out.push_back(range);
-    };
-    for (const SubmittedList& submitted : lists) {
-        if (const auto& sealed = submitted.SealedWork()) {
-            if (const auto* prepared = sealed->Ready()) {
-                totals.bindings += prepared->uniform_bindings;
-                ++totals.prepared_lists;
-                if constexpr (Compact) {
-                    for (const Range& range : prepared->uniform_ranges) {
-                        append(range, range.end - range.begin);
-                    }
-                } else {
-                    out.insert(out.end(), prepared->uniform_ranges.begin(),
-                               prepared->uniform_ranges.end());
-                }
-                continue;
-            }
-        }
-        const auto& list = submitted.Words();
+void Collect(const std::vector<std::vector<u64>>& lists, std::vector<Range>& out, u64& bindings) {
+    for (const std::vector<u64>& list : lists) {
         RecordReader reader{list.data(), list.size()};
         while (const RecordHeader* header = reader.Next()) {
             if (RecordOp(header) != Op::BindUniformBuffers ||
@@ -115,18 +75,15 @@ void Collect(std::span<const SubmittedList> lists, std::vector<Range>& out,
                 (RecordPayloadSize(header) - sizeof(BindBuffersPayload)) / sizeof(BufferRange));
             const BufferRange* ranges = TrailingArray<BufferRange>(payload);
             const u32 count = (std::min)(payload->count, available);
-            totals.bindings += count;
+            bindings += count;
             for (u32 i = 0; i < count; ++i) {
                 const u64 size = (std::min)(ranges[i].size, UNIFORM_SNAPSHOT_MAX_BINDING);
-                const u64 address = ranges[i].address;
-                if (address == 0 || size == 0) {
-                    continue;
+                if (ranges[i].address != 0 && size != 0) {
+                    out.push_back({ranges[i].address, ranges[i].address + size, 0});
                 }
-                append({address, address + size, 0}, size);
             }
         }
     }
-    totals.repeated += repeated;
 }
 
 /// Sorts by start (rng_sort): LSD radix sort on the 64-bit start, 8 bits per pass, skipping the
@@ -239,7 +196,7 @@ namespace {
 /// tells its CPU writes from its GPU writes there; the GPU history still applies).
 u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
                    UniformSnapshotCpuPages& cpu, GuestMemory& memory,
-                   std::vector<std::pair<u64, u64>>& runs, bool compact) {
+                   std::vector<std::pair<u64, u64>>& runs) {
     if (cpu.last_rearm_presents != cpu.presents) {
         // Callers (such as tests) that bump `cpu.presents` directly get the same once-per-frame
         // collect+rearm as QueuePresentTexture.
@@ -319,42 +276,24 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
     size_t kept = 0;
     u64 last_pool_begin = ~u64{0};
     bool last_tracked = false;
-    u64 first_unchecked = 0;
-    u64 first_stale = ~u64{0};
-    const auto recent_write = [&](u64 page) {
-        const auto it = cpu.written.find(page);
-        return it != cpu.written.end() && it->second.written != 0 &&
-               it->second.written >= recent;
-    };
     for (const Range& range : ranges) {
         if (range.offset != last_pool_begin) {
             last_pool_begin = range.offset;
             last_tracked = pools.find(last_pool_begin)->second.track_id != 0;
         }
         if (last_tracked) {
-            const u64 first = range.begin >> PAGE_BITS;
-            const u64 last = (range.end - 1) >> PAGE_BITS;
-            if (compact) {
-                // Starts are monotone and all tracker peeks finished above. Reuse the checked
-                // prefix on overlapping bindings, including a known stale page at its end.
-                first_unchecked = (std::max)(first_unchecked, first);
-                while (first_unchecked <= last && first_unchecked != first_stale) {
-                    if (!recent_write(first_unchecked)) {
-                        first_stale = first_unchecked;
-                        break;
-                    }
-                    ++first_unchecked;
+            bool written = true;
+            for (u64 page = range.begin >> PAGE_BITS; page <= (range.end - 1) >> PAGE_BITS;
+                 ++page) {
+                const auto it = cpu.written.find(page);
+                if (it == cpu.written.end() || it->second.written == 0 ||
+                    it->second.written < recent) {
+                    written = false;
+                    break;
                 }
-                if (first_unchecked <= last) {
-                    continue;
-                }
-            } else {
-                u64 page = first;
-                for (; page <= last && recent_write(page); ++page) {
-                }
-                if (page <= last) {
-                    continue;
-                }
+            }
+            if (!written) {
+                continue;
             }
         }
         ranges[kept++] = range;
@@ -454,17 +393,15 @@ u64 UniformSnapshotShared::ExcludeGpuWritten(std::vector<UniformSnapshot::Range>
         return 0;
     }
     size_t kept = 0;
-    // Bindings are sorted by begin. Reuse the surrounding history until we reach its next run.
-    auto next = written.begin();
-    u64 previous_end = 0;
     for (const Range& range : ranges) {
         const u64 begin = range.begin & ~(PAGE_SIZE - 1);
         const u64 end = (range.end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-        if (next != written.end() && next->first <= begin) {
-            next = written.upper_bound(begin);
-            previous_end = std::prev(next)->second;
+        const auto it = written.upper_bound(begin);
+        bool hit = it != written.end() && it->first < end;
+        if (!hit && it != written.begin()) {
+            hit = std::prev(it)->second > begin;
         }
-        if (previous_end <= begin && (next == written.end() || next->first >= end)) {
+        if (!hit) {
             ranges[kept++] = range;
         }
     }
@@ -487,23 +424,18 @@ UniformSnapshotShared& SharedUniformSnapshot() {
 // ---- Capture ---------------------------------------------------------------------------------
 
 std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
-    std::span<const SubmittedList> lists, UniformSnapshotPools& pools,
+    const std::vector<std::vector<u64>>& lists, UniformSnapshotPools& pools,
     UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared, GuestMemory& memory,
-    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals,
-    bool compact) {
+    u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals) {
     std::vector<Range>& ranges = scratch.ranges;
     ranges.clear();
-    if (compact) {
-        Collect<true>(lists, ranges, totals);
-    } else {
-        Collect<false>(lists, ranges, totals);
-    }
+    Collect(lists, ranges, totals.bindings);
     if (ranges.empty() || pools.empty()) {
         return nullptr;
     }
     SortRanges(ranges, scratch.sort_tmp);
     AssignPools(ranges, pools);
-    totals.not_cpu += KeepCpuWritten(ranges, pools, cpu, memory, scratch.runs, compact);
+    totals.not_cpu += KeepCpuWritten(ranges, pools, cpu, memory, scratch.runs);
     totals.gpu_written += shared.ExcludeGpuWritten(ranges);
     MergeRanges(ranges);
     if (ranges.empty()) {

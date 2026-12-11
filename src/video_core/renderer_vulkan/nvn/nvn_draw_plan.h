@@ -58,7 +58,6 @@ struct DrawPlan {
     /// in the draw context's scratch_images (a placeholder until then).
     struct ImageBinding {
         u32 index;
-        u32 image_use; ///< index of this descriptor's storage in `images`
         Texture* texture; ///< the view is created from its storage (alive for the draw)
         ViewKey key;
         VkImageViewType dummy_type;
@@ -145,14 +144,12 @@ struct DrawPlan {
         flush_inline = false;
         rescale_words.Clear();
     }
-    /// Returns the stable index of the storage's use in this plan.
-    u32 UseImage(const std::shared_ptr<Storage>& storage, VkImageLayout layout,
-                 bool sample_only = false, bool write = false, bool write_only_image = false,
-                 bool is_storage_img = false, VkFormat view_fmt = VK_FORMAT_UNDEFINED,
-                 bool layout_only = false, bool from_bindless_prime = false) {
+    void UseImage(const std::shared_ptr<Storage>& storage, VkImageLayout layout,
+                  bool sample_only = false, bool write = false, bool write_only_image = false,
+                  bool is_storage_img = false, VkFormat view_fmt = VK_FORMAT_UNDEFINED,
+                  bool layout_only = false, bool from_bindless_prime = false) {
         image_writes |= write;
-        for (u32 index = 0; index < images.size(); ++index) {
-            ImageUse& use = images[index];
+        for (ImageUse& use : images) {
             if (use.owner == storage) {
                 if (use.layout != layout) {
                     use.layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -171,7 +168,7 @@ struct DrawPlan {
                         use.view_format_needs_unrestricted = true;
                     }
                 }
-                return index;
+                return;
             }
         }
         images.push_back({
@@ -185,7 +182,15 @@ struct DrawPlan {
             .layout_only = layout_only,
             .from_bindless_prime = from_bindless_prime,
         });
-        return static_cast<u32>(images.size() - 1);
+    }
+    /// The layout the plan puts `storage` in (`fallback` when the plan does not use it).
+    [[nodiscard]] VkImageLayout LayoutOf(const Storage* storage, VkImageLayout fallback) const {
+        for (const ImageUse& use : images) {
+            if (use.owner.get() == storage) {
+                return use.layout;
+            }
+        }
+        return fallback;
     }
     void UseRange(Pool* pool, u64 offset, u64 size, bool write, u32 info_index = RangeUse::NO_INFO,
                   bool shadowable = false, bool creates_mirror = false) {

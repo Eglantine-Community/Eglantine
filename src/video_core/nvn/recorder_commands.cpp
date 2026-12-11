@@ -4,15 +4,12 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <cstring>
-#include <string_view>
 
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "core/core.h"
 #include "video_core/nvn/recorder_impl.h"
-#include "video_core/nvn/sealed_list_work.h"
 #include "video_core/nvn/timestamp_mode.h"
 
 namespace VideoCommon::Nvn {
@@ -26,7 +23,7 @@ std::vector<u8>& Scratch() {
     return scratch;
 }
 
-// Replay's aliasing shared_ptr keeps this complete object alive across handle replacement.
+// Return the storage only when no recorder list still owns it.
 struct RecyclableList final : List {
     explicit RecyclableList(const std::shared_ptr<RecordedWordPool>& pool_) : pool{pool_} {}
 
@@ -40,22 +37,6 @@ struct RecyclableList final : List {
 };
 
 } // namespace
-
-bool PassResourceReuseEnabled() noexcept {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_PASS_RESOURCE_REUSE");
-        return value == nullptr || std::string_view{value} != "0";
-    }();
-    return enabled;
-}
-
-bool ShareRecordedListsEnabled() noexcept {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_SHARE_RECORDED_LISTS");
-        return value == nullptr || std::string_view{value} != "0";
-    }();
-    return enabled;
-}
 
 std::vector<u64> RecordedWordPool::TryTake(size_t required, size_t limit) {
     if (required > MAX_WORDS || limit < MIN_WORDS) {
@@ -380,52 +361,23 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     const u64* const words = list->words.data();
     RecordReader reader{words, list->words.size()};
     size_t offset = 0;
-    size_t run_start = 0;
-    size_t run_draws = 0;
-    const bool track_draw_runs = list->words.size() >= 256 && PassResourceReuseEnabled();
-    const auto finish_run = [&] {
-        if (run_draws >= 2) {
-            list->draw_runs.push_back({run_start, offset});
-        }
-        run_draws = 0;
-    };
     while (const RecordHeader* header = reader.Next()) {
         const Op op = RecordOp(header);
-        if (track_draw_runs) {
-            if (op == Op::Draw || op == Op::DrawIndexed) {
-                if (run_draws++ == 0) {
-                    run_start = offset;
-                }
-            } else {
-                finish_run();
-            }
-        }
         if (op == Op::CallList) {
-            list->has_calls = true;
             const u64 callee = RecordPayload<CallListPayload>(header)->handle;
             if (callee >= SYNTHETIC_BASE) {
                 list->callees.push_back(callee);
             }
             list->expansion_offsets.push_back(offset);
-        } else if (op == Op::FenceSync || op == Op::WaitSync ||
-                   ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op))) {
+        } else if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
             list->expansion_offsets.push_back(offset);
         }
         offset = static_cast<size_t>(reader.Cursor() - words);
     }
-    finish_run();
     list->record_end = offset;
     std::sort(list->callees.begin(), list->callees.end());
     list->callees.erase(std::unique(list->callees.begin(), list->callees.end()),
                         list->callees.end());
-
-    if (list->expansion_offsets.empty() && list->words.size() == list->record_end + 1 &&
-        list->words.size() >= MIN_SEALED_WORK_WORDS &&
-        list->words.size() <= MAX_SEALED_WORK_WORDS && ShareRecordedListsEnabled() &&
-        SealedListWorkEnabled()) {
-        const std::shared_ptr<const std::vector<u64>> sealed{list, &list->words};
-        list->sealed_work = ScheduleSealedListWork(sealed);
-    }
 
     const u64 handle = cb->begin;
     std::vector<std::pair<u64, u64>> ranges = std::move(cb->pieces);

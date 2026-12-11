@@ -31,7 +31,6 @@
 #pragma once
 
 #include <array>
-#include <chrono>
 #include <atomic>
 #include <cstddef>
 #include <cstring>
@@ -54,10 +53,6 @@
 namespace VideoCore {
 class ShaderNotify;
 class LoadProgressSink;
-}
-
-namespace VideoCommon::Nvn {
-struct ProgramDesc;
 }
 
 namespace Vulkan {
@@ -258,11 +253,6 @@ using TextureInfo = VC::NvnTextureInfo;
 /// Answers "what is behind this handle word right now". Implemented by the replay from its
 /// binding state; consulted while a stage is translated and, for cached pipelines, to check that
 /// a cached variant is still valid for the draw.
-struct TextureQuery;
-
-// A speculative translation reached a live word its bounded snapshot did not capture.
-struct UncapturedTextureQuery {};
-
 class TextureOracle {
 public:
     virtual ~TextureOracle() = default;
@@ -276,11 +266,6 @@ public:
     [[nodiscard]] virtual std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const {
         (void)stage_mask;
         return nullptr;
-    }
-    [[nodiscard]] virtual std::unique_ptr<TextureOracle> FreezeForPrefetch(
-        u32 stage_mask, std::span<const TextureQuery>,
-        std::chrono::steady_clock::time_point) const {
-        return Freeze(stage_mask);
     }
 };
 
@@ -297,10 +282,7 @@ struct GraphicsRequest {
     RenderPassKey targets;
     const TextureOracle* oracle{};
     const InputsProvider* inputs{}; ///< shader log only, see InputsProvider
-    // Optional immutable storage for the stage byte pointers during compilation.
-    const std::array<std::shared_ptr<const void>, GRAPHICS_STAGE_COUNT>* stage_owners{};
-    const GuestRenderPassKey* guest_targets{}; ///< borrowed, portable discovery only
-    u64 trace_submission{};
+    const GuestRenderPassKey* guest_targets{};
 };
 
 /// Whether a stage of `request` stores to memory: the DoesGlobalStore bit (word 0 bit 16) of the
@@ -374,12 +356,10 @@ struct SharedPipelineLayout {
 /// A created pipeline. Immutable after creation (but for a GPL pipeline's `optimized` handle,
 /// see GraphicsPipeline); shared_ptr so in-flight submissions keep it alive.
 struct PipelineBase {
-    // Shared layouts remain alive after the cache is gone.
     std::shared_ptr<const SharedPipelineLayout> shared_layout;
-    /// Linked pipeline libraries remain in use with the executable, even across cache refresh.
+    /// Keep linked library parts alive until the executable has been destroyed.
     std::shared_ptr<const void> linked_library_cache;
     vk::Pipeline pipeline;
-    u64 fault_key{}; ///< Canonical graphics key or compute program hash for fault diagnostics.
     VkPipelineLayout layout{VK_NULL_HANDLE};
     VkDescriptorSetLayout set_layout{VK_NULL_HANDLE}; ///< null when the pipeline has no descriptors
     /// Set BINDLESS_SET of the layout when a stage samples through the bindless table.
@@ -390,9 +370,6 @@ struct PipelineBase {
     bool push_descriptors{};
     /// Descriptor bindings of every stage in pipeline order, numbered as in the SPIR-V.
     VC::DescriptorLayout descriptors;
-    bool pass_resource_layout{};
-    bool descriptor_writes{};
-    void SetDescriptors(VC::DescriptorLayout layout);
     /// Push-constant range size in bytes (rescaling / render-area words), 0 if none.
     u32 push_constant_size{};
     /// Stages of the push-constant range (VK_SHADER_STAGE_ALL_GRAPHICS, task|mesh|fragment for a
@@ -415,10 +392,7 @@ struct PipelineBase {
     [[nodiscard]] bool QueriesMatch(const TextureOracle& oracle) const;
 };
 
-struct MaterialPipelineSource;
-
 struct GraphicsPipeline : PipelineBase {
-    std::shared_ptr<MaterialPipelineSource> material_source;
     VkRenderPass render_pass{VK_NULL_HANDLE}; ///< owned by the cache
     /// Number of viewports/scissors the pipeline declares (1, or MAX_VIEWPORTS when a stage
     /// writes the viewport index).
@@ -451,7 +425,6 @@ struct GraphicsPipeline : PipelineBase {
     /// in flight may use it) until the pipeline is destroyed.
     bool fast_linked{};
     std::atomic<bool> prefetched_unused{};
-    std::atomic<bool> trace_used{};
     std::atomic<bool> optimize_deferred{false};
     std::atomic<u64> optimize_last_present{0};
     u32 optimize_present_count{0};
@@ -471,8 +444,6 @@ struct ComputeRequest {
     const InputsProvider* inputs{}; ///< shader log only, see InputsProvider
     /// Optional overrides of the environment (compute local/shared memory).
     VC::NvnEnvironmentOptions environment;
-    /// Keeps the program's control and code alive when work is queued.
-    std::shared_ptr<const void> program_owner;
 };
 
 struct ComputePipeline : PipelineBase {
@@ -480,6 +451,9 @@ struct ComputePipeline : PipelineBase {
 };
 
 struct PipelineCacheOptions {
+    std::array<u8, 32> game_build_id{};
+    bool read_portable_discovery{};
+    bool record_portable_discovery{};
     /// Directory of the per-title files (`nvn_pipelines.k<key>.bin`, `nvn_pipelines.vkcache`);
     /// empty disables the disk cache (the use_disk_shader_cache setting: the renderer gives no
     /// directory when it is off).
@@ -496,17 +470,8 @@ struct PipelineCacheOptions {
     /// Tests set it to stand for a build whose translation changed.
     std::string translation_epoch;
     u64 title_id{};
-    std::array<u8, 32> game_build_id{};
-    bool read_portable_discovery{};
-    bool record_portable_discovery{};
-    std::filesystem::path archive_candidates;
     /// Translate and compile cached entries on worker threads at construction.
     bool preload{true};
-    /// Operator-selected exact course recipes. An empty path selects ordinary disk preload.
-    std::filesystem::path course_manifest;
-    bool automatic_course{};
-    std::chrono::milliseconds course_manifest_budget{2000};
-    bool log_course_recipe_index{};
     /// Use VK_EXT_vertex_input_dynamic_state when the device has it. False forces the static
     /// path (tests, diagnostics).
     bool allow_dynamic_vertex_input{true};
@@ -517,12 +482,6 @@ struct PipelineCacheOptions {
     bool async_compile{false};
     /// Compile upcoming graphics state on workers while replay builds the current pipeline.
     bool prefetch_graphics{false};
-    /// Enable explicitly requested, bounded batches of exact graphics pipeline requests.
-    bool prepare_graphics_batches{false};
-    /// Capture and analyze owned graphics programs as they are registered.
-    bool prepare_graphics_programs{false};
-    /// Reuse immutable Vulkan shader modules on the whole graphics path.
-    bool reuse_graphics_modules{false};
     /// The nvn_pipeline_library setting: graphics pipelines are built from
     /// VK_EXT_graphics_pipeline_library parts (vertex input, pre-rasterization shaders, fragment
     /// shader, fragment output) that are compiled once and fast-linked, then compiled whole in
@@ -536,9 +495,6 @@ struct PipelineCacheOptions {
     /// Number of distinct presents a fast-linked GPL pipeline must be drawn in before background
     /// LTO (`QueueOptimize`) starts. 0 optimizes immediately after fast-linking.
     u32 gpl_optimize_after_presents{0};
-    /// Maximum retained sets for non-GPL graphics translation reuse. Zero disables it;
-    /// null selects the launch-time EDEN_NX2_NVN_WHOLE_TRANSLATION_REUSE experiment.
-    std::optional<u32> whole_translation_cache_entries;
     /// Settings nvn_sync_diet: the render passes (GetRenderPass) carry no external dependencies
     /// (RenderPassDependencies); the replay's explicit barrier between a pass and the next op is
     /// the one sync at the boundary, and passes begun outside BeginPass flush it themselves
@@ -555,8 +511,6 @@ struct PipelineCacheOptions {
     /// LoadDiskResources), then Complete; nothing when the cache file holds no pipelines. Null:
     /// nothing is reported.
     VideoCore::LoadProgressSink* load_progress{};
-    /// Sampled by opportunistic observed-recipe loading at low frequency.
-    std::function<bool()> observed_recipe_replay_busy;
     /// Emit raw-global miss reporting instructions so unbacked mirror pools can be demand-promoted
     /// when host memory import is disabled or unavailable.
     bool raw_miss_reporting{false};
@@ -568,11 +522,6 @@ struct PipelineCacheOptions {
 };
 
 struct PipelineCacheStats {
-    u64 graphics_modules_created{};
-    u64 graphics_modules_reused{};
-    u64 pipeline_layouts_created{};
-    u64 pipeline_layouts_reused{};
-    u64 prepared_graphics_queued{};
     u64 loaded{};              ///< pipelines rebuilt from the disk cache
     u64 compiled_at_runtime{}; ///< pipelines translated/compiled because a draw needed them
     u64 translation_failures{};
@@ -587,25 +536,13 @@ struct PipelineCacheStats {
     u64 preload_wait_ns{};     ///< ... and the total time they waited
     u64 prefetch_queued{};
     u64 prefetch_used{};
-    u64 prefetch_capture_declined{};
-    u64 prefetch_uncaptured_query{};
-    u64 whole_translations_reused{}; ///< non-GPL reuse of complete translated graphics stages
-    u64 whole_translation_cache_entries{};
-    u64 whole_translation_cache_bytes{}; ///< charged payload, not process RSS
-    u64 whole_translation_cache_evictions{};
     u64 gpl_fast_links{};      ///< GPL path: pipelines fast-linked from libraries
     u64 gpl_cached_links{};    ///< ... of which every library was compiled already
-    u64 gpl_parts_compiled{};  ///< successful Vulkan library part builds, excluding final links
-    u64 gpl_executables_linked{}; ///< successful Vulkan executable links from library parts
     u64 gpl_translations_reused{}; ///< GPL path: pipelines built from an earlier translation
     u64 gpl_whole{};           ///< GPL path: pipelines the libraries cannot express, compiled whole
     u64 gpl_optimized{};       ///< whole compiles published in place of a fast-linked pipeline
     u64 gpl_shader_sets_warmed{}; ///< GPL path: shader sets whose library parts the preload compiled
-    u64 programs_prepared{};   ///< graphics stage analyses retained after registration
-    u64 program_preparation_hits{}; ///< demanded stages that reused a registration-time analysis
-    u64 program_preparation_limited{}; ///< registration stages declined for lack of queue space
-    u64 program_preparation_peak{}; ///< most stages pending at once
-    u64 prepared_programs_retained{}; ///< prepared stage analyses still awaiting first use
+    u64 programs_prepared{};   ///< program stages lowered when the game created the program
     u64 graphics_pipelines{};  ///< pipelines held now
     u64 compute_pipelines{};
     u64 lowered_programs{}; ///< lowered stage programs held now
@@ -623,6 +560,7 @@ class PipelineCache {
 public:
     PipelineCache(const Device& device, PipelineCacheOptions options);
     ~PipelineCache();
+    [[nodiscard]] bool RecordsPortableDiscovery() const;
 
     PipelineCache(const PipelineCache&) = delete;
     PipelineCache& operator=(const PipelineCache&) = delete;
@@ -641,28 +579,8 @@ public:
     [[nodiscard]] std::shared_ptr<GraphicsPipeline> GetGraphics(const GraphicsRequest& request,
                                                                 bool* not_ready = nullptr,
                 const std::function<void(u64)>& look_ahead = {});
-    void PrefetchGraphics(const GraphicsRequest& request, u64 current_key,
-                          std::chrono::steady_clock::time_point deadline = {});
-    /// Queues available exact requests without waiting or making optional draws mandatory.
-    /// Preparing is opt-in. The shared asynchronous queue is capped for these requests.
-    /// A table-only request declines any guest uniform buffer query.
-    void PrepareGraphics(std::span<const GraphicsRequest> requests,
-                         std::chrono::steady_clock::time_point deadline = {},
-                         bool table_only = false);
-    [[nodiscard]] bool PreparesGraphicsBatches() const;
-    /// Neither enqueues a compile nor waits for a pending key; validates live texture answers.
-    [[nodiscard]] std::shared_ptr<GraphicsPipeline> FindReadyGraphics(
-        const GraphicsRequest& request);
-    [[nodiscard]] std::shared_ptr<GraphicsPipeline> FindMaterialPipeline(
-        const std::shared_ptr<GraphicsPipeline>& stock, u32 slot);
-    [[nodiscard]] bool MaterialMultiDrawEnabled() const noexcept;
-    /// Waits up to budget for initial preload or the independently bounded course gate. The
-    /// manifest report records which exact variants were published, including unavailable entries.
-    [[nodiscard]] bool WaitForInitialPipelines(std::chrono::milliseconds budget);
+    void PrefetchGraphics(const GraphicsRequest& request, u64 current_key);
     void PrefetchCompute(const ComputeRequest& request, u64 skip_hash);
-    /// Warms a program declared to have no texture or image slots, before the first dispatch.
-    /// An unexpected texture query declines this prefetch.
-    void PrepareComputeProgram(const StageProgram& program, std::shared_ptr<const void> owner);
     [[nodiscard]] std::shared_ptr<ComputePipeline> GetCompute(
         const ComputeRequest& request, bool* not_ready = nullptr,
         const std::function<void(u64)>& look_ahead = {});
@@ -672,10 +590,11 @@ public:
     /// once per program and reason.
     void LogComputeFallback(const ComputeRequest& request, std::string_view reason);
 
-    /// Queue state-independent analysis of a newly registered program's graphics stages.
-    /// The queued work owns the program snapshot for the lifetime of its reads.
-    void PrepareProgram(std::shared_ptr<const VC::ProgramDesc> program,
-                        const std::array<u64, STAGE_COUNT>& hashes);
+    /// GPL path only (a no-op otherwise): the game created a program. Its stages (by
+    /// NVNshaderStage, pointing into `owner`, which the call keeps alive until done) are lowered
+    /// on a background thread now, so the draw that first uses the program does not lower them.
+    void PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
+                        std::shared_ptr<const void> owner);
     /// Advances the cache's present generation for deferred GPL optimization scheduling.
     void OnPresent();
     /// Notifies the cache that `pipeline` was used in the current present for deferred LTO.
@@ -702,8 +621,8 @@ public:
     /// vertex layout problems of the Dynamic mode through this).
     void NoteIssue(const std::string& reason);
 
-    /// Drains the initial preload, asynchronous compiles and queued disk writes.
-    /// Optional observed-recipe continuation may still prepare and publish later entries.
+    /// Blocks until the preload and the asynchronous compiles finished and the queued disk writes
+    /// are on disk (shutdown, tests).
     void Flush();
 
     /// Replay thread only, with no concurrent lookups: waits for cache workers, then drops all
@@ -715,7 +634,6 @@ public:
     [[nodiscard]] u64 ShaderGeneration() const noexcept;
 
     [[nodiscard]] PipelineCacheStats Stats() const;
-    [[nodiscard]] bool RecordsPortableDiscovery() const noexcept;
 
     /// One line per distinct reason a stage/pipeline could not be built, with counts
     /// (unsupported-<title>.tsv rows, `where` = shader).

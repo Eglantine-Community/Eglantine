@@ -127,7 +127,6 @@ public:
     /// offsets, page aligned; a run at the pool's end stops at the pool size) and marks them valid.
     void TakeInvalid(u64 offset, u64 length, std::vector<std::pair<u64, u64>>& out);
     [[nodiscard]] u64 ValidPages() const;
-    [[nodiscard]] u64 ValidPages(u64 offset, u64 length) const;
 
 private:
     /// Pages [first, last] the range touches; false when it is empty or outside the pool.
@@ -157,12 +156,6 @@ struct MirrorMonitor {
     std::atomic<u64> notify_dirty{};  ///< ... of them written by the guest (page tracker)
     std::atomic<u64> notify_invalid{};///< ... of them already invalid in the mirror
     std::atomic<u64> copy_in_runs{};
-};
-
-enum class PoolMirrorRole {
-    Storage,
-    Uniform,
-    VertexIndex,
 };
 
 /// Only the guest mask is shared with guest writers. A cohort never reuses a slot.
@@ -222,11 +215,6 @@ struct PoolMirror {
     /// raw-writing draw makes all its pages stale instead (Impl::MirrorInvalidateReadOnly). A
     /// written storage range promotes it (Impl::VramMirror).
     bool storage{true};
-    /// Vertex/index-only protection state. Clear bits correspond to disarmed pages held invalid
-    /// until a copy selects them. Set bits include pages that were never disarmed by this mode.
-    std::unique_ptr<MirrorPages> demand_rearm;
-    /// Diagnostic-only set of pages collected since their last scheduled copy.
-    std::unique_ptr<MirrorPages> collected_since_copy;
     /// This mirror is in the current raw-store alias table: read-only mirrors are kept current,
     /// and storage mirrors also write to imported guest memory. False if excluded from the table.
     bool written_through{false};
@@ -240,7 +228,7 @@ struct PoolMirror {
     /// first use).
     std::unique_ptr<MirrorPages> wanted;
     bool wanted_dirty{true};
-    MirrorPrefetchMask* prefetch_mask{}; ///< replay-owned; detached before removing the group
+    MirrorPrefetchMask* prefetch_mask{};
     size_t prefetch_slot{};
     bool ubo_dynamic{false};
     u64 ubo_thrash_present{~u64{0}};

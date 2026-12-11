@@ -60,6 +60,8 @@ struct ChannelState;
 
 namespace VideoCommon {
 
+enum class DepthFeedback { None, Capture, Reuse };
+
 /// Set around a 2D blit to read its source as this format instead of the surface's (for formats the
 /// 2D engine has no surface format for, e.g. E5B9G9R9 by the NX2 upscale stand-in). GPU thread only.
 inline thread_local std::optional<VideoCore::Surface::PixelFormat> g_blit_source_format;
@@ -68,6 +70,9 @@ using Tegra::Texture::TICEntry;
 using Tegra::Texture::TSCEntry;
 using VideoCore::Surface::PixelFormat;
 using namespace Common::Literals;
+
+// Smaller snapshots do not warrant the extra bookkeeping on the draw path.
+inline constexpr u32 MinFeedbackRegionWidth = 4096;
 
 struct ImageViewInOut {
     u32 index{};
@@ -305,6 +310,42 @@ public:
     /// Return a constant reference to the given image view id
     [[nodiscard]] const ImageView& GetImageView(ImageViewId id) const noexcept;
 
+    /// Emulated bindless table (Vulkan): the graphics texture header ids in [1, max_id] whose
+    /// entry is a depth format of a 2D, 2D array, cube or cube array texture, read from the
+    /// bound pool as it is in guest memory (nothing is created). `keys` gets a hash of each one's
+    /// header.
+    void FindBindlessDepthTextures(u32 max_id, std::vector<u32>& ids, std::vector<u64>& keys);
+
+    /// Emulated bindless table: the graphics sampler ids in [0, max_id] whose entry enables the
+    /// depth comparison. Nothing when samplers are bound through the texture header.
+    void FindBindlessCompareSamplers(u32 max_id, std::vector<u32>& ids);
+
+    /// Emulated bindless table: the view of graphics texture header `id`, prepared as for a bound
+    /// texture, when the cache holds its image; NULL_IMAGE_VIEW_ID otherwise (no image is made),
+    /// past the pool or for an invalid entry.
+    [[nodiscard]] ImageViewId BindlessTextureView(u32 id);
+
+    /// Emulated bindless table: the sampler of graphics sampler `id`.
+    [[nodiscard]] SamplerId BindlessSampler(u32 id);
+
+    /// Emulated bindless table: whether the bound samplers are named by the texture header id
+    /// (the handle has no separate sampler id).
+    [[nodiscard]] bool GraphicsSamplersLinked() const noexcept;
+
+    /// Emulated bindless table: whether an image view id resolved earlier still holds a view.
+    [[nodiscard]] bool IsImageViewAlive(ImageViewId id) const noexcept {
+        return slot_image_views.Contains(id);
+    }
+
+    /// Emulated bindless table: changes with every frame.
+    [[nodiscard]] u64 FrameTick() const noexcept {
+        return frame_tick;
+    }
+
+    /// Emulated bindless table: changes when a pool is rebound or an image is deleted (the views
+    /// resolved before may be gone).
+    [[nodiscard]] u64 GraphicsBindingGeneration() const noexcept;
+
     /// Diagnostic state, not a complete producer history or an asynchronous-queue safety proof.
     [[nodiscard]] std::pair<bool, bool> Nx2ViewWrittenState(ImageViewId id) const noexcept {
         if (id == NULL_IMAGE_VIEW_ID) {
@@ -344,8 +385,17 @@ public:
                                  std::span<const SamplerId> samplers);
     void FinishReusedSampledBindings(std::span<ImageViewInOut> views);
 
-    /// Points sampled views of the draw's own colour targets at copies taken before the draw.
-    void ReplaceColorFeedbackViews(std::span<ImageViewInOut> views);
+    /// Points sampled attachment views at copies. Depth feedback can share a copy across draws.
+    void ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> views,
+                                        DepthFeedback depth_feedback = DepthFeedback::None);
+
+    void EndDepthFeedback() noexcept {
+        depth_feedback_source = {};
+    }
+
+    void SetFeedbackDrawRegion(std::optional<Region2D> region) {
+        feedback_draw_region = region;
+    }
 
     /// Handle feedback loops during draws.
     void CheckFeedbackLoop(std::span<const ImageViewInOut> views);
@@ -483,7 +533,8 @@ public:
     void CreateChannel(Tegra::Control::ChannelState& channel) final override;
 
     /// Prepare an image to be used
-    void PrepareImage(ImageId image_id, bool is_modification, bool invalidate);
+    void PrepareImage(ImageId image_id, bool is_modification, bool invalidate,
+                      bool color_attachment = false);
 
     Common::SpinRecursiveMutex mutex;
 
@@ -631,7 +682,8 @@ private:
     void SynchronizeAliases(ImageId image_id);
 
     /// Prepare an image view to be used
-    void PrepareImageView(ImageViewId image_view_id, bool is_modification, bool invalidate);
+    void PrepareImageView(ImageViewId image_view_id, bool is_modification, bool invalidate,
+                          bool color_attachment = false);
 
     /// Execute copies from one image to the other, even if they are incompatible
     void CopyImage(ImageId dst_id, ImageId src_id, std::vector<ImageCopy> copies);
@@ -774,6 +826,12 @@ private:
     u64 modification_tick = 0;
     u64 frame_start_modification_tick = 0;
     u64 frame_tick = 0;
+    /// FindBindlessDepthTextures: the pool as read by the last two scans and which ids are depth.
+    struct BindlessDepthScan {
+        std::vector<TICEntry> entries;
+        std::vector<TICEntry> previous;
+        std::vector<bool> is_depth;
+    } bindless_depth_scan;
     u64 sparse_tiles_refreshed = 0; ///< SparseTilesUnmapped images brought up to date
 
     std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
@@ -788,8 +846,13 @@ private:
     struct FeedbackShadow {
         ImageId id;
         u64 last_frame;
+        ImageId source{};
+        u64 source_tick{};
+        std::optional<ImageCopy> dirty_region{};
     };
     std::vector<FeedbackShadow> feedback_shadows;
+    std::optional<Region2D> feedback_draw_region;
+    ImageId depth_feedback_source{};
 
     // Join caching
     boost::container::small_vector<ImageId, 4> join_overlap_ids;

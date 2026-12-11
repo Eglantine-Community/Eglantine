@@ -22,6 +22,7 @@
 #include "common/alignment.h"
 #include "common/bit_util.h"
 #include "common/div_ceil.h"
+#include "common/game_presets.h"
 #include "common/literals.h"
 #include "common/settings.h"
 
@@ -1297,13 +1298,13 @@ StagingBufferRef TextureCacheRuntime::DownloadStagingBuffer(size_t size, bool de
 bool TextureCacheRuntime::CopyPackedDepthStencil(
     VkImage image, PixelFormat format, VkFormat host_format, std::span<const VkBuffer> packed_buffers,
     std::span<const size_t> offsets, std::span<const BufferImageCopy> copies, bool upload,
-    bool initialized) {
+    bool initialized, bool host_download) {
     const bool depth32 = format == PixelFormat::D32_FLOAT_S8_UINT;
     const bool depth_high = format == PixelFormat::S8_UINT_D24_UNORM ||
                             format == PixelFormat::X8_D24_UNORM;
     const bool stencil = depth32 || format == PixelFormat::D24_UNORM_S8_UINT ||
                          format == PixelFormat::S8_UINT_D24_UNORM;
-    if (!stencil && !depth_high) {
+    if ((!stencil && !depth_high) || depth_stencil_pack_rejected) {
         return false;
     }
     if (copies.empty()) {
@@ -1387,13 +1388,24 @@ bool TextureCacheRuntime::CopyPackedDepthStencil(
         }
     }
 
+    if (!depth_stencil_pack_pass) {
+        try {
+            depth_stencil_pack_pass.emplace(device, scheduler, descriptor_pool,
+                                            compute_pass_descriptor_queue);
+        } catch (const vk::Exception& exception) {
+            if (exception.GetResult() != VK_ERROR_INVALID_SHADER_NV) {
+                throw;
+            }
+            depth_stencil_pack_rejected = true;
+            LOG_WARNING(Render_Vulkan, "Depth/stencil conversion shader rejected: {}. "
+                                       "Using direct depth/stencil copies.",
+                        exception.what());
+            return false;
+        }
+    }
     const auto scratch = staging_buffer_pool.Request(scratch_size, MemoryUsage::DeviceLocal);
     for (auto& copy : image_copies) {
         copy.bufferOffset += scratch.offset;
-    }
-    if (!depth_stencil_pack_pass) {
-        depth_stencil_pack_pass.emplace(device, scheduler, descriptor_pool,
-                                        compute_pass_descriptor_queue);
     }
     const auto convert = [&](size_t index) {
         for (size_t i = 0; i < transfers.size(); ++i) {
@@ -1440,8 +1452,33 @@ bool TextureCacheRuntime::CopyPackedDepthStencil(
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                0, barrier);
     });
-    for (size_t index = 0; index < packed_buffers.size(); ++index) {
-        convert(index);
+    const auto& first = transfers.front();
+    if (host_download && packed_buffers.size() == 1 && transfers.size() == 1 &&
+        first.parameters.row_texels == first.parameters.width &&
+        first.parameters.slice_texels == first.parameters.width * first.parameters.height) {
+        const auto local = staging_buffer_pool.Request(first.packed_size, MemoryUsage::DeviceLocal);
+        auto parameters = first.parameters;
+        parameters.packed_offset = 0;
+        depth_stencil_pack_pass->Dispatch(local.buffer, local.offset, first.packed_size,
+                                         scratch.buffer, scratch.offset + first.plane_offset,
+                                         first.plane_size, parameters);
+        const VkBufferCopy copy{local.offset, offsets[0] + copies[0].buffer_offset,
+                                first.packed_size};
+        scheduler.Record([src = local.buffer, dst = packed_buffers[0], copy](vk::CommandBuffer cmdbuf) {
+            cmdbuf.CopyBuffer(src, dst, copy);
+            const VkMemoryBarrier ready{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_HOST_READ_BIT,
+            };
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                                   0, ready);
+        });
+    } else {
+        for (size_t index = 0; index < packed_buffers.size(); ++index) {
+            convert(index);
+        }
     }
     return true;
 }
@@ -2531,7 +2568,11 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
 }
 
 void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
-                                    std::span<const VideoCommon::ImageCopy> copies) {
+                                    std::span<const VideoCommon::ImageCopy> copies,
+                                    bool discard_destination) {
+    if (discard_destination && src.IsRescaled() && !dst.IsRescaled()) {
+        dst.ScaleUp(/*ignore=*/false, /*discard_contents=*/true);
+    }
     if (ENABLE_MSAA_RESOLVE_CONSUME) {
         InvalidateResolveShadow(dst.Handle());
     }
@@ -2562,7 +2603,8 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
     const VkImage dst_image = dst.Handle();
     const VkImage src_image = src.Handle();
     scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([dst_image, src_image, aspect_mask, vk_copies](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([dst_image, src_image, aspect_mask, vk_copies,
+                      discard_destination](vk::CommandBuffer cmdbuf) {
         RangedBarrierRange dst_range;
         RangedBarrierRange src_range;
         for (const VkImageCopy& copy : vk_copies) {
@@ -2591,7 +2633,8 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
                                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
                                  VK_ACCESS_TRANSFER_WRITE_BIT,
                 .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .oldLayout =
+                    discard_destination ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
                 .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -2604,7 +2647,7 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
                 .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                 .pNext = nullptr,
                 .srcAccessMask = 0,
-                .dstAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                 .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 .newLayout = VK_IMAGE_LAYOUT_GENERAL,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -2630,18 +2673,13 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
                 .subresourceRange = dst_range.SubresourceRange(aspect_mask),
             },
         };
-        cmdbuf.PipelineBarrier(
-                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT,
-                0, nullptr, nullptr, pre_barriers);
+        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, nullptr, nullptr, pre_barriers);
         cmdbuf.CopyImage(src_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst_image,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, vk_copies);
-        cmdbuf.PipelineBarrier(
-                VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                0, nullptr, nullptr, post_barriers);
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                               0, nullptr, nullptr, post_barriers);
     });
 }
 
@@ -3112,9 +3150,18 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
     : VideoCommon::ImageBase(info_, gpu_addr_, cpu_addr_), scheduler{&runtime_.scheduler},
       runtime{&runtime_}, aspect_mask(ImageAspectMask(info.format)) {
     const auto host_info = TrimmedHostInfo(runtime_.device, info, host_level_offset);
-    const bool unbacked = UsesSparseLayers(runtime_.device, info, gpu_addr_) ||
-                          UsesSparseTiles(runtime_.device, info, gpu_addr_) ||
-                          IsUnwrittenSparse(runtime_.device, info, gpu_addr_);
+    // Raiders needs the whole ink mask to retain GPU writes, including over guest sparse holes.
+    const bool dense_ink_mask =
+        info.format == PixelFormat::R16_FLOAT && info.type == ImageType::e2D &&
+        info.size == VideoCommon::Extent3D{6400, 6400, 1} &&
+        info.resources == VideoCommon::SubresourceExtent{} && info.num_samples == 1 &&
+        Settings::GetCurrentProgramID() == Settings::SplatoonRaidersProgramId &&
+        Tegra::Nx2InSparseRegion(gpu_addr_, VideoCommon::CalculateGuestSizeInBytes(info));
+    const bool sparse_tiles = !dense_ink_mask && UsesSparseTiles(runtime_.device, info, gpu_addr_);
+    const bool uses_sparse_layers =
+        !dense_ink_mask && UsesSparseLayers(runtime_.device, info, gpu_addr_);
+    const bool unbacked = sparse_tiles || uses_sparse_layers ||
+                          (!dense_ink_mask && IsUnwrittenSparse(runtime_.device, info, gpu_addr_));
     if (!unbacked) {
         original_image = runtime_.AcquireImageAllocation(host_info);
     }
@@ -3127,16 +3174,16 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
                                    : runtime->ViewFormats(info.format),
                                AstcHostFormat(runtime_.device, info),
                                unbacked,
-                               UsesSparseTiles(runtime_.device, info, gpu_addr_) &&
+                               sparse_tiles &&
                                    SparseTilesModeOf(runtime_.device) == SparseTilesMode::Aliased);
     }
     if (original_image.IsUnbacked()) {
         flags |= VideoCommon::ImageFlagBits::Unbacked;
         const u64 texels = u64{host_info.size.width} * host_info.size.height *
                            host_info.size.depth * static_cast<u64>(host_info.resources.layers);
-        if (UsesSparseTiles(runtime_.device, info, gpu_addr_) && InitSparseTiles()) {
+        if (sparse_tiles && InitSparseTiles()) {
             flags |= VideoCommon::ImageFlagBits::SparseTiles;
-        } else if (UsesSparseLayers(runtime_.device, info, gpu_addr_) && InitSparseLayers()) {
+        } else if (uses_sparse_layers && InitSparseLayers()) {
             flags |= VideoCommon::ImageFlagBits::SparseLayers;
         } else if (texels <= (u64{1} << 28)) {
             // Not too big to back (see MemoryAllocator::CreateImage): unbacked because nothing
@@ -3373,7 +3420,8 @@ void Image::DownloadMemory(VkBuffer buffer, size_t offset,
 }
 
 void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> offsets_span,
-                            std::span<const VideoCommon::BufferImageCopy> copies) {
+                            std::span<const VideoCommon::BufferImageCopy> copies,
+                            bool host_download) {
     if (!original_image) {
         LOG_CRITICAL(Render_Vulkan, "Missing image at download: gpu={:#x}, cpu={:#x}, type={}, format={}, flags={:#x}, size={}, dimensions={}x{}",
                      gpu_addr, cpu_addr, static_cast<u32>(info.type), static_cast<u32>(info.format),
@@ -3535,7 +3583,8 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
         return;
     } else if (!(aspect_mask & VK_IMAGE_ASPECT_DEPTH_BIT) ||
                !runtime->CopyPackedDepthStencil(*original_image, info.format, HostFormat(),
-                                                buffers_span, offsets_span, copies, false, true)) {
+                                                buffers_span, offsets_span, copies, false, true,
+                                                host_download)) {
         boost::container::small_vector<VkBuffer, 8> buffers_vector{};
         boost::container::small_vector<boost::container::small_vector<VkBufferImageCopy, 16>, 8>
             vk_copies;
@@ -3614,7 +3663,7 @@ void Image::DownloadMemory(const StagingBufferRef& map, std::span<const BufferIm
     std::array offsets{
         static_cast<size_t>(map.offset),
     };
-    DownloadMemory(buffers, offsets, copies);
+    DownloadMemory(buffers, offsets, copies, map.usage == MemoryUsage::Download);
 }
 
 VkImageView Image::StorageImageView(s32 level) noexcept {
@@ -4385,7 +4434,7 @@ bool Image::IsRescaled() const noexcept {
     return True(flags & ImageFlagBits::Rescaled);
 }
 
-bool Image::ScaleUp(bool ignore) {
+bool Image::ScaleUp(bool ignore, bool discard_contents) {
     const auto& resolution = runtime->resolution;
     if (!resolution.active) {
         return false;
@@ -4411,7 +4460,7 @@ bool Image::ScaleUp(bool ignore) {
         ignore = false;
     }
     current_image = &Image::scaled_image;
-    if (ignore) {
+    if (ignore || discard_contents) {
         return true;
     }
     if (aspect_mask == 0) {

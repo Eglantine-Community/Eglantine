@@ -43,30 +43,12 @@ enum class ProgramStage : u8 {
     Other,
 };
 
-enum class ShaderContainer : u8 {
-    Bnsh,
-    Cgsb,
-    Shn,
-    Bahs,
-};
-
 /// One shader program inside a container. The spans are only valid during the callback.
 struct ShaderRecord {
     ProgramStage stage{};
     std::span<const u8> code;
     std::span<const u8> control;
-    // Nested member path, including the offset of embedded shader containers.
-    std::string_view member;
-    ShaderContainer container{};
-    // BNSH and SHN identify a variation shared by its stages. CGSB and BAHS identify
-    // individual records only.
-    u32 variation{};
-    u32 slot{};
-    // Some containers expose a larger code allocation than the instructions in `code`.
-    std::span<const u8> allocation;
 };
-
-using ShaderContainerVisitor = std::function<void(std::span<const ShaderRecord>)>;
 
 /// The game's Zstandard dictionaries (Pack/ZsDic.pack.zs), by dictionary ID.
 class ZstdDictionaries {
@@ -105,11 +87,10 @@ enum class GameFileKind : u8 {
 /// go to `on_member_error` and the walk goes on; other errors throw ArchiveError (programs
 /// already reported stay valid, like the Python generator). Once `stop` is requested, the
 /// containers not yet unpacked are skipped.
-/// The optional `on_container` gets the ordered records of each individual shader container.
 void WalkArchive(std::span<const u8> data, const std::string& name,
                  const ZstdDictionaries* dictionaries,
                  const std::function<void(const ShaderRecord&)>& on_record,
                  const std::function<void(const std::string&)>& on_member_error,
-                 std::stop_token stop = {}, const ShaderContainerVisitor& on_container = {});
+                 std::stop_token stop = {});
 
 } // namespace VideoCommon::ShaderWarm

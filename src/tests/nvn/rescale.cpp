@@ -177,7 +177,8 @@ TEST_CASE("Rescale: nominal targets preserve guest texture dimensions and boot r
         Settings::TranslateNx2ResolutionInfo(target, docked, info);
         const Factor factor{info.up_scale, info.down_shift, info.down_divisor,
                             info.preserve_guest_dimensions};
-        CHECK(factor.Scale(docked ? 1440 : 1080) == info.ScaleUp(docked ? 1440 : 1080));
+        const u32 native_height = docked ? 1440u : 1080u;
+        CHECK(factor.Scale(native_height) == info.ScaleUp(native_height));
         return factor;
     };
     const Factor handheld_720 = boot_factor(Target::Target720p, false);

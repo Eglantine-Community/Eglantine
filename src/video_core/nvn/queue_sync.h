@@ -58,8 +58,7 @@ public:
     /// there, e.g. DK stores 0xFFFFFFFF before the first frame.
     using ReadGuestWord = std::function<std::optional<u32>(u64 address)>;
 
-    explicit EventModel(ReadGuestWord read, bool trace = false)
-        : read_guest{std::move(read)}, trace_enabled{trace} {}
+    explicit EventModel(ReadGuestWord read) : read_guest{std::move(read)} {}
 
     /// `value` satisfies a wait of `mode` for `target` (EQUAL: ==; GEQUAL_WRAP: (s32)(value - target) >= 0).
     /// An unknown mode never satisfies.
@@ -67,20 +66,15 @@ public:
 
     /// A GPU signal at `point`. ADD adds to the word and joins the signals it is built from; any
     /// other mode is a WRITE (the word is replaced, and so are the signals it came from).
-    struct TraceUpdate {
-        u64 object{};
-        u64 update{};
-    };
-    TraceUpdate Signal(u64 address, u32 mode, u32 value, SignalPoint point);
+    void Signal(u64 address, u32 mode, u32 value, SignalPoint point);
 
     /// A CPU change (no GPU point: later waits on this value depend on nothing on the GPU, only on
     /// the signals that were added after it).
-    TraceUpdate CpuChange(u64 address, EventCpuChange change, u32 value);
+    void CpuChange(u64 address, EventCpuChange change, u32 value);
 
     struct WaitCheck {
         bool satisfied = false;
         u32 current = 0; ///< the word as the model has it (for the log)
-        TraceUpdate trace;
     };
     /// Checks a wait. When it is satisfied the signals the word was built from (one point per
     /// queue, the latest) are appended to `dependencies`: the waiting stream waits for those.
@@ -97,15 +91,11 @@ private:
     struct Event {
         u32 value = 0;
         std::vector<SignalPoint> points; ///< the GPU signals the word is built from, latest per queue
-        TraceUpdate trace;
     };
     Event& Find(u64 address);
     static void Join(Event& event, SignalPoint point);
-    TraceUpdate NoteUpdate(Event& event);
 
     ReadGuestWord read_guest;
-    bool trace_enabled{};
-    u64 trace_next{};
     std::map<u64, Event> events;
 };
 

@@ -11,7 +11,6 @@
 
 #include <atomic>
 #include <condition_variable>
-#include <memory>
 #include <mutex>
 #include <boost/container/deque.hpp>
 
@@ -28,7 +27,6 @@ class EmuWindow;
 namespace Vulkan {
 
 class Device;
-class PresentTimingCapture;
 class Scheduler;
 class Swapchain;
 
@@ -52,13 +50,8 @@ struct Frame {
     /// user (PresentSubmitted, VTX-HLE): only those frames are paced by the scheduler's ticks.
     bool renderer_paced{true};
     bool is_generated{};
-    u64 nvn_seq{};
     u32 generation_index{};
     u32 generation_count{};
-    u64 hitch_slot_generation{};
-    u64 hitch_present_ordinal{};
-    u64 hitch_nvn_seq{};
-    u64 hitch_recorder{};
 };
 
 class PresentManager {
@@ -122,17 +115,17 @@ public:
     [[nodiscard]] VkFormat FrameFormat() const { return swapchain_image_format; }
 
 private:
-    void QueuePresent(Frame* frame);
-
     void PresentThread(std::stop_token token);
 
-    VkResult CopyToSwapchain(Frame* frame);
+    void CopyToSwapchain(Frame* frame);
 
-    VkResult CopyToSwapchainImpl(Frame* frame);
+    void SubmitToSwapchain(Frame* frame);
 
-    void RecreateSwapchain(Frame* frame);
+    [[nodiscard]] VkResult RecreateSwapchain(Frame* frame);
 
     void DiscardFrame(Frame* frame);
+
+    void CheckPresentationResult(VkResult result, const char* operation, const Frame& frame);
 
     void SetImageCount();
 
@@ -153,16 +146,14 @@ private:
     std::mutex swapchain_mutex;
     std::mutex queue_mutex;
     std::mutex free_mutex;
-    std::unique_ptr<PresentTimingCapture> present_timing;
     std::jthread present_thread;
     bool blit_supported;
     bool storage_supported;
     bool use_present_thread{};
     bool presenting_frame{};
     bool wake_present_hold{};
-    const u64 hitch_presenter;
-    u64 hitch_present_ordinal{};
-    u64 hitch_drain_waiters{};
+    bool surface_needs_recreation{};
+    bool presentation_unavailable{};
     std::atomic<std::size_t> image_count{};
     std::atomic<std::size_t> swapchain_image_count{};
     std::atomic<VkFormat> swapchain_image_format{};

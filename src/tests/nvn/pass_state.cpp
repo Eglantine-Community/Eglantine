@@ -10,19 +10,16 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
-#include <limits>
 #include <memory>
 #include <tuple>
-#include <unordered_map>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/renderer_vulkan/nvn/nvn_barrier.h"
-#include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
-#include "video_core/renderer_vulkan/nvn/nvn_inline_write.h"
+#include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
 
@@ -472,117 +469,6 @@ constexpr Vulkan::Nvn::IndexStageFilter NO_INDICES{};
 
 } // namespace
 
-TEST_CASE("NVN inline write coverage preserves the stock copies and barriers",
-          "[nvn][pass_state]") {
-    using Vulkan::Nvn::BufferRef;
-    using Vulkan::Nvn::InlineWriteCoverage;
-    using Vulkan::Nvn::InlineWritesOverlap;
-    const VkBuffer a = Handle<VkBuffer>(1);
-    const VkBuffer b = Handle<VkBuffer>(2);
-    constexpr u64 max = (std::numeric_limits<u64>::max)();
-    InlineWriteCoverage coverage;
-
-    const auto compare = [&](std::span<const BufferRef> targets, bool expected_prepared) {
-        const bool prepared = coverage.Prepare(targets);
-        REQUIRE(prepared == expected_prepared);
-        std::vector<u8> stock_mask;
-        std::vector<u8> mask;
-        std::vector<size_t> stock_barriers;
-        std::vector<size_t> barriers;
-        std::vector<BufferRef> stock_copied;
-        std::vector<BufferRef> copied;
-        for (size_t i = 0; i < targets.size(); ++i) {
-            const BufferRef& target = targets[i];
-            const bool stock = std::ranges::any_of(targets.subspan(i + 1), [&](const auto& later) {
-                return target.buffer == later.buffer && later.offset <= target.offset &&
-                       target.offset + target.range <= later.offset + later.range;
-            });
-            const bool superseded = coverage.Superseded(targets, i, prepared);
-            stock_mask.push_back(stock);
-            mask.push_back(superseded);
-            if (!target.buffer) {
-                continue;
-            }
-            if (!stock) {
-                if (std::ranges::any_of(stock_copied, [&](const BufferRef& prior) {
-                        return target.buffer == prior.buffer &&
-                               target.offset < prior.offset + prior.range &&
-                               prior.offset < target.offset + target.range;
-                    })) {
-                    stock_barriers.push_back(i);
-                    stock_copied.clear();
-                }
-                stock_copied.push_back(target);
-            }
-            if (!superseded) {
-                if (std::ranges::any_of(
-                        copied, [&](const BufferRef& prior) {
-                            return InlineWritesOverlap(prior, target);
-                        })) {
-                    barriers.push_back(i);
-                    copied.clear();
-                }
-                copied.push_back(target);
-            }
-        }
-        CHECK(mask == stock_mask);
-        CHECK(barriers == stock_barriers);
-        return std::pair{std::move(mask), std::move(barriers)};
-    };
-
-    // Only one later copy may cover a write. The two halves together still require a copy.
-    // Equal starts, null handles, zero ranges and wrapped ends are deliberately included.
-    const std::vector<BufferRef> mixed{
-        {a, 0, 8},         {b, 0, 64},    {a, 0, 4},             {a, 4, 4},
-        {a, max - 3, 4},   {a, max, 1},   {b, max, 1},           {a, 4, 0},
-        {VK_NULL_HANDLE, 5, 3},           {VK_NULL_HANDLE, 5, 4}, {b, 5, 3},
-    };
-    const auto [mask, barriers] = compare(mixed, false);
-    CHECK(mask == std::vector<u8>{0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 0});
-    CHECK(barriers == std::vector<size_t>{2});
-    for (size_t count : {63, 64, 255, 256, 1293}) {
-        std::vector<BufferRef> ascending;
-        std::vector<BufferRef> descending;
-        std::vector<BufferRef> arbitrary;
-        for (size_t i = 0; i < count; ++i) {
-            ascending.push_back({a, max - (count - 1 - i) / 4, i % 7});
-            descending.push_back({a, max - i / 4, i % 7});
-            arbitrary.push_back(mixed[i % mixed.size()]);
-        }
-        compare(ascending, count >= 64);
-        compare(descending, count >= 64);
-        compare(arbitrary, count >= 256);
-        const std::vector<BufferRef> repeated(count, {a, max, 1});
-        compare(repeated, count >= 64);
-    }
-
-    u64 seed = 0x6c0e7bd795456af0;
-    const auto next = [&] {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        return seed;
-    };
-    for (size_t trial = 0; trial < 32; ++trial) {
-        std::vector<BufferRef> writes(256 + next() % 1024);
-        for (BufferRef& write : writes) {
-            const std::array buffers{a, b, VkBuffer{}};
-            write.buffer = buffers[next() % buffers.size()];
-            write.offset = trial % 2 == 0 ? next() % 1024 : max - next() % 1024;
-            write.range = next() % 23;
-        }
-        compare(writes, true);
-    }
-
-    std::vector<BufferRef> boundary(65536);
-    for (size_t i = 0; i < boundary.size(); ++i) {
-        boundary[i] = mixed[i % mixed.size()];
-    }
-    compare(boundary, true);
-    boundary.push_back(mixed.front());
-    compare(boundary, false);
-}
-
 TEST_CASE("NVN vertex staging: the pass's ranges up to the first op that ends it",
           "[nvn][pass_state]") {
     Records list;
@@ -644,42 +530,6 @@ TEST_CASE("NVN vertex staging: one copy per address, the largest size, within th
     CHECK_FALSE(scan.capped);
 }
 
-TEST_CASE("NVN vertex staging only gathers bindings a draw can use", "[nvn][pass_state]") {
-    const std::array<VC::BufferRange, 3> bound{{
-        {0x10000, 0x400}, {0x20000, 0x200}, {0x30000, 0x100},
-    }};
-    Records list;
-    list.BindVertex(0, {{0x40000, 0x200}, {0x50000, 0x100}, {}});
-    list.Add(VC::Op::DrawMeshTasks, VC::DrawMeshTasksPayload{.dims = 3, .x = 1, .y = 1, .z = 1});
-    list.BindVertex(0, {{0x60000, 0x300}});
-    list.Draws(1);
-    list.BindVertex(0, {{0x70000, 0x200}});
-    list.End();
-
-    Vulkan::Nvn::VertexStageScan scan;
-    Vulkan::Nvn::ScanPassVertexRanges(list.words, bound, LIMITS, NO_INDICES, KeepsPass, scan,
-                                     u32{1} << 1);
-    CHECK(scan.draws == 1);
-    REQUIRE(scan.ranges.size() == 3);
-    CHECK(scan.ranges[0].address == 0x20000); // opening vertex shader only reads stream 1
-    CHECK(scan.ranges[1].address == 0x60000); // first later vertex draw uses the newer stream 0
-    CHECK(scan.ranges[2].address == 0x50000);
-
-    Records mesh_only;
-    mesh_only.BindVertex(0, {{0x40000, 0x200}});
-    mesh_only.Add(VC::Op::DrawMeshTasks, VC::DrawMeshTasksPayload{.dims = 3, .x = 1, .y = 1, .z = 1});
-    mesh_only.End();
-    Vulkan::Nvn::ScanPassVertexRanges(mesh_only.words, bound, LIMITS, NO_INDICES, KeepsPass, scan, 0);
-    CHECK(scan.draws == 0);
-    CHECK(scan.ranges.empty());
-
-    Records nested;
-    nested.Add(VC::Op::CallList, u64{0});
-    nested.End();
-    Vulkan::Nvn::ScanPassVertexRanges(nested.words, bound, LIMITS, NO_INDICES, KeepsPass, scan, 0);
-    CHECK(scan.ranges.size() == bound.size());
-}
-
 TEST_CASE("NVN vertex staging: a malformed or missing list stops the scan", "[nvn][pass_state]") {
     Records list;
     list.BindVertex(0, {{0x10000, 0x100}});
@@ -734,101 +584,6 @@ TEST_CASE("NVN vertex staging: index ranges of the draws that bind their guest i
     REQUIRE(scan.ranges.size() == 4);
     CHECK(scan.ranges[3].address == 0xA0000);
     CHECK(scan.ranges[3].size == 0x20);
-}
-
-TEST_CASE("NVN vertex staging epoch index matches the stock scan output across windows",
-          "[nvn][pass_state]") {
-    Vulkan::Nvn::VertexStageScan scan;
-    u64 seed = 0x55adc0701aeebd85;
-    const auto next = [&] {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        return seed;
-    };
-
-    for (u32 window = 0; window < 48; ++window) {
-        auto limits = LIMITS;
-        if (window % 3 == 0) {
-            limits.max_total_bytes = 2 << 20;
-        }
-        const bool index8 = (window % 2) == 0;
-        std::vector<VC::BufferRange> stock_ranges;
-        std::unordered_map<u64, size_t> stock_index;
-        u64 stock_bytes = 0;
-        bool stock_capped = false;
-        const auto stock_add = [&](VC::BufferRange range) {
-            if (range.address == 0 || range.size == 0 || range.size > limits.max_range_bytes) {
-                return;
-            }
-            const auto [it, inserted] =
-                stock_index.try_emplace(range.address, stock_ranges.size());
-            if (inserted) {
-                if (stock_bytes + range.size > limits.max_total_bytes) {
-                    stock_index.erase(it);
-                    stock_capped = true;
-                    return;
-                }
-                stock_ranges.push_back(range);
-                stock_bytes += range.size;
-            } else {
-                auto& known = stock_ranges[it->second];
-                if (range.size > known.size) {
-                    const u64 expanded = stock_bytes + (range.size - known.size);
-                    if (expanded <= limits.max_total_bytes) {
-                        stock_bytes = expanded;
-                        known.size = range.size;
-                    } else {
-                        stock_capped = true;
-                    }
-                }
-            }
-        };
-
-        Records list;
-        const std::array<VC::BufferRange, 2> bound{{{0x1000, 0x10}, {0x100001000, 0x40}}};
-        stock_add(bound[1]);
-        stock_add(bound[0]);
-        list.Add(VC::Op::Draw, VC::DrawPayload{});
-        const u32 draws = window % 3 == 0 ? 768 : (window % 3 == 1 ? 64 : 1);
-        for (u32 n = 0; n < draws; ++n) {
-            const u64 start = (next() % 257) << 12;
-            const u64 alias = (next() % 2) << 32;
-            const VC::BufferRange vertex{start + alias, next() % 0x1400};
-            list.BindVertex(0, {{0xd000000001000000, 128}});
-            list.BindVertex(0, {vertex}); // only this binding reaches the draw
-            stock_add(vertex);
-            const u32 type = static_cast<u32>(next() % 3);
-            const u32 count = static_cast<u32>(next() % 0x200);
-            const u64 address = n % 2 == 0 ? vertex.address : 0x1000 + alias;
-            list.DrawIndexed(4, type, count, address);
-            if (type != 0 || index8) {
-                stock_add({address, u64{count} << type});
-            }
-        }
-        const size_t stop_word = list.words.size();
-        if (window % 3 == 0) {
-            list.End();
-        } else if (window % 3 == 1) {
-            list.Add(VC::Op::Dispatch, VC::DispatchPayload{1, 1, 1});
-        } else {
-            list.words.push_back(static_cast<u64>(VC::Op::Draw)); // malformed size
-        }
-        list.BindVertex(0, {{0xc000000001000000, 128}});
-        list.Draws(1);
-
-        Vulkan::Nvn::ScanPassVertexRanges(list.words, bound, limits,
-                                          {.enabled = true, .uint8_indices = index8}, KeepsPass,
-                                          scan, u32{1} << 1);
-        CAPTURE(window);
-        CHECK(std::ranges::equal(scan.ranges, stock_ranges, [](auto a, auto b) {
-            return a.address == b.address && a.size == b.size;
-        }));
-        CHECK(scan.bytes == stock_bytes);
-        CHECK(scan.capped == stock_capped);
-        CHECK(scan.draws == draws + 1);
-        CHECK(scan.end == list.words.data() + stop_word);
-    }
 }
 
 TEST_CASE("NVN vertex staging: neighbouring ranges of a pool share one copy region",
@@ -1078,24 +833,30 @@ TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when 
     DrawPlan plan;
     const auto sampled = std::make_shared<Storage>();
     const auto written = std::make_shared<Storage>();
+    const auto absent = std::make_shared<Storage>();
 
     // Two samples of one image in one layout: one use, nothing but sampling.
-    const u32 sampled_use = plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    CHECK(plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == sampled_use);
+    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
     // Sampled and bound as a storage image: GENERAL, and no longer sample-only.
-    const u32 written_use = plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    CHECK(plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL) == written_use);
+    plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL);
     REQUIRE(plan.images.size() == 2);
-    // Descriptors keep the use index across plan growth and see the final merged layout.
-    for (size_t index = 2; index < 22; ++index) {
-        CHECK(plan.UseImage(std::make_shared<Storage>(), VK_IMAGE_LAYOUT_GENERAL) == index);
-    }
-    CHECK(plan.images[sampled_use].owner == sampled);
-    CHECK(plan.images[sampled_use].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    CHECK(plan.images[sampled_use].sample_only);
-    CHECK(plan.images[written_use].owner == written);
-    CHECK(plan.images[written_use].layout == VK_IMAGE_LAYOUT_GENERAL);
-    CHECK_FALSE(plan.images[written_use].sample_only);
+    CHECK(plan.images[0].owner == sampled);
+    CHECK(plan.images[0].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    CHECK(plan.images[0].sample_only);
+    CHECK(plan.images[1].owner == written);
+    CHECK(plan.images[1].layout == VK_IMAGE_LAYOUT_GENERAL);
+    CHECK_FALSE(plan.images[1].sample_only);
+
+    // Every descriptor of an image names the merged layout; an image the plan does not use keeps
+    // the descriptor's own.
+    CHECK(plan.LayoutOf(written.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) ==
+          VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(plan.LayoutOf(sampled.get(), VK_IMAGE_LAYOUT_GENERAL) ==
+          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    CHECK(plan.LayoutOf(absent.get(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) ==
+          VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
 
     // A storage use first, a sample later: still not sample-only.
     plan.Clear();

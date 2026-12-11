@@ -115,20 +115,9 @@ struct ContextOptions {
     /// that count render passes turn it off: a piece ends the open pass after a recording time.
     bool early_submit{true};
     /// Test hook: every queue submission with a sequence number from this on reports
-    /// VK_ERROR_DEVICE_LOST instead of reaching Vulkan, exercising the loss handling.
+    /// VK_ERROR_DEVICE_LOST (the real submission has already run), exercising the loss handling.
     /// 0 = off.
     u64 simulate_device_loss_from_seq{0};
-    /// Test hooks: reject an entire vkQueueSubmit batch, or return a transient wait error.
-    /// The submit predicate receives the flight seq and its previously accepted timeline value.
-    std::function<bool(u64, u64)> reject_queue_submit{};
-    std::function<bool(u64)> reject_completion_wait{};
-    /// Exercise the noncoherent allocation-ownership rule on a coherent test device.
-    bool force_seal_upload_chunks{false};
-    /// Bulk sparse uploads may fill a second staging chunk while the first is in use.
-    bool sparse_upload_overlap{true};
-    u64 sparse_upload_chunk_bytes{u64{32} << 20}; ///< Smaller chunks exercise reuse in tests.
-    /// Tests compare the GPU sparse decode against the CPU decode.
-    bool sparse_astc_gpu{true};
     /// Call Device::ReportLoss on a device loss (a log line, then a 15 s wait for the log and
     /// Nsight Aftermath to flush). Tests turn it off.
     bool report_device_loss{true};
@@ -145,8 +134,6 @@ struct ContextOptions {
     /// mirrors for vertex, index and uniform ranges; they also need `pool_mirror` != 0).
     std::optional<bool> vtx_mirror{};
     std::optional<bool> ubo_mirror{};
-    /// Test override for EDEN_NX2_NVN_MIRROR_DEMAND_REARM.
-    std::optional<bool> mirror_demand_rearm{};
     /// Test overrides for EDEN_NX2_TRY_VTXCOV_* (VtxCovSwitch bits, nvn_vtxcov.h; they need
     /// `vtx_mirror`) and EDEN_NX2_NVN_VTXCOV_DIAG.
     std::optional<u32> vtxcov{};
@@ -186,8 +173,6 @@ struct ContextOptions {
     std::optional<u64> storage_trim_age_presents{};
     /// The trim of before the age and device budget rules. Unset: EDEN_NX2_NVN_TRIM_LEGACY.
     std::optional<bool> storage_trim_legacy{};
-    /// Tests exercise scaled-image trimming without exhausting the host device budget.
-    bool test_reclaim_idle_scaled_twins{};
     /// Device-local allocations require device-local memory (MemoryAllocator::TrackSpills).
     /// Unset: EDEN_NX2_TRY_VMA_DEVICE_STRICT.
     std::optional<bool> vma_device_strict{};
@@ -202,10 +187,6 @@ struct ContextOptions {
     std::optional<u32> barrier_merge{};
     /// Interval of the opt-in shader refresh mode (zero: every present, for headless diagnostics).
     std::chrono::seconds shader_refresh_interval{60};
-    std::optional<bool> pass_resource_reuse{};
-    /// Test override for parallel secondary encoding of prepared sealed lists.
-    std::optional<bool> sealed_transfer_work{};
-    bool table_only_pipeline_lookahead{};
 };
 
 /// Counters for things the replay cannot do (yet) or had to work around. All monotonic.
@@ -223,8 +204,6 @@ struct ContextStats {
     u64 mirror_pages_hashed{};          ///< guest pages compared with what the mirror holds
     u64 mirror_pages_trusted{};         ///< ... not compared: the page tracker saw no write
     u64 staging_chunks_reused{};
-    u64 staging_tails_sealed{};
-    u64 arena_tails_sealed{};
     u64 mirror_pages_gpu_owned{};       ///< ... not compared: pending GPU writes own the page
     // Pool mirrors (EDEN_NX2_NVN_POOL_MIRROR; Context::Impl::AtomicStats vram_* for the meaning).
     u64 vram_mirrors{};
@@ -262,16 +241,13 @@ struct ContextStats {
     u64 storages_evicted{};
     u64 storages_superseded_evicted{}; ///< ... of which GPU-written ones a later GPU write replaced
     u64 storages_aged_evicted{};       ///< ... of which idle render targets past the age limit
-    u64 storages_pressure_evicted{};   ///< ... of which occurred during a device-pressure trim
+    u64 storages_pressure_evicted{};   ///< ... of which ones under the budget, for the device budget
     u64 storage_cache_bytes{};         ///< image bytes the storage cache holds now (estimate)
     u64 alias_transfers{};
     u64 alias_byte_transfers{}; ///< alias transfers made through the pool's bytes (nvn_alias_gpu.h)
     u64 alias_overlaps_seen{};
     u64 uploads{};
     u64 upload_bytes{};
-    u64 astc_gpu_uploads{};
-    u64 astc_bc_striped_uploads{};
-    u64 bc_encoder_init_wait_ns{};
     u64 cpu_checks{};
     u64 cpu_changes{};
     u64 host_write_uploads{};
@@ -283,11 +259,6 @@ struct ContextStats {
     u64 virtual_maps{};
     u64 virtual_unresolved{};
     u64 virtual_sparse_binds{};
-    u64 sparse_upload_overlap_chunks{};
-    u64 sparse_upload_slot_reuses{};
-    u64 sparse_upload_wait_ns{};
-    u64 sparse_astc_gpu_tiles{};
-    u64 sparse_astc_staging_bytes_saved{};
     u64 sparse_write_pool_checks{};
     u64 driver_bank_uploads{};
     u64 handle_bank_uploads{};
@@ -386,7 +357,7 @@ public:
     bool Wait(u64 seq, std::chrono::nanoseconds timeout) override;
     void SetCompletionCallback(std::function<void(u64 seq)> callback) override;
     void RequestQueueFinish(u64 seq, u64 predecessor) override;
-    void SetQueueFinishCallback(std::function<void(u64 seq)> callback) override;
+    void SetQueueFinishCallback(std::function<void(u64)> callback) override;
     void SetFailureCallback(std::function<void(std::string reason)> callback) override;
     void SetGuestMemory(VideoCommon::Nvn::GuestMemory* memory) override;
     void SetDeviceModes(u32 window_origin, u32 depth_mode) override;

@@ -126,7 +126,7 @@ VC::Submission MakeSubmission(u64 seq, u32 queue, std::vector<u64> list) {
     VC::Submission submission{};
     submission.seq = seq;
     submission.queue = queue;
-    submission.lists.emplace_back(std::move(list));
+    submission.lists.push_back(std::move(list));
     return submission;
 }
 

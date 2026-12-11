@@ -157,23 +157,23 @@ FileSys::VirtualFile BuildLooseRomFS(const FileSys::VirtualDir& romfs_dir) {
     return built;
 }
 
-} // Anonymous namespace
-
 // RomFS for a loose ExeFS: the first .romfs file next to main, else a romfs/ directory next to
 // the exefs/ directory (the usual layout of an extracted title).
-LooseRomFS FindLooseRomFSSource(const FileSys::VirtualDir& exefs_dir) {
+FileSys::VirtualFile FindLooseRomFS(const FileSys::VirtualDir& exefs_dir) {
     if (exefs_dir == nullptr) {
-        return {};
+        return nullptr;
     }
     for (const auto& f : exefs_dir->GetFiles()) {
         if (f->GetExtension() == "romfs") {
-            return {.image = f};
+            return f;
         }
     }
 
+    const auto build_from = BuildLooseRomFS;
+
     if (const auto parent = exefs_dir->GetParentDirectory()) {
         if (const auto romfs_dir = FindLooseRomFSDirectory(parent)) {
-            return {.directory = romfs_dir};
+            return build_from(romfs_dir);
         }
         // Some base dumps carry only the executable and leave every file in an update, so the
         // base has no romfs at all (Pokemon Pokopia: base/romfs does not exist, the 6.9 GB of
@@ -225,19 +225,17 @@ LooseRomFS FindLooseRomFSSource(const FileSys::VirtualDir& exefs_dir) {
                             "build (base main {} bytes, update main {} bytes). Load the "
                             "update's exefs instead of the base one.",
                             base_exefs_size, update_exefs_size);
-                        return {};
+                        return nullptr;
                     }
                     LOG_INFO(Loader, "Base RomFS is absent, using the update RomFS (version {})",
                              newest_version);
-                    return {.directory = romfs_dir};
+                    return build_from(romfs_dir);
                 }
             }
         }
     }
-    return {};
+    return nullptr;
 }
-
-namespace {
 
 // updates/<version>/ directories of a dump root or add-on folder, newest first.
 std::vector<FileSys::VirtualDir> UpdatesNewestFirst(const FileSys::VirtualDir& parent) {
@@ -557,8 +555,7 @@ AppLoader_DeconstructedRomDirectory::AppLoader_DeconstructedRomDirectory(
 const FileSys::VirtualFile& AppLoader_DeconstructedRomDirectory::LooseRomFS() {
     if (!romfs_resolved) {
         romfs_resolved = true;
-        const auto source = FindLooseRomFSSource(romfs_exefs_dir);
-        romfs = source.image ? source.image : BuildLooseRomFS(source.directory);
+        romfs = FindLooseRomFS(romfs_exefs_dir);
     }
     return romfs;
 }
@@ -725,7 +722,7 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
             for (const auto& [id, addon] : addons) {
                 LOG_INFO(Loader, "Loose add-on content {:016X} from the dump", id);
             }
-            FileSys::SetLooseAOC(std::move(addons));
+            FileSys::SetLooseAOC(std::move(addons), metadata.GetTitleID());
         }
 
         // Without this, fsp-srv SetCurrentProcess fails with ResultTargetNotFound.

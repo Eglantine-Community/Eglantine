@@ -363,6 +363,11 @@ bool HleRunning() {
     return bridge != nullptr && bridge->IsActive() && bridge->IsHleActive();
 }
 
+bool HleRenderEntryReady() {
+    const Bridge* const bridge = InstancePointer().load(std::memory_order_acquire);
+    return bridge != nullptr && bridge->IsRenderEntryReady();
+}
+
 void Bridge::SetBackendProbe(BackendProbe probe) {
     backend_probe = probe;
 }
@@ -619,6 +624,9 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
         LOG_INFO(Core, "[nvn] hook {} sdk+{:#x} -> slot {}", hit.name, hit.value, index);
     }
     const size_t rewritten = RewriteSymbolValues(sdk.image, rewrites);
+    const bool has_entry = rewrites.contains(BootstrapName) || rewrites.contains(ProcAddressName);
+    render_entry_hooked.store(hle && has_entry && (rewritten != 0 || sdk.standalone.has_value()),
+                              std::memory_order_release);
     if (rewritten == 0) {
         LOG_WARNING(Core, "[nvn] no sdk dynsym entries were hooked (build id {})", build_id);
     }

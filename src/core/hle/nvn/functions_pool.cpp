@@ -398,29 +398,18 @@ void InvalidateMappedRange(Call& c, u64 address, u64 size) {
         bool reached = false;
         u64 writer = 0;
         u32 limit_ms = 0;
-        const u64 trace_operation = Hitch::NewId();
-        u64 trace_wait = 0;
         const auto ready = [&] {
             if (!reached) {
                 const VideoCommon::Nvn::GpuWriteState state =
                     c.rec.PollGpuWrites(marker, address, size, last_seq);
                 limit_ms = state.wait_limit_ms;
                 if (!state.replay_reached) {
-                    if (trace_operation != 0) {
-                        Hitch::Emit(Hitch::PoolRetireCheck, c.rec.HitchTraceId(), trace_operation,
-                                    trace_wait, marker, 0, false, false);
-                    }
                     return false;
                 }
                 reached = true;
                 writer = state.writer_seq;
             }
-            const bool done = writer == 0 || c.rec.CompletedSeq() >= writer;
-            if (trace_operation != 0) {
-                Hitch::Emit(Hitch::PoolRetireCheck, c.rec.HitchTraceId(), trace_operation,
-                            trace_wait, marker, writer, reached, done);
-            }
-            return done;
+            return writer == 0 || c.rec.CompletedSeq() >= writer;
         };
         bool done = ready();
         if (!done) {
@@ -430,10 +419,7 @@ void InvalidateMappedRange(Call& c, u64 address, u64 size) {
                 if (waited >= std::chrono::milliseconds{limit_ms} || c.runtime.HasFailed()) {
                     break;
                 }
-                trace_wait = Hitch::NewId();
-                done = c.WaitUntil(ready, std::chrono::milliseconds{1},
-                                   {Hitch::WaitReason::PoolRetire, trace_operation, marker,
-                                    trace_wait});
+                done = c.WaitUntil(ready, std::chrono::milliseconds{1});
             }
         }
         const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(

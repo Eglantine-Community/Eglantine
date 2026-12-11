@@ -135,9 +135,6 @@ struct Config {
     u64 chase_offset{};
     u32 chase_words{};
     bool cache_log{};
-    /// EDEN_NX2_NVN_ASYNC_WORKERS=<n>: threads of the run-time pipeline compile workers (0 = the
-    /// automatic count, `clamp(hardware threads / 4, 2, 6)`).
-    u32 async_workers{};
     /// EDEN_NX2_NVN_GPU_PROFILE: 0 off, 1 intervals, 2 intervals and one per draw, 3 (`frame`)
     /// only a pair per command buffer.
     u32 gpu_profile{};
@@ -257,7 +254,6 @@ struct Config {
     /// VTX_MIRROR_COPY_BYTES per pass, instead of copying every range of every pass with 32+ draws
     /// (VertexStage) or reading it over PCIe (passes of fewer draws).
     bool try_vtx_mirror{true};
-    bool mirror_demand_rearm{};
     /// EDEN_NX2_TRY_VTXCOV_INPASS / _SHADERWRITES / _BOUND / _BIGPOOL: VtxCovSwitch bits
     /// (nvn_vtxcov.h), all on by default (Load sets VTXCOV_ALL); =0 turns one off and
     /// EDEN_NX2_TRY_VTXCOV=0 turns all four off. They act with TRY_VTX_MIRROR.
@@ -298,11 +294,9 @@ struct Config {
     /// Capture the actual window frame through the screenshot and diagnostic readbacks.
     bool capture_present{};
     bool area_minification{true};
-    bool texture_writer_index{};
     /// EDEN_NX2_NVN_ASTC_VERIFY=1: every storage decoded on the GPU is also decoded on the CPU,
     /// read back and compared (logs the mismatches; slow, one GPU wait per storage).
     bool astc_verify{};
-    bool no_sparse_astc_gpu{};
     bool equal_lequal{};
     bool flip_viewport{};
     s32 depth_mode{-1};
@@ -327,7 +321,6 @@ struct Config {
 /// (`[nvn] tl ... guest_wait_*`) share the time base.
 extern bool g_timeline;
 void TimelineEvent(const char* event, u64 seq, std::string_view detail = {});
-[[nodiscard]] bool PipelineTraceEnabled();
 [[nodiscard]] inline bool Timeline() {
     return g_timeline;
 }

@@ -4,7 +4,6 @@
 #pragma once
 
 #include <cstddef>
-#include <span>
 
 #include "common/common_types.h"
 #include "video_core/nvn/sink.h"

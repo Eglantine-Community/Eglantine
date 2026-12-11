@@ -14,7 +14,6 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
-#include <latch>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -48,7 +47,6 @@
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/surface.h"
 #include "video_core/textures/decoders.h"
-#include "video_core/textures/workers.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -312,7 +310,7 @@ VC::Submission MakeSubmission(u64 seq, std::vector<u64> list) {
     VC::Submission submission{};
     submission.seq = seq;
     submission.queue = 0;
-    submission.lists.emplace_back(std::move(list));
+    submission.lists.push_back(std::move(list));
     return submission;
 }
 
@@ -533,102 +531,6 @@ TEST_CASE("nvn memory: ASTC blocks decode to RGBA8 on upload", "[nvn]") {
     CHECK((Close(p[0], 255) && Close(p[1], 255) && Close(p[2], 255) && Close(p[3], 128)));
 }
 
-TEST_CASE("NVN CPU ASTC upload does not drain unrelated transcodes",
-          "[nvn][astc-cpu-upload]") {
-    if (const char* workers = std::getenv("EDEN_NX2_TRANSCODE_THREADS");
-        workers && std::strtoul(workers, nullptr, 10) < 2) {
-        SKIP("the test needs a spare transcode worker");
-    }
-
-    constexpr u32 width = 63;
-    constexpr u32 height = 65;
-    constexpr u32 columns = 16;
-    constexpr u32 rows = 17;
-    Nvn::Storage storage = MakeStorage(NVN_FORMAT_ASTC_4X4, width, height, 1,
-                                       PixelFormat::ASTC_2D_4X4_UNORM,
-                                       VK_FORMAT_A8B8G8R8_UNORM_PACK32, true);
-    std::vector<u8> blocks(rows * columns * 16);
-    for (u32 row = 0; row < rows; ++row) {
-        for (u32 col = 0; col < columns; ++col) {
-            const auto block = VoidBlock(col * 257u, row * 257u, 0, 0xffff);
-            std::copy(block.begin(), block.end(), blocks.begin() + (row * columns + col) * 16);
-        }
-    }
-    const auto guest = SwizzleLevel0(storage, blocks, 16, columns, rows);
-    const auto plan = Nvn::PlanStorageUpload(storage, guest.size());
-    REQUIRE(plan.unsupported == nullptr);
-    REQUIRE(plan.decode == Nvn::UploadPlan::Decode::Astc);
-    REQUIRE(plan.staging_size == width * height * 4);
-    std::vector<u8> staging(plan.staging_size, 0xcc);
-
-    auto& workers = Tegra::Texture::GetThreadWorkers();
-    std::latch started{1};
-    std::latch release{1};
-    workers.QueueWork([&] {
-        started.count_down();
-        release.wait();
-    });
-    auto release_worker = SCOPE_GUARD {
-        release.count_down();
-        workers.WaitForRequests();
-    };
-    started.wait();
-    auto upload = std::async(std::launch::async, [&] {
-        Nvn::FillStorageUpload(storage, plan, guest.data(), guest.size(), staging.data());
-    });
-    const bool completed_while_held = upload.wait_for(1s) == std::future_status::ready;
-    release.count_down();
-    release_worker.Cancel();
-    upload.get();
-    workers.WaitForRequests();
-
-    CHECK(completed_while_held);
-    std::vector<u8> expected(staging.size());
-    for (u32 y = 0; y < height; ++y) {
-        for (u32 x = 0; x < width; ++x) {
-            const u32 offset = (y * width + x) * 4;
-            expected[offset] = x / 4;
-            expected[offset + 1] = y / 4;
-            expected[offset + 3] = 255;
-        }
-    }
-    CHECK(staging == expected);
-}
-
-TEST_CASE("NVN linear uploads preserve pitch and zero-fill the unmapped tail",
-          "[nvn][linear-texture-upload]") {
-    constexpr u32 width = 32;
-    constexpr u32 height = 5;
-    static constexpr u32 row_bytes = width * 4;
-    const u32 pitch = GENERATE(row_bytes - 4, row_bytes, row_bytes + 32);
-    Nvn::Storage storage = MakeStorage(NVN_FORMAT_RGBA8, width, height, 1,
-                                       PixelFormat::A8B8G8R8_UNORM,
-                                       VK_FORMAT_A8B8G8R8_UNORM_PACK32);
-    storage.desc.flags = Nvn::TexFlag::Linear;
-    storage.desc.stride = pitch;
-    storage.layout = Nvn::ComputeTextureLayout(storage.desc);
-    std::vector<u8> guest(storage.layout.size);
-    for (u32 i = 0; i < guest.size(); ++i) {
-        guest[i] = static_cast<u8>((i * 13) % 251 + 1);
-    }
-    for (size_t size : {size_t{1}, size_t{pitch}, size_t{pitch * 2 + 7}, guest.size()}) {
-        CAPTURE(pitch, size);
-        const auto plan = Nvn::PlanStorageUpload(storage, size);
-        REQUIRE(!plan.unsupported);
-        REQUIRE(plan.staging_size == row_bytes * height);
-        std::vector<u8> actual(plan.staging_size + 16, 0xcc);
-        auto expected = actual;
-        for (u32 y = 0; y < height; ++y) {
-            for (u32 x = 0; x < row_bytes; ++x) {
-                const u32 source = y * pitch + x;
-                expected[y * row_bytes + x] = source < size ? guest[source] : 0;
-            }
-        }
-        Nvn::FillStorageUpload(storage, plan, guest.data(), size, actual.data());
-        CHECK(actual == expected);
-    }
-}
-
 TEST_CASE("nvn memory: BC1 blocks decode when the device has no BCn", "[nvn]") {
     Nvn::Storage s = MakeStorage(NVN_FORMAT_BC1, 4, 4, 1, PixelFormat::BC1_RGBA_UNORM,
                                  VK_FORMAT_A8B8G8R8_UNORM_PACK32, true);
@@ -699,17 +601,13 @@ struct Rig {
                  std::optional<bool> vma_device_strict = {},
                  std::unique_ptr<Nvn::PresentTarget> target = {},
                  std::optional<u64> sparse_device_budget = {})
-        : Rig(vulkan, {.allow_host_import = allow_import,
-                       .storage_cache_budget_bytes = storage_cache_budget,
-                       .sparse_device_budget_bytes = sparse_device_budget,
-                       .storage_trim_age_presents = trim_age_presents,
-                       .storage_trim_legacy = trim_legacy,
-                       .vma_device_strict = vma_device_strict},
-              texture_pool_flags, std::move(target)) {}
-
-    Rig(HeadlessVulkan& vulkan, Nvn::ContextOptions options, u32 texture_pool_flags = POOL_CPU_CACHED,
-        std::unique_ptr<Nvn::PresentTarget> target = {})
-        : context(*vulkan.device, vulkan.submit_mutex, std::move(target), std::move(options)) {
+        : context(*vulkan.device, vulkan.submit_mutex, std::move(target),
+                  {.allow_host_import = allow_import,
+                   .storage_cache_budget_bytes = storage_cache_budget,
+                   .sparse_device_budget_bytes = sparse_device_budget,
+                   .storage_trim_age_presents = trim_age_presents,
+                   .storage_trim_legacy = trim_legacy,
+                   .vma_device_strict = vma_device_strict}) {
         texture_bytes = memory.Add(TEXTURE_POOL_VA, 4_MiB);
         readback = memory.Add(BUFFER_POOL_VA, 1_MiB);
         context.SetGuestMemory(&memory);
@@ -1606,19 +1504,6 @@ TEST_CASE("nvn memory: a texture in a virtual pool reads the mapped bytes", "[nv
     std::memcpy(physical + 0x50000, other_guest.data(), other_guest.size());
     rig.context.MapVirtual(VIRTUAL_POOL, {{0x30000, PHYSICAL_POOL, 0x50000, 0x10000}});
     REQUIRE(rig.Read(10, SIZE, SIZE) == other);
-
-    // Gather disjoint backing runs and zero a hole over formerly mapped texels.
-    constexpr u64 GOB_ROW_BYTES = 0x400;
-    REQUIRE(other_guest.size() >= 2 * GOB_ROW_BYTES);
-    rig.context.MapVirtual(VIRTUAL_POOL, {{0x30000, PHYSICAL_POOL, 0x20000, GOB_ROW_BYTES},
-                                         {0x30400, 0, 0, GOB_ROW_BYTES}});
-    auto mixed = other_guest;
-    std::copy_n(guest.begin(), GOB_ROW_BYTES, mixed.begin());
-    std::fill_n(mixed.begin() + GOB_ROW_BYTES, GOB_ROW_BYTES, 0);
-    std::vector<u8> expected(texels.size());
-    const auto plan = Nvn::PlanStorageUpload(reference, mixed.size());
-    Nvn::FillStorageUpload(reference, plan, mixed.data(), mixed.size(), expected.data());
-    CHECK(rig.Read(10, SIZE, SIZE) == expected);
     REQUIRE(rig.context.Stats().pools_unsupported == 0);
 }
 
@@ -1794,14 +1679,7 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
     constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
     constexpr u32 SIZE = 256;
     constexpr u64 TILE = 64_KiB;
-    const u32 upload_slots = GENERATE(0u, 1u, 2u);
-    const bool small_chunks = upload_slots != 0;
-    Nvn::ContextOptions options;
-    if (small_chunks) {
-        options.sparse_upload_chunk_bytes = TILE;
-        options.sparse_upload_overlap = upload_slots == 2;
-    }
-    Rig rig{*vulkan, options};
+    Rig rig{*vulkan, true};
     rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
     u8* physical = rig.memory.Add(PHYSICAL_VA, 4 * TILE);
     rig.context.CreatePool({.serial = PHYSICAL_POOL,
@@ -1855,33 +1733,18 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
     }
     // Refill after reclaiming whole blocks, including allocation slots returned to VMA.
     std::vector<VC::VirtualMapping> burst;
-    const u32 burst_tiles = small_chunks ? 6 : 384;
-    for (u32 tile = 0; tile < burst_tiles; ++tile) {
+    constexpr u32 BURST_TILES = 384;
+    for (u32 tile = 0; tile < BURST_TILES; ++tile) {
         burst.push_back({tile * TILE, PHYSICAL_POOL, (tile % 4) * TILE, TILE});
     }
     for (u32 refill = 0; refill < 2; ++refill) {
-        const auto before = rig.context.Stats();
         rig.context.MapVirtual(VIRTUAL_POOL, std::vector<VC::VirtualMapping>{burst});
         CHECK(read(0) == texels[0]);
         CHECK(read(1) == texels[1]);
         CHECK(read(2) == texels[2]);
-        if (small_chunks) {
-            CHECK(read(3) == texels[3]);
-            CHECK(read(4) == texels[0]);
-            CHECK(read(5) == texels[1]);
-            const auto after = rig.context.Stats();
-            CHECK(after.sparse_upload_overlap_chunks - before.sparse_upload_overlap_chunks ==
-                  (upload_slots == 2 ? 4 : 0));
-            CHECK(after.sparse_upload_slot_reuses - before.sparse_upload_slot_reuses ==
-                  (upload_slots == 2 ? 3 : 0));
-        }
-        rig.context.MapVirtual(VIRTUAL_POOL, {{0, 0, 0, burst_tiles * TILE}});
+        rig.context.MapVirtual(VIRTUAL_POOL, {{0, 0, 0, BURST_TILES * TILE}});
         CHECK(read(0) == std::vector<u8>(TILE, 0));
     }
-    rig.context.Destroy(10);
-    rig.context.Destroy(VIRTUAL_POOL);
-    rig.context.Destroy(PHYSICAL_POOL);
-    rig.Settle();
     CHECK(rig.context.Stats().ops_failed == 0);
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
@@ -1921,10 +1784,8 @@ TEST_CASE("NVN sparse residency hands pending binds and page ownership to the GP
     const std::weak_ptr<Nvn::Storage> image_reference = storage;
     bool queued = false;
     const VkBindSparseInfo bind{.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
-    const Nvn::InFlight parent{};
     auto submitted = std::async(std::launch::async, [&] {
-        return impl.SubmitSparseBind(bind, std::move(storage), std::span{&detached, 1}, 0, queued,
-                                     parent);
+        return impl.SubmitSparseBind(bind, std::move(storage), std::span{&detached, 1}, 0, queued);
     });
     if (submitted.wait_for(2s) != std::future_status::ready) {
         static_cast<void>(signal(logical, &release));
@@ -1979,8 +1840,7 @@ TEST_CASE("NVN sparse bind rejection publishes no timeline dependency",
     const auto storage = std::make_shared<Nvn::Storage>();
     bool queued = true;
     const VkBindSparseInfo bind{.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
-    CHECK(impl.SubmitSparseBind(bind, storage, {}, 0, queued, Nvn::InFlight{}) ==
-          VK_ERROR_OUT_OF_HOST_MEMORY);
+    CHECK(impl.SubmitSparseBind(bind, storage, {}, 0, queued) == VK_ERROR_OUT_OF_HOST_MEMORY);
     CHECK_FALSE(queued);
     CHECK(impl.sparse_bind_flights.empty());
     CHECK(impl.SparseSubmitWait().second == 0u);
@@ -2029,8 +1889,7 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
     auto& sparse = *storage.sparse;
     const auto& layout = sparse.Layout();
     Nvn::SparseBacking::Uploads uploads;
-    const Nvn::InFlight parent{};
-    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
+    REQUIRE(sparse.Prepare(impl, storage, uploads));
     const u64 tail_backing = sparse.BoundBytes();
     const u64 tail_binds = impl.stats.virtual_sparse_binds.load();
     CHECK(tail_backing > 0);
@@ -2043,7 +1902,7 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
         const u64 offset = layout.TileOffset(id);
         sparse.Remap(offset, offset + Nvn::SPARSE_TILE_BYTES, [](u64, u64) { return true; });
     }
-    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
+    REQUIRE(sparse.Prepare(impl, storage, uploads));
     CHECK(sparse.StarvedUnits() == 0);
     CHECK(uploads.tiles.size() == RESIDENT_TILES);
     // BC3 uses 2x2 host blocks per guest tile; each contiguous host row is one bind.
@@ -2063,7 +1922,7 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
          << (budget >> 20) << " MiB");
     sparse.Remap(0, storage.layout.size, [](u64, u64) { return false; });
     uploads = {};
-    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
+    REQUIRE(sparse.Prepare(impl, storage, uploads));
     CHECK(sparse.BoundBytes() == tail_backing);
     CHECK(impl.sparse_pages->UsedBytes() == tail_backing);
     constexpr u64 POOL_BLOCK_BYTES =
@@ -2082,12 +1941,12 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
         sparse.Remap(offset, offset + Nvn::SPARSE_TILE_BYTES, [](u64, u64) { return true; });
     }
     uploads = {};
-    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
+    REQUIRE(sparse.Prepare(impl, storage, uploads));
     CHECK(sparse.StarvedUnits() == 0);
     CHECK(sparse.BoundBytes() == tail_backing + REFILL_TILES * 256_KiB);
     sparse.Remap(0, storage.layout.size, [](u64, u64) { return false; });
     uploads = {};
-    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
+    REQUIRE(sparse.Prepare(impl, storage, uploads));
     CHECK(impl.sparse_pages->ReservedBytes() <= reserved_limit);
     CHECK(sparse.BoundBytes() == tail_backing);
 }
@@ -3827,86 +3686,6 @@ TEST_CASE("nvn memory: deferred LOAD_OP_CLEAR executes clear-only pass and sciss
     }
 }
 
-TEST_CASE("nvn memory: texture writer index preserves the exact overlap sources",
-          "[nvn][memory][writer-index]") {
-    std::vector<Nvn::Storage> storages(530);
-    Nvn::Context::Impl::PoolIndex stock;
-    Nvn::Context::Impl::PoolIndex indexed;
-    const auto add = [&](std::size_t id, u64 begin, u64 size) {
-        Nvn::Storage& storage = storages[id];
-        storage.pool_offset = begin;
-        storage.layout.size = size;
-        stock.spans.emplace(begin, &storage);
-        indexed.spans.emplace(begin, &storage);
-        stock.max_size = indexed.max_size = (std::max)(indexed.max_size, size);
-    };
-    for (std::size_t i = 0; i < storages.size(); ++i) {
-        add(i, i * 8_KiB, i == 0 ? 4_MiB : 4_KiB);
-    }
-    Nvn::Storage& reader = storages[31];
-    Nvn::Storage& prior = storages[0];  // oversized writer
-    Nvn::Storage& equal = storages[30];
-    // Equal starts are distinct cache identities.
-    for (auto* pool : {&stock, &indexed}) {
-        pool->spans.erase(equal.pool_offset);
-        pool->spans.emplace(reader.pool_offset, &equal);
-    }
-    equal.pool_offset = reader.pool_offset;
-    const auto write = [&](Nvn::Storage& storage, u64 generation) {
-        storage.gpu_write_gen = generation;
-        storage.scale_state = Nvn::Rescale::AfterScaledWrite();
-        indexed.AddTextureWriter(storage);
-    };
-    write(prior, 3);
-    REQUIRE(indexed.TextureWriterIndexEligible());
-    indexed.MaybeCreateTextureWriterIndex();
-    write(equal, 8);
-    write(equal, 9); // no duplicate after a subsequent write
-    const auto find = [&](Nvn::Context::Impl::PoolIndex& pool) {
-        std::vector<u64> generations;
-        CHECK_FALSE(pool.VisitTextureWriters(reader, [&](const Nvn::Storage& source) {
-            generations.push_back(source.gpu_write_gen);
-            return false;
-        }));
-        std::ranges::sort(generations);
-        return generations;
-    };
-    const auto check = [&](std::vector<u64> generations) {
-        CHECK(find(stock) == generations);
-        CHECK(find(indexed) == generations);
-        CHECK(indexed.VisitTextureWriters(reader, [](const Nvn::Storage&) { return true; }) ==
-              !generations.empty());
-    };
-    check({3, 9});
-    reader.sync_gen = 3;
-    check({9});
-    equal.gpu_write_gen = 0; // remap invalidation; the same identity can write again
-    check({});
-    write(equal, 10);
-    check({10});
-    for (auto* pool : {&stock, &indexed}) {
-        pool->RemoveTextureWriter(equal);
-        const auto [first, last] = pool->spans.equal_range(equal.pool_offset);
-        for (auto it = first; it != last; ++it) {
-            if (it->second == &equal) {
-                pool->spans.erase(it);
-                break;
-            }
-        }
-    }
-    check({});
-
-    // Too many large writers drops the side index and preserves the stock scan.
-    for (std::size_t i = 0; i < 17; ++i) {
-        Nvn::Storage& extra = storages[100 + i];
-        extra.layout.size = 4_MiB;
-        write(extra, 11 + i);
-    }
-    CHECK_FALSE(indexed.TextureWriterIndexEligible());
-    reader.sync_gen = 0;
-    check({3});
-}
-
 TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batches "
           "TransferOverlapBytes",
           "[nvn][memory][alias]") {
@@ -3916,14 +3695,6 @@ TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batc
     }
     constexpr u64 POOL_VA = 0x3000'0000;
     constexpr u64 TEX_POOL_VA = 0x4000'0000;
-
-    const auto add_lazy_residents = [&](Nvn::Context& context) {
-        for (u32 i = 0; i < 64; ++i) {
-            context.CreateTexture(MakeTexture(100 + i, 2, 256_KiB + i * 4_KiB,
-                                              NVN_FORMAT_RGBA8, 8, 8));
-        }
-        context.CreateTexture(MakeTexture(200, 2, 512_KiB, NVN_FORMAT_RGBA8, 256, 256));
-    };
 
     SECTION("identical-layout dead writer is pruned before byte-alias transfer") {
         FakeMemory memory;
@@ -3946,17 +3717,11 @@ TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batc
         dst.stride = 64 * 4;
         context.CreateTexture(dst);
 
-        // Warm the first writer before adding enough lazy residents to build the side index.
-        u64 seq = 0;
-        std::vector<u64> first_write;
-        Push(first_write, VC::Op::ClearTexture,
-             ClearColor(10, 64, 64, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
-        Run(context, seq, std::move(first_write));
-        add_lazy_residents(context);
-
         std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(10, 64, 64, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
         Push(list, VC::Op::ClearTexture, ClearColor(11, 64, 64, 0.0f, 1.0f, 0.0f, 1.0f), 0xF);
         Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(POOL_VA, 12, 64, 64));
+        u64 seq = 0;
         Run(context, seq, std::move(list));
 
         const Nvn::ContextStats stats = context.Stats();
@@ -4001,7 +3766,6 @@ TEST_CASE("nvn memory: multi-source ResolveOverlaps prunes dead writers and batc
         context.CreateTexture(src1);
         context.CreateTexture(MakeTexture(11, 2, band_bytes * 2, NVN_FORMAT_RGBA8, 64, 8));
         context.CreateTexture(dst);
-        add_lazy_residents(context);
 
         std::vector<u64> list;
         Push(list, VC::Op::ClearTexture, ClearColor(12, 64, dst_height, 0.0f, 0.0f, 1.0f, 1.0f),
@@ -4206,68 +3970,4 @@ TEST_CASE("nvn memory: Compressible CpuNoAccess pool defers VkBuffer backing unt
         CHECK(stats.ops_failed == 0);
         CHECK(stats.ops_unsupported == 0);
     }
-}
-
-TEST_CASE("nvn memory: pool retirement drops only its own cached storages",
-          "[nvn][memory][pool-storage-retirement]") {
-    auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan) {
-        SKIP("no Vulkan device");
-    }
-    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
-                            {.allow_host_import = false, .background_backing = false});
-    constexpr u64 BEFORE = 10;
-    constexpr u64 RETIRED = 11;
-    constexpr u64 LAST = ~u64{0};
-    u64 address = 0x5000'0000;
-    for (const u64 pool : {BEFORE, RETIRED, LAST}) {
-        impl.CreatePoolNow({.serial = pool,
-                            .guest_address = address,
-                            .size = 64_KiB,
-                            .flags = Nvn::PoolFlag::CpuNoAccess | Nvn::PoolFlag::Compressible});
-        address += 64_KiB;
-    }
-    impl.CreateTextureNow(MakeTexture(21, BEFORE, 0, NVN_FORMAT_RGBA8, 8, 8));
-    impl.CreateTextureNow(MakeTexture(22, RETIRED, 0, NVN_FORMAT_RGBA8, 8, 8));
-    impl.CreateTextureNow(MakeTexture(23, RETIRED, 0, NVN_FORMAT_RGBA8, 16, 8));
-    impl.CreateTextureNow(MakeTexture(24, LAST, 0, NVN_FORMAT_RGBA8, 8, 8));
-    REQUIRE(impl.storage_cache.size() == 4);
-    REQUIRE(impl.storage_index.at(RETIRED).spans.size() == 2);
-    for (const u64 serial : {21u, 22u, 23u, 24u}) {
-        const auto& storage = impl.textures.at(serial)->storage;
-        REQUIRE(storage);
-        REQUIRE(impl.EnsureImage(*storage));
-    }
-    const auto before = impl.textures.at(21)->storage;
-    const auto evicted_a = impl.textures.at(22)->storage;
-    const auto evicted_b = impl.textures.at(23)->storage;
-    const auto last = impl.textures.at(24)->storage;
-    const u64 tracked_bytes = impl.storage_cache_bytes;
-    const u64 epoch = impl.storage_index_epoch;
-
-    impl.DestroyNow(RETIRED);
-    CHECK(impl.storage_cache.size() == 2);
-    CHECK_FALSE(impl.storage_index.contains(RETIRED));
-    CHECK(impl.storage_index_epoch == epoch + 1);
-    CHECK_FALSE(evicted_a->cached);
-    CHECK_FALSE(evicted_b->cached);
-    CHECK(evicted_a->image); // A live texture can still hold a retired cache entry.
-    CHECK(evicted_b->image);
-    CHECK(impl.storage_cache_bytes == tracked_bytes - evicted_a->vram_bytes - evicted_b->vram_bytes);
-    CHECK(impl.stats.storages_evicted.load() == 2);
-    CHECK(impl.stats.storage_cache_bytes.load() == impl.storage_cache_bytes);
-
-    impl.CreateTextureNow(MakeTexture(25, BEFORE, 0, NVN_FORMAT_RGBA8, 8, 8));
-    impl.CreateTextureNow(MakeTexture(26, LAST, 0, NVN_FORMAT_RGBA8, 8, 8));
-    CHECK(impl.textures.at(25)->storage == before);
-    CHECK(impl.textures.at(26)->storage == last);
-    CHECK(impl.stats.storages_reused.load() == 2);
-
-    impl.DestroyNow(LAST);
-    CHECK(impl.storage_cache.size() == 1);
-    CHECK_FALSE(last->cached);
-    CHECK(impl.storage_cache_bytes == before->vram_bytes);
-    CHECK(impl.stats.storages_evicted.load() == 3);
-    CHECK(before->cached);
-    CHECK(before->image);
 }

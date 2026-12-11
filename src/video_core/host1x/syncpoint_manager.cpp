@@ -78,16 +78,6 @@ void SyncpointManager::WaitGuest(u32 syncpoint_id, u32 expected_value) {
     Wait(syncpoints_guest[syncpoint_id], wait_guest_cv, expected_value);
 }
 
-bool SyncpointManager::WaitGuestUntil(u32 syncpoint_id, u32 expected_value,
-                                     std::chrono::steady_clock::time_point deadline) {
-    const auto ready = [&] { return IsReadyGuest(syncpoint_id, expected_value); };
-    if (ready()) {
-        return true;
-    }
-    std::unique_lock lock{guard};
-    return wait_guest_cv.wait_until(lock, deadline, ready);
-}
-
 void SyncpointManager::WaitHost(u32 syncpoint_id, u32 expected_value) {
     Wait(syncpoints_host[syncpoint_id], wait_host_cv, expected_value);
 }

@@ -15,7 +15,6 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <set>
@@ -179,8 +178,8 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     static Common::BootCounter scale_logged;
     if (scale_logged.First()) {
         LOG_INFO(Render_Vulkan,
-                 "[nvn] active scene scale: up={} denominator={} ({}x), setting={}, info.active={}",
-                 scale.up, scale.Divisor(), scale.UpFactor(),
+                 "[nvn] active scene scale: up={} shift={} ({}x), setting={}, info.active={}",
+                 scale.up, scale.shift, scale.UpFactor(),
                  static_cast<u32>(Settings::values.resolution_setup.GetValue()),
                  Settings::values.resolution_info.active);
     }
@@ -481,7 +480,15 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     const ComputeOracle oracle{*this, control->compute.HandleTables()};
     const u64 generation = resources.Cache().ShaderGeneration();
     if (shader_generation != generation) {
-        ResetPipelineMemos(generation);
+        pipeline.reset();
+        pipeline_memo = {};
+        pipeline_dirty = true;
+        bound_pipeline = VK_NULL_HANDLE;
+        bound_state.Reset();
+        last_kept = nullptr;
+        compute_memo = {};
+        last_compute_kept = nullptr;
+        shader_generation = generation;
     }
     ComputeMemo& memo = compute_memo[static_cast<size_t>(bound.program_serial) &
                                      (compute_memo.size() - 1)];
@@ -504,14 +511,8 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         // lookup waits for a compile in flight, as the emulated path's ComputePipeline::Configure
         // waits for its build. A skipped dispatch leaves the buffers and images it writes stale for
         // every later draw (one-time setup, GPU-driven culling), not one frame of geometry.
-        const InFlight* const trace = impl.hitch_active_flight;
-        const u64 trace_begin = trace ? Hitch::NowNs() : 0;
         compute = resources.Cache().GetCompute(
-            request, nullptr, [this](u64 hash) { PrefetchUpcomingGraphics(last_mode, 0, {}, hash); });
-        if (trace) {
-            Hitch::EmitWorkSpan(Hitch::PipelineDemand, trace_begin, trace->hitch_recorder,
-                                trace->seq, 1, program_hash, 0, compute != nullptr);
-        }
+            request, nullptr, [this](u64 hash) { PrefetchUpcomingGraphics(last_mode, 0, hash); });
         if (first_dispatch) {
             const auto compile_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                         std::chrono::steady_clock::now() - compile_start)
@@ -692,26 +693,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                              true};
     compute_groups = indirect ? std::array<u32, 3>{} : std::array<u32, 3>{p.x, p.y, p.z};
     compute_thread_group = indirect ? std::array<u32, 3>{} : control->thread_group;
-    std::optional<FaultComputeDispatch> fault_dispatch;
-    if (impl.fault_trace && impl.fault_trace->compute_program == program_hash) [[unlikely]] {
-        const u32 slot = impl.fault_trace->compute_uniform_slot;
-        const BufferBinding& uniform = bound.uniform[slot];
-        fault_dispatch = FaultComputeDispatch{
-            .seq = host->HostFlight().seq,
-            .program = program_hash,
-            .local_size = compute->stages[STAGE_COMPUTE].workgroup_size,
-            .groups = compute_groups,
-            .indirect_address = p.indirect,
-            .indirect_buffer = arguments.buffer,
-            .indirect_offset = arguments.offset,
-            .uniform = {.slot = slot,
-                        .byte_offset = impl.fault_trace->compute_uniform_offset,
-                        .guest_address = uniform.address,
-                        .guest_size = uniform.size},
-        };
-    }
-    if (!BindDescriptors(*compute, VK_PIPELINE_BIND_POINT_COMPUTE,
-                         fault_dispatch ? &fault_dispatch->uniform : nullptr)) {
+    if (!BindDescriptors(*compute, VK_PIPELINE_BIND_POINT_COMPUTE)) {
         skipped();
         return;
     }
@@ -808,38 +790,20 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
              : GpuProf::Tag{},
         0, cs_mode != CostSplit::Mode::Count ? 1u : 0u};
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *compute->pipeline);
-    if (impl.fault_trace) [[unlikely]] {
-        host->HostFaultPipeline(program_hash);
-    }
     if (probe_skip) [[unlikely]] {
         // As the cost split's nogroups: the barriers and bookkeeping stay, the work vanishes.
         cmd.Dispatch(0, 0, 0);
-        if (fault_dispatch) {
-            fault_dispatch->groups = {};
-            fault_dispatch->indirect_address = 0;
-        }
     } else if (cs_mode == CostSplit::Mode::NoGroups || cs_mode == CostSplit::Mode::OneGroup)
         [[unlikely]] {
         // Direct or indirect, the mode's groups.
         const std::array<u32, 3> groups = CostSplit::Groups(cs_mode, {p.x, p.y, p.z});
         cmd.Dispatch(groups[0], groups[1], groups[2]);
-        if (fault_dispatch) {
-            fault_dispatch->groups = groups;
-            fault_dispatch->indirect_address = 0;
-        }
         CostSplitClamped();
     } else if (indirect) {
         cmd.DispatchIndirect(arguments.buffer, arguments.offset);
     } else {
         cmd.Dispatch(p.x, p.y, p.z);
         counters.dispatch_groups += u64{p.x} * p.y * p.z;
-    }
-    if (fault_dispatch) [[unlikely]] {
-        fault_dispatch->command = *cmd;
-        auto& trace = *impl.fault_trace;
-        std::scoped_lock lock{trace.mutex};
-        trace.compute_dispatches[trace.compute_count++ % trace.compute_dispatches.size()] =
-            *fault_dispatch;
     }
     cost_split.recorded = true;
     // The shader may have written buffers and images: later commands order after them (a later

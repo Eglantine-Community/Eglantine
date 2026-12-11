@@ -30,6 +30,7 @@
 #endif
 
 #include "common/common_funcs.h"
+#include "common/game_ids.h"
 #include "core/core.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/hle/kernel/k_process.h"
@@ -509,7 +510,7 @@ public:
 
 constexpr u64 LoadBase = 0x80000000;
 constexpr u64 RegionBase = LoadBase + SyntheticRegionOffset;
-constexpr u64 TitleId = 0x040074A01BF12000ULL;
+constexpr u64 TitleId = Common::GameIds::DonkeyKongBananzaProgramId;
 constexpr u64 NamePointer = 0x900000;
 
 std::filesystem::path TemporaryDirectory(const char* tag) {
@@ -811,6 +812,21 @@ TEST_CASE("NVN bridge: census rows and TSV formatting", "[nvn][bridge]") {
     std::stringstream content;
     content << in.rdbuf();
     REQUIRE(content.str().starts_with("name\tcalls\tcalls_per_frame\n_ZN2nv9InitCheckEv\t5\t0.5000\n"));
+}
+
+TEST_CASE("NVN render entry requires a bootstrap or proc-address hook", "[nvn][bridge]") {
+    Config config;
+    config.hle = true;
+    SECTION("initialization observer alone") {
+        BridgeFixture fx{config, "observer-only", {{"_ZN2nv18InitializeGraphicsEPvm", 0x1200}}};
+        CHECK(fx.hooks == 1);
+        CHECK_FALSE(fx.bridge->IsRenderEntryReady());
+    }
+    SECTION("proc-address entry") {
+        BridgeFixture fx{config, "proc-only", {{"nvnDeviceGetProcAddress", 0x1200}}};
+        CHECK(fx.hooks == 1);
+        CHECK(fx.bridge->IsRenderEntryReady());
+    }
 }
 
 TEST_CASE("NVN bridge: HLE bootstrap hands out HLE thunks", "[nvn][bridge]") {
@@ -1521,7 +1537,7 @@ TEST_CASE("Dynarmic scalar NVN SVC continues at LR and submits identical records
     CHECK(stock.recorder.GetCommandMemoryUsed(ScalarBuffer) ==
           fast.recorder.GetCommandMemoryUsed(ScalarBuffer));
     CHECK(stock.recorder.Stats().records_recorded == fast.recorder.Stats().records_recorded);
-    CHECK(stock.sink.submitted.lists[0].Words() == fast.sink.submitted.lists[0].Words());
+    CHECK(stock.sink.submitted.lists[0] == fast.sink.submitted.lists[0]);
 }
 
 TEST_CASE("Dynarmic scalar NVN SVC declines before recording and honors pending halt",

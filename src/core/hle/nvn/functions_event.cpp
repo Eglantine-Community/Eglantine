@@ -151,7 +151,7 @@ void nvnEventSignal(Call& c) {
                               fmt::format("event={:#x} mode={} value={}", event, mode, value));
     }
     c.rec.EventSignal(event, mode == SignalModeAdd ? 1 : 0, value);
-    c.runtime.WakeWaiters(Hitch::WakeSource::CpuEvent);
+    c.runtime.WakeWaiters();
 }
 
 /// No prototype in nvn.h; returns the storage the event was initialized with.

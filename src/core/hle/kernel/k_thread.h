@@ -24,7 +24,6 @@
 #include "common/scratch_buffer.h"
 #include "core/arm/arm_interface.h"
 #include "core/hle/kernel/k_affinity_mask.h"
-#include "core/hle/kernel/k_hitch_trace.h"
 #include "core/hle/kernel/k_light_lock.h"
 #include "core/hle/kernel/k_spin_lock.h"
 #include "core/hle/kernel/k_synchronization_object.h"
@@ -182,26 +181,6 @@ public:
      */
     u64 GetThreadId() const {
         return m_thread_id;
-    }
-
-    u64 GetHitchTraceBirth() const {
-        return m_hitch_trace_birth;
-    }
-
-    u64 GetHitchTraceProcessBirth() const {
-        return m_hitch_trace_process_birth;
-    }
-
-    u64 GetHitchTraceWaitGeneration() const {
-        return m_hitch_trace_wait_generation.load(std::memory_order_relaxed);
-    }
-
-    u64 GetPendingHitchTraceWait() const {
-        return m_hitch_trace_pending_wait.load(std::memory_order_relaxed);
-    }
-
-    u64 NextHitchTraceSignal() {
-        return ++m_hitch_trace_signal_generation;
     }
 
     void ContinueIfHasKernelWaiters(KernelCore& kernel) {
@@ -663,11 +642,7 @@ public:
         m_wait_queue = nullptr;
     }
 
-    void BeginWait(KernelCore& kernel, KThreadQueue* queue,
-                   HitchWaitType type = HitchWaitType::Other, u64 object = 0, u64 detail = 0,
-                   u64 dependency = 0);
-    void TraceHitchWaitEnd(KernelCore& kernel, Result result, HitchWaitEndReason reason);
-    void TraceHitchResume(bool switched);
+    void BeginWait(KernelCore& kernel, KThreadQueue* queue);
     void NotifyAvailable(KernelCore& kernel, KSynchronizationObject* signaled_object, Result wait_result);
     void EndWait(KernelCore& kernel, Result wait_result);
     void CancelWait(KernelCore& kernel, Result wait_result, bool cancel_timer_task);
@@ -928,11 +903,6 @@ private:
     std::atomic<bool> m_entered_kernel{false};
     std::array<QueueEntry, Core::Hardware::NUM_CPU_CORES> m_per_core_priority_queue_entry{};
     KThreadQueue* m_wait_queue{};
-    u64 m_hitch_trace_birth{};
-    u64 m_hitch_trace_process_birth{};
-    u64 m_hitch_trace_signal_generation{};
-    std::atomic<u64> m_hitch_trace_wait_generation{};
-    std::atomic<u64> m_hitch_trace_pending_wait{};
     LockWithPriorityInheritanceInfoList m_held_lock_info_list{};
     LockWithPriorityInheritanceInfo* m_waiting_lock_info{};
     WaiterList m_pinned_waiter_list{};

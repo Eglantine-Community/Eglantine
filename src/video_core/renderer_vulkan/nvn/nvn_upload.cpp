@@ -367,31 +367,15 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
         if (plan.linear) {
             // Rows at the texture's pitch; the copy reads the pitch straight from the guest bytes.
             const u64 pitch = s.layout.layer_size / (std::max)(piece.height, 1u);
-            const u64 row_bytes = static_cast<u64>(piece.cols) * block.bytes;
-            u64 written = 0;
-            if (pitch == row_bytes && piece.guest_offset < guest_size) {
-                written = (std::min)(row_bytes * piece.rows, guest_size - piece.guest_offset);
-                std::memcpy(block_destination, guest + piece.guest_offset,
-                            static_cast<size_t>(written));
-            } else {
-                for (u32 row = 0; row < piece.rows; ++row) {
-                    const u64 source = piece.guest_offset + row * pitch;
-                    if (source >= guest_size) {
-                        break;
-                    }
-                    const u64 copied = (std::min)(row_bytes, guest_size - source);
-                    std::memcpy(block_destination + written, guest + source,
-                                static_cast<size_t>(copied));
-                    if (copied != row_bytes) {
-                        std::memset(block_destination + written + copied, 0,
-                                    static_cast<size_t>(row_bytes - copied));
-                    }
-                    written += row_bytes;
+            std::memset(block_destination, 0, static_cast<size_t>(block_bytes));
+            for (u32 row = 0; row < piece.rows; ++row) {
+                const u64 source = piece.guest_offset + row * pitch;
+                if (source >= guest_size) {
+                    break;
                 }
-            }
-            if (written < block_bytes) {
-                std::memset(block_destination + written, 0,
-                            static_cast<size_t>(block_bytes - written));
+                const u64 row_bytes = static_cast<u64>(piece.cols) * block.bytes;
+                std::memcpy(block_destination + row * row_bytes, guest + source,
+                            static_cast<size_t>((std::min)(row_bytes, guest_size - source)));
             }
         }
         if (!plan.linear) {

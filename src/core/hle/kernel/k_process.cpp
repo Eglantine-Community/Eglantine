@@ -8,7 +8,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <random>
-#include "common/hitch_trace.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
@@ -260,9 +259,6 @@ Result KProcess::Initialize(KernelCore& kernel, const Svc::CreateProcessParamete
     // Open a reference to our resource limit.
     m_resource_limit = res_limit;
     m_resource_limit->Open(kernel);
-
-    m_hitch_trace_birth =
-        Common::HitchTrace::Enabled() ? Common::HitchTrace::NewIdentity() : 0;
 
     // We're initialized!
     m_is_initialized = true;
@@ -816,8 +812,7 @@ bool KProcess::EnterUserException(KernelCore& kernel) {
         m_exception_thread->AddWaiter(kernel, cur_thread);
 
         // Wait to claim the exception thread.
-        cur_thread->BeginWait(kernel, std::addressof(wait_queue), HitchWaitType::KernelMutex, 0, 0,
-                              m_exception_thread->GetHitchTraceBirth());
+        cur_thread->BeginWait(kernel, std::addressof(wait_queue));
     }
 
     // If our wait didn't end due to thread termination, we succeeded.
@@ -1286,7 +1281,7 @@ Result KProcess::LoadFromMetadata(KernelCore& kernel, const FileSys::ProgramMeta
     }
 
     // Set up emulation context.
-    this->InitializeInterfaces(kernel);
+    R_TRY(this->InitializeInterfaces(kernel));
 
     // We succeeded.
     R_SUCCEED();
@@ -1326,29 +1321,37 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
 #endif
 }
 
-void KProcess::InitializeInterfaces(KernelCore& kernel) {
-    m_exclusive_monitor =
+Result KProcess::InitializeInterfaces(KernelCore& kernel) {
+    auto exclusive_monitor =
         Core::MakeExclusiveMonitor(this->GetMemory(), Core::Hardware::NUM_CPU_CORES);
+    decltype(m_arm_interfaces) interfaces{};
 
 #ifdef HAS_NCE
     if (this->IsApplication() && Settings::IsNceEnabled()) {
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++)
-            m_arm_interfaces[i] = std::make_unique<Core::ArmNce>(kernel.System(), true, i);
+            interfaces[i] = std::make_unique<Core::ArmNce>(kernel.System(), true, i);
     } else
 #endif
         if (this->Is64Bit()) {
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            m_arm_interfaces[i] = std::make_unique<Core::ArmDynarmic64>(
+            auto interface = std::make_unique<Core::ArmDynarmic64>(
                 kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*m_exclusive_monitor), i);
+                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
+            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
+            interfaces[i] = std::move(interface);
         }
     } else {
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            m_arm_interfaces[i] = std::make_unique<Core::ArmDynarmic32>(
+            auto interface = std::make_unique<Core::ArmDynarmic32>(
                 kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*m_exclusive_monitor), i);
+                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
+            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
+            interfaces[i] = std::move(interface);
         }
     }
+    m_exclusive_monitor = std::move(exclusive_monitor);
+    m_arm_interfaces = std::move(interfaces);
+    R_SUCCEED();
 }
 
 bool KProcess::InsertWatchpoint(KernelCore& kernel, KProcessAddress addr, u64 size, DebugWatchpointType type) {

@@ -17,7 +17,6 @@
 
 #include "common/common_types.h"
 #include "core/hle/nvn/hle_call.h"
-#include "core/hle/nvn/completion_waiters.h"
 #include "core/hle/nvn/present_pacing.h"
 #include "video_core/nvn/recorder.h"
 #include "video_core/nvn/sink_gate.h"
@@ -61,9 +60,6 @@ public:
     /// `[nvn] tl <us> <event> <seq> [detail]` with the replay timeline's time base (steady-clock
     /// microseconds since its epoch), so `rundiag.py timeline` reads both.
     static void TimelineNote(const char* event, u64 seq, std::string_view detail = {});
-    [[nodiscard]] u64 ReplayPilotContext() const {
-        return replay_pilot_context;
-    }
 
     /// Production entry from the bridge: creates the Recorder on first use and runs `handler`.
     /// `observer`: the registers are left alone when the HLE cannot run (the original function
@@ -106,13 +102,12 @@ public:
         return failed.load(std::memory_order_acquire);
     }
 
-    /// Wakes generic predicates and sequence waiters whose target completed. Shutdown wakes all.
-    void WakeWaiters(Hitch::WakeSource source, u64 completed = ~u64{0});
+    /// Wakes the guest threads in Call::WaitUntil so they re-check their condition.
+    void WakeWaiters();
     void WakeQueueFinish(u64 seq);
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                   std::chrono::nanoseconds timeout, WaitTrace trace,
-                   const std::source_location& where, u64 target = 0, u64 object = 0,
-                   bool queue_finish = false, u64 trace_recorder = 0);
+                   std::chrono::nanoseconds timeout, const std::source_location& where,
+                   u64 queue_finish_seq = 0);
     void SetWaitHook(WaitHook hook) {
         wait_hook = std::move(hook);
     }
@@ -121,7 +116,6 @@ public:
 
     // ---- Window bookkeeping (functions_window.cpp) ---------------------------------------------
     struct WindowState {
-        u64 hitch_birth{};
         u32 acquired_mask{};
         u32 count{};
         u32 active_count{};
@@ -206,7 +200,6 @@ private:
     std::unique_ptr<VideoCommon::Nvn::SinkGate> gate;
     std::unique_ptr<VideoCommon::Nvn::Recorder> recorder;
     Kernel::KernelCore* kernel{};
-    u64 replay_pilot_context{};
     WaitHook wait_hook;
     std::jthread heartbeat;
     void HeartbeatLoop(std::stop_token token);
@@ -214,7 +207,11 @@ private:
     std::atomic<u64> synth_list_cap_mib{0};
 
     /// Guest threads asleep in WaitUntil. Guarded by the kernel scheduler lock.
-    CompletionWaiters<Kernel::KThread> waiters;
+    struct Waiter {
+        Kernel::KThread* thread;
+        u64 queue_finish_seq;
+    };
+    std::vector<Waiter> waiters;
     std::atomic<u32> waiter_count{};
 };
 

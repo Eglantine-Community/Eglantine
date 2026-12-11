@@ -90,9 +90,6 @@ struct Record {
     ProgramStage stage;
     Bytes code;
     Bytes control;
-    u32 variation{};
-    u32 slot{};
-    Bytes allocation{};
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -499,7 +496,7 @@ std::vector<Record> ParseBnsh(Bytes data) {
                     throw ArchiveError("BNSH graphics stage disagrees with native header");
                 }
             }
-            result.push_back({stage, code, control, variation, static_cast<u32>(index)});
+            result.push_back({stage, code, control});
         }
     }
     return result;
@@ -583,16 +580,14 @@ std::vector<Record> ParseCgsb(Bytes data) {
                                                          ProgramStage::Mesh};
             const auto code = Extent(data, code_offset, code_size);
             const auto control = Extent(data, control_offset, control_size);
-            result.push_back({stages[shader_stage - 5], code, control, index, shader_stage});
+            result.push_back({stages[shader_stage - 5], code, control});
         } else {
             const auto code = Extent(data, code_offset, code_size);
             const auto control = Extent(data, control_offset, control_size);
-            auto item = GraphicsRecord(code, control);
+            const auto item = GraphicsRecord(code, control);
             if (item.stage != GraphicsStages[shader_stage]) {
                 throw ArchiveError("CGSB stage disagrees with native header");
             }
-            item.variation = index;
-            item.slot = shader_stage;
             result.push_back(item);
         }
     }
@@ -643,17 +638,15 @@ std::vector<Record> ParseShn(Bytes data, std::vector<u8>& metadata, std::vector<
             const auto payload = Extent(pool, code_offset, code_size);
             const auto control = Extent(meta, control_offset, control_size);
             if (index == 2) {
-                result.push_back({ProgramStage::Compute, payload, control, variation, index});
+                result.push_back({ProgramStage::Compute, payload, control});
             } else if (index < 2) {
-                auto item = GraphicsRecord(payload, control);
+                const auto item = GraphicsRecord(payload, control);
                 if (item.stage != (index == 0 ? ProgramStage::Vertex : ProgramStage::Fragment)) {
                     throw ArchiveError("SHDROUNC stage disagrees with native header");
                 }
-                item.variation = variation;
-                item.slot = index;
                 result.push_back(item);
             } else {
-                result.push_back({ProgramStage::Other, payload, control, variation, index});
+                result.push_back({ProgramStage::Other, payload, control});
             }
         }
     }
@@ -743,15 +736,13 @@ std::vector<Record> ParseBahs(Bytes data) {
         const u64 allocation = Le<u32>(control, 68);
         if (declared == 0 || declared % 16 || instruction_allocation % 16 ||
             !(declared <= instruction_allocation && instruction_allocation <= allocation) ||
-            code_relative > pool_size || allocation > pool_size - code_relative) {
+            code_relative + allocation > pool_size) {
             throw ArchiveError("invalid BAHS code extent");
         }
         const u64 code_offset = pool + code_relative;
         const u64 code_size =
             info->stage == ProgramStage::Compute ? declared : instruction_allocation;
         const auto code = Extent(data, code_offset, code_size);
-        const Record record{info->stage, code, control, static_cast<u32>(index), slot,
-                            Extent(data, code_offset, allocation)};
         if (info->stage == ProgramStage::Task || info->stage == ProgramStage::Mesh) {
             const u32 header_type = HeaderType(code);
             const bool header_ok = info->stage == ProgramStage::Task
@@ -760,13 +751,16 @@ std::vector<Record> ParseBahs(Bytes data) {
             if (code.size() <= 128 || (code.size() - 128) % 16 || !header_ok) {
                 throw ArchiveError("invalid BAHS task/mesh graphics envelope");
             }
-        } else if (info->stage != ProgramStage::Compute) {
+            records.push_back({info->stage, code, control});
+        } else if (info->stage == ProgramStage::Compute) {
+            records.push_back({info->stage, code, control});
+        } else {
             const auto item = GraphicsRecord(code, control);
             if (item.stage != info->stage) {
                 throw ArchiveError("BAHS record disagrees with the graphics header stage");
             }
+            records.push_back(item);
         }
-        records.push_back(record);
         cursor += length;
     }
     if (cursor != end) {
@@ -783,31 +777,11 @@ struct Walker {
     const std::function<void(const ShaderRecord&)>& on_record;
     const std::function<void(const std::string&)>& on_member_error;
     std::stop_token stop;
-    const ShaderContainerVisitor& on_container;
 
     /// Passes every record to the caller's record callback.
-    void Emit(const std::vector<Record>& records, std::string_view name,
-              ShaderContainer container) const {
-        std::vector<ShaderRecord> associated;
-        if (on_container) {
-            associated.reserve(records.size());
-        }
+    void Emit(const std::vector<Record>& records) const {
         for (const auto& record : records) {
-            if (stop.stop_requested()) {
-                return;
-            }
-            const ShaderRecord shader{
-                record.stage, record.code, record.control, name, container, record.variation,
-                record.slot, record.allocation.empty() ? record.code : record.allocation};
-            if (on_record) {
-                on_record(shader);
-            }
-            if (on_container) {
-                associated.push_back(shader);
-            }
-        }
-        if (!associated.empty() && !stop.stop_requested()) {
-            on_container(associated);
+            on_record(ShaderRecord{record.stage, record.code, record.control});
         }
     }
 
@@ -860,14 +834,14 @@ struct Walker {
                 }
             }
         } else if (Is(data, 0, "BNSH")) {
-            Emit(ParseBnsh(data), name, ShaderContainer::Bnsh);
+            Emit(ParseBnsh(data));
         } else if (Is(data, 0, "CGSB")) {
-            Emit(ParseCgsb(data), name, ShaderContainer::Cgsb);
+            Emit(ParseCgsb(data));
         } else if (Is(data, 0, "SHN!")) {
             std::vector<u8> metadata, code;
-            Emit(ParseShn(data, metadata, code), name, ShaderContainer::Shn);
+            Emit(ParseShn(data, metadata, code));
         } else if (Is(data, 0, "BAHS")) {
-            Emit(ParseBahs(data), name, ShaderContainer::Bahs);
+            Emit(ParseBahs(data));
         } else {
             const auto lower = Lower(name);
             for (const std::string_view skip :
@@ -959,8 +933,8 @@ void WalkArchive(std::span<const u8> data, const std::string& name,
                  const ZstdDictionaries* dictionaries,
                  const std::function<void(const ShaderRecord&)>& on_record,
                  const std::function<void(const std::string&)>& on_member_error,
-                 std::stop_token stop, const ShaderContainerVisitor& on_container) {
-    const Walker walker{dictionaries, on_record, on_member_error, std::move(stop), on_container};
+                 std::stop_token stop) {
+    const Walker walker{dictionaries, on_record, on_member_error, std::move(stop)};
     walker.Walk(data, name, 0);
 }
 

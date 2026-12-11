@@ -44,7 +44,6 @@ set(EPOCH_FILES
     src/video_core/renderer_vulkan/nvn/nvn_pipeline_cache.cpp
     src/video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h
     src/video_core/renderer_vulkan/nvn/nvn_pipeline_cache_disk.cpp
-    src/video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h
     src/video_core/renderer_vulkan/nvn/nvn_pipeline_disk.cpp
     src/video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h
     src/video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h

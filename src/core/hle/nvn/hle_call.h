@@ -23,7 +23,6 @@
 #include "core/hle/nvn/sdk_device_info.h"
 #include "core/hle/nvn/sdk_dlss_layout.h"
 #include "video_core/nvn/guest_memory.h"
-#include "video_core/nvn/hitch_trace.h"
 #include "video_core/nvn/recorder.h"
 
 namespace Core {
@@ -35,15 +34,6 @@ class System;
 /// AAPCS64 rules of aapcs64.h), acts on the guest objects and the `Recorder`, and writes its result
 /// with `ret`. The bridge then returns to the caller (pc = lr).
 namespace Core::NvnHle::Hle {
-
-namespace Hitch = VideoCommon::Nvn::Hitch;
-
-struct WaitTrace {
-    Hitch::WaitReason reason;
-    u64 object{};
-    u64 value{};
-    u64 id{};
-};
 
 class Runtime;
 
@@ -154,14 +144,7 @@ public:
     /// GPU sequence number and every CPU event signal), so `ready` must only look at atomics or at
     /// recorder state. Returns whether `ready()` became true.
     bool WaitUntil(const std::function<bool()>& ready, std::chrono::nanoseconds timeout,
-                   WaitTrace trace,
                    std::source_location where = std::source_location::current());
-
-    /// Same sleep and timeout semantics, without waking on unrelated earlier GPU completions.
-    bool WaitForCompletion(u64 target, std::chrono::nanoseconds timeout,
-                           WaitTrace trace,
-                           std::source_location where = std::source_location::current(),
-                           u64 object = 0);
 };
 
 using Handler = void (*)(Call&);

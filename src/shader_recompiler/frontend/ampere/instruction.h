@@ -48,6 +48,16 @@ constexpr u32 PackedRootTableBank = 17;
     return insn.Bits(38, 16) + table_offset;
 }
 
+/// The offset of an indexed constant load (LDC c[b][Ra + imm], ULDC c[b][URa + imm]): the
+/// immediate is signed, as Maxwell's LDC offset (Ocarina of Time's foliage culling reads
+/// c[0x4][R15 - 0x1e]).
+[[nodiscard]] constexpr u32 IndexedConstantOffset(const Instruction& insn) noexcept {
+    const u32 bank = insn.Bits(54, 5);
+    const u32 table_offset =
+        bank >= FirstRootTableBank ? (bank - FirstRootTableBank) * RootTableBytes : 0;
+    return static_cast<u32>(static_cast<s32>(static_cast<s16>(insn.Bits(38, 16)))) + table_offset;
+}
+
 enum class TessellationStage : u8 { None, Control, Evaluation };
 
 struct LoweringOptions {
@@ -57,6 +67,7 @@ struct LoweringOptions {
     u64 native_code_address{};
     // Validation only. Translation gets the stage from the live or cached environment.
     TessellationStage tessellation_stage{};
+    bool register_copies{};
 };
 
 /// Non-owning view of a native Ampere program ready for direct translation.
