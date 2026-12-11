@@ -45,7 +45,7 @@ lldb:  pro hand -p true -s false -n false SIGSEGV
 
 ### CPU JIT code cache
 
-Each emulated core compiles guest code into its own code cache. When a cache is full, that core drops all of its compiled code and recompiles everything it runs next, which shows up as one to five frames of 100–300 ms with the guest busy and the GPU idle. On x64 hosts the cache is 512 MiB per core by default; `EDEN_JIT_CODE_CACHE_MB=<n>` sets it (32–1024). Memory is used only as code is emitted, so a game that compiles 130 MiB per core uses 130 MiB per core whatever the limit. Other hosts use a fixed 128 MiB.
+Each emulated core compiles guest code into its own code cache. When a cache is full, that core drops all of its compiled code and recompiles everything it runs next, which shows up as one to five frames of 100–300 ms with the guest busy and the GPU idle. On supported hosts, **Performance > RAM > Cache** offers presets and a Custom range of 32–1,024 MiB, with a default of 512 MiB. The **JIT code cache budget** field estimates the combined capacity of all six caches for one emulated process. `EDEN_JIT_CODE_CACHE_MB=<n>` overrides the saved value for that launch. The limit is applied when the game starts, and memory is committed as code is emitted. ARM64, Solaris, NetBSD, DragonFly BSD, and OpenBSD use a fixed 128 MiB cache.
 
 With the frame spike recorder on (`EDEN_NX2_SPIKES=<ms>` or the MCP `frame_spikes` tool), these events appear in each spike:
 

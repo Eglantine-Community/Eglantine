@@ -17,6 +17,10 @@ The emulator and graphics driver compile shaders and pipelines as a game uses th
 
 If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. If a replacement cache cannot be saved, Eglantine keeps the previous cache. Do not clear caches repeatedly as a routine performance tweak.
 
+Under **Performance > RAM > Cache**, **JIT code cache size per core** offers **Minimum (128 MiB)**, **Default (512 MiB)**, **RAM Altman (1,024 MiB)**, and **Custom**. Custom accepts 32–1,024 MiB per core. The disabled **JIT code cache budget** field estimates how much RAM the compiled code could use in one emulated process if all six core caches filled. At 1,024 MiB per core, that estimate is 6 GiB per process. RAM is committed as code is compiled.
+
+A larger cache can reduce stalls from recompiling code when the cache fills. On upgrade, configurations without a saved cache size start at **Default (512 MiB)**. The saved value takes effect the next time you start a game. `EDEN_JIT_CODE_CACHE_MB` overrides it for that emulator launch, and the preview reflects the effective size. Hosts with a fixed cache size, including ARM64, omit the control.
+
 ## Resolution, upscaling, and frame generation
 
 Reducing internal resolution scaling can reduce GPU workload; increasing it improves image detail but costs GPU time and memory bandwidth. The scaling options and filters are described in [Graphics](./Graphics.mdx). Some lower-than-native scale choices are experimental and may introduce artifacts.

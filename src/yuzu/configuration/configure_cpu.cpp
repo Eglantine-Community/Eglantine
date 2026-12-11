@@ -62,6 +62,9 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
     push(Settings::Category::CpuUnsafe);
 
     for (const auto setting : settings) {
+        if (setting == &Settings::values.jit_code_cache_size) {
+            continue;
+        }
         auto* widget = builder.BuildWidget(setting, apply_funcs);
 
         if (widget == nullptr) {

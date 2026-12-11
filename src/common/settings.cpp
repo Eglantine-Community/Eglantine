@@ -9,6 +9,7 @@
 
 #include <compare>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <string_view>
@@ -80,6 +81,21 @@ SWITCHABLE(ConfirmStop, true);
 #endif
 
 Values values;
+
+u32 EffectiveJitCodeCacheSizeMiB(u32 configured_size_mib) {
+    if constexpr (!JitCodeCacheSizeConfigurable) {
+        return 128;
+    }
+
+    if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(env, &end, 10);
+        if (end != env && *end == '\0') {
+            return static_cast<u32>(std::clamp<u64>(parsed, JitCodeCacheMinMiB, JitCodeCacheMaxMiB));
+        }
+    }
+    return configured_size_mib;
+}
 
 std::string GetTimeZoneString(TimeZone time_zone) {
     const auto time_zone_index = static_cast<std::size_t>(time_zone);

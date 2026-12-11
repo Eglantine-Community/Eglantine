@@ -30,6 +30,16 @@ namespace Settings {
 
 const char* TranslateCategory(Settings::Category category);
 
+constexpr u32 JitCodeCacheMinMiB = 32;
+constexpr u32 JitCodeCacheMaxMiB = 1024;
+#if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || \
+    defined(__DragonFly__) || defined(__OpenBSD__)
+constexpr bool JitCodeCacheSizeConfigurable = false;
+#else
+constexpr bool JitCodeCacheSizeConfigurable = true;
+#endif
+[[nodiscard]] u32 EffectiveJitCodeCacheSizeMiB(u32 configured_size_mib);
+
 struct ResolutionScalingInfo {
     u32 up_scale{1};
     u32 down_shift{0};
@@ -270,6 +280,8 @@ struct Values {
                                                     Category::Cpu};
     SwitchableSetting<CpuAccuracy, true> cpu_accuracy{linkage, CpuAccuracy::Auto,
                                                       "cpu_accuracy", Category::Cpu};
+    Setting<u32, true> jit_code_cache_size{linkage, 512, JitCodeCacheMinMiB, JitCodeCacheMaxMiB,
+                                          "jit_code_cache_size", Category::Cpu};
     SwitchableSetting<CpuClock> cpu_clock{linkage,
                                               CpuClock::Normal,
                                               "fast_cpu_time",
