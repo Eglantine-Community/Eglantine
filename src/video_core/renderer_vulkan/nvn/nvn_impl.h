@@ -1466,14 +1466,19 @@ struct Context::Impl {
         u32 width{};
         u32 height{};
     } present_scratch;
-    std::shared_ptr<WindowAdaptPass> window_filter;
-    Settings::ScalingFilter window_filter_setting{static_cast<Settings::ScalingFilter>(~0u)};
-    VkFormat window_filter_format{VK_FORMAT_UNDEFINED};
-    VkExtent2D window_filter_extent{};
-    bool window_filter_failed{};
-    std::shared_ptr<::Vulkan::FSR> window_fsr;
-    std::shared_ptr<::Vulkan::FSR3> window_fsr3;
-    std::shared_ptr<::Vulkan::SGSR> window_sgsr;
+    struct WindowFilter {
+        std::shared_ptr<WindowAdaptPass> pass;
+        std::shared_ptr<::Vulkan::FSR> fsr;
+        std::shared_ptr<::Vulkan::FSR3> fsr3;
+        std::shared_ptr<::Vulkan::SGSR> sgsr;
+        Settings::ScalingFilter setting{Settings::ScalingFilter::NearestNeighbor};
+        VkFormat format{VK_FORMAT_UNDEFINED};
+        VkExtent2D extent{};
+        bool failed{};
+    };
+    WindowFilter window_filter;
+    WindowFilter area_filter;
+    WindowFilter aligned_area_filter;
 
 
     // --- counters and render conditions (NvnIndirect; nvn_counters.cpp, nvn_exec.cpp) ---

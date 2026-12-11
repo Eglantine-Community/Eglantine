@@ -16,7 +16,9 @@
 #include "common/hdr.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
+#include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
+#include "video_core/renderer_vulkan/nvn/nvn_settings_notice.h"
 
 namespace {
 
@@ -101,6 +103,68 @@ TEST_CASE("CropRectOf is the part of the texture nvnWindowSetCrop shows", "[nvn]
     // Past the edge: cut there. Negative origin: cut at zero.
     CHECK(CropRectOf(3800, 2100, 200, 200, 3840, 2160) == PixelRect{3800, 2100, 40, 60});
     CHECK(CropRectOf(-10, -10, 100, 100, 3840, 2160) == PixelRect{0, 0, 90, 90});
+}
+
+TEST_CASE("NVN chooses area sampling for bounded reduction of the visible crop", "[nvn][screenshot]") {
+    using Settings::ScalingFilter;
+    using Vulkan::Nvn::WindowFilterFor;
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 2560, 1440, 1920, 1080) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 2560, 1440, 1280, 720) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 3840, 2160, 1920, 1080) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 5120, 2880, 1280, 720) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 5120, 1440, 1280, 720) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 5120, 1439, 1280, 720) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 1920, 1080, 1600, 1080) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 2561, 1440, 1280, 720) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 1920, 1080, 1920, 1080) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 1280, 720, 1920, 1080) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 3840, 2160, 1920, 2400) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::NearestNeighbor, 2560, 1440, 1920, 1080) ==
+          ScalingFilter::NearestNeighbor);
+}
+
+TEST_CASE("NVN linear blit covers whole one or two texels on each axis", "[nvn][screenshot]") {
+    using Vulkan::Nvn::AreaBlitMatches;
+    using Vulkan::Nvn::AreaHasAlignedKernel;
+    CHECK(AreaBlitMatches(3, 5, 3, 5));
+    CHECK(AreaBlitMatches(6, 5, 3, 5));
+    CHECK(AreaBlitMatches(3, 10, 3, 5));
+    CHECK(AreaBlitMatches(6, 10, 3, 5));
+    CHECK_FALSE(AreaBlitMatches(5, 10, 3, 5));
+    CHECK_FALSE(AreaBlitMatches(7, 10, 3, 5));
+    CHECK_FALSE(AreaBlitMatches(0, 0, 0, 0));
+    CHECK_FALSE(AreaBlitMatches(12, 20, 3, 5));
+    CHECK(AreaHasAlignedKernel(12, 20, 3, 5));
+    CHECK(AreaHasAlignedKernel(12, 10, 3, 5));
+    CHECK(AreaHasAlignedKernel(3, 20, 3, 5));
+    CHECK_FALSE(AreaHasAlignedKernel(12, 19, 3, 5));
+    CHECK_FALSE(AreaHasAlignedKernel(0, 0, 0, 0));
+}
+
+TEST_CASE("NVN presented crop follows the actual sampled image", "[nvn][screenshot]") {
+    using Vulkan::Nvn::NormalizePresentCrop;
+    using Vulkan::Nvn::ScalePresentCrop;
+    const PixelRect crop{256, 144, 1536, 864};
+    const Common::Rectangle<f32> uv{0.1f, 0.1f, 0.7f, 0.7f};
+    CHECK(NormalizePresentCrop(crop, 2560, 1440) == uv);
+    auto twin_crop = ScalePresentCrop(crop, {2, 0}, 5120, 2880);
+    CHECK(twin_crop == PixelRect{512, 288, 3072, 1728});
+    CHECK(NormalizePresentCrop(twin_crop, 5120, 2880) == uv);
+    CHECK(ScalePresentCrop({1, 1, 2560, 1440}, {1, 1}, 1280, 720) ==
+          PixelRect{0, 0, 1280, 720});
+    CHECK(ScalePresentCrop({11, 7, 3, 5}, {3, 1}, 3840, 2160) ==
+          PixelRect{16, 10, 5, 8});
 }
 
 TEST_CASE("NVN screenshot: pixel conversion", "[nvn][screenshot]") {

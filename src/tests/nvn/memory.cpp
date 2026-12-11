@@ -2508,6 +2508,134 @@ TEST_CASE("NVN window filters change actual presented pixels on every title and 
     CHECK(capture(ScalingFilter::Bilinear) == bilinear);
 }
 
+TEST_CASE("NVN presentation area filter averages the cropped picture",
+          "[nvn][screenshot][present-filter]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 SOURCE = 8;
+    constexpr u32 OUTPUT = 3;
+    auto target =
+        std::make_unique<FilterReadbackTarget>(*vulkan, VK_FORMAT_R8G8B8A8_UNORM, OUTPUT, OUTPUT);
+    auto* readback = target.get();
+    Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
+    const auto saved_filter = Settings::values.scaling_filter.GetValue();
+    SCOPE_EXIT {
+        Settings::values.scaling_filter.SetValue(saved_filter);
+    };
+    // Crop a 5x5 green/blue pattern from a red 8x8 image and reduce it to 3x3.
+    std::array<u8, SOURCE * SOURCE * 4> pixels{};
+    for (u32 y = 0; y < SOURCE; ++y) {
+        for (u32 x = 0; x < SOURCE; ++x) {
+            u8* pixel = pixels.data() + (y * SOURCE + x) * 4;
+            const bool in_crop = x >= 2 && x < 7 && y >= 2 && y < 7;
+            pixel[0] = in_crop ? 0 : 255;
+            pixel[1] = in_crop && x == 3 ? 255 : 0;
+            pixel[2] = in_crop && y == 5 ? 255 : 0;
+            pixel[3] = 255;
+        }
+    }
+    auto source = MakeStorage(NVN_FORMAT_RGBA8, SOURCE, SOURCE, 1, PixelFormat::A8B8G8R8_UNORM,
+                              VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const auto swizzled = SwizzleLevel0(source, pixels, 4, SOURCE, SOURCE);
+    std::memcpy(rig.texture_bytes, swizzled.data(), swizzled.size());
+    rig.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, SOURCE, SOURCE));
+    Settings::values.scaling_filter.SetValue(Settings::ScalingFilter::Area);
+    auto ready = readback->Next();
+    rig.context.Present({.seq = ++rig.seq,
+                         .queue = 0,
+                         .texture_serial = 10,
+                         .present_interval = 1,
+                         .crop = {.x = 2, .y = 2, .width = 5, .height = 5}});
+    REQUIRE(ready.wait_for(20s) == std::future_status::ready);
+    const auto filtered = ready.get();
+    REQUIRE(rig.context.Wait(rig.seq, 20s));
+    REQUIRE(filtered.size() == OUTPUT * OUTPUT * 4);
+
+    // Each output pixel covers 5/3 texels. The green coverage along x is 2/3, 1/3 and 0
+    // texels. The blue coverage along y is the reverse.
+    constexpr std::array expected{102, 51, 0};
+    for (u32 y = 0; y < OUTPUT; ++y) {
+        for (u32 x = 0; x < OUTPUT; ++x) {
+            const u8* pixel = filtered.data() + (y * OUTPUT + x) * 4;
+            CHECK(pixel[0] <= 1);
+            CHECK(std::abs(static_cast<int>(pixel[1]) - expected[x]) <= 10);
+            CHECK(std::abs(static_cast<int>(pixel[2]) - expected[OUTPUT - 1 - y]) <= 10);
+            CHECK(pixel[3] == 255);
+        }
+    }
+}
+
+TEST_CASE("NVN aligned area reduction preserves crop and transfer functions",
+          "[nvn][screenshot][present-filter]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto frame_format = GENERATE(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB);
+    const u32 source_format = GENERATE(0x25u, 0x38u);
+    const u32 ratio = GENERATE(2u, 4u);
+    constexpr u32 SOURCE = 16;
+    constexpr u32 OUTPUT = 3;
+    const u32 crop_end = 1 + ratio * OUTPUT;
+    auto target = std::make_unique<FilterReadbackTarget>(*vulkan, frame_format, OUTPUT, OUTPUT);
+    auto* readback = target.get();
+    Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
+    const auto saved_filter = Settings::values.scaling_filter.GetValue();
+    SCOPE_EXIT {
+        Settings::values.scaling_filter.SetValue(saved_filter);
+    };
+
+    // The crop has odd offsets. One green line sits at the edge of each footprint. A blue
+    // checkerboard marks the middle row of footprints. Red must remain outside the picture.
+    std::array<u8, SOURCE * SOURCE * 4> pixels{};
+    for (u32 y = 0; y < SOURCE; ++y) {
+        for (u32 x = 0; x < SOURCE; ++x) {
+            const bool in_crop = x >= 1 && x < crop_end && y >= 1 && y < crop_end;
+            u8* pixel = pixels.data() + (y * SOURCE + x) * 4;
+            pixel[0] = in_crop ? 0 : 255;
+            pixel[1] = in_crop && (x - 1) % ratio == 0 ? 255 : 0;
+            pixel[2] = in_crop && (y - 1) / ratio == 1 && (x + y) % 2 == 0 ? 255 : 0;
+            pixel[3] = 255;
+        }
+    }
+    auto source = MakeStorage(NVN_FORMAT_RGBA8, SOURCE, SOURCE, 1, PixelFormat::A8B8G8R8_UNORM,
+                              VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const auto swizzled = SwizzleLevel0(source, pixels, 4, SOURCE, SOURCE);
+    std::memcpy(rig.texture_bytes, swizzled.data(), swizzled.size());
+    rig.context.CreateTexture(MakeTexture(10, Rig::TEXTURE_POOL, 0, source_format, SOURCE, SOURCE));
+    Settings::values.scaling_filter.SetValue(Settings::ScalingFilter::Area);
+    auto ready = readback->Next();
+    rig.context.Present({.seq = ++rig.seq,
+                         .queue = 0,
+                         .texture_serial = 10,
+                         .present_interval = 1,
+                         .crop = {.x = 1,
+                                  .y = 1,
+                                  .width = static_cast<s32>(crop_end - 1),
+                                  .height = static_cast<s32>(crop_end - 1)}});
+    REQUIRE(ready.wait_for(20s) == std::future_status::ready);
+    const auto filtered = ready.get();
+    REQUIRE(rig.context.Wait(rig.seq, 20s));
+    REQUIRE(filtered.size() == OUTPUT * OUTPUT * 4);
+
+    // sRGB encodes the green line's 1/ratio coverage and the blue board's half coverage.
+    const bool srgb = frame_format == VK_FORMAT_R8G8B8A8_SRGB;
+    const int half = srgb ? 188 : 128;
+    const int expected_green = ratio == 2 ? half : (srgb ? 137 : 64);
+    for (u32 y = 0; y < OUTPUT; ++y) {
+        for (u32 x = 0; x < OUTPUT; ++x) {
+            const u8* pixel = filtered.data() + (y * OUTPUT + x) * 4;
+            CHECK(pixel[0] <= 1);
+            CHECK(std::abs(static_cast<int>(pixel[1]) - expected_green) <= 2);
+            CHECK(std::abs(static_cast<int>(pixel[2]) - (y == 1 ? half : 0)) <= 2);
+            CHECK(pixel[3] == 255);
+        }
+    }
+}
+
 TEST_CASE("MKW window filters process a saved gameplay image at display resolutions",
           "[nvn][present-filter][.mkw-filter-capture]") {
     // External local captures stay outside the source tree: two u32 dimensions, then RGBA8.
