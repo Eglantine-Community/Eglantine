@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Clamp semantics probe (EDEN_NX2_CLAMP_PROBE=1).
+//
+// The NVN translator avoids SPIR-V OpFClamp/OpUClamp/OpSClamp on Intel's Windows driver
+// (has_broken_spirv_clamp). This evaluates both spellings on a table of awkward inputs so a run can
+// say whether this driver still disagrees.
+//
+// Inputs come from a buffer, never from constants: glslang would constant-fold a literal clamp and
+// the probe would measure nothing. Case i occupies words [i*3 .. i*3+3) = [x, lo, hi] as raw bits;
+// case i writes 2 words at out_base + i*2: [by_clamp, by_minmax], both as raw bits.
+
+#version 460
+
+layout(local_size_x = 32) in;
+
+layout(std430, binding = 0) readonly buffer InBuffer {
+    uint in_words[];
+};
+
+layout(std430, binding = 1) writeonly buffer OutBuffer {
+    uint out_words[];
+};
+
+layout(push_constant) uniform Params {
+    uint float_count; // cases [0, float_count) are float
+    uint uint_count;  // then uint_count unsigned integer cases
+    uint sint_count;  // then sint_count signed integer cases
+    uint out_base;    // word offset of the results inside the output buffer
+}
+params;
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= params.float_count + params.uint_count + params.sint_count) {
+        return;
+    }
+    const uint x_bits = in_words[i * 3u + 0u];
+    const uint lo_bits = in_words[i * 3u + 1u];
+    const uint hi_bits = in_words[i * 3u + 2u];
+    uint by_clamp;
+    uint by_minmax;
+    if (i < params.float_count) {
+        const float x = uintBitsToFloat(x_bits);
+        const float lo = uintBitsToFloat(lo_bits);
+        const float hi = uintBitsToFloat(hi_bits);
+        by_clamp = floatBitsToUint(clamp(x, lo, hi));   // OpFClamp
+        by_minmax = floatBitsToUint(min(max(x, lo), hi)); // OpFMin(OpFMax(x, lo), hi)
+    } else if (i < params.float_count + params.uint_count) {
+        // The workaround spells this OpUMax(OpUMin(value, max), min): note the reversed nesting.
+        by_clamp = clamp(x_bits, lo_bits, hi_bits); // OpUClamp
+        by_minmax = max(min(x_bits, hi_bits), lo_bits);
+    } else {
+        const int x = int(x_bits);
+        const int lo = int(lo_bits);
+        const int hi = int(hi_bits);
+        by_clamp = uint(clamp(x, lo, hi)); // OpSClamp
+        by_minmax = uint(max(min(x, hi), lo));
+    }
+    out_words[params.out_base + i * 2u + 0u] = by_clamp;
+    out_words[params.out_base + i * 2u + 1u] = by_minmax;
+}
