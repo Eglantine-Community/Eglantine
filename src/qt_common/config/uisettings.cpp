@@ -127,7 +127,7 @@ Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode) {
 
 u32 GameIconSize(Settings::GameListMode mode) {
     const u32 size = std::clamp(GameIconSizeSetting(mode).GetValue(), MinGameIconSize,
-                                MaxGameIconSize);
+                                MaxGameIconSizeForMode(mode));
     return MinGameIconSize +
            (size - MinGameIconSize + GameIconSizeStep / 2) / GameIconSizeStep * GameIconSizeStep;
 }

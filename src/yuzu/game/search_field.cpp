@@ -347,6 +347,7 @@ void GameListSearchField::SyncState(Settings::GameListMode mode, int column, Qt:
     {
         const QSignalBlocker blocker(icon_size_slider);
         const u32 size = UISettings::GameIconSize(mode);
+        icon_size_slider->setMaximum(IconSizeStep(UISettings::MaxGameIconSizeForMode(mode)));
         icon_size_slider->setValue(IconSizeStep(size));
         icon_size_slider->setToolTip(tr("Icon size: %1 px").arg(size));
     }

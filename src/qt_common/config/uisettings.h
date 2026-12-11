@@ -299,13 +299,17 @@ extern Values values;
 
 u32 CalculateWidth(u32 height, Settings::AspectRatio ratio);
 
-/// Game icon sizes run from MinGameIconSize to MaxGameIconSize in GameIconSizeStep steps.
+/// Game icon sizes use GameIconSizeStep steps, with a larger limit for the carousel.
 constexpr u32 MinGameIconSize = 64;
 constexpr u32 MaxGameIconSize = 256;
 constexpr u32 GameIconSizeStep = 32;
 
+constexpr u32 MaxGameIconSizeForMode(Settings::GameListMode mode) {
+    return mode == Settings::GameListMode::CarouselView ? 512 : MaxGameIconSize;
+}
+
 Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode);
-/// The mode's icon size, snapped into the range above.
+/// The mode's icon size, snapped into its allowed range.
 u32 GameIconSize(Settings::GameListMode mode);
 /// The icon size of the current game list mode.
 u32 GameIconSize();
