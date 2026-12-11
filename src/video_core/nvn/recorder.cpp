@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
+#include <string_view>
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -97,7 +99,13 @@ IdSnapshot DescriptorTable::Snapshot() {
 
 // ---- Impl -----------------------------------------------------------------------------------------
 
-Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_) : memory{memory_}, sink{sink_} {}
+Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_)
+    : memory{memory_}, sink{sink_}, recorded_word_pool{[] {
+          const char* value = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
+          return value == nullptr || std::string_view{value} != "0"
+                     ? std::make_shared<RecordedWordPool>()
+                     : nullptr;
+      }()} {}
 
 bool Recorder::Impl::GuestRead(u64 va, void* dst, size_t size) {
     // Fast path: a read inside one 4 KiB page goes straight through the host pointer.

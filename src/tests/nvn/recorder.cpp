@@ -15,6 +15,7 @@
 
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/recorder.h"
+#include "video_core/nvn/recorder_impl.h"
 
 using namespace VideoCommon::Nvn;
 
@@ -1329,4 +1330,45 @@ TEST_CASE("nvn recorder: pool-pinned finalized textures do not block unpinned re
     f.sink.Complete(f.recorder.LastSeq());
     f.recorder.FlushDestroys();
     CHECK(Destroyed(f, pinned_serial));
+}
+
+TEST_CASE("NVN recorded word pool matches capacity and bounds idle storage",
+          "[nvn][recorder][nvn-word-recycle]") {
+    constexpr size_t MIN_WORDS = (64 * 1024) / sizeof(u64);
+    constexpr size_t MAX_WORDS = (12 * 1024 * 1024) / sizeof(u64);
+    constexpr size_t REMAINING_WORDS = (4 * 1024 * 1024) / sizeof(u64);
+    RecordedWordPool pool;
+    CHECK_FALSE(RecordedWordPool::Fits(MIN_WORDS - 1));
+    CHECK(RecordedWordPool::Fits(MIN_WORDS));
+    CHECK(RecordedWordPool::Fits(MAX_WORDS));
+    CHECK_FALSE(RecordedWordPool::Fits(MAX_WORDS + 1));
+
+    std::vector<u64> large;
+    large.reserve(MAX_WORDS);
+    large.push_back(42);
+    const u64* const address = large.data();
+    pool.TryPut(large);
+    CHECK(large.capacity() == 0);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS - 1).capacity() == 0);
+
+    std::vector<u64> remaining;
+    remaining.reserve(REMAINING_WORDS);
+    pool.TryPut(remaining);
+    CHECK(remaining.capacity() == 0);
+
+    std::vector<u64> small;
+    small.reserve(MIN_WORDS);
+    pool.TryPut(small);
+    CHECK(small.capacity() == MIN_WORDS);
+    CHECK(pool.TryTake(MIN_WORDS, MIN_WORDS).capacity() == 0);
+
+    large = pool.TryTake(REMAINING_WORDS + 1, MAX_WORDS);
+    CHECK(large.empty());
+    large.push_back(7);
+    CHECK(large.data() == address);
+    CHECK(large.capacity() == MAX_WORDS);
+    pool.TryPut(small);
+    CHECK(small.capacity() == 0);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == MIN_WORDS);
+    CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == REMAINING_WORDS);
 }
