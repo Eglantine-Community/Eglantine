@@ -8496,12 +8496,29 @@ void Recorder::FlushAndWait() {
         .pSemaphores = &semaphore,
         .pValues = &value,
     };
+    // Bounded: this waits on the queue's timeline for the piece just submitted. If the value is
+    // never signalled (a submission ahead of it was never submitted, so the counter stops short),
+    // an unbounded retry parks the replay thread forever and nothing else can recover: no command
+    // is consumed, no suspended stream is resumed, the guest spins. Give up like the other parked
+    // waits do, loudly, and carry on without the wait.
+    const auto deadline = std::chrono::steady_clock::now() + impl.options.parked_timeout;
     for (;;) {
         const VkResult result = impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 20'000'000);
-        if (result == VK_TIMEOUT) {
+        if (result != VK_TIMEOUT) {
+            vk::Check(result);
+            break;
+        }
+        if (std::chrono::steady_clock::now() < deadline) {
             continue;
         }
-        vk::Check(result);
+        u64 counter = 0;
+        const VkResult got = impl.dld.vkGetSemaphoreCounterValue(impl.logical, semaphore, &counter);
+        impl.stats.parked_timeouts.fetch_add(1, std::memory_order_relaxed);
+        LOG_ERROR(Render_Vulkan,
+                  "[nvn] FlushAndWait gave up after {} ms: timeline value {} never signalled "
+                  "(counter reads {}, {}) on queue {}; continuing without the wait",
+                  impl.options.parked_timeout.count(), value, counter, static_cast<int>(got),
+                  queue_index);
         break;
     }
     BeginSegment();
@@ -9000,6 +9017,22 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
         if (displayable) {
             const Common::FrameStats::Scope acquire{Common::FrameStats::Cause::PresentAcquire};
             frame = present_target->AcquireFrame();
+            if (frame == nullptr) {
+                // Every frame is held by work that cannot retire. Skipping this present keeps the
+                // replay thread alive so it can resume the suspended submission; blocking here
+                // would deadlock (see PresentManagerTarget::AcquireFrame). The guest is already
+                // waiting on that submission, so nothing is lost on screen.
+                const u64 skipped = stats.presents_no_frame.fetch_add(1, std::memory_order_relaxed);
+                if (skipped < 8 || skipped % 600 == 0) {
+                    LOG_WARNING(Render_Vulkan,
+                                "[nvn] present {} skipped: no free frame ({} skipped so far, {} "
+                                "stream(s) pending)",
+                                request.seq, skipped + 1,
+                                streams_pending.load(std::memory_order_relaxed));
+                }
+                FailFlight(flight);
+                return;
+            }
         }
         if (Debug::Timeline()) {
             Debug::TimelineEvent("pres_acquired", request.seq);

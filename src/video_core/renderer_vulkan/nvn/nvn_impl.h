@@ -988,6 +988,7 @@ struct Context::Impl {
         std::atomic<u64> dropped_after_device_loss{};
         std::atomic<u64> submissions{};
         std::atomic<u64> presents{};
+        std::atomic<u64> presents_no_frame{}; ///< Presents skipped: no free frame within the bound.
         std::atomic<u64> early_submits{}; ///< Command buffers submitted before their submission was recorded.
         std::atomic<u64> held_back_submissions{}; ///< Submissions that waited for a sync nobody had fenced yet.
         std::atomic<u64> parked_timeouts{};
