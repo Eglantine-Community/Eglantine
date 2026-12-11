@@ -104,8 +104,10 @@ public:
 
     /// Wakes the guest threads in Call::WaitUntil so they re-check their condition.
     void WakeWaiters();
+    void WakeQueueFinish(u64 seq);
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                   std::chrono::nanoseconds timeout, const std::source_location& where);
+                   std::chrono::nanoseconds timeout, const std::source_location& where,
+                   u64 queue_finish_seq = 0);
     void SetWaitHook(WaitHook hook) {
         wait_hook = std::move(hook);
     }
@@ -205,7 +207,11 @@ private:
     std::atomic<u64> synth_list_cap_mib{0};
 
     /// Guest threads asleep in WaitUntil. Guarded by the kernel scheduler lock.
-    std::vector<Kernel::KThread*> waiters;
+    struct Waiter {
+        Kernel::KThread* thread;
+        u64 queue_finish_seq;
+    };
+    std::vector<Waiter> waiters;
     std::atomic<u32> waiter_count{};
 };
 

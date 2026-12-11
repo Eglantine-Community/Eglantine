@@ -558,6 +558,9 @@ struct InFlight {
     u64 seq{};
     /// Set by the replay thread once the work is on the GPU; guarded by Impl::state_mutex.
     bool submitted{false};
+    bool queue_finish_marker{};
+    bool queue_finish_observed{};
+    bool queue_finish_wait_error{};
     VkSemaphore semaphore{VK_NULL_HANDLE}; ///< Null: nothing was submitted, complete at once.
     u64 value{};
     /// Replay thread only: highest timeline value actually accepted by vkQueueSubmit for this
@@ -1012,6 +1015,8 @@ struct Context::Impl {
     std::deque<Command> commands;
     std::deque<std::shared_ptr<InFlight>> inflight;
     std::function<void(u64)> completion_callback;
+    std::map<u64, u64> queue_finish_requests; ///< Marker and predecessor, guarded by state_mutex.
+    std::function<void(u64)> queue_finish_callback;
     std::mutex callback_mutex; ///< Held while completion_callback runs (and while it is replaced).
     /// Set once when the Vulkan device was lost; never cleared. From then on the replay completes
     /// submissions and presents without running them.

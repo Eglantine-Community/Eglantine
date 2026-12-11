@@ -319,6 +319,7 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
     recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
     recorder->SetCompletionObserver([this](u64) { WakeWaiters(); });
+    recorder->SetQueueFinishObserver([this](u64 seq) { WakeQueueFinish(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
 }
@@ -461,6 +462,7 @@ void Runtime::Shutdown() {
     Bridge::Instance().SetUnsupportedProvider({});
     if (recorder) {
         recorder->SetCompletionObserver({});
+        recorder->SetQueueFinishObserver({});
         recorder->FlushDestroys();
         const VideoCommon::Nvn::RecorderStats stats = recorder->Stats();
         LOG_INFO(Core,
@@ -655,10 +657,24 @@ void Runtime::WakeWaiters() {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    for (Kernel::KThread* thread : waiters) {
-        thread->EndWait(*kernel, ResultSuccess);
+    for (const Waiter& waiter : waiters) {
+        waiter.thread->EndWait(*kernel, ResultSuccess);
     }
     waiters.clear();
+}
+
+void Runtime::WakeQueueFinish(u64 seq) {
+    if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
+        return;
+    }
+    Kernel::KScopedSchedulerLock lock{*kernel};
+    std::erase_if(waiters, [&](const Waiter& waiter) {
+        if (waiter.queue_finish_seq != seq) {
+            return false;
+        }
+        waiter.thread->EndWait(*kernel, ResultSuccess);
+        return true;
+    });
 }
 
 bool Runtime::GpuProfileEnabled() {
@@ -689,7 +705,8 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 }
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                        std::chrono::nanoseconds timeout, const std::source_location& where) {
+                        std::chrono::nanoseconds timeout, const std::source_location& where,
+                        u64 queue_finish_seq) {
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
@@ -760,7 +777,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 satisfied = ready_now;
                 break;
             }
-            waiters.push_back(thread);
+            waiters.push_back({thread, queue_finish_seq});
             queue.SetHardwareTimer(timer);
             thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);
@@ -769,7 +786,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
         // was woken by a completion or by the timer.
         {
             Kernel::KScopedSchedulerLock lock{kernel_ref};
-            if (const auto it = std::ranges::find(waiters, thread); it != waiters.end()) {
+            if (const auto it = std::ranges::find(waiters, thread, &Waiter::thread); it != waiters.end()) {
                 waiters.erase(it);
             }
             waiter_count.fetch_sub(1, std::memory_order_seq_cst);

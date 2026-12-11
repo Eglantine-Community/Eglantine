@@ -1378,16 +1378,47 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
 void Context::Impl::CompleteMain() {
     for (;;) {
         std::shared_ptr<InFlight> flight;
+        bool queue_finish_only = false;
         {
             std::unique_lock lock{state_mutex};
-            complete_cv.wait(lock, [this] {
-                return (!inflight.empty() && inflight.front()->submitted) ||
-                       (stopping && inflight.empty());
+            complete_cv.wait(lock, [&] {
+                if (inflight.empty()) {
+                    return stopping;
+                }
+                if (inflight.front()->submitted) {
+                    flight = inflight.front();
+                    return true;
+                }
+                if (stopping || device_lost.load(std::memory_order_acquire)) {
+                    return false;
+                }
+                const u64 prefix = completed_seq.load(std::memory_order_acquire);
+                for (const auto& [seq, predecessor] : queue_finish_requests) {
+                    if (predecessor > prefix) {
+                        continue;
+                    }
+                    const auto it = std::ranges::lower_bound(inflight, seq, {}, &InFlight::seq);
+                    if (it == inflight.end() || (*it)->seq != seq) {
+                        continue;
+                    }
+                    const InFlight& marker = **it;
+                    if (!marker.submitted || !marker.queue_finish_marker ||
+                        marker.queue_finish_observed || marker.semaphore == VK_NULL_HANDLE ||
+                        marker.download || !marker.readbacks.empty() || marker.counters ||
+                        marker.raw_writes || !marker.dirty_pools.empty()) {
+                        continue;
+                    }
+                    // A submitted empty marker on the common Vulkan queue can precede the
+                    // parked front stream. Its observation does not retire any flight.
+                    flight = *it;
+                    queue_finish_only = true;
+                    return true;
+                }
+                return false;
             });
-            if (inflight.empty()) {
+            if (!flight) {
                 break;
             }
-            flight = inflight.front();
         }
         bool gpu_complete = false;
         // After a device loss nothing is waited for: every semaphore reports the loss at once.
@@ -1404,6 +1435,17 @@ void Context::Impl::CompleteMain() {
             };
             for (;;) {
                 const VkResult result = dld.vkWaitSemaphores(logical, &wait_info, 20'000'000);
+                if (queue_finish_only && result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+                    if (result != VK_TIMEOUT) {
+                        if (!flight->queue_finish_wait_error) {
+                            LOG_ERROR(Render_Vulkan, "[nvn] queue finish wait for seq {} failed: {}",
+                                      flight->seq, static_cast<int>(result));
+                            flight->queue_finish_wait_error = true;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+                    }
+                    break;
+                }
                 if (result == VK_TIMEOUT) {
                     std::scoped_lock lock{state_mutex};
                     if (stopping) {
@@ -1420,6 +1462,23 @@ void Context::Impl::CompleteMain() {
                 gpu_complete = result == VK_SUCCESS;
                 break;
             }
+        }
+        if (queue_finish_only) {
+            if (!gpu_complete && !device_lost.load(std::memory_order_acquire)) {
+                continue;
+            }
+            std::scoped_lock callback_lock{callback_mutex};
+            bool notify;
+            {
+                std::scoped_lock lock{state_mutex};
+                queue_finish_requests.erase(flight->seq);
+                notify = gpu_complete && !stopping && !device_lost.load(std::memory_order_acquire);
+                flight->queue_finish_observed = notify;
+            }
+            if (notify && queue_finish_callback) {
+                queue_finish_callback(flight->seq);
+            }
+            continue;
         }
         if (Debug::Timeline()) {
             Debug::TimelineEvent("gpu_done", flight->seq);
@@ -1647,6 +1706,7 @@ void Context::Impl::CompleteMain() {
         wait_cv.notify_all();
         {
             std::scoped_lock lock{state_mutex};
+            queue_finish_requests.erase(flight->seq);
             inflight.pop_front();
         }
     }
@@ -1704,6 +1764,8 @@ void Context::Submit(VC::Submission&& submission) {
     }
     auto flight = std::make_shared<InFlight>();
     flight->seq = submission.seq;
+    flight->queue_finish_marker = submission.lists.size() == 1 &&
+                                  VC::IsEndOnlyList(submission.lists.front());
     impl->Enqueue(CmdSubmit{std::move(submission), flight}, flight);
 }
 
@@ -1802,6 +1864,33 @@ bool Context::Wait(u64 seq, std::chrono::nanoseconds timeout) {
 void Context::SetCompletionCallback(std::function<void(u64 seq)> callback) {
     std::scoped_lock lock{impl->callback_mutex};
     impl->completion_callback = std::move(callback);
+}
+
+void Context::RequestQueueFinish(u64 seq, u64 predecessor) {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS");
+        return value == nullptr || std::string_view{value} != "0";
+    }();
+    if (!enabled) {
+        return;
+    }
+    {
+        std::scoped_lock lock{impl->state_mutex};
+        if (impl->stopping || seq <= impl->completed_seq.load(std::memory_order_acquire)) {
+            return;
+        }
+        const auto it = std::ranges::lower_bound(impl->inflight, seq, {}, &InFlight::seq);
+        if (it == impl->inflight.end() || (*it)->seq != seq || (*it)->queue_finish_observed) {
+            return;
+        }
+        impl->queue_finish_requests.try_emplace(seq, predecessor);
+    }
+    impl->complete_cv.notify_all();
+}
+
+void Context::SetQueueFinishCallback(std::function<void(u64)> callback) {
+    std::scoped_lock lock{impl->callback_mutex};
+    impl->queue_finish_callback = std::move(callback);
 }
 
 void Context::SetFailureCallback(std::function<void(std::string reason)> callback) {

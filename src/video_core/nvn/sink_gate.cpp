@@ -12,9 +12,10 @@ void SinkGate::Detach() {
     if (target == nullptr) {
         return;
     }
-    // Both calls wait for a callback that is running on a sink thread: none of them runs after
+    // Clearing callbacks waits for any callback that is already running. None runs after
     // this, and the callbacks (which point into the Recorder) can be destroyed.
     target->SetCompletionCallback({});
+    target->SetQueueFinishCallback({});
     target->SetFailureCallback({});
     target->SetGuestMemory(nullptr);
     target = nullptr;
@@ -88,6 +89,20 @@ void SinkGate::SetCompletionCallback(std::function<void(u64 seq)> callback) {
     std::shared_lock lock{mutex};
     if (target != nullptr) {
         target->SetCompletionCallback(std::move(callback));
+    }
+}
+
+void SinkGate::RequestQueueFinish(u64 seq, u64 predecessor) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->RequestQueueFinish(seq, predecessor);
+    }
+}
+
+void SinkGate::SetQueueFinishCallback(std::function<void(u64 seq)> callback) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->SetQueueFinishCallback(std::move(callback));
     }
 }
 
