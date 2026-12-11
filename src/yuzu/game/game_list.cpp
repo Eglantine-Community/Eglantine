@@ -80,6 +80,7 @@
 constexpr int BannerFadeMs = 260;
 /// How far up from the bottom the filter bar's fade into the panel surface reaches.
 constexpr int BarFadeHeight = 80;
+constexpr int BackdropResizeDelayMs = 120;
 
 class HomeViewTransition : public QWidget {
 public:
@@ -146,6 +147,24 @@ public:
             update();
         });
 
+        resize_timer = new QTimer(this);
+        resize_timer->setSingleShot(true);
+        resize_timer->setInterval(BackdropResizeDelayMs);
+        connect(resize_timer, &QTimer::timeout, this, [this] {
+            if (size().isEmpty()) {
+                return;
+            }
+            if (cached_size != size()) {
+                cached = {};
+                update();
+            }
+            if (m_banner_id != 0 && UISettings::values.carousel_banner_background.GetValue() &&
+                UISettings::values.game_list_mode.GetValue() ==
+                    Settings::GameListMode::CarouselView) {
+                RefreshBanner();
+            }
+        });
+
         m_banner_anim = new QVariantAnimation(this);
         m_banner_anim->setDuration(BannerFadeMs);
         m_banner_anim->setEasingCurve(QEasingCurve::OutCubic);
@@ -202,11 +221,8 @@ public:
 protected:
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
-        // The banner decodes at a given size, so re-read it at the new one; queued like a
-        // slide loads its banner, so the first paint at the new size stretches the old
-        // pixmap over the gap instead of blocking on the decode.
-        if (m_banner_id != 0 && !size().isEmpty()) {
-            RefreshBanner();
+        if (!size().isEmpty()) {
+            resize_timer->start();
         }
     }
 
@@ -276,8 +292,12 @@ private:
         }
         const QImage& frame = background->Frame();
         const qreal dpr = devicePixelRatioF();
-        if (cached.isNull() || cached_key != frame.cacheKey() || cached_size != size() ||
-            cached.devicePixelRatio() != dpr) {
+        const bool reuse_during_resize = resize_timer->isActive() && !cached.isNull() &&
+                                         cached_key == frame.cacheKey() &&
+                                         cached.devicePixelRatio() == dpr;
+        if (!reuse_during_resize &&
+            (cached.isNull() || cached_key != frame.cacheKey() || cached_size != size() ||
+             cached.devicePixelRatio() != dpr)) {
             cached = QPixmap(size() * dpr);
             cached.setDevicePixelRatio(dpr);
             QPainter cp(&cached);
@@ -290,7 +310,18 @@ private:
             cached_key = frame.cacheKey();
             cached_size = size();
         }
-        p.drawPixmap(0, 0, cached);
+        if (cached_size == size()) {
+            p.drawPixmap(0, 0, cached);
+        } else {
+            const QSizeF source_size = cached.size();
+            const qreal scale = std::max(width() / source_size.width(),
+                                         height() / source_size.height());
+            const QSizeF visible(width() / scale, height() / scale);
+            const QRectF source((source_size.width() - visible.width()) / 2,
+                                (source_size.height() - visible.height()) / 2,
+                                visible.width(), visible.height());
+            p.drawPixmap(QRectF(rect()), cached, source);
+        }
     }
 
     void showEvent(QShowEvent* event) override {
@@ -305,6 +336,7 @@ private:
 
 private:
     HomeBackground* background;
+    QTimer* resize_timer = nullptr;
     QPixmap cached;
     qint64 cached_key = 0;
     QSize cached_size;
@@ -583,6 +615,10 @@ void GameList::ResetViewMode() {
 
     // The banner backdrop belongs to the carousel; leaving the mode must repaint it away.
     surface->update();
+    if (switching && mode == Settings::GameListMode::CarouselView &&
+        UISettings::values.carousel_banner_background.GetValue()) {
+        surface->RefreshBanner();
+    }
     if (controller_hints) {
         UpdateControllerHints();
     }
@@ -769,6 +805,9 @@ void GameList::SetupCustomization() {
             [this](bool show) {
                 UISettings::values.carousel_banner_background = show;
                 surface->SetBannerGame(carousel_view->CenteredProgramId());
+                if (show) {
+                    surface->RefreshBanner();
+                }
                 surface->update();
                 carousel_view->viewport()->update();
                 emit SaveConfig();
