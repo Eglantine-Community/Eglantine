@@ -1808,6 +1808,9 @@ struct Context::Impl {
     /// Replay thread, after a loss: names the pool, chunk or raw global range of ours that holds
     /// each address VK_EXT_device_fault reports (or the nearest ones).
     void DescribeDeviceFault();
+    /// Experiment: `EDEN_NX2_CLAMP_PROBE=1` runs a one-dispatch compute probe that compares
+    /// OpFClamp against OpFMin(OpFMax(x, lo), hi) on this driver and logs both results.
+    void RunClampProbe();
     /// Pools with a device address that DestroyNow retired last (replay thread only): a fault
     /// address in one of them is a use after the pool's destruction.
     struct RetiredAddress {

@@ -49,6 +49,18 @@ are normal during cold shader compiles.
 handle and values, so a stalled wait can be matched to the submission that carries its value. Each
 queue keeps its own timeline, so matching by value alone picks the wrong queue.
 
+## Driver clamp workaround
+
+The translator rewrites `OpFClamp`/`OpUClamp`/`OpSClamp` into min/max pairs on Intel's Windows driver
+(`has_broken_spirv_clamp`). Whether that is still needed is measurable rather than assumed:
+`EDEN_NX2_CLAMP_PROBE=1` runs one compute dispatch when the replay starts, evaluates both spellings
+on 22 raw-bit cases (NaN value/lo/hi, ±Inf, −0.0, out of range, `lo > hi`, unsigned and signed) and
+logs every difference.
+
+On Intel driver 101.9175 (Arc A770) float cases agree 10/10; the only differences are `lo > hi` for
+integers, which is undefined for these instructions in SPIR-V. `EDEN_NX2_NO_CLAMP_WORKAROUND=1`
+disables the rewrite at translation time so the emitted shader can be diffed against the default.
+
 ## Limits
 
 - Vulkan only for `capture_frame`, `reject_shaders` and `read_gpu_memory`: the drain point is in

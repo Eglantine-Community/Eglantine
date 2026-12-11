@@ -923,6 +923,23 @@ bool CooperativeMatrixLoweringEnabled(bool device_cooperative_matrix, const char
     return device_cooperative_matrix && TensorModeAllowsCooperativeMatrix(tensor_mode);
 }
 
+/// Experiment toggle: `EDEN_NX2_NO_CLAMP_WORKAROUND=1` stops compensating for the Intel Windows
+/// driver's clamp bug, so the emitted shader matches the guest's semantics exactly.
+bool EnvDisabled(const char* name) {
+    static std::unordered_map<std::string, bool> cache;
+    static std::mutex cache_mutex;
+    std::scoped_lock lock{cache_mutex};
+    const std::string key{name};
+    const auto it = cache.find(key);
+    if (it != cache.end()) {
+        return it->second;
+    }
+    const char* value = std::getenv(name);
+    const bool disabled = value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
+    cache.emplace(key, disabled);
+    return disabled;
+}
+
 Shader::Profile MakeProfile(const Device& device) {
     const auto& float_control{device.FloatControlProperties()};
     const VkDriverId driver_id{device.GetDriverID()};
@@ -1019,7 +1036,8 @@ Shader::Profile MakeProfile(const Device& device) {
             driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA ||
             driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY || driver_id == VK_DRIVER_ID_MESA_TURNIP,
 
-        .has_broken_spirv_clamp = driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS,
+        .has_broken_spirv_clamp = driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS &&
+                                  !EnvDisabled("EDEN_NX2_NO_CLAMP_WORKAROUND"),
         .has_broken_spirv_position_input = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
         .has_broken_unsigned_image_offsets = false,
         .has_broken_signed_operations = false,

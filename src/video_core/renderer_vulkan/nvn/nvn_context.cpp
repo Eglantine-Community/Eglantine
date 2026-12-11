@@ -35,6 +35,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/host_shaders/nvn_clamp_probe_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 #include "video_core/vulkan_common/vma.h"
@@ -773,8 +774,238 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
     work_cv.notify_one();
 }
 
+void Context::Impl::RunClampProbe() {
+    // One row per case: [x, lo, hi] as raw bits, grouped float / unsigned / signed to match the
+    // three places has_broken_spirv_clamp rewrites the emitted SPIR-V.
+    struct Case {
+        u32 x;
+        u32 lo;
+        u32 hi;
+        const char* what;
+    };
+    constexpr u32 FHalf = 0x3F000000u;    // 0.5
+    constexpr u32 FOne = 0x3F800000u;     // 1.0
+    constexpr u32 FNegHalf = 0xBF000000u; // -0.5
+    constexpr u32 FOneHalf = 0x3FC00000u; // 1.5
+    constexpr u32 FNan = 0x7FC00000u;
+    constexpr u32 FInf = 0x7F800000u;
+    constexpr u32 FNegInf = 0xFF800000u;
+    constexpr u32 FNegZero = 0x80000000u;
+    constexpr u32 UMax = 0xFFFFFFFFu;
+    constexpr u32 UMaxM1 = 0xFFFFFFFEu;
+    constexpr u32 SMin = 0x80000000u;
+    constexpr u32 SMax = 0x7FFFFFFFu;
+    constexpr u32 SMinusOne = 0xFFFFFFFFu;
+    constexpr u32 SFive = 0xFFFFFFFBu; // -5
+    constexpr u32 Ten = 10;
+    constexpr u32 Fifteen = 15;
+    constexpr u32 Twenty = 20;
+    constexpr u32 Five = 5;
+    constexpr u32 TwentyFive = 25;
+    constexpr u32 Zero = 0;
+    constexpr u32 One = 1;
+    const std::array<Case, 22> cases{{
+        {FHalf, Zero, FOne, "float in range"},
+        {FNegHalf, Zero, FOne, "float below lo"},
+        {FOneHalf, Zero, FOne, "float above hi"},
+        {FNan, Zero, FOne, "float NaN value"},
+        {FHalf, FNan, FOne, "float NaN lo"},
+        {FHalf, Zero, FNan, "float NaN hi"},
+        {FInf, Zero, FOne, "float +Inf"},
+        {FNegInf, Zero, FOne, "float -Inf"},
+        {FNegZero, Zero, FOne, "float -0.0"},
+        {FHalf, FOne, Zero, "float lo > hi"},
+        {Fifteen, Ten, Twenty, "uint in range"},
+        {Five, Ten, Twenty, "uint below lo"},
+        {TwentyFive, Ten, Twenty, "uint above hi"},
+        {Fifteen, Twenty, Ten, "uint lo > hi"},
+        {UMax, Zero, One, "uint max value"},
+        {Zero, UMax, UMaxM1, "uint lo > hi at max"},
+        {Fifteen, Ten, Twenty, "sint in range"},
+        {SFive, Ten, Twenty, "sint -5 below lo"},
+        {TwentyFive, Ten, Twenty, "sint above hi"},
+        {Fifteen, Twenty, Ten, "sint lo > hi"},
+        {SMin, Zero, One, "sint INT_MIN"},
+        {SMax, SMinusOne, Zero, "sint INT_MAX"},
+    }};
+    constexpr u32 FloatCount = 10;
+    constexpr u32 UintCount = 6;
+    constexpr u32 SintCount = 6;
+    constexpr u32 Total = FloatCount + UintCount + SintCount;
+    static_assert(Total == cases.size());
+    constexpr u32 InWords = Total * 3;
+    constexpr u32 OutWords = Total * 2;
+    struct Params {
+        u32 float_count;
+        u32 uint_count;
+        u32 sint_count;
+        u32 out_base;
+    };
+    static_assert(sizeof(Params) == 16);
+
+    const vk::Device& logical_device = device.GetLogical();
+    const std::span<const u32> code = NVN_CLAMP_PROBE_COMP_SPV;
+    const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
+        {
+            .binding = 0,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 1,
+            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+            .pImmutableSamplers = nullptr,
+        },
+        {
+            .binding = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 1,
+            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+            .pImmutableSamplers = nullptr,
+        },
+    }};
+    vk::DescriptorSetLayout set_layout = logical_device.CreateDescriptorSetLayout({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
+        .bindingCount = static_cast<u32>(bindings.size()),
+        .pBindings = bindings.data(),
+    });
+    const VkPushConstantRange push_range{
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        .offset = 0,
+        .size = sizeof(Params),
+    };
+    vk::PipelineLayout pipeline_layout = logical_device.CreatePipelineLayout({
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .setLayoutCount = 1,
+        .pSetLayouts = set_layout.address(),
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &push_range,
+    });
+    vk::ShaderModule module = logical_device.CreateShaderModule({
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .codeSize = static_cast<u32>(code.size_bytes()),
+        .pCode = code.data(),
+    });
+    vk::Pipeline pipeline = logical_device.CreateComputePipeline(
+        VkComputePipelineCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .stage{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                .module = *module,
+                .pName = "main",
+                .pSpecializationInfo = nullptr,
+            },
+            .layout = *pipeline_layout,
+            .basePipelineHandle = {},
+            .basePipelineIndex = 0,
+        },
+        VK_NULL_HANDLE);
+
+    vk::Buffer in = CreateHostBuffer(InWords * sizeof(u32), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                     MemoryUsage::Upload);
+    vk::Buffer out = CreateHostBuffer(OutWords * sizeof(u32), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                      MemoryUsage::Download);
+    std::array<u32, InWords> table{};
+    for (u32 i = 0; i < Total; ++i) {
+        table[i * 3 + 0] = cases[i].x;
+        table[i * 3 + 1] = cases[i].lo;
+        table[i * 3 + 2] = cases[i].hi;
+    }
+    std::memcpy(in.Mapped().data(), table.data(), sizeof(table));
+    in.Flush();
+
+    ImmediateSubmit([&](vk::CommandBuffer cmd) {
+        cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
+        const std::array<VkDescriptorBufferInfo, 2> infos{{
+            {.buffer = *in, .offset = 0, .range = InWords * sizeof(u32)},
+            {.buffer = *out, .offset = 0, .range = OutWords * sizeof(u32)},
+        }};
+        const std::array<VkWriteDescriptorSet, 2> writes{{
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = VK_NULL_HANDLE,
+                .dstBinding = 0,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .pImageInfo = nullptr,
+                .pBufferInfo = &infos[0],
+                .pTexelBufferView = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = VK_NULL_HANDLE,
+                .dstBinding = 1,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .pImageInfo = nullptr,
+                .pBufferInfo = &infos[1],
+                .pTexelBufferView = nullptr,
+            },
+        }};
+        cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
+        const Params params{
+            .float_count = FloatCount,
+            .uint_count = UintCount,
+            .sint_count = SintCount,
+            .out_base = 0,
+        };
+        cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, params);
+        cmd.Dispatch(1, 1, 1);
+    });
+
+    out.Invalidate();
+    const std::span<u8> results_bytes = out.Mapped();
+    if (results_bytes.size() < OutWords * sizeof(u32)) {
+        LOG_ERROR(Render_Vulkan, "[nvn] clamp probe: readback buffer is not mapped");
+        return;
+    }
+    const u32* results = reinterpret_cast<const u32*>(results_bytes.data());
+    std::array<u32, 3> differ{};
+    for (u32 i = 0; i < Total; ++i) {
+        const u32 by_clamp = results[i * 2 + 0];
+        const u32 by_minmax = results[i * 2 + 1];
+        if (by_clamp == by_minmax) {
+            continue;
+        }
+        const u32 group = i < FloatCount ? 0 : (i < FloatCount + UintCount ? 1 : 2);
+        ++differ[group];
+        LOG_WARNING(Render_Vulkan,
+                    "[nvn] clamp probe DIFFERS ({}): x={:08x} lo={:08x} hi={:08x} "
+                    "OpClamp={:08x} minmax={:08x}",
+                    cases[i].what, cases[i].x, cases[i].lo, cases[i].hi, by_clamp, by_minmax);
+    }
+    LOG_INFO(Render_Vulkan,
+             "[nvn] clamp probe: {} cases ({} float, {} uint, {} sint); differing spellings: "
+             "{} float, {} uint, {} sint",
+             Total, FloatCount, UintCount, SintCount, differ[0], differ[1], differ[2]);
+    if (differ[0] == 0 && differ[1] == 0 && differ[2] == 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] clamp probe: this driver agrees on every case; has_broken_spirv_clamp "
+                 "is not needed here");
+    }
+}
+
 void Context::Impl::ReplayMain() {
     submit_batch.batching = true;
+    if (std::getenv("EDEN_NX2_CLAMP_PROBE") != nullptr) {
+        try {
+            RunClampProbe();
+        } catch (const std::exception& exception) {
+            LOG_ERROR(Render_Vulkan, "[nvn] clamp probe failed: {}", exception.what());
+        }
+    }
     SCOPE_EXIT {
         submit_batch.batching = false;
         try {
