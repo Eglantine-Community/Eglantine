@@ -16,6 +16,7 @@
 #include <vector>
 #include <QByteArray>
 #include <QMetaType>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -93,6 +94,7 @@ struct Values {
     QByteArray renderwindow_geometry;
 
     QByteArray gamelist_header_state;
+    QSize game_properties_size;
 
     Setting<bool> single_window_mode{linkage, true, "singleWindowMode", Category::Ui};
     Setting<bool> fullscreen{linkage, false, "fullscreen", Category::Ui};

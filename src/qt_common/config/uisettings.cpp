@@ -147,6 +147,7 @@ void SaveWindowState() {
     config.setValue(QStringLiteral("state"), values.state);
     config.setValue(QStringLiteral("geometryRenderWindow"), values.renderwindow_geometry);
     config.setValue(QStringLiteral("gameListHeaderState"), values.gamelist_header_state);
+    config.setValue(QStringLiteral("gamePropertiesSize"), values.game_properties_size);
 
     config.sync();
 }
@@ -183,6 +184,7 @@ void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig) {
         config.value(QStringLiteral("geometryRenderWindow")).toByteArray();
     values.gamelist_header_state =
         config.value(QStringLiteral("gameListHeaderState")).toByteArray();
+    values.game_properties_size = config.value(QStringLiteral("gamePropertiesSize")).toSize();
 }
 
 } // namespace UISettings
