@@ -18,6 +18,12 @@
 
 namespace VideoCommon::Nvn {
 
+enum class ScalarCommand : u8 {
+    None,
+    Viewport,
+    Scissor,
+};
+
 /// The NVN entry point the calling thread is executing (set by the HLE bridge around a body), so
 /// the Recorder's diagnostics can name the game call that produced them. Null outside a call.
 /// Thread-local; a diagnostic only, never read for behaviour. Set around each HLE body; a body
@@ -347,6 +353,10 @@ public:
     /// `values_va`: 4 floats (or 4 ints/uints when is_integer).
     void ClearColor(u64 cmd_va, s32 index, u64 values_va, u32 mask, bool is_integer);
     void ClearDepthStencil(u64 cmd_va, f32 depth, u32 depth_mask, s32 stencil, u32 stencil_mask);
+    void RecordScalar(ScalarCommand command, u64 cmd_va, const std::array<s32, 4>& values);
+    /// Returns false without side effects if recording would read other memory, grow or block.
+    [[nodiscard]] bool TryRecordScalar(ScalarCommand command, u64 cmd_va,
+                                       const std::array<s32, 4>& values);
     void SetViewports(u64 cmd_va, s32 first, s32 count, u64 values_va); ///< 4 floats each
     void SetScissors(u64 cmd_va, s32 first, s32 count, u64 values_va);  ///< 4 ints each
     void SetDepthRanges(u64 cmd_va, s32 first, s32 count, u64 values_va); ///< 2 floats each

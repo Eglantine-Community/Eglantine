@@ -396,11 +396,17 @@ void Bridge::SetFunctionNames(std::span<const std::string_view> function_names) 
 }
 
 void Bridge::RegisterHle(u32 function_id, HleFn fn) {
+    RegisterHle(function_id, fn, VideoCommon::Nvn::ScalarCommand::None);
+}
+
+void Bridge::RegisterHle(u32 function_id, HleFn fn, VideoCommon::Nvn::ScalarCommand scalar) {
     if (function_id >= MaxFunctions) {
         LOG_ERROR(Core, "[nvn] RegisterHle: function id {} out of range", function_id);
         return;
     }
+    std::scoped_lock lock{scalar_mutex};
     hle_bodies[function_id] = fn;
+    scalar_bodies[function_id] = scalar;
 }
 
 void Bridge::RegisterNvHook(std::string_view mangled_name, HleFn fn) {
@@ -451,6 +457,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     shut_down.store(false, std::memory_order_release);
     for (u32 i = 0; i < Thunk::SlotCount; ++i) {
         slots[i].calls.store(0, std::memory_order_relaxed);
+        slots[i].scalar_candidate.store(false, std::memory_order_relaxed);
         slots[i].kind.store(static_cast<u8>(SlotKind::Free), std::memory_order_relaxed);
         slots[i].name.clear();
         slots[i].function_id = ~0u;
@@ -619,8 +626,12 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
 }
 
 void Bridge::Activate(const void* owner_, u64 base, u64 title) {
-    owner = owner_;
-    region_base = base;
+    {
+        std::scoped_lock lock{scalar_mutex};
+        owner = owner_;
+        region_base = base;
+        scalar_active = config.hle && !count_calls;
+    }
     title_id = title;
     {
         std::scoped_lock lock{stop_mutex};
@@ -663,6 +674,45 @@ bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInte
     auto* process = thread->GetOwnerProcess();
     CorePort port{system, interface, process->GetMemory(), thread};
     return bridge->Dispatch(&system, port, process, svc);
+}
+
+Bridge* Bridge::ScalarCandidate(u32 svc) {
+    if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
+        return nullptr;
+    }
+    Bridge* const bridge = InstancePointer().load(std::memory_order_acquire);
+    if (!bridge || !bridge->IsActive() || bridge->count_calls ||
+        !bridge->slots[svc - Thunk::SvcBase].scalar_candidate.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
+    return bridge;
+}
+
+bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
+                             u64 cmd_va, const std::array<s32, 4>& values) {
+    auto* const recorder = Hle::Runtime::Instance().ReadyScalarRecorder(system);
+    return recorder && TryDispatchScalar(process, svc, pc, *recorder, cmd_va, values);
+}
+
+bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
+                               VideoCommon::Nvn::Recorder& recorder, u64 cmd_va,
+                               const std::array<s32, 4>& values) {
+    if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount ||
+        hle_state.load(std::memory_order_acquire) != 1) {
+        return false;
+    }
+    const std::shared_lock lock{scalar_mutex, std::try_to_lock};
+    if (!lock.owns_lock() || !scalar_active || !IsActive() || process != owner) {
+        return false;
+    }
+    const u32 index = svc - Thunk::SvcBase;
+    const Slot& slot = slots[index];
+    if (pc != SlotAddress(index) + sizeof(u32) ||
+        slot.kind.load(std::memory_order_acquire) != static_cast<u8>(SlotKind::Hle) ||
+        slot.function_id >= MaxFunctions || !hle_bodies[slot.function_id]) {
+        return false;
+    }
+    return recorder.TryRecordScalar(scalar_bodies[slot.function_id], cmd_va, values);
 }
 
 void Bridge::Shutdown() {
@@ -820,6 +870,12 @@ u64 Bridge::HleThunkFor(u32 function_id) {
             kind = SlotKind::HleBootstrap;
         }
         Publish(static_cast<u32>(slot), kind, std::string{name}, function_id, name_arg, nullptr);
+        if (kind == SlotKind::Hle && function_id < MaxFunctions) {
+            const std::shared_lock scalar_lock{scalar_mutex};
+            if (scalar_bodies[function_id] != VideoCommon::Nvn::ScalarCommand::None) {
+                slots[slot].scalar_candidate.store(true, std::memory_order_release);
+            }
+        }
         hle_slots[function_id] = slot;
     }
     return SlotAddress(static_cast<u32>(hle_slots[function_id]));
@@ -1040,6 +1096,10 @@ void Bridge::ReporterLoop(std::stop_token token) {
 }
 
 void Bridge::Stop() {
+    {
+        std::scoped_lock lock{scalar_mutex};
+        scalar_active = false;
+    }
     {
         std::scoped_lock lock{stop_mutex};
         if (stopped) {

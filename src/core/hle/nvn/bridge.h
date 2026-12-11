@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +32,11 @@ class System;
 
 namespace Kernel {
 class KThread;
+}
+
+namespace VideoCommon::Nvn {
+class Recorder;
+enum class ScalarCommand : u8;
 }
 
 namespace Core::NvnHle {
@@ -116,6 +122,14 @@ public:
     static bool Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& interface,
                        u32 svc);
 
+    [[nodiscard]] static Bridge* ScalarCandidate(u32 svc);
+    [[nodiscard]] bool TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
+                                       u64 cmd_va, const std::array<s32, 4>& values);
+    /// Completes slot and boot checks on a callback whose thunk words have been validated.
+    [[nodiscard]] bool TryDispatchScalar(const void* process, u32 svc, u64 pc,
+                                         VideoCommon::Nvn::Recorder& recorder, u64 cmd_va,
+                                         const std::array<s32, 4>& values);
+
     /// System shutdown hook: stops the reporter and writes the final reports. Idempotent.
     static void Shutdown();
 
@@ -139,6 +153,7 @@ public:
 
     /// Registers the HLE body of NVN function `function_id` (index in nvn_functions.inc).
     void RegisterHle(u32 function_id, HleFn fn);
+    void RegisterHle(u32 function_id, HleFn fn, VideoCommon::Nvn::ScalarCommand scalar);
 
     /// Registers an HLE body for a hooked nv:: symbol (exact mangled name). Used when HLE is
     /// active; without a body the original guest function runs (pass-through).
@@ -212,6 +227,7 @@ public:
 private:
     struct Slot {
         std::atomic<u64> calls{0};
+        std::atomic<bool> scalar_candidate{false};
         std::atomic<u8> kind{static_cast<u8>(SlotKind::Free)};
         u32 function_id{~0u};
         u8 name_arg{};
@@ -268,6 +284,9 @@ private:
     std::span<const std::string_view> names;
     std::map<std::string, u32, std::less<>> name_ids;
     std::array<HleFn, MaxFunctions> hle_bodies{};
+    std::array<VideoCommon::Nvn::ScalarCommand, MaxFunctions> scalar_bodies{};
+    std::shared_mutex scalar_mutex;
+    bool scalar_active{};
     std::map<std::string, HleFn, std::less<>> nv_hooks;
     std::map<std::string, HleFn, std::less<>> nv_observers;
     std::array<std::atomic<u64>, MaxFunctions> unimplemented_calls{};

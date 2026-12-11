@@ -159,6 +159,16 @@ public:
         return object && object->serial == serial ? object : nullptr;
     }
 
+    template <typename Fn>
+    bool TryWithLive(u64 serial, Fn&& fn) {
+        const std::unique_lock lock{mutex, std::try_to_lock};
+        if (!lock.owns_lock()) {
+            return false;
+        }
+        T* object = Get(serial);
+        return object && fn(*object);
+    }
+
     void Free(u64 serial) {
         std::lock_guard lock{mutex};
         const u32 index = static_cast<u32>(serial);
@@ -603,6 +613,8 @@ struct Recorder::Impl {
     void NewSyntheticSegment(CommandBufferObject& cb, u64 needed);
     /// Reserves a record; returns a pointer to its header word (valid until the next call).
     u64* AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 payload_bytes, u32 keep);
+    void RecordScalar(CommandBufferObject& cb, ScalarCommand command,
+                      const std::array<s32, 4>& values);
     void InsertList(u64 handle, const std::vector<std::pair<u64, u64>>& ranges,
                     std::shared_ptr<const List> list);
 

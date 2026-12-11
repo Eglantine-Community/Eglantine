@@ -349,6 +349,69 @@ void Recorder::EmitRaw(u64 cmd_va, u16 op, u16 flags, const void* payload, u32 p
     }
 }
 
+void Recorder::Impl::RecordScalar(CommandBufferObject& cb, ScalarCommand command,
+                                  const std::array<s32, 4>& values) {
+    if (command == ScalarCommand::Viewport) {
+        const struct {
+            SetViewportsPayload prefix;
+            ViewportRect rect;
+        } record{{0, 1},
+                 {static_cast<f32>(values[0]), static_cast<f32>(values[1]),
+                  static_cast<f32>(values[2]), static_cast<f32>(values[3])}};
+        u64* header = AllocRecord(cb, Op::SetViewports, 0, sizeof(record), COMMAND_RESERVE);
+        std::memcpy(header + 1, &record, sizeof(record));
+    } else {
+        const struct {
+            SetScissorsPayload prefix;
+            ScissorRect rect;
+        } record{{0, 1}, {values[0], values[1], values[2], values[3]}};
+        u64* header = AllocRecord(cb, Op::SetScissors, 0, sizeof(record), COMMAND_RESERVE);
+        std::memcpy(header + 1, &record, sizeof(record));
+    }
+}
+
+void Recorder::RecordScalar(ScalarCommand command, u64 cmd_va,
+                            const std::array<s32, 4>& values) {
+    if (auto* cb = impl->Recording(cmd_va, "EmitRaw")) {
+        impl->RecordScalar(*cb, command, values);
+    }
+}
+
+bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va,
+                               const std::array<s32, 4>& values) {
+    if (command == ScalarCommand::None || cmd_va == 0) {
+        return false;
+    }
+    // The JIT callback runs with the guest's FP controls. Admit viewport coordinates that
+    // convert exactly, independent of rounding mode and without altering exception flags.
+    constexpr s32 exact_limit = 1 << 24;
+    if (command == ScalarCommand::Viewport && std::ranges::any_of(values, [](s32 value) {
+            return value < -exact_limit || value > exact_limit;
+        })) {
+        return false;
+    }
+    GuestTag tag{};
+    if (!impl->memory.TryReadNormalPage(cmd_va, &tag, sizeof(tag)) || tag.magic != GUEST_TAG_MAGIC ||
+        tag.kind != static_cast<u32>(ObjectKind::CommandBuffer)) {
+        return false;
+    }
+    static_assert(sizeof(SetViewportsPayload) + sizeof(ViewportRect) ==
+                  sizeof(SetScissorsPayload) + sizeof(ScissorRect));
+    constexpr size_t record_bytes = sizeof(RecordHeader) +
+                                   Align8(sizeof(SetViewportsPayload) + sizeof(ViewportRect));
+    // NVN requires external synchronization of an individual command buffer. Hold its slab
+    // generation live while appending, including against slot removal or replacement.
+    return impl->command_buffers.TryWithLive(tag.serial, [&](CommandBufferObject& cb) {
+        if (cb.recording == 0 || !cb.cur || cb.cur > cb.end ||
+            cb.end - cb.cur < record_bytes + COMMAND_RESERVE ||
+            cb.words.capacity() - cb.words.size() < record_bytes / sizeof(u64)) {
+            return false;
+        }
+        impl->RecordScalar(cb, command, values);
+        return true;
+    });
+}
+
 // ---- Transfer and synchronization -----------------------------------------------------------------
 
 void Recorder::ClearTexture(u64 cmd_va, u64 texture_va, u64 view_va, u64 region_va, u64 value_va,

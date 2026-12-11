@@ -100,6 +100,11 @@ public:
         return stopped.load(std::memory_order_relaxed) ? nullptr : memory.GetPointerSilent(va);
     }
 
+    bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
+        return !stopped.load(std::memory_order_acquire) &&
+               memory.TryReadNormalPage(va, dst, size);
+    }
+
     u64 Track(u64 va, u64 size) override {
         return stopped.load(std::memory_order_relaxed) ? 0
                                                        : memory.PageTracker().Register(va, size, false);
@@ -417,6 +422,15 @@ void Runtime::OnSinkFailure(Core::System& system, std::string reason) {
     // The replay completes every later submission without executing it, so no guest wait hangs
     // until the frontend has stopped the emulation.
     system.Exit();
+}
+
+VideoCommon::Nvn::Recorder* Runtime::ReadyScalarRecorder(Core::System& system) {
+    // Release and reset run after the CPU threads have joined.
+    if (!created.load(std::memory_order_acquire) || IsStopped() || HasFailed() ||
+        kernel != &system.Kernel()) {
+        return nullptr;
+    }
+    return recorder.get();
 }
 
 void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Handler handler,
@@ -848,6 +862,11 @@ Handler Registry::Find(std::string_view name) {
 }
 
 void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn) {
+    AddImpl(name, handler, bridge_fn, VideoCommon::Nvn::ScalarCommand::None);
+}
+
+void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
+                       VideoCommon::Nvn::ScalarCommand scalar) {
     const auto names = FunctionNames();
     const auto it = std::ranges::find(names, name);
     if (it == names.end() || handlers.contains(name)) {
@@ -859,7 +878,7 @@ void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn) 
     handlers.emplace(std::string{name}, handler);
     PublishHandler(name, handler);
     if (bridge != nullptr) {
-        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn);
+        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn, scalar);
     }
 }
 

@@ -167,6 +167,10 @@ public:
     void Add(std::string_view name) {
         AddImpl(name, H, &Invoke<H>);
     }
+    template <Handler H>
+    void Add(std::string_view name, VideoCommon::Nvn::ScalarCommand scalar) {
+        AddImpl(name, H, &Invoke<H>, scalar);
+    }
     /// Registers `H` as the body of the hooked nv:: symbol `mangled_name`.
     template <Handler H>
     void AddNv(std::string_view mangled_name) {
@@ -205,6 +209,8 @@ private:
     static void Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Handler handler,
                          bool observer);
     void AddImpl(std::string_view name, Handler handler, HleFn bridge_fn);
+    void AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
+                 VideoCommon::Nvn::ScalarCommand scalar);
     void AddNvImpl(std::string_view name, Handler handler, HleFn bridge_fn, bool observer);
 
     Bridge* bridge;

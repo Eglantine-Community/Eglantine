@@ -67,6 +67,9 @@ public:
     void Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Handler handler,
                   bool observer = false);
 
+    /// The production recorder, if published for this system and still running.
+    [[nodiscard]] VideoCommon::Nvn::Recorder* ReadyScalarRecorder(Core::System& system);
+
     /// Unit tests: runs `handler` against an explicit memory and recorder.
     void Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory,
              VideoCommon::Nvn::Recorder& recorder, Handler handler);
