@@ -12,6 +12,7 @@
 
 #include "common/replay_pilot.h"
 #include "common/scope_exit.h"
+#include "video_core/nvn/hitch_trace.h"
 #include "video_core/nvn/recorder_impl.h"
 #include "video_core/nvn/sealed_list_work.h"
 #include "video_core/textures/texture.h"
@@ -102,7 +103,8 @@ IdSnapshot DescriptorTable::Snapshot() {
 // ---- Impl -----------------------------------------------------------------------------------------
 
 Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_, u64 replay_pilot_context_)
-    : memory{memory_}, sink{sink_}, replay_pilot_context{replay_pilot_context_}, recorded_word_pool{[] {
+    : memory{memory_}, sink{sink_}, replay_pilot_context{replay_pilot_context_},
+      hitch_id{Hitch::NewId()}, recorded_word_pool{[] {
           const char* value = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
           return value == nullptr || std::string_view{value} != "0"
                      ? std::make_shared<RecordedWordPool>()
@@ -830,6 +832,7 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
     CaptureUniformsLocked(submission);
     const u64 seq = ++next_seq;
     submission.seq = seq;
+    submission.hitch_recorder = hitch_id;
     submission.queue = queue.index;
 
     Pending completion{seq, {}};
@@ -933,18 +936,22 @@ void Recorder::Impl::ApplyAction(const Action& action) {
 }
 
 void Recorder::Impl::OnComplete(u64 seq) {
+    Hitch::Emit(Hitch::RecorderCallback, hitch_id, seq, false);
     Common::ReplayPilot::Clock::time_point visible{};
     bool notify_queue_finish = false;
     {
         std::lock_guard lock{completion_mutex};
+        Hitch::Emit(Hitch::WritebackBegin, hitch_id, seq, 1);
         while (!pending.empty() && pending.front().seq <= seq) {
             for (const Action& action : pending.front().actions) {
                 ApplyAction(action);
             }
             pending.pop_front();
         }
+        Hitch::Emit(Hitch::WritebackEnd, hitch_id, seq, 1);
         if (seq > completed_seq.load()) {
             completed_seq.store(seq);
+            Hitch::Emit(Hitch::RecorderPrefix, hitch_id, seq);
             if (replay_pilot_context != 0) {
                 visible = Common::ReplayPilot::Clock::now();
             }
@@ -962,6 +969,7 @@ void Recorder::Impl::OnComplete(u64 seq) {
         observer = completion_observer;
     }
     if (observer) {
+        Hitch::Emit(Hitch::RecorderObserver, hitch_id, seq, false);
         observer(seq);
     }
     if (visible != Common::ReplayPilot::Clock::time_point{}) {
@@ -971,6 +979,7 @@ void Recorder::Impl::OnComplete(u64 seq) {
 }
 
 void Recorder::Impl::OnQueueFinish(u64 seq) {
+    Hitch::Emit(Hitch::RecorderCallback, hitch_id, seq, true);
     bool notify_queue_finish;
     {
         std::lock_guard lock{completion_mutex};
@@ -980,6 +989,7 @@ void Recorder::Impl::OnQueueFinish(u64 seq) {
             return;
         }
         it->finish_ready = true;
+        Hitch::Emit(Hitch::RecorderFinishReady, hitch_id, seq, it->finish_predecessor);
         notify_queue_finish = native_queue_finish_waiters != 0;
     }
     if (notify_queue_finish) {
@@ -991,16 +1001,25 @@ void Recorder::Impl::OnQueueFinish(u64 seq) {
         observer = queue_finish_observer;
     }
     if (observer) {
+        Hitch::Emit(Hitch::RecorderObserver, hitch_id, seq, true);
         observer(seq);
     }
 }
 
-bool Recorder::Impl::QueueFinishReadyLocked(u64 seq) const {
-    if (completed_seq.load() >= seq) {
+bool Recorder::Impl::QueueFinishReadyLocked(u64 seq, u64 hitch_wait) const {
+    const u64 prefix = completed_seq.load();
+    if (prefix >= seq) {
+        if (hitch_wait != 0) {
+            Hitch::Emit(Hitch::QueueFinishPredicate, hitch_id, hitch_wait, seq, prefix, 1);
+        }
         return true;
     }
     const auto it = std::ranges::lower_bound(pending, seq, {}, &Pending::seq);
-    return it != pending.end() && it->seq == seq && it->finish_ready;
+    const bool ready = it != pending.end() && it->seq == seq && it->finish_ready;
+    if (hitch_wait != 0) {
+        Hitch::Emit(Hitch::QueueFinishPredicate, hitch_id, hitch_wait, seq, prefix, ready ? 2 : 0);
+    }
+    return ready;
 }
 
 // ---- Recorder -----------------------------------------------------------------------------------------
@@ -1318,9 +1337,12 @@ u64 Recorder::QueueWaitSync(u64 queue_va, u64 sync_va) {
     return impl->SubmitInternal(*queue, std::move(words), {}, {sync->serial}, {sync->serial});
 }
 
-u64 Recorder::QueueLastSeq(u64 queue_va) {
+u64 Recorder::QueueLastSeq(u64 queue_va, u64* hitch_queue) {
     if (const QueueObject* queue =
             impl->Lookup(impl->queues, ObjectKind::Queue, queue_va, __func__)) {
+        if (hitch_queue != nullptr) {
+            *hitch_queue = queue->index;
+        }
         return queue->last_seq.load();
     }
     return 0;
@@ -1371,15 +1393,19 @@ bool Recorder::RequestQueueFinish(u64 seq) {
     return true;
 }
 
-bool Recorder::QueueFinishReady(u64 seq) {
-    if (impl->completed_seq.load() >= seq) {
+bool Recorder::QueueFinishReady(u64 seq, u64 hitch_wait) {
+    const u64 prefix = impl->completed_seq.load();
+    if (prefix >= seq) {
+        if (hitch_wait != 0) {
+            Hitch::Emit(Hitch::QueueFinishPredicate, impl->hitch_id, hitch_wait, seq, prefix, 1);
+        }
         return true;
     }
     std::lock_guard lock{impl->completion_mutex};
-    return impl->QueueFinishReadyLocked(seq);
+    return impl->QueueFinishReadyLocked(seq, hitch_wait);
 }
 
-u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
+u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot, u64 hitch_call) {
     QueueObject* queue = impl->Lookup(impl->queues, ObjectKind::Queue, queue_va, __func__);
     WindowObject* window = impl->Lookup(impl->windows, ObjectKind::Window, window_va, __func__);
     if (!queue || !window || slot >= window->count) {
@@ -1390,9 +1416,14 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
                          window != nullptr ? window->count : 0u);
         return 0;
     }
+    Hitch::Emit(Hitch::PresentSinkEnter, impl->hitch_id, hitch_call, queue->index, window->serial,
+                slot);
     std::lock_guard lock{impl->sink_mutex};
+    Hitch::Emit(Hitch::PresentSinkLocked, impl->hitch_id, hitch_call);
     impl->FlushDestroysLocked();
     const u64 seq = ++impl->next_seq;
+    Hitch::Emit(Hitch::PresentSequence, impl->hitch_id, hitch_call, seq, queue->index,
+                window->serial, slot);
     {
         std::lock_guard completion_lock{impl->completion_mutex};
         impl->pending.push_back(Impl::Pending{seq, {}});
@@ -1408,7 +1439,7 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
     ++impl->snapshot_cpu.presents;
     impl->snapshot_cpu.last_rearm_presents = impl->snapshot_cpu.presents;
     impl->sink.Present(PresentRequest{seq, queue->index, window->textures[slot], slot,
-                                      window->interval, window->crop});
+                                      window->interval, window->crop, impl->hitch_id});
     return seq;
 }
 
@@ -1420,6 +1451,10 @@ u64 Recorder::LastSeq() const {
 
 u64 Recorder::CompletedSeq() const {
     return impl->completed_seq.load();
+}
+
+u64 Recorder::HitchTraceId() const {
+    return impl->hitch_id;
 }
 
 bool Recorder::WaitForSeq(u64 seq, std::chrono::nanoseconds timeout) {
@@ -2265,9 +2300,10 @@ std::optional<SyncState> Recorder::GetSyncState(u64 sync_va) {
     }
     const u64 fence = sync->fence_seq.load();
     if (fence == SYNC_SIGNALED_WITHOUT_FENCE) {
-        return SyncState{false, true, 0};
+        return SyncState{false, true, 0, sync->serial};
     }
-    return SyncState{fence != 0, fence != 0 && impl->completed_seq.load() >= fence, fence};
+    return SyncState{fence != 0, fence != 0 && impl->completed_seq.load() >= fence, fence,
+                     sync->serial};
 }
 
 SyncWaitResult Recorder::SyncWait(u64 sync_va, std::chrono::nanoseconds timeout) {
@@ -2345,7 +2381,7 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
 // ---- Window ------------------------------------------------------------------------------------------
 
 bool Recorder::WindowInitialize(u64 window_va, std::span<const u64> texture_vas,
-                                u32 present_interval) {
+                                u32 present_interval, u64* hitch_window) {
     if (texture_vas.size() > 4) {
         NVN_BAD_ARGUMENT(impl->stats, "{} window textures (limit 4)", texture_vas.size());
         return false;
@@ -2366,6 +2402,9 @@ bool Recorder::WindowInitialize(u64 window_va, std::span<const u64> texture_vas,
     window->count = static_cast<u32>(texture_vas.size());
     std::copy(serials.begin(), serials.end(), window->textures);
     window->interval = present_interval;
+    if (hitch_window != nullptr) {
+        *hitch_window = window->serial;
+    }
     return true;
 }
 

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,12 +32,15 @@
 #include "common/literals.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "tests/nvn/hitch_capture.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/nvn/hitch_trace.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/recorder.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
+#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_retire_queue.h"
 #include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/util.h"
@@ -1301,6 +1305,88 @@ TEST_CASE("NVN Vulkan: pools backed in the background see bytes the game wrote l
     }
 }
 
+TEST_CASE("NVN split host imports can defer background work until first demand",
+          "[nvn][split-backing-progress]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    namespace Nvn = Vulkan::Nvn;
+    namespace Hitch = VC::Hitch;
+    const char* no_import = std::getenv("EDEN_NX2_NVN_NO_HOST_IMPORT");
+    const Nvn::HostImporter importer{*vulkan->device, nullptr};
+    if ((no_import != nullptr && no_import[0] != '0') || !importer.Available() ||
+        !Nvn::Debug::Get().raw_split_import) {
+        SKIP("split host import unavailable or disabled");
+    }
+
+    const bool defer = GENERATE(false, true);
+    CAPTURE(defer);
+    constexpr char variable[] = "EDEN_NX2_NVN_DEFER_SPLIT_BACKING";
+    const char* old = std::getenv(variable);
+    const std::optional<std::string> previous = old ? std::optional<std::string>{old} : std::nullopt;
+#ifdef _WIN32
+    REQUIRE(_putenv_s(variable, defer ? "1" : "0") == 0);
+#else
+    REQUIRE(setenv(variable, defer ? "1" : "0", 1) == 0);
+#endif
+    SCOPE_EXIT {
+#ifdef _WIN32
+        _putenv_s(variable, previous ? previous->c_str() : "");
+#else
+        if (previous) {
+            setenv(variable, previous->c_str(), 1);
+        } else {
+            unsetenv(variable);
+        }
+#endif
+    };
+
+    constexpr u64 SPLIT = 0x5A00'0000;
+    constexpr u64 CONTROL = 0x5B00'0000;
+    constexpr u64 RUN = 64_KiB;
+    FakeMemory memory;
+    u8* first = memory.Add(SPLIT, RUN, RUN);
+    u8* second = memory.Add(SPLIT + RUN, RUN, RUN);
+    memory.Add(CONTROL, RUN);
+    REQUIRE(first + RUN != second);
+    Tests::HitchCapture capture{true};
+    {
+        Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr);
+        context.SetGuestMemory(&memory);
+        context.CreatePool({.serial = 1, .guest_address = SPLIT, .size = 2 * RUN,
+                            .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2, .guest_address = CONTROL, .size = RUN,
+                            .flags = POOL_CPU_NO_ACCESS});
+
+        const std::string_view expected = defer ? "backed_in_background=1 " : "backed_in_background=2 ";
+        const auto backed = [&] { return context.DescribeState().find(expected) != std::string::npos; };
+        const auto limit = std::chrono::steady_clock::now() + 10s;
+        while (!backed() && std::chrono::steady_clock::now() < limit) {
+            std::this_thread::sleep_for(10ms);
+        }
+        REQUIRE(backed());
+
+        std::vector<u64> list;
+        PushFill(list, SPLIT, 0xA1A1A1A1);
+        PushFill(list, SPLIT + RUN, 0xB2B2B2B2);
+        PushEnd(list);
+        context.Submit(MakeSubmission(1, 0, std::move(list)));
+        REQUIRE(context.Wait(1, 10s));
+        CHECK(context.Stats().ops_failed == 0);
+        CHECK(first[0] == 0xA1);
+        CHECK(second[0] == 0xB2);
+    }
+
+    const auto records = capture.Finish();
+    const auto split = std::ranges::find_if(records, [](const Tests::HitchRecord& row) {
+        return row.event == Hitch::PoolImportBegin && row.payload[3] == 1 && row.payload[4] == 2;
+    });
+    REQUIRE(split != records.end());
+    CHECK(split->payload[2] == (defer ? 1 : 0));
+    CHECK((split->payload[1] != 0) == defer);
+}
+
 TEST_CASE("NVN Vulkan: submissions on one queue are ordered after each other", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -1495,7 +1581,7 @@ TEST_CASE("NVN Vulkan: split uploads seal old mapped staging tails", "[nvn][nvn-
 }
 
 TEST_CASE("NVN Vulkan: a rejected tail waits for the accepted prefix without publishing readback",
-          "[nvn][nvn-flight-retirement]") {
+          "[nvn][nvn-flight-retirement][queue-finish-progress]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1503,7 +1589,9 @@ TEST_CASE("NVN Vulkan: a rejected tail waits for the accepted prefix without pub
     constexpr u64 POOL_VA = 0x7400'0000;
     constexpr u64 EVENT_VA = 0x7500'0000;
     const bool reject_tail = GENERATE(false, true);
-    CAPTURE(reject_tail);
+    const bool tracing = GENERATE(false, true);
+    CAPTURE(reject_tail, tracing);
+    Tests::HitchCapture capture{tracing};
 
     FakeMemory memory;
     u8* bytes = memory.Add(POOL_VA, 64_KiB);
@@ -1549,7 +1637,9 @@ TEST_CASE("NVN Vulkan: a rejected tail waits for the accepted prefix without pub
         .pNext = &timeline_type,
     });
     const VkSemaphore semaphore = *gate;
-    Vulkan::Nvn::Context context(device, vulkan->submit_mutex, nullptr, options);
+    auto context_owner = std::make_unique<Vulkan::Nvn::Context>(device, vulkan->submit_mutex,
+                                                               nullptr, options);
+    auto& context = *context_owner;
     context.SetFailureCallback([&](std::string) { ++failures; });
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
@@ -1628,6 +1718,22 @@ TEST_CASE("NVN Vulkan: a rejected tail waits for the accepted prefix without pub
     REQUIRE(context.Wait(2, 5s));
     CHECK(bytes[0x200] == (reject_tail ? 0x5D : 0xCC));
     CHECK(accepted.load() == (reject_tail ? 1 : 3));
+    context_owner.reset();
+    if (tracing) {
+        const auto rows = capture.Finish();
+        namespace Hitch = VC::Hitch;
+        using Row = Tests::HitchRecord;
+        const auto count = [&](Hitch::Event event, bool terminal) {
+            return std::ranges::count_if(rows, [&](const Row& row) {
+                return row.event == event && row.payload[1] == 1 && row.payload[7] == terminal;
+            });
+        };
+        CHECK(count(Hitch::QueueAccepted, false) >= 1);
+        CHECK(count(Hitch::QueueAccepted, true) == (reject_tail ? 0 : 1));
+        CHECK(count(Hitch::QueueRejected, true) == (reject_tail ? 1 : 0));
+        CHECK(count(Hitch::GpuObserved, reject_tail) == 0);
+        CHECK(count(Hitch::GpuObserved, !reject_tail) == 1);
+    }
 }
 
 TEST_CASE("NVN Vulkan: a lost device completes the work without running it and tells the owner",
@@ -2036,6 +2142,8 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
     constexpr u64 READY = OBJECTS + 0x5000;
     constexpr u64 PUBLISHED = OBJECTS + 0x6000;
     const u64 peer_queue = GENERATE_COPY(Q0, Q2);
+    const bool tracing = GENERATE(false, true);
+    Tests::HitchCapture capture{tracing};
     FakeMemory memory;
     memory.Add(OBJECTS, 64_KiB);
     memory.Add(STORAGE, 64_KiB);
@@ -2052,8 +2160,11 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
         ++rejected_waits;
         return true;
     };
-    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
-    VC::Recorder recorder(memory, context);
+    auto context_owner = std::make_unique<Nvn::Context>(*vulkan->device, vulkan->submit_mutex,
+                                                       nullptr, options);
+    auto& context = *context_owner;
+    auto recorder_owner = std::make_unique<VC::Recorder>(memory, context);
+    auto& recorder = *recorder_owner;
     REQUIRE(recorder.MemoryPoolInitialize(POOL, STORAGE, 64_KiB, POOL_CPU_CACHED));
     for (const u64 queue : {Q0, Q1, Q2}) {
         REQUIRE(recorder.QueueInitialize(queue));
@@ -2083,7 +2194,9 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
     const u64 report = record([&] { recorder.ReportValue(CMD, 17, STORAGE + 0x100); });
 
     REQUIRE(recorder.QueueSubmitCommands(Q1, std::array{parked}) == 1);
+    bool expect_exact_observation = false;
     SECTION("a peer marker waits for the actual GPU timeline") {
+        expect_exact_observation = true;
         auto& device = *vulkan->device;
         const auto& dld = device.GetDispatchLoader();
         const VkDevice logical = *device.GetLogical();
@@ -2200,6 +2313,31 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
     }
     CHECK(recorder.EventGetValue(READY) == 1u);
     CHECK(context.Stats().waits_unsatisfied == 0);
+    recorder_owner.reset();
+    context_owner.reset();
+    if (tracing) {
+        const auto rows = capture.Finish();
+        if (expect_exact_observation) {
+            namespace Hitch = VC::Hitch;
+            using Row = Tests::HitchRecord;
+            const auto observed = std::ranges::find_if(rows, [](const Row& row) {
+                return row.event == Hitch::GpuObserved && row.payload[1] == 2 && row.payload[6];
+            });
+            const auto ready = std::ranges::find_if(rows, [](const Row& row) {
+                return row.event == Hitch::RecorderFinishReady && row.payload[1] == 2;
+            });
+            const auto prefix = std::ranges::find_if(rows, [](const Row& row) {
+                return row.event == Hitch::RecorderPrefix;
+            });
+            REQUIRE(observed != rows.end());
+            REQUIRE(ready != rows.end());
+            REQUIRE(prefix != rows.end());
+            CHECK(observed->lane == ready->lane);
+            CHECK(ready->lane == prefix->lane);
+            CHECK(observed->ordinal < ready->ordinal);
+            CHECK(ready->ordinal < prefix->ordinal);
+        }
+    }
 }
 
 TEST_CASE("NVN exact QueueFinish notification requires successful terminal submission",
@@ -2228,4 +2366,91 @@ TEST_CASE("NVN exact QueueFinish notification requires successful terminal submi
     REQUIRE(context.Wait(2, 5s));
     CHECK(exact_wakes.load() == 0);
     CHECK(context.Stats().waits_unsatisfied == 0);
+}
+
+TEST_CASE("NVN coalesced submit records a prefix separately from its terminal segment",
+          "[nvn][queue-finish-progress]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    namespace Hitch = VC::Hitch;
+    Tests::HitchCapture capture{true};
+    constexpr u64 POOL_VA = 0x7400'0000;
+    constexpr u64 EVENT_VA = 0x7500'0000;
+    FakeMemory memory;
+    u8* bytes = memory.Add(POOL_VA, 64_KiB);
+    memory.Add(EVENT_VA, 4_KiB);
+    std::mutex gate_mutex;
+    std::condition_variable gate;
+    std::atomic<u32> submits{};
+    bool released = false;
+    const auto release = [&] {
+        std::scoped_lock lock{gate_mutex};
+        released = true;
+        gate.notify_one();
+    };
+    Vulkan::Nvn::ContextOptions options{.allow_host_import = false, .early_submit = false};
+    options.on_queue_submit = [&] {
+        if (++submits == 1) {
+            std::unique_lock lock{gate_mutex};
+            gate.wait_for(lock, 5s, [&] { return released; });
+        }
+    };
+    {
+        Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
+        SCOPE_EXIT { release(); };
+        context.SetGuestMemory(&memory);
+        context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                            .flags = POOL_CPU_CACHED});
+        const auto submit_marker = [&](u64 seq) {
+            std::vector<u64> marker;
+            PushEnd(marker);
+            context.Submit(MakeSubmission(seq, 0, std::move(marker)));
+        };
+        const auto wait_for_submits = [&](u32 count) {
+            const auto deadline = std::chrono::steady_clock::now() + 5s;
+            while (submits.load() < count && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(1ms);
+            }
+            return submits.load() >= count;
+        };
+        submit_marker(1);
+        REQUIRE(wait_for_submits(1));
+        submit_marker(2);
+        std::vector<u64> then_wait;
+        PushFill(then_wait, POOL_VA, 0xAAAAAAAB);
+        PushWaitEvent(then_wait, EVENT_VA, VC::EVENT_WAIT_EQUAL, 1);
+        PushFill(then_wait, POOL_VA + 0x100, 0xBBBBBBBC);
+        PushEnd(then_wait);
+        context.Submit(MakeSubmission(3, 0, std::move(then_wait)));
+        release();
+        REQUIRE(wait_for_submits(2));
+        context.NotifyEventCpu(EVENT_VA, VC::EventCpuChange::Write, 1);
+        REQUIRE(context.Wait(3, 5s));
+        CHECK(bytes[0] == 0xAB);
+        CHECK(bytes[0x100] == 0xBC);
+    }
+
+    const auto rows = capture.Finish();
+    const auto accepted = [&](u64 seq, bool terminal) -> Tests::HitchRecord {
+        const auto found = std::ranges::find_if(rows, [&](const auto& record) {
+            return record.event == Hitch::QueueAccepted && record.payload[1] == seq &&
+                   record.payload[7] == terminal;
+        });
+        REQUIRE(found != rows.end());
+        return *found;
+    };
+    const auto marker = accepted(2, true);
+    const auto prefix = accepted(3, false);
+    const auto terminal = accepted(3, true);
+    CHECK(marker.lane == prefix.lane);
+    CHECK(marker.ns == prefix.ns);
+    CHECK(marker.payload[6] == prefix.payload[6]);
+    CHECK(prefix.payload[4] < terminal.payload[4]);
+    CHECK(prefix.payload[6] < terminal.payload[6]);
+    CHECK(std::ranges::any_of(rows, [](const auto& record) {
+        return record.event == Hitch::QueueCoalesced && record.payload[1] == 2 &&
+               record.payload[5] == 3;
+    }));
 }

@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/hitch_trace.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -126,6 +127,7 @@ void TimeWorker::StartThread() {
 }
 
 void TimeWorker::ThreadFunc(std::stop_token stop_token) {
+    Common::HitchTrace::RegisterLane();
     Common::SetCurrentThreadName("TimeWorker");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
 

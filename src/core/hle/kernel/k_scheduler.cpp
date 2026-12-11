@@ -9,6 +9,7 @@
 #include "common/assert.h"
 #include "common/bit_util.h"
 #include "common/fiber.h"
+#include "common/hitch_trace.h"
 #include "common/logging.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
@@ -84,6 +85,9 @@ void KScheduler::RescheduleCurrentHLEThread(KernelCore& kernel) {
 
     // Ensure dummy threads that are waiting block.
     GetCurrentThread(kernel).DummyThreadBeginWait(kernel);
+    if (Common::HitchTrace::Enabled()) {
+        GetCurrentThread(kernel).TraceHitchResume(false);
+    }
 
     ASSERT(GetCurrentThread(kernel).GetState() != ThreadState::Waiting);
     GetCurrentThread(kernel).EnableDispatch(kernel);
@@ -115,9 +119,16 @@ void KScheduler::PreemptSingleCore(KernelCore& kernel) {
 
     auto* thread = GetCurrentThreadPointer(kernel);
     auto& previous_scheduler = kernel.Scheduler(thread->GetCurrentCore());
+    if (Common::HitchTrace::Enabled()) {
+        Common::HitchTrace::Emit(HitchGuestRunEnd, thread->GetHitchTraceProcessBirth(),
+                                 thread->GetHitchTraceBirth(), thread->GetCurrentCore());
+    }
     previous_scheduler.Unload(kernel, thread);
 
     Common::Fiber::YieldTo(thread->GetHostContext(), *m_switch_fiber);
+    if (Common::HitchTrace::Enabled()) {
+        thread->TraceHitchResume(true);
+    }
 
     GetCurrentThread(kernel).EnableDispatch(kernel);
 }
@@ -177,7 +188,12 @@ void KScheduler::Activate(KernelCore& kernel) {
 }
 
 void KScheduler::OnThreadStart(KernelCore& kernel) {
-    GetCurrentThread(kernel).EnableDispatch(kernel);
+    auto& thread = GetCurrentThread(kernel);
+    if (Common::HitchTrace::Enabled()) {
+        Common::HitchTrace::Emit(HitchFirstRun, thread.GetHitchTraceProcessBirth(),
+                                 thread.GetHitchTraceBirth(), thread.GetCurrentCore());
+    }
+    thread.EnableDispatch(kernel);
 }
 
 u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest_thread) {
@@ -402,6 +418,9 @@ void KScheduler::ScheduleImpl(KernelCore& kernel) {
     if (highest_priority_thread == cur_thread) {
         // If they're the same, then we can just issue a memory barrier and return.
         std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (Common::HitchTrace::Enabled()) {
+            cur_thread->TraceHitchResume(false);
+        }
         return;
     }
 
@@ -410,9 +429,16 @@ void KScheduler::ScheduleImpl(KernelCore& kernel) {
     m_switch_cur_thread = cur_thread;
     m_switch_highest_priority_thread = highest_priority_thread;
     m_switch_from_schedule = true;
+    if (Common::HitchTrace::Enabled()) {
+        Common::HitchTrace::Emit(HitchGuestRunEnd, cur_thread->GetHitchTraceProcessBirth(),
+                                 cur_thread->GetHitchTraceBirth(), m_core_id);
+    }
     Common::Fiber::YieldTo(cur_thread->m_host_context, *m_switch_fiber);
 
     // Returning from ScheduleImpl occurs after this thread has been scheduled again.
+    if (Common::HitchTrace::Enabled()) {
+        cur_thread->TraceHitchResume(true);
+    }
 }
 
 void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
@@ -492,6 +518,12 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
     Reload(kernel, highest_priority_thread);
 
     // Reload the host thread.
+    if (Common::HitchTrace::Enabled()) {
+        Common::HitchTrace::Emit(HitchCommittedSwitch,
+                                 highest_priority_thread->GetHitchTraceProcessBirth(),
+                                 highest_priority_thread->GetHitchTraceBirth(),
+                                 highest_priority_thread->GetPendingHitchTraceWait(), m_core_id);
+    }
     Common::Fiber::YieldTo(m_switch_fiber, *highest_priority_thread->m_host_context);
 }
 
@@ -535,6 +567,14 @@ void KScheduler::OnThreadStateChanged(KernelCore& kernel, KThread* thread, Threa
             GetPriorityQueue(kernel).Remove(thread);
             IncrementScheduledCount(thread);
             SetSchedulerUpdateNeeded(kernel);
+            if ((cur_state & ThreadState::Mask) == ThreadState::Runnable) {
+                if (const auto generation = thread->GetPendingHitchTraceWait(); generation != 0) {
+                    Common::HitchTrace::Emit(HitchRunnableLost,
+                                             thread->GetHitchTraceProcessBirth(),
+                                             thread->GetHitchTraceBirth(), generation,
+                                             static_cast<u64>(cur_state));
+                }
+            }
             // HACK: if this is a dummy thread, it should no longer wake up when the
             // scheduler lock is released.
             if (thread->IsDummyThread())
@@ -544,6 +584,12 @@ void KScheduler::OnThreadStateChanged(KernelCore& kernel, KThread* thread, Threa
             GetPriorityQueue(kernel).PushBack(thread);
             IncrementScheduledCount(thread);
             SetSchedulerUpdateNeeded(kernel);
+            if (const auto generation = thread->GetPendingHitchTraceWait(); generation != 0) {
+                Common::HitchTrace::Emit(HitchEffectiveRunnable,
+                                         thread->GetHitchTraceProcessBirth(),
+                                         thread->GetHitchTraceBirth(), generation,
+                                         static_cast<u64>(thread->GetActiveCore()));
+            }
             // HACK: if this is a dummy thread, it should wake up when the scheduler
             // lock is released.
             if (thread->IsDummyThread())

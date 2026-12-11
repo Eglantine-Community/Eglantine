@@ -19,6 +19,7 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/frontend/emu_window.h"
+#include "video_core/nvn/hitch_trace.h"
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
 #endif
@@ -33,6 +34,7 @@
 
 namespace Vulkan {
 
+namespace Hitch = VideoCommon::Nvn::Hitch;
 
 namespace {
 
@@ -147,6 +149,7 @@ PresentManager::PresentManager(const vk::Instance& instance_,
     , surface{surface_}
     , blit_supported{CanBlitToSwapchain(device.GetPhysical(), swapchain.GetImageViewFormat())}
     , storage_supported{CanStoreToFrame(device.GetPhysical(), swapchain.GetImageFormat())}
+    , hitch_presenter{Hitch::NewId()}
 {
     SetImageCount();
 
@@ -223,9 +226,13 @@ void PresentManager::EnablePresentThread() {
 }
 
 Frame* PresentManager::GetRenderFrame() {
-    return AcquireFreeFrame(free_queue, free_mutex, free_cv, [](Frame* frame) {
+    Hitch::RegisterLane();
+    return AcquireFreeFrame(free_queue, free_mutex, free_cv, [&](Frame* frame) {
         frame->present_done.Wait();
         frame->present_done.Reset();
+        if (hitch_presenter != 0) {
+            ++frame->hitch_slot_generation;
+        }
     });
 }
 
@@ -240,6 +247,9 @@ Frame* PresentManager::TryGetRenderFrame() {
         if (frame->present_done.GetStatus() == VK_SUCCESS) {
             free_queue.erase(it);
             frame->present_done.Reset();
+            if (hitch_presenter != 0) {
+                ++frame->hitch_slot_generation;
+            }
             return frame;
         }
     }
@@ -250,9 +260,7 @@ void PresentManager::Present(Frame* frame) {
     frame->renderer_paced = true;
     if (use_present_thread) {
         scheduler.Record([this, frame](vk::CommandBuffer) {
-            std::unique_lock lock{queue_mutex};
-            present_queue.push_back(frame);
-            frame_cv.notify_one();
+            QueuePresent(frame);
         });
     } else {
         scheduler.WaitWorker();
@@ -267,9 +275,7 @@ void PresentManager::Present(Frame* frame) {
 void PresentManager::PresentSubmitted(Frame* frame) {
     frame->renderer_paced = false;
     if (use_present_thread) {
-        std::unique_lock lock{queue_mutex};
-        present_queue.push_back(frame);
-        frame_cv.notify_one();
+        QueuePresent(frame);
     } else {
         const VkResult result = CopyToSwapchain(frame);
         if (present_timing && PresentAccepted(result)) {
@@ -280,6 +286,27 @@ void PresentManager::PresentSubmitted(Frame* frame) {
         free_queue.push_back(frame);
         free_cv.notify_one();
     }
+}
+
+void PresentManager::QueuePresent(Frame* frame) {
+    std::unique_lock lock{queue_mutex};
+    present_queue.push_back(frame);
+    if (hitch_presenter == 0) {
+        frame_cv.notify_one();
+        return;
+    }
+    const u64 ordinal = ++hitch_present_ordinal;
+    frame->hitch_present_ordinal = ordinal;
+    Hitch::Emit(Hitch::PresentPush, hitch_presenter, ordinal,
+                frame->renderer_paced ? 0 : frame->hitch_nvn_seq,
+                frame->renderer_paced ? 0 : frame->hitch_recorder, frame->index,
+                frame->hitch_slot_generation, present_queue.size(), hitch_drain_waiters);
+    Hitch::Emit(Hitch::PresentNotifyBegin, hitch_presenter, ordinal);
+    frame_cv.notify_one();
+    Hitch::Emit(Hitch::PresentNotifyEnd, hitch_presenter, ordinal);
+    Hitch::Emit(Hitch::PresentUnlockBegin, hitch_presenter, ordinal);
+    lock.unlock();
+    Hitch::Emit(Hitch::PresentUnlockEnd, hitch_presenter, ordinal);
 }
 
 void PresentManager::ReturnFrame(Frame* frame) {
@@ -427,14 +454,23 @@ void PresentManager::WaitPresent() {
     if (!use_present_thread) {
         return;
     }
+    Hitch::RegisterLane();
 
     // Wait for the present queue to be empty and any held frame to transition to swapchain_mutex
     {
         std::unique_lock queue_lock{queue_mutex};
+        if (hitch_presenter != 0) {
+            ++hitch_drain_waiters;
+            Hitch::Emit(Hitch::PresentDrainBegin, hitch_presenter, hitch_drain_waiters);
+        }
         wake_present_hold = true;
         frame_cv.notify_all();
         frame_cv.wait(queue_lock, [this] { return present_queue.empty() && !presenting_frame; });
         wake_present_hold = false;
+        if (hitch_presenter != 0) {
+            --hitch_drain_waiters;
+            Hitch::Emit(Hitch::PresentDrainEnd, hitch_presenter, hitch_drain_waiters);
+        }
     }
 
     // The above condition will be satisfied when the last frame is taken from the queue.
@@ -444,6 +480,7 @@ void PresentManager::WaitPresent() {
 }
 
 void PresentManager::PresentThread(std::stop_token token) {
+    Hitch::RegisterLane();
     Common::SetCurrentThreadName("VulkanPresent");
     Common::FrameStats::LogThreadRole("VulkanPresent");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
@@ -464,16 +501,30 @@ void PresentManager::PresentThread(std::stop_token token) {
     present_intervals_ms.reserve(256);
     u32 cadence_real_count = 0;
     u32 cadence_gen_count = 0;
+    u64 hitch_wait = 0;
 
     while (!token.stop_requested()) {
         std::unique_lock lock{queue_mutex};
         // Wait for presentation frames
-        frame_cv.wait(lock, token, [this] { return !present_queue.empty(); });
+        if (hitch_presenter != 0) {
+            Hitch::Emit(Hitch::PresentWaitEnter, hitch_presenter, ++hitch_wait,
+                        present_queue.size(), hitch_drain_waiters);
+        }
+        const bool has_frames = frame_cv.wait(lock, token, [this] { return !present_queue.empty(); });
+        if (hitch_presenter != 0) {
+            Hitch::Emit(Hitch::PresentWaitReturn, hitch_presenter, hitch_wait, has_frames,
+                        present_queue.size(), hitch_drain_waiters);
+        }
         if (!token.stop_requested()) {
             // Take the frame and notify anyone waiting
             Frame* frame = present_queue.front();
             present_queue.pop_front();
             presenting_frame = true;
+            if (hitch_presenter != 0) {
+                Hitch::Emit(Hitch::PresentPop, hitch_presenter, frame->hitch_present_ordinal,
+                            hitch_wait, frame->index, frame->hitch_slot_generation,
+                            frame->is_generated, present_queue.size(), hitch_drain_waiters);
+            }
             frame_cv.notify_one();
 
             const auto now = Clock::now();
@@ -633,6 +684,15 @@ void PresentManager::DiscardFrame(Frame* frame) {
 }
 
 VkResult PresentManager::CopyToSwapchain(Frame* frame) {
+    if (hitch_presenter != 0) {
+        if (!use_present_thread) {
+            frame->hitch_present_ordinal = ++hitch_present_ordinal;
+        }
+        Hitch::Emit(Hitch::PresentCopyEnter, hitch_presenter, frame->hitch_present_ordinal,
+                    frame->renderer_paced ? 0 : frame->hitch_nvn_seq,
+                    frame->renderer_paced ? 0 : frame->hitch_recorder, frame->index,
+                    frame->hitch_slot_generation, swapchain.HitchGeneration(), frame->is_generated);
+    }
     bool requires_recreation = false;
 
     for (u32 attempt = 0; attempt < MAX_PRESENT_ATTEMPTS; ++attempt) {
@@ -646,17 +706,24 @@ VkResult PresentManager::CopyToSwapchain(Frame* frame) {
             }
 
             // Draw to swapchain.
-            return CopyToSwapchainImpl(frame);
+            const VkResult result = CopyToSwapchainImpl(frame);
+            Hitch::Emit(Hitch::PresentCopyEnd, hitch_presenter, frame->hitch_present_ordinal,
+                        swapchain.HitchGeneration(), static_cast<u32>(result), PresentAccepted(result));
+            return result;
         } catch (const vk::Exception& except) {
             if (except.GetResult() != VK_ERROR_SURFACE_LOST_KHR) {
                 throw;
             }
+            Hitch::Emit(Hitch::PresentSurfaceLost, hitch_presenter, frame->hitch_present_ordinal,
+                        swapchain.HitchGeneration(), attempt);
 
             requires_recreation = true;
         }
     }
 
     DiscardFrame(frame);
+    Hitch::Emit(Hitch::PresentCopyEnd, hitch_presenter, frame->hitch_present_ordinal,
+                swapchain.HitchGeneration(), static_cast<u32>(VK_ERROR_SURFACE_LOST_KHR), false);
     return VK_ERROR_SURFACE_LOST_KHR;
 }
 
@@ -671,7 +738,8 @@ VkResult PresentManager::CopyToSwapchainImpl(Frame* frame) {
         RecreateSwapchain(frame);
     }
 
-    while (swapchain.AcquireNextImage(!use_present_thread, frame->renderer_paced)) {
+    while (swapchain.AcquireNextImage(!use_present_thread, frame->renderer_paced, hitch_presenter,
+                                     frame->hitch_present_ordinal)) {
         RecreateSwapchain(frame);
     }
 
@@ -821,9 +889,14 @@ VkResult PresentManager::CopyToSwapchainImpl(Frame* frame) {
     // Submit the image copy/blit to the swapchain
     {
         const Common::FrameStats::Scope timing{Common::FrameStats::Cause::SwapchainSubmit};
+        Hitch::Emit(Hitch::PresentBlitBegin, hitch_presenter, frame->hitch_present_ordinal,
+                    swapchain.HitchGeneration());
         std::scoped_lock submit_lock{scheduler.submit_mutex};
-        switch (const VkResult result =
-                    device.GetGraphicsQueue().Submit(submit_info, *frame->present_done)) {
+        const VkResult result = device.GetGraphicsQueue().Submit(submit_info, *frame->present_done);
+        Hitch::Emit(Hitch::PresentBlitResult, hitch_presenter, frame->hitch_present_ordinal,
+                    swapchain.HitchGeneration(), static_cast<u32>(result),
+                    signal_timeline ? signal_values[1] : 0);
+        switch (result) {
         case VK_SUCCESS:
             break;
         case VK_ERROR_DEVICE_LOST:
@@ -840,7 +913,7 @@ VkResult PresentManager::CopyToSwapchainImpl(Frame* frame) {
     }
 
     // Present
-    return swapchain.Present(render_semaphore);
+    return swapchain.Present(render_semaphore, hitch_presenter, frame->hitch_present_ordinal);
 }
 
 } // namespace Vulkan

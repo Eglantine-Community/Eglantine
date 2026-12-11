@@ -476,6 +476,7 @@ struct Recorder::Impl {
     GuestMemory& memory;
     Sink& sink;
     const u64 replay_pilot_context;
+    const u64 hitch_id;
     AtomicStats stats;
 
     Slab<DeviceObject> devices{ObjectKind::Device};
@@ -536,7 +537,7 @@ struct Recorder::Impl {
     std::deque<Pending> pending;
     std::atomic<u64> completed_seq{0};
     void OnQueueFinish(u64 seq);
-    [[nodiscard]] bool QueueFinishReadyLocked(u64 seq) const;
+    [[nodiscard]] bool QueueFinishReadyLocked(u64 seq, u64 hitch_wait = 0) const;
 
     // Uniform snapshot at submit (uniform_snapshot.h). The pools, pages, scratch and counters are
     // under sink_mutex.

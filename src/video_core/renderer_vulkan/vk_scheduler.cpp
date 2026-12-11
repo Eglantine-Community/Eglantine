@@ -30,6 +30,7 @@
 #include "video_core/renderer_vulkan/vk_command_pool.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+#include "video_core/nvn/hitch_trace.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
@@ -401,6 +402,7 @@ bool Scheduler::UpdateGraphicsPipelineImpl(GraphicsPipeline* pipeline) {
 }
 
 void Scheduler::WorkerThread(std::stop_token stop_token) {
+    VideoCommon::Nvn::Hitch::RegisterLane();
     Common::SetCurrentThreadName("VulkanWorker");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();

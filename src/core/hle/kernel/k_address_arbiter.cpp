@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/hitch_trace.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_address_arbiter.h"
@@ -28,6 +29,62 @@ KAddressArbiter::KAddressArbiter(Core::System& system_)
 KAddressArbiter::~KAddressArbiter() = default;
 
 namespace {
+
+enum class AddressSignal : u64 { Signal = 1, IncrementIfEqual, ModifyByWaitingCountIfEqual };
+enum class AddressWait : u64 { LessThan = 1, DecrementAndLessThan, Equal32, Equal64 };
+
+class SignalTrace {
+public:
+    SignalTrace(KernelCore& kernel, AddressSignal op, u64 address, s32 count) {
+        if (Common::HitchTrace::Enabled()) {
+            auto& actor = GetCurrentThread(kernel);
+            process = actor.GetHitchTraceProcessBirth();
+            signaler = actor.GetHitchTraceBirth();
+            call = actor.NextHitchTraceSignal();
+            Common::HitchTrace::Emit(HitchSignalEnter, process, signaler, call,
+                                     static_cast<u64>(op), address, static_cast<u64>(count));
+        }
+    }
+
+    void Locked(KernelCore& kernel) const {
+        if (call) {
+            const auto& lock = KScheduler::GetHitchTraceLock(kernel);
+            Common::HitchTrace::Emit(HitchSignalLocked, process, signaler, call,
+                                     lock.GetHitchTraceBirth(), lock.GetHitchTraceGeneration());
+        }
+    }
+
+    void Selected(const KThread& waiter) const {
+        if (call) {
+            Common::HitchTrace::Emit(HitchSelected, waiter.GetHitchTraceProcessBirth(),
+                                     waiter.GetHitchTraceBirth(), waiter.GetPendingHitchTraceWait(),
+                                     process, signaler, call);
+        }
+    }
+
+    Result Finish(Result result, s32 targets) const {
+        if (call) {
+            Common::HitchTrace::Emit(HitchSignalResult, process, signaler, call,
+                                     result.GetInnerValue(), static_cast<u64>(targets));
+        }
+        return result;
+    }
+
+private:
+    u64 process{};
+    u64 signaler{};
+    u64 call{};
+};
+
+Result TraceAddressReturn(const KThread& thread) {
+    const auto result = thread.GetWaitResult();
+    if (const auto generation = thread.GetHitchTraceWaitGeneration(); generation != 0) {
+        Common::HitchTrace::Emit(HitchSvcReturn, thread.GetHitchTraceProcessBirth(),
+                                 thread.GetHitchTraceBirth(), generation, result.GetInnerValue(),
+                                 static_cast<u64>(thread.GetCurrentCore()));
+    }
+    return result;
+}
 
 bool ReadFromUser(KernelCore& kernel, s32* out, KProcessAddress address) {
     *out = GetCurrentMemory(kernel).Read32(GetInteger(address));
@@ -137,16 +194,19 @@ private:
 } // namespace
 
 Result KAddressArbiter::Signal(uint64_t addr, s32 count) {
+    const SignalTrace trace{system.Kernel(), AddressSignal::Signal, addr, count};
     // Perform signaling.
     s32 num_waiters{};
     {
         KScopedSchedulerLock sl(system.Kernel());
+        trace.Locked(system.Kernel());
 
         auto it = m_tree.nfind_key({addr, -1});
         while ((it != m_tree.end()) && (count <= 0 || num_waiters < count) &&
                (it->GetAddressArbiterKey() == addr)) {
             // End the thread's wait.
             KThread* target_thread = std::addressof(*it);
+            trace.Selected(*target_thread);
             target_thread->EndWait(system.Kernel(), ResultSuccess);
 
             ASSERT(target_thread->IsWaitingForAddressArbiter());
@@ -155,27 +215,30 @@ Result KAddressArbiter::Signal(uint64_t addr, s32 count) {
             it = m_tree.erase(it);
             ++num_waiters;
         }
+        return trace.Finish(ResultSuccess, num_waiters);
     }
-    R_SUCCEED();
 }
 
 Result KAddressArbiter::SignalAndIncrementIfEqual(uint64_t addr, s32 value, s32 count) {
+    const SignalTrace trace{system.Kernel(), AddressSignal::IncrementIfEqual, addr, count};
     // Perform signaling.
     s32 num_waiters{};
     {
         KScopedSchedulerLock sl(system.Kernel());
+        trace.Locked(system.Kernel());
 
         // Check the userspace value.
         s32 user_value{};
         R_UNLESS(UpdateIfEqual(system.Kernel(), std::addressof(user_value), addr, value, value + 1),
-                 ResultInvalidCurrentMemory);
-        R_UNLESS(user_value == value, ResultInvalidState);
+                 trace.Finish(ResultInvalidCurrentMemory, 0));
+        R_UNLESS(user_value == value, trace.Finish(ResultInvalidState, 0));
 
         auto it = m_tree.nfind_key({addr, -1});
         while ((it != m_tree.end()) && (count <= 0 || num_waiters < count) &&
                (it->GetAddressArbiterKey() == addr)) {
             // End the thread's wait.
             KThread* target_thread = std::addressof(*it);
+            trace.Selected(*target_thread);
             target_thread->EndWait(system.Kernel(), ResultSuccess);
 
             ASSERT(target_thread->IsWaitingForAddressArbiter());
@@ -184,15 +247,18 @@ Result KAddressArbiter::SignalAndIncrementIfEqual(uint64_t addr, s32 value, s32 
             it = m_tree.erase(it);
             ++num_waiters;
         }
+        return trace.Finish(ResultSuccess, num_waiters);
     }
-    R_SUCCEED();
 }
 
 Result KAddressArbiter::SignalAndModifyByWaitingCountIfEqual(uint64_t addr, s32 value, s32 count) {
+    const SignalTrace trace{system.Kernel(), AddressSignal::ModifyByWaitingCountIfEqual, addr,
+                            count};
     // Perform signaling.
     s32 num_waiters{};
     {
         KScopedSchedulerLock sl(system.Kernel());
+        trace.Locked(system.Kernel());
 
         auto it = m_tree.nfind_key({addr, -1});
         // Determine the updated value.
@@ -232,13 +298,14 @@ Result KAddressArbiter::SignalAndModifyByWaitingCountIfEqual(uint64_t addr, s32 
             succeeded = ReadFromUser(system.Kernel(), std::addressof(user_value), addr);
         }
 
-        R_UNLESS(succeeded, ResultInvalidCurrentMemory);
-        R_UNLESS(user_value == value, ResultInvalidState);
+        R_UNLESS(succeeded, trace.Finish(ResultInvalidCurrentMemory, 0));
+        R_UNLESS(user_value == value, trace.Finish(ResultInvalidState, 0));
 
         while ((it != m_tree.end()) && (count <= 0 || num_waiters < count) &&
                (it->GetAddressArbiterKey() == addr)) {
             // End the thread's wait.
             KThread* target_thread = std::addressof(*it);
+            trace.Selected(*target_thread);
             target_thread->EndWait(system.Kernel(), ResultSuccess);
 
             ASSERT(target_thread->IsWaitingForAddressArbiter());
@@ -247,8 +314,8 @@ Result KAddressArbiter::SignalAndModifyByWaitingCountIfEqual(uint64_t addr, s32 
             it = m_tree.erase(it);
             ++num_waiters;
         }
+        return trace.Finish(ResultSuccess, num_waiters);
     }
-    R_SUCCEED();
 }
 
 Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s32 value, bool decrement, s64 timeout) {
@@ -298,12 +365,15 @@ Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s32 value, bool decrement,
 
         // Wait for the thread to finish.
         wait_queue.SetHardwareTimer(timer);
-        cur_thread->BeginWait(system.Kernel(), std::addressof(wait_queue));
+        cur_thread->BeginWait(system.Kernel(), std::addressof(wait_queue), HitchWaitType::Address,
+                              addr, static_cast<u64>(decrement ? AddressWait::DecrementAndLessThan
+                                                               : AddressWait::LessThan),
+                              static_cast<u64>(timeout));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Arbitration);
     }
 
     // Get the result.
-    return cur_thread->GetWaitResult();
+    return TraceAddressReturn(*cur_thread);
 }
 
 Result KAddressArbiter::WaitIfEqual(uint64_t addr, s64 value, s64 timeout, bool is_64_bit) {
@@ -358,12 +428,16 @@ Result KAddressArbiter::WaitIfEqual(uint64_t addr, s64 value, s64 timeout, bool 
 
         // Wait for the thread to finish.
         wait_queue.SetHardwareTimer(timer);
-        cur_thread->BeginWait(system.Kernel(), std::addressof(wait_queue));
+        cur_thread->BeginWait(system.Kernel(), std::addressof(wait_queue), HitchWaitType::Address,
+                              addr,
+                              static_cast<u64>(is_64_bit ? AddressWait::Equal64
+                                                         : AddressWait::Equal32),
+                              static_cast<u64>(timeout));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Arbitration);
     }
 
     // Get the result.
-    return cur_thread->GetWaitResult();
+    return TraceAddressReturn(*cur_thread);
 }
 
 } // namespace Kernel

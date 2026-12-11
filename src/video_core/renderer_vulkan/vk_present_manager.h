@@ -55,6 +55,10 @@ struct Frame {
     u64 nvn_seq{};
     u32 generation_index{};
     u32 generation_count{};
+    u64 hitch_slot_generation{};
+    u64 hitch_present_ordinal{};
+    u64 hitch_nvn_seq{};
+    u64 hitch_recorder{};
 };
 
 class PresentManager {
@@ -118,6 +122,8 @@ public:
     [[nodiscard]] VkFormat FrameFormat() const { return swapchain_image_format; }
 
 private:
+    void QueuePresent(Frame* frame);
+
     void PresentThread(std::stop_token token);
 
     VkResult CopyToSwapchain(Frame* frame);
@@ -154,6 +160,9 @@ private:
     bool use_present_thread{};
     bool presenting_frame{};
     bool wake_present_hold{};
+    const u64 hitch_presenter;
+    u64 hitch_present_ordinal{};
+    u64 hitch_drain_waiters{};
     std::atomic<std::size_t> image_count{};
     std::atomic<std::size_t> swapchain_image_count{};
     std::atomic<VkFormat> swapchain_image_format{};

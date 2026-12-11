@@ -28,8 +28,17 @@ The Qt app binary is `eglantine`; the CLI build is `eden-cli`. The server accept
 | `EDEN_NX2_FRAME_DUMP_AT=<seconds>\|<frame>f\|file` | Selects when the startup dump runs; defaults to 60 seconds. `file` waits for `<dir>/capture.now`, checked every 30 presented frames. |
 | `EDEN_NX2_FRAME_DUMP_SAMPLED=1` | Includes sampled textures, bound uniform/storage buffers, and compute dispatch group counts in the startup dump. |
 | `EDEN_NX2_NVN_CAPTURE_PRESENT=1` | Reads the host window frame after VTX-HLE presentation filters. Each capture logs the guest texture, guest crop, sampled image and crop, destination rectangle, framebuffer extent, and effective filter. Request the exact window pixel dimensions for a one-to-one screenshot. |
+| `EDEN_NX2_HITCH_CHAIN=<absolute file>` | In `eden-cli`, captures a binary timeline of guest waits, VTX-HLE replay and Vulkan presenter handoffs. Close the emulator normally to write the capture footer. |
+| `EDEN_NX2_NVN_DEFER_SPLIT_BACKING=1` | Defers split guest-memory pool imports from the background backing worker to the existing first-use path for an A/B comparison. |
 | `EDEN_NX2_NVN_AREA_MINIFICATION=0` | Keeps ScaleForce for reduced VTX-HLE pictures when comparing the window filters. |
 | `EDEN_NX2_REJECT_HASH=<key-or-hash>,...` | Rejects native shader programs at startup by native program key or shader hash. |
+
+Run `python -I tools/nx2/hitch-chain.py <trial-dir> --trace <capture>` to audit a title-scene
+trial with `route.jsonl` and the `EDEN_VK_PRESENT_TIMING` CSV saved as `host-present.csv`. Use
+`--window course` for the scored course. Check the capture footer and lane loss counters before
+interpreting joins. Vulkan driver acceptance and host observation of a timeline semaphore are
+host-side milestones. Confirm scanout and host thread scheduling with platform traces.
+Leave `EDEN_NX2_HITCH_CHAIN` unset during performance scoring.
 
 For VTX-HLE texture upload diagnostics, set `EDEN_NX2_NVN_NO_SPARSE_ASTC_GPU=1` at launch to decode sparse ASTC tiles on the CPU. Dense ASTC decoding and BC encoding retain their usual settings. Compare runs with this variable unset and set to isolate the sparse ASTC compute path.
 

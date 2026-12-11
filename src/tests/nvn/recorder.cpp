@@ -524,8 +524,16 @@ TEST_CASE("nvn recorder: full recording sequence", "[nvn]") {
     const Submission& fence_submission = f.sink.submissions.at(1);
     const RecordHeader* fence = FindRecord(fence_submission.lists[0].Words(), Op::FenceSync);
     REQUIRE(fence != nullptr);
-    CHECK(RecordPayload<FenceSyncPayload>(fence)->sync_serial ==
-          f.memory.Get<GuestTag>(Obj(12)).serial);
+    const u64 old_serial = RecordPayload<FenceSyncPayload>(fence)->sync_serial;
+    CHECK(old_serial == f.memory.Get<GuestTag>(Obj(12)).serial);
+    CHECK(f.recorder.GetSyncState(Obj(12))->serial == old_serial);
+    f.recorder.SyncFinalize(Obj(12));
+    REQUIRE(f.recorder.SyncInitialize(Obj(12)));
+    const auto reused = f.recorder.GetSyncState(Obj(12));
+    REQUIRE(reused.has_value());
+    CHECK(reused->serial != old_serial);
+    CHECK_FALSE(reused->fenced);
+    CHECK_FALSE(reused->signaled);
 }
 
 TEST_CASE("nvn recorder: data is copied at record time", "[nvn]") {

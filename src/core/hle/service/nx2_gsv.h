@@ -34,6 +34,7 @@
 #include "common/alignment.h"
 #include "common/div_ceil.h"
 #include "common/game_presets.h"
+#include "common/hitch_trace.h"
 #include "common/nx2_sampler.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -3503,6 +3504,7 @@ private:
     // The decode thread: turns queued input into decoded frames and decoded frames into output
     // images, in order.
     void DecodeLoop() {
+        Common::HitchTrace::RegisterLane();
         Common::SetCurrentThreadName("nx2:vdec");
         std::unique_ptr<Tegra::Host1x::Nx2VideoDecoder> decoder;
         std::vector<Tegra::Host1x::Nx2Picture> pictures;

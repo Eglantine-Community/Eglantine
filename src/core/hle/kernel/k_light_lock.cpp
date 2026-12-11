@@ -71,7 +71,8 @@ bool KLightLock::LockSlowPath(uintptr_t _owner, uintptr_t _cur_thread) {
         owner_thread->AddWaiter(m_kernel, cur_thread);
 
         // Begin waiting to hold the lock.
-        cur_thread->BeginWait(m_kernel, std::addressof(wait_queue));
+        cur_thread->BeginWait(m_kernel, std::addressof(wait_queue), HitchWaitType::KernelMutex, 0,
+                              0, owner_thread->GetHitchTraceBirth());
 
         if (owner_thread->IsSuspended()) {
             owner_thread->ContinueIfHasKernelWaiters(m_kernel);

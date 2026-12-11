@@ -107,11 +107,12 @@ public:
     }
 
     /// Wakes generic predicates and sequence waiters whose target completed. Shutdown wakes all.
-    void WakeWaiters(u64 completed = ~u64{0});
+    void WakeWaiters(Hitch::WakeSource source, u64 completed = ~u64{0});
     void WakeQueueFinish(u64 seq);
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                   std::chrono::nanoseconds timeout, const std::source_location& where,
-                   u64 target = 0, u64 object = 0, bool queue_finish = false);
+                   std::chrono::nanoseconds timeout, WaitTrace trace,
+                   const std::source_location& where, u64 target = 0, u64 object = 0,
+                   bool queue_finish = false, u64 trace_recorder = 0);
     void SetWaitHook(WaitHook hook) {
         wait_hook = std::move(hook);
     }
@@ -120,6 +121,7 @@ public:
 
     // ---- Window bookkeeping (functions_window.cpp) ---------------------------------------------
     struct WindowState {
+        u64 hitch_birth{};
         u32 acquired_mask{};
         u32 count{};
         u32 active_count{};

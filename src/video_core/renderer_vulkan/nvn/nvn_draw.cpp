@@ -2781,9 +2781,16 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     const bool may_skip = !impl.mario_kart_world && targets_per_frame &&
                           MaySkipUnbuiltDraw(StoresGlobalMemory(request),
                                              depth_target.texture != nullptr, element_count);
+    const InFlight* const trace = impl.hitch_active_flight;
+    const u64 trace_begin = trace ? Hitch::NowNs() : 0;
     std::shared_ptr<GraphicsPipeline> result =
         resources.Cache().GetGraphics(request, may_skip ? &awaiting_async : nullptr,
                                       [this, mode](u64 key) { PrefetchUpcomingGraphics(mode, key); });
+    if (trace) {
+        Hitch::EmitWorkSpan(Hitch::PipelineDemand, trace_begin, trace->hitch_recorder, trace->seq, 0,
+                            request.stages[mesh ? STAGE_MESH : 0].hash, request.stages[1].hash,
+                            result != nullptr);
+    }
     if (!result) {
         return nullptr;
     }

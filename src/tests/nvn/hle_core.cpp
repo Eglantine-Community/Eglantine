@@ -18,6 +18,7 @@
 #include "core/core.h"
 #include "core/hle/nvn/completion_waiters.h"
 #include "core/hle/nvn/bridge.h"
+#include "tests/nvn/hitch_capture.h"
 #include "tests/nvn/hle_rig.h"
 #include "video_core/nvn/guest_memory.h"
 
@@ -791,4 +792,55 @@ TEST_CASE("NVN completion wakes only eligible guest waiters", "[nvn][guest-wake]
     CHECK(woken == std::vector{5, 0, 1, 4});
     waiters.WakeThrough(~u64{0}, wake);
     CHECK(woken == std::vector{5, 0, 1, 4, 2, 6});
+}
+
+TEST_CASE("NVN wait tracing evaluates each predicate exactly once per check", "[nvn][guest-wake]") {
+    using namespace Core::NvnHle::Hle;
+    using namespace std::chrono_literals;
+
+    const auto run = [] {
+        Runtime runtime;
+        int ready_checks = 0;
+        CHECK(runtime.WaitUntil(nullptr, [&] {
+            REQUIRE(++ready_checks == 1);
+            return true;
+        }, 0ns, {Hitch::WaitReason::GpuFence, 13, 12}, std::source_location::current()));
+
+        int deadline_checks = 0;
+        CHECK_FALSE(runtime.WaitUntil(nullptr, [&] {
+            REQUIRE(++deadline_checks == 1);
+            return false;
+        }, 0ns, {Hitch::WaitReason::AcquireSlot, 15}, std::source_location::current()));
+
+        runtime.SetWaitHook([](const auto& ready, std::chrono::nanoseconds timeout) {
+            CHECK(timeout == -1ns);
+            CHECK_FALSE(ready());
+            return ready();
+        });
+        int rechecks = 0;
+        CHECK(runtime.WaitUntil(nullptr, [&] {
+            REQUIRE(++rechecks <= 2);
+            return rechecks == 2;
+        }, -1ns, {Hitch::WaitReason::QueueFinish, 18, 19}, std::source_location::current()));
+        return std::array{ready_checks, deadline_checks, rechecks};
+    };
+
+    const auto disabled = run();
+    Tests::HitchCapture capture{true};
+    CHECK(run() == disabled);
+    const auto records = capture.Finish();
+    std::vector<u64> checks;
+    std::vector<u64> outcomes;
+    for (const auto& row : records) {
+        if (row.event == Hitch::WaitCheck) {
+            checks.push_back(row.payload[3]);
+        } else if (row.event == Hitch::WaitEnd) {
+            outcomes.push_back(row.payload[3]);
+        }
+        CHECK(row.event != Hitch::WaitSleep);
+    }
+    CHECK(checks == std::vector<u64>{1, 0, 0, 1});
+    CHECK(outcomes == std::vector<u64>{static_cast<u64>(Hitch::WaitEndReason::Satisfied),
+                                       static_cast<u64>(Hitch::WaitEndReason::Deadline),
+                                       static_cast<u64>(Hitch::WaitEndReason::Hook)});
 }

@@ -1921,8 +1921,10 @@ TEST_CASE("NVN sparse residency hands pending binds and page ownership to the GP
     const std::weak_ptr<Nvn::Storage> image_reference = storage;
     bool queued = false;
     const VkBindSparseInfo bind{.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
+    const Nvn::InFlight parent{};
     auto submitted = std::async(std::launch::async, [&] {
-        return impl.SubmitSparseBind(bind, std::move(storage), std::span{&detached, 1}, 0, queued);
+        return impl.SubmitSparseBind(bind, std::move(storage), std::span{&detached, 1}, 0, queued,
+                                     parent);
     });
     if (submitted.wait_for(2s) != std::future_status::ready) {
         static_cast<void>(signal(logical, &release));
@@ -1977,7 +1979,8 @@ TEST_CASE("NVN sparse bind rejection publishes no timeline dependency",
     const auto storage = std::make_shared<Nvn::Storage>();
     bool queued = true;
     const VkBindSparseInfo bind{.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
-    CHECK(impl.SubmitSparseBind(bind, storage, {}, 0, queued) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    CHECK(impl.SubmitSparseBind(bind, storage, {}, 0, queued, Nvn::InFlight{}) ==
+          VK_ERROR_OUT_OF_HOST_MEMORY);
     CHECK_FALSE(queued);
     CHECK(impl.sparse_bind_flights.empty());
     CHECK(impl.SparseSubmitWait().second == 0u);
@@ -2026,7 +2029,8 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
     auto& sparse = *storage.sparse;
     const auto& layout = sparse.Layout();
     Nvn::SparseBacking::Uploads uploads;
-    REQUIRE(sparse.Prepare(impl, storage, uploads));
+    const Nvn::InFlight parent{};
+    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
     const u64 tail_backing = sparse.BoundBytes();
     const u64 tail_binds = impl.stats.virtual_sparse_binds.load();
     CHECK(tail_backing > 0);
@@ -2039,7 +2043,7 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
         const u64 offset = layout.TileOffset(id);
         sparse.Remap(offset, offset + Nvn::SPARSE_TILE_BYTES, [](u64, u64) { return true; });
     }
-    REQUIRE(sparse.Prepare(impl, storage, uploads));
+    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
     CHECK(sparse.StarvedUnits() == 0);
     CHECK(uploads.tiles.size() == RESIDENT_TILES);
     // BC3 uses 2x2 host blocks per guest tile; each contiguous host row is one bind.
@@ -2059,7 +2063,7 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
          << (budget >> 20) << " MiB");
     sparse.Remap(0, storage.layout.size, [](u64, u64) { return false; });
     uploads = {};
-    REQUIRE(sparse.Prepare(impl, storage, uploads));
+    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
     CHECK(sparse.BoundBytes() == tail_backing);
     CHECK(impl.sparse_pages->UsedBytes() == tail_backing);
     constexpr u64 POOL_BLOCK_BYTES =
@@ -2078,12 +2082,12 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
         sparse.Remap(offset, offset + Nvn::SPARSE_TILE_BYTES, [](u64, u64) { return true; });
     }
     uploads = {};
-    REQUIRE(sparse.Prepare(impl, storage, uploads));
+    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
     CHECK(sparse.StarvedUnits() == 0);
     CHECK(sparse.BoundBytes() == tail_backing + REFILL_TILES * 256_KiB);
     sparse.Remap(0, storage.layout.size, [](u64, u64) { return false; });
     uploads = {};
-    REQUIRE(sparse.Prepare(impl, storage, uploads));
+    REQUIRE(sparse.Prepare(impl, storage, uploads, {}, parent));
     CHECK(impl.sparse_pages->ReservedBytes() <= reserved_limit);
     CHECK(sparse.BoundBytes() == tail_backing);
 }

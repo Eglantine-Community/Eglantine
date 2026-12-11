@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "common/assert.h"
+#include "common/hitch_trace.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/thread.h"
@@ -93,6 +94,9 @@ struct KernelCore::Impl {
     }
 
     void Initialize(KernelCore& kernel) {
+        Common::HitchTrace::RegisterLane();
+        hitch_trace_epoch =
+            Common::HitchTrace::Enabled() ? Common::HitchTrace::NewIdentity() : 0;
         hardware_timer.emplace(kernel);
         hardware_timer->Initialize();
 
@@ -134,6 +138,8 @@ struct KernelCore::Impl {
     }
 
     void Shutdown(KernelCore& kernel) {
+        Common::HitchTrace::RegisterLane();
+        Common::HitchTrace::Emit(HitchKernelShutdown, hitch_trace_epoch);
         is_shutting_down.store(true, std::memory_order_relaxed);
         SCOPE_EXIT {
             is_shutting_down.store(false, std::memory_order_relaxed);
@@ -413,6 +419,7 @@ struct KernelCore::Impl {
 
     /// Registers a CPU core thread by allocating a host thread ID for it
     void RegisterCoreThread(std::size_t core_id) {
+        Common::HitchTrace::RegisterLane();
         ASSERT(core_id < Core::Hardware::NUM_CPU_CORES);
         const auto this_id = SetHostThreadId(core_id);
         if (!is_multicore)
@@ -421,6 +428,7 @@ struct KernelCore::Impl {
 
     /// Registers a new host thread by allocating a host thread ID for it
     void RegisterHostThread(KThread* existing_thread) {
+        Common::HitchTrace::RegisterLane();
         (void)GetHostDummyThread(tls_data, existing_thread);
     }
 
@@ -791,6 +799,7 @@ struct KernelCore::Impl {
     std::atomic<u64> next_kernel_process_id{KProcess::InitialProcessIdMin};
     std::atomic<u64> next_user_process_id{KProcess::ProcessIdMin};
     std::atomic<u64> next_thread_id{1};
+    u64 hitch_trace_epoch{};
 
     // Lists all processes that exist in the current session.
     std::mutex process_list_lock;

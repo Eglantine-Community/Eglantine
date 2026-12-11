@@ -199,7 +199,7 @@ public:
     /// what has to be uploaded. The binds are done when it returns (the queue has run them).
     /// The dirty marks of the listed units are cleared: the caller uploads them or drops them.
     [[nodiscard]] bool Prepare(Context::Impl& impl, const Storage& s, Uploads& uploads,
-                               std::shared_ptr<const Storage> retain = {});
+                               std::shared_ptr<const Storage> retain, const InFlight& parent);
 
     void SetTileHash(u32 id, u64 hash) {
         tile_hash_[id] = hash;

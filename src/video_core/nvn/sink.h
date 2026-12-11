@@ -214,6 +214,7 @@ struct Submission {
     /// Null when the snapshot is off or the lists bind no uniform buffer it covers. Not const:
     /// the replay layers the submission's inline uniform updates into the bytes in command order.
     std::shared_ptr<UniformSnapshot> uniform_snapshot;
+    u64 hitch_recorder{};
 };
 
 /// nvnWindowSetCrop: the part of the presented texture that is shown. Zero width or height (the
@@ -232,6 +233,7 @@ struct PresentRequest {
     u32 window_slot;
     u32 present_interval;
     PresentCrop crop{};
+    u64 hitch_recorder{};
 };
 
 /// What a CPU write to an event's memory did (Sink::NotifyEventCpu).

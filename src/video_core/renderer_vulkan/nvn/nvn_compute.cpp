@@ -504,8 +504,14 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         // lookup waits for a compile in flight, as the emulated path's ComputePipeline::Configure
         // waits for its build. A skipped dispatch leaves the buffers and images it writes stale for
         // every later draw (one-time setup, GPU-driven culling), not one frame of geometry.
+        const InFlight* const trace = impl.hitch_active_flight;
+        const u64 trace_begin = trace ? Hitch::NowNs() : 0;
         compute = resources.Cache().GetCompute(
             request, nullptr, [this](u64 hash) { PrefetchUpcomingGraphics(last_mode, 0, {}, hash); });
+        if (trace) {
+            Hitch::EmitWorkSpan(Hitch::PipelineDemand, trace_begin, trace->hitch_recorder,
+                                trace->seq, 1, program_hash, 0, compute != nullptr);
+        }
         if (first_dispatch) {
             const auto compile_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                         std::chrono::steady_clock::now() - compile_start)

@@ -54,6 +54,7 @@
 #endif
 
 namespace Vulkan::Nvn {
+
 namespace {
 
 const bool replay_queue_timing = [] {
@@ -207,6 +208,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     : device{device_}, dld{device_.GetDispatchLoader()}, logical{*device_.GetLogical()},
       submit_mutex{submit_mutex_}, present_target{std::move(present)}, options{options_},
       replay_pilot_context{replay_pilot_context_},
+      hitch_queue{Hitch::NewId()}, hitch_sparse_timeline{Hitch::NewId()},
       present_frame_gen{std::move(present_frame_gen_)} {
     if (device.FaultDiagnosticsEnabled()) {
         fault_trace = std::make_unique<FaultTrace>();
@@ -445,17 +447,20 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         static_cast<void>(WriteBackMerger());
     }
     replay_thread = std::thread([this] {
+        Hitch::RegisterLane();
         Common::SetCurrentThreadName("NvnReplay");
         Common::FrameStats::LogThreadRole("NvnReplay");
         ReplayMain();
     });
     if (options.background_backing) {
         backing_thread = std::thread([this] {
+            Hitch::RegisterLane();
             Common::SetCurrentThreadName("NvnBacking");
                 BackingMain();
         });
     }
     complete_thread = std::thread([this] {
+        Hitch::RegisterLane();
         Common::SetCurrentThreadName("NvnComplete");
         Common::FrameStats::LogThreadRole("NvnComplete");
         CompleteMain();
@@ -842,9 +847,18 @@ Context::Impl::~Impl() {
 
 void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight) {
     const u64 pilot_seq = replay_pilot_context != 0 && flight ? flight->seq : 0;
+    const bool trace = hitch_queue != 0 && flight != nullptr;
+    const u64 trace_recorder = trace ? flight->hitch_recorder : 0;
+    const u64 trace_seq = trace ? flight->seq : 0;
+    if (trace) {
+        Hitch::Emit(Hitch::ReplayStateEnter, trace_recorder, trace_seq, flight->diagnostic_present);
+    }
     Common::ReplayPilot::Clock::time_point enqueued{};
     {
         std::scoped_lock lock{state_mutex};
+        if (trace) {
+            Hitch::Emit(Hitch::ReplayStateLocked, trace_recorder, trace_seq, stopping);
+        }
         if (stopping) {
             return;
         }
@@ -852,6 +866,9 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
             inflight.push_back(std::move(flight));
         }
         commands.push_back(std::move(command));
+        if (trace) {
+            Hitch::Emit(Hitch::ReplayPushed, trace_recorder, trace_seq, commands.size());
+        }
         commands_enqueued.fetch_add(1, std::memory_order_release);
         const bool measure_wake = replay_queue_timing && measuring_work_wait && commands.size() == 1;
         if (pilot_seq != 0 || measure_wake) {
@@ -861,7 +878,13 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
             first_work_enqueue = enqueued;
         }
     }
+    if (trace) {
+        Hitch::Emit(Hitch::ReplayNotifyBegin, trace_recorder, trace_seq);
+    }
     work_cv.notify_one();
+    if (trace) {
+        Hitch::Emit(Hitch::ReplayNotifyEnd, trace_recorder, trace_seq);
+    }
     if (pilot_seq != 0) {
         Common::ReplayPilot::RecordEvent(Common::ReplayPilot::Event::Enqueued, replay_pilot_context,
                                          pilot_seq, 0, enqueued);
@@ -1045,6 +1068,18 @@ void Context::Impl::ReplayMain() {
             }
             command = std::move(commands.front());
             commands.pop_front();
+            if (hitch_queue != 0) {
+                const InFlight* flight = nullptr;
+                if (const auto* submit = std::get_if<CmdSubmit>(&command)) {
+                    flight = submit->flight.get();
+                } else if (const auto* present = std::get_if<CmdPresent>(&command)) {
+                    flight = present->flight.get();
+                }
+                if (flight != nullptr) {
+                    Hitch::Emit(Hitch::ReplayPop, flight->hitch_recorder, flight->seq, hitch_queue,
+                                commands.size(), parked_streams);
+                }
+            }
             if (replay_queue_timing) {
                 queue_times.remaining_sum += commands.size();
                 queue_times.depth_max = std::max(queue_times.depth_max, commands.size() + 1);
@@ -1256,6 +1291,8 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
         flight.value = value;
         flight.execution_succeeded = succeeded;
         flight.submitted = true;
+        Hitch::Emit(Hitch::FlightSubmitted, flight.hitch_recorder, flight.seq, queue_index,
+                    semaphore != VK_NULL_HANDLE ? flight.hitch_timeline : 0, value, succeeded);
         if (replay_pilot_context != 0) {
             published = Common::ReplayPilot::Clock::now();
         }
@@ -1691,6 +1728,7 @@ QueueState& Context::Impl::GetQueue(u32 index) {
             .pNext = &type_ci,
             .flags = 0,
         });
+        state.hitch_timeline = Hitch::NewId();
         it = queues.emplace(index, std::move(state)).first;
     }
     return it->second;
@@ -1817,6 +1855,8 @@ void Context::Impl::CompleteMain() {
             }
         }
         bool gpu_complete = false;
+        Hitch::Emit(Hitch::CompletionDispatch, flight->hitch_recorder, flight->seq,
+                    flight->value, queue_finish_only, parked_seq, flight->execution_succeeded);
         // After a device loss nothing is waited for: every semaphore reports the loss at once.
         if (flight->semaphore != VK_NULL_HANDLE && !device_lost.load(std::memory_order_acquire)) {
             const VkSemaphore semaphore = flight->semaphore;
@@ -1835,12 +1875,22 @@ void Context::Impl::CompleteMain() {
                     gpu_complete = true;
                     break;
                 }
+                const u64 trace_wait_enter =
+                    flight->hitch_recorder ? Common::HitchTrace::NowNs() : 0;
                 const VkResult result =
                     options.reject_completion_wait && options.reject_completion_wait(flight->seq)
                         ? VK_ERROR_OUT_OF_HOST_MEMORY
                         : dld.vkWaitSemaphores(logical, &wait_info, 20'000'000);
+                if (result == VK_TIMEOUT && trace_wait_enter != 0) {
+                    constexpr u16 CompletionWaitTimeout = 165;
+                    Hitch::Emit(CompletionWaitTimeout, flight->hitch_recorder, flight->seq,
+                                flight->hitch_timeline, value, trace_wait_enter, queue_finish_only);
+                }
                 if (result == VK_SUCCESS) {
                     gpu_complete = true;
+                    Hitch::Emit(Hitch::GpuObserved, flight->hitch_recorder, flight->seq,
+                                flight->pilot_queue, hitch_queue, flight->hitch_timeline, value,
+                                queue_finish_only, flight->execution_succeeded);
                     if (replay_pilot_context != 0 && !queue_finish_only) {
                         Common::ReplayPilot::RecordEvent(
                             Common::ReplayPilot::Event::GpuObserved, replay_pilot_context,
@@ -1850,11 +1900,17 @@ void Context::Impl::CompleteMain() {
                     break;
                 }
                 if (result == VK_ERROR_DEVICE_LOST) {
+                    Hitch::Emit(Hitch::GpuObservationFailed, flight->hitch_recorder, flight->seq,
+                                flight->hitch_timeline, value, static_cast<u32>(result),
+                                queue_finish_only);
                     NoteDeviceLost("waiting for a submission to complete");
                     break;
                 }
                 if (result != VK_TIMEOUT) {
                     if (!logged_wait_error) {
+                        Hitch::Emit(Hitch::GpuObservationFailed, flight->hitch_recorder, flight->seq,
+                                    flight->hitch_timeline, value, static_cast<u32>(result),
+                                    queue_finish_only);
                         LOG_ERROR(Render_Vulkan, "[nvn] waiting for seq {} failed: {}; retrying",
                                   flight->seq, static_cast<int>(result));
                         logged_wait_error = true;
@@ -1900,6 +1956,8 @@ void Context::Impl::CompleteMain() {
                                          fmt::format("q={} global_completed={}", flight->pilot_queue,
                                                      completed_seq.load(std::memory_order_relaxed)));
                 }
+                Hitch::Emit(Hitch::ReplayCallback, flight->hitch_recorder, flight->seq, true,
+                            gpu_results_valid, flight->execution_succeeded, parked_seq);
                 queue_finish_callback(flight->seq);
             }
             continue;
@@ -1909,6 +1967,9 @@ void Context::Impl::CompleteMain() {
         }
 
         // The download commands run in the final segment, not in an accepted prefix.
+        Hitch::Emit(Hitch::WritebackBegin, flight->hitch_recorder, flight->seq, 0,
+                    gpu_results_valid, flight->readbacks.size(), static_cast<bool>(flight->counters),
+                    flight->raw_writes);
         if (gpu_results_valid && flight->download && !flight->readbacks.empty()) {
             flight->download.Invalidate();
             const std::span<const u8> mapped = flight->download.Mapped();
@@ -1961,6 +2022,8 @@ void Context::Impl::CompleteMain() {
             }
             split_raw_epoch.store(next_epoch, std::memory_order_release);
         }
+        Hitch::Emit(Hitch::WritebackEnd, flight->hitch_recorder, flight->seq, 0,
+                    gpu_results_valid);
         if (gpu_results_valid && flight->gpu_prof && gpu_profiler) {
             // Timestamps: read after the timeline value was reached, never on the replay thread.
             gpu_profiler->Complete(*flight->gpu_prof);
@@ -2116,6 +2179,8 @@ void Context::Impl::CompleteMain() {
                 is_stopping = stopping;
             }
             if (completion_callback && !is_stopping) {
+                Hitch::Emit(Hitch::ReplayCallback, flight->hitch_recorder, flight->seq, false,
+                            gpu_results_valid, flight->execution_succeeded);
                 completion_callback(flight->seq);
             }
         }
@@ -2188,6 +2253,8 @@ void Context::Destroy(u64 serial) {
 void Context::Submit(VC::Submission&& submission) {
     auto flight = std::make_shared<InFlight>();
     flight->seq = submission.seq;
+    flight->hitch_recorder = submission.hitch_recorder != 0 ? submission.hitch_recorder
+                                                          : impl->hitch_queue;
     flight->pilot_queue = submission.queue;
     flight->queue_finish_marker = submission.lists.size() == 1 &&
                                   VC::IsEndOnlyList(submission.lists.front().Words());
@@ -2207,6 +2274,7 @@ void Context::Present(const VC::PresentRequest& request) {
     }
     auto flight = std::make_shared<InFlight>();
     flight->seq = request.seq;
+    flight->hitch_recorder = request.hitch_recorder != 0 ? request.hitch_recorder : impl->hitch_queue;
     flight->pilot_queue = request.queue;
     flight->diagnostic_present = true;
     impl->Enqueue(CmdPresent{request, flight}, flight);

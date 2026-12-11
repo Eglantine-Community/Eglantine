@@ -15,6 +15,12 @@
 
 namespace Kernel {
 
+struct SpinReleaseTrace {
+    u64 before{};
+    u64 after{};
+    bool contended{};
+};
+
 class KSpinLock {
 public:
     explicit KSpinLock() = default;
@@ -23,7 +29,7 @@ public:
     YUZU_NON_MOVEABLE(KSpinLock);
 
     void Lock();
-    void Unlock();
+    void Unlock(SpinReleaseTrace* trace = nullptr);
     bool TryLock();
 
 private:

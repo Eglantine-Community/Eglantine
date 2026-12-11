@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <random>
+#include "common/hitch_trace.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
@@ -259,6 +260,9 @@ Result KProcess::Initialize(KernelCore& kernel, const Svc::CreateProcessParamete
     // Open a reference to our resource limit.
     m_resource_limit = res_limit;
     m_resource_limit->Open(kernel);
+
+    m_hitch_trace_birth =
+        Common::HitchTrace::Enabled() ? Common::HitchTrace::NewIdentity() : 0;
 
     // We're initialized!
     m_is_initialized = true;
@@ -812,7 +816,8 @@ bool KProcess::EnterUserException(KernelCore& kernel) {
         m_exception_thread->AddWaiter(kernel, cur_thread);
 
         // Wait to claim the exception thread.
-        cur_thread->BeginWait(kernel, std::addressof(wait_queue));
+        cur_thread->BeginWait(kernel, std::addressof(wait_queue), HitchWaitType::KernelMutex, 0, 0,
+                              m_exception_thread->GetHitchTraceBirth());
     }
 
     // If our wait didn't end due to thread termination, we succeeded.

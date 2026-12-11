@@ -309,17 +309,21 @@ void nvnQueueFlush(Call& c) {
 /// landed. The thread sleeps in the kernel; the core runs other guest threads meanwhile.
 void nvnQueueFinish(Call& c) {
     const u64 queue = c.args.NextPointer();
-    const u64 seq = c.rec.QueueLastSeq(queue);
+    const u64 trace_id = Hitch::NewId();
+    u64 queue_index = ~u64{0};
+    const u64 seq = c.rec.QueueLastSeq(queue, trace_id != 0 ? &queue_index : nullptr);
+    Hitch::Emit(Hitch::QueueFinishCheck, c.rec.HitchTraceId(), trace_id, queue_index, seq);
     if (seq == 0) {
         return;
     }
+    const WaitTrace trace{Hitch::WaitReason::QueueFinish, queue_index, seq, trace_id};
     if (c.rec.RequestQueueFinish(seq)) {
-        c.runtime.WaitUntil(c.system, [&] { return c.rec.QueueFinishReady(seq); },
-                            std::chrono::nanoseconds{-1}, std::source_location::current(), seq,
-                            queue, true);
+        c.runtime.WaitUntil(c.system, [&] { return c.rec.QueueFinishReady(seq, trace_id); },
+                            std::chrono::nanoseconds{-1}, trace, std::source_location::current(),
+                            seq, queue, true, c.rec.HitchTraceId());
     } else {
-        c.WaitForCompletion(seq, std::chrono::nanoseconds{-1}, std::source_location::current(),
-                            queue);
+        c.WaitForCompletion(seq, std::chrono::nanoseconds{-1}, trace,
+                            std::source_location::current(), queue);
     }
 }
 

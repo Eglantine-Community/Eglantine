@@ -20,6 +20,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "video_core/nvn/hitch_trace.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
@@ -28,6 +29,8 @@
 #include "vulkan/vulkan_core.h"
 
 namespace Vulkan {
+
+namespace Hitch = VideoCommon::Nvn::Hitch;
 
 namespace {
 
@@ -130,7 +133,9 @@ Swapchain::Swapchain(
     : surface(surface_)
     , device{device_}
     , scheduler{scheduler_}
+    , hitch_birth{Hitch::NewId()}
 {
+    Hitch::RegisterLane();
     // VTX-HLE presents frames the renderer's scheduler did not render (PresentTimeline).
     if (Settings::ResolveNvnHle().hle && device.HasTimelineSemaphore()) {
         static constexpr VkSemaphoreTypeCreateInfo timeline_ci{
@@ -184,10 +189,19 @@ void Swapchain::Create(
 
     resource_ticks.clear();
     resource_ticks.resize(image_count);
+    if (hitch_birth != 0) {
+        Hitch::Emit(Hitch::PresentSwapchainCreated, hitch_birth, ++hitch_generation, present_mode,
+                    extent.width, extent.height, image_count);
+    }
 }
 
-bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
+bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced, u64 hitch_presenter,
+                                 u64 hitch_ordinal) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::SwapchainAcquire};
+    if (hitch_presenter != 0) {
+        Hitch::Emit(Hitch::PresentAcquireBegin, hitch_presenter, hitch_ordinal, hitch_generation,
+                    hitch_birth, frame_index);
+    }
     // The acquire semaphore must have no wait pending: the submission that last waited on it must
     // have run. Only submissions of frames that are not renderer paced record one (for the others
     // the renderer tick below keeps the frames apart).
@@ -199,6 +213,11 @@ bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
     const VkResult result = device.GetLogical().AcquireNextImageKHR(
         *swapchain, (std::numeric_limits<u64>::max)(), *present_semaphores[frame_index],
         VK_NULL_HANDLE, &image_index);
+    if (hitch_presenter != 0) {
+        const bool acquired = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
+        Hitch::Emit(Hitch::PresentAcquireEnd, hitch_presenter, hitch_ordinal, hitch_generation,
+                    hitch_birth, acquired ? image_index : ~u64{0}, static_cast<u32>(result));
+    }
     switch (result) {
     case VK_SUCCESS:
         break;
@@ -257,7 +276,7 @@ bool Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
     return is_outdated;
 }
 
-VkResult Swapchain::Present(VkSemaphore render_semaphore) {
+VkResult Swapchain::Present(VkSemaphore render_semaphore, u64 hitch_presenter, u64 hitch_ordinal) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::SwapchainPresent};
     const auto present_queue{device.GetPresentQueue()};
     const VkPresentInfoKHR present_info{
@@ -271,7 +290,15 @@ VkResult Swapchain::Present(VkSemaphore render_semaphore) {
         .pResults = nullptr,
     };
     std::scoped_lock lock{scheduler.submit_mutex};
+    if (hitch_presenter != 0) {
+        Hitch::Emit(Hitch::PresentWsiBegin, hitch_presenter, hitch_ordinal, hitch_generation,
+                    hitch_birth, image_index, present_mode);
+    }
     const VkResult result = present_queue.Present(present_info);
+    if (hitch_presenter != 0) {
+        Hitch::Emit(Hitch::PresentWsiResult, hitch_presenter, hitch_ordinal, hitch_generation,
+                    hitch_birth, image_index, static_cast<u32>(result));
+    }
     switch (result) {
     case VK_SUCCESS:
         break;

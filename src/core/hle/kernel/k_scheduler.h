@@ -86,6 +86,10 @@ public:
         return kernel.GlobalSchedulerContext().m_scheduler_lock.IsLockedByCurrentThread();
     }
 
+    static const LockType& GetHitchTraceLock(KernelCore& kernel) {
+        return kernel.GlobalSchedulerContext().m_scheduler_lock;
+    }
+
     static bool IsSchedulerUpdateNeeded(KernelCore& kernel) {
         return kernel.GlobalSchedulerContext().m_scheduler_update_needed;
     }

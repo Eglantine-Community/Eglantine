@@ -6,6 +6,7 @@
 
 #include "common/assert.h"
 #include "common/common_types.h"
+#include "common/hitch_trace.h"
 #include "common/scratch_buffer.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_scoped_scheduler_lock_and_sleep.h"
@@ -39,6 +40,13 @@ public:
 
         // Set the waiting thread's sync index.
         waiting_thread->SetSyncedIndex(sync_index);
+        if (const auto generation = waiting_thread->GetPendingHitchTraceWait(); generation != 0) {
+            Common::HitchTrace::Emit(HitchSynchronizationSelected,
+                                     waiting_thread->GetHitchTraceProcessBirth(),
+                                     waiting_thread->GetHitchTraceBirth(), generation,
+                                     signaled_object->GetHitchSynchronizationBirth(),
+                                     static_cast<u64>(sync_index));
+        }
 
         // Set the waiting thread as not cancellable.
         waiting_thread->ClearCancellable();
@@ -135,7 +143,8 @@ Result KSynchronizationObject::Wait(KernelCore& kernel, s32* out_index,
 
         // Wait for an object to be signaled.
         wait_queue.SetHardwareTimer(timer);
-        thread->BeginWait(kernel, std::addressof(wait_queue));
+        thread->BeginWait(kernel, std::addressof(wait_queue), HitchWaitType::Synchronization, 0,
+                          static_cast<u64>(num_objects), static_cast<u64>(timeout));
         thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Synchronization);
     }
 
@@ -146,7 +155,11 @@ Result KSynchronizationObject::Wait(KernelCore& kernel, s32* out_index,
     R_RETURN(thread->GetWaitResult());
 }
 
-KSynchronizationObject::KSynchronizationObject(KernelCore& kernel) : KAutoObjectWithList{kernel} {}
+KSynchronizationObject::KSynchronizationObject(KernelCore& kernel)
+    : KAutoObjectWithList{kernel},
+      m_hitch_synchronization_birth{Common::HitchTrace::Enabled()
+                                        ? Common::HitchTrace::NewIdentity()
+                                        : 0} {}
 
 KSynchronizationObject::~KSynchronizationObject() = default;
 

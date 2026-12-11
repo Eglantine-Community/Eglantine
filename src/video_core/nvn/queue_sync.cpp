@@ -23,6 +23,9 @@ EventModel::Event& EventModel::Find(u64 address) {
     const auto [it, inserted] = events.try_emplace(address);
     if (inserted) {
         it->second.value = read_guest ? read_guest(address).value_or(0) : 0;
+        if (trace_enabled) {
+            it->second.trace.object = ++trace_next;
+        }
     }
     return it->second;
 }
@@ -37,7 +40,17 @@ void EventModel::Join(Event& event, SignalPoint point) {
     event.points.push_back(point);
 }
 
-void EventModel::Signal(u64 address, u32 mode, u32 value, SignalPoint point) {
+EventModel::TraceUpdate EventModel::NoteUpdate(Event& event) {
+    if (trace_enabled) {
+        if (event.trace.object == 0) {
+            event.trace.object = ++trace_next;
+        }
+        event.trace.update = ++trace_next;
+    }
+    return event.trace;
+}
+
+EventModel::TraceUpdate EventModel::Signal(u64 address, u32 mode, u32 value, SignalPoint point) {
     Event& event = Find(address);
     if (mode == EVENT_SIGNAL_ADD) {
         event.value += value;
@@ -47,30 +60,35 @@ void EventModel::Signal(u64 address, u32 mode, u32 value, SignalPoint point) {
         event.points.clear();
         event.points.push_back(point);
     }
+    return NoteUpdate(event);
 }
 
-void EventModel::CpuChange(u64 address, EventCpuChange change, u32 value) {
+EventModel::TraceUpdate EventModel::CpuChange(u64 address, EventCpuChange change, u32 value) {
     switch (change) {
     case EventCpuChange::Forget:
         events.erase(address);
-        break;
+        return {};
     case EventCpuChange::Write: {
         // The word is replaced, so there is no need to read what the guest had there.
         Event& event = events[address];
         event.value = value;
         event.points.clear();
-        break;
+        return NoteUpdate(event);
     }
-    case EventCpuChange::Add:
-        Find(address).value += value;
-        break;
+    case EventCpuChange::Add: {
+        Event& event = Find(address);
+        event.value += value;
+        return NoteUpdate(event);
     }
+    }
+    return {};
 }
 
 EventModel::WaitCheck EventModel::Wait(u64 address, u32 mode, u32 target,
                                        std::vector<SignalPoint>& dependencies) {
     const Event& event = Find(address);
-    WaitCheck check{.satisfied = Satisfies(event.value, mode, target), .current = event.value};
+    WaitCheck check{.satisfied = Satisfies(event.value, mode, target), .current = event.value,
+                    .trace = event.trace};
     if (check.satisfied) {
         dependencies.insert(dependencies.end(), event.points.begin(), event.points.end());
     }

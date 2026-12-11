@@ -240,6 +240,7 @@ add_library(core STATIC
     hle/kernel/initial_process.h
     hle/kernel/k_address_arbiter.cpp
     hle/kernel/k_address_arbiter.h
+    hle/kernel/k_hitch_trace.h
     hle/kernel/k_address_space_info.cpp
     hle/kernel/k_address_space_info.h
     hle/kernel/k_affinity_mask.h

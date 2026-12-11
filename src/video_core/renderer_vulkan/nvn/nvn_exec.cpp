@@ -242,12 +242,30 @@ struct SealedTransferBody {
     std::atomic<bool> ready{};
 };
 
+class HitchFlightScope {
+public:
+    explicit HitchFlightScope(const InFlight& flight)
+        : active{flight.hitch_recorder != 0},
+          previous{active ? std::exchange(Context::Impl::hitch_active_flight, &flight) : nullptr} {}
+
+    ~HitchFlightScope() {
+        if (active) {
+            Context::Impl::hitch_active_flight = previous;
+        }
+    }
+
+private:
+    bool active;
+    const InFlight* previous;
+};
+
 /// Records one submission (or a present) into one or more command buffers and submits them.
 class Recorder final : public DrawHost {
 public:
     Recorder(Context::Impl& impl_, u32 queue_index_, InFlight& flight_, bool present = false)
         : impl{impl_}, queue_index{queue_index_}, flight{flight_},
           queue{impl_.GetQueue(queue_index_)}, draw{impl_.GetDrawContext(queue_index_)} {
+        flight.hitch_timeline = queue.hitch_timeline;
         if (impl.gpu_profiler && !flight.gpu_prof) {
             flight.gpu_prof = impl.gpu_profiler->NewFlight(present);
             if (flight.gpu_prof) {
@@ -1027,7 +1045,7 @@ private:
     void WaitSync(const VC::WaitSyncPayload& p);
     void SignalEvent(const VC::SignalEventPayload& p);
     /// False when the event model does not satisfy the wait and `release` is not set.
-    [[nodiscard]] bool WaitEvent(const VC::WaitEventPayload& p, bool& release);
+    [[nodiscard]] bool WaitEvent(const VC::WaitEventPayload& p, bool& release, size_t word);
     void LogBlockedEventPeers(u64 address);
     void ReportValue(const VC::ReportValuePayload& p);
     void ReportCounter(const VC::ReportCounterPayload& p);
@@ -1067,7 +1085,7 @@ private:
     void WaitForQueueValue(u64 value, u64* wait_ns = nullptr);
     void FlushAndWait(u64* wait_ns = nullptr);
     /// Submits segments[submitted_segments..]; `binary_signals` go on the last one.
-    void SubmitSegments(std::span<const VkSemaphore> binary_signals);
+    void SubmitSegments(std::span<const VkSemaphore> binary_signals, bool terminal = false);
     bool RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
                             const PixelRect& crop, const PixelRect& picture,
                             Settings::ScalingFilter filter, bool aligned_area);
@@ -1163,6 +1181,7 @@ private:
     std::vector<VC::SignalPoint> event_deps;
     /// EDEN_NX2_NVN_TIMELINE: the current blocked wait was logged (`wait_blocked` once per wait).
     bool wait_block_noted{false};
+    u64 hitch_parked_event{};
     u32 early_pieces{0};
     size_t flushed_arena{0};   ///< flight.arena chunks before this index were flushed already
     size_t flushed_staging{0}; ///< the same for flight.staging
@@ -2518,7 +2537,7 @@ bool Recorder::UpgradeImageCaps(Storage& s, bool need_storage, bool need_unrestr
         track_writes = saved;
     }
     if (s.sparse) {
-        impl.WaitSparseImageBinds(s);
+        impl.WaitSparseImageBinds(s, flight);
     }
     auto old_image = std::make_shared<vk::Image>(std::move(s.image));
     auto old_views = std::make_shared<std::vector<vk::ImageView>>(
@@ -2884,6 +2903,13 @@ bool Recorder::CopyTextureScaled(Storage& src, Storage& dst, u32 src_layer, u32 
 
 void Recorder::UploadStorage(Storage& s) {
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
+    const u64 trace_begin = flight.hitch_recorder != 0 ? Hitch::NowNs() : 0;
+    SCOPE_EXIT {
+        if (trace_begin != 0) {
+            Hitch::EmitWorkSpan(Hitch::TextureWork, trace_begin, flight.hitch_recorder, flight.seq,
+                                0, s.pool_serial, s.layout.size);
+        }
+    };
     const bool again = s.origin != StorageOrigin::None || s.force_upload;
     s.force_upload = false;
     s.force_check = false;
@@ -3124,11 +3150,18 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         return;
     }
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
+    const u64 trace_begin = flight.hitch_recorder != 0 ? Hitch::NowNs() : 0;
+    SCOPE_EXIT {
+        if (trace_begin != 0) {
+            Hitch::EmitWorkSpan(Hitch::TextureWork, trace_begin, flight.hitch_recorder, flight.seq,
+                                1, s.pool_serial, s.layout.size);
+        }
+    };
     SparseBacking::Uploads uploads;
     // Keep the established path for an atlas already touched by the current recording.
     // Prepare can run after draw state is assembled, where splitting the segment is unsafe.
     auto retain = used_in_flight ? std::shared_ptr<Storage>{} : s.weak_from_this().lock();
-    if (!sparse.Prepare(impl, s, uploads, std::move(retain))) {
+    if (!sparse.Prepare(impl, s, uploads, std::move(retain), flight)) {
         return;
     }
     // Unmapped coarse levels have real memory on MKW. Initialize it once on residency,
@@ -3797,7 +3830,7 @@ bool Recorder::Restandin(Storage& s, AstcStandin standin, bool deferred) {
     }
     if (s.image) {
         if (s.sparse) {
-            impl.WaitSparseImageBinds(s);
+            impl.WaitSparseImageBinds(s, flight);
         }
         // Earlier submissions and this one may still read the old image through its views.
         auto old_image = std::make_shared<vk::Image>(std::move(s.image));
@@ -6531,6 +6564,8 @@ void Recorder::FenceSync(const VC::FenceSyncPayload& p) {
     impl.NoteUse(p.sync_serial, flight.seq);
     impl.syncs[p.sync_serial] =
         SyncPoint{*queue.timeline, segments.back().signal_value, queue_index};
+    Hitch::Emit(Hitch::ReplayFenceUpdate, flight.hitch_recorder, flight.seq, p.sync_serial,
+                queue_index, queue.hitch_timeline, segments.back().signal_value);
     segment_signaled = true;
 }
 
@@ -6557,8 +6592,13 @@ void Recorder::SignalEvent(const VC::SignalEventPayload& p) {
     // The guest word is written by the completion action of the recorder, when the GPU is done; the
     // model has the value as of this record, which is what later waits of the replay are checked
     // against. The signal executes with the segment that contains it.
-    impl.events.Signal(p.event_address, p.mode, p.value,
-                       VC::SignalPoint{queue_index, segments.back().signal_value});
+    const auto update = impl.events.Signal(p.event_address, p.mode, p.value,
+                                         VC::SignalPoint{queue_index, segments.back().signal_value});
+    if (update.update != 0) {
+        Hitch::Emit(Hitch::ReplayEventUpdate, impl.hitch_queue, update.object, update.update,
+                    flight.hitch_recorder, flight.seq, queue.hitch_timeline,
+                    segments.back().signal_value, (static_cast<u64>(p.mode) << 32) | p.value);
+    }
     segment_signaled = true;
     impl.stats.event_signals.fetch_add(1, std::memory_order_relaxed);
     if (Debug::Timeline()) {
@@ -6569,10 +6609,30 @@ void Recorder::SignalEvent(const VC::SignalEventPayload& p) {
     }
 }
 
-bool Recorder::WaitEvent(const VC::WaitEventPayload& p, bool& release) {
+bool Recorder::WaitEvent(const VC::WaitEventPayload& p, bool& release, size_t word) {
     event_deps.clear();
     const VC::EventModel::WaitCheck check =
         impl.events.Wait(p.event_address, p.mode, p.value, event_deps);
+    if (impl.hitch_queue != 0) {
+        const u64 position = (static_cast<u64>(lookahead_list) << 32) | static_cast<u32>(word);
+        if (!check.satisfied && !release && hitch_parked_event == 0) {
+            hitch_parked_event = check.trace.object;
+            Hitch::Emit(Hitch::ReplayPark, flight.hitch_recorder, flight.seq, 2,
+                        hitch_parked_event, p.value, p.mode, check.current, position);
+        } else if ((check.satisfied || release) && hitch_parked_event != 0) {
+            Hitch::Emit(Hitch::ReplayUnpark, flight.hitch_recorder, flight.seq, 2,
+                        hitch_parked_event, check.trace.update, check.trace.object, check.satisfied,
+                        position);
+            for (const VC::SignalPoint& dep : event_deps) {
+                const auto source = impl.queues.find(dep.queue);
+                const u64 timeline = source != impl.queues.end() ? source->second.hitch_timeline : 0;
+                Hitch::Emit(Hitch::ReplayEventDependency, flight.hitch_recorder, flight.seq,
+                            check.trace.object, check.trace.update, dep.queue, timeline, dep.value,
+                            position);
+            }
+            hitch_parked_event = 0;
+        }
+    }
     const auto note = [&](const char* what) {
         std::string deps;
         for (const VC::SignalPoint& dep : event_deps) {
@@ -7486,8 +7546,19 @@ void Recorder::WatchSnapshot(std::string tag, u64 peek_address, u32 size_overrid
 
 bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size_t& stop,
                           bool& release) {
-    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::ReplayList};
     const std::span<const u64> list = submitted.Words();
+    const u64 trace_start = flight.hitch_recorder ? Common::HitchTrace::NowNs() : 0;
+    SCOPE_EXIT {
+        if (trace_start != 0) {
+            const u64 end = Common::HitchTrace::NowNs();
+            constexpr u16 ReplayListSpan = 163;
+            if (end - trace_start >= 1'000'000) {
+                Common::HitchTrace::EmitAt(end, ReplayListSpan, flight.hitch_recorder, flight.seq,
+                                           trace_start, queue_index, start, list.size());
+            }
+        }
+    };
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::ReplayList};
     const bool use_pass_resources =
         impl.options.pass_resource_reuse.value_or(VC::PassResourceReuseEnabled());
     const auto draw_runs = submitted.DrawRuns();
@@ -7743,7 +7814,7 @@ bool Recorder::RecordList(const VC::SubmittedList& submitted, size_t start, size
             condition_prefetch.Clear();
             if (require(sizeof(VC::WaitEventPayload))) {
                 const auto& wait = *static_cast<const VC::WaitEventPayload*>(payload);
-                if (!WaitEvent(wait, release)) {
+                if (!WaitEvent(wait, release, index)) {
                     stop = index;
                     --records_replayed;
                     resumed_wait = true;
@@ -8707,7 +8778,7 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
             Common::ReplayPilot::Event::RecordTerminal, impl.replay_pilot_context, flight.seq,
             segments.back().signal_value, Common::ReplayPilot::Clock::now(), queue_index);
     }
-    SubmitSegments(binary_signals);
+    SubmitSegments(binary_signals, true);
     finished = true;
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
         impl.submit_batch.marks.push_back({&flight, *queue.timeline, segments.back().signal_value});
@@ -8716,7 +8787,7 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     }
 }
 
-void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
+void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals, bool terminal) {
     // Don't reuse a noncoherent tail in another piece: its next whole-allocation flush
     // would cover bytes the GPU may still be reading from this piece.
     if (flushed_arena < flight.arena.size()) {
@@ -8775,6 +8846,8 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
             entry.flight = &flight;
             entry.queue_timeline = *queue.timeline;
             entry.queue_signal_value = segment.signal_value;
+            entry.hitch_segment = first + k;
+            entry.hitch_terminal = terminal && last;
             entry.has_gpu_work = segment.has_gpu_work;
             if (impl.fault_trace) {
                 entry.fault_pipelines = segment.fault_pipelines;
@@ -8819,6 +8892,10 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
         if (sparse_wait != VK_NULL_HANDLE) {
             segment.wait_semaphores.push_back(sparse_wait);
             segment.wait_values.push_back(sparse_value);
+        }
+        if (impl.hitch_queue != 0) {
+            impl.TraceSubmitDependencies(flight, first + k, segment.wait_semaphores,
+                                         segment.wait_values);
         }
         Info& info = infos[k];
         const bool last = first + k + 1 == segments.size();
@@ -8868,6 +8945,18 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
                                     ? VK_ERROR_DEVICE_LOST
                                     : rejected ? VK_ERROR_OUT_OF_HOST_MEMORY
                                                : impl.queue.Submit(submits);
+        if (impl.hitch_queue != 0) {
+            const u64 observed = Hitch::NowNs();
+            Hitch::EmitAt(observed, Hitch::QueueSubmitResult, impl.hitch_queue, flight.hitch_recorder,
+                          flight.seq, first, count, count, static_cast<u32>(result), false);
+            for (size_t k = 0; k < count; ++k) {
+                Hitch::EmitAt(observed,
+                              result == VK_SUCCESS ? Hitch::QueueAccepted : Hitch::QueueRejected,
+                              flight.hitch_recorder, flight.seq, queue_index, impl.hitch_queue,
+                              first + k, queue.hitch_timeline, segments[first + k].signal_value,
+                              terminal && k + 1 == count);
+            }
+        }
         if (impl.fault_trace) {
             for (size_t k = 0; k < count; ++k) {
                 const Segment& segment = segments[first + k];
@@ -8968,11 +9057,17 @@ void Recorder::WaitForQueueValue(u64 value, u64* wait_ns) {
     };
     const auto begin = wait_ns ? std::chrono::steady_clock::now()
                                : std::chrono::steady_clock::time_point{};
+    const u64 trace_start = flight.hitch_recorder ? Common::HitchTrace::NowNs() : 0;
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::ReplayGpuWait};
     for (;;) {
         const VkResult result = impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 20'000'000);
         if (result == VK_TIMEOUT) {
             continue;
+        }
+        if (trace_start != 0) {
+            constexpr u16 ReplayTimelineWait = 164;
+            Hitch::Emit(ReplayTimelineWait, flight.hitch_recorder, flight.seq, trace_start,
+                        queue.hitch_timeline, value, queue_index, static_cast<u32>(result));
         }
         vk::Check(result);
         break;
@@ -9087,12 +9182,14 @@ private:
     size_t word{0};         ///< where the replay of lists[list_index] goes on
     bool list_noted{false}; ///< the GPU capture has seen lists[list_index]
     bool held_counted{false};
+    u64 hitch_missing_sync{};
     /// The wait the last suspension was counted for (event_waits_blocked counts a wait once).
     size_t blocked_list{~size_t{0}};
     size_t blocked_word{~size_t{0}};
 };
 
 VC::StreamItem::Step SubmissionItem::Advance(bool release) {
+    const HitchFlightScope hitch_scope{*flight};
     if (impl.ReplayFailed()) {
         // The renderer cannot execute further work: complete the work without running it (a suspended submission
         // included), so no guest wait hangs.
@@ -9117,7 +9214,22 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
         bool released_here = false;
         if (!recorder) {
             u64 missing = 0;
-            if (!impl.DependenciesKnown(submission, &missing)) {
+            const bool known = impl.DependenciesKnown(submission, &missing);
+            if (impl.hitch_queue != 0 && hitch_missing_sync != missing) {
+                if (hitch_missing_sync != 0) {
+                    const auto producer = impl.syncs.find(hitch_missing_sync);
+                    if (producer != impl.syncs.end()) {
+                        Hitch::Emit(Hitch::ReplayUnpark, flight->hitch_recorder, flight->seq, 1,
+                                    hitch_missing_sync, impl.TraceTimelineId(producer->second.semaphore),
+                                    producer->second.value, true);
+                    }
+                }
+                if (missing != 0) {
+                    Hitch::Emit(Hitch::ReplayPark, flight->hitch_recorder, flight->seq, 1, missing);
+                }
+                hitch_missing_sync = missing;
+            }
+            if (!known) {
                 if (!held_counted) {
                     held_counted = true;
                     impl.stats.held_back_submissions.fetch_add(1, std::memory_order_relaxed);
@@ -9125,6 +9237,8 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
                 if (!release) {
                     return step;
                 }
+                Hitch::Emit(Hitch::ReplayUnpark, flight->hitch_recorder, flight->seq, 1, missing,
+                            0, 0, false);
                 release = false;
                 released_here = true;
                 impl.stats.parked_timeouts.fetch_add(1, std::memory_order_relaxed);
@@ -9229,6 +9343,30 @@ private:
 
 } // Anonymous namespace
 
+u64 Context::Impl::TraceTimelineId(VkSemaphore semaphore) const {
+    if (semaphore == VK_NULL_HANDLE) {
+        return 0;
+    }
+    if (semaphore == *sparse_bind_timeline) {
+        return hitch_sparse_timeline;
+    }
+    const auto source = std::ranges::find_if(queues, [semaphore](const auto& queue) {
+        return *queue.second.timeline == semaphore;
+    });
+    return source != queues.end() ? source->second.hitch_timeline : 0;
+}
+
+void Context::Impl::TraceSubmitDependencies(const InFlight& flight, size_t segment,
+                                            std::span<const VkSemaphore> waits,
+                                            std::span<const u64> values) const {
+    for (size_t i = 0; i < waits.size(); ++i) {
+        const u64 timeline = TraceTimelineId(waits[i]);
+        Hitch::Emit(Hitch::QueueDependency, flight.hitch_recorder, flight.seq, segment, timeline,
+                    values[i], timeline == hitch_sparse_timeline ? 2 : timeline != 0 ? 1 : 0,
+                    hitch_queue);
+    }
+}
+
 void Context::Impl::FlushSubmitBatch() {
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
@@ -9281,6 +9419,10 @@ void Context::Impl::FlushSubmitBatch() {
                     head.wait_semaphores.push_back(sparse_wait);
                     head.wait_values.push_back(sparse_value);
                 }
+                if (hitch_queue != 0 && head.flight) {
+                    TraceSubmitDependencies(*head.flight, head.hitch_segment, head.wait_semaphores,
+                                            head.wait_values);
+                }
                 head.timeline = {
                     .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
                     .pNext = nullptr,
@@ -9317,6 +9459,37 @@ void Context::Impl::FlushSubmitBatch() {
                                             ? VK_ERROR_DEVICE_LOST
                                             : rejected ? VK_ERROR_OUT_OF_HOST_MEMORY
                                                        : queue.Submit(submits);
+                if (hitch_queue != 0) {
+                    const u64 observed = Hitch::NowNs();
+                    const auto& first_entry = entries.front();
+                    Hitch::EmitAt(observed, Hitch::QueueSubmitResult, hitch_queue,
+                                  first_entry.flight ? first_entry.flight->hitch_recorder : 0,
+                                  first_entry.flight_seq, first_entry.hitch_segment, entries.size(),
+                                  submits.size(), static_cast<u32>(result), true);
+                    size_t entry_index = 0;
+                    for (const auto& submit : submits) {
+                        const size_t tail = entry_index + submit.commandBufferCount - 1;
+                        const u64 signal = entries[tail].queue_signal_value;
+                        for (; entry_index <= tail; ++entry_index) {
+                            const auto& entry = entries[entry_index];
+                            if (!entry.flight) {
+                                continue;
+                            }
+                            const InFlight& flight = *entry.flight;
+                            Hitch::EmitAt(observed, result == VK_SUCCESS ? Hitch::QueueAccepted
+                                                                        : Hitch::QueueRejected,
+                                          flight.hitch_recorder, entry.flight_seq, flight.pilot_queue,
+                                          hitch_queue, entry.hitch_segment, flight.hitch_timeline,
+                                          signal, entry.hitch_terminal);
+                            if (signal != entry.queue_signal_value) {
+                                Hitch::EmitAt(observed, Hitch::QueueCoalesced, flight.hitch_recorder,
+                                              entry.flight_seq, entry.hitch_segment,
+                                              entry.queue_signal_value, signal,
+                                              entries[tail].flight_seq, entries[tail].hitch_segment);
+                            }
+                        }
+                    }
+                }
                 if (fault_trace) {
                     size_t entry_index = 0;
                     for (const auto& submit : submits) {
@@ -9521,13 +9694,18 @@ void Context::Impl::NotifyEventCpuNow(const CmdEventCpu& command) {
     if (Debug::Timeline()) {
         Debug::TimelineEvent("eventcpu", 0, fmt::format("addr={:#x}", command.address));
     }
-    events.CpuChange(command.address, command.change, command.value);
+    const auto update = events.CpuChange(command.address, command.change, command.value);
+    if (update.update != 0) {
+        Hitch::Emit(Hitch::ReplayEventUpdate, hitch_queue, update.object, update.update, 0, 0, 0, 0,
+                    (static_cast<u64>(command.change) << 32) | command.value);
+    }
     uniform_snapshots.NoteCpuEvent(command.address);
     // A CPU signal can unblock a suspended stream.
     PumpStreams(false);
 }
 
 void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& flight) {
+    const HitchFlightScope hitch_scope{flight};
     if (ReplayFailed()) {
         if (device_lost.load(std::memory_order_acquire)) {
             stats.dropped_after_device_loss.fetch_add(1, std::memory_order_relaxed);
@@ -9608,9 +9786,13 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
             const Common::FrameStats::Scope hand_over{Common::FrameStats::Cause::PresentHandOver};
             // The generated frames lie between the previous picture and this one: they come first.
             for (Frame* extra : generated) {
+                extra->hitch_nvn_seq = request.seq;
+                extra->hitch_recorder = flight.hitch_recorder;
                 present_target->PresentFrame(extra);
             }
             frame->nvn_seq = request.seq;
+            frame->hitch_nvn_seq = request.seq;
+            frame->hitch_recorder = flight.hitch_recorder;
             present_target->PresentFrame(frame);
         }
         if (draw_resources) {

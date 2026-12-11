@@ -57,7 +57,13 @@ void nvnSyncSetDebugLabel(Call& c) {
 void nvnSyncWait(Call& c) {
     const u64 sync = c.args.NextPointer();
     const u64 timeout = c.args.NextU64();
+    const u64 trace_id = Hitch::NewId();
     const auto state = c.rec.GetSyncState(sync);
+    if (trace_id != 0) {
+        Hitch::Emit(Hitch::SyncCheck, c.rec.HitchTraceId(), trace_id, state ? state->serial : 0,
+                    state ? state->fence_seq : 0, timeout, state && state->fenced,
+                    state && state->signaled);
+    }
     if (!state) {
         c.ret.SetU32(SyncFailed);
         return;
@@ -94,7 +100,8 @@ void nvnSyncWait(Call& c) {
     const u64 pilot_context = c.runtime.ReplayPilotContext();
     const auto pilot_begin = pilot_context != 0 ? Common::ReplayPilot::Clock::now()
                                                 : Common::ReplayPilot::Clock::time_point{};
-    signaled = c.WaitForCompletion(fence, wait);
+    signaled = c.WaitForCompletion(fence, wait,
+                                   {Hitch::WaitReason::GpuFence, state->serial, fence, trace_id});
     if (pilot_context != 0) {
         Common::ReplayPilot::RecordGuestWait(pilot_context, fence, pilot_begin,
                                              Common::ReplayPilot::Clock::now(), signaled);

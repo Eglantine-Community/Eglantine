@@ -33,6 +33,10 @@ public:
 
     virtual bool IsSignaled(KernelCore& kernel) const = 0;
 
+    u64 GetHitchSynchronizationBirth() const {
+        return m_hitch_synchronization_birth;
+    }
+
     std::vector<KThread*> GetWaitingThreadsForDebugging(KernelCore& kernel) const;
 
     void LinkNode(ThreadListNode* node_) {
@@ -79,6 +83,7 @@ protected:
     }
 
 private:
+    const u64 m_hitch_synchronization_birth;
     ThreadListNode* m_thread_list_head{};
     ThreadListNode* m_thread_list_tail{};
 };

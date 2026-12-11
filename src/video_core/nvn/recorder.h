@@ -102,6 +102,7 @@ struct SyncState {
     bool fenced;
     bool signaled;
     u64 fence_seq;
+    u64 serial;
 };
 
 enum class SyncWaitResult { AlreadySignaled, ConditionSatisfied, TimeoutExpired, Failed };
@@ -167,18 +168,19 @@ public:
     /// Makes later work on the queue wait for `sync_va` (submits a WaitSync record).
     u64 QueueWaitSync(u64 queue_va, u64 sync_va);
     /// Sequence number of the last submission/present on the queue (0 = none).
-    [[nodiscard]] u64 QueueLastSeq(u64 queue_va);
+    [[nodiscard]] u64 QueueLastSeq(u64 queue_va, u64* hitch_queue = nullptr);
     /// Blocks until everything submitted on the queue completed and its guest writes landed.
     bool QueueFinish(u64 queue_va, std::chrono::nanoseconds timeout);
     [[nodiscard]] bool RequestQueueFinish(u64 seq);
-    [[nodiscard]] bool QueueFinishReady(u64 seq);
+    [[nodiscard]] bool QueueFinishReady(u64 seq, u64 hitch_wait = 0);
     void SetQueueFinishObserver(std::function<void(u64 seq)> observer);
     /// Presents window texture `slot` on the queue. Returns the sequence number, 0 on failure.
-    u64 QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot);
+    u64 QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot, u64 hitch_call = 0);
 
     // ---- Completion -----------------------------------------------------------------------
     [[nodiscard]] u64 LastSeq() const;      ///< last assigned sequence number
     [[nodiscard]] u64 CompletedSeq() const; ///< all seq <= this completed and their writes landed
+    [[nodiscard]] u64 HitchTraceId() const;
     /// Blocks until CompletedSeq() >= seq. Prefer this to Sink::Wait for guest-visible waits: it
     /// also guarantees the completion actions (event/report writes) were applied.
     bool WaitForSeq(u64 seq, std::chrono::nanoseconds timeout);
@@ -288,7 +290,8 @@ public:
 
     // ---- Window -----------------------------------------------------------------------------------
     /// `texture_vas` are the (initialized) window textures, at most 4.
-    bool WindowInitialize(u64 window_va, std::span<const u64> texture_vas, u32 present_interval);
+    bool WindowInitialize(u64 window_va, std::span<const u64> texture_vas, u32 present_interval,
+                          u64* hitch_window = nullptr);
     void WindowFinalize(u64 window_va);
     void WindowSetPresentInterval(u64 window_va, u32 interval);
     /// nvnWindowSetCrop: applies to the presents after it.

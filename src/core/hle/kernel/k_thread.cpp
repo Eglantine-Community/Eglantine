@@ -18,6 +18,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/fiber.h"
+#include "common/hitch_trace.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/random.h"
@@ -248,6 +249,12 @@ namespace Kernel {
 
         // Set thread ID.
         m_thread_id = kernel.CreateNewThreadID();
+        m_hitch_trace_birth =
+            Common::HitchTrace::Enabled() ? Common::HitchTrace::NewIdentity() : 0;
+        m_hitch_trace_process_birth = m_parent ? m_parent->GetHitchTraceBirth() : 0;
+        m_hitch_trace_signal_generation = 0;
+        m_hitch_trace_wait_generation.store(0, std::memory_order_relaxed);
+        m_hitch_trace_pending_wait.store(0, std::memory_order_relaxed);
 
         // We initialized!
         m_initialized = true;
@@ -1125,6 +1132,13 @@ namespace Kernel {
 
             // Add the lock to the new owner's held list.
             next_lock_owner->AddHeldLock(kernel, lock_info);
+            if (!is_kernel_address_key_ && Common::HitchTrace::Enabled()) {
+                Common::HitchTrace::Emit(
+                    HitchMutexTransfer, GetHitchTraceProcessBirth(), GetHitchTraceBirth(),
+                    next_lock_owner->GetHitchTraceProcessBirth(),
+                    next_lock_owner->GetHitchTraceBirth(), next_lock_owner->GetPendingHitchTraceWait(),
+                    GetInteger(key));
+            }
 
             // Keep track of any kernel waiters for the new owner.
             if (lock_info->GetIsKernelAddressKey()) {
@@ -1304,7 +1318,8 @@ namespace Kernel {
 
             // Wait for the sleep to end.
             wait_queue.SetHardwareTimer(timer);
-            this->BeginWait(kernel, std::addressof(wait_queue));
+            this->BeginWait(kernel, std::addressof(wait_queue), HitchWaitType::Sleep, 0,
+                            static_cast<u64>(timeout));
             this->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Sleep);
         }
 
@@ -1343,12 +1358,42 @@ namespace Kernel {
         m_dummy_thread_cv.notify_one();
     }
 
-    void KThread::BeginWait(KernelCore& kernel, KThreadQueue* queue) {
+    void KThread::BeginWait(KernelCore& kernel, KThreadQueue* queue, HitchWaitType type, u64 object,
+                            u64 detail, u64 dependency) {
+        if (m_hitch_trace_birth && Common::HitchTrace::Enabled()) {
+            ASSERT(KScheduler::IsSchedulerLockedByCurrentThread(kernel));
+            const u64 generation =
+                m_hitch_trace_wait_generation.load(std::memory_order_relaxed) + 1;
+            m_hitch_trace_wait_generation.store(generation, std::memory_order_relaxed);
+            m_hitch_trace_pending_wait.store(generation, std::memory_order_relaxed);
+            Common::HitchTrace::Emit(HitchWaitBegin, m_hitch_trace_process_birth,
+                                     m_hitch_trace_birth, generation, static_cast<u64>(type),
+                                     object, detail, static_cast<u64>(GetCurrentCore()), dependency);
+        }
+
         // Set our state as waiting.
         this->SetState(kernel, ThreadState::Waiting);
 
         // Set our wait queue.
         m_wait_queue = queue;
+    }
+
+    void KThread::TraceHitchWaitEnd(KernelCore& kernel, Result result, HitchWaitEndReason reason) {
+        if (const auto generation = GetPendingHitchTraceWait(); generation != 0) {
+            const auto& actor = GetCurrentThread(kernel);
+            Common::HitchTrace::Emit(HitchWaitEnd, m_hitch_trace_process_birth, m_hitch_trace_birth,
+                                     generation, static_cast<u64>(reason), result.GetInnerValue(),
+                                     actor.GetHitchTraceProcessBirth(), actor.GetHitchTraceBirth());
+        }
+    }
+
+    void KThread::TraceHitchResume(bool switched) {
+        if (const auto generation = GetPendingHitchTraceWait(); generation != 0) {
+            m_hitch_trace_pending_wait.store(0, std::memory_order_relaxed);
+            Common::HitchTrace::Emit(HitchResumed, m_hitch_trace_process_birth, m_hitch_trace_birth,
+                                     generation, static_cast<u64>(GetCurrentCore()),
+                                     GetWaitResult().GetInnerValue(), switched);
+        }
     }
 
     void KThread::NotifyAvailable(KernelCore& kernel, KSynchronizationObject* signaled_object, Result wait_result) {

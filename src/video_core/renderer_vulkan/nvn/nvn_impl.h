@@ -33,6 +33,7 @@
 #include "common/scratch_buffer.h"
 #include "common/thread_worker.h"
 #include "video_core/game_frame_size.h"
+#include "video_core/nvn/hitch_trace.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/sink.h"
@@ -90,6 +91,7 @@ class DrawContext;
 class PresentChain;
 
 namespace VC = VideoCommon::Nvn;
+namespace Hitch = VideoCommon::Nvn::Hitch;
 
 /// NVNmemoryPoolFlags.
 namespace PoolFlag {
@@ -597,6 +599,8 @@ struct InFlight {
     };
 
     u64 seq{};
+    u64 hitch_recorder{};
+    u64 hitch_timeline{};
     /// Set by the replay thread once the work is on the GPU; guarded by Impl::state_mutex.
     bool submitted{false};
     u32 pilot_queue{~u32{0}}; ///< NVN queue fixed when this flight is enqueued.
@@ -774,6 +778,7 @@ using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, 
 struct QueueState {
     vk::Semaphore timeline;
     u64 next_value{1};
+    u64 hitch_timeline{};
     /// SAMPLES_PASSED is being counted on this queue (set by its first ResetCounter/ReportCounter).
     bool occlusion_counting{false};
     /// Draws recorded on this queue since its last SAMPLES_PASSED reset while counting was off.
@@ -854,6 +859,9 @@ struct Context::Impl {
     std::unique_ptr<PresentTarget> present_target;
     ContextOptions options;
     const u64 replay_pilot_context; ///< Registered before starting the replay threads.
+    const u64 hitch_queue;
+    const u64 hitch_sparse_timeline;
+    static inline thread_local const InFlight* hitch_active_flight{};
     VmaAllocator vma{};
     /// What `allocator` placed outside device-local memory (`[nvn] memory:` line).
     AllocationSpills spills;
@@ -1142,6 +1150,7 @@ struct Context::Impl {
     void BackingMain();
     /// Backs the pool (backing_mutex held): host import / mirror / device-local buffer.
     void BackPoolLocked(Pool& pool);
+    void TracePool(Hitch::Event event, u64 pool, u64 mode, u64 value = 0, u64 detail = 0) const;
     /// True when [host, host + size) lies in an imported chunk (backing_mutex held).
     [[nodiscard]] bool InImportedChunk(const u8* host, u64 size) const;
     std::atomic<u64> chunk_imports{0};
@@ -1217,6 +1226,7 @@ struct Context::Impl {
     u64 last_replay_submit_value{};
     struct SparseBindFlight {
         u64 value{};
+        u64 hitch_id{};
         std::shared_ptr<const Storage> storage;
         std::vector<u32> detached_pages;
         std::chrono::steady_clock::time_point submitted{};
@@ -1228,11 +1238,12 @@ struct Context::Impl {
     std::atomic<u64> sparse_bind_completed{};
     std::deque<SparseBindFlight> sparse_bind_flights;
     VkResult SubmitSparseBind(VkBindSparseInfo info, std::shared_ptr<const Storage> storage,
-                              std::span<const u32> detached_pages, u32 image_binds, bool& queued);
+                              std::span<const u32> detached_pages, u32 image_binds, bool& queued,
+                              const InFlight& parent);
     /// For replay submissions or callers holding submit_mutex.
     [[nodiscard]] std::pair<VkSemaphore, u64> SparseSubmitWait() const noexcept;
     void RetireSparseBinds(bool drain = false);
-    void WaitSparseImageBinds(const Storage& storage);
+    void WaitSparseImageBinds(const Storage& storage, const InFlight& parent);
     std::unordered_map<u64, std::shared_ptr<Pool>> pools;
     std::map<u64, std::shared_ptr<Pool>> pools_by_address;
     /// Bumped whenever a pool is created, destroyed or backed (the raw global table depends on
@@ -1386,7 +1397,7 @@ struct Context::Impl {
             return word;
         }
         return std::nullopt;
-    }};
+    }, hitch_queue != 0};
     std::unordered_map<u64, u64> last_use; ///< serial -> last seq that retained it
     /// Bumped whenever an entry of `textures` is erased (cached node pointers die).
     u64 texture_epoch{1};
@@ -1973,6 +1984,8 @@ struct Context::Impl {
             InFlight* flight{nullptr};
             VkSemaphore queue_timeline{VK_NULL_HANDLE};
             u64 queue_signal_value{0};
+            size_t hitch_segment{};
+            bool hitch_terminal{};
             bool has_gpu_work{false};
             FaultPipelineHistory fault_pipelines;
         };
@@ -1989,6 +2002,10 @@ struct Context::Impl {
         bool batching{false};
     } submit_batch;
     void FlushSubmitBatch();
+    void TraceSubmitDependencies(const InFlight& flight, size_t segment,
+                                 std::span<const VkSemaphore> waits,
+                                 std::span<const u64> values) const;
+    u64 TraceTimelineId(VkSemaphore semaphore) const;
     struct FaultSubmit {
         u64 seq{};
         u64 command{};

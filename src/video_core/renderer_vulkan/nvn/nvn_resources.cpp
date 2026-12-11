@@ -437,14 +437,23 @@ std::optional<Context::Impl::ChunkWindow> Context::Impl::ImportWindow(u64 addres
     return ChunkWindow{base - static_cast<std::ptrdiff_t>(pool_begin - low), low, high - low};
 }
 
+void Context::Impl::TracePool(Hitch::Event event, u64 pool, u64 mode, u64 value, u64 detail) const {
+    if (hitch_queue != 0) {
+        Hitch::Emit(event, hitch_queue, hitch_active_flight ? hitch_active_flight->hitch_recorder : 0,
+                    hitch_active_flight ? hitch_active_flight->seq : 0, pool, mode, value, detail);
+    }
+}
+
 VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& error) {
     const u64 address = pool.address;
     const u64 size = pool.size;
     const auto per_pool_import = [&]() {
         pool_import_fallbacks.fetch_add(1, std::memory_order_relaxed);
         const auto t = std::chrono::steady_clock::now();
+        TracePool(Hitch::PoolImportBegin, pool.serial, 0, size);
         const VkResult result =
             importer->Import(host, size, pool_usage, pool.imported, error);
+        TracePool(Hitch::PoolImportEnd, pool.serial, 0, size, static_cast<u32>(result));
         chunk_imports.fetch_add(1, std::memory_order_relaxed);
         chunk_import_ns.fetch_add(
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -479,8 +488,10 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
         const auto t = std::chrono::steady_clock::now();
         auto imported = std::make_shared<ImportedChunk>();
         HostImporter::ImportTiming timing{};
+        TracePool(Hitch::PoolImportBegin, pool.serial, 1, window->size);
         const VkResult result = importer->ImportChunk(window->host, window->size, pool_usage,
                                                       *imported, error, &timing);
+        TracePool(Hitch::PoolImportEnd, pool.serial, 1, window->size, static_cast<u32>(result));
         const u64 ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                             std::chrono::steady_clock::now() - t)
                                             .count());
@@ -541,7 +552,9 @@ void Context::Impl::EnsureBacking(Pool& pool) {
     const bool log = Debug::Get().upload_log;
     const auto begin = log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (was_pending) {
+        TracePool(Hitch::PoolLockEnter, pool.serial, 0);
         std::scoped_lock lock{backing_mutex};
+        TracePool(Hitch::PoolLockAcquired, pool.serial, 0);
         BackPoolLocked(pool);
     }
     const bool deferred_mirror = pool.backing == Pool::Backing::Mirror && !pool.buffer && pool.size > 0;
@@ -589,6 +602,11 @@ void Context::Impl::EnsureBacking(Pool& pool) {
 }
 
 void Context::Impl::BackingMain() {
+    const char* defer_split = std::getenv("EDEN_NX2_NVN_DEFER_SPLIT_BACKING");
+    const bool defer_split_backing = defer_split != nullptr && std::strcmp(defer_split, "1") == 0;
+    if (defer_split_backing) {
+        LOG_INFO(Render_Vulkan, "[nvn] deferring speculative split host imports to demand");
+    }
     for (;;) {
         std::shared_ptr<Pool> pool;
         {
@@ -606,14 +624,21 @@ void Context::Impl::BackingMain() {
                 pool->released.load(std::memory_order_relaxed)) {
                 return true; // used (and backed) already, or destroyed
             }
-            if (DeferDirectPoolBacking(pool->flags, pool->size, HostImportEnabled())) {
+            const bool host_import_available = HostImportEnabled();
+            if (DeferDirectPoolBacking(pool->flags, pool->size, host_import_available)) {
                 return true; // wait until a draw, copy, or raw miss uses it
             }
-            // A pool inside a chunk imported since needs no buffer of its own.
-            const u8* host = (pool->flags & PoolFlag::CpuNoAccess)
-                                 ? nullptr
-                                 : GuestPointer(pool->address, pool->size);
-            return host != nullptr && InImportedChunk(host, pool->size);
+            if (pool->flags & PoolFlag::CpuNoAccess) {
+                return false;
+            }
+            const u8* host = GuestPointer(pool->address, pool->size);
+            if (host != nullptr) {
+                // A pool inside a chunk imported since needs no buffer of its own.
+                return InImportedChunk(host, pool->size);
+            }
+            // Leave it pending so the first buffer or raw-global access backs it normally.
+            return defer_split_backing && host_import_available &&
+                   raw_split_import.load(std::memory_order_relaxed);
         };
         if (skip()) {
             continue;
@@ -725,7 +750,10 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
                 if (raw_split_import.load(std::memory_order_relaxed)) {
                     if (HostImportEnabled()) {
                         const auto split_begin = Clock::now();
-                        if (ImportSplitRuns(*pool, split_error)) {
+                        TracePool(Hitch::PoolImportBegin, pool->serial, 2, pool->size);
+                        const bool imported = ImportSplitRuns(*pool, split_error);
+                        TracePool(Hitch::PoolImportEnd, pool->serial, 2, pool->size, imported);
+                        if (imported) {
                             pool->backing = Pool::Backing::Mirror;
                             stats.pools_mirrored.fetch_add(1, std::memory_order_relaxed);
                             stats.pools_mirrored_discontiguous.fetch_add(1,
@@ -1528,7 +1556,9 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     const auto begin = Clock::now();
     // The backing thread backs pools (and bumps the generation) only under this lock: the pools,
     // the chunks and the generation the table is built from are one consistent state.
+    TracePool(Hitch::PoolLockEnter, 0, 1);
     std::scoped_lock backing_lock{backing_mutex};
+    TracePool(Hitch::PoolLockAcquired, 0, 1);
     const bool host_import_available = HostImportEnabled();
     // Without host import, backing a CPU-accessible pool creates a Mirror that the raw table
     // skips anyway (unless demand-promoted via PromoteRawMirrorPool); never eagerly back CPU,

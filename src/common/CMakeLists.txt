@@ -101,6 +101,8 @@ add_library(
     hash.h
     heap_tracker.cpp
     heap_tracker.h
+    hitch_trace.cpp
+    hitch_trace.h
     hex_util.cpp
     hex_util.h
     host_memory.cpp
