@@ -8,7 +8,7 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [0.1.0] - 2026-12-10
 
-The first stable release of Eglantine, the Switch 2 (NX2) emulator.
+The first stable release of Eglantine, a Switch 2 (NX2) emulator.
 
 ### Highlights
 
