@@ -1572,12 +1572,10 @@ void MainWindow::InitializeWidgets() {
         if (u32(aa_mode) > u32(Settings::EnumMetadata<Settings::AntiAliasing>::GetLast()))
             aa_mode = Settings::EnumMetadata<Settings::AntiAliasing>::GetFirst();
         Settings::values.anti_aliasing.SetValue(aa_mode);
-        aa_status_button->setChecked(true);
         UpdateAAText();
     });
-    UpdateAAText();
     aa_status_button->setCheckable(true);
-    aa_status_button->setChecked(true);
+    UpdateAAText();
     aa_status_button->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(aa_status_button, &QPushButton::customContextMenuRequested,
             [this](const QPoint& menu_location) {
@@ -5859,6 +5857,7 @@ void MainWindow::UpdateFilterText() {
 void MainWindow::UpdateAAText() {
     const auto aa_mode = Settings::values.anti_aliasing.GetValue();
     const auto aa_text = ConfigurationShared::anti_aliasing_texts_map.find(aa_mode)->second;
+    aa_status_button->setChecked(aa_mode != Settings::AntiAliasing::None);
     aa_status_button->setText(aa_mode == Settings::AntiAliasing::None
                                   ? QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "NO AA"))
                                   : aa_text.toUpper());
