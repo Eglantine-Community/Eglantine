@@ -1749,6 +1749,103 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
 
+TEST_CASE("NVN sparse residency hands pending binds and page ownership to the GPU",
+          "[nvn][sparse][nvn-sparse-bind-async]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->CanUseUnbackedSparseImages()) {
+        SKIP("requires a sparse graphics queue");
+    }
+    auto& device = *vulkan->device;
+    const VkDevice logical = *device.GetLogical();
+    const auto signal = reinterpret_cast<PFN_vkSignalSemaphore>(
+        device.GetDispatchLoader().vkGetDeviceProcAddr(logical, "vkSignalSemaphore"));
+    REQUIRE(signal);
+    const VkSemaphoreTypeCreateInfo timeline{
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+        .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
+    };
+    const auto gate = device.GetLogical().CreateSemaphore({
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+        .pNext = &timeline,
+    });
+    const VkSemaphoreSignalInfo release{
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
+        .semaphore = *gate,
+        .value = 1,
+    };
+    Nvn::Context::Impl impl(device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    impl.last_replay_submit_semaphore = *gate;
+    impl.last_replay_submit_value = 1;
+    impl.sparse_pages =
+        std::make_shared<Nvn::SparsePagePool>(*impl.allocator, Nvn::SparsePagePool::PageBytes);
+    const u32 detached = impl.sparse_pages->Allocate(~0u);
+    REQUIRE(detached != Nvn::SparsePagePool::NoPage);
+    auto storage = std::make_shared<Nvn::Storage>();
+    const std::weak_ptr<Nvn::Storage> image_reference = storage;
+    bool queued = false;
+    const VkBindSparseInfo bind{.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
+    auto submitted = std::async(std::launch::async, [&] {
+        return impl.SubmitSparseBind(bind, std::move(storage), std::span{&detached, 1}, 0, queued);
+    });
+    if (submitted.wait_for(2s) != std::future_status::ready) {
+        static_cast<void>(signal(logical, &release));
+        FAIL("residency submit blocked waiting for an unsignalled GPU dependency");
+    }
+    const VkResult accepted = submitted.get();
+    std::future<void> immediate;
+    bool released = false;
+    SCOPE_EXIT {
+        if (!released) {
+            static_cast<void>(signal(logical, &release));
+        }
+    };
+    REQUIRE(accepted == VK_SUCCESS);
+    REQUIRE(queued);
+    impl.RetireSparseBinds();
+    CHECK_FALSE(image_reference.expired());
+    CHECK(impl.sparse_pages->UsedBytes() == Nvn::SparsePagePool::PageBytes);
+    CHECK(impl.SparseSubmitWait().second > 0u);
+
+    // The immediate path is synchronous for its caller, even though the bind was asynchronous.
+    immediate = std::async(std::launch::async, [&] {
+        impl.ImmediateSubmit([](Vulkan::vk::CommandBuffer) {});
+    });
+    CHECK(immediate.wait_for(20ms) == std::future_status::timeout);
+    const VkResult signalled = signal(logical, &release);
+    released = signalled == VK_SUCCESS;
+    immediate.get();
+    REQUIRE(signalled == VK_SUCCESS);
+    impl.RetireSparseBinds();
+    CHECK(image_reference.expired());
+    CHECK(impl.sparse_pages->UsedBytes() == 0u);
+    CHECK(impl.SparseSubmitWait().second == 0u);
+}
+
+TEST_CASE("NVN sparse bind rejection publishes no timeline dependency",
+          "[nvn][sparse][nvn-sparse-bind-async]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->CanUseUnbackedSparseImages()) {
+        SKIP("requires a sparse graphics queue");
+    }
+    struct RejectSparseBind {
+        static VKAPI_ATTR VkResult VKAPI_CALL Bind(VkQueue, u32, const VkBindSparseInfo*, VkFence) {
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+    };
+    auto& device = *vulkan->device;
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(device.GetDispatchLoader());
+    const auto bind_sparse = std::exchange(dispatch.vkQueueBindSparse, RejectSparseBind::Bind);
+    SCOPE_EXIT { dispatch.vkQueueBindSparse = bind_sparse; };
+    Nvn::Context::Impl impl(device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    const auto storage = std::make_shared<Nvn::Storage>();
+    bool queued = true;
+    const VkBindSparseInfo bind{.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
+    CHECK(impl.SubmitSparseBind(bind, storage, {}, 0, queued) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    CHECK_FALSE(queued);
+    CHECK(impl.sparse_bind_flights.empty());
+    CHECK(impl.SparseSubmitWait().second == 0u);
+}
+
 TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
           "[nvn][mkw][.vram-stress]") {
     auto vulkan = MakeHeadlessVulkan();

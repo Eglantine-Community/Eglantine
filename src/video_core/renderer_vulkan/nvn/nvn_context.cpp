@@ -663,6 +663,7 @@ Context::Impl::~Impl() {
         std::scoped_lock lock{submit_mutex};
         void(device.GetLogical().WaitIdle());
     }
+    RetireSparseBinds(true);
     complete_cv.notify_all();
     if (complete_thread.joinable()) {
         complete_thread.join();
@@ -845,6 +846,7 @@ void Context::Impl::ReplayMain() {
 }
 
 void Context::Impl::Dispatch(Command& command) {
+    RetireSparseBinds();
     struct Visitor {
         Impl& impl;
         void operator()(CmdCreatePool& c) const {

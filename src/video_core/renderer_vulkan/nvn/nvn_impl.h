@@ -1133,9 +1133,27 @@ struct Context::Impl {
     std::optional<bool> mkw_bc3_atlas_supported;
     bool MkwBc3AtlasSupported();
     bool mkw_coalesce_early_submit{};
-    // Sparse binds on the Vulkan queue must wait for older command buffers using the image.
-    VkSemaphore mkw_last_submit_semaphore{VK_NULL_HANDLE};
-    u64 mkw_last_submit_value{};
+    // Sparse binds on the physical Vulkan queue wait for older replay command buffers.
+    VkSemaphore last_replay_submit_semaphore{VK_NULL_HANDLE};
+    u64 last_replay_submit_value{};
+    struct SparseBindFlight {
+        u64 value{};
+        std::shared_ptr<const Storage> storage;
+        std::vector<u32> detached_pages;
+        std::chrono::steady_clock::time_point submitted{};
+        u32 image_binds{};
+    };
+    vk::Semaphore sparse_bind_timeline;
+    /// Updated under submit_mutex; also read by the replay thread.
+    u64 sparse_bind_submitted{};
+    std::atomic<u64> sparse_bind_completed{};
+    std::deque<SparseBindFlight> sparse_bind_flights;
+    VkResult SubmitSparseBind(VkBindSparseInfo info, std::shared_ptr<const Storage> storage,
+                              std::span<const u32> detached_pages, u32 image_binds, bool& queued);
+    /// For replay submissions or callers holding submit_mutex.
+    [[nodiscard]] std::pair<VkSemaphore, u64> SparseSubmitWait() const noexcept;
+    void RetireSparseBinds(bool drain = false);
+    void WaitSparseImageBinds(const Storage& storage);
     std::unordered_map<u64, std::shared_ptr<Pool>> pools;
     std::map<u64, std::shared_ptr<Pool>> pools_by_address;
     /// Bumped whenever a pool is created, destroyed or backed (the raw global table depends on

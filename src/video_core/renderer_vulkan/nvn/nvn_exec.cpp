@@ -920,7 +920,7 @@ private:
     /// A tile-backed sparse storage (nvn_sparse.h): binds device memory for the tiles the pool
     /// mapped since the last use, takes it back from the unmapped ones, and uploads the mapped
     /// tiles whose bytes changed. `will_overwrite`: binds only.
-    void SyncSparse(Storage& s, bool will_overwrite);
+    void SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight);
     /// Decodes ASTC on the GPU from imported guest memory or staged compressed bytes.
     /// Returns false when the CPU must decode it instead.
     bool UploadAstcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool, const u8* data, u64 size);
@@ -2341,6 +2341,7 @@ bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled)
     if (!impl.EnsureImage(s)) {
         return false;
     }
+    const bool used_in_flight = s.last_used_seq == flight.seq;
     s.last_used_seq = flight.seq;
     s.last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
     if (s.scale_owner != nullptr) {
@@ -2353,7 +2354,7 @@ bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled)
         MakeNativeCurrent(s);
     }
     if (s.sparse) {
-        SyncSparse(s, will_overwrite);
+        SyncSparse(s, will_overwrite, used_in_flight);
         return true;
     }
     if (!s.contents_valid) {
@@ -2491,6 +2492,9 @@ bool Recorder::UpgradeImageCaps(Storage& s, bool need_storage, bool need_unrestr
         const bool saved = std::exchange(track_writes, false);
         PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}});
         track_writes = saved;
+    }
+    if (s.sparse) {
+        impl.WaitSparseImageBinds(s);
     }
     auto old_image = std::make_shared<vk::Image>(std::move(s.image));
     auto old_views = std::make_shared<std::vector<vk::ImageView>>(
@@ -3081,7 +3085,7 @@ void Recorder::UploadStorage(Storage& s) {
     }
 }
 
-void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
+void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) {
     SparseBacking& sparse = *s.sparse;
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);
@@ -3091,7 +3095,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
     }
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
     SparseBacking::Uploads uploads;
-    if (!sparse.Prepare(impl, s, uploads)) {
+    // Keep the existing synchronous path if this flight already referenced the image.
+    auto retain = used_in_flight ? std::shared_ptr<Storage>{} : s.weak_from_this().lock();
+    if (!sparse.Prepare(impl, s, uploads, std::move(retain))) {
         return;
     }
     // Unmapped coarse levels have real memory on MKW. Initialize it once on residency,
@@ -3621,6 +3627,9 @@ bool Recorder::Restandin(Storage& s, AstcStandin standin, bool deferred) {
         return true;
     }
     if (s.image) {
+        if (s.sparse) {
+            impl.WaitSparseImageBinds(s);
+        }
         // Earlier submissions and this one may still read the old image through its views.
         auto old_image = std::make_shared<vk::Image>(std::move(s.image));
         auto old_views = std::make_shared<std::vector<vk::ImageView>>(
@@ -8362,8 +8371,13 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
     };
     std::vector<Info> infos(count);
     std::vector<VkSubmitInfo> submits(count);
+    const auto [sparse_wait, sparse_value] = impl.SparseSubmitWait();
     for (size_t k = 0; k < count; ++k) {
-        const Segment& segment = segments[first + k];
+        Segment& segment = segments[first + k];
+        if (sparse_wait != VK_NULL_HANDLE) {
+            segment.wait_semaphores.push_back(sparse_wait);
+            segment.wait_values.push_back(sparse_value);
+        }
         Info& info = infos[k];
         const bool last = first + k + 1 == segments.size();
         info.signals[0] = *queue.timeline;
@@ -8451,9 +8465,9 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
         flight.gpu_submitted_value =
             (std::max)(flight.gpu_submitted_value, segments.back().signal_value);
     }
-    if (impl.mario_kart_world && count != 0) {
-        impl.mkw_last_submit_semaphore = *queue.timeline;
-        impl.mkw_last_submit_value = segments.back().signal_value;
+    if (count != 0) {
+        impl.last_replay_submit_semaphore = *queue.timeline;
+        impl.last_replay_submit_value = segments.back().signal_value;
     }
     if (impl.options.on_queue_submit) {
         // Force maximum clocks (renderer_force_max_clock): the renderer's TurboMode keeps the GPU
@@ -8741,6 +8755,7 @@ void Context::Impl::FlushSubmitBatch() {
             all_cmds.reserve(entries.size());
             std::vector<VkSubmitInfo> submits;
             submits.reserve(entries.size());
+            const auto [sparse_wait, sparse_value] = SparseSubmitWait();
             u64 max_seq = 0;
             size_t first = 0;
             while (first < entries.size()) {
@@ -8762,6 +8777,11 @@ void Context::Impl::FlushSubmitBatch() {
                 }
                 SubmitBatch::Entry& head = entries[first];
                 const SubmitBatch::Entry& tail = entries[last];
+                if (sparse_wait != VK_NULL_HANDLE) {
+                    head.wait_semaphores.push_back(sparse_wait);
+                    head.wait_values.push_back(sparse_value);
+                    head.wait_stages.push_back(ALL_STAGES);
+                }
                 head.timeline = {
                     .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
                     .pNext = nullptr,
@@ -8814,10 +8834,8 @@ void Context::Impl::FlushSubmitBatch() {
                                                 std::memory_order_relaxed)) {
                 }
             }
-            if (mario_kart_world) {
-                mkw_last_submit_semaphore = entries.back().queue_timeline;
-                mkw_last_submit_value = entries.back().queue_signal_value;
-            }
+            last_replay_submit_semaphore = entries.back().queue_timeline;
+            last_replay_submit_value = entries.back().queue_signal_value;
             if (options.on_queue_submit) {
                 options.on_queue_submit();
             }
