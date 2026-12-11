@@ -4,6 +4,8 @@
 // Pool mirror page bookkeeping (nvn_pool_mirror.h) and the vertex coverage line (nvn_vtxcov.h).
 // The GPU paths are in compute_vulkan.cpp ("NVN pool mirror", "NVN vertex coverage").
 
+#include <bit>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -189,4 +191,83 @@ TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool
     mirror.pages.Invalidate(2 * PAGE, PAGE);
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
     CHECK(mirror.wanted_dirty);
+}
+
+TEST_CASE("NVN mirror prefetch selects only pending and unwatched owners",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    Vulkan::Nvn::MirrorPrefetchMask group;
+    Vulkan::Nvn::PoolMirror mirror;
+    group.Add(true);
+    group.Add(true);
+    group.Add(false);
+    mirror.prefetch_mask = &group;
+    mirror.prefetch_slot = 1;
+    mirror.pages = MirrorPages{16 * PAGE};
+    CHECK(group.Drain(true) == 0b111);
+    CHECK(group.Drain(true) == 0b100);
+
+    group.guest->fetch_or(0b001, std::memory_order_release);
+    CHECK(group.Drain(true) == 0b101);
+    group.guest->fetch_or(0b010, std::memory_order_release); // arrives after the drain snapshot
+    CHECK(group.Drain(true) == 0b110);
+    CHECK(group.Drain(true) == 0b100);
+
+    mirror.MarkWanted(16 * PAGE, PAGE, PAGE);
+    CHECK(group.Drain(true) == 0b110);
+    mirror.InvalidateWanted(); // an ordered GPU or replay write during a pass
+    CHECK(group.Drain(true) == 0b110);
+    CHECK(group.Drain(false) == 0b111); // no longer observing the current tracker
+    CHECK(group.Drain(true) == 0b100);
+}
+
+TEST_CASE("NVN mirror prefetch keeps registration order across removal and group boundaries",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    using Vulkan::Nvn::MirrorPrefetchMask;
+    MirrorPrefetchMask first;
+    MirrorPrefetchMask second;
+    for (size_t slot = 0; slot < MirrorPrefetchMask::Capacity; ++slot) {
+        first.Add(true);
+    }
+    second.Add(true);
+    CHECK(first.Drain(true) == ~u64{0});
+    CHECK(second.Drain(true) == 1);
+    first.Remove(15);
+    REQUIRE(first.next_slot == MirrorPrefetchMask::Capacity);
+    first.guest->fetch_or((u64{1} << 15) | (u64{1} << 63), std::memory_order_release);
+    first.MarkReplayWrite(3);
+    second.MarkReplayWrite(0);
+    std::vector<size_t> visited;
+    const auto visit = [&](MirrorPrefetchMask& group, size_t offset) {
+        for (u64 bits = group.Drain(true); bits != 0; bits &= bits - 1) {
+            visited.push_back(offset + std::countr_zero(bits));
+        }
+    };
+    visit(first, 0);
+    visit(second, MirrorPrefetchMask::Capacity);
+    CHECK(visited == std::vector<size_t>{3, 63, 64});
+    CHECK(first.Drain(true) == 0);
+    CHECK(second.Drain(true) == 0);
+}
+
+TEST_CASE("NVN mirror prefetch consumes writes published during repeated drains",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    Vulkan::Nvn::MirrorPrefetchMask group;
+    for (size_t slot = 0; slot < group.Capacity; ++slot) {
+        group.Add(true);
+    }
+    REQUIRE(group.Drain(true) == ~u64{0});
+    std::atomic<bool> finished{};
+    std::jthread guest([&] {
+        for (size_t slot = 0; slot < group.Capacity; ++slot) {
+            group.guest->fetch_or(u64{1} << slot, std::memory_order_release);
+        }
+        finished.store(true, std::memory_order_release);
+    });
+    u64 observed = 0;
+    while (!finished.load(std::memory_order_acquire)) {
+        observed |= group.Drain(true);
+    }
+    observed |= group.Drain(true);
+    CHECK(observed == ~u64{0});
+    CHECK(group.Drain(true) == 0);
 }

@@ -128,6 +128,9 @@ public:
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
         return memory.PageTracker().WriteEpoch(id);
     }
+    bool WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit) override {
+        return memory.PageTracker().WatchWriteMask(id, std::move(mask), bit);
+    }
     bool SupportsAccessTraps() const override {
         return true;
     }

@@ -40,6 +40,11 @@ For Ocarina of Time, `EDEN_NX2_OOT_AA=0` replaces the game's anti-aliasing pass 
 
 VSync controls synchronization with display refresh and can affect tearing and perceived smoothness. Frame pacing also depends on the game, GPU workload, and queues, so a high average FPS does not guarantee even frame times. Change one setting at a time, test the same scene, and compare frame-time consistency as well as FPS.
 
+Vulkan releases the free presentation frame queue while waiting for the selected frame's fence so
+the presenter can return other frames. NVN replay uses pending-write masks to skip unchanged
+pool mirrors during pass preparation. `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` restores per-owner
+checks for comparison.
+
 ## Performance overlay
 
 **View > Show Performance Overlay** (default hotkey `Ctrl+V`) draws the **EGL PERF** panel over the running game. It shows emulation speed, FPS and frame-time statistics, a frame-time graph, host CPU and GPU load, RAM and VRAM use, busy emulator threads, and a limiter verdict.

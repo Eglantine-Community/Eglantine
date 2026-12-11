@@ -1543,12 +1543,12 @@ struct Context::Impl {
     /// Pools with a VRAM mirror (MirrorInvalidateAll) and their bytes (budget).
     std::vector<Pool*> vram_mirrored;
     /// Subset of `vram_mirrored` whose `prefetch` flag is set (`PrefetchMirrors`).
-    struct PrefetchMirrorEntry {
-        Pool* pool{};
-        PoolMirror* mirror{};
-        const std::atomic<u64>* write_epoch{};
+    struct PrefetchMirrorGroup {
+        MirrorPrefetchMask pending;
+        std::array<Pool*, MirrorPrefetchMask::Capacity> pools{};
+        const VC::GuestMemory* tracker{};
     };
-    std::vector<PrefetchMirrorEntry> vram_prefetch_mirrors;
+    std::vector<std::unique_ptr<PrefetchMirrorGroup>> vram_prefetch_mirrors;
     std::atomic<u64> vram_mirror_bytes{0}; ///< read by DescribeState
     bool vram_mirror_no_tracker_logged{false};
     /// EDEN_NX2_NVN_WB_MONITOR: counters of every mirror created (never removed; DescribeState).
