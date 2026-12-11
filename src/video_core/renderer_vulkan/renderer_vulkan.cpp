@@ -213,6 +213,11 @@ try
                         "addresses or 64-bit shader integers, which the HLE needs)");
         } else {
             try {
+                if (Settings::CurrentProgramIsSwitch2()) {
+                    Settings::TranslateNx2ResolutionInfo(Settings::values.nx2_render_target.GetValue(),
+                                                         Settings::IsDockedMode(),
+                                                         Settings::values.resolution_info);
+                }
                 // Force maximum clocks: the replay submits to the queue itself, so it feeds
                 // TurboMode (the scheduler's submit hook never fires for its work).
                 nvn_context.emplace(
@@ -245,6 +250,7 @@ try
                 }
             } catch (const std::exception& exception) {
                 nvn_context.reset();
+                Settings::UpdateRescalingInfo();
                 LOG_ERROR(Render_Vulkan,
                           "[nvn] graphics path: emulated GPU (the Vulkan replay context failed: {})",
                           exception.what());

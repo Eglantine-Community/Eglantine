@@ -8089,7 +8089,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                      guest_crop.height, guest_crop.x, guest_crop.y, s.extent.width, s.extent.height,
                      crop_rect.width, crop_rect.height, crop_rect.x, crop_rect.y, picture_rect.width,
                      picture_rect.height, picture_rect.x, picture_rect.y, frame.width, frame.height,
-                     setting.up, 1u << setting.shift, static_cast<u32>(window_filter),
+                     setting.up, setting.Divisor(), static_cast<u32>(window_filter),
                      through_passes, aligned_area, static_cast<u32>(s.host.format),
                      static_cast<u32>(filter_format), static_cast<u32>(frame_format));
             RecordPictureReadback(readback, *frame.image, VK_IMAGE_LAYOUT_GENERAL,
