@@ -132,8 +132,8 @@ generated code walks it in post order:
 | immediate leaf | the value, as the form's immediate |
 | form | `(rec-dest want rwin o1 o2)` picks the result register, then the form is emitted with each operand in its encoding role (reg, r/m, vvvv, imm) |
 | memory form | the r/m is `[r9 + addr]`, the address register a child |
-| flags pair `(:cc producer consumer)` | the producer (CMP, TEST, BT) on the first two children, then SETcc and MOVZX r32, r/m8 into one of the registers the producer read (when it dies there), or CMOVcc into a copy of `dest` made after the producer (a move keeps the flags) |
-| carry pair `(:cf producer consumer)`, `(:cfout ...)`, `(:ofout ...)` | the producer (BT, CMP) on the first two children sets CF, then the consumer's destination is copied in (a move keeps the flags) and the consumer (ADC, SBB) runs; `:cfout` and `:ofout` are its carry out or overflow, SETB or SETO then MOVZX r32, r/m8 |
+| flags pair `(:cc producer consumer)` | the producer (CMP, TEST, BT) on the first two children, then SETcc and MOVZX r32, r/m8 into one of the registers the producer read (when it dies there), or CMOVcc into a copy of `dest` made before the producer, in a register neither reads |
+| carry pair `(:cf producer consumer)`, `(:cfout ...)`, `(:ofout ...)` | the producer (BT, CMP) on the first two children sets CF, the consumer's destination copied in before it, in a register neither reads, then the consumer (ADC, SBB) runs; `:cfout` and `:ofout` are its carry out or overflow, SETB or SETO then MOVZX r32, r/m8 |
 | one form's flag `(:cfout1 form)`, `(:ofout1 form)` | the form (ADD, SUB, CMP ...) on the children, its destination a scratch copy, then SETB or SETO and MOVZX r32, r/m8: the carry or the overflow as a value |
 | implicit result `(:out form result)`, division `(:div form result)` | a one-operand MUL or IMUL r/m64 (one operand in RAX, either way round), DIV or IDIV (RDX first set by CQO or a register less itself); the fixed registers' holders are pushed and popped around it unless their value dies there, and RDX or RAX moved out; the plan counts the registers it passes over |
 
@@ -141,8 +141,9 @@ The tiles in that table but the plain form and the memory form are one mechanism
 as the forms it runs and each form's constraints from its description (`x86-tile-steps`,
 `x86-constraints` in `src/isel/x86.lisp`: the registers its encoding does not name, read or written; its
 destination, tied or only written, 8 bits or wider; the flags), and `gen-steps` (`gen.lisp`) is the one
-allocator that places them: a tied destination copied in just before its form, a written-only one after a
-flags producer in a register that producer read, fixed registers kept around the form
+allocator that places them: a tied destination copied in just before its form (before the producer of the
+flags it reads, when that form writes only flags), a written-only one after such a producer in a register
+that producer read, fixed registers kept around the form
 (`rec-save-if`) unless what they hold dies there, an operand copied out of a register written before the
 form reads it, a result in a register the encoding does not name moved out of it.
 

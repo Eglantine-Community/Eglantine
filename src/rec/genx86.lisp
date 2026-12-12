@@ -61,7 +61,7 @@
     (let ((steps (op-steps op)) (fixed nil) (copies 0))
       (dolist (s steps)
         (let ((c (isel::x86-constraints (getf s :form))))
-          (setq fixed (union fixed (append (mapcar #'car (getf s :ins)) (getf c :outs) (mapcar #'car (getf s :setup)))))
+          (setq fixed (remove-duplicates (append fixed (mapcar #'car (getf s :ins)) (getf c :outs) (mapcar #'car (getf s :setup)))))
           (when (or (getf s :setup) (some (lambda (i) (not (assoc (car i) (getf s :swap)))) (getf s :ins)))
             (incf copies (count-if (lambda (b) (and (consp (cdr b)) (not (eq (car b) (getf c :dest))))) (getf s :bind))))))
       (and fixed (+ 1 (length fixed) copies))))

@@ -71,9 +71,10 @@
      fixed registers, an 8-bit result) on ARGS (its PARAMS' values, of OKINDS) -> the variable holding
      its result; WANT the preferred result register. The one allocator of such tiles, by each form's
      constraints (CONSTRAINTS of a form: isel's X86-CONSTRAINTS), whatever the form is:
-       - a tied destination is a copy of its input made just before the form (REC-DEST-AVOIDING), so
-         the result may be a register a step before read; a destination only written is, after the
-         form that set the flags it reads, one of the registers that form read (REC-CC-DEST), else
+       - a tied destination is a copy of its input made just before the form (REC-DEST-AVOIDING), or,
+         when the form reads flags a form of only flags sets just before it (CMOVcc, ADC after CMP or
+         BT), before that one, in a register neither reads; a destination only written is, after a
+         form of only flags, one of the registers that form read (REC-CC-DEST: SETcc after CMP), else
          chosen as REC-DEST chooses; a result in a register the encoding does not name (:from) is
          moved out of it after the form;
        - a fixed register the form writes is kept on the stack around it (REC-SAVE-IF) unless what
@@ -85,7 +86,7 @@
          has no byte form (IA-32's ESI and EDI).
      NEW-VAR makes a variable of a type, CALL the form emitting a form on its operands' values (in its
      operand order)"
-    (let* ((res (funcall new-var 'u8)) (mid nil) (prev nil)
+    (let* ((res (funcall new-var 'u8)) (mid nil) (prev nil) (early nil)
            (regs (loop for a in args for k in okinds when (and a (eq k :i64)) collect a))
            (mask (reduce #'logior
                          (loop for s in steps
@@ -104,34 +105,55 @@
                (reg-src-p (s)
                  (or (member s '(:mid :out))
                      (eq (nth (position (second s) params) okinds) :i64)))
+               (step-input (s)
+                 ;; the register its tied destination's input is in, nil when none
+                 (let* ((c (funcall constraints (getf s :form))) (dest (getf c :dest)))
+                   (and dest (getf c :tied)
+                        (let ((b (assoc dest (getf s :bind)))) (and b (consp (cdr b)) (src (cdr b)))))))
+               (step-reads (s)
+                 ;; the registers its form reads but its destination's input
+                 (let ((dest (getf (funcall constraints (getf s :form)) :dest)))
+                   (append (loop for o in (x86f-operands (getf s :form))
+                                 for b = (assoc (first o) (getf s :bind))
+                                 when (and b (not (eq (first o) dest)) (not (member (cdr b) '(:out :mid)))
+                                           (reg-src-p (cdr b)))
+                                   collect (src (cdr b)))
+                           (mapcar (lambda (i) (src (cdr i))) (getf s :ins)))))
                (pad (l n)
                  (when (> (length l) n) (error "a step reads more than ~D registers: ~S" n l))
                  (append l (make-list (- n (length l)) :initial-element 255))))
         (when (> (length regs) 4) (error "a tile of more than four register operands: ~S" params))
-        (dolist (s steps)
+        (loop for (s next) on steps
+          do
           (let* ((f (getf s :form)) (c (funcall constraints f)) (ops (x86f-operands f))
                  (bind (getf s :bind)) (to (getf s :to)) (from (getf s :from))
                  (ins (getf s :ins)) (setup (getf s :setup)) (swap (getf s :swap))
                  (w (if (eq to :out) want 255))
                  (dest (getf c :dest))
-                 (target (case to (:out res) (:mid (setq mid (funcall new-var 'u8))) (t nil)))
-                 (input (and dest (getf c :tied)
-                             (let ((b (assoc dest bind))) (and b (consp (cdr b)) (src (cdr b))))))
-                 ;; the registers the form reads but its destination's input
-                 (reads (append (loop for o in ops
-                                      for b = (assoc (first o) bind)
-                                      when (and b (not (eq (first o) dest)) (not (member (cdr b) '(:out :mid)))
-                                                (reg-src-p (cdr b)))
-                                        collect (src (cdr b)))
-                                (mapcar (lambda (i) (src (cdr i))) ins)))
+                 (pre (shiftf early nil))
+                 (target (cond (pre (when (eq to :mid) (setq mid pre)) pre)
+                               (t (case to (:out res) (:mid (setq mid (funcall new-var 'u8))) (t nil)))))
+                 (input (step-input s))
+                 (reads (step-reads s))
                  (fixed (sort (remove-duplicates (append (mapcar #'car ins) (getf c :outs) (mapcar #'car setup))) #'<))
                  (clobber (reduce #'logior (mapcar (lambda (x) (ash 1 x))
                                                    (append (loop for i in ins unless (assoc (car i) swap) collect (car i))
                                                            (mapcar #'car setup)))
                                   :initial-value 0))
                  (saved nil) (copies nil) (named nil))
+            ;; a form that writes only flags, read by the next one, whose tied destination is then copied in
+            ;; before this form (a register neither form reads but as that input)
+            (when (and (null target) next (getf c :flags-out))
+              (let ((ninput (step-input next))
+                    (nreads (append (step-reads next) reads)))
+                (when (and ninput (getf (funcall constraints (getf next :form)) :flags-in)
+                           (member (getf next :to) '(:out :mid)) (null (getf next :ins)) (null (getf next :setup))
+                           (<= (length nreads) 3))
+                  (setq early (if (eq (getf next :to) :out) res (funcall new-var 'u8)))
+                  (funcall emit `(setq ,early (rec-dest-avoiding ,(if (eq (getf next :to) :out) want 255) ,ninput
+                                                                 ,@(pad nreads 3) ,mask))))))
             ;; the destination, chosen before the form
-            (cond ((or (null target) from))
+            (cond ((or (null target) from pre))
                   (input (funcall emit `(setq ,target (rec-dest-avoiding ,w ,input ,@(pad reads 3) ,mask))))
                   ((and dest prev) (funcall emit `(setq ,target (rec-cc-dest ,w ,@(pad (subseq prev 0 (min 2 (length prev))) 2)))))
                   (dest (funcall emit `(setq ,target (rec-dest-avoiding ,w 255 ,@(pad reads 3) ,mask)))))
@@ -183,7 +205,7 @@
               (funcall emit `(rec-mov ,target ,from)))
             (loop for (d . v) in copies do (funcall emit `(unless (= ,d ,v) (rec-temp-free ,d ,target))))
             (loop for (x . sv) in saved do (funcall emit `(rec-restore-if ,x ,sv)))
-            (setq prev (append (and (eq to :mid) (list target)) (remove-if-not #'symbolp reads)))))
+            (setq prev (and (null target) (remove-if-not #'symbolp reads)))))
         (when mid (funcall emit `(rec-temp-free ,mid ,res)))
         (loop for a in args for k in okinds
               when (eq k :i64) do (funcall emit `(rec-temp-free ,a ,res)))
