@@ -10,9 +10,11 @@
 ;;;; the local code's pc, LEN its bytes, HASH their FNV-1a (64 bits). The host
 ;;;; addresses the host layer notes (src/rec/emit.lisp, rec-bytes-address: a
 ;;;; runtime entry, a link cell, a table of the run) hash as zeros, so the lines
-;;;; are the same in every run and on every machine with the same build CPU. A
-;;;; change in what an emitter writes changes the line of each block it is in:
-;;;; the golden files name the blocks a change of the host layer touches.
+;;;; are the same in every run and on every machine: the tests pin their x86
+;;;; selection to the x86-64-v3 level and the x86v3 cost model (XSPE_X86_BYTES,
+;;;; tests/CMakeLists.txt), not the building CPU's. A change in what an emitter
+;;;; writes changes the line of each block it is in: the golden files name the
+;;;; blocks a change of the host layer touches.
 ;;;; The program's own lines are not compared (lowcmp.cmake, ONLY): its own
 ;;;; test does that.
 

@@ -94,13 +94,17 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     set_tests_properties(rec_vu1_x86 PROPERTIES LABELS golden ${xspe_rec_props})
     xspe_ctil_opts(TESTS rec_vu1_x86 OPTS --workers ${xspe_rec_workers})
     # its blocks' bytes, hashed (bytes.lisp): the golden file names each block a change of the host layer touches
-    add_test(NAME rec_bytes_vu1
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
-            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
-            "-DINPUT=${rec_vu1_x86_lisp};${CMAKE_CURRENT_LIST_DIR}/bytes.lisp;${CMAKE_CURRENT_LIST_DIR}/vudiff.lisp"
-            -DNAME=rec_bytes_vu1 "-DONLY=^bytes " -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_bytes_vu1.out ${xspe_golden_args}
-            -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
-    set_tests_properties(rec_bytes_vu1 PROPERTIES LABELS golden ${xspe_rec_props})
+    # in the rec_bytes tests' pinned x86 selection (XSPE_X86_BYTES, tests/CMakeLists.txt)
+    if(XSPE_REC_BYTES)
+        xspe_x86_bytes(rec_bytes_lisp ${rec_vu1_x86_lisp})
+        add_test(NAME rec_bytes_vu1
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+                -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
+                "-DINPUT=${rec_bytes_lisp};${CMAKE_CURRENT_LIST_DIR}/bytes.lisp;${CMAKE_CURRENT_LIST_DIR}/vudiff.lisp"
+                -DNAME=rec_bytes_vu1 "-DONLY=^bytes " -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_bytes_vu1.out ${xspe_golden_args}
+                -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
+        set_tests_properties(rec_bytes_vu1 PROPERTIES LABELS golden ${xspe_rec_props})
+    endif()
 endif()
 # The PS1's R3000A recompiled onto x86-64 (src/rec/mips.lisp, ps1.lisp, mipsx86m.lisp) against its interpreter on
 # the PS1 machine itself (its files, src/sys/ps1), in a PS1 build on an x86-64 machine: random programs run by the
@@ -119,13 +123,17 @@ if(XSPE_MACHINE STREQUAL "ps1" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD6
             -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_r3000a_ps1.out ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
     set_tests_properties(rec_r3000a_ps1 PROPERTIES LABELS golden ${xspe_rec_props})
     xspe_ctil_opts(TESTS rec_r3000a_ps1 OPTS --workers ${xspe_rec_workers})
-    add_test(NAME rec_bytes_r3000a
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
-            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
-            "-DINPUT=${rec_r3k_lisp};${CMAKE_CURRENT_LIST_DIR}/bytes.lisp;${CMAKE_CURRENT_LIST_DIR}/r3kdiff.lisp"
-            -DNAME=rec_bytes_r3000a "-DONLY=^bytes " -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_bytes_r3000a.out ${xspe_golden_args}
-            -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
-    set_tests_properties(rec_bytes_r3000a PROPERTIES LABELS golden ${xspe_rec_props})
+    # in the rec_bytes tests' pinned x86 selection (XSPE_X86_BYTES, tests/CMakeLists.txt)
+    if(XSPE_REC_BYTES)
+        xspe_x86_bytes(rec_bytes_lisp ${rec_r3k_lisp})
+        add_test(NAME rec_bytes_r3000a
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+                -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
+                "-DINPUT=${rec_bytes_lisp};${CMAKE_CURRENT_LIST_DIR}/bytes.lisp;${CMAKE_CURRENT_LIST_DIR}/r3kdiff.lisp"
+                -DNAME=rec_bytes_r3000a "-DONLY=^bytes " -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_bytes_r3000a.out ${xspe_golden_args}
+                -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
+        set_tests_properties(rec_bytes_r3000a PROPERTIES LABELS golden ${xspe_rec_props})
+    endif()
 endif()
 # The Mega Drive's 68000 recompiled onto x86-64 (src/rec/m68kx86m.lisp, m68kx86.lisp, md.lisp) against its
 # interpreter on the Mega Drive machine itself (src/sys/md), in an MD build on an x86-64 host: random programs
@@ -179,13 +187,17 @@ if(XSPE_MACHINE STREQUAL "ps2" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD6
             -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_r5900_ps2.out ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
     set_tests_properties(rec_r5900_ps2 PROPERTIES LABELS golden ${xspe_rec_props})
     xspe_ctil_opts(TESTS rec_r5900_ps2 OPTS --workers ${xspe_rec_workers})
-    add_test(NAME rec_bytes_r5900
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
-            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
-            "-DINPUT=${rec_ee_lisp};${CMAKE_CURRENT_LIST_DIR}/bytes.lisp;${CMAKE_CURRENT_LIST_DIR}/eediff.lisp"
-            -DNAME=rec_bytes_r5900 "-DONLY=^bytes " -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_bytes_r5900.out ${xspe_golden_args}
-            -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
-    set_tests_properties(rec_bytes_r5900 PROPERTIES LABELS golden ${xspe_rec_props})
+    # in the rec_bytes tests' pinned x86 selection (XSPE_X86_BYTES, tests/CMakeLists.txt)
+    if(XSPE_REC_BYTES)
+        xspe_x86_bytes(rec_bytes_lisp ${rec_ee_lisp})
+        add_test(NAME rec_bytes_r5900
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+                -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
+                "-DINPUT=${rec_bytes_lisp};${CMAKE_CURRENT_LIST_DIR}/bytes.lisp;${CMAKE_CURRENT_LIST_DIR}/eediff.lisp"
+                -DNAME=rec_bytes_r5900 "-DONLY=^bytes " -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_bytes_r5900.out ${xspe_golden_args}
+                -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
+        set_tests_properties(rec_bytes_r5900 PROPERTIES LABELS golden ${xspe_rec_props})
+    endif()
 endif()
 
 # a field of a state register committed from a temporary another commit reads again works on a copy of it (the
@@ -418,10 +430,22 @@ if(XSPE_REC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
     endif()
     xspe_lower_run(rec_diff rec_diff ${rec_lisp_build} ${rec_t}/diff.lisp)
     # the bytes of rec_diff's blocks and of rec_spuvec's, hashed (bytes.lisp): the golden files name each block a
-    # change of the host layer touches
-    xspe_lower_run(rec_bytes_ppu rec_bytes_ppu NO_ECL ONLY "^bytes " ${rec_lisp_build} ${rec_t}/bytes.lisp ${rec_t}/diff.lisp)
-    xspe_lower_run(rec_bytes_spu rec_bytes_spu NO_ECL ONLY "^bytes " ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BUILD} ${rec_spu}
-        ${rec_t}/bytes.lisp ${rec_t}/spuvec.lisp)
+    # change of the host layer touches. In the rec_bytes tests' pinned x86 selection (XSPE_X86_BYTES,
+    # tests/CMakeLists.txt), so not with the kit's plans (searched in the build's) nor its mode: their own search,
+    # each with its fixture
+    if(XSPE_REC_BYTES)
+        set(rec_bytes_isel ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86_BYTES} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${XSPE_ISEL_PPCX86} ${XSPE_ISEL_SPUX86} ${XSPE_ISEL_RECPLANS})
+        xspe_lower_run(rec_bytes_ppu rec_bytes_ppu NO_ECL ONLY "^bytes " ${rec_bytes_isel} ${XSPE_REC} ${rec_t}/bytes.lisp
+            ${rec_t}/diff.lisp)
+        if(XSPE_ISEL_RECPLANS)
+            xspe_search_fixture(rec_bytes_ppu_search TESTS rec_bytes_ppu INPUT ${rec_bytes_isel})
+        else()
+            xspe_search_fixture(rec_bytes_ppu_search TESTS rec_bytes_ppu INPUT ${rec_bytes_isel} ${XSPE_REC})
+        endif()
+        xspe_lower_run(rec_bytes_spu rec_bytes_spu NO_ECL ONLY "^bytes " ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BYTES} ${rec_spu}
+            ${rec_t}/bytes.lisp ${rec_t}/spuvec.lisp)
+        xspe_search_fixture(rec_bytes_spu_search TESTS rec_bytes_spu INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BYTES} ${rec_spu})
+    endif()
     # four host threads run one program's blocks at once, translating them as they meet them
     xspe_lower_run(rec_threads rec_threads ${rec_lisp_build} ${rec_t}/threads.lisp ${rec_t}/threads.h ${rec_t}/threads.c)
     # 128-bit operands and a declared space in recompiled code: every SPU instruction isel covers on the
@@ -429,7 +453,7 @@ if(XSPE_REC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
     # test's own SPU glue: the build's PowerPC pair is not in it)
     xspe_lower_run(rec_spuvec rec_spuvec ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BUILD} ${rec_spu} ${rec_t}/spuvec.lisp)
     # its SPU plan search (spuglue.lisp's, in the build's selection)
-    xspe_search_fixture(rec_spuvec_search TESTS rec_spuvec rec_bytes_spu INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BUILD} ${rec_spu})
+    xspe_search_fixture(rec_spuvec_search TESTS rec_spuvec INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BUILD} ${rec_spu})
     # the same on the single-precision instructions alone, in an hle build (no FPSCR flags): fm, fa and fs
     # and fma on random states and on every pair of edge lanes, with squares and a result over an operand
     set(rec_spuf_search ${XSPE_CORE} ${CMAKE_CURRENT_LIST_DIR}/../isa/spu/hlebuild.lisp ${XSPE_SPU} ${XSPE_X86_BUILD}
@@ -518,7 +542,7 @@ if(XSPE_REC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
 
     # the SPU plan search these tests share (src/isel/recplans.lisp's, or src/rec/spux86.lisp's define-rec-guest
     # in a build without it; docs/isel.md, "The search cache")
-    set(rec_search_tests rec_diff rec_bytes_ppu rec_threads rec_lcode rec_lcode_threads rec_spudiff rec_spupagelinks rec_sputhreads)
+    set(rec_search_tests rec_diff rec_threads rec_lcode rec_lcode_threads rec_spudiff rec_spupagelinks rec_sputhreads)
     if(XSPE_ISEL_RECPLANS)
         xspe_search_fixture(rec_search TESTS rec_recplans ${rec_search_tests} INPUT ${rec_isel})
     else()
