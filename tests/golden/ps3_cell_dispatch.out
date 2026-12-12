@@ -1,0 +1,7 @@
+cell host: :ppu/:spu(256KiB)/:rsx(256MiB) verified, hybrid static=(1) dynamic=(2)
+W1 tiny-scalar (128B): domain=:PPU parity=EXACT insns sol=18 hw=17 dyn sol=356 hw=293 ns sol=123 hw=109 naive-spu=597 ratio=1.13x
+W2 simd-64k (64KiB): domain=:SPU parity=EXACT(16384 f32) dma-chunks=8 pipe(E/O)=52/52 dyn-insns sol=16472 hw=13911 ppu=24584 ns sol=9744 hw=9259 ppu=12771 ratio=1.05x speedup=1.31x
+W3 simd-2m-tiled (2MiB): untiled=:PPU tiled=6x:SPU(ping-pong) parity=EXACT(16384 f32 slice) dyn-slice sol=16541 hw=13972 ns sol=191101 hw=191106 ppu=2969640 ratio=1.00x speedup=15.54x
+W4 mixed-frame (PPU+SPU+RSX): parity=EXACT(ppu+spu+rsx+sem) passes=1 async=1 rsx-words sol=42 hw=40 ns sol=17968 hw=16276 naive=4135110 ratio=1.10x speedup=230.1x
+ps3_cell_dispatch: ok
+[exit 0]

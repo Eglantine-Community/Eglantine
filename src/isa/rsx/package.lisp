@@ -50,4 +50,4 @@
     #:rsx-method-cost-class #:rsx-method-cost #:rsx-state-change-plan #:rsx-op-plan
     #:rsx-vp-insn-cost #:rsx-fp-insn-cost #:rsx-transfer-time-ns #:rsx-work-cost-ns
     #:cell-topology-cost #:cell-transfer-entry #:cell-transfer-cost-ns #:cell-sync-cost-ns
-    #:cell-domain-work-cost-ns #:cell-best-domain))
+    #:cell-domain-work-cost-ns #:cell-best-domain #:cell-register-pass-host))

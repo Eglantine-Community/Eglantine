@@ -838,6 +838,9 @@ xspe_lower_test(gsplit ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/core/cputopo.lisp 
 # the zero-allocation Data-Oriented heterogeneous DAG evaluator (src/core/passplan.lisp), lowered to C99
 xspe_lower_test(passplan ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/lower/passplan.lisp)
+# the zero-allocation Data-Oriented Cell (:ppu/:spu/:rsx) runtime dispatcher (src/sys/ps3/cellplan.lisp), lowered to C99
+xspe_lower_test(cell_dispatch ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX}
+    ${PROJECT_SOURCE_DIR}/src/sys/ps3/cellplan.lisp ${CMAKE_CURRENT_SOURCE_DIR}/lower/cell_dispatch.lisp)
 # the zero-allocation Data-Oriented raw GPU state-shadow & fast-clear metadata state machine (src/core/gpustate.lisp), lowered to C99
 xspe_lower_test(gpustate ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/gpustate.lisp)
 # keywords as run-time values: compared, stored, specialised on (lower_keyword)

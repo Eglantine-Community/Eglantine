@@ -607,4 +607,117 @@
               (push (cons d info) ranked)
               (push (cons d info) refused))))
       (setq ranked (stable-sort (nreverse ranked) #'< :key (lambda (x) (getf (cdr x) :total-ns))))
-      (values (and ranked (caar ranked)) ranked (nreverse refused)))))
+      (values (and ranked (caar ranked)) ranked (nreverse refused))))
+
+  ;; ---- First-class heterogeneous :cell pass-host (src/core/passplan.lisp) ---------------------------
+  ;;
+  ;; Derives every execution-domain parameter, memory capacity (strict 256 KiB SPU Local Store),
+  ;; asymmetric MFC DMA / FlexIO transfer cost (including the ~16 MB/s PPU/SPU GDDR3 readback cliff),
+  ;; and surgical barrier cost directly from the registered CELL-PPU, CELL-SPU, and RSX-NV47 models.
+
+  (defun cell-register-pass-host (&optional (host :cell))
+    "Register (or refresh) the declarative heterogeneous :cell passplan host from CELL-PPU, CELL-SPU,
+     and RSX-NV47 cost models. All costs are expressed in nanoseconds."
+    (let* ((ppu-m (find-cost-model 'cell-ppu nil))
+           (spu-m (find-cost-model 'cell-spu nil))
+           (rsx-m (find-cost-model 'rsx-nv47))
+           (pp (and ppu-m (costm-props ppu-m)))
+           (sp (and spu-m (costm-props spu-m)))
+           (rp (costm-props rsx-m))
+           (rsx-mhz (getf rp :clock-mhz))
+           (ppu-launch (or (getf pp :dispatch-overhead-ns) 40))
+           (spu-launch (or (getf sp :dispatch-overhead-ns) 450))
+           (rsx-launch (getf rp :fifo-submit-ns))
+           (spu-ls-cap (or (getf sp :local-store-bytes) 262144))
+           (rsx-vram-cap (getf rp :gddr3-bytes))
+           (mfc-setup (or (getf sp :mfc-setup-ns) 35))
+           (mfc-wait (or (getf sp :mfc-tag-wait-ns) 25))
+           (mbox-ns (or (getf pp :spu-mbox-kick-ns) 120))
+           (xdr-eff-mbps (or (getf sp :xdr-effective-mbps) 22000))
+           (rsx-xdr-read-mbps (getf rp :xdr-read-mbps))
+           (rsx-dma-setup (getf rp :dma-setup-ns))
+           (rsx-fence-ns (getf rp :fence-sync-ns))
+           (rsx-wait-idle-ns (getf rp :wait-idle-ns))
+           (ppu-gddr3-read-mbps (or (getf pp :gddr3-read-mbps) (getf rp :ppu-gddr3-read-mbps)))
+           (ppu-gddr3-read-setup (or (getf pp :gddr3-read-setup-ns) 350))
+           (spu-gddr3-read-mbps (or (getf sp :gddr3-read-mbps) (getf rp :ppu-gddr3-read-mbps)))
+           (spu-gddr3-write-mbps (or (getf sp :gddr3-write-mbps) (getf rp :ppu-gddr3-write-mbps)))
+           (vtx-inv-ns (ceiling (* (cost-lat (cost-class-entry rsx-m :vtx-inv)) 1000) rsx-mhz))
+           (tex-inv-ns (ceiling (* (cost-lat (cost-class-entry rsx-m :tex-inv)) 1000) rsx-mhz))
+           (zcull-inv-ns (ceiling (* (cost-lat (cost-class-entry rsx-m :zcull-inv)) 1000) rsx-mhz))
+           (sem-rel-ns (ceiling (* (cost-lat (cost-class-entry rsx-m :sem-release)) 1000) rsx-mhz)))
+      (flet ((mbps->ns/kib (mbps) (ceiling 1024000 (max 1 mbps))))
+        (core::register-pass-host
+         host
+         (list :architecture :heterogeneous
+               :engines
+               (list
+                (list :ppu
+                      :ops '(:scalar :dispatch :copy :fill :clear :write-back :flip)
+                      :memory :xdr
+                      :local-capacity nil
+                      :pass-capable nil
+                      :launch-cost ppu-launch
+                      :base-cost 10
+                      :per-item-cost 16
+                      :op-item-cost '((:scalar . 4) (:dispatch . 16) (:copy . 4)
+                                      (:fill . 4) (:clear . 4) (:write-back . 2) (:flip . 0))
+                      :switch-cost 0
+                      :async-with '(:spu :rsx))
+                (list :spu
+                      :ops '(:dispatch :copy :fill)
+                      :memory :ls
+                      :local-capacity spu-ls-cap
+                      :pass-capable nil
+                      :launch-cost spu-launch
+                      :base-cost 4
+                      :per-item-cost 1
+                      :op-item-cost '((:dispatch . 1) (:copy . 1) (:fill . 1))
+                      :switch-cost 0
+                      :async-with '(:ppu :rsx))
+                (list :rsx
+                      :ops '(:draw :draw-indirect :clear :clear-masked :copy :fill
+                             :resolve :write-back :flip)
+                      :memory :gddr3
+                      :local-capacity rsx-vram-cap
+                      :pass-capable t
+                      :launch-cost rsx-launch
+                      :base-cost 4
+                      :per-item-cost 1
+                      :op-cost '((:clear . 4) (:copy . 3) (:fill . 3) (:draw . 4) (:flip . 2))
+                      :op-item-cost '((:draw . 1) (:draw-indirect . 1) (:clear . 1) (:clear-masked . 1)
+                                      (:copy . 1) (:fill . 1) (:resolve . 1) (:write-back . 1) (:flip . 0))
+                      :switch-cost 12
+                      :async-with '(:ppu :spu)))
+               :transfers
+               (list
+                ;; MFC DMA over EIB between XDR main RAM and SPU 256 KiB Local Store
+                (list :xdr :ls :launch (+ mfc-setup mfc-wait)
+                      :per-kib (mbps->ns/kib xdr-eff-mbps) :domains '(:host :copy))
+                (list :ls :xdr :launch (+ mfc-setup mfc-wait)
+                      :per-kib (mbps->ns/kib xdr-eff-mbps) :domains '(:host :copy))
+                ;; RSX FlexIO upload from XDR to GDDR3 (~20 GB/s)
+                (list :xdr :gddr3 :launch rsx-dma-setup
+                      :per-kib (mbps->ns/kib rsx-xdr-read-mbps) :domains '(:host :copy))
+                ;; SPU MFC DMA write-combining put to GDDR3 (~4 GB/s)
+                (list :ls :gddr3 :launch (+ 80 mfc-wait)
+                      :per-kib (mbps->ns/kib spu-gddr3-write-mbps) :domains '(:copy :vertex))
+                ;; Severe asymmetric PPU/SPU uncached GDDR3 readback penalty (~16 MB/s!)
+                (list :gddr3 :xdr :launch (+ ppu-gddr3-read-setup rsx-fence-ns)
+                      :per-kib (mbps->ns/kib ppu-gddr3-read-mbps) :domains '(:color :host))
+                (list :gddr3 :ls :launch (+ ppu-gddr3-read-setup rsx-fence-ns)
+                      :per-kib (mbps->ns/kib spu-gddr3-read-mbps) :domains '(:color :copy)))
+               :pass-cost '(:begin 32 :end 32 :load-ram 44 :store-ram 44 :load-clear 8
+                            :tile-read nil :pixel-interlock nil)
+               :barriers
+               (list
+                (list :cell-mfc-fence :cost mfc-wait        :domains '(:copy :shader))
+                (list :cell-ppu-sync  :cost 30              :domains '(:host))
+                (list :cell-spu-mbox  :cost mbox-ns         :domains '(:host :shader :copy))
+                (list :rsx-inv-vertex :cost vtx-inv-ns      :domains '(:vertex))
+                (list :rsx-inv-tex-l2 :cost tex-inv-ns      :domains '(:texture))
+                (list :rsx-inv-zcull  :cost zcull-inv-ns    :domains '(:depth))
+                (list :rsx-be-sem     :cost sem-rel-ns      :domains '(:color :depth :copy :host))
+                (list :cell-full-sync :cost rsx-wait-idle-ns :domains '(:all))))))))
+
+  (cell-register-pass-host))

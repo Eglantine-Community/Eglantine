@@ -485,9 +485,12 @@ Each target maps its own forms onto classes:
   Local Store residency & tiling, 16 KiB MFC DMA chunking/lists), and
   `rsx-nv47` (500 MHz NV47/G71, 8 VP / 24 FP / 8 ROP, 256 MiB GDDR3,
   asymmetric FlexIO XDR↔GDDR3 transfers, `define-pass-host :rsx`), composed
-  by `cell-topology-cost` and `cell-bus` contention without replacing the
-  build's `*cost-cpu*` or `*cost-gpu*` (tests `ppu_cost`, `spu_cost`,
-  `rsx_bidir`, `rsx_cost`).
+  by `cell-topology-cost`, `cell-register-pass-host` (first-class
+  heterogeneous `:cell` passplan host), and `cell-bus` contention without
+  replacing the build's `*cost-cpu*` or `*cost-gpu*`, lowered to executable
+  PPU/SPU/RSX machine code and a C99 runtime dispatcher by
+  `src/sys/ps3/cellplan.lisp` (tests `ppu_cost`, `spu_cost`,
+  `rsx_bidir`, `rsx_cost`, `ps3_cell_dispatch`, `lower_cell_dispatch`).
 
 ## Coverage (znver4, gp108; printed by the tests `x86_cost` and `spirv_cost`)
 

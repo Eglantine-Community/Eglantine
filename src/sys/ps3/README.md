@@ -7,6 +7,7 @@ hosts and machines").
 |---|---|
 | `machine.cmake` | the machine for `src/files.cmake` (`XSPE_MACHINE=ps3`): its guest ISAs (`ppc`, the Cell PPU as the PowerPC model `cell`; `spu`; `rsx`) and its areas, in load order |
 | `files.cmake`, `present.lisp` | the machine's glue to generic areas: the RSX's events (`rsx-event`) to the presenter (`src/present`) |
+| `cellplan.lisp` | declarative Cell (`:ppu` / 6× `:spu` / `:rsx`) multi-domain DAG planner, Local Store tiler, real PPU/SPU/RSX machine-code lowerer, and zero-allocation C99-lowerable runtime dispatcher (`SYS.PS3.CELLPLAN`; tests `ps3_cell_dispatch`, `lower_cell_dispatch`) |
 | `lv2/` | the HLE firmware: LV2 syscalls, the scheduler, the sce/cell libraries (`SYS.PS3.LV2`, [lv2/README.md](lv2/README.md)) |
 | `loader/` | SELF/NPDRM, the key tables, PARAM.SFO, the PPU ELF's parameters and imports, the disc's region table and decryption, boot (`SYS.PS3.LOADER`, [loader/README.md](loader/README.md)) |
 
