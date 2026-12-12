@@ -134,7 +134,7 @@ MAIN_SET = re.compile(r'^\s*set\(XSPE_MACHINE_MAIN\s([^)]*)\)', re.M)
 LIST_DIR = '${CMAKE_CURRENT_LIST_DIR}/'
 # a line that runs the binary: kit, kit.ps3.cell.hle (<prefix>.<console>.<model>.<mode>, cmake/kit.cmake) or DOS's
 # KIT.PS3, not the generated kit.c
-KIT_LINE = re.compile(r'(^|[\s/|])kit(\.(?!c\b)[a-z0-9]+)*\s', re.I)
+KIT_LINE = re.compile(r'(^|[\s/|])kit(\.(?!c\b)[a-z0-9_-]+)*\s', re.I)
 
 
 class Failures(list):
@@ -512,34 +512,88 @@ class Declared:
 
 
 def declarations(root):
-    """{'shared': Declared, '<machine>': Declared, ...} of src/run/machine.lisp and each src/sys/*/main.lisp"""
+    """{'shared': Declared, '<machine>': Declared, ...} of src/run/machine.lisp and each 1- or 2-level
+    src/sys/<machine>/main.lisp or src/sys/<family>/<board>/main.lisp"""
     out = {'shared': Declared(root / SHARED)}
-    for main in in_order((root / 'src/sys').glob('*/main.lisp')):
-        out[main.parent.name] = Declared(main)
+    sys_dir = root / 'src/sys'
+    if sys_dir.is_dir():
+        mains = list(sys_dir.glob('*/main.lisp')) + list(sys_dir.glob('*/*/main.lisp'))
+        for main in in_order(mains):
+            rel = main.parent.relative_to(sys_dir).as_posix()
+            out[rel] = Declared(main)
     return out
 
 
 def machines(root, decl, failures):
-    """{machine: the folder of the main.lisp it runs}: each folder of src/sys with a main.lisp runs its own, and a
-    machine.cmake whose XSPE_MACHINE_MAIN names a main.lisp says whose"""
+    """{machine: the folder of the main.lisp it runs}: each 1- or 2-level folder of src/sys with a main.lisp runs
+    its own, and a machine.cmake whose XSPE_MACHINE_MAIN names a main.lisp says whose"""
     out = {name: name for name in decl if name != 'shared'}
     sys_dir = (root / 'src/sys').resolve()
-    for cmake in in_order((root / 'src/sys').glob('*/machine.cmake')):
+    if not sys_dir.is_dir():
+        return out
+    cmakes = list(sys_dir.glob('*/machine.cmake')) + list(sys_dir.glob('*/*/machine.cmake'))
+    for cmake in in_order(cmakes):
+        mrel = cmake.parent.relative_to(sys_dir).as_posix()
         text = cmake.read_text(encoding='utf-8')
         for m in MAIN_SET.finditer(text):
             for word in m.group(1).split():
                 if not (word.startswith(LIST_DIR) and word.endswith('/main.lisp')):
                     continue
                 main = (cmake.parent / word[len(LIST_DIR):]).resolve()
-                if main.parent.parent != sys_dir or main.parent.name not in decl:
+                try:
+                    owner_rel = main.parent.relative_to(sys_dir).as_posix()
+                except ValueError:
+                    owner_rel = None
+                if owner_rel is None or owner_rel not in decl:
                     failures.add(
                         cmake.relative_to(root).as_posix(),
                         text.count('\n', 0, m.start()) + 1,
                         f'XSPE_MACHINE_MAIN names {word}, and there is no such main.lisp under src/sys',
                     )
                     continue
-                out[cmake.parent.name] = main.parent.name
+                out[mrel] = owner_rel
     return out
+
+
+def resolve_machine_arg(root, runs, spec):
+    """Resolve --machine SPEC (1-level, 2-level <family>/<board>, or unique short alias <board>) to (mrel, id)."""
+    if spec in runs:
+        mrel = spec
+    elif '/' not in spec:
+        matches = sorted(k for k in runs if '/' in k and k.split('/', 1)[1] == spec)
+        if len(matches) == 1:
+            mrel = matches[0]
+        elif len(matches) > 1:
+            raise ValueError(
+                f'--machine {spec} is ambiguous: multiple families define {spec!r} ({", ".join(matches)}); '
+                'specify <family>/<board>'
+            )
+        else:
+            raise ValueError(
+                f'--machine {spec}: no src/sys/{spec}/main.lisp (nor src/sys/*/{spec}/main.lisp), '
+                'and no main.lisp its machine.cmake names (XSPE_MACHINE_MAIN)'
+            )
+    else:
+        raise ValueError(
+            f'--machine {spec}: no src/sys/{spec}/main.lisp, and no main.lisp its '
+            'machine.cmake names (XSPE_MACHINE_MAIN)'
+        )
+    if '/' not in mrel:
+        return mrel, mrel
+    family, board = mrel.split('/', 1)
+    sys_dir = root / 'src/sys'
+    same_board = set()
+    if sys_dir.is_dir():
+        for pat in ('*/machine.cmake', '*/*/machine.cmake'):
+            for p in sys_dir.glob(pat):
+                rel = p.parent.relative_to(sys_dir).as_posix()
+                if rel.split('/')[-1] == board:
+                    same_board.add(rel)
+    for k in runs:
+        if k.split('/')[-1] == board:
+            same_board.add(k)
+    machine_id = f'{family}_{board}' if len(same_board) > 1 else board
+    return mrel, machine_id
 
 
 def declared_file(name):
@@ -910,15 +964,14 @@ def main():
         runs = machines(root, decl, failures)
         pages = check_pages(root, decl, runs, failures)
         if args.kit:
-            if args.machine not in runs:
-                ap.error(
-                    f'--machine {args.machine}: no src/sys/{args.machine}/main.lisp, and no main.lisp its '
-                    'machine.cmake names (XSPE_MACHINE_MAIN)'
-                )
+            try:
+                mrel, machine_id = resolve_machine_arg(root, runs, args.machine)
+            except ValueError as e:
+                ap.error(str(e))
             kit_failures = Failures()
-            owner = runs[args.machine]
+            owner = runs[mrel]
             optin = frozenset() if decl[owner].has_acpi else decl['shared'].optin
-            check_kit(root, args.kit, args.machine, owner, pages, decl['shared'].refused, kit_failures, optin)
+            check_kit(root, args.kit, machine_id, owner, pages, decl['shared'].refused, kit_failures, optin)
             failures = kit_failures  # the checkout's own failures are docs_check's
         else:
             check_settings_read(root, decl, failures)

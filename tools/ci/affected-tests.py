@@ -611,6 +611,28 @@ class Range:
         return subprocess.run(['git', '-C', self.src, 'cat-file', '-e', '%s:%s' % (rev, path)],
                               capture_output=True).returncode == 0
 
+    def has_machine(self, rev, machine):
+        """True if MACHINE exists at REV as src/sys/<machine>/machine.cmake (1- or 2-level) or as a unique
+        2-level short alias src/sys/*/<machine>/machine.cmake."""
+        if not machine:
+            return False
+        if self.has(rev, 'src/sys/%s/machine.cmake' % machine):
+            return True
+        if '/' not in machine:
+            r = subprocess.run(
+                ['git', '-C', self.src, 'ls-tree', '-r', '--name-only', rev, '--', 'src/sys'],
+                capture_output=True, text=True,
+            )
+            if r.returncode == 0:
+                suffix = '/%s/machine.cmake' % machine
+                matches = [
+                    p for p in r.stdout.splitlines()
+                    if p.startswith('src/sys/') and p.endswith(suffix) and p.count('/') == 3
+                ]
+                if len(matches) == 1:
+                    return True
+        return False
+
 
 # --- the base tree
 
@@ -825,7 +847,7 @@ def answer(a):
                                                          ' (the merge base is %s: what main changed between them '
                                                          'counts too)' % rng.base[:12])
             left = []
-        elif machine and not rng.has(rng.base, 'src/sys/%s/machine.cmake' % machine):
+        elif machine and not rng.has_machine(rng.base, machine):
             base, left = None, []
             base_note = ('not configured: XSPE_MACHINE=%s has no src/sys/%s/machine.cmake at the merge base %s '
                          '(every test is new)' % (machine, machine, rng.base[:12]))

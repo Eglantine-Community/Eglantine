@@ -4,6 +4,7 @@
 ## Index
 
 * [Machines with code](#machines-with-code)
+* [Directory layout and OS layers](#directory-layout-and-os-layers)
 * [Skeletons](#skeletons)
 * [The names](#the-names)
 * [Shared work across the skeletons](#shared-work-across-the-skeletons)
@@ -84,6 +85,25 @@ checks that it does). Replace both when the machine's first area is written.
 | CDC Cyber 200 model 205 (64-bit STAR-100 lineage scalar and memory-to-memory vector processor, 256 registers, bit-addressed 64-bit word memory with 4 KiB page tables, control-vector masking, gather/scatter/compress, station processor channel MMIO and monitor `EXJ`) | `cy205` | `src/sys/cy205` |
 | Generic Q35 machine (x86-64, SeaBIOS and OVMF boot to the UEFI shell) | `q35` | `src/sys/q35` |
 | C bitcode (`src/isa/cbc` runner for `tools/xcc` programs) | `cbc` | `src/sys/cbc` |
+
+## Directory layout and OS layers
+
+`cmake/machine.cmake` discovers machines in both the flat 1-level layout and the 2-level family layout, so hardware
+families can be grouped incrementally without moving unrelated boards:
+
+- **1-level board:** `src/sys/<board>/machine.cmake` (selected with `-DXSPE_MACHINE=<board>`).
+- **2-level family board:** `src/sys/<family>/<board>/machine.cmake` (for example `src/sys/mac/quadra800/`,
+  `src/sys/cdc/cdc6600/`, `src/sys/arcade/midway8080/`, `src/sys/home/msx1/`). Select explicitly with
+  `-DXSPE_MACHINE=<family>/<board>`, or by unique short alias `-DXSPE_MACHINE=<board>`. If two families share a
+  `<board>` name, the short alias is refused with the list of `<family>/<board>` choices and each colliding board must
+  opt in with `set(XSPE_MACHINE_QUALIFIED ON)` (`tools/ci/check-sys.py`).
+- **Derived CMake variables:** `xspe_resolve_machine` exposes `XSPE_MACHINE_PATH` (relative to `src/sys`),
+  `XSPE_MACHINE_DIR`, `XSPE_MACHINE_CMAKE`, `XSPE_MACHINE_FAMILY`, `XSPE_MACHINE_BOARD`, `XSPE_MACHINE_ALIAS`, and a
+  flat C/Lisp/binary-safe `XSPE_MACHINE_ID` (`<board>` when unique across `src/sys`, or `<family>_<board>` when a board
+  name is shared).
+- **ISA-parametric OS/HLE layers:** OS personalities live in `src/os/<os>/` (see
+  [src/os/README.md](../src/os/README.md)), exposed via `XSPE_OS_DIR`, `xspe_os_dir(<out> <os>)`, and
+  `XSPE_MACHINE_OS` so physical hardware boards in `src/sys/` compose with OS layers declaratively.
 
 ## Skeletons
 

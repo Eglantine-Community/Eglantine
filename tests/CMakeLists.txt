@@ -1492,6 +1492,9 @@ if(Python3_Interpreter_FOUND)
     # the sys/ boundary guard (tools/ci/check-sys.py): keeps GPU/CPU host backend specifics out of src/sys/
     add_test(NAME sys_check COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/check-sys.py)
     add_test(NAME ci_check_sys COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-sys.py)
+    # 1-level + 2-level src/sys/ discovery, short aliases, and src/os/ layout tests
+    add_test(NAME ci_sys_layout COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-sys-layout.py
+        ${CMAKE_COMMAND})
     # no read of an environment variable in xspe's own code but the platform's (tools/ci/check-getenv.py, CLAUDE.md
     # "No getenv"): the tree against the reads still to remove (tools/ci/getenv-left.txt), and the check on small trees
     add_test(NAME getenv_ban COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/check-getenv.py ${PROJECT_SOURCE_DIR})

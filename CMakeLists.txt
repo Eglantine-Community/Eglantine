@@ -103,7 +103,10 @@ set(XSPE_CC_ARG "-DCC=${xspe_cc_escaped}")
 # ctil (Clisp TranspILer): the build-time transpiler (Common Lisp machine description -> C99)
 add_subdirectory(tools/ctil)
 # default machine before the per-machine cmake scripts that inspect XSPE_MACHINE
-set(XSPE_MACHINE ps3 CACHE STRING "the machine: src/sys/<machine>")
+set(XSPE_MACHINE ps3 CACHE STRING "the machine: src/sys/<machine> or src/sys/<family>/<board>")
+set(XSPE_OS_DIR ${PROJECT_SOURCE_DIR}/src/os)
+include(cmake/machine.cmake)
+xspe_resolve_machine(${PROJECT_SOURCE_DIR}/src/sys "${XSPE_MACHINE}")
 # the PS1 BIOS's Kanji font, fetched (cmake/cpmfile.cmake): <build>/gen/ps1font.lisp
 include(cmake/ps1.cmake)
 # Horizon's tables, made from ScarletNX and committed (remade only with XSPE_REGEN), before the binary that loads them;

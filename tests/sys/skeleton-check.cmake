@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # skeleton-check.cmake -DSYS=<src/sys>: runs each skeleton's machine.cmake in script mode and
 # asks that it fails, naming the machine and its README (tests/sys/skeleton.cmake).
-file(GLOB mcs ${SYS}/*/machine.cmake)
+file(GLOB mcs ${SYS}/*/machine.cmake ${SYS}/*/*/machine.cmake)
+list(SORT mcs)
 list(LENGTH mcs total)
 if(total EQUAL 0)
     message(FATAL_ERROR "no machine.cmake found under ${SYS}")
@@ -13,7 +14,7 @@ foreach(mc ${mcs})
         continue()
     endif()
     get_filename_component(dir ${mc} DIRECTORY)
-    get_filename_component(name ${dir} NAME)
+    file(RELATIVE_PATH name "${SYS}" "${dir}")
     if(NOT EXISTS ${dir}/README.md)
         message(FATAL_ERROR "src/sys/${name}: a skeleton with no README.md")
     endif()

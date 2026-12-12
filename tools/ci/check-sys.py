@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Check the sys/ architecture boundary: keep GPU/CPU host backend specifics out of src/sys/.
+"""Check the sys/ and os/ architecture boundary and layout.
 
-Rules enforced across src/sys/:
+Rules enforced across src/sys/ and src/os/:
   1. No new host-backend-named .lisp files outside LEGACY_BACKEND_FILES.
   2. No new CMake conditionals (if/elseif) testing XSPE_GPU or XSPE_HOST outside
      LEGACY_CMAKE_BRANCHES (declarative XSPE_MACHINE_GPUS, comments, and generic
@@ -11,12 +11,17 @@ Rules enforced across src/sys/:
      packages (isa.vk, isa.spirv, isa.dx12, isa.dxil, isa.mtl, isa.air, isa.i915,
      isa.amdgpu, isa.adreno, isa.cuda, isa.voodoo, hostisa.d3dkmt*, hostisa.gpu)
      outside LEGACY_BACKEND_FILES and LEGACY_HOST_API_FILES.
-  4. No new hand-rolled *frame-done* frame loops in src/sys/*/loop.lisp outside
+  4. No new hand-rolled *frame-done* frame loops in src/sys/**/loop.lisp outside
      LEGACY_FRAME_LOOP_FILES; use lib:run-until-frame-end (src/lib/sched.lisp)
      and declarative hooks (define-hook, src/core/hook.lisp).
   5. Monotonic shrinking: every entry in the legacy allowlists must still exist
      and still trigger the rule that exempted it; stale entries fail with a
      removal prompt.
+  6. Directory layout: machines live at 1-level src/sys/<board>/machine.cmake or
+     2-level src/sys/<family>/<board>/machine.cmake (family container dirs are
+     valid); 3+ level machine nesting, empty skeleton dirs, and unqualified
+     duplicate short board names are rejected; src/os/ and each src/os/<os>/
+     must carry a non-empty README.md and never contain machine.cmake.
 """
 import argparse
 import bisect
@@ -74,6 +79,10 @@ HOST_API_RE = re.compile(
 
 CMAKE_IF_START_RE = re.compile(r'(?<![A-Za-z0-9_])(?:if|elseif)\s*\(', re.IGNORECASE)
 CMAKE_GPU_HOST_RE = re.compile(r'\b(?:XSPE_GPU|XSPE_HOST)\b')
+MACHINE_QUALIFIED_RE = re.compile(
+    r'(?<![A-Za-z0-9_])set\s*\(\s*XSPE_MACHINE_QUALIFIED\s+(?:ON|TRUE|1)\s*\)',
+    re.IGNORECASE,
+)
 
 FRAME_DONE_RE = re.compile(r'(?<![A-Za-z0-9_.*+-])\*frame-done\*(?![A-Za-z0-9_.*+-])', re.IGNORECASE)
 LISP_LOOP_RE = re.compile(r'\(\s*loop(?:\s|$|\()', re.IGNORECASE)
@@ -280,6 +289,207 @@ def find_cmake_gpu_host_branches(text):
     return hits
 
 
+def discover_machines(root):
+    """Return sorted relative machine paths ('board' or 'family/board') under src/sys/."""
+    sys_dir = root / 'src' / 'sys'
+    if not sys_dir.is_dir():
+        return []
+    found = []
+    for pat in ('*/machine.cmake', '*/*/machine.cmake'):
+        for p in sys_dir.glob(pat):
+            found.append(p.parent.relative_to(sys_dir).as_posix())
+    return sorted(found)
+
+
+def _dir_has_code(path):
+    if (path / 'machine.cmake').is_file() or (path / 'files.cmake').is_file():
+        return True
+    return any(path.rglob('*.lisp'))
+
+
+def _is_qualified_machine(cmake_path):
+    text = strip_cmake_comments(cmake_path.read_text(encoding='utf-8', errors='replace'))
+    return bool(MACHINE_QUALIFIED_RE.search(text))
+
+
+def _check_layout(root, failures):
+    sys_dir = root / 'src' / 'sys'
+    l1_machines = set()
+    l2_machines = {}
+    family_dirs = set()
+    board_owners = {}
+
+    for mc in in_order(sys_dir.rglob('machine.cmake')):
+        rel_parts = mc.parent.relative_to(sys_dir).parts
+        rel_file = mc.relative_to(root).as_posix()
+        if len(rel_parts) == 0:
+            failures.add(
+                rel_file,
+                0,
+                'machine.cmake directly in src/sys/; place in src/sys/<machine>/ or '
+                'src/sys/<family>/<board>/',
+            )
+        elif len(rel_parts) == 1:
+            board = rel_parts[0]
+            l1_machines.add(board)
+            board_owners.setdefault(board, []).append(board)
+        elif len(rel_parts) == 2:
+            family, board = rel_parts
+            mrel = f'{family}/{board}'
+            l2_machines[mrel] = mc
+            family_dirs.add(family)
+            board_owners.setdefault(board, []).append(mrel)
+        else:
+            failures.add(
+                rel_file,
+                0,
+                'machine.cmake nested 3+ levels under src/sys/; use src/sys/<machine>/ '
+                'or src/sys/<family>/<board>/',
+            )
+
+    for family in sorted(family_dirs & l1_machines):
+        for mrel in sorted(l2_machines):
+            if mrel.startswith(f'{family}/'):
+                failures.add(
+                    f'src/sys/{mrel}/machine.cmake',
+                    0,
+                    f'machine.cmake nested inside 1-level machine src/sys/{family}/',
+                )
+
+    for board, owners in sorted(board_owners.items()):
+        if len(owners) <= 1:
+            continue
+        unqualified = [o for o in owners if not _is_qualified_machine(sys_dir / o / 'machine.cmake')]
+        if not unqualified:
+            continue
+        report = unqualified if len(unqualified) < len(owners) else owners[1:]
+        for owner in report:
+            others = ', '.join(f'src/sys/{o}' for o in owners if o != owner)
+            failures.add(
+                f'src/sys/{owner}/machine.cmake',
+                0,
+                f'duplicate short board name {board!r} (also in {others}); rename board or '
+                'declare set(XSPE_MACHINE_QUALIFIED ON) in each to require <family>/<board>',
+            )
+
+    for d in in_order(p for p in sys_dir.iterdir() if p.is_dir()):
+        if d.name in l1_machines:
+            continue
+        if d.name in family_dirs:
+            for sub in in_order(p for p in d.iterdir() if p.is_dir()):
+                sub_rel = f'{d.name}/{sub.name}'
+                if sub_rel in l2_machines or _dir_has_code(sub):
+                    continue
+                failures.add(
+                    f'src/sys/{sub_rel}',
+                    0,
+                    f'empty or skeleton directory under family src/sys/{d.name}/ '
+                    '(no machine.cmake, files.cmake, or .lisp files)',
+                )
+            continue
+        if not _dir_has_code(d):
+            failures.add(
+                f'src/sys/{d.name}',
+                0,
+                'empty or skeleton directory under src/sys/ (no machine.cmake, '
+                'files.cmake, or 2-level machines)',
+            )
+
+
+def _check_area_boundary(
+    root,
+    area_dir,
+    area_label,
+    failures,
+    *,
+    legacy_backend_files,
+    legacy_host_api_files,
+    legacy_cmake_branches,
+    legacy_frame_loop_files,
+    check_frame_loop,
+):
+    for path in in_order(area_dir.rglob('*.lisp')):
+        rel = path.relative_to(root).as_posix()
+        if is_backend_lisp_stem(path.stem) and rel not in legacy_backend_files:
+            failures.add(
+                rel,
+                0,
+                f'host-backend-named .lisp file under {area_label}/; place host lowering in '
+                'src/isel/ or src/present/',
+            )
+        text = None
+        if rel not in legacy_backend_files and rel not in legacy_host_api_files:
+            text = path.read_text(encoding='utf-8', errors='replace')
+            hits = find_lisp_host_api_refs(text)
+            if hits:
+                line, pkg = hits[0]
+                failures.add(
+                    rel,
+                    line,
+                    f'references host API package {pkg} inside {area_label}/; keep host '
+                    f'backend specifics out of {area_dir.name}/',
+                )
+        if check_frame_loop and path.name == 'loop.lisp' and rel not in legacy_frame_loop_files:
+            if text is None:
+                text = path.read_text(encoding='utf-8', errors='replace')
+            loop_line = find_handrolled_frame_loop(text)
+            if loop_line:
+                failures.add(
+                    rel,
+                    loop_line,
+                    'hand-rolls a *frame-done* loop in src/sys/; use lib:run-until-frame-end '
+                    '(src/lib/sched.lisp)',
+                )
+
+    for path in in_order(area_dir.rglob('*.cmake')):
+        rel = path.relative_to(root).as_posix()
+        if rel not in legacy_cmake_branches:
+            text = path.read_text(encoding='utf-8', errors='replace')
+            hits = find_cmake_gpu_host_branches(text)
+            if hits:
+                line, var = hits[0]
+                failures.add(
+                    rel,
+                    line,
+                    f'branches on {var} inside {area_label}/; declare capabilities instead '
+                    'of host backend conditionals',
+                )
+
+
+def _check_os_dir(root, failures):
+    os_dir = root / 'src' / 'os'
+    if not os_dir.is_dir():
+        return
+    top_readme = os_dir / 'README.md'
+    if not top_readme.is_file() or not top_readme.read_text(encoding='utf-8', errors='replace').strip():
+        failures.add('src/os/README.md', 0, 'missing or empty README.md documenting the src/os/ OS/HLE contract')
+    for mc in in_order(os_dir.rglob('machine.cmake')):
+        failures.add(
+            mc.relative_to(root).as_posix(),
+            0,
+            'machine.cmake is not allowed under src/os/; hardware boards belong in src/sys/',
+        )
+    for d in in_order(p for p in os_dir.iterdir() if p.is_dir()):
+        readme = d / 'README.md'
+        if not readme.is_file() or not readme.read_text(encoding='utf-8', errors='replace').strip():
+            failures.add(
+                f'src/os/{d.name}/README.md',
+                0,
+                f'missing or empty README.md for OS/HLE layer src/os/{d.name}/',
+            )
+    _check_area_boundary(
+        root,
+        os_dir,
+        'src/os',
+        failures,
+        legacy_backend_files=frozenset(),
+        legacy_host_api_files=frozenset(),
+        legacy_cmake_branches=frozenset(),
+        legacy_frame_loop_files=frozenset(),
+        check_frame_loop=False,
+    )
+
+
 def check(
     root,
     *,
@@ -295,52 +505,19 @@ def check(
         failures.add('src/sys', 0, 'directory does not exist')
         return failures
 
-    for path in in_order(sys_dir.rglob('*.lisp')):
-        rel = path.relative_to(root).as_posix()
-        if is_backend_lisp_stem(path.stem) and rel not in legacy_backend_files:
-            failures.add(
-                rel,
-                0,
-                'host-backend-named .lisp file under src/sys/; place host lowering in src/isel/ '
-                'or src/present/',
-            )
-        text = None
-        if rel not in legacy_backend_files and rel not in legacy_host_api_files:
-            text = path.read_text(encoding='utf-8', errors='replace')
-            hits = find_lisp_host_api_refs(text)
-            if hits:
-                line, pkg = hits[0]
-                failures.add(
-                    rel,
-                    line,
-                    f'references host API package {pkg} inside src/sys/; keep host backend '
-                    'specifics out of sys/',
-                )
-        if path.name == 'loop.lisp' and rel not in legacy_frame_loop_files:
-            if text is None:
-                text = path.read_text(encoding='utf-8', errors='replace')
-            loop_line = find_handrolled_frame_loop(text)
-            if loop_line:
-                failures.add(
-                    rel,
-                    loop_line,
-                    'hand-rolls a *frame-done* loop in src/sys/; use lib:run-until-frame-end '
-                    '(src/lib/sched.lisp)',
-                )
-
-    for path in in_order(sys_dir.rglob('*.cmake')):
-        rel = path.relative_to(root).as_posix()
-        if rel not in legacy_cmake_branches:
-            text = path.read_text(encoding='utf-8', errors='replace')
-            hits = find_cmake_gpu_host_branches(text)
-            if hits:
-                line, var = hits[0]
-                failures.add(
-                    rel,
-                    line,
-                    f'branches on {var} inside src/sys/; declare capabilities instead of '
-                    'host backend conditionals',
-                )
+    _check_layout(root, failures)
+    _check_area_boundary(
+        root,
+        sys_dir,
+        'src/sys',
+        failures,
+        legacy_backend_files=legacy_backend_files,
+        legacy_host_api_files=legacy_host_api_files,
+        legacy_cmake_branches=legacy_cmake_branches,
+        legacy_frame_loop_files=legacy_frame_loop_files,
+        check_frame_loop=True,
+    )
+    _check_os_dir(root, failures)
 
     if check_stale:
         for rel in sorted(legacy_backend_files):

@@ -32,8 +32,12 @@ function(xspe_screen_defs var)
     if(XSPE_MACHINE_SCREENS GREATER 1)
         list(LENGTH XSPE_MACHINE_SCREEN_RECTS n)
         if(NOT n EQUAL XSPE_MACHINE_SCREENS)
+            set(_xspe_mpath "${XSPE_MACHINE_PATH}")
+            if(NOT _xspe_mpath)
+                set(_xspe_mpath "${XSPE_MACHINE}")
+            endif()
             message(FATAL_ERROR "XSPE_MACHINE_SCREENS=${XSPE_MACHINE_SCREENS} and XSPE_MACHINE_SCREEN_RECTS="
-                "\"${XSPE_MACHINE_SCREEN_RECTS}\" (${n} rectangles): src/sys/${XSPE_MACHINE}/machine.cmake gives one "
+                "\"${XSPE_MACHINE_SCREEN_RECTS}\" (${n} rectangles): src/sys/${_xspe_mpath}/machine.cmake gives one "
                 "x,y,w,h a screen")
         endif()
         set(rects)

@@ -24,10 +24,10 @@ if(NOT xspe_kit_model AND XSPE_GUESTS)
     endif()
 endif()
 if(NOT xspe_kit_model)
-    message(FATAL_ERROR "the binary's name has no model: src/sys/${XSPE_MACHINE}/machine.cmake sets no "
+    message(FATAL_ERROR "the binary's name has no model: src/sys/${XSPE_MACHINE_PATH}/machine.cmake sets no "
         "XSPE_MACHINE_CPU and no XSPE_GUESTS")
 endif()
-string(TOLOWER "${XSPE_PREFIX}.${XSPE_MACHINE}.${xspe_kit_model}.${XSPE_MODE}" XSPE_KIT_NAME)
+string(TOLOWER "${XSPE_PREFIX}.${XSPE_MACHINE_ID}.${xspe_kit_model}.${XSPE_MODE}" XSPE_KIT_NAME)
 set(xspe_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute)
 # the compiler of kit.c: the build's (cc) or tools/xcc with tools/cbcaot (xcc)
 include(${PROJECT_SOURCE_DIR}/cmake/kitcc.cmake)
@@ -291,7 +291,7 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
         COMMAND $<TARGET_FILE:ctil> @${xspe_ctilw_rsp} --emit ${kit_c} ${xspe_ctil_cache_args} -R ${xspe_resolutes}
             --prefix ${XSPE_PREFIX} @${kit_rsp}
         DEPENDS ctil ${xspe_gpu_limits_target} ${xspe_ctilw_rsp} ${kit_rsp} ${kit_lisp} ${XSPE_MAIN} ${PROJECT_SOURCE_DIR}/tools/ctil/lisp/prelude.lisp
-        COMMENT "ctil: the ${XSPE_MACHINE} machine to C"
+        COMMENT "ctil: the ${XSPE_MACHINE_PATH} machine to C"
         VERBATIM)
     if(XSPE_PLATFORM STREQUAL "dos")
         dos_kit_target(${kit_c})
@@ -645,7 +645,7 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
         add_custom_target(kit_cc_report
             COMMAND ${XSPE_PYTHON3} ${PROJECT_SOURCE_DIR}/tools/xcc/kitreport.py --kitc ${kit_c}
                 --xcc $<TARGET_FILE:xcc> --cbcaot $<TARGET_FILE:cbcaot> --clang ${kit_report_clang}
-                --gcc ${kit_report_gcc} --out ${CMAKE_BINARY_DIR}/kitcc-report --label ${XSPE_MACHINE}
+                --gcc ${kit_report_gcc} --out ${CMAKE_BINARY_DIR}/kitcc-report --label ${XSPE_MACHINE_ID}
                 "-D$<JOIN:$<TARGET_PROPERTY:${XSPE_PREFIX},COMPILE_DEFINITIONS>,;-D>"
                 "-I$<JOIN:$<TARGET_PROPERTY:${XSPE_PREFIX},INCLUDE_DIRECTORIES>,;-I>"
                 --flag=-std=c99 --flag=-ffp-contract=off "$<LIST:TRANSFORM,${XSPE_NATIVE_CFLAGS},PREPEND,--flag=>"

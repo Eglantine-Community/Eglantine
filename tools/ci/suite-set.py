@@ -29,8 +29,8 @@ HEAVY = ['isel_prove', 'isel_synth', 'isel_egraph', 'isel_ppu', 'rec_enc', 'rec_
 # the area rule, where a test's inputs cannot be read
 AREA_HEAVY = ['src/isel/', 'src/rec/', 'src/isa/', 'src/core/', 'tools/ctil/', 'tools/btil/',
               'tests/isel/', 'tests/rec/', 'tests/isa/', 'tests/core/']
-AREA_SHARED = ['src/core/', 'tools/ctil/', 'tools/btil/', 'src/isa/', 'src/lib/', 'cmake/', 'tests/core/', 'tests/isa/',
-               'tests/lib/', 'tests/lower/', 'tests/reader/', 'tests/eval/', 'tests/reject/']
+AREA_SHARED = ['src/core/', 'tools/ctil/', 'tools/btil/', 'src/isa/', 'src/lib/', 'src/os/', 'cmake/', 'tests/core/',
+               'tests/isa/', 'tests/lib/', 'tests/lower/', 'tests/reader/', 'tests/eval/', 'tests/reject/']
 CI_SELF = ['.github/', 'tools/ci/']
 # -D values that name the trees or an output, not an input
 NOT_INPUTS = {'SRC', 'BIN', 'OUT', 'ACCEPT', 'MODE', 'PREFIX', 'NAME'}
@@ -201,7 +201,17 @@ def decide(machine, changed, head, base=None, full=None):
         why.append('heavy tests %s: %s' % ('run' if area else 'left out',
                                            'the change reaches ' + ' '.join(area[:6]) if area
                                            else 'the change reaches none of ' + ' '.join(AREA_HEAVY)))
-        own = hits(changed, set(), ['src/sys/%s/' % machine, 'tests/sys/%s/' % machine])
+        own_prefixes = ['src/sys/%s/' % machine, 'tests/sys/%s/' % machine]
+        if '/' in machine:
+            own_prefixes.append('tests/sys/%s/' % machine.split('/', 1)[1])
+        own = hits(changed, set(), own_prefixes)
+        if '/' not in machine:
+            alias_own = [
+                c for c in changed
+                if c.startswith('src/sys/') and ('/%s/' % machine) in c[len('src/sys/'):]
+                and c not in own
+            ]
+            own = sorted(set(own) | set(alias_own))
         shared = hits(changed, set(), AREA_SHARED)
         go = machine == 'ps3' or bool(shared or own)
         why.append('%s %s: %s' % (machine, 'runs' if go else 'does not run',
