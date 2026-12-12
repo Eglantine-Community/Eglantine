@@ -2,7 +2,8 @@
 # ctil in Lisp (tools/ctil/src) against btil: for each file of FILES, what ctil MODE prints (--read: its
 # forms or its read error; --eval: its output and its error) must be what the DRIVER file prints with ctil in
 # Lisp, which ctil runs as the C of the engine ctilcore. With ECL, ECL runs the Lisp and must print the same.
-# LISTVAR is the driver's variable of the files.
+# LISTVAR is the driver's variable of the files. START (with --eval) lists the files that ctil loads before
+# each file (the prelude, the symbols' file), in the driver's *EV-START*.
 # cmake -DCTIL=... [-DCTIL_OPTS=@file] [-DECL=...] [-DMODE=--read] [-DLISTVAR=*rd-files*] "-DENGINE=a.lisp;..."
 #       "-DFILES=x.lisp;..." [-DPRELOAD=helpers.lisp] -DDRIVER=read.lisp -DOUT=dir -P rdcmp.cmake
 if(NOT MODE)
@@ -21,7 +22,16 @@ foreach(f ${FILES})
     string(APPEND btil "${o}${e}")
     string(APPEND list "\n \"${f}\"")
 endforeach()
-file(WRITE ${OUT}/rdfiles.lisp "${list}))\n")
+set(list "${list}))\n")
+if(START)
+    string(REPLACE "|" ";" START "${START}")
+    string(APPEND list "(setq *ev-start* (list")
+    foreach(f ${START})
+        string(APPEND list " \"${f}\"")
+    endforeach()
+    string(APPEND list "))\n")
+endif()
+file(WRITE ${OUT}/rdfiles.lisp "${list}")
 # the list is loaded after the package's file (the ENGINE's) and PRELOAD (a driver's helpers), before DRIVER
 set(input ${ENGINE} ${PRELOAD} ${OUT}/rdfiles.lisp ${DRIVER})
 execute_process(COMMAND ${CTIL} ${opts} --eval ${input} OUTPUT_VARIABLE lisp ERROR_VARIABLE err RESULT_VARIABLE rc)

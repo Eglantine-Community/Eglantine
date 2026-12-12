@@ -310,7 +310,8 @@ set(ctil_read_engine ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_SOURC
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/read.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/rdnum.lisp
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/print.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/eval.lisp
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/evprim.lisp
-    ${PROJECT_SOURCE_DIR}/tools/ctil/src/evseq.lisp)
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/evseq.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/evfmt.lisp)
 file(GLOB ctil_read_files ${xspe_tests}/ctil/rd/*.lisp ${xspe_tests}/reader/*.lisp)
 file(GLOB ctil_eval_files ${xspe_tests}/ctil/ev/*.lisp)
 foreach(t ctil_read ctil_read_ecl ctil_eval ctil_eval_ecl)
@@ -326,6 +327,7 @@ foreach(t ctil_read ctil_read_ecl ctil_eval ctil_eval_ecl)
         set(files "${ctil_read_files}")
     else()
         set(how -DMODE=--eval -DLISTVAR=*ev-files* -DPRELOAD=${xspe_tests}/ctil/read.lisp
+            "-DSTART=${PROJECT_SOURCE_DIR}/tools/ctil/lisp/prelude.lisp|${PROJECT_SOURCE_DIR}/tools/ctil/lisp/clsyms.lisp"
             -DDRIVER=${xspe_tests}/ctil/eval.lisp)
         set(files "${ctil_eval_files}")
     endif()
@@ -346,7 +348,8 @@ xspe_eval_test(ctil_ival ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_S
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/read.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/rdnum.lisp
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/print.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/eval.lisp
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/evprim.lisp
-    ${PROJECT_SOURCE_DIR}/tools/ctil/src/evseq.lisp ${xspe_tests}/ctil/ival.lisp)
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/evseq.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/evfmt.lisp ${xspe_tests}/ctil/ival.lisp)
 xspe_eval_test(core_isa ${XSPE_CORE} ${xspe_tests}/core/isa.lisp)
 xspe_eval_test(core_call ${XSPE_CORE} ${xspe_tests}/core/call.lisp)
 xspe_eval_test(core_sigmatch ${XSPE_CORE} ${xspe_tests}/core/sigmatch.lisp)

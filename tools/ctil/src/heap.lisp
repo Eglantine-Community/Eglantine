@@ -86,6 +86,10 @@
   (full)                                    ; 0, or the capacity that is full (+hp-cap-...+)
   ;; conses
   (ncons) (car +hp-conses+) (cdr +hp-conses+) (line +hp-conses+)
+  ;; the file a cons was read from (CUR-FILE when it was read; 0 with no line)
+  (file +hp-conses+ (unsigned-byte 16)) (cur-file)
+  ;; COMMON-LISP sealed (btil's cl_sealed): from then on, only a new %-name of it is external
+  (cl-sealed)
   ;; symbols: NAME a name number; HOME a package handle, NIL when uninterned
   (nsym) (sname +hp-symbols+) (home +hp-symbols+) (value +hp-symbols+) (fn +hp-symbols+)
   (plist +hp-symbols+) (flags +hp-symbols+)
@@ -163,14 +167,20 @@
   (let ((i (hps ncons)))
     (declare (type u32 i))
     (cond ((>= i +hp-conses+) (hp-fail +hp-cap-conses+))
-          (t (setf (hps car i) a (hps cdr i) d (hps line i) line (hps ncons) (+ i 1))
+          (t (setf (hps car i) a (hps cdr i) d (hps line i) line (hps file i) (if (= line 0) 0 (hps cur-file))
+                   (hps ncons) (+ i 1))
              (h-make +k-cons+ i)))))
 
 (defun hp-car (h) (declare (type u32 h)) (if (h-consp h) (hps car (h-index h)) +nil+))
 (defun hp-cdr (h) (declare (type u32 h)) (if (h-consp h) (hps cdr (h-index h)) +nil+))
 (defun hp-set-cdr (h d) (declare (type u32 h d)) (setf (hps cdr (h-index h)) d) d)
 (defun hp-line (h) (declare (type u32 h)) (if (h-consp h) (hps line (h-index h)) 0))
-(defun hp-set-line (h line) (declare (type u32 h line)) (when (h-consp h) (setf (hps line (h-index h)) line)) h)
+(defun hp-file (h) (declare (type u32 h)) (if (h-consp h) (hps file (h-index h)) 0))
+(defun hp-set-line (h line)
+  "cons H read on LINE of the current file"
+  (declare (type u32 h line))
+  (when (h-consp h) (setf (hps line (h-index h)) line (hps file (h-index h)) (if (= line 0) 0 (hps cur-file))))
+  h)
 
 ;;; ---- the names ----------------------------------------------------------------------------------
 
@@ -326,7 +336,8 @@
                (setf (hps value (h-index s)) s)
                (sym-set-flag s (logior +sf-const+ +sf-bound+ +sf-external+)))
               ;; COMMON-LISP: every symbol is external until the prelude seals it, as btil does
-              ((= pkg (hps p-cl)) (sym-set-flag s +sf-external+)))))
+              ((and (= pkg (hps p-cl)) (or (= (hps cl-sealed) 0) (= (nm-at name 0) 37)))
+               (sym-set-flag s +sf-external+)))))
     s))
 
 (defun pkg-make (name)
@@ -447,6 +458,7 @@
   "an empty heap with btil's start (tools/btil/src/obj.c, lisp_init_symbols): COMMON-LISP, KEYWORD and
    COMMON-LISP-USER, which uses COMMON-LISP; NIL symbol 0 and T bound to themselves; *PACKAGE* (bound to
    COMMON-LISP-USER, as ctil --read reads) and *FEATURES* (:CTIL, as btil's main adds it)"
+  (setf (hps cur-file) 0 (hps cl-sealed) 0)
   (setf (hps full) 0 (hps ncons) 0 (hps nsym) 0 (hps nbig) 0 (hps nflt) 0 (hps nstr) 0 (hps nchars) 0
         (hps nchr) 0 (hps nvec) 0 (hps nelems) 0 (hps npkg) 0 (hps nname) 0 (hps nbytes) 0 (hps nfn) 0
         (hps nprim) 0)

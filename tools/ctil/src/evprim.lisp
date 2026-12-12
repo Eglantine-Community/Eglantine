@@ -76,6 +76,8 @@
   ("EQUALP" 2 2 +p-equalp+) ("INTERN" 1 2 +p-intern+) ("FIND-PACKAGE" 1 1 +p-find-package+)
   ("FIND-SYMBOL" 1 2 +p-find-symbol+) ("PACKAGE-NAME" 1 1 +p-package-name+)
   ("SYMBOL-PACKAGE" 1 1 +p-symbol-package+) ("%FN-NAME-SYM" 1 1 +p-fn-name-sym+) ("%NATIVE-EVAL" 1 1 +p-native-eval+)
+  ("%CL-SEAL" 0 #xFFFF +p-cl-seal+) ("%DESTRUCTURE-VALUES" 3 3 +p-destructure-values+)
+  ("FORMAT" 2 #xFFFF +p-format+) ("ERROR" 1 #xFFFF +p-error+)
   ;; the backquote's (EV-QQ)
   (nil 0 #xFFFF +p-qq-list+) (nil 0 #xFFFF +p-qq-append+) (nil 1 1 +p-qq-copy+) (nil 1 1 +p-qq-vector+))
 
@@ -639,7 +641,7 @@
 
 (defun ev-init ()
   "the evaluator's start, on a new heap: btil's eval_init and its primitives"
-  (setf (evs csp) 0 (evs bsp) 0 (evs err) 0 (evs err-line) 0 (evs err-start) 0 (evs gensym-n) 1
+  (setf (evs csp) 0 (evs bsp) 0 (evs err) 0 (evs err-line) 0 (evs err-file) 0 (evs err-start) 0 (evs gensym-n) 1
         (evs cur) +absent+ (evs nvals) 1 (evs mode) +m-done+)
   ;; the expansions kept: only the slots used since the last start
   (dotimes (i (evs x-used)) (setf (evs x-fenv i) 0))
@@ -691,17 +693,33 @@
 ;;; ---- the entries --------------------------------------------------------------------------------
 
 (ctil-entry ev-reset "ev_reset" ()
-  "an empty heap with the evaluator's start, no text and no printed text"
+  "an empty heap with the evaluator's start, no text and no printed text. *PACKAGE* is COMMON-LISP, as
+   btil's start has it: the prelude loads into it"
   (rd-reset)
   (setf (prs nout) 0 (prs full) 0 (prs esc) 1)
-  (ev-init))
+  (ev-init)
+  (setf (hps value (h-index (hps s-package))) (hps p-cl))
+  0)
 
-(ctil-entry ev-load "ev_load" ()
-  "the text read and evaluated form by form, as btil's LOAD: 0, 1 when the read stopped (RD-FAILED), 2
-   after an error of the evaluator (its message from EV-ERR-START in the printed text)"
-  (setf (rds pos) 0 (rds line) 1)
-  (let ((more 1) (r 0))
-    (declare (type u32 more r))
+(ctil-entry ev-new-text "ev_new_text" ()
+  "no text, for the next file: the heap stays"
+  (setf (rds failed) 0 (rds fail-arg) 0 (rds fail-arg2) 0 (rds fail-line) 0 (rds ntext) 0 (rds pos) 0
+        (rds line) 1 (rds ntop) 0 (rds nlabel) 0 (rds ntok) 0)
+  0)
+
+(ctil-entry ev-user-package "ev_user_package" ()
+  "*PACKAGE* COMMON-LISP-USER, as btil's ctil --eval sets it after the prelude and the symbols' file"
+  (setf (hps value (h-index (hps s-package))) (hps p-user))
+  0)
+
+(ctil-entry ev-load "ev_load" (file)
+  "the text, of the file numbered FILE (1 the first), read and evaluated form by form, as btil's LOAD:
+   0, 1 when the read stopped (RD-FAILED), 2 after an error of the evaluator (its message from
+   EV-ERR-START in the printed text). *PACKAGE* is bound around it"
+  (declare (type u32 file))
+  (setf (rds pos) 0 (rds line) 1 (hps cur-file) file)
+  (let ((more 1) (r 0) (saved (sym-value (hps s-package))))
+    (declare (type u32 more r saved))
     (loop while (= more 1)
           do (rd-skip-ws)
              (setf (rds nlabel) 0)
@@ -710,9 +728,11 @@
                         (declare (type u32 k))
                         (cond ((= k 1) (when (= (ev-run (rds out)) 1) (setq r 2 more 0)))
                               ((= k 0) (setq more 0)))))))
+    (when (= r 0) (setf (hps value (h-index (hps s-package))) saved))
     (if (and (= r 0) (/= (rds failed) 0)) 1 r)))
 
 (ctil-entry ev-err-line "ev_err_line" () "the line of the evaluator's error, 0 when it has none" (evs err-line))
+(ctil-entry ev-err-file "ev_err_file" () "the file number of the evaluator's error" (evs err-file))
 (ctil-entry ev-err-start "ev_err_start" () "where the message of the evaluator's error starts in the printed text"
   (evs err-start))
 (ctil-entry pr-length "pr_length" () "the bytes of the printed text" (prs nout))
