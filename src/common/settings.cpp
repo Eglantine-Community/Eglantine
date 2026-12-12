@@ -482,7 +482,7 @@ std::optional<Nx2RenderTarget> MatchingNx2RenderTarget(ResolutionSetup setup, bo
     TranslateResolutionInfo(setup, info);
     const u32 scaled = (docked ? 1440u : 1080u) * info.up_scale;
     const u32 denominator = 1u << info.down_shift;
-    for (const auto [height, target] : {
+    for (const auto& [height, target] : {
              std::pair{720u, Nx2RenderTarget::Target720p},
              std::pair{1080u, Nx2RenderTarget::Target1080p},
              std::pair{1440u, Nx2RenderTarget::Target1440p},
