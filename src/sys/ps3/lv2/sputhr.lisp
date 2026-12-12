@@ -56,7 +56,8 @@
 ;;;; receive events (stop 0x110, 0x111, bind_queue), suspend and resume, the
 ;;;; priorities between groups, sys_spu_image_open (a kernel image from a
 ;;;; file), the SPU memory a group takes from the memory container,
-;;;; the SYSTEM_MODULE event.
+;;;; system software taking a cooperative SPU. The group keeps its victim mask
+;;;; and SYSTEM_MODULE connection. No system module runs on the pool.
 
 (in-package :sys.ps3.lv2)
 
@@ -67,6 +68,7 @@
 (defconstant spu-port-max 64)
 
 ;; a group's state
+(defconstant spug-cooperate #x20)         ; SYS_SPU_THREAD_GROUP_TYPE_COOPERATE_WITH_SYSTEM [RPCS3]
 (defconstant spug-free 0)
 (defconstant spug-not-initialized 1)
 (defconstant spug-initialized 2)
@@ -119,7 +121,7 @@
 
 (declaim (type (simple-array (unsigned-byte 8) (16)) *spug-state* *spug-num* *spug-init* *spug-running*)
          (type (simple-array (unsigned-byte 32) (16)) *spug-prio* *spug-type* *spug-join* *spug-status*
-               *spug-eq-run* *spug-eq-exception*)
+               *spug-eq-run* *spug-eq-exception* *spug-eq-system* *spug-victims*)
          (type (simple-array (unsigned-byte 8) (96)) *spt-state* *spt-slot* *spt-spunum* *spt-exited*)
          (type (simple-array (unsigned-byte 32) (96)) *spt-entry* *spt-segs* *spt-nsegs* *spt-exit*)
          (type (simple-array (unsigned-byte 64) (384)) *spt-args*)
@@ -132,6 +134,8 @@
 (defparameter *spug-type* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *spug-join* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *spug-status* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *spug-eq-system* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *spug-victims* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *spug-eq-run* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *spug-eq-exception* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
 ;; thread I of group G at (+ (* G SPUG-THR-MAX) I), I in the order of initialization
@@ -152,7 +156,8 @@
   (dotimes (g spug-max)
     (setf (aref *spug-state* g) spug-free (aref *spug-num* g) 0 (aref *spug-init* g) 0
           (aref *spug-running* g) 0 (aref *spug-prio* g) 0 (aref *spug-type* g) 0 (aref *spug-join* g) 0
-          (aref *spug-status* g) 0 (aref *spug-eq-run* g) 0 (aref *spug-eq-exception* g) 0))
+          (aref *spug-status* g) 0 (aref *spug-eq-run* g) 0 (aref *spug-eq-exception* g) 0
+          (aref *spug-eq-system* g) 0 (aref *spug-victims* g) 0))
   (dotimes (t1 spt-max)
     (setf (aref *spt-state* t1) spt-none (aref *spt-slot* t1) spu-max (aref *spt-spunum* t1) 0
           (aref *spt-entry* t1) 0 (aref *spt-segs* t1) 0 (aref *spt-nsegs* t1) 0 (aref *spt-exit* t1) 0
@@ -578,22 +583,34 @@
 
 ;;; ---- the syscalls ----------------------------------------------------------------------------
 
-;; attr: nsize, name, type (and a memory container's id for type 4)
+(defun spug-cooperative-p (type)
+  (declare (type u32 type))
+  (or (= type spug-cooperate) (= type (logior spug-cooperate 4))))
+
+;; [RPCS3] lv2/sys_spu.cpp. One cooperative group can share one of its SPUs
+;; with the system. It needs at least one other thread and has fixed priority 15.
+;; attr: nsize, name, type and, when bit 2 is set, a memory container's id.
 (deflv2 170 "sys_spu_thread_group_create" ((id u32) (num u32) (prio s32) (attr u32))
   (let ((type (mem-read 32 (+ attr 8))) (g spug-max))
     (declare (type (unsigned-byte 32) g))
     (cond ((or (= id 0) (= attr 0)) (return-from hle cell_efault))
           ((or (> (mem-read 32 attr) #x80) (= num 0) (> num spug-thr-max)) (return-from hle cell_einval))
+          ((spug-cooperative-p type)
+           (when (< num 2) (return-from hle cell_einval))
+           (dotimes (i spug-max)
+             (when (and (/= (aref *spug-state* i) spug-free) (spug-cooperative-p (aref *spug-type* i)))
+               (return-from hle cell_ebusy))))
           ((not (or (= type 0) (= type 4) (= type #x18)))
            (lib:say 1 "spu: sys_spu_thread_group_create of type " (hex type 8)
-                    ": only types 0, 4 and 0x18 are modelled, refused")
+                    ": only types 0, 4, 0x18, 0x20 and 0x24 are modelled, refused")
            (return-from hle cell_einval))
           ((and (/= type #x18) (or (< prio 16) (> prio 255))) (return-from hle cell_einval)))
     (dotimes (i spug-max)
       (when (and (= g spug-max) (= (aref *spug-state* i) spug-free)) (setq g i)))
     (when (= g spug-max) (return-from hle cell_eagain))
     (setf (aref *spug-state* g) spug-not-initialized (aref *spug-num* g) num (aref *spug-init* g) 0
-          (aref *spug-running* g) 0 (aref *spug-prio* g) (wrap 32 prio) (aref *spug-type* g) type
+          (aref *spug-running* g) 0 (aref *spug-prio* g) (if (spug-cooperative-p type) 15 (wrap 32 prio))
+          (aref *spug-type* g) type (aref *spug-eq-system* g) 0 (aref *spug-victims* g) 0
           (aref *spug-join* g) 0 (aref *spug-status* g) 0 (aref *spug-eq-run* g) 0 (aref *spug-eq-exception* g) 0)
     (dotimes (i spug-thr-max)
       (let ((t1 (+ (* g spug-thr-max) i)))
@@ -602,6 +619,13 @@
         (dotimes (p spu-port-max) (setf (aref *spt-port* (+ (* t1 spu-port-max) p)) 0))))
     (mem-write 32 id (spug-id g))
     cell_ok))
+
+(deflv2 250 "sys_spu_thread_group_set_cooperative_victims" ((id u32) (mask u32))
+  (let ((g (spug-find id)))
+    (cond ((= g spug-max) cell_esrch)
+          ((not (spug-cooperative-p (aref *spug-type* g))) cell_einval)
+          ((>= mask (ash 1 (aref *spug-num* g))) cell_einval)
+          (t (setf (aref *spug-victims* g) mask) cell_ok))))
 
 (deflv2 171 "sys_spu_thread_group_destroy" ((id u32))
   (let ((g (spug-find id)))
@@ -712,8 +736,9 @@
                cell_ebusy
                (progn (setf (aref *spug-eq-exception* g) eq) cell_ok)))
           ((= et sys_spu_thread_group_event_system_module)
-           (lib:say 1 "spu: group " (hex id 8) "'s SYSTEM_MODULE event is not modelled, refused")
-           cell_einval)
+           (cond ((not (spug-cooperative-p (aref *spug-type* g))) cell_einval)
+                 ((/= (aref *spug-eq-system* g) 0) cell_ebusy)
+                 (t (setf (aref *spug-eq-system* g) eq) cell_ok)))
           (t cell_einval))))
 
 (deflv2 186 "sys_spu_thread_group_disconnect_event" ((id u32) (et u32))
@@ -725,6 +750,10 @@
            (if (= (aref *spug-eq-exception* g) 0)
                cell_enotconn
                (progn (setf (aref *spug-eq-exception* g) 0) cell_ok)))
+          ((= et sys_spu_thread_group_event_system_module)
+           (if (= (aref *spug-eq-system* g) 0)
+               cell_enotconn
+               (progn (setf (aref *spug-eq-system* g) 0) cell_ok)))
           (t cell_einval))))
 
 (deflv2 191 "sys_spu_thread_connect_event" ((id u32) (eq u32) (et u32) (spup u32))

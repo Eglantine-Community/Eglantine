@@ -7333,6 +7333,9 @@ code is never translated or copied. Cite the file and the commit.
     checking 1627 pops and 472 waits against a model of the push.
   * `sys_spu_initialize` (src/sys/ps3/lv2/spu.lisp): `lv2/sys_spu.cpp`
     (at most 5 raw SPUs);
+  * cooperative SPU groups (src/sys/ps3/lv2/sputhr.lisp), types, sizes,
+    priority, victim mask and system event checks in `lv2/sys_spu.h`
+    and `lv2/sys_spu.cpp`;
   * SPURS job chains (src/sys/ps3/lv2/spursjob.lisp): `Modules/cellSpurs.h`,
     `Modules/cellSpurs.cpp` (the job chain, its attribute and guard
     layouts, the command words, the checks and codes; RPCS3 has no job
