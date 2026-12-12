@@ -6,7 +6,7 @@
   (:export
     #:via #:make-via
     #:via-ora #:via-orb #:via-ddra #:via-ddrb
-    #:via-t1c #:via-t1l #:via-t2c #:via-ifr #:via-ier #:via-acr #:via-pcr #:via-irq
+    #:via-t1c #:via-t1l #:via-t2c #:via-sr #:via-ifr #:via-ier #:via-acr #:via-pcr #:via-irq
     #:via-reset #:via-read #:via-write #:via-step
     #:via-set-in-a #:via-set-in-b #:via-out-a #:via-out-b
     #:via-ca1-edge #:via-cb1-edge #:via-irq-p))
