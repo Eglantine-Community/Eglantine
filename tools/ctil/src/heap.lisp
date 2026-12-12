@@ -25,6 +25,8 @@
 (defconstant +k-flt+ 3)
 (defconstant +k-str+ 4)
 (defconstant +k-chr+ 5)
+(defconstant +k-prim+ 6 "a primitive: the evaluator's own function")
+(defconstant +k-fn+ 7 "a closure")
 (defconstant +k-vec+ 8)
 (defconstant +k-pkg+ 12)
 
@@ -40,6 +42,7 @@
 (defconstant +sf-bound+ 4)
 (defconstant +sf-fbound+ 8)
 (defconstant +sf-macro+ 16)
+(defconstant +sf-specop+ 32 "a special operator, which the evaluator does itself")
 (defconstant +sf-uninterned+ 64)
 (defconstant +sf-external+ 128)
 
@@ -57,6 +60,8 @@
 (defconstant +hp-vectors+ 65536)
 (defconstant +hp-elems+ 4194304 "elements of all the vectors")
 (defconstant +hp-packages+ 1024)
+(defconstant +hp-fns+ 262144 "closures")
+(defconstant +hp-prims+ 512)
 (defconstant +hp-names+ 262144 "names, each once")
 (defconstant +hp-name-bytes+ 4194304)
 (defconstant +hp-name-slots+ 524288 "the hash table of the names: a power of 2, twice the names")
@@ -101,6 +106,10 @@
   (nbytes) (name-bytes +hp-name-bytes+ (unsigned-byte 8)) (name-slots +hp-name-slots+)
   ;; the symbols of the packages: slot I holds a symbol handle + 1, keyed by its package and its name
   (sym-pkg +hp-sym-slots+) (sym-slots +hp-sym-slots+)
+  ;; closures: the name (ABSENT for a LAMBDA), the lambda list, the body, the environments
+  (nfn) (c-name +hp-fns+) (c-params +hp-fns+) (c-body +hp-fns+) (c-env +hp-fns+) (c-fenv +hp-fns+)
+  ;; primitives: the symbol, the counts of arguments (max #xFFFF: any)
+  (nprim) (p-sym +hp-prims+) (p-min +hp-prims+) (p-max +hp-prims+)
   ;; the symbols that the reader and the printer use
   (s-quote) (s-function) (s-quasi) (s-unquote) (s-splice) (s-package) (s-features) (s-t)
   ;; how the last PKG-FIND-SYMBOL found its symbol: 1 internal, 2 external, 3 inherited
@@ -439,7 +448,8 @@
    COMMON-LISP-USER, which uses COMMON-LISP; NIL symbol 0 and T bound to themselves; *PACKAGE* (bound to
    COMMON-LISP-USER, as ctil --read reads) and *FEATURES* (:CTIL, as btil's main adds it)"
   (setf (hps full) 0 (hps ncons) 0 (hps nsym) 0 (hps nbig) 0 (hps nflt) 0 (hps nstr) 0 (hps nchars) 0
-        (hps nchr) 0 (hps nvec) 0 (hps nelems) 0 (hps npkg) 0 (hps nname) 0 (hps nbytes) 0)
+        (hps nchr) 0 (hps nvec) 0 (hps nelems) 0 (hps npkg) 0 (hps nname) 0 (hps nbytes) 0 (hps nfn) 0
+        (hps nprim) 0)
   (dotimes (i +hp-name-slots+) (setf (hps name-slots i) 0))
   (dotimes (i +hp-sym-slots+) (setf (hps sym-slots i) 0))
   ;; the empty name is number 0; ABSENT is symbol 1, named by it

@@ -24,9 +24,18 @@ compiler that builds the first ctil in Lisp, and it stays the bootstrap after th
   - `ival.lisp` has the integers that do not fit an immediate: 512-bit two's complement on registers
     of 16 limbs, with btil's overflow refusal. The test `ctil_ival` checks each operation against the
     integers of the Lisp that runs it.
-  - `print.lisp` prints an object as btil's `prin1` does, with the shortest float that reads back.
-  - The evaluator comes next: a machine with an explicit stack in the heap, so that the collector
-    finds every handle, as the maintainer chose.
-  - The test `ctil_read` compares the reader and the printer, as the engine's C, with `ctil --read` on
-    each file of `tests/ctil/rd/` and `tests/reader/`; `ctil_read_ecl` does it with ECL running the Lisp.
+  - `print.lisp` prints an object as btil's `prin1` does (and as `princ` does), with the shortest float
+    that reads back.
+  - `eval.lisp` is the evaluator: a machine with an explicit stack of frames in a store, as the
+    maintainer chose. It never calls itself, so that a collector can find every handle. It has btil's
+    special operators, lambda lists, macros (each expansion kept by its form), the backquote, special
+    bindings, and exits that run the cleanups of `unwind-protect`.
+  - `evprim.lisp` has the first primitives (numbers, lists, symbols, output), with btil's names, counts
+    of arguments and messages, and the entries `ev-reset` and `ev-load`.
+  - Not yet: the other primitives (strings, vectors, structs, hash tables, streams, `format`,
+    packages, floats), `flet`, `labels`, `macrolet`, the type checks, `#.` and the collector. The
+    prelude runs to its line 368.
+  - The tests `ctil_read` and `ctil_eval` compare the engine's C with `ctil --read` and `ctil --eval`:
+    `ctil_read` on each file of `tests/ctil/rd/` and `tests/reader/`, `ctil_eval` on each file of
+    `tests/ctil/ev/`. The tests `_ecl` do it with ECL running the Lisp.
 - The second stage (ctil in Lisp, lowered by itself) must give the same C as the first: a fixed point.

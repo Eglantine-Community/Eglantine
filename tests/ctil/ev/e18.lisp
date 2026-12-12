@@ -1,0 +1,18 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; special variables: a binding seen by a called function, undone at the end and on an exit
+(%mark-special '*depth*)
+(setq *depth* 0)
+(%defun show () *depth*)
+(print (let ((*depth* 1)) (show)))
+(print (show))
+(print (let* ((*depth* 2) (x (show))) (list x (show))))
+(%defun bind-and-exit () (let ((*depth* 5)) (throw 'out (show))))
+(print (catch 'out (bind-and-exit)))
+(print (show))
+(%defun param (*depth*) (show))
+(print (param 7))
+(print (show))
+(print (multiple-value-bind (*depth* b) (values 8 9) (list (show) b)))
+(print (show))
+(print (block b (let ((*depth* 3)) (unwind-protect (return-from b (show)) (setq *seen* (show))))))
+(print (list *seen* (show)))

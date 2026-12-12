@@ -1,22 +1,29 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# ctil in Lisp's reader and printer (tools/ctil/src) against btil's ctil --read: for each file of FILES, what
-# ctil --read prints (its forms, or its read error) must be what tests/ctil/read.lisp prints with the reader
-# in Lisp, which ctil runs as the C of the engine ctilcore. With ECL, ECL runs the Lisp and must print the same.
-# cmake -DCTIL=... [-DCTIL_OPTS=@file] [-DECL=...] "-DENGINE=a.lisp;..." "-DFILES=x.lisp;..." -DDRIVER=read.lisp
-#       -DOUT=dir -P rdcmp.cmake
+# ctil in Lisp (tools/ctil/src) against btil: for each file of FILES, what ctil MODE prints (--read: its
+# forms or its read error; --eval: its output and its error) must be what the DRIVER file prints with ctil in
+# Lisp, which ctil runs as the C of the engine ctilcore. With ECL, ECL runs the Lisp and must print the same.
+# LISTVAR is the driver's variable of the files.
+# cmake -DCTIL=... [-DCTIL_OPTS=@file] [-DECL=...] [-DMODE=--read] [-DLISTVAR=*rd-files*] "-DENGINE=a.lisp;..."
+#       "-DFILES=x.lisp;..." [-DPRELOAD=helpers.lisp] -DDRIVER=read.lisp -DOUT=dir -P rdcmp.cmake
+if(NOT MODE)
+    set(MODE --read)
+endif()
+if(NOT LISTVAR)
+    set(LISTVAR *rd-files*)
+endif()
 if(CTIL_OPTS)
     set(opts ${CTIL_OPTS})
 endif()
 set(btil "")
-set(list "(in-package :ctil)\n(setq *rd-files* (list")
+set(list "(in-package :ctil)\n(setq ${LISTVAR} (list")
 foreach(f ${FILES})
-    execute_process(COMMAND ${CTIL} ${opts} --read ${f} OUTPUT_VARIABLE o ERROR_VARIABLE e)
+    execute_process(COMMAND ${CTIL} ${opts} ${MODE} ${f} OUTPUT_VARIABLE o ERROR_VARIABLE e)
     string(APPEND btil "${o}${e}")
     string(APPEND list "\n \"${f}\"")
 endforeach()
 file(WRITE ${OUT}/rdfiles.lisp "${list}))\n")
-# the list is loaded after the package's file (the ENGINE's), before the driver
-set(input ${ENGINE} ${OUT}/rdfiles.lisp ${DRIVER})
+# the list is loaded after the package's file (the ENGINE's) and PRELOAD (a driver's helpers), before DRIVER
+set(input ${ENGINE} ${PRELOAD} ${OUT}/rdfiles.lisp ${DRIVER})
 execute_process(COMMAND ${CTIL} ${opts} --eval ${input} OUTPUT_VARIABLE lisp ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --eval failed (${rc}): ${err}")
@@ -24,7 +31,7 @@ endif()
 if(NOT lisp STREQUAL btil)
     file(WRITE ${OUT}/rdcmp.btil.got "${btil}")
     file(WRITE ${OUT}/rdcmp.lisp.got "${lisp}")
-    message(FATAL_ERROR "ctil in Lisp reads otherwise than btil: diff -u ${OUT}/rdcmp.btil.got ${OUT}/rdcmp.lisp.got")
+    message(FATAL_ERROR "ctil in Lisp prints otherwise than btil: diff -u ${OUT}/rdcmp.btil.got ${OUT}/rdcmp.lisp.got")
 endif()
 if(ECL)
     set(args)
@@ -41,7 +48,7 @@ if(ECL)
     if(NOT ecl STREQUAL btil)
         file(WRITE ${OUT}/rdcmp.btil.got "${btil}")
         file(WRITE ${OUT}/rdcmp.ecl.got "${ecl}")
-        message(FATAL_ERROR "ECL's run of ctil in Lisp reads otherwise than btil: diff -u ${OUT}/rdcmp.btil.got ${OUT}/rdcmp.ecl.got")
+        message(FATAL_ERROR "ECL's run of ctil in Lisp prints otherwise than btil: diff -u ${OUT}/rdcmp.btil.got ${OUT}/rdcmp.ecl.got")
     endif()
 endif()
 message(STATUS "PASS: the same for each file")

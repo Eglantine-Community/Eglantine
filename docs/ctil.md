@@ -282,7 +282,7 @@ uses), and MCA's analytic price of a block (`src/isel/mcacore.lisp`, which
 `src/isel/mca.lisp`'s `mca-dag-cost` uses: the x86-64 cover prices each
 candidate with it), and ctil in Lisp (`tools/btil/README.md`): its heap
 (`tools/ctil/src/heap.lisp`), its reader into the heap (`read.lisp`) and its
-printer (`print.lisp`), the engine `ctilcore`. An engine keeps its state in one store
+printer (`print.lisp`) and its evaluator (`eval.lisp`, `evprim.lisp`), the engine `ctilcore`. An engine keeps its state in one store
 (`defstore`, `src/core/host.lisp`): a struct of counters and fixed-size
 typed arrays, whose capacities the engine's file gives.
 

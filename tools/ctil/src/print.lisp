@@ -5,7 +5,7 @@
 ;;;; its package prefix when *PACKAGE* does not reach it and in bars when it would not read back, a float
 ;;;; in the fewest digits that read back as it (btil tries 1 to 17 digits with printf and strtod; here the
 ;;;; digits are exact, rdnum.lisp's scratch numbers, rounded to nearest and ties to even as glibc's printf,
-;;;; and read back with the reader's own rounding). Not yet: *PRINT-CIRCLE*, *PRINT-READABLY*, PRINC.
+;;;; and read back with the reader's own rounding). With ESC 0, as PRINC prints it. Not yet: *PRINT-CIRCLE*, *PRINT-READABLY*.
 
 (in-package :ctil)
 
@@ -14,6 +14,7 @@
 
 (defstore prs *prs*
   (full) (nout) (out +pr-out+ (unsigned-byte 8))
+  (esc)                                     ; 1 PRIN1, 0 PRINC
   (ndig) (dig +pr-digits+ (unsigned-byte 8)))
 
 (defmacro prs (slot &optional (index nil index-p))
@@ -227,12 +228,14 @@
   (declare (type u32 s))
   (let ((n (sym-name s)) (home (sym-home s)) (kw 0))
     (declare (type u32 n home kw))
-    (cond ((= home +nil+) (pr-lit "#:"))
+    (cond ((= (prs esc) 0) (setq kw 2))
+          ((= home +nil+) (pr-lit "#:"))
           ((= home (hps p-kw)) (setq kw 1) (pr-byte 58))
           ((/= (pkg-find-symbol (cur-pkg) n) s)
            (pr-name (pkg-name home))
            (if (/= (logand (sym-flags s) +sf-external+) 0) (pr-byte 58) (pr-lit "::"))))
-    (cond ((= (pr-needs-bars n kw) 1)
+    (cond ((= kw 2) (pr-name n))
+          ((= (pr-needs-bars n kw) 1)
            (pr-byte 124)
            (dotimes (i (nm-len n))
              (let ((c (nm-at n i)))
@@ -265,6 +268,11 @@
       ((= k +k-sym+) (pr-symbol x))
       ((= k +k-int+) (pr-big x))
       ((= k +k-flt+) (pr-float (hps fbits (h-index x)) (hps fdbl (h-index x))))
+      ((and (= k +k-str+) (= (prs esc) 0))
+       (let ((i (h-index x)))
+         (declare (type u32 i))
+         (dotimes (j (hps slen i)) (pr-byte (hps chars (+ (hps spos i) j))))))
+      ((and (= k +k-chr+) (= (prs esc) 0)) (pr-byte (hps code (h-index x))))
       ((= k +k-str+)
        (pr-byte 34)
        (let ((i (h-index x)))
@@ -306,12 +314,17 @@
            (pr-obj (hps elems (+ (hps vpos i) j)))))
        (pr-byte 41))
       ((= k +k-pkg+) (pr-lit "#<PACKAGE ") (pr-name (pkg-name x)) (pr-byte 62))
+      ((= k +k-prim+) (pr-lit "#<FUNCTION ") (pr-name (sym-name (hps p-sym (h-index x)))) (pr-byte 62))
+      ((= k +k-fn+)
+       (pr-lit "#<FUNCTION ")
+       (if (= (hps c-name (h-index x)) +absent+) (pr-lit "LAMBDA") (pr-obj (hps c-name (h-index x))))
+       (pr-byte 62))
       (t (pr-lit "#<?>")))
     0))
 
 ;;; ---- the entries --------------------------------------------------------------------------------
 
-(ctil-entry pr-reset "pr_reset" () "an empty printed text" (setf (prs nout) 0 (prs full) 0) 0)
+(ctil-entry pr-reset "pr_reset" () "an empty printed text" (setf (prs nout) 0 (prs full) 0 (prs esc) 1) 0)
 (ctil-entry pr-print "pr_print" (h) "object H at the end of the printed text, as PRIN1 prints it: the
    length of the text, 0 when it is full"
   (declare (type u32 h))
@@ -320,5 +333,3 @@
 (ctil-entry pr-out-byte "pr_out_byte" (i) "byte I of the printed text" (declare (type u32 i))
   (if (< i +pr-out+) (prs out i) 0))
 
-;; the evaluator runs ctil's C of the entries of these files from here on, when ctil was built from them
-#+ctil (%engine 'ctilcore)

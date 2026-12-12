@@ -141,7 +141,9 @@ set(ctil_engine_lisp_ctilcore
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ival.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/read.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rdnum.lisp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/print.lisp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/print.lisp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/eval.lisp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/evprim.lisp)
 add_library(ctil_engines1 OBJECT ${btil_src}/engines0.c)
 ctil_program(ctil1 ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines1)
 set(ctil_engines_list "")
