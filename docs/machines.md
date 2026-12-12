@@ -54,6 +54,10 @@ checks that it does). Replace both when the machine's first area is written.
 | Panasonic 3DO Interactive Multiplayer (ARM60 `arm7di`, 2 MiB DRAM, 1 MiB VRAM, MADAM/SPORT, CLIO timers/IRQs, VDL RGB555 scan-out, AIF/Opera loader) | `threedo` | `src/sys/threedo` |
 | Zeebo (ARM11 `arm11`, 32 MiB SDRAM, 2 MiB MDP VRAM, Adreno 130/MSM MMIO, BREW vtable/SWI HLE, `.MOD`/ELF32 loader) | `zeebo` | `src/sys/zeebo` |
 | SNK Neo Geo (MVS / AES: 68000 + Z80, LSPC2 fix and sprite layers, `.neo` / P-ROM loader) | `neogeo` | `src/sys/neogeo` |
+| MSX1 (Z80, TMS9918A VDP, AY-3-8910 PSG + joystick, i8255A PPI slot banking, 64 KiB RAM, `AB`-header cartridge loader) | `msx1` | `src/sys/msx1` |
+| ColecoVision (Z80, TMS9918A VDP with VBlank NMI, SN76489 PSG, 1 KiB mirrored RAM, dual-mode controllers, cartridge loader) | `coleco` | `src/sys/coleco` |
+| Sinclair ZX Spectrum 48K (Z80, ULA 320x240 bitmap/attribute/border video, 1-bit EAR beeper, 8x5 keyboard, Kempston, `.sna` loader) | `zxspec` | `src/sys/zxspec` |
+| Midway 8080 B&W arcade board (Z80/8080 subset in IM 0, 16-bit barrel shifter, rotated 224x256 1-bpp VRAM, `RST 1`/`RST 2` raster IRQs, discrete sound triggers) | `midway8080` | `src/sys/midway8080` |
 | NEC TurboGrafx-16 / PC Engine (HuC6280 with 21-bit MPR MMU, HuC6270 VDC tiles/sprites/DMA, HuC6260 VCE palette, `.pce` HuCard loader) | `pce` | `src/sys/pce` |
 | NEC PC-FX (V810 with separate memory/I/O bus, 2 MiB RAM, dual HuC6270 VDCs, HuC6261 YUV compositor, HuC6272 KING KRAM, priority ICU/Timer, BIOS/ELF32/flat loader) | `pcfx` | `src/sys/pcfx` |
 | Microsoft Xbox (the machine, the XBE loader and the kernel's exports, mle; the guest stops at IA-32 forms not described yet; NV2A not connected) | `xbox` | `src/sys/xbox` |

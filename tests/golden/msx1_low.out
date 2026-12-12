@@ -1,0 +1,6 @@
+cart rc 0, entry 4010
+frame 1 hash 118D88E6A59827F5 size 256x192
+frame 2 hash F32767D1C4FA93E5 size 256x192
+frames 2, sentinel 42, irqs 2, audio-nz 1
+pixels tile FFFFFF spr FC5554 bg 000000
+[exit 0]

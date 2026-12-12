@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Generate a synthetic 49,179-byte ZX Spectrum 48K .sna snapshot for zxspec_kit."""
+import sys
+from pathlib import Path
+
+sna = bytearray(49179)
+# 27-byte .sna header: IFF2=4, SP=FF00h, IM=1, border=1
+sna[19] = 0x04
+sna[23] = 0x00
+sna[24] = 0xFF
+sna[25] = 0x01
+sna[26] = 0x01
+
+# Return PC = 8000h pushed at SP = FF00h (RAM offset BF00h)
+sna[27 + 0xBF00] = 0x00
+sna[27 + 0xBF01] = 0x80
+
+# IM 1 handler at 5C00h (RAM offset 1C00h)
+irq_code = bytes([0xF5, 0x21, 0x01, 0x81, 0x34, 0x3E, 0x12, 0xD3, 0xFE, 0xF1, 0xFB, 0xC9])
+sna[27 + 0x1C00 : 27 + 0x1C00 + len(irq_code)] = irq_code
+
+# Main code at 8000h (RAM offset 4000h)
+main_code = bytes([
+    0x3E, 0xFF, 0x32, 0x00, 0x40,
+    0x3E, 0x4E, 0x32, 0x00, 0x58,
+    0x3E, 0x01, 0xD3, 0xFE,
+    0x3E, 0x77, 0x32, 0x00, 0x81,
+    0xAF, 0x32, 0x01, 0x81,
+    0xED, 0x56, 0xFB, 0x76, 0x18, 0xFD,
+])
+sna[27 + 0x4000 : 27 + 0x4000 + len(main_code)] = main_code
+
+out = Path(sys.argv[1])
+out.parent.mkdir(parents=True, exist_ok=True)
+out.write_bytes(bytes(sna))

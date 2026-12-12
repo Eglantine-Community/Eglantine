@@ -1,0 +1,5 @@
+sna rc 0
+frame 1 hash 9943FDF04A1DAB6D size 320x240
+frame 2 hash 4CFBD7D9853FF96D size 320x240
+frames 2, sentinel 77, irqs 1, border 2, audio-nz 1
+pixels border D70000 ink FFFF00 bg 000000

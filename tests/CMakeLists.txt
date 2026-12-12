@@ -621,6 +621,10 @@ foreach(area
         dev/spu
         dev/spu2
         dev/psg
+        dev/tms9918
+        dev/ay8910
+        dev/sn76489
+        dev/i8255
         dev/ohci
         dev/ehci
         dev/xhci
@@ -656,6 +660,10 @@ foreach(area
         sys/nes
         sys/md
         sys/neogeo
+        sys/msx1
+        sys/coleco
+        sys/zxspec
+        sys/midway8080
         sys/dc
         sys/saturn
         sys/threedo

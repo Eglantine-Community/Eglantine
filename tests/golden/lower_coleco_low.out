@@ -1,0 +1,5 @@
+cart rc 0, entry 8030
+frame 1 hash F31D2AEBA25191A5 size 256x192
+frame 2 hash 8061ECDF83A3F865 size 256x192
+frames 2, sentinel 55, nmis 2, audio-nz 1
+pixels tile FFFFFF spr D4C154 bg 5455ED
