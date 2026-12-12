@@ -2588,6 +2588,10 @@ static const char *fmt_run(L s, const char *f, const char *end, L *argsp, L all,
 			int mincol = d == 'R' ? params[1] : params[0];
 			char pc = (d == 'R' ? params[2] : params[1]) >= 0 ? padc : ' ';
 			char buf[600];
+			if (INTP(a) && (radix < 2 || radix > 36))
+				/* ~R with no radix prints English words (CLHS 22.3.2.1): not done, and iv_to_str
+				   takes a radix from 2 to 36 only */
+				ctil_error(form, "FORMAT: ~R with no radix from 2 to 36 is not done");
 			if (INTP(a)) {
 				iv_to_str(INT_IV(a), radix, buf);
 				if (at && !iv_negp(INT_IV(a))) {

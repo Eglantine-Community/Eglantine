@@ -1,0 +1,2 @@
+ctil: <src>/tests/eval/err_fmtradix.lisp:<line>: FORMAT: ~R with no radix from 2 to 36 is not done: (FORMAT T "~R" 10)
+[exit 1]
