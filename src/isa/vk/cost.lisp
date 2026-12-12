@@ -296,21 +296,38 @@
                                ,@(cdr c)))
            (t ,@(or otherwise '(nil))))))
 
-;;; ---- render-pass and barrier planner host models (src/core/passplan.lisp) --------------------------
+;;; ---- heterogeneous DAG placement, pass & barrier planner host models (src/core/passplan.lisp) ------
 ;;;
-;;; Derived from *VK-COST-CLASSES* (:draw 4, :pass 60 = :begin 30 + :end 30) and Vulkan 1.3 dynamic
-;;; rendering / synchronization2 primitives: surgical per-domain pipeline barriers, combined color/depth
-;;; -> sampled-image barriers, async transfer queue, and IMR vs TBDR (tile-image / input attachment)
-;;; render-pass profiles.
+;;; Derived from *VK-COST-CLASSES* (:draw 4, :pass 60 = :begin 30 + :end 30), Vulkan 1.3 dynamic
+;;; rendering / synchronization2 primitives, and host CPU + GPU execution domains:
+;;;   - :vk      discrete PCIe GPU (:memory :device) paired with host :cpu (:memory :host), with
+;;;              explicit host<->device upload/readback transfer latency + per-KiB PCIe bandwidth cost.
+;;;   - :vk-tbdr unified-memory tile-based GPU (:memory :host) paired with host :cpu (:memory :host),
+;;;              with low-latency zero-copy coherency and high on-chip tile load/store costs.
 
 (define-pass-host :vk
   :architecture :imr
-  :engines ((:graphics :ops (:draw :draw-indirect :clear :clear-masked :copy :fill :resolve :write-back :flip)
-                       :base-cost 4 :op-cost ((:copy . 8) (:fill . 6)) :switch-cost 15 :async-with (:copy))
-            (:compute  :ops (:dispatch :dispatch-indirect :copy :fill :resolve :write-back)
-                       :base-cost 4 :op-cost ((:copy . 6) (:fill . 5)) :switch-cost 15 :async-with (:copy))
-            (:copy     :ops (:copy :fill :write-back)
-                       :base-cost 3 :switch-cost 10 :async-with (:graphics :compute)))
+  :engines ((:cpu      :memory :host :pass-capable nil
+                       :ops (:draw :clear :clear-masked :dispatch :copy :fill :resolve :write-back :flip)
+                       :base-cost 20 :launch-cost 0 :per-item-cost 24
+                       :op-item-cost ((:clear . 1) (:copy . 1) (:fill . 1) (:write-back . 1))
+                       :switch-cost 0 :async-with (:graphics :compute :copy))
+            (:graphics :memory :device :pass-capable t
+                       :ops (:draw :draw-indirect :clear :clear-masked :copy :fill :resolve :write-back :flip)
+                       :base-cost 4 :op-cost ((:copy . 8) (:fill . 6))
+                       :launch-cost 60000 :per-item-cost 1 :op-item-cost ((:clear . 0) (:fill . 0))
+                       :switch-cost 15 :async-with (:cpu :copy))
+            (:compute  :memory :device :pass-capable nil
+                       :ops (:dispatch :dispatch-indirect :copy :fill :resolve :write-back)
+                       :base-cost 4 :op-cost ((:copy . 6) (:fill . 5))
+                       :launch-cost 55000 :per-item-cost 1 :op-item-cost ((:copy . 0) (:fill . 0))
+                       :switch-cost 15 :async-with (:cpu :copy))
+            (:copy     :memory :device :pass-capable nil
+                       :ops (:copy :fill :write-back)
+                       :base-cost 3 :launch-cost 35000 :per-item-cost 0
+                       :switch-cost 10 :async-with (:cpu :graphics :compute)))
+  :transfers ((:host   :device :launch 25000 :per-kib 80  :domains (:copy :host))
+              (:device :host   :launch 45000 :per-kib 90  :domains (:copy :host)))
   :pass-cost (:begin 30 :end 30 :load-ram 40 :store-ram 40 :load-clear 6
               :tile-read nil :pixel-interlock 12)
   :barriers ((:vk-barrier-color     :cost 16  :domains (:color))
@@ -326,12 +343,25 @@
 
 (define-pass-host :vk-tbdr
   :architecture :tbdr
-  :engines ((:graphics :ops (:draw :draw-indirect :clear :clear-masked :copy :fill :resolve :write-back :flip)
-                       :base-cost 4 :op-cost ((:copy . 8) (:fill . 6)) :switch-cost 15 :async-with (:copy))
-            (:compute  :ops (:dispatch :dispatch-indirect :copy :fill :resolve :write-back)
-                       :base-cost 4 :op-cost ((:copy . 6) (:fill . 5)) :switch-cost 15 :async-with (:copy))
-            (:copy     :ops (:copy :fill :write-back)
-                       :base-cost 3 :switch-cost 10 :async-with (:graphics :compute)))
+  :engines ((:cpu      :memory :host :pass-capable nil
+                       :ops (:draw :clear :clear-masked :dispatch :copy :fill :resolve :write-back :flip)
+                       :base-cost 20 :launch-cost 0 :per-item-cost 28
+                       :op-item-cost ((:clear . 1) (:copy . 1) (:fill . 1) (:write-back . 1))
+                       :switch-cost 0 :async-with (:graphics :compute :copy))
+            (:graphics :memory :host :pass-capable t
+                       :ops (:draw :draw-indirect :clear :clear-masked :copy :fill :resolve :write-back :flip)
+                       :base-cost 4 :op-cost ((:copy . 8) (:fill . 6))
+                       :launch-cost 18000 :per-item-cost 2 :op-item-cost ((:clear . 0) (:fill . 0))
+                       :switch-cost 15 :async-with (:cpu :copy))
+            (:compute  :memory :host :pass-capable nil
+                       :ops (:dispatch :dispatch-indirect :copy :fill :resolve :write-back)
+                       :base-cost 4 :op-cost ((:copy . 6) (:fill . 5))
+                       :launch-cost 16000 :per-item-cost 2 :op-item-cost ((:copy . 0) (:fill . 0))
+                       :switch-cost 15 :async-with (:cpu :copy))
+            (:copy     :memory :host :pass-capable nil
+                       :ops (:copy :fill :write-back)
+                       :base-cost 3 :launch-cost 12000 :per-item-cost 0
+                       :switch-cost 10 :async-with (:cpu :graphics :compute)))
   :pass-cost (:begin 80 :end 80 :load-ram 200 :store-ram 200 :load-clear 8
               :tile-read 6 :pixel-interlock nil)
   :barriers ((:vk-barrier-color     :cost 16  :domains (:color))

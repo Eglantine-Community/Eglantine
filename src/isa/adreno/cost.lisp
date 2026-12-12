@@ -14,12 +14,25 @@
 
 (define-pass-host :adreno
   :architecture :tbdr
-  :engines ((:graphics :ops (:draw :draw-indirect :clear :clear-masked :resolve :flip)
-                       :base-cost 5 :switch-cost 20 :async-with nil)
-            (:compute  :ops (:dispatch :dispatch-indirect :copy :fill :write-back)
-                       :base-cost 5 :op-cost ((:copy . 10) (:fill . 8)) :switch-cost 24 :async-with nil)
-            (:2d       :ops (:copy :fill :clear :resolve :write-back :flip)
-                       :base-cost 3 :switch-cost 14 :async-with nil))
+  :engines ((:cpu      :memory :host :pass-capable nil
+                       :ops (:draw :clear :clear-masked :dispatch :copy :fill :resolve :write-back :flip)
+                       :base-cost 20 :launch-cost 0 :per-item-cost 32
+                       :op-item-cost ((:clear . 1) (:copy . 1) (:fill . 1) (:write-back . 1))
+                       :switch-cost 0 :async-with (:graphics :compute :2d))
+            (:graphics :memory :host :pass-capable t
+                       :ops (:draw :draw-indirect :clear :clear-masked :resolve :flip)
+                       :base-cost 5 :launch-cost 16000 :per-item-cost 2
+                       :op-item-cost ((:clear . 0))
+                       :switch-cost 20 :async-with (:cpu))
+            (:compute  :memory :host :pass-capable nil
+                       :ops (:dispatch :dispatch-indirect :copy :fill :write-back)
+                       :base-cost 5 :op-cost ((:copy . 10) (:fill . 8))
+                       :launch-cost 15000 :per-item-cost 2 :op-item-cost ((:copy . 0) (:fill . 0))
+                       :switch-cost 24 :async-with (:cpu))
+            (:2d       :memory :host :pass-capable nil
+                       :ops (:copy :fill :clear :resolve :write-back :flip)
+                       :base-cost 3 :launch-cost 10000 :per-item-cost 0
+                       :switch-cost 14 :async-with (:cpu)))
   :pass-cost (:begin 90 :end 90 :load-ram 240 :store-ram 240 :load-clear 6
               :tile-read 4 :pixel-interlock nil)
   :barriers ((:adreno-uche-inv-vtx     :cost 10  :domains (:vertex))

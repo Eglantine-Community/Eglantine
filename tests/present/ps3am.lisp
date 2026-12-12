@@ -338,7 +338,9 @@
       present::*am3d-tex-bytes*   16384
       present::*am3d-rb-bytes*    65536)
 
-;; 1. Run on AMD RDNA wave32 compute rasterizer (am3d + grvrdna + rdnaexec)
+;; 1. Run on AMD RDNA wave32 compute rasterizer (am3d + grvrdna + rdnaexec);
+;;    pin dispatch mode = 1 (GPU) so this 32x24 ISA test exercises the GPU rasterizer path.
+(setq present::*am3d-dispatch-mode* 1)
 (present-open +w+ +h+ 2)
 (let ((cmds (run-scene))
       (gpu-px (snap-pixels))

@@ -46,6 +46,11 @@
 (defconstant +a8r-tc-max+ 64 "decoded texture cache entries in bo 6")
 (defconstant +a8r-clear-fs-at+ 128 "solid-colour clear fragment program offset in bo 1")
 
+;; Declarative passplan-derived heterogeneous cost table for :adreno (unified memory TBDR + CPU)
+(define-passplan-rt-table a8r-init-passplan-rt :adreno)
+(defconstant +a8r-dom-cpu+  (passplan-domain-index :adreno :cpu))
+(defconstant +a8r-mem-host+ (passplan-mem-index :adreno :host))
+
 (declaim (type u32 *a8r-state* *a8r-said* *a8r-inplace* *a8r-gbase* *a8r-gsize* *a8r-win-first* *a8r-nwin*
                *a8r-wins-made*))
 (defparameter *a8r-inplace* 0 "1: the machine's surfaces drawn where they are, in guest memory")
@@ -138,12 +143,20 @@
 (defconstant +a8r-r-program+ 7)
 (defconstant +a8r-r-room+ 8)
 (defvar *a8r-why* (make-array 9 :element-type 'u32 :initial-element 0))
-(declaim (type (simple-array u32 (9)) *a8r-why*) (type u32 *a8r-draws* *a8r-clears* *a8r-zlost* *a8r-pp-dead-clears* *a8r-pp-fused-clears*))
+(defvar *a8r-pp-rt* (make-pp-rt-table))
+(declaim (type (simple-array u32 (9)) *a8r-why*)
+         (type pp-rt-table *a8r-pp-rt*)
+         (type u8 *a8r-dispatch-mode*)
+         (type u32 *a8r-draws* *a8r-clears* *a8r-zlost* *a8r-pp-dead-clears* *a8r-pp-fused-clears*
+               *a8r-pp-cpu-routed* *a8r-pp-gpu-routed*))
+(defparameter *a8r-dispatch-mode* 2 "0 CPU-only, 1 GPU-only, 2 hybrid cost-model placement (passplan)")
 (defparameter *a8r-draws* 0 "draws the GPU drew")
 (defparameter *a8r-clears* 0 "clears the GPU took")
 (defparameter *a8r-zlost* 0 "depth surfaces the CPU drew into after the GPU")
 (defparameter *a8r-pp-dead-clears* 0 "redundant full clears eliminated by passplan DCE")
 (defparameter *a8r-pp-fused-clears* 0 "deferred full clears fused into the following draw IB by passplan")
+(defparameter *a8r-pp-cpu-routed* 0 "ops routed to CPU by declarative :adreno passplan cost table")
+(defparameter *a8r-pp-gpu-routed* 0 "ops routed to Adreno GPU by declarative :adreno passplan cost table")
 
 ;;; ---- the pair's hooks (src/sys/ps3/presenta8.lisp for the RSX): none by default, every draw the CPU's
 
@@ -198,6 +211,8 @@
           (t
            ;; the vertex program at 0: end alone (vertices come shaded), padded to 16;
            ;; the clear fragment program at 128: (rpt3)bary.f (ei)r1.x, (r)0, r0.x; end, padded to 16
+           (a8r-init-passplan-rt *a8r-pp-rt*)
+           (setq *a8r-pp-cpu-routed* 0 *a8r-pp-gpu-routed* 0)
            (let ((pm (aref (isa.adreno::kmd-map k) 1)) (wend (isa.adreno:ir3-encode "end"))
                  (wbary (isa.adreno:ir3-encode "bary.f" :full 1 :repeat 3 :ei 1 :src1_r 1 :dst 4
                                                :src1 (isa.adreno:ir3-encode "#mulitsrc-immed" :immed 0)
@@ -478,6 +493,21 @@ the kernel maps none (the copies from then on, said)"
       (a8r-submit at)))
   nil)
 
+(defun present-sw-gpu-sync-slot (slot depth)
+  "surgically sync only surface SLOT (DEPTH 1: depth buffer) back to CPU memory if GPU-resident"
+  (declare (type u32 slot depth))
+  (when (and (= *a8r-state* 1) (< slot 16))
+    (if (= depth 0)
+        (progn
+          (when (= (aref *a8r-sf-cclear* slot) 1)
+            (a8r-flush-color-clear slot))
+          (when (= (aref *a8r-sf-gpu* slot) 1)
+            (if (= (aref *a8r-sf-inplace* slot) 1) (progn (a8r-sync-guest slot 2) (a8r-load-guest slot)) (a8r-download slot))
+            (setf (aref *a8r-sf-gpu* slot) 0)))
+        (when (= (aref *a8r-sf-zcpu* slot) 1)
+          (a8r-flush-zcpu slot))))
+  nil)
+
 (defun present-sw-gpu-sync ()
   "every colour surface the GPU holds downloaded and any deferred CPU depth clear flushed: the CPU is to read or write"
   (when (= *a8r-state* 1)
@@ -537,6 +567,7 @@ the kernel maps none (the copies from then on, said)"
 (defun present-sw-gpu-clear (gfx)
   "clear colour and/or depth directly on the Adreno without loading/storing *sw-color* -> 1, or 0 for the CPU"
   (declare (type gfx gfx))
+  (when (= *a8r-dispatch-mode* 0) (return-from present-sw-gpu-clear 0))
   (when (= *a8r-state* 0) (a8r-open))
   (when (/= *a8r-state* 1) (return-from present-sw-gpu-clear 0))
   (let* ((aspects (gs clear aspects)) (smask (gs clear stencil-mask))
@@ -579,6 +610,18 @@ the kernel maps none (the copies from then on, said)"
            (z 1.0))
       (declare (type u32 slot zslot sw sh full) (type single-float r g b a z))
       (when (= (a8r-colour-ok slot) 0) (return-from present-sw-gpu-clear 0))
+      ;; Dynamic heterogeneous CPU vs Adreno placement via declarative :adreno passplan cost table
+      (when (= *a8r-dispatch-mode* 2)
+        (let* ((cw (- x1 x0)) (ch (- y1 y0))
+               (items (* (logand cw #xFFFFFFFF) (logand ch #xFFFFFFFF)))
+               (bytes (* items 4))
+               (gpu-res (if (or (= (aref *a8r-sf-gpu* slot) 1) (= (aref *a8r-sf-cclear* slot) 1)) 1 0))
+               (dom (pp-rt-pick-domain *a8r-pp-rt* +pp-op-clear+ items bytes +a8r-mem-host+ #xFFFFFFFF)))
+          (declare (type u32 cw ch gpu-res dom) (type u64 items bytes))
+          (when (and (= dom +a8r-dom-cpu+) (= gpu-res 0))
+            (setq *a8r-pp-cpu-routed* (+ *a8r-pp-cpu-routed* 1))
+            (return-from present-sw-gpu-clear 0))))
+      (setq *a8r-pp-gpu-routed* (+ *a8r-pp-gpu-routed* 1))
       (when (and (= depth-on 1) (= (a8r-surface zslot 1) 0)) (return-from present-sw-gpu-clear 0))
       (when (= depth-on 1)
         (let ((q (sw-depth-word (gs clear depth))))
@@ -918,10 +961,27 @@ the kernel maps none (the copies from then on, said)"
 (defun present-sw-gpu-draw (gfx)
   "the assembled triangles drawn by the Adreno -> 1, or 0: the CPU's tiles (the targets downloaded first)"
   (declare (type gfx gfx))
+  (when (= *a8r-dispatch-mode* 0)
+    (when (= *sw-ncolor* 1) (present-sw-gpu-sync-slot (aref *sw-cslot* 0) 0))
+    (when (< *sw-dslot* 16) (present-sw-gpu-sync-slot *sw-dslot* 1))
+    (return-from present-sw-gpu-draw 0))
   (when (= *a8r-state* 0) (a8r-open))
   (when (/= *a8r-state* 1) (a8r-why +a8r-r-off+) (return-from present-sw-gpu-draw 0))
   (let ((r (a8r-takeable)) (prog #xFFFFFFFF) (slot (aref *sw-cslot* 0)) (zslot *sw-dslot*))
     (declare (type u32 r prog slot zslot))
+    ;; Dynamic heterogeneous CPU vs Adreno placement via declarative :adreno passplan cost table
+    (when (and (= *a8r-dispatch-mode* 2) (= r #xFF))
+      (let* ((dw (max 0 (- *sw-rx1* *sw-rx0*))) (dh (max 0 (- *sw-ry1* *sw-ry0*)))
+             (px (* (logand dw #xFFFFFFFF) (logand dh #xFFFFFFFF)))
+             (items (* px (logand *sw-ntri* #xFFFFFFFF)))
+             (bytes (* px 4))
+             (gpu-res (if (or (= (aref *a8r-sf-gpu* slot) 1) (= (aref *a8r-sf-cclear* slot) 1)) 1 0))
+             (dom (pp-rt-pick-domain *a8r-pp-rt* +pp-op-draw+ items bytes +a8r-mem-host+ #xFFFFFFFF)))
+        (declare (type u32 dw dh gpu-res dom) (type u64 px items bytes))
+        (when (and (= dom +a8r-dom-cpu+) (= gpu-res 0))
+          (setq *a8r-pp-cpu-routed* (+ *a8r-pp-cpu-routed* 1))
+          (return-from present-sw-gpu-draw 0))))
+    (setq *a8r-pp-gpu-routed* (+ *a8r-pp-gpu-routed* 1))
     (when (= r #xFF)
       (setq prog (a8r-program gfx))
       (cond ((= prog #xFFFFFFFF) (setq r +a8r-r-program+))

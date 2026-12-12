@@ -426,11 +426,11 @@
       (vk-cd (passplan-barrier-bits :vk (:color :depth)
                ((:vk-barrier-color . 1) (:vk-barrier-depth . 2) (:vk-barrier-all . 7))))
       (rdna-sh (passplan-barrier-bits :rdna (:shader)
-                 ((:acquire-mem-l0 . 1) (:acquire-mem-gl2 . 2) (:wait-for-idle . 7))))
+                 ((:rdna-acquire-gl0-shader . 1) (:rdna-acquire-gl2 . 2) (:rdna-wait-for-idle . 7))))
       (rdna-cd (passplan-barrier-bits :rdna (:color :depth)
-                 ((:acquire-mem-l0 . 1) (:acquire-mem-gl2 . 2) (:wait-for-idle . 7))))
+                 ((:rdna-event-cb-flush . 1) (:rdna-event-db-flush . 2) (:rdna-acquire-gl2 . 3) (:rdna-wait-for-idle . 7))))
       (adreno-cd (passplan-barrier-bits :adreno (:color :depth)
-                   ((:ccu-inv-color . 1) (:ccu-inv-depth . 2) (:uche-inv . 4) (:wait-for-idle . 15)))))
+                   ((:adreno-ccu-flush-color . 1) (:adreno-ccu-flush-depth . 2) (:adreno-wait-for-idle . 15)))))
   (pp-assert (= vk-fold 1) "vk fold-clear should be 1")
   (pp-assert (= vk-defer 1) "vk defer-clear should be 1")
   (pp-assert (= rdna-defer 1) "rdna defer-clear should be 1")
@@ -439,9 +439,251 @@
   (pp-assert (= vk-col 1) "vk color barrier mask should be 1, got ~D" vk-col)
   (pp-assert (= vk-cd 3) "vk color+depth barrier mask should be 3, got ~D" vk-cd)
   (pp-assert (= rdna-sh 1) "rdna shader barrier mask should be 1, got ~D" rdna-sh)
-  (pp-assert (= rdna-cd 2) "rdna color+depth barrier mask should be 2, got ~D" rdna-cd)
+  (pp-assert (= rdna-cd 3) "rdna color+depth barrier mask should be 3, got ~D" rdna-cd)
   (pp-assert (= adreno-cd 3) "adreno color+depth barrier mask should be 3, got ~D" adreno-cd)
   (format t "  vk fold=~D defer=~D col=~D col+depth=~D | rdna defer=~D tiles=~D sh=~D cd=~D | adreno defer=~D cd=~D~%"
           vk-fold vk-defer vk-col vk-cd rdna-defer rdna-tiles rdna-sh rdna-cd adreno-defer adreno-cd))
+
+;;; =================================================================================================
+;;; 9. Heterogeneous CPU/GPU placement: discrete PCIe (:rdna) vs unified memory (:rdna-apu) vs :cpu
+;;; =================================================================================================
+
+(format t "=== 9. Heterogeneous CPU/GPU placement (discrete vs unified) ===~%")
+(let* (;; Tiny 16x16 host-resident HUD pass + heavy 512x512 3D pass in one frame
+       (mixed-ops (list
+                    (gfx->pass-op 'clear :id 1 :targets '(:hud) :items 256 :bytes 1024
+                                  :residency '((:hud . :host)) :label "clear-hud")
+                    (gfx->pass-op 'draw  :id 2 :targets '(:hud) :items 512 :bytes 1024
+                                  :label "draw-hud")
+                    (gfx->pass-op 'clear :id 3 :targets '(:scene) :items 262144 :bytes 1048576
+                                  :label "clear-scene")
+                    (gfx->pass-op 'draw  :id 4 :targets '(:scene) :items 1000000 :bytes 1048576
+                                  :label "draw-scene")))
+       (p-rdna (passplan-solve :rdna mixed-ops
+                               :initial-residency '((:hud . :host))
+                               :final-residency '((:hud . :host) (:scene . :device))))
+       (p-cpu  (passplan-solve :cpu mixed-ops)))
+  (pp-check-ok "hetero-rdna" mixed-ops p-rdna)
+  (pp-check-ok "hetero-cpu"  mixed-ops p-cpu)
+  (let ((e1 (getf (find 1 (getf p-rdna :placement) :key (lambda (x) (getf x :id))) :engine))
+        (e2 (getf (find 2 (getf p-rdna :placement) :key (lambda (x) (getf x :id))) :engine))
+        (e3 (getf (find 3 (getf p-rdna :placement) :key (lambda (x) (getf x :id))) :engine))
+        (e4 (getf (find 4 (getf p-rdna :placement) :key (lambda (x) (getf x :id))) :engine)))
+    (pp-assert (and (eq e1 :cpu) (eq e2 :cpu))
+               "discrete :rdna must keep tiny host-resident HUD pass on :cpu, got ~S/~S" e1 e2)
+    (pp-assert (and (eq e3 :graphics) (eq e4 :graphics))
+               "discrete :rdna must place heavy 512x512 scene on :graphics, got ~S/~S" e3 e4)
+    (format t "  rdna hybrid split: hud=(~(~A~),~(~A~)) scene=(~(~A~),~(~A~))~%" e1 e2 e3 e4))
+  ;; Discrete PCIe vs unified memory divergence on a medium host->host draw (16x16 x 2 tris = 512 items)
+  (let* ((med-ops (list (gfx->pass-op 'draw :id 1 :targets '(:tmp) :items 512 :bytes 1024
+                                      :residency '((:tmp . :host)) :label "med-draw")))
+         (p-disc (passplan-solve :rdna med-ops
+                                 :initial-residency '((:tmp . :host))
+                                 :final-residency '((:tmp . :host))))
+         (p-apu  (passplan-solve :rdna-apu med-ops
+                                 :initial-residency '((:tmp . :host))
+                                 :final-residency '((:tmp . :host))))
+         (ed (getf (first (getf p-disc :placement)) :engine))
+         (ea (getf (first (getf p-apu  :placement)) :engine)))
+    (pp-check-ok "disc-med" med-ops p-disc)
+    (pp-check-ok "apu-med"  med-ops p-apu)
+    (pp-assert (eq ed :cpu) "discrete :rdna must keep medium host->host op on :cpu, got ~S" ed)
+    (pp-assert (eq ea :graphics) "unified :rdna-apu must offload medium host->host op to :graphics, got ~S" ea)
+    (format t "  discrete vs unified divergence: rdna=~(~A~) rdna-apu=~(~A~)~%" ed ea))
+  ;; Cross-domain RAW chain emits an explicit verified :transfer (CPU prep -> GPU heavy draw)
+  (let* ((chain-ops (list (gfx->pass-op 'fill :id 1 :dst :vbuf :items 256 :bytes 4096
+                                        :full-overwrite t :label "cpu-prep")
+                          (gfx->pass-op 'draw :id 2 :targets '(:fb) :vertex-buffers '(:vbuf)
+                                        :items 500000 :bytes 4096 :label "gpu-draw")))
+         (p-chain (passplan-solve :rdna chain-ops
+                                  :initial-residency '((:vbuf . :host))
+                                  :final-residency '((:fb . :device)))))
+    (pp-check-ok "cross-mem-chain" chain-ops p-chain)
+    (pp-assert (eq (getf (find 1 (getf p-chain :placement) :key (lambda (x) (getf x :id))) :engine) :cpu)
+               "small prep fill must run on :cpu")
+    (pp-assert (eq (getf (find 2 (getf p-chain :placement) :key (lambda (x) (getf x :id))) :engine) :graphics)
+               "heavy draw must run on :graphics")
+    (pp-assert (= (length (getf p-chain :transfers)) 1)
+               "expected 1 explicit :host -> :device transfer, got ~S" (getf p-chain :transfers))
+    ;; Negative check: stripping :transfers must trigger :missing-transfer in passplan-verify
+    (let ((bad (copy-list p-chain)))
+      (setf (getf bad :transfers) nil)
+      (let ((v (passplan-verify chain-ops bad)))
+        (pp-assert (and (eq (car v) :violation) (eq (getf (cdr v) :kind) :missing-transfer))
+                   "expected :missing-transfer, got ~S" v)
+        (format t "  cross-mem transfer verified; stripped caught: ~(~A~)~%" (getf (cdr v) :kind))))))
+
+;;; =================================================================================================
+;;; 10. 3-domain asymmetric topology (:ppu / :spu 256 KiB Local Store / :rsx)
+;;; =================================================================================================
+
+(format t "=== 10. 3-domain asymmetric topology (ppu / spu 256 KiB / rsx) ===~%")
+(define-pass-host :cell-3dom
+  :architecture :heterogeneous
+  :engines ((:ppu :memory :xdr :pass-capable nil
+                  :ops (:dispatch :copy :fill :clear :write-back :flip)
+                  :base-cost 10 :launch-cost 0 :per-item-cost 40
+                  :switch-cost 0 :async-with (:spu :rsx))
+            (:spu :memory :local-store :local-capacity 262144 :pass-capable nil
+                  :ops (:dispatch :copy :fill)
+                  :base-cost 4 :launch-cost 4000 :per-item-cost 3
+                  :switch-cost 0 :async-with (:ppu :rsx))
+            (:rsx :memory :gddr3 :pass-capable t
+                  :ops (:draw :clear :clear-masked :resolve :flip)
+                  :base-cost 4 :launch-cost 18000 :per-item-cost 1
+                  :switch-cost 10 :async-with (:ppu :spu)))
+  :transfers ((:xdr         :local-store :launch 800  :per-kib 12 :domains (:host :copy))
+              (:local-store :xdr         :launch 800  :per-kib 12 :domains (:host :copy))
+              (:local-store :gddr3       :launch 2000 :per-kib 30 :domains (:copy :vertex))
+              (:xdr         :gddr3       :launch 3000 :per-kib 40 :domains (:host :copy))
+              (:gddr3       :xdr         :launch 8000 :per-kib 90 :domains (:host :copy)))
+  :pass-cost (:begin 16 :end 16 :load-ram 20 :store-ram 20 :load-clear 4
+              :tile-read nil :pixel-interlock nil)
+  :barriers ((:cell-mfc-sync   :cost 8  :domains (:copy :shader :vertex))
+             (:cell-rsx-sync   :cost 16 :domains (:color :depth :texture))
+             (:cell-host-sync  :cost 20 :domains (:host))
+             (:cell-all-sync   :cost 90 :domains (:all))))
+
+(let* ((cell-ops (list
+                   ;; 1: 64 KiB skinning dispatch (fits 256 KiB SPU Local Store -> :spu!)
+                   (gfx->pass-op 'dispatch :id 1 :src :mesh :dst :skinned :full-overwrite t
+                                 :items 20000 :bytes 65536 :label "spu-skin")
+                   ;; 2: 512 KiB compute job (exceeds 256 KiB SPU Local Store -> must stay on :ppu!)
+                   (gfx->pass-op 'dispatch :id 2 :src :big-in :dst :big-out :full-overwrite t
+                                 :items 20000 :bytes 524288 :label "ppu-big")
+                   ;; 3: raster draw reading skinned verts -> :rsx (with :local-store -> :gddr3 DMA!)
+                   (gfx->pass-op 'draw :id 3 :targets '(:fb) :vertex-buffers '(:skinned)
+                                 :items 200000 :bytes 65536 :label "rsx-draw")))
+       (p-cell (passplan-solve :cell-3dom cell-ops
+                               :initial-residency '((:mesh . :xdr) (:big-in . :xdr))
+                               :final-residency '((:fb . :gddr3) (:big-out . :xdr)))))
+  (pp-check-ok "cell-3dom" cell-ops p-cell)
+  (let ((e1 (getf (find 1 (getf p-cell :placement) :key (lambda (x) (getf x :id))) :engine))
+        (e2 (getf (find 2 (getf p-cell :placement) :key (lambda (x) (getf x :id))) :engine))
+        (e3 (getf (find 3 (getf p-cell :placement) :key (lambda (x) (getf x :id))) :engine)))
+    (pp-assert (eq e1 :spu) "64 KiB dispatch must route to :spu, got ~S" e1)
+    (pp-assert (eq e2 :ppu) "512 KiB dispatch (>256 KiB LS cap) must route to :ppu, got ~S" e2)
+    (pp-assert (eq e3 :rsx) "draw must route to :rsx, got ~S" e3)
+    (pp-assert (>= (length (getf p-cell :transfers)) 1) "expected local-store -> gddr3 transfer")
+    (format t "  cell-3dom placement: 64K=~(~A~) 512K=~(~A~) draw=~(~A~) transfers=~D~%"
+            e1 e2 e3 (length (getf p-cell :transfers)))
+    ;; Negative check: forcing 512 KiB op onto :spu must be caught as :capacity-exceeded
+    (let* ((bad (copy-list p-cell))
+           (st (mapcar (lambda (s)
+                         (if (member 2 (getf s :op-ids))
+                             (let ((c (copy-list s))) (setf (getf c :engine) :spu) c)
+                             s))
+                       (getf p-cell :steps))))
+      (setf (getf bad :steps) st)
+      (let ((v (passplan-verify cell-ops bad)))
+        (pp-assert (and (eq (car v) :violation) (eq (getf (cdr v) :kind) :capacity-exceeded))
+                   "expected :capacity-exceeded, got ~S" v)
+        (format t "  caught capacity violation: ~(~A~)~%" (getf (cdr v) :kind))))))
+
+;;; =================================================================================================
+;;; 11. Open-ended specialised accelerators (NPU + userspace crypto) & availability fallback
+;;; =================================================================================================
+
+(format t "=== 11. Specialised accelerators (NPU / crypto) & availability fallback ===~%")
+(define-pass-host :edge-accel
+  :architecture :heterogeneous
+  :engines ((:cpu    :memory :host :pass-capable nil
+                     :ops (:draw :clear :dispatch :copy :fill :tensor :matmul :crypto-aes :crypto-sha)
+                     :base-cost 10 :launch-cost 0 :per-item-cost 20
+                     :op-item-cost ((:crypto-aes . 12) (:matmul . 30))
+                     :switch-cost 0 :async-with (:npu :crypto :gpu))
+            (:npu    :memory :npu-sram :local-capacity 4194304 :min-bytes 4096 :pass-capable nil
+                     :ops (:tensor :matmul)
+                     :base-cost 5 :launch-cost 20000 :per-item-cost 1
+                     :switch-cost 0 :async-with (:cpu :crypto :gpu))
+            (:crypto :memory :host :min-bytes 1024 :align-bytes 16 :pass-capable nil
+                     :ops (:crypto-aes :crypto-sha)
+                     :base-cost 4 :launch-cost 8000 :per-item-cost 1
+                     :switch-cost 0 :async-with (:cpu :npu :gpu))
+            (:gpu    :memory :host :pass-capable t
+                     :ops (:draw :clear :dispatch :copy :fill :flip)
+                     :base-cost 4 :launch-cost 16000 :per-item-cost 2
+                     :switch-cost 10 :async-with (:cpu :npu :crypto)))
+  :transfers ((:host     :npu-sram :launch 2000 :per-kib 10 :domains (:host :copy))
+              (:npu-sram :host     :launch 2000 :per-kib 10 :domains (:host :copy)))
+  :barriers ((:soc-dma-sync  :cost 10 :domains (:copy :shader))
+             (:soc-host-sync :cost 14 :domains (:host))
+             (:soc-all-sync  :cost 80 :domains (:all))))
+
+(let* ((accel-ops (list
+                    ;; 1: tiny 256-byte AES block -> stays on :cpu (below :min-bytes & ioctl crossover)
+                    (gfx->pass-op :crypto-aes :id 1 :src :hdr :dst :hdr-dec :full-overwrite t
+                                  :items 256 :bytes 256 :label "aes-small")
+                    ;; 2: large 64 KiB AES payload -> dispatches to userspace :crypto engine
+                    (gfx->pass-op :crypto-aes :id 2 :src :pkg :dst :pkg-dec :full-overwrite t
+                                  :items 65536 :bytes 65536 :label "aes-large")
+                    ;; 3: tensor matmul on decrypted buffer -> dispatches to :npu
+                    (gfx->pass-op :matmul :id 3 :src :pkg-dec :dst :logits :full-overwrite t
+                                  :items 16384 :bytes 65536 :label "npu-matmul")))
+       (p-all (passplan-solve :edge-accel accel-ops
+                              :initial-residency '((:hdr . :host) (:pkg . :host))
+                              :final-residency '((:hdr-dec . :host) (:logits . :host))))
+       ;; Same DAG when neither :npu nor :crypto is accessible on the machine -> clean :cpu fallback!
+       (p-noacc (passplan-solve :edge-accel accel-ops
+                                :available-domains '(:cpu :gpu)
+                                :initial-residency '((:hdr . :host) (:pkg . :host))
+                                :final-residency '((:hdr-dec . :host) (:logits . :host)))))
+  (pp-check-ok "edge-all-avail" accel-ops p-all)
+  (let ((v-no (passplan-verify accel-ops p-noacc :available-domains '(:cpu :gpu))))
+    (pp-assert (eq (car v-no) :ok) "edge-noacc verify failed: ~S" v-no))
+  (let ((a1 (getf (find 1 (getf p-all :placement) :key (lambda (x) (getf x :id))) :engine))
+        (a2 (getf (find 2 (getf p-all :placement) :key (lambda (x) (getf x :id))) :engine))
+        (a3 (getf (find 3 (getf p-all :placement) :key (lambda (x) (getf x :id))) :engine))
+        (b2 (getf (find 2 (getf p-noacc :placement) :key (lambda (x) (getf x :id))) :engine))
+        (b3 (getf (find 3 (getf p-noacc :placement) :key (lambda (x) (getf x :id))) :engine)))
+    (pp-assert (eq a1 :cpu) "small 256B AES must stay on :cpu, got ~S" a1)
+    (pp-assert (eq a2 :crypto) "64 KiB AES must dispatch to :crypto, got ~S" a2)
+    (pp-assert (eq a3 :npu) "64 KiB matmul must dispatch to :npu, got ~S" a3)
+    (pp-assert (and (eq b2 :cpu) (eq b3 :cpu))
+               "unavailable :crypto/:npu must fall back cleanly to :cpu, got ~S/~S" b2 b3)
+    (format t "  edge-accel (all): small-aes=~(~A~) large-aes=~(~A~) matmul=~(~A~) | (no-accel): aes=~(~A~) matmul=~(~A~)~%"
+            a1 a2 a3 b2 b3)
+    ;; Negative check: verifying p-all when :crypto/:npu are unavailable must report :unavailable-domain
+    (let ((v-bad (passplan-verify accel-ops p-all :available-domains '(:cpu :gpu))))
+      (pp-assert (and (eq (car v-bad) :violation) (eq (getf (cdr v-bad) :kind) :unavailable-domain))
+                 "expected :unavailable-domain, got ~S" v-bad)
+      (format t "  caught unavailable device: ~(~A~)~%" (getf (cdr v-bad) :kind)))))
+
+;;; =================================================================================================
+;;; 12. Static, Dynamic & Hybrid modes + passplan-host-from-slots + runtime table parity
+;;; =================================================================================================
+
+(format t "=== 12. Static, Dynamic & Hybrid modes + runtime evaluator parity ===~%")
+(let* ((hyb-ops (list
+                  (gfx->pass-op 'clear :id 1 :targets '(:fb) :items 262144 :bytes 1048576 :label "static-clear")
+                  (gfx->pass-op 'draw  :id 2 :targets '(:fb) :items :dynamic :bytes 65536 :label "dyn-draw")))
+       (p-st  (passplan-solve :rdna hyb-ops :mode :static))
+       (p-dyn (passplan-solve :rdna hyb-ops :mode :dynamic))
+       (p-hyb (passplan-solve :rdna hyb-ops :mode :hybrid)))
+  (pp-check-ok "mode-static"  hyb-ops p-st)
+  (pp-check-ok "mode-dynamic" hyb-ops p-dyn)
+  (pp-check-ok "mode-hybrid"  hyb-ops p-hyb)
+  (pp-assert (and (equal (getf p-st :static-op-ids) '(1 2)) (null (getf p-st :dynamic-op-ids)))
+             "static mode must mark all ops static")
+  (pp-assert (and (null (getf p-dyn :static-op-ids)) (equal (getf p-dyn :dynamic-op-ids) '(1 2)))
+             "dynamic mode must mark all ops dynamic")
+  (pp-assert (and (equal (getf p-hyb :static-op-ids) '(1)) (equal (getf p-hyb :dynamic-op-ids) '(2)))
+             "hybrid mode must partition static (1) and dynamic (2)")
+  (format t "  modes: static=~S/~S dynamic=~S/~S hybrid=~S/~S~%"
+          (getf p-st :static-op-ids) (getf p-st :dynamic-op-ids)
+          (getf p-dyn :static-op-ids) (getf p-dyn :dynamic-op-ids)
+          (getf p-hyb :static-op-ids) (getf p-hyb :dynamic-op-ids)))
+
+;; Bridge from gpuslot-style slot specs
+(passplan-host-from-slots :from-slots-test
+  :slots '((0 :host :sw     :memory :shared)
+           (1 :host :amdgpu :memory :local :link-mbps 16000)))
+(pp-assert (member :from-slots-test (passplan-hosts)) "passplan-host-from-slots failed to register")
+(let* ((sops (list (gfx->pass-op 'draw :id 1 :targets '(:fb) :items 100000 :bytes 65536)))
+       (sp (passplan-solve :from-slots-test sops)))
+  (pp-check-ok "from-slots" sops sp)
+  (format t "  passplan-host-from-slots: engines=~D placed=~(~A~)~%"
+          (length (getf (passplan-host :from-slots-test) :engines))
+          (getf (first (getf sp :placement)) :engine)))
 
 (format t "ALL PASSPLAN CHECKS PASSED~%")

@@ -1,10 +1,10 @@
 === 1. Hazard DAG & byte-range aliasing ===
   vk: passes 2 -> 1, cost 217 (naive 764)
   rdna: passes 2 -> 1, cost 168 (naive 448)
-  adreno: passes 2 -> 1, cost 586 (naive 1957)
+  adreno: passes 2 -> 1, cost 584 (naive 1923)
 === 2. Non-adjacent RenderPass fusion (compositing workload) ===
-passplan adreno (tbdr): 11 -> 11 ops, 7 -> 3 render passes, cost 1443 (naive 6344)
-  cost breakdown: ops 33, passes 540, ram-io 744, barriers 106, in-pass-sync 0, switches 20
+passplan adreno (tbdr): 11 -> 11 ops, 7 -> 3 render passes, cost 1455 (naive 6310)
+  cost breakdown: ops 31, passes 540, ram-io 744, barriers 106, in-pass-sync 0, switches 34
   step 1 [copy on 2d]: op 7 (upload-lut)
   step 2 [render-pass graphics, target (:DEPTH-A :RT-A)]: ops (1 2 3 6)
     att :RT-A (color): load-clear / store-ram
@@ -15,7 +15,7 @@ passplan adreno (tbdr): 11 -> 11 ops, 7 -> 3 render passes, cost 1443 (naive 634
   step 4 [render-pass graphics, target (:RT-FINAL)]: ops (9 10)
     att :RT-FINAL (color): load-clear / store-ram
   barrier before step 5: adreno-ccu-flush-color + adreno-host-sync (domains color host, cost 56)
-  step 5 [flip on graphics]: op 11 (present)
+  step 5 [flip on 2d]: op 11 (present)
   verify: ok (19 hazard checks, 19 barrier edges, 0 eliminated, 3 passes)
 passplan rdna (imr): 11 -> 11 ops, 7 -> 3 render passes, cost 288 (naive 974)
   cost breakdown: ops 26, passes 108, ram-io 76, barriers 78, in-pass-sync 0, switches 0
@@ -48,12 +48,12 @@ passplan vk (imr): 11 -> 11 ops, 7 -> 3 render passes, cost 433 (naive 1748)
   async overlap: step-1(copy) step-2(graphics)
   verify: ok (19 hazard checks, 19 barrier edges, 0 eliminated, 3 passes)
 === 3. Prerequisite hoisting ===
-  adreno: passes 2 -> 1, cost 538 (naive 1653)
-  rdna: passes 2 -> 1, cost 134 (naive 296)
-  vk: passes 2 -> 1, cost 199 (naive 554)
+  adreno: passes 2 -> 1, cost 550 (naive 1624)
+  rdna: passes 2 -> 1, cost 134 (naive 312)
+  vk: passes 2 -> 1, cost 199 (naive 540)
 === 4. Dead-code elimination & masked clear preservation ===
-passplan adreno (tbdr): 12 -> 8 ops, 2 -> 2 render passes, cost 1077 (naive 2090)
-  cost breakdown: ops 31, passes 360, ram-io 486, barriers 122, in-pass-sync 0, switches 78
+passplan adreno (tbdr): 12 -> 8 ops, 2 -> 2 render passes, cost 1075 (naive 2115)
+  cost breakdown: ops 29, passes 360, ram-io 486, barriers 122, in-pass-sync 0, switches 78
   eliminated op 1 (clear dead-clear-rt0): post-dominated by full-overwrite op 2 (clear) on :RT0
   eliminated op 5 (clear dead-clear-rt1): post-dominated by full-overwrite op 6 (draw) on :RT1
   eliminated op 7 (fill dead-fill): post-dominated by full-overwrite op 8 (fill) on :SCRATCH
@@ -65,9 +65,10 @@ passplan adreno (tbdr): 12 -> 8 ops, 2 -> 2 render passes, cost 1077 (naive 2090
   step 3 [dispatch on compute]: op 9 (post)
   step 4 [render-pass graphics, target (:RT0)]: ops (2 3 4)
     att :RT0 (color): load-clear / store-ram
-  barrier before step 5: adreno-ccu-flush-color + adreno-host-sync (domains color host, cost 56)
-  step 5 [flip on graphics]: op 12 (present)
-  step 6 [write-back on 2d]: op 11 (live-wb)
+  barrier before step 5: adreno-ccu-flush-color (domains color, cost 22)
+  step 5 [write-back on 2d]: op 11 (live-wb)
+  barrier before step 6: adreno-host-sync (domains host, cost 34)
+  step 6 [flip on 2d]: op 12 (present)
   verify: ok (11 hazard checks, 11 barrier edges, 4 eliminated, 2 passes)
 === 5. Exact minimum-cost surgical barrier cover ===
   vk     color+tex: (:VK-BARRIER-COLOR-TEX) (cost 24 vs blanket 120)
@@ -75,10 +76,10 @@ passplan adreno (tbdr): 12 -> 8 ops, 2 -> 2 render passes, cost 1077 (naive 2090
   rdna   4-domains: (:RDNA-ACQUIRE-GL2) (cost 32 vs blanket 140)
   adreno color+tex: (:ADRENO-CCU-FLUSH-COLOR :ADRENO-UCHE-INV-TEX) (cost 34 vs blanket 180)
 === 6. Cross-architecture planning (TBDR vs IMR vs split-only) ===
-  adreno (tbdr): passes 1, pblend tile-read, copy-eng 2d, async-groups 0, cost 559 (naive 2623)
-  vk-tbdr (tbdr): passes 1, pblend tile-read, copy-eng copy, async-groups 1, cost 460 (naive 2202)
-  rdna (imr): passes 1, pblend pixel-interlock, copy-eng copy, async-groups 1, cost 138 (naive 388)
-  vk (imr): passes 1, pblend pixel-interlock, copy-eng copy, async-groups 1, cost 202 (naive 722)
+  adreno (tbdr): passes 1, pblend tile-read, copy-eng 2d, async-groups 0, cost 571 (naive 2604)
+  vk-tbdr (tbdr): passes 1, pblend tile-read, copy-eng copy, async-groups 1, cost 460 (naive 2188)
+  rdna (imr): passes 1, pblend pixel-interlock, copy-eng copy, async-groups 1, cost 138 (naive 404)
+  vk (imr): passes 1, pblend pixel-interlock, copy-eng copy, async-groups 1, cost 202 (naive 708)
   split-only (imr): passes 2, pblend pass-split, copy-eng copy, async-groups 0, cost 368 (naive 584)
 === 7. Formal verifier negative tests ===
   caught missing barrier: missing-barrier - missing barrier for RAW edge 1 -> 5 on :RT-A (:COLOR -> :TEXTURE)
@@ -89,5 +90,19 @@ passplan adreno (tbdr): 12 -> 8 ops, 2 -> 2 render passes, cost 1077 (naive 2090
   caught unsafe store-dont-care: unsafe-store-dont-care - pass 1 elides store (:store-dont-care) on live resource :RT-A
   caught unsafe async overlap: unsafe-async-overlap - async group contains dependent ops 1 and 5
 === 8. compile-time presenter macros ===
-ctil: <src>/src/core/passplan.lisp:<line>: passplan-barrier-bits :RDNA: chosen primitive :RDNA-ACQUIRE-GL0-SHADER missing from mapping ((:ACQUIRE-MEM-L0 . 1) (:ACQUIRE-MEM-GL2 . 2) (:WAIT-FOR-IDLE . 7)): (ERROR "passplan-barrier-bits ~S: chosen primitive ~S missing from mapping ~S" HOST P MAP-ALIST)
-[exit 1]
+  vk fold=1 defer=1 col=1 col+depth=3 | rdna defer=1 tiles=1 sh=1 cd=3 | adreno defer=1 cd=3
+=== 9. Heterogeneous CPU/GPU placement (discrete vs unified) ===
+  rdna hybrid split: hud=(cpu,cpu) scene=(graphics,graphics)
+  discrete vs unified divergence: rdna=cpu rdna-apu=graphics
+  cross-mem transfer verified; stripped caught: missing-transfer
+=== 10. 3-domain asymmetric topology (ppu / spu 256 KiB / rsx) ===
+  cell-3dom placement: 64K=spu 512K=ppu draw=rsx transfers=1
+  caught capacity violation: capacity-exceeded
+=== 11. Specialised accelerators (NPU / crypto) & availability fallback ===
+  edge-accel (all): small-aes=cpu large-aes=crypto matmul=npu | (no-accel): aes=cpu matmul=cpu
+  caught unavailable device: unavailable-domain
+=== 12. Static, Dynamic & Hybrid modes + runtime evaluator parity ===
+  modes: static=(1 2)/NIL dynamic=NIL/(1 2) hybrid=(1)/(2)
+  passplan-host-from-slots: engines=2 placed=amdgpu-1
+ALL PASSPLAN CHECKS PASSED
+[exit 0]

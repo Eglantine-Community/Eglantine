@@ -198,14 +198,32 @@
     #:bufplan-case #:bufplan-copy-case #:bufplan-read-case #:bufplan-memory-case #:bufplan-set-class
     #:bufplan-count #:bufplan-sample #:bufplan-counter-report #:bufplan-counters-reset
     #:bufplan-unread-buffers #:bufplan-table #:bufplan-copy-table #:bufplan-reads-table
-    ;; declarative, cost-driven render-pass and barrier DAG planner (passplan.lisp)
-    #:define-pass-host #:*passplan-hosts* #:passplan-host #:passplan-hosts
+    ;; declarative, cost-driven heterogeneous CPU/GPU DAG placement & barrier planner (passplan.lisp)
+    #:define-pass-host #:*passplan-hosts* #:passplan-host #:passplan-hosts #:passplan-host-from-slots
     #:pass-access #:make-pass-access #:pass-access-p
     #:pa-res #:pa-mode #:pa-domain #:pa-full-overwrite #:pa-offset #:pa-size
     #:pass-op #:make-pass-op #:pass-op-p
     #:po-id #:po-kind #:po-accesses #:po-target-group #:po-programmable-blend #:po-label
+    #:po-items #:po-bytes #:po-residency #:po-domain-hint
     #:pass-edge #:make-pass-edge #:pass-edge-p
     #:pe-from #:pe-to #:pe-kind #:pe-res #:pe-prod-domain #:pe-cons-domain
     #:gfx->pass-op #:gfx-state->pass-op
-    #:passplan-dag #:passplan-barrier-cover #:passplan-solve #:passplan-verify #:passplan-report
-    #:passplan-fold-clear-p #:passplan-defer-clear-p #:passplan-disjoint-tiles-parallel-p #:passplan-barrier-bits))
+    #:passplan-dag #:passplan-barrier-cover #:passplan-transfer-cost #:passplan-place-dag
+    #:passplan-solve #:passplan-verify #:passplan-report
+    #:passplan-fold-clear-p #:passplan-defer-clear-p #:passplan-disjoint-tiles-parallel-p #:passplan-barrier-bits
+    #:passplan-domain-index #:passplan-mem-index #:passplan-op-code #:define-passplan-rt-table
+    ;; static-subset Data-Oriented runtime heterogeneous DAG evaluator (lowerable to C99 by ctil)
+    #:+pp-rt-max-domains+ #:+pp-rt-max-mems+ #:+pp-rt-max-op-kinds+ #:+pp-rt-max-ops+ #:+pp-rt-max-edges+
+    #:+pp-op-draw+ #:+pp-op-draw-indirect+ #:+pp-op-clear+ #:+pp-op-clear-masked+
+    #:+pp-op-dispatch+ #:+pp-op-dispatch-indirect+ #:+pp-op-copy+ #:+pp-op-fill+
+    #:+pp-op-resolve+ #:+pp-op-write-back+ #:+pp-op-flip+
+    #:pp-rt-table #:make-pp-rt-table #:pprt-ndomains #:pprt-nmems #:pprt-dom-avail
+    #:pprt-dom-mem #:pprt-dom-cap #:pprt-dom-min-bytes #:pprt-dom-op-mask #:pprt-dom-launch #:pprt-dom-per-item
+    #:pprt-xfer-launch #:pprt-xfer-per-kib #:pprt-xfer-bmask
+    #:pp-rt-dag #:make-pp-rt-dag #:ppd-nops #:ppd-nedges
+    #:ppd-op-kind #:ppd-op-items #:ppd-op-bytes #:ppd-op-res-in #:ppd-op-res-out
+    #:ppd-op-in-mem #:ppd-op-out-mem #:ppd-op-flags #:ppd-op-pin
+    #:ppd-op-dead #:ppd-op-domain #:ppd-op-xfer-in #:ppd-op-xfer-out #:ppd-op-bmask
+    #:ppd-edge-from #:ppd-edge-to #:ppd-edge-bytes #:ppd-edge-kind
+    #:pp-rt-set-domain-avail #:pp-rt-xfer-cost #:pp-rt-pick-domain
+    #:pp-rt-dag-reset #:pp-rt-dag-add-op #:pp-rt-solve-dag))

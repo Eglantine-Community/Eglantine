@@ -759,6 +759,9 @@ xspe_lower_test(gvec ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/gvec.lisp)
 # the run's split of a dispatch among GPU slots (src/core/gpuslot.lisp), in C as in --eval (core_gpuslot)
 xspe_lower_test(gsplit ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/core/cputopo.lisp ${PROJECT_SOURCE_DIR}/src/core/contend.lisp
     ${PROJECT_SOURCE_DIR}/src/core/gpuslot.lisp ${CMAKE_CURRENT_SOURCE_DIR}/lower/gsplit.lisp)
+# the zero-allocation Data-Oriented heterogeneous DAG evaluator (src/core/passplan.lisp), lowered to C99
+xspe_lower_test(passplan ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
+    ${CMAKE_CURRENT_SOURCE_DIR}/lower/passplan.lisp)
 # keywords as run-time values: compared, stored, specialised on (lower_keyword)
 xspe_lower_test(keyword ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/keyword.lisp)
 # FLET and LABELS lifted to functions of their own (lower_flet)

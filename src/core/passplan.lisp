@@ -1,52 +1,61 @@
-;;;; passplan.lisp - declarative, cost-driven GPU render-pass and barrier DAG planner.
+;;;; passplan.lisp - declarative, cost-driven heterogeneous CPU/GPU DAG placement, pass & barrier planner.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; A GPU host does not hardcode render-pass merging, load/store elision, engine selection or barrier placement.
-;;;; It declares facts: its architecture (:tbdr or :imr), its hardware engines (supported operations, per-op
-;;;; prices, switch penalties and async-overlap peers), its render-pass prices (begin, end, RAM load/store, fast
-;;;; clear, on-chip tile read, pixel interlock), and its barrier/cache-invalidation primitives with the cache
-;;;; domains each covers. The planner derives, from those facts and an operation graph over abstract resources:
+;;;; A machine or host does not hardcode whether an operation runs on CPU, a discrete GPU, an integrated GPU,
+;;;; a compute/copy ring, or a heterogeneous accelerator (e.g. PPU/SPU/RSX), nor does it hardcode render-pass
+;;;; merging, load/store elision, transfer placement, or barrier masks. It declares facts: its execution domains
+;;;; (supported operations, memory space, optional local capacity in bytes, launch latency, per-item throughput,
+;;;; switch penalties, async-overlap peers, pass capability), directed memory-to-memory transfer/coherency edge
+;;;; costs, optional render-pass prices, and barrier/cache-invalidation primitives with the cache domains each
+;;;; covers.
 ;;;;
-;;;;   1. Exact hazard DAG (RAW, WAR, WAW per resource and byte range);
-;;;;   2. Dead-code elimination (eliminating :clear/:fill/:write-back strictly post-dominated by a full-overwrite
-;;;;      with no intervening reader) and per-pass attachment load/store derivation (:load-clear, :load-dont-care,
-;;;;      :load-ram; :store-ram, :store-dont-care);
-;;;;   3. Deterministic cost-guided topological schedule that fuses compatible render passes (including
-;;;;      non-adjacent passes sharing render targets and hoisting independent prerequisites), assigns the cheapest
-;;;;      legal engine, and identifies async-overlap groups on :async-with engines;
-;;;;   4. Exact minimum-cost surgical barrier cover (7-bit domain DP) and programmable-blend sync selection
-;;;;      (:tile-read on TBDR, :pixel-interlock on IMR, or a pass split when neither is cheaper).
+;;;; From those declarative facts and an abstract GFX operation DAG, the planner supports three dispatch modes:
+;;;;   :static   Compile-time exact heterogeneous DAG placement (branch-and-bound / min-cut across arbitrary
+;;;;             execution domains & memory spaces), dead-code elimination, compatible render-pass fusion
+;;;;             (including non-adjacent passes), async cross-domain overlap detection, cross-memory transfer
+;;;;             emission, and exact 7-bit DP surgical barrier cover.
+;;;;   :dynamic  Data-Oriented, zero-allocation static-subset runtime DAG evaluator (PP-RT-PICK-DOMAIN and
+;;;;             PP-RT-SOLVE-DAG, lowered directly to native C99 by ctil) driven by a compile-time-baked
+;;;;             PP-RT-TABLE derived from the host's declarative cost model.
+;;;;   :hybrid   Partitions a DAG into statically resolved placements/barriers/DCE plus dynamically dispatched
+;;;;             ops whose workload size or residency is determined at run time.
 ;;;;
-;;;; PASSPLAN-VERIFY independently checks a plan against the original op stream: every live RAW/WAR/WAW hazard
-;;;; ordering is preserved, every live cross-step dependency has causally ordered barrier coverage for its dirty
-;;;; cache domains, every same-pass programmable-blend feedback edge has an in-pass sync, every :load-dont-care /
-;;;; :load-clear / :store-dont-care is safe, every eliminated op is provably dead, and every async-overlap group
-;;;; is DAG-independent on mutually :async-with engines.
+;;;; PASSPLAN-VERIFY independently checks a plan against the original op stream: every live op is placed on a
+;;;; legal domain within local memory capacity, every live RAW/WAR/WAW hazard ordering is preserved, every live
+;;;; cross-memory edge has a causally ordered :transfer, every live cross-step dependency has causally ordered
+;;;; barrier coverage for its dirty cache domains, every same-pass programmable-blend feedback edge has an
+;;;; in-pass sync, every :load-dont-care / :load-clear / :store-dont-care is safe, every eliminated op is
+;;;; provably dead, and every async-overlap group is DAG-independent on mutually :async-with domains.
 ;;;;
-;;;; The core names no vendor concept. Tile-based GMEM costs, IMR interlocks, async DMA/copy rings and cache
-;;;; invalidation primitives enter purely as host facts and numbers (src/isa/vk/cost.lisp, src/isa/rdna/cost.lisp,
-;;;; src/isa/adreno/cost.lisp).
+;;;; The core names no vendor concept and makes no binary CPU-vs-GPU assumption. Arbitrary heterogeneous
+;;;; execution domains, memory topologies (discrete PCIe, unified memory, scratchpad local stores), tile-based
+;;;; GMEM costs, IMR interlocks, async DMA/copy rings, and cache invalidation primitives enter purely as host
+;;;; facts and numbers.
 ;;;;
 ;;;; ---- Declarations --------------------------------------------------------------------------------------------
 ;;;;
 ;;;; (define-pass-host HOST
-;;;;   :architecture :tbdr|:imr
-;;;;   :engines ((ENGINE :ops (OP ...) :base-cost N :op-cost ((OP . N) ...) :switch-cost N :async-with (E ...)) ...)
+;;;;   :architecture :heterogeneous|:tbdr|:imr|:cpu
+;;;;   :engines ((DOMAIN :ops (OP ...) :memory MEM :local-capacity BYTES-OR-NIL
+;;;;                     :launch-cost N :base-cost N :per-item-cost N
+;;;;                     :op-cost ((OP . N) ...) :op-item-cost ((OP . N) ...)
+;;;;                     :switch-cost N :async-with (D ...) :pass-capable BOOL) ...)
+;;;;   :transfers ((FROM-MEM TO-MEM :launch L :per-kib K :domains (D ...)) ...)
 ;;;;   :pass-cost (:begin N :end N :load-ram N :store-ram N :load-clear N
 ;;;;               :tile-read N-or-nil :pixel-interlock N-or-nil)
 ;;;;   :barriers ((NAME :cost N :domains (DOMAIN ...)) ...))
 ;;;;
-;;;;   ENGINE  :graphics :compute :copy :2d
+;;;;   DOMAIN  any keyword (e.g. :cpu :x86 :a64 :graphics :compute :copy :2d :ppu :spu :rsx)
+;;;;   MEM     any keyword (e.g. :host :device :local-store :xdr :gddr3 :tile-sram)
 ;;;;   OP      :draw :draw-indirect :clear :clear-masked :dispatch :dispatch-indirect
 ;;;;           :copy :fill :resolve :write-back :flip
-;;;;   DOMAIN  :color :depth :texture :shader :vertex :copy :host :all
+;;;;   CACHE   :color :depth :texture :shader :vertex :copy :host :all
 
 (in-package :core)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
-  (defparameter *passplan-architectures* '(:tbdr :imr))
-  (defparameter *passplan-engine-kinds* '(:graphics :compute :copy :2d))
+  (defparameter *passplan-architectures* '(:tbdr :imr :cpu :heterogeneous))
   (defparameter *passplan-op-kinds*
     '(:draw :draw-indirect :clear :clear-masked :dispatch :dispatch-indirect
       :copy :fill :resolve :write-back :flip))
@@ -54,8 +63,12 @@
   (defparameter *passplan-access-modes* '(:read :write :read-write))
   (defparameter *passplan-domains* '(:color :depth :texture :shader :vertex :copy :host))
   (defconstant +passplan-all-domains-mask+ #x7F)
+  (defparameter *passplan-default-pass-cost*
+    '(:begin 0 :end 0 :load-ram 0 :store-ram 0 :load-clear 0 :tile-read nil :pixel-interlock nil))
 
   (defvar *passplan-hosts* nil "((host . plist) ...): registered pass-planner host cost models")
+  (defvar *passplan-available-domains* nil
+    "When non-nil, dynamic allowlist of currently accessible execution domain keywords")
 
   ;; ---- domain bitmasks -------------------------------------------------------------------------------------
 
@@ -84,60 +97,123 @@
   (defun passplan-hosts ()
     (mapcar #'car *passplan-hosts*))
 
+  (defun passplan-default-engine-mem (arch ename)
+    (cond ((member ename '(:cpu :sw :x86 :a64 :ppu)) :host)
+          ((eq arch :cpu) :host)
+          ((eq arch :tbdr) :host)
+          (t :device)))
+
   (defun register-pass-host (host props)
-    (let ((arch (getf props :architecture))
-          (engines (getf props :engines))
-          (pcost (getf props :pass-cost))
-          (barriers (getf props :barriers)))
+    (let* ((arch (or (getf props :architecture) :heterogeneous))
+           (engines (getf props :engines))
+           (pcost (or (getf props :pass-cost) *passplan-default-pass-cost*))
+           (barriers (getf props :barriers))
+           (transfers (getf props :transfers))
+           (engine-names (mapcar #'car engines)))
       (unless (member arch *passplan-architectures*)
-        (error "define-pass-host ~S: :architecture ~S must be :tbdr or :imr" host arch))
+        (error "define-pass-host ~S: :architecture ~S must be one of ~S" host arch *passplan-architectures*))
       (unless engines
         (error "define-pass-host ~S: :engines must not be empty" host))
-      (dolist (e engines)
-        (let ((ename (car e)) (ep (cdr e)))
-          (unless (member ename *passplan-engine-kinds*)
-            (error "define-pass-host ~S: unknown engine ~S (expected one of ~S)"
-                   host ename *passplan-engine-kinds*))
-          (unless (getf ep :ops)
-            (error "define-pass-host ~S: engine ~S has no :ops" host ename))
-          (dolist (op (getf ep :ops))
-            (unless (member op *passplan-op-kinds*)
-              (error "define-pass-host ~S: engine ~S lists unknown op ~S" host ename op)))
-          (dolist (peer (getf ep :async-with))
-            (unless (member peer *passplan-engine-kinds*)
-              (error "define-pass-host ~S: engine ~S lists unknown :async-with engine ~S"
-                     host ename peer)))))
-      (dolist (k '(:begin :end :load-ram :store-ram :load-clear))
-        (let ((v (getf pcost k)))
-          (unless (and (integerp v) (>= v 0))
-            (error "define-pass-host ~S: :pass-cost ~S must be a non-negative integer, got ~S"
-                   host k v))))
-      (dolist (k '(:tile-read :pixel-interlock))
-        (let ((v (getf pcost k)))
-          (unless (or (null v) (and (integerp v) (>= v 0)))
-            (error "define-pass-host ~S: :pass-cost ~S must be nil or a non-negative integer, got ~S"
-                   host k v))))
-      (unless barriers
-        (error "define-pass-host ~S: :barriers must not be empty" host))
-      (let ((compiled-barriers nil))
-        (dolist (b barriers)
-          (let* ((bname (car b)) (bp (cdr b))
-                 (cost (getf bp :cost))
-                 (doms (getf bp :domains)))
-            (unless (and (integerp cost) (>= cost 0))
-              (error "define-pass-host ~S: barrier ~S :cost must be a non-negative integer, got ~S"
-                     host bname cost))
-            (unless doms
-              (error "define-pass-host ~S: barrier ~S must declare :domains" host bname))
-            (let ((mask (passplan-domains-mask doms)))
-              (push (list :name bname :cost cost :domains doms :mask mask) compiled-barriers))))
-        (setq *passplan-hosts*
-              (cons (cons host (list :architecture arch
-                                     :engines engines
-                                     :pass-cost pcost
-                                     :barriers (nreverse compiled-barriers)))
-                    (remove host *passplan-hosts* :key #'car)))
-        host)))
+      (let ((norm-engines nil) (mem-list nil) (op-table (copy-list *passplan-op-kinds*)))
+        (dolist (e engines)
+          (let ((ename (car e)) (ep (cdr e)))
+            (unless (keywordp ename)
+              (error "define-pass-host ~S: engine name ~S must be a keyword" host ename))
+            (unless (getf ep :ops)
+              (error "define-pass-host ~S: engine ~S has no :ops" host ename))
+            (dolist (op (getf ep :ops))
+              (unless (keywordp op)
+                (error "define-pass-host ~S: engine ~S op capability ~S must be a keyword" host ename op))
+              (unless (member op op-table)
+                (setq op-table (append op-table (list op)))))
+            (dolist (peer (getf ep :async-with))
+              (unless (member peer engine-names)
+                (error "define-pass-host ~S: engine ~S lists undeclared :async-with engine ~S"
+                       host ename peer)))
+            (let* ((mem (or (getf ep :memory) (passplan-default-engine-mem arch ename)))
+                   (cap (getf ep :local-capacity))
+                   (minb (or (getf ep :min-bytes) 0))
+                   (align (or (getf ep :align-bytes) 0))
+                   (avail (if (member :available ep) (getf ep :available) t))
+                   (launch (or (getf ep :launch-cost) 0))
+                   (per-item (or (getf ep :per-item-cost) 0))
+                   (pass-cap (if (member :pass-capable ep)
+                                 (getf ep :pass-capable)
+                                 (and (eq ename :graphics)
+                                      (not (eq arch :cpu))))))
+              (unless (keywordp mem)
+                (error "define-pass-host ~S: engine ~S :memory ~S must be a keyword" host ename mem))
+              (unless (or (null cap) (and (integerp cap) (> cap 0)))
+                (error "define-pass-host ~S: engine ~S :local-capacity must be nil or positive integer, got ~S"
+                       host ename cap))
+              (unless (and (integerp minb) (>= minb 0))
+                (error "define-pass-host ~S: engine ~S :min-bytes must be non-negative integer, got ~S"
+                       host ename minb))
+              (unless (and (integerp align) (>= align 0))
+                (error "define-pass-host ~S: engine ~S :align-bytes must be non-negative integer, got ~S"
+                       host ename align))
+              (unless (and (integerp launch) (>= launch 0))
+                (error "define-pass-host ~S: engine ~S :launch-cost must be non-negative integer, got ~S"
+                       host ename launch))
+              (unless (and (integerp per-item) (>= per-item 0))
+                (error "define-pass-host ~S: engine ~S :per-item-cost must be non-negative integer, got ~S"
+                       host ename per-item))
+              (unless (member mem mem-list) (push mem mem-list))
+              (push (cons ename (list* :memory mem
+                                       :local-capacity cap
+                                       :min-bytes minb
+                                       :align-bytes align
+                                       :available avail
+                                       :launch-cost launch
+                                       :per-item-cost per-item
+                                       :pass-capable pass-cap
+                                       ep))
+                    norm-engines))))
+        (dolist (k '(:begin :end :load-ram :store-ram :load-clear))
+          (let ((v (getf pcost k)))
+            (unless (and (integerp v) (>= v 0))
+              (error "define-pass-host ~S: :pass-cost ~S must be a non-negative integer, got ~S"
+                     host k v))))
+        (dolist (k '(:tile-read :pixel-interlock))
+          (let ((v (getf pcost k)))
+            (unless (or (null v) (and (integerp v) (>= v 0)))
+              (error "define-pass-host ~S: :pass-cost ~S must be nil or a non-negative integer, got ~S"
+                     host k v))))
+        (unless barriers
+          (error "define-pass-host ~S: :barriers must not be empty" host))
+        (let ((compiled-barriers nil) (compiled-transfers nil))
+          (dolist (b barriers)
+            (let* ((bname (car b)) (bp (cdr b))
+                   (cost (getf bp :cost))
+                   (doms (getf bp :domains)))
+              (unless (and (integerp cost) (>= cost 0))
+                (error "define-pass-host ~S: barrier ~S :cost must be a non-negative integer, got ~S"
+                       host bname cost))
+              (unless doms
+                (error "define-pass-host ~S: barrier ~S must declare :domains" host bname))
+              (let ((mask (passplan-domains-mask doms)))
+                (push (list :name bname :cost cost :domains doms :mask mask) compiled-barriers))))
+          (dolist (tr transfers)
+            (destructuring-bind (from-mem to-mem &key (launch 0) (per-kib 0) (per-byte nil) domains) tr
+              (unless (and (keywordp from-mem) (keywordp to-mem))
+                (error "define-pass-host ~S: transfer endpoints ~S -> ~S must be keywords" host from-mem to-mem))
+              (unless (member from-mem mem-list) (push from-mem mem-list))
+              (unless (member to-mem mem-list) (push to-mem mem-list))
+              (let ((pk (if per-byte (* per-byte 1024) per-kib))
+                    (dmask (if domains (passplan-domains-mask domains) 0)))
+                (push (list :from from-mem :to to-mem :launch launch :per-kib pk
+                            :domains domains :mask dmask)
+                      compiled-transfers))))
+          (setq *passplan-hosts*
+                (cons (cons host (list :architecture arch
+                                       :engines (nreverse norm-engines)
+                                       :memories (nreverse mem-list)
+                                       :op-table op-table
+                                       :transfers (nreverse compiled-transfers)
+                                       :pass-cost pcost
+                                       :barriers (nreverse compiled-barriers)))
+                      (remove host *passplan-hosts* :key #'car)))
+          host))))
 
   ;; ---- Data-Oriented op & resource structures --------------------------------------------------------------
 
@@ -155,6 +231,10 @@
     accesses            ; list of pass-access
     target-group        ; render-target compatibility key, or nil
     (programmable-blend nil)
+    (items nil)         ; nil = unspecified, integer >= 0 = workload items, or :dynamic
+    (bytes 0)           ; u64 working-set / transfer byte footprint
+    (residency nil)     ; optional alist ((res . mem-keyword) ...)
+    (domain-hint nil)   ; optional pinned execution domain keyword
     label)              ; optional human-readable tag
 
   (defstruct (pass-edge (:conc-name pe-))
@@ -205,10 +285,9 @@
   ;; ---- bridge from core:gfx ops and bufplan-style range summaries ------------------------------------------
 
   (defun passplan-norm-op-kind (kind)
-    (let ((kw (if (keywordp kind) kind (intern (string-upcase (symbol-name kind)) :keyword))))
-      (unless (member kw *passplan-op-kinds*)
-        (error "passplan: unknown op kind ~S (expected one of ~S)" kind *passplan-op-kinds*))
-      kw))
+    (cond ((keywordp kind) kind)
+          ((symbolp kind) (intern (string-upcase (symbol-name kind)) :keyword))
+          (t (error "passplan: op kind ~S must be a symbol or keyword" kind))))
 
   (defun passplan-coerce-access (spec default-mode default-domain &key full-overwrite)
     "Coerce SPEC (a pass-access, a bare resource id, or (res :offset O :size S :mode M :domain D :full-overwrite F))
@@ -251,9 +330,10 @@
 
   (defun gfx->pass-op (kind &key (id 0) targets depth textures buffers vertex-buffers index-buffer
                               src dst (full-overwrite nil full-overwrite-p)
-                              target-group programmable-blend label)
+                              target-group programmable-blend items (bytes 0) residency domain-hint label)
     "Build a PASS-OP from a core:gfx operation kind (draw, draw-indirect, clear, clear-masked, dispatch,
-     dispatch-indirect, write-back, flip, or copy/fill/resolve) and resource/range summaries"
+     dispatch-indirect, write-back, flip, or copy/fill/resolve), resource/range summaries, and optional
+     workload metrics (:items, :bytes, :residency, :domain-hint)"
     (let* ((kw (passplan-norm-op-kind kind))
            (acc nil))
       (flet ((add-list (items mode dom &optional fo)
@@ -261,7 +341,7 @@
                                items
                                (and items (list items))))
                  (push (passplan-coerce-access it mode dom :full-overwrite fo) acc))))
-        (ecase kw
+        (case kw
           ((:draw :draw-indirect)
            (let ((tmode (if (and full-overwrite (not programmable-blend)) :write :read-write))
                  (tfo (and full-overwrite (not programmable-blend))))
@@ -302,15 +382,25 @@
              (when dst (add-list dst (if fo :write :read-write) :host fo))))
           (:flip
            (when src (add-list src :read :host nil))
-           (when targets (add-list targets :read :host nil)))))
+           (when targets (add-list targets :read :host nil)))
+          (otherwise
+           ;; Open-ended accelerator / compute / NPU / crypto / DSP capability op
+           (let ((fo (if full-overwrite-p full-overwrite (and dst t))))
+             (add-list textures :read :texture nil)
+             (add-list buffers :read-write :shader full-overwrite)
+             (when src (add-list src :read :shader nil))
+             (when dst (add-list dst (if fo :write :read-write) :shader fo))
+             (when targets (add-list targets (if fo :write :read-write) :shader fo))))))
       (setq acc (nreverse acc))
       (make-pass-op :id id :kind kw :accesses acc
                     :target-group (or target-group (passplan-infer-target-group kw acc))
                     :programmable-blend programmable-blend
+                    :items items :bytes bytes :residency residency :domain-hint domain-hint
                     :label label)))
 
   (defun gfx-state->pass-op (state op-kind &key (id 0) (full-overwrite nil full-overwrite-p)
-                                             target-group label)
+                                             target-group (items nil items-p) (bytes nil bytes-p)
+                                             residency domain-hint label)
     "Derive a PASS-OP directly from a live core:GFX state struct (src/core/gfx.lisp)"
     (let* ((kw (passplan-norm-op-kind op-kind))
            (acc nil)
@@ -368,10 +458,16 @@
         (otherwise
          (error "gfx-state->pass-op: op kind ~S requires explicit resources (use gfx->pass-op)" kw)))
       (setq acc (nreverse acc))
-      (make-pass-op :id id :kind kw :accesses acc
-                    :target-group (or target-group (passplan-infer-target-group kw acc))
-                    :programmable-blend pblend
-                    :label label)))
+      (let* ((pw (gfx-pass-width state)) (ph (gfx-pass-height state))
+             (derived-items (if items-p items (when (and (> pw 0) (> ph 0)) (* pw ph))))
+             (derived-bytes (if bytes-p bytes (if (and (integerp derived-items) (> derived-items 0))
+                                                  (* derived-items 4) 0))))
+        (make-pass-op :id id :kind kw :accesses acc
+                      :target-group (or target-group (passplan-infer-target-group kw acc))
+                      :programmable-blend pblend
+                      :items derived-items :bytes derived-bytes
+                      :residency residency :domain-hint domain-hint
+                      :label label))))
 
   ;; ---- Stage 1: exact hazard DAG construction --------------------------------------------------------------
 
@@ -387,6 +483,8 @@
                        (make-pass-op :id id :kind (po-kind o) :accesses (po-accesses o)
                                      :target-group tg
                                      :programmable-blend (po-programmable-blend o)
+                                     :items (po-items o) :bytes (po-bytes o)
+                                     :residency (po-residency o) :domain-hint (po-domain-hint o)
                                      :label (po-label o)))))
       ;; check unique positive IDs
       (dotimes (i n)
@@ -585,24 +683,88 @@
                 :domains (passplan-mask-domains cov)
                 :mask cov)))))
 
-  ;; ---- host engine & sync queries --------------------------------------------------------------------------
+  ;; ---- host engine, memory, transfer & sync queries --------------------------------------------------------
 
   (defun passplan-engine-spec (host engine)
     (or (cdr (assoc engine (getf (passplan-host host) :engines)))
         (error "passplan ~S: no engine ~S" host engine)))
 
-  (defun passplan-engines-for-op (host kind)
-    "All engine names of HOST supporting op KIND"
-    (loop for e in (getf (passplan-host host) :engines)
-          when (member kind (getf (cdr e) :ops))
-            collect (car e)))
+  (defun passplan-engine-memory (host engine)
+    (getf (passplan-engine-spec host engine) :memory))
 
-  (defun passplan-op-engine-cost (host engine kind)
+  (defun passplan-engine-capacity (host engine)
+    (getf (passplan-engine-spec host engine) :local-capacity))
+
+  (defun passplan-engine-pass-capable-p (host engine)
+    (getf (passplan-engine-spec host engine) :pass-capable))
+
+  (defun passplan-domain-available-p (host engine)
+    "T when ENGINE on HOST is accessible under both its static/predicate :available fact and
+     *PASSPLAN-AVAILABLE-DOMAINS*"
     (let* ((ep (passplan-engine-spec host engine))
-           (ov (assoc kind (getf ep :op-cost))))
-      (cond (ov (cdr ov))
-            ((getf ep :base-cost))
-            (t 1))))
+           (av (if (member :available ep) (getf ep :available) t)))
+      (and (or (null *passplan-available-domains*)
+               (member engine *passplan-available-domains*))
+           (cond ((functionp av) (and (funcall av) t))
+                 ((and (symbolp av) (not (null av)) (not (eq av t)) (fboundp av))
+                  (and (funcall av) t))
+                 (t (and av t))))))
+
+  (defun passplan-engines-for-op (host kind &optional (bytes 0))
+    "All currently accessible engine names of HOST supporting op capability KIND within hardware
+     capacity, min-bytes, and alignment limits"
+    (loop for e in (getf (passplan-host host) :engines)
+          for ename = (car e)
+          for ep = (cdr e)
+          for cap = (getf ep :local-capacity)
+          for minb = (or (getf ep :min-bytes) 0)
+          for align = (or (getf ep :align-bytes) 0)
+          when (and (passplan-domain-available-p host ename)
+                    (member kind (getf ep :ops))
+                    (or (null cap) (<= bytes cap))
+                    (or (= bytes 0) (>= bytes minb))
+                    (or (= align 0) (= bytes 0) (= (mod bytes align) 0)))
+            collect ename))
+
+  (defun passplan-op-engine-cost (host engine kind &optional (items nil))
+    "Execution cost of op KIND on ENGINE of HOST. When ITEMS is an integer, includes :launch-cost
+     plus per-item throughput; when ITEMS is nil (abstract DAG), uses :op-cost / :base-cost."
+    (let* ((ep (passplan-engine-spec host engine))
+           (ov (assoc kind (getf ep :op-cost)))
+           (base (cond (ov (cdr ov)) ((getf ep :base-cost)) (t 1))))
+      (if (and (integerp items) (>= items 0))
+          (let* ((launch (or (getf ep :launch-cost) 0))
+                 (iov (assoc kind (getf ep :op-item-cost)))
+                 (per (if iov (cdr iov) (or (getf ep :per-item-cost) 0))))
+            (+ launch base (* per items)))
+          base)))
+
+  (defun passplan-transfer-rule (host from-mem to-mem)
+    (find-if (lambda (tr) (and (eq (getf tr :from) from-mem) (eq (getf tr :to) to-mem)))
+             (getf (passplan-host host) :transfers)))
+
+  (defun passplan-transfer-cost (host from-mem to-mem &optional (bytes 0))
+    "Cost and required coherency domain mask for moving BYTES from FROM-MEM to TO-MEM on HOST.
+     -> (values total-cost domain-mask)"
+    (when (or (null from-mem) (null to-mem) (eq from-mem to-mem))
+      (let ((tr (and from-mem (passplan-transfer-rule host from-mem to-mem))))
+        (if tr
+            (let* ((kib (ceiling (max 0 bytes) 1024))
+                   (m (getf tr :mask))
+                   (bc (if (> m 0) (getf (passplan-barrier-cover host m) :cost) 0)))
+              (return-from passplan-transfer-cost
+                (values (+ (getf tr :launch) (* (getf tr :per-kib) kib) bc) m)))
+            (return-from passplan-transfer-cost (values 0 0)))))
+    (let ((tr (passplan-transfer-rule host from-mem to-mem)))
+      (if tr
+          (let* ((kib (ceiling (max 0 bytes) 1024))
+                 (m (getf tr :mask))
+                 (bc (if (> m 0) (getf (passplan-barrier-cover host m) :cost) 0)))
+            (values (+ (getf tr :launch) (* (getf tr :per-kib) kib) bc) m))
+          ;; Undeclared cross-memory edge: fall back to :host coherency barrier
+          (let* ((m (passplan-domain-bit :host))
+                 (bc (getf (passplan-barrier-cover host m) :cost)))
+            (values bc m)))))
 
   (defun passplan-engines-async-p (host e1 e2)
     "T when engines E1 and E2 can overlap asynchronously on HOST"
@@ -616,25 +778,204 @@
           ((passplan-engines-async-p host from-eng to-eng) 0)
           (t (or (getf (passplan-engine-spec host to-eng) :switch-cost) 0))))
 
-  (defun passplan-best-engine (host op last-eng)
-    "-> (values best-engine op-exec-cost switch-cost) for OP given LAST-ENG"
+  (defun passplan-best-engine (host op last-eng &optional placement)
+    "-> (values best-engine op-exec-cost switch-cost) for OP given LAST-ENG and optional PLACEMENT table"
     (let* ((kind (po-kind op))
-           (cands (passplan-engines-for-op host kind)))
-      (unless cands
-        (error "passplan ~S: no engine supports op kind ~S" host kind))
-      ;; Render-pass ops with a target-group stay on :graphics when available
-      (when (and (member kind *passplan-render-pass-ops*)
-                 (po-target-group op)
-                 (member :graphics cands))
-        (setq cands '(:graphics)))
-      (let ((best-e nil) (best-total nil) (best-exec 0) (best-sw 0))
-        (dolist (e cands)
-          (let* ((ex (passplan-op-engine-cost host e kind))
-                 (sw (passplan-switch-cost host last-eng e))
-                 (tot (+ ex sw)))
-            (when (or (null best-total) (< tot best-total))
-              (setq best-e e best-total tot best-exec ex best-sw sw))))
-        (values best-e best-exec best-sw))))
+           (items (and (integerp (po-items op)) (po-items op)))
+           (pinned (or (and placement (gethash (po-id op) placement)) (po-domain-hint op))))
+      (when pinned
+        (let ((ex (passplan-op-engine-cost host pinned kind items))
+              (sw (passplan-switch-cost host last-eng pinned)))
+          (return-from passplan-best-engine (values pinned ex sw))))
+      (let ((cands (passplan-engines-for-op host kind (po-bytes op))))
+        (unless cands
+          (error "passplan ~S: no engine supports op kind ~S (~D bytes)" host kind (po-bytes op)))
+        ;; Abstract render-pass ops without explicit :items stay on pass-capable engine when available
+        (when (and (null items)
+                   (member kind *passplan-render-pass-ops*)
+                   (po-target-group op))
+          (let ((pc-cands (remove-if-not (lambda (e) (passplan-engine-pass-capable-p host e)) cands)))
+            (when pc-cands (setq cands pc-cands))))
+        (let ((best-e nil) (best-total nil) (best-exec 0) (best-sw 0))
+          (dolist (e cands)
+            (let* ((ex (passplan-op-engine-cost host e kind items))
+                   (sw (passplan-switch-cost host last-eng e))
+                   (tot (+ ex sw)))
+              (when (or (null best-total) (< tot best-total))
+                (setq best-e e best-total tot best-exec ex best-sw sw))))
+          (values best-e best-exec best-sw)))))
+
+  ;; ---- heterogeneous multi-domain DAG placement solver (exact B&B + min-cut refinement) --------------------
+
+  (defun passplan-edge-bytes (vec id->idx edge)
+    "Estimated byte footprint transferred across EDGE"
+    (let* ((u (aref vec (gethash (pe-from edge) id->idx)))
+           (v (aref vec (gethash (pe-to edge) id->idx)))
+           (ub (po-bytes u)) (vb (po-bytes v)))
+      (cond ((and (> ub 0) (> vb 0)) (min ub vb))
+            ((> ub 0) ub)
+            ((> vb 0) vb)
+            (t 0))))
+
+  (defun passplan-op-initial-residency (op initial-residency)
+    "Alist of ((res . mem) ...) for inputs read by OP with declared initial residency"
+    (let ((out nil))
+      (dolist (a (po-accesses op) (nreverse out))
+        (when (pa-reads-p a)
+          (let ((m (or (cdr (assoc (pa-res a) (po-residency op) :test #'equal))
+                       (cdr (assoc (pa-res a) initial-residency :test #'equal)))))
+            (when m (push (cons (pa-res a) m) out)))))))
+
+  (defun passplan-place-dag (host vec edges &key initial-residency final-residency)
+    "Solve heterogeneous multi-domain placement over VEC and EDGES on HOST.
+     Minimizes sum of per-op execution costs (launch + base + per-item * items) + cross-memory
+     RAW/WAW transfer & coherency costs + initial/final residency transfers, respecting each
+     domain's :ops and :local-capacity.
+     Uses exact branch-and-bound for bounded DAGs (n <= 10) and deterministic coordinate-descent
+     min-cut for larger DAGs.
+     -> (values placement-hash total-placement-cost)"
+    (let* ((n (length vec))
+           (place (make-hash-table :test 'eql)))
+      (when (= n 0) (return-from passplan-place-dag (values place 0)))
+      ;; Fast path: if no op specifies numeric :items, :domain-hint, or residency, keep legacy selection
+      (let ((any-hetero (or initial-residency final-residency
+                            (loop for i below n
+                                  for o = (aref vec i)
+                                  thereis (or (integerp (po-items o)) (po-domain-hint o) (po-residency o))))))
+        (unless any-hetero
+          (dotimes (i n)
+            (let ((o (aref vec i)))
+              (multiple-value-bind (e ex sw) (passplan-best-engine host o nil)
+                (declare (ignore ex sw))
+                (setf (gethash (po-id o) place) e))))
+          (return-from passplan-place-dag (values place 0))))
+      (let* ((id->idx (make-hash-table :test 'eql))
+             (cands (make-array n :initial-element nil))
+             (edge-list nil)
+             (has-prod (make-array n :initial-element nil)))
+        (dotimes (i n) (setf (gethash (po-id (aref vec i)) id->idx) i))
+        ;; Collect live RAW/WAW dataflow edges with byte sizes (deduplicated per (u, v, res))
+        (dolist (e edges)
+          (when (member (pe-kind e) '(:raw :waw))
+            (let ((u (gethash (pe-from e) id->idx))
+                  (v (gethash (pe-to e) id->idx)))
+              (when (and u v (< u v))
+                (pushnew (pe-res e) (aref has-prod v) :test #'equal)
+                (unless (find-if (lambda (x) (and (= (first x) u) (= (second x) v) (equal (third x) (pe-res e))))
+                                 edge-list)
+                  (push (list u v (pe-res e) (passplan-edge-bytes vec id->idx e)) edge-list))))))
+        (setq edge-list (nreverse edge-list))
+        ;; Legal candidate domains per op
+        (dotimes (i n)
+          (let* ((o (aref vec i))
+                 (hint (po-domain-hint o))
+                 (cs (if hint
+                         (progn
+                           (unless (member (po-kind o) (getf (passplan-engine-spec host hint) :ops))
+                             (error "passplan ~S: pinned domain ~S does not support op ~S" host hint (po-kind o)))
+                           (let ((cap (passplan-engine-capacity host hint)))
+                             (when (and cap (> (po-bytes o) cap))
+                               (error "passplan ~S: op ~D (~D bytes) exceeds pinned domain ~S capacity ~D"
+                                      host (po-id o) (po-bytes o) hint cap)))
+                           (list hint))
+                         (passplan-engines-for-op host (po-kind o) (po-bytes o)))))
+            (unless cs
+              (error "passplan ~S: no domain supports op ~D (~S, ~D bytes)" host (po-id o) (po-kind o) (po-bytes o)))
+            (setf (aref cands i) cs)))
+        ;; Per-op unary cost (exec + initial residency transfer for unproduced inputs + final residency transfer)
+        (let ((unary (make-array n)))
+          (dotimes (i n)
+            (let* ((o (aref vec i))
+                   (items (if (integerp (po-items o)) (po-items o) 0))
+                   (init-res (passplan-op-initial-residency o initial-residency))
+                   (table nil))
+              (dolist (e (aref cands i))
+                (let* ((mem (passplan-engine-memory host e))
+                       (c (passplan-op-engine-cost host e (po-kind o) items)))
+                  ;; Initial residency transfer for resources not produced earlier in DAG
+                  (dolist (ir init-res)
+                    (unless (member (car ir) (aref has-prod i) :test #'equal)
+                      (incf c (passplan-transfer-cost host (cdr ir) mem (po-bytes o)))))
+                  ;; Final residency transfer if this is the last writer of a final-residency resource
+                  (when final-residency
+                    (dolist (a (po-accesses o))
+                      (when (pa-writes-p a)
+                        (let ((fm (cdr (assoc (pa-res a) final-residency :test #'equal))))
+                          (when (and fm
+                                     (not (loop for j from (+ i 1) below n
+                                                thereis (some (lambda (b) (and (equal (pa-res b) (pa-res a))
+                                                                               (pa-writes-p b)))
+                                                              (po-accesses (aref vec j))))))
+                            (incf c (passplan-transfer-cost host mem fm (po-bytes o))))))))
+                  (push (cons e c) table)))
+              ;; Sort candidates cheapest unary first for tighter branch-and-bound pruning
+              (setf (aref unary i) (sort table #'< :key #'cdr))))
+          ;; Build incoming/outgoing edge indices per op
+          (let ((in-e (make-array n :initial-element nil))
+                (out-e (make-array n :initial-element nil))
+                (best-assign (make-array n :initial-element nil))
+                (best-cost nil))
+            (dolist (ed edge-list)
+              (push ed (aref out-e (first ed)))
+              (push ed (aref in-e (second ed))))
+            (flet ((eval-assign (arr)
+                     (let ((tot 0))
+                       (dotimes (i n)
+                         (incf tot (cdr (assoc (aref arr i) (aref unary i)))))
+                       (dolist (ed edge-list tot)
+                         (let ((mu (passplan-engine-memory host (aref arr (first ed))))
+                               (mv (passplan-engine-memory host (aref arr (second ed)))))
+                           (incf tot (passplan-transfer-cost host mu mv (fourth ed))))))))
+              ;; Greedy initial upper bound
+              (dotimes (i n) (setf (aref best-assign i) (caar (aref unary i))))
+              (setq best-cost (eval-assign best-assign))
+              ;; Exact branch-and-bound when state space is bounded (n <= 10)
+              (if (<= n 10)
+                  (let ((cur (make-array n :initial-element nil))
+                        (suffix-lb (make-array (+ n 1) :initial-element 0)))
+                    (loop for i from (- n 1) downto 0
+                          do (setf (aref suffix-lb i) (+ (aref suffix-lb (+ i 1)) (cdar (aref unary i)))))
+                    (labels ((dfs (idx acc)
+                               (when (>= (+ acc (aref suffix-lb idx)) best-cost)
+                                 (return-from dfs nil))
+                               (if (= idx n)
+                                   (when (< acc best-cost)
+                                     (setq best-cost acc)
+                                     (dotimes (k n) (setf (aref best-assign k) (aref cur k))))
+                                   (dolist (ec (aref unary idx))
+                                     (let* ((e (car ec))
+                                            (c (cdr ec))
+                                            (me (passplan-engine-memory host e))
+                                            (ec-add 0))
+                                       (dolist (ed (aref in-e idx))
+                                         (let ((mu (passplan-engine-memory host (aref cur (first ed)))))
+                                           (incf ec-add (passplan-transfer-cost host mu me (fourth ed)))))
+                                       (let ((next-acc (+ acc c ec-add)))
+                                         (when (< (+ next-acc (aref suffix-lb (+ idx 1))) best-cost)
+                                           (setf (aref cur idx) e)
+                                           (dfs (+ idx 1) next-acc))))))))
+                      (dfs 0 0)))
+                  ;; Iterative deterministic coordinate-descent min-cut for larger DAGs
+                  (let ((improved t) (sweeps 0))
+                    (loop while (and improved (< sweeps 16)) do
+                      (setq improved nil)
+                      (incf sweeps)
+                      (dotimes (i n)
+                        (let ((orig-e (aref best-assign i))
+                              (cur-best-e (aref best-assign i))
+                              (cur-best-c best-cost))
+                          (dolist (ec (aref unary i))
+                            (let ((e (car ec)))
+                              (unless (eq e orig-e)
+                                (setf (aref best-assign i) e)
+                                (let ((tc (eval-assign best-assign)))
+                                  (when (< tc cur-best-c)
+                                    (setq cur-best-c tc cur-best-e e improved t))))))
+                          (setf (aref best-assign i) cur-best-e
+                                best-cost cur-best-c)))))))
+            (dotimes (i n)
+              (setf (gethash (po-id (aref vec i)) place) (aref best-assign i)))
+            (values place best-cost))))))
 
   (defun passplan-pblend-choice (host domain-mask)
     "Decide same-target programmable-blend mechanism on HOST for DOMAIN-MASK:
@@ -713,9 +1054,9 @@
                                 0)
                                (t (getf pc :load-ram)))))))))
 
-  (defun passplan-schedule (host vec edges)
-    "Deterministic cost-guided topological schedule maximizing compatible pass fusion and minimizing
-     pass/RAM/switch penalties -> list of indices into VEC"
+  (defun passplan-schedule (host vec edges &optional placement)
+    "Deterministic cost-guided topological schedule maximizing compatible pass fusion on pass-capable
+     domains and minimizing pass/RAM/switch/transfer penalties -> list of indices into VEC"
     (let* ((n (length vec))
            (h (passplan-host host))
            (pc (getf h :pass-cost))
@@ -734,9 +1075,15 @@
           (dolist (v (aref adj u))
             (incf (aref indeg v))))
         (let ((open-tg nil)
+              (open-eng nil)
               (open-ops nil)
               (last-eng nil))
-          (flet ((forces-split-open-p (idx)
+          (flet ((op-pass-tg (idx eng)
+                   (let ((oi (aref vec idx)))
+                     (when (and (po-target-group oi)
+                                (passplan-engine-pass-capable-p host eng))
+                       (po-target-group oi))))
+                 (forces-split-open-p (idx)
                    (let ((oidx (aref vec idx)))
                      (some (lambda (e)
                              (let ((u (gethash (pe-from e) id->idx)))
@@ -747,21 +1094,29 @@
                    (let ((k (max 1 (if (listp tg) (length tg) 1))))
                      (+ (getf pc :end) (getf pc :begin)
                         (* k (+ (getf pc :store-ram) (getf pc :load-ram))))))
-                 (has-unscheduled-in-tg-p (tg except-idx)
+                 (has-unscheduled-in-tg-p (tg eng except-idx)
                    (loop for i below n
+                         for oi = (aref vec i)
+                         for ei = (or (and placement (gethash (po-id oi) placement)) eng)
                          thereis (and (/= i except-idx)
                                       (not (aref scheduled i))
-                                      (equal (po-target-group (aref vec i)) tg))))
-                 (tg-has-external-prereq-p (u-idx tg)
-                   ;; True if another unscheduled op w in TG has an unscheduled ancestor p outside TG
+                                      (eq ei eng)
+                                      (equal (po-target-group oi) tg))))
+                 (tg-has-external-prereq-p (u-idx tg eng)
+                   ;; True if another unscheduled op w in (TG, ENG) has an unscheduled ancestor p outside (TG, ENG)
                    ;; that does NOT depend on u-idx (opening TG now would force closing TG for p!)
                    (loop for w below n
+                         for ow = (aref vec w)
+                         for ew = (or (and placement (gethash (po-id ow) placement)) eng)
                          thereis (and (/= w u-idx)
                                       (not (aref scheduled w))
-                                      (equal (po-target-group (aref vec w)) tg)
+                                      (eq ew eng)
+                                      (equal (po-target-group ow) tg)
                                       (loop for p below n
+                                            for op = (aref vec p)
+                                            for ep = (or (and placement (gethash (po-id op) placement)) eng)
                                             thereis (and (not (aref scheduled p))
-                                                         (not (equal (po-target-group (aref vec p)) tg))
+                                                         (not (and (eq ep eng) (equal (po-target-group op) tg)))
                                                          (aref (aref reach p) w)
                                                          (not (aref (aref reach u-idx) p))))))))
             (dotimes (step n)
@@ -769,14 +1124,13 @@
               (let ((best-i nil) (best-score nil) (best-eng nil))
                 (dotimes (i n)
                   (when (and (not (aref scheduled i)) (= (aref indeg i) 0))
-                    (let* ((oi (aref vec i))
-                           (tg (po-target-group oi)))
-                      (multiple-value-bind (eng exec-c sw-c) (passplan-best-engine host oi last-eng)
-                        (let ((score (+ exec-c sw-c)))
+                    (let ((oi (aref vec i)))
+                      (multiple-value-bind (eng exec-c sw-c) (passplan-best-engine host oi last-eng placement)
+                        (let ((tg (op-pass-tg i eng))
+                              (score (+ exec-c sw-c)))
                           (cond
-                            ;; Case 1: stays inside the currently open render pass!
-                            ((and open-tg tg (equal open-tg tg) (not (forces-split-open-p i)))
-                             ;; add in-pass programmable-blend cost if any
+                            ;; Case 1: stays inside the currently open render pass on the same engine!
+                            ((and open-tg tg (eq open-eng eng) (equal open-tg tg) (not (forces-split-open-p i)))
                              (when (po-programmable-blend oi)
                                (let ((pbm 0))
                                  (dolist (e (aref in-edges i))
@@ -792,44 +1146,42 @@
                             ((null open-tg)
                              (when tg
                                (incf score (+ (getf pc :begin) (passplan-op-load-estimate host oi)))
-                               (when (tg-has-external-prereq-p i tg)
+                               (when (tg-has-external-prereq-p i tg eng)
                                  (incf score (reopen-penalty tg)))))
                             ;; Case 3: leaves the currently open render pass
                             (t
                              (let ((k (max 1 (if (listp open-tg) (length open-tg) 1))))
                                (incf score (+ (getf pc :end) (* k (getf pc :store-ram)))))
-                             ;; if more ops of open-tg remain (and aren't blocked only by i), penalize premature close
-                             (when (has-unscheduled-in-tg-p open-tg i)
+                             (when (has-unscheduled-in-tg-p open-tg open-eng i)
                                (incf score (reopen-penalty open-tg)))
                              (when tg
                                (incf score (+ (getf pc :begin) (passplan-op-load-estimate host oi)))
-                               (when (tg-has-external-prereq-p i tg)
+                               (when (tg-has-external-prereq-p i tg eng)
                                  (incf score (reopen-penalty tg))))))
                           (when (or (null best-score)
                                     (< score best-score)
                                     (and (= score best-score) (< (po-id oi) (po-id (aref vec best-i)))))
                             (setq best-i i best-score score best-eng eng)))))))
-                (let* ((oi (aref vec best-i))
-                       (tg (po-target-group oi)))
+                (let* ((tg (op-pass-tg best-i best-eng)))
                   (setf (aref scheduled best-i) t)
                   (push best-i order)
                   (dolist (v (aref adj best-i))
                     (decf (aref indeg v)))
                   (cond
-                    ((and open-tg tg (equal open-tg tg) (not (forces-split-open-p best-i)))
+                    ((and open-tg tg (eq open-eng best-eng) (equal open-tg tg) (not (forces-split-open-p best-i)))
                      (push best-i open-ops))
                     (tg
-                     (setq open-tg tg open-ops (list best-i)))
+                     (setq open-tg tg open-eng best-eng open-ops (list best-i)))
                     (t
-                     (setq open-tg nil open-ops nil)))
+                     (setq open-tg nil open-eng nil open-ops nil)))
                   (setq last-eng best-eng))))))
         (nreverse order))))
 
-  ;; ---- pass formation, load/store derivation & Stage 4 barrier emission ------------------------------------
+  ;; ---- pass formation, load/store derivation & Stage 4 transfer + barrier emission -------------------------
 
-  (defun passplan-group-steps (host vec order edges live-outs live-outs-p transient)
-    "Group scheduled op indices ORDER into :render-pass and standalone :op steps, deriving attachment
-     load/store ops, folded clears, and in-pass programmable-blend syncs"
+  (defun passplan-group-steps (host vec order edges live-outs live-outs-p transient &optional placement)
+    "Group scheduled op indices ORDER into :render-pass (on :pass-capable domains) and standalone :op
+     steps (on any domain), deriving attachment load/store ops, folded clears, and in-pass syncs"
     (let* ((n (length vec))
            (h (passplan-host host))
            (pc (getf h :pass-cost))
@@ -839,13 +1191,13 @@
       (dotimes (i n) (setf (gethash (po-id (aref vec i)) id->idx) i))
       (dolist (e edges)
         (push e (aref in-edges (gethash (pe-to e) id->idx))))
-      ;; Group consecutive render-pass ops with same target-group and no forced split
-      (let ((cur-tg nil) (cur-idxs nil))
+      ;; Group consecutive render-pass ops on the same pass-capable engine & target-group with no forced split
+      (let ((cur-tg nil) (cur-eng nil) (cur-idxs nil))
         (flet ((flush-pass ()
                  (when cur-idxs
-                   (push (list :kind :render-pass :target-group cur-tg :idxs (nreverse cur-idxs))
+                   (push (list :kind :render-pass :target-group cur-tg :engine cur-eng :idxs (nreverse cur-idxs))
                          raw-steps)
-                   (setq cur-tg nil cur-idxs nil)))
+                   (setq cur-tg nil cur-eng nil cur-idxs nil)))
                (forces-split-p (idx)
                  (some (lambda (e)
                          (let ((u (gethash (pe-from e) id->idx)))
@@ -854,16 +1206,21 @@
                        (aref in-edges idx))))
           (dolist (idx order)
             (let* ((op (aref vec idx))
-                   (tg (po-target-group op)))
+                   (eng (multiple-value-bind (e ex sw) (passplan-best-engine host op cur-eng placement)
+                          (declare (ignore ex sw))
+                          e))
+                   (tg (and (po-target-group op)
+                            (passplan-engine-pass-capable-p host eng)
+                            (po-target-group op))))
               (cond
-                ((and cur-tg tg (equal cur-tg tg) (not (forces-split-p idx)))
+                ((and cur-tg tg (eq cur-eng eng) (equal cur-tg tg) (not (forces-split-p idx)))
                  (push idx cur-idxs))
                 (tg
                  (flush-pass)
-                 (setq cur-tg tg cur-idxs (list idx)))
+                 (setq cur-tg tg cur-eng eng cur-idxs (list idx)))
                 (t
                  (flush-pass)
-                 (push (list :kind :op :idxs (list idx)) raw-steps)))))
+                 (push (list :kind :op :engine eng :idxs (list idx)) raw-steps)))))
           (flush-pass)))
       (setq raw-steps (nreverse raw-steps))
 
@@ -880,16 +1237,20 @@
           (let ((idxs (getf rs :idxs)))
             (if (eq (getf rs :kind) :op)
                 (let* ((op (aref vec (car idxs))))
-                  (multiple-value-bind (eng exec-c sw-c) (passplan-best-engine host op last-eng)
+                  (multiple-value-bind (eng exec-c sw-c) (passplan-best-engine host op last-eng placement)
                     (setq last-eng eng)
-                    (push (list :kind :op :id step-id :engine eng :op op :op-ids (list (po-id op))
+                    (push (list :kind :op :id step-id :engine eng
+                                :memory (passplan-engine-memory host eng)
+                                :dispatch (if (eq (po-items op) :dynamic) :dynamic :static)
+                                :op op :op-ids (list (po-id op))
                                 :exec-cost exec-c :switch-cost sw-c)
                           steps)))
                 ;; :render-pass step: derive load/store per attachment, fold clears, emit in-pass syncs
                 (let* ((tg (getf rs :target-group))
-                       (eng (multiple-value-bind (e ex sw) (passplan-best-engine host (aref vec (car idxs)) last-eng)
-                              (declare (ignore ex sw))
-                              e))
+                       (eng (or (getf rs :engine)
+                                (multiple-value-bind (e ex sw) (passplan-best-engine host (aref vec (car idxs)) last-eng placement)
+                                  (declare (ignore ex sw))
+                                  e)))
                        (sw-c (passplan-switch-cost host last-eng eng))
                        (atts nil)
                        (folded-ids nil)
@@ -954,7 +1315,8 @@
                     (dolist (idx idxs)
                       (let ((op (aref vec idx)))
                         (unless (member (po-id op) folded-ids)
-                          (incf exec-c (passplan-op-engine-cost host eng (po-kind op))))
+                          (incf exec-c (passplan-op-engine-cost host eng (po-kind op)
+                                                                (and (integerp (po-items op)) (po-items op)))))
                         (when (po-programmable-blend op)
                           (let ((pbm 0) (p-res nil))
                             (dolist (e (aref in-edges idx))
@@ -973,6 +1335,8 @@
                                       in-pass-syncs)))))
                         (push idx seen-in-pass))))
                   (push (list :kind :render-pass :id step-id :engine eng
+                              :memory (passplan-engine-memory host eng)
+                              :dispatch (if (some (lambda (i) (eq (po-items (aref vec i)) :dynamic)) idxs) :dynamic :static)
                               :target-group tg
                               :ops (mapcar (lambda (i) (aref vec i)) idxs)
                               :op-ids (mapcar (lambda (i) (po-id (aref vec i))) idxs)
@@ -987,30 +1351,61 @@
                         steps)))))
         (values (nreverse steps) (nreverse folded-clears)))))
 
-  (defun passplan-emit-barriers (host steps edges)
-    "Emit minimal causally-ordered surgical barriers across step boundaries using HOST's exact barrier cover DP.
-     -> (values barriers timeline total-barrier-cost)"
+  (defun passplan-emit-barriers (host steps vec edges)
+    "Emit minimal causally-ordered cross-memory :transfer items and surgical barriers across step
+     boundaries using HOST's declarative transfer table and exact 7-bit barrier cover DP.
+     -> (values barriers transfers timeline total-barrier-cost total-transfer-cost)"
     (let* ((m (length steps))
+           (step-arr (coerce steps 'vector))
            (op->step (make-hash-table :test 'eql))
+           (id->idx (make-hash-table :test 'eql))
            (boundary-masks (make-array (+ m 1) :initial-element 0))
            (barriers nil)
-           (total-b 0))
+           (transfers nil)
+           (total-b 0)
+           (total-x 0))
+      (dotimes (i (length vec)) (setf (gethash (po-id (aref vec i)) id->idx) i))
       (loop for s in steps for si from 0
             do (dolist (oid (getf s :op-ids))
                  (setf (gethash oid op->step) si)))
-      ;; For each step si (boundary si sits immediately before step si):
-      ;; collect domains still unsatisfied for all edges (u -> v) landing in step si from sa < si.
       (dotimes (si m)
-        (let ((needed-mask 0) (covered-edges nil))
+        (let ((needed-mask 0) (covered-edges nil) (step-xfers nil))
           (dolist (e edges)
             (let ((sa (gethash (pe-from e) op->step))
                   (sb (gethash (pe-to e) op->step)))
               (when (and sa sb (= sb si) (< sa si))
-                (let* ((pb (passplan-domain-bit (pe-prod-domain e)))
+                (let* ((ma (passplan-engine-memory host (getf (aref step-arr sa) :engine)))
+                       (mb (passplan-engine-memory host (getf (aref step-arr sb) :engine)))
+                       (pb (passplan-domain-bit (pe-prod-domain e)))
                        (cb (passplan-domain-bit (pe-cons-domain e)))
-                       ;; find earliest boundary b in (sa, si) that already flushed prod-domain
                        (b-flush nil)
                        (b-inv nil))
+                  ;; Cross-memory RAW/WAW edge requires an explicit :transfer if not already moved
+                  (when (and (member (pe-kind e) '(:raw :waw)) (not (eq ma mb)))
+                    (let* ((eb (passplan-edge-bytes vec id->idx e))
+                           (already (find-if (lambda (tr)
+                                               (and (equal (getf tr :res) (pe-res e))
+                                                    (eq (getf tr :from-mem) ma)
+                                                    (eq (getf tr :to-mem) mb)
+                                                    (> (getf tr :before-step) (+ sa 1))))
+                                             transfers)))
+                      (unless (or already
+                                  (find-if (lambda (tr)
+                                             (and (equal (getf tr :res) (pe-res e))
+                                                  (eq (getf tr :from-mem) ma)
+                                                  (eq (getf tr :to-mem) mb)))
+                                           step-xfers))
+                        (multiple-value-bind (xc xm) (passplan-transfer-cost host ma mb eb)
+                          (let ((xbc (if (> xm 0) (getf (passplan-barrier-cover host xm) :cost) 0)))
+                            (incf total-x (max 0 (- xc xbc)))
+                            (setq needed-mask (logior needed-mask xm))
+                            (push (list :before-step (+ si 1)
+                                        :res (pe-res e)
+                                        :from-mem ma :to-mem mb
+                                        :bytes eb :cost (max 0 (- xc xbc))
+                                        :domains (passplan-mask-domains xm)
+                                        :edge e)
+                                  step-xfers))))))
                   (loop for b from (+ sa 1) below si
                         when (and (null b-flush) (/= (logand (aref boundary-masks b) pb) 0))
                           do (setq b-flush b))
@@ -1019,13 +1414,14 @@
                           when (/= (logand (aref boundary-masks b) cb) 0)
                             do (setq b-inv b)))
                   (cond
-                    ((and b-flush b-inv) nil)           ; already causally synchronized!
+                    ((and b-flush b-inv) nil)
                     (b-flush
                      (setq needed-mask (logior needed-mask cb))
                      (push e covered-edges))
                     (t
                      (setq needed-mask (logior needed-mask pb cb))
                      (push e covered-edges)))))))
+          (dolist (tr (nreverse step-xfers)) (push tr transfers))
           (when (> needed-mask 0)
             (let ((cov (passplan-barrier-cover host needed-mask)))
               (setf (aref boundary-masks si) (getf cov :mask))
@@ -1038,14 +1434,17 @@
                           :cost (getf cov :cost)
                           :edges (nreverse covered-edges))
                     barriers)))))
-      (setq barriers (nreverse barriers))
-      ;; Interleave barriers and steps into a unified timeline
+      (setq barriers (nreverse barriers)
+            transfers (nreverse transfers))
       (let ((timeline nil))
         (dolist (s steps)
+          (dolist (tr transfers)
+            (when (= (getf tr :before-step) (getf s :id))
+              (push (cons :transfer tr) timeline)))
           (let ((b (find (getf s :id) barriers :key (lambda (x) (getf x :before-step)))))
             (when b (push (cons :barrier b) timeline)))
           (push s timeline))
-        (values barriers (nreverse timeline) total-b))))
+        (values barriers transfers (nreverse timeline) total-b total-x))))
 
   ;; ---- async overlap group detection -----------------------------------------------------------------------
 
@@ -1116,19 +1515,20 @@
         (dotimes (i n)
           (let* ((op (aref orig-vec i))
                  (tg (po-target-group op))
-                 ;; naive: runs all ops on :graphics if supported, else first supporting engine
-                 (cands (passplan-engines-for-op host (po-kind op)))
-                 (eng (if (member :graphics cands) :graphics (car cands))))
-            (incf ops-c (passplan-op-engine-cost host eng (po-kind op)))
+                 (cands (passplan-engines-for-op host (po-kind op) (po-bytes op)))
+                 (eng (if (member :graphics cands) :graphics (car cands)))
+                 (items (and (integerp (po-items op)) (po-items op))))
+            (incf ops-c (passplan-op-engine-cost host eng (po-kind op) items))
             (incf sw-c (passplan-switch-cost host last-eng eng))
             (setq last-eng eng)
             (cond
-              ((and open-tg tg (equal open-tg tg) (not (po-programmable-blend op)))
+              ((and open-tg tg (passplan-engine-pass-capable-p host eng)
+                    (equal open-tg tg) (not (po-programmable-blend op)))
                (dolist (a (po-accesses op))
                  (when (member (pa-domain a) '(:color :depth))
                    (pushnew (pa-res a) open-atts :test #'equal)))
                (setf (gethash (po-id op) op->step) step-k))
-              (tg
+              ((and tg (passplan-engine-pass-capable-p host eng))
                (close-pass)
                (incf step-k)
                (incf pass-count)
@@ -1154,13 +1554,23 @@
             :total (+ ops-c passes-c ram-c bar-c sw-c)
             :ops ops-c :passes passes-c :ram-io ram-c :barriers bar-c :engine-switches sw-c)))
 
-  ;; ---- main solver entry point -----------------------------------------------------------------------------
+  ;; ---- main solver entry point (static, dynamic & hybrid dispatch modes) -----------------------------------
 
-  (defun passplan-solve (host ops &key (live-outs nil live-outs-p) transient)
-    "Plan OPS on declarative HOST -> structured plan plist with :steps, :barriers, :timeline,
-     :eliminated-ops, :folded-clears, :async-groups, :cost, :naive-cost, :render-pass-count,
-     :naive-render-pass-count, :dag-edges"
-    (let* ((h (passplan-host host))
+  (defun passplan-op-kind-code (kind &optional host)
+    (let ((table (if host (getf (passplan-host host) :op-table) *passplan-op-kinds*)))
+      (or (position kind table)
+          (error "passplan: unknown op capability ~S~@[ on host ~S~]" kind host))))
+
+  (defun passplan-solve (host ops &key (mode :static) (live-outs nil live-outs-p) transient
+                                    initial-residency final-residency available-domains)
+    "Plan OPS on declarative heterogeneous HOST in MODE (:static, :dynamic, or :hybrid) ->
+     structured plan plist with :mode, :placement, :steps, :barriers, :transfers, :timeline,
+     :eliminated-ops, :folded-clears, :async-groups, :static-op-ids, :dynamic-op-ids, :cost,
+     :naive-cost, :render-pass-count, :naive-render-pass-count, :dag-edges"
+    (unless (member mode '(:static :dynamic :hybrid))
+      (error "passplan-solve: :mode ~S must be :static, :dynamic, or :hybrid" mode))
+    (let* ((*passplan-available-domains* available-domains)
+           (h (passplan-host host))
            (orig-vec (passplan-normalize-ops ops))
            (orig-edges (passplan-dag-vec orig-vec))
            (naive (passplan-naive-baseline host orig-vec orig-edges)))
@@ -1168,42 +1578,66 @@
           (passplan-dce orig-vec live-outs live-outs-p transient)
         (let* ((live-edges (passplan-dag-vec live-vec)))
           (passplan-adopt-clear-groups live-vec live-edges)
-          (let ((order (passplan-schedule host live-vec live-edges)))
-            (multiple-value-bind (steps folded-clears)
-                (passplan-group-steps host live-vec order live-edges live-outs live-outs-p transient)
-              (multiple-value-bind (barriers timeline bar-cost)
-                  (passplan-emit-barriers host steps live-edges)
-                (let* ((async-groups (passplan-async-groups host steps live-vec live-edges))
-                       (ops-c 0) (passes-c 0) (ram-c 0) (sync-c 0) (sw-c 0) (rp-count 0))
-                  (dolist (s steps)
-                    (incf ops-c (or (getf s :exec-cost) 0))
-                    (incf sw-c (or (getf s :switch-cost) 0))
-                    (when (eq (getf s :kind) :render-pass)
-                      (incf rp-count)
-                      (incf passes-c (or (getf s :pass-cost) 0))
-                      (incf ram-c (or (getf s :ram-cost) 0))
-                      (incf sync-c (or (getf s :sync-cost) 0))))
-                  (list :host host
-                        :architecture (getf h :architecture)
-                        :original-op-count (length orig-vec)
-                        :live-op-count (length live-vec)
-                        :eliminated-ops eliminated
-                        :folded-clears folded-clears
-                        :dag-edges live-edges
-                        :steps steps
-                        :barriers barriers
-                        :timeline timeline
-                        :async-groups async-groups
-                        :render-pass-count rp-count
-                        :naive-render-pass-count (getf naive :render-pass-count)
-                        :cost (list :total (+ ops-c passes-c ram-c bar-cost sync-c sw-c)
-                                    :ops ops-c :passes passes-c :ram-io ram-c
-                                    :barriers bar-cost :in-pass-sync sync-c :engine-switches sw-c)
-                        :naive-cost naive)))))))))
+          (multiple-value-bind (placement place-cost)
+              (passplan-place-dag host live-vec live-edges
+                                  :initial-residency initial-residency
+                                  :final-residency final-residency)
+            (declare (ignore place-cost))
+            (let ((order (passplan-schedule host live-vec live-edges placement)))
+              (multiple-value-bind (steps folded-clears)
+                  (passplan-group-steps host live-vec order live-edges live-outs live-outs-p transient placement)
+                (multiple-value-bind (barriers transfers timeline bar-cost xfer-cost)
+                    (passplan-emit-barriers host steps live-vec live-edges)
+                  (let* ((async-groups (passplan-async-groups host steps live-vec live-edges))
+                         (ops-c 0) (passes-c 0) (ram-c 0) (sync-c 0) (sw-c 0) (rp-count 0)
+                         (place-alist nil)
+                         (static-ids nil)
+                         (dynamic-ids nil))
+                    (dotimes (i (length live-vec))
+                      (let* ((o (aref live-vec i))
+                             (oid (po-id o))
+                             (eng (gethash oid placement))
+                             (is-dyn (or (eq mode :dynamic)
+                                         (and (eq mode :hybrid) (eq (po-items o) :dynamic)))))
+                        (push (list :id oid :engine eng :memory (passplan-engine-memory host eng)
+                                    :dispatch (if is-dyn :dynamic :static))
+                              place-alist)
+                        (if is-dyn (push oid dynamic-ids) (push oid static-ids))))
+                    (dolist (s steps)
+                      (incf ops-c (or (getf s :exec-cost) 0))
+                      (incf sw-c (or (getf s :switch-cost) 0))
+                      (when (eq (getf s :kind) :render-pass)
+                        (incf rp-count)
+                        (incf passes-c (or (getf s :pass-cost) 0))
+                        (incf ram-c (or (getf s :ram-cost) 0))
+                        (incf sync-c (or (getf s :sync-cost) 0))))
+                    (list :host host
+                          :mode mode
+                          :architecture (getf h :architecture)
+                          :original-op-count (length orig-vec)
+                          :live-op-count (length live-vec)
+                          :placement (nreverse place-alist)
+                          :static-op-ids (nreverse static-ids)
+                          :dynamic-op-ids (nreverse dynamic-ids)
+                          :eliminated-ops eliminated
+                          :folded-clears folded-clears
+                          :dag-edges live-edges
+                          :steps steps
+                          :barriers barriers
+                          :transfers transfers
+                          :timeline timeline
+                          :async-groups async-groups
+                          :render-pass-count rp-count
+                          :naive-render-pass-count (getf naive :render-pass-count)
+                          :cost (list :total (+ ops-c passes-c ram-c bar-cost xfer-cost sync-c sw-c)
+                                      :ops ops-c :passes passes-c :ram-io ram-c
+                                      :barriers bar-cost :transfers xfer-cost
+                                      :in-pass-sync sync-c :engine-switches sw-c)
+                          :naive-cost naive))))))))))
 
   ;; ---- formal bounded verifier -----------------------------------------------------------------------------
 
-  (defun passplan-verify (original-ops plan &key host (live-outs nil live-outs-p) transient)
+  (defun passplan-verify (original-ops plan &key host (live-outs nil live-outs-p) transient available-domains)
     "Independently verify PLAN against ORIGINAL-OPS:
        1. Every scheduled op is unique and from ORIGINAL-OPS; every omitted op is provably dead.
        2. Every live RAW, WAR and WAW hazard ordering from ORIGINAL-OPS is preserved.
@@ -1214,7 +1648,8 @@
        5. Every :async-groups member set is mutually DAG-independent on mutually :async-with engines.
      -> (:ok :edges-checked E :barriers-checked B :eliminated-checked K :passes-checked P)
      or (:violation :kind KIND :detail MSG :violations (...))"
-    (let* ((h-name (or host (getf plan :host)))
+    (let* ((*passplan-available-domains* available-domains)
+           (h-name (or host (getf plan :host)))
            (h (and h-name (passplan-host h-name)))
            (orig-vec (passplan-normalize-ops original-ops))
            (n (length orig-vec))
@@ -1241,7 +1676,8 @@
           (loop for s in steps for si from 0 do
             (let ((s-ops (if (eq (getf s :kind) :render-pass)
                              (getf s :ops)
-                             (list (getf s :op)))))
+                             (list (getf s :op))))
+                  (s-eng (getf s :engine)))
               (dolist (o s-ops)
                 (let ((oid (po-id o)))
                   (cond
@@ -1250,6 +1686,35 @@
                     ((gethash oid op-pos)
                      (fail :duplicate-op (format nil "op ~D scheduled more than once" oid) :op oid))
                     (t
+                     (when (and h s-eng)
+                       (let* ((orig-o (gethash oid orig-by-id))
+                              (espec (cdr (assoc s-eng (getf h :engines)))))
+                         (cond
+                           ((null espec)
+                            (fail :unsupported-op (format nil "op ~D assigned to unknown domain ~S" oid s-eng)
+                                  :op oid :engine s-eng))
+                           ((not (passplan-domain-available-p h-name s-eng))
+                            (fail :unavailable-domain
+                                  (format nil "op ~D assigned to unavailable domain ~S" oid s-eng)
+                                  :op oid :engine s-eng))
+                           ((not (member (po-kind orig-o) (getf espec :ops)))
+                            (fail :unsupported-op (format nil "domain ~S does not support op ~D (~S)"
+                                                          s-eng oid (po-kind orig-o))
+                                  :op oid :engine s-eng))
+                           ((and (getf espec :local-capacity)
+                                 (> (po-bytes orig-o) (getf espec :local-capacity)))
+                            (fail :capacity-exceeded
+                                  (format nil "op ~D (~D bytes) exceeds domain ~S capacity ~D"
+                                          oid (po-bytes orig-o) s-eng (getf espec :local-capacity))
+                                  :op oid :engine s-eng))
+                           ((and (> (po-bytes orig-o) 0)
+                                 (or (< (po-bytes orig-o) (or (getf espec :min-bytes) 0))
+                                     (and (> (or (getf espec :align-bytes) 0) 0)
+                                          (/= (mod (po-bytes orig-o) (getf espec :align-bytes)) 0))))
+                            (fail :constraint-violated
+                                  (format nil "op ~D (~D bytes) violates domain ~S size/alignment constraint"
+                                          oid (po-bytes orig-o) s-eng)
+                                  :op oid :engine s-eng)))))
                      (setf (gethash oid op-step) si
                            (gethash oid op-pos) global-pos)
                      (push (gethash oid orig-by-id) sched-ops)
@@ -1365,6 +1830,26 @@
                                       :from (pe-from e) :to (pe-to e) :res (pe-res e)))))))
                         (t
                          ;; Cross-step edge: require causally ordered flush of prod-domain <= inv of cons-domain
+                         ;; and explicit :transfer when crossing distinct memory spaces on RAW/WAW edges
+                         (when (and h (member (pe-kind e) '(:raw :waw)))
+                           (let ((ma (passplan-engine-memory h-name (getf (aref step-arr sa) :engine)))
+                                 (mb (passplan-engine-memory h-name (getf (aref step-arr sb) :engine))))
+                             (unless (eq ma mb)
+                               (let ((found (find-if (lambda (tr)
+                                                       (let ((bs (getf tr :before-step)))
+                                                         (and (equal (getf tr :res) (pe-res e))
+                                                              (eq (getf tr :from-mem) ma)
+                                                              (eq (getf tr :to-mem) mb)
+                                                              (integerp bs)
+                                                              (> bs (+ sa 1))
+                                                              (<= bs (+ sb 1)))))
+                                                     (getf plan :transfers))))
+                                 (unless found
+                                   (fail :missing-transfer
+                                         (format nil "missing cross-memory transfer ~S -> ~S for ~A edge ~D -> ~D on ~S"
+                                                 ma mb (pe-kind e) (pe-from e) (pe-to e) (pe-res e))
+                                         :from (pe-from e) :to (pe-to e) :res (pe-res e)
+                                         :from-mem ma :to-mem mb))))))
                          (let* ((pb (passplan-domain-bit (pe-prod-domain e)))
                                 (cb (passplan-domain-bit (pe-cons-domain e)))
                                 (b-flush nil)
@@ -1482,6 +1967,11 @@
                 (getf e :reason)))
       (dolist (item (getf plan :timeline))
         (cond
+          ((eq (car item) :transfer)
+           (let ((tr (cdr item)))
+             (format t "  transfer before step ~D: ~S ~(~A~) -> ~(~A~) (~D B, cost ~D)~%"
+                     (getf tr :before-step) (getf tr :res) (getf tr :from-mem)
+                     (getf tr :to-mem) (getf tr :bytes) (getf tr :cost))))
           ((eq (car item) :barrier)
            (let ((b (cdr item)))
              (format t "  barrier before step ~D: ~{~(~A~)~^ + ~} (domains~{ ~(~A~)~}, cost ~D)~%"
@@ -1514,11 +2004,479 @@
               (format t "  verify: VIOLATION ~(~A~): ~A~%" (getf (cdr v) :kind) (getf (cdr v) :detail)))))))
 
 (defmacro define-pass-host (host &rest props)
-  "Declare render-pass & barrier planning host HOST (architecture, engines, pass-cost, barriers)"
+  "Declare heterogeneous execution-domain, transfer, render-pass & barrier planning host HOST"
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (register-pass-host ',host ',props)))
 
-;;; ---- compile-time presenter query macros (zero run-time cost in lowered C99) -----------------------
+;; Pure CPU host model derived from core:generic-cpu (src/core/cost/generic.lisp)
+(define-pass-host :cpu
+  :architecture :cpu
+  :engines ((:cpu :ops (:draw :draw-indirect :clear :clear-masked :dispatch :dispatch-indirect
+                        :copy :fill :resolve :write-back :flip)
+                  :memory :host :launch-cost 0 :base-cost 4 :per-item-cost 8
+                  :op-cost ((:clear . 2) (:copy . 2) (:fill . 2) (:flip . 1))
+                  :op-item-cost ((:clear . 1) (:copy . 1) (:fill . 1) (:flip . 0))
+                  :switch-cost 0 :pass-capable nil))
+  :barriers ((:cpu-fence :cost 4 :domains (:all))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun passplan-host-from-slots (host-name &key (slots (and (boundp '*gpu-slots*) (symbol-value '*gpu-slots*))))
+    "Build and register a declarative heterogeneous passplan host HOST-NAME from core:*gpu-slots*
+     (src/core/gpuslot.lisp), preserving each slot's memory residency (:host vs :device) and link bandwidth"
+    (let ((engines nil) (transfers nil) (has-dev nil))
+      (dolist (s slots)
+        (let* ((idx (car s)) (sp (cdr s))
+               (shost (getf sp :host))
+               (is-sw (eq shost :sw))
+               (ename (intern (format nil "~A-~D" (if is-sw "CPU" (symbol-name shost)) idx) :keyword))
+               (shared (or is-sw (eq (getf sp :memory) :shared)))
+               (mem (if shared :host :device))
+               (mbps (or (getf sp :link-mbps) 31500))
+               (launch (cond (is-sw 0) (shared 12000) (t 60000)))
+               (per-item (cond (is-sw 8) (t 1))))
+          (unless shared (setq has-dev t))
+          (push (list ename
+                      :ops (if is-sw
+                               '(:draw :clear :clear-masked :dispatch :copy :fill :resolve :write-back :flip)
+                               '(:draw :draw-indirect :clear :clear-masked :dispatch :dispatch-indirect
+                                 :copy :fill :resolve :write-back :flip))
+                      :memory mem
+                      :launch-cost launch
+                      :base-cost (if is-sw 16 4)
+                      :per-item-cost per-item
+                      :switch-cost (if is-sw 0 15)
+                      :pass-capable (not is-sw))
+                engines)
+          (when (and has-dev (not transfers))
+            (let ((pk (max 1 (floor 1000000 mbps))))
+              (push (list :host :device :launch 8000 :per-kib pk :domains '(:host :copy)) transfers)
+              (push (list :device :host :launch 12000 :per-kib pk :domains '(:host :copy)) transfers)))))
+      (unless engines
+        (error "passplan-host-from-slots ~S: no slots supplied" host-name))
+      (register-pass-host host-name
+                          (list :architecture :heterogeneous
+                                :engines (nreverse engines)
+                                :transfers (nreverse transfers)
+                                :pass-cost '(:begin 30 :end 30 :load-ram 40 :store-ram 40 :load-clear 6
+                                             :tile-read nil :pixel-interlock 12)
+                                :barriers '((:slot-color :cost 16 :domains (:color))
+                                            (:slot-depth :cost 16 :domains (:depth))
+                                            (:slot-tex :cost 14 :domains (:texture))
+                                            (:slot-shader :cost 18 :domains (:shader))
+                                            (:slot-vertex :cost 12 :domains (:vertex))
+                                            (:slot-copy :cost 14 :domains (:copy))
+                                            (:slot-host :cost 28 :domains (:host))
+                                            (:slot-all :cost 120 :domains (:all))))))))
+
+;;; ---- compile-time presenter & domain query macros (zero run-time cost in lowered C99) ------------
+
+(defmacro passplan-domain-index (host domain)
+  "0-based integer index of execution DOMAIN in HOST's declared :engines list (compile-time constant)"
+  (let* ((d (if (and (consp domain) (eq (car domain) 'quote)) (cadr domain) domain))
+         (p (position d (getf (passplan-host host) :engines) :key #'car)))
+    (unless p (error "passplan-domain-index ~S: unknown domain ~S" host d))
+    p))
+
+(defmacro passplan-mem-index (host mem)
+  "0-based integer index of memory space MEM in HOST's declared :memories list (compile-time constant)"
+  (let* ((m (if (and (consp mem) (eq (car mem) 'quote)) (cadr mem) mem))
+         (p (position m (getf (passplan-host host) :memories))))
+    (unless p (error "passplan-mem-index ~S: unknown memory space ~S" host m))
+    p))
+
+(defmacro passplan-op-code (host op-kind)
+  "0-based integer op capability code (0..31) of OP-KIND in HOST's open op-table (compile-time constant)"
+  (let* ((k (if (and (consp op-kind) (eq (car op-kind) 'quote)) (cadr op-kind) op-kind))
+         (p (passplan-op-kind-code k host)))
+    p))
+
+;;; ---- Data-Oriented static-subset runtime heterogeneous DAG evaluator (lowered to C99 by ctil) ---
+;;;
+;;; Zero heap allocations, 0 = invalid/unlimited, u32/u64 fixed flat arrays, arbitrary 1..8 execution
+;;; domains, 1..8 memory spaces, and up to 32 open capability/op tags (graphics, compute, copy, NPU
+;;; tensor/matmul, userspace crypto, DSP, DMA, etc.) with runtime device availability bitmask.
+;;; Tables are baked at compile time from DEFINE-PASS-HOST via DEFINE-PASSPLAN-RT-TABLE.
+
+(defconstant +pp-rt-max-domains+ 8)
+(defconstant +pp-rt-max-mems+ 8)
+(defconstant +pp-rt-max-op-kinds+ 32)
+(defconstant +pp-rt-max-ops+ 32)
+(defconstant +pp-rt-max-edges+ 64)
+
+(defconstant +pp-op-draw+ 0)
+(defconstant +pp-op-draw-indirect+ 1)
+(defconstant +pp-op-clear+ 2)
+(defconstant +pp-op-clear-masked+ 3)
+(defconstant +pp-op-dispatch+ 4)
+(defconstant +pp-op-dispatch-indirect+ 5)
+(defconstant +pp-op-copy+ 6)
+(defconstant +pp-op-fill+ 7)
+(defconstant +pp-op-resolve+ 8)
+(defconstant +pp-op-write-back+ 9)
+(defconstant +pp-op-flip+ 10)
+
+(defstruct (pp-rt-table (:conc-name pprt-))
+  (ndomains 0 :type u32)
+  (nmems 0 :type u32)
+  (dom-avail #xFF :type u32)
+  (dom-mem (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (8)))
+  (dom-cap (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (8)))
+  (dom-min-bytes (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (8)))
+  (dom-op-mask (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (8)))
+  (dom-launch (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (8)))
+  (dom-per-item (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (256)))
+  (xfer-launch (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (64)))
+  (xfer-per-kib (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (64)))
+  (xfer-bmask (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (64))))
+
+(defstruct (pp-rt-dag (:conc-name ppd-))
+  (nops 0 :type u32)
+  (nedges 0 :type u32)
+  (op-kind (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-items (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (32)))
+  (op-bytes (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (32)))
+  (op-res-in (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-res-out (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-in-mem (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-out-mem (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-flags (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-pin (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-dead (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (32)))
+  (op-domain (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (op-xfer-in (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (32)))
+  (op-xfer-out (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (32)))
+  (op-bmask (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (edge-from (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (64)))
+  (edge-to (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (64)))
+  (edge-bytes (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (64)))
+  (edge-kind (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (64))))
+
+(defun pp-rt-set-domain-avail (tbl dom avail)
+  "toggle runtime accessibility of execution domain DOM (1 accessible, 0 unavailable/unprobed)"
+  (declare (type pp-rt-table tbl) (type u32 dom avail))
+  (when (< dom +pp-rt-max-domains+)
+    (let ((bit (ash 1 dom)))
+      (declare (type u32 bit))
+      (if (/= avail 0)
+          (setf (pprt-dom-avail tbl) (logior (pprt-dom-avail tbl) bit))
+          (setf (pprt-dom-avail tbl) (logand (pprt-dom-avail tbl) (logand (lognot bit) #xFFFFFFFF))))))
+  nil)
+
+(defun pp-rt-xfer-cost (tbl m1 m2 bytes)
+  "transfer + coherency cost in TBL's units to move BYTES from memory M1 to M2 (0 when M1 = M2)"
+  (declare (type pp-rt-table tbl) (type u32 m1 m2) (type u64 bytes))
+  (if (or (= m1 m2) (>= m1 +pp-rt-max-mems+) (>= m2 +pp-rt-max-mems+))
+      0
+      (let* ((idx (+ (* m1 8) m2))
+             (kib (ash (+ bytes 1023) -10)))
+        (declare (type u32 idx) (type u64 kib))
+        (+ (aref (pprt-xfer-launch tbl) idx)
+           (* (aref (pprt-xfer-per-kib tbl) idx) kib)))))
+
+(defun pp-rt-pick-domain (tbl op-kind items bytes src-mem dst-mem)
+  "O(ndomains) zero-allocation dynamic domain selector: returns the minimum-cost legal accessible domain
+   index in TBL for capability OP-KIND (0..31) with ITEMS and BYTES, starting in SRC-MEM and consumed
+   in DST-MEM (#xFFFFFFFF when DST-MEM is unconstrained); returns #xFFFFFFFF if no domain is legal"
+  (declare (type pp-rt-table tbl) (type u32 op-kind src-mem dst-mem) (type u64 items bytes))
+  (let ((best #xFFFFFFFF)
+        (best-c #xFFFFFFFFFFFFFFFF)
+        (nd (pprt-ndomains tbl))
+        (avail (pprt-dom-avail tbl))
+        (ok (logand op-kind 31))
+        (op-bit (ash 1 (logand op-kind 31))))
+    (declare (type u32 best nd avail ok op-bit) (type u64 best-c))
+    (dotimes (d nd)
+      (let ((cap (aref (pprt-dom-cap tbl) d))
+            (minb (aref (pprt-dom-min-bytes tbl) d)))
+        (declare (type u64 cap minb))
+        (when (and (logbitp d avail)
+                   (/= (logand (aref (pprt-dom-op-mask tbl) d) op-bit) 0)
+                   (or (= cap 0) (<= bytes cap))
+                   (or (= bytes 0) (>= bytes minb)))
+          (let* ((mem (aref (pprt-dom-mem tbl) d))
+                 (exec (+ (aref (pprt-dom-launch tbl) d)
+                          (* (aref (pprt-dom-per-item tbl) (+ (* d 32) ok)) items)))
+                 (cin (if (< src-mem +pp-rt-max-mems+) (pp-rt-xfer-cost tbl src-mem mem bytes) 0))
+                 (cout (if (< dst-mem +pp-rt-max-mems+) (pp-rt-xfer-cost tbl mem dst-mem bytes) 0))
+                 (tot (+ exec cin cout)))
+            (declare (type u32 mem) (type u64 exec cin cout tot))
+            (when (< tot best-c)
+              (setq best d best-c tot))))))
+    best))
+
+(defun pp-rt-dag-reset (dag)
+  (declare (type pp-rt-dag dag))
+  (setf (ppd-nops dag) 0 (ppd-nedges dag) 0)
+  nil)
+
+(defun pp-rt-dag-add-op (dag kind items bytes res-in res-out in-mem out-mem flags pin)
+  "append an op to DAG -> its 0-based index, or #xFFFFFFFF if full.
+   FLAGS bit 0 = full-overwrite, bit 1 = pinned to domain PIN; RES-IN/OUT 0 = none; IN/OUT-MEM #xFFFFFFFF = unconstrained"
+  (declare (type pp-rt-dag dag) (type u32 kind res-in res-out in-mem out-mem flags pin)
+           (type u64 items bytes))
+  (let ((i (ppd-nops dag)))
+    (declare (type u32 i))
+    (when (>= i +pp-rt-max-ops+)
+      (return-from pp-rt-dag-add-op #xFFFFFFFF))
+    (setf (aref (ppd-op-kind dag) i) kind
+          (aref (ppd-op-items dag) i) items
+          (aref (ppd-op-bytes dag) i) bytes
+          (aref (ppd-op-res-in dag) i) res-in
+          (aref (ppd-op-res-out dag) i) res-out
+          (aref (ppd-op-in-mem dag) i) in-mem
+          (aref (ppd-op-out-mem dag) i) out-mem
+          (aref (ppd-op-flags dag) i) flags
+          (aref (ppd-op-pin dag) i) pin
+          (aref (ppd-op-dead dag) i) 0
+          (aref (ppd-op-domain dag) i) 0
+          (aref (ppd-op-xfer-in dag) i) 0
+          (aref (ppd-op-xfer-out dag) i) 0
+          (aref (ppd-op-bmask dag) i) 0
+          (ppd-nops dag) (+ i 1))
+    i))
+
+(defun pp-rt-dag-eval-cost (dag tbl)
+  "total placement cost of live ops in DAG under TBL (exec + initial/final + cross-memory edges)"
+  (declare (type pp-rt-dag dag) (type pp-rt-table tbl))
+  (let ((n (ppd-nops dag)) (ne (ppd-nedges dag)) (tot 0))
+    (declare (type u32 n ne) (type u64 tot))
+    (dotimes (i n)
+      (when (= (aref (ppd-op-dead dag) i) 0)
+        (let* ((d (aref (ppd-op-domain dag) i))
+               (k (logand (aref (ppd-op-kind dag) i) 31))
+               (mem (aref (pprt-dom-mem tbl) d))
+               (im (aref (ppd-op-in-mem dag) i))
+               (om (aref (ppd-op-out-mem dag) i))
+               (bytes (aref (ppd-op-bytes dag) i)))
+          (declare (type u32 d k mem im om) (type u64 bytes))
+          (setq tot (+ tot (aref (pprt-dom-launch tbl) d)
+                       (* (aref (pprt-dom-per-item tbl) (+ (* d 32) k)) (aref (ppd-op-items dag) i))))
+          (when (< im +pp-rt-max-mems+)
+            (setq tot (+ tot (pp-rt-xfer-cost tbl im mem bytes))))
+          (when (< om +pp-rt-max-mems+)
+            (setq tot (+ tot (pp-rt-xfer-cost tbl mem om bytes)))))))
+    (dotimes (e ne)
+      (when (/= (aref (ppd-edge-kind dag) e) 2)
+        (let* ((u (aref (ppd-edge-from dag) e))
+               (v (aref (ppd-edge-to dag) e))
+               (mu (aref (pprt-dom-mem tbl) (aref (ppd-op-domain dag) u)))
+               (mv (aref (pprt-dom-mem tbl) (aref (ppd-op-domain dag) v))))
+          (declare (type u32 u v mu mv))
+          (setq tot (+ tot (pp-rt-xfer-cost tbl mu mv (aref (ppd-edge-bytes dag) e)))))))
+    tot))
+
+(defun pp-rt-solve-dag (dag tbl)
+  "Zero-allocation Data-Oriented heterogeneous multi-domain DAG solver:
+   1. Eliminates dead consecutive full-overwrite clears/fills;
+   2. Builds exact RAW/WAR/WAW edges;
+   3. Solves multi-domain placement by exact-improvement coordinate-descent min-cut across all domains;
+   4. Marks per-op transfer flags and coherency barrier masks -> optimal total cost (u64)"
+  (declare (type pp-rt-dag dag) (type pp-rt-table tbl))
+  (let ((n (ppd-nops dag))
+        (nd (pprt-ndomains tbl)))
+    (declare (type u32 n nd))
+    ;; 1. Backward DCE for consecutive full-overwrite clears/fills with no intervening reader
+    (dotimes (i n)
+      (let ((k (aref (ppd-op-kind dag) i))
+            (ro (aref (ppd-op-res-out dag) i)))
+        (declare (type u32 k ro))
+        (when (and (/= ro 0) (or (= k +pp-op-clear+) (= k +pp-op-fill+)))
+          (let ((j (+ i 1)) (dead 0) (stop 0))
+            (declare (type u32 j) (type u8 dead stop))
+            (loop while (and (< j n) (= stop 0)) do
+              (cond ((= (aref (ppd-op-res-in dag) j) ro)
+                     (setq stop 1))
+                    ((and (= (aref (ppd-op-res-out dag) j) ro)
+                          (logbitp 0 (aref (ppd-op-flags dag) j)))
+                     (setq dead 1 stop 1))
+                    (t (setq j (+ j 1)))))
+            (setf (aref (ppd-op-dead dag) i) dead)))))
+    ;; 2. Build direct RAW/WAR/WAW hazard edges between live ops
+    (setf (ppd-nedges dag) 0)
+    (dotimes (i n)
+      (when (= (aref (ppd-op-dead dag) i) 0)
+        (let ((ri (aref (ppd-op-res-in dag) i))
+              (ro (aref (ppd-op-res-out dag) i))
+              (bi (aref (ppd-op-bytes dag) i))
+              (j (+ i 1))
+              (stop 0))
+          (declare (type u32 ri ro j) (type u64 bi) (type u8 stop))
+          (loop while (and (< j n) (= stop 0)) do
+            (when (= (aref (ppd-op-dead dag) j) 0)
+              (let ((rji (aref (ppd-op-res-in dag) j))
+                    (rjo (aref (ppd-op-res-out dag) j))
+                    (bj (aref (ppd-op-bytes dag) j))
+                    (ek 0))
+                (declare (type u32 rji rjo) (type u64 bj) (type u8 ek))
+                (cond ((and (/= ro 0) (= ro rji)) (setq ek 1))
+                      ((and (/= ro 0) (= ro rjo)) (setq ek 3))
+                      ((and (/= ri 0) (= ri rjo)) (setq ek 2)))
+                (when (and (/= ek 0) (< (ppd-nedges dag) +pp-rt-max-edges+))
+                  (let ((ne (ppd-nedges dag))
+                        (eb (cond ((and (> bi 0) (> bj 0)) (min bi bj))
+                                  ((> bi 0) bi) (t bj))))
+                    (declare (type u32 ne) (type u64 eb))
+                    (setf (aref (ppd-edge-from dag) ne) i
+                          (aref (ppd-edge-to dag) ne) j
+                          (aref (ppd-edge-bytes dag) ne) eb
+                          (aref (ppd-edge-kind dag) ne) ek
+                          (ppd-nedges dag) (+ ne 1))
+                    (when (= ek 1)
+                      (setf (aref (ppd-op-in-mem dag) j) #xFFFFFFFF))
+                    (when (and (/= ek 2) (logbitp 0 (aref (ppd-op-flags dag) j)))
+                      (setq stop 1))))))
+            (setq j (+ j 1))))))
+    ;; 3. Initialise each live op to its cheapest legal domain (or pinned domain)
+    (dotimes (i n)
+      (when (= (aref (ppd-op-dead dag) i) 0)
+        (if (logbitp 1 (aref (ppd-op-flags dag) i))
+            (setf (aref (ppd-op-domain dag) i) (aref (ppd-op-pin dag) i))
+            (let ((d (pp-rt-pick-domain tbl (aref (ppd-op-kind dag) i)
+                                        (aref (ppd-op-items dag) i)
+                                        (aref (ppd-op-bytes dag) i)
+                                        (aref (ppd-op-in-mem dag) i)
+                                        (aref (ppd-op-out-mem dag) i))))
+              (declare (type u32 d))
+              (setf (aref (ppd-op-domain dag) i) (if (< d nd) d 0))))))
+    ;; 4. Deterministic coordinate-descent min-cut across all declared domains
+    (let ((best-cost (pp-rt-dag-eval-cost dag tbl))
+          (sweep 0) (changed 1))
+      (declare (type u64 best-cost) (type u32 sweep) (type u8 changed))
+      (loop while (and (= changed 1) (< sweep 12)) do
+        (setq changed 0 sweep (+ sweep 1))
+        (dotimes (i n)
+          (when (and (= (aref (ppd-op-dead dag) i) 0)
+                     (not (logbitp 1 (aref (ppd-op-flags dag) i))))
+            (let ((orig-d (aref (ppd-op-domain dag) i))
+                  (best-d (aref (ppd-op-domain dag) i))
+                  (avail (pprt-dom-avail tbl))
+                  (op-bit (ash 1 (logand (aref (ppd-op-kind dag) i) 31)))
+                  (bytes (aref (ppd-op-bytes dag) i)))
+              (declare (type u32 orig-d best-d avail op-bit) (type u64 bytes))
+              (dotimes (d nd)
+                (let ((cap (aref (pprt-dom-cap tbl) d))
+                      (minb (aref (pprt-dom-min-bytes tbl) d)))
+                  (declare (type u64 cap minb))
+                  (when (and (/= d orig-d)
+                             (logbitp d avail)
+                             (/= (logand (aref (pprt-dom-op-mask tbl) d) op-bit) 0)
+                             (or (= cap 0) (<= bytes cap))
+                             (or (= bytes 0) (>= bytes minb)))
+                    (setf (aref (ppd-op-domain dag) i) d)
+                    (let ((tc (pp-rt-dag-eval-cost dag tbl)))
+                      (declare (type u64 tc))
+                      (when (< tc best-cost)
+                        (setq best-cost tc best-d d changed 1))))))
+              (setf (aref (ppd-op-domain dag) i) best-d)))))
+      ;; 5. Record per-op incoming/outgoing transfer flags and barrier masks
+      (dotimes (i n)
+        (when (= (aref (ppd-op-dead dag) i) 0)
+          (let* ((mem (aref (pprt-dom-mem tbl) (aref (ppd-op-domain dag) i)))
+                 (im (aref (ppd-op-in-mem dag) i))
+                 (om (aref (ppd-op-out-mem dag) i)))
+            (declare (type u32 mem im om))
+            (when (and (< im +pp-rt-max-mems+) (/= im mem))
+              (setf (aref (ppd-op-xfer-in dag) i) 1
+                    (aref (ppd-op-bmask dag) i)
+                    (logior (aref (ppd-op-bmask dag) i) (aref (pprt-xfer-bmask tbl) (+ (* im 8) mem)))))
+            (when (and (< om +pp-rt-max-mems+) (/= mem om))
+              (setf (aref (ppd-op-xfer-out dag) i) 1)))))
+      (dotimes (e (ppd-nedges dag))
+        (when (/= (aref (ppd-edge-kind dag) e) 2)
+          (let* ((u (aref (ppd-edge-from dag) e))
+                 (v (aref (ppd-edge-to dag) e))
+                 (mu (aref (pprt-dom-mem tbl) (aref (ppd-op-domain dag) u)))
+                 (mv (aref (pprt-dom-mem tbl) (aref (ppd-op-domain dag) v))))
+            (declare (type u32 u v mu mv))
+            (when (/= mu mv)
+              (setf (aref (ppd-op-xfer-in dag) v) 1
+                    (aref (ppd-op-bmask dag) v)
+                    (logior (aref (ppd-op-bmask dag) v) (aref (pprt-xfer-bmask tbl) (+ (* mu 8) mv))))))))
+      best-cost)))
+
+(defmacro define-passplan-rt-table (fn-name host)
+  "Generate a static-subset C99-lowerable initializer function (FN-NAME TBL) that populates a
+   PP-RT-TABLE from declarative host HOST (zero ad-hoc magic constants in presenters or accelerators)"
+  (let* ((h (passplan-host host))
+         (engines (getf h :engines))
+         (mems (getf h :memories))
+         (op-table (getf h :op-table))
+         (nd (min +pp-rt-max-domains+ (length engines)))
+         (nm (min +pp-rt-max-mems+ (length mems)))
+         (nops (min +pp-rt-max-op-kinds+ (length op-table)))
+         (avail-mask 0)
+         (forms nil))
+    (loop for e in engines for d from 0 below nd do
+      (let* ((ep (cdr e))
+             (av (if (member :available ep) (getf ep :available) t)))
+        (when av (setq avail-mask (logior avail-mask (ash 1 d))))))
+    (push `(setf (pprt-ndomains tbl) ,nd (pprt-nmems tbl) ,nm (pprt-dom-avail tbl) ,avail-mask) forms)
+    (loop for e in engines for d from 0 below nd do
+      (let* ((ep (cdr e))
+             (mi (position (getf ep :memory) mems))
+             (cap (or (getf ep :local-capacity) 0))
+             (minb (or (getf ep :min-bytes) 0))
+             (launch (+ (or (getf ep :launch-cost) 0) (or (getf ep :base-cost) 1)))
+             (omask 0))
+        (dolist (ok (getf ep :ops))
+          (let ((code (position ok op-table)))
+            (when (and code (< code +pp-rt-max-op-kinds+))
+              (setq omask (logior omask (ash 1 code))))))
+        (push `(setf (aref (pprt-dom-mem tbl) ,d) ,mi
+                     (aref (pprt-dom-cap tbl) ,d) ,cap
+                     (aref (pprt-dom-min-bytes tbl) ,d) ,minb
+                     (aref (pprt-dom-op-mask tbl) ,d) ,omask
+                     (aref (pprt-dom-launch tbl) ,d) ,launch)
+              forms)
+        (loop for oi from 0 below nops
+              for ok = (nth oi op-table) do
+          (let* ((iov (assoc ok (getf ep :op-item-cost)))
+                 (per (if iov (cdr iov) (or (getf ep :per-item-cost) 0))))
+            (push `(setf (aref (pprt-dom-per-item tbl) ,(+ (* d 32) oi)) ,per) forms)))))
+    (dotimes (m1 nm)
+      (dotimes (m2 nm)
+        (unless (= m1 m2)
+          (let* ((fm (nth m1 mems)) (tm (nth m2 mems))
+                 (tr (passplan-transfer-rule host fm tm))
+                 (tl (if tr (getf tr :launch) 0))
+                 (tpk (if tr (getf tr :per-kib) 0))
+                 (bm (if tr (getf tr :mask) (passplan-domain-bit :host)))
+                 (bc (if (> bm 0) (getf (passplan-barrier-cover host bm) :cost) 0)))
+            (push `(setf (aref (pprt-xfer-launch tbl) ,(+ (* m1 8) m2)) ,(+ tl bc)
+                         (aref (pprt-xfer-per-kib tbl) ,(+ (* m1 8) m2)) ,tpk
+                         (aref (pprt-xfer-bmask tbl) ,(+ (* m1 8) m2)) ,bm)
+                  forms)))))
+    `(defun ,fn-name (tbl)
+       (declare (type pp-rt-table tbl))
+       ,@(nreverse forms)
+       tbl)))
 ;;;
 ;;; Presenters never hardcode TBDR/IMR heuristics or barrier bitmasks: they query the registered
 ;;; host model at compile/build time, and every derived strategy is checked by PASSPLAN-VERIFY.
