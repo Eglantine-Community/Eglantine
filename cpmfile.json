@@ -404,6 +404,42 @@
         "url": "https://dl.google.com/android/repository/platform-36_r02.zip",
         "version": "36_r02"
     },
+    "llvm-mingw": {
+        "hash": "8862f8c51eadc3ab01746e3c9c3a7ee3e19ddfda962d94e127b9f6cbc4483b4c1303a6aa20d31e986427579924d33459854ca2c1937af73f5f9ef4c64b342efc",
+        "package": "LLVMMingw",
+        "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64.tar.xz",
+        "version": "20261202"
+    },
+    "djgpp": {
+        "hash": "f4284481e3493cca4bfaa4df7c2985ae6403e2efa633f409c89f451038258b9198564c7abf9600220f2fa9764346c45688805f987c499721e0369e322c8f7653",
+        "package": "DJGPP",
+        "url": "https://github.com/andrewwutw/build-djgpp/releases/download/v3.4/djgpp-linux64-gcc1220.tar.bz2",
+        "version": "3.4-gcc1220"
+    },
+    "ia64-gcc": {
+        "hash": "7d287ddd1f657e974d83a0ff1f78b7b57bb281cd1a0bba4a5ecf0af1082ebd93e1c32be0016cca1897f303010f3d584ddc57c7cbc6debc48ca505fdbf38095fd",
+        "package": "IA64GCC",
+        "url": "https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/13.2.0/x86_64-gcc-13.2.0-nolibc-ia64-linux.tar.xz",
+        "version": "13.2.0"
+    },
+    "ia64-libc": {
+        "hash": "39b66a2fd3add159bdd33d13efc51d9efddcefb93347a5b58a0ae8913e5478d69dd8440fa932c1d38966b0e7cb84ec786e8141516aa635d1a87d5d791924fbad",
+        "package": "IA64Libc",
+        "url": "https://snapshot.debian.org/archive/debian-ports/20231201T000000Z/pool-ia64/main/g/glibc/libc6.1_2.37-6_ia64.deb",
+        "version": "2.37-6"
+    },
+    "ia64-libc-dev": {
+        "hash": "c82c0ffd46a2d19f053f74c30748a3edca3b50938f25b5caac4e95a15cdcbbeb14d520f3304d86d14329019db8412f8c67542376ea570e6aeb170f93c25ac18e",
+        "package": "IA64LibcDev",
+        "url": "https://snapshot.debian.org/archive/debian-ports/20231201T000000Z/pool-ia64/main/g/glibc/libc6.1-dev_2.37-6_ia64.deb",
+        "version": "2.37-6"
+    },
+    "ia64-linux-headers": {
+        "hash": "422c2c3e92ece163ed6adbe2520fd4675aad78d0999ee8c2da602a19cceac5749aa9f51dbf670189cf66276a7475a9cdabe521e2e8423a3c9892035b6be8474d",
+        "package": "IA64LinuxHeaders",
+        "url": "https://snapshot.debian.org/archive/debian-ports/20231201T000000Z/pool-ia64/main/l/linux/linux-libc-dev_6.3.11-1_ia64.deb",
+        "version": "6.3.11-1"
+    },
     "mame-v810-dasm": {
         "hash": "02a866a879200590dee89f07b5d51891571ee110eaf9a25d31e78c826254deaf9af970f434f8336be9aa06f7f4a01e72a8d311165f4a4a4fa9ab2d9e945c7768",
         "package": "mamev810",

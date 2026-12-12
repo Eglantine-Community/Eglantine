@@ -119,8 +119,15 @@ w64/dumb.exe: dumb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) *.h win/*
 	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` -o w64/dumb.exe dumb.c sdlfe.c draw.c metro.c \
 		ftext.c icons.c $(WINCORE) `$(WINPKG) --libs sdl3 freetype2` -lm
 
+win-xmb: w64/xmb.exe
+
+w64/xmb.exe: xmb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
+	mkdir -p w64
+	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` -o w64/xmb.exe xmb.c sdlfe.c draw.c metro.c \
+		ftext.c icons.c $(WINCORE) `$(WINPKG) --libs sdl3 freetype2` -lm
+
 gui.exe: $(DOSSRCS) spawn.h port.h front.h plat.h build.h cmk.h draw.h font.h mach.h asmhl.h voyager.h rx.h board.h sexp.h lgraph.h isa.h
-	$(DJGPP) $(CFLAGS) -march=i486 -o gui.exe $(DOSSRCS) -lm
+	$(DJGPP) $(CFLAGS) -U__STRICT_ANSI__ -march=i486 -o gui.exe $(DOSSRCS) -lm
 
 fontgen: fontgen.c
 	$(CC) $(CFLAGS) -o fontgen fontgen.c

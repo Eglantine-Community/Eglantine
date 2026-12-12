@@ -1,71 +1,122 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# dist: an archive of the xmb GUI (tools/gui) for each platform, made by tools/dist/dist.sh: xcc, xspe (the GUI;
-# xspe.apk on Android, xspe.app on iOS), src/ (git archive), LICENSE and README. It runs on each push to main and
-# on request, not on pull requests. One job that fails stops the others (fail-fast).
+# dist: multi-architecture main and nightly distribution builds of xspe (tools/dist/dist.sh) published as
+# GitHub Releases (tools/dist/publish.py).
 #
-# The runners are GitHub's free ones for public repositories, each with a fixed image label. Cross builds where the
-# runner allows them: macOS x86-64 and both iOS targets on macos-15 (arm64), both Android targets on ubuntu-24.04.
-# Linux arm64 builds on ubuntu-24.04-arm: SDL 3's build needs the target's X11 and Wayland headers.
-# Windows is refused by dist.sh (it does not build SDL 3 and FreeType for Windows yet); its jobs check that the refusal is the named one.
+# Triggers:
+# - push to main: builds all architectures and updates the rolling `main` prerelease.
+# - schedule (daily 03:23 UTC): builds all architectures and publishes both a dated `nightly-YYYY-MM-DD-<sha>`
+#   prerelease (keeping the latest 14) and the rolling `nightly` prerelease.
+# - workflow_dispatch: manual run with selectable channel (`auto`, `main`, `nightly`, `none`).
 #
-# The pins: the actions by commit, SDL 3, FreeType and the Android NDK and SDK parts in cpmfile.json (SHA-512).
+# Each archive holds: xcc (xcc.exe / XCC.EXE), xspe (xmb GUI, xspe.exe on Windows, xspe.apk on Android,
+# xspe.app on iOS, XSPE.EXE + XSPE.COM on MS-DOS), src/ (git archive), LICENSE and README.
+#
+# All actions are pinned by commit SHA; external toolchains and dependencies (SDL 3, FreeType, Android NDK/SDK,
+# llvm-mingw, DJGPP, and the IA-64 toolchain/sysroot) are pinned by SHA-512 in cpmfile.json.
 # Nothing here reads a game, a firmware or a key.
 name: dist
 
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '23 3 * * *'
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel to publish (auto, main, nightly, none)'
+        required: false
+        default: 'auto'
+        type: choice
+        options: [auto, main, nightly, none]
 
 permissions:
   contents: read
 
 concurrency:
-  group: dist-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    dist-${{ github.event_name == 'schedule' && 'nightly' ||
+    (github.event_name == 'workflow_dispatch' && inputs.channel != '' && inputs.channel != 'auto') && inputs.channel ||
+    github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   dist:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    continue-on-error: ${{ matrix.optional || false }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
-          - {target: linux-x86_64, runner: ubuntu-24.04}
-          - {target: linux-arm64, runner: ubuntu-24.04-arm}
-          - {target: macos-x86_64, runner: macos-15}
-          - {target: macos-arm64, runner: macos-15}
-          - {target: android-x86_64, runner: ubuntu-24.04}
-          - {target: android-arm64, runner: ubuntu-24.04}
-          #- {target: ios-x86_64, runner: macos-15}
-          - {target: ios-arm64, runner: macos-15}
-          - {target: windows-x86_64, runner: ubuntu-24.04, refused: true}
-          - {target: windows-arm64, runner: ubuntu-24.04, refused: true}
+          # Linux (native)
+          - {target: linux-x86_64, runner: ubuntu-24.04, cache_group: linux}
+          - {target: linux-arm64, runner: ubuntu-24.04-arm, cache_group: linux-arm64}
+          # Linux (cross — core)
+          - {target: linux-i686, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-i686-linux-gnu}
+          - {target: linux-armhf, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-arm-linux-gnueabihf}
+          - {target: linux-riscv64, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-riscv64-linux-gnu}
+          - {target: linux-ppc64le, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-powerpc64le-linux-gnu}
+          - {target: linux-s390x, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-s390x-linux-gnu}
+          # Linux (cross — extended & vintage architectures)
+          - {target: linux-ia64, runner: ubuntu-24.04, cache_group: ia64, optional: true}
+          - {target: linux-armel, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-arm-linux-gnueabi, optional: true}
+          - {target: linux-ppc64, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-powerpc64-linux-gnu, optional: true}
+          - {target: linux-ppc, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-powerpc-linux-gnu, optional: true}
+          - {target: linux-mips64el, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-mips64el-linux-gnuabi64, optional: true}
+          - {target: linux-mipsel, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-mipsel-linux-gnu, optional: true}
+          - {target: linux-sparc64, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-sparc64-linux-gnu, optional: true}
+          - {target: linux-alpha, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-alpha-linux-gnu, optional: true}
+          - {target: linux-hppa, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-hppa-linux-gnu, optional: true}
+          - {target: linux-m68k, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-m68k-linux-gnu, optional: true}
+          - {target: linux-sh4, runner: ubuntu-24.04, cache_group: linux, cross_pkg: gcc-sh4-linux-gnu, optional: true}
+          # Windows (all 4 architectures via pinned llvm-mingw UCRT)
+          - {target: windows-x86_64, runner: ubuntu-24.04, cache_group: windows}
+          - {target: windows-x86, runner: ubuntu-24.04, cache_group: windows}
+          - {target: windows-arm64, runner: ubuntu-24.04, cache_group: windows}
+          - {target: windows-arm, runner: ubuntu-24.04, cache_group: windows}
+          # MS-DOS (XSPE.EXE VGA GUI + XSPE.COM 32-bit DOS kit loader + XCC.EXE)
+          - {target: dos-i486, runner: ubuntu-24.04, cache_group: dos}
+          # macOS
+          - {target: macos-x86_64, runner: macos-15, cache_group: apple}
+          - {target: macos-arm64, runner: macos-15, cache_group: apple}
+          # Android (all 4 NDK r30 ABIs)
+          - {target: android-x86_64, runner: ubuntu-24.04, cache_group: android}
+          - {target: android-arm64, runner: ubuntu-24.04, cache_group: android}
+          - {target: android-arm, runner: ubuntu-24.04, cache_group: android}
+          - {target: android-x86, runner: ubuntu-24.04, cache_group: android}
+          # iOS
+          - {target: ios-arm64, runner: macos-15, cache_group: apple}
     steps:
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
-      - name: The refusal of Windows
-        if: matrix.refused
-        run: |
-          set +e
-          sh tools/dist/dist.sh -t ${{ matrix.target }} -o dist 2> refusal.txt
-          status=$?
-          cat refusal.txt
-          test "$status" -eq 3 && grep -q 'no Windows archive yet' refusal.txt
-
-      - name: SDL 3's build needs (Linux)
+      - name: Build tools and headers (Linux)
         if: startsWith(matrix.target, 'linux-')
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build libx11-dev libxext-dev libxrandr-dev \
-            libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libwayland-dev libxkbcommon-dev \
-            wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build binutils \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev \
+            ${{ matrix.cross_pkg || '' }}
 
-      - name: Ninja (Android)
+      - name: Build tools (Windows cross)
+        if: startsWith(matrix.target, 'windows-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config zip xz-utils
+
+      - name: Build tools (MS-DOS cross)
+        if: startsWith(matrix.target, 'dos-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld zip bzip2
+
+      - name: Build tools (Android)
         if: startsWith(matrix.target, 'android-')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
 
@@ -77,7 +128,6 @@ jobs:
 
       # actions/cache v6.1.0: the pinned downloads, checked by SHA-512 again when they are used
       - name: The pinned downloads
-        if: ${{ !matrix.refused }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -86,26 +136,129 @@ jobs:
             .cache/cpm/androidndk
             .cache/cpm/androidbuildtools
             .cache/cpm/androidplatform
-          key: dist-pins-${{ runner.os }}-${{ hashFiles('cpmfile.json') }}
+            .cache/cpm/llvmmingw
+            .cache/cpm/djgpp
+            .cache/cpm/ia64gcc
+            .cache/cpm/ia64libc
+            .cache/cpm/ia64libcdev
+            .cache/cpm/ia64linuxheaders
+          key: dist-pins-${{ runner.os }}-${{ matrix.cache_group }}-${{ hashFiles('cpmfile.json') }}
+          restore-keys: |
+            dist-pins-${{ runner.os }}-${{ matrix.cache_group }}-
 
-      # actions/cache v6.1.0: xcc, built again only when tools/xcc changes (dist.sh also checks its stamp:
-      # the sources, the compiler and the flags)
+      # actions/cache v6.1.0: xcc, built again only when tools/xcc changes (dist.sh also checks its stamp)
       - name: xcc
-        if: ${{ !matrix.refused }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .cache/dist/xcc-${{ matrix.target }}
           key: dist-xcc-${{ matrix.target }}-${{ hashFiles('tools/xcc/**') }}
 
       - name: The archive
-        if: ${{ !matrix.refused }}
         run: sh tools/dist/dist.sh -t ${{ matrix.target }} -o dist -j 4 -x .cache/dist/xcc-${{ matrix.target }}
 
       # actions/upload-artifact v7.0.2
-      - if: ${{ !matrix.refused }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: xspe-${{ matrix.target }}
           path: dist/xspe-*
           if-no-files-found: error
           compression-level: 0
+
+  dist-loongarch64:
+    name: linux-loongarch64
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build tools and headers (Debian trixie)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates cmake git make ninja-build pkg-config tar gzip xz-utils \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev \
+            gcc-loongarch64-linux-gnu
+
+      # actions/cache v6.1.0
+      - name: The pinned downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            .cache/cpm/sdl3
+            .cache/cpm/freetype
+          key: dist-pins-Linux-linux-${{ hashFiles('cpmfile.json') }}
+          restore-keys: |
+            dist-pins-Linux-linux-
+
+      # actions/cache v6.1.0
+      - name: xcc
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .cache/dist/xcc-linux-loongarch64
+          key: dist-xcc-linux-loongarch64-${{ hashFiles('tools/xcc/**') }}
+
+      - name: The archive
+        run: sh tools/dist/dist.sh -t linux-loongarch64 -o dist -j 4 -x .cache/dist/xcc-linux-loongarch64
+
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: xspe-linux-loongarch64
+          path: dist/xspe-*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish release
+    needs: [dist, dist-loongarch64]
+    if: >-
+      always() &&
+      needs.dist.result == 'success' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && inputs.channel != 'none'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+
+      # actions/download-artifact v8.0.2
+      - name: Download built archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: xspe-*
+          path: dist-artifacts
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel || 'auto' }}
+        run: |
+          channel="$INPUT_CHANNEL"
+          if [ "$channel" = "auto" ] || [ -z "$channel" ]; then
+            if [ "$EVENT_NAME" = "schedule" ]; then
+              channel=nightly
+            else
+              channel=main
+            fi
+          fi
+          python3 tools/dist/publish.py \
+            --repo "${{ github.repository }}" \
+            --channel "$channel" \
+            --sha "${{ github.sha }}" \
+            --artifacts dist-artifacts \
+            --checkout . \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

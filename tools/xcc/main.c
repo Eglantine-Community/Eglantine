@@ -33,7 +33,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__DJGPP__)
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -888,6 +888,9 @@ cc_link_exec(const char *image, const char *out)
 	}
 #if defined(_WIN32)
 	fprintf(stderr, "xcc: the link runs cbcaot, and this xcc cannot start a program on Windows yet " CC_DOC "\n");
+	return 0;
+#elif defined(__DJGPP__)
+	fprintf(stderr, "xcc: the link runs cbcaot, and this xcc cannot start a program on MS-DOS yet " CC_DOC "\n");
 	return 0;
 #else
 	{

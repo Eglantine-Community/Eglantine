@@ -240,8 +240,14 @@ void voyager_draw(Canvas *c, Rect r, double angle)
 			 bb = (uint32_t)((col & 0xff) * lum);
 		uint32_t px = rr << 16 | gg << 8 | bb;
 		/* fill the triangle: its box, each dot's barycentric weights */
-		double minx = fmin(sx[0], fmin(sx[1], sx[2])), maxx = fmax(sx[0], fmax(sx[1], sx[2]));
-		double miny = fmin(sy[0], fmin(sy[1], sy[2])), maxy = fmax(sy[0], fmax(sy[1], sy[2]));
+		double minx = sx[0] < sx[1] ? sx[0] : sx[1];
+		if (sx[2] < minx) minx = sx[2];
+		double maxx = sx[0] > sx[1] ? sx[0] : sx[1];
+		if (sx[2] > maxx) maxx = sx[2];
+		double miny = sy[0] < sy[1] ? sy[0] : sy[1];
+		if (sy[2] < miny) miny = sy[2];
+		double maxy = sy[0] > sy[1] ? sy[0] : sy[1];
+		if (sy[2] > maxy) maxy = sy[2];
 		int x0 = (int)floor(minx), x1 = (int)ceil(maxx), y0 = (int)floor(miny), y1 = (int)ceil(maxy);
 		if (x0 < r.x)
 			x0 = r.x;

@@ -53,8 +53,11 @@ jobs:
           python3 tools/ci/test-todo-sync.py
           python3 tools/ci/test-check-docs.py
           python3 tools/ci/test-check-sys.py
+          python3 tools/ci/test-check-getenv.py
           python3 tools/ci/test-suite-set.py
           python3 tools/ci/test-affected-tests.py
+          sh -n tools/dist/dist.sh
+          python3 -m py_compile tools/dist/publish.py
 
       - name: Sys boundary check (backend specifics out of src/sys)
         run: python3 tools/ci/check-sys.py

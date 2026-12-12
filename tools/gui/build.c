@@ -82,13 +82,20 @@ static void print_argv(char *const *argv, const char *dir)
 
 /* ---- files ---- */
 
+#ifdef __DJGPP__
+struct timespec {
+	time_t tv_sec;
+	long tv_nsec;
+};
+#endif
+
 static int mtime(const char *path, struct timespec *t)
 {
 	struct stat st;
 	if (stat(path, &st))
 		return -1;
-#ifdef _WIN32
-	/* Windows' stat gives whole seconds */
+#if defined(_WIN32) || defined(__DJGPP__)
+	/* Windows' and DJGPP's stat give whole seconds */
 	t->tv_sec = st.st_mtime, t->tv_nsec = 0;
 #elif defined(__APPLE__)
 	*t = st.st_mtimespec;

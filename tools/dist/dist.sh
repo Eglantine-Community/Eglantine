@@ -1,18 +1,25 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# dist.sh - the archive of the xmb GUI (tools/gui, "xmb") for one platform. .github/workflows/dist.yml
-# runs it for each platform; a person can run it too. The archive holds, at its top and nothing else:
+# dist.sh - the archive of xspe for one platform. .github/workflows/dist.yml runs it for each platform; a person
+# can run it too. The archive holds, at its top and nothing else:
 #
-#   xcc       tools/xcc, the C compiler to the C bitcode, built for the platform (xcc.exe on Windows)
-#   xspe      the xmb GUI (tools/gui's `xmb`, renamed): a program; xspe.apk on Android; xspe.app on iOS
+#   xcc       tools/xcc, the C compiler to the C bitcode, built for the platform (xcc.exe on Windows, XCC.EXE on DOS)
+#   xspe      the GUI: xmb on Linux/macOS/Windows (xspe.exe on Windows), xspe.apk on Android, xspe.app on iOS,
+#             XSPE.EXE (VGA Motif GUI) and XSPE.COM (32-bit DOS kit loader) on MS-DOS
 #   src/      the source of the commit (git archive)
 #   LICENSE   COPYING, GPL-3.0-or-later
 #   README    how to start xspe, what xcc is for, where the source is
 #
 # usage: dist.sh [-t TARGET] [-o OUT] [-w WORK] [-j JOBS] [-r REV] [-x XCCDIR] [--system-deps]
 #
-#   -t TARGET      linux-x86_64 linux-arm64 macos-x86_64 macos-arm64 android-x86_64 android-arm64
-#                  ios-x86_64 (the simulator) ios-arm64 windows-x86_64 windows-arm64; default: this machine's
+#   -t TARGET      linux-x86_64 linux-arm64 linux-i686 linux-armhf linux-armel linux-riscv64 linux-ppc64le
+#                  linux-ppc64 linux-ppc linux-s390x linux-loongarch64 linux-mips64el linux-mipsel linux-sparc64
+#                  linux-alpha linux-hppa linux-m68k linux-sh4 linux-ia64
+#                  windows-x86_64 windows-x86 windows-arm64 windows-arm
+#                  dos-i486
+#                  macos-x86_64 macos-arm64
+#                  android-x86_64 android-arm64 android-arm android-x86
+#                  ios-x86_64 (the simulator) ios-arm64; default: this machine's
 #   -o OUT         the folder for the archive (./dist)
 #   -w WORK        the work folder (a new one under TMPDIR, removed at the end)
 #   -j JOBS        jobs for make and for the dependencies' builds (2)
@@ -22,18 +29,21 @@
 #   --system-deps  SDL 3 and FreeType from this machine's pkg-config, not the pinned sources (Linux and macOS,
 #                  the target this machine's own)
 #
-# The pins are cpmfile.json's: sdl3, freetype, and for Android android-ndk, android-build-tools and
-# android-platform. They go to the package cache (CPM_SOURCE_CACHE, else <source>/.cache/cpm), checked by SHA-512
-# (tools/dist/fetch.cmake). It needs cmake, git, make, pkg-config, tar and a C compiler; zip for the zip archives;
-# for Android also javac, java, keytool and unzip; for macOS and iOS Xcode.
+# The pins are cpmfile.json's: sdl3, freetype, android-ndk, android-build-tools, android-platform, llvm-mingw,
+# djgpp, and ia64-{gcc,libc,libc-dev,linux-headers}. They go to the package cache (CPM_SOURCE_CACHE, else
+# <source>/.cache/cpm), checked by SHA-512 (tools/dist/fetch.cmake). It needs cmake, git, make, pkg-config, tar
+# and a C compiler; zip for the zip archives; for Android also javac, java, keytool and unzip; for macOS and iOS
+# Xcode; for linux-ia64 also ar and python3.
 #
-# The environment: CC (the C compiler of a Linux or macOS target, cc), XCC_CFLAGS (xcc's optimisation, -O2),
+# The environment: CC (the C compiler of a native Linux or macOS target, cc), XCC_CFLAGS (xcc's optimisation, -O2),
+# LLVM_MINGW (unpacked llvm-mingw prefix for Windows targets, else pinned), DJGPP (path to i586-pc-msdosdjgpp-gcc
+# for dos-i486, else pinned), DOSLOAD_CC and DOSLOAD_LLD (clang and ld.lld for XSPE.COM, else PATH or llvm-mingw),
 # ANDROID_NDK, ANDROID_BUILD_TOOLS, ANDROID_JAR (else the pins, on a Linux x86-64 machine), DIST_KEYSTORE and
 # DIST_KEYPASS (the APK's key; else a new key in WORK, with a warning), DIST_IOS_IDENTITY (codesign's identity
 # for an iOS device; else an ad-hoc signature, with a warning).
 #
-# Refused, by name, with status 3: Windows (no SDL 3 and FreeType for Windows here yet), a Linux target of another CPU than
-# this machine's, macOS and iOS targets off macOS.
+# Refused, by name, with status 3: macOS and iOS targets off macOS, Linux targets off Linux, Windows/DOS cross
+# targets off Linux x86-64 without an explicit toolchain override.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -79,8 +89,14 @@ esac
 [ -n "$target" ] || target=$host
 os=${target%-*} arch=${target#*-}
 case $os-$arch in
-linux-x86_64 | linux-arm64 | macos-x86_64 | macos-arm64 | android-x86_64 | android-arm64 | ios-x86_64 | ios-arm64 | \
-	windows-x86_64 | windows-arm64) ;;
+linux-x86_64 | linux-arm64 | linux-i686 | linux-armhf | linux-armel | linux-riscv64 | linux-ppc64le | \
+	linux-ppc64 | linux-ppc | linux-s390x | linux-loongarch64 | linux-mips64el | linux-mipsel | \
+	linux-sparc64 | linux-alpha | linux-hppa | linux-m68k | linux-sh4 | linux-ia64 | \
+	windows-x86_64 | windows-x86 | windows-arm64 | windows-arm | \
+	dos-i486 | \
+	macos-x86_64 | macos-arm64 | \
+	android-x86_64 | android-arm64 | android-arm | android-x86 | \
+	ios-x86_64 | ios-arm64) ;;
 *) die "$target: not a target (dist.sh -h)" ;;
 esac
 
@@ -89,14 +105,18 @@ refuse() {
 	exit 3
 }
 case $os in
-windows)
-	refuse "no Windows archive yet: tools/gui builds for Windows (make win, proc.c), but dist.sh does not build" \
-		"SDL 3 and FreeType for Windows, which xmb needs. No archive is made."
-	;;
 linux)
 	[ "$host_os" = Linux ] || refuse "a Linux archive is built on Linux (this machine is $host_os)"
-	[ "$arch" = "$host_arch" ] || refuse "a Linux archive for $arch is built on an $arch machine (this one is $host_arch):" \
-		"SDL 3's build needs the X11 and Wayland headers of the target, which dist.sh does not cross-build"
+	;;
+windows)
+	if [ -z "${LLVM_MINGW:-}" ] && [ "$host" != linux-x86_64 ]; then
+		refuse "the pinned llvm-mingw toolchain is Linux x86-64's; set LLVM_MINGW on this machine ($host)"
+	fi
+	;;
+dos)
+	if [ -z "${DJGPP:-}" ] && [ "$host" != linux-x86_64 ]; then
+		refuse "the pinned DJGPP toolchain is Linux x86-64's; set DJGPP on this machine ($host)"
+	fi
 	;;
 macos | ios)
 	[ "$host_os" = Darwin ] || refuse "the $os archive is built on macOS, with Xcode (this machine is $host_os)"
@@ -124,6 +144,24 @@ fetch() { # fetch KEY -> the path of the pinned file
 pinned() { # pinned KEY FIELD -> the field of cpmfile.json's entry
 	cmake -DJSON="$root/cpmfile.json" -DKEY="$1" -DFIELD="$2" -P "$here/pin.cmake"
 }
+unpack_zip() { # unpack_zip KEY DIR -> DIR/<the zip's top folder>
+	if [ ! -f "$2/.done" ]; then
+		rm -rf "$2"
+		mkdir -p "$2"
+		unzip -q "$(fetch "$1")" -d "$2"
+		touch "$2/.done"
+	fi
+	for d in "$2"/*/; do printf '%s\n' "${d%/}"; break; done
+}
+unpack_tar() { # unpack_tar KEY DIR -> DIR/<the archive's top folder>
+	if [ ! -f "$2/.done" ]; then
+		rm -rf "$2"
+		mkdir -p "$2"
+		tar -xf "$(fetch "$1")" -C "$2"
+		touch "$2/.done"
+	fi
+	for d in "$2"/*/; do printf '%s\n' "${d%/}"; break; done
+}
 
 full=$(git -C "$root" rev-parse --verify "$rev^{commit}") || die "$rev: not a commit"
 short=$(printf %.12s "$full")
@@ -144,11 +182,177 @@ rm -f "$work/src.tar"
 gen=''
 if command -v ninja >/dev/null 2>&1; then gen='-G Ninja'; fi
 cmake_args=''
+sdl_extra=''
+linux_cross=0
+exe=''
+xcc_extra_flags=''
 # Android: API 28, the first whose bionic has glob and globfree (tools/gui/cmk.c; glob.h of NDK r30 [NDK-R30])
 min_ios=15.0 min_macos=11.0 api=28
+
 case $os in
 linux)
-	cc=${CC:-cc}
+	if [ "$arch" = "$host_arch" ]; then
+		cc=${CC:-cc}
+	else
+		linux_cross=1
+		# Cross-compiled Linux builds resolve X11/Wayland headers from the build host (-idirafter /usr/include)
+		# and dlopen libX11/libwayland-client at run time (SDL_X11_SHARED=ON, SDL_WAYLAND_SHARED=ON), so the
+		# resulting binary links only libc and libm of the target architecture.
+		sdl_extra="-DSDL_X11=ON -DSDL_X11_SHARED=ON -DSDL_WAYLAND=ON -DSDL_WAYLAND_SHARED=ON"
+		sdl_extra="$sdl_extra -DSDL_WAYLAND_LIBDECOR=OFF -DSDL_AUDIO=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF"
+		sdl_extra="$sdl_extra -DSDL_LIBUDEV=OFF -DSDL_KMSDRM=OFF -DSDL_VULKAN=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF"
+		tc=$work/toolchain.cmake
+		if [ "$arch" = ia64 ]; then
+			ia64_gcc_dir=$(unpack_tar ia64-gcc "$cache/ia64/gcc-$(pinned ia64-gcc version)")
+			ia64_bin=$ia64_gcc_dir/ia64-linux/bin
+			[ -x "$ia64_bin/ia64-linux-gcc" ] || die "linux-ia64: no ia64-linux-gcc in $ia64_bin"
+			ia64_libc=$(fetch ia64-libc)
+			ia64_libc_dev=$(fetch ia64-libc-dev)
+			ia64_khdr=$(fetch ia64-linux-headers)
+			sr=$work/ia64-sysroot
+			rm -rf "$sr"
+			mkdir -p "$sr"
+			for deb in "$ia64_libc" "$ia64_libc_dev" "$ia64_khdr"; do
+				d=$work/deb_tmp
+				rm -rf "$d"
+				mkdir -p "$d"
+				(cd "$d" && ar x "$deb")
+				for dt in "$d"/data.tar*; do
+					tar -xf "$dt" -C "$sr"
+				done
+			done
+			python3 - "$sr" <<'PYEOF'
+import os, re, sys
+sr = sys.argv[1]
+for root, _, files in os.walk(sr):
+    for f in files:
+        fp = os.path.join(root, f)
+        if os.path.islink(fp):
+            tgt = os.readlink(fp)
+            if tgt.startswith('/'):
+                rel = os.path.relpath(sr + tgt, root)
+                os.unlink(fp)
+                os.symlink(rel, fp)
+for fn in ('libc.so', 'libm.so', 'libpthread.so'):
+    p = os.path.join(sr, 'usr/lib/ia64-linux-gnu', fn)
+    if os.path.isfile(p) and not os.path.islink(p):
+        t = open(p).read()
+        t = re.sub(r'(?<![A-Za-z0-9_/-])(/usr/lib/|/lib/)', lambda m: sr + m.group(1), t)
+        open(p, 'w').write(t)
+PYEOF
+			cc=$work/ia64-gcc
+			cat >"$cc" <<EOW
+#!/bin/sh
+exec "$ia64_bin/ia64-linux-gcc" \\
+  -isystem "$sr/usr/include/ia64-linux-gnu" \\
+  -isystem "$sr/usr/include" \\
+  -B"$sr/usr/lib/ia64-linux-gnu" \\
+  -L"$sr/usr/lib/ia64-linux-gnu" \\
+  -L"$sr/lib/ia64-linux-gnu" \\
+  -L"$sr/lib" \\
+  -Wl,-rpath-link,"$sr/lib/ia64-linux-gnu" \\
+  -Wl,-rpath-link,"$sr/usr/lib/ia64-linux-gnu" \\
+  -Wl,-rpath-link,"$sr/lib" \\
+  "\$@"
+EOW
+			chmod +x "$cc"
+			cat >"$tc" <<EOT
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR ia64)
+set(CMAKE_C_COMPILER "$cc")
+set(CMAKE_AR "$ia64_bin/ia64-linux-ar")
+set(CMAKE_RANLIB "$ia64_bin/ia64-linux-ranlib")
+# GCC 13 IA-64 hits an ICE in expand_expr_real_2 when vectorising stb_image at -O3
+set(CMAKE_C_FLAGS_INIT "-idirafter /usr/include -fno-tree-vectorize -fno-tree-slp-vectorize")
+set(CMAKE_C_FLAGS_RELEASE_INIT "-O2 -DNDEBUG")
+EOT
+		else
+			case $arch in
+			x86_64) triple=x86_64-linux-gnu cproc=x86_64 ;;
+			arm64) triple=aarch64-linux-gnu cproc=aarch64 ;;
+			i686) triple=i686-linux-gnu cproc=i686 ;;
+			armhf) triple=arm-linux-gnueabihf cproc=arm ;;
+			armel) triple=arm-linux-gnueabi cproc=arm ;;
+			riscv64) triple=riscv64-linux-gnu cproc=riscv64 ;;
+			ppc64le) triple=powerpc64le-linux-gnu cproc=ppc64le ;;
+			ppc64) triple=powerpc64-linux-gnu cproc=ppc64 ;;
+			ppc) triple=powerpc-linux-gnu cproc=ppc ;;
+			s390x) triple=s390x-linux-gnu cproc=s390x ;;
+			loongarch64) triple=loongarch64-linux-gnu cproc=loongarch64 ;;
+			mips64el) triple=mips64el-linux-gnuabi64 cproc=mips64el ;;
+			mipsel) triple=mipsel-linux-gnu cproc=mipsel ;;
+			sparc64) triple=sparc64-linux-gnu cproc=sparc64 ;;
+			alpha) triple=alpha-linux-gnu cproc=alpha ;;
+			hppa) triple=hppa-linux-gnu cproc=hppa ;;
+			m68k) triple=m68k-linux-gnu cproc=m68k ;;
+			sh4) triple=sh4-linux-gnu cproc=sh4 ;;
+			*) die "$target: no cross-compiler mapping" ;;
+			esac
+			cc=${CC:-$triple-gcc}
+			command -v "$cc" >/dev/null 2>&1 || die "$target: cross-compiler $cc not found on PATH"
+			ar_bin=$(command -v "$triple-ar" || echo ar)
+			ranlib_bin=$(command -v "$triple-ranlib" || echo ranlib)
+			cat >"$tc" <<EOT
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR $cproc)
+set(CMAKE_C_COMPILER "$(command -v "$cc")")
+set(CMAKE_AR "$ar_bin")
+set(CMAKE_RANLIB "$ranlib_bin")
+set(CMAKE_C_FLAGS_INIT "-idirafter /usr/include")
+EOT
+		fi
+		cmake_args="-DCMAKE_TOOLCHAIN_FILE=$tc"
+	fi
+	;;
+windows)
+	exe=.exe
+	case $arch in
+	x86_64) triple=x86_64-w64-mingw32 cproc=x86_64 ;;
+	x86) triple=i686-w64-mingw32 cproc=i686 ;;
+	arm64) triple=aarch64-w64-mingw32 cproc=ARM64 ;;
+	arm) triple=armv7-w64-mingw32 cproc=ARM ;;
+	*) die "$target: unsupported Windows architecture" ;;
+	esac
+	if [ -z "${LLVM_MINGW:-}" ]; then
+		LLVM_MINGW=$(unpack_tar llvm-mingw "$cache/llvmmingw/llvm-mingw-$(pinned llvm-mingw version)")
+	fi
+	lmbin=$LLVM_MINGW/bin
+	[ -x "$lmbin/$triple-clang" ] || die "$target: no $triple-clang in $lmbin"
+	cc="$lmbin/$triple-clang"
+	tc=$work/toolchain.cmake
+	cat >"$tc" <<EOT
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR $cproc)
+set(CMAKE_C_COMPILER "$lmbin/$triple-clang")
+set(CMAKE_CXX_COMPILER "$lmbin/$triple-clang++")
+set(CMAKE_RC_COMPILER "$lmbin/$triple-windres")
+set(CMAKE_AR "$lmbin/$triple-ar")
+set(CMAKE_RANLIB "$lmbin/$triple-ranlib")
+EOT
+	cmake_args="-DCMAKE_TOOLCHAIN_FILE=$tc"
+	;;
+dos)
+	exe=.EXE
+	if [ -z "${DJGPP:-}" ]; then
+		djgpp_dir=$(unpack_tar djgpp "$cache/djgpp/djgpp-$(pinned djgpp version)")
+		DJGPP=$djgpp_dir/bin/i586-pc-msdosdjgpp-gcc
+	fi
+	[ -x "$DJGPP" ] || die "dos: no DJGPP compiler at $DJGPP"
+	cc="$DJGPP"
+	xcc_extra_flags="-U__STRICT_ANSI__ -march=i486"
+	# XSPE.COM (tools/dosload) needs clang + ld.lld
+	dosload_cc=${DOSLOAD_CC:-}
+	dosload_lld=${DOSLOAD_LLD:-}
+	if [ -z "$dosload_cc" ] && command -v clang >/dev/null 2>&1; then dosload_cc=$(command -v clang); fi
+	if [ -z "$dosload_lld" ] && command -v ld.lld >/dev/null 2>&1; then dosload_lld=$(command -v ld.lld); fi
+	if [ -z "$dosload_cc" ] || [ -z "$dosload_lld" ]; then
+		if [ -z "${LLVM_MINGW:-}" ]; then
+			LLVM_MINGW=$(unpack_tar llvm-mingw "$cache/llvmmingw/llvm-mingw-$(pinned llvm-mingw version)")
+		fi
+		[ -n "$dosload_cc" ] || dosload_cc="$LLVM_MINGW/bin/clang"
+		[ -n "$dosload_lld" ] || dosload_lld="$LLVM_MINGW/bin/ld.lld"
+	fi
+	[ -x "$dosload_cc" ] && [ -x "$dosload_lld" ] || die "dos: XSPE.COM needs clang and ld.lld (DOSLOAD_CC, DOSLOAD_LLD)"
 	;;
 macos)
 	cc="${CC:-cc} -arch $arch -mmacosx-version-min=$min_macos"
@@ -166,28 +370,25 @@ ios)
 	cmake_args="$cmake_args -DCMAKE_OSX_DEPLOYMENT_TARGET=$min_ios"
 	;;
 android)
-	if [ "$arch" = arm64 ]; then abi=arm64-v8a triple=aarch64-linux-android; else abi=x86_64 triple=x86_64-linux-android; fi
-	unpack() { # unpack KEY DIR -> DIR/<the zip's top folder>
-		if [ ! -f "$2/.done" ]; then
-			rm -rf "$2"
-			mkdir -p "$2"
-			unzip -q "$(fetch "$1")" -d "$2"
-			touch "$2/.done"
-		fi
-		for d in "$2"/*/; do printf '%s\n' "${d%/}"; break; done
-	}
+	case $arch in
+	arm64) abi=arm64-v8a triple=aarch64-linux-android ;;
+	x86_64) abi=x86_64 triple=x86_64-linux-android ;;
+	arm) abi=armeabi-v7a triple=armv7a-linux-androideabi ;;
+	x86) abi=x86 triple=i686-linux-android ;;
+	*) die "$target: unsupported Android ABI" ;;
+	esac
 	if [ -z "${ANDROID_NDK:-}" ] || [ -z "${ANDROID_BUILD_TOOLS:-}" ] || [ -z "${ANDROID_JAR:-}" ]; then
 		[ "$host" = linux-x86_64 ] || die "android: the pinned NDK and SDK parts are Linux x86-64's; set ANDROID_NDK," \
 			"ANDROID_BUILD_TOOLS and ANDROID_JAR on this machine ($host)"
 	fi
 	if [ -z "${ANDROID_NDK:-}" ]; then
-		ANDROID_NDK=$(unpack android-ndk "$cache/android/ndk-$(pinned android-ndk version)")
+		ANDROID_NDK=$(unpack_zip android-ndk "$cache/android/ndk-$(pinned android-ndk version)")
 	fi
 	if [ -z "${ANDROID_BUILD_TOOLS:-}" ]; then
-		ANDROID_BUILD_TOOLS=$(unpack android-build-tools "$cache/android/build-tools-$(pinned android-build-tools version)")
+		ANDROID_BUILD_TOOLS=$(unpack_zip android-build-tools "$cache/android/build-tools-$(pinned android-build-tools version)")
 	fi
 	if [ -z "${ANDROID_JAR:-}" ]; then
-		ANDROID_JAR=$(unpack android-platform "$cache/android/platform-$(pinned android-platform version)")/android.jar
+		ANDROID_JAR=$(unpack_zip android-platform "$cache/android/platform-$(pinned android-platform version)")/android.jar
 	fi
 	ndkbin=$(ls -d "$ANDROID_NDK"/toolchains/llvm/prebuilt/*/bin | head -n 1)
 	[ -x "$ndkbin/clang" ] || die "android: no clang in $ANDROID_NDK/toolchains/llvm/prebuilt/*/bin"
@@ -199,70 +400,78 @@ esac
 
 # ---- xcc ----
 
-exe=''
+if [ "$os" = dos ]; then
+	xcc_name=XCC.EXE
+else
+	xcc_name=xcc$exe
+fi
 xcc_srcs=$(sed -n 's/^set(xcc_srcs \(.*\))$/\1/p' "$tree/tools/xcc/CMakeLists.txt")
 [ -n "$xcc_srcs" ] || die "tools/xcc/CMakeLists.txt: no set(xcc_srcs ...) line"
 xcc_flags=${XCC_CFLAGS:--O2}
 xcc_stamp=$work/xcc.stamp
 {
 	echo "target $target"
-	echo "cc $cc $xcc_flags"
+	echo "cc $cc $xcc_flags $xcc_extra_flags"
 	$cc --version 2>/dev/null | head -n 1
 	(cd "$tree/tools/xcc" && cmake -E sha256sum $xcc_srcs *.h)
 } >"$xcc_stamp"
-if [ -n "$xccdir" ] && [ -f "$xccdir/xcc$exe" ] && cmp -s "$xcc_stamp" "$xccdir/xcc.stamp"; then
-	echo "dist.sh: xcc: the same sources, compiler and flags as $xccdir/xcc$exe: not built again"
-	cp "$xccdir/xcc$exe" "$stage/xcc$exe"
+if [ -n "$xccdir" ] && [ -f "$xccdir/$xcc_name" ] && cmp -s "$xcc_stamp" "$xccdir/xcc.stamp"; then
+	echo "dist.sh: xcc: the same sources, compiler and flags as $xccdir/$xcc_name: not built again"
+	cp "$xccdir/$xcc_name" "$stage/$xcc_name"
 else
-	echo "dist.sh: xcc: $cc -std=c99 $xcc_flags"
-	(cd "$tree/tools/xcc" && $cc -std=c99 $xcc_flags -o "$stage/xcc$exe" $xcc_srcs)
+	echo "dist.sh: xcc: $cc -std=c99 $xcc_extra_flags $xcc_flags"
+	# shellcheck disable=SC2086
+	(cd "$tree/tools/xcc" && $cc -std=c99 $xcc_extra_flags $xcc_flags -o "$stage/$xcc_name" $xcc_srcs)
 	if [ -n "$xccdir" ]; then
 		mkdir -p "$xccdir"
-		cp "$stage/xcc$exe" "$xccdir/xcc$exe"
+		cp "$stage/$xcc_name" "$xccdir/$xcc_name"
 		cp "$xcc_stamp" "$xccdir/xcc.stamp"
 	fi
 fi
 
-# ---- SDL 3 and FreeType ----
+# ---- SDL 3 and FreeType (all GUI targets except MS-DOS) ----
 
 deps=$work/deps
 pkgc='pkg-config'
-if [ $sysdeps = 1 ]; then
-	pkg-config --exists sdl3 freetype2 || die "--system-deps: pkg-config has no sdl3 or no freetype2"
-else
-	sdl_shared=OFF sdl_static=ON
-	if [ "$os" = android ]; then
-		sdl_shared=ON sdl_static=OFF # SDLActivity loads libSDL3.so [SDL3-ANDROID]
+if [ "$os" != dos ]; then
+	if [ $sysdeps = 1 ]; then
+		pkg-config --exists sdl3 freetype2 || die "--system-deps: pkg-config has no sdl3 or no freetype2"
+	else
+		sdl_shared=OFF sdl_static=ON
+		if [ "$os" = android ]; then
+			sdl_shared=ON sdl_static=OFF # SDLActivity loads libSDL3.so [SDL3-ANDROID]
+		fi
+		build_dep() { # build_dep KEY ARGS...
+			key=$1
+			shift
+			tgz=$(fetch "$key")
+			rm -rf "$work/$key"
+			mkdir -p "$work/$key"
+			tar -xf "$tgz" -C "$work/$key"
+			srcdir=$(ls -d "$work/$key"/*/ | head -n 1)
+			echo "dist.sh: $key: $(basename "$srcdir") for $target"
+			# shellcheck disable=SC2086 # the lists are words
+			cmake -S "$srcdir" -B "$work/$key/build" $gen -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$deps" \
+				-DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON $cmake_args "$@" >"$work/$key.log" 2>&1 ||
+				{ tail -n 40 "$work/$key.log" >&2; die "$key: the configure failed"; }
+			cmake --build "$work/$key/build" --parallel "$jobs" >>"$work/$key.log" 2>&1 ||
+				{ tail -n 40 "$work/$key.log" >&2; die "$key: the build failed"; }
+			cmake --install "$work/$key/build" >>"$work/$key.log" 2>&1 || die "$key: the install failed"
+		}
+		# shellcheck disable=SC2086
+		build_dep sdl3 -DSDL_SHARED=$sdl_shared -DSDL_STATIC=$sdl_static -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF \
+			-DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF $sdl_extra
+		build_dep freetype -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
+			-DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HVF=ON
+		# only the pinned builds: not the machine's own .pc files (and so no fontconfig: ftext.c's list of paths)
+		PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig
+		export PKG_CONFIG_LIBDIR
+		unset PKG_CONFIG_PATH || :
+		pkgc='pkg-config --static'
 	fi
-	build_dep() { # build_dep KEY ARGS...
-		key=$1
-		shift
-		tgz=$(fetch "$key")
-		rm -rf "$work/$key"
-		mkdir -p "$work/$key"
-		tar -xf "$tgz" -C "$work/$key"
-		srcdir=$(ls -d "$work/$key"/*/ | head -n 1)
-		echo "dist.sh: $key: $(basename "$srcdir") for $target"
-		# shellcheck disable=SC2086 # the lists are words
-		cmake -S "$srcdir" -B "$work/$key/build" $gen -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$deps" \
-			-DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON $cmake_args "$@" >"$work/$key.log" 2>&1 ||
-			{ tail -n 40 "$work/$key.log" >&2; die "$key: the configure failed"; }
-		cmake --build "$work/$key/build" --parallel "$jobs" >>"$work/$key.log" 2>&1 ||
-			{ tail -n 40 "$work/$key.log" >&2; die "$key: the build failed"; }
-		cmake --install "$work/$key/build" >>"$work/$key.log" 2>&1 || die "$key: the install failed"
-	}
-	build_dep sdl3 -DSDL_SHARED=$sdl_shared -DSDL_STATIC=$sdl_static -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF \
-		-DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF
-	build_dep freetype -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
-		-DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HVF=ON
-	# only the pinned builds: not the machine's own .pc files (and so no fontconfig: ftext.c's list of paths)
-	PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig
-	export PKG_CONFIG_LIBDIR
-	unset PKG_CONFIG_PATH || :
-	pkgc='pkg-config --static'
 fi
 
-# ---- the xmb GUI ----
+# ---- the GUI (xmb on SDL 3 platforms, VGA gui.exe + XSPE.COM on MS-DOS) ----
 
 gui=$tree/tools/gui
 case $os in
@@ -270,6 +479,19 @@ linux | macos)
 	echo "dist.sh: tools/gui: make xmb"
 	make -C "$gui" -j"$jobs" CC="$cc" PKG_CONFIG="$pkgc" xmb
 	cp "$gui/xmb" "$stage/xspe"
+	;;
+windows)
+	echo "dist.sh: tools/gui: make win-xmb"
+	make -C "$gui" -j"$jobs" WINCC="$cc" WINPKG="$pkgc" win-xmb
+	cp "$gui/w64/xmb.exe" "$stage/xspe.exe"
+	;;
+dos)
+	echo "dist.sh: tools/gui: make dos"
+	make -C "$gui" DJGPP="$cc" dos
+	cp "$gui/gui.exe" "$stage/XSPE.EXE"
+	echo "dist.sh: tools/dosload: XSPE.COM"
+	"$dosload_cc" --target=i386-unknown-none-elf -c "$tree/tools/dosload/dosload.S" -o "$work/dosload.o"
+	"$dosload_lld" -m elf_i386 -T "$tree/tools/dosload/dosload.ld" "$work/dosload.o" -o "$stage/XSPE.COM"
 	;;
 android | ios)
 	# SDL owns the entry (sdlmain.c): xmb.c's main is renamed, the objects are the Makefile's own
@@ -381,6 +603,12 @@ EOP
 	fi
 	item=xspe.app
 	;;
+windows)
+	item=xspe.exe
+	;;
+dos)
+	item="XSPE.EXE XSPE.COM"
+	;;
 *)
 	item=xspe
 	;;
@@ -407,6 +635,28 @@ xspe or xcc, remove the quarantine first:
     xattr -d com.apple.quarantine xspe xcc"
 	fi
 	;;
+windows)
+	start="Start it from this folder:
+
+    xspe.exe --src src
+
+--src names the source tree, from which xspe makes a kit (an emulator for one
+console). xspe makes a kit with a C compiler: cc on the PATH, or the one that
+CC names. xcc cannot make a kit yet (\"xcc\", below)."
+	;;
+dos)
+	start="Run XSPE.EXE under a 32-bit DPMI host (such as CWSDPMI.EXE or HDPMI32)
+in VGA mode 13h (320x200, 256 colours):
+
+    XSPE.EXE --src src
+
+XSPE.COM is the 32-bit DOS kit loader (tools/dosload): it runs a static i386
+ELF kit built with -DXSPE_PLATFORM=dos:
+
+    XSPE.COM KIT.ELF [options...]
+
+XCC.EXE is xcc built for MS-DOS under DPMI."
+	;;
 android)
 	start="xspe.apk is the app. Install it with adb (or open the file on the phone):
 
@@ -432,23 +682,34 @@ before you install it (Xcode, or codesign and a provisioning profile)."
 	start="$start
 
 The app shows the consoles, the games and the messages. It cannot make a kit
-(an emulator for one console) on iOS: that needs a C compiler and the source
-tree, which an app does not have. Make a kit on a computer.
+(an emulator for one console) on iOS: that needs a C compiler and the
+source tree, which an app does not have. Make a kit on a computer.
 
 xcc is a command-line program built for iOS. iOS does not run such programs
 on a device; on the simulator, run it with xcrun simctl spawn."
 	;;
 esac
+
+if [ "$os" = dos ]; then
+	contents="  XSPE.EXE  the MS-DOS VGA kit builder GUI (tools/gui, make dos)
+  XSPE.COM  the 32-bit MS-DOS kit loader (tools/dosload)
+  XCC.EXE   a C compiler to C bitcode (tools/xcc)
+  src/      the source code of this build
+  LICENSE   the licence: GPL-3.0-or-later"
+else
+	contents="  $item     the window of xspe (xmb, tools/gui)
+  $xcc_name      a C compiler (tools/xcc)
+  src/     the source code of this build
+  LICENSE  the licence: GPL-3.0-or-later"
+fi
+
 cat >"$stage/README" <<EOR
 xspe $short for $target
 
 xspe is a meta-recompiler: it makes emulators ("kits") from descriptions of
 consoles. This archive holds:
 
-  xspe     the window of xspe (xmb, tools/gui)
-  xcc      a C compiler (tools/xcc)
-  src/     the source code of this build
-  LICENSE  the licence: GPL-3.0-or-later
+$contents
 
 Starting xspe
 -------------
@@ -461,7 +722,7 @@ xcc
 xcc compiles C to the C bitcode of xspe (src/isa/cbc), not to machine code
 for this computer. Its programs run on the kit of the machine "cbc":
 
-    ./xcc --exe hello.cbc hello.c src/tools/xcc/libc/*.c
+    ./$xcc_name --exe hello.cbc hello.c src/tools/xcc/libc/*.c
 
 The C library of xcc is in src/tools/xcc/libc. xcc with no arguments, and
 src/tools/xcc/README.md, tell more. xcc cannot yet replace the C compiler that
@@ -476,10 +737,10 @@ terms. Each part of src/ names its own licence and source.
 EOR
 
 cd "$stage"
-items="xcc$exe $item src LICENSE README"
+items="$xcc_name $item src LICENSE README"
 name=xspe-$short-$target
 case $os in
-android | ios | windows)
+android | ios | windows | dos)
 	rm -f "$out/$name.zip"
 	# shellcheck disable=SC2086
 	zip -q -r -y "$out/$name.zip" $items

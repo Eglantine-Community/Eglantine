@@ -71,6 +71,56 @@ int proc_exec(char *const argv[])
 	return 127;
 }
 
+#elif defined(__DJGPP__)
+
+/* ---- MS-DOS (DJGPP: no fork or poll; spawn.c runs a command to its end) ---- */
+
+#include <sys/wait.h>
+#include "spawn.h"
+
+Proc proc_start(char *const argv[], const char *dir, int flags, int *out, int *err, char *msg, size_t msgsize)
+{
+	(void)argv, (void)dir, (void)flags, (void)out, (void)err;
+	snprintf(msg, msgsize, "MS-DOS does not allow background child processes");
+	return 0;
+}
+
+int proc_wait(Proc p)
+{
+	(void)p;
+	return -1;
+}
+
+Proc proc_wait_any(const Proc *ps, int n, int *st)
+{
+	(void)ps, (void)n, (void)st;
+	return 0;
+}
+
+void proc_kill(Proc p)
+{
+	(void)p;
+}
+
+int proc_poll(const int *fds, int n, int timeout_ms, int *ready)
+{
+	(void)timeout_ms;
+	int k = 0;
+	for (int i = 0; i < n; i++) {
+		int on = fds[i] >= 0;
+		if (ready)
+			ready[i] = on;
+		k += on;
+	}
+	return k;
+}
+
+int proc_exec(char *const argv[])
+{
+	int st = dos_run(argv, NULL, NULL);
+	return WIFEXITED(st) ? WEXITSTATUS(st) : 127;
+}
+
 #elif !defined(_WIN32)
 
 /* ---- POSIX ---- */
