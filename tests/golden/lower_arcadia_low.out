@@ -1,0 +1,5 @@
+rom rc 0
+frame 1 hash 41AC7D9CDD7A0EE5 size 128x208
+frame 2 hash 41AC7D9CDD7A0EE5 size 128x208
+frames 2, sentinel A2, irqs 2, audio-nz 1
+pixels tile FFFFFF spr FFFF00 bg 0000E0

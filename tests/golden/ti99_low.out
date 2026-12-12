@@ -1,0 +1,6 @@
+rom rc 0
+frame 1 hash 8AC4FB9F7775DD25 size 256x192
+frame 2 hash B8735613C0EBA125 size 256x192
+frames 2, sentinel 994A, irqs 2, audio-nz 1
+pixels tile FFFFFF bg 5455ED
+[exit 0]

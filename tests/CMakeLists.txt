@@ -716,6 +716,8 @@ foreach(area
         dev/namcowsg
         dev/sid
         dev/ym2203
+        dev/ym2413
+        dev/tms5220
         dev/ohci
         dev/ehci
         dev/xhci
@@ -772,6 +774,10 @@ foreach(area
         sys/pacman
         sys/segas16
         sys/mc10
+        sys/ti99
+        sys/arcadia
+        sys/toaplan1
+        sys/cave
         sys/dc
         sys/saturn
         sys/threedo

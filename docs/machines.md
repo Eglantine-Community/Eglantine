@@ -76,6 +76,10 @@ checks that it does). Replace both when the machine's first area is written.
 | Namco Z80 arcade board (Z80, Namco 3-voice WSG wavetable PSG, 224x288 8x8 tilemap, 8 16x16 hardware sprites, 32-entry `BBGGGRRR` colour PROM, IM 2 VBlank IRQ, `PACM`/ROM loader) | `pacman` | `src/sys/pacman` |
 | Sega System 16B arcade board (68000 + Z80, YM2151 OPM FM, dual 320x224 scrolling tilemap planes, hardware sprites, 15-bit `sBGR555` Palette RAM, Level 4 VBlank IRQ, `S16B`/ROM loader) | `segas16` | `src/sys/segas16` |
 | TRS-80 MC-10 (MC6803 with 128-byte internal RAM & 16-bit timer/OCF IRQ, MC6847 VDG 256x192 9-colour renderer, 1-bit sound DAC, 20 KiB RAM, `MC10`/ROM loader) | `mc10` | `src/sys/mc10` |
+| Texas Instruments TI-99/4A (TMS9900 16-bit workspace CPU, TMS9918A VDP 256x192, SN76489 PSG, TMS5220 LPC-10 speech synthesizer, 256 B scratchpad + 32 KiB expansion RAM, TMS9901 CRU I/O, flat / `TI99` loader) | `ti99` | `src/sys/ti99` |
+| Emerson Arcadia 2001 (Signetics 2650, Signetics 2637 UVI 128x208 8-colour tile/UDG/sprite renderer & 3-channel tone/noise audio, VRLE VBlank Sense & IRQ, 4/8 KiB cartridge ROM loader) | `arcadia` | `src/sys/arcadia` |
+| Toaplan 1 arcade board (68000 + Z80, Yamaha YM2151 OPM 8-ch 4-op FM, 320x240 4-layer scrolling tilemaps + 128 16x16 sprites + 1024-colour RGB555 palette, flat / `TP1!` loader) | `toaplan1` | `src/sys/toaplan1` |
+| CAVE 1st-Generation arcade board (16 MHz 68000, Yamaha YM2413 OPLL 9-ch FM + OKI MSM6295 4-ch ADPCM, 320x240 3-layer scrolling tilemaps + 256 16x16 sprites + 16384-colour RGB555 palette, flat / `CAVE` loader) | `cave` | `src/sys/cave` |
 | NEC TurboGrafx-16 / PC Engine (HuC6280 with 21-bit MPR MMU, HuC6270 VDC tiles/sprites/DMA, HuC6260 VCE palette, `.pce` HuCard loader) | `pce` | `src/sys/pce` |
 | NEC PC-FX (V810 with separate memory/I/O bus, 2 MiB RAM, dual HuC6270 VDCs, HuC6261 YUV compositor, HuC6272 KING KRAM, priority ICU/Timer, BIOS/ELF32/flat loader) | `pcfx` | `src/sys/pcfx` |
 | Microsoft Xbox (the machine, the XBE loader and the kernel's exports, mle; the guest stops at IA-32 forms not described yet; NV2A not connected) | `xbox` | `src/sys/xbox` |
