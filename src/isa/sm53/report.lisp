@@ -123,6 +123,7 @@
                 (if (mx-is :3d set-report-semaphore-d comparison ge v) 1 0) *mx-now*))
       ((report-only)
        (cond ((mx-is :3d set-report-semaphore-d report none v)
+              (mx-flush-targets)
               (setq *mx-reports* (+ *mx-reports* 1))
               (mx-report-write a (if reduce (mx-report-reduce a payload v) payload) one))
              ((and (= (mx-query-zpass-p) 1)
@@ -171,6 +172,7 @@
            (say 0 "maxwell: a report semaphore acquire in a macro waits from the end of the macro"))
          (mx-park ch +park-semaphore+ a p-lo 0 *mx-now*))
       (2 (cond (rep-none
+                (mx-flush-targets)
                 (setq *mx-reports* (+ *mx-reports* 1))
                 (mx-sem-write a wlo hi-w sz))
                ((and (= (mx-query-zpass-p) 1) (or (= rep-code 2) (= rep-code #x15)))

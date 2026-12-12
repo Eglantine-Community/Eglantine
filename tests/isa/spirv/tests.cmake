@@ -58,3 +58,15 @@ if(XSPE_SPIRV_VAL)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spv_opt
             -P ${spv_dir}/optval.cmake)
 endif()
+
+# shader builder: float-control NoContraction and TXQ-before-use promotion (+ spirv-val)
+add_test(NAME spirv_shade
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/spirv_shade.rsp
+        --eval ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/shade.lisp)
+if(XSPE_SPIRV_VAL)
+    add_test(NAME spirv_shade_val
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_shade_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+            "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${spv_dir}/shade.lisp"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spv_shade
+            -P ${spv_dir}/shadeval.cmake)
+endif()
