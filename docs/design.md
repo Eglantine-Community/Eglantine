@@ -353,8 +353,10 @@ src/isa/univac1   the UNIVAC I (1951): words of 12 characters, the decimal adder
                   a guest, the CPU only (no Uniservo)
 src/isa/saturn    the HP Saturn of the HP 48: the 1LR2/1LT8, 1LK7 and 1LF2 levels of SASM as models of one
                   description (gen/ from HP's SASM.DOC, tools/isagen/saturn.lisp); a guest, the CPU only
+src/isa/agc       the Apollo Guidance Computer, Block II: 15-bit ones' complement words, the banks, the editing
+                  registers, the extracodes; a guest and a host (src/isel/agc.lisp), the CPU only
 src/isa/f8        the Fairchild F8: the 3850 CPU with the 3851 PSU or a 3852/3853 memory interface (DC1) as
-                  models of one description; a guest, the CPU only
+                  models of one description; a guest and a host (src/isel/f8.lisp), the CPU only
 src/isa/avm1      ActionScript 1/2 (AVM1): SWF 3..8+ ActionRecord bytecode, tagged stack, registers, heap objects
 src/isa/avm2      ActionScript 3 (AVM2): ABC v46.16 bytecode, tagged frame/scope stacks, multiname boundary
 src/isa/psxgpu    the PS1's GPU: GP0/GP1 commands on the abstract graphics state and VRAM, its reference rasterizer

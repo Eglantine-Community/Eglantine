@@ -5685,6 +5685,55 @@ documents, read for facts.
   `src/isa/score/gen/opcodes.lisp` (512 canonical encodings: 424 on `score7`,
   387 on `score3`).
 
+### Apollo Guidance Computer (src/isa/agc)
+
+- **[M9]** H. Blair-Smith, *AGC4 Memo #9, Block II Instructions*, MIT
+  Instrumentation Laboratory, 30 September 1965, revised 1 June 1967,
+  https://www.ibiblio.org/apollo/Documents/agc4_memo9_rev_june1967.pdf
+  (SHA-256 4b68174e1161396cc2c3719d6345131ffd3f4c93c2b4f2c70593a602f56247bf,
+  read 2026-12-12; a scan with an OCR text layer; no licence stated). The
+  word and the registers (p.3 to p.6, figures 1 to 3: the banks, the
+  superbank, the editing registers), each instruction (p.3 to p.14), the
+  implied-address codes (p.15 to p.21), RUPT and RESUME (p.21), GOJ (p.25),
+  the pulses (p.31, p.32) and the table of order codes (p.34). The table and
+  semantics of src/isa/agc/sem.lisp.
+- **[M9PS]** H. Blair-Smith, *AgcPulsesAndSequences.txt*, the etext of
+  [M9] pp.30-50, 2 October 2004,
+  https://www.ibiblio.org/apollo/Documents/AgcPulsesAndSequences.txt
+  (SHA-256 4d5194408fa3f64fc3e70338a482307b3e830b46a617ba80d8efc0c72098dc8b;
+  no licence stated). The TC0, AUG0 and DIM0 sequences, MONEX, PONEX, RL's
+  bits; its RSTRT "000400" is a typo for 004000 (the scan).
+- **[E2052]** B. Savage and A. Drake, *AGC4 Basic Training Manual*, vol. I,
+  E-2052, MIT Instrumentation Laboratory, January 1967,
+  https://www.ibiblio.org/apollo/NARA-SW/E-2052.pdf (SHA-256
+  a86365b67f0223b28bf038bdb29449f59f50a4b898ff4dfd67a0e93f838e8402). The
+  16-bit overflow and its correction (1-17 to 1-19, 140000 + 140000), INDEX
+  (1-26, 1-27, 1-30), DV (1-37), MSU (1-39), AUG (1-40). Its MP example
+  (1-43) is wrong, and its TC 3/TC 4 (1-30) and channel 0/1 (1-34) are
+  swapped: not used.
+- **[AGCIS32]** *Apollo Guidance Computer Information Series, Issue 32:
+  Block II Machine Instructions*, FR-2-132, Raytheon and MIT, 29 October
+  1965, https://www.ibiblio.org/apollo/Documents/agcis_32_blk2_instructions.pdf
+  (SHA-256 3564a1d89c49dcc0aaff56edd55980873a5d0c12dd66dbe9af408df30d9a5227).
+  1 MCT (32-4), TS's overflow (32-75), DV by zero (32-112), two forms of
+  one dividend (32-115), RXOR (32-257). Its table 32-2 swaps BZF and BZMF:
+  [M9] is used.
+- **[R393]** A. Hopkins, R. Alonso, H. Blair-Smith, *Logical Description
+  for the Apollo Guidance Computer (AGC 4)*, R-393,
+  https://www.ibiblio.org/apollo/klabs/history/history_docs/r-393.pdf
+  (SHA-256 97cfca728aa5c6b2f548ff790450d0ae1d7d2c9e0866e6fdaf345cd47a0e6f61;
+  date *(unverified)*). Block I, chapter 3: read for the choice on Block I
+  only.
+- **[VAGC-ALM]** Virtual AGC, *assembly_language_manual.html*, last
+  modified 2026-07-10, https://www.ibiblio.org/apollo/assembly_language_manual.html
+  (SHA-256 255043a27b6c4ad2fb6e711386a0c3f6acc5e39c9d7e43949b7b5b728ea828fa),
+  CC0. The DV table (from the Block II self-check), CCS of +1 with an
+  overflow, EDRUPT, the RUPT vectors 4000 + 4n.
+- **[VAGC]** Virtual AGC, github.com/virtualagc/virtualagc commit
+  `64b069088ee842b1852b6530ef4ce2d6e7e21cd4` (2026-12-10),
+  yaAGC/agc_engine.c, GPL-2.0-or-later. Read for facts only: GOJAM clears
+  the extracode switch, INHINT and the interrupt state. No code taken.
+
 ### Fairchild F8 (src/isa/f8)
 
 - **[F3850DS]** Fairchild, *F3850 Central Processing Unit*, data sheet, March

@@ -139,6 +139,7 @@ machine unless it is one:
 The ISA packages, one a line in alphabetical order (a new ISA adds its own line):
 
 - `ISA.ADRENO`
+- `ISA.AGC`
 - `ISA.ALPHA`
 - `ISA.AVM1`
 - `ISA.AVM2`

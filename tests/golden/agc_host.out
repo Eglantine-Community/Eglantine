@@ -1,0 +1,11 @@
+tiles: ca cs ad mask msu su
+ ca [2 MCT]: (ca 772)
+ cs [2 MCT]: (cs 546)
+ ad [2 MCT]: (ad 616)
+ mask [2 MCT]: (mask 561)
+ msu [3 MCT]: (extend) (msu 1021)
+ su [3 MCT]: (extend) (su 155)
+6 covered; 96/96 runs agree; not covered:
+CA 20 covered: NIL; CA 24 covered: T
+program: [9 MCT] (cs 100) (ad 101) (mask 102) (extend) (su 103), words 40100 60101 70102 00006 60103; 64/64 runs agree
+[exit 0]

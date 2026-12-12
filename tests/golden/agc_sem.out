@@ -1,0 +1,89 @@
+TC 4100, CCS 100, TCF 2000, DDOUBL, LXCH 7 (ZL)          (4100 10100 12000 20001 22007)
+INCR, ADS, CA A (NOOP), CS A (COM), RESUME               (24100 26100 30000 40000 50017)
+INDEX, DTCF, DTCB, OVSK, TCAA, XCH, DOUBLE, MASK         (50100 52005 52006 54000 54005 56100 60000 70100)
+RELINT, INHINT, EXTEND                                   (3 4 6)
+READ 30, WRITE 10, RAND, WAND, ROR, WOR, RXOR, EDRUPT    (30 1010 2001 3002 4003 5004 6005 7000)
+DV, BZF, MSU, QXCH 7 (ZQ), AUG, DIM                      (10100 12000 20100 22007 24100 26100)
+DCA 100, DCS A (DCOM), INDEX, SU, BZMF, MP A (SQUARE)    (30101 40001 50100 60100 62000 70000)
+rows                                                     47
+MCT of TC, CCS, DAS, DV, MP, EDRUPT                      (1 2 3 6 3 3)
+CCS A of 040001: A, the next I                           (40000 4001)
+CCS A of 040000: A                                       37777
+CCS of 00003: A, the next I                              (2 4001)
+CCS of 00000: A, the next I                              (0 4002)
+CCS of 77774: A, the next I                              (2 4003)
+CCS of 77777: A, the next I                              (0 4004)
+CCS of 00001: A, the next I                              (0 4001)
+CCS of 77776: A, the next I                              (0 4003)
+140000 + 140000, TS: c(K), A, the next I                 (40001 177776 4004)
+TS of 5: c(K), A, the next I                             (5 5 4001)
+TS A (OVSK) with + overflow: A kept, I+2                 (40002 4002)
+TC 4100: Q, the next I                                   (4001 4100)
+RETURN: Q, the next I, MCT 1+1+1                         (3 4001 3)
+INDEX 2, CA 200: A, the next I                           (12345 4002)
+INDEX 4, TC 0: INHINT, Q, the next I                     (0 4002 4)
+INHINT                                                   1
+RELINT                                                   0
+DDOUBL of (1, 20000): A, L                               (3 0)
+DAS 100: c(K), c(K+1), A, L                              (4 10000 0 0)
+LXCH 100: L, c(K)                                        (123 77)
+LXCH A of 040001: L corrected, A                         (1 123)
+INCR of 37777 (the overflow corrected)                   0
+INCR of -1                                               77777
+ADS 30000 + 20000: A keeps the overflow, c(K) corrected  (50000 10000)
+XCH 100 with A 040005: A, c(K) (the overflow lost)       (7 5)
+COM of 17                                                177760
+MASK 377                                                 360
+DTCB: the next I, A, L, FB, EB                           (4200 4001 10001 0 1400)
+TS 20 (CYR) of 00003                                     40001
+TS 21 (SR) of 40000                                      60000
+TS 22 (CYL) of 40000                                     1
+TS 23 (EDOP) of 37777                                    177
+CA 20 of 40001: A, c(20) edited again                    (140001 60000)
+MASK 20: c(20) not edited                                (40001 40001)
+TS BB of 06005: FB, EB                                   (6000 2400)
+CA 2000 in fixed bank 1                                  1234
+CA 1401 in erasable bank 5                               4321
+CA 2000, FB 30, no superbank: bank 30                    6060
+CA 2000, FB 30, superbank: bank 40                       7070
+CA 2000, FB 34, superbank: bank 44 is absent             (1 2000)
+TS to fixed memory: no change                            2
+MSU 20000 - 30000: A, the switch                         (167777 0)
+DV 17777 40000 / 20000: A, L                             (37774 1)
+DV 17777 37777 / 20000: A, L                             (37777 17777)
+DV 37776 00000 / 37776: A, L                             (37777 37776)
+DV 00000 77777 / 00000: A, L                             (40000 77777)
+DV of two forms of one dividend: one result              T
+DV 20000 / 10000: not defined                            2
+RXOR: 012345 XOR 154321                                  146064
+AUG of 7 and -7                                          (10 77767)
+AUG of +0 and -0                                         (1 77776)
+DIM of +1, -5, -0                                        (77777 77773 77777)
+MP 1211 x 1211: A, L                                     (31 26521)
+MP -7 x 1211: A, L (one sign)                            (77777 67100)
+MP +0 x -7: -0                                           (177777 77777)
+DCA 100: A, L                                            (11111 22222)
+DCOM: A, L                                               (166666 55555)
+SU 5 - 7                                                 177775
+ZQ                                                       0
+BZF with A -0: the next I, MCT                           (4100 2)
+BZF with A +1: the next I, MCT                           (4002 3)
+BZMF with A -7                                           4100
+BZMF with A - overflow                                   4100
+WRITE 10                                                 123
+WAND 10: A, channel 10                                   (20 20)
+WOR 10: A, channel 10                                    (121 121)
+WRITE 7: the superbank bits                              160
+READ 1 (L)                                               4567
+EXTEND, INDEX 1, DCA 100 (is DCA 101): A, L, the switch  (22222 3333 0)
+RUPT to 4004: 1, ZRUPT, BRUPT, the next I                (1 4002 30000 4004)
+a second RUPT before RESUME                              0
+RESUME: the next I, the RUPT state                       (4001 0)
+RUPT after INHINT                                        0
+RUPT with an overflow in A                               0
+RUPT before a fetched EXTEND                             0
+RUPT with the extracode switch on                        0
+GOJAM: Q, the next I, the switch                         (4321 4000 0)
+EDRUPT: ZRUPT, the next I, MCT                           (4003 0 4)
+0 wrong
+[exit 0]
