@@ -742,3 +742,61 @@
 (bufplan-runs-table :vk-free 'gs-pull)
 (format t "vk-free pull: ~S~%"
         (car (last (macroexpand-1 '(bufplan-runs-case (:vk-free gs-pull s d r) (:span "span") (:runs "runs"))))))
+
+;;;; ---- Native layouts on the remaining consumers (PR 8) -----------------------------------------------------------
+;;;; amdgpu's picture shader writes linear XR24/XB24; an AMD tiled layout is a row it cannot write yet (no shader
+;;;; does), declared with :available nil, not guessed. The display hands out scanout buffers in its fourcc and
+;;;; modifier (win_scanout_get): the shader may write one directly (a target), in device memory the CPU does not
+;;;; reach. The window imports a dma-buf, or takes the picture into shared memory (a channel swap where the
+;;;; layout differs). With frame hashes the CPU hashes the picture: in place from the GTT slice, or, from a target
+;;;; it cannot read, through a readback that detiles. The tiled layout's fetch is cheaper for the display (a
+;;;; backend weight, relative); a conversion is taken only where a consumer forces it.
+
+(defmacro declare-native (host &key (tiled nil) (rates nil))
+  `(progn
+     (define-buffer-host ,host
+       :memories ((:host-cached :where :host :cpu :cached :gpu :remote)
+                  (:scanout :where :device :cpu :none :gpu :local))
+       :rates ,(or rates '(((:cpu :read :cached) nil) ((:cpu :write :cached) nil) ((:cpu :swap) nil) ((:cpu :hash) nil)
+                           ((:call :ffi) nil) ((:window :import) nil) ((:display :fetch :linear) 2)
+                           ((:display :fetch :tiled) 1) ((:gpu :readback) nil) ((:gpu :detile) nil)))
+       :classes (:scanout-buffers :frame-hashes)
+       :in-flight 3)
+     (define-buffer ,host out :memory :host-cached :writer :gpu :ring 3
+       :layouts (((:xr24 :linear)) ((:xb24 :linear)) ((:xr24 :amd-tiled) :available ,tiled)))
+     (define-buffer-flow ,host gs-picture :from out :bytes 1146880
+       :consumers ((:screen
+                    :options ((:scanout-tiled :via :target :memory :scanout :when :scanout-buffers :hold 1
+                                              :layouts ((:xr24 :amd-tiled)) :terms (((:display :fetch :tiled) :bytes 1)))
+                              (:scanout-linear :via :target :memory :scanout :when :scanout-buffers :hold 1
+                                               :layouts ((:xr24 :linear)) :terms (((:display :fetch :linear) :bytes 1)))
+                              (:dmabuf :via :import :layouts ((:xr24 :linear) (:xb24 :linear)) :hold 1
+                                       :terms (((:window :import) :n 1) ((:display :fetch :linear) :bytes 1)))
+                              (:shm :via :copy :layouts ((:xr24 :linear))
+                                    :convert (((:xb24 :linear) ((:cpu :swap) :bytes 1)))
+                                    :terms (((:cpu :read :cached) :bytes 1) ((:cpu :write :cached) :bytes 1)
+                                            ((:call :ffi) :n 1) ((:display :fetch :linear) :bytes 1))
+                                    :reads-source t)))
+                   (:hash :when :frame-hashes
+                    :options ((:in-place :via :in-place :layouts ((:xr24 :linear) (:xb24 :linear))
+                                         :terms (((:cpu :read :cached) :bytes 1) ((:cpu :hash) :bytes 1) ((:call :ffi) :n 1))
+                                         :reads-source t)
+                              (:readback :via :copy
+                                         :convert (((:xr24 :amd-tiled) ((:gpu :detile) :bytes 1)))
+                                         :terms (((:gpu :readback) :bytes 1) ((:cpu :read :cached) :bytes 1)
+                                                 ((:cpu :hash) :bytes 1))))))
+       :today ((:out-to-screen ((:cpu :read :cached) :bytes 1) ((:call :ffi) :words 1) ((:cpu :write :cached) :bytes 1)
+                               ((:display :fetch :linear) :bytes 1))
+               (:hash :when :frame-hashes ((:cpu :read :cached) :bytes 1) ((:call :ffi) :words 1) ((:cpu :hash) :bytes 1))))))
+;; the tiled layout not writable: where the display hands out scanout buffers, the shader writes one in linear
+;; (nothing copied); else a rate decides between the import and the copy. With hashes the CPU cannot read a
+;; scanout buffer, and the hash would need a readback: the picture stays where the CPU reads it in place
+(declare-native :native)
+(bufplan-table :native 'gs-picture)
+;; a shader writes the tiled layout: the scanout buffer takes it natively (its fetch weighed below linear); with
+;; hashes, the CPU's hash would force a detiling readback, and a plan without a conversion is legal: that one
+(declare-native :native :tiled t)
+(bufplan-table :native 'gs-picture)
+(format t "native screen: ~A~%"
+        (bufplan-case (:native gs-picture :screen) (:scanout-tiled "scanout tiled") (:scanout-linear "scanout linear")
+                      (:dmabuf "dmabuf") (:shm "shm") (:fused "fused") (:today "today")))

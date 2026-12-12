@@ -45,18 +45,21 @@
 ;;;;                     :inline (TERM ...)        ; a value written into the command stream instead
 ;;;;                     :saves (TERM ...) :hit PERCENT)   ; a check: the work it skips, and how often it does
 ;;;;               ...)
-;;;;   :layouts ((LAYOUT TERM ...) ...)) ; the layouts the writer can produce, each with the price of producing it
+;;;;   :layouts ((LAYOUT TERM ...) ...)) ; the layouts the writer can produce, each with the price of producing it;
+;;;;                                     ; (LAYOUT :available nil :when FACT TERM ...): one it cannot write yet, or
+;;;;                                     ; only where a run-time fact holds
 ;;;;
 ;;;; (define-buffer-flow HOST FLOW :from BUFFER :bytes N
 ;;;;   :consumers ((CONSUMER :when FACT              ; active only in the classes where FACT holds (omit: always)
 ;;;;                 :latency-ok FRAMES              ; how many frames late it may see the bytes (a deferred hash: 2)
-;;;;                 :options ((OPTION :via :in-place|:copy|:import
+;;;;                 :options ((OPTION :via :in-place|:copy|:import|:target
 ;;;;                                   :layouts (LAYOUT ...)          ; taken as they are
 ;;;;                                   :convert ((LAYOUT TERM ...) ...) ; taken through a conversion, priced
 ;;;;                                   :terms (TERM ...)              ; what the option costs
 ;;;;                                   :reads-source t                ; the CPU reads the source in place (fusable)
 ;;;;                                   :hold FRAMES                   ; how long it keeps the source's slot
 ;;;;                                   :defer t                       ; read when the slot retires, not waited for
+;;;;                                   :memory MEM                    ; :via :target: the consumer's buffer's memory
 ;;;;                                   :when FACT :available nil)      ; nil: its mechanism is not written yet
 ;;;;                           ...))
 ;;;;                ...)
@@ -89,6 +92,13 @@
 ;;;;
 ;;;; A flow no consumer reads in a class is elided there, today's passes with it.
 ;;;;
+;;;; Native layouts first: a conversion is taken only where a consumer forces it. Of the legal candidates, those
+;;;; with the fewest conversions are kept, whatever their price, and the others are named. A consumer's option of
+;;;; :via :target has the producer write the consumer's own buffer (a display's scanout buffer, in its fourcc and
+;;;; modifier): no copy, the producer's buffer not written. Legal when the producer's writer reaches the buffer's
+;;;; :memory and the layout is one it takes; one target a plan, and another consumer that reads the source on the
+;;;; CPU reads the target, so its memory must be CPU-readable.
+;;;;
 ;;;; A copy's plan is an engine by size. An option is legal when its mechanism is available, its :when holds, the
 ;;;; host has its engine, and the engine reaches both memories: the CPU's (:cpu-copy) cannot read :wc or :none
 ;;;; memory nor write :none; a GPU's (:gpu-copy, :gpu-compute) cannot reach a memory the GPU cannot (:gpu :none);
@@ -118,8 +128,8 @@
 ;;;; so and takes a legal way.
 ;;;;
 ;;;; Strategies, per consumer: native (the consumer takes the producer's layout, in place or by import: no copy),
-;;;; copy (a copy into the consumer in the same layout), convert (a copy that changes the layout), fused (a read
-;;;; folded into another consumer's pass), today. Buffers of :intermediates the plan does not use are elided.
+;;;; target (the producer writes the consumer's buffer), copy (a copy into the consumer in the same layout),
+;;;; convert (a copy that changes the layout), fused (a read folded into another consumer's pass), today. Buffers of :intermediates the plan does not use are elided.
 ;;;;
 ;;;; ---- The check -----------------------------------------------------------------------------------------------
 ;;;;
@@ -337,6 +347,16 @@
              (list nil (format nil "may see it ~D frames late, the slot retires up to ~D later" late ring)))
             ((not (bufplan-holds (getf p :when) facts))
              (list nil (format nil "needs ~(~A~)" (getf p :when))))
+            ((eq (getf p :via) :target)
+             ;; the producer writes the consumer's own buffer (a display's scanout buffer): no copy
+             (let* ((tm (bufplan-memory host (getf p :memory))) (writer (getf src :writer))
+                    (bad (cond ((and (eq writer :gpu) (eq (getf tm :gpu) :none)) "the GPU cannot reach its memory")
+                               ((and (eq writer :cpu) (eq (getf tm :cpu) :none)) "the CPU cannot reach its memory")
+                               ((and (eq writer :cpu) (eq (getf tm :cpu) :wc) (eq (getf src :writes) :random))
+                                "the CPU writes out of order, its memory is write-combined"))))
+               (cond (bad (list nil bad))
+                     ((member layout (getf p :layouts) :test #'equal) (list :target (bufplan-terms (getf p :terms) bytes)))
+                     (t (list nil (format nil "takes no ~(~A~)/~(~A~) layout" (first layout) (second layout)))))))
             ((and (getf p :reads-source) (eq (getf mem :cpu) :wc))
              (list nil "a CPU read of write-combined memory"))
             ((and (getf p :reads-source) (eq (getf mem :cpu) :none))
@@ -346,7 +366,7 @@
             ((assoc layout (getf p :convert) :test #'equal)
              (list :convert (bufplan-terms (append (getf p :terms) (cdr (assoc layout (getf p :convert) :test #'equal)))
                                            bytes)))
-            (t (list nil (format nil "takes no ~(~A~) layout" (car layout)))))))
+            (t (list nil (format nil "takes no ~(~A~)/~(~A~) layout" (first layout) (second layout)))))))
 
   (defun bufplan-fuse (choices)
     "CHOICES ((consumer option strategy counts reads-source) ...): the second and later consumers that read the
@@ -364,16 +384,41 @@
                                  reads first)))))
               choices)))
 
+  (defun bufplan-target-why (host flow pp)
+    "why the combination PP ((consumer option strategy counts reads-source) ...) cannot be, or nil: one consumer's
+     buffer is the producer's target; then there is one target, and the others that read the source on the CPU
+     read that buffer: its memory must be one the CPU reads (not write-combined, not out of reach)"
+    (let ((targets (remove-if-not (lambda (ch) (eq (third ch) :target)) pp)))
+      (cond ((null targets) nil)
+            ((cdr targets) "two consumers' buffers cannot both be the producer's target")
+            (t (let* ((tc (first targets))
+                      (o (assoc (second tc) (getf (cdr (assoc (first tc) (getf flow :consumers))) :options)))
+                      (tm (bufplan-memory host (getf (cdr o) :memory)))
+                      (reader (find-if (lambda (ch) (and (not (eq ch tc)) (fifth ch))) pp)))
+                 (when (and reader (member (getf tm :cpu) '(:wc :none)))
+                   (format nil "~(~A~) ~(~A~) reads ~(~A~)'s target on the CPU, in ~(~A~) memory" (first reader)
+                           (second reader) (first tc) (getf (cdr o) :memory))))))))
+
   (defun bufplan-candidates (host flowname facts)
     "every legal plan of FLOWNAME under FACTS: ((layout choices counts) ...), and the reasons of the illegal ones"
     (let* ((flow (bufplan-flow host flowname))
            (src (bufplan-buffer host (getf flow :from)))
            (active (remove-if-not (lambda (c) (bufplan-holds (getf (cdr c) :when) facts)) (getf flow :consumers)))
            (out nil) (why nil))
-      (dolist (lay (getf src :layouts))
-        (let ((layout (car lay)) (partial (list nil)))
+      (dolist (row (getf src :layouts))
+        (let* ((layout (car row)) (partial (list nil))
+               (props (let ((r (cdr row)) (out nil))
+                        (loop while (keywordp (car r)) do (setq out (append out (list (car r) (cadr r))) r (cddr r)))
+                        out))
+               (lay (cons layout (nthcdr (length props) (cdr row))))
+               (row-why (cond ((null (getf props :available t)) "the producer cannot write it yet")
+                              ((not (bufplan-holds (getf props :when) facts))
+                               (format nil "the producer writes it only under ~(~A~)" (getf props :when))))))
+          (when row-why
+            (push (format nil "~(~A~)/~(~A~): ~A" (first layout) (second layout) row-why) why)
+            (setq partial nil))
           ;; every combination of one legal option a consumer
-          (dolist (c active)
+          (dolist (c (and (not row-why) active))
             (let ((next nil))
               (dolist (o (getf (cdr c) :options))
                 (destructuring-bind (strategy x) (bufplan-option-for host flow (car c) o layout facts)
@@ -385,10 +430,13 @@
                                why :test #'string=))))
               (setq partial (nreverse next))))
           (dolist (pp partial)
-            (let* ((choices (bufplan-fuse pp))
-                   (counts (reduce #'bufplan-add (mapcar #'fourth choices)
-                                   :initial-value (bufplan-terms (cdr lay) (getf flow :bytes)))))
-              (push (list layout choices counts) out)))))
+            (let ((tw (bufplan-target-why host flow pp)))
+              (if tw
+                  (pushnew (format nil "~(~A~)/~(~A~): ~A" (first layout) (second layout) tw) why :test #'string=)
+                  (let* ((choices (bufplan-fuse pp))
+                         (counts (reduce #'bufplan-add (mapcar #'fourth choices)
+                                         :initial-value (bufplan-terms (cdr lay) (getf flow :bytes)))))
+                    (push (list layout choices counts) out)))))))
       (values (nreverse out) (nreverse why))))
 
   (defun bufplan-today (host flowname facts)
@@ -398,6 +446,10 @@
                (terms (if (eq (car p) :when) (cddr p) p)))
           (when (bufplan-holds when facts)
             (setq counts (bufplan-add counts (bufplan-terms terms (getf flow :bytes)))))))))
+
+  (defun bufplan-conversions (cand)
+    "the consumers of candidate CAND (layout choices counts) that take the producer's layout through a conversion"
+    (count-if (lambda (ch) (eq (third ch) :convert)) (second cand)))
 
   (defun bufplan-solve (host flowname class)
     "the plan of FLOWNAME in CLASS: (:layout L :choices ((consumer option strategy counts ...) ...) :counts C
@@ -409,6 +461,17 @@
         ;; no reader in this class: the flow is elided, today's passes with it
         (return-from bufplan-solve (list :elided t :counts nil :today-counts today)))
       (multiple-value-bind (cands why) (bufplan-candidates host flowname facts)
+        ;; conversion only where a consumer forces it: the candidates with the fewest conversions, whatever
+        ;; their price (a layout taken natively is always preferred)
+        (let ((least (and cands (reduce #'min (mapcar #'bufplan-conversions cands)))))
+          (dolist (c cands)
+            (when (> (bufplan-conversions c) least)
+              (dolist (ch (second c))
+                (when (eq (third ch) :convert)
+                  (pushnew (format nil "~(~A~) ~(~A~) for ~(~A~)/~(~A~): converts, and fewer conversions are legal"
+                                   (first ch) (second ch) (first (first c)) (second (first c)))
+                           why :test #'string=)))))
+          (setq cands (remove-if (lambda (c) (> (bufplan-conversions c) least)) cands)))
         (let ((best nil) (note nil))
           (dolist (c cands)
             (when (and (eq (bufplan-le host (third c) today) :yes)
@@ -533,6 +596,10 @@
                 (let ((elided (remove-if (lambda (b) (find b (getf plan :choices) :key #'second))
                                          (getf flow :intermediates))))
                   (when elided (format t "    elided:~{ ~(~A~)~}~%" elided)))
+                (let ((tc (find :target (getf plan :choices) :key #'third)))
+                  (when tc
+                    (format t "    ~(~A~) not written: the producer writes ~(~A~)'s buffer~%" (getf flow :from)
+                            (first tc))))
                 (format t "    price ~A, today ~A~%" (bufplan-counts-string host (getf plan :counts))
                         (bufplan-counts-string host (getf plan :today-counts)))
                 (let* ((ob (bufplan-obligations host flowname plan))

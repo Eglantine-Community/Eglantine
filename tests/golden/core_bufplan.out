@@ -5,6 +5,7 @@ amdgpu gs-picture: 1146880 bytes from out
     elided: am-pic
     price 1146880 cpu-read-cached + 1146880 cpu-write-cached + 1 call-ffi, today 2293760 cpu-read-cached + 573440 call-ffi + 2293760 cpu-write-cached + 1146880 cpu-swap
     obligations: fence-before-read release-before-reuse; check ok (138 states)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
     not taken: screen dmabuf for xr24/linear: its mechanism is not written yet
     not taken: screen dmabuf for xb24/linear: its mechanism is not written yet
   class window-dmabuf:
@@ -13,6 +14,7 @@ amdgpu gs-picture: 1146880 bytes from out
     elided: am-pic
     price 1146880 cpu-read-cached + 1146880 cpu-write-cached + 1 call-ffi, today 2293760 cpu-read-cached + 573440 call-ffi + 2293760 cpu-write-cached + 1146880 cpu-swap
     obligations: fence-before-read release-before-reuse; check ok (138 states)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
     not taken: screen dmabuf for xr24/linear: its mechanism is not written yet
     not taken: screen dmabuf for xb24/linear: its mechanism is not written yet
   class frame-hashes:
@@ -22,6 +24,7 @@ amdgpu gs-picture: 1146880 bytes from out
     elided: am-pic
     price 1146880 cpu-read-cached + 1146880 cpu-write-cached + 1 call-ffi + 1146880 cpu-hash, today 3440640 cpu-read-cached + 860160 call-ffi + 2293760 cpu-write-cached + 1146880 cpu-swap + 1146880 cpu-hash
     obligations: fence-before-read release-before-reuse; check ok (138 states)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
     not taken: screen dmabuf for xr24/linear: its mechanism is not written yet
     not taken: screen dmabuf for xb24/linear: its mechanism is not written yet
   class window-dmabuf frame-hashes:
@@ -31,6 +34,7 @@ amdgpu gs-picture: 1146880 bytes from out
     elided: am-pic
     price 1146880 cpu-read-cached + 1146880 cpu-write-cached + 1 call-ffi + 1146880 cpu-hash, today 3440640 cpu-read-cached + 860160 call-ffi + 2293760 cpu-write-cached + 1146880 cpu-swap + 1146880 cpu-hash
     obligations: fence-before-read release-before-reuse; check ok (138 states)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
     not taken: screen dmabuf for xr24/linear: its mechanism is not written yet
     not taken: screen dmabuf for xb24/linear: its mechanism is not written yet
 amdgpu-next gs-picture: 1146880 bytes from out
@@ -477,4 +481,103 @@ vk-free gs-pull: dirty runs from raster to wb, today span
     runs: gpu-copy-host-cached a dirty byte + gpu-submit once
     plan: runs
 vk-free pull: (PROGN "runs")
+native gs-picture: 1146880 bytes from out
+  class (none):
+    today's passes stay: an unmeasured rate decides: window-import cpu-read-cached cpu-write-cached call-ffi (today 2293760 fs + 1146880 cpu-read-cached + 286720 call-ffi + 1146880 cpu-write-cached)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xr24/linear: needs scanout-buffers
+    not taken: screen scanout-tiled for xb24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xb24/linear: needs scanout-buffers
+    not taken: xr24/amd-tiled: the producer cannot write it yet
+  class scanout-buffers:
+    producer writes xr24/linear
+    screen: target (scanout-linear)
+    out not written: the producer writes screen's buffer
+    price 2293760 fs, today 2293760 fs + 1146880 cpu-read-cached + 286720 call-ffi + 1146880 cpu-write-cached
+    obligations: fence-before-read release-before-reuse; check ok (62 states)
+    not taken: screen dmabuf: dearer
+    not taken: screen shm: dearer
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: takes no xr24/linear layout
+    not taken: screen scanout-tiled for xb24/linear: takes no xb24/linear layout
+    not taken: screen scanout-linear for xb24/linear: takes no xb24/linear layout
+    not taken: xr24/amd-tiled: the producer cannot write it yet
+  class frame-hashes:
+    today's passes stay: an unmeasured rate decides: window-import cpu-read-cached cpu-hash call-ffi cpu-write-cached (today 2293760 fs + 2293760 cpu-read-cached + 573440 call-ffi + 1146880 cpu-write-cached + 1146880 cpu-hash)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xr24/linear: needs scanout-buffers
+    not taken: hash readback for xr24/linear: takes no xr24/linear layout
+    not taken: screen scanout-tiled for xb24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xb24/linear: needs scanout-buffers
+    not taken: hash readback for xb24/linear: takes no xb24/linear layout
+    not taken: xr24/amd-tiled: the producer cannot write it yet
+  class scanout-buffers frame-hashes:
+    today's passes stay: an unmeasured rate decides: window-import cpu-read-cached cpu-hash call-ffi cpu-write-cached (today 2293760 fs + 2293760 cpu-read-cached + 573440 call-ffi + 1146880 cpu-write-cached + 1146880 cpu-hash)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: takes no xr24/linear layout
+    not taken: hash readback for xr24/linear: takes no xr24/linear layout
+    not taken: xr24/linear: hash in-place reads screen's target on the CPU, in scanout memory
+    not taken: screen scanout-tiled for xb24/linear: takes no xb24/linear layout
+    not taken: screen scanout-linear for xb24/linear: takes no xb24/linear layout
+    not taken: hash readback for xb24/linear: takes no xb24/linear layout
+    not taken: xr24/amd-tiled: the producer cannot write it yet
+native gs-picture: 1146880 bytes from out
+  class (none):
+    today's passes stay: an unmeasured rate decides: window-import cpu-read-cached cpu-write-cached call-ffi (today 2293760 fs + 1146880 cpu-read-cached + 286720 call-ffi + 1146880 cpu-write-cached)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xr24/linear: needs scanout-buffers
+    not taken: screen scanout-tiled for xb24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xb24/linear: needs scanout-buffers
+    not taken: screen scanout-tiled for xr24/amd-tiled: needs scanout-buffers
+    not taken: screen scanout-linear for xr24/amd-tiled: needs scanout-buffers
+    not taken: screen dmabuf for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: screen shm for xr24/amd-tiled: takes no xr24/amd-tiled layout
+  class scanout-buffers:
+    producer writes xr24/amd-tiled
+    screen: target (scanout-tiled)
+    out not written: the producer writes screen's buffer
+    price 1146880 fs, today 2293760 fs + 1146880 cpu-read-cached + 286720 call-ffi + 1146880 cpu-write-cached
+    obligations: fence-before-read release-before-reuse; check ok (62 states)
+    not taken: screen scanout-linear: dearer
+    not taken: screen dmabuf: dearer
+    not taken: screen shm: dearer
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: takes no xr24/linear layout
+    not taken: screen scanout-tiled for xb24/linear: takes no xb24/linear layout
+    not taken: screen scanout-linear for xb24/linear: takes no xb24/linear layout
+    not taken: screen scanout-linear for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: screen dmabuf for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: screen shm for xr24/amd-tiled: takes no xr24/amd-tiled layout
+  class frame-hashes:
+    today's passes stay: an unmeasured rate decides: window-import cpu-read-cached cpu-hash call-ffi cpu-write-cached (today 2293760 fs + 2293760 cpu-read-cached + 573440 call-ffi + 1146880 cpu-write-cached + 1146880 cpu-hash)
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xr24/linear: needs scanout-buffers
+    not taken: hash readback for xr24/linear: takes no xr24/linear layout
+    not taken: screen scanout-tiled for xb24/linear: needs scanout-buffers
+    not taken: screen scanout-linear for xb24/linear: needs scanout-buffers
+    not taken: hash readback for xb24/linear: takes no xb24/linear layout
+    not taken: screen scanout-tiled for xr24/amd-tiled: needs scanout-buffers
+    not taken: screen scanout-linear for xr24/amd-tiled: needs scanout-buffers
+    not taken: screen dmabuf for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: screen shm for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: hash in-place for xr24/amd-tiled: takes no xr24/amd-tiled layout
+  class scanout-buffers frame-hashes:
+    today's passes stay: an unmeasured rate decides: window-import cpu-read-cached cpu-hash call-ffi cpu-write-cached (today 2293760 fs + 2293760 cpu-read-cached + 573440 call-ffi + 1146880 cpu-write-cached + 1146880 cpu-hash)
+    not taken: hash readback for xr24/amd-tiled: converts, and fewer conversions are legal
+    not taken: screen shm for xb24/linear: converts, and fewer conversions are legal
+    not taken: screen scanout-tiled for xr24/linear: takes no xr24/linear layout
+    not taken: hash readback for xr24/linear: takes no xr24/linear layout
+    not taken: xr24/linear: hash in-place reads screen's target on the CPU, in scanout memory
+    not taken: screen scanout-tiled for xb24/linear: takes no xb24/linear layout
+    not taken: screen scanout-linear for xb24/linear: takes no xb24/linear layout
+    not taken: hash readback for xb24/linear: takes no xb24/linear layout
+    not taken: screen scanout-linear for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: screen dmabuf for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: screen shm for xr24/amd-tiled: takes no xr24/amd-tiled layout
+    not taken: hash in-place for xr24/amd-tiled: takes no xr24/amd-tiled layout
+native screen: today
 [exit 0]
