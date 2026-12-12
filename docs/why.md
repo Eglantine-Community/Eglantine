@@ -260,6 +260,7 @@ looks right:
 |---|---|
 | build and run a machine | [run.md](run.md) |
 | see the decisions and the layout | [design.md](design.md) |
+| see where xspe is going | [direction.md](direction.md) |
 | add an instruction set | [isa.md](isa.md), [lisp.md](lisp.md), [norm.md](norm.md) |
 | follow the search and the proofs | [meta.md](meta.md), [isel.md](isel.md) |
 | follow the recompiler | [rec.md](rec.md) |

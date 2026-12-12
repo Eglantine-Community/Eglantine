@@ -9,7 +9,8 @@
   * [The PS3 on a 32-bit host](#the-ps3-on-a-32-bit-host)
 * [Layout](#layout)
 
-xspe is a kit for emulators ([why.md](why.md) says what it is for, and
+xspe is a kit for emulators ([why.md](why.md) says what it is for,
+[direction.md](direction.md) where it is going, and
 [machines.md](machines.md) lists its machines). An emulator is not written
 in C. It is written as a **machine behaviour
 description** in Common Lisp: for the PS3, the Cell PPU and SPUs, the MFC,

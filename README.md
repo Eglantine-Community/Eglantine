@@ -27,6 +27,7 @@ repository, shows how much of each ISA and machine is described.
 | [docs/run.md](docs/run.md) | The emulator binary: building, the mode (`hle`, `mle`, `lle`), time and guest threads a run says first, the options of every machine and of each one, what the command line refuses, settings (`KIT_*`), keys, the pad, save states, dumps, profiling |
 | [docs/machines.md](docs/machines.md) | Every machine of `src/sys`: the ones with code, the skeletons, the work they share |
 | [docs/processors.md](docs/processors.md) | Every processor of every machine (CPUs, GPUs, DSPs, coprocessors): whether xspe describes it, the public source that does, its licence and whether a generator can read it |
+| [docs/direction.md](docs/direction.md) | Where xspe is going: one universal recompiler by contextual semantic optimisations, the principles, accuracy modes, costs at build time, searches that resume, and what that asks of contributors; what is done and what is direction |
 | [docs/design.md](docs/design.md) | Goals, decisions, guests, hosts and machines, repository layout |
 | [docs/isa.md](docs/isa.md) | Adding an ISA, as a guest or a host: layout, encodings, semantics, generating from a spec, isel tiles, cost models, the recompiler's interface, tests, a checklist (`src/isa/rv64` is the example) |
 | [docs/lisp.md](docs/lisp.md) | Writing the description: the static subset, the core vocabulary, ISAs |
