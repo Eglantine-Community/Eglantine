@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # run.cmake: one run of isagen (isagen.cmake).
-# cmake (-DCTIL=<ctil> | -DECL=<ecl>) "-DINPUT=<files apart by |>" "-DSETS=<name=value apart by |>" -DOUT=<file>
+# cmake (-DCTIL=<ctil> | -DECL=<ecl>) "-DINPUT=<files apart by |>" -DSETFILE=<name=value, one a line> -DOUT=<file>
 #       [-DPDFTOTEXT=<pdftotext> "-DPDFTEXT=<name=file.pdf apart by |>" -DTEXTDIR=<dir>] [-DREF=<committed file>]
 #       -P run.cmake
 # Writes OUT; with REF, requires OUT identical to REF. Each PDFTEXT is a manual made text first
 # (pdftotext -layout, into TEXTDIR/<the PDF's name>.txt, again only when the PDF is newer), given as the setting name.
+# The settings reach ctil in a response file (SETFILE.rsp) and ECL in a file it loads (SETFILE.lisp), both in
+# the build, never on the command line, whose arguments have a limit of length.
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
 string(REPLACE "|" ";" INPUT "${INPUT}")
-string(REPLACE "|" ";" SETS "${SETS}")
+file(STRINGS ${SETFILE} SETS)
 string(REPLACE "|" ";" PDFTEXT "${PDFTEXT}")
 foreach(p ${PDFTEXT})
     string(FIND "${p}" "=" eq)
@@ -27,11 +30,12 @@ foreach(p ${PDFTEXT})
     list(APPEND SETS "${k}=${txt}")
 endforeach()
 if(CTIL)
-    set(cmd ${CTIL})
+    set(rsp)
     foreach(s ${SETS})
-        list(APPEND cmd --set ${s})
+        list(APPEND rsp --set ${s})
     endforeach()
-    list(APPEND cmd --eval ${INPUT})
+    xspe_write_rsp(${SETFILE}.rsp ${rsp})
+    set(cmd ${CTIL} @${SETFILE}.rsp --eval ${INPUT})
 else()
     # ECL: the settings as isagen::*settings*, bound after the package exists
     set(alist "")
@@ -46,7 +50,8 @@ else()
     endforeach()
     list(GET INPUT 0 pkg)
     list(REMOVE_AT INPUT 0)
-    set(cmd ${ECL} --norc -q --load ${pkg} --eval "(setq isagen::*settings* '(${alist}))")
+    file(WRITE ${SETFILE}.lisp "(setq isagen::*settings* '(${alist}))\n")
+    set(cmd ${ECL} --norc -q --load ${pkg} --load ${SETFILE}.lisp)
     foreach(f ${INPUT})
         list(APPEND cmd --load ${f})
     endforeach()

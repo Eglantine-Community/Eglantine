@@ -97,7 +97,9 @@ input from outside.
 
 ## A generator
 
-A generator reads its settings with `(need-setting "name")` (`--set name=value` on ctil's command line). It
+A generator reads its settings with `(need-setting "name")` (`--set name=value` for ctil). `xspe_isagen` writes
+them to `<build>/isagen/sets/NAME.txt`, and `run.cmake` gives them to ctil in a response file and to ECL in a
+file that it loads, because a value can be longer than one argument may be (a tree's file list). It
 writes with `emit` and `emit-line`, and it refuses an input that it does not understand with `die`. The output
 depends only on the input, so that a rerun gives identical bytes.
 
