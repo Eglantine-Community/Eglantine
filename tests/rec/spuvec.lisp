@@ -61,17 +61,22 @@
   (rec-emit-epilogue)
   (rec-pool-flush))
 
-(defun run-block (cpu)
+(defun run-block-hot (cpu hot)
   "translate *block*'s words as one block at +org+ and run it on CPU -> the
    instructions it says it ran, or 99 when one of them has no native code"
-  (declare (type spu cpu))
+  (declare (type spu cpu) (type u8 hot))
   (rec-begin)
+  (rec-vbegin-block)
+  ;; Model HOT guest registers used twice elsewhere in this block. After
+  ;; pass one only the scratch peak is left free when all aliases fill.
+  (dotimes (g hot) (rec-vcount g) (rec-vcount g))
   (dotimes (g *rec-gprs*) (setf (aref *rec-alias* g) 255 (aref *rec-uses* g) 0))
   (setq *rec-temps-max* 0)
   (let ((native t))
     (dotimes (i *block-n*)
       (setq *rec-insn-pc* (+ +org+ (* 4 i)))
       (unless (rec-native (aref *block* i) nil) (setq native nil)))
+    (rec-choose-vhot)
     (if native
         (let ((entry (rec-emit-prologue)))
           (dotimes (i *block-n*)
@@ -83,6 +88,10 @@
           (rec-bytes-block +org+)
           (host-code-run (+ (host-code-commit *rec-code* *rec-pos*) entry) cpu))
         99)))
+
+(defun run-block (cpu)
+  (declare (type spu cpu))
+  (run-block-hot cpu 0))
 
 ;;; ---- states ---------------------------------------------------------------------------
 
@@ -433,7 +442,10 @@
                 (aref (spu-gpr *a*) 6) rc (aref (spu-gpr *b*) 6) rc
                 (spu-fpscr *a*) fpscr (spu-fpscr *b*) fpscr)
           (spu-step *a*)
-          (let ((ran (run-block *b*)))
+          ;; Exercise each plan at maximum alias pressure, then without
+          ;; extra aliases. DFA needs its low XMM copies back before the
+          ;; next non-EVEX form when r4 and r5 live above xmm15.
+          (let ((ran (run-block-hot *b* (if (= i 0) 32 0))))
             (cond ((= ran 99) (setq guarded (+ guarded 1)))
                   ((and (= ran 1) (same-p)))
                   (t (when (< bad 4) (say-difference insn ran))

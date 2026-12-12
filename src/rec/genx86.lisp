@@ -474,11 +474,12 @@
                         ;; the instruction's writes are committed (gen-variant)
                         (when (and space store)
                           (push `(rec-space-stored ,addr ,(floor (second (getf tile :body)) 8)) forms))
-                        ;; the operands' temporaries are free again
+                        ;; Release the register the form read. REC-VLOW can have copied
+                        ;; a high alias into a low temporary for this form alone.
                         (loop for a in args for ca in call-args for k in okinds
                               do (cond ((null a))
                                        ((eq k :i64) (push `(rec-temp-free ,a ,(if (or vec kreg) 255 (or r 255))) forms))
-                                       ((eq k :v128) (push `(rec-vtemp-free ,a ,(if vec r 255)) forms))
+                                       ((eq k :v128) (push `(rec-vtemp-free ,ca ,(if vec r 255)) forms))
                                        ((eq k :k64) (push `(rec-ktemp-free ,a ,(if kreg r 255)) forms))))
                         r))))))
         (let ((root (node plan kind want)))
