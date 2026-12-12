@@ -120,3 +120,14 @@
 (check "without a flash an mle build does not boot (no liblv2.sprx); an hle build does"
        (ldr-boot-literal *cpu* "/test/MLEGAME.ELF") (if *mle* ldr-e-notfound 0))
 (put-test-flash)
+
+;; In the full address space the loader must leave the first consecutive mapper regions free.
+(when *mle*
+  (sys.ps3.lv2::mm-reset)
+  (dolist (base '(#x50000000 #x60000000 #x70000000))
+    (unless (and (zerop (sys.ps3.lv2::call-lv2 "sys_mmapper_allocate_address" *cpu* #x10000000 #x40F 0 #x00300000))
+                 (= (mem-read 32 #x00300000) base)
+                 (not (sys.ps3.lv2::mm-overlap-p base #x10000000 stage-base stage-size)))
+      (error "loader staging displaced a mapper area")))
+  (unless (sys.ps3.lv2::mm-reserved-p stage-base stage-size)
+    (error "the mapper can overwrite loader staging")))

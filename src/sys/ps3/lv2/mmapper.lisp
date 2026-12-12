@@ -22,10 +22,9 @@
 ;;;; Areas are searched from 0x10000000 up, as LV2 does, past what this
 ;;;; machine holds already: main memory, the HLE's objects and the user
 ;;;; memory (below 0x40000000), LV2's RSX context (0x40000000), the
-;;;; loader's staging area (0x60000000..0x7FFFFFFF, src/lib/util.lisp) and
-;;;; everything from 0xC0000000 (RSX local memory, stacks). A game's first
-;;;; area is 0x50000000, as on the console; its third is 0x80000000, where
-;;;; LV2 would give 0x70000000.
+;;;; loader's staging area (src/lib/util.lisp) and everything from 0xC0000000
+;;;; (RSX local memory, stacks). The first three areas of the full map are
+;;;; 0x50000000, 0x60000000 and 0x70000000.
 
 (in-package :sys.ps3.lv2)
 
@@ -77,7 +76,7 @@
   (declare (type (unsigned-byte 64) addr size))
   (or (mm-not-memory-p addr size)
       (mm-overlap-p addr size 0 #x50000000)               ; main, HLE, user memory, RSX context
-      (mm-overlap-p addr size #x60000000 #x20000000)      ; the loader's staging area
+      (mm-overlap-p addr size lib:stage-base lib:stage-size)      ; the loader's staging area
       (mm-overlap-p addr size mm-search-end #x40000000)
       (let ((hit 0))
         (declare (type (unsigned-byte 1) hit))

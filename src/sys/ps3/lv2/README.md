@@ -229,7 +229,7 @@ flags), 90-94, 114 (semaphores), 95-99, 111-113, 115, 116 (lwmutex, lwcond; the 
 liblv2's, `sync.lisp` says how they hand the lwmutex over),
 100-110 (mutex, cond), 120-127 (rwlock), 128-131, 133-138, 140 (event
 queues and ports), 141, 142, 144, 145, 147 (time), 329-332, 334, 335,
-337 (mmapper; the areas skip the loader's staging area at 0x60000000,
+337 (mmapper; the areas skip the loader's staging area at 0xA0000000 on a full map,
 one mapping of a memory object at a time), 324, 325, 341-343 (memory containers:
 made, destroyed and their size; 324 and 325 the same calls as 341 and 342), 348, 349, 350 (a block of a container's
 bytes; 349 gives it back to that container, and a container with a block is busy), 351 (a page's attributes: its size
