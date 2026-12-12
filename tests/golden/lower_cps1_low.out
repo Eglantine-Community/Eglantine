@@ -1,0 +1,5 @@
+bundle rc 0
+frame 1 hash 5DECEF19B2058C25 size 384x224
+frame 2 hash 5DECEF19B2058C25 size 384x224
+frames 2, sentinel 00C1, irqs 2, z80-ack 55, audio-nz 1
+pixels s1 00E800 obj E80000 bg 00007C

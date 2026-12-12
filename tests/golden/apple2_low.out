@@ -1,0 +1,6 @@
+bin rc 0, entry 0800
+frame 1 hash 139A0BAC9E3926FA size 280x192
+frame 2 hash 139A0BAC9E3926FA size 280x192
+frames 2, sentinel A2, audio-nz 1
+pixels hiw FFFFFF hio FF6600 txt 00FF66
+[exit 0]

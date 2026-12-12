@@ -701,6 +701,10 @@ foreach(area
         dev/ay8910
         dev/sn76489
         dev/i8255
+        dev/mc6845
+        dev/ym2151
+        dev/msm6295
+        dev/m6522
         dev/ohci
         dev/ehci
         dev/xhci
@@ -740,6 +744,11 @@ foreach(area
         sys/coleco
         sys/zxspec
         sys/midway8080
+        sys/sg1000
+        sys/cpc
+        sys/apple2
+        sys/bbcmicro
+        sys/cps1
         sys/dc
         sys/saturn
         sys/threedo

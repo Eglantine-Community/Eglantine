@@ -1,0 +1,6 @@
+load rc 0
+frame 1 hash 06D300E0105EB325 size 640x200
+frame 2 hash 06D300E0105EB325 size 640x200
+frames 2, sentinel 3C, irqs 12, audio-nz 1
+pixels red FF0000 yel FFFF00 bg 000080
+[exit 0]

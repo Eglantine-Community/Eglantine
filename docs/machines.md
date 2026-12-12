@@ -58,6 +58,11 @@ checks that it does). Replace both when the machine's first area is written.
 | ColecoVision (Z80, TMS9918A VDP with VBlank NMI, SN76489 PSG, 1 KiB mirrored RAM, dual-mode controllers, cartridge loader) | `coleco` | `src/sys/coleco` |
 | Sinclair ZX Spectrum 48K (Z80, ULA 320x240 bitmap/attribute/border video, 1-bit EAR beeper, 8x5 keyboard, Kempston, `.sna` loader) | `zxspec` | `src/sys/zxspec` |
 | Midway 8080 B&W arcade board (Z80/8080 subset in IM 0, 16-bit barrel shifter, rotated 224x256 1-bpp VRAM, `RST 1`/`RST 2` raster IRQs, discrete sound triggers) | `midway8080` | `src/sys/midway8080` |
+| SG-1000 / SC-3000 (Z80, TMS9918A VDP with VBlank IRQ, SN76489 PSG, i8255A PPI joysticks, 1 KiB mirrored RAM, cartridge loader) | `sg1000` | `src/sys/sg1000` |
+| Amstrad CPC 464/6128 (Z80, MC6845 CRTC, Gate Array 27-colour Modes 0/1/2 640x200 & 52-line HSync IRQ, AY-3-8912 PSG via i8255A PPI, 128 KiB RAM banking, `.sna` loader) | `cpc` | `src/sys/cpc` |
+| Apple II / II+ (MOS 6502, 48 KiB RAM + Language Card, `C000h`–`C0FFh` soft-switches, 280x192 Text/Lo-Res/Hi-Res/Mixed video, 1-bit `C030h` speaker, binary loader) | `apple2` | `src/sys/apple2` |
+| BBC Micro Model B (MOS 6502, MC6845 CRTC, Video ULA 640x256 Modes 0/1/2/4/5, SN76489 PSG via System VIA slow bus, dual 6522 VIAs with VSync CA1 IRQ, sideways ROM, binary loader) | `bbcmicro` | `src/sys/bbcmicro` |
+| CPS-1 arcade board (68000 + Z80, YM2151 OPM FM, OKI MSM6295 ADPCM, CPS-A/B 384x224 Scroll 1/2/3 & OBJ PPU, 192 KiB GFX RAM, JAMMA inputs, `CPS1` bundle / P-ROM loader) | `cps1` | `src/sys/cps1` |
 | NEC TurboGrafx-16 / PC Engine (HuC6280 with 21-bit MPR MMU, HuC6270 VDC tiles/sprites/DMA, HuC6260 VCE palette, `.pce` HuCard loader) | `pce` | `src/sys/pce` |
 | NEC PC-FX (V810 with separate memory/I/O bus, 2 MiB RAM, dual HuC6270 VDCs, HuC6261 YUV compositor, HuC6272 KING KRAM, priority ICU/Timer, BIOS/ELF32/flat loader) | `pcfx` | `src/sys/pcfx` |
 | Microsoft Xbox (the machine, the XBE loader and the kernel's exports, mle; the guest stops at IA-32 forms not described yet; NV2A not connected) | `xbox` | `src/sys/xbox` |
