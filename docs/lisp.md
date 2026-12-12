@@ -160,6 +160,7 @@ The ISA packages, one a line in alphabetical order (a new ISA adds its own line)
 - `ISA.JVM`
 - `ISA.M32R`
 - `ISA.M6502`
+- `ISA.MALBOLGE`
 - `ISA.M68K`
 - `ISA.MICROBLAZE`
 - `ISA.MIPS`

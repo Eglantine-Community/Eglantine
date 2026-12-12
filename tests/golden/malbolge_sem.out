@@ -1,0 +1,71 @@
+codes of j i * p < / v o                           (40 4 39 62 5 23 81 68)
+encryption of ! and "                              (5 z)
+encryption is a permutation of 33 .. 126           T
+graphic characters allowed at address 0            '(>DQbcu
+graphic characters allowed at address 1            &'=CPabt
+normalized cat to its source                       (=BA#9"=<;:3y7x54-21q/p-,+*)"!h%B0/.~P<<:(8&66#"!~}|{zyxwvugJ%
+crazy op: the 81 di-trits of [MBSPEC], wrong       0
+crazy 10 trits: high trits op(0,0) = 1             29524
+unshack op(...01, ...01) = ...10                   6078832729528464399
+rotate 1 (classic)                                 19683
+rotate 3, 38, 59048 (classic)                      (1 39378 59048)
+rotate 1 in width 12 (unshack)                     177147
+rotate of ...111 in width 10 (unshack)             6078832729528464400
+class ...1102 mod 94                               6
+class ...111, ...222, 100                          (196 110 100)
+widths 0 1 5 ...111 ...110 ...2221                 (0 1 2 0 1 1)
+succ 59048 (classic)                               0
+succ ...222 is 0, exact                            (0 T)
+succ 0222..2 (39 trits) needs a 41st trit          NIL
+succ ...111 is ...112                              (6078832729528464401 T)
+load: 'a' at address 0 refused                     1
+load: one character is too short                   3
+load: unshack too short                            3
+load classic (=<`M with whitespace                 0
+classic fill 5 .. 12                               (29508 71 29505 80 29499 77 29508 71)
+classic fill 59048                                 80
+classic fill repeats every 6 ([ESO-MU])            T
+load unshack (=<`M                                 0
+unshack cells 5, 6, 11, ...222, ...111, ...2221    (6078832729528464384 71 6078832729528464384 80 77 6078832729528464381)
+classic
+ i: C, D                                           (101 51)
+ i: [100] enciphered, [0] kept                     (53 98)
+ j: C, D, [0]                                      (1 8 121)
+ i to a cell of 0: +exc-crypt+ at 60               (3 60)
+ C at 200: halt (classic), illegal (unshack)       1
+ /< at the end of the input: A                     59048
+ /< at the end of the input: out                   (168)
+ /< then v: halted                                 T
+ /</< of a newline and A: out                      (10 65)
+unshack
+ i: C, D                                           (101 51)
+ i: [100] enciphered, [0] kept                     (53 98)
+ j: C, D, [0]                                      (1 8 121)
+ i to a cell of 0: +exc-crypt+ at 60               (3 60)
+ C at 200: halt (classic), illegal (unshack)       2
+ /< at the end of the input: A                     12157665459056928800
+ /< at the end of the input: out                   (-1)
+ /< then v: halted                                 T
+ /</< of a newline and A: out                      (10 65)
+unshack: the end twice: two ends, no exception     ((-1 -1) 1)
+unshack: a character after the end: +exc-io+       5
+unshack: out of ...1102: +exc-io+                  (5 NIL)
+unshack: j to a width of 6: rotation width         12
+unshack: j to a width of 20: +exc-limit+           (4 10)
+unshack: D + 1 past 40 trits: +exc-limit+ at D     (4 4052555153018976266)
+unshack: C past the cells: +exc-limit+             4
+classic hello: operations                          44
+classic hello: output                              Hello, world.
+classic hello: halted                              T
+unshack hello: operations                          6
+unshack hello: 'H', then a reserved value out      ((72) 5)
+ours: jpp<v assembled                              (=<`M
+classic ours: operations                           4
+classic ours: 'M'                                  (77)
+ours: jpp<v assembled                              (=<`M
+unshack ours: operations                           4
+unshack ours: 'M'                                  (77)
+classic cat of xspe, 400 operations                (120 115 112 101 168 168 168 168)
+unshack cat of xs\npe, 400 operations              (120 115 10 112 101 -1 -1 -1)
+0 wrong
+[exit 0]

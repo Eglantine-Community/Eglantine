@@ -1,0 +1,9 @@
+ours
+unshack: M
+  ran 4 exception 1
+classic: M
+  ran 4 exception 1
+hello
+classic: Hello, world.
+  ran 44 exception 1
+[exit 0]

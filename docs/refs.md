@@ -62,6 +62,7 @@
   * [The flattened devicetree (src/lib/fdt, tools/fdt)](#the-flattened-devicetree-srclibfdt-toolsfdt)
   * [Vintage PC sound (src/core/audfm.lisp, src/dev/isa, src/dev/opl, src/dev/sb16, src/dev/gus)](#vintage-pc-sound-srccoreaudfmlisp-srcdevisa-srcdevopl-srcdevsb16-srcdevgus)
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
+  * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)](#hewlett-packard-pa-risc-srcisahppa-toolsisagenhppalisp)
   * [Renesas RX (src/isa/rx, tools/isagen/rx.lisp)](#renesas-rx-srcisarx-toolsisagenrxlisp)
   * [Qualcomm Hexagon (src/isa/hexagon, tools/isagen/hexagon.lisp)](#qualcomm-hexagon-srcisahexagon-toolsisagenhexagonlisp)
@@ -4842,6 +4843,55 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   SBN): Mem[b] = Mem[b] - Mem[a]; if Mem[b] < 0 goto c; after Gilreath and
   Laplante, *Computer Architecture: A Minimalist Perspective* (2003)
   *(unverified: the book is not at hand)*. The model sn32.
+
+### Malbolge (src/isa/malbolge)
+
+- **[MBSPEC]** B. Olmstead, *Malbolge*, the specification ('98), malbolge.txt
+  as kept at https://esoteric.sange.fi/orphaned/malbolge/malbolge.txt
+  (Last-Modified 1998-04-26, SHA-256 d6705979...d9d95a04, read 2026-12-12).
+  Public domain ("Malbolge is officially public domain"). "Environment":
+  words of ten trits, 59049 words, A C D at 0, the loader and the fill;
+  "Commands": the decode table, the encryption table, the crazy op on trits
+  and on di-trits, the end on a value that is not graphic, 59048 as EOF. The
+  tables are in table.lisp; the di-trit table is in tests/isa/malbolge.
+- **[MBREF]** B. Olmstead, malbolge.c, the reference interpreter ('98), as
+  kept by Try It Online, https://github.com/TryItOnline/malbolge commit
+  `b08698709872be370c050a825f4f3c0b224e0be8` (SHA-256 of the file
+  fe29a717...5737b07a6). Public domain ("I hereby place it in the public
+  domain"). Its exec: the order of an operation, the encryption at the new C,
+  the increment modulo 59049, `<` writes and `/` reads, putc of A, 59048 at
+  EOF; its main: isspace, the check of graphic characters only, the fill
+  op(mem[i-1], mem[i-2]). Read for facts; no code taken.
+- **[ESO-MB]** Esolang wiki, *Malbolge*, revision 202815 of 2026-11-09
+  (https://esolangs.org/w/index.php?oldid=202815), CC0 1.0. The table of the
+  codes 4 5 23 39 40 62 68 81, "! becomes 5", the characters allowed at
+  addresses 0 and 1, the encryption after a jump ("assigning 100 enciphers
+  address 100"), the byte 168 for 59048, the reversed directions of the prose,
+  the cat program and its normalized form (committed in the test).
+- **[ESO-MU]** Esolang wiki, *Malbolge Unshackled*, revision 140867 of
+  2024-09-26 (https://esolangs.org/w/index.php?oldid=140867), CC0 1.0. Values
+  whose first trit repeats, the width, the remainders ("...1102 mod 94 = 6"),
+  the fill that repeats every 6 cells, the rotation width rules, the I/O
+  values ...22 and ...21, "Turing complete".
+- **[UNSHK]** Ø. Johansen, Unshackled.hs, an interpreter of Malbolge
+  Unshackled (2007, "Made to compile with recent ghc" 2013-10-25),
+  http://oerjan.nvg.org/esoteric/Unshackled.hs (SHA-256
+  d765aa16...4488db2f, read 2026-12-12). Public domain. modClass (the class
+  mod 282), restArray (the six fill values), the memory's order (...222 + 1
+  is 0), the rotation, the random growth policy of the rotation width, the
+  I/O and the errors. Read for facts; no code taken.
+- **[ESO-HW]** Esolang wiki, *Hello world program in esoteric languages
+  (H-M)*, revision 205248 of 2026-11-28
+  (https://esolangs.org/w/index.php?oldid=205248), CC0 1.0. The Malbolge
+  "Hello, world." program (committed in the tests).
+- **[HSBASE]** GHC's base library, Data.Char, base-4.20.0.0
+  (https://hackage.haskell.org/package/base-4.20.0.0/docs/Data-Char.html):
+  isSpace "Returns True for any Unicode space character, and the control
+  characters \t, \n, \r, \f, \v". The whitespace of the model unshack.
+- **[UCD16]** Unicode 16.0.0, UnicodeData.txt
+  (https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt): the
+  characters of the category Zs (U+0020, U+00A0, U+1680, U+2000 to U+200A,
+  U+202F, U+205F, U+3000).
 
 ### Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)
 

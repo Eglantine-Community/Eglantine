@@ -338,6 +338,8 @@ src/isa/jvm       the Java Virtual Machine: the editions of the specification (J
                   one description, its stack effects in the opcode table; a guest, its runtime in src/sys/jvm
 src/isa/subleq    SUBLEQ, the one-instruction computer: 8- to 64-bit cells, the Mazonka-Kolodin and
                   esolangs.org I/O, SUBNEG, as models of one description; a guest, and a host (src/isel/sq.lisp)
+src/isa/malbolge  Malbolge: the 10-trit machine of 1998 and Malbolge Unshackled (3-adic values to a bound of
+                  the build) as models of one description; a guest, the CPU only
 src/isa/avm1      ActionScript 1/2 (AVM1): SWF 3..8+ ActionRecord bytecode, tagged stack, registers, heap objects
 src/isa/avm2      ActionScript 3 (AVM2): ABC v46.16 bytecode, tagged frame/scope stacks, multiname boundary
 src/isa/psxgpu    the PS1's GPU: GP0/GP1 commands on the abstract graphics state and VRAM, its reference rasterizer
