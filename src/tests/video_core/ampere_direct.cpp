@@ -645,7 +645,7 @@ TEST_CASE("Direct Ampere BRX finds a jump table loaded before an if/else",
     const auto skip_rel = Rel50(16);
     const auto brx_rel = Rel50(-9 * 16);
     const auto self_rel = Rel50(-16);
-    std::array<Instruction, 14> code{{
+    const std::array<Instruction, 14> code{{
         NOP,                                                                // 0
         {{0x04047817U, 1U, 0x03800000U, Sched}},                            // 1: IMNMX R4, R4, 1, PT
         {{0x04047819U, 2U, 0x000006ffU, Sched}},                            // 2: SHF.L.U32 R4, R4, 2
@@ -665,12 +665,35 @@ TEST_CASE("Direct Ampere BRX finds a jump table loaded before an if/else",
     const auto program = TranslateDirect(pools, code, {9U * 16U, 11U * 16U});
     CHECK(CountSyntaxNodes(program, Shader::IR::AbstractSyntaxNode::Type::If) >= 2);
 
-    // A branch that reaches the join without the load leaves the target unknown.
-    const auto bypass_rel = Rel50(5 * 16);
-    code[0] = {{0x00001947U, bypass_rel[0], 0x03800000U | bypass_rel[1], Sched}}; // @P1 BRA 6
-    IrPools bypass_pools;
-    CHECK_THROWS_AS(TranslateDirect(bypass_pools, code, {9U * 16U, 11U * 16U}),
-                    Shader::NotImplementedException);
+    // Any other way past the load leaves the target unknown. Each prefix replaces the NOP and
+    // enters at 6; the rest only uses relative addresses.
+    const auto check_rejected = [&](std::vector<Instruction> bypassed) {
+        bypassed.insert(bypassed.end(), code.begin() + 1, code.end());
+        IrPools bypass_pools;
+        CHECK_THROWS_AS(TranslateDirect(bypass_pools, bypassed, {9U * 16U, 11U * 16U}),
+                        Shader::NotImplementedException);
+    };
+    SECTION("a branch skips the load") {
+        const auto rel = Rel50(5 * 16);
+        check_rejected({{{0x00001947U, rel[0], 0x03800000U | rel[1], Sched}}}); // @P1 BRA
+    }
+    SECTION("a call skips the load") {
+        const auto rel = Rel50(6 * 16);
+        check_rejected({
+            {{0x00077802U, 2U * 16U, 0xf00U, Sched}},              // MOV R7, 0x20
+            {{0x00007944U, rel[0], 0x03c00000U | rel[1], Sched}}, // CALL
+            EXIT,
+        });
+    }
+    SECTION("another jump table skips the load") {
+        const auto rel = Rel50(-4 * 16);
+        check_rejected({
+            code[1],
+            code[2],
+            {{0x04077b82U, (1U << 22), 0x00000800U, Sched}},      // LDC R7, c[1][R4]
+            {{0x07001949U, rel[0], 0x03800000U | rel[1], Sched}}, // @P1 BRX R7
+        });
+    }
 }
 
 TEST_CASE("Direct Ampere SULD keeps strong memory order", "[ampere_direct][video_core]") {

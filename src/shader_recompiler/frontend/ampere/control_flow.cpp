@@ -817,14 +817,22 @@ struct AmpereBranchTableInfo {
     return std::nullopt;
 }
 
-/// Whether every path to the instructions after `first`, up to `last`, runs `first`: no branch from
-/// elsewhere lands between them. BSYNC falls through, as the translator converges regions.
+/// Whether every path to the instructions after `first`, up to the BRX at `last`, runs `first`: no
+/// branch or call from elsewhere lands between them. Another BRX could land anywhere, so it fails
+/// the check. BSYNC falls through, as the translator converges regions.
 [[nodiscard]] bool OnlyEnteredThrough(std::span<const Instruction> code, u32 first,
                                       u32 last) noexcept {
     for (u32 i = 0; i < code.size(); ++i) {
         const Instruction& insn = code[i];
-        if ((i > first && i <= last) || insn.Bits(0, 12) != 0x947 || insn.Bits(12, 4) == 15U ||
-            insn.Bits(32, 2) == 2U) {
+        if ((i > first && i <= last) || insn.Bits(12, 4) == 15U) {
+            continue;
+        }
+        const u32 op = insn.Bits(0, 12);
+        if (op == 0x949 || op == 0x958) {
+            return false;
+        }
+        const bool is_branch = op == 0x947 && insn.Bits(32, 2) != 2U; // BRA.DIV is a no-op
+        if (!is_branch && op != 0x944) {
             continue;
         }
         const u64 raw = (insn.words[1] & ~3U) | (u64{insn.words[2] & 0x3ffff} << 32);
