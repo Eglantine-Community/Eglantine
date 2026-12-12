@@ -1,0 +1,19 @@
+=== 1. Core cost models & HVX pricing ===
+hexagon-cdsp-v68 :alu=0.00781, hexagon-adsp-v68 :alu=0.50000
+hexagon-cdsp-v73 :fma=0.01562, hexagon-adsp-v68 :fma=1.00000
+
+=== 2. Host CPU vs cDSP vs aDSP offload decisions ===
+small scalar (64 ops): target=cpu cost=9 ns
+sub-crossover HVX i8 (2M ops): target=cpu cost=27307 ns
+wide HVX i8 (16M ops, zero-copy, VTCM): target=cdsp-v68 cost=129343 ns
+HMX tensor (64M MACs, zero-copy, VTCM): target=cdsp-v73 cost=90055 ns
+
+=== 3. DMA-buf zero-copy vs copy & VTCM capacity ===
+DMA-buf zero-copy=170985 ns (xfer 132572) vs bounce copy=943533 ns (xfer 905120)
+VTCM fit (4 MiB)=108863 ns (fit=T) vs DDR spill (8 MiB)=117055 ns (fit=NIL)
+
+=== 4. Generalised DAG passplan integration ===
+hexagon-cdsp: steps=5 total-cost=173 (naive=408) verify=ok
+hexagon-adsp: steps=5 total-cost=229 (naive=522) verify=ok
+api-calls: INVOKE=sync ALLOC_DMA_BUFF=issue
+[exit 0]

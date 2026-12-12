@@ -34,8 +34,10 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun hexagon-models ()
-    "the build's Hexagon models, as keywords, in load order"
-    (mapcar (lambda (m) (intern (symbol-name m) :keyword)) (family-models 'hexagon)))
+    "the build's Hexagon CPU models, as keywords, in load order (excluding :role :cost models)"
+    (loop for m in (family-models 'hexagon)
+          unless (eq (model-prop m :role) :cost)
+            collect (intern (symbol-name m) :keyword)))
 
   (defun hexagon-model-isa (m)
     "the 32-bit ISA of model M (:v73 -> V73)"

@@ -1,0 +1,4 @@
+fastrpc: no Qualcomm DSP device (/dev/fastrpc-cdsp, /dev/fastrpc-adsp, /dev/adsprpc-smd, /dev/adsprpc-smd-secure): No such file or directory (errno 2)
+fastrpc open: 0
+scalars: 27020100 len=3
+elf32: bytes=276 magic=7F em=164

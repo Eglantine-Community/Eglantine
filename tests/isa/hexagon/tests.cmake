@@ -18,5 +18,21 @@ endforeach()
 # which version has which instruction: v5, v66 and v79 (vers.lisp)
 xspe_hexagon_files(hexagon_vers_l "v5;v66;v79")
 xspe_eval_test(hexagon_vers ${XSPE_CORE} ${hexagon_vers_l} ${hexagon_t}/run.lisp ${hexagon_t}/vers.lisp)
+# FastRPC KMD (src/isa/hexagon/kmd.lisp): Linux mainline & Android adsprpc ABI numbers, scalars, and trace dry-runs
+xspe_eval_test(hexagon_kmd ${XSPE_CORE} ${XSPE_HEXAGON} ${hexagon_t}/kmd.lisp)
+# Minimal Hexagon ELF32 (EM_HEXAGON=164) emission and packet decode/exec round-trip
+xspe_eval_test(hexagon_elf ${XSPE_CORE} ${XSPE_HEXAGON} ${hexagon_t}/run.lisp ${hexagon_t}/elf.lisp)
+# Declarative Hexagon NPU / cDSP / aDSP cost model and passplan DAG integration
+xspe_eval_test(hexagon_cost ${XSPE_CORE} ${XSPE_HEXAGON} ${hexagon_t}/cost.lisp)
+# Linux mainline <misc/fastrpc.h> C struct sizes, field offsets, ioctl numbers, and UAPI constants
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME hexagon_kmd_layout
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/hexagon_kmd_layout.rsp ${XSPE_CC_ARG}
+            "-DINPUT=${XSPE_CORE};${XSPE_HEXAGON};${hexagon_t}/kmdlayout.lisp"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hexagon_kmd_layout -P ${hexagon_t}/kmdlayout.cmake)
+    set(fastrpc_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/fastrpc)
+    xspe_lower_run(lower_hexagon_kmd hexagon_kmd NO_ECL ${XSPE_CORE} ${XSPE_HEXAGON} ${hexagon_t}/lowerkmd.lisp
+        ${fastrpc_rt}/fastrpc.h ${fastrpc_rt}/fastrpc.c)
+endif()
 # the committed src/isa/hexagon/gen against a fresh run of its generator: hexagon_<part>_regen
 # (tools/isagen/sources.cmake)

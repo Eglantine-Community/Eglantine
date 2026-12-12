@@ -1,0 +1,134 @@
+=== Mainline FastRPC ioctls ===
+FASTRPC_IOCTL_ALLOC_DMA_BUFF: C0105201
+FASTRPC_IOCTL_FREE_DMA_BUFF: C0045202
+FASTRPC_IOCTL_INVOKE: C0105203
+FASTRPC_IOCTL_INIT_ATTACH: 00005204
+FASTRPC_IOCTL_INIT_CREATE: C0185205
+FASTRPC_IOCTL_MMAP: C0205206
+FASTRPC_IOCTL_MUNMAP: C0105207
+FASTRPC_IOCTL_INIT_ATTACH_SNS: 00005208
+FASTRPC_IOCTL_INIT_CREATE_STATIC: C0105209
+FASTRPC_IOCTL_MEM_MAP: C040520A
+FASTRPC_IOCTL_MEM_UNMAP: C030520B
+FASTRPC_IOCTL_INVOKEV2: C038520C
+FASTRPC_IOCTL_GET_DSP_INFO: C01C520D
+=== Android adsprpc ioctls ===
+ADSPRPC_IOCTL_INVOKE: C0105201
+ADSPRPC_IOCTL_MMAP: C0205202
+ADSPRPC_IOCTL_MUNMAP: C0105203
+ADSPRPC_IOCTL_INVOKE_FD: C0185204
+ADSPRPC_IOCTL_SETMODE: C0045205
+ADSPRPC_IOCTL_INIT: C0285206
+ADSPRPC_IOCTL_INVOKE_ATTRS: C0205207
+ADSPRPC_IOCTL_GETINFO: C0045208
+ADSPRPC_IOCTL_INIT_ATTRS: C030520A
+ADSPRPC_IOCTL_CONTROL: C00C520C
+=== Struct layouts ===
+fastrpc_invoke_args: 24 bytes ptr@0 length@8 fd@16 attr@20
+fastrpc_invoke: 16 bytes handle@0 sc@4 args@8
+fastrpc_init_create: 24 bytes filelen@0 filefd@4 attrs@8 siglen@12 file@16
+fastrpc_init_create_static: 16 bytes namelen@0 memlen@4 name@8
+fastrpc_alloc_dma_buf: 16 bytes fd@0 flags@4 size@8
+fastrpc_req_mmap: 32 bytes fd@0 flags@4 vaddrin@8 size@16 vaddrout@24
+fastrpc_req_munmap: 16 bytes vaddrout@0 size@8
+fastrpc_mem_map: 64 bytes version@0 fd@4 offset@8 flags@12 vaddrin@16 length@24 vaddrout@32 attrs@40 reserved@44
+fastrpc_mem_unmap: 48 bytes vesion@0 fd@4 vaddr@8 length@16 reserved@24
+fastrpc_ioctl_capability: 28 bytes unused@0 attribute_id@4 capability@8 reserved@12
+fastrpc_invokev2: 56 bytes inv@0 crc@16 perf_kernel@24 perf_dsp@32 poll_timeout@40 reserved@44
+adsprpc_remote_buf: 16 bytes pv@0 len@8
+fastrpc_ioctl_invoke: 16 bytes handle@0 sc@4 pra@8
+fastrpc_ioctl_invoke_fd: 24 bytes inv@0 fds@16
+fastrpc_ioctl_invoke_attrs: 32 bytes inv@0 fds@16 attrs@24
+fastrpc_ioctl_mmap: 32 bytes fd@0 flags@4 vaddrin@8 size@16 vaddrout@24
+fastrpc_ioctl_munmap: 16 bytes vaddrout@0 size@8
+fastrpc_ioctl_init: 40 bytes flags@0 file@8 filelen@16 filefd@20 mem@24 memlen@32 memfd@36
+fastrpc_ioctl_init_attrs: 48 bytes init@0 attrs@40 siglen@44
+fastrpc_ctrl_latency: 8 bytes enable@0 level@4
+fastrpc_ioctl_control: 12 bytes req@0 lp@4
+
+=== FASTRPC_SCALARS ===
+scalars(attr=0 method=0 in=1 out=1 oin=0 oout=0) = 00010100 len=2
+scalars(attr=0 method=3 in=2 out=1 oin=0 oout=0) = 03020100 len=3
+scalars(attr=5 method=17 in=4 out=2 oin=3 oout=1) = B1040231 len=10
+scalars(attr=7 method=31 in=255 out=255 oin=15 oout=15) = FFFFFFFF len=540
+
+=== kernel none ===
+fastrpc: no Qualcomm DSP device (/dev/fastrpc-cdsp, /dev/fastrpc-adsp, /dev/adsprpc-smd, /dev/adsprpc-smd-secure): No such file or directory (errno 2)
+
+=== kernel mainline-cdsp ===
+open: fd=4 abi=1 domain=3
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 4: unused=3 attribute_id=1 capability=0 reserved=0
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 4: unused=3 attribute_id=3 capability=0 reserved=0
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 4: unused=3 attribute_id=4 capability=0 reserved=0
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 4: unused=3 attribute_id=6 capability=0 reserved=0
+caps: arch=68 hvx128=4 vtcm=400000 unsigned_pd=1
+ioctl FASTRPC_IOCTL_ALLOC_DMA_BUFF (C0105201) on fd 4: fd=0 flags=0 size=1000
+mmap at 0, 4096 bytes
+ioctl FASTRPC_IOCTL_ALLOC_DMA_BUFF (C0105201) on fd 4: fd=0 flags=0 size=1000
+mmap at 0, 4096 bytes
+ioctl FASTRPC_IOCTL_ALLOC_DMA_BUFF (C0105201) on fd 4: fd=0 flags=0 size=1000
+mmap at 0, 4096 bytes
+ioctl FASTRPC_IOCTL_INIT_CREATE (C0185205) on fd 4: filelen=114 filefd=B attrs=8 siglen=0 file=7E0001000000
+unsigned-pd init: 1 (pd-ready=2)
+ioctl FASTRPC_IOCTL_MEM_MAP (C040520A) on fd 4: version=0 fd=C offset=0 flags=2 vaddrin=7E0002000000 length=1000 vaddrout=0 attrs=0 reserved=0
+mem-map in: 1 va=80000000
+ioctl FASTRPC_IOCTL_MEM_MAP (C040520A) on fd 4: version=0 fd=D offset=0 flags=2 vaddrin=7E0003000000 length=1000 vaddrout=0 attrs=0 reserved=0
+mem-map out: 1 va=80001000
+ioctl FASTRPC_IOCTL_INVOKE (C0105203) on fd 4: handle=100 sc=2010100 args=7F0000000080
+  args[0]: ptr=7E0002000000 length=100 fd=C attr=0
+  args[1]: ptr=7E0003000000 length=100 fd=D attr=0
+invoke: 1
+ioctl FASTRPC_IOCTL_FREE_DMA_BUFF (C0045202) on fd 4: val=B
+ioctl FASTRPC_IOCTL_MEM_UNMAP (C030520B) on fd 4: vesion=0 fd=C vaddr=80000000 length=1000 reserved=0
+ioctl FASTRPC_IOCTL_FREE_DMA_BUFF (C0045202) on fd 4: val=C
+ioctl FASTRPC_IOCTL_MEM_UNMAP (C030520B) on fd 4: vesion=0 fd=D vaddr=80001000 length=1000 reserved=0
+ioctl FASTRPC_IOCTL_FREE_DMA_BUFF (C0045202) on fd 4: val=D
+
+=== kernel mainline-adsp ===
+open: fd=5 abi=1 domain=0
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 5: unused=0 attribute_id=1 capability=0 reserved=0
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 5: unused=0 attribute_id=3 capability=0 reserved=0
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 5: unused=0 attribute_id=4 capability=0 reserved=0
+ioctl FASTRPC_IOCTL_GET_DSP_INFO (C01C520D) on fd 5: unused=0 attribute_id=6 capability=0 reserved=0
+caps: arch=68 hvx128=0 vtcm=0 unsigned_pd=0
+ioctl FASTRPC_IOCTL_INIT_ATTACH (00005204) on fd 5:
+attach: 1 (pd-ready=1)
+ioctl FASTRPC_IOCTL_ALLOC_DMA_BUFF (C0105201) on fd 5: fd=0 flags=0 size=1000
+mmap at 0, 4096 bytes
+ioctl FASTRPC_IOCTL_INVOKE (C0105203) on fd 5: handle=200 sc=1010000 args=7F0000000080
+  args[0]: ptr=7E0001000000 length=80 fd=B attr=0
+invoke: 1
+ioctl FASTRPC_IOCTL_FREE_DMA_BUFF (C0045202) on fd 5: val=B
+
+=== kernel adsprpc-cdsp ===
+open: fd=6 abi=2 domain=3
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 6: val=1
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 6: val=3
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 6: val=4
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 6: val=6
+caps: arch=68 hvx128=4 vtcm=400000 unsigned_pd=1
+ioctl ADSPRPC_IOCTL_CONTROL (C00C520C) on fd 6: req=1 lp=200000001
+latency qos: 1
+mmap at 0, 4096 bytes
+mmap at 0, 4096 bytes
+mmap at 0, 4096 bytes
+ioctl ADSPRPC_IOCTL_INIT_ATTRS (C030520A) on fd 6: init=1 attrs=8 siglen=0
+unsigned-pd init: 1 (pd-ready=2)
+ioctl ADSPRPC_IOCTL_MMAP (C0205202) on fd 6: fd=15 flags=0 vaddrin=7E0002000000 size=1000 vaddrout=0
+mmap in: 1 va=80000000
+ioctl ADSPRPC_IOCTL_INVOKE_ATTRS (C0205207) on fd 6: inv=401010000000300 fds=7F0000000280 attrs=7F00000002C0
+  pra[0]: pv=7E0002000000 len=200
+  pra[1]: pv=7E0003000000 len=200
+invoke: 1
+ioctl ADSPRPC_IOCTL_MUNMAP (C0105203) on fd 6: vaddrout=80000000 size=1000
+
+=== kernel adsprpc-adsp ===
+open: fd=7 abi=2 domain=0
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 7: val=1
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 7: val=3
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 7: val=4
+ioctl ADSPRPC_IOCTL_GETINFO (C0045208) on fd 7: val=6
+caps: arch=68 hvx128=0 vtcm=0 unsigned_pd=0
+ioctl ADSPRPC_IOCTL_INIT (C0285206) on fd 7: flags=0 file=0 filelen=0 filefd=0 mem=0 memlen=0 memfd=0
+attach: 1 (pd-ready=1)
+[exit 0]

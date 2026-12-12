@@ -1,0 +1,6 @@
+ELF32 size=288 text-off=128 text-size=20 words=5
+headers: e_machine=164 e_flags=0x73 sh[1]=.text sh[2]=.shstrtab
+text words: 78004261 7800C2E2 F3014200 F321C203 ED00C304
+exec round-trip: R0=42 R1=19 R2=23 R3=4 R4=168
+refusals: 3/3 checked
+[exit 0]

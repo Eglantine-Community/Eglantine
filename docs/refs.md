@@ -5048,6 +5048,17 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   PRM). The manual covers
   the user level only: not system mode (SSR, the TLB, interrupts) nor
   HVX's vector length.
+- **[LNXFASTRPC-UAPI]** Linux kernel, `include/uapi/misc/fastrpc.h` and
+  `drivers/misc/fastrpc.c` (GPL-2.0 WITH Linux-syscall-note). Mainline
+  FastRPC ioctl numbers (magic `'R'`), argument structs, map flags, and
+  process attribute flags (`src/isa/hexagon/kmd.lisp`, verified against
+  `<misc/fastrpc.h>` by `tests/isa/hexagon/kmdlayout.lisp`).
+- **[QCOM-ADSPRPC]** Qualcomm Android / CAF Linux kernel,
+  `drivers/char/adsprpc_shared.h` and `drivers/char/adsprpc.c`
+  (GPL-2.0-only). Downstream Android FastRPC ioctl numbers, LP64 structs
+  (`fastrpc_ioctl_invoke*`, `fastrpc_ioctl_init*`, `fastrpc_ioctl_mmap`,
+  `fastrpc_ioctl_control`), and `FASTRPC_SCALARS` bitfield layout
+  (`src/isa/hexagon/kmd.lisp`).
 
 ### Cadence Tensilica Xtensa (src/isa/xtensa)
 
