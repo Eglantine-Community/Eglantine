@@ -103,7 +103,7 @@
            (when (= fill 1) (loop for i from n below 32 do (agc-set-interp regs i i)))
            0))))
 (defhle "libSceAgc" "sceAgcCreateInterpolantMapping_0100" :ret :i32 :args ((regs :addr) (gs :addr) (ps :addr)) (agc-interp-mapping regs gs ps 0 1))
-;; AnyPS5 writes these two as NAME_nid_postfix: the export is NAME, its NID NAME's (tools/onidgen)
+;; AnyPS5 writes these two as NAME_nid_postfix: the export is NAME, its NID NAME's (tools/isagen/onidgen.lisp)
 (defhle "libSceAgc" "sceAgcCreateInterpolantMapping" :ret :i32 :args ((regs :addr) (gs :addr) (ps :addr)) (agc-interp-mapping regs gs ps 2 1))
 (defhle "libSceAgc" "sceAgcUpdateInterpolantMapping_10000" :ret :i32 :args ((regs :addr) (gs :addr) (ps :addr)) (agc-interp-mapping regs gs ps 1 0))
 (defhle "libSceAgc" "sceAgcUpdateInterpolantMapping" :ret :i32 :args ((regs :addr) (gs :addr) (ps :addr)) (agc-interp-mapping regs gs ps 2 0))

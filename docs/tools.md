@@ -43,6 +43,7 @@ licence allows it, and writes Lisp forms the ISA's own macros read
 | `tools/isagen` | each generator's input, as its `--set` settings give it (`tools/isagen/sources.cmake`); one Lisp file a generator, run by `ctil --eval`, with ECL as its oracle | the committed gen files the rows below name; the test `<name>_regen` requires them identical | [tools/isagen/README.md](../tools/isagen/README.md) |
 | `tools/t210gen` | the Tegra X1 TRM as `pdftotext -layout` gives it (not in git) | a block's reset values and writable bits from its register chapters: `src/dev/tegra/gen/xusb.lisp` (`xusb`: 22.16.7-22.16.15) | [src/dev/tegra/xusb.lisp](../src/dev/tegra/xusb.lisp) |
 | `tools/sdmgen` | the Intel SDM, Volume 2, as `pdftotext -layout` gives it, with the overrides of `sdm/` and `sdm32/` | `src/isa/x86/gen` (64-bit mode), `src/isa/x86/ia32/gen` (`--mode 32`); each row it does not read goes to `unread.lisp` with why | [src/isa/x86/README.md](../src/isa/x86/README.md), [norm.md](norm.md) |
+| `tools/isagen/t210gen.lisp` | the Tegra X1 TRM as `pdftotext -layout` gives it (not in git) | a block's reset values and writable bits from its register chapters: `src/dev/tegra/gen/xusb.lisp` (`xusb`: 22.16.7-22.16.15) | [src/dev/tegra/xusb.lisp](../src/dev/tegra/xusb.lisp) |
 | `tools/sailscaf` | the Sail of an ISA (ScarletNX's for A64 and the Switch's GPUs, sail-arm's for AArch32) and a decode file | the encodings (`gen/enc.lisp`) and the stubs a person writes the semantics from (`gen/stubs.lisp`, not loaded) of `src/isa/a64`, `a32`, `sm53` and `sm86` | [a64-from-sail.md](a64-from-sail.md), [a32-from-sail.md](a32-from-sail.md) |
 | `tools/isagen/rv64.lisp` | riscv-opcodes | `src/isa/rv64/gen` | [isa.md](isa.md), [src/isa/rv64/README.md](../src/isa/rv64/README.md) |
 | `tools/isagen/mips.lisp` | GNU binutils' `opcodes/mips-opc.c` | `src/isa/mips/gen/opcodes.lisp` | [src/isa/mips/README.md](../src/isa/mips/README.md) |
@@ -91,12 +92,12 @@ project").
 |---|---|---|---|
 | `tools/isagen/svcgen.lisp` | ScarletNX's `hos.svc` | the Switch's SVCs, `src/sys/horizon/gen/svc.lisp` | [src/sys/horizon/kernel/README.md](../src/sys/horizon/kernel/README.md) |
 | `tools/ipclist` | the Lisp files of src/sys/horizon (no Lisp run) | Horizon's IPC interfaces and commands as JSON, or their raw sizes (`--sizes`, the test `horizon_ipclist`) | [src/sys/horizon/ipc/README.md](../src/sys/horizon/ipc/README.md) |
-| `tools/vnidgen` | the `.hook` specifications of ScarletNX's Vita driver | the Vita's functions by NID, `src/sys/vita/gen/nid.lisp` | [src/sys/vita/README.md](../src/sys/vita/README.md) |
+| `tools/isagen/vnidgen.lisp` | the `.hook` specifications of ScarletNX's Vita driver | the Vita's functions by NID, `src/sys/vita/gen/nid.lisp` | [src/sys/vita/README.md](../src/sys/vita/README.md) |
 | `tools/isagen/psp.lisp` | pspsdk's `pspkerror.h`, for its facts | the PSP's kernel error codes, `src/sys/psp/gen/sce.lisp` | [refs.md](refs.md) |
-| `tools/xkgen` | nxdk's `xboxkrnl.exe.def` | the Xbox kernel's exports by ordinal, `src/sys/xbox/kernel/gen/exports.lisp` | [src/sys/xbox/README.md](../src/sys/xbox/README.md) |
-| `tools/agcdefs` | KytyPS5's `agcRegisterDefaults.inc` (its values, as data) and Mesa's `gfx103.json` (the registers' names by address) | libSceAgc's register-default tables, `src/sys/ps5/hle/agcregs.lisp` | [refs.md](refs.md) ([KYTYPS5], [MESAREGS]); its usage in `tools/agcdefs/agcdefs.py` |
-| `tools/onidgen` | AnyPS5's `core/libs/prx` headers and KytyPS5's `LIB_NAME`/`LIB_FUNC` tables (names, NIDs, library names only) | the Orbis libraries' functions by NID, `src/sys/orbis/gen/nids.lisp` (no build loads it: the universe the HLE is counted against) | [refs.md](refs.md) ([ANYPS5], [KYTYPS5]); `cmake/orbis.cmake` |
-| `tools/p3fngen` | RPCS3's module registrations and LV2 system call table (names and numbers only) | the PS3's PRX functions by module and LV2's named system calls, `src/sys/ps3/gen/funcs.lisp` (no build loads it: the universe the HLE is counted against) | [refs.md](refs.md) ([RPCS3]); `cmake/ps3.cmake` |
+| `tools/isagen/xkgen.lisp` | nxdk's `xboxkrnl.exe.def` | the Xbox kernel's exports by ordinal, `src/sys/xbox/kernel/gen/exports.lisp` | [src/sys/xbox/README.md](../src/sys/xbox/README.md) |
+| `tools/isagen/agcdefs.lisp` | KytyPS5's `agcRegisterDefaults.inc` (its values, as data) and Mesa's `gfx103.json` (the registers' names by address) | libSceAgc's register-default tables, `src/sys/ps5/hle/agcregs.lisp` | [refs.md](refs.md) ([KYTYPS5], [MESAREGS]); its usage in `tools/isagen/agcdefs.lisp` |
+| `tools/isagen/onidgen.lisp` | AnyPS5's `core/libs/prx` headers and KytyPS5's `LIB_NAME`/`LIB_FUNC` tables (names, NIDs, library names only) | the Orbis libraries' functions by NID, `src/sys/orbis/gen/nids.lisp` (no build loads it: the universe the HLE is counted against) | [refs.md](refs.md) ([ANYPS5], [KYTYPS5]); `cmake/orbis.cmake` |
+| `tools/isagen/p3fngen.lisp` | RPCS3's module registrations and LV2 system call table (names and numbers only) | the PS3's PRX functions by module and LV2's named system calls, `src/sys/ps3/gen/funcs.lisp` (no build loads it: the universe the HLE is counted against) | [refs.md](refs.md) ([RPCS3]); `cmake/ps3.cmake` |
 | `tools/winspec` | Wine's `.spec` files | Windows DLL export stubs, one Lisp file a DLL under `src/sys/win32/dll` | `cmake/win32.cmake`; `tools/winspec/winspec.py` |
 | `tools/xgdkgen` | Blackwall's console DLL export headers (one-time import, not pinned) | `src/sys/xsx/gen/exports.lisp` | [refs.md](refs.md); `tools/xgdkgen/xgdkgen.py` |
 | `tools/hidgen` | the input paths' C, built for FreeBSD/i386 (`i486ops/`) | the measured `:ops` of each path (`i486ops/ops.lisp`) | [hid.md](hid.md) |
@@ -118,7 +119,7 @@ project").
 | Tool | What it does | Document |
 |---|---|---|
 | `tools/plfont` | the stand-ins of Horizon's shared fonts as a C file of byte arrays, made at build time from the font files the configure step finds, which never go into git (`cmake/plfont.cmake`) | [run.md](run.md), "The Switch's shared fonts" |
-| `tools/ctrfont` | the 3DS's shared font stand-in as a file, from the pinned package the configure step fetches (`cmake/ctr.cmake`) | [design.md](design.md), "Dependencies"; [refs.md](refs.md) |
+| `tools/isagen/ctrfont.lisp` | the 3DS's shared font stand-in as a file, from the pinned package the configure step fetches (`cmake/ctr.cmake`) | [design.md](design.md), "Dependencies"; [refs.md](refs.md) |
 | `tools/isagen/opusgen.lisp` | the Opus decoder's tables, `src/lib/opus/gen`, read from the source of RFC 6716's Appendix A | [src/lib/opus/README.md](../src/lib/opus/README.md) |
 
 ## Around a run

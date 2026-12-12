@@ -1489,7 +1489,7 @@ they belong to.
   tools/isagen/svcgen.lisp reads (cmake/horizon.cmake: src/sys/horizon/gen/svc.lisp as
   committed is what it writes from commit
   `9ef32632dafe236dc06939e93b9ac1e3a4e366fd`, as is src/sys/vita/gen/nid.lisp
-  from that commit's `src/vita/hle/*.hook`, by tools/vnidgen), and `tools/svcgen/svcgen.c`, which
+  from that commit's `src/vita/hle/*.hook`, by tools/isagen/vnidgen.lisp), and `tools/svcgen/svcgen.c`, which
   xspe's tools/isagen/svcgen.lisp ports: both carry Eden's `tools/svc_generator.py`
   (its declarations and register allocation, GPL-3.0-or-later and
   GPL-2.0-or-later). `tools/sailscaf/parse.c` and
@@ -1736,7 +1736,7 @@ they belong to.
   `process.h` and `main.c` (the memory map, the module_start chain, the
   shipped modules' places), `src/vita/hle/*.c` (what each system function
   answers), and `src/vita/hle/*.hook`, which the build reads
-  (cmake/vita.cmake, tools/vnidgen, written for xspe): the NIDs, names and
+  (cmake/vita.cmake, tools/isagen/vnidgen.lisp, written for xspe): the NIDs, names and
   signatures of the system's functions. Copyright the ScarletNX
   contributors, GPL-3.0-or-later. Its Nintendo 3DS driver at the same
   commit `9ef32632dafe236dc06939e93b9ac1e3a4e366fd` (src/sys/ctr):
@@ -2131,7 +2131,7 @@ they belong to.
   `aapcs32/aapcs32.rst` of https://github.com/ARM-software/abi-aa (2024Q3):
   6.1.2 (the base standard's parameter passing), 6.5 (the VFP variant's
   co-processor registers, back-filling), the results' places, as
-  tools/vnidgen lays the HLE's arguments out.
+  tools/isagen/vnidgen.lisp lays the HLE's arguments out.
 - **[AAPCS64]** Arm. *Procedure Call Standard for the Arm 64-bit
   Architecture*, `aapcs64/aapcs64.rst` of https://github.com/ARM-software/abi-aa
   (2024Q3): 6.4 (the integer arguments in X0-X7, the result in X0), 6.1.1
@@ -3903,7 +3903,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   (SIL Open Font License 1.1) and GNU Unifont 10.0.05 (GPL-2.0-or-later with
   the font embedding exception). Pinned in cpmfile.json
   (`azahar-shared-font`, SHA-512) and fetched by cmake/ctr.cmake into the
-  package cache, never into git; tools/ctrfont writes its bytes for APT's
+  package cache, never into git; tools/isagen/ctrfont.lisp writes its bytes for APT's
   GetSharedFont (src/sys/ctr/service/font.lisp), as ScarletNX's
   cmake/ctr_system_archives.cmake serves it ([SCARLETNX]).
 - **[NOTOFONTS]** The Noto Project Authors. *Noto Sans*,
@@ -4271,7 +4271,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
 - **[NXDK]** nxdk, https://github.com/XboxDev/nxdk, commit `848bc0e9b4cfbc07905b95acd63d7a08f82f89dc`:
   lib/xboxkrnl/xboxkrnl.exe.def (CC0-1.0): the kernel's exports by ordinal, their names, calling
   conventions and argument bytes, and which are data (the generated src/sys/xbox/kernel/gen/exports.lisp,
-  tools/xkgen); lib/xboxkrnl/xboxkrnl.h (CC0-1.0): the kernel's structures (KTHREAD, ETHREAD,
+  tools/isagen/xkgen.lisp); lib/xboxkrnl/xboxkrnl.h (CC0-1.0): the kernel's structures (KTHREAD, ETHREAD,
   DISPATCHER_HEADER, the object types, OBJECT_ATTRIBUTES, IO_STATUS_BLOCK, KDPC, KTIMER, RTL_CRITICAL_SECTION,
   TIME_FIELDS, ANSI_STRING, MM_STATISTICS, XBOX_HARDWARE_INFO, XBOX_KRNL_VERSION), the kernel calls'
   prototypes (src/sys/xbox/kernel), the settings' indices (XC_*) and the AV packs, and the NTSTATUS values
@@ -6932,7 +6932,7 @@ code is never translated or copied. Cite the file and the commit.
   flags, __elf_phdr_match_addr and the internal segment information
   (`core/libs/prx/libkernel/Module`).
   At the same commit for the table of the Orbis libraries' functions
-  (src/sys/orbis/gen/nids.lisp, tools/onidgen): the names each library under
+  (src/sys/orbis/gen/nids.lisp, tools/isagen/onidgen.lisp): the names each library under
   `core/libs/prx/<library>` declares in its `include` headers, and the NIDs of
   its functions known by NID only (`*Unknown_<nid>_nid_no_patch`,
   `*Inventory_<nid>_nid_no_patch`); names and library names only.
@@ -6986,7 +6986,7 @@ code is never translated or copied. Cite the file and the commit.
   `781f3d4aa1e4d00c15fc67db21732521a4619a66480a704fbdbee9f97b0cdfff`), MIT:
   the gfx10.3 (RDNA 2) registers by address and name. Names the registers
   of libSceAgc's register-default tables (src/sys/ps5/hle/agcregs.lisp,
-  tools/agcdefs/agcdefs.py): context registers at #x28000, SH at #xB000,
+  tools/isagen/agcdefs.lisp): context registers at #x28000, SH at #xB000,
   UCONFIG at #x30000, four bytes each.
 - **[MESARSRC]** Mesa 26.3.1 (cpmfile `mesa`, the release tarball),
   `src/amd/registers/gfx10-rsrc.json` (SHA-256
@@ -7067,7 +7067,7 @@ code is never translated or copied. Cite the file and the commit.
   src/sys/ps5, src/isa/rdna): libSceAgc's register-default tables
   (`src/libs/agcRegisterDefaults.inc`, SHA-256
   `6b5c2103964ca1e65073c9e1ed687dacb6655404d096e9b919a194d57e0c06ba`, read
-  as data by tools/agcdefs/agcdefs.py; every value *unverified*), its
+  as data by tools/isagen/agcdefs.lisp; every value *unverified*), its
   structures, packets and results (`src/libs/agc.cpp`); the PS5's format of the dynamic section,
   the standard tags of the tables relative to the base and the
   `_1` module and library tags (`src/loader/elf.h`,
@@ -7152,7 +7152,7 @@ code is never translated or copied. Cite the file and the commit.
   libSceNpWebApi2's errors and calls (`src/libs/libNpWebApi2.cpp`);
   libSceRandom, libSceRemoteplay and sceNetHtons (`src/libs/libNet.cpp`).
   At the same commit for the table of the Orbis libraries' functions
-  (src/sys/orbis/gen/nids.lisp, tools/onidgen): the libraries (`LIB_NAME`) and
+  (src/sys/orbis/gen/nids.lisp, tools/isagen/onidgen.lisp): the libraries (`LIB_NAME`) and
   NIDs (`LIB_FUNC`) of `src/libs/*.cpp` that AnyPS5's headers do not give;
   names and NIDs only.
   For the Unity plugins' imports: sceNetNtohs, sceNetCtlGetNatInfo's layout, libSceNpManager's
@@ -7321,7 +7321,7 @@ code is never translated or copied. Cite the file and the commit.
     `sys_dbg_..._ppu_exception_handler`, answered `CELL_OK` with nothing
     done).
   At the same commit for the table of the PS3's functions
-  (src/sys/ps3/gen/funcs.lisp, tools/p3fngen): the PRX modules' names
+  (src/sys/ps3/gen/funcs.lisp, tools/isagen/p3fngen.lisp): the PRX modules' names
   (`DECLARE(ppu_module_manager::...)`) and the functions each registers
   (`REG_FUNC`, `REG_FNID`) in `rpcs3/Emu/Cell/Modules/*.cpp`, and the named
   entries of LV2's system call table (`g_ppu_syscall_table`,

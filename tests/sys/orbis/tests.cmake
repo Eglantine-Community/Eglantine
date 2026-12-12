@@ -1,13 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The Orbis area (src/sys/orbis, shared by ps4 and ps5), in any build:
-# - orbis_nid_regen: the committed table src/sys/orbis/gen/nids.lisp against a fresh run of tools/onidgen on
-#   the AnyPS5 and KytyPS5 trees XSPE_ANYPS5_DIR and XSPE_KYTY_DIR name (XSPE_REGEN, cmake/orbis.cmake)
-if(XSPE_REGEN AND XSPE_ONIDGEN)
-    add_test(NAME orbis_nid_regen
-        COMMAND ${CMAKE_COMMAND} "-DCMD=${XSPE_ONIDGEN};--out;@OUT@"
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/onidgen/nids.lisp -DREF=${XSPE_ORBIS_NIDS_LISP}
-            -P ${PROJECT_SOURCE_DIR}/tests/regenfile.cmake)
-endif()
+# - orbis_nid_regen: the committed table src/sys/orbis/gen/nids.lisp against a fresh run of its generator on
+#   the AnyPS5 and KytyPS5 trees XSPE_ANYPS5_DIR and XSPE_KYTY_DIR name (XSPE_REGEN, tools/isagen/sources.cmake)
 # - orbis_hookdecl: the syntax check of the HLE declarations (hookdecl.cmake): every file of the machine read and
 #   expanded by ctil with no kit, and the declarations that tools/ipclist collects all in ctil's table
 if(XSPE_MACHINE STREQUAL "ps4" OR XSPE_MACHINE STREQUAL "ps5")

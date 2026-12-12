@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The shared font APT gives (src/sys/ctr/service/font.lisp): no system title's, but the open stand-in Azahar carries
 # (docs/refs.md [AZAHARFONT]), a C header pinned in cpmfile.json (azahar-shared-font) and fetched at configure time
-# into the package cache. tools/ctrfont writes its bytes, a RomFS, to <build>/ctr/shared_font.romfs, and
+# into the package cache. tools/isagen/ctrfont.lisp, run by ctil, writes its bytes, a RomFS, to
+# <build>/ctr/shared_font.romfs, and
 # <build>/gen/ctrfont.lisp gives the kit the relative path ctr/shared_font.romfs, which the kit resolves
 # beside the binary, in ScarletNX's data folder or in the current folder. Without it (no network, no cache) the configure goes on with a
 # warning (xspe_cpm_file, cmake/cpmfile.cmake) and APT refuses the font by name.
@@ -15,13 +16,17 @@ if(XSPE_MACHINE STREQUAL "ctr")
     if(ctr_font_header)
         set(ctr_font_romfs "${PROJECT_BINARY_DIR}/ctr/shared_font.romfs")
         set(ctr_font_rel "ctr/shared_font.romfs")
-        add_executable(ctrfont ${PROJECT_SOURCE_DIR}/tools/ctrfont/ctrfont.c)
-        target_compile_definitions(ctrfont PRIVATE "CTR_FONT_HEADER=\"${ctr_font_header}\"")
+        set(ctr_font_gen ${PROJECT_SOURCE_DIR}/tools/isagen/core/package.lisp
+            ${PROJECT_SOURCE_DIR}/tools/isagen/core/text.lisp ${PROJECT_SOURCE_DIR}/tools/isagen/core/scan.lisp
+            ${PROJECT_SOURCE_DIR}/tools/isagen/ctrfont.lisp)
+        list(JOIN ctr_font_gen "|" ctr_font_in)
         add_custom_command(OUTPUT ${ctr_font_romfs}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${PROJECT_BINARY_DIR}/ctr
-            COMMAND ctrfont ${ctr_font_romfs}
-            DEPENDS ctrfont
-            COMMENT "ctrfont: the 3DS's shared font stand-in"
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${ctr_font_in}"
+                "-DSETS=in=${ctr_font_header}" -DOUT=${ctr_font_romfs}
+                -P ${PROJECT_SOURCE_DIR}/tools/isagen/buildgen.cmake
+            DEPENDS ctil ${ctr_font_gen} ${ctr_font_header} ${PROJECT_SOURCE_DIR}/tools/isagen/buildgen.cmake
+            COMMENT "tools/isagen: the 3DS's shared font stand-in (ctrfont.lisp)"
             VERBATIM)
         add_custom_target(ctr_shared_font ALL DEPENDS ${ctr_font_romfs})
     endif()

@@ -44,6 +44,13 @@ variable names a checkout (`XSPE_SCARLETNX_DIR`).
 | `mme2.lisp` | Mesa's description of the Turing macro unit to `src/isa/mme2/gen/enc.lisp` |
 | `adreno.lisp`, `mali.lisp`, `i915.lisp` | Mesa's freedreno, panfrost and Intel XML and tables to each ISA's `gen/` (`part`), each with its own XML reader |
 | `agx.lisp` | The Asahi Mesa fork's XML to `src/isa/agx/gen/` (`part`: isa, cmds) |
+| `vnidgen.lisp` | ScarletNX's Vita `.hook` specifications to `src/sys/vita/gen/nid.lisp`, each argument placed by AAPCS32 |
+| `xkgen.lisp` | nxdk's `xboxkrnl.exe.def` to `src/sys/xbox/kernel/gen/exports.lisp` |
+| `p3fngen.lisp` | RPCS3's module registrations and LV2 system call table (facts only) to `src/sys/ps3/gen/funcs.lisp` |
+| `onidgen.lisp` | AnyPS5's library headers and KytyPS5's `LIB_FUNC` tables (facts only) to `src/sys/orbis/gen/nids.lisp` |
+| `agcdefs.lisp` | KytyPS5's `agcRegisterDefaults.inc` and Mesa's `gfx103.json` to `src/sys/ps5/hle/agcregs.lisp` |
+| `t210gen.lisp` | The Tegra X1 TRM's register chapters (`XSPE_T210_TRM`, a PDF) to `src/dev/tegra/gen/xusb.lisp` |
+| `ctrfont.lisp` | Azahar's shared font header to the bytes of the 3DS's shared font RomFS, at build time (`cmake/ctr.cmake`) |
 
 ### The binutils generators
 

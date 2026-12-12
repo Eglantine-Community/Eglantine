@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; A Vita program imports each system function by its NID, a 32-bit number
-;;;; that names the function wherever it is imported from. tools/vnidgen
+;;;; that names the function wherever it is imported from. tools/isagen/vnidgen.lisp
 ;;;; writes <build>/gen/vitanid.lisp at build time from the .hook specs of the
 ;;;; ScarletNX tree XSPE_SCARLETNX_DIR names (cmake/vita.cmake: not pinned to a
 ;;;; commit, not committed) [SCARLETNX src/vita/hle/*.hook; their NIDs are
@@ -14,7 +14,7 @@
 ;;;;
 ;;;; a type being :u32 :i32 :u64 :i64 :f32 :f64 :addr, a place (:r N), (:rr
 ;;;; N), (:s N), (:d N) or (:stack OFFSET), as the procedure call standard
-;;;; puts the argument [AAPCS32] (tools/vnidgen/vnidgen.c lays them out). The
+;;;; puts the argument [AAPCS32] (tools/isagen/vnidgen.lisp lays them out). The
 ;;;; loader prints an unknown import's name from it (nidname.lisp); the HLE
 ;;;; declares its functions by name, their arguments read from their places
 ;;;; (hle/hle.lisp), so no handler names a register.

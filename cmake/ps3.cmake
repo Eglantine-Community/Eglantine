@@ -7,25 +7,11 @@
 # refuses the fonts it stands in for by name.
 # The PS3's functions, made from RPCS3's tree and committed (docs/design.md, "Tables of another project"); facts
 # only, names and numbers (docs/refs.md [RPCS3]): src/sys/ps3/gen/funcs.lisp, the PRX modules' functions and LV2's
-# named system calls (tools/p3fngen). No build loads it: it is the universe the HLE is counted against. Made again
-# only on request: with -DXSPE_REGEN=ON and -DXSPE_RPCS3_DIR=<an RPCS3 checkout>, in a build of any machine, the
-# target ps3_funcs_gen rewrites it and the test ps3_funcs_regen (tests/sys/ps3/tests.cmake) checks it.
+# named system calls (tools/isagen/p3fngen.lisp). No build loads it: it is the universe the HLE is counted
+# against. Made again only on request: with -DXSPE_REGEN=ON and -DXSPE_RPCS3_DIR=<an RPCS3 checkout>, in a build of any machine, the
+# target ps3_funcs_gen rewrites it and the test ps3_funcs_regen checks it (tools/isagen/sources.cmake).
 set(XSPE_RPCS3_DIR "" CACHE PATH "an RPCS3 checkout: with XSPE_REGEN, the input of src/sys/ps3/gen/funcs.lisp")
 set(XSPE_PS3_FUNCS_LISP ${PROJECT_SOURCE_DIR}/src/sys/ps3/gen/funcs.lisp)
-if(XSPE_REGEN AND XSPE_RPCS3_DIR)
-    find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    if(NOT EXISTS ${XSPE_RPCS3_DIR}/rpcs3/Emu/Cell/lv2/lv2.cpp)
-        message(FATAL_ERROR "XSPE_RPCS3_DIR=${XSPE_RPCS3_DIR}: no rpcs3/Emu/Cell/lv2/lv2.cpp")
-    endif()
-    set(XSPE_P3FNGEN ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/tools/p3fngen/p3fngen.py
-        --rpcs3 ${XSPE_RPCS3_DIR} CACHE INTERNAL "")
-    add_custom_target(ps3_funcs_gen
-        COMMAND ${XSPE_P3FNGEN} --out ${XSPE_PS3_FUNCS_LISP}
-        COMMENT "p3fngen: src/sys/ps3/gen/funcs.lisp from RPCS3's modules and system call table"
-        VERBATIM)
-else()
-    unset(XSPE_P3FNGEN CACHE)
-endif()
 if(XSPE_MACHINE STREQUAL "ps3")
     include(${CMAKE_CURRENT_LIST_DIR}/cpmfile.cmake)
     file(READ "${PROJECT_SOURCE_DIR}/cpmfile.json" ps3_cpm_json)

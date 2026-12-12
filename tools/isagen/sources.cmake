@@ -17,6 +17,9 @@ if(XSPE_OPUS_REF_DIR)
     endforeach()
 endif()
 
+set(XSPE_T210_TRM "" CACHE FILEPATH
+    "the Tegra X1 TRM, a PDF ([T210TRM]): with XSPE_REGEN, the input of src/dev/tegra/gen/xusb.lisp")
+
 # The generators that read another project's files: only with -DXSPE_REGEN=ON.
 if(NOT XSPE_REGEN)
     return()
@@ -279,4 +282,94 @@ if(XSPE_AGX_MESA_SRC)
         xspe_isagen(agx_${p} SOURCE agx.lisp OUT ${PROJECT_SOURCE_DIR}/src/isa/agx/gen/${p}.lisp TARGET agx-regen
             SETTINGS mesa=${XSPE_AGX_MESA_SRC} commit=${XSPE_AGX_MESA_COMMIT} part=${p})
     endforeach()
+endif()
+
+# Tables of another project (docs/design.md), each from a checkout that its cache variable names
+# (cmake/vita.cmake, xbox.cmake, ps3.cmake, orbis.cmake). ctil has no DIRECTORY: CMake lists a tree's files.
+# xspe_isagen_rev(DIR VAR): DIR's git commit, or "" when DIR is not a git checkout
+function(xspe_isagen_rev dir var)
+    execute_process(COMMAND git -C ${dir} rev-parse HEAD OUTPUT_VARIABLE rev
+        OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE rc ERROR_QUIET)
+    if(NOT rc EQUAL 0)
+        set(rev "")
+    endif()
+    set(${var} "${rev}" PARENT_SCOPE)
+endfunction()
+# xspe_isagen_need_rev(DIR VAR): DIR's git commit; a tree of no commit stops the configure (the header names it)
+function(xspe_isagen_need_rev dir var)
+    xspe_isagen_rev(${dir} rev)
+    if(NOT rev)
+        message(FATAL_ERROR "${dir}: not a git checkout, and the generated file names its commit")
+    endif()
+    set(${var} "${rev}" PARENT_SCOPE)
+endfunction()
+
+# The PS Vita's functions by NID: ScarletNX's src/vita/hle/*.hook
+if(XSPE_SCARLETNX_DIR)
+    file(GLOB xspe_vita_hooks ${XSPE_SCARLETNX_DIR}/src/vita/hle/*.hook)
+    if(NOT xspe_vita_hooks)
+        message(FATAL_ERROR "XSPE_SCARLETNX_DIR=${XSPE_SCARLETNX_DIR}: no src/vita/hle/*.hook")
+    endif()
+    list(SORT xspe_vita_hooks)
+    list(JOIN xspe_vita_hooks "," xspe_vita_hooks)
+    xspe_isagen(vita_nid SOURCE vnidgen.lisp OUT ${XSPE_VITA_NID_LISP} TARGET vita_nid_gen
+        SETTINGS hooks=${xspe_vita_hooks})
+endif()
+
+# xboxkrnl.exe's exports: nxdk's lib/xboxkrnl/xboxkrnl.exe.def
+if(XSPE_NXDK_DIR)
+    set(xspe_nxdk_def ${XSPE_NXDK_DIR}/lib/xboxkrnl/xboxkrnl.exe.def)
+    if(NOT EXISTS ${xspe_nxdk_def})
+        message(FATAL_ERROR "XSPE_NXDK_DIR=${XSPE_NXDK_DIR}: no lib/xboxkrnl/xboxkrnl.exe.def")
+    endif()
+    xspe_isagen_rev(${XSPE_NXDK_DIR} xspe_nxdk_rev)
+    if(xspe_nxdk_rev)
+        set(xspe_nxdk_rev "commit ${xspe_nxdk_rev}")
+    else()
+        set(xspe_nxdk_rev "an nxdk tree of no git commit")
+    endif()
+    xspe_isagen(xbox_krnl SOURCE xkgen.lisp OUT ${XSPE_XBOX_EXPORTS_LISP} TARGET xbox_krnl_gen
+        SETTINGS in=${xspe_nxdk_def} "from=${xspe_nxdk_rev}")
+endif()
+
+# The PS3's PRX functions and LV2's system calls: RPCS3's modules and lv2.cpp (facts only, [RPCS3])
+if(XSPE_RPCS3_DIR)
+    set(xspe_rpcs3_mods ${XSPE_RPCS3_DIR}/rpcs3/Emu/Cell/Modules)
+    if(NOT EXISTS ${XSPE_RPCS3_DIR}/rpcs3/Emu/Cell/lv2/lv2.cpp)
+        message(FATAL_ERROR "XSPE_RPCS3_DIR=${XSPE_RPCS3_DIR}: no rpcs3/Emu/Cell/lv2/lv2.cpp")
+    endif()
+    file(GLOB xspe_rpcs3_files RELATIVE ${xspe_rpcs3_mods} ${xspe_rpcs3_mods}/*.cpp)
+    list(SORT xspe_rpcs3_files)
+    list(JOIN xspe_rpcs3_files "," xspe_rpcs3_files)
+    xspe_isagen_need_rev(${XSPE_RPCS3_DIR} xspe_rpcs3_rev)
+    xspe_isagen(ps3_funcs SOURCE p3fngen.lisp OUT ${XSPE_PS3_FUNCS_LISP} TARGET ps3_funcs_gen
+        SETTINGS dir=${XSPE_RPCS3_DIR} version=${xspe_rpcs3_rev} modules=${xspe_rpcs3_files})
+endif()
+
+# The Orbis libraries' functions by NID: AnyPS5's core/libs/prx and KytyPS5's src/libs (facts only, [ANYPS5],
+# [KYTYPS5]); libSceAgc's register defaults: KytyPS5's agcRegisterDefaults.inc, with Mesa's gfx103.json
+if(XSPE_ANYPS5_DIR AND XSPE_KYTY_DIR)
+    if(NOT EXISTS ${XSPE_ANYPS5_DIR}/core/libs/prx OR NOT EXISTS ${XSPE_KYTY_DIR}/src/libs)
+        message(FATAL_ERROR "XSPE_ANYPS5_DIR=${XSPE_ANYPS5_DIR}, XSPE_KYTY_DIR=${XSPE_KYTY_DIR}: no core/libs/prx or src/libs")
+    endif()
+    file(GLOB_RECURSE xspe_anyps5_files RELATIVE ${XSPE_ANYPS5_DIR}/core/libs/prx ${XSPE_ANYPS5_DIR}/core/libs/prx/*)
+    file(GLOB_RECURSE xspe_kyty_files RELATIVE ${XSPE_KYTY_DIR}/src/libs ${XSPE_KYTY_DIR}/src/libs/*)
+    list(JOIN xspe_anyps5_files "," xspe_anyps5_files)
+    list(JOIN xspe_kyty_files "," xspe_kyty_files)
+    xspe_isagen_need_rev(${XSPE_ANYPS5_DIR} xspe_anyps5_rev)
+    xspe_isagen_need_rev(${XSPE_KYTY_DIR} xspe_kyty_rev)
+    xspe_isagen(orbis_nid SOURCE onidgen.lisp OUT ${XSPE_ORBIS_NIDS_LISP} TARGET orbis_nid_gen
+        SETTINGS anyps5=${XSPE_ANYPS5_DIR} anyps5-version=${xspe_anyps5_rev} anyps5-files=${xspe_anyps5_files}
+            kyty=${XSPE_KYTY_DIR} kyty-version=${xspe_kyty_rev} kyty-files=${xspe_kyty_files})
+endif()
+if(XSPE_KYTY_DIR AND XSPE_MESA_DIR)
+    xspe_isagen(ps5_agcregs SOURCE agcdefs.lisp OUT ${PROJECT_SOURCE_DIR}/src/sys/ps5/hle/agcregs.lisp
+        SETTINGS inc=${XSPE_KYTY_DIR}/src/libs/agcRegisterDefaults.inc
+            json=${XSPE_MESA_DIR}/src/amd/registers/gfx103.json)
+endif()
+
+# A Tegra X1 block's register resets and writable bits: the TRM's register chapters, as pdftotext -layout gives them
+if(XSPE_T210_TRM)
+    xspe_isagen(tegra_xusb SOURCE t210gen.lisp OUT ${PROJECT_SOURCE_DIR}/src/dev/tegra/gen/xusb.lisp
+        SETTINGS block=xusb PDFTEXT trm=${XSPE_T210_TRM})
 endif()

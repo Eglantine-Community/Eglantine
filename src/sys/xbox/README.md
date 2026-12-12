@@ -52,7 +52,7 @@ checked against a source are marked *(unverified)* where they are used.
 ## The kernel (`kernel/`)
 
 - `gen/exports.lisp`: every export by ordinal, its calling convention and argument bytes, made
-  by `tools/xkgen` from nxdk's `xboxkrnl.exe.def` (`cmake/xbox.cmake`; `-DXSPE_REGEN=ON
+  by `tools/isagen/xkgen.lisp` from nxdk's `xboxkrnl.exe.def` (`cmake/xbox.cmake`; `-DXSPE_REGEN=ON
   -DXSPE_NXDK_DIR=...` makes it again, test `xbox_krnl_regen`).
 - `abi.lisp`: `defkernel`, the arguments by convention (stdcall, fastcall, cdecl), the return,
   the NTSTATUS values, the refusal by name.

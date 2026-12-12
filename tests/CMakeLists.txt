@@ -708,6 +708,12 @@ add_test(NAME cmake_cpm_semicolon
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/cpmsemi
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cpmsemi.cmake)
 set_tests_properties(cmake_cpm_semicolon PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
+# the 3DS's shared font stand-in as tools/isagen/ctrfont.lisp writes it at build time (cmake/ctr.cmake): a header's
+# bytes, a NUL and 0xff among them, and a wrong count refused
+add_test(NAME cmake_ctr_fontgen
+    COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/ctrfgen
+        -DCTIL=$<TARGET_FILE:ctil> -P ${CMAKE_CURRENT_SOURCE_DIR}/ctrfgen.cmake)
+set_tests_properties(cmake_ctr_fontgen PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 # Horizon's shared font stand-ins (cmake/plfont.cmake) without network or with an empty XSPE_PL_FONT_DIR
 add_test(NAME cmake_pl_font
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/plfont

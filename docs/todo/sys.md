@@ -447,7 +447,7 @@ modelled T210) stopped, branch `nxlle`, 2026-12-09.
 ### usb (first blocker)
 
 - Done: XUSB padctl/IPFS/PCI config/xHCI/device windows from the TRM
-  (tools/t210gen -> src/dev/tegra/gen/xusb.lisp, src/dev/tegra/xusb.lisp):
+  (tools/isagen/t210gen.lisp -> src/dev/tegra/gen/xusb.lisp, src/dev/tegra/xusb.lisp):
   the device's PCI ID read, the UPHY PLL polls and EP_RELOAD now pass. usb's
   host side (7009_0000h) is never touched in these runs; the host Falcon's
   start is HLE (USBSTS.CNR) and its mailbox is not answered.

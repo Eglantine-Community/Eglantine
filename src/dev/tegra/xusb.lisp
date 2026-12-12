@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; [T210TRM] 22 (the USB complex) and its register chapters 22.16.7-22.16.15, whose reset values and writable
-;;;; bits are generated (gen/xusb.lisp, tools/t210gen): a register reads its reset value until written, and a write
+;;;; bits are generated (gen/xusb.lisp, tools/isagen/t210gen.lisp): a register reads its reset value until written, and a write
 ;;;; changes only its writable bits; a register the TRM's tables leave out holds what is written. The windows, each
 ;;;; a block of the table:
 ;;;;

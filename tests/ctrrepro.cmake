@@ -9,15 +9,15 @@ if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
 file(REMOVE_RECURSE ${BIN})
-file(MAKE_DIRECTORY ${BIN}/src/tools/ctrfont)
-file(COPY_FILE ${SRC}/tools/ctrfont/ctrfont.c ${BIN}/src/tools/ctrfont/ctrfont.c)
+# the ctil that cmake/ctr.cmake runs tools/isagen/ctrfont.lisp with: this test's, as the target ctil
+list(GET CTIL 0 ctil_exe)
 file(WRITE ${BIN}/src/shared_font.app.romfs.h
     "unsigned char SHARED_FONT_DATA[] = {0};\nunsigned int SHARED_FONT_DATA_len = 1;\n")
 file(SHA512 ${BIN}/src/shared_font.app.romfs.h font_hash)
 file(WRITE ${BIN}/src/cpmfile.json
     "{\n  \"azahar-shared-font\": {\"hash\": \"${font_hash}\", \"package\": \"AzaharSharedFont\", \"url\": \"file://${BIN}/src/shared_font.app.romfs.h\", \"version\": \"v1\"}\n}\n")
 file(WRITE ${BIN}/src/CMakeLists.txt
-    "cmake_minimum_required(VERSION 3.28)\nproject(ctrrepro LANGUAGES C)\nset(XSPE_MACHINE ctr)\nset(XSPE_GEN_DIR \${CMAKE_BINARY_DIR}/gen)\nfile(MAKE_DIRECTORY \${XSPE_GEN_DIR})\ninclude(${SRC}/cmake/ctr.cmake)\n")
+    "cmake_minimum_required(VERSION 3.28)\nproject(ctrrepro LANGUAGES C)\nadd_executable(ctil IMPORTED)\nset_target_properties(ctil PROPERTIES IMPORTED_LOCATION ${ctil_exe})\nset(XSPE_MACHINE ctr)\nset(XSPE_GEN_DIR \${CMAKE_BINARY_DIR}/gen)\nfile(MAKE_DIRECTORY \${XSPE_GEN_DIR})\ninclude(${SRC}/cmake/ctr.cmake)\n")
 file(WRITE ${BIN}/pkg.lisp "(defpackage :sys.ctr.hle (:use :cl :core :lib))\n")
 file(WRITE ${BIN}/entry.lisp "(in-package :sys.ctr.hle)\n(define-entry main \"main\" () (shared-font-path 0) 0)\n")
 

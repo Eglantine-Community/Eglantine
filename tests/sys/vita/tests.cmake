@@ -35,17 +35,11 @@
 #   folder, ux0:app/<title ID>, its update beside it), run for a few million instructions: the loader's counts and
 #   image hash as tests/sys/vita/game.txt has them for LittleBigPlanet (PCSA00017 with its update 1.22).
 #   Registered when XSPE_TEST_VITA_GAME is given.
-# The committed NID table (src/sys/vita/gen/nid.lisp) against a fresh run of tools/vnidgen on the ScarletNX tree
-# XSPE_SCARLETNX_DIR names (XSPE_REGEN, cmake/vita.cmake); in any build
-if(XSPE_REGEN AND TARGET vnidgen)
-    add_test(NAME vita_nid_regen
-        COMMAND ${CMAKE_COMMAND} "-DCMD=$<TARGET_FILE:vnidgen>;--out;@OUT@;${XSPE_VNIDGEN_ARGS}"
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vnidgen/nid.lisp -DREF=${XSPE_VITA_NID_LISP}
-            -P ${PROJECT_SOURCE_DIR}/tests/regenfile.cmake)
-endif()
+# The committed NID table (src/sys/vita/gen/nid.lisp) against a fresh run of its generator on the ScarletNX tree
+# XSPE_SCARLETNX_DIR names: vita_nid_regen (XSPE_REGEN, tools/isagen/sources.cmake); in any build
 # vita_hookdecl: the syntax check of the HLE declarations (tests/sys/orbis/hookdecl.cmake): every file of the
 # machine read and expanded by ctil with no kit, and the declarations that tools/ipclist collects all in ctil's table;
-# and core's AAPCS32 layout gives each function of the NID table the places tools/vnidgen gave (hooklay.lisp)
+# and core's AAPCS32 layout gives each function of the NID table the places tools/isagen/vnidgen.lisp gave (hooklay.lisp)
 if(XSPE_MACHINE STREQUAL "vita")
     find_program(XSPE_PYTHON3 python3)
     # the machine's files without the recompiler's, whose plans are searched as they load
