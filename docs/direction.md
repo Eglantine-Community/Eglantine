@@ -5,8 +5,10 @@
 
 * [The goal](#the-goal)
 * [What the solver covers](#what-the-solver-covers)
+* [Examples of the aim](#examples-of-the-aim)
 * [Contextual semantic optimisations](#contextual-semantic-optimisations)
 * [Principles](#principles)
+* [Layers the user sees](#layers-the-user-sees)
 * [Accuracy: hle, mle and lle](#accuracy-hle-mle-and-lle)
 * [Costs paid at build time](#costs-paid-at-build-time)
 * [Searches that resume](#searches-that-resume)
@@ -40,6 +42,20 @@ Each line says what is in the tree today; the rest is direction.
 | NPUs, TPUs, DMA engines, crypto engines, DSPs | the TPU v1 described as an ISA (`src/isa/tpu`); the pass planner's open capability tags for these domains (`src/core/passplan.lisp`) | each one a host the solver places work on, when it pays |
 | Fixed-function units as arithmetic units | none | a raw video or texture unit used for arithmetic: a bilinear filter unit computes weighted sums, chosen when the transfer cost is low enough and the solver proves the result and the gain |
 | Batching and SIMD | none in general | the solver splits work into batches and makes it SIMD by itself, with no tiling written into a description. The model case is the PS3's PPU and SPUs: x86-64 vector code on a PS3 almost at native speed. Not done |
+
+## Examples of the aim
+
+Direction, not support: these pairings show how wide "any to any" is
+meant. None of them runs today, and the table above says what does.
+
+* **Any ISA on any ISA**: Malbolge -> 6502, x86 -> UNIVAC 1100,
+  PowerPC -> CDC 6600-series, SPARC64 -> CRAY-1, x86 -> CUDA,
+  CUDA -> x86.
+* **Any system on any system**: Atari 2600 -> Commodore 64, NEO-GEO ->
+  PS2, Zeebo -> Atari 7800, PS1 -> Mac Quadra 800. A hand-written
+  emulator has shown that last pairing at 30 frames a second with
+  UltraHLE-like techniques; xspe gets part of such techniques today
+  through its superoptimisation ([meta.md](meta.md)), not all of them.
 
 ## Contextual semantic optimisations
 
@@ -80,6 +96,14 @@ path by hand.
   one target.
 * **The build never looks at a game** ([meta.md](meta.md), "A general
   recompiler"). Rules come from the descriptions alone.
+
+## Layers the user sees
+
+| Layer | In the tree | Direction |
+|---|---|---|
+| Preconfigured machines: the user picks "PS3" and does not wire the PPU, the six SPUs and the RSX by hand | each machine of `src/sys` with its processors, chosen with `XSPE_MACHINE` or in the kit builder ([machines.md](machines.md), `tools/gui`) | every machine preconfigured so |
+| An OS-specific contextual acceleration layer | the shared hooks (`src/core/hook.lisp`, [design.md](design.md), "Hooking is shared") and the HLE areas, such as the PS1 BIOS HLE (`src/sys/ps1/bios`) | the solver uses each such layer as context |
+| A known ABI beforehand (commercial games on most consoles share one ABI) | each platform names its ABI for its hooks (`hook-layout`); the platform's rules given to the solver as facts ([relaxations.md](relaxations.md)) | the ABI as context for every strategy, not only for hooks |
 
 ## Accuracy: hle, mle and lle
 
