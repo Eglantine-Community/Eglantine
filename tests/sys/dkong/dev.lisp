@@ -1,0 +1,45 @@
+;;;; dev.lisp - TKG4 arcade board unit tests: tilemap, sprites, i8255A, 8035 sound MCU & DAC.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(in-package :sys.dkong)
+
+(defparameter *fails* 0)
+
+(defun chk (name got want)
+  (when (/= got want)
+    (setq *fails* (+ *fails* 1))
+    (format t "FAIL ~A: got ~8,'0X want ~8,'0X~%" name got want)))
+
+(defun run-tests ()
+  (dk-pal-init)
+  (dk-power-on 1)
+  ;; Solid tile #1 in tile CHR (plane0=FF, plane1=00 -> color 1)
+  (dotimes (y 8)
+    (mem-write 8 (+ +tile-chr+ 16 y) #xFF)
+    (mem-write 8 (+ +tile-chr+ 16 8 y) #x00))
+  ;; Solid sprite #1 in sprite CHR (plane0=FF, plane1=FF -> color 3)
+  (dotimes (i 64) (mem-write 8 (+ +spr-chr+ 64 i) #xFF))
+  ;; Place tile #1 at VRAM (row 0, col 2 -> screen x=0, y=0)
+  (isa.z80::z80-bus-write8 #x7402 1)
+  ;; Place sprite #1 at (x=32, y=16), palette 2
+  (isa.z80::z80-bus-write8 #x7000 16)
+  (isa.z80::z80-bus-write8 #x7001 1)
+  (isa.z80::z80-bus-write8 #x7002 2)
+  (isa.z80::z80-bus-write8 #x7003 32)
+  (dk-video-render)
+  (chk "tile-px" (if (/= (dk-pixel 0 0) 0) 1 0) 1)
+  (chk "spr-px"  (if (/= (dk-pixel 36 20) 0) 1 0) 1)
+  (chk "bg-px"   (dk-pixel 200 200) 0)
+  ;; Sound latch & 8035 MCU execution: 8035 reads BUS (sound latch) -> OUTL P1,A (DAC)
+  (let ((prog (isa.mcs48:mcs48-assemble '((ins a bus) (outl p1 a) (jmp 0)) 0)))
+    (let ((i 0))
+      (dolist (b prog) (mem-write 8 (+ +srom+ i) b) (setq i (+ i 1)))
+      (setq *srom-size* i)))
+  (dk-sound-power-on)
+  (isa.z80::z80-bus-write8 #x7C00 #xE0)
+  (dk-sound-advance 256)
+  (chk "mcu-ran" (if (> *mcu-insns* 0) 1 0) 1)
+  (chk "dac-val" *dac-out* #xE0)
+  (format t "dkong_dev: ~D failures~%" *fails*))
+
+(run-tests)

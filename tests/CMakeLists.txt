@@ -711,6 +711,8 @@ foreach(area
         dev/m6522
         dev/m6821
         dev/pokey
+        dev/ym2610
+        dev/tiasound
         dev/ohci
         dev/ehci
         dev/xhci
@@ -759,6 +761,10 @@ foreach(area
         sys/vectrex
         sys/atari800
         sys/coco
+        sys/dkong
+        sys/odyssey2
+        sys/taitof2
+        sys/galaxian
         sys/dc
         sys/saturn
         sys/threedo

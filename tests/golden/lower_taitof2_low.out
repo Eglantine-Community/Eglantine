@@ -1,0 +1,5 @@
+rom rc 0
+frame 1 hash 253D452224298325 size 320x224
+frame 2 hash 253D452224298325 size 320x224
+frames 2, sentinel F200, irqs 2, z80 1, audio-nz 1
+pixels tile FF0000 spr 00FF00 bg 000000

@@ -1,0 +1,5 @@
+rom rc 0
+frame 1 hash C8F952E8D93016CF size 224x256
+frame 2 hash 9EB0D8F3F352A2CF size 224x256
+frames 2, sentinel 47, nmis 2, stars 2, audio-nz 1
+pixels tile FF0000 spr 00FF00
