@@ -4,6 +4,7 @@
 ## Index
 
 * [The goal](#the-goal)
+* [What the solver covers](#what-the-solver-covers)
 * [Contextual semantic optimisations](#contextual-semantic-optimisations)
 * [Principles](#principles)
 * [Accuracy: hle, mle and lle](#accuracy-hle-mle-and-lle)
@@ -18,20 +19,33 @@ tree and what is direction: an item marked direction is not done.
 
 ## The goal
 
-One unified, universal recompiler. Every guest/host pair is filled
-automatically from the descriptions: any ISA as a guest on any ISA as a
-host (an A64 guest on an x86-64 host as well as the PowerPC on x86-64),
-any GPU command set on any GPU host. No pair has a recompiler of its own.
+One unified, universal recompiler. Its targets are not CPU/GPU pairs: they
+are any compute or behaviour resource a system has, as a guest and as a
+host. Every guest/host pairing is filled automatically from the
+descriptions, with no recompiler of its own for any pair.
 
-In the tree: the descriptions, the generic matcher and search
-([isel.md](isel.md), [meta.md](meta.md)), and the pairs that
-[rec.md](rec.md) lists. Direction: every pair, with no hand-written pair
-code.
+## What the solver covers
+
+The solver places and translates work, and it also solves for behaviour.
+Each line says what is in the tree today; the rest is direction.
+
+| Resource or behaviour | In the tree | Direction |
+|---|---|---|
+| CPU instruction sets | the generic matcher and search ([isel.md](isel.md), [meta.md](meta.md)); the pairs [rec.md](rec.md) lists | every ISA on every ISA (an A64 guest on x86-64, as the PowerPC is today) |
+| GPU command sets and shaders | the RSX, the GS and others on Vulkan and raw GPU hosts ([gfx.md](gfx.md), [shade.md](shade.md)) | every GPU on every GPU host |
+| Host calls, waits and dispatching | host APIs as command ISAs; the solver orders the calls and chooses for each wait a block, a helper thread, a fiber or interleaved polls ([hostisa.md](hostisa.md)) | the same for every host API |
+| Thread models | guest threads on one machinery, `src/sched` | the solver chooses the model for each build: native threads, fibers, semi-threads, cooperative scheduling and others |
+| Syscalls and `defhost` | host interfaces declared with `defhost` and implemented by resolutes ([ctil.md](ctil.md)) | a resolute that is mostly host calls becomes a command ISA the solver plans |
+| ABIs, thunks and hooks | ABI-aware argument places for hooks (`hook-layout`, [design.md](design.md), "Hooking is shared"); the solver follows an import thunk's GOT load ([relaxations.md](relaxations.md)) | dethunking and ABI-aware contexts as solver strategies for every pair |
+| NPUs, TPUs, DMA engines, crypto engines, DSPs | the TPU v1 described as an ISA (`src/isa/tpu`); the pass planner's open capability tags for these domains (`src/core/passplan.lisp`) | each one a host the solver places work on, when it pays |
+| Fixed-function units as arithmetic units | none | a raw video or texture unit used for arithmetic: a bilinear filter unit computes weighted sums, chosen when the transfer cost is low enough and the solver proves the result and the gain |
+| Batching and SIMD | none in general | the solver splits work into batches and makes it SIMD by itself, with no tiling written into a description. The model case is the PS3's PPU and SPUs: x86-64 vector code on a PS3 almost at native speed. Not done |
 
 ## Contextual semantic optimisations
 
 This is the solver's strategy. The solver is given two things about each
-object (a buffer, a register, a guest region, a host call):
+object (a buffer, a register, a guest region, a host call, a thread, a
+wait, a unit of an accelerator):
 
 * its **context**: what it is used for (who writes it, who reads it, how
   often, from which memory);
@@ -39,8 +53,8 @@ object (a buffer, a register, a guest region, a host call):
   the order it must see them in, what may be skipped).
 
 From these, the solver derives its strategies. A strategy is derived once,
-in the shared core, and every backend gets it: the backends of today and
-the many more to come.
+in the shared core, and every backend gets it, whatever resource it is: the
+backends of today and the many more to come.
 
 The buffer plan (`src/core/bufplan.lisp`) is one small example in the
 tree. A backend declares its memories, its rates and its buffers' facts;
@@ -55,7 +69,8 @@ path by hand.
   recompilers and the manual tilers and lifters of `src/isel/` become the
   generalised solver's work, one at a time, each step proved to give the
   same result (`docs/todo/isel.md`, "Recompiler strategies").
-* **The core stays general.** The core names no vendor and no GPU family.
+* **The core stays general.** The core names no vendor, no GPU family and
+  no kind of accelerator.
   A vendor's quirks are a backend's weights and facts: numbers, not code
   paths. An example: the native screen format is preferred (UBWC on
   Adreno) because the backend prices it lower, not because a branch names
@@ -99,8 +114,9 @@ hour of search a user gets back.
 
 ## For contributors
 
-* Do not write a path for one backend, one pair or one vendor. Write the
-  context and the semantics, and let the solver choose.
+* Do not write a path for one backend, one pair, one vendor or one
+  accelerator. Write the context and the semantics, and let the solver
+  choose.
 * A vendor's quirk is a fact or a weight of its backend.
 * A hand-written tiler, lifter or emitter that a pull request touches is a
   candidate to fold into the solver; say so in the pull request.
