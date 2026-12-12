@@ -30,22 +30,25 @@ program by the nesting of its brackets (`exec.lisp`). A program whose brackets d
 | `bf8z`  | 8 bits  | 30000 | 0            | [ESO-BF], "Many implementations return 0" |
 | `bf8m`  | 8 bits  | 30000 | -1 (255)     | [ESO-BF]; Müller's interpreter used C's EOF |
 | `bf32`  | 32 bits | 30000 | 0            | [ESO-BF], "8bit or 32bit cells with 30000 cells"; the EOF rule is *our choice* |
+| `bfi93` | 8 bits  | 101   | -1 (255)     | Müller's interpreter, [BF2]'s bfi.c: the pointer from 0 to 100; the program ends at a byte 0 or of 128 and up |
 
-All four are in the default list. Which one a machine runs first is a question for the maintainer.
+All five are in the default list, `mul93` first (the maintainer chose that, answer (d)). Each model has
+the property `:load-end` too: `:all`, or `:nul-or-high` for `bfi93` (`model.lisp`).
+
+[ESO-BF] says that Müller's interpreter allowed 100 cells. Its source checks `p>100`, so cell 100 is
+usable too: `bfi93` has 101 cells, as the source does. The interpreter's `#` (a debug print with a
+second argument) is a comment here, and its run-time "UNBALANCED BRACKETS" is the loader's refusal.
 
 ## Choices (where the sources leave the result open)
 
 - A move of the pointer left of cell 0 or right of the last cell: `+exc-address+` with the cell
-  index. [ESO-BF]: "Negative memory addresses should NOT be assumed to exist". *Our choice.*
+  index. [ESO-BF]: "Negative memory addresses should NOT be assumed to exist". The maintainer chose
+  this (answer (a)); `bfi93`'s source stops there too ("RANGE ERROR").
 - `.` of a cell wider than 8 bits: its low 8 bits. *Our choice.*
 - `]`: to the command after the matching `[`, not to the `[` itself. The two give the same state; ours
   is one step less.
 - A program of unbalanced brackets: refused by the loader. *Our choice.*
 - The program: at most 1 MiB (`+bf-code-max+`). *Our choice.*
-
-Müller's interpreter allowed 100 of 5000 cells of signed 8 bits ([ESO-BF]). It is not a model: with
-wrapping cells, signed and unsigned are the same, and the 100 cells are a limit of the interpreter.
-It can be one later (`:cells 100`).
 
 ## Memory
 
@@ -65,7 +68,8 @@ little-endian).
 ## Tests (tests/isa/bf)
 
 - `bf_sem`: on each model, each command on sample states (the wrap at the width, the pointer at both
-  ends, a comment, a loop skipped and a loop run, the end of the input), [ESO-BF]'s Hello World, its
+  ends, a comment, a loop skipped and a loop run, the end of the input, a program cut by a byte 0 or
+  200), [ESO-BF]'s Hello World, its
   program that prints the cell width ("8 bit cells", "32 bit cells") and its cat for the model's end of
   input; the bracket table against a scan by the definition of a match; five unbalanced programs.
 - `bf_prog`, `lower_bf`: the Hello World and our program for the end of input, on each model,

@@ -20,6 +20,11 @@
 ;;;;           changed), :zero (0) or :minus-one (-1, all ones at the cell's
 ;;;;           width) ([ESO-BF] "EOF": "Many implementations return 0, some
 ;;;;           return -1, and ... the memory cell should be left as-is").
+;;;;   :load-end  the bytes at which the loader ends the program: :all (it
+;;;;           takes every byte), or :nul-or-high (a 0 byte or a byte of
+;;;;           128 and up ends it, and the rest is not read: [BF2]'s bfi.c
+;;;;           reads with "while( (b=getc(z))>0 )" into a char b, and its
+;;;;           char is signed, so a byte of 128 and up is negative)
 ;;;;
 ;;;; Each model is its own ISA on the one state BF, as SUBLEQ's models are.
 
@@ -50,12 +55,13 @@
 
 ;; (define-bf-model name :cell w :cells n :eof :keep|:zero|:minus-one :doc "..."): the model and its ISA,
 ;; whose word is the byte at the pc (sem.lisp)
-(defmacro define-bf-model (name &rest props &key cell cells eof doc)
+(defmacro define-bf-model (name &rest props &key cell cells eof load-end doc)
   (declare (ignore doc))
   (unless (member cell '(8 16 32)) (error "bf model ~S: :cell ~S is not 8, 16 or 32" name cell))
   (unless (and (integerp cells) (<= 1 cells (floor #x10000000 (floor cell 8))))
     (error "bf model ~S: :cells ~S does not fit the tape's 256 MiB" name cells))
   (unless (member eof '(:keep :zero :minus-one)) (error "bf model ~S: :eof ~S" name eof))
+  (unless (member load-end '(:all :nul-or-high)) (error "bf model ~S: :load-end ~S" name load-end))
   `(progn
      (defmodel ,name :family bf ,@props)
      (defisa ,name :width 8 :endian :little :state bf

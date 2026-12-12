@@ -8,5 +8,5 @@
 
 (in-package :isa.bf)
 
-(define-bf-model bf32 :cell 32 :cells 30000 :eof :zero
+(define-bf-model bf32 :cell 32 :cells 30000 :eof :zero :load-end :all
   :doc "30000 cells of 32 bits, 0 at the end of the input")

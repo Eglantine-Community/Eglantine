@@ -4,7 +4,10 @@
 ;;;; Per model M (DEFINE-BF-CPU), each with M's ISA in scope:
 ;;;;
 ;;;;   (M-load-begin cpu)        an empty program
-;;;;   (M-load-byte cpu b)       the next byte of the program -> +load-ok+ or +load-long+
+;;;;   (M-load-byte cpu b)       the next byte of the program -> +load-ok+ or +load-long+;
+;;;;                             on a model whose :load-end is :nul-or-high, a byte 0 or
+;;;;                             of 128 and up ends the program, and the later bytes are
+;;;;                             not taken
 ;;;;   (M-load-end cpu)          the bracket table, the tape cleared, pc = ptr = 0
 ;;;;                             -> +load-ok+ or +load-unbalanced+
 ;;;;   (M-execute cpu byte)      the command (sem.lisp), decoded; any other byte is a comment
@@ -64,16 +67,20 @@
          (with-isa (,isa) (the (unsigned-byte 32) (cell-at n))))
        (defun ,lbegin (cpu)
          (declare (type bf cpu))
-         (setf (bf-len cpu) 0)
+         (setf (bf-len cpu) 0 (bf-stop cpu) 0)
          nil)
        (defun ,lbyte (cpu b)
          (declare (type bf cpu) (type (unsigned-byte 8) b))
          (with-isa (,isa)
-           (if (>= (bf-len cpu) +bf-code-max+)
-               +load-long+
-               (progn (set-mem 8 (+ +bf-code+ (bf-len cpu)) b)
-                      (setf (bf-len cpu) (+ (bf-len cpu) 1))
-                      +load-ok+))))
+           (cond
+             ((= (bf-stop cpu) 1) +load-ok+)
+             ((and ,(eq (bf-model-value m :load-end) :nul-or-high) (or (= b 0) (>= b 128)))
+              (setf (bf-stop cpu) 1)
+              +load-ok+)
+             ((>= (bf-len cpu) +bf-code-max+) +load-long+)
+             (t (set-mem 8 (+ +bf-code+ (bf-len cpu)) b)
+                (setf (bf-len cpu) (+ (bf-len cpu) 1))
+                +load-ok+))))
        (defun ,lend (cpu)
          (declare (type bf cpu))
          (with-isa (,isa)

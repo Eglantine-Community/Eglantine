@@ -27,7 +27,8 @@
   (ptr 0 :type (unsigned-byte 32))      ; the data pointer: a cell's index
   (len 0 :type (unsigned-byte 32))      ; the program's length in bytes
   (exc 0 :type (unsigned-byte 8))       ; a pending exception, polled by the run loop
-  (bad 0 :type (unsigned-byte 32)))     ; the cell index of an address error
+  (bad 0 :type (unsigned-byte 32))      ; the cell index of an address error
+  (stop 0 :type (unsigned-byte 8)))     ; the loader: 1 once a byte ended the program (:load-end)
 
 ;;; pending exceptions (bf-exc)
 (defconstant +exc-none+ 0)

@@ -11,6 +11,9 @@ bf8m: Hello World!
 bf32: Hello World!
 
   ran 906 ended
+bfi93: Hello World!
+
+  ran 906 ended
 rule
 mul93: 1
   ran 51 ended
@@ -19,4 +22,6 @@ bf8z: 0
 bf8m: /
   ran 51 ended
 bf32: 0
+  ran 51 ended
+bfi93: /
   ran 51 ended

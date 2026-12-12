@@ -4896,13 +4896,20 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
 
 ### brainfuck (src/isa/bf)
 
-- **[BF2]** U. Müller, brainfuck-2 (Aminet dev/lang/brainfuck-2.lha, dated
-  1993-06-09: readme, bfc, bfc.asm, bfi), its Aminet readme
-  https://aminet.net/dev/lang/brainfuck-2.readme (SHA-256
-  0bcc37b6...7ea3136b, read 2026-12-12). The eight commands and their
-  meaning ("+ Increases element under pointer" ... ", Reads char and stores
-  ASCII under ptr"). The archive itself was not read: its facts on the cells
-  and the end of input come through [ESO-BF].
+- **[BF2]** U. Müller, brainfuck-2, Aminet dev/lang/brainfuck-2.lha
+  (https://aminet.net/dev/lang/brainfuck-2.lha, SHA-256
+  7faaf379...6f90277b, its files dated 1993-06-09; read 2026-12-12), and
+  its Aminet readme https://aminet.net/dev/lang/brainfuck-2.readme
+  (SHA-256 0bcc37b6...7ea3136b). The archive gives no licence: read for
+  facts only, nothing committed. Its README (SHA-256 ba7ac84a...9d443cc4):
+  the eight commands and their C equivalents, "All other characters are
+  ignored. The 30000 array elements and p are being initialized to zero",
+  the compiler does not check the brackets. Its bfi.c (SHA-256
+  7fea41cb...2a64172e7c), the interpreter: char a[5000], the
+  range check p<0 || p>100, a[p]=getchar(), the program read while the
+  char from getc is above 0, "UNBALANCED BRACKETS" when a bracket without
+  its match is reached. The model bfi93.
+
 - **[ESO-BF]** Esolang wiki, *Brainfuck*, revision 205620 of 2026-12-01
   (https://esolangs.org/w/index.php?oldid=205620), CC0 1.0. The commands,
   "All characters other than ><+-.,[] should be considered comments", the

@@ -7,7 +7,9 @@
 ;;   [ESO-BF]         its programs (CC0) print what their text says: the Hello World prints "Hello
 ;;                    World!" and a newline, the cell size program "8 bit cells" or "32 bit cells",
 ;;                    each cat its input (each for the end of input that it names)
-;;   ours             "+,." and ",." (the end of the input), "[x]" and the nested brackets
+;;   ours             "+,." and ",." (the end of the input), "[x]" and the nested brackets, the
+;;                    programs cut by a byte 0 or 200 (bfi93: [BF2]'s bfi.c reads the program
+;;                    while the signed char is above 0)
 (in-package :isa.bf)
 
 (defvar *fails* 0)
@@ -39,7 +41,8 @@
     (:mul93 (with-bf-model (:mul93) (set-cell-at n v)))
     (:bf8z (with-bf-model (:bf8z) (set-cell-at n v)))
     (:bf8m (with-bf-model (:bf8m) (set-cell-at n v)))
-    (:bf32 (with-bf-model (:bf32) (set-cell-at n v)))))
+    (:bf32 (with-bf-model (:bf32) (set-cell-at n v)))
+    (:bfi93 (with-bf-model (:bfi93) (set-cell-at n v)))))
 
 ;; the definition of a match, apart from the loader: from a [ forward, the ] at which the count of
 ;; [ less ] since it comes back to 0
@@ -111,6 +114,14 @@
     (load-prog m cpu "," "A")
     (call m 'run cpu 10)
     (want " , of A" (call m 'cell cpu 0) 65)
+    ;; the end of the program at a byte 0 or of 128 and up (the model's :load-end)
+    (let ((stops (eq (bf-model-value m :load-end) :nul-or-high)))
+      (load-prog m cpu (coerce (list #\+ #\. (code-char 0) #\+ #\.) 'string))
+      (call m 'run cpu 10)
+      (want " +. byte 0 +.: the output" (reverse *out*) (if stops '(1) '(1 2)))
+      (load-prog m cpu (coerce (list #\+ (code-char 200) #\+ #\.) 'string))
+      (call m 'run cpu 10)
+      (want " + byte 200 +.: the output" (reverse *out*) (if stops nil '(2))))
     ;; programs
     (load-prog m cpu *hello*)
     (call m 'run cpu 100000)

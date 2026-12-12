@@ -8,6 +8,8 @@ mul93: 8-bit cells, 30000 of them, end of input keep
  ++[>+<-]: cell 1                                    (13 2 0)
  +,. at the end of the input                         (1)
  , of A                                              65
+ +. byte 0 +.: the output                            (1 2)
+ + byte 200 +.: the output                           (2)
  [ESO-BF] Hello World                                ("Hello World!
 " T)
  [ESO-BF] cell size                                  "8 bit cells
@@ -23,6 +25,8 @@ bf8z: 8-bit cells, 30000 of them, end of input zero
  ++[>+<-]: cell 1                                    (13 2 0)
  +,. at the end of the input                         (0)
  , of A                                              65
+ +. byte 0 +.: the output                            (1 2)
+ + byte 200 +.: the output                           (2)
  [ESO-BF] Hello World                                ("Hello World!
 " T)
  [ESO-BF] cell size                                  "8 bit cells
@@ -38,6 +42,8 @@ bf8m: 8-bit cells, 30000 of them, end of input minus-one
  ++[>+<-]: cell 1                                    (13 2 0)
  +,. at the end of the input                         (255)
  , of A                                              65
+ +. byte 0 +.: the output                            (1 2)
+ + byte 200 +.: the output                           (2)
  [ESO-BF] Hello World                                ("Hello World!
 " T)
  [ESO-BF] cell size                                  "8 bit cells
@@ -53,9 +59,28 @@ bf32: 32-bit cells, 30000 of them, end of input zero
  ++[>+<-]: cell 1                                    (13 2 0)
  +,. at the end of the input                         (0)
  , of A                                              65
+ +. byte 0 +.: the output                            (1 2)
+ + byte 200 +.: the output                           (2)
  [ESO-BF] Hello World                                ("Hello World!
 " T)
  [ESO-BF] cell size                                  "32 bit cells
+"
+ [ESO-BF] cat of xspe                                ("xspe" T)
+bfi93: 8-bit cells, 101 of them, end of input minus-one
+ + of the greatest cell wraps to 0                   0
+ - of 0 wraps to the greatest                        255
+ < at cell 0: address error, ptr kept                (2 0 0)
+ > at the last cell: address error                   (2 101)
+ x+: 2 steps, then the end                           (2 T 1)
+ [+]- from 0: the loop skipped                       (2 255)
+ ++[>+<-]: cell 1                                    (13 2 0)
+ +,. at the end of the input                         (255)
+ , of A                                              65
+ +. byte 0 +.: the output                            (1)
+ + byte 200 +.: the output                           NIL
+ [ESO-BF] Hello World                                ("Hello World!
+" T)
+ [ESO-BF] cell size                                  "8 bit cells
 "
  [ESO-BF] cat of xspe                                ("xspe" T)
 nested program loads                                 0

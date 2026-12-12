@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # brainfuck (src/isa/bf/README.md, package ISA.BF): one description, instantiated for each model
 # of XSPE_BF_MODELS (model/<name>.lisp: the cell width, the tape length, the end of the input).
-# The default list is a question for the maintainer (README.md, "Models").
-xspe_isa_models(bf ${CMAKE_CURRENT_LIST_DIR} mul93 bf8z bf8m bf32)
+# the maintainer chose (d): every model, mul93 first
+xspe_isa_models(bf ${CMAKE_CURRENT_LIST_DIR} mul93 bf8z bf8m bf32 bfi93)
 # xspe_bf_files(<var> <models>): the files of a description of MODELS in load order
 function(xspe_bf_files var models)
     set(d ${CMAKE_CURRENT_FUNCTION_LIST_DIR})

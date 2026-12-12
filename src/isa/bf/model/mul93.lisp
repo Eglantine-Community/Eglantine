@@ -7,5 +7,5 @@
 
 (in-package :isa.bf)
 
-(define-bf-model mul93 :cell 8 :cells 30000 :eof :keep
+(define-bf-model mul93 :cell 8 :cells 30000 :eof :keep :load-end :all
   :doc "Müller's compiler: 30000 cells of 8 bits, the cell kept at the end of the input")
