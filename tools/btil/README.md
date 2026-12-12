@@ -35,8 +35,10 @@ compiler that builds the first ctil in Lisp, and it stays the bootstrap after th
   - `evseq.lisp` has the primitives of strings, characters, vectors, bytes and packages.
   - `evfmt.lisp` has `FORMAT` and `ERROR`, as btil's `fmt_run`.
   - The evaluator loads the prelude and `clsyms.lisp` before a file, as `ctil --eval` does.
+  - Packages (`DEFPACKAGE`, `EXPORT`, `IMPORT`, `USE-PACKAGE`), and the refusal of a name that a
+    second file defines again (btil's `define_once`).
   - Not yet: the other primitives (structs, hash tables, streams, floats), `~F` of a number, the
-    check of a declared type, `#.` and the collector.
+    check of a declared type, a second declaimed type of a variable, `#.` and the collector.
   - The tests `ctil_read` and `ctil_eval` compare the engine's C with `ctil --read` and `ctil --eval`:
     `ctil_read` on each file of `tests/ctil/rd/` and `tests/reader/`, `ctil_eval` on each file of
     `tests/ctil/ev/`. The tests `_ecl` do it with ECL running the Lisp.

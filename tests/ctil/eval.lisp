@@ -11,21 +11,31 @@
 (defvar *ev-start* nil "the files ctil --eval loads first: the prelude, then the symbols' file")
 
 (defun evt-text (path)
-  "PATH's bytes as the text to read"
+  "PATH's bytes as the text to read, PATH a new file of the evaluator"
   (ev-new-text)
+  (loop for c across path do (ev-file-byte (char-code c)))
+  (ev-add-file)
   (with-open-file (s path :element-type '(unsigned-byte 8))
     (let* ((n (file-length s)) (b (make-array n :element-type '(unsigned-byte 8))))
       (read-sequence b s)
       (dotimes (i n) (rd-text-byte (aref b i))))))
 
+(defun evt-split (path)
+  "PATH's files: the names between its + characters, loaded in order in one run"
+  (let ((r nil) (start 0))
+    (loop for i = (position #\+ path :start start)
+          do (push (subseq path start i) r)
+             (if i (setq start (1+ i)) (return)))
+    (nreverse r)))
+
 (defun evt-file (path)
   "PATH evaluated, as ctil --eval evaluates it: after the start files, in COMMON-LISP-USER"
   (ev-reset)
-  (let* ((paths (append *ev-start* (list path))) (r 0) (id 0))
+  (let* ((paths (append *ev-start* (evt-split path))) (r 0) (id 0))
     (dolist (p paths)
       (when (= r 0)
         (incf id)
-        (when (= id (length paths)) (ev-user-package))
+        (when (= id (1+ (length *ev-start*))) (ev-user-package))
         (evt-text p)
         (setq r (ev-load id))))
     (let* ((n (pr-length)) (start (if (= r 2) (ev-err-start) n)))

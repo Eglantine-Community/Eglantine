@@ -64,6 +64,7 @@
 (defconstant +f-mvcall-fn+ 24 "A the argument forms")
 (defconstant +f-mvcall+ 25 "A the argument forms left, B the function, C the values so far (last first)")
 (defconstant +f-destructure+ 26 "%DESTRUCTURE-VALUES: A the variables, B the mark of the special bindings")
+(defconstant +f-mcall+ 27 "a macro call, its expansion evaluated: A the macro call around it (btil's macro_call_form)")
 
 ;; the states of a lambda list's binding (slot D of +f-bind+), and its flags
 (defconstant +b-req+ 0)
@@ -83,6 +84,8 @@
 
 (defconstant +ev-chr+ 256 "the characters kept, one for each code below it")
 (defconstant +ev-sd+ 2 "the string designators at a time")
+(defconstant +ev-files+ 4096 "the files loaded")
+(defconstant +ev-fbytes+ 1048576 "the bytes of their names")
 
 (defstore evs *evs*
   (mode) (form) (env) (fenv) (acc) (cur) (nvals) (vals +ev-vals+)
@@ -99,6 +102,12 @@
   (x-fenv +hp-conses+) (x-exp +hp-conses+) (x-used)
   ;; the characters of codes below 256, one each (btil's mk_chr); two string designators (evseq.lisp)
   (chr +ev-chr+) (sd-kind +ev-sd+) (sd-ref +ev-sd+) (sd-len +ev-sd+)
+  ;; the files: their names, by number from 1 (btil's ctil_add_file)
+  (nfiles) (fpos +ev-files+) (flen +ev-files+) (nfbytes) (fbytes +ev-fbytes+ (unsigned-byte 8))
+  ;; btil's macro_call_form, load_toplevel and load_file_id: where a definition is (EV-DEFINITION-PLACE)
+  (mcf) (ltop) (lfile)
+  ;; the keys of the places of definitions in a plist (btil's S_FN_SITE...)
+  (s-fn-site) (s-macro-site) (s-var-site) (s-type-site)
   ;; the error: 1, its line (0: none), the place of its message in the printed text
   (err) (err-line) (err-file) (err-start)
   (gensym-n)
@@ -472,6 +481,122 @@
          (pr-lit " is not done yet") (ev-error-form form))))
   0)
 
+;;; ---- the places of definitions (btil's define_once) ------------------------------------------------
+
+(defun ev-plist-get (name key)
+  "btil's plist_get: the value of KEY in NAME's plist, NIL when none"
+  (declare (type u32 name key))
+  (let ((p (hps plist (h-index name))) (r +nil+))
+    (declare (type u32 p r))
+    (loop while (and (h-consp p) (h-consp (hp-cdr p)))
+          do (when (= (hp-car p) key) (setq r (ev-cadr p) p +nil+))
+             (setq p (ev-cddr p)))
+    r))
+
+(defun ev-site-set (name key file line)
+  "btil's site_set: (FILE . LINE) under KEY in NAME's plist"
+  (declare (type u32 name key file line))
+  (let ((p (hps plist (h-index name))) (site (ev-cons (h-imm file) (h-imm line))) (done 0))
+    (declare (type u32 p site done))
+    (loop while (and (= done 0) (h-consp p) (h-consp (hp-cdr p)))
+          do (when (= (hp-car p) key) (ev-set-car (hp-cdr p) site) (setq done 1))
+             (setq p (ev-cddr p)))
+    (when (= done 0)
+      (setf (hps plist (h-index name)) (ev-cons key (ev-cons site (hps plist (h-index name))))))
+    0))
+
+(defun ev-imm-value (h) "the value of an immediate integer" (declare (type u32 h)) (logand h #x7FFFFFFF))
+
+(defun ev-same-file (a b)
+  "files A and B have one name (btil compares the names)"
+  (declare (type u32 a b))
+  (and (= (evs flen a) (evs flen b))
+       (let ((same t))
+         (dotimes (i (evs flen a))
+           (unless (= (evs fbytes (+ (evs fpos a) i)) (evs fbytes (+ (evs fpos b) i))) (setq same nil)))
+         same)))
+
+(defun pr-file (id)
+  "the name of file ID"
+  (declare (type u32 id))
+  (dotimes (i (evs flen id)) (pr-byte (evs fbytes (+ (evs fpos id) i))))
+  0)
+
+(defun ev-in-toplevel (f)
+  "btil's in_toplevel: F is written in the top-level form being loaded"
+  (declare (type u32 f))
+  (and (/= f +absent+) (/= (hp-line f) 0) (= (hp-file f) (evs lfile)) (>= (hp-line f) (hp-line (evs ltop)))))
+
+(defun ev-definition-place (form)
+  "btil's definition_place: the macro call whose expansion runs, else FORM, when either is in the
+   top-level form being loaded; else that top-level form. Outside a load, the call, FORM or CUR"
+  (declare (type u32 form))
+  (cond ((and (/= (evs lfile) 0) (/= (evs ltop) +absent+))
+         (cond ((ev-in-toplevel (evs mcf)) (evs mcf))
+               ((ev-in-toplevel form) form)
+               (t (evs ltop))))
+        ((and (/= (evs mcf) +absent+) (/= (hp-line (evs mcf)) 0)) (evs mcf))
+        ((and (/= form +absent+) (/= (hp-line form) 0)) form)
+        (t (evs cur))))
+
+(defun ev-notinline-p (name)
+  "btil's notinline_p: NAME's %INLINE property is there and NIL"
+  (declare (type u32 name))
+  (let ((p (hps plist (h-index name))) (k (hp-cl-symbol "%INLINE")) (r nil) (more t))
+    (declare (type u32 p k))
+    (loop while (and more (h-consp p) (h-consp (hp-cdr p)))
+          do (when (= (hp-car p) k) (setq r (= (ev-cadr p) +nil+) more nil))
+             (setq p (ev-cddr p)))
+    r))
+
+(defun pr-what (what)
+  (declare (type u32 what))
+  (cond ((= what 0) (pr-lit "macro")) ((= what 1) (pr-lit "function")) ((= what 2) (pr-lit "variable"))
+        (t (pr-lit "constant"))))
+
+(defun ev-site-message (name what where site)
+  "the start of btil's message of a second definition: \"the WHAT pkg:name, defined first at file:line, \""
+  (declare (type u32 name what where site))
+  (setf (evs cur) where)
+  (ev-error-start where)
+  (pr-lit "the ") (pr-what what) (pr-byte 32)
+  (if (= (sym-home name) +nil+) (pr-byte 35) (pr-name (pkg-name (sym-home name))))
+  (if (ev-sym-flag-p name +sf-external+) (pr-byte 58) (pr-lit "::"))
+  (pr-name (sym-name name))
+  (pr-lit ", defined first at ") (pr-file (ev-imm-value (hp-car site))) (pr-byte 58)
+  (pr-u64 (ev-imm-value (hp-cdr site)))
+  0)
+
+(defun ev-define-once (name key where file what)
+  "btil's define_once: a definition of NAME at WHERE, in FILE, refused when another file defined it first
+   (its place under KEY); the first place kept. WHAT: 0 macro, 1 function, 2 variable, 3 constant"
+  (declare (type u32 name key where file what))
+  (let ((site (ev-plist-get name key)))
+    (declare (type u32 site))
+    (cond ((= file 0))
+          ((not (h-consp site)) (ev-site-set name key file (hp-line where)))
+          ((or (= (ev-imm-value (hp-car site)) 0) (ev-same-file (ev-imm-value (hp-car site)) file)))
+          ((and (= key (evs s-fn-site)) (ev-notinline-p name)))
+          (t (ev-site-message name what where site)
+             (pr-lit ", is defined again here: refused, as a name has one ")
+             (if (= key (evs s-macro-site)) (pr-lit "macro") (pr-lit "definition"))
+             (if (= key (evs s-fn-site))
+                 (pr-lit " (a hook a machine defines again is declaimed notinline, docs/lisp.md)")
+                 (pr-lit " (this one wants a name of its own)")))))
+  0)
+
+(defun ev-refuse-other-kind (name old-key old-what new-what where file)
+  "btil's refuse_other_kind: NAME defined in another file as the other kind, now defined at WHERE"
+  (declare (type u32 name old-key old-what new-what where file))
+  (let ((site (ev-plist-get name old-key)))
+    (declare (type u32 site))
+    (when (and (/= file 0) (h-consp site) (/= (ev-imm-value (hp-car site)) 0)
+               (not (ev-same-file (ev-imm-value (hp-car site)) file)))
+      (ev-site-message name old-what where site)
+      (pr-lit ", is defined as a ") (pr-what new-what)
+      (pr-lit " here: refused, as a name has one definition (this one wants a name of its own)")))
+  0)
+
 (defun ev-flet (form labels)
   "FLET (LABELS 1) as btil's eval_flet: each body after its declarations in a block of the name; a
    LABELS function sees the new functions"
@@ -537,20 +662,31 @@
                 (setq body (hp-cdr body)))
        (setq fbody (ev-cons (ev-cons (evs s-block) (ev-cons bname body)) +nil+))
        (loop while (h-consp decls) do (setq fbody (ev-cons (hp-car decls) fbody) decls (hp-cdr decls)))
+       (let* ((where (ev-definition-place form)) (file (hp-file where)))
+         (declare (type u32 where file))
+         (when (ev-sym-flag-p name +sf-macro+)
+           (ev-refuse-other-kind name (evs s-macro-site) 0 1 where file))
+         (when (= (evs err) 0) (ev-define-once name (evs s-fn-site) where file 1)))
+       (when (= (evs err) 0)
        (setq clo (ev-closure name params fbody (evs env) (evs fenv)))
        (setf (hps fn (h-index name)) clo
              (hps flags (h-index name)) (logand (logior (sym-flags name) +sf-fbound+) (logxor #xFFFFFFFF +sf-macro+)))
-       (ev-ret name))))
+       (ev-ret name)))))
   0)
 
 (defun ev-defmacro (form)
   "(%DEFMACRO name lambda-list body...)"
   (declare (type u32 form))
-  (let ((name (ev-cadr form)))
-    (declare (type u32 name))
-    (setf (hps fn (h-index name)) (ev-closure name (ev-caddr form) (hp-cdr (ev-cddr form)) (evs env) (evs fenv)))
-    (sym-set-flag name (logior +sf-fbound+ +sf-macro+))
-    (ev-ret name))
+  (let* ((name (ev-cadr form)) (where (ev-definition-place form)) (file (hp-file where)))
+    (declare (type u32 name where file))
+    (cond ((and (ev-sym-flag-p name +sf-fbound+) (not (ev-sym-flag-p name +sf-macro+)))
+           (ev-refuse-other-kind name (evs s-fn-site) 1 0 where file))
+          ((ev-sym-flag-p name +sf-macro+) (ev-define-once name (evs s-macro-site) where file 0)))
+    (when (= (evs err) 0)
+      (setf (hps fn (h-index name)) (ev-closure name (ev-caddr form) (hp-cdr (ev-cddr form)) (evs env) (evs fenv)))
+      (sym-set-flag name (logior +sf-fbound+ +sf-macro+))
+      (when (/= file 0) (ev-site-set name (evs s-macro-site) file (hp-line where)))
+      (ev-ret name)))
   0)
 
 ;;; ---- LET ----------------------------------------------------------------------------------------
@@ -674,6 +810,7 @@
          (declare (type u32 op))
          (cond ((= op +f-unbind+) (ev-unbind-to (evs fa i)) (setf (evs csp) i))
                ((= op +f-destructure+) (ev-unbind-to (evs fb i)) (setf (evs csp) i))
+               ((= op +f-mcall+) (setf (evs mcf) (evs fa i) (evs csp) i))
                ((= op +f-block+) (ev-set-cdr (evs fa i) +nil+) (setf (evs csp) i))
                ((= op +f-tagbody+) (ev-set-car (evs fb i) +nil+) (setf (evs csp) i))
                ((= op +f-uwp+)
@@ -717,6 +854,9 @@
               (declare (type u32 m))
               (cond
                 ((/= m +absent+)
+                 ;; the macro call is btil's macro_call_form while it expands and its expansion runs
+                 (ev-push +f-mcall+ (evs mcf))
+                 (setf (evs mcf) form)
                  ;; the expansion, kept by its form for the FENV it was made under
                  (let ((k (h-index form)))
                    (declare (type u32 k))
@@ -802,6 +942,7 @@
       ((= op +f-block+) (ev-set-cdr (evs fa i) +nil+) (setf (evs csp) i))
       ((= op +f-tagbody+) (ev-tagbody-step i))
       ((= op +f-unbind+) (ev-unbind-to (evs fa i)) (setf (evs csp) i))
+      ((= op +f-mcall+) (setf (evs mcf) (evs fa i) (evs csp) i))
       ((= op +f-destructure+)
        ;; the environment of the pattern: each variable's value (a special's from the symbol), then the
        ;; special bindings undone (btil's p_destructure_values)

@@ -314,6 +314,10 @@ set(ctil_read_engine ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_SOURC
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/evfmt.lisp)
 file(GLOB ctil_read_files ${xspe_tests}/ctil/rd/*.lisp ${xspe_tests}/reader/*.lisp)
 file(GLOB ctil_eval_files ${xspe_tests}/ctil/ev/*.lisp)
+# a name defined in two files, the files of btil's tests eval_err_*_again and eval_err_*_over_*: one run each
+foreach(p macro_again defun_again defvar_again defun_over_macro defmacro_over_defun)
+    list(APPEND ctil_eval_files "${xspe_tests}/eval/${p}_a.lisp+${xspe_tests}/eval/${p}_b.lisp")
+endforeach()
 foreach(t ctil_read ctil_read_ecl ctil_eval ctil_eval_ecl)
     if(t MATCHES "_ecl$" AND NOT XSPE_ECL_ORACLE)
         continue()

@@ -78,6 +78,10 @@
   ("SYMBOL-PACKAGE" 1 1 +p-symbol-package+) ("%FN-NAME-SYM" 1 1 +p-fn-name-sym+) ("%NATIVE-EVAL" 1 1 +p-native-eval+)
   ("%CL-SEAL" 0 #xFFFF +p-cl-seal+) ("%DESTRUCTURE-VALUES" 3 3 +p-destructure-values+)
   ("FORMAT" 2 #xFFFF +p-format+) ("ERROR" 1 #xFFFF +p-error+)
+  ("%DEFPACKAGE" 6 6 +p-defpackage+) ("EXPORT" 1 2 +p-export+) ("IMPORT" 1 2 +p-import+)
+  ("USE-PACKAGE" 1 2 +p-use-package+) ("PACKAGE-USE-LIST" 1 1 +p-package-use-list+)
+  ("LIST-ALL-PACKAGES" 0 0 +p-list-all-packages+) ("PACKAGEP" 1 1 +p-packagep+)
+  ("%DECLAIM-TYPES" 1 1 +p-declaim-types+)
   ;; the backquote's (EV-QQ)
   (nil 0 #xFFFF +p-qq-list+) (nil 0 #xFFFF +p-qq-append+) (nil 1 1 +p-qq-copy+) (nil 1 1 +p-qq-vector+))
 
@@ -669,6 +673,11 @@
         (evs s-tag-mark) (sym-set-flag (hp-new-symbol (nm-literal "TAG-MARK")) +sf-uninterned+)
         (evs s-macro-mark) (sym-set-flag (hp-new-symbol (nm-literal "MACRO-MARK")) +sf-uninterned+))
   (dotimes (c 256) (setf (evs chr c) +nil+))
+  (setf (evs nfiles) 0 (evs nfbytes) 0 (evs mcf) +absent+ (evs ltop) +absent+ (evs lfile) 0
+        (evs s-fn-site) (sym-set-flag (hp-new-symbol (nm-literal "FN-SITE")) +sf-uninterned+)
+        (evs s-macro-site) (sym-set-flag (hp-new-symbol (nm-literal "MACRO-SITE")) +sf-uninterned+)
+        (evs s-var-site) (sym-set-flag (hp-new-symbol (nm-literal "VAR-SITE")) +sf-uninterned+)
+        (evs s-type-site) (sym-set-flag (hp-new-symbol (nm-literal "TYPE-SITE")) +sf-uninterned+))
   (ev-register-prims)
   0)
 
@@ -707,6 +716,24 @@
         (rds line) 1 (rds ntop) 0 (rds nlabel) 0 (rds ntok) 0)
   0)
 
+(ctil-entry ev-file-byte "ev_file_byte" (byte)
+  "BYTE at the end of the name of the next file (EV-ADD-FILE); 1 when the names are full"
+  (declare (type u32 byte))
+  (let ((n (evs nfbytes)))
+    (declare (type u32 n))
+    (cond ((>= n +ev-fbytes+) 1)
+          (t (setf (evs fbytes n) (logand byte 255) (evs nfbytes) (+ n 1)) 0))))
+
+(ctil-entry ev-add-file "ev_add_file" ()
+  "a new file, named by the bytes given since the last one: its number (1 the first; 0 when full), as
+   btil's ctil_add_file"
+  (let ((id (+ (evs nfiles) 1)) (start 0))
+    (declare (type u32 id start))
+    (cond ((>= id +ev-files+) 0)
+          (t (when (> (evs nfiles) 0) (setq start (+ (evs fpos (evs nfiles)) (evs flen (evs nfiles)))))
+             (setf (evs fpos id) start (evs flen id) (- (evs nfbytes) start) (evs nfiles) id)
+             id))))
+
 (ctil-entry ev-user-package "ev_user_package" ()
   "*PACKAGE* COMMON-LISP-USER, as btil's ctil --eval sets it after the prelude and the symbols' file"
   (setf (hps value (h-index (hps s-package))) (hps p-user))
@@ -718,17 +745,21 @@
    EV-ERR-START in the printed text). *PACKAGE* is bound around it"
   (declare (type u32 file))
   (setf (rds pos) 0 (rds line) 1 (hps cur-file) file)
-  (let ((more 1) (r 0) (saved (sym-value (hps s-package))))
-    (declare (type u32 more r saved))
+  (let ((more 1) (r 0) (saved (sym-value (hps s-package))) (outer-file (evs lfile)) (outer-top (evs ltop)))
+    (declare (type u32 more r saved outer-file outer-top))
+    (setf (evs lfile) file)
     (loop while (= more 1)
           do (rd-skip-ws)
              (setf (rds nlabel) 0)
              (cond ((or (/= (rds failed) 0) (>= (rds pos) (rds ntext))) (setq more 0))
                    (t (let ((k (read1)))
                         (declare (type u32 k))
-                        (cond ((= k 1) (when (= (ev-run (rds out)) 1) (setq r 2 more 0)))
+                        (cond ((= k 1)
+                               (setf (evs ltop) (rds out))
+                               (when (= (ev-run (rds out)) 1) (setq r 2 more 0)))
                               ((= k 0) (setq more 0)))))))
-    (when (= r 0) (setf (hps value (h-index (hps s-package))) saved))
+    (when (= r 0)
+      (setf (hps value (h-index (hps s-package))) saved (evs lfile) outer-file (evs ltop) outer-top))
     (if (and (= r 0) (/= (rds failed) 0)) 1 r)))
 
 (ctil-entry ev-err-line "ev_err_line" () "the line of the evaluator's error, 0 when it has none" (evs err-line))
