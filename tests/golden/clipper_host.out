@@ -1,0 +1,6 @@
+90 tiles: shaw shlw rotw shai shli roti loadw loadw-abs32 loadw-r32 loadw-r12 loadw-abs16 loadw-rx loada loada-abs32 loada-r32 loada-r12 loada-abs16 loada-rx loadb loadb-abs32 loadb-r32 loadb-r12 loadb-abs16 loadb-rx loadbu loadbu-abs32 loadbu-r32 loadbu-r12 loadbu-abs16 loadbu-rx loadh loadh-abs32 loadh-r32 loadh-r12 loadh-abs16 loadh-rx loadhu loadhu-abs32 loadhu-r32 loadhu-r12 loadhu-abs16 loadhu-rx storw storw-abs32 storw-r32 storw-r12 storw-abs16 storw-rx storb storb-abs32 storb-r32 storb-r12 storb-abs16 storb-rx storh storh-abs32 storh-r32 storh-r12 storh-abs16 storh-rx addw addq addi addi32 movw loadq loadi loadi32 andw andi andi32 orw ori ori32 negw mulw mulwu divw modw divwu modwu subw subq subi subi32 xorw xori xori32 notw notq
+90 instructions with one result, 90 covered, 90 of them verified 16/16
+not covered:
+program: 14 instructions, 23 parcels as host code: loada-abs16 addw shli xori andi32 storw-r12 loadw-r12 subw mulw negw rotw shai loadb-r12 orw
+from Rk = 1000k: R3 1F8A, R4 5CAE90, R5 145C3FFF, R6 1F, the word at 8008 1F8A; 32/32 runs agree
+[exit 0]

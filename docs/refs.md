@@ -5734,6 +5734,52 @@ documents, read for facts.
   yaAGC/agc_engine.c, GPL-2.0-or-later. Read for facts only: GOJAM clears
   the extracode switch, INHINT and the interrupt state. No code taken.
 
+### CLIPPER (src/isa/clipper)
+
+All from http://bitsavers.trailing-edge.com/components/fairchild/clipper/,
+read 2026-12-12; no licence stated.
+
+- **[DS100]** *CLIPPER C100 32-Bit Compute Engine, Data Sheet, Advance
+  Information*, Intergraph Advanced Processor Division, December 1987,
+  CLIPPER_C100_Data_Sheet_Dec87.pdf (SHA-256
+  7eec516317a5646de76614773d628e7bf5c6648f94488c1903d47716c5409768). The
+  registers, PSW and SSW (pp.10 to 12), the parcels (figure 12), the
+  address modes (table 2), the instruction table (table 5, pp.28 to 31),
+  the conditions (table 6), the traps and INTRAP (pp.32 to 37), the FP
+  rules (pp.35, 36). The table of src/isa/clipper/sem.lisp.
+- **[IS85]** *CLIPPER 32-Bit Microprocessor Module, Instruction Set,
+  Advance Information*, Fairchild, October 1985,
+  Clipper_Instruction_Set_Oct85.pdf (SHA-256
+  a6d76d064d518541a09ec9894e23aeee0fdb6bba11f6823921a61d20376ed0bc; a scan
+  with no text layer, read through OCR). One page for each instruction
+  (chapter 2), appendix B (the formats), the worked examples of the tests.
+- **[DS300]** *CLIPPER C300 32-Bit Compute Engine, Advance Information*,
+  Intergraph, no date, CLIPPER_C300_32-Bit_Compute_Engine.pdf (SHA-256
+  b6834cee78bf03d311792525ea0cb2f358f7e6af8040f3d9d6b3987d1ee28aab). The
+  C300's table 5 (the same codes as the C100's), BIG, the alignment trap,
+  the SSW's ID.
+- **[CACM89]** W. Hollingsworth, H. Sachs, A. J. Smith, "The CLIPPER
+  Processor: Instruction Set Architecture and Implementation", CACM 32(2),
+  February 1989, pp.200 ff. (SHA-256
+  9decdcb71fef2d5863b13b702aafab5172cbe19cae4d972495cf42dc11df277f). The
+  C300's big-endian mode (p.202).
+- **[MICRO91]** H. Sachs, H. McGhan, L. Hanson, N. Brookwood, "Design and
+  Implementation Trade-offs in the Clipper C400 Architecture", IEEE Micro,
+  June 1991 (SHA-256
+  98520a0a86b7e689b2dc049dd61f90fbc674383d28dae7587eb4731fe0670a60). The
+  C400: 16 FP registers, LOADD2, the delayed compare-and-branch, no
+  encodings.
+- **[C400S]** "The C400 Superscalar Superpipelined RISC Design", IEEE
+  CH2961-1/91 p.247 (SHA-256
+  505c7fcce35c60866f8b269eb125a122fffac1ed068f140068748e7783f9ea75). The
+  C400, no encodings.
+- **[MAME-CLIPPER]** MAME, github.com/mamedev/mame commit
+  `55479d2b9976f4116860f10cd951eeeda89597f9` (2026-12-12),
+  src/devices/cpu/clipper/{clipper.cpp, clipper.h, clipperd.cpp},
+  BSD-3-Clause (Patrick Mackinlay). Read for facts where the manuals
+  disagree: the operands of PUSHW, POPW and RET, SAVEUR's order, the
+  accumulated FP flags. No code taken.
+
 ### Fairchild F8 (src/isa/f8)
 
 - **[F3850DS]** Fairchild, *F3850 Central Processing Unit*, data sheet, March

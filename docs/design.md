@@ -355,6 +355,8 @@ src/isa/saturn    the HP Saturn of the HP 48: the 1LR2/1LT8, 1LK7 and 1LF2 level
                   description (gen/ from HP's SASM.DOC, tools/isagen/saturn.lisp); a guest, the CPU only
 src/isa/agc       the Apollo Guidance Computer, Block II: 15-bit ones' complement words, the banks, the editing
                   registers, the extracodes; a guest and a host (src/isel/agc.lisp), the CPU only
+src/isa/clipper   the CLIPPER C100/C300: parcels, nine address modes, the macro instructions, IEEE singles and
+                  doubles; a guest and a host (src/isel/clipper.lisp), the CPU only (no CAMMU)
 src/isa/f8        the Fairchild F8: the 3850 CPU with the 3851 PSU or a 3852/3853 memory interface (DC1) as
                   models of one description; a guest and a host (src/isel/f8.lisp), the CPU only
 src/isa/avm1      ActionScript 1/2 (AVM1): SWF 3..8+ ActionRecord bytecode, tagged stack, registers, heap objects

@@ -1,0 +1,68 @@
+addw r1,r2 = 8012                                    (32786)
+storw r8,4(r15): the 12-bit relative form            (29103 72)
+loadw r3,(r4) relative                               (24643)
+loadw 32-bit absolute                                (24885 22136 4660)
+loadw (r1)+disp32, four parcels                      (24929 2 0 1)
+loadw [r7](r1) indexed                               (25057 114)
+addi $-2,r3: 16-bit form                             (33715 65534)
+addi $100000,r3: 32-bit form                         (33587 34464 1)
+movc: macro b4 0d                                    (46093 0)
+saveur r15: macro b6 02                              (46594 240)
+the lengths of 8012, 83B3, 8333, 6161, B40D          (2 4 6 8 4)
+movw r3,r4; brgt (1): taken                          1
+cmpw r3,r6; bcge (5): taken (17 >= -19)              1
+cmpw r3,r6; bcgeu (10): not taken                    0
+cmpw r3,r6: CVZN                                     1
+shaw 8, ffff0000 [IS85 2-99]                         FF000000
+shaw -8, ffff0000                                    FFFFFF00
+shlw 4, ff [IS85 2-103]                              FF0
+shlw -4, ff                                          F
+rotw 8, 000f0071 [IS85 2-90]                         F007100
+roti $1, 3333ffff [IS85 2-87]                        6667FFFE
+roti $-1, 3333ffff                                   9999FFFF
+shal 5, 1111ffff00ff00ff [IS85 2-97]                 223FFFE01FE01FE0
+shal -5, ffff111100ff00ff                            FFFFF8888807F807
+shaw 1, 40000000: V (the sign changes)               (2147483648 5)
+andi $0xffff (the 32-bit form), 001100ff             FF
+orw 7770088f, 001100ff                               777108FF
+xorw ffff0000, 00ff00ff                              FF0000FF
+notq $4: -5, CVZN 0001                               (4294967291 1)
+addw 7fffffff + 1: V and N                           (2147483648 5)
+addw ffffffff + 1: C and Z                           (0 10)
+subw 3 - 5: C (the borrow) and N                     (4294967294 9)
+negw 80000000: C and V [IS85 2-74]                   (2147483648 13)
+modw 1234 mod 11 [IS85 2-52]                         2
+divw -7 / 3: toward zero                             FFFFFFFE
+modw -7 mod 3: the dividend's sign                   FFFFFFFF
+divw by 0: the trap, R2 kept                         (3 9)
+mulwx 10000 * 10000: the pair, V                     (1 0 4)
+storw r8,4(r15)                                      11223344
+loadb, loadbu of f0                                  (4294967280 240)
+tsts: the old word, then bit 31 set [IS85 2-116]     (5 2147483653)
+call, ret: R2 = 7 + 1, R15 back                      (8 36864)
+savew12, restw12: R12..R14 back, R15 back            (12 13 14 36864 12)
+pushw, popw                                          (4660 36864)
+cmpc ABCD, ABXY: R0 = 2, at C and X [IS85 2-20]      (2 33026 33282)
+cmpc: bcge not taken                                 0
+initc 3 bytes of 00434241                            (4407873 0)
+calls 133: supervisor call 5 (7 bits)                (5 5)
+wait in the user mode: privileged                    2
+opcode ff: illegal                                   1
+bf*: refused                                         7
+loads 1.0: the register layout of [DS100] p.11       7F0000000000000
+adds 1.5 + 2.25                                      (1081081856 0 0)
+addd 0.1 + 0.2: inexact (FX)                         (4599075939470750516 1 0)
+divd 1 / 0: +inf, FD                                 (9218868437227405312 4 0)
+divd 0 / 0: the default NaN, FI                      (9223372036854775807 16 0)
+addd qNaN + 1: the NaN operand                       (9221120237041090851 0 0)
+addd sNaN + qNaN: the second's, FI                   (9221120237041091670 16 0)
+cmpd 1 against 2: N                                  1
+cmpd NaN: Z and N (unordered)                        3
+cnvdw -2.5 (nearest even)                            FFFFFFFE
+cnvrdw -2.5 (half away from zero)                    FFFFFFFD
+cnvtdw -2.7 (toward zero)                            FFFFFFFE
+scalbd 1.5 * 2^3                                     4028000000000000
+negd NaN: only the sign                              FFF8000000000000
+addd max + max with EFT and EFV: the FP trap         4
+0 wrong
+[exit 0]
