@@ -1,0 +1,8 @@
+enums: 83 bidirectional mappings verified across 11 kinds
+memory spaces: :gddr3 #xC0123400, :xdr mapped #x30045678 <-> IO #x245678, :label, :report ok
+fifo round-trip: 30 words -> 13 decoded items -> 30 words (exact match)
+runtime emit -> guest run: 10 cmds, draws 1 (count 6), transfers 1, dst #xDEADBEEF
+shader round-trip: VP=END MAD o[0].xyzw, v[0], c[0], c[0] -> o[0].x=9.0; FP=END MADR R0.xyzw, f[COL0], {const}, f[COL0]
+rsx host planning: state-plan (NV4097_SET_DEPTH_FUNC NV4097_SET_CULL_FACE_ENABLE NV4097_SET_BLEND_ENABLE) (cost 3), clear->NV4097_CLEAR_SURFACE, passplan steps=4 engines=(:GRAPHICS :GRAPHICS :GRAPHICS :COPY) verified=:OK
+rsx_bidir: ok
+[exit 0]

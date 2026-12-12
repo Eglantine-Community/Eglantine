@@ -19,4 +19,5 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/mfc.lisp
     ${CMAKE_CURRENT_LIST_DIR}/chan.lisp
     ${CMAKE_CURRENT_LIST_DIR}/exec.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/asm.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/asm.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/cost.lisp)

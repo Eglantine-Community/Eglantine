@@ -478,6 +478,16 @@ Each target maps its own forms onto classes:
   instruction is priced under `generic-cpu` by what its semantics do
   (`cost-sem-entry`, "The generic models" above). x86 under `generic-cpu`
   maps its class to a kind the same way it maps a form to a class.
+* **Cell Broadband Engine & RSX** (`src/isa/ppc/cost.lisp`,
+  `src/isa/spu/cost.lisp`, `src/isa/rsx/cost.lisp`): declarative models
+  `cell-ppu` (3.2 GHz dual-issue PPE + VMX, L1/L2/XDR tiers, GDDR3 readback
+  penalty), `cell-spu` (6× 3.2 GHz even/odd dual-pipe SPEs, strict 256 KiB
+  Local Store residency & tiling, 16 KiB MFC DMA chunking/lists), and
+  `rsx-nv47` (500 MHz NV47/G71, 8 VP / 24 FP / 8 ROP, 256 MiB GDDR3,
+  asymmetric FlexIO XDR↔GDDR3 transfers, `define-pass-host :rsx`), composed
+  by `cell-topology-cost` and `cell-bus` contention without replacing the
+  build's `*cost-cpu*` or `*cost-gpu*` (tests `ppu_cost`, `spu_cost`,
+  `rsx_bidir`, `rsx_cost`).
 
 ## Coverage (znver4, gp108; printed by the tests `x86_cost` and `spirv_cost`)
 

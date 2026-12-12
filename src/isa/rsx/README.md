@@ -21,7 +21,8 @@ Package `ISA.RSX` (uses `CL` and `CORE`).
 | `vp.lisp`, `fp.lisp` | the vertex and fragment programs as ISAs: encodings, decoders, semantics on the shading machine (`src/core/shade.lisp`), interpreters, assemblers ([docs/shade.md](../../../docs/shade.md)) |
 | `xfer.lisp` | NV0039 (memory to memory), NV3062/NV309E (2D surfaces), NV308A (image from CPU), NV3089 (scaled image): scaffold |
 | `dispatch.lisp` | `rsx-method`, generated from the table: store the register, run the body |
-| `fifo.lisp` | `rsx-command`, `rsx-run` (the command processor); `rsx-assemble` (command buffers at compile time) |
+| `fifo.lisp` | `rsx-command`, `rsx-run` (the command processor); `rsx-assemble` / `rsx-disassemble-fifo` / `rsx-decode-command` (bidirectional command buffers); `rsx-emit-*` (static-subset host pushbuffer emitters) |
+| `cost.lisp` | declarative NV47/G71 cost model (`rsx-nv47`, `*rsx-cost*`, `defcostkinds :rsx`), `define-pass-host :rsx`, bidirectional `rsx-state-change-plan` / `rsx-op-plan`, Cell bus contention (`cell-bus`), and `cell-topology-cost` / `cell-best-domain` composition over `:ppu`, `:spu`, `:rsx`, `:mfc-dma` |
 
 ## The method form
 
@@ -315,6 +316,8 @@ NV3089; 45 vertex program opcodes including `PSH`/`POP`; 67 fragment program opc
 | Test | What |
 |---|---|
 | `rsx_fifo` | a hand-built command buffer in steps of PUT: state, draws and clears, a call, labels, a blocking acquire, a flip, a copy, an error |
+| `rsx_bidir` | bidirectional RSX guest/host round-trips: all 10 enumerations (`rsx->gfx` <-> `gfx->rsx`), explicit `:gddr3`/`:xdr`/`:label`/`:report` memory spaces and `rsx-ea-to-io`, FIFO assemble/disassemble, runtime `rsx-emit-*` executed by `rsx-run`, VP/FP 4-word encode/decode, `rsx-state-change-plan`/`rsx-op-plan`, and `passplan-solve`/`:rsx` |
+| `rsx_cost` | declarative RSX (`rsx-nv47`) and Cell heterogeneous topology cost composition (`cell-topology-cost`, `cell-bus`, `cell-best-domain`): PPU vs SPU vs RSX placement, 256 KiB LS residency/tiling, and asymmetric GDDR3 readback penalty |
 | `rsx_frames` | what makes a frame with no presenter: copies, an upload, a scaled blit, a draw, a clear, and the flips showing bytes the CPU wrote |
 | `rsx_plan` | the method table, format tables against the Vulkan registry, per-method and per-draw Vulkan plans |
 | `lower_rsx` | the FIFO and methods through `ctil --emit` and `cc`, against golden output |

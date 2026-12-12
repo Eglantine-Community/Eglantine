@@ -22,3 +22,7 @@ xspe_eval_test(rsx_fmtdiff ${XSPE_CORE} ${XSPE_RSX} ${XSPE_VK_PINNED} ${PROJECT_
 # the vertex and fragment programs: decoders, listings of GTA SA's programs, the interpreters
 xspe_eval_test(rsx_vp ${XSPE_CORE} ${XSPE_RSX} ${rsx_t}/gta.lisp ${rsx_t}/vp.lisp)
 xspe_eval_test(rsx_fp ${XSPE_CORE} ${XSPE_RSX} ${rsx_t}/gta.lisp ${rsx_t}/fp.lisp)
+# bidirectional RSX guest/host ISA: enums, memory spaces, FIFO round-trip, runtime emit -> guest run, VP/FP words, passplan
+xspe_eval_test(rsx_bidir ${XSPE_CORE} ${XSPE_RSX} ${rsx_t}/util.lisp ${rsx_t}/bidir.lisp)
+# declarative RSX & Cell heterogeneous cost models: PPU/SPU/RSX composition, contention, and workload placement
+xspe_eval_test(rsx_cost ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/core/contend.lisp ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${rsx_t}/cost.lisp)

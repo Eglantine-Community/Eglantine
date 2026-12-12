@@ -1,0 +1,24 @@
+ADD      class ALU      lat    2 rtp    1.0 units 1002
+ADDI     class ALU      lat    2 rtp    1.0 units 1002
+MULLW    class MUL      lat    9 rtp    2.0 units 2009
+MULLD    class MULH     lat   11 rtp    4.0 units 4011
+DIVW     class DIV32    lat   36 rtp   36.0 units 36036
+DIVD     class DIV64    lat   68 rtp   68.0 units 68068
+LWZ      class LOAD     lat    2 rtp    1.0 units 1002
+STW      class STORE    lat    1 rtp    1.0 units 1001
+LWARX    class ATOMIC   lat   30 rtp   24.0 units 24030
+FADD     class FADD     lat   10 rtp    1.0 units 1010
+FDIVS    class FDIV32   lat   56 rtp   56.0 units 56056
+FDIV     class FDIV64   lat   74 rtp   74.0 units 74074
+VMADDFP  class VFMA     lat   12 rtp    1.0 units 1012
+VPERM    class VPERM    lat    2 rtp    1.0 units 1002
+VMULOSH  class VCOMPLEX lat    7 rtp    1.0 units 1007
+LVX      class VLOAD    lat    3 rtp    1.0 units 1003
+STVX     class VSTORE   lat    2 rtp    1.0 units 1002
+SC       class SYSCALL  lat 1600 rtp 1600.0 units 1601600
+kind units: :fma 0.250 :div64 68.0
+working-set latency (cycles): L1=2 L2=24 XDR=280
+PPU 64 KiB GDDR3: read 4096350 ns vs write 16464 ns (248x slower)
+work (ns): L1=989 XDR=3769 br-miss=1708 vmx=10280 scalar=30381
+ppu_cost: ok
+[exit 0]

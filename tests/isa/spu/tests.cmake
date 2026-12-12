@@ -29,3 +29,5 @@ ctil_golden(spu_dma_cas --eval ${XSPE_GOLDEN_DIR}/spu_dma.out
 xspe_eval_test(spu_lswrite ${XSPE_CORE} ${XSPE_SPU} ${spu_t}/util.lisp ${spu_t}/lswrite.lisp)
 # interrupts, the list stall-and-notify and the decrementer
 xspe_eval_test(spu_intr ${XSPE_CORE} ${XSPE_SPU} ${spu_t}/util.lisp ${spu_t}/intr.lisp)
+# declarative Cell SPU (SPE) & MFC DMA cost model: even/odd pipes, 256 KiB LS residency, 16 KiB DMA lists
+xspe_eval_test(spu_cost ${XSPE_CORE} ${XSPE_SPU} ${spu_t}/cost.lisp)

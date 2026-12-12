@@ -95,7 +95,54 @@
           (setf (rsx-commands rsx) (wrap 32 (+ (rsx-commands rsx) 1))))))
     n))
 
-;;; ---- an assembler for command buffers (compile time: tests, the HLE's fixed sequences) -------------
+;;; ---- static-subset run-time pushbuffer emitter (host role) -----------------------------------------
+;;;
+;;; Writes RSX FIFO command words into IO-mapped memory (through RSX-IO) and returns the next IO offset.
+;;; These mirror the guest decoder in RSX-COMMAND so one command stream works in both directions.
+
+(defun rsx-emit-word (rsx io word)
+  "write one 32-bit FIFO WORD at IO offset IO -> next IO offset (IO + 4)"
+  (declare (type rsx rsx) (type u32 io word))
+  (mem-write 32 (rsx-io rsx io) word)
+  (wrap 32 (+ io 4)))
+
+(defun rsx-emit-header (rsx io address count)
+  "emit an incrementing method header (COUNT words starting at byte ADDRESS) -> next IO offset"
+  (declare (type rsx rsx) (type u32 io) (type u16 address count))
+  (rsx-emit-word rsx io (logior (ash (ldb (byte 11 0) count) 18) (logand address #xFFFC))))
+
+(defun rsx-emit-ni-header (rsx io address count)
+  "emit a non-incrementing method header (COUNT words all written to ADDRESS) -> next IO offset"
+  (declare (type rsx rsx) (type u32 io) (type u16 address count))
+  (rsx-emit-word rsx io (logior #x40000000 (ash (ldb (byte 11 0) count) 18) (logand address #xFFFC))))
+
+(defun rsx-emit-method1 (rsx io address value)
+  "emit a single-argument method write (header + VALUE) -> next IO offset (IO + 8)"
+  (declare (type rsx rsx) (type u32 io value) (type u16 address))
+  (let ((next (rsx-emit-header rsx io address 1)))
+    (rsx-emit-word rsx next value)))
+
+(defun rsx-emit-jump (rsx io target)
+  "emit a new-form FIFO jump to IO offset TARGET -> next IO offset"
+  (declare (type rsx rsx) (type u32 io target))
+  (rsx-emit-word rsx io (logior (logand target #xFFFFFFFC) 1)))
+
+(defun rsx-emit-call (rsx io target)
+  "emit a FIFO call to IO offset TARGET -> next IO offset"
+  (declare (type rsx rsx) (type u32 io target))
+  (rsx-emit-word rsx io (logior (logand target #x1FFFFFFC) 2)))
+
+(defun rsx-emit-return (rsx io)
+  "emit a FIFO subroutine return -> next IO offset"
+  (declare (type rsx rsx) (type u32 io))
+  (rsx-emit-word rsx io #x00020000))
+
+(defun rsx-emit-nop (rsx io)
+  "emit a FIFO NOP (method count 0) -> next IO offset"
+  (declare (type rsx rsx) (type u32 io))
+  (rsx-emit-word rsx io 0))
+
+;;; ---- an assembler and disassembler for command buffers (compile time) ------------------------------
 
 ;; (rsx-assemble origin items) -> a list of words. ORIGIN is the IO offset
 ;; of the first word. Items:
@@ -107,9 +154,10 @@
 ;; Arguments are integers or single-floats (their bits).
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun rsx-item-address (spec)
-    (if (consp spec)
-        (let ((m (rsx-find-method (first spec)))) (+ (rmi-base m) (* (second spec) (rmi-stride m))))
-        (rmi-base (rsx-find-method spec))))
+    (cond ((integerp spec) spec)
+          ((consp spec)
+           (let ((m (rsx-find-method (first spec)))) (+ (rmi-base m) (* (second spec) (rmi-stride m)))))
+          (t (rmi-base (rsx-find-method spec)))))
 
   (defun rsx-item-arg (a)
     (if (floatp a) (f32-bits a) (ldb (byte 32 0) a)))
@@ -145,4 +193,62 @@
               (:ni (push (rsx-header (rsx-item-address (second item)) (length (cddr item)) t) out)
                (dolist (a (cddr item)) (push (rsx-item-arg a) out)))
               (t (push (rsx-header (rsx-item-address (first item)) (length (cdr item)) nil) out)
-               (dolist (a (cdr item)) (push (rsx-item-arg a) out))))))))))
+               (dolist (a (cdr item)) (push (rsx-item-arg a) out)))))))))
+
+  (defun rsx-decode-command (words pos &optional (origin 0))
+    "decode one FIFO command starting at word index POS in vector/list WORDS (at IO offset ORIGIN).
+     -> (values plist next-pos), where plist carries :kind (:method :ni :jump :call :return :nop
+     :truncated :invalid), :offset, :words, plus :address/:method/:args or :target."
+    (let* ((vec (if (vectorp words) words (coerce words 'vector)))
+           (len (length vec))
+           (off (+ origin (* 4 pos)))
+           (cmd (aref vec pos)))
+      (cond
+        ((or (= (logand cmd #xE0000003) #x20000000) (= (logand cmd #xE0000003) 1))
+         (let ((target (if (= (logand cmd 3) 1) (logand cmd #xFFFFFFFC) (logand cmd #x1FFFFFFC))))
+           (values (list :kind :jump :offset off :words 1 :target target :old-form (/= (logand cmd 3) 1))
+                   (+ pos 1))))
+        ((= (logand cmd 3) 2)
+         (values (list :kind :call :offset off :words 1 :target (logand cmd #x1FFFFFFC))
+                 (+ pos 1)))
+        ((= (logand cmd #xFFFF0003) #x00020000)
+         (values (list :kind :return :offset off :words 1) (+ pos 1)))
+        ((/= (logand cmd #xA0030003) 0)
+         (values (list :kind :invalid :offset off :words 1 :raw cmd) (+ pos 1)))
+        (t
+         (let* ((count (ldb (byte 11 18) cmd))
+                (addr (logand cmd #xFFFC))
+                (ni (logbitp 30 cmd)))
+           (cond
+             ((and (= count 0) (= addr 0) (not ni))
+              (values (list :kind :nop :offset off :words 1) (+ pos 1)))
+             ((> (+ pos 1 count) len)
+              (values (list :kind :truncated :offset off :words (- len pos) :address addr
+                            :method (rsx-method-name-at addr) :expected count)
+                      len))
+             (t
+              (let ((args (loop for i below count collect (aref vec (+ pos 1 i)))))
+                (values (list :kind (if ni :ni :method) :offset off :words (+ 1 count)
+                              :address addr :method (rsx-method-name-at addr) :args args)
+                        (+ pos 1 count))))))))))
+
+  (defun rsx-disassemble-fifo (origin words)
+    "decode pushbuffer WORDS (list or vector of u32 at IO offset ORIGIN) into RSX-ASSEMBLE items.
+     Valid pushbuffers round-trip identically through (rsx-assemble origin (rsx-disassemble-fifo origin words))."
+    (let* ((vec (if (vectorp words) words (coerce words 'vector)))
+           (len (length vec))
+           (pos 0)
+           (items nil))
+      (loop while (< pos len) do
+        (multiple-value-bind (info next) (rsx-decode-command vec pos origin)
+          (ecase (getf info :kind)
+            (:jump (push (list :jump (getf info :target)) items))
+            (:call (push (list :call (getf info :target)) items))
+            (:return (push '(:return) items))
+            (:nop (push '(:nop) items))
+            (:ni (push (list* :ni (getf info :method) (getf info :args)) items))
+            (:method (push (cons (getf info :method) (getf info :args)) items))
+            ((:invalid :truncated)
+             (error "rsx-disassemble-fifo at #x~X: ~S" (getf info :offset) info)))
+          (setq pos next)))
+      (nreverse items))))

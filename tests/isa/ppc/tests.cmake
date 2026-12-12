@@ -70,3 +70,5 @@ xspe_ppc_files(PPU_ESPRESSO espresso OFF)
 xspe_eval_test(ppu_espresso ${XSPE_CORE} ${PPU_ESPRESSO} ${PPU_T}/harness.lisp ${PPU_T}/espresso.lisp)
 xspe_eval_test(ppu_espresso_lower ${XSPE_CORE} ${PPU_ESPRESSO} ${PPU_T}/espressolower.lisp ${PPU_T}/run.lisp)
 xspe_lower_test(ppu_espresso ${XSPE_CORE} ${PPU_ESPRESSO} ${PPU_T}/espressolower.lisp)
+# declarative Cell PPU (PPE) cost model: instruction classes, cache tiers, GDDR3 readback penalty
+xspe_eval_test(ppu_cost ${XSPE_CORE} ${XSPE_PPC} ${PPU_T}/cost.lisp)

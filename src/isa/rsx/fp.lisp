@@ -635,4 +635,14 @@
                       ((logbitp 126 insn) (format nil "RC~D" (ldb (byte 1 94) insn)))
                       (t (format nil "~:[R~;H~]~D.~A" (logbitp 103 insn) (ldb (byte 6 97) insn)
                                  (vp-mask-text (ldb (byte 4 105) insn)))))
-                (if (fp-flow-p op) nil (list (src 0) (src 1) (src 2))))))))
+                (if (fp-flow-p op) nil (list (src 0) (src 1) (src 2)))))))
+
+  (defun fp-encode-words (insn)
+    "encode a 128-bit FP instruction INSN into four halfword-swapped 32-bit memory words (W0..W3)"
+    (list (fp-swap-word (ldb (byte 32 96) insn)) (fp-swap-word (ldb (byte 32 64) insn))
+          (fp-swap-word (ldb (byte 32 32) insn)) (fp-swap-word (ldb (byte 32 0) insn))))
+
+  (defun fp-decode-words (w0 w1 w2 w3)
+    "decode four halfword-swapped 32-bit memory words (W0..W3) back into a 128-bit FP instruction"
+    (logior (ash (fp-swap-word w0) 96) (ash (fp-swap-word w1) 64)
+            (ash (fp-swap-word w2) 32) (fp-swap-word w3))))

@@ -194,11 +194,38 @@
        (setq *rsx-enum-maps* (cons '(,kind ,@(nreverse map)) (remove ',kind *rsx-enum-maps* :key #'car)))
        ',kind)))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun rsx-enum-to-gfx (kind value)
+    "the canonical core:gfx code of RSX enumerant VALUE of KIND, or 0 if unknown"
+    (let* ((m (or (cdr (assoc (symbol-name kind) *rsx-enum-maps* :key #'symbol-name :test #'string=))
+                  (error "no RSX map for ~S" kind)))
+           (cell (assoc value m)))
+      (if cell (cdr cell) 0)))
+
+  (defun rsx-enum-from-gfx (kind code)
+    "the canonical RSX enumerant value for core:gfx CODE of KIND, or nil if RSX lacks it"
+    (let* ((m (or (cdr (assoc (symbol-name kind) *rsx-enum-maps* :key #'symbol-name :test #'string=))
+                  (error "no RSX map for ~S" kind)))
+           (cell (find code m :key #'cdr)))
+      (and cell (car cell)))))
+
 (defmacro rsx->gfx (kind x)
   "the canonical code of the RSX value X of enumeration KIND (0 for a value the RSX does not define)"
   (let ((m (or (cdr (assoc (symbol-name kind) *rsx-enum-maps* :key #'symbol-name :test #'string=))
                (error "no RSX map for ~S" kind))))
     `(case ,x ,@(mapcar (lambda (p) `(,(car p) ,(cdr p))) m) (otherwise 0))))
+
+(defmacro gfx->rsx (kind x &optional (default 0))
+  "the RSX enumerant value of canonical core:gfx code X of enumeration KIND (DEFAULT when unmapped)"
+  (let* ((m (or (cdr (assoc (symbol-name kind) *rsx-enum-maps* :key #'symbol-name :test #'string=))
+                (error "no RSX map for ~S" kind)))
+         (seen nil)
+         (rev nil))
+    (dolist (p m)
+      (unless (member (cdr p) seen)
+        (push (cdr p) seen)
+        (push (cons (cdr p) (car p)) rev)))
+    `(case ,x ,@(mapcar (lambda (p) `(,(car p) ,(cdr p))) (nreverse rev)) (otherwise ,default))))
 
 ;; GL-style values, as NV40 takes them
 (define-rsx-enum topology
@@ -255,3 +282,86 @@
                       :key (lambda (k) (mapcar #'symbol-name k)) :test #'equal)))
         (dolist (h (if m (cdr m) (list f)))
           (pushnew h out :test (lambda (a b) (equal (mapcar #'symbol-name a) (mapcar #'symbol-name b)))))))))
+
+;;; ---- explicit RSX memory spaces & bidirectional method queries -------------------------------------
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *rsx-memory-spaces*
+    '((:gddr3  :location 0 :dma #xFEED0000 :base #xC0000000 :size #x10000000
+               :bw-read-mbps 22400 :bw-write-mbps 22400
+               :doc "256 MiB RSX local GDDR3 VRAM (CELL_GCM_LOCATION_LOCAL)")
+      (:xdr    :location 1 :dma #xFEED0001 :base 0 :size #x20000000
+               :bw-read-mbps 20000 :bw-write-mbps 15000
+               :doc "Main XDR RAM mapped through the 512 MiB RSX FlexIO page table (CELL_GCM_LOCATION_MAIN)")
+      (:label  :location nil :dma #x66606660 :base 0 :size #x1000
+               :bw-read-mbps 4000 :bw-write-mbps 4000
+               :doc "RSX semaphore and label area (256 x 16-byte labels)")
+      (:report :location nil :dma #x66626660 :base 0 :size #x8000
+               :bw-read-mbps 4000 :bw-write-mbps 4000
+               :doc "RSX occlusion and ZCULL report area (local #x66626660, main #xBAD68000)"))
+    "Declarative memory spaces addressable by RSX DMA contexts and methods")
+
+  (defun rsx-memory-space-info (space)
+    "declarative property list for RSX memory SPACE (:gddr3, :xdr, :label, :report), or nil"
+    (cdr (assoc space *rsx-memory-spaces*)))
+
+  (defun rsx-location-for-space (space)
+    "CELL_GCM_LOCATION_ (0 local :gddr3, 1 main :xdr) for memory SPACE, or nil"
+    (getf (rsx-memory-space-info space) :location))
+
+  (defun rsx-dma-for-space (space)
+    "canonical DMA context handle for memory SPACE, or nil"
+    (getf (rsx-memory-space-info space) :dma))
+
+  (defun rsx-space-of-location (location)
+    "memory space keyword (:gddr3, :xdr, :label, :report, or nil) for LOCATION or DMA handle"
+    (case location
+      ((0 #xFEED0000) :gddr3)
+      ((1 #xFEED0001) :xdr)
+      ((#x66606660 #x66616661) :label)
+      ((#x66626660 #xBAD68000) :report)
+      (otherwise nil)))
+
+  (defun rsx-field-writers (group field)
+    "every RSX method name whose recorded semantics assigns (GROUP FIELD)"
+    (let ((key (list (symbol-name group) (symbol-name field)))
+          (out nil))
+      (dolist (m *rsx-methods* (nreverse out))
+        (when (and (rmi-writes m)
+                   (member key (mapcar (lambda (w) (mapcar #'symbol-name w)) (rmi-writes m))
+                           :test #'equal))
+          (push (rmi-name m) out)))))
+
+  (defun rsx-op-constant (form)
+    "FORM's value when constant (number or GFX-CODE), else :free"
+    (cond ((numberp form) form)
+          ((and (consp form) (eq (car form) 'gfx-code)) (gfx-enum-code (second form) (third form)))
+          (t :free)))
+
+  (defun rsx-op-calls (op body)
+    "argument forms (leaving out the gfx state argument) of every call to OP in BODY"
+    (let ((fn (gop-fn op))
+          (out nil))
+      (labels ((walk (x)
+                 (when (consp x)
+                   (when (and (symbolp (car x)) (string= (symbol-name (car x)) (symbol-name fn)))
+                     (push (cddr x) out))
+                   (mapc #'walk x))))
+        (walk body))
+      (nreverse out)))
+
+  (defun rsx-op-commands (name)
+    "every RSX method whose semantics invokes core:gfx op NAME (directly or through a helper):
+     ((method-name (param value ...)) ...)"
+    (let ((op (gfx-op name))
+          (out nil))
+      (dolist (m *rsx-methods* (nreverse out))
+        (when (rmi-body m)
+          (let ((calls (rsx-op-calls op (rmi-body m))))
+            (dolist (args calls)
+              (push (list (rmi-name m)
+                          (loop for p in (gop-params op) for a in args
+                                for v = (rsx-op-constant a)
+                                unless (eq v :free)
+                                  append (list (intern (symbol-name (first p)) :keyword) v)))
+                    out))))))))

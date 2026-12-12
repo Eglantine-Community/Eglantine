@@ -454,4 +454,14 @@
                                 (t (format nil "CC~D.~A" (ldb (byte 1 121) insn) (vp-mask-text sm))))
                           cond-text (third srcs)))
               parts))
-      (format nil "~:[~;END ~]~{~A~^ ; ~}~:[~;NOP~]" (= (ldb (byte 1 0) insn) 1) (reverse parts) (null parts)))))
+      (format nil "~:[~;END ~]~{~A~^ ; ~}~:[~;NOP~]" (= (ldb (byte 1 0) insn) 1) (reverse parts) (null parts))))
+
+  (defun vp-encode-words (insn)
+    "split a 128-bit VP instruction INSN into four 32-bit big-endian words (D0 D1 D2 D3)"
+    (list (ldb (byte 32 96) insn) (ldb (byte 32 64) insn)
+          (ldb (byte 32 32) insn) (ldb (byte 32 0) insn)))
+
+  (defun vp-decode-words (w0 w1 w2 w3)
+    "pack four 32-bit big-endian words (D0 D1 D2 D3) into one 128-bit VP instruction"
+    (logior (ash (ldb (byte 32 0) w0) 96) (ash (ldb (byte 32 0) w1) 64)
+            (ash (ldb (byte 32 0) w2) 32) (ldb (byte 32 0) w3))))

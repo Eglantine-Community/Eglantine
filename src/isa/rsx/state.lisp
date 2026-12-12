@@ -250,6 +250,32 @@
     (#xBAD68000 (rsx-io rsx (wrap 32 (+ #x0E000000 offset))))
     (otherwise 0)))
 
+(defun rsx-ea-to-io (rsx ea)
+  "reverse of RSX-IO: IO offset of effective address EA, or #xFFFFFFFF when EA is not IO-mapped"
+  (declare (type rsx rsx) (type u32 ea))
+  (if (= (rsx-io-mapped rsx) 0)
+      (let ((base (rsx-io-base rsx))
+            (size (rsx-io-size rsx)))
+        (if (and (>= ea base) (or (= size 0) (< (- ea base) size)))
+            (wrap 32 (- ea base))
+            #xFFFFFFFF))
+      (let ((ea-page (ash ea -20)))
+        (dotimes (p 512 #xFFFFFFFF)
+          (when (= (aref (rsx-io-map rsx) p) ea-page)
+            (return (logior (ash p 20) (ldb (byte 20 0) ea))))))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun rsx-address-space (rsx ea)
+    "classify effective address EA on RSX as :gddr3, :label, :report, :xdr, or nil"
+    (let ((lbase (rsx-local-base rsx))
+          (lbl (rsx-label-base rsx)))
+      (cond
+        ((and (>= ea lbase) (< (- ea lbase) #x10000000)) :gddr3)
+        ((and (/= lbl 0) (>= ea (+ lbl #x1400)) (< ea (+ lbl #x9400))) :report)
+        ((and (/= lbl 0) (>= ea lbl) (< ea (+ lbl #x1000))) :label)
+        ((/= (rsx-ea-to-io rsx ea) #xFFFFFFFF) :xdr)
+        (t nil)))))
+
 (defun rsx-bit (value bit)
   "1 when bit BIT of VALUE is set"
   (declare (type u32 value) (type u8 bit))

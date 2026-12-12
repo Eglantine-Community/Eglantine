@@ -18,4 +18,7 @@
     #:+spu-running+ #:+spu-stopped+ #:+spu-halted+ #:+spu-waiting+ #:+spu-invalid+ #:+spu-event-lr+
     #:spu-write-signal #:spu-or-signal #:spu-write-in-mbox
     #:spu-chan-read #:spu-chan-write #:spu-chan-count #:spu-event-pending
-    #:spu-timebase #:spu-events #:spu-interrupt-pending #:spu-take-interrupt #:spu-resume #:+spu-event-tm+))
+    #:spu-timebase #:spu-events #:spu-interrupt-pending #:spu-take-interrupt #:spu-resume #:+spu-event-tm+
+    ;; declarative Cell SPU & MFC DMA cost model (cost.lisp)
+    #:*spu-cost* #:cell-spu #:spu-insn-class #:spu-insn-pipe #:spu-insn-cost #:spu-insn-cost-units
+    #:spu-usable-ls-bytes #:spu-ls-fits-p #:spu-dma-chunks #:spu-dma-time-ns #:spu-work-cost-ns))
