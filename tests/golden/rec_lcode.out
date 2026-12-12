@@ -22,6 +22,7 @@ local code: instance 1, block at 00004C00: its memory changed and no write was t
 untold write, check: slot 7689 (B's), stale 1
   told: no code page
 A and C in SPU 2: instance 2 slot 7688 words 3, blocks 3 found 5 epochs 4 held 3
+a write to another subpage of C's page: nothing
 a write to C's page: new epoch
 A, its page not written: instance 2 slot 7688 words 3, blocks 3 found 5 epochs 5 held 3
 C, its page written: instance 2 slot 31003 words 2, blocks 3 found 6 epochs 5 held 3

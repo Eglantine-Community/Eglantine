@@ -156,16 +156,20 @@
         (host-write-string ", stale ") (host-write-udec (lcode-stale-count))
         (host-newline))
       (setq *lcode-check* 0)))
-  ;; SPU 2: job A on page 4 and job C on page 8; a write to C's page starts a new epoch that stamps page 8
-  ;; alone: A keeps its fast entry (nothing found by content), C is compared again (found once)
+  ;; SPU 2: job A on page 4 and job C on page 8; a write to another 64-byte subpage of page 8
+  ;; starts no epoch, while a write to C's subpage stamps page 8 alone: A keeps its fast entry
+  ;; (nothing found by content), C is compared again (found once)
   (load-job 2 0 1)
   (let ((cpu (aref *cpus* 2)))
     (dotimes (i 2) (isa.spu:spu-ls-store cpu (+ +org-c+ (* 4 i)) 4 (aref *job-c* i))))
   (block-at 2)
   (block-c 2)
   (host-write-string "A and C in SPU 2") (show 2 (block-at 2))
-  (host-write-string "a write to C's page: ")
+  (host-write-string "a write to another subpage of C's page: ")
   (if (lcode-wrote 2 (+ +org-c+ #x100) 16) (host-write-string "new epoch") (host-write-string "nothing"))
+  (host-newline)
+  (host-write-string "a write to C's page: ")
+  (if (lcode-wrote 2 +org-c+ 16) (host-write-string "new epoch") (host-write-string "nothing"))
   (host-newline)
   (host-write-string "A, its page not written") (show 2 (block-at 2))
   (host-write-string "C, its page written") (show 2 (block-c 2))

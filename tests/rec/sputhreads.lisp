@@ -24,10 +24,10 @@
     `(progn (declaim (type (simple-array u32 (,(length w))) ,name))
             (defparameter ,name (make-array ,(length w) :element-type '(unsigned-byte 32) :initial-contents ',w)))))
 
-;; r5 turns: r3 counts, r4 sums, a store of r4 into the code's page (0x4F00,
-;; past the program) each turn
+;; r5 turns: r3 counts, r4 sums, a store of r4 into the code's subpage (0x4C30,
+;; past the program, within the same 64-byte subpage) each turn
 (defprogram *tprog* #x4C00
-  (il 3 0) (il 4 0) (ila 9 #x4F00)
+  (il 3 0) (il 4 0) (ila 9 #x4C30)
   top (ai 3 3 1) (a 4 4 3) (stqd 4 0 9) (ai 5 5 -1) (brnz 5 top)
   (stop #x20))
 (defconstant +torg+ #x4C00)

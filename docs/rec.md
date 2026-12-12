@@ -418,10 +418,15 @@ another table, made by `(define-local-code isa :instances N :fetch fn
   the epoch the block was checked in): a hit in the current epoch costs no
   compare. Epoch values only grow;
 * each instance has a mask of its **code pages** (the memory in 64 pages:
-  4 KiB of the local store) holding a block checked in its current epoch.
-  A write that touches one starts a new epoch with an empty mask, and each
-  block is compared again when next entered (found again unless the write
-  changed it); a write elsewhere costs nothing.
+  4 KiB of the local store) holding a block checked since that page was
+  last written. When a page holds at least 64 instruction words
+  (`2^(space - 12) >= insn-bytes`, derived from `defmem` and `defcontrol`),
+  each page also carries a 64-bit mask of **code subpages** (64 bytes on
+  SPU; smaller spaces such as VU and RSP stay 1-level). A write that
+  touches a code subpage (or code page, when 1-level) starts a new epoch
+  and stamps those pages, clearing their page and subpage masks so blocks
+  on them are compared again when next entered (found again unless the
+  write changed them); a write elsewhere costs no epoch bump.
 
 Writes are told with their range. Outside a run, the system's writers
 (the HLE's job loader) call `(lcode-wrote instance addr nbytes)`. The
