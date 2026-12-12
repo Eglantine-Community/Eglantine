@@ -73,6 +73,19 @@ SYSTEM"; the Cyber 18 runs core images with its teletypewriter.
 
 1. **subleq.** The default variant (sq32), end of input as -1, and the stats golden file: confirm or change.
 
+## Classic MAME CPUs
+
+Missing classic microprocessors and sound/graphics CPUs tracked for MAME oracle parity (see [MAME oracle coverage](sys.md#mame-oracle-coverage)):
+
+- [x] `src/isa/m6809`: Motorola MC6809 / MC6809E (Page 1/2/3, full indexed postbyte, `IRQ`/`FIRQ`/`NMI`/`SWI*`, `CWAI`/`SYNC`, assembler and C99 lowering).
+- [ ] `i8080` / `i8085`: exact parity-flag (`P` vs Z80 `V`) and `N`-flag semantics for 8080 arcade and early S-100 / Model 100 boards.
+- [ ] `mcs48` / `mcs51` (`i8035`/`i8039`/`i8048`/`i8049`, `i8031`/`i8051`/`i8052`): classic arcade sound/protection MCUs and keyboard controllers.
+- [ ] `m6800` / `m6801` / `m6803` / `m6808` / `m68hc11`: classic Williams/Bally/Gottlieb sound boards, early arcade and pinball MCUs.
+- [ ] `spc700`: 8-bit 6502-lineage audio CPU completing 16-bit `w65c816` console audio.
+- [ ] `tms34010` / `tms34020`: bit-addressed Texas Instruments GSP graphics CPUs (Midway Y/T/Wolf/X-Unit, 3D driving boards).
+- [ ] `hd6309` / `k052001`: Hitachi 6309 native-mode extensions (`E`/`F`/`W`/`Q`/`V`/`MD`, bit ops, block moves) on top of `src/isa/m6809`.
+- [ ] `v20` / `v30` / `v33`: NEC 16-bit x86-lineage CPUs for Irem M72/M92, Toaplan, and WonderSwan (`v30mz`).
+
 ## Open GitHub issues
 
 - [#40](https://github.com/scarletnx/xspe/issues/40) — ppc: a differential test of the PowerPC against QEMU, evaluated and lowered (`src/isa/ppc`, `src/isa/ppc/`, `src/isa/spu`)
