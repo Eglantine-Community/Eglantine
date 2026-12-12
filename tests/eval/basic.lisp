@@ -128,3 +128,4 @@
 (format t "recursive at ~@? ~D~%" "<~A ~D>" "Foo" 5 7)
 (format t "recursive rest ~? ~D~%" "~A" '(1 2) 3)
 (format t "plural ~D thread~:P, ~D thread~:P, ~D pupp~:@P, ~D pupp~:@P, ~A file~P~%" 1 2 1 3 "x" 0)
+(format t "copy-list dotted ~A~%" (copy-list (quote (1 2 . 3))))

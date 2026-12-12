@@ -621,9 +621,22 @@ DEF(p_nconc)
 	return r;
 }
 
+/* a copy of list X's conses, ending in X's own tail: (copy-list '(1 2 . 3)) is (1 2 . 3) (CLHS COPY-LIST) */
 static L copy_list(L x)
 {
-	return append2(x, NIL);
+	L head = NIL, tail = NIL;
+	for (; CONSP(x); x = CDR(x)) {
+		L c = cons(CAR(x), NIL);
+		if (tail == NIL)
+			head = c;
+		else
+			CDR(tail) = c;
+		tail = c;
+	}
+	if (tail == NIL)
+		return x;
+	CDR(tail) = x;
+	return head;
 }
 
 DEF(p_reverse)
