@@ -1,0 +1,208 @@
+;;;; antic.lisp - Atari 800 ANTIC Display List DMA and GTIA 128-colour 320x192 renderer.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(in-package :sys.atari800)
+
+;; GTIA registers (D000h..D01Fh)
+(declaim (type (simple-array u8 (4)) *gtia-colpm* *gtia-colpf*)
+         (type u8 *gtia-colbk* *gtia-prior* *gtia-gractl* *gtia-consol*)
+         ;; ANTIC registers (D400h..D40Fh)
+         (type u8 *antic-dmactl* *antic-chactl* *antic-hscrol* *antic-vscrol*
+                  *antic-pmbase* *antic-chbase* *antic-nmien* *antic-nmist*)
+         (type u16 *antic-dlist*))
+
+(defparameter *gtia-colpm* (make-array 4 :element-type 'u8 :initial-element 0))
+(defparameter *gtia-colpf* (make-array 4 :element-type 'u8 :initial-element 0))
+(defparameter *gtia-colbk* 0)
+(defparameter *gtia-prior* 0)
+(defparameter *gtia-gractl* 0)
+(defparameter *gtia-consol* #x07)
+
+(defparameter *antic-dmactl* #x22)
+(defparameter *antic-chactl* 0)
+(defparameter *antic-dlist* 0)
+(defparameter *antic-hscrol* 0)
+(defparameter *antic-vscrol* 0)
+(defparameter *antic-pmbase* 0)
+(defparameter *antic-chbase* #xE0)
+(defparameter *antic-nmien* 0)
+(defparameter *antic-nmist* 0)
+
+;; 16 Atari NTSC base hues (R, G, B weights scaled by luminance 0..7)
+(declaim (type (simple-array u8 (16)) *hue-r* *hue-g* *hue-b*))
+(defparameter *hue-r* (make-array 16 :element-type 'u8 :initial-contents
+  '(128 160 192 224 240 208 144  80  48  32  32  48  80 128 160 192)))
+(defparameter *hue-g* (make-array 16 :element-type 'u8 :initial-contents
+  '(128 144 128  96  64  48  48  64  96 144 176 192 192 176 160 144)))
+(defparameter *hue-b* (make-array 16 :element-type 'u8 :initial-contents
+  '(128  48  32  32  64 128 192 240 240 208 144  80  48  32  32  48)))
+
+(defun gtia-color-rgb (col)
+  "convert Atari GTIA 8-bit color (HHHH LLL0) to 24-bit RGB"
+  (declare (type u8 col))
+  (let* ((hue (ash col -4))
+         (lum (logand (ash col -1) 7))
+         (scale (+ (* (the u32 lum) 32) 24)))
+    (declare (type u8 hue lum) (type u32 scale))
+    (if (and (= hue 0) (= lum 0))
+        0
+        (let* ((r (min 255 (ash (* (aref *hue-r* hue) scale) -7)))
+               (g (min 255 (ash (* (aref *hue-g* hue) scale) -7)))
+               (b (min 255 (ash (* (aref *hue-b* hue) scale) -7))))
+          (declare (type u32 r g b))
+          (logior (ash r 16) (ash g 8) b)))))
+
+(defun antic-reset ()
+  (dotimes (i 4)
+    (setf (aref *gtia-colpm* i) 0
+          (aref *gtia-colpf* i) 0))
+  (setq *gtia-colbk* 0 *gtia-prior* 0 *gtia-gractl* 0 *gtia-consol* #x07
+        *antic-dmactl* #x22 *antic-chactl* 0 *antic-dlist* 0
+        *antic-hscrol* 0 *antic-vscrol* 0 *antic-pmbase* 0
+        *antic-chbase* #xE0 *antic-nmien* 0 *antic-nmist* 0)
+  (dotimes (i (* +screen-w+ +screen-h+))
+    (mem-write 32 (+ +fb+ (* i 4)) 0))
+  nil)
+
+(defun a8-put-px (x y rgb)
+  (declare (type u32 x y rgb))
+  (when (and (< x +screen-w+) (< y +screen-h+))
+    (mem-write 32 (+ +fb+ (* (+ (* y +screen-w+) x) 4)) rgb))
+  nil)
+
+(defun a8-fill-line (y rgb)
+  (declare (type u32 y rgb))
+  (when (< y +screen-h+)
+    (let ((base (+ +fb+ (* y +screen-w+ 4))))
+      (declare (type u32 base))
+      (dotimes (x +screen-w+)
+        (mem-write 32 (+ base (* x 4)) rgb))))
+  nil)
+
+(defun antic-ram-byte (addr)
+  (declare (type u16 addr))
+  (mem-read 8 (+ +ram+ addr)))
+
+(defun antic-render-mode-e (y msc)
+  "render one 160px (doubled to 320px) 4-color 2-bpp line (ANTIC Mode E / D)"
+  (declare (type u32 y) (type u16 msc))
+  (let ((c0 (gtia-color-rgb *gtia-colbk*))
+        (c1 (gtia-color-rgb (aref *gtia-colpf* 0)))
+        (c2 (gtia-color-rgb (aref *gtia-colpf* 1)))
+        (c3 (gtia-color-rgb (aref *gtia-colpf* 2))))
+    (declare (type u32 c0 c1 c2 c3))
+    (dotimes (bx 40)
+      (let ((b (antic-ram-byte (wrap 16 (+ msc bx)))))
+        (declare (type u8 b))
+        (dotimes (p 4)
+          (let* ((shift (- 6 (* p 2)))
+                 (ci (logand (ash b (- 0 shift)) 3))
+                 (rgb (case ci (0 c0) (1 c1) (2 c2) (t c3)))
+                 (x (+ (* bx 8) (* p 2))))
+            (declare (type s32 shift) (type u8 ci) (type u32 rgb x))
+            (a8-put-px x y rgb)
+            (a8-put-px (+ x 1) y rgb))))))
+  nil)
+
+(defun antic-render-mode-f (y msc)
+  "render one 320px 1-bpp hi-res line (ANTIC Mode F / GR.8)"
+  (declare (type u32 y) (type u16 msc))
+  (let ((bg (gtia-color-rgb (aref *gtia-colpf* 2)))
+        (fg (gtia-color-rgb (aref *gtia-colpf* 1))))
+    (declare (type u32 bg fg))
+    (dotimes (bx 40)
+      (let ((b (antic-ram-byte (wrap 16 (+ msc bx)))))
+        (declare (type u8 b))
+        (dotimes (p 8)
+          (let ((rgb (if (logbitp (- 7 p) b) fg bg)))
+            (declare (type u32 rgb))
+            (a8-put-px (+ (* bx 8) p) y rgb))))))
+  nil)
+
+(defun antic-render-mode-2 (y0 msc)
+  "render 8 scanlines of ANTIC Mode 2 (40-col hi-res text via CHBASE)"
+  (declare (type u32 y0) (type u16 msc))
+  (let ((bg (gtia-color-rgb (aref *gtia-colpf* 2)))
+        (fg (gtia-color-rgb (aref *gtia-colpf* 1)))
+        (chbase (ash (logand *antic-chbase* #xFC) 8)))
+    (declare (type u32 bg fg) (type u16 chbase))
+    (dotimes (row 8)
+      (let ((y (+ y0 row)))
+        (declare (type u32 y))
+        (when (< y +screen-h+)
+          (dotimes (col 40)
+            (let* ((ch (antic-ram-byte (wrap 16 (+ msc col))))
+                   (inv (logbitp 7 ch))
+                   (glyph (antic-ram-byte (wrap 16 (+ chbase (* (logand ch #x7F) 8) row)))))
+              (declare (type u8 ch glyph))
+              (dotimes (p 8)
+                (let* ((bit-on (logbitp (- 7 p) glyph))
+                       (lit (if inv (not bit-on) bit-on))
+                       (rgb (if lit fg bg)))
+                  (declare (type u32 rgb))
+                  (a8-put-px (+ (* col 8) p) y rgb)))))))))
+  nil)
+
+(defun antic-render-frame ()
+  "execute ANTIC Display List from *antic-dlist* to populate the 320x192 framebuffer"
+  (let ((bg (gtia-color-rgb *gtia-colbk*)))
+    (declare (type u32 bg))
+    (when (= (logand *antic-dmactl* #x20) 0)
+      (dotimes (y +screen-h+) (a8-fill-line y bg))
+      (return-from antic-render-frame nil))
+    (let ((dl *antic-dlist*)
+          (msc 0)
+          (y 0)
+          (steps 0))
+      (declare (type u16 dl msc) (type u32 y steps))
+      (loop while (and (< y +screen-h+) (< steps 256)) do
+        (setq steps (+ steps 1))
+        (let* ((ir (antic-ram-byte dl))
+               (mode (logand ir #x0F)))
+          (declare (type u8 ir mode))
+          (setq dl (wrap 16 (+ dl 1)))
+          (cond
+            ((= mode 0) ; Blank 1..8 lines
+             (let ((cnt (+ (logand (ash ir -4) 7) 1)))
+               (declare (type u32 cnt))
+               (dotimes (k cnt)
+                 (when (< y +screen-h+)
+                   (a8-fill-line y bg)
+                   (setq y (+ y 1))))))
+            ((= mode 1) ; JMP (01h) or JVB (41h)
+             (let ((lo (antic-ram-byte dl))
+                   (hi (antic-ram-byte (wrap 16 (+ dl 1)))))
+               (declare (type u8 lo hi))
+               (setq dl (logior lo (ash hi 8)))
+               (when (logbitp 6 ir) (return)))) ; JVB ends frame
+            (t
+             ;; LMS (bit 6): load 16-bit memory scan counter
+             (when (logbitp 6 ir)
+               (let ((lo (antic-ram-byte dl))
+                     (hi (antic-ram-byte (wrap 16 (+ dl 1)))))
+                 (declare (type u8 lo hi))
+                 (setq msc (logior lo (ash hi 8))
+                       dl (wrap 16 (+ dl 2)))))
+             (case mode
+               (2 (antic-render-mode-2 y msc)
+                  (setq msc (wrap 16 (+ msc 40)) y (+ y 8)))
+               (#xD (antic-render-mode-e y msc)
+                    (when (< (+ y 1) +screen-h+) (antic-render-mode-e (+ y 1) msc))
+                    (setq msc (wrap 16 (+ msc 40)) y (+ y 2)))
+               (#xE (antic-render-mode-e y msc)
+                    (setq msc (wrap 16 (+ msc 40)) y (+ y 1)))
+               (#xF (antic-render-mode-f y msc)
+                    (setq msc (wrap 16 (+ msc 40)) y (+ y 1)))
+               (t (a8-fill-line y bg)
+                  (setq y (+ y 1)))))))
+      ;; Fill any remaining scanlines below JVB with COLBK
+      (loop while (< y +screen-h+) do
+        (a8-fill-line y bg)
+        (setq y (+ y 1))))))
+  nil)
+
+(defun a8-pixel (x y)
+  (declare (type u32 x y))
+  (if (and (< x +screen-w+) (< y +screen-h+))
+      (mem-read 32 (+ +fb+ (* (+ (* y +screen-w+) x) 4)))
+      0))

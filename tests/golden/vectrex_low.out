@@ -1,0 +1,6 @@
+cart rc 0
+frame 1 hash 8CD3EC4CF2E01525 size 256x320
+frame 2 hash 8CD3EC4CF2E01525 size 256x320
+frames 2, sentinel 56, irqs 3, draws 10, audio-nz 1
+pixels center FEFEFE diag FEFEFE bg 000000
+[exit 0]

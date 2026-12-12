@@ -64,6 +64,10 @@ checks that it does). Replace both when the machine's first area is written.
 | Apple II / II+ (MOS 6502, 48 KiB RAM + Language Card, `C000h`–`C0FFh` soft-switches, 280x192 Text/Lo-Res/Hi-Res/Mixed video, 1-bit `C030h` speaker, binary loader) | `apple2` | `src/sys/apple2` |
 | BBC Micro Model B (MOS 6502, MC6845 CRTC, Video ULA 640x256 Modes 0/1/2/4/5, SN76489 PSG via System VIA slow bus, dual 6522 VIAs with VSync CA1 IRQ, sideways ROM, binary loader) | `bbcmicro` | `src/sys/bbcmicro` |
 | CPS-1 arcade board (68000 + Z80, YM2151 OPM FM, OKI MSM6295 ADPCM, CPS-A/B 384x224 Scroll 1/2/3 & OBJ PPU, 192 KiB GFX RAM, JAMMA inputs, `CPS1` bundle / P-ROM loader) | `cps1` | `src/sys/cps1` |
+| Williams 6809 arcade board (MC6809, dual MC6821 PIAs, 304x256 4-bpp column-major bitmap, 16-entry `BBGGGRRR` palette, SC2 DMA blitter, VBlank/4ms PIA IRQs, watchdog, PIA0 sound DAC, banked ROM loader) | `williams` | `src/sys/williams` |
+| Vectrex (MC6809, MOS 6522 VIA, AY-3-8912 PSG, DAC/integrator 256x320 phosphor vector rasterizer, 1 KiB RAM, cartridge & optional BIOS loader) | `vectrex` | `src/sys/vectrex` |
+| Atari 800 (MOS 6502, POKEY 4-ch poly audio/RNG/timers, MC6821 PIA, ANTIC Display List DMA & GTIA 128-colour 320x192 renderer, VBI NMI, 48 KiB RAM, `.XEX` / cartridge ROM loader) | `atari800` | `src/sys/atari800` |
+| TRS-80 Color Computer (MC6809E, dual MC6821 PIAs with Field Sync IRQ & 6-bit DAC, MC6883 SAM, MC6847 VDG 256x192 9-colour renderer, 64 KiB RAM, `.BIN` / Program Pak ROM loader) | `coco` | `src/sys/coco` |
 | NEC TurboGrafx-16 / PC Engine (HuC6280 with 21-bit MPR MMU, HuC6270 VDC tiles/sprites/DMA, HuC6260 VCE palette, `.pce` HuCard loader) | `pce` | `src/sys/pce` |
 | NEC PC-FX (V810 with separate memory/I/O bus, 2 MiB RAM, dual HuC6270 VDCs, HuC6261 YUV compositor, HuC6272 KING KRAM, priority ICU/Timer, BIOS/ELF32/flat loader) | `pcfx` | `src/sys/pcfx` |
 | Microsoft Xbox (the machine, the XBE loader and the kernel's exports, mle; the guest stops at IA-32 forms not described yet; NV2A not connected) | `xbox` | `src/sys/xbox` |

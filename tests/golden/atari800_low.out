@@ -1,0 +1,6 @@
+xex rc 0, entry 2000
+frame 1 hash D70FE32A13C4AA99 size 320x192
+frame 2 hash D70FE32A13C4AA99 size 320x192
+frames 2, sentinel A8, vbi 2, irqs 1, audio-nz 1
+pixels pf0 E13C3C pf1 73FF45 pf2 FFFF5D bg 152A69
+[exit 0]
