@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# HP Saturn (src/isa/saturn/README.md, package ISA.SATURN): one description, instantiated for each
+# model of XSPE_SATURN_MODELS (model/<name>.lisp: the instruction levels of [SASM]). The default is
+# every model, lr2 (the HP 48) first.
+xspe_isa_models(saturn ${CMAKE_CURRENT_LIST_DIR} lr2 lk7 lf2)
+# xspe_saturn_files(<var> <models>): the files of a description of MODELS in load order
+function(xspe_saturn_files var models)
+    set(d ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
+    xspe_isa_model_files(model_files saturn ${d} "${models}")
+    set(${var} ${d}/package.lisp ${d}/model.lisp ${model_files} ${d}/state.lisp ${d}/field.lisp
+        ${d}/sem.lisp ${d}/gen/opcodes.lisp ${d}/exec.lisp PARENT_SCOPE)
+endfunction()
+xspe_saturn_files(xspe_saturn_l "${XSPE_SATURN_MODELS}")
+list(APPEND XSPE_LISP ${xspe_saturn_l})

@@ -64,6 +64,7 @@
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
+  * [HP Saturn (src/isa/saturn, tools/isagen/saturn.lisp)](#hp-saturn-srcisasaturn-toolsisagensaturnlisp)
   * [Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)](#hewlett-packard-pa-risc-srcisahppa-toolsisagenhppalisp)
   * [Renesas RX (src/isa/rx, tools/isagen/rx.lisp)](#renesas-rx-srcisarx-toolsisagenrxlisp)
   * [Qualcomm Hexagon (src/isa/hexagon, tools/isagen/hexagon.lisp)](#qualcomm-hexagon-srcisahexagon-toolsisagenhexagonlisp)
@@ -4919,6 +4920,28 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   EOF 0, -1 or no change), "Conventions" (wrap; no negative addresses), and
   the programs Hello World, cell size and the cats (committed in the tests).
   The models of src/isa/bf.
+
+### HP Saturn (src/isa/saturn, tools/isagen/saturn.lisp)
+
+- **[SASM]** Hewlett-Packard. *SASM.DOC*, the manual of the Saturn assembler (SASM), "Version 3.0.6",
+  as kept by hpcalc.org in the HP Tools archive,
+  https://www.hpcalc.org/contents/4263/Hptools/doc/SASM.DOC (SHA-256
+  `74b134e9565666d01227663d824d2c4f891399c6ba31f4760ce1a6333b9c3125`), pinned in `cpmfile.json` as
+  `saturn-sasm`. HP's documentation, read for facts: `tools/isagen/saturn.lisp` reads chapter 9's
+  "Alphabetic Mnemonic List" (each code, mnemonic and modifier, "**" for the HP 28 and HP 48 only) and
+  chapter 6's "*" marks into `src/isa/saturn/gen/opcodes.lisp`. The semantics cite chapter 2 (the
+  registers, the fields, HST, the hex-only instructions, the nibble order, the interrupt at #0000F),
+  chapter 6 (each group of instructions), chapter 7.3 (the worked examples of `tests/isa/saturn`) and
+  chapter 1 (the listing of `example.a`, its codes and its run).
+- **[SATG]** E. Mastracci. *Guide to the Saturn Processor*, Rev 1.0b, saturn.txt, as kept at
+  https://www.cp.eng.chula.ac.th/~prabhas/teaching/embed/embed2012/hp48/saturn.txt (SHA-256
+  `18e2ebc4ef058db9cbda1c057ddb1e6a8167a7c81dd60cfa74b9071690f190b5`, read 2026-12-12). "All Rights
+  Reserved": read for facts only. Its table of the CPUs of each calculator (the HP 48SX 1LT8 "Clarke",
+  the HP 48G 1LT8 "Yorke", the HP 28S 1LT8 "Lewis", the HP 28C and later HP 71B 1LK7).
+- **[MAME-SAT]** MAME, `src/devices/cpu/saturn/` (`saturn.cpp`, `satops.ipp`), BSD-3-Clause, at
+  commit `b1181f86023746b912dfc93ed65122a4cac89f49`, read for facts: the return stack of 8 levels
+  that drops its oldest entry on a ninth push and gives 0 on a ninth pop. No code taken. Its
+  `saturnds.cpp` table is not a source here: it differs from [SASM] in places.
 
 ### Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)
 

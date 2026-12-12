@@ -1,0 +1,91 @@
+420 encodings
+P= 5                                                     (2 5)
+C=0 WP                                                   (10 9 2)
+CSR W                                                    (11 15 6)
+P=P-1                                                    (0 13)
+GONC ENTRY2 (yy = -6)                                    (5 10 15)
+P= 0                                                     (2 0)
+RTNCC                                                    (0 3)
+LCHEX 9876 code                                          (3 3 6 7 8 9)
+lr2: example.a C                                         78187493530
+lr2: example.a P, Carry, SB, pc                          (0 0 0 1911)
+lk7: example.a C                                         78187493530
+lk7: example.a P, Carry, SB, pc                          (0 0 0 1911)
+lf2: example.a C                                         78187493530
+lf2: example.a P, Carry, SB, pc                          (0 0 0 1911)
+lr2: LCHEX 9876 (P=0): C                                 39030
+lr2: C=DAT1 4                                            39030
+lr2: LCHEX 9, C=C+1 P, hex: Carry, C                     (0 10)
+lr2: LCHEX 9, C=C+1 P, dec: Carry, C                     (1 0)
+lr2: ASCII A at #82000                                   (1 4)
+lk7: LCHEX 9876 (P=0): C                                 39030
+lk7: C=DAT1 4                                            39030
+lk7: LCHEX 9, C=C+1 P, hex: Carry, C                     (0 10)
+lk7: LCHEX 9, C=C+1 P, dec: Carry, C                     (1 0)
+lk7: ASCII A at #82000                                   (1 4)
+lf2: LCHEX 9876 (P=0): C                                 39030
+lf2: C=DAT1 4                                            39030
+lf2: LCHEX 9, C=C+1 P, hex: Carry, C                     (0 10)
+lf2: LCHEX 9, C=C+1 P, dec: Carry, C                     (1 0)
+lf2: ASCII A at #82000                                   (1 4)
+A=0 P (P=3)                                              18446744073709490175
+A=0 WP (P=3)                                             18446744073709486080
+A=0 XS                                                   18446744073709547775
+A=0 X                                                    18446744073709547520
+A=0 S                                                    1152921504606846975
+A=0 M                                                    17293822569102708735
+A=0 B                                                    18446744073709551360
+A=0 W                                                    0
+A=0 A                                                    18446744073708503040
+A=A!B, f = 9: illegal                                    1
+dec A=A+B A: 999+1                                       (4096 0)
+dec A=A+1 A: 99999+1                                     (0 1)
+dec A=-A A of 1                                          (629145 1)
+dec A=-A A of 0                                          (0 0)
+dec A=-A-1 A of 12345                                    (554580 0)
+hex A=-A-1 A of 12345                                    974010
+hex B=B-C A: 3-5                                         (1048574 1)
+hex A=B-A A: 9-2                                         (7 0)
+dec mode C+P+1 (P=4) of 9: hex                           14
+dec mode A=A+CON A,8 of FFFF9: hex, carry                (1 1)
+A=A+CON M,5 of FFF                                       (24575 0)
+A=A-CON X,1 of 0                                         (4095 1)
+A=A+A S twice, A[S]=4: Carry                             1
+A=A+A S twice, A[S]=3: Carry                             0
+A=A&B B                                                  15
+B=B!C X                                                  802
+ASRB.F S x2, SB=0, ASRB.F S, A[S]=4: SB                  1
+ASRB.F S x2, SB=0, ASRB.F S, A[S]=3: SB                  0
+ASL A of 1234                                            (74560 0)
+ASR A of 12340: SB kept 0                                (4660 0)
+ASR A of 1234: SB                                        (291 2)
+ASLC                                                     24
+ASRC                                                     9223372036854775809
+P=C 15, C=P 4                                            11529215046069125120
+?A>B A, GOYES +10: Carry, pc                             (1 275)
+?A<B A, GOYES: Carry, pc (not taken)                     (0 261)
+?A#0 A, RTNYES                                           17476
+GOTO y=-2048                                             63489
+GOSUB y=+2047: pc, return                                (67587 65540)
+GOC y=-128                                               65409
+GOLONG y=+32767                                          98305
+GOSBVL #12345                                            (74565 65543)
+ST=1 6, ?ST=1 6 GOYES                                    (64 1 294)
+D0=D0+ 1 of FFFFF                                        (0 1)
+9 pushes, 9 pops                                         (9 8 7 6 5 4 3 2 0)
+lr2: PC=(A) decoded                                      T
+lr2: PC=(C) decoded                                      T
+lr2: LA(1) decoded                                       T
+lr2: C=PC decoded                                        T
+lk7: PC=(A) decoded                                      T
+lk7: PC=(C) decoded                                      NIL
+lk7: LA(1) decoded                                       NIL
+lk7: C=PC decoded                                        NIL
+lf2: PC=(A) decoded                                      NIL
+lf2: PC=(C) decoded                                      NIL
+lf2: LA(1) decoded                                       NIL
+lf2: C=PC decoded                                        NIL
+SHUTDN                                                   2
+the wake                                                 (0 259)
+0 wrong
+[exit 0]

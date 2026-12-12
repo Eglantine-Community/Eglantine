@@ -70,6 +70,10 @@ xspe_isagen(v810 SOURCE v810.lisp OUT ${PROJECT_SOURCE_DIR}/src/isa/v810/gen/opc
 xspe_isagen(gcdsp SOURCE gcdsp.lisp OUT ${PROJECT_SOURCE_DIR}/src/isa/gcdsp/gen/opcodes.lisp
     SETTINGS tex=${XSPE_GCDSP_TEX} sha256=${XSPE_GCDSP_SHA256} "version=${XSPE_GCDSP_VERSION}")
 
+# the HP Saturn: HP's SASM.DOC, chapter 9's codes (cmake/deps.cmake)
+xspe_isagen(saturn SOURCE saturn.lisp OUT ${PROJECT_SOURCE_DIR}/src/isa/saturn/gen/opcodes.lisp
+    SETTINGS doc=${XSPE_SASM_DOC} sha256=${XSPE_SASM_SHA256} version=${XSPE_SASM_VERSION})
+
 # AMD's R700 ISA guide, as pdftotext -layout gives it
 xspe_isagen(r700 SOURCE r700.lisp OUT ${PROJECT_SOURCE_DIR}/src/isa/r700/gen/enc.lisp
     SETTINGS sha256=${XSPE_R700_SHA256} PDFTEXT text=${XSPE_R700_PDF})

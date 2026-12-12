@@ -83,6 +83,12 @@
         "url": "https://raw.githubusercontent.com/dolphin-emu/dolphin/288da38dc33fb977279289926d20177292f35b1c/docs/DSP/GameCube_DSP_Users_Manual/GameCube_DSP_Users_Manual.tex",
         "version": "0.1.8"
     },
+    "saturn-sasm": {
+        "hash": "a0f79658b99e49e7c95ca244228d3a6b8b68cdaed58d74fc9d09703603476b173a5951c7969f4702cd1bbf29ccf3ccb341ebaf72ff905df2baabce59644ae675",
+        "package": "HPSASM",
+        "url": "https://www.hpcalc.org/contents/4263/Hptools/doc/SASM.DOC",
+        "version": "3.0.6"
+    },
     "intel-sdm-vol2": {
         "hash": "39f17472f89512683cf1fa5c04a5790e56b8ee049878741833aa671f92fb825d11e7723a3cb5fd1817c07679dbafb4aec7323006f649691203bbea7d6e4aeb56",
         "package": "IntelSDM",

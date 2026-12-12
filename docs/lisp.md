@@ -179,6 +179,7 @@ The ISA packages, one a line in alphabetical order (a new ISA adds its own line)
 - `ISA.RSX`
 - `ISA.RV64`
 - `ISA.S390`
+- `ISA.SATURN`
 - `ISA.SCORE`
 - `ISA.SH`
 - `ISA.SM53`

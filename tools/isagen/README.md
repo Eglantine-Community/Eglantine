@@ -23,6 +23,7 @@ variable names a checkout (`XSPE_SCARLETNX_DIR`).
 | `gbsm83.lisp` | gbdev's `Opcodes.json` to `src/isa/gbsm83/gen/opcodes.lisp` |
 | `v810.lisp` | MAME's BSD-3-Clause `v810dasm.cpp` and `v810.cpp` to `src/isa/v810/gen/opcodes.lisp` |
 | `gcdsp.lisp` | Duddie's GameCube DSP manual (LaTeX) to `src/isa/gcdsp/gen/opcodes.lisp` |
+| `saturn.lisp` | HP's Saturn assembler manual `SASM.DOC` (chapters 6 and 9) to `src/isa/saturn/gen/opcodes.lisp` |
 | `r700.lisp` | AMD's R700 ISA guide (PDF text) to `src/isa/r700/gen/enc.lisp` |
 | `voodoo.lisp` | 3dfx's SST-1 and Voodoo2 specifications (PDF text) to `src/isa/voodoo/gen/` (`model`) |
 | `spirv.lisp` | SPIRV-Headers' grammars to `src/isa/spirv/gen/` (`part`: kinds, insts, glsl450) |
