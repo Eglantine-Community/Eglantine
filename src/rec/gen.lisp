@@ -72,8 +72,8 @@
      its result; WANT the preferred result register. The one allocator of such tiles, by each form's
      constraints (CONSTRAINTS of a form: isel's X86-CONSTRAINTS), whatever the form is:
        - a tied destination is a copy of its input made just before the form (REC-DEST-AVOIDING), or,
-         when the form reads flags a form of only flags sets just before it (CMOVcc, ADC after CMP or
-         BT), before that one, in a register neither reads; a destination only written is, after a
+         when the form selects by the flags a form of only flags sets just before it (:select, CMOVcc
+         after CMP), before that one, in a register neither reads; a destination only written is, after a
          form of only flags, one of the registers that form read (REC-CC-DEST: SETcc after CMP), else
          chosen as REC-DEST chooses; a result in a register the encoding does not name (:from) is
          moved out of it after the form;
@@ -141,12 +141,12 @@
                                                            (mapcar #'car setup)))
                                   :initial-value 0))
                  (saved nil) (copies nil) (named nil))
-            ;; a form that writes only flags, read by the next one, whose tied destination is then copied in
-            ;; before this form (a register neither form reads but as that input)
+            ;; a form that writes only flags, by which the next one selects (CMOVcc): the next one's tied
+            ;; destination is copied in before this form (a register neither form reads but as that input)
             (when (and (null target) next (getf c :flags-out))
               (let ((ninput (step-input next))
                     (nreads (append (step-reads next) reads)))
-                (when (and ninput (getf (funcall constraints (getf next :form)) :flags-in)
+                (when (and ninput (getf (funcall constraints (getf next :form)) :select)
                            (member (getf next :to) '(:out :mid)) (null (getf next :ins)) (null (getf next :setup))
                            (<= (length nreads) 3))
                   (setq early (if (eq (getf next :to) :out) res (funcall new-var 'u8)))

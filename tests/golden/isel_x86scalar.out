@@ -266,18 +266,18 @@ truncated and saturated as x86's, fixed: :proved; without the NaN's 0: :refuted;
 (:div isa.x86::idiv.r/m64 :rdx): (wrap 64 (rem (sext 64 isa.x86::rax) (sext 64 isa.x86::src)))
   traps ((b2i (= isa.x86::src 0)) (logand (b2i (= (wrap 64 isa.x86::rax) 9223372036854775808)) (b2i (= (wrap 64 isa.x86::src) 18446744073709551615))))
 IDIV r/m64 traps where only a zero divisor is left to the interpreter: :refuted; with -2^63 by -1 too: :proved
-constraints mul.r/m64: (:ins ((0 . isa.x86::rax)) :outs (0 2) :dest nil :dests nil :tied nil :byte nil :flags-in nil :flags-out ("af" "pf" "sf" "zf"))
-constraints div.r/m64: (:ins ((0 . isa.x86::rax) (2 . isa.x86::rdx)) :outs (0 2) :dest nil :dests nil :tied nil :byte nil :flags-in nil :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
-constraints idiv.r/m64: (:ins ((0 . isa.x86::rax) (2 . isa.x86::rdx)) :outs (0 2) :dest nil :dests nil :tied nil :byte nil :flags-in nil :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
-constraints setb.r/m8: (:ins nil :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied nil :byte t :flags-in ("cf") :flags-out nil)
-constraints cmovb.r64.r/m64: (:ins nil :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied t :byte nil :flags-in ("cf") :flags-out nil)
-constraints adc.r64.r/m64: (:ins nil :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied t :byte nil :flags-in ("cf") :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
-constraints shl.r/m64.cl: (:ins ((1 . isa.x86::src)) :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied t :byte nil :flags-in nil :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
-constraints cqo: (:ins ((0 . isa.x86::rax)) :outs (2) :dest nil :dests nil :tied nil :byte nil :flags-in nil :flags-out nil)
+constraints mul.r/m64: (:ins ((0 . isa.x86::rax)) :outs (0 2) :dest nil :dests nil :tied nil :byte nil :select nil :flags-in nil :flags-out ("af" "pf" "sf" "zf"))
+constraints div.r/m64: (:ins ((0 . isa.x86::rax) (2 . isa.x86::rdx)) :outs (0 2) :dest nil :dests nil :tied nil :byte nil :select nil :flags-in nil :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
+constraints idiv.r/m64: (:ins ((0 . isa.x86::rax) (2 . isa.x86::rdx)) :outs (0 2) :dest nil :dests nil :tied nil :byte nil :select nil :flags-in nil :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
+constraints setb.r/m8: (:ins nil :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied nil :byte t :select t :flags-in ("cf") :flags-out nil)
+constraints cmovb.r64.r/m64: (:ins nil :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied t :byte nil :select t :flags-in ("cf") :flags-out nil)
+constraints adc.r64.r/m64: (:ins nil :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied t :byte nil :select nil :flags-in ("cf") :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
+constraints shl.r/m64.cl: (:ins ((1 . isa.x86::src)) :outs nil :dest isa.x86::dest :dests (isa.x86::dest) :tied t :byte nil :select nil :flags-in nil :flags-out ("af" "cf" "of" "pf" "sf" "zf"))
+constraints cqo: (:ins ((0 . isa.x86::rax)) :outs (2) :dest nil :dests nil :tied nil :byte nil :select nil :flags-in nil :flags-out nil)
 steps (:out isa.x86::mul.r/m64 isa.x86::rdx):
   (:form isa.x86::mul.r/m64 :bind ((isa.x86::src :param isa.x86::src)) :ins ((0 :param isa.x86::rax)) :to :out :from 2 :swap ((0 . isa.x86::src)))
 steps (:div isa.x86::div.r/m64 :rdx):
-  (:form isa.x86::div.r/m64 :bind ((isa.x86::dest :param isa.x86::dest)) :ins ((0 :param isa.x86::rax)) :to :out :from 2 :setup ((2 . isa.x86::sub.r32.r/m32)))
+  (:form isa.x86::div.r/m64 :bind ((isa.x86::dest :param isa.x86::dest)) :ins ((0 :param isa.x86::rax)) :to :out :from 2 :setup ((2 . isa.x86::xor.r32.r/m32)))
 steps (:div isa.x86::idiv.r/m64 :rax):
   (:form isa.x86::idiv.r/m64 :bind ((isa.x86::src :param isa.x86::src)) :ins ((0 :param isa.x86::rax)) :to :out :from 0 :setup ((2 . isa.x86::cqo)))
 steps (:cc isa.x86::cmp.r/m64.r64 isa.x86::setb.r/m8):

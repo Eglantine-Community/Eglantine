@@ -461,6 +461,7 @@
                   every one it writes)
        :tied      t when F reads that operand too
        :byte      t when it is an 8-bit general register
+       :select    t when its value is one of two by a condition of the flags alone (CMOVcc's)
        :flags-in  the flags F reads, :flags-out those it writes (their names)"
     (or (gethash f *x86-constraints*)
         (setf (gethash f *x86-constraints*)
@@ -501,6 +502,11 @@
                                          collect (first o))
                           :tied (and dest (mentions-p dv (list (first dest))) t)
                           :byte (and dest (eql (fourth dest) 8))
+                          :select (and (consp dv) (eq (car dv) 'if) (= (length dv) 4)
+                                       (let ((xs (flatten-symbols (second dv))))
+                                         (and (some (lambda (x) (member (symbol-name x) *x86-status-flags* :test #'string=)) xs)
+                                              (notany (lambda (x) (or (find x ops :key #'first) (x86-gpr-number f x))) xs)))
+                                       t)
                           :flags-in (sort fin #'string<) :flags-out (sort fout #'string<))))))))
 
   (defun x86-symexec-p (f)
