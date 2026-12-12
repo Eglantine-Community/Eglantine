@@ -139,7 +139,7 @@ generated code walks it in post order:
 
 The tiles in that table but the plain form and the memory form are one mechanism: isel reads each tile
 as the forms it runs and each form's constraints from its description (`x86-tile-steps`,
-`x86-constraints` in `src/isel/x86.lisp`: the registers its encoding does not name, read or written; its
+`x86-constraints` in `src/isel/host-x86.lisp`, for x86-64 and IA-32 alike: the registers its encoding does not name, read or written; its
 destination, tied or only written, 8 bits or wider; the flags), and `gen-steps` (`gen.lisp`) is the one
 allocator that places them: a tied destination copied in just before its form (before the producer of the
 flags it selects by, when that form writes only flags: CMOVcc), a written-only one after such a producer in a register
