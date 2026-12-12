@@ -64,6 +64,7 @@
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
+  * [Google TPU v1 (src/isa/tpu)](#google-tpu-v1-srcisatpu)
   * [Intel iAPX 432 (src/isa/i432)](#intel-iapx-432-srcisai432)
   * [UNIVAC 1100 (src/isa/u1100)](#univac-1100-srcisau1100)
   * [UNIVAC I (src/isa/univac1)](#univac-i-srcisaunivac1)
@@ -4923,6 +4924,17 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   EOF 0, -1 or no change), "Conventions" (wrap; no negative addresses), and
   the programs Hello World, cell size and the cats (committed in the tests).
   The models of src/isa/bf.
+
+### Google TPU v1 (src/isa/tpu)
+
+- **[TPU-V1]** N. P. Jouppi et al. "In-Datacenter Performance Analysis of a Tensor Processing Unit",
+  arXiv:1704.04760v1, 16 April 2017, `https://arxiv.org/pdf/1704.04760v1` (SHA-256
+  `19793e4ae1486630ac45a12facabc0e80609dd679db8ca7a3a040f8bf0d8e0be`). Section 2: the blocks, their
+  sizes, the five key instructions, the size of MatrixMultiply's fields. Read for facts.
+- **[TPU-CACM]** N. P. Jouppi, C. Young, N. Patil, D. Patterson. "A Domain-Specific Architecture for Deep
+  Neural Networks", Communications of the ACM 61(9), September 2018 (SHA-256
+  `19ab5cbb1a654ac36ce8188c0acb6797b0ac61a740c7b2b8321c624b566c4e77`). The same machine; it gives no
+  encoding either.
 
 ### Intel iAPX 432 (src/isa/i432)
 

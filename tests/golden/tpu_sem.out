@@ -1,0 +1,26 @@
+Read_Weights: tiles in the FIFO              1
+MatrixMultiply: acc 0, elements 0 to 3       (1 5 0 7)
+the FIFO after: empty                        (0 0)
+MatrixMultiply, add: acc 0                   (3 9 0 21)
+signed input -1 times 2                      4294967294
+signed -1 times signed -1                    1
+unsigned 255 times 255                       65025
+identity, signed: -2                         254
+ReLU: -2 -> 0                                0
+ReLU: 5                                      5
+ReLU, shift 1: 5 -> 2                        2
+saturation, signed: 1000 -> 127              127
+saturation, unsigned: 1000 -> 255            255
+saturation, signed: -1000 -> -128            128
+unsigned: -2 -> 0                            0
+Write_Host_Memory                            (10 11 12)
+Read_Weights of 5 tiles: FIFO full at the 5th (4 4 262144)
+MatrixMultiply with no tile                  5
+past the 24 MiB UB                           1
+past the 4096 Accumulators, the tile kept    (2 1)
+past the 8 GiB Weight Memory                 3
+Convolve: refused                            (6 2)
+Activate Sigmoid: refused                    (6 3)
+halt                                         1
+0 wrong
+[exit 0]

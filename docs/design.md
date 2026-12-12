@@ -342,6 +342,8 @@ src/isa/bf        brainfuck: the cell width, the tape length and the end of inpu
                   description (Müller's compiler and interpreter, and three others); a guest, the CPU only
 src/isa/malbolge  Malbolge: the 10-trit machine of 1998 and Malbolge Unshackled (3-adic values to a bound of
                   the build) as models of one description; a guest, the CPU only
+src/isa/tpu       Google's TPU v1: the semantics of its five key instructions, the sizes as model properties;
+                  the encoding and the host role refused (no public encoding)
 src/isa/i432      the Intel iAPX 432 GDP: bit-aligned instructions, each field a prefix code, the operand stack;
                   a guest of its data operators, its assembler a host part; the objects and the reals refused
 src/isa/u1100     the UNIVAC 1100 series (the 1107, the 1108): 36-bit one's complement, each machine a model;
