@@ -138,6 +138,7 @@ set(ctil_engine_lisp_ctilcore
     ${PROJECT_SOURCE_DIR}/src/core/host.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/package.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/heap.lisp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ival.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/read.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rdnum.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/print.lisp)

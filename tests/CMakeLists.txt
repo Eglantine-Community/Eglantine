@@ -268,6 +268,12 @@ set_tests_properties(ctil_read PROPERTIES LABELS golden)
 if(XSPE_ECL_ORACLE)
     set_tests_properties(ctil_read_ecl PROPERTIES LABELS oracle)
 endif()
+# ctil in Lisp's 512-bit integers (tools/ctil/src/ival.lisp) against the integers of the Lisp that runs them
+xspe_eval_test(ctil_ival ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_SOURCE_DIR}/src/core/types.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/host.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/package.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/heap.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/ival.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/read.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/rdnum.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/print.lisp ${xspe_tests}/ctil/ival.lisp)
 xspe_eval_test(core_isa ${XSPE_CORE} ${xspe_tests}/core/isa.lisp)
 xspe_eval_test(core_call ${XSPE_CORE} ${xspe_tests}/core/call.lisp)
 xspe_eval_test(core_sigmatch ${XSPE_CORE} ${xspe_tests}/core/sigmatch.lisp)

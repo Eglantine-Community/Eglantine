@@ -21,6 +21,9 @@ compiler that builds the first ctil in Lisp, and it stays the bootstrap after th
     each name once in a pool, so that two names compare as integers.
   - `read.lisp` (with the numbers in `rdnum.lisp`) reads as btil's `reader.c` does, into the heap, and
     interns each symbol as it reads. `#.` waits for the evaluator.
+  - `ival.lisp` has the integers that do not fit an immediate: 512-bit two's complement on registers
+    of 16 limbs, with btil's overflow refusal. The test `ctil_ival` checks each operation against the
+    integers of the Lisp that runs it.
   - `print.lisp` prints an object as btil's `prin1` does, with the shortest float that reads back.
   - The evaluator comes next: a machine with an explicit stack in the heap, so that the collector
     finds every handle, as the maintainer chose.
