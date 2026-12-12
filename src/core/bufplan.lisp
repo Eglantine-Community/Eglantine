@@ -34,6 +34,7 @@
 ;;;;   :size N :align N                  ; its allocation (an import needs both)
 ;;;;   :truth (:two-owners BITMAP)       ; the CPU and the GPU each hold some pages' newest bytes
 ;;;;   :mutability :immutable|:mutable   ; an immutable source needs no wait before the CPU writes it
+;;;;   :writes :seq|:random              ; the CPU's writes in order or not: out of order is never write-combined
 ;;;;   :lifetime :submit :peak N :flushes N :granule N :bytes-available nil
 ;;;;                                     ; a slice each submission takes (command stream, arguments, uploads):
 ;;;;                                     ; a frame's peak bytes in at most N submissions (early flushes + 1),
@@ -63,7 +64,8 @@
 ;;;; (define-buffer-copy HOST COPY :from BUFFER :to BUFFER :bytes (MIN MAX)  ; a copy whose size the run knows
 ;;;;   :when FACT                                   ; read only in the classes where FACT holds (omit: always)
 ;;;;   :options ((OPTION :engine ENGINE :terms (TERM ...) :when FACT :available nil
-;;;;                     :import :src|:dst|(:src :dst)) ...)   ; that end reached through its memory's import
+;;;;                     :import :src|:dst|(:src :dst)    ; that end reached through its memory's import
+;;;;                     :write-in-place t) ...)          ; the source's writer writes the destination instead
 ;;;;   :today OPTION)                               ; the option the code takes now
 ;;;;   In a copy's TERM, :src and :dst in a key stand for the source's and destination's memory (an imported end:
 ;;;;   the import's): ((:cpu :write :dst) :bytes 1) is a rate a byte of the CPU's stores into that memory.
@@ -129,6 +131,20 @@
 ;;;; order, up to the host's in-flight depth) and CPU writes of their pages. It fails a run that reads a page the
 ;;;; CPU wrote after the copy was queued, and a run written back over a page newer on the CPU, unless the
 ;;;; obligations prevent it. The copy's table prints both for every legal option that imports.
+;;;;
+;;;; ---- Written in place, and where a buffer is placed --------------------------------------------------------
+;;;;
+;;;; A copy's option of :write-in-place t has the source's writer write straight into the destination's mapping:
+;;;; the copy and the source's array go. Legal when the source's writer is the CPU, the CPU reaches the
+;;;; destination, and, where the destination is write-combined, the CPU writes in order (not :writes :random);
+;;;; the destination's own CPU reads decide its memory as before (a read of what was written in place is
+;;;; shadowed there). Its bytes are the destination's slot until the GPU's read retired: :release-before-reuse,
+;;;; proved by the ring check. A copy's end of (:any-of ...) is in the memory the plan places it in.
+;;;;
+;;;; A memory may carry :when FACT (legal only where a run-time fact holds: all of a device's memory visible to
+;;;; the CPU, a fast enough link) and :limit BYTES (a mapped window, or the share of it a backend lets one buffer
+;;;; take): a buffer is placed there only within it, its :size declared. Reads by every invocation of a batch
+;;;; are an :access term whose factor is the invocations: the placement weighs them like any other.
 ;;;;
 ;;;; ---- Rings of submissions ------------------------------------------------------------------------------------
 ;;;;
@@ -536,7 +552,7 @@
   (defun bufplan-end-memory (host bufname facts imported)
     "-> the name of the memory an engine meets at buffer BUFNAME's end under FACTS (when IMPORTED, the import's),
      and why the import cannot be taken (nil: it can; the buffer's own memory is named then)"
-    (let* ((buf (bufplan-buffer host bufname)) (mname (bufplan-buffer-memory host buf facts)))
+    (let* ((buf (bufplan-buffer host bufname)) (mname (bufplan-placed-memory host bufname facts)))
       (if (not imported)
           (values mname nil)
           (multiple-value-bind (im why) (bufplan-import-of host mname facts)
@@ -577,6 +593,7 @@
           (when (member :clean (ops src)) (push :clean-before-gpu-read out))
           (when (and (eq (getf src :writer) :cpu) (not (eq (getf src :mutability) :immutable)))
             (push :wait-before-cpu-write out)))
+        (when (getf (cdr option) :write-in-place) (push :release-before-reuse out))
         (when (member :dst imp)
           (when (and (consp (getf dst :truth)) (eq (car (getf dst :truth)) :two-owners))
             (push :older-pages-only out))
@@ -651,6 +668,23 @@
         (format nil "ok (~D states)" (second r))
         (format nil "fails: ~A (~(~{~A~^ ~}~))" (second r) (third r))))
 
+  (defun bufplan-write-in-place-why (host copy src dst)
+    "why the writer of COPY's source cannot write straight into its destination (memory plists SRC and DST), or
+     nil: the source must be the CPU's, written in order where the destination is write-combined"
+    (declare (ignore src))
+    (let ((from (bufplan-buffer host (getf copy :from))))
+      (cond ((not (eq (getf from :writer) :cpu)) "the source's writer is not the CPU")
+            ((eq (getf dst :cpu) :none) "the CPU cannot reach the destination")
+            ((and (eq (getf dst :cpu) :wc) (eq (getf from :writes) :random))
+             "the CPU writes the source out of order, the destination is write-combined"))))
+
+  (defun bufplan-write-in-place-check (host copy)
+    "a copy written in place: its bytes are the destination's slot until the GPU's read of it retired. The ring
+     check of the destination (its :ring, the host's in-flight depth) under :release-before-reuse"
+    (let ((dst (bufplan-buffer host (getf copy :to))))
+      (bufplan-check (or (getf dst :ring) 1) (or (getf (bufplan-host host) :in-flight) 1) 0
+                     '(:fence-before-read :release-before-reuse))))
+
   (defun bufplan-copy-terms (host copy option facts)
     "OPTION's terms, :src and :dst in a key replaced by the names of the memories its engine meets at the source
      and the destination (an imported end: the import's)"
@@ -680,6 +714,7 @@
            (why (cond ((null (getf p :available t)) "its mechanism is not written yet")
                       ((not (bufplan-holds (getf p :when) facts)) (format nil "needs ~(~A~)" (getf p :when)))
                       (import-why import-why)
+                      ((and (getf p :write-in-place) (bufplan-write-in-place-why host copy src dst)))
                       ((null e) (format nil "the host has no ~(~A~) engine" engine))
                       ((null (getf (cdr e) :available t)) (format nil "the host's ~(~A~) is not usable" engine))
                       ((eq engine :cpu-copy)
@@ -793,6 +828,14 @@
                ;; each legal option that imports an end: what taking it obliges, and the check of that
                (let ((taken (mapcar #'third (getf plan :segments))))
                  (dolist (o (getf copy :options))
+                   (when (and (getf (cdr o) :write-in-place) (first (bufplan-copy-range host copy o facts)))
+                     (let ((r (bufplan-write-in-place-check host copy)))
+                       (format t "    ~(~A~)~A: ~(~A~) written in place into ~(~A~)~A; obliges release-before-reuse; check ~A~%"
+                               (car o) (if (member (car o) taken) "" " (if taken)") (getf copy :from) (getf copy :to)
+                               (if (every (lambda (x) (eq x (car o))) taken)
+                                   (format nil ", ~(~A~) elided" (getf copy :from)) "")
+                               (if (eq (car r) :ok) (format nil "ok (~D states)" (second r))
+                                   (format nil "fails: ~A, frame ~D" (second r) (third r))))))
                    (when (and (getf (cdr o) :import) (first (bufplan-copy-range host copy o facts)))
                      (let ((r (bufplan-copy-check host copy o facts)))
                        (format t "    ~(~A~)~A obliges~{ ~(~A~)~}~A; check~{ ~A~^,~}~%" (car o)
@@ -873,6 +916,35 @@
         (dolist (w ways) (dolist (k (nth-value 1 (bufplan-split host (second w)))) (pushnew (car k) u :test #'equal)))
         (values (first order) (reverse u)))))
 
+  (defun bufplan-memory-why (host buf memname facts)
+    "why buffer BUF cannot be placed in memory MEMNAME under FACTS, or nil: the memory's :when does not hold (a
+     run-time fact such as all of a device's memory visible to the CPU), the buffer's :size passes the memory's
+     :limit (a mapped window's size, a weight the backend sets below it), or the CPU writes the buffer out of
+     order (:writes :random) and the memory is write-combined"
+    (let ((mem (bufplan-memory host memname)))
+      (cond ((not (bufplan-holds (getf mem :when) facts)) (format nil "needs ~(~A~)" (getf mem :when)))
+            ((and (getf mem :limit) (null (getf buf :size)))
+             (format nil "its size is not declared, the memory takes ~D bytes at most" (getf mem :limit)))
+            ((and (getf mem :limit) (> (getf buf :size) (getf mem :limit)))
+             (format nil "~D bytes, the memory takes ~D at most" (getf buf :size) (getf mem :limit)))
+            ((and (eq (getf mem :cpu) :wc) (eq (getf buf :writer) :cpu) (eq (getf buf :writes) :random))
+             "the CPU writes it out of order, the memory is write-combined"))))
+
+  (defun bufplan-facts-class (host facts)
+    "the class (a bitmask over HOST's :classes) in which exactly FACTS hold"
+    (let ((c 0) (i 0))
+      (dolist (f (getf (bufplan-host host) :classes) c)
+        (when (member f facts) (setq c (logior c (ash 1 i))))
+        (setq i (+ i 1)))))
+
+  (defun bufplan-placed-memory (host bufname facts)
+    "the name of buffer BUFNAME's memory under FACTS: the plan's placement for (:any-of ...), else its memory"
+    (let ((buf (bufplan-buffer host bufname)))
+      (if (and (consp (getf buf :memory)) (eq (car (getf buf :memory)) :any-of))
+          (or (getf (bufplan-reads-solve host bufname (bufplan-facts-class host facts)) :memory)
+              (bufplan-buffer-memory host buf facts))
+          (bufplan-buffer-memory host buf facts))))
+
   (defun bufplan-reads-solve (host name class)
     "buffer NAME's memory and the way of each CPU read in CLASS: (:memory M :ways ((read way obligation) ...)
      :counts C :today-counts T :note why :places ((memory legal-p ways-or-why counts) ...)). In each memory each
@@ -883,8 +955,9 @@
            (mems (bufplan-buffer-memories buf facts host)) (bytes (or (getf buf :bytes) 0))
            (places nil) (today-counts nil) (today-mem (first mems)))
       (dolist (m mems)
-        (let ((counts (bufplan-terms (bufplan-mem-terms (getf buf :access) m) bytes)) (chosen nil) (bad nil) (notes nil))
-          (dolist (r (getf buf :cpu-reads))
+        (let ((counts (bufplan-terms (bufplan-mem-terms (getf buf :access) m) bytes)) (chosen nil) (notes nil)
+              (bad (bufplan-memory-why host buf m facts)))
+          (dolist (r (and (not bad) (getf buf :cpu-reads)))
             (multiple-value-bind (ways why) (bufplan-read-ways host r m)
               (if (null ways)
                   (setq bad (format nil "~(~A~) has no legal way:~{ ~A;~}" (car r) why))
@@ -1324,7 +1397,8 @@
 (defmacro bufplan-copy-obliged ((host copy) obligation)
   "t when the run's class lets copy COPY's plan take an option that carries OBLIGATION (:wait-before-cpu-write,
    :older-pages-only, :clean-before-gpu-read, :inv-before-cpu-read), else nil (the file's header)"
-  (unless (member obligation '(:wait-before-cpu-write :older-pages-only :clean-before-gpu-read :inv-before-cpu-read))
+  (unless (member obligation '(:wait-before-cpu-write :older-pages-only :clean-before-gpu-read :inv-before-cpu-read
+                                :release-before-reuse))
     (error "bufplan-copy-obliged ~S ~S: no obligation ~S" host copy obligation))
   (bufplan-copy host copy)
   (let* ((h (bufplan-host host)) (n (ash 1 (length (getf h :classes)))))

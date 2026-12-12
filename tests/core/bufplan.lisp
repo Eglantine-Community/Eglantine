@@ -572,3 +572,83 @@
 (format t "rings: ib ~A ~D bytes, ~D fences; upload ~D bytes~%"
         (bufplan-ring-case (:rings ib) (:slots "slots") (:bytes "bytes"))
         (bufplan-ring-size (:rings ib)) (bufplan-ring-fences (:rings ib)) (bufplan-ring-size (:rings upload)))
+
+;;;; ---- Written in place: the GS's queue and batch records (PR 6) -------------------------------------------------
+;;;; The transfer queue (gv-buf, up to 2 MiB) and the batch records (gv-recs, 208 bytes a primitive; here 10712
+;;;; primitives, 2228224 bytes) are written by the CPU into Lisp arrays and copied into GPU-visible memory each
+;;;; batch. Written in place, the CPU writes them straight into the ring the GPU reads. Every invocation of a batch
+;;;; reads the records (here 64 a record): where they live weighs that many reads. Device memory mapped through
+;;;; the BAR is legal only where the run finds all of it visible (a class) and within the share a buffer may take.
+
+(defmacro declare-wip (host &key rates (writes :seq) (recs-size 2228224) (limit 268435456))
+  `(progn
+     (define-buffer-host ,host
+       :memories ((:host-cached :where :host :cpu :cached :gpu :remote) (:host-wc :where :host :cpu :wc :gpu :remote)
+                  (:device-mapped :where :device :cpu :wc :gpu :local :limit ,limit :when :vram-visible)
+                  (:system :where :host :cpu :cached :gpu :none))
+       :rates ,(or rates
+                   '(((:cpu :write :host-cached) nil) ((:cpu :write :host-wc) nil) ((:cpu :write :device-mapped) nil)
+                     ((:cpu :read :system) nil) ((:cpu :read :host-cached) nil) ((:cpu :write :system) nil)
+                     ((:gpu :read :host-cached) nil) ((:gpu :read :host-wc) nil) ((:gpu :read :device-mapped) nil)
+                     ((:call :ffi) nil)))
+       :classes (:vram-visible)
+       :engines ((:cpu-copy) (:gpu-compute))
+       :in-flight 3)
+     (define-buffer ,host gv-buf :memory :system :writer :cpu :ring 1 :writes ,writes)
+     ;; the queue's last word is held for the next queue: read back once a queue (the tail word), or kept in a
+     ;; scalar the writer also stores
+     (define-buffer ,host upload :memory (:any-of :host-cached :host-wc) :writer :cpu :ring 3 :bytes 2097152
+       :access (((:cpu :write :mem) :bytes 1) ((:gpu :read :mem) :bytes 1))
+       :cpu-reads ((:tail-word :kind :value :bytes 8 :terms (((:cpu :read :mem) :bytes 1) ((:call :ffi) :n 1))
+                               :shadow (((:cpu :write :system) :bytes 1)))))
+     (define-buffer ,host gv-recs :memory :system :writer :cpu :ring 1)
+     (define-buffer ,host recs :memory (:any-of :host-cached :host-wc :device-mapped) :writer :cpu :ring 3
+       :bytes 2228224 :size ,recs-size
+       :access (((:cpu :write :mem) :bytes 1) ((:gpu :read :mem) :bytes 64)))
+     (define-buffer-copy ,host gs-queue-up :from gv-buf :to upload :bytes (8 2097152)
+       :options ((:span :engine :cpu-copy
+                        :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
+                 (:in-place :engine :cpu-copy :write-in-place t :terms (((:cpu :write :dst) :bytes 1))))
+       :today :span)
+     (define-buffer-copy ,host gs-recs-up :from gv-recs :to recs :bytes (208 2228224)
+       :options ((:span :engine :cpu-copy
+                        :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
+                 (:in-place :engine :cpu-copy :write-in-place t :terms (((:cpu :write :dst) :bytes 1))))
+       :today :span)))
+;; nothing measured: written in place at every size by dominance (a store against a load, a store and a call);
+;; where the upload and the records live needs rates: today's cached memory stays; mapped device memory only
+;; where all of it is visible
+(declare-wip :wip)
+(bufplan-copy-table :wip 'gs-queue-up)
+(bufplan-copy-table :wip 'gs-recs-up)
+(bufplan-reads-table :wip 'upload)
+(bufplan-reads-table :wip 'recs)
+;; measured (the test's numbers): the upload write-combined, its tail word shadowed; the records in mapped device
+;; memory where it is legal (64 reads an invocation from local memory), write-combined host memory where not
+(declare-wip :wip
+  :rates (((:cpu :write :host-cached) 100000) ((:cpu :write :host-wc) 60000) ((:cpu :write :device-mapped) 70000)
+          ((:cpu :read :system) 100000) ((:cpu :read :host-cached) 100000) ((:cpu :write :system) 50000)
+          ((:gpu :read :host-cached) 80000) ((:gpu :read :host-wc) 40000) ((:gpu :read :device-mapped) 10000)
+          ((:call :ffi) 5000000)))
+(bufplan-reads-table :wip 'upload)
+(bufplan-reads-table :wip 'recs)
+(bufplan-copy-table :wip 'gs-recs-up)
+(format t "wip: upload ~A, tail word ~A, records ~A, queue ~A~%"
+        (bufplan-memory-case (:wip upload) (:host-cached "cached") (:host-wc "wc"))
+        (bufplan-read-case (:wip upload :tail-word) (:in-place "in place") (:shadow "shadow"))
+        (bufplan-memory-case (:wip recs) (:host-cached "cached") (:host-wc "wc") (:device-mapped "device-mapped"))
+        (bufplan-copy-case (:wip gs-queue-up 65536) (:span "span") (:in-place "in place")))
+;; more records than a buffer may take of the window: mapped device memory refused, and why
+(declare-wip :wip :recs-size 536870912
+  :rates (((:cpu :write :host-cached) 100000) ((:cpu :write :host-wc) 60000) ((:cpu :write :device-mapped) 70000)
+          ((:cpu :read :system) 100000) ((:cpu :read :host-cached) 100000) ((:cpu :write :system) 50000)
+          ((:gpu :read :host-cached) 80000) ((:gpu :read :host-wc) 40000) ((:gpu :read :device-mapped) 10000)
+          ((:call :ffi) 5000000)))
+(bufplan-reads-table :wip 'recs)
+;; a source the CPU writes out of order: not written in place into write-combined memory; the span stays
+(declare-wip :wip :writes :random
+  :rates (((:cpu :write :host-cached) 100000) ((:cpu :write :host-wc) 60000) ((:cpu :write :device-mapped) 70000)
+          ((:cpu :read :system) 100000) ((:cpu :read :host-cached) 100000) ((:cpu :write :system) 50000)
+          ((:gpu :read :host-cached) 80000) ((:gpu :read :host-wc) 40000) ((:gpu :read :device-mapped) 10000)
+          ((:call :ffi) 5000000)))
+(bufplan-copy-table :wip 'gs-queue-up)

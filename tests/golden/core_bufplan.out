@@ -311,4 +311,96 @@ rings upload: 2097152 bytes a frame at peak in 8 submissions (262144 bytes each)
   bytes: 6291456 bytes, a table of 24 fences, 0 waits beyond the frame's
   plan: bytes, 6291456 bytes; obligations: wait-on-wrap (without it: no write over a submission in flight)
 rings: ib bytes 786432 bytes, 24 fences; upload 6291456 bytes
+wip gs-queue-up: 8..2097152 bytes from gv-buf to upload, today span
+  class (none):
+    8..2097152 bytes: in-place (cpu-copy), 8 cpu-write-host-cached at 8, 2097152 cpu-write-host-cached at 2097152
+    today span: 8 cpu-read-system + 8 cpu-write-host-cached + 1 call-ffi at 8, 2097152 cpu-read-system + 2097152 cpu-write-host-cached + 1 call-ffi at 2097152
+    in-place: gv-buf written in place into upload, gv-buf elided; obliges release-before-reuse; check ok (138 states)
+  class vram-visible:
+    8..2097152 bytes: in-place (cpu-copy), 8 cpu-write-host-cached at 8, 2097152 cpu-write-host-cached at 2097152
+    today span: 8 cpu-read-system + 8 cpu-write-host-cached + 1 call-ffi at 8, 2097152 cpu-read-system + 2097152 cpu-write-host-cached + 1 call-ffi at 2097152
+    in-place: gv-buf written in place into upload, gv-buf elided; obliges release-before-reuse; check ok (138 states)
+wip gs-recs-up: 208..2228224 bytes from gv-recs to recs, today span
+  class (none):
+    208..2228224 bytes: in-place (cpu-copy), 208 cpu-write-host-cached at 208, 2228224 cpu-write-host-cached at 2228224
+    today span: 208 cpu-read-system + 208 cpu-write-host-cached + 1 call-ffi at 208, 2228224 cpu-read-system + 2228224 cpu-write-host-cached + 1 call-ffi at 2228224
+    in-place: gv-recs written in place into recs, gv-recs elided; obliges release-before-reuse; check ok (138 states)
+  class vram-visible:
+    208..2228224 bytes: in-place (cpu-copy), 208 cpu-write-host-cached at 208, 2228224 cpu-write-host-cached at 2228224
+    today span: 208 cpu-read-system + 208 cpu-write-host-cached + 1 call-ffi at 208, 2228224 cpu-read-system + 2228224 cpu-write-host-cached + 1 call-ffi at 2228224
+    in-place: gv-recs written in place into recs, gv-recs elided; obliges release-before-reuse; check ok (138 states)
+wip upload: 2097152 bytes, 1 CPU reads
+  class (none):
+    host-cached: tail-word in-place; price 2097152 cpu-write-host-cached + 2097152 gpu-read-host-cached + 8 cpu-read-host-cached + 1 call-ffi
+      tail-word: an unmeasured rate decides: cpu-read-host-cached call-ffi cpu-write-system
+    host-wc: tail-word shadow; price 2097152 cpu-write-host-wc + 2097152 gpu-read-host-wc + 8 cpu-write-system
+      tail-word not in-place: a CPU read of write-combined memory
+    plan: host-cached, today's memory stays (an unmeasured rate decides: cpu-write-host-cached gpu-read-host-cached cpu-read-host-cached call-ffi cpu-write-host-wc gpu-read-host-wc cpu-write-system); obligations: none; today 2097152 cpu-write-host-cached + 2097152 gpu-read-host-cached + 8 cpu-read-host-cached + 1 call-ffi
+  class vram-visible:
+    host-cached: tail-word in-place; price 2097152 cpu-write-host-cached + 2097152 gpu-read-host-cached + 8 cpu-read-host-cached + 1 call-ffi
+      tail-word: an unmeasured rate decides: cpu-read-host-cached call-ffi cpu-write-system
+    host-wc: tail-word shadow; price 2097152 cpu-write-host-wc + 2097152 gpu-read-host-wc + 8 cpu-write-system
+      tail-word not in-place: a CPU read of write-combined memory
+    plan: host-cached, today's memory stays (an unmeasured rate decides: cpu-write-host-cached gpu-read-host-cached cpu-read-host-cached call-ffi cpu-write-host-wc gpu-read-host-wc cpu-write-system); obligations: none; today 2097152 cpu-write-host-cached + 2097152 gpu-read-host-cached + 8 cpu-read-host-cached + 1 call-ffi
+wip recs: 2228224 bytes, 0 CPU reads
+  class (none):
+    host-cached:; price 2228224 cpu-write-host-cached + 142606336 gpu-read-host-cached
+    host-wc:; price 2228224 cpu-write-host-wc + 142606336 gpu-read-host-wc
+    device-mapped: not legal: needs vram-visible
+    plan: host-cached, today's memory stays (an unmeasured rate decides: cpu-write-host-cached gpu-read-host-cached cpu-write-host-wc gpu-read-host-wc); obligations: none; today 2228224 cpu-write-host-cached + 142606336 gpu-read-host-cached
+  class vram-visible:
+    host-cached:; price 2228224 cpu-write-host-cached + 142606336 gpu-read-host-cached
+    host-wc:; price 2228224 cpu-write-host-wc + 142606336 gpu-read-host-wc
+    device-mapped:; price 2228224 cpu-write-device-mapped + 142606336 gpu-read-device-mapped
+    plan: host-cached, today's memory stays (an unmeasured rate decides: cpu-write-host-cached gpu-read-host-cached cpu-write-host-wc gpu-read-host-wc cpu-write-device-mapped gpu-read-device-mapped); obligations: none; today 2228224 cpu-write-host-cached + 142606336 gpu-read-host-cached
+wip upload: 2097152 bytes, 1 CPU reads
+  class (none):
+    host-cached: tail-word shadow; price 377487760000 fs
+    host-wc: tail-word shadow; price 209715600000 fs
+      tail-word not in-place: a CPU read of write-combined memory
+    plan: host-wc; obligations: writer-writes-shadow; today 377493160000 fs
+  class vram-visible:
+    host-cached: tail-word shadow; price 377487760000 fs
+    host-wc: tail-word shadow; price 209715600000 fs
+      tail-word not in-place: a CPU read of write-combined memory
+    plan: host-wc; obligations: writer-writes-shadow; today 377493160000 fs
+wip recs: 2228224 bytes, 0 CPU reads
+  class (none):
+    host-cached:; price 11631329280000 fs
+    host-wc:; price 5837946880000 fs
+    device-mapped: not legal: needs vram-visible
+    plan: host-wc; obligations: none; today 11631329280000 fs
+  class vram-visible:
+    host-cached:; price 11631329280000 fs
+    host-wc:; price 5837946880000 fs
+    device-mapped:; price 1582039040000 fs
+    plan: device-mapped; obligations: none; today 11631329280000 fs
+wip gs-recs-up: 208..2228224 bytes from gv-recs to recs, today span
+  class (none):
+    208..2228224 bytes: in-place (cpu-copy), 12480000 fs at 208, 133693440000 fs at 2228224
+    today span: 38280000 fs at 208, 356520840000 fs at 2228224
+    in-place: gv-recs written in place into recs, gv-recs elided; obliges release-before-reuse; check ok (138 states)
+  class vram-visible:
+    208..2228224 bytes: in-place (cpu-copy), 14560000 fs at 208, 155975680000 fs at 2228224
+    today span: 40360000 fs at 208, 378803080000 fs at 2228224
+    in-place: gv-recs written in place into recs, gv-recs elided; obliges release-before-reuse; check ok (138 states)
+wip: upload wc, tail word shadow, records wc, queue in place
+wip recs: 2228224 bytes, 0 CPU reads
+  class (none):
+    host-cached:; price 11631329280000 fs
+    host-wc:; price 5837946880000 fs
+    device-mapped: not legal: needs vram-visible
+    plan: host-wc; obligations: none; today 11631329280000 fs
+  class vram-visible:
+    host-cached:; price 11631329280000 fs
+    host-wc:; price 5837946880000 fs
+    device-mapped: not legal: 536870912 bytes, the memory takes 268435456 at most
+    plan: host-wc; obligations: none; today 11631329280000 fs
+wip gs-queue-up: 8..2097152 bytes from gv-buf to upload, today span
+  class (none):
+    8..2097152 bytes: span (cpu-copy), 6280000 fs at 8, 335549320000 fs at 2097152
+    not taken: in-place: the CPU writes the source out of order, the destination is write-combined
+  class vram-visible:
+    8..2097152 bytes: span (cpu-copy), 6280000 fs at 8, 335549320000 fs at 2097152
+    not taken: in-place: the CPU writes the source out of order, the destination is write-combined
 [exit 0]
