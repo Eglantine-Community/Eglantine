@@ -137,4 +137,15 @@ ok init2 local context and config
 ok init2 local: map main memory skips local FIFO page 0
 ok init2 local: FIFO runs commands from local memory
 ok init2 local: callback wraps to segment 1
+ok init for guest callback tests
+ok guest callback tail-call from cellGcmSetUserCommand
+ok guest callback resume writes user command and restores caller LR
+ok guest callback tail-call from cellGcmSetFlip
+ok guest callback error aborts flip and returns error
+ok null callback refuses full cellGcmSetFlip without overflow
+ok null callback skips full cellGcmSetUserCommand without overflow
+ok default context invokes replaced guest callback
+ok default context resumes flip after nested user command
+ok cellRescSetWaitFlip tail-calls guest callback with 3 words
+ok cellRescSetWaitFlip resumes and writes 3-word wait
 [exit 0]

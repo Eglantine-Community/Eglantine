@@ -397,3 +397,102 @@
   (check "init2 local: callback wraps to segment 1"
          (list (gcm "cellGcmCallback" (ctx) 8) (hexs (ctx-field 0)) (hexs (mem-read 32 #xC0007FFC)))
          (list cell_ok "C0008000" "20008000")))
+
+;;; guest context->callback invocation when a command-writing GCM or RESC call fills the buffer
+(check "init for guest callback tests" (gcm "_cellGcmInitBody" (+ *m* #x700) #x10000 #x100000 *io*) cell_ok)
+(let* ((opd (+ *m* #x2500))
+       (cb-entry #x00014000)
+       (cb-toc #x00098000)
+       (caller-lr #x00012344)
+       (user-thunk (hle-thunk-address (hle-index "cellGcmSys" "cellGcmSetUserCommand")))
+       (flip-thunk (hle-thunk-address (hle-index "cellGcmSys" "cellGcmSetFlip")))
+       (resc-wait-thunk (hle-thunk-address (hle-index "cellResc" "cellRescSetWaitFlip")))
+       (custom (+ *m* #x2520))
+       (seg-a (+ *io* #x20000))
+       (seg-b (+ *io* #x28000))
+       (resc-mod (hle-module "cellResc")))
+  (mem-write 32 opd cb-entry)
+  (mem-write 32 (+ opd 4) cb-toc)
+  ;; custom non-default context with guest callback, full (current == end)
+  (mem-write 32 custom seg-a)
+  (mem-write 32 (+ custom 4) (+ seg-a #x100))
+  (mem-write 32 (+ custom 8) (+ seg-a #x100))
+  (mem-write 32 (+ custom 12) opd)
+  (setf (ppu-lr *cpu*) caller-lr)
+  (gcm "cellGcmSetUserCommand" custom #x42)
+  (check "guest callback tail-call from cellGcmSetUserCommand"
+         (list (hexs (ppu-npc *cpu*)) (hexs (aref (ppu-gpr *cpu*) 2))
+               (hexs (ppu-lr *cpu*)) (hexs (r3 *cpu*)) (aref (ppu-gpr *cpu*) 4))
+         (list (hexs cb-entry) (hexs cb-toc) (hexs user-thunk) (hexs custom) 2))
+  ;; guest callback switches custom context to seg-b and returns CELL_OK to cellGcmSetUserCommand's thunk
+  (mem-write 32 custom seg-b)
+  (mem-write 32 (+ custom 4) (+ seg-b #x100))
+  (mem-write 32 (+ custom 8) seg-b)
+  (setf (ppu-lr *cpu*) user-thunk)
+  (gcm "cellGcmSetUserCommand" cell_ok)
+  (check "guest callback resume writes user command and restores caller LR"
+         (list (hexs (ppu-npc *cpu*)) (hexs (mem-read 32 (+ custom 8)))
+               (hexs (mem-read 32 seg-b)) (hexs (mem-read 32 (+ seg-b 4))))
+         (list (hexs caller-lr) (hexs (+ seg-b 8))
+               (hexs (logior (ash 1 18) (gcm-method GCM_SET_USER_COMMAND))) "00000042"))
+  ;; guest callback returning an error aborts cellGcmSetFlip without writing
+  (mem-write 32 (+ custom 8) (+ seg-b #x100))
+  (mem-write 32 (+ seg-b #x100) #xDEADBEEF)
+  (setf (ppu-lr *cpu*) caller-lr)
+  (gcm "cellGcmSetFlip" custom 0)
+  (check "guest callback tail-call from cellGcmSetFlip"
+         (list (hexs (ppu-npc *cpu*)) (hexs (r3 *cpu*)) (aref (ppu-gpr *cpu*) 4))
+         (list (hexs cb-entry) (hexs custom) 2))
+  (setf (ppu-lr *cpu*) flip-thunk)
+  (gcm "cellGcmSetFlip" cell_gcm_error_failure)
+  (check "guest callback error aborts flip and returns error"
+         (list (hexs (ppu-npc *cpu*)) (r3 *cpu*) (hexs (mem-read 32 (+ seg-b #x100))))
+         (list (hexs caller-lr) cell_gcm_error_failure "DEADBEEF"))
+  ;; null callback does not overflow past end
+  (mem-write 32 (+ custom 12) 0)
+  (mem-write 32 (+ custom 8) (+ seg-b #x100))
+  (setf (ppu-lr *cpu*) caller-lr)
+  (check "null callback refuses full cellGcmSetFlip without overflow"
+         (list (gcm "cellGcmSetFlip" custom 0) (hexs (mem-read 32 (+ custom 8)))
+               (hexs (mem-read 32 (+ seg-b #x100))))
+         (list cell_gcm_error_failure (hexs (+ seg-b #x100)) "DEADBEEF"))
+  (gcm "cellGcmSetUserCommand" custom #x99)
+  (check "null callback skips full cellGcmSetUserCommand without overflow"
+         (list (hexs (mem-read 32 (+ custom 8))) (hexs (mem-read 32 (+ seg-b #x100))))
+         (list (hexs (+ seg-b #x100)) "DEADBEEF"))
+  ;; default context with replaced guest callback + nested command inside callback
+  (mem-write 32 (+ (ctx) 12) opd)
+  (mem-write 32 (+ (ctx) 8) (ctx-field 1))
+  (setf (ppu-lr *cpu*) caller-lr)
+  (gcm "cellGcmSetFlip" (ctx) 0)
+  (check "default context invokes replaced guest callback"
+         (list (hexs (ppu-npc *cpu*)) (hexs (r3 *cpu*)) (aref (ppu-gpr *cpu*) 4))
+         (list (hexs cb-entry) (hexs (ctx)) 2))
+  ;; callback switches default context to segment 1 and emits a user command before returning
+  (mem-write 32 (ctx) (+ *io* #x8000))
+  (mem-write 32 (+ (ctx) 4) (+ *io* #xFFFC))
+  (mem-write 32 (+ (ctx) 8) (+ *io* #x8000))
+  (setf (ppu-lr *cpu*) (+ cb-entry #x20))
+  (gcm "cellGcmSetUserCommand" (ctx) #x77)
+  (setf (ppu-lr *cpu*) flip-thunk)
+  (gcm "cellGcmSetFlip" cell_ok)
+  (check "default context resumes flip after nested user command"
+         (list (hexs (ppu-npc *cpu*)) (r3 *cpu*) (hexs (ctx-field 2))
+               (hexs (mem-read 32 (+ *io* #x8004)))
+               (hexs (mem-read 32 (+ *io* #x8008))))
+         (list (hexs caller-lr) cell_ok (hexs (+ *io* #x8010))
+               "00000077" (hexs (logior (ash 1 18) (gcm-method GCM_FLIP_COMMAND)))))
+  ;; cellRescSetWaitFlip invokes guest callback when full
+  (mem-write 32 (+ custom 12) opd)
+  (mem-write 32 (+ custom 8) (+ seg-b #x100))
+  (setf (ppu-lr *cpu*) caller-lr)
+  (call *cpu* resc-mod (compute-nid "cellRescSetWaitFlip") custom)
+  (check "cellRescSetWaitFlip tail-calls guest callback with 3 words"
+         (list (hexs (ppu-npc *cpu*)) (hexs (r3 *cpu*)) (aref (ppu-gpr *cpu*) 4))
+         (list (hexs cb-entry) (hexs custom) 3))
+  (mem-write 32 (+ custom 8) seg-b)
+  (setf (ppu-lr *cpu*) resc-wait-thunk)
+  (call *cpu* resc-mod (compute-nid "cellRescSetWaitFlip") cell_ok)
+  (check "cellRescSetWaitFlip resumes and writes 3-word wait"
+         (list (hexs (ppu-npc *cpu*)) (hexs (mem-read 32 (+ custom 8))) (hexs (mem-read 32 (+ seg-b 4))))
+         (list (hexs caller-lr) (hexs (+ seg-b 12)) "00000010")))

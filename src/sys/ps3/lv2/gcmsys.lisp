@@ -103,6 +103,19 @@
 (define-guest-struct cell-gcm-zcull-info
   (region u32) (size u32) (start u32) (offset u32) (status0 u32) (status1 u32))
 
+(defconstant gcm-cb-depth 4)             ; nested context->callback calls per thread
+(defconstant gcm-cb-slots (* ppu-thread-max gcm-cb-depth))
+(defconstant gcm-op-prepare-flip 1)
+(defconstant gcm-op-flip 2)
+(defconstant gcm-op-flip-cmd 3)
+(defconstant gcm-op-flip-wait-label 4)
+(defconstant gcm-op-wait-flip 5)
+(defconstant gcm-op-user-cmd 6)
+(defconstant gcm-op-resc-flip 7)
+(defconstant gcm-room-ready 0)
+(defconstant gcm-room-deferred 1)
+(defconstant gcm-room-failed 2)
+
 (declaim (type rsx *gcm-rsx*)
          (type (unsigned-byte 32) *gcm-io-address* *gcm-io-size* *gcm-context* *gcm-control*
                *gcm-context-pointer* *gcm-segments* *gcm-labels* *gcm-offset-table* *gcm-display-info*
@@ -115,6 +128,9 @@
          (type (unsigned-byte 8) *gcm-trace* *gcm-fifo-local* *gcm-imm-flip-pending* *gcm-imm-flip-id* *gcm-flip-queue-read*
                *gcm-flip-queue-write*)
          (type (simple-array (unsigned-byte 8) (8)) *gcm-flip-queue*)
+         (type (simple-array (unsigned-byte 8) (64)) *gcm-cb-sp*)
+         (type (simple-array (unsigned-byte 8) (256)) *gcm-cb-op*)
+         (type (simple-array (unsigned-byte 32) (256)) *gcm-cb-lr* *gcm-cb-ctx* *gcm-cb-a0* *gcm-cb-a1* *gcm-cb-a2*)
          (type (simple-array (unsigned-byte 16) (4096)) *gcm-ea-io*))
 (defparameter *gcm-rsx* (make-rsx))
 (defparameter *gcm-io-address* 0)
@@ -157,6 +173,14 @@
 (defparameter *gcm-flip-queue* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *gcm-flip-queue-read* 0)   ; the flip index taken last
 (defparameter *gcm-flip-queue-write* 0)  ; the flip index given last
+;; per-thread resume stack for guest context->callback invocations
+(defparameter *gcm-cb-sp* (make-array ppu-thread-max :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *gcm-cb-op* (make-array gcm-cb-slots :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *gcm-cb-lr* (make-array gcm-cb-slots :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *gcm-cb-ctx* (make-array gcm-cb-slots :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *gcm-cb-a0* (make-array gcm-cb-slots :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *gcm-cb-a1* (make-array gcm-cb-slots :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *gcm-cb-a2* (make-array gcm-cb-slots :element-type '(unsigned-byte 32) :initial-element 0))
 
 ;; cellGcmInitSystemMode's mode, which a game sets before cellGcmInit and
 ;; which a new cellGcmInit keeps. RPCS3's Modules/cellGcmSys.cpp keeps it
@@ -185,6 +209,10 @@
         *gcm-imm-flip-pending* 0 *gcm-imm-flip-id* 0
         *gcm-flip-queue-read* 0 *gcm-flip-queue-write* 0)
   (dotimes (i 8) (setf (aref *gcm-flip-queue* i) 0))
+  (dotimes (i ppu-thread-max) (setf (aref *gcm-cb-sp* i) 0))
+  (dotimes (i gcm-cb-slots)
+    (setf (aref *gcm-cb-op* i) 0 (aref *gcm-cb-lr* i) 0 (aref *gcm-cb-ctx* i) 0
+          (aref *gcm-cb-a0* i) 0 (aref *gcm-cb-a1* i) 0 (aref *gcm-cb-a2* i) 0))
   (setf (rsx-flip-sync *gcm-rsx*) 1)    ; the VSYNC mode's
   (dotimes (i 4096) (setf (aref *gcm-ea-io* i) #xFFFF)))
 
@@ -390,18 +418,6 @@
   (if (gcm-next-free-p context)
       (gcm-wrap context)
       (hle-retry cpu *gcm-control*)))
-
-(defun gcm-room-p (context words)
-  "is there room for WORDS words at CONTEXT's current position, wrapping the
-   default context into its next segment when the RSX has left it? NIL: the
-   caller waits (HLE-RETRY) before it writes anything"
-  (declare (type (unsigned-byte 32) context words))
-  (cond ((or (/= context *gcm-context*)
-             (<= (+ (guest-ref cell-gcm-context-data current context) (* 4 words))
-                 (guest-ref cell-gcm-context-data end context)))
-         t)
-        ((gcm-next-free-p context) (gcm-wrap context) t)
-        (t nil)))
 
 (defun gcm-command (context method count a b)
   "write a command of COUNT (1 or 2) arguments A, B to METHOD at CONTEXT's
@@ -818,45 +834,148 @@
     (when (and (/= buffer #xFF) (= take 1)) (setq *gcm-flip-queue-read* (logand index 7)))
     buffer))
 
+(defun gcm-finish-op (cpu op context a0 a1 a2)
+  "finish a GCM command-writing HLE call once CONTEXT has room (directly or after
+   a guest context->callback returned CELL_OK)"
+  (declare (type ppu cpu) (type (unsigned-byte 8) op) (type (unsigned-byte 32) context a0 a1 a2))
+  (cond ((= op gcm-op-prepare-flip)
+         (let ((index (logand (+ *gcm-flip-queue-write* 1) 7)))
+           (if (= index *gcm-flip-queue-read*)
+               (progn
+                 (lib:say 0 "gcm: cellGcmSetPrepareFlip: the flip queue is full (7 buffers not flipped yet, under the"
+                          " flip indices after " (udec *gcm-flip-queue-read*) " up to " (udec *gcm-flip-queue-write*)
+                          "): display buffer " (udec a0) " is not queued: CELL_GCM_ERROR_FAILURE")
+                 (hle-set-result cpu s32 cell_gcm_error_failure))
+               (progn
+                 (setf (aref *gcm-flip-queue* index) a0)
+                 (setq *gcm-flip-queue-write* index)
+                 (gcm-command context (+ (gcm-method GCM_DRIVER_QUEUE) (* 4 gcm-flip-head)) 1 a0 0)
+                 (hle-set-result cpu s32 index)))))
+        ((= op gcm-op-flip)
+         (if (= (gcm-flip-command context a0) cell_gcm_error_failure)
+             (hle-set-result cpu s32 cell_gcm_error_failure)
+             (progn (gcm-flush context) (hle-set-result cpu s32 cell_ok))))
+        ((= op gcm-op-flip-cmd)
+         (gcm-flip-command context a0))
+        ((= op gcm-op-flip-wait-label)
+         (gcm-command context (gcm-method NV406E_SEMAPHORE_OFFSET) 2 (* 16 (ldb (byte 8 0) a1)) a2)
+         (gcm-flip-command context a0))
+        ((= op gcm-op-wait-flip)
+         (gcm-command context (gcm-method NV406E_SEMAPHORE_OFFSET) 2 #x10 0))
+        ((= op gcm-op-user-cmd)
+         (gcm-command context (gcm-method GCM_SET_USER_COMMAND) 1 a0 0))
+        ((= op gcm-op-resc-flip)
+         (gcm-flip-command context a0)
+         (hle-set-result cpu s32 cell_ok)))
+  nil)
+
+(defun gcm-cb-resume-p (cpu thunk)
+  "is this entry into THUNK the return of a guest context->callback on *THR-CURRENT*?
+   If so, pop the saved call, finish or abort it, restore caller LR, and return T."
+  (declare (type ppu cpu) (type (unsigned-byte 32) thunk))
+  (let* ((th *thr-current*) (sp (aref *gcm-cb-sp* th)))
+    (if (and (> sp 0) (= (wrap 32 (ppu-lr cpu)) thunk))
+        (let* ((s (+ (* th gcm-cb-depth) (- sp 1)))
+               (op (aref *gcm-cb-op* s))
+               (lr (aref *gcm-cb-lr* s))
+               (context (aref *gcm-cb-ctx* s))
+               (a0 (aref *gcm-cb-a0* s))
+               (a1 (aref *gcm-cb-a1* s))
+               (a2 (aref *gcm-cb-a2* s))
+               (cb-res (wrap 32 (hle-gpr cpu 3))))
+          (setf (aref *gcm-cb-sp* th) (- sp 1)
+                (aref *gcm-cb-op* s) 0
+                (ppu-npc cpu) lr)
+          (if (/= cb-res cell_ok)
+              (when (or (= op gcm-op-prepare-flip) (= op gcm-op-flip) (= op gcm-op-resc-flip))
+                (hle-set-result cpu s32 cb-res))
+              (gcm-finish-op cpu op context a0 a1 a2))
+          t)
+        nil)))
+
+(defun gcm-room-reserve (cpu thunk context words op a0 a1 a2)
+  "ensure WORDS words fit at CONTEXT->current: GCM-ROOM-READY when ready now,
+   GCM-ROOM-DEFERRED when waiting (HLE-RETRY) or tail-calling a guest
+   context->callback (which returns to THUNK), or GCM-ROOM-FAILED when no
+   callback can make room"
+  (declare (type ppu cpu) (type (unsigned-byte 32) thunk context words a0 a1 a2) (type (unsigned-byte 8) op))
+  (when (= context 0)
+    (return-from gcm-room-reserve gcm-room-failed))
+  (let ((cur (guest-ref cell-gcm-context-data current context))
+        (end (guest-ref cell-gcm-context-data end context)))
+    (when (and (<= cur end) (>= (- end cur) (* 4 words)))
+      (return-from gcm-room-reserve gcm-room-ready))
+    (let ((cb (guest-ref cell-gcm-context-data callback context)))
+      (cond ((= cb (hle-opd-address (hle-index "cellGcmSys" "cellGcmCallback")))
+             (cond ((/= context *gcm-context*) gcm-room-failed)
+                   ((gcm-next-free-p context) (gcm-wrap context) gcm-room-ready)
+                   (t (hle-retry cpu *gcm-control*) gcm-room-deferred)))
+            ((= cb 0) gcm-room-failed)
+            (t
+             (let* ((th *thr-current*) (sp (aref *gcm-cb-sp* th)))
+               (when (>= sp gcm-cb-depth)
+                 (lib:say 0 "gcm: nested context->callback depth exceeded on thread " (udec th))
+                 (return-from gcm-room-reserve gcm-room-failed))
+               (let ((s (+ (* th gcm-cb-depth) sp)))
+                 (setf (aref *gcm-cb-op* s) op
+                       (aref *gcm-cb-lr* s) (wrap 32 (ppu-lr cpu))
+                       (aref *gcm-cb-ctx* s) context
+                       (aref *gcm-cb-a0* s) a0
+                       (aref *gcm-cb-a1* s) a1
+                       (aref *gcm-cb-a2* s) a2
+                       (aref *gcm-cb-sp* th) (+ sp 1)))
+               (hle-tail-call cpu cb thunk context words)
+               gcm-room-deferred))))))
+
 (defhle "cellGcmSys" "cellGcmSetPrepareFlip" ((context u32) (id u32))
+  (:returns void)
   ;; the console's: display buffer ID is queued under the flip index after the last given, the FIFO gets the
   ;; queue method and no flip (cellGcmSetFlipImmediate flips it), and the result is that index [PS3GCMSYS]. The
   ;; commands the library adds after the queue method by its mode are not modelled
-  (let ((index (logand (+ *gcm-flip-queue-write* 1) 7)))
-    (gcm-trace "prepare flip" context id index)
-    (cond ((> id 7)
-           (lib:say 0 "gcm: cellGcmSetPrepareFlip: display buffer " (udec id) " is none of 0 to 7:"
-                    " CELL_GCM_ERROR_FAILURE")
-           cell_gcm_error_failure)
-          ((= index *gcm-flip-queue-read*)
-           (lib:say 0 "gcm: cellGcmSetPrepareFlip: the flip queue is full (7 buffers not flipped yet, under the"
-                    " flip indices after " (udec *gcm-flip-queue-read*) " up to " (udec *gcm-flip-queue-write*)
-                    "): display buffer " (udec id) " is not queued: CELL_GCM_ERROR_FAILURE")
-           cell_gcm_error_failure)
-          ((not (gcm-room-p context 2)) (hle-retry cpu *gcm-control*))
-          (t (setf (aref *gcm-flip-queue* index) id)
-             (setq *gcm-flip-queue-write* index)
-             (gcm-command context (+ (gcm-method GCM_DRIVER_QUEUE) (* 4 gcm-flip-head)) 1 id 0)
-             index))))
+  (let ((thunk (hle-thunk-address (hle-index "cellGcmSys" "cellGcmSetPrepareFlip"))))
+    (when (gcm-cb-resume-p cpu thunk) (return-from hle nil))
+    (let ((index (logand (+ *gcm-flip-queue-write* 1) 7)))
+      (gcm-trace "prepare flip" context id index)
+      (cond ((> id 7)
+             (lib:say 0 "gcm: cellGcmSetPrepareFlip: display buffer " (udec id) " is none of 0 to 7:"
+                      " CELL_GCM_ERROR_FAILURE")
+             (hle-set-result cpu s32 cell_gcm_error_failure))
+            ((= index *gcm-flip-queue-read*)
+             (lib:say 0 "gcm: cellGcmSetPrepareFlip: the flip queue is full (7 buffers not flipped yet, under the"
+                      " flip indices after " (udec *gcm-flip-queue-read*) " up to " (udec *gcm-flip-queue-write*)
+                      "): display buffer " (udec id) " is not queued: CELL_GCM_ERROR_FAILURE")
+             (hle-set-result cpu s32 cell_gcm_error_failure))
+            (t
+             (let ((r (gcm-room-reserve cpu thunk context 2 gcm-op-prepare-flip id 0 0)))
+               (cond ((= r gcm-room-ready) (gcm-finish-op cpu gcm-op-prepare-flip context id 0 0))
+                     ((= r gcm-room-failed) (hle-set-result cpu s32 cell_gcm_error_failure)))))))))
 
 (defhle "cellGcmSys" "cellGcmSetFlip" ((context u32) (id u32))
+  (:returns void)
   ;; the flip and the commands before it go to the RSX now; the flip's time is
   ;; when it shows (gcm-service, gcm-vblank)
-  (cond ((not (gcm-room-p context 2)) (hle-retry cpu *gcm-control*))
-        ((= (gcm-flip-command context id) cell_gcm_error_failure) cell_gcm_error_failure)
-        (t (gcm-flush context) cell_ok)))
+  (let ((thunk (hle-thunk-address (hle-index "cellGcmSys" "cellGcmSetFlip"))))
+    (when (gcm-cb-resume-p cpu thunk) (return-from hle nil))
+    (if (> id 7)
+        (hle-set-result cpu s32 cell_gcm_error_failure)
+        (let ((r (gcm-room-reserve cpu thunk context 2 gcm-op-flip id 0 0)))
+          (cond ((= r gcm-room-ready) (gcm-finish-op cpu gcm-op-flip context id 0 0))
+                ((= r gcm-room-failed) (hle-set-result cpu s32 cell_gcm_error_failure)))))))
 
 (defhle "cellGcmSys" "_cellGcmSetFlipCommand" ((context u32) (id u32))
   (:returns void)
-  (if (gcm-room-p context 2) (gcm-flip-command context id) (hle-retry cpu *gcm-control*)))
+  (let ((thunk (hle-thunk-address (hle-index "cellGcmSys" "_cellGcmSetFlipCommand"))))
+    (when (gcm-cb-resume-p cpu thunk) (return-from hle nil))
+    (when (and (<= id 7) (= (gcm-room-reserve cpu thunk context 2 gcm-op-flip-cmd id 0 0) gcm-room-ready))
+      (gcm-finish-op cpu gcm-op-flip-cmd context id 0 0))))
 
 (defhle "cellGcmSys" "_cellGcmSetFlipCommandWithWaitLabel" ((context u32) (id u32) (label u32) (value u32))
   (:returns void)
   ;; wait for the label to hold VALUE, then flip: both in one segment
-  (if (gcm-room-p context 5)
-      (progn (gcm-command context (gcm-method NV406E_SEMAPHORE_OFFSET) 2 (* 16 (ldb (byte 8 0) label)) value)
-             (gcm-flip-command context id))
-      (hle-retry cpu *gcm-control*)))
+  (let ((thunk (hle-thunk-address (hle-index "cellGcmSys" "_cellGcmSetFlipCommandWithWaitLabel"))))
+    (when (gcm-cb-resume-p cpu thunk) (return-from hle nil))
+    (when (= (gcm-room-reserve cpu thunk context 5 gcm-op-flip-wait-label id label value) gcm-room-ready)
+      (gcm-finish-op cpu gcm-op-flip-wait-label context id label value))))
 
 (defhle "cellGcmSys" "cellGcmSetFlipImmediate" ((index u8))
   ;; the flip of the display buffer cellGcmSetPrepareFlip queued under flip INDEX, the queue taken up to it, without
@@ -889,9 +1008,10 @@
 (defhle "cellGcmSys" "cellGcmSetWaitFlip" ((context u32))
   (:returns void)
   ;; the FIFO waits until the last flip is done: label 1 is 0 (rsx-flip clears it)
-  (if (gcm-room-p context 3)
-      (gcm-command context (gcm-method NV406E_SEMAPHORE_OFFSET) 2 #x10 0)
-      (hle-retry cpu *gcm-control*)))
+  (let ((thunk (hle-thunk-address (hle-index "cellGcmSys" "cellGcmSetWaitFlip"))))
+    (when (gcm-cb-resume-p cpu thunk) (return-from hle nil))
+    (when (= (gcm-room-reserve cpu thunk context 3 gcm-op-wait-flip 0 0 0) gcm-room-ready)
+      (gcm-finish-op cpu gcm-op-wait-flip context 0 0 0))))
 
 (defhle "cellGcmSys" "cellGcmSetWaitFlipUnsafe" ((context u32))
   (:returns void)
@@ -900,9 +1020,10 @@
 
 (defhle "cellGcmSys" "cellGcmSetUserCommand" ((context u32) (cause u32))
   (:returns void)
-  (if (gcm-room-p context 2)
-      (gcm-command context (gcm-method GCM_SET_USER_COMMAND) 1 cause 0)
-      (hle-retry cpu *gcm-control*)))
+  (let ((thunk (hle-thunk-address (hle-index "cellGcmSys" "cellGcmSetUserCommand"))))
+    (when (gcm-cb-resume-p cpu thunk) (return-from hle nil))
+    (when (= (gcm-room-reserve cpu thunk context 2 gcm-op-user-cmd cause 0 0) gcm-room-ready)
+      (gcm-finish-op cpu gcm-op-user-cmd context cause 0 0))))
 
 (defhle "cellGcmSys" "cellGcmGetLastFlipTime" ()
   (:returns u64)
