@@ -2,3 +2,6 @@ fib, 56 nibbles
 lr2: ran 249, SHUTDN, A 0000000000832040, #80000: 0 4 0 2 3 8 0 0
 lk7: ran 249, SHUTDN, A 0000000000832040, #80000: 0 4 0 2 3 8 0 0
 lf2: ran 249, SHUTDN, A 0000000000832040, #80000: 0 4 0 2 3 8 0 0
+lr2 encoders, lr2: code the same, ran 249, A 0000000000832040
+lr2 encoders, lk7: code the same, ran 249, A 0000000000832040
+lr2 encoders, lf2: code the same, ran 249, A 0000000000832040

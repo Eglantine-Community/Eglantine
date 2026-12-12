@@ -15,6 +15,8 @@ decimal or hexadecimal mode for the arithmetic.
 | `sem.lisp` | the meaning of each code, read from its HP mnemonic once, at transpile time |
 | `gen/opcodes.lisp` | the codes, generated from [SASM] chapter 9 by `tools/isagen/saturn.lisp` |
 | `exec.lisp` | per model: the decoder, the length, the step, the run, the interrupt, the wake |
+| `enc.lisp` | the host role: per model the run-time encoders (M-enc/NAME), from the same encodings |
+| `cost.lisp` | the host role: the prices, from core's generic CPU model ([SASM] gives no cycles) |
 | `model.lisp`, `model/` | the models |
 
 ## The encodings: generated
@@ -41,6 +43,20 @@ form, and no body is written for one code. A mnemonic that no rule reads stops t
 | `lf2` | 0 | 1LF2: the first HP 71B |
 
 `XSPE_SATURN_MODELS` chooses the models of a build. The first is the build's own.
+
+## As a host
+
+The Saturn is a guest and a host of one description (docs/isa.md, "As a host").
+
+- `enc.lisp` makes the encoders from `gen/opcodes.lisp`. They refuse a field that is too wide.
+  `tests/isa/saturn/prog.lisp` writes our program with them and runs it on each model: the code is the
+  assembler's, and the result is the same.
+- `src/isel/hps.lisp` makes the tiles from the semantics: each instruction that writes one working
+  register and nothing else. The registers A to D are fixed by the opcode, so each is an operand kind.
+  `src/isel/hpshps.lisp` covers each model with itself and the HP 71's code with the HP 48's CPU, and
+  verifies each plan on random state (`isel_hps`).
+- The arithmetic writes the Carry too, and the P and WP fields read P. These are not tiles yet.
+- No recompiler and no pair with a guest of a machine: the Saturn is no `XSPE_HOST` yet.
 
 ## Open choices
 

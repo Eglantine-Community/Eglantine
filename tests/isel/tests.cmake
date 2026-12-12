@@ -71,6 +71,11 @@ xspe_eval_test(isel_m65 ${XSPE_CORE} ${isel_m65_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL
 xspe_eval_test(isel_m65tiles ${XSPE_CORE} ${isel_m65_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL_M65}
     ${CMAKE_CURRENT_LIST_DIR}/m65tiles.lisp)
 # REGISTER-FIELD-NAMES made once per ISA, the 6502's empty answer too
+# HP Saturn -> HP Saturn: one description as guest and host (src/isel/hps.lisp, hpshps.lisp), the tiles
+# priced by the generic CPU model (src/isa/saturn/cost.lisp)
+xspe_saturn_files(isel_hps_l "lr2;lk7;lf2")
+xspe_eval_test(isel_hps ${XSPE_CORE} ${isel_hps_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL_HPS} ${XSPE_ISEL_HPSHPS}
+    ${CMAKE_CURRENT_LIST_DIR}/hps.lisp)
 # CDC 12-bit -> CDC 12-bit: one description as guest and host (src/isel/c12.lisp,
 # c12c12.lisp), each model's tiles priced by its times; the 160's code on the
 # 160-A and on the 6000's PP besides

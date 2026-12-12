@@ -47,15 +47,13 @@
 (defmacro nib (x i) `(bit-field ,x (* 4 ,i) 4))
 (defmacro set-nib (x i v) `(dpb ,v (byte 4 (* 4 ,i)) ,x))
 
-(defun sat-fget (x st ln)
-  "the field of LN nibbles from nibble ST of X, as a number"
-  (declare (type (unsigned-byte 64) x) (type (unsigned-byte 8) st ln))
-  (the (unsigned-byte 64) (bit-field x (* 4 st) (* 4 ln))))
+(defmacro sat-fget (x st ln)
+  "the field of LN nibbles from nibble ST of X, as a number: core's bit-field, so that the matcher reads it"
+  `(bit-field ,x (* 4 ,st) (* 4 ,ln)))
 
-(defun sat-fput (x st ln v)
+(defmacro sat-fput (x st ln v)
   "X with the field of LN nibbles from nibble ST replaced by V's low nibbles"
-  (declare (type (unsigned-byte 64) x v) (type (unsigned-byte 8) st ln))
-  (the (unsigned-byte 64) (dpb v (byte (* 4 ln) (* 4 st)) x)))
+  `(dpb ,v (byte (* 4 ,ln) (* 4 ,st)) ,x))
 
 (defun sat-base (cpu)
   (declare (type saturn cpu))
