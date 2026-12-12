@@ -537,3 +537,38 @@
              (:write (:older-pages-only :wait-before-cpu-write))))
   (format t "in place ~(~A~), obliged~{ ~(~A~)~}~A: ~A~%" (first c) (second c) (if (second c) "" " nothing")
           (bufplan-check-string (bufplan-check-in-place (first c) 3 (second c)))))
+
+;;;; ---- Rings of submissions: early flushes without a wait (PR 5) ------------------------------------------------
+;;;; amdgpu's command stream (IB), kernel arguments and uploads are per-slot slices of a ring of 3 (gputrack's
+;;;; budget for a 4 MiB GS: 256 KiB, 64 KiB, 2 MiB). An early flush submits the slot and takes the next whole
+;;;; one: a heavy frame of 8 submissions fills the ring and waits on the oldest in the middle of the frame. A byte
+;;;; ring gives each submission its own bytes (the IB at a 256-byte offset), freed at its own fence.
+
+(defmacro declare-rings (host &key (flushes 8) (bytes-available t) (table nil))
+  `(progn
+     (define-buffer-host ,host
+       :memories ((:host-cached :where :host :cpu :cached :gpu :remote))
+       :rates nil
+       :in-flight 3 ,@(and table `(:submit-table ,table)))
+     (define-buffer ,host ib :memory :host-cached :writer :cpu :ring 3 :lifetime :submit :peak 262144
+       :flushes ,flushes :granule 256 :bytes-available ,bytes-available)
+     (define-buffer ,host kernarg :memory :host-cached :writer :cpu :ring 3 :lifetime :submit :peak 65536
+       :flushes ,flushes :granule 256 :bytes-available ,bytes-available)
+     (define-buffer ,host upload :memory :host-cached :writer :cpu :ring 3 :lifetime :submit :peak 2097152
+       :flushes ,flushes :granule 4096 :bytes-available ,bytes-available)))
+;; a frame of one submission: the slots never wait beyond the frame's own throttle; a tie keeps today's
+(declare-rings :rings :flushes 1)
+(bufplan-ring-table :rings 'ib)
+;; 8 submissions a frame, the IB offset not written: the slots stay, and the table shows their waits
+(declare-rings :rings :bytes-available nil)
+(bufplan-ring-table :rings 'ib)
+;; written, 16 submissions a frame and a submit table of 32 fences (Mesa's depth) where 48 are in flight: the
+;; table's waits
+(declare-rings :rings :flushes 16 :table 32)
+(bufplan-ring-table :rings 'ib)
+;; written, the table the plan sizes: no wait beyond the frame's
+(declare-rings :rings)
+(dolist (b '(ib kernarg upload)) (bufplan-ring-table :rings b))
+(format t "rings: ib ~A ~D bytes, ~D fences; upload ~D bytes~%"
+        (bufplan-ring-case (:rings ib) (:slots "slots") (:bytes "bytes"))
+        (bufplan-ring-size (:rings ib)) (bufplan-ring-fences (:rings ib)) (bufplan-ring-size (:rings upload)))

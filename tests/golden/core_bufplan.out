@@ -286,4 +286,29 @@ in place write, obliged nothing: fails: a run overwrote a page newer on the CPU 
 in place write, obliged wait-before-cpu-write: fails: a run overwrote a page newer on the CPU (q x)
 in place write, obliged older-pages-only: fails: a run overwrote a page the CPU wrote after it was queued (q w x)
 in place write, obliged older-pages-only wait-before-cpu-write: ok (77 states)
+rings ib: 262144 bytes a frame at peak in 1 submissions (262144 bytes each), 3 in flight
+  slots: 786432 bytes, 0 waits beyond the frame's
+  bytes: 786432 bytes, a table of 3 fences, 0 waits beyond the frame's
+  plan: slots, 786432 bytes; obligations: wait-on-wrap (without it: no write over a submission in flight)
+rings ib: 262144 bytes a frame at peak in 8 submissions (32768 bytes each), 3 in flight
+  slots: 786432 bytes, 37 waits beyond the frame's (the first at frame 0, submission 3)
+  bytes: 786432 bytes, a table of 24 fences, 0 waits beyond the frame's; not taken: its mechanism is not written yet
+  plan: slots, 786432 bytes; obligations: wait-on-wrap (without it: a write over a submission in flight at frame 0, submission 3)
+rings ib: 262144 bytes a frame at peak in 16 submissions (16384 bytes each), 3 in flight
+  slots: 786432 bytes, 77 waits beyond the frame's (the first at frame 0, submission 3)
+  bytes: 786432 bytes, a table of 32 fences, 48 waits beyond the frame's (the first at frame 2, submission 0)
+  plan: bytes, 786432 bytes; obligations: wait-on-wrap (without it: a write over a submission in flight at frame 2, submission 0)
+rings ib: 262144 bytes a frame at peak in 8 submissions (32768 bytes each), 3 in flight
+  slots: 786432 bytes, 37 waits beyond the frame's (the first at frame 0, submission 3)
+  bytes: 786432 bytes, a table of 24 fences, 0 waits beyond the frame's
+  plan: bytes, 786432 bytes; obligations: wait-on-wrap (without it: no write over a submission in flight)
+rings kernarg: 65536 bytes a frame at peak in 8 submissions (8192 bytes each), 3 in flight
+  slots: 196608 bytes, 37 waits beyond the frame's (the first at frame 0, submission 3)
+  bytes: 196608 bytes, a table of 24 fences, 0 waits beyond the frame's
+  plan: bytes, 196608 bytes; obligations: wait-on-wrap (without it: no write over a submission in flight)
+rings upload: 2097152 bytes a frame at peak in 8 submissions (262144 bytes each), 3 in flight
+  slots: 6291456 bytes, 37 waits beyond the frame's (the first at frame 0, submission 3)
+  bytes: 6291456 bytes, a table of 24 fences, 0 waits beyond the frame's
+  plan: bytes, 6291456 bytes; obligations: wait-on-wrap (without it: no write over a submission in flight)
+rings: ib bytes 786432 bytes, 24 fences; upload 6291456 bytes
 [exit 0]

@@ -34,6 +34,10 @@
 ;;;;   :size N :align N                  ; its allocation (an import needs both)
 ;;;;   :truth (:two-owners BITMAP)       ; the CPU and the GPU each hold some pages' newest bytes
 ;;;;   :mutability :immutable|:mutable   ; an immutable source needs no wait before the CPU writes it
+;;;;   :lifetime :submit :peak N :flushes N :granule N :bytes-available nil
+;;;;                                     ; a slice each submission takes (command stream, arguments, uploads):
+;;;;                                     ; a frame's peak bytes in at most N submissions (early flushes + 1),
+;;;;                                     ; taken in granules; nil: its byte ring is not written yet
 ;;;;   :access (TERM ...)                ; what writing and reading it costs, :mem in a key its memory
 ;;;;   :cpu-reads ((READ :kind :value|:check :bytes N :count N :terms (TERM ...)   ; every CPU read of it
 ;;;;                     :shadow (TERM ...)        ; a value kept where the CPU reads it too: the writer's extra stores
@@ -126,6 +130,18 @@
 ;;;; CPU wrote after the copy was queued, and a run written back over a page newer on the CPU, unless the
 ;;;; obligations prevent it. The copy's table prints both for every legal option that imports.
 ;;;;
+;;;; ---- Rings of submissions ------------------------------------------------------------------------------------
+;;;;
+;;;; A buffer of :lifetime :submit is taken by each submission. Today's way (:slots) gives it :ring slices of a
+;;;; frame's peak; a submission takes a whole slice, so an early flush takes the next and, with the ring full,
+;;;; waits on the oldest in the middle of a frame. A byte ring (:bytes) gives each submission its own bytes after
+;;;; the head, freed at its own fence: submissions on one queue run in order, so the CPU waits only where the
+;;;; head would write over bytes whose fence has not retired (:wait-on-wrap), and on a submit table of the
+;;;; fences in flight. The solver sizes it (the in-flight depth's frames at peak, a table of their submissions),
+;;;; runs both ways with the GPU as slow as the frame's own throttle lets it, and takes the way with fewer waits
+;;;; beyond the frame's, then less memory; ties keep today's. The table prints each way, and the check: the
+;;;; plan's way without its wait writes over a submission in flight.
+;;;;
 ;;;; ---- What a backend's code writes -----------------------------------------------------------------------------
 ;;;;
 ;;;; (bufplan-case (HOST FLOW CONSUMER) (OPTION form ...) ... (:fused form ...) (:today form ...))
@@ -142,6 +158,8 @@
 ;;;;   carries OBLIGATION, else nil: where the CPU writes the source, it waits on the range's fence under it.
 ;;;; (bufplan-imported (HOST BUFFER))     t when a copy's plan in the run's class may reach BUFFER through its
 ;;;;   memory's import: the backend imports it at open.
+;;;; (bufplan-ring-case (HOST BUFFER) (:slots form ...) (:bytes form ...))   the way of ring buffer BUFFER;
+;;;;   (bufplan-ring-size (HOST BUFFER)) its bytes and (bufplan-ring-fences (HOST BUFFER)) its submit table.
 ;;;; (bufplan-set-class HOST FACT VALUE)   at open: the run's fact (VALUE 0 or 1)
 ;;;;
 ;;;; ---- Counters -------------------------------------------------------------------------------------------------
@@ -156,8 +174,8 @@
 
 (in-package :core)
 
-(declaim (type (simple-array u8 (16)) *bufplan-classes*))
-(defvar *bufplan-classes* (make-array 16 :element-type 'u8 :initial-element 0)
+(declaim (type (simple-array u8 (32)) *bufplan-classes*))
+(defvar *bufplan-classes* (make-array 32 :element-type 'u8 :initial-element 0)
   "each host's class (by its index): the bits of its facts the run set at open")
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -183,8 +201,8 @@
             (cons (cons host (list* :index (if old (getf old :index) (length *bufplan-hosts*))
                                     :buffers nil :flows nil :copies nil props))
                   (remove host *bufplan-hosts* :key #'car)))
-      (when (> (length *bufplan-hosts*) 16)
-        (error "bufplan: at most 16 hosts"))
+      (when (> (length *bufplan-hosts*) 32)
+        (error "bufplan: at most 32 hosts"))
       host))
 
   (defun bufplan-put (host key name props)
@@ -970,6 +988,99 @@
     (dolist (o (getf (bufplan-copy host name) :options))
       (bufplan-counter-register host name (list (car o)))))
 
+  ;; ---- rings of submits: a submit's bytes freed at its own fence ---------------------------------------------
+
+  (defun bufplan-ring-take (buf)
+    "the bytes one submission of BUF takes: its frame's peak over its submissions, up to its granule"
+    (let* ((n (max 1 (or (getf buf :flushes) 1))) (g (max 1 (or (getf buf :granule) 1)))
+           (b (ceiling (getf buf :peak) n)))
+      (* g (ceiling b g))))
+
+  (defun bufplan-ring-run (way size take flushes depth table frames wrap-wait)
+    "FRAMES frames of FLUSHES submissions of TAKE bytes through a ring of SIZE bytes, the GPU as slow as the frame
+     throttle lets it be (frame F starts once frame F - DEPTH retired: that wait is the frame's). WAY :slots: each
+     submission takes a whole slot of SIZE / DEPTH bytes, the next slot in turn, once its older user retired (today:
+     an early flush takes a new slot). WAY :bytes: each takes its bytes after the head; the oldest retire first; a
+     submit table of TABLE fences. Under WRAP-WAIT the CPU waits for the fence of what it would write over; else it
+     writes. -> (:waits N :at (frame . submission) :overwrite (frame . submission) :peak-in-flight N)"
+    (let ((r 0) (waits 0) (at nil) (over nil) (most 0)
+          (slots (if (eq way :slots) (max 1 depth) 0)))
+      (dotimes (f frames)
+        ;; the frame's own wait: every submission of frame F - DEPTH retired
+        (setq r (max r (* (+ (- f depth) 1) flushes)))
+        (dotimes (j flushes)
+          (let* ((s (+ (* f flushes) j))
+                 ;; the oldest submission still in flight this one would need retired
+                 (need (if (eq way :slots)
+                           (- s slots)
+                           (max (- s (floor size take)) (- s table)))))
+            (when (>= need r)
+              (if wrap-wait
+                  (progn (setq waits (+ waits 1) r (+ need 1))
+                         (unless at (setq at (cons f j))))
+                  (unless over (setq over (cons f j)))))
+            (setq most (max most (- (+ s 1) r))))))
+      (list :waits waits :at at :overwrite over :peak-in-flight most)))
+
+  (defun bufplan-ring-solve (host name)
+    "ring buffer NAME's plan: (:way W :size S :table T :ways ((way size table run why) ...)). :slots is today's (its
+     DEPTH slices of a frame's peak, :ring); :bytes one ring sized to DEPTH frames of its peak (the in-flight depth),
+     a table of DEPTH frames' submissions. The way with fewer waits beyond the frame's, then less memory; ties keep
+     today's. A way whose mechanism is not written (:bytes-available nil) is refused, and why"
+    (let* ((h (bufplan-host host)) (buf (bufplan-buffer host name)) (depth (or (getf h :in-flight) 1))
+           (flushes (max 1 (or (getf buf :flushes) 1))) (take (bufplan-ring-take buf))
+           (frames (+ depth 2)) (ways nil))
+      ;; today: DEPTH slots, each a frame's peak; a submission takes a whole slot
+      (let ((size (* (or (getf buf :ring) depth) (getf buf :peak))))
+        (push (list :slots size 0 (bufplan-ring-run :slots size (getf buf :peak) flushes (or (getf buf :ring) depth) 0
+                                                    frames t)
+                    nil)
+              ways))
+      (let* ((size (* depth flushes take)) (table (* depth flushes))
+             (host-table (getf h :submit-table)))
+        (push (list :bytes size (or host-table table)
+                    (bufplan-ring-run :bytes size take flushes depth (or host-table table) frames t)
+                    (cond ((null (getf buf :bytes-available t)) "its mechanism is not written yet")))
+              ways))
+      (setq ways (reverse ways))
+      (let ((best (first ways)))
+        (dolist (w (cdr ways))
+          (unless (fifth w)
+            (let ((a (getf (fourth w) :waits)) (b (getf (fourth best) :waits)))
+              (when (or (< a b) (and (= a b) (< (second w) (second best))))
+                (setq best w)))))
+        (list :way (first best) :size (second best) :table (third best) :ways ways))))
+
+  (defun bufplan-ring-table (host name)
+    "print ring buffer NAME's ways: size, table, the waits beyond the frame's in the worst case, the plan; and the
+     check without the wrap wait"
+    (let* ((buf (bufplan-buffer host name)) (plan (bufplan-ring-solve host name)))
+      (format t "~(~A~) ~(~A~): ~D bytes a frame at peak in ~D submissions (~D bytes each), ~D in flight~%" host name
+              (getf buf :peak) (max 1 (or (getf buf :flushes) 1)) (bufplan-ring-take buf)
+              (or (getf (bufplan-host host) :in-flight) 1))
+      (dolist (w (getf plan :ways))
+        (let ((run (fourth w)))
+          (format t "  ~(~A~): ~D bytes~A, ~D waits beyond the frame's~A~A~%" (first w) (second w)
+                  (if (eq (first w) :bytes) (format nil ", a table of ~D fences" (third w)) "")
+                  (getf run :waits)
+                  (if (getf run :at) (format nil " (the first at frame ~D, submission ~D)" (car (getf run :at))
+                                             (cdr (getf run :at)))
+                      "")
+                  (if (fifth w) (format nil "; not taken: ~A" (fifth w)) ""))))
+      (let ((w (assoc (getf plan :way) (getf plan :ways))) (depth (or (getf (bufplan-host host) :in-flight) 1))
+            (flushes (max 1 (or (getf buf :flushes) 1))))
+        ;; the check: the plan's way without its wait writes over a submission still in flight
+        (let ((bare (bufplan-ring-run (first w) (second w)
+                                      (if (eq (first w) :slots) (getf buf :peak) (bufplan-ring-take buf))
+                                      flushes (if (eq (first w) :slots) (or (getf buf :ring) depth) depth)
+                                      (third w) (+ depth 2) nil)))
+          (format t "  plan: ~(~A~), ~D bytes; obligations: wait-on-wrap (without it: ~A)~%" (getf plan :way)
+                  (getf plan :size)
+                  (if (getf bare :overwrite)
+                      (format nil "a write over a submission in flight at frame ~D, submission ~D"
+                              (car (getf bare :overwrite)) (cdr (getf bare :overwrite)))
+                      "no write over a submission in flight"))))))
+
   ;; ---- what the backend's code reads -----------------------------------------------------------------------
 
   (defun bufplan-class-switch (h keys body)
@@ -1227,6 +1338,21 @@
   (let* ((h (bufplan-host host)) (n (ash 1 (length (getf h :classes)))))
     (bufplan-class-switch h (loop for c below n collect (bufplan-imported-key host buffer c))
                           (lambda (k) (eq k :yes)))))
+
+(defmacro bufplan-ring-case ((host buffer) &body clauses)
+  "the clause of the way the plan takes ring buffer BUFFER: (:slots form ...) or (:bytes form ...) (the file's
+   header)"
+  (let* ((k (getf (bufplan-ring-solve host buffer) :way)) (cl (assoc k clauses)))
+    (unless cl (error "bufplan-ring-case ~S ~S: the plan chose ~S, which has no clause" host buffer k))
+    `(progn ,@(cdr cl))))
+
+(defmacro bufplan-ring-size ((host buffer))
+  "the bytes the plan gives ring buffer BUFFER (a constant)"
+  (getf (bufplan-ring-solve host buffer) :size))
+
+(defmacro bufplan-ring-fences ((host buffer))
+  "the submit table the plan's byte ring of BUFFER needs: the fences of its submissions in flight (a constant)"
+  (getf (bufplan-ring-solve host buffer) :table))
 
 (defmacro bufplan-set-class (host fact value)
   "the run's FACT of HOST (VALUE 0 or 1), at open"
