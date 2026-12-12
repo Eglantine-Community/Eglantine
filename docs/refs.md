@@ -64,6 +64,7 @@
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
+  * [Intel iAPX 432 (src/isa/i432)](#intel-iapx-432-srcisai432)
   * [UNIVAC 1100 (src/isa/u1100)](#univac-1100-srcisau1100)
   * [UNIVAC I (src/isa/univac1)](#univac-i-srcisaunivac1)
   * [HP Saturn (src/isa/saturn, tools/isagen/saturn.lisp)](#hp-saturn-srcisasaturn-toolsisagensaturnlisp)
@@ -4922,6 +4923,16 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   EOF 0, -1 or no change), "Conventions" (wrap; no negative addresses), and
   the programs Hello World, cell size and the cats (committed in the tests).
   The models of src/isa/bf.
+
+### Intel iAPX 432 (src/isa/i432)
+
+- **[I432-GDP]** Intel Corporation. *iAPX 432 General Data Processor Architecture Reference Manual*, order
+  number 171860-004, Release 3.2, 1981 to 1984, bitsavers.org
+  `components/intel/iAPX_432/171860-004_iAPX_432_General_Data_Processor_Architecture_Reference_Manual_Feb84.pdf`,
+  fetched 2026-12-12 from its mirror bitsavers.trailing-edge.com (SHA-256
+  `c4cd12cbfe23e158fd4fbbb0ae3b17a97cc1854adc36d8b7e45f8acc75ee4847`). A scan with an OCR layer. Intel's
+  document, read for facts: the instruction interface (7), the data types and bit fields (8), the
+  operators (10), the encodings (11).
 
 ### UNIVAC 1100 (src/isa/u1100)
 
