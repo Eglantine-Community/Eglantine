@@ -430,3 +430,110 @@
 (format t "i915: words ~A, rows ~A~%"
         (bufplan-read-case (:i915-up data :param-words) (:shadow "shadow"))
         (bufplan-read-case (:i915-up data :row-hash) (:drop "dropped")))
+
+;;;; ---- Imports: the GS's pages copied in place (PR 4) -----------------------------------------------------------
+;;;; The GS's memory (gsm-mem, 4 MiB) is the guest's: a Lisp array the CPU writes, the GPU cannot reach. Imported
+;;;; (its pages pinned and made GPU-visible where they are: a userptr on amdgpu, host memory on Vulkan), the rect
+;;;; copy reads the dirty pages in place instead of through the upload ring, and a readback writes them in place.
+;;;; Two hazards a copy's snapshot hid: the GPU reads a page when the copy runs, not when it is queued, and a run
+;;;; written back across a page newer on the CPU would overwrite it. The plan names what each import obliges and
+;;;; the check proves it for every interleaving up to the in-flight depth.
+
+(defmacro declare-import (host &key (available nil) (align nil) (size 4194304) (truth nil) (ops nil) rates)
+  `(progn
+     (define-buffer-host ,host
+       :memories ((:host-cached :where :host :cpu :cached :gpu :remote)
+                  (:system :where :host :cpu :cached :gpu :none)
+                  (:userptr :where :host :cpu :cached :gpu :remote :from :system :align 4096 :limit 4194304
+                            :ops ,ops :available ,available))
+       :rates ,(or rates
+                   '(((:cpu :read :system) nil) ((:cpu :write :system) nil) ((:cpu :read :host-cached) nil)
+                     ((:cpu :write :host-cached) nil) ((:call :ffi) nil) ((:gpu :read :userptr) nil)
+                     ((:gpu :write :userptr) nil) ((:gpu :dispatch) nil)))
+       :engines ((:cpu-copy) (:gpu-compute))
+       :in-flight 3)
+     (define-buffer ,host gsm-mem :memory :system :writer :cpu :ring 1 :size ,size :align ,align :truth ,truth)
+     (define-buffer ,host upload :memory :host-cached :writer :cpu :ring 3)
+     (define-buffer ,host readback :memory :host-cached :writer :gpu :ring 1)
+     ;; the dirty pages up: by span, or read in place by the rect copy (one dispatch)
+     (define-buffer-copy ,host gs-pages-up :from gsm-mem :to upload :bytes (8192 4194304)
+       :options ((:span :engine :cpu-copy
+                        :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
+                 (:in-place :engine :gpu-compute :import :src
+                            :terms (((:gpu :read :src) :bytes 1) ((:gpu :dispatch) :n 1))))
+       :today :span)
+     ;; the wanted pages back: by span from the readback buffer, or written by the GPU into the pages in place
+     (define-buffer-copy ,host gs-pages-back :from readback :to gsm-mem :bytes (8192 4194304)
+       :options ((:span :engine :cpu-copy
+                        :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
+                 (:in-place :engine :gpu-compute :import :dst
+                            :terms (((:gpu :write :dst) :bytes 1) ((:gpu :dispatch) :n 1))))
+       :today :span)))
+;; today: the kernel driver's userptr is not written: both copies by span
+(declare-import :amdgpu-import :truth (:two-owners gs-newer))
+(bufplan-copy-table :amdgpu-import 'gs-pages-up)
+(bufplan-copy-table :amdgpu-import 'gs-pages-back)
+;; userptr written, the GS's memory not page-aligned: refused, and why
+(declare-import :amdgpu-import :available t)
+(bufplan-copy-table :amdgpu-import 'gs-pages-up)
+;; aligned, but who holds each page's truth not declared: a readback in place is refused (it could overwrite a page
+;; newer on the CPU), the read in place is not
+(declare-import :amdgpu-import :available t :align 4096)
+(bufplan-copy-table :amdgpu-import 'gs-pages-back)
+;; aligned, its truth the GS's (its newer-page bitmap): legal; with nothing measured a rate decides, today's stays,
+;; and the table says what in place would oblige, proved
+(declare-import :amdgpu-import :available t :align 4096 :truth (:two-owners gs-newer))
+(bufplan-copy-table :amdgpu-import 'gs-pages-up)
+(bufplan-copy-table :amdgpu-import 'gs-pages-back)
+(format t "amdgpu-import: wait ~S, older ~S, imported ~S~%"
+        (bufplan-copy-obliged (:amdgpu-import gs-pages-up) :wait-before-cpu-write)
+        (bufplan-copy-obliged (:amdgpu-import gs-pages-back) :older-pages-only)
+        (bufplan-imported (:amdgpu-import gsm-mem)))
+;; measured (the test's numbers): a dispatch's launch against a call's, the GPU's reads of snooped pages cheaper
+;; than the CPU's read and store: by span below the derived size, in place above it
+(declare-import :amdgpu-import :available t :align 4096 :truth (:two-owners gs-newer)
+  :rates (((:cpu :read :system) 100000) ((:cpu :write :system) 100000) ((:cpu :read :host-cached) 100000)
+          ((:cpu :write :host-cached) 100000) ((:call :ffi) 5000000) ((:gpu :read :userptr) 50000)
+          ((:gpu :write :userptr) 50000) ((:gpu :dispatch) 5000000000)))
+(bufplan-copy-table :amdgpu-import 'gs-pages-up)
+(bufplan-copy-table :amdgpu-import 'gs-pages-back)
+(format t "amdgpu-import measured: wait ~S, older ~S, imported ~S~%"
+        (bufplan-copy-obliged (:amdgpu-import gs-pages-up) :wait-before-cpu-write)
+        (bufplan-copy-obliged (:amdgpu-import gs-pages-back) :older-pages-only)
+        (bufplan-imported (:amdgpu-import gsm-mem)))
+(defun import-way (n) (bufplan-copy-case (:amdgpu-import gs-pages-up n) (:span "span") (:in-place "in place")))
+(dolist (n '(8192 33300 33301 4194304)) (format t "pages up ~D bytes: ~A~%" n (import-way n)))
+;; an import that is not coherent (an ARM SoC's pages: a clean before the GPU reads, an invalidate before the CPU
+;; reads what the GPU wrote): the operations join the obligations
+(declare-import :soc-import :available t :align 4096 :truth (:two-owners gs-newer) :ops (:clean :inv)
+  :rates (((:cpu :read :system) 100000) ((:cpu :write :system) 100000) ((:cpu :read :host-cached) 100000)
+          ((:cpu :write :host-cached) 100000) ((:call :ffi) 5000000) ((:gpu :read :userptr) 50000)
+          ((:gpu :write :userptr) 50000) ((:gpu :dispatch) 5000000000)))
+(bufplan-copy-table :soc-import 'gs-pages-back)
+
+;; ---- Vulkan: host memory imported only where the device has the extension (a class) ------------------------------
+(define-buffer-host :vk-import
+  :memories ((:host-cached :where :host :cpu :cached :gpu :remote) (:system :where :host :cpu :cached :gpu :none)
+             (:host-import :where :host :cpu :cached :gpu :remote :from :system :align 4096 :when :host-import))
+  :rates (((:cpu :read :system) nil) ((:cpu :write :host-cached) nil) ((:call :ffi) nil)
+          ((:gpu :read :host-import) nil) ((:gpu :dispatch) nil))
+  :classes (:host-import)
+  :engines ((:cpu-copy) (:gpu-compute))
+  :in-flight 2)
+(define-buffer :vk-import gsm-mem :memory :system :writer :cpu :ring 1 :size 4194304 :align 4096
+  :truth (:two-owners gs-newer))
+(define-buffer :vk-import upload :memory :host-cached :writer :cpu :ring 2)
+(define-buffer-copy :vk-import gs-pages-up :from gsm-mem :to upload :bytes (8192 4194304)
+  :options ((:put-span :engine :cpu-copy
+                       :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
+            (:in-place :engine :gpu-compute :import :src
+                       :terms (((:gpu :read :src) :bytes 1) ((:gpu :dispatch) :n 1))))
+  :today :put-span)
+(bufplan-copy-table :vk-import 'gs-pages-up)
+
+;; ---- the check: each obligation is needed (the interleaving that fails without it) -------------------------------
+(dolist (c '((:read nil) (:read (:wait-before-cpu-write))
+             (:write nil) (:write (:wait-before-cpu-write)) (:write (:older-pages-only))
+             (:write (:older-pages-only :wait-before-cpu-write))))
+  (format t "in place ~(~A~), obliged~{ ~(~A~)~}~A: ~A~%" (first c) (second c) (if (second c) "" " nothing")
+          (bufplan-check-string (bufplan-check-in-place (first c) 3 (second c)))))

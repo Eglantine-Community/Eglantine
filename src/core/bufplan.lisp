@@ -25,8 +25,15 @@
 ;;;;                                     ; most one call takes; nil: the host has it but it is not usable here
 ;;;;   :in-flight N)                     ; submissions the GPU may have in flight
 ;;;;
+;;;; An import is a memory too: (NAME :where :host :cpu ... :gpu :remote :from MEMORY :align N :limit BYTES
+;;;;   :ops (:clean :inv) :when FACT :available nil): MEMORY's pages made GPU-visible where they are (pinned host
+;;;;   pages), at an alignment, within a limit, with the cache operations each use needs.
+;;;;
 ;;;; (define-buffer HOST NAME :memory MEM|(:if FACT MEM MEM)|(:any-of MEM ...) :writer :gpu|:cpu :ring DEPTH
 ;;;;   :bytes N                          ; written a frame (a placed buffer's price)
+;;;;   :size N :align N                  ; its allocation (an import needs both)
+;;;;   :truth (:two-owners BITMAP)       ; the CPU and the GPU each hold some pages' newest bytes
+;;;;   :mutability :immutable|:mutable   ; an immutable source needs no wait before the CPU writes it
 ;;;;   :access (TERM ...)                ; what writing and reading it costs, :mem in a key its memory
 ;;;;   :cpu-reads ((READ :kind :value|:check :bytes N :count N :terms (TERM ...)   ; every CPU read of it
 ;;;;                     :shadow (TERM ...)        ; a value kept where the CPU reads it too: the writer's extra stores
@@ -51,10 +58,11 @@
 ;;;;
 ;;;; (define-buffer-copy HOST COPY :from BUFFER :to BUFFER :bytes (MIN MAX)  ; a copy whose size the run knows
 ;;;;   :when FACT                                   ; read only in the classes where FACT holds (omit: always)
-;;;;   :options ((OPTION :engine ENGINE :terms (TERM ...) :when FACT :available nil) ...)
+;;;;   :options ((OPTION :engine ENGINE :terms (TERM ...) :when FACT :available nil
+;;;;                     :import :src|:dst|(:src :dst)) ...)   ; that end reached through its memory's import
 ;;;;   :today OPTION)                               ; the option the code takes now
-;;;;   In a copy's TERM, :src and :dst in a key stand for the source's and destination's memory: ((:cpu :write
-;;;;   :dst) :bytes 1) is a rate a byte of the CPU's stores into that memory.
+;;;;   In a copy's TERM, :src and :dst in a key stand for the source's and destination's memory (an imported end:
+;;;;   the import's): ((:cpu :write :dst) :bytes 1) is a rate a byte of the CPU's stores into that memory.
 ;;;;
 ;;;; A LAYOUT is (FOURCC MODIFIER), keywords: (:xr24 :linear), (:xb24 :ubwc), (:rgba8 :optimal). A TERM is
 ;;;; (KEY UNIT FACTOR): UNIT :bytes (the flow's bytes), :words (bytes / 4) or :n (a count), times FACTOR.
@@ -82,6 +90,15 @@
 ;;;; word: one call against a call a word, the same bytes), else today's, and the plan names the rates. A copy
 ;;;; whose :when does not hold is elided. Buffers no flow or copy names are unread: their allocation is elided.
 ;;;;
+;;;; An option that imports an end is legal when the host imports that end's memory (the import written, its :when
+;;;; holding), the buffer is aligned as the import needs and its :size within the import's :limit, and, for a
+;;;; destination the CPU writes, who holds each page's truth is declared. The engine then meets the import's
+;;;; memory there. Without a copy's snapshot, the GPU reads a CPU-written source when the copy runs, not when it
+;;;; is queued: the CPU waits on that range's fence before writing it again (:wait-before-cpu-write). Written in
+;;;; place into a buffer whose truth two owners share, a run takes only the pages older on the CPU
+;;;; (:older-pages-only): a run across a page newer on the CPU would overwrite it. The import's :ops add
+;;;; :clean-before-gpu-read and :inv-before-cpu-read.
+;;;;
 ;;;; A buffer's CPU reads decide which memories it may take. In each memory each read takes a way: in place
 ;;;; (never in :wc or :none memory), a shadow (a value the writer also keeps where the CPU reads it: the buffer
 ;;;; becomes write-only), inline (into the command stream, within :inline-write's :max-bytes), or, for a check
@@ -104,6 +121,11 @@
 ;;;; plan carries: :fence-before-read when a consumer reads what the GPU wrote, :release-before-reuse when one
 ;;;; holds the slot past its read.
 ;;;;
+;;;; BUFPLAN-CHECK-IN-PLACE proves an imported end's obligations: every interleaving of copies queued, run (in
+;;;; order, up to the host's in-flight depth) and CPU writes of their pages. It fails a run that reads a page the
+;;;; CPU wrote after the copy was queued, and a run written back over a page newer on the CPU, unless the
+;;;; obligations prevent it. The copy's table prints both for every legal option that imports.
+;;;;
 ;;;; ---- What a backend's code writes -----------------------------------------------------------------------------
 ;;;;
 ;;;; (bufplan-case (HOST FLOW CONSUMER) (OPTION form ...) ... (:fused form ...) (:today form ...))
@@ -116,6 +138,10 @@
 ;;;; (bufplan-read-case (HOST BUFFER READ) (:in-place form ...) (:shadow ...) (:inline ...) (:drop ...))
 ;;;;   the clause of the way the plan chose for READ of BUFFER.
 ;;;; (bufplan-memory-case (HOST BUFFER) (MEMORY form ...) ...)   the memory the plan placed BUFFER in.
+;;;; (bufplan-copy-obliged (HOST COPY) OBLIGATION)   t when the run's class lets COPY's plan take an option that
+;;;;   carries OBLIGATION, else nil: where the CPU writes the source, it waits on the range's fence under it.
+;;;; (bufplan-imported (HOST BUFFER))     t when a copy's plan in the run's class may reach BUFFER through its
+;;;;   memory's import: the backend imports it at open.
 ;;;; (bufplan-set-class HOST FACT VALUE)   at open: the run's fact (VALUE 0 or 1)
 ;;;;
 ;;;; ---- Counters -------------------------------------------------------------------------------------------------
@@ -473,14 +499,144 @@
     (or (cdr (assoc name (getf (bufplan-host host) :copies)))
         (error "bufplan ~S: no copy ~S" host name)))
 
-  (defun bufplan-copy-ends (host copy facts)
-    "-> the names of COPY's source and destination memories under FACTS"
-    (list (bufplan-buffer-memory host (bufplan-buffer host (getf copy :from)) facts)
-          (bufplan-buffer-memory host (bufplan-buffer host (getf copy :to)) facts)))
+  ;; ---- imports: a memory's pages made GPU-visible where they are ---------------------------------------------
+
+  (defun bufplan-option-imports (option)
+    "the ends OPTION of a copy reaches through an import: a list of :src and :dst"
+    (let ((i (getf (cdr option) :import))) (if (listp i) i (list i))))
+
+  (defun bufplan-import-of (host memname facts)
+    "-> HOST's import of memory MEMNAME under FACTS, (name . plist), and nil; or nil and why there is none to take"
+    (let ((im (find-if (lambda (m) (eq (getf (cdr m) :from) memname)) (getf (bufplan-host host) :memories))))
+      (cond ((null im) (values nil (format nil "the host imports no ~(~A~) memory" memname)))
+            ((null (getf (cdr im) :available t))
+             (values nil (format nil "its import (~(~A~)) is not written yet" (car im))))
+            ((not (bufplan-holds (getf (cdr im) :when) facts))
+             (values nil (format nil "its import (~(~A~)) needs ~(~A~)" (car im) (getf (cdr im) :when))))
+            (t (values im nil)))))
+
+  (defun bufplan-end-memory (host bufname facts imported)
+    "-> the name of the memory an engine meets at buffer BUFNAME's end under FACTS (when IMPORTED, the import's),
+     and why the import cannot be taken (nil: it can; the buffer's own memory is named then)"
+    (let* ((buf (bufplan-buffer host bufname)) (mname (bufplan-buffer-memory host buf facts)))
+      (if (not imported)
+          (values mname nil)
+          (multiple-value-bind (im why) (bufplan-import-of host mname facts)
+            (let ((ip (cdr im)) (align (or (getf buf :align) 1)))
+              (cond (why (values mname why))
+                    ((< align (or (getf ip :align) 1))
+                     (values mname (format nil "aligned to ~D bytes, its import needs ~D" align (getf ip :align))))
+                    ((and (getf ip :limit) (null (getf buf :size)))
+                     (values mname (format nil "its size is not declared, its import takes ~D bytes at most" (getf ip :limit))))
+                    ((and (getf ip :limit) (> (getf buf :size) (getf ip :limit)))
+                     (values mname (format nil "~D bytes, its import takes ~D at most" (getf buf :size) (getf ip :limit))))
+                    ;; a CPU-written buffer written by the GPU in place: who holds each page's truth decides which
+                    ;; pages a run may write
+                    ((and (eq imported :dst) (eq (getf buf :writer) :cpu) (null (getf buf :truth)))
+                     (values mname "written by the CPU, and who holds its pages' truth is not declared (:truth)"))
+                    (t (values (car im) nil))))))))
+
+  (defun bufplan-copy-ends (host copy facts &optional option)
+    "-> the names of the memories COPY's engine meets at its source and destination under FACTS (an end OPTION
+     imports: the import's memory), and why an import of OPTION cannot be taken (nil: it can)"
+    (let ((imp (and option (bufplan-option-imports option))))
+      (multiple-value-bind (s swhy) (bufplan-end-memory host (getf copy :from) facts (and (member :src imp) :src))
+        (multiple-value-bind (d dwhy) (bufplan-end-memory host (getf copy :to) facts (and (member :dst imp) :dst))
+          (values (list s d)
+                  (cond (swhy (format nil "~(~A~): ~A" (getf copy :from) swhy))
+                        (dwhy (format nil "~(~A~): ~A" (getf copy :to) dwhy))))))))
+
+  (defun bufplan-copy-obligations (host copy option facts)
+    "what taking OPTION of COPY obliges under FACTS. An imported source the CPU writes: the GPU reads it when the
+     copy runs, not when it is queued (a copy's snapshot is gone), so the CPU waits on the range's fence before
+     writing it again (:wait-before-cpu-write). An imported destination: the GPU writes the CPU's pages in place,
+     so the CPU waits too, and when two owners share the truth a run writes only the pages older on the CPU
+     (:older-pages-only). The import's coherence operations: :clean-before-gpu-read, :inv-before-cpu-read"
+    (let* ((imp (bufplan-option-imports option)) (out nil)
+           (src (bufplan-buffer host (getf copy :from))) (dst (bufplan-buffer host (getf copy :to))))
+      (flet ((ops (buf) (getf (cdr (bufplan-import-of host (bufplan-buffer-memory host buf facts) facts)) :ops)))
+        (when (member :src imp)
+          (when (member :clean (ops src)) (push :clean-before-gpu-read out))
+          (when (and (eq (getf src :writer) :cpu) (not (eq (getf src :mutability) :immutable)))
+            (push :wait-before-cpu-write out)))
+        (when (member :dst imp)
+          (when (and (consp (getf dst :truth)) (eq (car (getf dst :truth)) :two-owners))
+            (push :older-pages-only out))
+          (when (eq (getf dst :writer) :cpu) (pushnew :wait-before-cpu-write out))
+          (when (member :inv (ops dst)) (push :inv-before-cpu-read out))))
+      (nreverse out)))
+
+  (defun bufplan-check-in-place (mode depth obligations)
+    "every interleaving, up to DEPTH copies in flight and DEPTH + 1 of each event, of a copy's queueing (Q), the
+     GPU's run of it (X, in queue order) and a CPU write (W), under OBLIGATIONS.
+     MODE :read: the GPU reads a CPU-written page in place; each run must see the page as it was when its copy
+     was queued (what a copy's snapshot gave). MODE :write: the GPU writes pages back in place; page a is older on
+     the CPU (the GPU's is newer: a run wants it), page b newer on the CPU; W makes a newer on the CPU. A run must
+     not overwrite a page newer on the CPU. A run takes its pages when it is queued: the run of pages lo..hi,
+     or, under :older-pages-only, the pages older on the CPU then. Under :wait-before-cpu-write a W waits until
+     every queued run has run. -> (:ok states) or (:violation what events)"
+    (let ((wait (member :wait-before-cpu-write obligations)) (older (member :older-pages-only obligations))
+          (k (+ depth 1)) (seen (make-hash-table :test 'equal)) (bad nil))
+      ;; a state: (queued run writes page pending); page is a's owner (:gpu :cpu :both); pending: each queued and
+      ;; not yet run copy's snapshot (:read) or pages (:write), the oldest first. Breadth first: a failure is
+      ;; reported with its shortest interleaving
+      (let ((queue (list (cons (list 0 0 0 :gpu nil) nil))) (next nil))
+        (setf (gethash (list 0 0 0 :gpu nil) seen) t)
+        (loop while (and queue (not bad)) do
+          (dolist (item queue)
+            (unless bad
+              (destructuring-bind (nq nx nw page pending) (car item)
+                (let ((path (cdr item)) (succ nil))
+                  ;; Q
+                  (when (and (< nq k) (< (- nq nx) depth))
+                    (push (cons (list (+ nq 1) nx nw page
+                                      (append pending
+                                              (list (if (eq mode :read)
+                                                        nw
+                                                        (if older (and (eq page :gpu) (list :a)) (list :a :b))))))
+                                (cons :q path))
+                          succ))
+                  ;; X
+                  (when (< nx nq)
+                    (let ((e (car pending)) (p (cons :x path)))
+                      (cond ((and (eq mode :read) (/= e nw))
+                             (setq bad (list :violation "the GPU read a page the CPU wrote after the copy was queued"
+                                             (reverse p))))
+                            ((and (eq mode :write) (member :b e))
+                             (setq bad (list :violation "a run overwrote a page newer on the CPU" (reverse p))))
+                            ((and (eq mode :write) (member :a e) (eq page :cpu))
+                             (setq bad (list :violation "a run overwrote a page the CPU wrote after it was queued"
+                                             (reverse p))))
+                            (t (push (cons (list nq (+ nx 1) nw (if (and (eq mode :write) (member :a e)) :both page)
+                                                 (cdr pending))
+                                           p)
+                                     succ)))))
+                  ;; W
+                  (when (and (< nw k) (or (not wait) (= nq nx)))
+                    (push (cons (list nq nx (+ nw 1) (if (eq mode :write) :cpu page) pending) (cons :w path)) succ))
+                  (dolist (n (reverse succ))
+                    (unless (gethash (car n) seen)
+                      (setf (gethash (car n) seen) t)
+                      (push n next)))))))
+          (setq queue (reverse next) next nil)))
+        (or bad (list :ok (hash-table-count seen)))))
+
+  (defun bufplan-copy-check (host copy option facts)
+    "OPTION's obligations under FACTS and the in-place check of each end it imports -> (obligations result ...)"
+    (let* ((ob (bufplan-copy-obligations host copy option facts)) (imp (bufplan-option-imports option))
+           (depth (or (getf (bufplan-host host) :in-flight) 1)))
+      (cons ob (append (and (member :src imp) (list (bufplan-check-in-place :read depth ob)))
+                       (and (member :dst imp) (list (bufplan-check-in-place :write depth ob)))))))
+
+  (defun bufplan-check-string (r)
+    (if (eq (car r) :ok)
+        (format nil "ok (~D states)" (second r))
+        (format nil "fails: ~A (~(~{~A~^ ~}~))" (second r) (third r))))
 
   (defun bufplan-copy-terms (host copy option facts)
-    "OPTION's terms, :src and :dst in a key replaced by the names of the source's and destination's memories"
-    (let ((ends (bufplan-copy-ends host copy facts)))
+    "OPTION's terms, :src and :dst in a key replaced by the names of the memories its engine meets at the source
+     and the destination (an imported end: the import's)"
+    (let ((ends (bufplan-copy-ends host copy facts option)))
       (mapcar (lambda (tm)
                 (cons (mapcar (lambda (k) (cond ((eq k :src) (first ends)) ((eq k :dst) (second ends)) (t k)))
                               (first tm))
@@ -494,7 +650,8 @@
     "-> (lo hi): the sizes OPTION of COPY may take under FACTS, or (nil why)"
     (let* ((p (cdr option)) (engine (getf p :engine))
            (e (assoc engine (getf (bufplan-host host) :engines)))
-           (ends (bufplan-copy-ends host copy facts))
+           (ends (bufplan-copy-ends host copy facts option))
+           (import-why (nth-value 1 (bufplan-copy-ends host copy facts option)))
            (src (bufplan-memory host (first ends))) (dst (bufplan-memory host (second ends)))
            (lo (first (getf copy :bytes))) (hi (second (getf copy :bytes)))
            (cap (and e (getf (cdr e) :max-bytes)))
@@ -504,6 +661,7 @@
                             ((eq (getf dst :gpu) :none) "the GPU cannot reach the destination")))
            (why (cond ((null (getf p :available t)) "its mechanism is not written yet")
                       ((not (bufplan-holds (getf p :when) facts)) (format nil "needs ~(~A~)" (getf p :when)))
+                      (import-why import-why)
                       ((null e) (format nil "the host has no ~(~A~) engine" engine))
                       ((null (getf (cdr e) :available t)) (format nil "the host's ~(~A~) is not usable" engine))
                       ((eq engine :cpu-copy)
@@ -614,6 +772,14 @@
                           (notevery (lambda (s) (eq (third s) today)) (getf plan :segments)))
                  (let ((lo (first (getf copy :bytes))) (hi (second (getf copy :bytes))))
                    (format t "    today ~(~A~): ~A at ~D, ~A at ~D~%" today (price today lo) lo (price today hi) hi)))
+               ;; each legal option that imports an end: what taking it obliges, and the check of that
+               (let ((taken (mapcar #'third (getf plan :segments))))
+                 (dolist (o (getf copy :options))
+                   (when (and (getf (cdr o) :import) (first (bufplan-copy-range host copy o facts)))
+                     (let ((r (bufplan-copy-check host copy o facts)))
+                       (format t "    ~(~A~)~A obliges~{ ~(~A~)~}~A; check~{ ~A~^,~}~%" (car o)
+                               (if (member (car o) taken) "" " (if taken)") (car r) (if (car r) "" " nothing")
+                               (mapcar #'bufplan-check-string (cdr r)))))))
                (dolist (w (getf plan :rejected)) (format t "    not taken: ~A~%" w)))))))))
 
   (defun bufplan-unread-buffers (host)
@@ -829,6 +995,31 @@
                   ,@(mapcar (lambda (g) `(,(cdr g) ,(funcall body (car g)))) (butlast groups))
                   (t ,(funcall body (car (car (last groups))))))))))
 
+  (defun bufplan-copy-taken (host name class)
+    "the options copy NAME's plan in CLASS may take (at some size): none when it is elided"
+    (let ((plan (bufplan-copy-solve host name class)) (today (getf (bufplan-copy host name) :today)))
+      (cond ((getf plan :elided) nil)
+            ((null (getf plan :segments)) (list today))
+            (t (remove-duplicates (mapcar (lambda (s) (or (third s) today)) (getf plan :segments)))))))
+
+  (defun bufplan-copy-obliged-key (host name obligation class)
+    "whether an option copy NAME's plan in CLASS may take carries OBLIGATION: :yes or :no"
+    (let ((copy (bufplan-copy host name)) (facts (bufplan-class-facts host class)))
+      (if (some (lambda (o) (member obligation (bufplan-copy-obligations host copy (assoc o (getf copy :options)) facts)))
+                (bufplan-copy-taken host name class))
+          :yes :no)))
+
+  (defun bufplan-imported-key (host buffer class)
+    "whether a copy's plan in CLASS may take an option that imports BUFFER's memory: :yes or :no"
+    (if (some (lambda (c)
+                (some (lambda (o)
+                        (let ((imp (bufplan-option-imports (assoc o (getf (cdr c) :options)))))
+                          (or (and (member :src imp) (eq (getf (cdr c) :from) buffer))
+                              (and (member :dst imp) (eq (getf (cdr c) :to) buffer)))))
+                      (bufplan-copy-taken host (car c) class)))
+              (getf (bufplan-host host) :copies))
+        :yes :no))
+
   (defun bufplan-choice-key (host flow consumer class)
     "the clause BUFPLAN-CASE takes for CONSUMER in CLASS: its option, :fused, or :today"
     (let* ((plan (bufplan-solve host flow class)) (ch (assoc consumer (getf plan :choices))))
@@ -1018,6 +1209,24 @@
                               (unless cl
                                 (error "bufplan-memory-case ~S ~S: the plan chose ~S, which has no clause" host buffer k))
                               `(progn ,@(cdr cl)))))))
+
+(defmacro bufplan-copy-obliged ((host copy) obligation)
+  "t when the run's class lets copy COPY's plan take an option that carries OBLIGATION (:wait-before-cpu-write,
+   :older-pages-only, :clean-before-gpu-read, :inv-before-cpu-read), else nil (the file's header)"
+  (unless (member obligation '(:wait-before-cpu-write :older-pages-only :clean-before-gpu-read :inv-before-cpu-read))
+    (error "bufplan-copy-obliged ~S ~S: no obligation ~S" host copy obligation))
+  (bufplan-copy host copy)
+  (let* ((h (bufplan-host host)) (n (ash 1 (length (getf h :classes)))))
+    (bufplan-class-switch h (loop for c below n collect (bufplan-copy-obliged-key host copy obligation c))
+                          (lambda (k) (eq k :yes)))))
+
+(defmacro bufplan-imported ((host buffer))
+  "t when the run's class lets a copy's plan reach BUFFER through its memory's import (it is imported at open),
+   else nil (the file's header)"
+  (bufplan-buffer host buffer)
+  (let* ((h (bufplan-host host)) (n (ash 1 (length (getf h :classes)))))
+    (bufplan-class-switch h (loop for c below n collect (bufplan-imported-key host buffer c))
+                          (lambda (k) (eq k :yes)))))
 
 (defmacro bufplan-set-class (host fact value)
   "the run's FACT of HOST (VALUE 0 or 1), at open"

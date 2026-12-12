@@ -225,4 +225,65 @@ i915-up data: 2097152 bytes, 2 CPU reads
       row-hash not in-place: a CPU read of write-combined memory
     plan: host-wc; obligations: writer-writes-shadow; today 2097152 cpu-write-host-wc + 2621440 gpu-read-host-wc + 552288 cpu-read-host-wc + 138072 call-ffi + 524288 cpu-hash + 1 gpu-dispatch
 i915: words shadow, rows dropped
+amdgpu-import gs-pages-up: 8192..4194304 bytes from gsm-mem to upload, today span
+  class (none):
+    8192..4194304 bytes: span (cpu-copy), 8192 cpu-read-system + 8192 cpu-write-host-cached + 1 call-ffi at 8192, 4194304 cpu-read-system + 4194304 cpu-write-host-cached + 1 call-ffi at 4194304
+    not taken: in-place: gsm-mem: its import (userptr) is not written yet
+amdgpu-import gs-pages-back: 8192..4194304 bytes from readback to gsm-mem, today span
+  class (none):
+    8192..4194304 bytes: span (cpu-copy), 8192 cpu-read-host-cached + 8192 cpu-write-system + 1 call-ffi at 8192, 4194304 cpu-read-host-cached + 4194304 cpu-write-system + 1 call-ffi at 4194304
+    not taken: in-place: gsm-mem: its import (userptr) is not written yet
+amdgpu-import gs-pages-up: 8192..4194304 bytes from gsm-mem to upload, today span
+  class (none):
+    8192..4194304 bytes: span (cpu-copy), 8192 cpu-read-system + 8192 cpu-write-host-cached + 1 call-ffi at 8192, 4194304 cpu-read-system + 4194304 cpu-write-host-cached + 1 call-ffi at 4194304
+    not taken: in-place: gsm-mem: aligned to 1 bytes, its import needs 4096
+amdgpu-import gs-pages-back: 8192..4194304 bytes from readback to gsm-mem, today span
+  class (none):
+    8192..4194304 bytes: span (cpu-copy), 8192 cpu-read-host-cached + 8192 cpu-write-system + 1 call-ffi at 8192, 4194304 cpu-read-host-cached + 4194304 cpu-write-system + 1 call-ffi at 4194304
+    not taken: in-place: gsm-mem: written by the CPU, and who holds its pages' truth is not declared (:truth)
+amdgpu-import gs-pages-up: 8192..4194304 bytes from gsm-mem to upload, today span
+  class (none):
+    today's stays: an unmeasured rate decides: cpu-read-system cpu-write-host-cached call-ffi gpu-read-userptr gpu-dispatch
+    in-place (if taken) obliges wait-before-cpu-write; check ok (70 states)
+amdgpu-import gs-pages-back: 8192..4194304 bytes from readback to gsm-mem, today span
+  class (none):
+    today's stays: an unmeasured rate decides: cpu-read-host-cached cpu-write-system call-ffi gpu-write-userptr gpu-dispatch
+    in-place (if taken) obliges older-pages-only wait-before-cpu-write; check ok (77 states)
+amdgpu-import: wait NIL, older NIL, imported NIL
+amdgpu-import gs-pages-up: 8192..4194304 bytes from gsm-mem to upload, today span
+  class (none):
+    8192..33300 bytes: span (cpu-copy), 1643400000 fs at 8192, 6665000000 fs at 33300
+    33301..4194304 bytes: in-place (gpu-compute), 6665050000 fs at 33301, 214715200000 fs at 4194304
+    today span: 1643400000 fs at 8192, 838865800000 fs at 4194304
+    in-place obliges wait-before-cpu-write; check ok (70 states)
+amdgpu-import gs-pages-back: 8192..4194304 bytes from readback to gsm-mem, today span
+  class (none):
+    8192..33300 bytes: span (cpu-copy), 1643400000 fs at 8192, 6665000000 fs at 33300
+    33301..4194304 bytes: in-place (gpu-compute), 6665050000 fs at 33301, 214715200000 fs at 4194304
+    today span: 1643400000 fs at 8192, 838865800000 fs at 4194304
+    in-place obliges older-pages-only wait-before-cpu-write; check ok (77 states)
+amdgpu-import measured: wait T, older T, imported T
+pages up 8192 bytes: span
+pages up 33300 bytes: span
+pages up 33301 bytes: in place
+pages up 4194304 bytes: in place
+soc-import gs-pages-back: 8192..4194304 bytes from readback to gsm-mem, today span
+  class (none):
+    8192..33300 bytes: span (cpu-copy), 1643400000 fs at 8192, 6665000000 fs at 33300
+    33301..4194304 bytes: in-place (gpu-compute), 6665050000 fs at 33301, 214715200000 fs at 4194304
+    today span: 1643400000 fs at 8192, 838865800000 fs at 4194304
+    in-place obliges older-pages-only wait-before-cpu-write inv-before-cpu-read; check ok (77 states)
+vk-import gs-pages-up: 8192..4194304 bytes from gsm-mem to upload, today put-span
+  class (none):
+    8192..4194304 bytes: put-span (cpu-copy), 8192 cpu-read-system + 8192 cpu-write-host-cached + 1 call-ffi at 8192, 4194304 cpu-read-system + 4194304 cpu-write-host-cached + 1 call-ffi at 4194304
+    not taken: in-place: gsm-mem: its import (host-import) needs host-import
+  class host-import:
+    today's stays: an unmeasured rate decides: cpu-read-system cpu-write-host-cached call-ffi gpu-read-host-import gpu-dispatch
+    in-place (if taken) obliges wait-before-cpu-write; check ok (36 states)
+in place read, obliged nothing: fails: the GPU read a page the CPU wrote after the copy was queued (q w x)
+in place read, obliged wait-before-cpu-write: ok (70 states)
+in place write, obliged nothing: fails: a run overwrote a page newer on the CPU (q x)
+in place write, obliged wait-before-cpu-write: fails: a run overwrote a page newer on the CPU (q x)
+in place write, obliged older-pages-only: fails: a run overwrote a page the CPU wrote after it was queued (q w x)
+in place write, obliged older-pages-only wait-before-cpu-write: ok (77 states)
 [exit 0]
