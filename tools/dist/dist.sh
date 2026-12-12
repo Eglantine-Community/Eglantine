@@ -340,11 +340,17 @@ dos)
 	[ -x "$DJGPP" ] || die "dos: no DJGPP compiler at $DJGPP"
 	cc="$DJGPP"
 	xcc_extra_flags="-U__STRICT_ANSI__ -march=i486"
-	# XSPE.COM (tools/dosload) needs clang + ld.lld
+	# XSPE.COM (tools/dosload) needs clang + a linker supporting OUTPUT_FORMAT("binary") (ld.bfd, or lld >= 19)
 	dosload_cc=${DOSLOAD_CC:-}
 	dosload_lld=${DOSLOAD_LLD:-}
 	if [ -z "$dosload_cc" ] && command -v clang >/dev/null 2>&1; then dosload_cc=$(command -v clang); fi
-	if [ -z "$dosload_lld" ] && command -v ld.lld >/dev/null 2>&1; then dosload_lld=$(command -v ld.lld); fi
+	if [ -z "$dosload_lld" ]; then
+		if command -v ld.bfd >/dev/null 2>&1; then
+			dosload_lld=$(command -v ld.bfd)
+		elif command -v ld.lld >/dev/null 2>&1; then
+			dosload_lld=$(command -v ld.lld)
+		fi
+	fi
 	if [ -z "$dosload_cc" ] || [ -z "$dosload_lld" ]; then
 		if [ -z "${LLVM_MINGW:-}" ]; then
 			LLVM_MINGW=$(unpack_tar llvm-mingw "$cache/llvmmingw/llvm-mingw-$(pinned llvm-mingw version)")
@@ -352,7 +358,7 @@ dos)
 		[ -n "$dosload_cc" ] || dosload_cc="$LLVM_MINGW/bin/clang"
 		[ -n "$dosload_lld" ] || dosload_lld="$LLVM_MINGW/bin/ld.lld"
 	fi
-	[ -x "$dosload_cc" ] && [ -x "$dosload_lld" ] || die "dos: XSPE.COM needs clang and ld.lld (DOSLOAD_CC, DOSLOAD_LLD)"
+	[ -x "$dosload_cc" ] && [ -x "$dosload_lld" ] || die "dos: XSPE.COM needs clang and ld.bfd/ld.lld (DOSLOAD_CC, DOSLOAD_LLD)"
 	;;
 macos)
 	cc="${CC:-cc} -arch $arch -mmacosx-version-min=$min_macos"

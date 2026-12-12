@@ -101,8 +101,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             ninja-build binutils \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
-            libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev \
-            ${{ matrix.cross_pkg || '' }}
+            libwayland-dev libwayland-bin libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev
+          # Cross-GCC packages list libc6-dev-*-cross in Recommends, so install them with recommends enabled
+          if [ -n "${{ matrix.cross_pkg || '' }}" ]; then
+            sudo apt-get install -y ${{ matrix.cross_pkg }}
+          fi
 
       - name: Build tools (Windows cross)
         if: startsWith(matrix.target, 'windows-')
@@ -114,7 +117,7 @@ jobs:
         if: startsWith(matrix.target, 'dos-')
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld zip bzip2
+          sudo apt-get install -y --no-install-recommends clang binutils zip bzip2
 
       - name: Build tools (Android)
         if: startsWith(matrix.target, 'android-')
@@ -171,19 +174,21 @@ jobs:
     timeout-minutes: 25
     continue-on-error: true
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
+      # Install git before actions/checkout so checkout creates a real git repo (not a tarball without .git),
+      # and install gcc-loongarch64-linux-gnu with Recommends so libc6-dev-loong64-cross is pulled in.
       - name: Build tools and headers (Debian trixie)
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates cmake git make ninja-build pkg-config tar gzip xz-utils \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
-            libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev \
-            gcc-loongarch64-linux-gnu
+            libwayland-dev libwayland-bin libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev
+          apt-get install -y gcc-loongarch64-linux-gnu
+
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       # actions/cache v6.1.0
       - name: The pinned downloads
