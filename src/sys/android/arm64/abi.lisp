@@ -1,0 +1,68 @@
+;;;; abi.lisp - AArch64 EL0 ABI adapters for the shared Android OS/HLE layer (src/os/android).
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; Two trap paths on AArch64 EL0 SVC:
+;;;;   1. SVC #0 (#xD4000001): standard Linux AArch64 ABI (X8 = syscall number from
+;;;;      asm-generic/unistd.h, X0..X5 = arguments, X0 = return value).
+;;;;   2. SVC #<id> (#xD4000001 | (id << 5)) followed by RET (#xD65F03C0) inside
+;;;;      +hle-thunk-base+: bionic HLE hook thunks bound to ELF64 GOT/PLT entries
+;;;;      (AAPCS64: X0..X7 arguments, X0 return value).
+
+(in-package :sys.android)
+
+(defconstant +em-aarch64+           183)
+(defconstant +r-aarch64-abs64+      257)
+(defconstant +r-aarch64-glob-dat+   1025)
+(defconstant +r-aarch64-jump-slot+  1026)
+(defconstant +r-aarch64-relative+   1027)
+
+(defun android-configure-abi ()
+  "Configure OS.ANDROID ELF64 loader parameters for little-endian AArch64 ([AAELF64])."
+  (setq *android-elf-machine*     +em-aarch64+
+        *android-reloc-abs64*     +r-aarch64-abs64+
+        *android-reloc-glob-dat*  +r-aarch64-glob-dat+
+        *android-reloc-jump-slot* +r-aarch64-jump-slot+
+        *android-reloc-relative*  +r-aarch64-relative+)
+  nil)
+
+;; Override OS.ANDROID:ANDROID-WRITE-UNAME-MACHINE for AArch64
+(defun android-write-uname-machine (dst)
+  (declare (type u64 dst))
+  (write-cstr-literal dst "aarch64")
+  nil)
+
+;; Override OS.ANDROID:BIONIC-INSTALL-THUNKS with AArch64 (SVC #<id>; RET) stubs
+(defun bionic-install-thunks ()
+  "Install 8-byte AArch64 (SVC #<id>; RET) thunks at +hle-thunk-base+ in wide guest memory."
+  (dotimes (i +max-bionic-hooks+)
+    (when (> i 0)
+      (let ((va (bionic-thunk-addr i)))
+        (declare (type u64 va))
+        (wmem-write 32 va (logior #xD4000001 (ash (logand i #xFFFF) 5))) ; svc #i
+        (wmem-write 32 (+ va 4) #xD65F03C0))))                          ; ret
+  nil)
+
+(defun svc-dispatch (cpu)
+  "Dispatch a Linux AArch64 SVC #0 syscall (X8 = nr, X0..X3 = args, X0 = result)."
+  (declare (type a64 cpu))
+  (let ((res (android-linux-syscall
+               (aref (a64-x cpu) 8)
+               (aref (a64-x cpu) 0)
+               (aref (a64-x cpu) 1)
+               (aref (a64-x cpu) 2)
+               (aref (a64-x cpu) 3))))
+    (declare (type u64 res))
+    (setf (aref (a64-x cpu) 0) res))
+  nil)
+
+(defun bionic-dispatch (cpu hook-id)
+  "Dispatch a bionic HLE hook call (AAPCS64: X0..X2 args, X0 return)."
+  (declare (type a64 cpu) (type u32 hook-id))
+  (let ((res (android-bionic-call
+               hook-id
+               (aref (a64-x cpu) 0)
+               (aref (a64-x cpu) 1)
+               (aref (a64-x cpu) 2))))
+    (declare (type u64 res))
+    (setf (aref (a64-x cpu) 0) res))
+  nil)

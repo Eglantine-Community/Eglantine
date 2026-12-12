@@ -42,13 +42,13 @@ checks that it does). Replace both when the machine's first area is written.
 | Nintendo 3DS | `ctr` | `src/sys/ctr` |
 | Nokia N-Gage (ARMv4T, 176x208 LCD, keypad/audio MMIO, Symbian OS 6.1 SWI HLE and E32/ELF32 loader) | `ngage` | `src/sys/ngage` |
 | Apple iOS (AArch64 EL0 HLE: 24 MHz counter, 39-bit wide space, Darwin TLS `TPIDRRO_EL0`/`x18`, Mach-O 64-bit & `LC_DYLD_CHAINED_FIXUPS` loader, Darwin/XNU `svc #0x80` BSD/Mach traps and `libSystem` stubs) | `ios` | `src/sys/ios` |
-| Android phone (arm64 HLE: AArch64 EL0, 39-bit guest address space, bionic `TPIDR_EL0` TLS, ELF64/`ET_DYN` dynamic loader, Linux AArch64 SVC and bionic HLE hooks) | `android` | `src/sys/android` |
+| Android arm64 (AArch64 EL0 on `src/os/android`: 39-bit guest address space, bionic `TPIDR_EL0` TLS, ELF64/`ET_DYN` dynamic loader, Linux AArch64 SVC and bionic HLE hooks) | `android/arm64` (`arm64`) | `src/sys/android/arm64`, `src/os/android` |
 | Atari 2600 | `a2600` | `src/sys/a2600` |
 | Atari ST (MC68000 with 24-bit bus errors, ST Shifter low/med/high planar video, MC68901 MFP timers/IRQs, YM2149 stubs, GEMDOS `.PRG` loader) | `st` | `src/sys/st` |
 | Atari Jaguar (MC68000 at 13.295 MHz, 2 MiB DRAM, Tom Object Processor RGB16/CRY16 320x240, Blitter, VI/PIT IRQs, Jerry timers/joypad, JRISC GPU/DSP clean refusal, Cartridge/ABS/binary loader) | `jaguar` | `src/sys/jaguar` |
 | Commodore 64 (MOS 6510 with PLA banking, VIC-II text/bitmap/sprites and raster IRQ, CIA1/CIA2, PRG loader) | `c64` | `src/sys/c64` |
 | Commodore Amiga (500, OCS: 68000, Agnus Copper/Blitter, Denise bitplanes/RGB444, Paula IRQs, CIA-A/B, Hunk loader) | `amiga` | `src/sys/amiga` |
-| Apple Macintosh (68k Quadra 800 profile: MC68040, 8 MiB DRAM, ROM overlay, DAFB 1/8/16/32bpp video & RAMDAC CLUT, dual 6522 VIA1/VIA2) | `mac` | `src/sys/mac` |
+| Apple Macintosh Quadra 800 (MC68040, 8 MiB DRAM, ROM overlay, DAFB 1/8/16/32bpp video & RAMDAC CLUT, dual 6522 VIA1/VIA2) | `mac/quadra800` (`quadra800`) | `src/sys/mac/quadra800` |
 | Sega Mega Drive / Genesis | `md` | `src/sys/md` |
 | Sega Saturn (dual SH-2, SH7604 DIVU/FRT, SCU DMA/IRQs, SMPC, VDP1/VDP2 compositor, binary/ELF32 loader) | `saturn` | `src/sys/saturn` |
 | Sega Dreamcast (SH-4 with 16 MiB Main RAM, 8 MiB VRAM, Holly IRQs/DMA, PVR2 display scan-out, `1ST_READ.BIN` / ELF32 loader) | `dc` | `src/sys/dc` |

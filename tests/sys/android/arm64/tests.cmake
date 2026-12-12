@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The Android arm64 HLE machine (src/sys/android), in a build of it (XSPE_MACHINE=android):
+# The Android arm64 target (src/sys/android/arm64 + src/os/android), in a build of it
+# (XSPE_MACHINE=android/arm64 or short alias XSPE_MACHINE=arm64):
+# - os_android_dev: standalone OS.ANDROID layer test with no guest ISA loaded;
 # - android_dev: bionic TPIDR_EL0 TLS layout, brk/mmap/malloc allocators, Linux AArch64 SVC
 #   syscalls, bionic HLE hooks and RGBA8888/RGB565 display pixel scan-out;
 # - android_low / lower_android_low: AArch64 EL0 program reads TPIDR_EL0 TLS, invokes Linux
 #   AArch64 SVCs and bionic HLE thunks, presents a 64x48 RGBA8888 surface and exits cleanly;
 # - android_kit_dyn / android_kit_exec: runs a synthetic ET_DYN shared library (with DT_RELA
 #   R_AARCH64_RELATIVE/GLOB_DAT/JUMP_SLOT bionic relocations) and an ET_EXEC static ELF64
-#   through the compiled kit.android.el0.hle binary.
-if(XSPE_MACHINE STREQUAL "android")
+#   through the compiled kit.arm64.el0.hle binary.
+if(XSPE_MACHINE_PATH STREQUAL "android/arm64")
     set(android_t ${CMAKE_CURRENT_LIST_DIR})
-    set(android_lisp ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_A64} ${XSPE_ANDROID})
+    set(os_android_lisp ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_ANDROID})
+    set(android_lisp ${os_android_lisp} ${XSPE_A64} ${XSPE_ARM64})
+    xspe_eval_test(os_android_dev ${os_android_lisp} ${android_t}/os_dev.lisp)
     xspe_eval_test(android_dev ${android_lisp} ${android_t}/dev.lisp)
     xspe_eval_test(android_low ${android_lisp} ${android_t}/low.lisp ${android_t}/run.lisp)
     xspe_lower_test(android_low ${android_lisp} ${android_t}/low.lisp)
 endif()
-if(XSPE_MACHINE STREQUAL "android" AND TARGET ${XSPE_PREFIX} AND XSPE_KIT_RUNS)
+if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE_KIT_RUNS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         set(android_out ${CMAKE_CURRENT_BINARY_DIR}/android)

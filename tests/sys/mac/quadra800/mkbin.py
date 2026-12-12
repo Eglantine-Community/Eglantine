@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Generate a Quadra 800 flat MC68040 binary (DAFB 8bpp CLUT + MOVEC VBR + VIA1/VIA2 IRQs) matching tests/sys/mac/low.lisp."""
+"""Generate a Quadra 800 flat MC68040 binary (DAFB 8bpp CLUT + MOVEC VBR + VIA1/VIA2 IRQs) matching tests/sys/mac/quadra800/low.lisp."""
 import os
 import sys
 

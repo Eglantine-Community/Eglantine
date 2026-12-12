@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: an AArch64 Android ELF64 executable, PIE or ET_DYN shared library (.so)"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the display surface every N frames (default 0: never)"))
 
-(define-state :packages (:sys.android))
+(define-state :packages (:os.android :sys.android))
 
 (defun apply-options ()
   (host-wmem-reserve +aspace-bits+)

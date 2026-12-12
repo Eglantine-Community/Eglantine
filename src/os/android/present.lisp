@@ -1,7 +1,7 @@
 ;;;; present.lisp - Android display surface state, framebuffer scan-out and picture hashing.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
-(in-package :sys.android)
+(in-package :os.android)
 
 (defconstant +fb-fmt-rgba8888+ 0)       ; little-endian R,G,B,A bytes (R in low byte)
 (defconstant +fb-fmt-rgb565+   1)       ; little-endian 16-bit R5G6B5

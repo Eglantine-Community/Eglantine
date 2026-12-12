@@ -9,18 +9,14 @@
 (defconstant +frame-cycles+ 47333333)   ; 60 Hz display frame (2.84 GHz / 60)
 
 (declaim (type a64 *cpu*)
-         (type u8 *android-stop* *frame-done* *last-exc*)
-         (type u32 *cpi* *exit-code*)
-         (type u64 *insns* *frames* *frame-limit* *insn-limit* *last-exc-pc*))
+         (type u8 *last-exc*)
+         (type u32 *cpi*)
+         (type u64 *insns* *frame-limit* *insn-limit* *last-exc-pc*))
 (defvar *cpu* (make-a64))
 (defparameter *cpi* 1)
 (defparameter *insns* 0)
-(defparameter *frames* 0)
 (defparameter *frame-limit* 0)          ; 0: unlimited
 (defparameter *insn-limit* 0)           ; 0: unlimited
-(defparameter *android-stop* 0)         ; 0: running; 1: limit; 2: guest exit; 3: fault
-(defparameter *frame-done* 0)           ; 1: a frame ended (vsync-event or present hook)
-(defparameter *exit-code* 0)
 (defparameter *last-exc* 0)
 (defparameter *last-exc-pc* 0)
 
@@ -31,6 +27,12 @@
 (defun android-clock-usec ()
   "Virtual elapsed microseconds from AArch64 core cycles."
   (floor (* *now* 1000000) +cpu-hz+))
+
+(defun android-sleep-cycles (cycles)
+  "Advance the AArch64 virtual cycle clock on nanosleep."
+  (declare (type u64 cycles))
+  (setq *now* (+ *now* cycles))
+  nil)
 
 ;;; ---- events --------------------------------------------------------------------------------
 

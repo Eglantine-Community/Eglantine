@@ -1,10 +1,10 @@
-;;;; mem.lisp - Android arm64 39-bit wide address space, bionic TLS (TPIDR_EL0) and brk/mmap/malloc.
+;;;; mem.lisp - Android 39-bit wide address space, bionic TLS and brk/mmap/malloc allocators.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Guest virtual address layout (39-bit little-endian wide space, core/mem.lisp):
-;;;;   0000200000-000020FFFF  Bionic HLE PLT/symbol thunk stubs (SVC #<id>; RET)
+;;;;   0000200000-000020FFFF  Bionic HLE PLT/symbol thunk stubs (board ISA trap + return)
 ;;;;   0000400000-0000FFFFFF  Loaded ELF64 / ET_DYN / PIE image (default load bias 00400000h)
-;;;;   0001000000-000100FFFF  Bionic TLS block (TPIDR_EL0), errno and pthread_internal_t stub
+;;;;   0001000000-000100FFFF  Bionic TLS block, errno and pthread_internal_t stub
 ;;;;   0001E00000-0002000000  Main thread stack (2 MiB, SP initialized near 02000000h)
 ;;;;   0010000000-001FFFFFFF  Program break heap (sys_brk, 256 MiB)
 ;;;;   0020000000-002FFFFFFF  Bionic malloc/calloc heap (256 MiB)
@@ -13,7 +13,15 @@
 ;;;; Core 32-bit flat staging space (used only by arg-file-load before copying to wide space):
 ;;;;   01000000-04FFFFFF      Loader file staging buffer
 
-(in-package :sys.android)
+(in-package :os.android)
+
+(declaim (type u8 *android-stop* *frame-done*)
+         (type u32 *exit-code*)
+         (type u64 *frames*))
+(defparameter *frames* 0)
+(defparameter *android-stop* 0)         ; 0: running; 1: limit; 2: guest exit; 3: fault
+(defparameter *frame-done* 0)           ; 1: a frame ended (vsync-event or present hook)
+(defparameter *exit-code* 0)
 
 (defconstant +aspace-bits+      39)
 (defconstant +hle-thunk-base+   #x0000200000)

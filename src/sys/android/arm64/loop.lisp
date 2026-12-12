@@ -18,11 +18,32 @@
     (t (vsync-event)))
   nil)
 
+(defun android-boot ()
+  "Initialize AArch64 EL0 CPU state at *android-entry* with stack, bionic TPIDR_EL0 and exit LR."
+  (let ((cpu *cpu*))
+    (declare (type a64 cpu))
+    (dotimes (i 32)
+      (setf (aref (a64-x cpu) i) 0
+            (aref (a64-v cpu) i) 0))
+    (setf (a64-nzcv cpu) 0
+          (a64-fpcr cpu) 0
+          (a64-fpsr cpu) 0
+          (a64-excl-on cpu) 0
+          (a64-exc cpu) 0
+          (a64-tpidr cpu) +tls-base+
+          (a64-tpidrro cpu) +tls-base+
+          (a64-pc cpu) *android-entry*
+          (a64-npc cpu) *android-entry*
+          (aref (a64-x cpu) 31) (- +stack-top+ #x80)
+          (aref (a64-x cpu) 30) (bionic-thunk-addr +hook-exit+)))
+  nil)
+
 (defun android-reset ()
   "Reset AArch64 EL0 CPU, 39-bit wide address space, bionic TLS, display, SVC/bionic HLE and scheduler."
   (setq *now* 0 *insns* 0 *frames* 0 *android-stop* 0 *frame-done* 0
         *exit-code* 0 *last-exc* 0 *last-exc-pc* 0)
   (sched-reset)
+  (android-configure-abi)
   (mem-reset)
   (display-reset)
   (svc-reset)

@@ -1,18 +1,16 @@
-;;;; loader.lisp - Android arm64 ELF64 (ET_EXEC, PIE/ET_DYN shared library) and flat binary loader.
+;;;; loader.lisp - ISA-parametric Android ELF64 (ET_EXEC, PIE/ET_DYN) and flat binary loader.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Loads:
-;;;;   1. Little-endian 64-bit AArch64 ELF64 (EI_CLASS=2, EI_DATA=1, e_machine=183 EM_AARCH64):
-;;;;      - Supports ET_EXEC (bias 0) and ET_DYN PIE executables / lib/arm64-v8a/*.so (bias +image-base+).
+;;;;   1. Little-endian 64-bit ELF64 matching *android-elf-machine* (default EM_AARCH64=183):
+;;;;      - Supports ET_EXEC (bias 0) and ET_DYN PIE executables / shared libraries (bias +image-base+).
 ;;;;      - Maps PT_LOAD segments into 39-bit wide memory and zeroes BSS.
 ;;;;      - Parses PT_DYNAMIC (DT_STRTAB, DT_SYMTAB, DT_RELA/DT_RELASZ, DT_JMPREL/DT_PLTRELSZ,
-;;;;        DT_INIT) and applies AArch64 relocations ([AAELF64]):
-;;;;          * R_AARCH64_RELATIVE (1027)
-;;;;          * R_AARCH64_ABS64 (257), R_AARCH64_GLOB_DAT (1025), R_AARCH64_JUMP_SLOT (1026)
+;;;;        DT_INIT) and applies architecture-parameterized DT_RELA relocations (*android-reloc-*).
 ;;;;        Undefined external symbols bind to bionic HLE thunk stubs (svc.lisp).
-;;;;   2. Raw flat AArch64 binary at +image-base+ (#x00400000).
+;;;;   2. Raw flat binary at +image-base+ (#x00400000).
 
-(in-package :sys.android)
+(in-package :os.android)
 
 (defconstant +elf-magic-le+         #x464C457F) ; "\x7FELF" little-endian
 (defconstant +et-exec+              2)
@@ -33,11 +31,16 @@
 (defconstant +dt-init+              12)
 (defconstant +dt-jmprel+            23)
 
-;; AArch64 ELF64 relocation types ([AAELF64])
-(defconstant +r-aarch64-abs64+      257)
-(defconstant +r-aarch64-glob-dat+   1025)
-(defconstant +r-aarch64-jump-slot+  1026)
-(defconstant +r-aarch64-relative+   1027)
+;; Guest ELF64 e_machine and relocation type parameters (default AArch64 [AAELF64];
+;; boards for x86-64 / MIPS64 / RISC-V override these in their ABI setup).
+(declaim (type u16 *android-elf-machine*)
+         (type u32 *android-reloc-relative* *android-reloc-abs64*
+                   *android-reloc-glob-dat* *android-reloc-jump-slot*))
+(defparameter *android-elf-machine*     183)  ; EM_AARCH64
+(defparameter *android-reloc-abs64*     257)  ; R_AARCH64_ABS64
+(defparameter *android-reloc-glob-dat*  1025) ; R_AARCH64_GLOB_DAT
+(defparameter *android-reloc-jump-slot* 1026) ; R_AARCH64_JUMP_SLOT
+(defparameter *android-reloc-relative*  1027) ; R_AARCH64_RELATIVE
 
 (declaim (type u64 *android-entry* *android-load-bias*)
          (type u32 *android-image-kind* *android-relocs-applied* *android-imports-bound*))
@@ -81,12 +84,12 @@
              (target (wrap 64 (+ bias r-off))))
         (declare (type u64 ent r-off r-info r-add target) (type u32 rtype sym-idx))
         (cond
-          ((= rtype +r-aarch64-relative+)
+          ((= rtype *android-reloc-relative*)
            (wmem-write 64 target (wrap 64 (+ bias r-add)))
            (setq *android-relocs-applied* (+ *android-relocs-applied* 1)))
-          ((or (= rtype +r-aarch64-abs64+)
-               (= rtype +r-aarch64-glob-dat+)
-               (= rtype +r-aarch64-jump-slot+))
+          ((or (= rtype *android-reloc-abs64*)
+               (= rtype *android-reloc-glob-dat*)
+               (= rtype *android-reloc-jump-slot*))
            (when (/= symtab-va 0)
              (let* ((sym (+ symtab-va (* sym-idx sent)))
                     (st-name (wmem-read 32 sym))
@@ -177,7 +180,7 @@
     fmt-ok))
 
 (defun android-load-bytes (base size)
-  "Load a little-endian AArch64 ELF64 (ET_EXEC/ET_DYN) or flat binary from staging BASE."
+  "Load a little-endian ELF64 (ET_EXEC/ET_DYN) matching *android-elf-machine*, or a flat binary."
   (declare (type u32 base size))
   (setq *android-relocs-applied* 0
         *android-imports-bound* 0)
@@ -186,7 +189,7 @@
               (= (stg-r32 base 0) +elf-magic-le+)
               (= (stg-r8 base 4) 2)
               (= (stg-r8 base 5) 1)
-              (= (stg-r16 base 18) +em-aarch64+))
+              (= (stg-r16 base 18) *android-elf-machine*))
          (load-elf64 base size))
         (t
          (dotimes (i size)
@@ -200,23 +203,3 @@
   (declare (type u32 path-arg))
   (arg-file-load (size path-arg +stage-base+ 4 #x04000000) "android" "the ELF64 binary"
     (android-load-bytes +stage-base+ size)))
-
-(defun android-boot ()
-  "Initialize AArch64 EL0 CPU state at *android-entry* with stack, bionic TPIDR_EL0 and exit LR."
-  (let ((cpu *cpu*))
-    (declare (type a64 cpu))
-    (dotimes (i 32)
-      (setf (aref (a64-x cpu) i) 0
-            (aref (a64-v cpu) i) 0))
-    (setf (a64-nzcv cpu) 0
-          (a64-fpcr cpu) 0
-          (a64-fpsr cpu) 0
-          (a64-excl-on cpu) 0
-          (a64-exc cpu) 0
-          (a64-tpidr cpu) +tls-base+
-          (a64-tpidrro cpu) +tls-base+
-          (a64-pc cpu) *android-entry*
-          (a64-npc cpu) *android-entry*
-          (aref (a64-x cpu) 31) (- +stack-top+ #x80)
-          (aref (a64-x cpu) 30) (bionic-thunk-addr +hook-exit+)))
-  nil)

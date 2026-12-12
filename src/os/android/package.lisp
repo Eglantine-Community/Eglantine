@@ -1,0 +1,41 @@
+;;;; package.lisp - the OS.ANDROID package: ISA-parametric Android OS/HLE layer
+;;;; (bionic TLS, wide memory allocators, display scan-out, Linux syscall/bionic HLE, ELF64 loader).
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defpackage :os.android
+  (:use :cl :core :lib)
+  (:export
+    ;; shared OS run state (mem.lisp)
+    #:*frames* #:*android-stop* #:*frame-done* #:*exit-code*
+    ;; 64-bit guest memory, bionic TLS, brk/mmap/malloc (mem.lisp)
+    #:+aspace-bits+ #:+image-base+ #:+hle-thunk-base+ #:+hle-thunk-size+
+    #:+tls-base+ #:+stack-top+ #:+brk-base+ #:+brk-end+ #:+malloc-base+ #:+malloc-end+
+    #:+mmap-base+ #:+mmap-end+ #:+stage-base+
+    #:+tls-slot-self+ #:+tls-slot-thread-id+ #:+tls-slot-errno+ #:+tls-slot-bionic-tls+
+    #:+tls-slot-dtv+ #:+tls-slot-stack-guard+ #:+tls-errno-off+ #:+tls-stack-canary+
+    #:init-bionic-tls #:mem-reset
+    #:android-read8 #:android-read16 #:android-read32 #:android-read64
+    #:android-write8 #:android-write16 #:android-write32 #:android-write64
+    #:android-peek32 #:android-brk #:android-mmap #:android-munmap
+    #:android-malloc #:android-free #:*brk-cur* #:*mmap-cursor* #:*malloc-used*
+    ;; display surface and picture (present.lisp)
+    #:*fb-addr* #:*fb-w* #:*fb-h* #:*fb-stride* #:*fb-fmt* #:*fb-enabled*
+    #:*present-count* #:*vbl-count* #:*hash-every*
+    #:+fb-fmt-rgba8888+ #:+fb-fmt-rgb565+
+    #:display-reset #:android-size #:android-pixel #:android-frame-hash #:android-show #:android-frame
+    ;; Linux asm-generic syscall & bionic HLE core + ISA hooks (svc.lisp)
+    #:+hook-log-print+ #:+hook-log-write+ #:+hook-malloc+ #:+hook-calloc+ #:+hook-free+
+    #:+hook-memcpy+ #:+hook-memmove+ #:+hook-memset+ #:+hook-strlen+ #:+hook-puts+
+    #:+hook-exit+ #:+hook-errno+ #:+hook-cxa-atexit+ #:+hook-present+ #:+hook-abort+
+    #:+hook-unknown+ #:+max-bionic-hooks+
+    #:write-cstr-literal #:android-clock-usec #:android-sleep-cycles #:android-write-uname-machine #:bionic-install-thunks
+    #:svc-reset #:bionic-thunk-addr #:bionic-lookup-name
+    #:android-linux-syscall #:android-bionic-call
+    #:*svc-calls* #:*svc-unknown-calls* #:*bionic-calls* #:*stdout-len* #:*stdout-buf*
+    #:*log-len* #:*log-buf* #:*log-count* #:*cur-pid* #:*cur-tid*
+    ;; ELF64 / ET_DYN loader (loader.lisp)
+    #:*android-elf-machine* #:*android-reloc-relative* #:*android-reloc-abs64*
+    #:*android-reloc-glob-dat* #:*android-reloc-jump-slot*
+    #:*android-entry* #:*android-load-bias* #:*android-image-kind*
+    #:*android-relocs-applied* #:*android-imports-bound*
+    #:android-load-bytes #:android-load-file))
