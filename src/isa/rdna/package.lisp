@@ -47,8 +47,8 @@
     #:rdna-encode #:rdna-encode-vop3 #:rdna-inline-operand #:rdna-vgpr-operand
     #:rdna-ib #:make-rdna-ib #:rdna-ib-pos #:rdna-ib-reset #:rdna-ib-emit #:rdna-ib-write-data32
     #:rdna-ib-cs-flush #:rdna-ib-acquire-mem #:rdna-ib-release-ts #:rdna-ib-pad
-    #:rdna-ib-dispatch-w32 #:rdna-ib-dispatch-w32-mode #:rdna-ib-dispatch-w32-2d
-    #:+pm4-acquire-mem+ #:+gcr-gl0-gl1-inv+ #:+gcr-gl2-wb-inv+ #:+gcr-all-inv+
+    #:rdna-ib-dispatch-w32 #:rdna-ib-dispatch-w32-mode #:rdna-ib-dispatch-w32-2d #:rdna-ib-dispatch-w32-2d-nosync
+    #:+pm4-acquire-mem+ #:+gcr-gl0-gl1-inv+ #:+gcr-icache-inv+ #:+gcr-gl2-wb-inv+ #:+gcr-all-inv+
     #:+gfx10-rsrc1-base+ #:+gfx12-rsrc1-base+ #:+rdna-rsrc1-base+
     ;; the wave executor (rdnaexec.lisp)
     #:+rdna-exec-running+ #:+rdna-exec-ended+ #:+rdna-exec-refused+ #:+rdna-exec-limit+ #:+rdna-exec-fault+

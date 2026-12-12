@@ -111,6 +111,7 @@ void CTIL_N(host_vkp_put_pages)(uint32_t offset, const uint32_t *words, uint32_t
 void CTIL_N(host_vkp_put_span64)(uint32_t offset, const uint64_t *words, uint32_t from, uint32_t count);
 uint64_t CTIL_N(host_vkp_frame_begin)(void);
 void CTIL_N(host_vkp_pass_barrier)(void);
+void CTIL_N(host_vkp_pass_barrier_domains)(uint32_t domains);
 void CTIL_N(host_vkp_bind_programs)(uint32_t vp_offset, uint32_t fp_offset);
 void CTIL_N(host_vkp_bind_gcn)(uint32_t offset);
 uint32_t CTIL_N(host_vkp_shade_debug)(void);

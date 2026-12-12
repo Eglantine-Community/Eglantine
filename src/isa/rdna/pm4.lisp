@@ -55,11 +55,13 @@
       `(progn
          (defconstant +rdna-rsrc1-base+ +gfx12-rsrc1-base+)
          (defconstant +gcr-gl0-gl1-inv+ #x00000180)
+         (defconstant +gcr-icache-inv+  #x00000181)
          (defconstant +gcr-gl2-wb-inv+  #x0000C180)
          (defconstant +gcr-all-inv+     #x0000C181))
       `(progn
          (defconstant +rdna-rsrc1-base+ +gfx10-rsrc1-base+)
          (defconstant +gcr-gl0-gl1-inv+ #x00000380)
+         (defconstant +gcr-icache-inv+  #x00000381)
          (defconstant +gcr-gl2-wb-inv+  #x0000C380)
          (defconstant +gcr-all-inv+     #x0000C381))))
 (rdna-def-pm4-gen-consts)
@@ -216,15 +218,12 @@
     (rdna-ib-cs-flush ib))
   nil)
 
-(defun rdna-ib-dispatch-w32-2d (ib shader-va kernarg-va vgprs gx gy local-x float-mode gcr-cntl)
-  "emit GFX10/GFX12 2D wave32 compute dispatch (grvrdna.lisp ABI: s[0:1] = KERNARG-VA, s2 = wg_x, s3 = wg_y,
-   v0 = thread_id_x, LOCAL-X threads per workgroup, GX x GY x 1 groups), followed by CS_PARTIAL_FLUSH
-   and PKT3_ACQUIRE_MEM when GCR-CNTL /= 0"
-  (declare (type rdna-ib ib) (type u64 shader-va kernarg-va) (type u32 vgprs gx gy local-x float-mode gcr-cntl))
+(defun rdna-ib-dispatch-w32-2d-nosync (ib shader-va kernarg-va vgprs gx gy local-x float-mode)
+  "emit GFX10/GFX12 2D wave32 compute dispatch without trailing CS_PARTIAL_FLUSH or ACQUIRE_MEM
+   (for DAG-independent disjoint tile dispatches proved hazard-free by core:passplan)"
+  (declare (type rdna-ib ib) (type u64 shader-va kernarg-va) (type u32 vgprs gx gy local-x float-mode))
   (let* ((gran (if (> vgprs 0) (floor (- vgprs 1) 8) 0))
-         ;; COMPUTE_PGM_RSRC1: +RDNA-RSRC1-BASE+ (GFX10 vs GFX12), FLOAT_MODE [19:12], VGPRS [5:0] (wave32 granule 8)
          (rsrc1 (logior +rdna-rsrc1-base+ (ash (ldb (byte 8 0) float-mode) 12) (ldb (byte 6 0) gran)))
-         ;; COMPUTE_PGM_RSRC2: USER_SGPR_COUNT=2 (bits 5:1), ENABLE_SGPR_WORKGROUP_ID_X (7) | Y (8)
          (rsrc2 #x00000184))
     (declare (type u32 gran rsrc1 rsrc2))
     (rdna-ib-set-sh2 ib +sh-compute-pgm-lo+ (ldb (byte 32 8) shader-va) (ldb (byte 24 40) shader-va))
@@ -239,8 +238,16 @@
     (rdna-ib-emit ib gx)
     (rdna-ib-emit ib gy)
     (rdna-ib-emit ib 1)
-    (rdna-ib-emit ib +gfx10-dispatch-w32+)
-    (rdna-ib-cs-flush ib)
-    (when (/= gcr-cntl 0)
-      (rdna-ib-acquire-mem ib gcr-cntl)))
+    (rdna-ib-emit ib +gfx10-dispatch-w32+))
+  nil)
+
+(defun rdna-ib-dispatch-w32-2d (ib shader-va kernarg-va vgprs gx gy local-x float-mode gcr-cntl)
+  "emit GFX10/GFX12 2D wave32 compute dispatch (grvrdna.lisp ABI: s[0:1] = KERNARG-VA, s2 = wg_x, s3 = wg_y,
+   v0 = thread_id_x, LOCAL-X threads per workgroup, GX x GY x 1 groups), followed by CS_PARTIAL_FLUSH
+   and PKT3_ACQUIRE_MEM when GCR-CNTL /= 0"
+  (declare (type rdna-ib ib) (type u64 shader-va kernarg-va) (type u32 vgprs gx gy local-x float-mode gcr-cntl))
+  (rdna-ib-dispatch-w32-2d-nosync ib shader-va kernarg-va vgprs gx gy local-x float-mode)
+  (rdna-ib-cs-flush ib)
+  (when (/= gcr-cntl 0)
+    (rdna-ib-acquire-mem ib gcr-cntl))
   nil)

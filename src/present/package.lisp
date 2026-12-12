@@ -30,6 +30,7 @@
     #:pr-target-image #:pr-frames #:pr-uploads #:pr-draws #:pr-clears #:pr-skipped #:pr-skip-why
     #:pr-pass-serial #:pr-pass-hits #:pr-kept-valid #:pr-kept-key #:pr-kept-pipeline
     #:pr-cont-taken #:pr-cont-why #:pr-ib-binds #:pr-ib-kept #:pr-ib-why #:pr-zpass-count
+    #:pr-pp-clears-folded #:pr-pp-clears-dead #:pr-pp-barriers-surgical #:pr-pp-barriers-elided
     ;; pictures a machine makes itself (picture.lisp)
     #:present-surface-depth-p
     #:present-picture #:present-picture-put #:present-picture-guest #:present-show #:present-show-black
@@ -61,7 +62,7 @@
     #:host-vkp-image #:host-vkp-image-layers #:host-vkp-image-view #:host-vkp-image-layer-view #:host-vkp-upload-buffer #:host-vkp-upload-size #:host-vkp-upload-chunk #:host-vkp-upload-cached
     #:host-vkp-in-flight
     #:host-vkp-read-barrier
-    #:host-vkp-put8 #:host-vkp-put16 #:host-vkp-put32 #:host-vkp-put-words #:host-vkp-put-span #:+put-span-words+ #:host-vkp-put-pages #:host-vkp-put-span64 #:+put-span64-words+ #:host-vkp-frame-begin #:host-vkp-pass-barrier
+    #:host-vkp-put8 #:host-vkp-put16 #:host-vkp-put32 #:host-vkp-put-words #:host-vkp-put-span #:+put-span-words+ #:host-vkp-put-pages #:host-vkp-put-span64 #:+put-span64-words+ #:host-vkp-frame-begin #:host-vkp-pass-barrier #:host-vkp-pass-barrier-domains
     #:host-vkp-frame-end #:host-vkp-pixel #:host-vkp-dump #:host-vkp-texture #:host-vkp-image-free
     #:host-vkp-image-handle #:host-vkp-image-use #:host-vkp-texture-copy #:host-vkp-texture-copy-aspect
     #:host-vkp-texture-copy-box

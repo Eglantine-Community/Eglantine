@@ -122,6 +122,71 @@
             :p-depth-attachment depth :p-stencil-attachment (if depth-only 0 depth))
     (host-vk-cmd-begin-rendering cb info)))
 
+(defun vk-load-op-value (code)
+  "0 = LOAD, 1 = CLEAR, 2 = DONT_CARE -> VkAttachmentLoadOp"
+  (declare (type (unsigned-byte 8) code))
+  (case code
+    (1 (vk-value VK_ATTACHMENT_LOAD_OP_CLEAR))
+    (2 (vk-value VK_ATTACHMENT_LOAD_OP_DONT_CARE))
+    (otherwise (vk-value VK_ATTACHMENT_LOAD_OP_LOAD))))
+
+(defun vk-emit-begin-rendering-ops (a cb gfx color-clear-mask depth-load stencil-load clear-rgba clear-depth clear-stencil)
+  "begin rendering to the attachments and area of state GFX with per-attachment load ops:
+   COLOR-CLEAR-MASK bit i = 1 -> colour attachment i uses LOAD_OP_CLEAR from CLEAR-RGBA[4*i..4*i+3],
+   else LOAD_OP_LOAD; DEPTH-LOAD and STENCIL-LOAD: 0 LOAD, 1 CLEAR, 2 DONT_CARE."
+  (declare (type vk-arena a) (type (unsigned-byte 64) cb) (type gfx gfx)
+           (type (unsigned-byte 8) color-clear-mask depth-load stencil-load)
+           (type (simple-array single-float (16)) clear-rgba)
+           (type single-float clear-depth) (type (unsigned-byte 32) clear-stencil))
+  (let* ((n (gs color-target count))
+         (colors (vk-alloc a VkRenderingAttachmentInfo n))
+         (has-depth (/= (gs depth-attachment view) 0))
+         (depth-only (= (gs depth-target stencil-format) 0))
+         (depth (if has-depth (vk-alloc a VkRenderingAttachmentInfo) 0))
+         (stencil (cond ((or (not has-depth) depth-only) 0)
+                        ((= depth-load stencil-load) depth)
+                        (t (vk-alloc a VkRenderingAttachmentInfo))))
+         (info (vk-alloc a VkRenderingInfo)))
+    (dotimes (i n)
+      (let* ((c (logbitp i color-clear-mask))
+             (base (* i 4)))
+        (vk-set a VkRenderingAttachmentInfo (vk-elt VkRenderingAttachmentInfo colors i)
+                :image-view (gs attachment i view)
+                :image-layout (if (= (gs attachment i read) 1)
+                                  (vk-value VK_IMAGE_LAYOUT_GENERAL)
+                                  (vk-value VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL))
+                :load-op (if c (vk-value VK_ATTACHMENT_LOAD_OP_CLEAR) (vk-value VK_ATTACHMENT_LOAD_OP_LOAD))
+                :store-op (vk-value VK_ATTACHMENT_STORE_OP_STORE)
+                :clear-value.color.float32.0 (if c (aref clear-rgba base) 0.0)
+                :clear-value.color.float32.1 (if c (aref clear-rgba (+ base 1)) 0.0)
+                :clear-value.color.float32.2 (if c (aref clear-rgba (+ base 2)) 0.0)
+                :clear-value.color.float32.3 (if c (aref clear-rgba (+ base 3)) 0.0))))
+    (unless (= depth 0)
+      (let ((layout (if depth-only
+                        (vk-value VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL)
+                        (vk-value VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL))))
+        (vk-set a VkRenderingAttachmentInfo depth
+                :image-view (gs depth-attachment view)
+                :image-layout layout
+                :load-op (vk-load-op-value depth-load)
+                :store-op (vk-value VK_ATTACHMENT_STORE_OP_STORE)
+                :clear-value.depth-stencil.depth (if (= depth-load 1) clear-depth 0.0)
+                :clear-value.depth-stencil.stencil (if (= stencil-load 1) clear-stencil 0))
+        (when (and (/= stencil 0) (/= stencil depth))
+          (vk-set a VkRenderingAttachmentInfo stencil
+                  :image-view (gs depth-attachment view)
+                  :image-layout layout
+                  :load-op (vk-load-op-value stencil-load)
+                  :store-op (vk-value VK_ATTACHMENT_STORE_OP_STORE)
+                  :clear-value.depth-stencil.depth (if (= depth-load 1) clear-depth 0.0)
+                  :clear-value.depth-stencil.stencil (if (= stencil-load 1) clear-stencil 0)))))
+    (vk-set a VkRenderingInfo info
+            :render-area.offset.x (gs pass x) :render-area.offset.y (gs pass y)
+            :render-area.extent.width (gs pass width) :render-area.extent.height (gs pass height)
+            :layer-count (gs pass layers) :color-attachment-count n :p-color-attachments colors
+            :p-depth-attachment depth :p-stencil-attachment stencil)
+    (host-vk-cmd-begin-rendering cb info)))
+
 (defun vk-emit-clear (a cb gfx)
   "the last clear of state GFX, (gs clear ...), inside the rendering: colour
    attachment (gs clear attachment), or depth and stencil, within its rectangle"

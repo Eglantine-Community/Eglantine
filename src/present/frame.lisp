@@ -43,6 +43,19 @@
 
 (define-present-key-fn present-pipeline-key present-key-fields)
 
+;;; ---- passplan compile-time policies (src/core/passplan.lisp, src/isa/vk/cost.lisp) --------------
+
+(defconstant +vkp-defer-clear+ (passplan-defer-clear-p :vk))
+(defconstant +vkp-barrier-color+
+  (passplan-barrier-bits :vk '(:color)
+    ((:vk-barrier-color . 1) (:vk-barrier-color-tex . 1) (:vk-barrier-all . 7))))
+(defconstant +vkp-barrier-depth+
+  (passplan-barrier-bits :vk '(:depth)
+    ((:vk-barrier-depth . 2) (:vk-barrier-depth-tex . 2) (:vk-barrier-all . 7))))
+(defconstant +vkp-barrier-color-depth+
+  (passplan-barrier-bits :vk '(:color :depth)
+    ((:vk-barrier-color . 1) (:vk-barrier-depth . 2) (:vk-barrier-all . 7))))
+
 ;;; ---- opening and closing -------------------------------------------------------------------------
 
 (defun present-reset-vk (p)
@@ -53,9 +66,17 @@
         (pr-kept-valid p) 0 (pr-kept-key p) 0 (pr-kept-pipeline p) 0 (pr-kept-vs p) 0 (pr-kept-fs p) 0
         (pr-kept-pass-serial p) 0 (pr-cont-taken p) 0 (pr-dyn-valid p) 0 (pr-vb-valid p) 0
         (pr-ib-cb p) 0 (pr-ib-buf p) 0 (pr-ib-off p) 0 (pr-ib-type p) 0 (pr-ib-binds p) 0 (pr-ib-kept p) 0
-        (pr-zpass-count p) 0)
+        (pr-zpass-count p) 0
+        (pr-pclear-valid p) 0 (pr-pclear-cmask p) 0 (pr-pclear-dmask p) 0 (pr-pclear-count p) 0
+        (pr-pclear-w p) 0 (pr-pclear-h p) 0 (pr-pclear-layers p) 1
+        (pr-pclear-depth p) 0 (pr-pclear-dfmt p) 0 (pr-pclear-sfmt p) 0
+        (pr-pclear-dval p) 0.0 (pr-pclear-sval p) 0
+        (pr-pp-clears-folded p) 0 (pr-pp-clears-dead p) 0
+        (pr-pp-barriers-surgical p) 0 (pr-pp-barriers-elided p) 0)
   (dotimes (i 4)
-    (setf (aref (pr-pass-caddr p) i) 0 (aref (pr-pass-cfmt p) i) 0 (aref (pr-cont-why p) i) 0))
+    (setf (aref (pr-pass-caddr p) i) 0 (aref (pr-pass-cfmt p) i) 0 (aref (pr-cont-why p) i) 0
+          (aref (pr-pclear-color p) i) 0))
+  (dotimes (i 16) (setf (aref (pr-pclear-rgba p) i) 0.0))
   (dotimes (i 5) (setf (aref (pr-ib-why p) i) 0))
   nil)
 
@@ -120,9 +141,11 @@
       (host-write-string " times a render target was not made for want of a Vulkan format")
       (host-newline))
     (when (= (pr-open p) 1)
-      (present-end-pass p)
       (unless (= (pr-cb p) 0)
+        (present-materialize-clears p 0)
+        (present-end-pass-raw p 0)
         (host-vkp-frame-end 0))
+      (setf (pr-pclear-valid p) 0)
       (when (= (pr-in-flight p) 2)
         (host-vkp-wait))
       (dotimes (i (pr-pipe-count p))
@@ -291,7 +314,8 @@
   "end the frame and show IMAGE (0: black) in its place (PRESENT-PLACE); the window's close is noted"
   (declare (type present p) (type u32 image))
   (present-frame p)
-  (present-end-pass p)
+  (present-materialize-clears p 0)
+  (present-end-pass-raw p 0)
   (present-place p)
   (host-vkp-frame-end image)
   (when (= (pr-in-flight p) 2)
@@ -305,22 +329,88 @@
 (defun present-flush (p)
   "submit what the frame recorded without showing it; the next command begins a frame on the next slot"
   (declare (type present p))
-  (present-end-pass p)
   (unless (= (pr-cb p) 0)
+    (present-materialize-clears p 0)
+    (present-end-pass-raw p 0)
     (host-vkp-flush)
     (when (= (pr-in-flight p) 2)
       (setf (pr-slot p) (logxor (pr-slot p) 1))))
-  (setf (pr-cb p) 0 (pr-pipeline p) 0 (pr-pass-cached p) 0)
+  (setf (pr-cb p) 0 (pr-pipeline p) 0 (pr-pass-cached p) 0 (pr-pclear-valid p) 0)
   (present-cb-invalidate p)
+  nil)
+
+(defun present-pass-barrier-mask (has-color has-depth)
+  "surgical barrier domain bitmask from passplan :vk model for active attachment domains"
+  (declare (type u1 has-color has-depth))
+  (cond ((and (= has-color 1) (= has-depth 1)) +vkp-barrier-color-depth+)
+        ((= has-color 1) +vkp-barrier-color+)
+        ((= has-depth 1) +vkp-barrier-depth+)
+        (t 0)))
+
+(defun present-materialize-clears (p emit-barrier)
+  "flush any passplan-deferred full-target clear as a LOAD_OP_CLEAR rendering"
+  (declare (type present p) (type u1 emit-barrier))
+  (when (= (pr-pclear-valid p) 1)
+    (setf (pr-pclear-valid p) 0)
+    (unless (= (pr-cb p) 0)
+      (let* ((pg *present-gfx*)
+             (n (pr-pclear-count p))
+             (depth (pr-pclear-depth p))
+             (cmask (pr-pclear-cmask p))
+             (dmask (pr-pclear-dmask p))
+             (dload (if (logbitp 1 dmask) 1 0))
+             (sload (if (logbitp 2 dmask) 1 0))
+             (dom (present-pass-barrier-mask (if (/= cmask 0) 1 0) (if (/= dmask 0) 1 0))))
+        (declare (type u32 n depth dom) (type u8 cmask dmask dload sload))
+        (present-image-attach depth 0)
+        (dotimes (i 4) (present-image-attach (aref (pr-pclear-color p) i) 0))
+        (dotimes (i 8) (setf (gfx-ref pg attachment i read) 0))
+        (setf (gfx-ref pg color-target count) n
+              (gfx-ref pg depth-attachment view) (host-vkp-image-view depth)
+              (gfx-ref pg depth-target format) (pr-pclear-dfmt p)
+              (gfx-ref pg depth-target stencil-format) (pr-pclear-sfmt p)
+              (gfx-ref pg pass x) 0 (gfx-ref pg pass y) 0
+              (gfx-ref pg pass width) (pr-pclear-w p) (gfx-ref pg pass height) (pr-pclear-h p)
+              (gfx-ref pg pass layers) (pr-pclear-layers p))
+        (dotimes (i 4)
+          (setf (gfx-ref pg attachment i view) (host-vkp-image-view (aref (pr-pclear-color p) i))))
+        (let ((gfx pg))
+          (vk-emit-begin-rendering-ops *present-arena* (pr-cb p) gfx cmask dload sload
+                                       (pr-pclear-rgba p) (pr-pclear-dval p) (pr-pclear-sval p)))
+        (vka-reset *present-arena*)
+        (vk-emit-end-rendering *present-arena* (pr-cb p))
+        (setf (pr-pp-clears-folded p) (+ (pr-pp-clears-folded p) 1))
+        (if (= emit-barrier 1)
+            (when (/= dom 0)
+              (host-vkp-pass-barrier-domains dom)
+              (setf (pr-pp-barriers-surgical p) (+ (pr-pp-barriers-surgical p) 1)))
+            (setf (pr-pp-barriers-elided p) (+ (pr-pp-barriers-elided p) 1))))))
+  nil)
+
+(defun present-end-pass-raw (p emit-barrier)
+  "end an open dynamic rendering; emit a passplan surgical barrier when EMIT-BARRIER is 1"
+  (declare (type present p) (type u1 emit-barrier))
+  (when (= (pr-pass-open p) 1)
+    (let* ((has-color (if (or (/= (aref (pr-pass-color p) 0) 0) (/= (aref (pr-pass-color p) 1) 0)
+                              (/= (aref (pr-pass-color p) 2) 0) (/= (aref (pr-pass-color p) 3) 0))
+                          1 0))
+           (has-depth (if (/= (pr-pass-depth p) 0) 1 0))
+           (dom (present-pass-barrier-mask has-color has-depth)))
+      (declare (type u1 has-color has-depth) (type u32 dom))
+      (vk-emit-end-rendering *present-arena* (pr-cb p))
+      (if (= emit-barrier 1)
+          (when (/= dom 0)
+            (host-vkp-pass-barrier-domains dom)
+            (setf (pr-pp-barriers-surgical p) (+ (pr-pp-barriers-surgical p) 1)))
+          (setf (pr-pp-barriers-elided p) (+ (pr-pp-barriers-elided p) 1)))
+      (setf (pr-pass-open p) 0 (pr-pass-cached p) 0 (pr-kept-valid p) 0
+            (pr-pass-serial p) (+ (pr-pass-serial p) 1))))
   nil)
 
 (defun present-end-pass (p)
   (declare (type present p))
-  (when (= (pr-pass-open p) 1)
-    (vk-emit-end-rendering *present-arena* (pr-cb p))
-    (host-vkp-pass-barrier)
-    (setf (pr-pass-open p) 0 (pr-pass-cached p) 0 (pr-kept-valid p) 0
-          (pr-pass-serial p) (+ (pr-pass-serial p) 1)))
+  (present-materialize-clears p 1)
+  (present-end-pass-raw p 1)
   nil)
 
 (defun present-surface-vk-format (code)
@@ -529,28 +619,49 @@
     (when (and (= (pr-want-read p) 1) (= (pr-pass-read p) 0) (= (present-read-restarts) 1))
       (setq same 0))
     (when (= same 0)
-      (present-end-pass p)
-      (present-image-attach depth 0)
-      (dotimes (i 4) (present-image-attach (aref want i) (if (= i 0) (pr-want-read p) 0)))
-      (setf (pr-pass-read p) (pr-want-read p))
-      (dotimes (i 8) (setf (gfx-ref pg attachment i read) 0))
-      (setf (gfx-ref pg attachment 0 read) (pr-want-read p))
-      (setf (gfx-ref pg color-target count) n
-            (gfx-ref pg depth-attachment view) (host-vkp-image-view depth)
-            (gfx-ref pg depth-target format) (if (= depth 0) 0 (present-surface-vk-format (gfx-ref g depth-target format)))
-            (gfx-ref pg depth-target stencil-format) (if (= depth 0) 0 (present-surface-vk-format
-                                                                         (gfx-ref g depth-target stencil-format)))
-            (gfx-ref pg pass x) 0 (gfx-ref pg pass y) 0 (gfx-ref pg pass width) w (gfx-ref pg pass height) h
-            (gfx-ref pg pass layers) layers)
-      (dotimes (i 4)
-        (setf (gfx-ref pg attachment i view) (host-vkp-image-view (aref want i))
-              (aref (pr-pass-color p) i) (aref want i)))
-      (let ((gfx pg))
-        (vk-emit-begin-rendering *present-arena* (pr-cb p) gfx 0))
-      (vka-reset *present-arena*)
-      (setf (pr-pass-open p) 1 (pr-pass-count p) n (pr-pass-depth p) depth
-            (pr-pass-width p) w (pr-pass-height p) h (pr-pass-layers p) layers
-            (pr-pass-serial p) (+ (pr-pass-serial p) 1)))
+      (let ((cmask 0) (dload 0) (sload 0))
+        (declare (type u8 cmask dload sload))
+        (when (= (pr-pclear-valid p) 1)
+          (let ((match (if (and (= (pr-pclear-count p) n) (= (pr-pclear-depth p) depth)
+                                (= (pr-pclear-w p) w) (= (pr-pclear-h p) h) (= (pr-pclear-layers p) layers))
+                           1 0)))
+            (declare (type u1 match))
+            (when (= match 1)
+              (dotimes (i 4)
+                (unless (= (aref want i) (aref (pr-pclear-color p) i)) (setq match 0))))
+            (if (= match 1)
+                (progn
+                  (setq cmask (pr-pclear-cmask p)
+                        dload (if (logbitp 1 (pr-pclear-dmask p)) 1 0)
+                        sload (if (logbitp 2 (pr-pclear-dmask p)) 1 0))
+                  (setf (pr-pclear-valid p) 0
+                        (pr-pp-clears-folded p) (+ (pr-pp-clears-folded p) 1)))
+                (present-materialize-clears p 1))))
+        (present-end-pass-raw p 1)
+        (present-image-attach depth 0)
+        (dotimes (i 4) (present-image-attach (aref want i) (if (= i 0) (pr-want-read p) 0)))
+        (setf (pr-pass-read p) (pr-want-read p))
+        (dotimes (i 8) (setf (gfx-ref pg attachment i read) 0))
+        (setf (gfx-ref pg attachment 0 read) (pr-want-read p))
+        (setf (gfx-ref pg color-target count) n
+              (gfx-ref pg depth-attachment view) (host-vkp-image-view depth)
+              (gfx-ref pg depth-target format) (if (= depth 0) 0 (present-surface-vk-format (gfx-ref g depth-target format)))
+              (gfx-ref pg depth-target stencil-format) (if (= depth 0) 0 (present-surface-vk-format
+                                                                           (gfx-ref g depth-target stencil-format)))
+              (gfx-ref pg pass x) 0 (gfx-ref pg pass y) 0 (gfx-ref pg pass width) w (gfx-ref pg pass height) h
+              (gfx-ref pg pass layers) layers)
+        (dotimes (i 4)
+          (setf (gfx-ref pg attachment i view) (host-vkp-image-view (aref want i))
+                (aref (pr-pass-color p) i) (aref want i)))
+        (let ((gfx pg))
+          (if (or (/= cmask 0) (/= dload 0) (/= sload 0))
+              (vk-emit-begin-rendering-ops *present-arena* (pr-cb p) gfx cmask dload sload
+                                           (pr-pclear-rgba p) (pr-pclear-dval p) (pr-pclear-sval p))
+              (vk-emit-begin-rendering *present-arena* (pr-cb p) gfx 0)))
+        (vka-reset *present-arena*)
+        (setf (pr-pass-open p) 1 (pr-pass-count p) n (pr-pass-depth p) depth
+              (pr-pass-width p) w (pr-pass-height p) h (pr-pass-layers p) layers
+              (pr-pass-serial p) (+ (pr-pass-serial p) 1))))
     (dotimes (i 4)
       (setf (aref (pr-pass-caddr p) i) (if (< i n) (gfx-ref g attachment i address) 0)
             (aref (pr-pass-cfmt p) i) (if (< i n) (gfx-ref g color-target i format) 0)))
@@ -586,10 +697,126 @@
     (setf (pr-pass-open p) 1 (pr-pass-cached p) 0 (pr-pass-serial p) (+ (pr-pass-serial p) 1)))
   nil)
 
+(defun present-try-defer-clear (p g)
+  "stage a full-target, unmasked clear into P's pending LOAD_OP_CLEAR state when passplan allows
+   and no pass is open on the same targets -> 1 if staged/handled, 0 to fall back to in-pass clear"
+  (declare (type present p) (type gfx g))
+  (when (= +vkp-defer-clear+ 0)
+    (return-from present-try-defer-clear 0))
+  (let* ((n (min 4 (gfx-ref g color-target count)))
+         (w (gfx-ref g pass width)) (h (gfx-ref g pass height))
+         (layers (max 1 (gfx-ref g pass layers)))
+         (aspects (gfx-ref g clear aspects))
+         (att (gfx-ref g clear attachment))
+         (smask (gfx-ref g clear stencil-mask))
+         (layer (gfx-ref g clear layer)))
+    (declare (type u32 n w h layers aspects smask layer))
+    (when (or (= w 0) (= h 0) (/= layers 1) (/= layer 0) (= aspects 0))
+      (return-from present-try-defer-clear 0))
+    ;; full pass area only
+    (when (or (> (gfx-ref g clear x) 0) (> (gfx-ref g clear y) 0)
+              (< (gfx-ref g clear width) w) (< (gfx-ref g clear height) h))
+      (return-from present-try-defer-clear 0))
+    ;; full write / stencil masks only
+    (if (logbitp 0 aspects)
+        (when (or (>= att 4) (>= att n) (/= (gfx-ref g clear write-mask) #xF))
+          (return-from present-try-defer-clear 0))
+        (let ((sfmt (present-surface-vk-format (gfx-ref g depth-target stencil-format))))
+          (declare (type u32 sfmt))
+          (when (or (= sfmt 0) (= smask 0)) (setq aspects (logand aspects 2)))
+          (when (and (logbitp 2 aspects) (/= smask #xFF))
+            (return-from present-try-defer-clear 0))
+          (when (= aspects 0)
+            (return-from present-try-defer-clear 0))))
+    ;; if a pass is open on the exact same target set, keep clearing inside the open pass
+    (when (= (pr-pass-open p) 1)
+      (when (= (pr-pass-cached p) 0)
+        (return-from present-try-defer-clear 0))
+      (when (and (= n (pr-pass-count p)) (= w (pr-pass-width p)) (= h (pr-pass-height p))
+                 (= layers (pr-pass-layers p))
+                 (= (pr-pass-daddr p) (gfx-ref g depth-attachment address))
+                 (= (pr-pass-dfmt p) (gfx-ref g depth-target format)))
+        (let ((same 1))
+          (declare (type u1 same))
+          (dotimes (i n)
+            (unless (and (= (aref (pr-pass-caddr p) i) (gfx-ref g attachment i address))
+                         (= (aref (pr-pass-cfmt p) i) (gfx-ref g color-target i format)))
+              (setq same 0)))
+          (when (= same 1)
+            (return-from present-try-defer-clear 0))))
+      ;; different target set: close the old pass before resolving/staging the new pass's clears
+      (present-end-pass p))
+    ;; resolve target images (may materialize an older pclear if a new image is created)
+    (let ((want (pr-want-color p)) (depth 0) (any 0))
+      (declare (type u32 depth) (type u1 any))
+      (dotimes (i 4)
+        (setf (aref want i) 0)
+        (when (< i n)
+          (let ((address (gfx-ref g attachment i address)) (format (gfx-ref g color-target i format)))
+            (unless (or (= address 0) (= format 0))
+              (setf (aref want i) (present-target-layers p address w h format layers))
+              (unless (= (aref want i) 0) (setq any 1))))))
+      (unless (or (= (gfx-ref g depth-attachment address) 0) (= (gfx-ref g depth-target format) 0))
+        (setq depth (present-target-layers p (gfx-ref g depth-attachment address) w h (gfx-ref g depth-target format) layers))
+        (unless (= depth 0) (setq any 1)))
+      (when (= any 0)
+        (setf (pr-skipped p) (+ (pr-skipped p) 1))
+        (return-from present-try-defer-clear 1))
+      ;; validate target being cleared exists
+      (if (logbitp 0 aspects)
+          (when (= (aref want att) 0)
+            (setf (pr-skipped p) (+ (pr-skipped p) 1))
+            (return-from present-try-defer-clear 1))
+          (when (= depth 0)
+            (setf (pr-skipped p) (+ (pr-skipped p) 1))
+            (return-from present-try-defer-clear 1)))
+      ;; if another target set has a pending clear, materialize it first
+      (when (= (pr-pclear-valid p) 1)
+        (let ((match (if (and (= (pr-pclear-count p) n) (= (pr-pclear-depth p) depth)
+                              (= (pr-pclear-w p) w) (= (pr-pclear-h p) h) (= (pr-pclear-layers p) layers))
+                         1 0)))
+          (declare (type u1 match))
+          (when (= match 1)
+            (dotimes (i 4)
+              (unless (= (aref want i) (aref (pr-pclear-color p) i)) (setq match 0))))
+          (when (= match 0)
+            (present-materialize-clears p 1))))
+      ;; initialise or merge into pending LOAD_OP_CLEAR state
+      (when (= (pr-pclear-valid p) 0)
+        (setf (pr-pclear-valid p) 1 (pr-pclear-cmask p) 0 (pr-pclear-dmask p) 0
+              (pr-pclear-count p) n (pr-pclear-w p) w (pr-pclear-h p) h (pr-pclear-layers p) layers
+              (pr-pclear-depth p) depth
+              (pr-pclear-dfmt p) (if (= depth 0) 0 (present-surface-vk-format (gfx-ref g depth-target format)))
+              (pr-pclear-sfmt p) (if (= depth 0) 0 (present-surface-vk-format (gfx-ref g depth-target stencil-format))))
+        (dotimes (i 4) (setf (aref (pr-pclear-color p) i) (aref want i))))
+      (if (logbitp 0 aspects)
+          (let ((base (* att 4)))
+            (when (logbitp att (pr-pclear-cmask p))
+              (setf (pr-pp-clears-dead p) (+ (pr-pp-clears-dead p) 1)))
+            (setf (pr-pclear-cmask p) (logior (pr-pclear-cmask p) (ash 1 att))
+                  (aref (pr-pclear-rgba p) base) (gfx-ref g clear r)
+                  (aref (pr-pclear-rgba p) (+ base 1)) (gfx-ref g clear g)
+                  (aref (pr-pclear-rgba p) (+ base 2)) (gfx-ref g clear b)
+                  (aref (pr-pclear-rgba p) (+ base 3)) (gfx-ref g clear a)))
+          (progn
+            (when (or (and (logbitp 1 aspects) (logbitp 1 (pr-pclear-dmask p)))
+                      (and (logbitp 2 aspects) (logbitp 2 (pr-pclear-dmask p))))
+              (setf (pr-pp-clears-dead p) (+ (pr-pp-clears-dead p) 1)))
+            (when (logbitp 1 aspects)
+              (setf (pr-pclear-dmask p) (logior (pr-pclear-dmask p) 2)
+                    (pr-pclear-dval p) (gfx-ref g clear depth)))
+            (when (logbitp 2 aspects)
+              (setf (pr-pclear-dmask p) (logior (pr-pclear-dmask p) 4)
+                    (pr-pclear-sval p) (gfx-ref g clear stencil)))))
+      (setf (pr-clears p) (+ (pr-clears p) 1))
+      1)))
+
 (defun present-clear (p g)
   "the clear event of the state G, in the rendering to its targets"
   (declare (type present p) (type gfx g))
   (present-frame p)
+  (when (= (present-try-defer-clear p g) 1)
+    (return-from present-clear nil))
   (let* ((pg *present-gfx*)
          (aspects (gfx-ref g clear aspects))
          (att (gfx-ref g clear attachment))

@@ -151,6 +151,11 @@
   (present-ref-trace "pass-barrier")
   nil)
 
+;; a surgical memory barrier covering DOMAINS (bit 0 color, bit 1 depth, bit 2 shader/tex)
+(defhost host-vkp-pass-barrier-domains ((domains u32)) nil
+  (present-ref-trace "pass-barrier-domains" domains)
+  nil)
+
 ;; end the frame and show IMAGE (0: black): submit, present or read back
 (defhost host-vkp-frame-end ((image u32)) s32
   (present-ref-trace "frame-end" image)

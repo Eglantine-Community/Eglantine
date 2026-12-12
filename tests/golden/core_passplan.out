@@ -88,5 +88,6 @@ passplan adreno (tbdr): 12 -> 8 ops, 2 -> 2 render passes, cost 1077 (naive 2090
   caught missing pblend sync: missing-in-pass-sync - programmable-blend op 3 reads :RT-A from op 1 without :tile-read or :pixel-interlock
   caught unsafe store-dont-care: unsafe-store-dont-care - pass 1 elides store (:store-dont-care) on live resource :RT-A
   caught unsafe async overlap: unsafe-async-overlap - async group contains dependent ops 1 and 5
-ALL PASSPLAN CHECKS PASSED
-[exit 0]
+=== 8. compile-time presenter macros ===
+ctil: <src>/src/core/passplan.lisp:<line>: passplan-barrier-bits :RDNA: chosen primitive :RDNA-ACQUIRE-GL0-SHADER missing from mapping ((:ACQUIRE-MEM-L0 . 1) (:ACQUIRE-MEM-GL2 . 2) (:WAIT-FOR-IDLE . 7)): (ERROR "passplan-barrier-bits ~S: chosen primitive ~S missing from mapping ~S" HOST P MAP-ALIST)
+[exit 1]

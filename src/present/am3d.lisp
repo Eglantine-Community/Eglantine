@@ -43,6 +43,29 @@
 (defconstant +am3d-fp-max-args+ 49152 "maximum grv args in one snapshotted fragment program")
 (defconstant +am3d-fp-max-regs+ 1024 "maximum grv regions in one snapshotted fragment program")
 
+;; Declarative passplan-derived GCR cache invalidation masks & strategies for :rdna (src/core/passplan.lisp)
+(defconstant +am3d-gcr-shader+
+  (passplan-barrier-bits :rdna (:shader)
+    ((:rdna-acquire-gl0-shader . +gcr-icache-inv+)
+     (:rdna-acquire-gl2        . +gcr-all-inv+)
+     (:rdna-wait-for-idle      . +gcr-all-inv+)))
+  "surgical GCR mask for shader instruction-cache upload (I$ + GL0/GL1, avoiding full GL2 writeback)")
+(defconstant +am3d-gcr-draw+
+  (passplan-barrier-bits :rdna (:color :depth :texture)
+    ((:rdna-event-cb-flush     . +gcr-gl0-gl1-inv+)
+     (:rdna-event-db-flush     . +gcr-gl0-gl1-inv+)
+     (:rdna-acquire-gl0-tex    . +gcr-gl0-gl1-inv+)
+     (:rdna-acquire-gl2        . +gcr-gl0-gl1-inv+)
+     (:rdna-wait-for-idle      . +gcr-all-inv+)))
+  "surgical GCR mask between overlapping compute-rasterized draws")
+(defconstant +am3d-gcr-host-flush+
+  (passplan-barrier-bits :rdna (:color :host)
+    ((:rdna-event-cb-flush     . +gcr-gl2-wb-inv+)
+     (:rdna-release-host       . +gcr-gl2-wb-inv+)
+     (:rdna-acquire-gl2        . +gcr-gl2-wb-inv+)
+     (:rdna-wait-for-idle      . +gcr-all-inv+)))
+  "GCR mask flushing dirty VRAM targets to L2/host visibility on submission")
+
 (declaim (type u32 *am3d-ib-bytes* *am3d-sh-bytes* *am3d-ka-bytes* *am3d-up-bytes*
                *am3d-color-bytes* *am3d-depth-bytes* *am3d-tex-bytes* *am3d-rb-bytes* *am3d-wait-ms*))
 (defparameter *am3d-ib-bytes*    #x200000  "2 MiB compute PM4 indirect buffer")
@@ -128,21 +151,23 @@
 (defconstant +am3d-r-program+ 7)
 (defconstant +am3d-r-room+    8)
 
-(declaim (type u8 *am3d-state* *am3d-icache-dirty*)
+(declaim (type u8 *am3d-state* *am3d-icache-dirty* *am3d-vram-dirty*)
          (type s32 *am3d-bo-ib* *am3d-bo-sh* *am3d-bo-ka* *am3d-bo-up*
                *am3d-bo-color* *am3d-bo-depth* *am3d-bo-tex* *am3d-bo-rb*)
          (type u32 *am3d-sh-next* *am3d-ka-pos* *am3d-up-pos* *am3d-pending*
                *am3d-color-next* *am3d-depth-next* *am3d-tex-next*
                *am3d-nprogs* *am3d-ntex-cache*
                *am3d-clear-vgprs* *am3d-copy-vgprs*
-               *am3d-draws* *am3d-clears* *am3d-submits* *am3d-dispatches* *am3d-progs-compiled* *am3d-progs-refused*)
+               *am3d-draws* *am3d-clears* *am3d-submits* *am3d-dispatches* *am3d-progs-compiled* *am3d-progs-refused*
+               *am3d-pp-dead-clears* *am3d-pp-fused-clears* *am3d-pp-barriers-elided*)
          (type u64 *am3d-clear-va* *am3d-copy-va*)
          (type rdna-ib *am3d-ib*)
          (type (simple-array u32 (9)) *am3d-why*)
          (type (simple-array u32 (16)) *am3d-sf-at* *am3d-sf-size* *am3d-sf-w* *am3d-sf-h*
-               *am3d-zf-at* *am3d-zf-size* *am3d-zf-w* *am3d-zf-h*)
+               *am3d-zf-at* *am3d-zf-size* *am3d-zf-w* *am3d-zf-h*
+               *am3d-sf-cval* *am3d-zf-zval*)
          (type (simple-array u64 (16)) *am3d-sf-addr* *am3d-zf-addr*)
-         (type (simple-array u8 (16)) *am3d-sf-gpu* *am3d-zf-gpu*)
+         (type (simple-array u8 (16)) *am3d-sf-gpu* *am3d-zf-gpu* *am3d-sf-cclear* *am3d-zf-zclear*)
          (type (simple-array u64 (256)) *am3d-p-hash* *am3d-p-va*)
          (type (simple-array u32 (256)) *am3d-p-ndw* *am3d-p-vgprs* *am3d-p-nv* *am3d-p-texmask* *am3d-p-cbmax*)
          (type (simple-array u8 (4096)) *am3d-p-attr*)
@@ -158,6 +183,7 @@
 
 (defparameter *am3d-state* 0 "0 not opened, 1 on, 2 off for the run")
 (defparameter *am3d-icache-dirty* 0)
+(defparameter *am3d-vram-dirty* 0)
 (defparameter *am3d-bo-ib*    -1)
 (defparameter *am3d-bo-sh*    -1)
 (defparameter *am3d-bo-ka*    -1)
@@ -185,6 +211,9 @@
 (defparameter *am3d-dispatches* 0)
 (defparameter *am3d-progs-compiled* 0)
 (defparameter *am3d-progs-refused* 0)
+(defparameter *am3d-pp-dead-clears* 0)
+(defparameter *am3d-pp-fused-clears* 0)
+(defparameter *am3d-pp-barriers-elided* 0)
 (defvar *am3d-ib* (make-rdna-ib))
 (defvar *am3d-why* (make-array 9 :element-type 'u32 :initial-element 0))
 
@@ -194,6 +223,8 @@
 (defvar *am3d-sf-h*    (make-array 16 :element-type 'u32 :initial-element 0))
 (defvar *am3d-sf-addr* (make-array 16 :element-type 'u64 :initial-element 0))
 (defvar *am3d-sf-gpu*  (make-array 16 :element-type 'u8  :initial-element 0))
+(defvar *am3d-sf-cclear* (make-array 16 :element-type 'u8  :initial-element 0))
+(defvar *am3d-sf-cval*   (make-array 16 :element-type 'u32 :initial-element 0))
 
 (defvar *am3d-zf-at*   (make-array 16 :element-type 'u32 :initial-element 0))
 (defvar *am3d-zf-size* (make-array 16 :element-type 'u32 :initial-element 0))
@@ -201,6 +232,8 @@
 (defvar *am3d-zf-h*    (make-array 16 :element-type 'u32 :initial-element 0))
 (defvar *am3d-zf-addr* (make-array 16 :element-type 'u64 :initial-element 0))
 (defvar *am3d-zf-gpu*  (make-array 16 :element-type 'u8  :initial-element 0))
+(defvar *am3d-zf-zclear* (make-array 16 :element-type 'u8  :initial-element 0))
+(defvar *am3d-zf-zval*   (make-array 16 :element-type 'u32 :initial-element 0))
 
 (defvar *am3d-p-hash*    (make-array 256 :element-type 'u64 :initial-element 0))
 (defvar *am3d-p-va*      (make-array 256 :element-type 'u64 :initial-element 0))
@@ -495,7 +528,10 @@
   (host-amdgpu-map-write32 (aref (amdgpu-bo-map *am*) *am3d-bo-tex*) 0 #xFF000000)
   (setq *am3d-sh-next* 0 *am3d-ka-pos* 0 *am3d-up-pos* 0 *am3d-pending* 0
         *am3d-color-next* 0 *am3d-depth-next* 0 *am3d-tex-next* 64
-        *am3d-nprogs* 0 *am3d-ntex-cache* 0 *am3d-icache-dirty* 1)
+        *am3d-nprogs* 0 *am3d-ntex-cache* 0 *am3d-icache-dirty* 1 *am3d-vram-dirty* 0
+        *am3d-pp-dead-clears* 0 *am3d-pp-fused-clears* 0 *am3d-pp-barriers-elided* 0)
+  (dotimes (i 16)
+    (setf (aref *am3d-sf-cclear* i) 0 (aref *am3d-zf-zclear* i) 0))
   (when (or (= (am3d-build-clear-kernel) 0) (= (am3d-build-copy-kernel) 0))
     (am3d-bo-free-all)
     (return-from am3d-open (am3d-off "utility kernel compilation failed")))
@@ -516,7 +552,9 @@
   (when (/= *am3d-state* 1) (return-from am3d-flush 0))
   (when (= *am3d-pending* 0) (return-from am3d-flush 1))
   (let ((g *am*) (ib *am3d-ib*))
-    (rdna-ib-acquire-mem ib +gcr-gl2-wb-inv+)
+    (when (/= *am3d-vram-dirty* 0)
+      (rdna-ib-acquire-mem ib +am3d-gcr-host-flush+)
+      (setq *am3d-vram-dirty* 0))
     (rdna-ib-pad ib (amdgpu-ib-size-align g))
     (let ((ndw (rdna-ib-pos ib)))
       (declare (type u32 ndw))
@@ -549,12 +587,13 @@
       (when (= (am3d-flush) 0) (return-from am3d-ensure-room 0)))
     1))
 
-(defun am3d-dispatch-2d (sh-va vgprs gx gy b0 b1 b2 b3 b4 p0 p1 p2 p3 p4 p5 p6 p7)
-  "record one 2D wave32 compute dispatch into *AM3D-IB* -> 1 ok, 0 fail"
+(defun am3d-dispatch-2d-impl (sh-va vgprs gx gy b0 b1 b2 b3 b4 p0 p1 p2 p3 p4 p5 p6 p7 sync)
+  "record one 2D wave32 compute dispatch into *AM3D-IB* (SYNC 1: CS_PARTIAL_FLUSH + surgical GCR;
+   SYNC 0: hazard-free parallel tile dispatch) -> 1 ok, 0 fail"
   (declare (type u64 sh-va b0 b1 b2 b3 b4)
-           (type u32 vgprs gx gy p0 p1 p2 p3 p4 p5 p6 p7))
+           (type u32 vgprs gx gy p0 p1 p2 p3 p4 p5 p6 p7) (type u8 sync))
   (when (or (= gx 0) (= gy 0) (= (am3d-ensure-room 64 +am3d-ka-stride+ 0) 0))
-    (return-from am3d-dispatch-2d 0))
+    (return-from am3d-dispatch-2d-impl 0))
   (let* ((g *am*)
          (ka-m (aref (amdgpu-bo-map g) *am3d-bo-ka*))
          (ka-off *am3d-ka-pos*)
@@ -575,12 +614,27 @@
     (host-amdgpu-map-write32 ka-m (+ ka-off 92) p7)
     (setq *am3d-ka-pos* (+ ka-off +am3d-ka-stride+))
     (when (/= *am3d-icache-dirty* 0)
-      (rdna-ib-acquire-mem *am3d-ib* +gcr-all-inv+)
+      (rdna-ib-acquire-mem *am3d-ib* +am3d-gcr-shader+)
       (setq *am3d-icache-dirty* 0))
-    (rdna-ib-dispatch-w32-2d *am3d-ib* sh-va ka-va vgprs gx gy 32 +am3d-float-mode+ +gcr-gl0-gl1-inv+)
+    (if (= sync 1)
+        (rdna-ib-dispatch-w32-2d *am3d-ib* sh-va ka-va vgprs gx gy 32 +am3d-float-mode+ +am3d-gcr-draw+)
+        (rdna-ib-dispatch-w32-2d-nosync *am3d-ib* sh-va ka-va vgprs gx gy 32 +am3d-float-mode+))
     (setq *am3d-pending* (+ *am3d-pending* 1)
-          *am3d-dispatches* (+ *am3d-dispatches* 1))
+          *am3d-dispatches* (+ *am3d-dispatches* 1)
+          *am3d-vram-dirty* 1)
     1))
+
+(defun am3d-dispatch-2d (sh-va vgprs gx gy b0 b1 b2 b3 b4 p0 p1 p2 p3 p4 p5 p6 p7)
+  "record one 2D wave32 compute dispatch with surgical draw barrier into *AM3D-IB* -> 1 ok, 0 fail"
+  (declare (type u64 sh-va b0 b1 b2 b3 b4)
+           (type u32 vgprs gx gy p0 p1 p2 p3 p4 p5 p6 p7))
+  (am3d-dispatch-2d-impl sh-va vgprs gx gy b0 b1 b2 b3 b4 p0 p1 p2 p3 p4 p5 p6 p7 1))
+
+(defun am3d-dispatch-2d-nosync (sh-va vgprs gx gy b0 b1 b2 b3 b4 p0 p1 p2 p3 p4 p5 p6 p7)
+  "record one 2D wave32 compute dispatch without per-tile barrier (for disjoint binned tiles) -> 1 ok, 0 fail"
+  (declare (type u64 sh-va b0 b1 b2 b3 b4)
+           (type u32 vgprs gx gy p0 p1 p2 p3 p4 p5 p6 p7))
+  (am3d-dispatch-2d-impl sh-va vgprs gx gy b0 b1 b2 b3 b4 p0 p1 p2 p3 p4 p5 p6 p7 0))
 
 ;;; ---- VRAM surface management & CPU <-> GPU sync --------------------------------------------------
 
@@ -604,7 +658,7 @@
                 (aref *am3d-zf-size* slot) size
                 (aref *am3d-zf-addr* slot) addr
                 (aref *am3d-zf-w* slot) w (aref *am3d-zf-h* slot) h
-                (aref *am3d-zf-gpu* slot) 0)
+                (aref *am3d-zf-gpu* slot) 0 (aref *am3d-zf-zclear* slot) 0)
           (setq *am3d-depth-next* (+ *am3d-depth-next* size)))
         (when (or (/= (aref *am3d-sf-size* slot) size) (/= (aref *am3d-sf-addr* slot) addr)
                   (/= (aref *am3d-sf-w* slot) w) (/= (aref *am3d-sf-h* slot) h))
@@ -615,7 +669,7 @@
                 (aref *am3d-sf-size* slot) size
                 (aref *am3d-sf-addr* slot) addr
                 (aref *am3d-sf-w* slot) w (aref *am3d-sf-h* slot) h
-                (aref *am3d-sf-gpu* slot) 0)
+                (aref *am3d-sf-gpu* slot) 0 (aref *am3d-sf-cclear* slot) 0)
           (setq *am3d-color-next* (+ *am3d-color-next* size))))
     1))
 
@@ -731,9 +785,69 @@
                (setq off (+ off n)))))
   nil)
 
+(defun am3d-flush-pending-clears (has-c cslot has-z zslot)
+  "materialize pending deferred full-surface clears for CSLOT/ZSLOT, fusing colour+depth into one
+   dispatch when both are pending with matching dimensions -> 1 ok, 0 fail"
+  (declare (type u32 has-c cslot has-z zslot))
+  (let ((pc (if (and (= has-c 1) (< cslot 16) (= (aref *am3d-sf-cclear* cslot) 1)) 1 0))
+        (pz (if (and (= has-z 1) (< zslot 16) (= (aref *am3d-zf-zclear* zslot) 1)) 1 0)))
+    (declare (type u8 pc pz))
+    (when (and (= pc 0) (= pz 0)) (return-from am3d-flush-pending-clears 1))
+    (when (and (= pc 1) (= pz 1)
+               (= (aref *am3d-sf-w* cslot) (aref *am3d-zf-w* zslot))
+               (= (aref *am3d-sf-h* cslot) (aref *am3d-zf-h* zslot)))
+      (let* ((w (aref *am3d-sf-w* cslot)) (h (aref *am3d-sf-h* cslot))
+             (gx (floor (+ w 31) 32))
+             (cva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-color*) (aref *am3d-sf-at* cslot)))
+             (zva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-depth*) (aref *am3d-zf-at* zslot)))
+             (rgba (aref *am3d-sf-cval* cslot))
+             (dz (aref *am3d-zf-zval* zslot)))
+        (declare (type u32 w h gx rgba dz) (type u64 cva zva))
+        (when (= (am3d-dispatch-2d *am3d-clear-va* *am3d-clear-vgprs* gx h
+                                   cva zva 0 0 0 0 0 w h w rgba dz 31)
+                 0)
+          (return-from am3d-flush-pending-clears 0))
+        (setf (aref *am3d-sf-cclear* cslot) 0 (aref *am3d-zf-zclear* zslot) 0
+              (aref *am3d-sf-gpu* cslot) 1 (aref *am3d-zf-gpu* zslot) 1)
+        (setq *am3d-pp-fused-clears* (+ *am3d-pp-fused-clears* 1))
+        (return-from am3d-flush-pending-clears 1)))
+    (when (= pc 1)
+      (let* ((w (aref *am3d-sf-w* cslot)) (h (aref *am3d-sf-h* cslot))
+             (gx (floor (+ w 31) 32))
+             (cva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-color*) (aref *am3d-sf-at* cslot)))
+             (rgba (aref *am3d-sf-cval* cslot)))
+        (declare (type u32 w h gx rgba) (type u64 cva))
+        (when (= (am3d-dispatch-2d *am3d-clear-va* *am3d-clear-vgprs* gx h
+                                   cva 0 0 0 0 0 0 w h w rgba 0 15)
+                 0)
+          (return-from am3d-flush-pending-clears 0))
+        (setf (aref *am3d-sf-cclear* cslot) 0 (aref *am3d-sf-gpu* cslot) 1)))
+    (when (= pz 1)
+      (let* ((w (aref *am3d-zf-w* zslot)) (h (aref *am3d-zf-h* zslot))
+             (gx (floor (+ w 31) 32))
+             (zva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-depth*) (aref *am3d-zf-at* zslot)))
+             (dz (aref *am3d-zf-zval* zslot)))
+        (declare (type u32 w h gx dz) (type u64 zva))
+        (when (= (am3d-dispatch-2d *am3d-clear-va* *am3d-clear-vgprs* gx h
+                                   0 zva 0 0 0 0 0 w h w 0 dz 16)
+                 0)
+          (return-from am3d-flush-pending-clears 0))
+        (setf (aref *am3d-zf-zclear* zslot) 0 (aref *am3d-zf-gpu* zslot) 1))))
+  1)
+
+(defun am3d-flush-all-pending-clears ()
+  "materialize any deferred colour or depth clears across all 16 slots"
+  (dotimes (i 16)
+    (when (= (aref *am3d-sf-cclear* i) 1)
+      (am3d-flush-pending-clears 1 i 0 16))
+    (when (= (aref *am3d-zf-zclear* i) 1)
+      (am3d-flush-pending-clears 0 16 1 i)))
+  nil)
+
 (defun present-sw-gpu-sync ()
   "flush pending 3D compute work and download every GPU-dirty colour and depth surface back to CPU memory"
   (when (= *am3d-state* 1)
+    (am3d-flush-all-pending-clears)
     (am3d-flush)
     (dotimes (i 16)
       (when (= (aref *am3d-sf-gpu* i) 1)
@@ -783,15 +897,16 @@
       (when (or (>= x0 x1) (>= y0 y1)) (return-from present-sw-gpu-clear 1))
       (let* ((cw (- x1 x0)) (ch (- y1 y0))
              (cmask (if (= do-c 1) (logand (gs clear write-mask) 15) 0))
+             (cfull (if (and (= do-c 1) (= x0 0) (= y0 0) (= cw (aref *sw-sf-width* cslot))
+                             (= ch (aref *sw-sf-height* cslot)) (= cmask 15))
+                        1 0))
+             (zfull (if (and (= do-z 1) (= x0 0) (= y0 0) (= cw (aref *sw-sf-width* zslot))
+                             (= ch (aref *sw-sf-height* zslot)))
+                        1 0))
              (cva 0) (zva 0) (rgba 0) (dz 0))
-        (declare (type u32 cw ch cmask rgba dz) (type u64 cva zva))
+        (declare (type u32 cw ch cmask cfull zfull rgba dz) (type u64 cva zva))
         (when (= do-c 1)
           (when (= (am3d-surface cslot 0) 0) (return-from present-sw-gpu-clear 0))
-          (let ((full (if (and (= x0 0) (= y0 0) (= cw (aref *sw-sf-width* cslot)) (= ch (aref *sw-sf-height* cslot)) (= cmask 15)) 1 0)))
-            (declare (type u32 full))
-            (when (and (= full 0) (= (aref *am3d-sf-gpu* cslot) 0))
-              (when (= (am3d-upload-color cslot) 0) (return-from present-sw-gpu-clear 0))))
-          (setq cva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-color*) (aref *am3d-sf-at* cslot)))
           (let ((v0 (sw-quantize (gs clear r) (aref *sw-cchan* 0)))
                 (v1 (sw-quantize (gs clear g) (aref *sw-cchan* 1)))
                 (v2 (sw-quantize (gs clear b) (aref *sw-cchan* 2)))
@@ -801,12 +916,46 @@
                                (ash (sw-unorm-int v2 8) 16) (ash (sw-unorm-int v3 8) 24)))))
         (when (= do-z 1)
           (when (= (am3d-surface zslot 1) 0) (return-from present-sw-gpu-clear 0))
-          (let ((full (if (and (= x0 0) (= y0 0) (= cw (aref *sw-sf-width* zslot)) (= ch (aref *sw-sf-height* zslot))) 1 0)))
-            (declare (type u32 full))
-            (when (and (= full 0) (= (aref *am3d-zf-gpu* zslot) 0))
-              (when (= (am3d-upload-depth zslot) 0) (return-from present-sw-gpu-clear 0))))
-          (setq zva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-depth*) (aref *am3d-zf-at* zslot))
-                dz (sw-depth-word (gs clear depth))))
+          (setq dz (sw-depth-word (gs clear depth))))
+        ;; Passplan-driven deferred clear coalescing & dead-clear elimination (passplan-defer-clear-p :rdna)
+        (when (and (= (passplan-defer-clear-p :rdna) 1)
+                   (or (= do-c 0) (= cfull 1))
+                   (or (= do-z 0) (= zfull 1)))
+          (when (= do-c 1)
+            (when (= (aref *am3d-sf-cclear* cslot) 1)
+              (setq *am3d-pp-dead-clears* (+ *am3d-pp-dead-clears* 1)))
+            (setf (aref *am3d-sf-cclear* cslot) 1 (aref *am3d-sf-cval* cslot) rgba
+                  (aref *am3d-sf-gpu* cslot) 1))
+          (when (= do-z 1)
+            (when (= (aref *am3d-zf-zclear* zslot) 1)
+              (setq *am3d-pp-dead-clears* (+ *am3d-pp-dead-clears* 1)))
+            (setf (aref *am3d-zf-zclear* zslot) 1 (aref *am3d-zf-zval* zslot) dz
+                  (aref *am3d-zf-gpu* zslot) 1))
+          (when (= do-s 1)
+            (let ((s (logand (gs clear stencil) #xFF)) (smask (logand (gs clear stencil-mask) #xFF))
+                  (b (aref *sw-sf-base* *sw-dslot*)))
+              (declare (type u8 s smask) (type u32 b))
+              (do ((y y0 (+ y 1))) ((>= y y1))
+                (declare (type s32 y))
+                (dotimes (i cw)
+                  (let ((at (+ b (* (wrap 32 y) *sw-dwidth*) (wrap 32 x0) i)))
+                    (declare (type u32 at))
+                    (setf (aref *sw-stencil* at)
+                          (if (= smask #xFF) s
+                              (logior (logand s smask) (logand (aref *sw-stencil* at) (lognot smask))))))))))
+          (setq *am3d-clears* (+ *am3d-clears* 1))
+          (return-from present-sw-gpu-clear 1))
+        ;; Partial/masked clear: materialize any pending full clear on affected slots first
+        (when (= (am3d-flush-pending-clears do-c cslot do-z zslot) 0)
+          (return-from present-sw-gpu-clear 0))
+        (when (= do-c 1)
+          (when (and (= cfull 0) (= (aref *am3d-sf-gpu* cslot) 0))
+            (when (= (am3d-upload-color cslot) 0) (return-from present-sw-gpu-clear 0)))
+          (setq cva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-color*) (aref *am3d-sf-at* cslot))))
+        (when (= do-z 1)
+          (when (and (= zfull 0) (= (aref *am3d-zf-gpu* zslot) 0))
+            (when (= (am3d-upload-depth zslot) 0) (return-from present-sw-gpu-clear 0)))
+          (setq zva (+ (aref (amdgpu-bo-va *am*) *am3d-bo-depth*) (aref *am3d-zf-at* zslot))))
         (let ((gx (floor (+ cw 31) 32))
               (fl (logior cmask (if (= do-z 1) 16 0))))
           (declare (type u32 gx fl))
@@ -1931,9 +2080,12 @@
           (dotimes (r refs)
             (host-amdgpu-map-write32 up-m (+ list-base (* 4 r)) (aref *am3d-bin-tris* r)))
           (setq *am3d-up-pos* (+ list-base list-bytes))
-          ;; Dispatch each non-empty tile (flush every 64 tiles so no single CS submission approaches TDR)
-          (let ((batch-tiles 0))
-            (declare (type u32 batch-tiles))
+          ;; Dispatch each non-empty tile (flush every 64 tiles so no single CS submission approaches TDR).
+          ;; Disjoint 64x64 tiles are hazard-free (passplan-disjoint-tiles-parallel-p :rdna): run tiles in
+          ;; parallel across CUs and emit one surgical CS_PARTIAL_FLUSH + ACQUIRE_MEM at batch end.
+          (let ((batch-tiles 0)
+                (par-tiles (passplan-disjoint-tiles-parallel-p :rdna)))
+            (declare (type u32 batch-tiles par-tiles))
             (dotimes (ty nty)
               (dotimes (tx ntx)
                 (let* ((ti (+ (* ty ntx) tx))
@@ -1950,17 +2102,32 @@
                       (when (or (>= batch-tiles 64)
                                 (> (+ (rdna-ib-pos *am3d-ib*) 64 +am3d-ib-reserve+) (ash *am3d-ib-bytes* -2))
                                 (> (+ *am3d-ka-pos* +am3d-ka-stride+) *am3d-ka-bytes*))
+                        (when (and (= par-tiles 1) (> batch-tiles 0))
+                          (rdna-ib-cs-flush *am3d-ib*)
+                          (rdna-ib-acquire-mem *am3d-ib* +am3d-gcr-draw+)
+                          (when (> batch-tiles 1)
+                            (setq *am3d-pp-barriers-elided* (+ *am3d-pp-barriers-elided* (- batch-tiles 1)))))
                         (let ((saved-up *am3d-up-pos*))
                           (declare (type u32 saved-up))
                           (when (= (am3d-flush) 0) (return-from am3d-dispatch-binned 0))
                           (setq *am3d-up-pos* saved-up batch-tiles 0)))
-                      (when (= (am3d-dispatch-2d sh-va vgprs gx th
-                                                 cva zva up-va up-va tex-va
-                                                 hdr-at cb-at x0 y0 tw th cnt
-                                                 (+ list-base (* 4 (aref *am3d-tile-off* ti))))
+                      (when (= (if (= par-tiles 1)
+                                   (am3d-dispatch-2d-nosync sh-va vgprs gx th
+                                                            cva zva up-va up-va tex-va
+                                                            hdr-at cb-at x0 y0 tw th cnt
+                                                            (+ list-base (* 4 (aref *am3d-tile-off* ti))))
+                                   (am3d-dispatch-2d sh-va vgprs gx th
+                                                     cva zva up-va up-va tex-va
+                                                     hdr-at cb-at x0 y0 tw th cnt
+                                                     (+ list-base (* 4 (aref *am3d-tile-off* ti)))))
                                0)
                         (return-from am3d-dispatch-binned 0))
-                      (setq batch-tiles (+ batch-tiles 1))))))))))))
+                      (setq batch-tiles (+ batch-tiles 1)))))))
+            (when (and (= par-tiles 1) (> batch-tiles 0))
+              (rdna-ib-cs-flush *am3d-ib*)
+              (rdna-ib-acquire-mem *am3d-ib* +am3d-gcr-draw+)
+              (when (> batch-tiles 1)
+                (setq *am3d-pp-barriers-elided* (+ *am3d-pp-barriers-elided* (- batch-tiles 1))))))))))
   1)
 
 (defun present-sw-gpu-draw (gfx)
@@ -1988,13 +2155,16 @@
     (unless (= r #xFF)
       (present-sw-gpu-sync)
       (return-from present-sw-gpu-draw (am3d-why r)))
-    ;; Upload CPU surfaces if not yet on GPU
-    (when (and (= has-c 1) (= (aref *am3d-sf-gpu* cslot) 0))
+    ;; Upload CPU surfaces if not yet on GPU (skip upload when a pending full clear overwrites the surface!)
+    (when (and (= has-c 1) (= (aref *am3d-sf-gpu* cslot) 0) (= (aref *am3d-sf-cclear* cslot) 0))
       (when (= (am3d-upload-color cslot) 0)
         (present-sw-gpu-sync) (return-from present-sw-gpu-draw (am3d-why +am3d-r-room+))))
-    (when (and (= zon 1) (= (aref *am3d-zf-gpu* zslot) 0))
+    (when (and (= zon 1) (= (aref *am3d-zf-gpu* zslot) 0) (= (aref *am3d-zf-zclear* zslot) 0))
       (when (= (am3d-upload-depth zslot) 0)
         (present-sw-gpu-sync) (return-from present-sw-gpu-draw (am3d-why +am3d-r-room+))))
+    ;; Flush any deferred full colour/depth clears (fusing matching colour+depth clears into 1 dispatch)
+    (when (= (am3d-flush-pending-clears has-c cslot zon zslot) 0)
+      (present-sw-gpu-sync) (return-from present-sw-gpu-draw (am3d-why +am3d-r-room+)))
     ;; Compute draw union bounding box clamped strictly to active surface dimensions
     (let ((dx0 #x7FFFFFFF) (dy0 #x7FFFFFFF) (dx1 0) (dy1 0)
           (max-w *sw-dwidth*) (max-h #x7FFFFFFF))

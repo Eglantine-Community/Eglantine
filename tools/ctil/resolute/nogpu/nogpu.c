@@ -461,6 +461,11 @@ void CTIL_N(host_vkp_pass_barrier)(void)
 {
 }
 
+void CTIL_N(host_vkp_pass_barrier_domains)(uint32_t domains)
+{
+	(void)domains;
+}
+
 void CTIL_N(host_vkp_bind_programs)(uint32_t vp_offset, uint32_t fp_offset)
 {
 	(void)vp_offset;

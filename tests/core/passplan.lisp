@@ -411,4 +411,37 @@
                  "expected :unsafe-async-overlap, got ~S" v)
       (format t "  caught unsafe async overlap: ~(~A~) - ~A~%" (getf (cdr v) :kind) (getf (cdr v) :detail)))))
 
+;;; =================================================================================================
+;;; 8. Compile-time presenter query macros (zero run-time cost in lowered C99)
+;;; =================================================================================================
+
+(format t "=== 8. compile-time presenter macros ===~%")
+(let ((vk-fold (passplan-fold-clear-p :vk))
+      (vk-defer (passplan-defer-clear-p :vk))
+      (rdna-defer (passplan-defer-clear-p :rdna))
+      (rdna-tiles (passplan-disjoint-tiles-parallel-p :rdna))
+      (adreno-defer (passplan-defer-clear-p :adreno))
+      (vk-col (passplan-barrier-bits :vk (:color)
+                ((:vk-barrier-color . 1) (:vk-barrier-color-tex . 1) (:vk-barrier-all . 7))))
+      (vk-cd (passplan-barrier-bits :vk (:color :depth)
+               ((:vk-barrier-color . 1) (:vk-barrier-depth . 2) (:vk-barrier-all . 7))))
+      (rdna-sh (passplan-barrier-bits :rdna (:shader)
+                 ((:acquire-mem-l0 . 1) (:acquire-mem-gl2 . 2) (:wait-for-idle . 7))))
+      (rdna-cd (passplan-barrier-bits :rdna (:color :depth)
+                 ((:acquire-mem-l0 . 1) (:acquire-mem-gl2 . 2) (:wait-for-idle . 7))))
+      (adreno-cd (passplan-barrier-bits :adreno (:color :depth)
+                   ((:ccu-inv-color . 1) (:ccu-inv-depth . 2) (:uche-inv . 4) (:wait-for-idle . 15)))))
+  (pp-assert (= vk-fold 1) "vk fold-clear should be 1")
+  (pp-assert (= vk-defer 1) "vk defer-clear should be 1")
+  (pp-assert (= rdna-defer 1) "rdna defer-clear should be 1")
+  (pp-assert (= rdna-tiles 1) "rdna disjoint-tiles-parallel should be 1")
+  (pp-assert (= adreno-defer 1) "adreno defer-clear should be 1")
+  (pp-assert (= vk-col 1) "vk color barrier mask should be 1, got ~D" vk-col)
+  (pp-assert (= vk-cd 3) "vk color+depth barrier mask should be 3, got ~D" vk-cd)
+  (pp-assert (= rdna-sh 1) "rdna shader barrier mask should be 1, got ~D" rdna-sh)
+  (pp-assert (= rdna-cd 2) "rdna color+depth barrier mask should be 2, got ~D" rdna-cd)
+  (pp-assert (= adreno-cd 3) "adreno color+depth barrier mask should be 3, got ~D" adreno-cd)
+  (format t "  vk fold=~D defer=~D col=~D col+depth=~D | rdna defer=~D tiles=~D sh=~D cd=~D | adreno defer=~D cd=~D~%"
+          vk-fold vk-defer vk-col vk-cd rdna-defer rdna-tiles rdna-sh rdna-cd adreno-defer adreno-cd))
+
 (format t "ALL PASSPLAN CHECKS PASSED~%")

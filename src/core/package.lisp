@@ -207,4 +207,5 @@
     #:pass-edge #:make-pass-edge #:pass-edge-p
     #:pe-from #:pe-to #:pe-kind #:pe-res #:pe-prod-domain #:pe-cons-domain
     #:gfx->pass-op #:gfx-state->pass-op
-    #:passplan-dag #:passplan-barrier-cover #:passplan-solve #:passplan-verify #:passplan-report))
+    #:passplan-dag #:passplan-barrier-cover #:passplan-solve #:passplan-verify #:passplan-report
+    #:passplan-fold-clear-p #:passplan-defer-clear-p #:passplan-disjoint-tiles-parallel-p #:passplan-barrier-bits))

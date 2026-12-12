@@ -16,7 +16,7 @@
     #:gfx->vk #:vk-dynamic-bit-of #:*vk-trace* #:*vk-reference-model* #:*vk-reference-off* #:make-vk-model #:vkm-arena #:vkm-gfx
     #:vk-emit-viewport #:vk-emit-scissor #:vk-emit-depth #:vk-emit-raster #:vk-emit-stencil-reference
     #:vk-emit-blend-constants #:vk-emit-bind-pipeline #:vk-emit-vertex-buffer #:vk-emit-index-buffer
-    #:vk-emit-begin-rendering #:vk-emit-end-rendering #:vk-emit-clear #:vk-emit-draw #:vk-emit-draw-indexed
+    #:vk-emit-begin-rendering #:vk-emit-begin-rendering-ops #:vk-emit-end-rendering #:vk-emit-clear #:vk-emit-draw #:vk-emit-draw-indexed
     #:vk-emit-graphics-pipeline #:vk-emit-shader-module
     #:host-vk-destroy-pipeline #:host-vk-destroy-shader-module
     ;; formats (format.lisp): guest formats lowered to Vulkan's, derived

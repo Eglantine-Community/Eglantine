@@ -1517,3 +1517,64 @@
   "Declare render-pass & barrier planning host HOST (architecture, engines, pass-cost, barriers)"
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (register-pass-host ',host ',props)))
+
+;;; ---- compile-time presenter query macros (zero run-time cost in lowered C99) -----------------------
+;;;
+;;; Presenters never hardcode TBDR/IMR heuristics or barrier bitmasks: they query the registered
+;;; host model at compile/build time, and every derived strategy is checked by PASSPLAN-VERIFY.
+
+(defmacro passplan-fold-clear-p (host)
+  "1 when HOST's passplan model folds a leading full-target clear into :load-clear (cheaper than
+   :load-ram + clear op), verified by PASSPLAN-VERIFY, else 0"
+  (let* ((ops (list (gfx->pass-op 'clear :id 1 :targets '(:rt))
+                    (gfx->pass-op 'draw  :id 2 :targets '(:rt))
+                    (gfx->pass-op 'flip  :id 3 :src :rt)))
+         (plan (passplan-solve host ops))
+         (v (passplan-verify ops plan)))
+    (unless (eq (car v) :ok)
+      (error "passplan-fold-clear-p ~S: plan failed verify: ~S" host v))
+    (let* ((pc (getf (passplan-host host) :pass-cost))
+           (folded (find 1 (getf plan :folded-clears) :key (lambda (x) (getf x :id)))))
+      (if (and folded (< (getf pc :load-clear) (getf pc :load-ram))) 1 0))))
+
+(defmacro passplan-defer-clear-p (host)
+  "1 when HOST's passplan model both eliminates a dead consecutive clear and folds the surviving
+   clear into :load-clear, verified by PASSPLAN-VERIFY, else 0"
+  (let* ((ops (list (gfx->pass-op 'clear :id 1 :targets '(:rt))
+                    (gfx->pass-op 'clear :id 2 :targets '(:rt))
+                    (gfx->pass-op 'draw  :id 3 :targets '(:rt))
+                    (gfx->pass-op 'flip  :id 4 :src :rt)))
+         (plan (passplan-solve host ops))
+         (v (passplan-verify ops plan)))
+    (unless (eq (car v) :ok)
+      (error "passplan-defer-clear-p ~S: plan failed verify: ~S" host v))
+    (let ((dead (find 1 (getf plan :eliminated-ops) :key (lambda (x) (getf x :id))))
+          (folded (find 2 (getf plan :folded-clears) :key (lambda (x) (getf x :id)))))
+      (if (and dead folded) 1 0))))
+
+(defmacro passplan-disjoint-tiles-parallel-p (host)
+  "1 when PASSPLAN-DAG proves zero hazard edges between disjoint tile/range writes on HOST
+   (so intra-draw tile dispatches need no per-tile flush/acquire barrier)"
+  (passplan-host host)
+  (let* ((ops (list (gfx->pass-op 'draw :id 1 :targets '((:rt :offset 0 :size 256)))
+                    (gfx->pass-op 'draw :id 2 :targets '((:rt :offset 256 :size 256)))))
+         (edges (passplan-dag ops)))
+    (if (null edges) 1 0)))
+
+(defmacro passplan-barrier-bits (host domains mapping)
+  "Resolve the minimum-cost barrier primitives on HOST covering DOMAINS via PASSPLAN-BARRIER-COVER
+   and combine their hardware flag expressions from MAPPING ((primitive . expr) ...) at compile time"
+  (let* ((doms (if (and (consp domains) (eq (car domains) 'quote)) (cadr domains) domains))
+         (map-alist (if (and (consp mapping) (eq (car mapping) 'quote)) (cadr mapping) mapping))
+         (mask (passplan-domains-mask doms))
+         (cov (passplan-barrier-cover host mask))
+         (exprs nil))
+    (dolist (p (getf cov :primitives))
+      (let ((e (assoc p map-alist)))
+        (unless e
+          (error "passplan-barrier-bits ~S: chosen primitive ~S missing from mapping ~S" host p map-alist))
+        (push (cdr e) exprs)))
+    (setq exprs (nreverse exprs))
+    (cond ((null exprs) 0)
+          ((null (cdr exprs)) (car exprs))
+          (t `(logior ,@exprs)))))
