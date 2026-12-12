@@ -3168,6 +3168,9 @@ their volume and section in the files.
 
 ### DEC VAX (src/isa/vax: the VAX-11/780, MicroVAX II, VAX 8600, NVAX)
 
+- **[BINUTILS]** (above) also gives `include/elf/common.h`: the note type
+  NT_GNU_BUILD_ID (3, owner "GNU"), which ctil's self-digest clears
+  (tools/btil/src/digest.c).
 - **[BINUTILS]** (above) also gives `include/opcode/vax.h`, the VAX
   opcode table `votstrs[]` (GPL-3.0-or-later): every opcode in
   src/isa/vax/gen/opcodes.lisp (tools/isagen/vax.lisp, which includes the table as
@@ -3724,7 +3727,9 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   raw sector (sync, header, the Mode 2 subheader before 2048 bytes of user
   data) of a PS1 disc's data track (src/sys/ps1/disc.lisp).
 - **[ELF]** *System V Application Binary Interface*, ELF generic ABI (gABI).
-  Headers, program headers, TLS (src/lib/elf.lisp). *Edition not pinned.*
+  Headers, program headers, TLS (src/lib/elf.lisp). The program headers and
+  the note format, where ctil's self-digest clears the GNU build-id
+  (tools/btil/src/digest.c). *Edition not pinned.*
 - **[RFC1950]** P. Deutsch, J-L. Gailly. *ZLIB Compressed Data Format
   Specification version 3.3*. RFC 1950, 1996.
 - **[RFC1951]** P. Deutsch. *DEFLATE Compressed Data Format Specification

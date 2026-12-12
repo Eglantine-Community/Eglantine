@@ -229,10 +229,64 @@ static uint32_t rd32(const unsigned char *p)
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+/* an ELF word of W bytes (2, 4 or 8) at P, in the file's byte order (BE: big-endian) */
+static uint64_t elf_rd(const unsigned char *p, int w, int be)
+{
+	uint64_t v = 0;
+	int i;
+	for (i = 0; i < w; i++)
+		v |= (uint64_t)p[be ? w - 1 - i : i] << (8 * i);
+	return v;
+}
+
+/* Clear the GNU build-id of the ELF binary P (N bytes): the linker's hash of the whole file, so it
+ * differs with the bytes of ctil_lisp_paths ([ELF]: the program headers and the notes; [BINUTILS],
+ * include/elf/common.h: NT_GNU_BUILD_ID is note type 3 of the owner "GNU"). Anything that is not a well-formed ELF file
+ * is left as it is. */
+static void elf_clear_build_id(unsigned char *p, size_t n)
+{
+	int w, be;
+	uint64_t phoff, phent, phnum, k;
+	if (n < 0x34 || memcmp(p, "\177ELF", 4) || (p[4] != 1 && p[4] != 2) || (p[5] != 1 && p[5] != 2))
+		return;
+	w = p[4] == 2 ? 8 : 4;
+	be = p[5] == 2;
+	if (w == 8 && n < 0x40)
+		return;
+	phoff = elf_rd(p + (w == 8 ? 0x20 : 0x1c), w, be);
+	phent = elf_rd(p + (w == 8 ? 0x36 : 0x2a), 2, be);
+	phnum = elf_rd(p + (w == 8 ? 0x38 : 0x2c), 2, be);
+	if (phent < (w == 8 ? 0x38u : 0x20u) || phoff > n || phnum > (n - phoff) / phent)
+		return;
+	for (k = 0; k < phnum; k++) {
+		const unsigned char *ph = p + phoff + k * phent;
+		uint64_t off, size, align, at;
+		if (elf_rd(ph, 4, be) != 4) /* PT_NOTE */
+			continue;
+		off = elf_rd(ph + (w == 8 ? 0x08 : 0x04), w, be);
+		size = elf_rd(ph + (w == 8 ? 0x20 : 0x10), w, be);
+		align = elf_rd(ph + (w == 8 ? 0x30 : 0x1c), w, be) == 8 ? 8 : 4;
+		if (off > n || size > n - off)
+			continue;
+		for (at = 0; at + 12 <= size;) {
+			unsigned char *nt = p + off + at;
+			uint64_t namesz = elf_rd(nt, 4, be), descsz = elf_rd(nt + 4, 4, be), type = elf_rd(nt + 8, 4, be);
+			uint64_t name_end = 12 + ((namesz + align - 1) & ~(align - 1));
+			uint64_t desc_end = name_end + ((descsz + align - 1) & ~(align - 1));
+			if (desc_end > size - at)
+				break;
+			if (type == 3 && namesz == 4 && !memcmp(nt + 12, "GNU", 4))
+				memset(nt + name_end, 0, (size_t)descsz);
+			at += desc_end;
+		}
+	}
+}
+
 /* SHA-256 of ctil's own binary, the bytes of ctil_lisp_paths (paths.c) in it as zeros; 0 when ctil
  * cannot read it. A binary that does not hold those bytes once (packed, or another file at the path
  * ctil was started by) counts whole. On PE binaries (Windows), also clear COFF TimeDateStamp, PE
- * CheckSum, and the trailing COFF symbol/string table (whose .rdata CRC varies with ctil_lisp_paths). */
+ * CheckSum, and the trailing COFF symbol/string table (whose .rdata CRC varies with ctil_lisp_paths).
+ * On ELF binaries, also clear the GNU build-id, the linker's hash of the whole file. */
 int ctil_self_digest(unsigned char out[32])
 {
 	static int known; /* 0 not read yet, 1 read, -1 cannot be read */
@@ -260,6 +314,7 @@ int ctil_self_digest(unsigned char out[32])
 				}
 			if (found == 1) {
 				memset(p + at, 0, field);
+				elf_clear_build_id(p, n);
 				if (n >= 0x40 && p[0] == 'M' && p[1] == 'Z') {
 					uint32_t pe = rd32(p + 0x3c);
 					if (pe <= n - 24 && !memcmp(p + pe, "PE\0\0", 4)) {
