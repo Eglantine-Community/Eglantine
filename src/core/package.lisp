@@ -226,4 +226,46 @@
     #:ppd-op-dead #:ppd-op-domain #:ppd-op-xfer-in #:ppd-op-xfer-out #:ppd-op-bmask
     #:ppd-edge-from #:ppd-edge-to #:ppd-edge-bytes #:ppd-edge-kind
     #:pp-rt-set-domain-avail #:pp-rt-xfer-cost #:pp-rt-pick-domain
-    #:pp-rt-dag-reset #:pp-rt-dag-add-op #:pp-rt-solve-dag))
+    #:pp-rt-dag-reset #:pp-rt-dag-add-op #:pp-rt-solve-dag
+    ;; declarative raw GPU state-shadow, context-roll elimination, batching & fast-clear metadata (gpustate.lisp)
+    #:define-gpu-state-profile #:*gpu-state-profiles* #:gpu-state-profile #:gpu-state-profiles
+    #:gpu-state-group-index #:gpu-state-group-slot-base #:gpu-state-group-slot-count #:gpu-state-batch-rules
+    #:gpu-state-diff #:gpu-state-batch-plan #:gpu-state-reorder-draws #:gpu-state-verify-reorder #:gpu-state-report
+    #:define-gpu-meta-profile #:*gpu-meta-profiles* #:gpu-meta-profile #:gpu-meta-profiles
+    #:gpu-meta-tracker #:gpumeta-verify
+    #:define-gpustate-rt-profile #:define-gpumeta-rt-profile
+    #:+gs-max-groups+ #:+gs-max-slots+ #:+gs-max-batch-draws+
+    #:gpustate-profile-rt #:make-gpustate-profile-rt #:gsp-ngroups #:gsp-nslots #:gsp-roll-mask
+    #:gsp-clobber-ib-mask #:gsp-roll-fifo-depth #:gsp-group-slot-base #:gsp-group-slot-count
+    #:gsp-group-stall-cost #:gsp-group-write-cost
+    #:gpustate-shadow #:make-gpustate-shadow #:gss-valid-mask #:gss-dirty-mask #:gss-touched-mask #:gss-roll-pending
+    #:gss-slot-valid #:gss-slot-dirty #:gss-hw-vals #:gss-pending-vals
+    #:gss-writes-emitted #:gss-writes-saved #:gss-rolls-emitted #:gss-rolls-saved
+    #:gss-draws-emitted #:gss-ib-resets #:gss-cost-emitted #:gss-cost-saved
+    #:gpustate-shadow-init #:gpustate-reset-ib #:gpustate-clobber-mask
+    #:gpustate-set-slot #:gpustate-set-group1 #:gpustate-set-group2 #:gpustate-set-group4 #:gpustate-set-group
+    #:gpustate-emit-dirty #:gpustate-rolls-saved #:gpustate-writes-saved
+    #:gpustate-rolls-emitted #:gpustate-writes-emitted
+    #:gpustate-batch #:make-gpustate-batch #:gsb-ndraws #:gsb-state-key #:gsb-read-mask #:gsb-write-mask
+    #:gsb-barrier #:gsb-order #:gsb-scheduled #:gsb-transitions-before #:gsb-transitions-after
+    #:gpustate-batch-reset #:gpustate-batch-add-draw #:gpustate-batch-order
+    #:+gm-max-surfaces+ #:+gm-max-zbc+
+    #:+gm-state-invalid+ #:+gm-state-uncompressed+ #:+gm-state-compressed+ #:+gm-state-fast-cleared+ #:+gm-state-zbc-cleared+
+    #:+gm-use-render-target+ #:+gm-use-texture-sample+ #:+gm-use-compute-read+ #:+gm-use-compute-write+
+    #:+gm-use-cpu-readback+ #:+gm-use-scanout+ #:+gm-use-copy-src+ #:+gm-use-copy-dst+
+    #:+gm-act-none+ #:+gm-act-fast-clear-color-update+ #:+gm-act-partial-resolve+ #:+gm-act-full-resolve+
+    #:+gm-act-decompress+ #:+gm-act-fallback-clear+ #:+gm-act-meta-fast-clear+
+    #:+gm-cc-none+ #:+gm-cc-zero-one-only+ #:+gm-cc-arbitrary+ #:+gm-cc-zbc-table+ #:+gm-cc-tile-clear+
+    #:+gm-flag-depth+ #:+gm-flag-compressible+ #:+gm-flag-sample-comp+ #:+gm-flag-scanout-comp+ #:+gm-flag-linear+
+    #:gpumeta-profile-rt #:make-gpumeta-profile-rt #:gmp-color-cc-mode #:gmp-depth-cc-mode
+    #:gmp-color-zbc-slots #:gmp-depth-zbc-slots #:gmp-color-sample-comp #:gmp-depth-sample-comp
+    #:gmp-color-scanout-comp #:gmp-trans-action #:gmp-trans-next
+    #:gmp-fast-clear-cost #:gmp-full-clear-cost #:gmp-resolve-cost
+    #:gpumeta-table #:make-gpumeta-table #:gmt-state #:gmt-flags
+    #:gmt-clear-r #:gmt-clear-g #:gmt-clear-b #:gmt-clear-a #:gmt-clear-dirty #:gmt-zbc-idx
+    #:gmt-zbc-count #:gmt-zbc-r #:gmt-zbc-g #:gmt-zbc-b #:gmt-zbc-a #:gmt-zbc-depth-count #:gmt-zbc-depth-val
+    #:gmt-fast-clears #:gmt-fallback-clears #:gmt-resolves-partial #:gmt-resolves-full
+    #:gmt-decompresses #:gmt-elided-resolves #:gmt-zbc-hits #:gmt-zbc-misses
+    #:gmt-cost-emitted #:gmt-cost-saved
+    #:gpumeta-table-init #:gpumeta-register #:gpumeta-unregister #:gpumeta-state
+    #:gpumeta-zbc-lookup-or-alloc #:gpumeta-on-clear #:gpumeta-on-use))

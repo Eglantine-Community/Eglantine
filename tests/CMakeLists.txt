@@ -408,6 +408,9 @@ xspe_eval_test(core_passplan ${XSPE_CORE} ${XSPE_VK}
     ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/adreno/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/adreno/cost.lisp
     ${xspe_tests}/core/passplan.lisp)
+# declarative raw GPU state-shadow, context-roll elimination, draw-batch grouping & fast-clear metadata
+# state machine across all six backend profiles (:rdna, :adreno, :i915, :d3dkmt-nvidia, :mali, :rsx)
+xspe_eval_test(core_gpustate ${XSPE_CORE} ${xspe_tests}/core/gpustate.lisp)
 # the contention models and the scheduler of jobs that share resources (src/core/contend.lisp)
 xspe_eval_test(core_contend ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/core/contend.lisp ${xspe_tests}/core/contend.lisp)
 # ... a build of one slot loads none of it (zero cost), and auto on the dynamic build model is CI's (cmake/gpuslots.cmake)
@@ -768,6 +771,8 @@ xspe_lower_test(gsplit ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/core/cputopo.lisp 
 # the zero-allocation Data-Oriented heterogeneous DAG evaluator (src/core/passplan.lisp), lowered to C99
 xspe_lower_test(passplan ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/lower/passplan.lisp)
+# the zero-allocation Data-Oriented raw GPU state-shadow & fast-clear metadata state machine (src/core/gpustate.lisp), lowered to C99
+xspe_lower_test(gpustate ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/gpustate.lisp)
 # keywords as run-time values: compared, stored, specialised on (lower_keyword)
 xspe_lower_test(keyword ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/keyword.lisp)
 # FLET and LABELS lifted to functions of their own (lower_flet)

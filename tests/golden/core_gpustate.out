@@ -1,0 +1,93 @@
+=== 1. Declarative Profiles ===
+profile rdna: arch=imr roll-depth=8 groups=11 slots=58 color=dcc depth=htile
+profile adreno: arch=tbdr roll-depth=4 groups=10 slots=54 color=ubwc depth=lrz
+profile i915: arch=imr roll-depth=1 groups=12 slots=56 color=ccs-e depth=hiz
+profile d3dkmt-nvidia: arch=imr roll-depth=4 groups=10 slots=54 color=zbc depth=zbc-depth
+profile mali: arch=tbdr roll-depth=0 groups=10 slots=50 color=afbc depth=afbc-depth
+profile rsx: arch=imr roll-depth=2 groups=10 slots=52 color=tiled-clear depth=zcull
+=== 2. State Diff, Context Rolls & Coalescing ===
+ok rdna-sh-only-rolls: NIL
+ok rdna-sh-only-emitted: 4
+ok rdna-sh-only-saved: 10
+ok rdna-coalesced-packets: 3
+ok rdna-blend-rolls: T
+ok rdna-blend-stall-cost: 35
+ok i915-const-no-stall: NIL
+ok i915-const-packets-uncoalesced: 4
+ok i915-pipesel-stall: T
+ok i915-pipesel-cost: 80
+=== 3. Batch Shadowing & Hazard-Safe Draw Reordering ===
+ok rdna-verify-reorder: :OK
+ok rdna-rolls-not-worse: T
+profile rdna: draws=6 naive=(writes 36 rolls 6 cost 390) shadow=(writes 28 rolls 6 cost 328) reordered=(writes 24 rolls 4 cost 242)
+ok adreno-verify-reorder: :OK
+ok adreno-rolls-not-worse: T
+profile adreno: draws=6 naive=(writes 36 rolls 6 cost 276) shadow=(writes 28 rolls 6 cost 234) reordered=(writes 24 rolls 4 cost 174)
+ok i915-verify-reorder: :OK
+ok i915-rolls-not-worse: T
+profile i915: draws=6 naive=(writes 36 rolls 6 cost 336) shadow=(writes 28 rolls 6 cost 280) reordered=(writes 24 rolls 4 cost 208)
+ok d3dkmt-nvidia-verify-reorder: :OK
+ok d3dkmt-nvidia-rolls-not-worse: T
+profile d3dkmt-nvidia: draws=6 naive=(writes 36 rolls 6 cost 276) shadow=(writes 28 rolls 6 cost 228) reordered=(writes 24 rolls 4 cost 168)
+ok mali-verify-reorder: :OK
+ok mali-rolls-not-worse: T
+profile mali: draws=6 naive=(writes 36 rolls 6 cost 324) shadow=(writes 28 rolls 3 cost 182) reordered=(writes 24 rolls 3 cost 174)
+ok rsx-verify-reorder: :OK
+ok rsx-rolls-not-worse: T
+profile rsx: draws=6 naive=(writes 36 rolls 6 cost 348) shadow=(writes 28 rolls 6 cost 264) reordered=(writes 24 rolls 4 cost 208)
+ok hazard-swap-rejected: (:FAIL :HAZARD-VIOLATED)
+=== 4. Fast-Clear & Compression Metadata State Machines ===
+ok rdna-dcc-arb-clear: 6
+ok rdna-dcc-sample1-color-upd: 1
+ok rdna-dcc-sample2-elided: 0
+ok rdna-dcc-scanout-mod-partial: 2
+ok rdna-dcc-scanout2-elided: 0
+ok rdna-dcc-cpu-decompress: 4
+ok rdna-dcc-cpu2-none: 0
+ok rdna-nosamp-clear: 6
+ok rdna-nosamp-sample-decomp: 4
+ok rdna-htile-1.0-fast: 6
+ok rdna-htile-0.5-fallback: 5
+ok rdna-htile-after-fallback-state: 2
+ok i915-ccs-clear: 6
+ok i915-ccs-sample1-partial: 2
+ok i915-ccs-sample1-state: 2
+ok i915-ccs-sample2-elided: 0
+ok i915-ccs-cpu-full-resolve: 3
+ok i915-ccs-cpu-state: 1
+ok i915-hiz-clear: 6
+ok i915-hiz-sample-full: 3
+ok nv-zbc-16-allocs: 1
+ok nv-zbc-repeat-hit: 6
+ok nv-zbc-hits-count: 1
+ok nv-zbc-sample-direct: 0
+ok nv-zbc-17th-fallback: 5
+ok nv-zbc-misses-count: 1
+ok nv-zbc-copy-src-decomp: 4
+ok adreno-ubwc-clear: 6
+ok adreno-ubwc-sample-direct: 0
+ok adreno-ubwc-scanout-direct: 0
+ok adreno-ubwc-partial-clear: 5
+ok adreno-ubwc-after-partial: 2
+ok adreno-ubwc-cpu-decomp: 4
+ok mali-afbc-clear: 6
+ok mali-afbc-sample-direct: 0
+ok mali-afbc-cpu-decomp: 4
+ok rsx-zcull-clear: 6
+ok rsx-zcull-rt-none: 0
+ok rsx-zcull-clear2: 6
+ok rsx-zcull-sample-resolve: 3
+=== 5. Bounded Exhaustive Metadata Soundness Verifier ===
+ok verify-rdna: :OK
+verified rdna: states=25 transitions=275
+ok verify-adreno: :OK
+verified adreno: states=21 transitions=231
+ok verify-i915: :OK
+verified i915: states=21 transitions=231
+ok verify-d3dkmt-nvidia: :OK
+verified d3dkmt-nvidia: states=21 transitions=231
+ok verify-mali: :OK
+verified mali: states=21 transitions=231
+ok verify-rsx: :OK
+verified rsx: states=21 transitions=231
+[exit 0]
