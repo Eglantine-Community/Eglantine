@@ -652,3 +652,93 @@
           ((:gpu :read :host-cached) 80000) ((:gpu :read :host-wc) 40000) ((:gpu :read :device-mapped) 10000)
           ((:call :ffi) 5000000)))
 (bufplan-copy-table :wip 'gs-queue-up)
+
+;;;; ---- Readbacks and present on Vulkan (PR 7) -------------------------------------------------------------------
+;;;; A pull reads the wanted pages back from the device's image into the write-back buffer: today the whole span
+;;;; from the first wanted page to the last, with one region (V6); by runs, a region a run of wanted pages. The
+;;;; picture's hash is taken by the CPU from a slot of the write-back buffer, waited for now or read when the slot
+;;;; retires (V10). Headless, the picture is read back only for a dump (V12). Shown, the copied present mode blits
+;;;; into a show image and copies that to the swapchain; where the present mode allows, one blit (V11).
+
+(defmacro declare-readback (host &key rates (latency 2))
+  `(progn
+     (define-buffer-host ,host
+       :memories ((:device :where :device :cpu :none :gpu :local) (:host-cached :where :host :cpu :cached :gpu :remote))
+       :rates ,(or rates '(((:gpu :copy :host-cached) nil) ((:gpu :region) nil) ((:gpu :submit) nil)
+                           ((:cpu :read :cached) nil) ((:cpu :hash) nil) ((:stall :fence) nil)))
+       :engines ((:cpu-copy) (:gpu-copy) (:gpu-compute))
+       :in-flight 2)
+     (define-buffer ,host raster :memory :device :writer :gpu :ring 1)
+     (define-buffer ,host wb :memory :host-cached :writer :gpu :ring 2 :layouts (((:rgba8 :linear))))
+     ;; the wanted pages: their span in one region, or a region a run (one command either way)
+     (define-buffer-copy ,host gs-pull :from raster :to wb :bytes (8192 4194304)
+       :options ((:span :engine :gpu-copy :moves :span
+                        :terms (((:gpu :copy :dst) :bytes 1) ((:gpu :region) :n 1) ((:gpu :submit) :n 1)))
+                 (:runs :engine :gpu-copy :moves :dirty
+                        :terms (((:gpu :copy :dst) :bytes 1) ((:gpu :region) :runs 1) ((:gpu :submit) :n 1))))
+       :today :span)
+     ;; the picture's hash from its slot of the write-back buffer
+     (define-buffer-flow ,host gs-hash :from wb :bytes 1146880
+       :consumers ((:hash :latency-ok ,latency
+                          :options ((:now :via :in-place :layouts ((:rgba8 :linear))
+                                          :terms (((:cpu :read :cached) :bytes 1) ((:cpu :hash) :bytes 1)
+                                                  ((:stall :fence) :n 1)))
+                                    (:at-retire :via :in-place :defer t :layouts ((:rgba8 :linear))
+                                                :terms (((:cpu :read :cached) :bytes 1) ((:cpu :hash) :bytes 1))))))
+       :today ((:now ((:cpu :read :cached) :bytes 1) ((:cpu :hash) :bytes 1) ((:stall :fence) :n 1))))))
+;; the shown picture: copied (blit and copy) or one blit where the present mode lets the blit target the
+;; swapchain; headless, the picture read back only for a dump
+(define-buffer-host :vk-show
+  :memories ((:device :where :device :cpu :none :gpu :local) (:host-cached :where :host :cpu :cached :gpu :remote))
+  :rates (((:gpu :blit) nil) ((:gpu :copy :host-cached) nil) ((:stall :fence) nil))
+  :classes (:present-direct :frame-dump)
+  :engines ((:gpu-copy))
+  :in-flight 2)
+(define-buffer :vk-show show :memory :device :writer :gpu :ring 2 :layouts (((:rgba8 :optimal))))
+(define-buffer-flow :vk-show gs-show :from show :bytes 1146880
+  :consumers ((:screen
+               :options ((:copied :via :copy :layouts ((:rgba8 :optimal)) :terms (((:gpu :blit) :bytes 2)))
+                         (:direct :via :copy :layouts ((:rgba8 :optimal)) :when :present-direct
+                                  :terms (((:gpu :blit) :bytes 1))))))
+  :today ((:copied ((:gpu :blit) :bytes 2))))
+(define-buffer-flow :vk-show gs-dump :from show :bytes 1146880
+  :consumers ((:dump :when :frame-dump
+               :options ((:readback :via :copy :layouts ((:rgba8 :optimal))
+                                    :terms (((:gpu :copy :host-cached) :bytes 1) ((:stall :fence) :n 1))))))
+  :today ((:readback ((:gpu :copy :host-cached) :bytes 1) ((:stall :fence) :n 1))))
+;; nothing measured: the span stays (a region a run against the clean bytes: a rate decides); the hash read at
+;; the slot's retire (the wait's stall dropped, by dominance)
+(declare-readback :vk-back)
+(bufplan-runs-table :vk-back 'gs-pull)
+(bufplan-table :vk-back 'gs-hash)
+;; a reader that must see this frame (the reference's check): no deferral
+(declare-readback :vk-back :latency 0)
+(bufplan-table :vk-back 'gs-hash)
+;; one blit where the present mode allows; the dump's readback elided where no dump is asked
+(bufplan-table :vk-show 'gs-show)
+(bufplan-table :vk-show 'gs-dump)
+;; measured (the test's numbers): the run compares the lines at its volumes
+(declare-readback :vk-back
+  :rates (((:gpu :copy :host-cached) 50000) ((:gpu :region) 2000000000) ((:gpu :submit) 20000000000)
+          ((:cpu :read :cached) 100000) ((:cpu :hash) 300000) ((:stall :fence) 500000000000)))
+(bufplan-runs-table :vk-back 'gs-pull)
+(defun pull-way (span dirty runs) (bufplan-runs-case (:vk-back gs-pull span dirty runs) (:span "span") (:runs "runs")))
+;; one run: the same bytes, one region: the span; 2 MiB apart, 16 KiB wanted in two runs: by runs; 256 runs of
+;; one page across 2 MiB: their regions cost more than the clean bytes: the span
+(dolist (v '((65536 65536 1) (2097152 16384 2) (2097152 2097152 256) (4194304 2097152 256)))
+  (format t "pull span ~D, dirty ~D in ~D runs: ~A~%" (first v) (second v) (third v) (apply #'pull-way v)))
+;; a region a run that costs nothing beyond the bytes (one command either way): by runs at every volume, no rate
+(define-buffer-host :vk-free
+  :memories ((:device :where :device :cpu :none :gpu :local) (:host-cached :where :host :cpu :cached :gpu :remote))
+  :rates (((:gpu :copy :host-cached) nil) ((:gpu :submit) nil))
+  :engines ((:gpu-copy))
+  :in-flight 2)
+(define-buffer :vk-free raster :memory :device :writer :gpu :ring 1)
+(define-buffer :vk-free wb :memory :host-cached :writer :gpu :ring 2)
+(define-buffer-copy :vk-free gs-pull :from raster :to wb :bytes (8192 4194304)
+  :options ((:span :engine :gpu-copy :moves :span :terms (((:gpu :copy :dst) :bytes 1) ((:gpu :submit) :n 1)))
+            (:runs :engine :gpu-copy :moves :dirty :terms (((:gpu :copy :dst) :bytes 1) ((:gpu :submit) :n 1))))
+  :today :span)
+(bufplan-runs-table :vk-free 'gs-pull)
+(format t "vk-free pull: ~S~%"
+        (car (last (macroexpand-1 '(bufplan-runs-case (:vk-free gs-pull s d r) (:span "span") (:runs "runs"))))))

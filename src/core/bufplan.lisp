@@ -49,12 +49,14 @@
 ;;;;
 ;;;; (define-buffer-flow HOST FLOW :from BUFFER :bytes N
 ;;;;   :consumers ((CONSUMER :when FACT              ; active only in the classes where FACT holds (omit: always)
+;;;;                 :latency-ok FRAMES              ; how many frames late it may see the bytes (a deferred hash: 2)
 ;;;;                 :options ((OPTION :via :in-place|:copy|:import
 ;;;;                                   :layouts (LAYOUT ...)          ; taken as they are
 ;;;;                                   :convert ((LAYOUT TERM ...) ...) ; taken through a conversion, priced
 ;;;;                                   :terms (TERM ...)              ; what the option costs
 ;;;;                                   :reads-source t                ; the CPU reads the source in place (fusable)
 ;;;;                                   :hold FRAMES                   ; how long it keeps the source's slot
+;;;;                                   :defer t                       ; read when the slot retires, not waited for
 ;;;;                                   :when FACT :available nil)      ; nil: its mechanism is not written yet
 ;;;;                           ...))
 ;;;;                ...)
@@ -65,7 +67,8 @@
 ;;;;   :when FACT                                   ; read only in the classes where FACT holds (omit: always)
 ;;;;   :options ((OPTION :engine ENGINE :terms (TERM ...) :when FACT :available nil
 ;;;;                     :import :src|:dst|(:src :dst)    ; that end reached through its memory's import
-;;;;                     :write-in-place t) ...)          ; the source's writer writes the destination instead
+;;;;                     :write-in-place t                ; the source's writer writes the destination instead
+;;;;                     :moves :span|:dirty) ...)        ; by runs (BUFPLAN-RUNS-CASE): the bytes it moves
 ;;;;   :today OPTION)                               ; the option the code takes now
 ;;;;   In a copy's TERM, :src and :dst in a key stand for the source's and destination's memory (an imported end:
 ;;;;   the import's): ((:cpu :write :dst) :bytes 1) is a rate a byte of the CPU's stores into that memory.
@@ -146,6 +149,19 @@
 ;;;; take): a buffer is placed there only within it, its :size declared. Reads by every invocation of a batch
 ;;;; are an :access term whose factor is the invocations: the placement weighs them like any other.
 ;;;;
+;;;; ---- Deferred reads, and dirty runs or their span -------------------------------------------------------------
+;;;;
+;;;; A flow's option of :defer t reads the slot when its fence retires instead of waiting on it: legal when the
+;;;; consumer's :latency-ok is at least the source's ring depth (the frames a slot may take to retire). It drops
+;;;; the stall of today's wait (a term the backend prices) and carries :read-at-retire (the fence kept per slot).
+;;;;
+;;;; A copy of dirty granules (a readback of the pages wanted) may move their span, first to last (one launch,
+;;;; the clean bytes between too), or each run (a launch a run, only the dirty bytes). An option declares which
+;;;; (:moves) and prices a run with a TERM of unit :runs. The solver takes an option no more than every other at
+;;;; every volume (dirty <= span, runs >= 1) by dominance, with no rate; with every rate measured, the lines are
+;;;; compared at run time on the run's span, dirty bytes and runs (BUFPLAN-RUNS-CASE); else today's stays and the
+;;;; plan names the rates.
+;;;;
 ;;;; ---- Rings of submissions ------------------------------------------------------------------------------------
 ;;;;
 ;;;; A buffer of :lifetime :submit is taken by each submission. Today's way (:slots) gives it :ring slices of a
@@ -174,6 +190,8 @@
 ;;;;   carries OBLIGATION, else nil: where the CPU writes the source, it waits on the range's fence under it.
 ;;;; (bufplan-imported (HOST BUFFER))     t when a copy's plan in the run's class may reach BUFFER through its
 ;;;;   memory's import: the backend imports it at open.
+;;;; (bufplan-runs-case (HOST COPY SPAN DIRTY RUNS) (OPTION form ...) ...)   the option for a run of SPAN bytes
+;;;;   first to last, DIRTY bytes in RUNS runs: one clause, or a comparison of the measured lines at run time.
 ;;;; (bufplan-ring-case (HOST BUFFER) (:slots form ...) (:bytes form ...))   the way of ring buffer BUFFER;
 ;;;;   (bufplan-ring-size (HOST BUFFER)) its bytes and (bufplan-ring-fences (HOST BUFFER)) its submit table.
 ;;;; (bufplan-set-class HOST FACT VALUE)   at open: the run's fact (VALUE 0 or 1)
@@ -264,7 +282,7 @@
     (let ((out nil))
       (dolist (tm terms (nreverse out))
         (destructuring-bind (key unit factor) tm
-          (let ((n (* factor (ecase unit (:bytes bytes) (:words (floor bytes 4)) (:n 1))))
+          (let ((n (* factor (ecase unit (:bytes bytes) (:words (floor bytes 4)) ((:n :runs) 1))))
                 (cell (assoc key out :test #'equal)))
             (if cell (setf (cdr cell) (+ (cdr cell) n)) (push (cons key n) out)))))))
 
@@ -307,12 +325,16 @@
 
   (defun bufplan-option-for (host flow consumer option layout facts)
     "-> (strategy counts) for OPTION of CONSUMER when the producer writes LAYOUT, or (nil why)"
-    (declare (ignore consumer))
     (let* ((p (cdr option)) (bytes (getf flow :bytes))
            (src (bufplan-buffer host (getf flow :from)))
-           (mem (bufplan-memory host (bufplan-buffer-memory host src facts))))
+           (mem (bufplan-memory host (bufplan-buffer-memory host src facts)))
+           (late (getf (cdr (assoc consumer (getf flow :consumers))) :latency-ok 0))
+           (ring (or (getf src :ring) 1)))
       (cond ((null (getf p :available t))
              (list nil "its mechanism is not written yet"))
+            ;; deferred: read when the slot retires, up to the ring's depth of frames after it was written
+            ((and (getf p :defer) (< late ring))
+             (list nil (format nil "may see it ~D frames late, the slot retires up to ~D later" late ring)))
             ((not (bufplan-holds (getf p :when) facts))
              (list nil (format nil "needs ~(~A~)" (getf p :when))))
             ((and (getf p :reads-source) (eq (getf mem :cpu) :wc))
@@ -425,7 +447,14 @@
       ;; a consumer reads the slot, so the ring waits for it before the slot is written again; a GPU writer's
       ;; bytes are read after its fence
       (append (and (eq (getf src :writer) :gpu) (list :fence-before-read))
-              (list :release-before-reuse))))
+              (list :release-before-reuse)
+              ;; a deferred read: the fence is tracked per slot and read at its retire, never waited on
+              (and (some (lambda (ch)
+                           (let* ((c (assoc (first ch) (getf flow :consumers)))
+                                  (o (assoc (second ch) (getf (cdr c) :options))))
+                             (getf (cdr o) :defer)))
+                         (getf plan :choices))
+                   (list :read-at-retire)))))
 
   ;; ---- the check -------------------------------------------------------------------------------------------
 
@@ -1154,6 +1183,91 @@
                               (car (getf bare :overwrite)) (cdr (getf bare :overwrite)))
                       "no write over a submission in flight"))))))
 
+  ;; ---- a copy of dirty runs or of their span ---------------------------------------------------------------
+
+  (defun bufplan-runs-line (host copy option facts)
+    "OPTION's price as a line in the run's volumes: ((var key weight) ...) over :span (the bytes from the first
+     dirty granule to the last), :dirty (the dirty granules' bytes), :runs (the dirty runs) and :one. KEY is
+     :known with WEIGHT its femtoseconds a unit when the term's rate is measured, else the term's key with WEIGHT
+     its count a unit. A :bytes or :words term moves the option's :moves (:span or :dirty)"
+    (let ((moves (or (getf (cdr option) :moves) :span)) (out nil))
+      (dolist (tm (bufplan-copy-terms host copy option facts) (reverse out))
+        (destructuring-bind (key unit factor) tm
+          (let* ((var (ecase unit ((:bytes :words) moves) (:runs :runs) (:n :one)))
+                 (w (if (eq unit :words) (/ factor 4) factor))
+                 (r (bufplan-rate host key)))
+            (push (if r (list var :known (* r w)) (list var key w)) out))))))
+
+  (defun bufplan-runs-weight (line key var)
+    (let ((x 0)) (dolist (c line x) (when (and (eq (first c) var) (equal (second c) key)) (setq x (+ x (third c)))))))
+
+  (defun bufplan-runs-le (a b)
+    "line A is no more than line B at every volume (0 <= dirty <= span, runs >= 1), key by key: on each, A's
+     span weight no more than B's, its span and dirty together no more than B's, its runs weight no more than
+     B's, and its runs and launch together no more than B's"
+    (every (lambda (k)
+             (flet ((w (l v) (bufplan-runs-weight l k v)))
+               (and (<= (w a :span) (w b :span))
+                    (<= (+ (w a :span) (w a :dirty)) (+ (w b :span) (w b :dirty)))
+                    (<= (w a :runs) (w b :runs))
+                    (<= (+ (w a :runs) (w a :one)) (+ (w b :runs) (w b :one))))))
+           (remove-duplicates (mapcar #'second (append a b)) :test #'equal)))
+
+  (defun bufplan-runs-solve (host name class)
+    "copy NAME's plan by runs in CLASS: (:pick option) when one legal option is no more than every other at
+     every volume (by dominance, BUFPLAN-RUNS-LE: no rate needed), else (:compare ((option . line) ...)) when
+     every rate is known: the run takes the cheapest at its volumes; else today's (:pick today :note why).
+     (:elided t) when its :when does not hold"
+    (let* ((facts (bufplan-class-facts host class)) (copy (bufplan-copy host name)) (today (getf copy :today))
+           (legal nil) (why nil))
+      (unless (bufplan-holds (getf copy :when) facts)
+        (return-from bufplan-runs-solve (list :elided t)))
+      (dolist (o (getf copy :options))
+        (let ((r (bufplan-copy-range host copy o facts)))
+          (if (first r) (push o legal) (push (format nil "~(~A~): ~A" (car o) (second r)) why))))
+      (setq legal (reverse legal) why (reverse why))
+      (setq legal (append (remove-if-not (lambda (o) (eq (car o) today)) legal)
+                          (remove-if (lambda (o) (eq (car o) today)) legal)))
+      (let* ((lines (mapcar (lambda (o) (cons (car o) (bufplan-runs-line host copy o facts))) legal))
+             (unknown (remove-duplicates (remove :known (mapcan (lambda (l) (mapcar #'second (cdr l))) lines))
+                                         :test #'equal))
+             (pick (car (find-if (lambda (a) (every (lambda (b) (or (eq a b) (bufplan-runs-le (cdr a) (cdr b)))) lines))
+                                 lines))))
+        (cond ((null legal) (list :pick nil :note "no legal option" :rejected why))
+              (pick (list :pick pick :lines lines :rejected why))
+              ((null unknown) (list :compare lines :rejected why))
+              (t (list :pick today :lines lines :rejected why
+                       :note (format nil "an unmeasured rate decides:~{ ~A~}"
+                                     (mapcar (lambda (k) (format nil "~(~{~A~^-~}~)" k)) unknown))))))))
+
+  (defun bufplan-runs-string (line)
+    (format nil "~{~A~^ + ~}"
+            (mapcar (lambda (c)
+                      (format nil "~A ~A"
+                              (cond ((eq (second c) :known) (format nil "~D fs" (round (third c))))
+                                    ((= (third c) 1) (format nil "~(~{~A~^-~}~)" (second c)))
+                                    (t (format nil "~A x ~(~{~A~^-~}~)" (third c) (second c))))
+                              (ecase (first c)
+                                (:span "a byte of the span") (:dirty "a dirty byte") (:runs "a run") (:one "once"))))
+                    line)))
+
+  (defun bufplan-runs-table (host name)
+    "print copy NAME's plan by runs in every class: each option's line, the pick or the run-time comparison"
+    (let* ((h (bufplan-host host)) (copy (bufplan-copy host name)))
+      (format t "~(~A~) ~(~A~): dirty runs from ~(~A~) to ~(~A~), today ~(~A~)~%" host name (getf copy :from)
+              (getf copy :to) (getf copy :today))
+      (dotimes (class (ash 1 (length (getf h :classes))))
+        (let ((plan (bufplan-runs-solve host name class)) (facts (bufplan-class-facts host class)))
+          (format t "  class~{ ~(~A~)~}~A:~%" facts (if facts "" " (none)"))
+          (cond ((getf plan :elided) (format t "    elided: nothing reads it~%"))
+                (t
+                 (dolist (l (or (getf plan :lines) (getf plan :compare)))
+                   (format t "    ~(~A~): ~A~%" (car l) (bufplan-runs-string (cdr l))))
+                 (cond ((getf plan :compare) (format t "    plan: the cheapest at the run's span, dirty bytes and runs~%"))
+                       ((getf plan :note) (format t "    plan: today's ~(~A~) stays: ~A~%" (getf plan :pick) (getf plan :note)))
+                       (t (format t "    plan: ~(~A~)~%" (getf plan :pick))))))
+          (dolist (w (getf plan :rejected)) (format t "    not taken: ~A~%" w))))))
+
   ;; ---- what the backend's code reads -----------------------------------------------------------------------
 
   (defun bufplan-class-switch (h keys body)
@@ -1427,6 +1541,38 @@
 (defmacro bufplan-ring-fences ((host buffer))
   "the submit table the plan's byte ring of BUFFER needs: the fences of its submissions in flight (a constant)"
   (getf (bufplan-ring-solve host buffer) :table))
+
+(defmacro bufplan-runs-case ((host copy span dirty runs) &body clauses)
+  "the clause of the option copy COPY's plan takes for a run of SPAN bytes from its first dirty granule to its
+   last, DIRTY bytes of dirty granules in RUNS runs: one clause when one option is no more at every volume, else
+   the cheapest by the measured lines, compared at run time (the file's header)"
+  (let* ((h (bufplan-host host)) (n (ash 1 (length (getf h :classes))))
+         (vs (list (gensym "SPAN") (gensym "DIRTY") (gensym "RUNS"))))
+    (labels ((clause (k)
+               (let ((cl (assoc k clauses)))
+                 (unless cl (error "bufplan-runs-case ~S ~S: the plan chose ~S, which has no clause" host copy k))
+                 `(progn ,@(cdr cl))))
+             (price (line)
+               `(+ ,@(mapcar (lambda (c)
+                               (let ((v (case (first c) (:span (first vs)) (:dirty (second vs)) (:runs (third vs)))))
+                                 (if v `(* ,(round (third c)) ,v) (round (third c)))))
+                             line)
+                   0))
+             (body (plan)
+               (cond ((getf plan :elided) (clause :elide))
+                     ((getf plan :compare)
+                      (let ((lines (getf plan :compare)))
+                        `(cond ,@(mapcar (lambda (l)
+                                           `((and ,@(mapcar (lambda (o) `(<= ,(price (cdr l)) ,(price (cdr o))))
+                                                            (remove l (member l lines))))
+                                             ,(clause (car l))))
+                                         (butlast lines))
+                               (t ,(clause (car (car (last lines))))))))
+                     (t (clause (getf plan :pick))))))
+      `(let ((,(first vs) ,span) (,(second vs) ,dirty) (,(third vs) ,runs))
+         (declare (ignorable ,@vs))
+         ,(bufplan-class-switch h (loop for c below n collect (body (bufplan-runs-solve host copy c)))
+                                (lambda (form) form))))))
 
 (defmacro bufplan-set-class (host fact value)
   "the run's FACT of HOST (VALUE 0 or 1), at open"

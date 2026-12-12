@@ -403,4 +403,78 @@ wip gs-queue-up: 8..2097152 bytes from gv-buf to upload, today span
   class vram-visible:
     8..2097152 bytes: span (cpu-copy), 6280000 fs at 8, 335549320000 fs at 2097152
     not taken: in-place: the CPU writes the source out of order, the destination is write-combined
+vk-back gs-pull: dirty runs from raster to wb, today span
+  class (none):
+    span: gpu-copy-host-cached a byte of the span + gpu-region once + gpu-submit once
+    runs: gpu-copy-host-cached a dirty byte + gpu-region a run + gpu-submit once
+    plan: today's span stays: an unmeasured rate decides: gpu-copy-host-cached gpu-region gpu-submit
+vk-back gs-hash: 1146880 bytes from wb
+  class (none):
+    producer writes rgba8/linear
+    hash: native (at-retire)
+    price 1146880 cpu-read-cached + 1146880 cpu-hash, today 1146880 cpu-read-cached + 1146880 cpu-hash + 1 stall-fence
+    obligations: fence-before-read release-before-reuse read-at-retire; check ok (44 states)
+    not taken: hash now: dearer
+vk-back gs-hash: 1146880 bytes from wb
+  class (none):
+    producer writes rgba8/linear
+    hash: native (now)
+    price 1146880 cpu-read-cached + 1146880 cpu-hash + 1 stall-fence, today 1146880 cpu-read-cached + 1146880 cpu-hash + 1 stall-fence
+    obligations: fence-before-read release-before-reuse; check ok (44 states)
+    not taken: hash at-retire for rgba8/linear: may see it 0 frames late, the slot retires up to 2 later
+vk-show gs-show: 1146880 bytes from show
+  class (none):
+    producer writes rgba8/optimal
+    screen: copy (copied)
+    price 2293760 gpu-blit, today 2293760 gpu-blit
+    obligations: fence-before-read release-before-reuse; check ok (44 states)
+    not taken: screen direct for rgba8/optimal: needs present-direct
+  class present-direct:
+    producer writes rgba8/optimal
+    screen: copy (direct)
+    price 1146880 gpu-blit, today 2293760 gpu-blit
+    obligations: fence-before-read release-before-reuse; check ok (44 states)
+    not taken: screen copied: dearer
+  class frame-dump:
+    producer writes rgba8/optimal
+    screen: copy (copied)
+    price 2293760 gpu-blit, today 2293760 gpu-blit
+    obligations: fence-before-read release-before-reuse; check ok (44 states)
+    not taken: screen direct for rgba8/optimal: needs present-direct
+  class present-direct frame-dump:
+    producer writes rgba8/optimal
+    screen: copy (direct)
+    price 1146880 gpu-blit, today 2293760 gpu-blit
+    obligations: fence-before-read release-before-reuse; check ok (44 states)
+    not taken: screen copied: dearer
+vk-show gs-dump: 1146880 bytes from show
+  class (none):
+    elided: no consumer reads it (today 1146880 gpu-copy-host-cached + 1 stall-fence)
+  class present-direct:
+    elided: no consumer reads it (today 1146880 gpu-copy-host-cached + 1 stall-fence)
+  class frame-dump:
+    producer writes rgba8/optimal
+    dump: copy (readback)
+    price 1146880 gpu-copy-host-cached + 1 stall-fence, today 1146880 gpu-copy-host-cached + 1 stall-fence
+    obligations: fence-before-read release-before-reuse; check ok (44 states)
+  class present-direct frame-dump:
+    producer writes rgba8/optimal
+    dump: copy (readback)
+    price 1146880 gpu-copy-host-cached + 1 stall-fence, today 1146880 gpu-copy-host-cached + 1 stall-fence
+    obligations: fence-before-read release-before-reuse; check ok (44 states)
+vk-back gs-pull: dirty runs from raster to wb, today span
+  class (none):
+    span: 50000 fs a byte of the span + 2000000000 fs once + 20000000000 fs once
+    runs: 50000 fs a dirty byte + 2000000000 fs a run + 20000000000 fs once
+    plan: the cheapest at the run's span, dirty bytes and runs
+pull span 65536, dirty 65536 in 1 runs: span
+pull span 2097152, dirty 16384 in 2 runs: runs
+pull span 2097152, dirty 2097152 in 256 runs: span
+pull span 4194304, dirty 2097152 in 256 runs: span
+vk-free gs-pull: dirty runs from raster to wb, today span
+  class (none):
+    span: gpu-copy-host-cached a byte of the span + gpu-submit once
+    runs: gpu-copy-host-cached a dirty byte + gpu-submit once
+    plan: runs
+vk-free pull: (PROGN "runs")
 [exit 0]
