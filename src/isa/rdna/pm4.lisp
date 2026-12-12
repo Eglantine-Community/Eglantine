@@ -85,18 +85,25 @@
 
 (defstruct (rdna-ib (:conc-name rdna-ib-))
   (map 0 :type u32)
+  (base 0 :type u32)
   (pos 0 :type u32))
 
 (defun rdna-ib-reset (ib map)
   (declare (type rdna-ib ib) (type u32 map))
-  (setf (rdna-ib-map ib) map (rdna-ib-pos ib) 0)
+  (setf (rdna-ib-map ib) map (rdna-ib-base ib) 0 (rdna-ib-pos ib) 0)
+  nil)
+
+(defun rdna-ib-reset-at (ib map base-bytes)
+  "reset IB to write into MAP starting at byte offset BASE-BYTES (256-byte aligned for IB byte rings)"
+  (declare (type rdna-ib ib) (type u32 map base-bytes))
+  (setf (rdna-ib-map ib) map (rdna-ib-base ib) base-bytes (rdna-ib-pos ib) 0)
   nil)
 
 (defun rdna-ib-emit (ib word)
   (declare (type rdna-ib ib) (type u32 word))
   (let ((p (rdna-ib-pos ib)))
     (declare (type u32 p))
-    (host-amdgpu-map-write32 (rdna-ib-map ib) (* p 4) word)
+    (host-amdgpu-map-write32 (rdna-ib-map ib) (+ (rdna-ib-base ib) (* p 4)) word)
     (setf (rdna-ib-pos ib) (+ p 1)))
   nil)
 

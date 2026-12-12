@@ -198,6 +198,8 @@
     #:bufplan-case #:bufplan-copy-case #:bufplan-read-case #:bufplan-memory-case #:bufplan-set-class
     #:bufplan-count #:bufplan-sample #:bufplan-counter-report #:bufplan-counters-reset
     #:bufplan-unread-buffers #:bufplan-table #:bufplan-copy-table #:bufplan-reads-table
+    #:bufplan-copy-obliged #:bufplan-imported
+    #:bufplan-ring-case #:bufplan-ring-size #:bufplan-ring-fences #:bufplan-ring-table
     ;; declarative, cost-driven heterogeneous CPU/GPU DAG placement & barrier planner (passplan.lisp)
     #:define-pass-host #:*passplan-hosts* #:passplan-host #:passplan-hosts #:passplan-host-from-slots
     #:pass-access #:make-pass-access #:pass-access-p

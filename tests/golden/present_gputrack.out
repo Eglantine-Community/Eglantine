@@ -149,5 +149,36 @@ ok n3 fifo hash 5
 ok n3 fifo hash 6
 ok n3 hash queue drained
 gputrack: chunks 256 (static 256, dynamic 0), uploads 0, hash-skips 0, downloads 0, submits 6, waits 3, wait-skips 1
+ok br ring-mode==1
+ok br sub-cap==24
+ok br init ib-off
+ok br init ka-off
+ok br init up-off
+ok br init fence
+ok br init ib-off
+ok br init ka-off
+ok br init up-off
+ok br init fence
+ok br init ib-off
+ok br init ka-off
+ok br init up-off
+ok br init fence
+ok br init ib-off
+ok br init ka-off
+ok br init up-off
+ok br init fence
+ok br 4 submits zero waits
+ok br 4 submits in table
+ok br range-max-fence chunk 1 == 2
+ok br wrap ib5 == 0
+ok br wrap waits == 1
+ok br wrap waited fence 1 only
+ok br wrap sub-in-flight == 3
+ok br rewind alloc u5 == 0
+ok br rewind restored head
+ok br f5 == 5
+ok br settle ready == 1
+ok br settled hash tag
+ok br settled sub-in-flight == 0
 ok total failures
 [exit 0]

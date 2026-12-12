@@ -97,6 +97,7 @@
 (defamdgpu-struct drm_amdgpu_gem_create_in
   (bo_size :u64) (alignment :u64) (domains :u64) (domain_flags :u64))
 (defamdgpu-struct drm_amdgpu_gem_create_out (handle :u32) (_pad :u32))
+(defamdgpu-struct drm_amdgpu_gem_userptr (addr :u64) (size :u64) (flags :u32) (handle :u32))
 (defamdgpu-struct drm_amdgpu_gem_mmap_in (handle :u32) (_pad :u32))
 (defamdgpu-struct drm_amdgpu_gem_mmap_out (addr_ptr :u64))
 (defamdgpu-struct drm_amdgpu_ctx_in (op :u32) (flags :u32) (ctx_id :u32) (priority :s32))
@@ -171,7 +172,8 @@
       ("DRM_IOCTL_AMDGPU_CS"         :rw #x64 #x44 "drm_amdgpu_cs_in")
       ("DRM_IOCTL_AMDGPU_INFO"       :w  #x64 #x45 "drm_amdgpu_info")
       ("DRM_IOCTL_AMDGPU_GEM_VA"     :w  #x64 #x48 "drm_amdgpu_gem_va")
-      ("DRM_IOCTL_AMDGPU_WAIT_CS"    :rw #x64 #x49 "drm_amdgpu_wait_cs_in"))
+      ("DRM_IOCTL_AMDGPU_WAIT_CS"    :rw #x64 #x49 "drm_amdgpu_wait_cs_in")
+      ("DRM_IOCTL_AMDGPU_GEM_USERPTR" :rw #x64 #x51 "drm_amdgpu_gem_userptr"))
     "the DRM and amdgpu ioctls")
 
   (defun amdgpu-ioctl-number (name)
@@ -191,6 +193,11 @@
       ("AMDGPU_GEM_CREATE_VRAM_CLEARED" #x8)
       ("AMDGPU_GEM_CREATE_COHERENT" #x2000)
       ("AMDGPU_GEM_CREATE_UNCACHED" #x4000)
+      ;; GEM userptr flags
+      ("AMDGPU_GEM_USERPTR_READONLY" #x1)
+      ("AMDGPU_GEM_USERPTR_ANONONLY" #x2)
+      ("AMDGPU_GEM_USERPTR_VALIDATE" #x4)
+      ("AMDGPU_GEM_USERPTR_REGISTER" #x8)
       ;; ctx ops
       ("AMDGPU_CTX_OP_ALLOC_CTX" 1)
       ("AMDGPU_CTX_OP_FREE_CTX" 2)
@@ -260,6 +267,8 @@
 (defvar *amdgpu-ref-maps* nil "((map-id . byte-array) ...)")
 (defvar *amdgpu-ref-next-bo* 0)
 (defvar *amdgpu-ref-domains* nil "((handle . domains) ...): each GEM_CREATE's domains, as asked")
+(defvar *amdgpu-ref-userptrs* nil "((addr . u32-array) ...): host page arrays registered for reference USERPTR")
+(defparameter +amdgpu-ref-userptr-base+ #x7e0000000000)
 (defun amdgpu-ref-bo-domain (handle)
   "the domains GEM_CREATE was asked for buffer HANDLE (handles count from 1), or nil"
   (cdr (assoc handle *amdgpu-ref-domains*)))
@@ -347,6 +356,16 @@
          (push (cons *amdgpu-ref-next-bo* (amdgpu-ref-get (first (amdgpu-field "drm_amdgpu_gem_create_in" "domains")) 8))
                *amdgpu-ref-domains*)
          (put "drm_amdgpu_gem_create_out" 0 "handle" *amdgpu-ref-next-bo*))
+        ((string= name "DRM_IOCTL_AMDGPU_GEM_USERPTR")
+         (let ((addr (amdgpu-ref-get (first (amdgpu-field "drm_amdgpu_gem_userptr" "addr")) 8))
+               (size (amdgpu-ref-get (first (amdgpu-field "drm_amdgpu_gem_userptr" "size")) 8)))
+           (when (or (= size 0) (/= (logand addr 4095) 0) (/= (logand size 4095) 0))
+             (setq *amdgpu-ref-errno* 22)
+             (return-from amdgpu-ref-ioctl -22))
+           (incf *amdgpu-ref-next-bo*)
+           (push (cons *amdgpu-ref-next-bo* (amdgpu-const "AMDGPU_GEM_DOMAIN_GTT"))
+                 *amdgpu-ref-domains*)
+           (put "drm_amdgpu_gem_userptr" 0 "handle" *amdgpu-ref-next-bo*)))
         ((string= name "DRM_IOCTL_AMDGPU_GEM_MMAP")
          (let ((h (amdgpu-ref-get 0 4)))
            (put "drm_amdgpu_gem_mmap_out" 0 "addr_ptr" (* #x10000 h))))
@@ -436,6 +455,13 @@
             (setq v (logior v (ash (aref m (+ at b)) (* 8 b)))))
           (setf (aref words (+ from i)) v)))))
   nil)
+(defhost host-amdgpu-pages-addr ((words (simple-array (unsigned-byte 32) (1048576)))) u64
+  (let ((e (find words *amdgpu-ref-userptrs* :key #'cdr :test #'eq)))
+    (if e
+        (car e)
+        (let ((addr (+ +amdgpu-ref-userptr-base+ (* (length *amdgpu-ref-userptrs*) #x1000000))))
+          (push (cons addr words) *amdgpu-ref-userptrs*)
+          addr))))
 (defhost host-amdgpu-map-to-guest ((map u32) (off u64) (ea u32) (n u32)) nil
   (let ((m (cdr (assoc map *amdgpu-ref-maps*))))
     (dotimes (i n) (mem-write 8 (wrap 32 (+ ea i)) (aref m (+ off i)))))
@@ -499,7 +525,10 @@
   (bo-bytes (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (16)))
   (bo-map (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (16))))
+   :type (simple-array (unsigned-byte 32) (16)))
+  (bo-userptr-addr (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (16)))
+  (cs-userptr 1 :type u8))
 
 (defun amdgpu-say-failed (what e)
   (declare (type (signed-byte 32) e))
@@ -728,6 +757,66 @@
                         (setf (amdgpu-nbos g) (+ slot 1)))
                       slot))))))))
 
+(defun amdgpu-bo-userptr (g addr size flags vm-flags)
+  "import page-aligned host memory [ADDR, ADDR+SIZE) via DRM_IOCTL_AMDGPU_GEM_USERPTR and map it into the
+   GPU VM -> BO slot (0..15), or -1. bo-map stays 0 (CPU accesses the original host buffer directly)."
+  (declare (type amdgpu g) (type u64 addr size) (type u32 flags vm-flags))
+  (when (or (= size 0) (/= (logand addr 4095) 0) (/= (logand size 4095) 0))
+    (return-from amdgpu-bo-userptr -1))
+  (let ((slot -1) (rc 0) (handle 0) (va 0))
+    (declare (type (signed-byte 32) slot rc) (type u32 handle) (type u64 va))
+    (dotimes (i +amdgpu-max-bos+)
+      (when (and (< slot 0) (= (aref (amdgpu-bo-alive g) i) 0))
+        (setq slot i)))
+    (if (< slot 0)
+        (progn (host-write-string "amdgpu: more than 16 active BOs") (host-newline) -1)
+        (progn
+          ;; 1. GEM_USERPTR (retry once without ANONONLY on -EPERM for file-backed .data/.bss boundary pages)
+          (host-amdgpu-arg-clear)
+          (amdgpu-put 0 "drm_amdgpu_gem_userptr" "addr" addr)
+          (amdgpu-put 0 "drm_amdgpu_gem_userptr" "size" size)
+          (amdgpu-put 0 "drm_amdgpu_gem_userptr" "flags" flags)
+          (setq rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_AMDGPU_GEM_USERPTR")))
+          (when (and (= rc -1) (/= (logand flags (amdgpu-const "AMDGPU_GEM_USERPTR_ANONONLY")) 0))
+            (host-amdgpu-arg-clear)
+            (amdgpu-put 0 "drm_amdgpu_gem_userptr" "addr" addr)
+            (amdgpu-put 0 "drm_amdgpu_gem_userptr" "size" size)
+            (amdgpu-put 0 "drm_amdgpu_gem_userptr" "flags"
+                        (logand flags (lognot (amdgpu-const "AMDGPU_GEM_USERPTR_ANONONLY"))))
+            (setq rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_AMDGPU_GEM_USERPTR"))))
+          (if (< rc 0)
+              (progn (amdgpu-say-failed "GEM_USERPTR" (- rc)) -1)
+              (progn
+                (setq handle (amdgpu-get 0 "drm_amdgpu_gem_userptr" "handle"))
+                ;; 2. GEM_VA map into GPU virtual address space
+                (setq va (amdgpu-align-up (amdgpu-va-next g) (amdgpu-va-align g)))
+                (setf (amdgpu-va-next g) (amdgpu-align-up (+ va size) (amdgpu-va-align g)))
+                (host-amdgpu-arg-clear)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "handle" handle)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "operation" (amdgpu-const "AMDGPU_VA_OP_MAP"))
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "flags" vm-flags)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "va_address" va)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "offset_in_bo" 0)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "map_size" size)
+                (setq rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_AMDGPU_GEM_VA")))
+                (if (< rc 0)
+                    (progn
+                      (host-amdgpu-arg-clear)
+                      (amdgpu-put 0 "drm_gem_close" "handle" handle)
+                      (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_GEM_CLOSE"))
+                      (amdgpu-say-failed "GEM_VA(USERPTR MAP)" (- rc))
+                      -1)
+                    (progn
+                      (setf (aref (amdgpu-bo-alive g) slot) 1
+                            (aref (amdgpu-bo-handle g) slot) handle
+                            (aref (amdgpu-bo-va g) slot) va
+                            (aref (amdgpu-bo-bytes g) slot) size
+                            (aref (amdgpu-bo-map g) slot) 0
+                            (aref (amdgpu-bo-userptr-addr g) slot) addr)
+                      (when (>= slot (amdgpu-nbos g))
+                        (setf (amdgpu-nbos g) (+ slot 1)))
+                      slot))))))))
+
 (defun amdgpu-bo-free (g slot)
   "unmap CPU mapping, unmap GPU VA, and GEM_CLOSE BO SLOT"
   (declare (type amdgpu g) (type (signed-byte 32) slot))
@@ -737,7 +826,7 @@
           (sz (aref (amdgpu-bo-bytes g) slot))
           (m (aref (amdgpu-bo-map g) slot)))
       (declare (type u32 handle m) (type u64 va sz))
-      (host-amdgpu-unmap m)
+      (when (/= m 0) (host-amdgpu-unmap m))
       (host-amdgpu-arg-clear)
       (amdgpu-put 0 "drm_amdgpu_gem_va" "handle" handle)
       (amdgpu-put 0 "drm_amdgpu_gem_va" "operation" (amdgpu-const "AMDGPU_VA_OP_UNMAP"))
@@ -752,13 +841,15 @@
             (aref (amdgpu-bo-handle g) slot) 0
             (aref (amdgpu-bo-va g) slot) 0
             (aref (amdgpu-bo-bytes g) slot) 0
-            (aref (amdgpu-bo-map g) slot) 0)))
+            (aref (amdgpu-bo-map g) slot) 0
+            (aref (amdgpu-bo-userptr-addr g) slot) 0)))
   nil)
 
-(defun amdgpu-submit (g ip-type ring ib-slot ib-dwords ib-flags)
-  "submit IB-DWORDS dwords of BO IB-SLOT to IP-TYPE/RING with inline BO_HANDLES (every alive BO) and
-   optional SYNCOBJ_OUT -> 1 (AMDGPU-SEQ holds the fence sequence), or 0"
-  (declare (type amdgpu g) (type u32 ip-type ring ib-dwords ib-flags) (type (signed-byte 32) ib-slot))
+(defun amdgpu-submit-at (g ip-type ring ib-slot ib-byte-off ib-dwords ib-flags)
+  "submit IB-DWORDS dwords of BO IB-SLOT starting at byte offset IB-BYTE-OFF (256-byte aligned) to
+   IP-TYPE/RING with inline BO_HANDLES (every alive BO) and optional SYNCOBJ_OUT -> 1 (AMDGPU-SEQ holds
+   the fence sequence), or 0"
+  (declare (type amdgpu g) (type u32 ip-type ring ib-byte-off ib-dwords ib-flags) (type (signed-byte 32) ib-slot))
   ;; Argument block layout (8 KiB):
   ;;   0    drm_amdgpu_cs_in (24)
   ;;   64   u64 chunk_ptrs[3] (24)
@@ -773,7 +864,9 @@
   (let ((nbo 0) (nchunks 2))
     (declare (type u32 nbo nchunks))
     (dotimes (i +amdgpu-max-bos+)
-      (when (= (aref (amdgpu-bo-alive g) i) 1)
+      (when (and (= (aref (amdgpu-bo-alive g) i) 1)
+                 (or (/= (amdgpu-cs-userptr g) 0)
+                     (= (aref (amdgpu-bo-userptr-addr g) i) 0)))
         (let ((off (+ 512 (* nbo 8))))
           (declare (type u32 off))
           (amdgpu-put off "drm_amdgpu_bo_list_entry" "bo_handle" (aref (amdgpu-bo-handle g) i))
@@ -781,7 +874,7 @@
         (setq nbo (+ nbo 1))))
     ;; chunk 0: IB
     (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "flags" ib-flags)
-    (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "va_start" (aref (amdgpu-bo-va g) ib-slot))
+    (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "va_start" (+ (aref (amdgpu-bo-va g) ib-slot) ib-byte-off))
     (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "ib_bytes" (* 4 ib-dwords))
     (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "ip_type" ip-type)
     (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "ip_instance" 0)
@@ -820,6 +913,11 @@
       (if (< rc 0)
           (progn (amdgpu-say-failed "CS" (- rc)) 0)
           (progn (setf (amdgpu-seq g) (amdgpu-get 0 "drm_amdgpu_cs_out" "handle")) 1)))))
+
+(defun amdgpu-submit (g ip-type ring ib-slot ib-dwords ib-flags)
+  "submit IB-DWORDS dwords of BO IB-SLOT (at byte offset 0) to IP-TYPE/RING -> 1 or 0"
+  (declare (type amdgpu g) (type u32 ip-type ring ib-dwords ib-flags) (type (signed-byte 32) ib-slot))
+  (amdgpu-submit-at g ip-type ring ib-slot 0 ib-dwords ib-flags))
 
 (defun amdgpu-wait-cs (g ip-type ring timeout-ms)
   "wait for the last submission via DRM_IOCTL_AMDGPU_WAIT_CS (TIMEOUT-MS ms) -> 1 done, 0 failed/busy"

@@ -239,6 +239,11 @@ void CTIL_N(host_amdgpu_map_get_span)(uint32_t map, uint64_t off, uint32_t *word
     memcpy(words + from, (const unsigned char *)maps[map - 1].p + off, (size_t)bytes);
 }
 
+uint64_t CTIL_N(host_amdgpu_pages_addr)(const uint32_t *words)
+{
+    return (uint64_t)(uintptr_t)words;
+}
+
 void CTIL_N(host_amdgpu_map_to_guest)(uint32_t map, uint64_t off, uint32_t ea, uint32_t n)
 {
     if (n == 0)
@@ -390,6 +395,7 @@ void CTIL_N(host_amdgpu_map_get_span)(uint32_t map, uint64_t off, uint32_t *word
     (void)count;
     CTIL_N(trap)("no mapping here", "amdgpu");
 }
+uint64_t CTIL_N(host_amdgpu_pages_addr)(const uint32_t *words) { return (uint64_t)(uintptr_t)words; }
 void CTIL_N(host_amdgpu_map_to_guest)(uint32_t map, uint64_t off, uint32_t ea, uint32_t n)
 {
     (void)map;

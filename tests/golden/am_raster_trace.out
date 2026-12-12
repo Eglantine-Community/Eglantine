@@ -9,12 +9,12 @@ pm4 IB: 146 dwords, dispatches=3 flushes=3 acquires=4 nops=0 rsrc1=E0AF0000 rsrc
 frame submissions: 1 (early 0)
 end-to-end rdnaexec: words apart 0, hash match T (081958CE7423CC7D)
 present-raster-output: 1
-early flush test: submits=5 early=4
+early flush test: submits=2 early=1
 present: amdgpu raster data of 131072 bytes exceeds upload ring
 refuse bad pipe: 0, oversized data: FFFFFFFF
-present: amdgpu raster: pipelines 1, dispatches 6, submissions 6 (early 4), uploads 1, reads 0, outputs 1, ring 2 slots, waits 5, hash-skips 0
+present: amdgpu raster: pipelines 1, dispatches 6, submissions 3 (early 1), uploads 1, reads 0, outputs 1, ring 2 slots, waits 3, hash-skips 0
 present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 1 (in place 0)
-present: amdgpu raster: pipelines 1, dispatches 6, submissions 6 (early 4), uploads 1, reads 0, outputs 1, ring 2 slots, waits 5, hash-skips 0
+present: amdgpu raster: pipelines 1, dispatches 6, submissions 3 (early 1), uploads 1, reads 0, outputs 1, ring 2 slots, waits 3, hash-skips 0
 pair summary
 amdgpu: no render node of the amdgpu driver among /dev/dri/renderD128 to renderD191 is of the model's family 149
 present: no amdgpu device of the model: clears are not drawn

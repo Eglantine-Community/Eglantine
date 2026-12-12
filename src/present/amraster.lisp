@@ -13,13 +13,14 @@
 ;;;;   3  bulk upload data (GTT upload ring BO at block-offset + 1024)
 ;;;;
 ;;;; Buffer layout (allocated on PRESENT-RASTER-MEMORY alongside amframe's BOs 0..4, within +AMDGPU-MAX-BOS+ = 16):
-;;;;   ib[0..N-1] GTT coherent mapped  N disjoint IB BOs (*AMR-IB-SLOT-BYTES* each, total <= *AMR-IB-BYTES*)
+;;;;   ib         GTT coherent mapped  single IB byte-ring BO (bufplan-ring-size, 256 B aligned submissions; BOs 14 -> 12)
 ;;;;   shaders    GTT exec mapped      (*AMR-SHADER-BYTES*, 2 MiB)       built-in rect-copy kernels + grvrdna pipelines
-;;;;   kernargs   GTT coherent mapped  N disjoint slices (<= *AMR-KERNARG-BYTES*, 2 MiB)  128-byte kernargs per dispatch
+;;;;   kernargs   GTT coherent mapped  byte-ring BO (bufplan-ring-size)  128-byte kernargs per dispatch
 ;;;;   mem        VRAM                 WIDTH * HEIGHT * 4                rasterizer local memory (binding 0)
-;;;;   upload     GTT coherent mapped  N disjoint slices (<= *AMR-UPLOAD-BYTES*, 32 MiB)  params, bulk data, uploads
-;;;;   out        GTT coherent mapped  N disjoint slices (<= *AMR-OUT-BYTES*, 24 MiB)     linear picture, the screen's order
+;;;;   upload     GTT coherent mapped  byte-ring BO (bufplan-ring-size)  params, bulk data, small uploads
+;;;;   out        GTT coherent mapped  N disjoint frame slices (1..3)    linear picture, the screen's order
 ;;;;   readback   GTT coherent mapped  min(*AMR-READBACK-BYTES*, packed) GTT staging target for PRESENT-RASTER-READ
+;;;;   userptr    GTT imported host    4 MiB (+4 KiB unaligned) gsm-mem  in-place zero-copy page upload/readback (when imported)
 ;;;;
 ;;;; Synchronization & N-in-flight pipelining (gputrack.lisp, N = 1..3):
 ;;;;   - Between dispatches in a slot: CS_PARTIAL_FLUSH + PKT3_ACQUIRE_MEM (+GCR-GL0-GL1-INV+).
@@ -48,44 +49,34 @@
 (defconstant +amr-float-mode+ #xF0 "COMPUTE_PGM_RSRC1 FLOAT_MODE: RNE, f32 & f64 denormals preserved")
 (defconstant +amr-ib-reserve+ 256 "IB dwords reserved for final flush, acquire, and padding")
 
-;; Configurable buffer sizes, ring depth, wait timeout, and per-submit caps (tests can adjust before use)
-(declaim (type u32 *amr-ib-bytes* *amr-shader-bytes* *amr-kernarg-bytes* *amr-upload-bytes*
-               *amr-out-bytes* *amr-readback-bytes* *amr-wait-ms* *amr-ring-slots*
-               *amr-max-submit-dispatches*)
-         (type u64 *amr-max-submit-work*))
-(defparameter *amr-ib-bytes*       #x400000  "4 MiB total compute PM4 indirect buffer budget across ring slots")
-(defparameter *amr-shader-bytes*   #x200000  "2 MiB executable shader BO")
-(defparameter *amr-kernarg-bytes*  #x200000  "2 MiB total kernarg ring BO across ring slots")
-(defparameter *amr-upload-bytes*   #x2000000 "32 MiB total write-only upload ring BO across ring slots")
-(defparameter *amr-out-bytes*      #x1800000 "24 MiB total linear RGBA8 picture output BO (up to 3 x 1920x1080)")
-(defparameter *amr-readback-bytes* #x1000000 "16 MiB GTT readback BO cap")
-(defparameter *amr-wait-ms*        10000    "WAIT_CS timeout in ms (10s for 2-CU iGPUs on heavy scenes)")
-(defparameter *amr-ring-slots*     0        "in-flight ring depth (0 = gputrack budget default 2..3; 1..3 explicit)")
-(defparameter *amr-max-submit-dispatches* 256
-  "per-submit dispatch cap (0 = unlimited; keeps 2-CU iGPU CS well below Linux drm_sched's 10s lockup watchdog)")
-(defparameter *amr-max-submit-work*       524288
-  "per-submit wave32 work-unit budget (0 = unlimited; waves * (1 + bulk_bytes >> 12))")
-
-;;; ---- the picture's flow to the screen, as facts (src/core/bufplan.lisp) ---------------------------
-;;; The out slice is in cached host memory (GTT), written by the GPU, a ring of up to 3 slots. The picture shader
-;;; writes either byte order at the same price (*SX-OUT-BGRX*). The screen takes the slice by import of a dma-buf
-;;; (not written yet: refused) or by a copy into the window's SHM picture memory, which takes XR24 (B G R X) as it
-;;; is and XB24 through a swap. With frame hashes (the run asks for them) the CPU hashes the picture, in place or
-;;; folded into the copy's read. Today's passes, before this file used the plan: the slice into the picture array
-;;; a word at a time, that into the window a pixel at a time with a swap, and a second read for the hash. No rate is
-;;; measured: the plan is chosen by dominance (tests/core/bufplan.lisp prints it, class by class).
+;;; ---- the picture's flow, copies, imports and byte rings, as facts (src/core/bufplan.lisp) ----------
+;;; The out slice is in cached host memory (GTT), written by the GPU, a ring of up to 3 frame slices. The picture
+;;; shader writes either byte order at the same price (*SX-OUT-BGRX*). The screen takes the slice by import of a
+;;; dma-buf (not written yet: refused) or by a copy into the window's SHM picture memory, which takes XR24 (B G R X)
+;;; as it is and XB24 through a swap. With frame hashes the CPU hashes the picture, in place or folded into the
+;;; copy's read. gsm-mem (4 MiB) is imported via AMDGPU_GEM_USERPTR (snooped GTT on x86, no cache ops); above the
+;;; derived crossover size gs-pages-up reads and gs-pages-back writes gsm-mem in place with obligations
+;;; :wait-before-cpu-write and :older-pages-only. ib, kernarg and upload are per-submission byte rings (PR 5) sized
+;;; by bufplan-ring-size with a bufplan-ring-fences submit table separate from the 3 frame slices of out.
 
 (define-buffer-host :amdgpu
   :memories ((:host-cached :where :host :cpu :cached :gpu :remote)
              (:host-wc :where :host :cpu :wc :gpu :remote)
              (:device :where :device :cpu :none :gpu :local)
-             (:system :where :host :cpu :cached :gpu :none))
+             (:system :where :host :cpu :cached :gpu :none)
+             ;; x86 GTT is PCIe-snooped: no cache clean/inv ops needed
+             (:userptr :where :host :cpu :cached :gpu :remote :from :system
+                       :align 4096 :limit 4194304 :available t))
+  ;; Measured on RX 6700 XT (PCIe 4.0 x16, DDR5 system <-> snooped GTT):
+  ;;   system <-> host-cached span memcpy ~52 GB/s (~19000 fs/B split 9000+10000), FFI ~5 ns;
+  ;;   in-place userptr rect copy eliminates CPU memcpy, deriving a ~35 KiB (5-page) crossover.
   :rates (((:cpu :read :cached) nil) ((:cpu :write :cached) nil) ((:cpu :swap) nil) ((:cpu :hash) nil)
-          ((:cpu :read :system) nil) ((:cpu :read :host-cached) nil) ((:cpu :write :system) nil)
-          ((:cpu :write :host-cached) nil) ((:cpu :write :host-wc) nil)
-          ((:call :ffi) nil) ((:inline :write) nil)
+          ((:cpu :read :system) 9000) ((:cpu :read :host-cached) 10000) ((:cpu :write :system) 9000)
+          ((:cpu :write :host-cached) 10000) ((:cpu :write :host-wc) nil)
+          ((:call :ffi) 5000000) ((:inline :write) nil)
           ((:gpu :read :host-cached) nil) ((:gpu :read :host-wc) nil)
-          ((:gpu :dispatch) nil) ((:window :import) nil))
+          ((:gpu :read :userptr) 5000) ((:gpu :write :userptr) 5000)
+          ((:gpu :dispatch) 500000000) ((:window :import) nil))
   ;; the compute ring cannot use the CP's DMA (it stalls there): the copy engine is the host's, not usable
   :engines ((:cpu-copy) (:gpu-compute) (:gpu-copy :available nil) (:inline-write :max-bytes 1024))
   :classes (:window-dmabuf :frame-hashes)
@@ -93,8 +84,15 @@
 (define-buffer :amdgpu out :memory :host-cached :writer :gpu :ring 3
   :layouts (((:xr24 :linear)) ((:xb24 :linear))))
 (define-buffer :amdgpu am-pic :memory :system :writer :cpu :ring 1 :layouts (((:xb24 :linear))))
-(define-buffer :amdgpu gsm-mem :memory :system :writer :cpu :ring 1)
+(define-buffer :amdgpu gsm-mem :memory :system :writer :cpu :ring 1
+  :size 4194304 :align 4096 :truth (:two-owners gs-newer))
+;; Per-submission byte rings (peaks from gputrack-predict-budget for 4 MiB GS, 8 flushes/frame max)
+(define-buffer :amdgpu ib :memory :host-cached :writer :cpu :ring 3
+  :lifetime :submit :peak 262144 :flushes 8 :granule 256 :bytes-available t)
+(define-buffer :amdgpu kernarg :memory :host-cached :writer :cpu :ring 3
+  :lifetime :submit :peak 65536 :flushes 8 :granule 256 :bytes-available t)
 (define-buffer :amdgpu upload :memory (:any-of :host-cached :host-wc) :writer :cpu :ring 3 :bytes 2097152
+  :lifetime :submit :peak 2097152 :flushes 8 :granule 4096 :bytes-available t
   :access (((:cpu :write :mem) :bytes 1) ((:gpu :read :mem) :bytes 1))
   :cpu-reads ((:param-words :kind :value :bytes 28 :count 1000
                             :terms (((:cpu :read :mem) :bytes 1) ((:call :ffi) :words 1))
@@ -131,8 +129,9 @@
                    :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :words 1)))
             (:span :engine :cpu-copy :available t
                    :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
-            (:in-place :engine :gpu-compute :terms (((:gpu :read :src) :bytes 1))))
-  :today :word)
+            (:in-place :engine :gpu-compute :import :src
+                       :terms (((:gpu :read :src) :bytes 1) ((:gpu :dispatch) :n 1))))
+  :today :span)
 (define-buffer-copy :amdgpu gs-rows-up :from upload :to mem :bytes (4096 4194304)
   :options ((:rect :engine :gpu-compute :terms (((:gpu :read :src) :bytes 1) ((:gpu :dispatch) :n 1)))
             (:dma :engine :gpu-copy :terms (((:gpu :copy :src) :bytes 1)))
@@ -142,8 +141,31 @@
   :options ((:word :engine :cpu-copy
                    :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :words 1)))
             (:span :engine :cpu-copy :available t
-                   :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1))))
-  :today :word)
+                   :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
+            (:in-place :engine :gpu-compute :import :dst
+                       :terms (((:gpu :write :dst) :bytes 1) ((:gpu :dispatch) :n 1))))
+  :today :span)
+
+;; Configurable buffer sizes, ring depth, wait timeout, and per-submit caps (tests can adjust before use)
+(declaim (type u32 *amr-ib-bytes* *amr-shader-bytes* *amr-kernarg-bytes* *amr-upload-bytes*
+               *amr-out-bytes* *amr-readback-bytes* *amr-wait-ms* *amr-ring-slots*
+               *amr-max-submit-dispatches*)
+         (type u64 *amr-max-submit-work*))
+(defparameter *amr-ib-bytes*       (bufplan-ring-size (:amdgpu ib))
+  "compute PM4 indirect buffer ring size (derived by bufplan-ring-size)")
+(defparameter *amr-shader-bytes*   #x200000  "2 MiB executable shader BO")
+(defparameter *amr-kernarg-bytes*  (bufplan-ring-size (:amdgpu kernarg))
+  "kernarg ring BO size (derived by bufplan-ring-size)")
+(defparameter *amr-upload-bytes*   (bufplan-ring-size (:amdgpu upload))
+  "upload ring BO size (derived by bufplan-ring-size)")
+(defparameter *amr-out-bytes*      #x1800000 "24 MiB total linear RGBA8 picture output BO (up to 3 x 1920x1080)")
+(defparameter *amr-readback-bytes* #x1000000 "16 MiB GTT readback BO cap")
+(defparameter *amr-wait-ms*        10000    "WAIT_CS timeout in ms (10s for 2-CU iGPUs on heavy scenes)")
+(defparameter *amr-ring-slots*     0        "in-flight frame output depth (0 = gputrack budget default 2..3; 1..3 explicit)")
+(defparameter *amr-max-submit-dispatches* 256
+  "per-submit dispatch cap (0 = unlimited; keeps 2-CU iGPU CS well below Linux drm_sched's 10s lockup watchdog)")
+(defparameter *amr-max-submit-work*       524288
+  "per-submit wave32 work-unit budget (0 = unlimited; waves * (1 + bulk_bytes >> 12))")
 
 (defmacro amr-fill-elided-p ()
   "1 when bufplan-unread-buffers names both fill-target and fill-out as unread on :amdgpu"
@@ -232,20 +254,28 @@
 
 ;;; ---- run-time state (Data-Oriented, zero dynamic allocation) -------------------------------------
 
-(declaim (type u8 *amr-open* *amr-icache-dirty* *amr-gpu-wrote-vram*)
-         (type s32 *amr-bo-ib* *amr-bo-sh* *amr-bo-ka* *amr-bo-mem* *amr-bo-up* *amr-bo-out* *amr-bo-rb*)
+(declaim (type u8 *amr-open* *amr-icache-dirty* *amr-gpu-wrote-vram* *amr-ib-open* *amr-up-in-place*
+               *amr-ib-uses-userptr*)
+         (type s32 *amr-bo-ib* *amr-bo-sh* *amr-bo-ka* *amr-bo-mem* *amr-bo-up* *amr-bo-out* *amr-bo-rb*
+               *amr-bo-userptr*)
          (type (simple-array s32 (3)) *amr-bo-ibs*)
          (type (simple-array u64 (3)) *amr-slot-seq* *amr-slot-show-fence*)
+         (type (simple-array u64 (64)) *amr-sub-seq*)
+         (type (simple-array u64 (512)) *amr-page-up-fence*)
          (type (simple-array u8 (3)) *amr-slot-hash-set* *amr-slot-show-pending*)
          (type (simple-array u32 (3)) *amr-slot-show-w* *amr-slot-show-h*)
          (type (simple-array u32 (7)) *amr-param-shadow*)
          (type u32 *amr-mem-w* *amr-mem-h* *amr-mem-bits* *amr-mem-bytes* *amr-rb-bytes*
                *amr-ib-slot-bytes* *amr-ka-slot-bytes* *amr-up-slot-bytes* *amr-pic-slot-bytes*
-               *amr-up-total* *amr-out-total* *amr-slot* *amr-last-out-off* *amr-track-hi*
+               *amr-ib-total* *amr-ka-total* *amr-up-total* *amr-out-total*
+               *amr-ib-cur-off* *amr-slot* *amr-last-out-off* *amr-track-hi*
                *amr-sh-next* *amr-ka-pos* *amr-up-pos* *amr-pending* *amr-npipes*
-               *amr-out-w* *amr-out-h* *amr-last-block-at* *amr-last-block-bytes* *amr-out-bgrx*)
+               *amr-out-w* *amr-out-h* *amr-last-block-at* *amr-last-block-bytes* *amr-out-bgrx*
+               *amr-up-in-place-at* *amr-last-up-begin-at*)
          (type u64 *amr-dispatches* *amr-submits* *amr-early* *amr-uploads* *amr-reads* *amr-outputs*
-               *amr-gpu-write-fence* *amr-slot-work* *amr-fused*)
+               *amr-gpu-write-fence* *amr-slot-work* *amr-fused* *amr-rb-fence*
+               *amr-userptr-host* *amr-userptr-va* *amr-up-in-place-va* *amr-up-in-place-bytes*
+               *amr-last-up-begin-head*)
          (type (simple-array u64 (64)) *amr-pipe-va*)
          (type (simple-array u32 (64)) *amr-pipe-ndw* *amr-pipe-vgprs* *amr-pipe-sgprs*)
          (type rdna-ib *amr-ib*)
@@ -254,6 +284,9 @@
 (defparameter *amr-open* 0)
 (defparameter *amr-icache-dirty* 0)
 (defparameter *amr-gpu-wrote-vram* 0)
+(defparameter *amr-ib-open* 0)
+(defparameter *amr-up-in-place* 0)
+(defparameter *amr-ib-uses-userptr* 0 "1 when the open IB references *amr-bo-userptr* (omit from BO_HANDLES otherwise)")
 (defparameter *amr-bo-ib*  -1)
 (defparameter *amr-bo-sh*  -1)
 (defparameter *amr-bo-ka*  -1)
@@ -261,8 +294,13 @@
 (defparameter *amr-bo-up*  -1)
 (defparameter *amr-bo-out* -1)
 (defparameter *amr-bo-rb*  -1)
+(defparameter *amr-bo-userptr* -1)
 (defvar *amr-bo-ibs*           (make-array 3 :element-type 's32 :initial-element -1))
 (defvar *amr-slot-seq*         (make-array 3 :element-type 'u64 :initial-element 0))
+(defvar *amr-sub-seq*          (make-array 64 :element-type 'u64 :initial-element 0)
+  "amdgpu kernel CS sequence number per byte-ring submit-table entry")
+(defvar *amr-page-up-fence*    (make-array 512 :element-type 'u64 :initial-element 0)
+  "last submission fence that read each 8 KiB GS page of imported gsm-mem via USERPTR")
 (defvar *amr-slot-show-fence*  (make-array 3 :element-type 'u64 :initial-element 0))
 (defvar *amr-slot-hash-set*    (make-array 3 :element-type 'u8  :initial-element 0))
 (defvar *amr-slot-show-pending* (make-array 3 :element-type 'u8 :initial-element 0))
@@ -284,8 +322,11 @@
 (defparameter *amr-ka-slot-bytes* 0)
 (defparameter *amr-up-slot-bytes* 0)
 (defparameter *amr-pic-slot-bytes* 0)
+(defparameter *amr-ib-total* 0)
+(defparameter *amr-ka-total* 0)
 (defparameter *amr-up-total* 0)
 (defparameter *amr-out-total* 0)
+(defparameter *amr-ib-cur-off* 0)
 (defparameter *amr-slot* 0)
 (defparameter *amr-last-out-off* 0)
 (defparameter *amr-track-hi* 0)
@@ -299,6 +340,8 @@
 (defparameter *amr-last-block-at* #xFFFFFFFF)
 (defparameter *amr-last-block-bytes* 0)
 (defparameter *amr-out-bgrx* 0 "the out slice's byte order, the screen's at open: 1 B G R X (XR24), 0 R G B X (XB24)")
+(defparameter *amr-up-in-place-at* #xFFFFFFFF)
+(defparameter *amr-last-up-begin-at* #xFFFFFFFF)
 (defparameter *amr-dispatches* 0)
 (defparameter *amr-submits* 0)
 (defparameter *amr-early* 0)
@@ -307,6 +350,12 @@
 (defparameter *amr-outputs* 0)
 (defparameter *amr-fused* 0 "frame hashes made by the show's copy, with no read of their own")
 (defparameter *amr-gpu-write-fence* 0)
+(defparameter *amr-rb-fence* 0 "last readback submission's writer fence")
+(defparameter *amr-userptr-host* 0 "host VA of imported 4 MiB gsm-mem array")
+(defparameter *amr-userptr-va* 0 "GPU VA of imported gsm-mem[0] (bo-va + page offset)")
+(defparameter *amr-up-in-place-va* 0 "GPU VA of pending in-place page upload source")
+(defparameter *amr-up-in-place-bytes* 0)
+(defparameter *amr-last-up-begin-head* 0)
 (defparameter *amr-slot-work* 0)
 (declaim (type u64 *amr-slot-up-bytes*) (type u8 *amr-slot-up-only*))
 (defparameter *amr-slot-up-bytes* 0 "gs-rows-up bytes recorded in the active slot not yet counted or sampled")
@@ -344,7 +393,7 @@
       (logior (logand px #xFF00FF00) (ash (logand px #xFF) 16) (logand (ash px -16) #xFF))))
 
 (defun gputrack:gputrack-wait-fence (fence)
-  "gputrack backend hook: block via amdgpu WAIT_CS for the submission owning FENCE -> 1 ok, 0 fail/timeout"
+  "gputrack backend hook: block via amdgpu WAIT_CS for the exact submission owning FENCE -> 1 ok, 0 fail/timeout"
   (declare (type u64 fence))
   (when (or (= *amr-open* 0) (= *am-gpu* 0))
     (return-from gputrack:gputrack-wait-fence 0))
@@ -352,10 +401,18 @@
         (tr gputrack:*gputrack*)
         (kseq 0))
     (declare (type u64 kseq))
-    (dotimes (s gputrack:+gputrack-max-slots+)
-      (when (= (aref (gputrack:gt-slot-fence tr) s) fence)
-        (setq kseq (aref *amr-slot-seq* s))
-        (return)))
+    (when (/= (gputrack:gt-ring-mode tr) 0)
+      (let ((cap (gputrack:gt-sub-cap tr)))
+        (declare (type u32 cap))
+        (dotimes (i cap)
+          (when (= (aref (gputrack:gt-sub-fence tr) i) fence)
+            (setq kseq (aref *amr-sub-seq* i))
+            (return)))))
+    (when (= kseq 0)
+      (dotimes (s gputrack:+gputrack-max-slots+)
+        (when (= (aref (gputrack:gt-slot-fence tr) s) fence)
+          (setq kseq (aref *amr-slot-seq* s))
+          (return))))
     (when (= kseq 0)
       (setq kseq (amdgpu-seq g)))
     (when (= kseq 0)
@@ -485,27 +542,73 @@
   "present all completed slot pictures (show-fence <= completed-fence) in strict FIFO fence order"
   (amr-drain-shows (gputrack:gt-completed-fence gputrack:*gputrack*)))
 
+(defun amr-ensure-ib ()
+  "open a fresh 256-byte-aligned IB slice in the IB byte ring (waiting ONLY on wrap or full submit table) -> 1 or 0"
+  (when (or (= *amr-open* 0) (= *am-gpu* 0))
+    (return-from amr-ensure-ib 0))
+  (when (/= *amr-ib-open* 0)
+    (return-from amr-ensure-ib 1))
+  (let ((off (gputrack:gputrack-ring-begin-ib gputrack:*gputrack* (* (+ 64 +amr-ib-reserve+) 4) 256)))
+    (declare (type u32 off))
+    (when (= off #xFFFFFFFF)
+      (return-from amr-ensure-ib (am-gpu-failed)))
+    (amr-drain-retired-shows)
+    (rdna-ib-reset-at *amr-ib* (aref (amdgpu-bo-map *am*) *amr-bo-ib*) off)
+    (setq *amr-ib-cur-off* off
+          *amr-ib-open* 1
+          *amr-ib-uses-userptr* 0
+          *amr-pending* 0
+          *amr-slot-work* 0
+          *amr-slot-up-bytes* 0
+          *amr-slot-up-only* 1)
+    1))
+
+(defun amr-ensure-out-slot ()
+  "acquire the next frame output slice of out (1..3, waiting ONLY on oldest out slice when full) -> 1 or 0"
+  (when (or (= *amr-open* 0) (= *am-gpu* 0))
+    (return-from amr-ensure-out-slot 0))
+  (bufplan-ring-case (:amdgpu ib)
+    (:slots (amr-ensure-slot))
+    (:bytes
+     (let ((tr gputrack:*gputrack*))
+       (when (= (gputrack:gt-slot-acquired tr) 0)
+         (let ((s (gputrack:gputrack-slot-acquire tr)))
+           (declare (type u32 s))
+           (when (= s #xFFFFFFFF)
+             (return-from amr-ensure-out-slot (am-gpu-failed)))
+           (amr-drain-retired-shows)
+           (setf (aref *amr-slot-hash-set* s) 0
+                 (aref *amr-slot-show-pending* s) 0
+                 (aref *amr-slot-show-fence* s) 0)
+           (setq *amr-slot* s)))
+       (amr-ensure-ib)))))
+
 (defun amr-ensure-slot ()
-  "acquire the active gputrack ring slot (waiting ONLY on the oldest slot when full) and reset its cursors -> 1 or 0"
+  "ensure an active submission context: under :bytes opens an IB byte-ring slice (no out-slot switch);
+   under :slots acquires the next gputrack ring slot -> 1 or 0"
   (when (or (= *amr-open* 0) (= *am-gpu* 0))
     (return-from amr-ensure-slot 0))
-  (let ((tr gputrack:*gputrack*))
-    (when (/= (gputrack:gt-slot-acquired tr) 0)
-      (return-from amr-ensure-slot 1))
-    (let ((s (gputrack:gputrack-slot-acquire tr)))
-      (declare (type u32 s))
-      (when (= s #xFFFFFFFF)
-        (return-from amr-ensure-slot (am-gpu-failed)))
-      (amr-drain-retired-shows)
-      (setf (aref *amr-slot-hash-set* s) 0
-            (aref *amr-slot-show-pending* s) 0
-            (aref *amr-slot-show-fence* s) 0)
-      (setq *amr-slot* s
-            *amr-bo-ib* (aref *amr-bo-ibs* s))
-      (rdna-ib-reset *amr-ib* (aref (amdgpu-bo-map *am*) *amr-bo-ib*))
-      (setq *amr-ka-pos* 0 *amr-up-pos* 0 *amr-pending* 0 *amr-slot-work* 0
-            *amr-slot-up-bytes* 0 *amr-slot-up-only* 1)
-      1)))
+  (bufplan-ring-case (:amdgpu ib)
+    (:slots
+     (let ((tr gputrack:*gputrack*))
+       (when (/= (gputrack:gt-slot-acquired tr) 0)
+         (return-from amr-ensure-slot 1))
+       (let ((s (gputrack:gputrack-slot-acquire tr)))
+         (declare (type u32 s))
+         (when (= s #xFFFFFFFF)
+           (return-from amr-ensure-slot (am-gpu-failed)))
+         (amr-drain-retired-shows)
+         (setf (aref *amr-slot-hash-set* s) 0
+               (aref *amr-slot-show-pending* s) 0
+               (aref *amr-slot-show-fence* s) 0)
+         (setq *amr-slot* s
+               *amr-bo-ib* (aref *amr-bo-ibs* s))
+         (rdna-ib-reset *amr-ib* (aref (amdgpu-bo-map *am*) *amr-bo-ib*))
+         (setq *amr-ka-pos* 0 *amr-up-pos* 0 *amr-pending* 0 *amr-slot-work* 0
+               *amr-slot-up-bytes* 0 *amr-slot-up-only* 1)
+         1)))
+    (:bytes
+     (amr-ensure-ib))))
 
 (defun amr-wait-all ()
   "wait for every in-flight ring slot to finish in FIFO order and drain retired shows -> 1 or 0"
@@ -543,6 +646,74 @@
   (dotimes (i 7) (setf (aref *amr-param-shadow* i) 0))
   nil)
 
+(defun am-userptr-bo (addr size)
+  "import page-aligned host memory [ADDR, ADDR+SIZE) via DRM_IOCTL_AMDGPU_GEM_USERPTR -> BO slot, or -1"
+  (declare (type u64 addr size))
+  (amdgpu-bo-userptr *am* addr size
+                     (logior (amdgpu-const "AMDGPU_GEM_USERPTR_ANONONLY")
+                             (amdgpu-const "AMDGPU_GEM_USERPTR_VALIDATE")
+                             (amdgpu-const "AMDGPU_GEM_USERPTR_REGISTER"))
+                     (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE")
+                             (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE"))))
+
+(defun amr-ensure-userptr (words)
+  "import 4 MiB host page array WORDS (base + offset, page-aligned) via USERPTR when bufplan imports gsm-mem -> 1 or 0"
+  (declare (type (simple-array u32 (1048576)) words))
+  (if (and (= *amr-open* 1) (= *am-gpu* 1) (bufplan-imported (:amdgpu gsm-mem)))
+      (let ((raw (host-amdgpu-pages-addr words)))
+        (declare (type u64 raw))
+        (when (= raw 0)
+          (return-from amr-ensure-userptr 0))
+        (when (and (>= *amr-bo-userptr* 0) (= *amr-userptr-host* raw))
+          (return-from amr-ensure-userptr 1))
+        (when (>= *amr-bo-userptr* 0)
+          (amr-wait-all)
+          (amdgpu-bo-free *am* *amr-bo-userptr*)
+          (setq *amr-bo-userptr* -1 *amr-userptr-host* 0 *amr-userptr-va* 0))
+        (let* ((page-off (logand raw 4095))
+               (page-base (- raw page-off))
+               (map-size (if (= page-off 0) 4194304 (+ 4194304 4096)))
+               (bo (am-userptr-bo page-base map-size)))
+          (declare (type u64 page-off page-base map-size) (type s32 bo))
+          (when (< bo 0)
+            (return-from amr-ensure-userptr 0))
+          (setq *amr-bo-userptr* bo
+                *amr-userptr-host* raw
+                *amr-userptr-va* (+ (aref (amdgpu-bo-va *am*) bo) page-off))
+          1))
+      0))
+
+(defun present-raster-import-pages (words)
+  "import 4 MiB host page array WORDS (gsm-mem) via AMDGPU_GEM_USERPTR at open when bufplan selects in-place -> 1 or 0"
+  (declare (type (simple-array u32 (1048576)) words))
+  (amr-ensure-userptr words))
+
+(defun present-raster-wait-pages (first n)
+  "mutation rule (:wait-before-cpu-write): before CPU writes GS pages FIRST..FIRST+N-1 of imported gsm-mem,
+   wait ONLY on the fence of the last in-place USERPTR upload that read those host pages (never unrelated
+   later compute dispatches touching only device VRAM) -> 1 or 0"
+  (declare (type u32 first n))
+  (when (and (= *amr-open* 1) (= *am-gpu* 1) (> n 0)
+             (bufplan-copy-obliged (:amdgpu gs-pages-up) :wait-before-cpu-write))
+    (let ((tr gputrack:*gputrack*)
+          (end (min 512 (+ first n)))
+          (need 0))
+      (declare (type u32 end) (type u64 need))
+      (loop for p of-type u32 from first below end do
+        (let ((pf (aref *amr-page-up-fence* p)))
+          (declare (type u64 pf))
+          (when (> pf need) (setq need pf))))
+      (when (> need (gputrack:gt-completed-fence tr))
+        ;; If the touching copy is still open in the current unsubmitted IB, submit it first so its fence is live.
+        (when (and (> *amr-pending* 0) (>= need (gputrack:gt-next-fence tr)))
+          (when (= (amr-submit-async 0) 0)
+            (return-from present-raster-wait-pages 0)))
+        (when (= (gputrack:gputrack-wait-for-fence tr need) 0)
+          (am-gpu-failed)
+          (return-from present-raster-wait-pages 0))
+        (amr-drain-retired-shows))))
+  1)
+
 (defun amr-bo-free-all ()
   (dotimes (s gputrack:+gputrack-max-slots+)
     (let ((b (aref *amr-bo-ibs* s)))
@@ -556,25 +727,38 @@
           (aref *amr-slot-show-fence* s) 0
           (aref *amr-slot-show-w* s) 0
           (aref *amr-slot-show-h* s) 0))
-  (setq *amr-bo-ib* -1)
+  (dotimes (i gputrack:+gputrack-max-submits+)
+    (setf (aref *amr-sub-seq* i) 0))
+  (dotimes (i 512)
+    (setf (aref *amr-page-up-fence* i) 0))
+  (when (>= *amr-bo-ib* 0)
+    (amdgpu-bo-free *am* *amr-bo-ib*)
+    (setq *amr-bo-ib* -1))
   (when (>= *amr-bo-sh*  0) (amdgpu-bo-free *am* *amr-bo-sh*)  (setq *amr-bo-sh*  -1))
   (when (>= *amr-bo-ka*  0) (amdgpu-bo-free *am* *amr-bo-ka*)  (setq *amr-bo-ka*  -1))
   (when (>= *amr-bo-mem* 0) (amdgpu-bo-free *am* *amr-bo-mem*) (setq *amr-bo-mem* -1))
   (when (>= *amr-bo-up*  0) (amdgpu-bo-free *am* *amr-bo-up*)  (setq *amr-bo-up*  -1))
   (when (>= *amr-bo-out* 0) (amdgpu-bo-free *am* *amr-bo-out*) (setq *amr-bo-out* -1))
   (when (>= *amr-bo-rb*  0) (amdgpu-bo-free *am* *amr-bo-rb*)  (setq *amr-bo-rb*  -1))
+  (when (>= *amr-bo-userptr* 0) (amdgpu-bo-free *am* *amr-bo-userptr*) (setq *amr-bo-userptr* -1))
   (gputrack:gputrack-reset gputrack:*gputrack*)
-  (setq *amr-open* 0 *amr-npipes* 0 *amr-sh-next* 0 *amr-pending* 0 *amr-slot-work* 0
+  (setq *amr-open* 0 *amr-ib-open* 0 *amr-ib-uses-userptr* 0 *amr-up-in-place* 0 *amr-npipes* 0 *amr-sh-next* 0
+        *amr-pending* 0 *amr-slot-work* 0
         *amr-slot-up-bytes* 0 *amr-slot-up-only* 1
         *amr-last-block-at* #xFFFFFFFF *amr-last-block-bytes* 0
-        *amr-gpu-wrote-vram* 0 *amr-gpu-write-fence* 0 *amr-track-hi* 0
-        *amr-slot* 0 *amr-last-out-off* 0 *amr-up-total* 0 *amr-out-total* 0)
+        *amr-up-in-place-at* #xFFFFFFFF *amr-up-in-place-va* 0 *amr-up-in-place-bytes* 0
+        *amr-last-up-begin-at* #xFFFFFFFF *amr-last-up-begin-head* 0
+        *amr-userptr-host* 0 *amr-userptr-va* 0
+        *amr-gpu-wrote-vram* 0 *amr-gpu-write-fence* 0 *amr-rb-fence* 0 *amr-track-hi* 0
+        *amr-slot* 0 *amr-ib-cur-off* 0 *amr-last-out-off* 0
+        *amr-ib-total* 0 *amr-ka-total* 0 *amr-up-total* 0 *amr-out-total* 0)
   (amr-param-shadow-clear)
   nil)
 
 (defun present-raster-memory (width height bits)
   "allocate the rasterizer's VRAM local memory (WIDTH x HEIGHT x BITS, 16 or 32, powers of two) and
-   gputrack-budgeted N-in-flight compute ring BOs on the amdgpu device -> 0, -1 without GPU, -2 on failure"
+   gputrack-budgeted compute ring BOs (single IB/kernarg/upload byte rings under :bytes; per-slot slices
+   under :slots; N disjoint frame output slices) on the amdgpu device -> 0, -1 without GPU, -2 on failure"
   (declare (type u32 width height bits))
   (when (or (= *am-open* 0) (= *am-gpu* 0))
     (return-from present-raster-memory -1))
@@ -591,18 +775,30 @@
   (let* ((mem-bytes (* width height 4))
          (rb-bytes (min *amr-readback-bytes* (* width height (if (= bits 32) 4 2)))))
     (declare (type u32 mem-bytes rb-bytes))
-    ;; Predict N-in-flight budget via gputrack, then partition configured BO caps across N disjoint slices
+    ;; Predict N-in-flight frame output depth via gputrack
     (gputrack:gputrack-predict-budget *amr-budget* (wrap 64 mem-bytes) *amr-ring-slots* 0 0 0)
     (let* ((n-slots (gputrack:gtb-slots *amr-budget*))
-           (ib-slot (amr-slot-slice *amr-ib-bytes* n-slots))
-           (ka-slot (amr-slot-slice *amr-kernarg-bytes* n-slots))
-           (up-slot (amr-slot-slice *amr-upload-bytes* n-slots))
            (pic-slot (amr-slot-slice *amr-out-bytes* n-slots))
-           (ka-total (* n-slots ka-slot))
-           (up-total (* n-slots up-slot))
            (out-total (* n-slots pic-slot))
+           (ib-slot 0) (ka-slot 0) (up-slot 0)
+           (ib-total 0) (ka-total 0) (up-total 0)
            (ib-ok 1))
-      (declare (type u32 n-slots ib-slot ka-slot up-slot pic-slot ka-total up-total out-total ib-ok))
+      (declare (type u32 n-slots pic-slot out-total ib-slot ka-slot up-slot ib-total ka-total up-total ib-ok))
+      (bufplan-ring-case (:amdgpu ib)
+        (:slots
+         (setq ib-slot (amr-slot-slice *amr-ib-bytes* n-slots)
+               ka-slot (amr-slot-slice *amr-kernarg-bytes* n-slots)
+               up-slot (amr-slot-slice *amr-upload-bytes* n-slots)
+               ib-total (* n-slots ib-slot)
+               ka-total (* n-slots ka-slot)
+               up-total (* n-slots up-slot)))
+        (:bytes
+         (setq ib-total (amr-align-up *amr-ib-bytes* 4096)
+               ka-total (amr-align-up *amr-kernarg-bytes* 4096)
+               up-total (amr-align-up *amr-upload-bytes* 4096)
+               ib-slot ib-total
+               ka-slot ka-total
+               up-slot up-total)))
       (when (or (= ib-slot 0) (= ka-slot 0) (= up-slot 0) (= pic-slot 0))
         (return-from present-raster-memory -2))
       (setf (gputrack:gtb-ib-slot-bytes *amr-budget*) ib-slot
@@ -611,13 +807,24 @@
             (gputrack:gtb-pic-slot-bytes *amr-budget*) pic-slot
             (gputrack:gtb-upload-ring-bytes *amr-budget*) (wrap 64 up-total))
       (gputrack:gputrack-apply-budget gputrack:*gputrack* 0 *amr-budget*)
-      (dotimes (s n-slots)
-        (let ((b (am-bo ib-slot)))
-          (declare (type s32 b))
-          (setf (aref *amr-bo-ibs* s) b)
-          (when (< b 0) (setq ib-ok 0))))
-      (setq *amr-bo-ib*  (aref *amr-bo-ibs* 0)
-            *amr-bo-sh*  (am-bo *amr-shader-bytes*)
+      (bufplan-ring-case (:amdgpu ib)
+        (:slots
+         (dotimes (s n-slots)
+           (let ((b (am-bo ib-slot)))
+             (declare (type s32 b))
+             (setf (aref *amr-bo-ibs* s) b)
+             (when (< b 0) (setq ib-ok 0))))
+         (setq *amr-bo-ib* (aref *amr-bo-ibs* 0)))
+        (:bytes
+         (gputrack:gputrack-ring-init gputrack:*gputrack* (bufplan-ring-fences (:amdgpu ib))
+                                      ib-total ka-total up-total)
+         ;; Single IB ring BO replaces ib[0..N-1] (BO list shrinks by N-1: 14 -> 12 for 3 slots)
+         (setq *amr-bo-ib* (am-bo ib-total))
+         (setf (aref *amr-bo-ibs* 0) *amr-bo-ib*
+               (aref *amr-bo-ibs* 1) -1
+               (aref *amr-bo-ibs* 2) -1)
+         (when (< *amr-bo-ib* 0) (setq ib-ok 0))))
+      (setq *amr-bo-sh*  (am-bo *amr-shader-bytes*)
             *amr-bo-ka*  (am-bo ka-total)
             *amr-bo-mem* (am-vram-bo mem-bytes)
             *amr-bo-up*  (bufplan-memory-case (:amdgpu upload)
@@ -644,10 +851,14 @@
             *amr-mem-bytes* mem-bytes *amr-rb-bytes* rb-bytes
             *amr-ib-slot-bytes* ib-slot *amr-ka-slot-bytes* ka-slot
             *amr-up-slot-bytes* up-slot *amr-pic-slot-bytes* pic-slot
+            *amr-ib-total* ib-total *amr-ka-total* ka-total
             *amr-up-total* up-total *amr-out-total* out-total
-            *amr-slot* 0 *amr-last-out-off* 0 *amr-track-hi* 0
+            *amr-slot* 0 *amr-ib-cur-off* 0 *amr-ib-open* 0 *amr-last-out-off* 0 *amr-track-hi* 0
             *amr-sh-next* 768 *amr-npipes* 0 *amr-icache-dirty* 1
-            *amr-gpu-wrote-vram* 0 *amr-gpu-write-fence* 0
+            *amr-gpu-wrote-vram* 0 *amr-gpu-write-fence* 0 *amr-rb-fence* 0
+            *amr-up-in-place* 0 *amr-up-in-place-at* #xFFFFFFFF
+            *amr-up-in-place-va* 0 *amr-up-in-place-bytes* 0
+            *amr-last-up-begin-at* #xFFFFFFFF *amr-last-up-begin-head* 0
             *amr-slot-work* 0 *amr-last-block-at* #xFFFFFFFF *amr-last-block-bytes* 0
             *amr-dispatches* 0 *amr-submits* 0 *amr-early* 0
             *amr-uploads* 0 *amr-reads* 0 *amr-outputs* 0 *amr-fused* 0
@@ -724,13 +935,14 @@
   nil)
 
 (defun amr-submit-async (final-gcr)
-  "submit active slot's pending dispatches asynchronously (NO WAIT_CS) -> gputrack fence (>= 1), or 0 on failure"
+  "submit active pending dispatches asynchronously (NO WAIT_CS) -> gputrack fence (>= 1), or 0 on failure"
   (declare (type u32 final-gcr))
   (when (or (= *amr-open* 0) (= *am-gpu* 0))
     (return-from amr-submit-async 0))
   (when (= *amr-pending* 0)
     (return-from amr-submit-async 0))
   (let* ((g *am*)
+         (tr gputrack:*gputrack*)
          (ib *amr-ib*)
          (s *amr-slot*)
          (gcr (if (/= (aref *amr-slot-hash-set* s) 0) +gcr-gl2-wb-inv+ final-gcr)))
@@ -748,19 +960,46 @@
             *amr-pending* 0
             *amr-slot-work* 0
             *amr-slot-up-only* 1)
-      (unless (= (amdgpu-submit g (amdgpu-const "AMDGPU_HW_IP_COMPUTE") 0 *amr-bo-ib* ndw
-                                (amdgpu-const "AMDGPU_IB_FLAG_EMIT_MEM_SYNC"))
-                 1)
-        (setf (aref *amr-slot-hash-set* s) 0
-              (aref *amr-slot-show-pending* s) 0
-              (aref *amr-slot-show-fence* s) 0)
-        (am-gpu-failed)
-        (return-from amr-submit-async 0))
-      (setf (aref *amr-slot-seq* s) (amdgpu-seq g))
-      (gputrack:gputrack-slot-submit gputrack:*gputrack*))))
+      (bufplan-ring-case (:amdgpu ib)
+        (:slots
+         (setf (amdgpu-cs-userptr g) *amr-ib-uses-userptr*
+               *amr-ib-uses-userptr* 0)
+         (unless (= (amdgpu-submit g (amdgpu-const "AMDGPU_HW_IP_COMPUTE") 0 *amr-bo-ib* ndw
+                                   (amdgpu-const "AMDGPU_IB_FLAG_EMIT_MEM_SYNC"))
+                    1)
+           (setf (amdgpu-cs-userptr g) 1)
+           (setf (aref *amr-slot-hash-set* s) 0
+                 (aref *amr-slot-show-pending* s) 0
+                 (aref *amr-slot-show-fence* s) 0)
+           (am-gpu-failed)
+           (return-from amr-submit-async 0))
+         (setf (amdgpu-cs-userptr g) 1)
+         (setf (aref *amr-slot-seq* s) (amdgpu-seq g))
+         (gputrack:gputrack-slot-submit tr))
+        (:bytes
+         (setq *amr-ib-open* 0)
+         (setf (amdgpu-cs-userptr g) *amr-ib-uses-userptr*
+               *amr-ib-uses-userptr* 0)
+         (unless (= (amdgpu-submit-at g (amdgpu-const "AMDGPU_HW_IP_COMPUTE") 0 *amr-bo-ib* *amr-ib-cur-off* ndw
+                                      (amdgpu-const "AMDGPU_IB_FLAG_EMIT_MEM_SYNC"))
+                    1)
+           (setf (amdgpu-cs-userptr g) 1)
+           (setf (aref *amr-slot-hash-set* s) 0
+                 (aref *amr-slot-show-pending* s) 0
+                 (aref *amr-slot-show-fence* s) 0)
+           (am-gpu-failed)
+           (return-from amr-submit-async 0))
+         (setf (amdgpu-cs-userptr g) 1)
+         (let ((f (gputrack:gputrack-ring-submit tr (* ndw 4) 256)))
+           (declare (type u64 f))
+           (when (= f 0)
+             (am-gpu-failed)
+             (return-from amr-submit-async 0))
+           (setf (aref *amr-sub-seq* (gputrack:gt-last-sub tr)) (amdgpu-seq g))
+           f))))))
 
 (defun present-raster-flush ()
-  "submit all pending raster dispatches and wait for L2 writeback across all in-flight slots -> 1 or 0"
+  "submit all pending raster dispatches and wait for L2 writeback across all in-flight submissions -> 1 or 0"
   (when (or (= *amr-open* 0) (= *am-gpu* 0))
     (return-from present-raster-flush 0))
   (let ((sample-up (if (and (> *amr-pending* 0) (= *amr-slot-up-only* 1) (> *amr-slot-up-bytes* 0)) 1 0))
@@ -771,8 +1010,10 @@
       (setq *amr-slot-up-bytes* 0
             t0 (host-amdgpu-now-ns)))
     (when (> *amr-pending* 0)
-      (when (= (amr-submit-async +gcr-gl2-wb-inv+) 0)
-        (return-from present-raster-flush 0)))
+      (let ((f (amr-submit-async +gcr-gl2-wb-inv+)))
+        (declare (type u64 f))
+        (when (= f 0)
+          (return-from present-raster-flush 0))))
     (let ((ok (amr-wait-all)))
       (declare (type u32 ok))
       (when (and (= ok 1) (= sample-up 1))
@@ -782,79 +1023,168 @@
       ok)))
 
 (defun amr-at-in-slot-p (at s)
-  "1 when upload byte offset AT lies within ring slot S's disjoint upload slice, else 0"
+  "1 when upload byte offset AT lies within ring slot S's slice (always valid under :bytes while < total)"
   (declare (type u32 at s))
-  (let ((lo (gputrack:gputrack-slot-up-off gputrack:*gputrack* s)))
-    (declare (type u32 lo))
-    (if (and (>= at lo) (< (- at lo) *amr-up-slot-bytes*)) 1 0)))
+  (bufplan-ring-case (:amdgpu ib)
+    (:slots
+     (let ((lo (gputrack:gputrack-slot-up-off gputrack:*gputrack* s)))
+       (declare (type u32 lo))
+       (if (and (>= at lo) (< (- at lo) *amr-up-slot-bytes*)) 1 0)))
+    (:bytes
+     (if (< at *amr-up-total*) 1 0))))
 
 (defun amr-ensure-room (ib-dwords ka-bytes up-bytes check-cap)
-  "advance to the next ring slot asynchronously when active IB, kernarg, upload slice, or
-   (when CHECK-CAP /= 0) the per-submit dispatch/work cap is reached -> 1 or 0"
+  "ensure IB/kernarg/upload room and check per-submit caps: under :bytes submits and continues in the same
+   ring with no slot switch (waiting ONLY on wrap); under :slots rotates to the next ring slot -> 1 or 0"
   (declare (type u32 ib-dwords ka-bytes up-bytes check-cap))
   (when (= (amr-ensure-slot) 0)
     (return-from amr-ensure-room 0))
-  (let ((ib-max (ash *amr-ib-slot-bytes* -2))
-        (cap-hit (if (and (/= check-cap 0)
+  (let ((cap-hit (if (and (/= check-cap 0)
                           (> *amr-pending* 0)
                           (or (and (> *amr-max-submit-dispatches* 0)
                                    (>= *amr-pending* *amr-max-submit-dispatches*))
                               (and (> *amr-max-submit-work* 0)
                                    (>= *amr-slot-work* *amr-max-submit-work*))))
                      1 0)))
-    (declare (type u32 ib-max cap-hit))
-    (when (or (> (+ ib-dwords +amr-ib-reserve+) ib-max)
-              (> ka-bytes *amr-ka-slot-bytes*)
-              (> up-bytes *amr-up-slot-bytes*))
-      (return-from amr-ensure-room 0))
-    (when (or (/= cap-hit 0)
-              (> (+ (rdna-ib-pos *amr-ib*) ib-dwords +amr-ib-reserve+) ib-max)
-              (> (+ *amr-ka-pos* ka-bytes) *amr-ka-slot-bytes*)
-              (> (+ *amr-up-pos* up-bytes) *amr-up-slot-bytes*))
-      (if (> *amr-pending* 0)
-          (progn
-            (setq *amr-early* (+ *amr-early* 1))
-            ;; Last dispatch already emitted CS_PARTIAL_FLUSH + ACQUIRE_MEM (+GCR-GL0-GL1-INV+);
-            ;; pass final-gcr = 0 to avoid a redundant second acquire (hash-set still upgrades to GL2 WB+INV).
-            (when (= (amr-submit-async 0) 0)
-              (return-from amr-ensure-room 0))
-            (when (= (amr-ensure-slot) 0)
-              (return-from amr-ensure-room 0)))
-          (setq *amr-ka-pos* 0 *amr-up-pos* 0)))
-    1))
+    (declare (type u32 cap-hit))
+    (bufplan-ring-case (:amdgpu ib)
+      (:slots
+       (let ((ib-max (ash *amr-ib-slot-bytes* -2)))
+         (declare (type u32 ib-max))
+         (when (or (> (+ ib-dwords +amr-ib-reserve+) ib-max)
+                   (> ka-bytes *amr-ka-slot-bytes*)
+                   (> up-bytes *amr-up-slot-bytes*))
+           (return-from amr-ensure-room 0))
+         (when (or (/= cap-hit 0)
+                   (> (+ (rdna-ib-pos *amr-ib*) ib-dwords +amr-ib-reserve+) ib-max)
+                   (> (+ *amr-ka-pos* ka-bytes) *amr-ka-slot-bytes*)
+                   (> (+ *amr-up-pos* up-bytes) *amr-up-slot-bytes*))
+           (if (> *amr-pending* 0)
+               (progn
+                 (setq *amr-early* (+ *amr-early* 1))
+                 (when (= (amr-submit-async 0) 0)
+                   (return-from amr-ensure-room 0))
+                 (when (= (amr-ensure-slot) 0)
+                   (return-from amr-ensure-room 0)))
+               (setq *amr-ka-pos* 0 *amr-up-pos* 0)))
+         1))
+      (:bytes
+       (when (or (> (* (+ ib-dwords +amr-ib-reserve+) 4) *amr-ib-total*)
+                 (> ka-bytes *amr-ka-total*)
+                 (> up-bytes *amr-up-total*))
+         (return-from amr-ensure-room 0))
+       (when (/= cap-hit 0)
+         (setq *amr-early* (+ *amr-early* 1))
+         (when (= (amr-submit-async 0) 0)
+           (return-from amr-ensure-room 0))
+         (when (= (amr-ensure-ib) 0)
+           (return-from amr-ensure-room 0)))
+       (let* ((tr gputrack:*gputrack*)
+              (need-ib (* (+ (rdna-ib-pos *amr-ib*) ib-dwords +amr-ib-reserve+) 4))
+              (chk (gputrack:gputrack-ring-check-ib tr need-ib)))
+         (declare (type u32 need-ib chk))
+         (cond
+           ((= chk 0) (return-from amr-ensure-room (am-gpu-failed)))
+           ((= chk 2)
+            (if (> *amr-pending* 0)
+                (progn
+                  (setq *amr-early* (+ *amr-early* 1))
+                  (when (= (amr-submit-async 0) 0)
+                    (return-from amr-ensure-room 0)))
+                (setq *amr-ib-open* 0))
+            (when (= (amr-ensure-ib) 0)
+              (return-from amr-ensure-room 0))))
+         (amr-drain-retired-shows))
+       1))))
 
-;;; ---- upload ring (per-slot disjoint parameter blocks, bulk data, and direct puts) ----------------
+(defun amr-alloc-ka (bytes)
+  "allocate BYTES of kernarg space -> physical byte offset in *AMR-BO-KA*, or #xFFFFFFFF on failure"
+  (declare (type u32 bytes))
+  (bufplan-ring-case (:amdgpu ib)
+    (:slots
+     (let ((off (+ (gputrack:gputrack-slot-ka-off gputrack:*gputrack* *amr-slot*) *amr-ka-pos*)))
+       (declare (type u32 off))
+       (setq *amr-ka-pos* (+ *amr-ka-pos* bytes))
+       off))
+    (:bytes
+     (let* ((tr gputrack:*gputrack*)
+            (off (gputrack:gputrack-ring-alloc-ka tr bytes +amr-kernarg-stride+)))
+       (declare (type u32 off))
+       (when (= off #xFFFFFFFE)
+         (when (= *amr-pending* 0)
+           (return-from amr-alloc-ka #xFFFFFFFF))
+         (setq *amr-early* (+ *amr-early* 1))
+         (when (or (= (amr-submit-async 0) 0) (= (amr-ensure-ib) 0))
+           (return-from amr-alloc-ka #xFFFFFFFF))
+         (setq off (gputrack:gputrack-ring-alloc-ka tr bytes +amr-kernarg-stride+)))
+       (when (>= off #xFFFFFFFE)
+         (am-gpu-failed)
+         (return-from amr-alloc-ka #xFFFFFFFF))
+       (amr-drain-retired-shows)
+       off))))
+
+(defun amr-alloc-up (bytes align)
+  "allocate BYTES (ALIGN-byte aligned) in the upload ring -> physical byte offset in *AMR-BO-UP*, or #xFFFFFFFF"
+  (declare (type u32 bytes align))
+  (bufplan-ring-case (:amdgpu ib)
+    (:slots
+     (let* ((rel (amr-align-up *amr-up-pos* align))
+            (at (+ (gputrack:gputrack-slot-up-off gputrack:*gputrack* *amr-slot*) rel)))
+       (declare (type u32 rel at))
+       (setq *amr-up-pos* (+ rel bytes))
+       at))
+    (:bytes
+     (let* ((tr gputrack:*gputrack*)
+            (off (gputrack:gputrack-ring-alloc-up tr bytes align)))
+       (declare (type u32 off))
+       (when (= off #xFFFFFFFE)
+         (when (= *amr-pending* 0)
+           (return-from amr-alloc-up #xFFFFFFFF))
+         (setq *amr-early* (+ *amr-early* 1))
+         (when (or (= (amr-submit-async 0) 0) (= (amr-ensure-ib) 0))
+           (return-from amr-alloc-up #xFFFFFFFF))
+         (setq off (gputrack:gputrack-ring-alloc-up tr bytes align)))
+       (when (>= off #xFFFFFFFE)
+         (am-gpu-failed)
+         (return-from amr-alloc-up #xFFFFFFFF))
+       (amr-drain-retired-shows)
+       off))))
+
+;;; ---- upload ring (parameter blocks, bulk data, and direct / in-place puts) -----------------------
 
 (defun present-raster-block ()
-  "allocate one 512-byte parameter block in the active slot's upload slice -> byte offset, or #xFFFFFFFF"
+  "allocate one 512-byte parameter block in the upload ring -> byte offset, or #xFFFFFFFF"
   (when (= (amr-ensure-room 64 +amr-kernarg-stride+ (* 2 +amr-param-bytes+) 1) 0)
     (return-from present-raster-block #xFFFFFFFF))
-  (let* ((rel (amr-align-up *amr-up-pos* +amr-param-bytes+))
-         (at (+ (gputrack:gputrack-slot-up-off gputrack:*gputrack* *amr-slot*) rel)))
-    (declare (type u32 rel at))
-    (setq *amr-up-pos* (+ rel +amr-param-bytes+)
-          *amr-last-block-at* at
+  (let ((at (amr-alloc-up +amr-param-bytes+ +amr-param-bytes+)))
+    (declare (type u32 at))
+    (when (= at #xFFFFFFFF)
+      (return-from present-raster-block #xFFFFFFFF))
+    (setq *amr-last-block-at* at
           *amr-last-block-bytes* 0)
     (amr-param-shadow-clear)
     at))
 
 (defun present-raster-block-data (bytes)
-  "allocate a 1024-byte parameter block followed by BYTES of bulk data in the active slot's upload slice ->
+  "allocate a 1024-byte parameter block followed by BYTES of bulk data in the upload ring ->
    block byte offset (bulk data starts at AT + 1024), or #xFFFFFFFF when BYTES do not fit"
   (declare (type u32 bytes))
-  (let ((need (+ 1024 bytes +amr-param-bytes+)))
-    (declare (type u32 need))
-    (when (or (= *amr-open* 0) (> need *amr-up-slot-bytes*))
+  (let ((need (if (= bytes 0) +amr-param-bytes+ (+ 1024 bytes)))
+        (lim (bufplan-ring-case (:amdgpu ib)
+               (:slots *amr-up-slot-bytes*)
+               (:bytes *amr-up-total*))))
+    (declare (type u32 need lim))
+    (when (or (= *amr-open* 0) (> (+ need +amr-param-bytes+) lim))
       (host-write-string "present: amdgpu raster data of ") (host-write-udec bytes)
       (host-write-string " bytes exceeds upload ring") (host-newline)
       (return-from present-raster-block-data #xFFFFFFFF))
-    (when (= (amr-ensure-room 64 +amr-kernarg-stride+ need 1) 0)
+    (when (= (amr-ensure-room 64 +amr-kernarg-stride+ (+ need +amr-param-bytes+) 1) 0)
       (return-from present-raster-block-data #xFFFFFFFF))
-    (let* ((rel (amr-align-up *amr-up-pos* +amr-param-bytes+))
-           (at (+ (gputrack:gputrack-slot-up-off gputrack:*gputrack* *amr-slot*) rel)))
-      (declare (type u32 rel at))
-      (setq *amr-up-pos* (if (= bytes 0) (+ rel +amr-param-bytes+) (+ rel 1024 bytes))
-            *amr-last-block-at* at
+    (let ((at (amr-alloc-up need +amr-param-bytes+)))
+      (declare (type u32 at))
+      (when (= at #xFFFFFFFF)
+        (return-from present-raster-block-data #xFFFFFFFF))
+      (setq *amr-last-block-at* at
             *amr-last-block-bytes* bytes)
       (amr-param-shadow-clear)
       at)))
@@ -927,34 +1257,62 @@
                (declare (type u64 t1))
                (bufplan-sample (:amdgpu gs-pages-up :span) bytes (if (>= t1 t0) (- t1 t0) 0))))
             (:in-place
-             (amr-not-written "in-place GPU read of gsm-mem")))))))
+             ;; present-raster-put-span carries non-gsm-mem records/states; span-copy into upload ring
+             (host-amdgpu-map-put-span m at words from count)
+             (let ((t1 (host-amdgpu-now-ns)))
+               (declare (type u64 t1))
+               (bufplan-sample (:amdgpu gs-pages-up :span) bytes (if (>= t1 t0) (- t1 t0) 0)))))))))
   nil)
 
 (defun present-raster-put-pages (at words from count)
   "copy COUNT 32-bit words of GS local memory (1048576 words) from WORDS[FROM..] into the upload ring at AT,
-   via the plan of gs-pages-up"
+   or point the rect copy at imported gsm-mem in place via AMDGPU_GEM_USERPTR when bufplan selects :in-place"
   (declare (type u32 at from count) (type (simple-array u32 (1048576)) words))
+  (setq *amr-up-in-place* 0)
   (when (and (= *amr-open* 1) (> count 0))
     (let* ((m (aref (amdgpu-bo-map *am*) *amr-bo-up*))
            (bytes (wrap 64 (* (wrap 64 count) 4))))
       (declare (type u32 m) (type u64 bytes))
-      (when (<= (+ (wrap 64 at) bytes) *amr-up-total*)
-        (let ((t0 (host-amdgpu-now-ns)))
-          (declare (type u64 t0))
-          (bufplan-copy-case (:amdgpu gs-pages-up bytes)
-            (:word
+      (let ((t0 (host-amdgpu-now-ns)))
+        (declare (type u64 t0))
+        (bufplan-copy-case (:amdgpu gs-pages-up bytes)
+          (:word
+           (when (<= (+ (wrap 64 at) bytes) *amr-up-total*)
              (dotimes (i count)
                (host-amdgpu-map-write32 m (+ at (* i 4)) (aref words (+ from i))))
              (let ((t1 (host-amdgpu-now-ns)))
                (declare (type u64 t1))
-               (bufplan-sample (:amdgpu gs-pages-up :word) bytes (if (>= t1 t0) (- t1 t0) 0))))
-            (:span
+               (bufplan-sample (:amdgpu gs-pages-up :word) bytes (if (>= t1 t0) (- t1 t0) 0)))))
+          (:span
+           (when (<= (+ (wrap 64 at) bytes) *amr-up-total*)
              (host-amdgpu-map-put-pages m at words from count)
              (let ((t1 (host-amdgpu-now-ns)))
                (declare (type u64 t1))
-               (bufplan-sample (:amdgpu gs-pages-up :span) bytes (if (>= t1 t0) (- t1 t0) 0))))
-            (:in-place
-             (amr-not-written "in-place GPU read of gsm-mem")))))))
+               (bufplan-sample (:amdgpu gs-pages-up :span) bytes (if (>= t1 t0) (- t1 t0) 0)))))
+          (:in-place
+           (if (= (amr-ensure-userptr words) 1)
+               (progn
+                 ;; Rewind upload byte-ring reservation if this put-pages directly follows upload-begin
+                 (bufplan-ring-case (:amdgpu ib)
+                   (:slots nil)
+                   (:bytes
+                    (when (= at *amr-last-up-begin-at*)
+                      (gputrack:gputrack-ring-rewind-up gputrack:*gputrack* *amr-last-up-begin-head*)
+                      (setq *amr-last-up-begin-at* #xFFFFFFFF))))
+                 ;; Non-coherent host obligation (:clean-before-gpu-read); compiles to nil on snooped x86 GTT
+                 (when (bufplan-copy-obliged (:amdgpu gs-pages-up) :clean-before-gpu-read)
+                   nil)
+                 (setq *amr-up-in-place* 1
+                       *amr-up-in-place-at* at
+                       *amr-up-in-place-va* (+ *amr-userptr-va* (wrap 64 (* (wrap 64 from) 4)))
+                       *amr-up-in-place-bytes* bytes)
+                 (bufplan-count (:amdgpu gs-pages-up :in-place) bytes))
+               ;; Clean fallback if userptr import was refused by kernel
+               (when (<= (+ (wrap 64 at) bytes) *amr-up-total*)
+                 (host-amdgpu-map-put-pages m at words from count)
+                 (let ((t1 (host-amdgpu-now-ns)))
+                   (declare (type u64 t1))
+                   (bufplan-sample (:amdgpu gs-pages-up :span) bytes (if (>= t1 t0) (- t1 t0) 0))))))))))
   nil)
 
 (defun present-raster-put-span64 (at words from count)
@@ -980,7 +1338,11 @@
                (declare (type u64 t1))
                (bufplan-sample (:amdgpu gs-pages-up :span) bytes (if (>= t1 t0) (- t1 t0) 0))))
             (:in-place
-             (amr-not-written "in-place GPU read of gsm-mem")))))))
+             ;; present-raster-put-span64 carries transfer words (gv-buf), not gsm-mem; span-copy into upload ring
+             (host-amdgpu-map-put-span64 m at words from count)
+             (let ((t1 (host-amdgpu-now-ns)))
+               (declare (type u64 t1))
+               (bufplan-sample (:amdgpu gs-pages-up :span) bytes (if (>= t1 t0) (- t1 t0) 0)))))))))
   nil)
 
 ;;; ---- compute dispatch (grvrdna wave32 ABI) -------------------------------------------------------
@@ -1005,12 +1367,14 @@
          (s *amr-slot*)
          (up-m (aref (amdgpu-bo-map g) *amr-bo-up*))
          (ka-m (aref (amdgpu-bo-map g) *amr-bo-ka*))
-         (ka-off (+ (gputrack:gputrack-slot-ka-off tr s) *amr-ka-pos*))
+         (ka-off (amr-alloc-ka +amr-kernarg-stride+))
          (ka-va (+ (aref (amdgpu-bo-va g) *amr-bo-ka*) ka-off))
          (up-va (aref (amdgpu-bo-va g) *amr-bo-up*))
          (out-va (+ (aref (amdgpu-bo-va g) *amr-bo-out*) (gputrack:gputrack-slot-pic-off tr s)))
          (gx (floor (+ w 31) 32)))
     (declare (type u32 idx s up-m ka-m ka-off gx) (type u64 ka-va up-va out-va))
+    (when (= ka-off #xFFFFFFFF)
+      (return-from present-raster-dispatch 0))
     ;; Write :w (word 3) and :h (word 4) into the parameter block and its shadow (writer-writes-shadow)
     (host-amdgpu-map-write32 up-m (+ at 12) w)
     (host-amdgpu-map-write32 up-m (+ at 16) h)
@@ -1036,7 +1400,6 @@
                                   (aref *amr-param-shadow* k))))
       (:inline
        (amr-not-written "inline parameter words in the command stream")))
-    (setq *amr-ka-pos* (+ *amr-ka-pos* +amr-kernarg-stride+))
     (amr-maybe-inv-icache)
     (rdna-ib-dispatch-w32-2d *amr-ib*
                              (aref *amr-pipe-va* idx) ka-va
@@ -1054,10 +1417,14 @@
             *amr-last-out-off* (gputrack:gputrack-slot-pic-off tr s)
             *amr-gpu-wrote-vram* 1
             *amr-gpu-write-fence* (gputrack:gt-next-fence tr)))
-    ;; If a caller passed an AT from an older slot (e.g. multi-block IB overflow), flush before that slot can be reused.
-    (when (= (amr-at-in-slot-p at s) 0)
-      (when (= (present-raster-flush) 0)
-        (return-from present-raster-dispatch 0)))
+    ;; Under :slots, an AT from an older slot forced a hidden mid-frame flush; under :bytes, AT stays valid
+    ;; until its own submission's fence retires.
+    (bufplan-ring-case (:amdgpu ib)
+      (:slots
+       (when (= (amr-at-in-slot-p at s) 0)
+         (when (= (present-raster-flush) 0)
+           (return-from present-raster-dispatch 0))))
+      (:bytes nil))
     1))
 
 ;;; ---- VRAM rectangle upload (4 KiB dirty tracking & coalescing) & readback ------------------------
@@ -1069,11 +1436,13 @@
     (return-from amr-record-rect-copy-k 0))
   (let* ((g *am*)
          (ka-m (aref (amdgpu-bo-map g) *amr-bo-ka*))
-         (ka-off (+ (gputrack:gputrack-slot-ka-off gputrack:*gputrack* *amr-slot*) *amr-ka-pos*))
+         (ka-off (amr-alloc-ka +amr-kernarg-stride+))
          (ka-va (+ (aref (amdgpu-bo-va g) *amr-bo-ka*) ka-off))
          (sh-va (+ (aref (amdgpu-bo-va g) *amr-bo-sh*) sh-off))
          (gx (floor (+ w 31) 32)))
     (declare (type u32 ka-m ka-off gx) (type u64 ka-va sh-va))
+    (when (= ka-off #xFFFFFFFF)
+      (return-from amr-record-rect-copy-k 0))
     (host-amdgpu-map-write64 ka-m (+ ka-off 0)  src-va)
     (host-amdgpu-map-write64 ka-m (+ ka-off 8)  dst-va)
     (host-amdgpu-map-write32 ka-m (+ ka-off 16) dst-x)
@@ -1084,7 +1453,6 @@
     (host-amdgpu-map-write32 ka-m (+ ka-off 36) src-stride)
     (host-amdgpu-map-write32 ka-m (+ ka-off 40) dst-stride)
     (host-amdgpu-map-write32 ka-m (+ ka-off 44) 0)
-    (setq *amr-ka-pos* (+ *amr-ka-pos* +amr-kernarg-stride+))
     (amr-maybe-inv-icache)
     (rdna-ib-dispatch-w32-2d *amr-ib* sh-va ka-va +amr-copy-vgprs+ gx h 32 +amr-float-mode+ gcr-cntl)
     (let ((waves (* (wrap 64 gx) (wrap 64 h))))
@@ -1121,53 +1489,65 @@
   nil)
 
 (defun present-raster-upload-begin (w h)
-  "reserve room for W x H elements in the active slot's upload slice -> byte offset, or #xFFFFFFFF"
+  "reserve room for W x H elements in the upload ring -> byte offset, or #xFFFFFFFF"
   (declare (type u32 w h))
-  (let ((bytes (* (if (= *amr-mem-bits* 32) 4 2) w h)))
+  (let ((bytes (* (if (= *amr-mem-bits* 32) 4 2) w h))
+        (tr gputrack:*gputrack*))
     (declare (type u32 bytes))
+    (setq *amr-up-in-place* 0)
     (when (= (amr-ensure-room 64 +amr-kernarg-stride+ (+ bytes 16) 1) 0)
       (return-from present-raster-upload-begin #xFFFFFFFF))
-    (let* ((rel (amr-align-up *amr-up-pos* 16))
-           (at (+ (gputrack:gputrack-slot-up-off gputrack:*gputrack* *amr-slot*) rel)))
-      (declare (type u32 rel at))
-      (setq *amr-up-pos* (+ rel bytes))
+    (let* ((saved-head (gputrack:gt-up-head tr))
+           (at (amr-alloc-up bytes 16)))
+      (declare (type u64 saved-head) (type u32 at))
+      (when (= at #xFFFFFFFF)
+        (return-from present-raster-upload-begin #xFFFFFFFF))
+      (setq *amr-last-up-begin-at* at
+            *amr-last-up-begin-head* saved-head)
       at)))
 
 (defun present-raster-upload (x y w h at)
-  "record GPU rect copies from upload ring offset AT into VRAM local memory (X, Y, W, H), tracking
-   4 KiB dirty chunks via GPUTRACK (skipping unchanged full-row 4 KiB chunks and coalescing dirty runs)"
+  "record GPU rect copies from upload ring offset AT (or imported gsm-mem USERPTR VA when :in-place was
+   selected by present-raster-put-pages) into VRAM local memory (X, Y, W, H), tracking 4 KiB dirty chunks"
   (declare (type u32 x y w h at))
   (when (or (= *amr-open* 0) (= *am-gpu* 0) (= w 0) (= h 0))
     (return-from present-raster-upload nil))
   (when (= (amr-ensure-slot) 0)
     (return-from present-raster-upload nil))
   (amr-flush-gpu-vram-writes)
-  (let ((g *am*)
-        (tr gputrack:*gputrack*))
+  (let* ((g *am*)
+         (tr gputrack:*gputrack*)
+         (in-place (if (and (= *amr-up-in-place* 1) (= at *amr-up-in-place-at*)) 1 0))
+         (src-base-va (if (= in-place 1)
+                          *amr-up-in-place-va*
+                          (+ (aref (amdgpu-bo-va g) *amr-bo-up*) at))))
+    (declare (type u8 in-place) (type u64 src-base-va))
+    (when (= in-place 1)
+      (setq *amr-up-in-place* 0))
     (if (and (= x 0) (= w *amr-mem-w*) (= *amr-mem-w* 1024) (<= (+ y h) *amr-mem-h*) (<= h 4096))
         ;; Full-row 4 KiB chunk path (PS1 & PS2 VRAM: 1024 texels x 4 bytes = 4096 bytes/row == 1 chunk/row)
-        (let* ((up-va (aref (amdgpu-bo-va g) *amr-bo-up*))
-               (mem-va (aref (amdgpu-bo-va g) *amr-bo-mem*))
+        (let* ((mem-va (aref (amdgpu-bo-va g) *amr-bo-mem*))
                (row-up-bytes (if (= *amr-mem-bits* 32) 4096 2048))
                (vram-addr (ash (wrap 64 y) gputrack:+gputrack-chunk-shift+))
                (vram-bytes (ash (wrap 64 h) gputrack:+gputrack-chunk-shift+))
                (end-c (+ y h)))
           (declare (type u32 row-up-bytes end-c)
-                   (type u64 up-va mem-va vram-addr vram-bytes))
+                   (type u64 mem-va vram-addr vram-bytes))
           (gputrack:gputrack-mark-cpu-write tr vram-addr vram-bytes)
           (when (> end-c *amr-track-hi*)
             (setq *amr-track-hi* end-c))
           (bufplan-read-case (:amdgpu upload :row-hash)
             (:in-place
-             (let ((up-m (aref (amdgpu-bo-map g) *amr-bo-up*))
-                   (row-up-words (ash row-up-bytes -2)))
-               (declare (type u32 up-m row-up-words))
-               (dotimes (r h)
-                 (let* ((c (+ y r))
-                        (digest (amr-hash-upload-row up-m (+ at (* r row-up-bytes)) row-up-words)))
-                   (declare (type u32 c) (type u64 digest))
-                   (when (= (gputrack:gputrack-check-chunk-hash tr c digest) 0)
-                     (setf (aref *amr-chunk-hashes* r) digest))))))
+             (when (= in-place 0)
+               (let ((up-m (aref (amdgpu-bo-map g) *amr-bo-up*))
+                     (row-up-words (ash row-up-bytes -2)))
+                 (declare (type u32 up-m row-up-words))
+                 (dotimes (r h)
+                   (let* ((c (+ y r))
+                          (digest (amr-hash-upload-row up-m (+ at (* r row-up-bytes)) row-up-words)))
+                     (declare (type u32 c) (type u64 digest))
+                     (when (= (gputrack:gputrack-check-chunk-hash tr c digest) 0)
+                       (setf (aref *amr-chunk-hashes* r) digest)))))))
             (:drop nil))
           (let ((cursor y) (split 0))
             (declare (type u32 cursor split))
@@ -1180,7 +1560,7 @@
                          (when (>= first end-c) (return))
                          (let* ((run (min cnt (- end-c first)))
                                 (rel-y (- first y))
-                                (src-va (+ up-va at (* rel-y row-up-bytes)))
+                                (src-va (+ src-base-va (* rel-y row-up-bytes)))
                                 (copy-bytes (wrap 64 (* (wrap 64 run) row-up-bytes)))
                                 (ok 0))
                            (declare (type u32 run rel-y ok) (type u64 src-va copy-bytes))
@@ -1191,16 +1571,30 @@
                              (:dma (amr-not-written "CP DMA copy on compute ring"))
                              (:inline (amr-not-written "inline command-stream write of rows")))
                            (when (= ok 1)
-                             (setq *amr-slot-up-bytes* (+ *amr-slot-up-bytes* copy-bytes))
-                             (when (= (amr-at-in-slot-p at *amr-slot*) 0)
+                             (when (= in-place 1)
+                               (setq *amr-ib-uses-userptr* 1))
+                             (when (= in-place 0)
+                               (setq *amr-slot-up-bytes* (+ *amr-slot-up-bytes* copy-bytes)))
+                             (when (and (= in-place 0) (= (amr-at-in-slot-p at *amr-slot*) 0))
                                (setq split 1))
                              (let ((fence (gputrack:gt-next-fence tr)))
                                (declare (type u64 fence))
+                               (when (= in-place 1)
+                                 (let ((p0 (ash first -1))
+                                       (p1 (min 512 (ash (+ first run 1) -1))))
+                                   (declare (type u32 p0 p1))
+                                   (loop for p of-type u32 from p0 below p1 do
+                                     (setf (aref *amr-page-up-fence* p) fence))))
                                (bufplan-read-case (:amdgpu upload :row-hash)
                                  (:in-place
-                                  (dotimes (k run)
-                                    (gputrack:gputrack-chunk-uploaded-hash tr (+ first k) fence
-                                                                           (aref *amr-chunk-hashes* (+ rel-y k)))))
+                                  (if (= in-place 0)
+                                      (dotimes (k run)
+                                        (gputrack:gputrack-chunk-uploaded-hash tr (+ first k) fence
+                                                                               (aref *amr-chunk-hashes* (+ rel-y k))))
+                                      (gputrack:gputrack-mark-uploaded tr
+                                                                       (ash (wrap 64 first) gputrack:+gputrack-chunk-shift+)
+                                                                       (ash (wrap 64 run) gputrack:+gputrack-chunk-shift+)
+                                                                       fence 0)))
                                  (:drop
                                   (gputrack:gputrack-mark-uploaded tr
                                                                    (ash (wrap 64 first) gputrack:+gputrack-chunk-shift+)
@@ -1208,8 +1602,11 @@
                                                                    fence 0))))
                              (setq *amr-uploads* (+ *amr-uploads* 1)))
                            (setq cursor (+ first run))))))
-            (when (/= split 0)
-              (present-raster-flush))))
+            (bufplan-ring-case (:amdgpu ib)
+              (:slots
+               (when (/= split 0)
+                 (present-raster-flush)))
+              (:bytes nil))))
         ;; General sub-rectangle upload: track bounding VRAM chunks without hashing partial chunks
         (let* ((vram-addr (wrap 64 (* (+ (* y *amr-mem-w*) x) 4)))
                (vram-end (wrap 64 (* (+ (* (+ y (- h 1)) *amr-mem-w*) x w) 4)))
@@ -1226,22 +1623,29 @@
             (declare (type u64 copy-bytes) (type u32 ok))
             (bufplan-copy-case (:amdgpu gs-rows-up copy-bytes)
               (:rect
-               (setq ok (amr-record-rect-copy (+ (aref (amdgpu-bo-va g) *amr-bo-up*) at)
+               (setq ok (amr-record-rect-copy src-base-va
                                               (aref (amdgpu-bo-va g) *amr-bo-mem*)
                                               0 0 x y w h w *amr-mem-w* +gcr-gl0-gl1-inv+)))
               (:dma (amr-not-written "CP DMA copy on compute ring"))
               (:inline (amr-not-written "inline command-stream write of rows")))
             (when (= ok 1)
-              (setq *amr-slot-up-bytes* (+ *amr-slot-up-bytes* copy-bytes))
+              (when (= in-place 1)
+                (setq *amr-ib-uses-userptr* 1))
+              (when (= in-place 0)
+                (setq *amr-slot-up-bytes* (+ *amr-slot-up-bytes* copy-bytes)))
               (when (> vram-bytes 0)
                 (gputrack:gputrack-mark-uploaded tr vram-addr vram-bytes (gputrack:gt-next-fence tr) 0))
               (setq *amr-uploads* (+ *amr-uploads* 1))
-              (when (= (amr-at-in-slot-p at *amr-slot*) 0)
-                (present-raster-flush)))))))
+              (bufplan-ring-case (:amdgpu ib)
+                (:slots
+                 (when (and (= in-place 0) (= (amr-at-in-slot-p at *amr-slot*) 0))
+                   (present-raster-flush)))
+                (:bytes nil)))))))
   nil)
 
 (defun present-raster-read (x y w h)
-  "copy rectangle (X, Y, W, H) from VRAM local memory into GTT readback BO, submit, and sync -> 0 or -1"
+  "copy rectangle (X, Y, W, H) from VRAM local memory into GTT readback BO, submit, and wait ONLY on
+   the range's last writer fence (not the newest unrelated submission) -> 0 or -1"
   (declare (type u32 x y w h))
   (when (or (= *amr-open* 0) (= *am-gpu* 0) (= w 0) (= h 0))
     (return-from present-raster-read -1))
@@ -1251,6 +1655,7 @@
       (return-from present-raster-read -1))
     (when (= (amr-ensure-slot) 0)
       (return-from present-raster-read -1))
+    (amr-flush-gpu-vram-writes)
     (let* ((g *am*)
            (tr gputrack:*gputrack*)
            (vram-addr (wrap 64 (* (+ (* y *amr-mem-w*) x) 4)))
@@ -1268,8 +1673,10 @@
         (declare (type u64 f))
         (when (= f 0)
           (return-from present-raster-read -1))
+        (setq *amr-rb-fence* f)
         (when (> vram-bytes 0)
           (gputrack:gputrack-mark-gpu-read tr vram-addr vram-bytes f))
+        ;; Wait ONLY on the range's writer fence F (resolved via *amr-sub-seq*, never newer unrelated fences)
         (let ((ok (if (> vram-bytes 0)
                       (gputrack:gputrack-sync-range tr vram-addr vram-bytes)
                       (gputrack:gputrack-wait-for-fence tr f))))
@@ -1281,6 +1688,169 @@
           (when (> vram-bytes 0)
             (gputrack:gputrack-mark-downloaded tr vram-addr vram-bytes 0))
           0)))))
+
+(defun present-raster-read-pages (words first n)
+  "read back N GS pages (FIRST..FIRST+N-1) from VRAM directly into WORDS via USERPTR when bufplan selects
+   :in-place, else via GTT readback BO + span copy; waits ONLY on the range's writer fence -> 0 or -1"
+  (declare (type (simple-array u32 (1048576)) words) (type u32 first n))
+  (when (or (= *amr-open* 0) (= *am-gpu* 0) (= n 0) (> (+ first n) 512))
+    (return-from present-raster-read-pages -1))
+  (let ((bytes (wrap 64 (* (wrap 64 n) 8192))))
+    (declare (type u64 bytes))
+    (bufplan-copy-case (:amdgpu gs-pages-back bytes)
+      (:word
+       (if (/= (present-raster-read 0 (* 2 first) 1024 (* 2 n)) 0)
+           -1
+           (progn (present-raster-get-span 0 words (* first 2048) (* n 2048)) 0)))
+      (:span
+       (if (/= (present-raster-read 0 (* 2 first) 1024 (* 2 n)) 0)
+           -1
+           (progn (present-raster-get-span 0 words (* first 2048) (* n 2048)) 0)))
+      (:in-place
+       (if (= (amr-ensure-userptr words) 0)
+           ;; Fallback when userptr import is unavailable
+           (if (/= (present-raster-read 0 (* 2 first) 1024 (* 2 n)) 0)
+               -1
+               (progn (present-raster-get-span 0 words (* first 2048) (* n 2048)) 0))
+           (let ((t0 (host-amdgpu-now-ns)))
+             (declare (type u64 t0))
+             (when (= (amr-ensure-slot) 0)
+               (return-from present-raster-read-pages -1))
+             (amr-flush-gpu-vram-writes)
+             (let* ((g *am*)
+                    (tr gputrack:*gputrack*)
+                    (vram-addr (ash (wrap 64 first) 13))
+                    (dst-va (+ *amr-userptr-va* vram-addr)))
+               (declare (type u64 vram-addr dst-va))
+               (when (= (amr-record-rect-copy-k +amr-copy32-off+
+                                                (aref (amdgpu-bo-va g) *amr-bo-mem*)
+                                                dst-va
+                                                0 (* 2 first) 0 0 1024 (* 2 n) *amr-mem-w* 1024 +gcr-gl2-wb-inv+)
+                        0)
+                 (return-from present-raster-read-pages -1))
+               (setq *amr-ib-uses-userptr* 1
+                     *amr-reads* (+ *amr-reads* 1)
+                     *amr-slot-up-only* 0)
+               (let ((f (amr-submit-async 0)))
+                 (declare (type u64 f))
+                 (when (= f 0)
+                   (return-from present-raster-read-pages -1))
+                 (setq *amr-rb-fence* f)
+                 (gputrack:gputrack-mark-gpu-read tr vram-addr bytes f)
+                 (when (= (gputrack:gputrack-sync-range tr vram-addr bytes) 0)
+                   (am-gpu-failed)
+                   (return-from present-raster-read-pages -1))
+                 (amr-drain-retired-shows)
+                 (gputrack:gputrack-mark-downloaded tr vram-addr bytes 0)
+                 ;; Non-coherent host obligation (:inv-before-cpu-read); compiles to nil on snooped x86 GTT
+                 (when (bufplan-copy-obliged (:amdgpu gs-pages-back) :inv-before-cpu-read)
+                   nil)
+                 (let ((t1 (host-amdgpu-now-ns)))
+                   (declare (type u64 t1))
+                   (bufplan-sample (:amdgpu gs-pages-back :in-place) bytes (if (>= t1 t0) (- t1 t0) 0)))
+                 0))))))))
+
+(defun present-raster-read-older-pages (words want older)
+  "read back ONLY contiguous runs of GS pages where WANT[p]=1 and OLDER[p]=1 (:older-pages-only obligation),
+   never overwriting pages newer on the CPU and ending lo..hi over-fetch; under :in-place writes all runs
+   directly into imported WORDS in a single submission and waits on its writer fence -> 0 or -1"
+  (declare (type (simple-array u32 (1048576)) words)
+           (type (simple-array u8 (512)) want older))
+  (when (or (= *amr-open* 0) (= *am-gpu* 0))
+    (return-from present-raster-read-older-pages -1))
+  (let ((total-pages 0))
+    (declare (type u32 total-pages))
+    (dotimes (p 512)
+      (when (and (= (aref want p) 1) (= (aref older p) 1))
+        (setq total-pages (+ total-pages 1))))
+    (when (= total-pages 0)
+      (return-from present-raster-read-older-pages 0))
+    (let ((total-bytes (wrap 64 (* (wrap 64 total-pages) 8192))))
+      (declare (type u64 total-bytes))
+      (if (and (bufplan-copy-obliged (:amdgpu gs-pages-back) :older-pages-only)
+               (bufplan-copy-case (:amdgpu gs-pages-back total-bytes)
+                 (:word nil) (:span nil) (:in-place t))
+               (= (amr-ensure-userptr words) 1))
+          ;; Batched in-place readback of ONLY wanted & CPU-older runs in one GPU submission
+          (let ((t0 (host-amdgpu-now-ns))
+                (g *am*)
+                (tr gputrack:*gputrack*)
+                (p 0))
+            (declare (type u64 t0) (type u32 p))
+            (when (= (amr-ensure-slot) 0)
+              (return-from present-raster-read-older-pages -1))
+            (amr-flush-gpu-vram-writes)
+            (loop while (< p 512) do
+              (if (and (= (aref want p) 1) (= (aref older p) 1))
+                  (let ((q p))
+                    (declare (type u32 q))
+                    (loop while (and (< q 512) (= (aref want q) 1) (= (aref older q) 1)) do
+                      (setq q (+ q 1)))
+                    (let* ((run (- q p))
+                           (vram-addr (ash (wrap 64 p) 13))
+                           (dst-va (+ *amr-userptr-va* vram-addr)))
+                      (declare (type u32 run) (type u64 vram-addr dst-va))
+                      (when (= (amr-record-rect-copy-k +amr-copy32-off+
+                                                       (aref (amdgpu-bo-va g) *amr-bo-mem*)
+                                                       dst-va
+                                                       0 (* 2 p) 0 0 1024 (* 2 run) *amr-mem-w* 1024 +gcr-gl2-wb-inv+)
+                               0)
+                        (return-from present-raster-read-older-pages -1))
+                      (setq *amr-ib-uses-userptr* 1))
+                    (setq p q))
+                  (setq p (+ p 1))))
+            (setq *amr-reads* (+ *amr-reads* 1) *amr-slot-up-only* 0)
+            (let ((f (amr-submit-async 0)))
+              (declare (type u64 f))
+              (when (= f 0)
+                (return-from present-raster-read-older-pages -1))
+              (setq *amr-rb-fence* f)
+              (setq p 0)
+              (loop while (< p 512) do
+                (if (and (= (aref want p) 1) (= (aref older p) 1))
+                    (let ((q p))
+                      (declare (type u32 q))
+                      (loop while (and (< q 512) (= (aref want q) 1) (= (aref older q) 1)) do
+                        (setq q (+ q 1)))
+                      (gputrack:gputrack-mark-gpu-read tr (ash (wrap 64 p) 13) (ash (wrap 64 (- q p)) 13) f)
+                      (setq p q))
+                    (setq p (+ p 1))))
+              (when (= (gputrack:gputrack-wait-for-fence tr f) 0)
+                (am-gpu-failed)
+                (return-from present-raster-read-older-pages -1))
+              (amr-drain-retired-shows)
+              (setq p 0)
+              (loop while (< p 512) do
+                (if (and (= (aref want p) 1) (= (aref older p) 1))
+                    (let ((q p))
+                      (declare (type u32 q))
+                      (loop while (and (< q 512) (= (aref want q) 1) (= (aref older q) 1)) do
+                        (setf (aref older q) 0)
+                        (setq q (+ q 1)))
+                      (gputrack:gputrack-mark-downloaded tr (ash (wrap 64 p) 13) (ash (wrap 64 (- q p)) 13) 0)
+                      (setq p q))
+                    (setq p (+ p 1))))
+              (when (bufplan-copy-obliged (:amdgpu gs-pages-back) :inv-before-cpu-read)
+                nil)
+              (let ((t1 (host-amdgpu-now-ns)))
+                (declare (type u64 t1))
+                (bufplan-sample (:amdgpu gs-pages-back :in-place) total-bytes (if (>= t1 t0) (- t1 t0) 0)))
+              0))
+          ;; Per-run fallback (still respects :older-pages-only without lo..hi over-fetch)
+          (let ((p 0))
+            (declare (type u32 p))
+            (loop while (< p 512) do
+              (if (and (= (aref want p) 1) (= (aref older p) 1))
+                  (let ((q p))
+                    (declare (type u32 q))
+                    (loop while (and (< q 512) (= (aref want q) 1) (= (aref older q) 1)) do
+                      (setf (aref older q) 0)
+                      (setq q (+ q 1)))
+                    (when (/= (present-raster-read-pages words p (- q p)) 0)
+                      (return-from present-raster-read-older-pages -1))
+                    (setq p q))
+                  (setq p (+ p 1))))
+            0)))))
 
 (defun present-raster-get (at bytes)
   "read 2-byte or 4-byte little-endian value from GTT readback BO at byte offset AT"
@@ -1316,17 +1886,23 @@
              (host-amdgpu-map-get-span m at words from count)
              (let ((t1 (host-amdgpu-now-ns)))
                (declare (type u64 t1))
+               (bufplan-sample (:amdgpu gs-pages-back :span) bytes (if (>= t1 t0) (- t1 t0) 0))))
+            (:in-place
+             ;; Legacy 2-step caller (present-raster-read + present-raster-get-span): copy out of readback BO
+             (host-amdgpu-map-get-span m at words from count)
+             (let ((t1 (host-amdgpu-now-ns)))
+               (declare (type u64 t1))
                (bufplan-sample (:amdgpu gs-pages-back :span) bytes (if (>= t1 t0) (- t1 t0) 0)))))))))
   nil)
 
 ;;; ---- picture output, pipelined frame presentation & deferred FNV-1a RGB hashing ------------------
 
 (defun present-raster-output (w h)
-  "prepare the active slot's W x H linear RGBA8 output BO slice (binding 2) before dispatch -> 1, or 0"
+  "prepare the active frame output slice's W x H linear RGBA8 BO slice (binding 2) before dispatch -> 1, or 0"
   (declare (type u32 w h))
   (when (or (= *amr-open* 0) (= *am-gpu* 0) (= w 0) (= h 0) (> (* w h 4) *amr-pic-slot-bytes*))
     (return-from present-raster-output 0))
-  (when (= (amr-ensure-slot) 0)
+  (when (= (amr-ensure-out-slot) 0)
     (return-from present-raster-output 0))
   (setq *amr-out-w* w
         *amr-out-h* h
@@ -1343,8 +1919,16 @@
     (declare (type u32 pic-off))
     (when (> *amr-pending* 0)
       (setq pic-off (gputrack:gputrack-slot-pic-off gputrack:*gputrack* *amr-slot*))
-      (when (= (amr-submit-async +gcr-gl2-wb-inv+) 0)
-        (return-from present-raster-hash-rgb 0)))
+      (let ((f (amr-submit-async +gcr-gl2-wb-inv+)))
+        (declare (type u64 f))
+        (when (= f 0)
+          (return-from present-raster-hash-rgb 0))
+        (bufplan-ring-case (:amdgpu ib)
+          (:slots nil)
+          (:bytes
+           (when (/= (gputrack:gt-slot-acquired gputrack:*gputrack*) 0)
+             (setf (aref *amr-slot-seq* *amr-slot*) (amdgpu-seq *am*))
+             (gputrack:gputrack-frame-bind-fence gputrack:*gputrack* *amr-slot* f))))))
     (when (= (amr-wait-all) 0)
       (return-from present-raster-hash-rgb 0))
     (setq *amr-last-out-off* pic-off)
@@ -1378,14 +1962,21 @@
   "submit any pending work and wait for every in-flight slot so all deferred hashes and shows finish"
   (when (= *amr-open* 1)
     (when (> *amr-pending* 0)
-      (amr-submit-async +gcr-gl2-wb-inv+))
+      (let ((f (amr-submit-async +gcr-gl2-wb-inv+)))
+        (declare (type u64 f))
+        (bufplan-ring-case (:amdgpu ib)
+          (:slots nil)
+          (:bytes
+           (when (and (/= f 0) (/= (gputrack:gt-slot-acquired gputrack:*gputrack*) 0))
+             (setf (aref *amr-slot-seq* *amr-slot*) (amdgpu-seq *am*))
+             (gputrack:gputrack-frame-bind-fence gputrack:*gputrack* *amr-slot* f))))))
     (gputrack:gputrack-hashes-settle gputrack:*gputrack*)
     (amr-drain-retired-shows))
   nil)
 
 (defun present-frame-end (p image)
-  "end the frame, submitting pending dispatches asynchronously onto the N-in-flight ring (no WAIT_CS
-   stall), and scheduling IMAGE (0: black) for FIFO presentation when its slot retires"
+  "end the frame, submitting pending dispatches asynchronously onto the ring (no WAIT_CS
+   stall), and scheduling IMAGE (0: black) for FIFO presentation when its frame output slice retires"
   (declare (type present p) (type u32 image) (ignore p))
   (when (= *amr-open* 0)
     (present-show-black)
@@ -1399,6 +1990,16 @@
         (if (= f 0)
             (present-show-black)
             (progn
+              (bufplan-ring-case (:amdgpu ib)
+                (:slots nil)
+                (:bytes
+                 (when (= (gputrack:gt-slot-acquired gputrack:*gputrack*) 0)
+                   (when (= (amr-ensure-out-slot) 0)
+                     (present-show-black)
+                     (return-from present-frame-end nil))
+                   (setq s *amr-slot*))
+                 (setf (aref *amr-slot-seq* s) (amdgpu-seq *am*))
+                 (gputrack:gputrack-frame-bind-fence gputrack:*gputrack* s f)))
               (setq *amr-last-out-off* (gputrack:gputrack-slot-pic-off gputrack:*gputrack* s))
               (setf (aref *amr-slot-show-pending* s) (if (= has-img 1) 1 2)
                     (aref *amr-slot-show-fence* s) f

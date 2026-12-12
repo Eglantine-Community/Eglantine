@@ -395,12 +395,75 @@
     (gputrack-say tr))
   nil)
 
+;;; ---- 5. PR 5 byte rings & submit table (wrap-wait on oldest, rewind, separate out slices) --------
+
+(defun test-byte-ring-submit-table ()
+  (let ((tr *tr*) (b *bud*))
+    (reset-wait-log)
+    (gputrack-predict-budget b #x100000 3 320 240 0)
+    (gputrack-apply-budget tr +sim-base+ b)
+    (gputrack-ring-init tr 24 2048 1024 4096)
+    (check-eq "br ring-mode==1" (gt-ring-mode tr) 1)
+    (check-eq "br sub-cap==24" (gt-sub-cap tr) 24)
+
+    ;; 4 submissions of 512 B IB + 256 B KA + 1024 B UP fit in 2048/1024/4096 with ZERO waits!
+    (dotimes (i 4)
+      (let ((ib-off (gputrack-ring-begin-ib tr 512 256))
+            (ka-off (gputrack-ring-alloc-ka tr 256 128))
+            (up-off (gputrack-ring-alloc-up tr 1024 16)))
+        (declare (type u32 ib-off ka-off up-off))
+        (check-eq "br init ib-off" ib-off (* i 512))
+        (check-eq "br init ka-off" ka-off (* i 256))
+        (check-eq "br init up-off" up-off (* i 1024))
+        (let ((f (gputrack-ring-submit tr 512 256)))
+          (declare (type u64 f))
+          (check-eq "br init fence" f (+ i 1))
+          (gputrack-mark-uploaded tr (+ +sim-base+ (* i 4096)) 4096 f 0))))
+    (check-eq "br 4 submits zero waits" *wait-log-n* 0)
+    (check-eq "br 4 submits in table" (gt-sub-in-flight tr) 4)
+
+    ;; Range max fence on chunk 1 returns fence 2 (NOT newest fence 4)!
+    (check-eq "br range-max-fence chunk 1 == 2"
+              (gputrack-range-max-fence tr (+ +sim-base+ 4096) 4096) 2)
+
+    ;; 5th submission wraps IB/KA/UP -> waits ONLY on fence 1 (oldest overlapping entry)!
+    (let ((ib5 (gputrack-ring-begin-ib tr 512 256)))
+      (declare (type u32 ib5))
+      (check-eq "br wrap ib5 == 0" ib5 0)
+      (check-eq "br wrap waits == 1" *wait-log-n* 1)
+      (check-eq "br wrap waited fence 1 only" (aref *wait-log* 0) 1)
+      (check-eq "br wrap sub-in-flight == 3" (gt-sub-in-flight tr) 3))
+
+    ;; Upload rewind (used by :in-place put-pages) restores head cleanly
+    (let ((h0 (gt-up-head tr)))
+      (declare (type u64 h0))
+      (let ((u5 (gputrack-ring-alloc-up tr 1024 16)))
+        (declare (type u32 u5))
+        (check-eq "br rewind alloc u5 == 0" u5 0)
+        (gputrack-ring-rewind-up tr h0)
+        (check-eq "br rewind restored head" (gt-up-head tr) h0)))
+
+    ;; Separate 3-slice out frame binding retires deferred hash when its submission fence retires
+    (let ((s0 (gputrack-slot-acquire tr)))
+      (declare (type u32 s0))
+      (setf (aref *slot-pic-tag* s0) #xBB05)
+      (gputrack-slot-defer-hash tr s0 320 240)
+      (let ((f5 (gputrack-ring-submit tr 512 256)))
+        (declare (type u64 f5))
+        (check-eq "br f5 == 5" f5 5)
+        (gputrack-frame-bind-fence tr s0 f5)))
+    (check-eq "br settle ready == 1" (gputrack-hashes-settle tr) 1)
+    (check-eq "br settled hash tag" (ash (gputrack-hash-take tr) -32) #xBB05)
+    (check-eq "br settled sub-in-flight == 0" (gt-sub-in-flight tr) 0))
+  nil)
+
 (define-entry core::main "main" ()
   (test-chunk-states-and-split)
   (test-hash-skip-and-coalescing)
   (test-budget-prediction)
   (test-ring-n2)
   (test-ring-n3-and-sync-range)
+  (test-byte-ring-submit-table)
   (check-eq "total failures" *fail-checks* 0)
   nil)
 

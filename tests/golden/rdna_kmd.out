@@ -11,6 +11,7 @@ DRM_IOCTL_AMDGPU_CS: C0186444
 DRM_IOCTL_AMDGPU_INFO: 40206445
 DRM_IOCTL_AMDGPU_GEM_VA: 40406448
 DRM_IOCTL_AMDGPU_WAIT_CS: C0206449
+DRM_IOCTL_AMDGPU_GEM_USERPTR: C0186451
 
 mode none:
 amdgpu: no render node of the amdgpu driver among /dev/dri/renderD128 to renderD191 is of the model's family 144

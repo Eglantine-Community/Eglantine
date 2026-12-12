@@ -52,6 +52,7 @@
   (declare (type u32 ib-dwords))
   (let* ((g present::*am*)
          (ib-m (aref (amdgpu-bo-map g) present::*amr-bo-ib*))
+         (ib-base (rdna-ib-base present::*amr-ib*))
          (sh-m (aref (amdgpu-bo-map g) present::*amr-bo-sh*))
          (sh-base (aref (amdgpu-bo-va g) present::*amr-bo-sh*))
          (mem-m (aref (amdgpu-bo-map g) present::*amr-bo-mem*))
@@ -69,6 +70,10 @@
          (rb-m (aref (amdgpu-bo-map g) present::*amr-bo-rb*))
          (rb-va (aref (amdgpu-bo-va g) present::*amr-bo-rb*))
          (rb-sz (aref (amdgpu-bo-bytes g) present::*amr-bo-rb*))
+         (uptr-slot present::*amr-bo-userptr*)
+         (uptr-arr (when (>= uptr-slot 0)
+                     (cdr (assoc (aref (amdgpu-bo-userptr-addr g) uptr-slot)
+                                 isa.rdna::*amdgpu-ref-userptrs*))))
          (pgm-lo 0) (pgm-hi 0) (local-x 32) (ka-lo 0) (ka-hi 0) (pos 0))
     (rdna-exec-reset-mem)
     (rdna-exec-map-va mem-va +mem-lo-bytes+)
@@ -78,6 +83,10 @@
     (rdna-exec-map-va up-va up-sz)
     (rdna-exec-map-va out-va out-sz)
     (rdna-exec-map-va rb-va rb-sz)
+    (when uptr-arr
+      (let ((va (aref (amdgpu-bo-va g) uptr-slot)))
+        (rdna-exec-map-va va +mem-lo-bytes+)
+        (copy-arr-to-rdna uptr-arr va 0 +mem-lo-bytes+)))
     (if (= mem-m 0)
         (progn
           (unless (equal *sim-vram-key* (cons mem-h mem-va))
@@ -96,17 +105,17 @@
     (copy-map-to-rdna rb-m rb-va 0 rb-sz)
     (incf *ib-runs*)
     (loop while (< pos ib-dwords)
-          do (let ((hdr (host-amdgpu-map-read32 ib-m (* pos 4))))
+          do (let ((hdr (host-amdgpu-map-read32 ib-m (+ ib-base (* pos 4)))))
                (if (= hdr #xFFFF1000)
                    (incf pos)
                    (let ((op (ldb (byte 8 8) hdr))
                          (cnt (+ 1 (ldb (byte 14 16) hdr))))
                      (cond
                        ((= op #x76) ; PKT3_SET_SH_REG
-                        (let ((reg (host-amdgpu-map-read32 ib-m (* (+ pos 1) 4))))
+                        (let ((reg (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 1) 4)))))
                           (dotimes (k (- cnt 1))
                             (let ((r (+ reg k))
-                                  (v (host-amdgpu-map-read32 ib-m (* (+ pos 2 k) 4))))
+                                  (v (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 2 k) 4)))))
                               (case r
                                 (#x20C (setq pgm-lo v))
                                 (#x20D (setq pgm-hi v))
@@ -114,8 +123,8 @@
                                 (#x240 (setq ka-lo v))
                                 (#x241 (setq ka-hi v)))))))
                        ((= op #x15) ; PKT3_DISPATCH_DIRECT
-                        (let* ((gx (host-amdgpu-map-read32 ib-m (* (+ pos 1) 4)))
-                               (gy (host-amdgpu-map-read32 ib-m (* (+ pos 2) 4)))
+                        (let* ((gx (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 1) 4))))
+                               (gy (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 2) 4))))
                                (sh-va (logior (ash pgm-lo 8) (ash pgm-hi 40)))
                                (sh-off (- sh-va sh-base))
                                (d-ka-va (logior ka-lo (ash ka-hi 32)))
@@ -150,7 +159,9 @@
           (copy-rdna-to-map mem-m mem-va +clut-byte-off+ +clut-bytes+)
           (copy-rdna-to-map mem-m mem-va +snap-byte-off+ +snap-bytes+)))
     (copy-rdna-to-map out-m out-va 0 out-sz)
-    (copy-rdna-to-map rb-m rb-va 0 rb-sz))
+    (copy-rdna-to-map rb-m rb-va 0 rb-sz)
+    (when uptr-arr
+      (copy-rdna-to-arr uptr-arr (aref (amdgpu-bo-va g) uptr-slot) 0 +mem-lo-bytes+)))
   nil)
 
 ;;; ---- GS reference hooks (both CPU reference and amdgpu gsvk draw) --------------------------------

@@ -45,7 +45,7 @@
   (:export
     ;; constants & flags
     #:+gputrack-chunk-shift+ #:+gputrack-chunk-bytes+ #:+gputrack-max-chunks+
-    #:+gputrack-max-slots+ #:+gputrack-hash-q-cap+
+    #:+gputrack-max-slots+ #:+gputrack-max-submits+ #:+gputrack-hash-q-cap+
     #:+gputrack-dynamic-threshold+ #:+gputrack-cool-epochs+
     #:+gt-flag-valid+ #:+gt-flag-dirty-cpu+ #:+gt-flag-dirty-gpu+
     #:+gt-flag-dynamic+ #:+gt-flag-hashed+ #:+gt-flag-pinned+
@@ -72,6 +72,17 @@
     #:gt-submits #:gt-waits #:gt-wait-skips #:gt-uploads #:gt-downloads #:gt-hash-skips
     #:gt-promotions #:gt-demotions #:gt-static-chunks #:gt-dynamic-chunks
     #:gt-hash-q-count #:gt-hash-q-dropped
+    ;; byte-ring submit table accessors & operations
+    #:gt-ring-mode #:gt-sub-cap #:gt-sub-head #:gt-sub-tail #:gt-sub-in-flight #:gt-last-sub
+    #:gt-sub-fence #:gt-sub-ib-end #:gt-sub-ka-end #:gt-sub-up-end
+    #:gt-ib-ring-bytes #:gt-ka-ring-bytes #:gt-up-ring-bytes
+    #:gt-ib-head #:gt-ib-tail #:gt-ib-cur-start
+    #:gt-ka-head #:gt-ka-tail #:gt-ka-cur-start
+    #:gt-up-head #:gt-up-tail #:gt-up-cur-start
+    #:gt-wrap-waits
+    #:gputrack-ring-init #:gputrack-ring-begin-ib #:gputrack-ring-check-ib
+    #:gputrack-ring-alloc-ka #:gputrack-ring-alloc-up #:gputrack-ring-rewind-up
+    #:gputrack-ring-submit #:gputrack-frame-bind-fence #:gputrack-range-max-fence
     ;; lifecycle
     #:gputrack-init #:gputrack-reset #:gputrack-apply-budget #:gputrack-next-epoch
     ;; backend hooks (notinline)
@@ -103,6 +114,7 @@
 (defconstant +gputrack-chunk-bytes+ 4096 "4 KiB chunk size in bytes")
 (defconstant +gputrack-max-chunks+ 65536 "maximum tracked chunks (256 MiB / 4 KiB)")
 (defconstant +gputrack-max-slots+ 3 "maximum N-in-flight submission ring slots")
+(defconstant +gputrack-max-submits+ 64 "maximum entries in the per-submission byte-ring fence table")
 (defconstant +gputrack-hash-q-cap+ 16 "capacity of the deferred RGB hash FIFO queue")
 (defconstant +gputrack-dynamic-threshold+ 4 "distinct-epoch writes before promoting a chunk to dynamic")
 (defconstant +gputrack-cool-epochs+ 64 "idle epochs before an unpinned dynamic chunk cools to static")
@@ -235,7 +247,35 @@
   (promotions 0 :type u32)
   (demotions 0 :type u32)
   (static-chunks 0 :type u32)
-  (dynamic-chunks 0 :type u32))
+  (dynamic-chunks 0 :type u32)
+  ;; byte-ring submit table (separate from the 1..3 frame output slices of slot-*)
+  (ring-mode 0 :type u8)
+  (sub-cap 0 :type u32)
+  (sub-head 0 :type u32)
+  (sub-tail 0 :type u32)
+  (sub-in-flight 0 :type u32)
+  (last-sub 0 :type u32)
+  (sub-fence (make-array 64 :element-type 'u64 :initial-element 0)
+   :type (simple-array u64 (64)))
+  (sub-ib-end (make-array 64 :element-type 'u64 :initial-element 0)
+   :type (simple-array u64 (64)))
+  (sub-ka-end (make-array 64 :element-type 'u64 :initial-element 0)
+   :type (simple-array u64 (64)))
+  (sub-up-end (make-array 64 :element-type 'u64 :initial-element 0)
+   :type (simple-array u64 (64)))
+  (ib-ring-bytes 0 :type u32)
+  (ka-ring-bytes 0 :type u32)
+  (up-ring-bytes 0 :type u32)
+  (ib-head 0 :type u64)
+  (ib-tail 0 :type u64)
+  (ib-cur-start 0 :type u64)
+  (ka-head 0 :type u64)
+  (ka-tail 0 :type u64)
+  (ka-cur-start 0 :type u64)
+  (up-head 0 :type u64)
+  (up-tail 0 :type u64)
+  (up-cur-start 0 :type u64)
+  (wrap-waits 0 :type u64))
 
 (declaim (type gputrack *gputrack*))
 (defparameter *gputrack* (make-gputrack))
@@ -411,6 +451,11 @@
           (aref (gt-slot-hash-h tr) s) 0))
   (dotimes (i +gputrack-hash-q-cap+)
     (setf (aref (gt-hash-q tr) i) 0))
+  (dotimes (i +gputrack-max-submits+)
+    (setf (aref (gt-sub-fence tr) i) 0
+          (aref (gt-sub-ib-end tr) i) 0
+          (aref (gt-sub-ka-end tr) i) 0
+          (aref (gt-sub-up-end tr) i) 0))
   (setf (gt-touched-hi tr) 0
         (gt-epoch tr) 1
         (gt-slot-head tr) 0
@@ -439,7 +484,20 @@
         (gt-promotions tr) 0
         (gt-demotions tr) 0
         (gt-static-chunks tr) (gt-chunk-count tr)
-        (gt-dynamic-chunks tr) 0)
+        (gt-dynamic-chunks tr) 0
+        (gt-ring-mode tr) 0
+        (gt-sub-cap tr) 0
+        (gt-sub-head tr) 0
+        (gt-sub-tail tr) 0
+        (gt-sub-in-flight tr) 0
+        (gt-last-sub tr) 0
+        (gt-ib-ring-bytes tr) 0
+        (gt-ka-ring-bytes tr) 0
+        (gt-up-ring-bytes tr) 0
+        (gt-ib-head tr) 0 (gt-ib-tail tr) 0 (gt-ib-cur-start tr) 0
+        (gt-ka-head tr) 0 (gt-ka-tail tr) 0 (gt-ka-cur-start tr) 0
+        (gt-up-head tr) 0 (gt-up-tail tr) 0 (gt-up-cur-start tr) 0
+        (gt-wrap-waits tr) 0)
   nil)
 
 (defun gputrack-init (tr base guest-bytes slots)
@@ -911,6 +969,19 @@
                      (aref (gt-slot-fence tr) s) 0
                      (gt-slot-tail tr) (mod (+ s 1) n)
                      (gt-slot-in-flight tr) (- (gt-slot-in-flight tr) 1)))))
+  (when (/= (gt-ring-mode tr) 0)
+    (let ((cap (gt-sub-cap tr)))
+      (declare (type u32 cap))
+      (loop while (and (> (gt-sub-in-flight tr) 0)
+                       (<= (aref (gt-sub-fence tr) (gt-sub-tail tr)) fence))
+            do (let ((idx (gt-sub-tail tr)))
+                 (declare (type u32 idx))
+                 (setf (gt-ib-tail tr) (aref (gt-sub-ib-end tr) idx)
+                       (gt-ka-tail tr) (aref (gt-sub-ka-end tr) idx)
+                       (gt-up-tail tr) (aref (gt-sub-up-end tr) idx)
+                       (aref (gt-sub-fence tr) idx) 0
+                       (gt-sub-tail tr) (mod (+ idx 1) cap)
+                       (gt-sub-in-flight tr) (- (gt-sub-in-flight tr) 1))))))
   nil)
 
 (defun gputrack-poll-complete (tr completed-fence)
@@ -988,32 +1059,251 @@
   (declare (type gputrack tr) (type u32 slot))
   (if (< slot (gt-slot-count tr)) (aref (gt-slot-pic-off tr) slot) 0))
 
-(defun gputrack-sync-range (tr addr bytes)
-  "wait only for the highest fence that touched [ADDR, ADDR+BYTES), skipping unrelated newer frames -> 1 ok, 0 fail"
+(defun gputrack-range-max-fence (tr addr bytes)
+  "highest submission fence that touched [ADDR, ADDR+BYTES) without waiting (0 when none)"
   (declare (type gputrack tr) (type u64 addr bytes))
   (let ((first (gt-span-first tr addr bytes))
         (count (gt-span-count tr addr bytes))
         (need 0))
     (declare (type u32 first count) (type u64 need))
-    (when (= count 0)
-      (setf (gt-wait-skips tr) (+ (gt-wait-skips tr) 1))
-      (return-from gputrack-sync-range 1))
-    (dotimes (k count)
+    (when (= count 0) (return-from gputrack-range-max-fence 0))
+    (dotimes (k count need)
       (let ((f (aref (gt-fence tr) (+ first k))))
         (declare (type u64 f))
-        (when (> f need) (setq need f))))
+        (when (> f need) (setq need f))))))
+
+(defun gputrack-sync-range (tr addr bytes)
+  "wait only for the highest fence that touched [ADDR, ADDR+BYTES), skipping unrelated newer frames -> 1 ok, 0 fail"
+  (declare (type gputrack tr) (type u64 addr bytes))
+  (let ((need (gputrack-range-max-fence tr addr bytes)))
+    (declare (type u64 need))
+    (when (= need 0)
+      (setf (gt-wait-skips tr) (+ (gt-wait-skips tr) 1))
+      (return-from gputrack-sync-range 1))
     (gputrack-wait-for-fence tr need)))
 
 (defun gputrack-wait-all (tr)
-  "wait for every in-flight slot to complete and retire them all in FIFO order -> 1 ok, 0 fail"
+  "wait for every in-flight slot and byte-ring submission to complete and retire them all in FIFO order -> 1 ok, 0 fail"
   (declare (type gputrack tr))
-  (let ((inflight (gt-slot-in-flight tr)))
-    (declare (type u32 inflight))
-    (when (= inflight 0) (return-from gputrack-wait-all 1))
-    (let* ((newest (mod (+ (gt-slot-tail tr) (- inflight 1)) (gt-slot-count tr)))
-           (f (aref (gt-slot-fence tr) newest)))
-      (declare (type u32 newest) (type u64 f))
-      (gputrack-wait-for-fence tr f))))
+  (let ((need 0))
+    (declare (type u64 need))
+    (let ((inflight (gt-slot-in-flight tr)))
+      (declare (type u32 inflight))
+      (when (> inflight 0)
+        (let* ((newest (mod (+ (gt-slot-tail tr) (- inflight 1)) (gt-slot-count tr)))
+               (f (aref (gt-slot-fence tr) newest)))
+          (declare (type u32 newest) (type u64 f))
+          (when (> f need) (setq need f)))))
+    (when (and (/= (gt-ring-mode tr) 0) (> (gt-sub-in-flight tr) 0))
+      (let* ((newest (mod (+ (gt-sub-tail tr) (- (gt-sub-in-flight tr) 1)) (gt-sub-cap tr)))
+             (f (aref (gt-sub-fence tr) newest)))
+        (declare (type u32 newest) (type u64 f))
+        (when (> f need) (setq need f))))
+    (if (= need 0)
+        1
+        (gputrack-wait-for-fence tr need))))
+
+;;; ---- byte rings & per-submission fence table (:bytes, separate from 1..3 frame out slices) --------
+
+(defun gputrack-ring-init (tr sub-cap ib-bytes ka-bytes up-bytes)
+  "enable byte-ring mode on TR with a SUB-CAP-entry submit table (1..64) and IB/kernarg/upload ring sizes"
+  (declare (type gputrack tr) (type u32 sub-cap ib-bytes ka-bytes up-bytes))
+  (let ((cap (min +gputrack-max-submits+ (max 1 sub-cap))))
+    (declare (type u32 cap))
+    (dotimes (i +gputrack-max-submits+)
+      (setf (aref (gt-sub-fence tr) i) 0
+            (aref (gt-sub-ib-end tr) i) 0
+            (aref (gt-sub-ka-end tr) i) 0
+            (aref (gt-sub-up-end tr) i) 0))
+    (setf (gt-ring-mode tr) 1
+          (gt-sub-cap tr) cap
+          (gt-sub-head tr) 0
+          (gt-sub-tail tr) 0
+          (gt-sub-in-flight tr) 0
+          (gt-last-sub tr) 0
+          (gt-ib-ring-bytes tr) ib-bytes
+          (gt-ka-ring-bytes tr) ka-bytes
+          (gt-up-ring-bytes tr) up-bytes
+          (gt-ib-head tr) 0 (gt-ib-tail tr) 0 (gt-ib-cur-start tr) 0
+          (gt-ka-head tr) 0 (gt-ka-tail tr) 0 (gt-ka-cur-start tr) 0
+          (gt-up-head tr) 0 (gt-up-tail tr) 0 (gt-up-cur-start tr) 0
+          (gt-wrap-waits tr) 0))
+  nil)
+
+(defun gt-ring-wait-wrap (tr which end ring-bytes)
+  "wait ONLY on the earliest in-flight submit-table entry whose retirement frees [tail, end) to fit in
+   RING-BYTES (:wait-on-wrap; WHICH: 0=ib, 1=ka, 2=up) -> 1 ok, 0 fail"
+  (declare (type gputrack tr) (type u32 which ring-bytes) (type u64 end))
+  (let ((tail (cond ((= which 0) (gt-ib-tail tr))
+                    ((= which 1) (gt-ka-tail tr))
+                    (t (gt-up-tail tr))))
+        (rb (wrap 64 ring-bytes)))
+    (declare (type u64 tail rb))
+    (when (<= (- end tail) rb)
+      (return-from gt-ring-wait-wrap 1))
+    (let ((cnt (gt-sub-in-flight tr))
+          (cap (gt-sub-cap tr))
+          (stail (gt-sub-tail tr))
+          (target 0))
+      (declare (type u32 cnt cap stail) (type u64 target))
+      (when (= cnt 0)
+        (return-from gt-ring-wait-wrap 0))
+      (dotimes (k cnt)
+        (let* ((idx (mod (+ stail k) cap))
+               (e (cond ((= which 0) (aref (gt-sub-ib-end tr) idx))
+                        ((= which 1) (aref (gt-sub-ka-end tr) idx))
+                        (t (aref (gt-sub-up-end tr) idx)))))
+          (declare (type u32 idx) (type u64 e))
+          (setq target (aref (gt-sub-fence tr) idx))
+          (when (<= (- end e) rb)
+            (return))))
+      (setf (gt-wrap-waits tr) (+ (gt-wrap-waits tr) 1))
+      (when (= (gputrack-wait-for-fence tr target) 0)
+        (return-from gt-ring-wait-wrap 0))
+      (let ((ntail (cond ((= which 0) (gt-ib-tail tr))
+                         ((= which 1) (gt-ka-tail tr))
+                         (t (gt-up-tail tr)))))
+        (declare (type u64 ntail))
+        (if (<= (- end ntail) rb) 1 0)))))
+
+(defun gt-ring-ensure-table-room (tr)
+  "ensure the submit table has a free entry, waiting ONLY on the oldest entry if full -> 1 ok, 0 fail"
+  (declare (type gputrack tr))
+  (when (>= (gt-sub-in-flight tr) (gt-sub-cap tr))
+    (let ((f (aref (gt-sub-fence tr) (gt-sub-tail tr))))
+      (declare (type u64 f))
+      (setf (gt-wrap-waits tr) (+ (gt-wrap-waits tr) 1))
+      (when (= (gputrack-wait-for-fence tr f) 0)
+        (return-from gt-ring-ensure-table-room 0))))
+  1)
+
+(defun gputrack-ring-begin-ib (tr min-bytes align)
+  "open a fresh IB slice in the IB byte ring (ALIGN-byte aligned, contiguous MIN-BYTES before BO end),
+   waiting ONLY on wrap or full submit table -> physical byte offset, or #xFFFFFFFF on failure"
+  (declare (type gputrack tr) (type u32 min-bytes align))
+  (let ((rb (gt-ib-ring-bytes tr)))
+    (declare (type u32 rb))
+    (when (or (= rb 0) (> min-bytes rb))
+      (return-from gputrack-ring-begin-ib #xFFFFFFFF))
+    (when (= (gt-ring-ensure-table-room tr) 0)
+      (return-from gputrack-ring-begin-ib #xFFFFFFFF))
+    (let* ((rb64 (wrap 64 rb))
+           (aligned (gt-align-up64 (gt-ib-head tr) (wrap 64 align)))
+           (phys (mod aligned rb64))
+           (start (if (> (+ phys (wrap 64 min-bytes)) rb64)
+                      (+ aligned (- rb64 phys))
+                      aligned))
+           (end (+ start (wrap 64 min-bytes))))
+      (declare (type u64 rb64 aligned phys start end))
+      (when (= (gt-ring-wait-wrap tr 0 end rb) 0)
+        (return-from gputrack-ring-begin-ib #xFFFFFFFF))
+      (setf (gt-ib-cur-start tr) start
+            (gt-ib-head tr) start)
+      (wrap 32 (mod start rb64)))))
+
+(defun gputrack-ring-check-ib (tr total-bytes)
+  "check whether the currently open IB slice can grow to TOTAL-BYTES -> 1 fits (waiting on wrap if needed),
+   2 needs early flush (would cross physical BO end or exceed ring), 0 fatal wait failure"
+  (declare (type gputrack tr) (type u32 total-bytes))
+  (let* ((rb (gt-ib-ring-bytes tr))
+         (rb64 (wrap 64 rb))
+         (start (gt-ib-cur-start tr))
+         (phys (mod start rb64))
+         (end (+ start (wrap 64 total-bytes))))
+    (declare (type u32 rb) (type u64 rb64 start phys end))
+    (when (or (= rb 0) (> total-bytes rb) (> (+ phys (wrap 64 total-bytes)) rb64))
+      (return-from gputrack-ring-check-ib 2))
+    (if (= (gt-ring-wait-wrap tr 0 end rb) 1) 1 0)))
+
+(defun gputrack-ring-alloc-ka (tr bytes align)
+  "allocate BYTES (ALIGN-byte aligned) in the kernarg byte ring -> physical byte offset,
+   #xFFFFFFFE if current open submission must flush first, or #xFFFFFFFF on fatal error"
+  (declare (type gputrack tr) (type u32 bytes align))
+  (let ((rb (gt-ka-ring-bytes tr)))
+    (declare (type u32 rb))
+    (when (or (= rb 0) (> bytes rb))
+      (return-from gputrack-ring-alloc-ka #xFFFFFFFF))
+    (let* ((rb64 (wrap 64 rb))
+           (aligned (gt-align-up64 (gt-ka-head tr) (wrap 64 align)))
+           (phys (mod aligned rb64))
+           (start (if (> (+ phys (wrap 64 bytes)) rb64)
+                      (+ aligned (- rb64 phys))
+                      aligned))
+           (end (+ start (wrap 64 bytes))))
+      (declare (type u64 rb64 aligned phys start end))
+      (when (> (- end (gt-ka-cur-start tr)) rb64)
+        (return-from gputrack-ring-alloc-ka #xFFFFFFFE))
+      (when (= (gt-ring-wait-wrap tr 1 end rb) 0)
+        (return-from gputrack-ring-alloc-ka #xFFFFFFFF))
+      (setf (gt-ka-head tr) end)
+      (wrap 32 (mod start rb64)))))
+
+(defun gputrack-ring-alloc-up (tr bytes align)
+  "allocate BYTES (ALIGN-byte aligned) in the upload byte ring -> physical byte offset,
+   #xFFFFFFFE if current open submission must flush first, or #xFFFFFFFF on fatal error"
+  (declare (type gputrack tr) (type u32 bytes align))
+  (let ((rb (gt-up-ring-bytes tr)))
+    (declare (type u32 rb))
+    (when (or (= rb 0) (> bytes rb))
+      (return-from gputrack-ring-alloc-up #xFFFFFFFF))
+    (let* ((rb64 (wrap 64 rb))
+           (aligned (gt-align-up64 (gt-up-head tr) (wrap 64 align)))
+           (phys (mod aligned rb64))
+           (start (if (> (+ phys (wrap 64 bytes)) rb64)
+                      (+ aligned (- rb64 phys))
+                      aligned))
+           (end (+ start (wrap 64 bytes))))
+      (declare (type u64 rb64 aligned phys start end))
+      (when (> (- end (gt-up-cur-start tr)) rb64)
+        (return-from gputrack-ring-alloc-up #xFFFFFFFE))
+      (when (= (gt-ring-wait-wrap tr 2 end rb) 0)
+        (return-from gputrack-ring-alloc-up #xFFFFFFFF))
+      (setf (gt-up-head tr) end)
+      (wrap 32 (mod start rb64)))))
+
+(defun gputrack-ring-rewind-up (tr saved-head)
+  "rewind upload byte-ring head back to SAVED-HEAD (used when an upload-begin is satisfied in place via USERPTR)"
+  (declare (type gputrack tr) (type u64 saved-head))
+  (when (and (>= saved-head (gt-up-cur-start tr)) (<= saved-head (gt-up-head tr)))
+    (setf (gt-up-head tr) saved-head))
+  nil)
+
+(defun gputrack-ring-submit (tr ib-bytes-used ib-granule)
+  "record a byte-ring submission (IB-BYTES-USED padded up to IB-GRANULE) in the submit table -> fence (>= 1), or 0"
+  (declare (type gputrack tr) (type u32 ib-bytes-used ib-granule))
+  (when (= (gt-ring-ensure-table-room tr) 0)
+    (return-from gputrack-ring-submit 0))
+  (let* ((ib-end (gt-align-up64 (+ (gt-ib-cur-start tr) (wrap 64 ib-bytes-used)) (wrap 64 (max 1 ib-granule))))
+         (ka-end (gt-ka-head tr))
+         (up-end (gt-up-head tr))
+         (idx (gt-sub-head tr))
+         (f (gt-next-fence tr)))
+    (declare (type u64 ib-end ka-end up-end f) (type u32 idx))
+    (setf (gt-next-fence tr) (+ f 1)
+          (gt-ib-head tr) ib-end
+          (gt-ib-cur-start tr) ib-end
+          (gt-ka-cur-start tr) ka-end
+          (gt-up-cur-start tr) up-end
+          (aref (gt-sub-fence tr) idx) f
+          (aref (gt-sub-ib-end tr) idx) ib-end
+          (aref (gt-sub-ka-end tr) idx) ka-end
+          (aref (gt-sub-up-end tr) idx) up-end
+          (gt-last-sub tr) idx
+          (gt-sub-head tr) (mod (+ idx 1) (gt-sub-cap tr))
+          (gt-sub-in-flight tr) (+ (gt-sub-in-flight tr) 1)
+          (gt-submits tr) (+ (gt-submits tr) 1))
+    f))
+
+(defun gputrack-frame-bind-fence (tr slot fence)
+  "bind already-issued submission FENCE to frame output slice SLOT (keeps 1..3 out slices separate from submit table)"
+  (declare (type gputrack tr) (type u32 slot) (type u64 fence))
+  (when (and (/= (gt-slot-acquired tr) 0) (< slot (gt-slot-count tr)))
+    (setf (aref (gt-slot-fence tr) slot) fence
+          (aref (gt-slot-state tr) slot) 2
+          (gt-slot-acquired tr) 0
+          (gt-slot-head tr) (mod (+ slot 1) (gt-slot-count tr))
+          (gt-slot-in-flight tr) (+ (gt-slot-in-flight tr) 1)))
+  nil)
 
 (defun gputrack-slot-defer-hash (tr slot width height)
   "schedule a deferred RGB picture hash on SLOT (computed automatically in FIFO order when SLOT retires)"

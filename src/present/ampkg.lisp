@@ -24,6 +24,7 @@
     #:present-raster-block #:present-raster-block-data #:present-raster-data-word
     #:present-raster-put16 #:present-raster-put32 #:present-raster-put-words
     #:present-raster-put-span #:present-raster-put-pages #:present-raster-put-span64 #:present-raster-get #:present-raster-get-span
+    #:present-raster-import-pages #:present-raster-wait-pages #:present-raster-read-pages #:present-raster-read-older-pages
     #:present-raster-dispatch #:present-raster-upload-begin #:present-raster-upload
     #:present-raster-read #:present-raster-output #:present-raster-hash-rgb
     #:present-raster-hash-later #:present-raster-hashes #:present-raster-hash-take

@@ -31,13 +31,19 @@
         (incf *ring-fail*)
         (format t "FAIL ~A got=~D want=~D~%" label got want))))
 
-;; Execute every submitted PM4 IB on rdnaexec.lisp (using active slot's *amr-bo-ib*!)
+;; Execute every submitted PM4 IB on rdnaexec.lisp (starting at byte-ring offset (rdna-ib-base *amr-ib*)!)
 (defun amr-on-submit (ib-dwords)
   (declare (type u32 ib-dwords))
   (let* ((g *am*)
          (ib-m (aref (amdgpu-bo-map g) *amr-bo-ib*))
+         (ib-base (rdna-ib-base *amr-ib*))
          (sh-m (aref (amdgpu-bo-map g) *amr-bo-sh*))
          (sh-base (aref (amdgpu-bo-va g) *amr-bo-sh*))
+         (up-slot *amr-bo-userptr*)
+         (up-arr (when (>= up-slot 0)
+                   (cdr (assoc (aref (amdgpu-bo-userptr-addr g) up-slot)
+                               isa.rdna::*amdgpu-ref-userptrs*))))
+         (up-map-bytes (if up-arr 131072 0))
          (pgm-lo 0) (pgm-hi 0) (local-x 32) (ka-lo 0) (ka-hi 0) (pos 0)
          (n-disp 0) (n-acq 0))
     (isa.rdna:rdna-exec-reset-mem)
@@ -46,26 +52,33 @@
             (sz (aref (amdgpu-bo-bytes g) slot))
             (h  (aref (amdgpu-bo-handle g) slot))
             (m  (aref (amdgpu-bo-map g) slot)))
-        (isa.rdna:rdna-exec-map-va va sz)
+        (when (< (isa.rdna:rdna-exec-map-va va sz) 0)
+          (error "am_raster_ring: rdna-exec-map-va overflow (slot ~D, ~D bytes)" slot sz))
         (if (= m 0)
             (let ((v (ring-vram-buf h va sz)))
               (dotimes (i (ash sz -2))
                 (isa.rdna:rdna-exec-mem-write32 (+ va (* i 4)) (aref v i))))
             (dotimes (i (ash sz -2))
               (isa.rdna:rdna-exec-mem-write32 (+ va (* i 4)) (host-amdgpu-map-read32 m (* i 4)))))))
+    (when up-arr
+      (let ((va (aref (amdgpu-bo-va g) up-slot)))
+        (when (< (isa.rdna:rdna-exec-map-va va up-map-bytes) 0)
+          (error "am_raster_ring: rdna-exec-map-va overflow (userptr, ~D bytes)" up-map-bytes))
+        (dotimes (i (ash up-map-bytes -2))
+          (isa.rdna:rdna-exec-mem-write32 (+ va (* i 4)) (aref up-arr i)))))
     (incf *ring-ib-runs*)
     (loop while (< pos ib-dwords)
-          do (let ((hdr (host-amdgpu-map-read32 ib-m (* pos 4))))
+          do (let ((hdr (host-amdgpu-map-read32 ib-m (+ ib-base (* pos 4)))))
                (if (= hdr #xFFFF1000)
                    (incf pos)
                    (let ((op (ldb (byte 8 8) hdr))
                          (cnt (+ 1 (ldb (byte 14 16) hdr))))
                      (cond
                        ((= op #x76) ; PKT3_SET_SH_REG
-                        (let ((reg (host-amdgpu-map-read32 ib-m (* (+ pos 1) 4))))
+                        (let ((reg (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 1) 4)))))
                           (dotimes (k (- cnt 1))
                             (let ((r (+ reg k))
-                                  (v (host-amdgpu-map-read32 ib-m (* (+ pos 2 k) 4))))
+                                  (v (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 2 k) 4)))))
                               (case r
                                 (#x20C (setq pgm-lo v))
                                 (#x20D (setq pgm-hi v))
@@ -73,8 +86,8 @@
                                 (#x240 (setq ka-lo v))
                                 (#x241 (setq ka-hi v)))))))
                        ((= op #x15) ; PKT3_DISPATCH_DIRECT
-                        (let* ((gx (host-amdgpu-map-read32 ib-m (* (+ pos 1) 4)))
-                               (gy (host-amdgpu-map-read32 ib-m (* (+ pos 2) 4)))
+                        (let* ((gx (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 1) 4))))
+                               (gy (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 2) 4))))
                                (sh-va (logior (ash pgm-lo 8) (ash pgm-hi 40)))
                                (sh-off (- sh-va sh-base))
                                (ka-va (logior ka-lo (ash ka-hi 32)))
@@ -112,7 +125,11 @@
               (dotimes (i (ash sz -2))
                 (setf (aref v i) (isa.rdna:rdna-exec-mem-read32 (+ va (* i 4))))))
             (dotimes (i (ash sz -2))
-              (host-amdgpu-map-write32 m (* i 4) (isa.rdna:rdna-exec-mem-read32 (+ va (* i 4)))))))))
+              (host-amdgpu-map-write32 m (* i 4) (isa.rdna:rdna-exec-mem-read32 (+ va (* i 4))))))))
+    (when up-arr
+      (let ((va (aref (amdgpu-bo-va g) up-slot)))
+        (dotimes (i (ash up-map-bytes -2))
+          (setf (aref up-arr i) (isa.rdna:rdna-exec-mem-read32 (+ va (* i 4))))))))
   nil)
 
 ;; Shader 1: write unique RGB picture out(x, y) from param(5) = frame seed
@@ -176,7 +193,7 @@
 (present-open 32 16 2)
 (ring-check "n2 open" (present-raster-memory 64 64 32) 0)
 (ring-check "n2 slot-count" (gputrack:gt-slot-count gputrack:*gputrack*) 2)
-(ring-check "n2 disjoint ib BOs" (if (/= (aref *amr-bo-ibs* 0) (aref *amr-bo-ibs* 1)) 1 0) 1)
+(ring-check "n2 single ib ring BO" (if (and (>= *amr-bo-ib* 0) (= (aref *amr-bo-ibs* 1) -1)) 1 0) 1)
 (ring-check "n2 disjoint pic-off" (if (/= (gputrack:gputrack-slot-pic-off gputrack:*gputrack* 0)
                                           (gputrack:gputrack-slot-pic-off gputrack:*gputrack* 1)) 1 0) 1)
 
@@ -241,10 +258,8 @@
 (present-open 32 16 2)
 (ring-check "n3 open" (present-raster-memory 64 64 32) 0)
 (ring-check "n3 slot-count" (gputrack:gt-slot-count gputrack:*gputrack*) 3)
-(ring-check "n3 3 distinct ib BOs"
-            (if (and (/= (aref *amr-bo-ibs* 0) (aref *amr-bo-ibs* 1))
-                     (/= (aref *amr-bo-ibs* 1) (aref *amr-bo-ibs* 2))
-                     (/= (aref *amr-bo-ibs* 0) (aref *amr-bo-ibs* 2)))
+(ring-check "n3 single ib ring BO"
+            (if (and (>= *amr-bo-ib* 0) (= (aref *amr-bo-ibs* 1) -1) (= (aref *amr-bo-ibs* 2) -1))
                 1 0)
             1)
 
@@ -669,6 +684,125 @@
   (ring-check "pr3 shadow h==2" (aref *amr-param-shadow* 4) 2)
   (ring-check "pr3 shadow p5" (aref *amr-param-shadow* 5) #xCAFE0000)
   (ring-check "pr3 shadow p6" (aref *amr-param-shadow* 6) 3))
+(present-close)
+
+;;; ---- Test 9: PR 4 backend wiring (USERPTR in-place upload/readback & obligations) ---------------
+
+(format t "--- Test 9: PR 4 backend (USERPTR in-place upload/readback, obligations) ---~%")
+(bufplan-counters-reset)
+(ring-check "pr4 gsm-mem imported" (if (bufplan-imported (:amdgpu gsm-mem)) 1 0) 1)
+(ring-check "pr4 gs-pages-up wait-before-cpu-write obliged"
+            (if (bufplan-copy-obliged (:amdgpu gs-pages-up) :wait-before-cpu-write) 1 0) 1)
+(ring-check "pr4 gs-pages-up clean-before-gpu-read not obliged (snooped)"
+            (if (bufplan-copy-obliged (:amdgpu gs-pages-up) :clean-before-gpu-read) 1 0) 0)
+(ring-check "pr4 gs-pages-back older-pages-only obliged"
+            (if (bufplan-copy-obliged (:amdgpu gs-pages-back) :older-pages-only) 1 0) 1)
+(ring-check "pr4 gs-pages-back inv-before-cpu-read not obliged (snooped)"
+            (if (bufplan-copy-obliged (:amdgpu gs-pages-back) :inv-before-cpu-read) 1 0) 0)
+(ring-check "pr4 gs-pages-up 64 KiB selects :in-place"
+            (bufplan-copy-case (:amdgpu gs-pages-up 65536) (:word 0) (:span 0) (:in-place 1)) 1)
+(ring-check "pr4 gs-pages-back 64 KiB selects :in-place"
+            (bufplan-copy-case (:amdgpu gs-pages-back 65536) (:word 0) (:span 0) (:in-place 1)) 1)
+(setq *amr-ring-slots* 3
+      *amr-ib-bytes* 32768
+      *amr-kernarg-bytes* 16384
+      *amr-upload-bytes* 131072
+      *amr-readback-bytes* 65536
+      *amr-max-submit-dispatches* 0
+      *amr-max-submit-work* 0)
+(present-open 32 16 3)
+(ring-check "pr4 open 1024x16x32" (present-raster-memory 1024 16 32) 0)
+(let ((gsm (make-array 1048576 :element-type 'u32 :initial-element 0))
+      (want (make-array 512 :element-type 'u8 :initial-element 0))
+      (older (make-array 512 :element-type 'u8 :initial-element 0)))
+  (ring-check "pr4 import gsm-mem via userptr" (present-raster-import-pages gsm) 1)
+  (ring-check "pr4 userptr bo allocated" (if (>= *amr-bo-userptr* 0) 1 0) 1)
+  ;; Populate 7 GS pages (pages 0..6 = 56 KiB = 14336 words, above crossover -> :in-place!)
+  (dotimes (i 14336)
+    (setf (aref gsm i) (wrap 32 (+ #x40000000 (* i #x9E37)))))
+  (let* ((h0 (gputrack:gt-up-head gputrack:*gputrack*))
+         (at (present-raster-upload-begin 1024 14)))
+    (present-raster-put-pages at gsm 0 14336)
+    ;; Upload ring head was rewound: zero bytes consumed in upload staging BO!
+    (ring-check "pr4 in-place rewound upload ring"
+                (if (= (gputrack:gt-up-head gputrack:*gputrack*) h0) 1 0) 1)
+    (present-raster-upload 0 0 1024 14 at))
+  ;; Mutation rule (:wait-before-cpu-write): wait on pages 0..6 before CPU mutates gsm
+  (ring-check "pr4 wait-pages 0..6 ok" (present-raster-wait-pages 0 7) 1)
+  ;; Now CPU mutates pages 2 and 3 (marking them CPU-newer, older=0), while pages 0..1 and 4..6 stay older=1 (5 pages = 40 KiB)
+  (dotimes (i 4096)
+    (setf (aref gsm (+ 4096 i)) (wrap 32 (+ #xDEAD0000 i))))
+  ;; Zero out pages 0..1 (0..4095) and 4..6 (8192..14335) in gsm so we prove GPU in-place readback restores them!
+  (dotimes (i 4096)
+    (setf (aref gsm i) 0))
+  (dotimes (i 6144)
+    (setf (aref gsm (+ 8192 i)) 0))
+  (dotimes (p 7)
+    (setf (aref want p) 1
+          (aref older p) (if (or (= p 2) (= p 3)) 0 1)))
+  ;; :older-pages-only in-place readback: restores pages 0..1 and 4..6, NEVER overwrites CPU-newer pages 2..3!
+  (ring-check "pr4 read-older-pages ok" (present-raster-read-older-pages gsm want older) 0)
+  (let ((bad-restored 0) (bad-kept 0) (older-left 0))
+    (dotimes (i 4096)
+      (unless (= (aref gsm i) (wrap 32 (+ #x40000000 (* i #x9E37)))) (incf bad-restored))
+      (unless (= (aref gsm (+ 4096 i)) (wrap 32 (+ #xDEAD0000 i))) (incf bad-kept)))
+    (dotimes (i 6144)
+      (unless (= (aref gsm (+ 8192 i)) (wrap 32 (+ #x40000000 (* (+ 8192 i) #x9E37)))) (incf bad-restored)))
+    (dotimes (p 7)
+      (when (/= (aref older p) 0) (incf older-left)))
+    (ring-check "pr4 older pages restored bit-exact" bad-restored 0)
+    (ring-check "pr4 cpu-newer pages untouched" bad-kept 0)
+    (ring-check "pr4 older flags cleared" older-left 0))
+  ;; Verify bufplan counters recorded :in-place bytes (57344 up = 7 pages, 40960 back = 5 older pages)
+  (let ((i-up (core::bufplan-counter-index :amdgpu 'gs-pages-up '(:in-place)))
+        (i-back (core::bufplan-counter-index :amdgpu 'gs-pages-back '(:in-place))))
+    (ring-check "pr4 counter gs-pages-up :in-place bytes" (aref core::*bufplan-counts* (* 2 i-up)) 57344)
+    (ring-check "pr4 counter gs-pages-back :in-place bytes" (aref core::*bufplan-counts* (* 2 i-back)) 40960)))
+(present-close)
+
+;;; ---- Test 10: PR 5 backend wiring (byte rings, 24-entry submit table, 0 mid-frame waits) --------
+
+(format t "--- Test 10: PR 5 backend (byte rings, 8 early flushes, 0 mid-frame waits) ---~%")
+(ring-check "pr5 ib ring-case is :bytes"
+            (bufplan-ring-case (:amdgpu ib) (:slots 0) (:bytes 1)) 1)
+(ring-check "pr5 ib ring-fences == 24" (bufplan-ring-fences (:amdgpu ib)) 24)
+(ring-check "pr5 ib ring-size == 786432" (bufplan-ring-size (:amdgpu ib)) 786432)
+(ring-check "pr5 kernarg ring-size == 196608" (bufplan-ring-size (:amdgpu kernarg)) 196608)
+(ring-check "pr5 upload ring-size == 6291456" (bufplan-ring-size (:amdgpu upload)) 6291456)
+(setq *amr-ring-slots* 3
+      *amr-ib-bytes* 32768
+      *amr-kernarg-bytes* 16384
+      *amr-upload-bytes* 65536
+      *amr-readback-bytes* 32768
+      *amr-max-submit-dispatches* 2
+      *amr-max-submit-work* 0)
+(present-open 32 16 3)
+(ring-check "pr5 open 64x64x32" (present-raster-memory 64 64 32) 0)
+(ring-check "pr5 sub-cap == 24" (gputrack:gt-sub-cap gputrack:*gputrack*) 24)
+(build-row-fill-shader)
+(let ((pipe (present-raster-module-pipeline)))
+  ;; Issue 16 dispatches with cap=2 -> 7 mid-frame early flushes + 1 final frame submit = 8 submits, ZERO waits!
+  (let ((w0 (gputrack:gt-waits gputrack:*gputrack*))
+        (e0 *amr-early*)
+        (s0 *amr-submits*))
+    (dotimes (k 16)
+      (let ((blk (present-raster-block)))
+        (present-raster-put32 (+ blk (* 5 4)) (wrap 32 (+ #x5500 (* k #x10))))
+        (present-raster-put32 (+ blk (* 6 4)) k)
+        (present-raster-dispatch pipe blk 8 1)))
+    (ring-check "pr5 7 mid-frame early flushes" (- *amr-early* e0) 7)
+    (ring-check "pr5 0 mid-frame waits across 7 early flushes" (- (gputrack:gt-waits gputrack:*gputrack*) w0) 0)
+    (ring-check "pr5 7 submits in table" (gputrack:gt-sub-in-flight gputrack:*gputrack*) 7)
+    (present-raster-flush)
+    (ring-check "pr5 8 total submits" (- *amr-submits* s0) 8))
+  ;; Verify all 16 rows written across the 8 pipelined byte-ring submissions are bit-exact
+  (ring-check "pr5 read 16 rows ok" (present-raster-read 0 0 8 16) 0)
+  (let ((bad 0))
+    (dotimes (r 16)
+      (dotimes (x 8)
+        (unless (= (present-raster-get (* (+ (* r 8) x) 4) 4) (wrap 32 (+ #x5500 (* r #x10) x)))
+          (incf bad))))
+    (ring-check "pr5 16 rows bit-exact" bad 0)))
 (present-close)
 
 (ring-check "total failures" *ring-fail* 0)

@@ -42,6 +42,8 @@ void CTIL_N(host_amdgpu_map_put_span)(uint32_t map, uint64_t off, const uint32_t
 void CTIL_N(host_amdgpu_map_put_pages)(uint32_t map, uint64_t off, const uint32_t *words, uint32_t from, uint32_t count);
 void CTIL_N(host_amdgpu_map_put_span64)(uint32_t map, uint64_t off, const uint64_t *words, uint32_t from, uint32_t count);
 void CTIL_N(host_amdgpu_map_get_span)(uint32_t map, uint64_t off, uint32_t *words, uint32_t from, uint32_t count);
+/* host virtual address of a 1048576-u32 page array (for DRM_IOCTL_AMDGPU_GEM_USERPTR) */
+uint64_t CTIL_N(host_amdgpu_pages_addr)(const uint32_t *words);
 /* N bytes of the map at OFF copied to guest memory at EA (a trap outside the map or past guest memory's top) */
 void CTIL_N(host_amdgpu_map_to_guest)(uint32_t map, uint64_t off, uint32_t ea, uint32_t n);
 /* N pixels of the map at OFF (R G B X, or B G R X with SRC_BGRX) stored at the host address DST (0: nowhere) in the

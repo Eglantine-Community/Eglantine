@@ -2,7 +2,7 @@
 present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
 ok n2 open (0)
 ok n2 slot-count (2)
-ok n2 disjoint ib BOs (1)
+ok n2 single ib ring BO (1)
 ok n2 disjoint pic-off (1)
 ok n2 f0 zero waits (0)
 ok n2 f0 ready==0 (0)
@@ -23,7 +23,7 @@ present: amdgpu raster: pipelines 1, dispatches 8, submissions 8 (early 0), uplo
 present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
 ok n3 open (0)
 ok n3 slot-count (3)
-ok n3 3 distinct ib BOs (1)
+ok n3 single ib ring BO (1)
 ok n3 f0..2 zero waits (0)
 ok n3 f0..2 in-flight==3 (3)
 ok n3 f0..2 ready==0 (0)
@@ -56,7 +56,7 @@ ok 4k reup hash-skips==0 (0)
 ok 4k post-gpu-write re-uploaded (uploads==5) (5)
 ok 4k post-gpu-write readback restored (0)
 present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 0 (in place 0)
-present: amdgpu raster: pipelines 1, dispatches 1, submissions 5 (early 1), uploads 5, reads 4, outputs 0, ring 2 slots, waits 4, hash-skips 0
+present: amdgpu raster: pipelines 1, dispatches 1, submissions 4 (early 0), uploads 5, reads 4, outputs 0, ring 2 slots, waits 4, hash-skips 0
 --- Test 4: Per-submit dispatch & work caps ---
 present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
 ok cap open 64x64x32 (0)
@@ -87,7 +87,7 @@ ok work C hash-later ok (0)
 ok work C deferred hash exact (1)
 ok work B row 12 exact (0)
 present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 1 (in place 0)
-present: amdgpu raster: pipelines 2, dispatches 10, submissions 7 (early 3), uploads 0, reads 2, outputs 1, ring 2 slots, waits 5, hash-skips 0
+present: amdgpu raster: pipelines 2, dispatches 10, submissions 7 (early 3), uploads 0, reads 2, outputs 1, ring 2 slots, waits 4, hash-skips 0
 --- Test 5: Edge-case theta loops (0-trip, divergent, nested, partial wave) ---
 present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
 ok theta open 64x64x32 (0)
@@ -148,5 +148,44 @@ ok pr3 shadow p5 (3405643776)
 ok pr3 shadow p6 (3)
 present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 0 (in place 0)
 present: amdgpu raster: pipelines 1, dispatches 1, submissions 1 (early 0), uploads 0, reads 0, outputs 0, ring 2 slots, waits 1, hash-skips 0
+--- Test 9: PR 4 backend (USERPTR in-place upload/readback, obligations) ---
+ok pr4 gsm-mem imported (1)
+ok pr4 gs-pages-up wait-before-cpu-write obliged (1)
+ok pr4 gs-pages-up clean-before-gpu-read not obliged (snooped) (0)
+ok pr4 gs-pages-back older-pages-only obliged (1)
+ok pr4 gs-pages-back inv-before-cpu-read not obliged (snooped) (0)
+ok pr4 gs-pages-up 64 KiB selects :in-place (1)
+ok pr4 gs-pages-back 64 KiB selects :in-place (1)
+present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
+ok pr4 open 1024x16x32 (0)
+ok pr4 import gsm-mem via userptr (1)
+ok pr4 userptr bo allocated (1)
+ok pr4 in-place rewound upload ring (1)
+ok pr4 wait-pages 0..6 ok (1)
+ok pr4 read-older-pages ok (0)
+ok pr4 older pages restored bit-exact (0)
+ok pr4 cpu-newer pages untouched (0)
+ok pr4 older flags cleared (0)
+ok pr4 counter gs-pages-up :in-place bytes (57344)
+ok pr4 counter gs-pages-back :in-place bytes (40960)
+present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 0 (in place 0)
+present: amdgpu raster: pipelines 0, dispatches 0, submissions 2 (early 0), uploads 1, reads 1, outputs 0, ring 3 slots, waits 2, hash-skips 0
+--- Test 10: PR 5 backend (byte rings, 8 early flushes, 0 mid-frame waits) ---
+ok pr5 ib ring-case is :bytes (1)
+ok pr5 ib ring-fences == 24 (24)
+ok pr5 ib ring-size == 786432 (786432)
+ok pr5 kernarg ring-size == 196608 (196608)
+ok pr5 upload ring-size == 6291456 (6291456)
+present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
+ok pr5 open 64x64x32 (0)
+ok pr5 sub-cap == 24 (24)
+ok pr5 7 mid-frame early flushes (7)
+ok pr5 0 mid-frame waits across 7 early flushes (0)
+ok pr5 7 submits in table (7)
+ok pr5 8 total submits (8)
+ok pr5 read 16 rows ok (0)
+ok pr5 16 rows bit-exact (0)
+present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 0 (in place 0)
+present: amdgpu raster: pipelines 1, dispatches 16, submissions 9 (early 7), uploads 0, reads 1, outputs 0, ring 3 slots, waits 2, hash-skips 0
 ok total failures (0)
 [exit 0]

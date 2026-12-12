@@ -34,18 +34,19 @@
     #:rdnas-hand #:rdna-int-valu #:rdna-float-valu #:rdna-forms-named
     ;; amdgpu DRM kernel interface (kmd.lisp) and GFX10 compute PM4 builder (pm4.lisp)
     #:amdgpu #:make-amdgpu #:amdgpu-open #:amdgpu-query-info #:amdgpu-ctx-create #:amdgpu-ctx-destroy
-    #:amdgpu-syncobj-create #:amdgpu-syncobj-destroy #:amdgpu-bo-alloc #:amdgpu-bo-free
-    #:amdgpu-submit #:amdgpu-wait-cs #:amdgpu-wait-syncobj #:amdgpu-close
+    #:amdgpu-syncobj-create #:amdgpu-syncobj-destroy #:amdgpu-bo-alloc #:amdgpu-bo-userptr #:amdgpu-bo-free
+    #:amdgpu-submit #:amdgpu-submit-at #:amdgpu-wait-cs #:amdgpu-wait-syncobj #:amdgpu-close
     #:amdgpu-fd #:amdgpu-ctx #:amdgpu-device-id #:amdgpu-family #:amdgpu-cu-count
     #:amdgpu-gpu-counter-freq #:amdgpu-wave-size #:amdgpu-gc-major #:amdgpu-gc-minor
     #:amdgpu-ib-size-align #:amdgpu-compute-rings #:amdgpu-seq
-    #:amdgpu-bo-va #:amdgpu-bo-map #:amdgpu-bo-handle #:amdgpu-bo-bytes
+    #:amdgpu-bo-va #:amdgpu-bo-map #:amdgpu-bo-handle #:amdgpu-bo-bytes #:amdgpu-bo-userptr-addr #:amdgpu-cs-userptr
     #:host-amdgpu-map-write32 #:host-amdgpu-map-write64 #:host-amdgpu-map-read32 #:host-amdgpu-map-read64
     #:host-amdgpu-map-put-span #:host-amdgpu-map-put-pages #:host-amdgpu-map-put-span64 #:host-amdgpu-map-get-span
+    #:host-amdgpu-pages-addr
     #:host-amdgpu-now-ns #:host-amdgpu-map-to-guest #:host-amdgpu-map-to-host #:amdgpu-const
     ;; the encoder (encode.lisp): a kernel of our own written at build time (src/present/amframe.lisp)
     #:rdna-encode #:rdna-encode-vop3 #:rdna-inline-operand #:rdna-vgpr-operand
-    #:rdna-ib #:make-rdna-ib #:rdna-ib-pos #:rdna-ib-reset #:rdna-ib-emit #:rdna-ib-write-data32
+    #:rdna-ib #:make-rdna-ib #:rdna-ib-base #:rdna-ib-pos #:rdna-ib-reset #:rdna-ib-reset-at #:rdna-ib-emit #:rdna-ib-write-data32
     #:rdna-ib-cs-flush #:rdna-ib-acquire-mem #:rdna-ib-release-ts #:rdna-ib-pad
     #:rdna-ib-dispatch-w32 #:rdna-ib-dispatch-w32-mode #:rdna-ib-dispatch-w32-2d #:rdna-ib-dispatch-w32-2d-nosync
     #:+pm4-acquire-mem+ #:+gcr-gl0-gl1-inv+ #:+gcr-icache-inv+ #:+gcr-gl2-wb-inv+ #:+gcr-all-inv+
