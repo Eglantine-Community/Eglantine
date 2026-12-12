@@ -274,7 +274,11 @@ DEF(p_abs)
 {
 	if (INTP(A0)) {
 		int ovf = 0;
-		return iv_negp(INT_IV(A0)) ? chk_ovf(iv_neg(INT_IV(A0), &ovf), ovf, form) : A0;
+		iv r;
+		if (!iv_negp(INT_IV(A0)))
+			return A0;
+		r = iv_neg(INT_IV(A0), &ovf); /* before chk_ovf reads ovf: C does not order a call's arguments */
+		return chk_ovf(r, ovf, form);
 	}
 	return mk_flt(fabs(flt_val(A0, form)), FLT_DBL(A0));
 }
@@ -414,8 +418,10 @@ DEF(p_ash)
 {
 	iv v = int_arg(A0, form);
 	int n = small_int(A1, form), ovf = 0;
-	if (n >= 0)
-		return chk_ovf(iv_shl(v, n, &ovf), ovf, form);
+	if (n >= 0) {
+		iv r = iv_shl(v, n, &ovf); /* before chk_ovf reads ovf */
+		return chk_ovf(r, ovf, form);
+	}
 	return mk_int(iv_sar(v, -n));
 }
 
