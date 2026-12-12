@@ -9,6 +9,7 @@
 * [Fast-clear and compression metadata state machine](#fast-clear-and-compression-metadata-state-machine)
   * [Built-in backend profiles](#built-in-backend-profiles)
   * [Bounded soundness verification](#bounded-soundness-verification)
+* [Presenter wiring](#presenter-wiring)
 * [Tests](#tests)
 
 ## Overview
@@ -78,7 +79,25 @@ Per-surface slots in `gpumeta-table` follow the `0 = invalid` convention (handle
 3. Repeating any read-only consumer twice in a row always yields `+gm-act-none+` on the second use.
 4. Partial clears never leave a surface falsely marked fast-cleared or ZBC-cleared.
 
+## Presenter wiring
+
+Both raw 3D presenters consume the static-subset runtime profiles directly:
+
+- **RDNA Raw 3D (`src/present/am3d.lisp`, `:rdna`):**
+  - Bakes `:rdna` state-shadow and metadata tables via `define-gpustate-rt-profile` and `define-gpumeta-rt-profile`.
+  - Deduplicates compute `PKT3_SET_SH_REG` packets (`:pipeline-ps`, `:uconfig`, `:bindings`), saving 27 of 36 PM4 dwords per repeated-program dispatch, and resets cleanly on IB flush (`gpustate-reset-ib`).
+  - Shadows all six context-rolling draw groups (`:render-target`, `:depth-stencil`, `:blend`, `:raster`, `:viewport`, `:scissor`), deduplicating per-draw GTT texture descriptor blocks and FP constant banks.
+  - Uses `:rdna`'s declarative `:max-draws-per-flush` batching rule, a zero-allocation disjoint-bbox hazard tracker (avoiding `CS_PARTIAL_FLUSH` + `ACQUIRE_MEM` stalls between non-overlapping draws), and `gpumeta-table` identical-clear elision + minimal resolve tracking across draws, RTT sampling, readback, and scanout.
+  - Fuses VRAM-to-GTT readback into the single per-frame IB and streams directly to the screen or guest memory without `*sw-color*` float round-trips.
+- **Adreno Raw 3D (`src/present/a8raster.lisp`, `:adreno`):**
+  - Bakes `:adreno` state-shadow and metadata tables via `define-gpustate-rt-profile` and `define-gpumeta-rt-profile`.
+  - Batches sequential draws into a single KGSL indirect buffer up to `:max-draws-per-flush` (512), flushing cleanly on sync, flip, write-back, texture descriptor change, or room limits.
+  - Stages all ten `:adreno` state groups; when `gpustate-emit-dirty` returns `0` inside an open IB, emits a 9-dword zero-context-roll continuation draw (`VFD_VERTEX_BUFFER[0].BASE`, `VFD_VERTEX_BUFFER[0].SIZE`, `CP_DRAW_INDX_OFFSET`) and defers a single trailing `apr-caches` flush to IB submission.
+  - Tracks per-surface colour and depth state in `gpumeta-table` to elide redundant identical full clears and fuse deferred clears into the draw IB.
+
 ## Tests
 
 - `core_gpustate` (`tests/core/gpustate.lisp`, `tests/golden/core_gpustate.out`): exercises all six profiles, state diffs, coalescing, hazard-safe draw reordering (positive and negative hazard checks), fast-clear/resolve state machines (including 16-entry ZBC overflow), and `gpumeta-verify` across all six backends.
 - `lower_gpustate` (`tests/lower/gpustate.lisp`, `tests/golden/lower_gpustate.out`): lowers the Data-Oriented runtime `gpustate-shadow`, `gpustate-batch`, and `gpumeta-table` via `ctil --emit`, compiles with strict C99 (`-std=c99 -O2 -Wall -Wextra -Werror`), and verifies exact native execution across all six profiles.
+- `present_am3d_gpustate` (`tests/present/am3d_gpustate.lisp`, `tests/golden/present_am3d_gpustate.out`): GPU-free RDNA wave32 (`rdnaexec.lisp`) end-to-end test verifying `:rdna` state shadowing, PM4/GTT dedup, disjoint-bbox barrier elision, overlapping-blend barrier correctness, `gpumeta` identical clear elision, single fused IB submit, and 0-pixel-diff parity against the CPU rasterizer.
+- `present_a8_gpustate_a610`, `present_a8_gpustate_a830` (`tests/present/a8_gpustate.lisp`, `tests/golden/present_a8_gpustate_a610.out`, `tests/golden/present_a8_gpustate_a830.out`): GPU-free KGSL reference tests on both Adreno A610 and A830 verifying `:adreno` state shadowing, batched single-IB submission, 9-dword zero-context-roll continuation draws, `gpumeta` clear elision/fusion, and PM4 packet validity (`adreno-pkt-valid`) across the entire command stream.

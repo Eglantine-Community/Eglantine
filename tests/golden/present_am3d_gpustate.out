@@ -1,0 +1,16 @@
+present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
+commands 60, submits 1, dispatches 12
+gpustate: writes_saved 342 writes_emitted 58 rolls_saved 8 rolls_emitted 2
+am3d: pm4_dw_saved 281 up_bytes_saved 2720 barriers_saved 7
+gpumeta: clears_elided 2 fast_clears 4 elided_resolves 19
+gpu hash FE7FFC7C, cpu fallback fragments 0
+present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 1 (in place 0)
+present: sw: draws 10, skipped 0, clears 4, triangles 10, fragments 0, flips 1, written back 1
+present: RSX on the CPU: flips 1, shown from guest memory 0
+present: amdgpu 3D: 10 draws, 4 clears, 12 dispatches, 1 submissions; programs 1 compiled, 0 refused; CPU: none
+present: on the amdgpu (its render node): device 13C0, family 149, 8 CUs; the RSX's clears filled by the GPU, its draws not yet
+cpu hash FE7FFC7C, pixels apart 0 of 768
+present: amdgpu: on, fills 0, submissions 0 (early 0), pixels 0, bytes copied by the GPU to the readback 0, by the CPU to guest memory 0, failed 0, frames shown 1 (in place 0)
+present: RSX on the CPU: flips 2, shown from guest memory 0
+present: amdgpu 3D: 10 draws, 4 clears, 12 dispatches, 1 submissions; programs 1 compiled, 0 refused; CPU: off 10
+[exit 0]

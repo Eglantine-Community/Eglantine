@@ -851,8 +851,30 @@ if(EXISTS ${CMAKE_CURRENT_BINARY_DIR}/grvrdnapl.lisp)
             ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentsw.lisp ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp
             ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentam.lisp
             ${present_t}/ps3am.lisp)
+        # RDNA 3D presenter (am3d.lisp) wired to core:gpustate (:rdna state-shadow, PM4/GTT dedup,
+        # disjoint-bbox parallelism, fast-clear gpumeta, single fused IB, 0-pixel-diff parity)
+        xspe_eval_test(present_am3d_gpustate ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_RSX} ${XSPE_RDNA_GFX1036}
+            ${XSPE_ISEL_CORE} ${XSPE_ISEL_GRV}
+            ${PROJECT_SOURCE_DIR}/src/isel/rdnaforms.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvrdna.lisp
+            ${CMAKE_CURRENT_BINARY_DIR}/grvrdnapl.lisp
+            ${PROJECT_SOURCE_DIR}/src/present/gputrack.lisp ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
+            ${PROJECT_SOURCE_DIR}/src/present/vdhosts.lisp ${PROJECT_SOURCE_DIR}/src/present/amframe.lisp
+            ${PROJECT_SOURCE_DIR}/src/core/bc.lisp ${PROJECT_SOURCE_DIR}/src/present/swshade.lisp
+            ${PROJECT_SOURCE_DIR}/src/present/swraster.lisp ${PROJECT_SOURCE_DIR}/src/present/am3d.lisp
+            ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentsw.lisp ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp
+            ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentam.lisp
+            ${present_t}/am3d_gpustate.lisp)
     endif()
 endif()
+# Adreno raw 3D presenter (a8raster.lisp) wired to core:gpustate (:adreno state-shadow, 9-dword zero-roll
+# fast-path draws, fast-clear gpumeta, batched KGSL IB submission) on both A610 and A830 (no GPU needed)
+foreach(m a610 a830)
+    string(TOUPPER ${m} M)
+    xspe_eval_test(present_a8_gpustate_${m} ${XSPE_CORE} ${XSPE_LIB} ${XSPE_ADRENO_${M}}
+        ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
+        ${PROJECT_SOURCE_DIR}/src/isel/ir3forms.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvadreno.lisp
+        ${XSPE_PRESENT_A8} ${present_t}/a8_gpustate.lisp)
+endforeach()
 # shared raw-GPU 4 KiB page/range tracker, static/dynamic splitter, budget predictor, and N-in-flight ring (gputrack.lisp)
 xspe_eval_test(present_gputrack ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/present/gputrack.lisp
     ${present_t}/gputrack.lisp ${PROJECT_SOURCE_DIR}/tests/core/run.lisp)

@@ -1,0 +1,6 @@
+present: the Adreno draws into copies: the machine names no guest memory
+model a830: draws 10 clears 2 pre_flush_batches 0 pending 10 batches_flushed 1
+batching: draws_batched 9 fast_draws 8 pm4_dw_saved 6274 ib_dw 2490 (pre_cache 2471) pkts 1209 cp_draws 11
+gpustate: writes_saved 278 writes_emitted 32 rolls_saved 8 rolls_emitted 2
+gpumeta: clears_elided 2 dead_clears 3 fused_clears 1 fast_clears 4 elided_resolves 20
+[exit 0]
