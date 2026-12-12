@@ -34,6 +34,8 @@
   (defun pool-operands (plan) plan)
   (defun writes-pool-operands (writes) writes)
   (defun non-evex-vec-bounce-count (plan) (declare (ignore plan)) 0)
+  (defun fixed-temps (op) (declare (ignore op)) nil)
+  (defun implicit-result-p (op) (declare (ignore op)) nil)
   (defun result-in-operand-p (plan)
     "does PLAN's form write its result into one of its operands? A64 forms write Rd, except tied ones (MOVK, MLA, BSL, INS)"
     (and (eq (car plan) :op) (stringp (second plan)) (getf (tile-of (second plan)) :tied) t))

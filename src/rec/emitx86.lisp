@@ -280,80 +280,83 @@
           (when (= copy 1) (rec-temp-free v 255))))
     nil))
 
-(defun rec-mul-high (form want a b hi)
-  "FORM, a one-operand multiply (MUL or IMUL r/m64: rdx:rax <- rax * r/m),
-   of the registers A and B (the product is the same either way round),
-   and -> a register holding its high half (HI 1: rdx) or its low (rax):
-   WANT when it is neither of them, else a temporary. Temporaries the
-   instruction holds in RAX and RDX, other than A and B, keep their values
-   (push and pop around it)"
-  (declare (type u32 form) (type u8 want a b hi))
-  (let ((save-ax (and (rec-taken-p 0) (/= a 0) (/= b 0)))
-        (save-dx (and (rec-taken-p 2) (/= a 2) (/= b 2)))
-        (m 0) (r 0))
-    (declare (type u8 m r))
-    (when save-ax (rec-x86 (rec-form push.r64) 0 0 0 0))
-    (when save-dx (rec-x86 (rec-form push.r64) 0 2 0 0))
-    (cond ((= b 0) (setq m a))
-          ((= a 0) (setq m b))
-          (t (rec-mov 0 a) (setq m b)))
-    (rec-x86 form 0 m 0 0)
-    (setq r (if (and (/= want +no-reg+) (/= want 0) (/= want 2)) want (rec-temp-avoiding 0 2)))
-    (rec-mov r (if (= hi 1) 2 0))
-    (when save-dx (rec-x86 (rec-form pop.r64) 0 2 0 0))
-    (when save-ax (rec-x86 (rec-form pop.r64) 0 0 0 0))
-    r))
+(defun rec-save-reg (r)
+  "host register R kept on the stack (PUSH, which keeps the flags), till REC-RESTORE-REG"
+  (declare (type u8 r))
+  (rec-x86 (rec-form push.r64) 0 r 0 0))
 
-(defun rec-div (form want a b signed hi)
-  "FORM, a division (DIV or IDIV r/m64, DIV r/m32: RDX:RAX by r/m, the quotient into RAX, the
-   remainder into RDX), of the register A by the register B, RDX first 0 (XOR) or, SIGNED 1, RAX's
-   sign (CQO), -> a register holding the quotient (HI 0) or the remainder (HI 1): WANT when it is
-   neither RAX nor RDX, else a temporary. B in RAX or RDX is copied to a temporary first; every
-   temporary the instruction holds in RAX and RDX keeps its value (push and pop around it), A's and
-   B's too. The plan's trap test ran before (isel's (:trap), REC-TRAP-CHECK): no #DE here"
-  (declare (type u32 form) (type u8 want a b signed hi))
-  (let ((save-ax (rec-taken-p 0))
-        (save-dx (rec-taken-p 2))
-        (d b) (moved 0) (r 0))
-    (declare (type u8 d moved r))
-    (when save-ax (rec-x86 (rec-form push.r64) 0 0 0 0))
-    (when save-dx (rec-x86 (rec-form push.r64) 0 2 0 0))
-    (when (or (= b 0) (= b 2))
-      (setq d (rec-temp-avoiding 0 2) moved 1)
-      (rec-mov d b))
-    (rec-mov 0 a)
-    (if (= signed 1)
-        (rec-x86 (rec-form cqo) 0 0 0 0)
-        (rec-x86 (rec-form xor.r32.r/m32) 2 2 0 0))
-    (rec-x86 form 0 d 0 0)
-    (setq r (if (and (/= want +no-reg+) (/= want 0) (/= want 2)) want (rec-temp-avoiding 0 2)))
-    (rec-mov r (if (= hi 1) 2 0))
-    (when (= moved 1) (rec-temp-free d r))
-    (when save-dx (rec-x86 (rec-form pop.r64) 0 2 0 0))
-    (when save-ax (rec-x86 (rec-form pop.r64) 0 0 0 0))
-    r))
+(defun rec-restore-reg (r)
+  "host register R as REC-SAVE-REG kept it (POP, which keeps the flags)"
+  (declare (type u8 r))
+  (rec-x86 (rec-form pop.r64) 0 r 0 0))
 
-(defun rec-fixed-form (form want a c f)
-  "FORM, a two-address form (r/m32) whose other operand is the fixed
-   register F (a shift or rotate by CL: i386.lisp's :fixed), of A by C ->
-   the register holding its result: WANT when it is neither F nor C, else
-   A when it is a free temporary, else a new one (not F or C). A is copied
-   into the result first, then C into F; a temporary F holds for another
-   value keeps it (push and pop around the form, which keep no flag the
-   plans read after it)"
-  (declare (type u32 form) (type u8 want a c f))
-  (let ((save (and (/= c f) (rec-taken-p f)))
-        (r 0))
+(defun rec-temp-avoiding-mask (mask)
+  "a scratch register for the current guest instruction, as REC-TEMP takes one, but none of the host
+   registers whose bits MASK sets (a form's fixed registers: gen.lisp, GEN-STEPS)"
+  (declare (type u32 mask))
+  (let ((i 0))
+    (declare (type u8 i))
+    (loop (when (or (>= i +rec-nscratch+)
+                    (and (logbitp i *rec-tfree*) (not (logbitp (aref *rec-scratch* i) mask))))
+            (return))
+          (setq i (+ i 1)))
+    (when (>= i +rec-nscratch+) (rec-scratch-exhausted 0))
+    (setq *rec-tfree* (logand *rec-tfree* (lognot (ash 1 i))))
+    (when (>= i *rec-ntemp*) (setq *rec-ntemp* (+ i 1)))
+    (aref *rec-scratch* i)))
+
+(defun rec-dest-avoiding (want rwin o1 o2 o3 mask)
+  "REC-DEST for a form with fixed registers (MASK's bits, gen.lisp's GEN-STEPS): the register its
+   result is in, WANT, else RWIN (its tied input: copied in first), else a new temporary, none of them
+   one of MASK's registers, nor, but for RWIN itself, one of the other inputs O1 O2 O3 the form reads
+   after the copy"
+  (declare (type u8 want rwin o1 o2 o3) (type u32 mask))
+  (let ((r (cond ((and (/= want +no-reg+) (not (and (< want 32) (logbitp want mask)))
+                       (or (= rwin +no-reg+) (= rwin want) (and (/= o1 want) (/= o2 want) (/= o3 want))))
+                  want)
+                 ((and (/= rwin +no-reg+) (rec-temp-p rwin) (not (rec-pinned-p rwin)) (not (logbitp rwin mask))
+                       (/= rwin o1) (/= rwin o2) (/= rwin o3))
+                  rwin)
+                 (t (rec-temp-avoiding-mask mask)))))
     (declare (type u8 r))
-    (setq r (cond ((and (/= want +no-reg+) (/= want f) (/= want c)) want)
-                  ((and (rec-temp-p a) (not (rec-pinned-p a)) (/= a f) (/= a c)) a)
-                  (t (rec-temp-avoiding f c))))
-    (rec-mov r a)
-    (when save (rec-x86 (rec-form push.r64) 0 f 0 0))
-    (rec-mov f c)
-    (rec-x86 form 0 r 0 0)
-    (when save (rec-x86 (rec-form pop.r64) 0 f 0 0))
+    (when (/= rwin +no-reg+) (rec-mov r rwin))
     r))
+
+(defun rec-save-if (x written a b c d)
+  "fixed register X of the next form, which writes it (WRITTEN 1): kept around the form (REC-SAVE-REG,
+   then REC-RESTORE-IF) when the instruction holds a value there that outlives it, not one of the form's
+   operands A B C D (an unpinned temporary, free after the form) -> 1 when it saved X"
+  (declare (type u8 x written a b c d))
+  (if (and (= written 1) (rec-taken-p x)
+           (not (and (or (= x a) (= x b) (= x c) (= x d)) (not (rec-pinned-p x)))))
+      (progn (rec-save-reg x) 1)
+      0))
+
+(defun rec-restore-if (x saved)
+  "fixed register X as it was before the form REC-SAVE-IF kept it around (SAVED 1)"
+  (declare (type u8 x saved))
+  (when (= saved 1) (rec-restore-reg x))
+  nil)
+
+(defun rec-copy-avoiding (v clobber mask)
+  "operand register V of a form, read after a fixed register is written (CLOBBER's bits: a register
+   placed or set up before it) -> V, or when V is one of those a new temporary holding it, none of
+   MASK's"
+  (declare (type u8 v) (type u32 clobber mask))
+  (if (and (< v 32) (logbitp v clobber))
+      (let ((d (rec-temp-avoiding-mask mask)))
+        (declare (type u8 d))
+        (rec-mov d v)
+        d)
+      v))
+
+(defun rec-place-swap (x a e)
+  "fixed register X = A, for a form whose result is the same with A and its operand E traded (MUL's RAX
+   and r/m) -> the register the form names as its operand: A when E is X already (no move), else E"
+  (declare (type u8 x a e))
+  (if (and (= e x) (/= a x))
+      a
+      (progn (rec-mov x a) e)))
 
 (defun rec-mov-imm (r v)
   "host register R = V: ahead of time the shortest move that gives it (5 bytes for one of 32 bits, which the
@@ -366,15 +369,15 @@
   nil)
 
 (defun rec-cc-dest (want a b)
-  "the register SETcc then MOVZX write (rec-setcc), after the compare of A
-   and B: WANT, else A or B when it is a temporary (the compare has read
-   it) that no later form reads again (rec-pin), else a new temporary; of
-   those, on IA-32, one of EAX ECX EDX EBX (a byte form) first"
+  "the register an 8-bit result (SETcc's, then MOVZX) is written to after the form that set its flags
+   read A and B (gen.lisp, GEN-STEPS): WANT, else A or B when it is a temporary that no later form
+   reads again (rec-pin), else a new temporary; of those, on IA-32, one of EAX ECX EDX EBX (a byte
+   form) first"
   (declare (type u8 want a b))
   (let ((w (and (/= want +no-reg+) (/= want a) (/= want b)))
         (ta (and (rec-temp-p a) (not (rec-pinned-p a))))
         (tb (and (/= b +no-reg+) (rec-temp-p b) (not (rec-pinned-p b)))))
-    ;; one with a byte form first (rec-setcc takes another through EAX); never a new
+    ;; one with a byte form first (GEN-STEPS takes another through EAX); never a new
     ;; temporary when one of these may be had (gen.lisp's plan-temps counts none)
     (cond ((and w (rec-byte-reg-p want)) want)
           ((and ta (rec-byte-reg-p a)) a)
@@ -392,7 +395,7 @@
 (defun rec-temp-byte ()
   "a temporary for SETcc's result: on IA-32 one of EAX ECX EDX EBX, the
    free one first in *rec-scratch* among those (ESI and EDI, which a map
-   may make temporaries, have none: ppci386m.lisp), else any (rec-setcc
+   may make temporaries, have none: ppci386m.lisp), else any (GEN-STEPS
    goes through EAX)"
   (rec-host-case
     :x86-64 ((rec-temp))
@@ -408,31 +411,6 @@
                    (setq *rec-tfree* (logand *rec-tfree* (lognot (ash 1 i))))
                    (when (>= i *rec-ntemp*) (setq *rec-ntemp* (+ i 1)))
                    (aref *rec-scratch* i)))))))
-
-(defun rec-setcc (form r)
-  "SETcc FORM, then MOVZX r32, r/m8: R 0 or 1 from the flags. A register
-   without a byte form (IA-32's ESI, EDI) takes it through EAX, kept on the
-   stack (PUSH, POP and MOVZX keep the flags)"
-  (declare (type u32 form) (type u8 r))
-  (if (rec-byte-reg-p r)
-      (progn (rec-x86 form 0 r 0 0)
-             (rec-x86 (rec-form movzx.r32.r/m8) r r 0 0))
-      (progn (rec-x86 (rec-form push.r64) 0 0 0 0)
-             (rec-x86 form 0 0 0 0)
-             (rec-x86 (rec-form movzx.r32.r/m8) r 0 0 0)
-             (rec-x86 (rec-form pop.r64) 0 0 0 0)))
-  nil)
-
-(defun rec-dest-cmov (want dest a b src)
-  "the register CMOVcc writes: DEST copied in first (a move keeps the
-   flags), so it may not be A, B (the producer's) or SRC; WANT preferred"
-  (declare (type u8 want dest a b src))
-  (let ((r (cond ((and (/= want +no-reg+) (or (= want dest) (and (/= want a) (/= want b) (/= want src))))
-                  want)
-                 ((and (rec-temp-p dest) (not (rec-pinned-p dest)) (/= dest a) (/= dest b) (/= dest src)) dest)
-                 (t (rec-temp)))))
-    (rec-mov r dest)
-    r))
 
 (defun rec-choose-saved ()
   "the callee-saved registers the block's trampolines save: those it uses; every one in an ahead-of-time

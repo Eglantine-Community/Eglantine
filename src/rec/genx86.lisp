@@ -44,6 +44,40 @@
                           (destructuring-bind (w pos) (isa.x86::x86-enc-field f)
                             (/= (ldb (byte w pos) (x86f-enc form)) 0)))
                         '(isa.x86::imm isa.x86::imm2 isa.x86::is4))))))
+  (defvar *op-steps* (make-hash-table :test 'equal) "tile operation -> OP-STEPS of it")
+  (defun op-steps (op)
+    "tile operation OP as the forms it runs with their constraints (isel's X86-TILE-STEPS), nil for a
+     plain form, which the plain emitter writes"
+    (multiple-value-bind (v hit) (gethash op *op-steps*)
+      (if hit
+          v
+          (setf (gethash op *op-steps*)
+                (and (not (and (consp op) (member (car op) '(:mem :smem :xmm))))
+                     (isel::x86-tile-steps op (tile-of op) #'rec-find-form))))))
+  (defun fixed-temps (op)
+    "the scratch registers a tile with fixed registers takes beyond its operands' (GEN-STEPS): its
+     result, which passes over each fixed register, and each operand copied out of one; nil for a tile
+     with none"
+    (let ((steps (op-steps op)) (fixed nil) (copies 0))
+      (dolist (s steps)
+        (let ((c (isel::x86-constraints (getf s :form))))
+          (setq fixed (union fixed (append (mapcar #'car (getf s :ins)) (getf c :outs) (mapcar #'car (getf s :setup)))))
+          (when (or (getf s :setup) (some (lambda (i) (not (assoc (car i) (getf s :swap)))) (getf s :ins)))
+            (incf copies (count-if (lambda (b) (and (consp (cdr b)) (not (eq (car b) (getf c :dest))))) (getf s :bind))))))
+      (and fixed (+ 1 (length fixed) copies))))
+  (defun implicit-result-p (op)
+    "is tile OP's result in a register its form's encoding does not name (MUL's RDX)? Such a tile takes
+     its operands' registers (GEN-STEPS): no variant shares or spills its values"
+    (and (some (lambda (s) (getf s :from)) (op-steps op)) t))
+  (defvar *widen-forms* nil "((mode . form) ...): WIDEN-FORM's answers")
+  (defun widen-form (f)
+    "the form of F's description that widens an 8-bit result (isel's X86-WIDEN-FORM), one the build's
+     host runs"
+    (let ((mode (isel::x86-form-mode f)))
+      (or (cdr (assoc mode *widen-forms*))
+          (let ((w (rec-find-form (x86f-name (isel::x86-widen-form f)))))
+            (push (cons mode w) *widen-forms*)
+            w))))
   (defvar *pool-operands* (make-hash-table :test 'eq)
     "plan node -> POOL-OPERANDS of it: a subplan the plans repeat as one list stays one list")
   (defun pool-operands (plan)
@@ -196,153 +230,17 @@
                            `(rec-x86 (rec-form-exact ,name) ,(role :reg) ,(role :rm) ,(role :vvvv) ,(role :imm))
                            `(rec-x86-byte (rec-form-exact ,name) ,(role :reg) ,(role :rm) ,(role :vvvv) ,(role :imm)
                                           ,b8 0 0))))))
-               (cc-node (p want)
-                 "a flags pair (:cc producer consumer): the producer (CMP, TEST,
-                  BT) on the first two operands, then SETcc and MOVZX r32,
-                  r/m8 (operands pa pb), or CMOVcc (pa pb src dest: the
-                  result is dest, then src when the condition holds)"
-                 (destructuring-bind ((cc producer consumer) rkind okinds &rest children) (cdr p)
-                   (declare (ignore cc rkind))
-                   (let* ((args (operands p (lambda (c k) (node c k 255))))
-                          (pa (first args))
-                          (pb (if (eq (second okinds) :i64) (second args) 255))
-                          (r (new-var 'u8)))
-                     (if (= (length args) 2)
-                         (progn
-                           (push `(setq ,r (rec-cc-dest ,want ,pa ,pb)) forms)
-                           (push (form-call producer (list pa (second args))) forms)
-                           (push `(rec-setcc (rec-form-exact ,consumer) ,r) forms))
-                         (progn
-                           (push `(setq ,r (rec-dest-cmov ,want ,(fourth args) ,pa ,pb ,(third args))) forms)
-                           (push (form-call producer (list pa (second args))) forms)
-                           (push (form-call consumer (list r (third args))) forms)))
-                     (loop for a in args for k in okinds
-                           when (eq k :i64)
-                             do (push `(rec-temp-free ,a ,r) forms))
-                     r)))
-               (carry-node (p want)
-                 "a carry pair (:cf producer consumer), (:cfout producer
-                  consumer) or (:ofout producer consumer): the producer (BT,
-                  CMP ...) on the first two operands sets CF, then the
-                  consumer (ADC, SBB ...) on the rest, its destination
-                  copied in first; :cf is the consumer's result, :cfout and
-                  :ofout its carry out or overflow (SETB or SETO, then MOVZX
-                  r32, r/m8). The copy comes after the producer, so the
-                  result may be one of the producer's registers"
-                 (destructuring-bind ((ckind producer consumer) rkind okinds &rest children) (cdr p)
-                   (declare (ignore rkind))
-                   (let* ((tile (tile-of (second p)))
-                          (params (getf tile :params))
-                          (args (operands p (lambda (c k) (node c k 255))))
-                          (cform (rec-find-form consumer))
-                          (cops (x86f-operands cform))
-                          (dest (find-if (lambda (o) (member (fifth o) '(:w :rw))) cops))
-                          (cargs (loop for pn in (cddr params) for a in (cddr args) collect (cons pn a)))
-                          (ckinds (cddr okinds))
-                          (rwin (or (cdr (assoc (first dest) cargs)) 255))
-                          (regargs (loop for (pn . a) in cargs for k in ckinds
-                                         when (and (eq k :i64) (not (eq pn (first dest)))) collect a))
-                          (out (and (not (eq ckind :cf)) (new-var 'u8)))
-                          (r (new-var 'u8)))
-                     (when (> (length regargs) 2)
-                       (error "~S: more than two register inputs" (second p)))
-                     (push (form-call producer (list (first args) (second args))) forms)
-                     (push `(setq ,r (rec-dest ,(if out 255 want) ,rwin ,(or (first regargs) 255)
-                                               ,(or (second regargs) 255)))
-                           forms)
-                     (flet ((role (role)
-                              (let ((o (find role cops :key #'second)))
-                                (cond ((null o) 0)
-                                      ((eq o dest) r)
-                                      (t (or (cdr (assoc (first o) cargs)) 0))))))
-                       (push `(rec-x86 (rec-form-exact ,consumer) ,(role :reg) ,(role :rm) ,(role :vvvv) ,(role :imm))
-                             forms))
-                     (when out
-                       (push `(setq ,out (rec-cc-dest ,want 255 255)) forms)
-                       (push `(rec-setcc (rec-form-exact ,(if (eq ckind :cfout) 'isa.x86::setb.r/m8 'isa.x86::seto.r/m8)) ,out)
-                             forms)
-                       (push `(rec-temp-free ,r ,out) forms))
-                     (loop for a in args for k in okinds
-                           when (eq k :i64)
-                             do (push `(rec-temp-free ,a ,(or out r)) forms))
-                     (or out r))))
-               (out-node (p want)
-                 "a result in an implicit register (:out form result): a
-                  one-operand MUL's or IMUL's (r/m64, r/m32) high half (RDX,
-                  EDX) or low (RAX), its other operand in RAX or EAX
-                  (REC-MUL-HIGH)"
-                 (destructuring-bind ((o form result) rkind okinds &rest children) (cdr p)
-                   (declare (ignore o rkind))
-                   (let* ((params (getf (tile-of (second p)) :params))
-                          (args (operands p (lambda (c k) (node c k 255))))
-                          (imp (lambda (x) (and (symbolp x) (member (symbol-name x) '("RAX" "RDX" "EAX" "EDX")
-                                                                      :test #'string=))))
-                          (a (nth (position-if imp params) args))
-                          (b (nth (position-if-not imp params) args))
-                          (r (new-var 'u8)))
-                     (push `(setq ,r (rec-mul-high (rec-form-exact ,form) ,want ,a ,b
-                                                   ,(if (member (symbol-name result) '("RDX" "EDX") :test #'string=) 1 0)))
-                           forms)
-                     (loop for x in args for k in okinds
-                           when (eq k :i64)
-                             do (push `(rec-temp-free ,x ,r) forms))
-                     r)))
-               (div-node (p want)
-                 "a division (:div form result): DIV or IDIV of its first operand (into RAX) by
-                  its second, RDX cleared or CQO's, its quotient (RAX) or remainder (RDX)
-                  (REC-DIV, x86.lisp's X86-DIV-TILES)"
-                 (destructuring-bind ((o form result) rkind okinds &rest children) (cdr p)
-                   (declare (ignore o rkind children))
-                   (let* ((args (operands p (lambda (c k) (node c k 255))))
-                          (signed (if (eq (second (assoc form isel::*x86-div-forms*)) :signed) 1 0))
-                          (r (new-var 'u8)))
-                     (push `(setq ,r (rec-div (rec-form-exact ,form) ,want ,(first args) ,(second args) ,signed
-                                              ,(if (eq result :rdx) 1 0)))
-                           forms)
-                     (loop for x in args for k in okinds
-                           when (eq k :i64)
-                             do (push `(rec-temp-free ,x ,r) forms))
-                     r)))
-               (flag-node (p want)
-                 "one form's carry or overflow (:cfout1 form), (:ofout1 form):
-                  the form on the operands, its destination (if it has one)
-                  a scratch copy of that operand, then SETB or SETO and MOVZX
-                  r32, r/m8 into the result (a move between keeps the flags)"
-                 (destructuring-bind ((fkind name) rkind okinds &rest children) (cdr p)
-                   (declare (ignore rkind))
-                   (let* ((params (getf (tile-of (second p)) :params))
-                          (args (operands p (lambda (c k) (node c k 255))))
-                          (form (if (x86-form-host-p name)
-                                    (find-x86-form name)
-                                    (error "~S: the build CPU cannot run ~S" (second p) name)))
-                          (ops (x86f-operands form))
-                          (dest (find-if (lambda (o) (member (fifth o) '(:w :rw))) ops))
-                          (regargs (loop for a in args for k in okinds for pn in params
-                                         when (and (eq k :i64) (not (eq pn (first dest)))) collect a))
-                          (rwin (let ((i (and dest (position (first dest) params)))) (if i (nth i args) 255)))
-                          (r (and dest (new-var 'u8)))
-                          (out (new-var 'u8)))
-                     (when (> (length regargs) 2)
-                       (error "~S: more than two register inputs" (second p)))
-                     (when r
-                       (push `(setq ,r (rec-dest 255 ,rwin ,(or (first regargs) 255) ,(or (second regargs) 255)))
-                             forms))
-                     (flet ((role (role)
-                              (let ((o (or (find role ops :key #'second)
-                                           (and (eq role :rm) (find :opreg ops :key #'second)))))
-                                (cond ((null o) 0)
-                                      ((eq o dest) r)
-                                      (t (let ((i (position (first o) params))) (if i (nth i args) 0)))))))
-                       (push `(rec-x86 (x86-form-index ,name) ,(role :reg) ,(role :rm) ,(role :vvvv) ,(role :imm))
-                             forms))
-                     (push `(setq ,out (rec-cc-dest ,want 255 255)) forms)
-                     (push `(rec-setcc (rec-form-exact ,(if (eq fkind :cfout1) 'isa.x86::setb.r/m8 'isa.x86::seto.r/m8)) ,out)
-                           forms)
-                     (when r (push `(rec-temp-free ,r ,out) forms))
-                     (loop for a in args for k in okinds
-                           when (eq k :i64)
-                             do (push `(rec-temp-free ,a ,out) forms))
-                     out)))
+               (steps-node (p want steps)
+                 "a tile whose forms have constraints (a flag pair, a fixed register, an 8-bit result):
+                  gen.lisp's one allocator of them (GEN-STEPS)"
+                 (destructuring-bind (op rkind okinds &rest children) (cdr p)
+                   (declare (ignore rkind children))
+                   (gen-steps steps (getf (tile-of op) :params) (operands p (lambda (c k) (node c k 255))) okinds want
+                              #'new-var (lambda (f) (push f forms))
+                              (lambda (form vals) (form-call (x86f-name form) vals))
+                              #'isel::x86-constraints
+                              (and (some (lambda (s) (getf (isel::x86-constraints (getf s :form)) :byte)) steps)
+                                   (widen-form (getf (first steps) :form))))))
                (xmm-node (p want)
                  "a scalar float form on values in general registers (:xmm form,
                   x86vec.lisp's X86-SCALAR-GPR-TILES): each float operand
@@ -478,16 +376,8 @@
                                      (progn ,@fb ,@(and r rb `((setq ,r ,rb)))))
                                 forms)))
                       r))
-                   ((and (consp (second p)) (eq (car (second p)) :cc))
-                    (cc-node p want))
-                   ((and (consp (second p)) (member (car (second p)) '(:cf :cfout :ofout)))
-                    (carry-node p want))
-                   ((and (consp (second p)) (eq (car (second p)) :out))
-                    (out-node p want))
-                   ((and (consp (second p)) (eq (car (second p)) :div))
-                    (div-node p want))
-                   ((and (consp (second p)) (member (car (second p)) '(:cfout1 :ofout1)))
-                    (flag-node p want))
+                   ((op-steps (second p))
+                    (steps-node p want (op-steps (second p))))
                    ((and (consp (second p)) (eq (car (second p)) :xmm))
                     (xmm-node p want))
                    ((and (consp (second p)) (not (member (car (second p)) '(:mem :smem))))
@@ -533,18 +423,6 @@
                              (c (and pool (not spilled-pool) (new-var '(unsigned-byte 128)))))
                         (when (> (length regargs) 2)
                           (error "~S: more than two register inputs" op))
-                        ;; a form whose operand is a fixed register (a shift by CL): REC-FIXED-FORM
-                        (when (getf tile :fixed)
-                          (unless (and (null pool) (null mem) (null space) (= (length (getf tile :fixed)) 1)
-                                       (eq (first dest) (first params)) (= (length params) 2))
-                            (error "~S: no emitter for its fixed operand" op))
-                          (let ((cnt (nth (position (car (first (getf tile :fixed))) params) args)))
-                            (push `(setq ,r (rec-fixed-form (rec-form-exact ,name) ,want ,rwin ,cnt
-                                                            ,(cdr (first (getf tile :fixed)))))
-                                  forms)
-                            (loop for a in args for k in okinds
-                                  when (eq k :i64) do (push `(rec-temp-free ,a ,r) forms))
-                            (return-from node-1 r)))
                         ;; a form with no EVEX encoding names no XMM register from 16 up (a VEX one keeps the low
                         ;; four bits of the number): its operands there are copied below (rec-vlow), and its
                         ;; result is made below, which the commit moves into an alias there (rec-vec-out)

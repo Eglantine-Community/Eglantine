@@ -66,6 +66,129 @@
 
 
 
+  (defun gen-steps (steps params args okinds want new-var emit call constraints widen)
+    "the forms (through EMIT) of a tile that runs STEPS (isel's X86-TILE-STEPS: a flag pair, a form with
+     fixed registers, an 8-bit result) on ARGS (its PARAMS' values, of OKINDS) -> the variable holding
+     its result; WANT the preferred result register. The one allocator of such tiles, by each form's
+     constraints (CONSTRAINTS of a form: isel's X86-CONSTRAINTS), whatever the form is:
+       - a tied destination is a copy of its input made just before the form (REC-DEST-AVOIDING), so
+         the result may be a register a step before read; a destination only written is, after the
+         form that set the flags it reads, one of the registers that form read (REC-CC-DEST), else
+         chosen as REC-DEST chooses; a result in a register the encoding does not name (:from) is
+         moved out of it after the form;
+       - a fixed register the form writes is kept on the stack around it (REC-SAVE-IF) unless what
+         it holds dies there; an operand in a register written before the form reads it is copied
+         out first (REC-COPY-AVOIDING); a register's value comes from its operand (REC-MOV), or is
+         found in the register of an operand it may trade with (REC-PLACE-SWAP), or is set up by its
+         form (CQO); no result is one of the fixed registers;
+       - an 8-bit result is widened by WIDEN (MOVZX r32, r/m8), through register 0 when its register
+         has no byte form (IA-32's ESI and EDI).
+     NEW-VAR makes a variable of a type, CALL the form emitting a form on its operands' values (in its
+     operand order)"
+    (let* ((res (funcall new-var 'u8)) (mid nil) (prev nil)
+           (regs (loop for a in args for k in okinds when (and a (eq k :i64)) collect a))
+           (mask (reduce #'logior
+                         (loop for s in steps
+                               for c = (funcall constraints (getf s :form))
+                               append (mapcar (lambda (x) (ash 1 x))
+                                              (append (mapcar #'car (getf s :ins)) (getf c :outs) (mapcar #'car (getf s :setup)))))
+                         :initial-value 0)))
+      (labels ((src (s)
+                 (cond ((eq s :mid) mid)
+                       ((eq s :out) res)
+                       ((and (consp s) (eq (car s) :param))
+                        (let ((i (position (second s) params)))
+                          (unless i (error "the tile has no parameter ~S" (second s)))
+                          (nth i args)))
+                       (t (error "no source ~S" s))))
+               (reg-src-p (s)
+                 (or (member s '(:mid :out))
+                     (eq (nth (position (second s) params) okinds) :i64)))
+               (pad (l n)
+                 (when (> (length l) n) (error "a step reads more than ~D registers: ~S" n l))
+                 (append l (make-list (- n (length l)) :initial-element 255))))
+        (when (> (length regs) 4) (error "a tile of more than four register operands: ~S" params))
+        (dolist (s steps)
+          (let* ((f (getf s :form)) (c (funcall constraints f)) (ops (x86f-operands f))
+                 (bind (getf s :bind)) (to (getf s :to)) (from (getf s :from))
+                 (ins (getf s :ins)) (setup (getf s :setup)) (swap (getf s :swap))
+                 (w (if (eq to :out) want 255))
+                 (dest (getf c :dest))
+                 (target (case to (:out res) (:mid (setq mid (funcall new-var 'u8))) (t nil)))
+                 (input (and dest (getf c :tied)
+                             (let ((b (assoc dest bind))) (and b (consp (cdr b)) (src (cdr b))))))
+                 ;; the registers the form reads but its destination's input
+                 (reads (append (loop for o in ops
+                                      for b = (assoc (first o) bind)
+                                      when (and b (not (eq (first o) dest)) (not (member (cdr b) '(:out :mid)))
+                                                (reg-src-p (cdr b)))
+                                        collect (src (cdr b)))
+                                (mapcar (lambda (i) (src (cdr i))) ins)))
+                 (fixed (sort (remove-duplicates (append (mapcar #'car ins) (getf c :outs) (mapcar #'car setup))) #'<))
+                 (clobber (reduce #'logior (mapcar (lambda (x) (ash 1 x))
+                                                   (append (loop for i in ins unless (assoc (car i) swap) collect (car i))
+                                                           (mapcar #'car setup)))
+                                  :initial-value 0))
+                 (saved nil) (copies nil) (named nil))
+            ;; the destination, chosen before the form
+            (cond ((or (null target) from))
+                  (input (funcall emit `(setq ,target (rec-dest-avoiding ,w ,input ,@(pad reads 3) ,mask))))
+                  ((and dest prev) (funcall emit `(setq ,target (rec-cc-dest ,w ,@(pad (subseq prev 0 (min 2 (length prev))) 2)))))
+                  (dest (funcall emit `(setq ,target (rec-dest-avoiding ,w 255 ,@(pad reads 3) ,mask)))))
+            ;; the fixed registers it writes, kept around it
+            (dolist (x fixed)
+              (let ((sv (funcall new-var 'u8))
+                    (written (if (or (member x (getf c :outs)) (assoc x setup))
+                                 1
+                                 `(if (= ,(src (cdr (assoc x ins))) ,x) 0 1))))
+                (funcall emit `(setq ,sv (rec-save-if ,x ,written ,@(pad regs 4))))
+                (push (cons x sv) saved)))
+            ;; an operand in a register written before the form reads it: out of it first
+            (when (/= clobber 0)
+              (dolist (o ops)
+                (let ((b (assoc (first o) bind)))
+                  (when (and b (not (eq (first o) dest)) (consp (cdr b)) (reg-src-p (cdr b)))
+                    (let ((d (funcall new-var 'u8)) (v (src (cdr b))))
+                      (funcall emit `(setq ,d (rec-copy-avoiding ,v ,clobber ,mask)))
+                      (push (cons (first o) d) named)
+                      (push (cons d v) copies))))))
+            ;; the fixed registers' values
+            (dolist (i ins)
+              (let ((e (cdr (assoc (car i) swap))))
+                (if e
+                    (let ((ev (funcall new-var 'u8)))
+                      (funcall emit `(setq ,ev (rec-place-swap ,(car i) ,(src (cdr i))
+                                                               ,(or (cdr (assoc e named)) (src (cdr (assoc e bind)))))))
+                      (push (cons e ev) named))
+                    (funcall emit `(rec-mov ,(car i) ,(src (cdr i)))))))
+            (dolist (u setup)
+              (funcall emit (funcall call (cdr u) (mapcar (constantly (car u)) (x86f-operands (cdr u))))))
+            ;; the form
+            (flet ((vals (dr)
+                     (mapcar (lambda (o)
+                               (let ((b (assoc (first o) bind)))
+                                 (cond ((or (eq (first o) dest) (member (cdr b) '(:out :mid))) dr)
+                                       ((assoc (first o) named) (cdr (assoc (first o) named)))
+                                       (b (src (cdr b)))
+                                       (t 0))))
+                             ops)))
+              (if (and target (getf c :byte))
+                  (funcall emit `(if (rec-byte-reg-p ,target)
+                                     (progn ,(funcall call f (vals target)) ,(funcall call widen (list target target)))
+                                     (progn (rec-save-reg 0) ,(funcall call f (vals 0)) ,(funcall call widen (list target 0))
+                                            (rec-restore-reg 0))))
+                  (funcall emit (funcall call f (vals (or target 0))))))
+            (when from
+              (funcall emit `(setq ,target (rec-dest-avoiding ,w 255 255 255 255 ,mask)))
+              (funcall emit `(rec-mov ,target ,from)))
+            (loop for (d . v) in copies do (funcall emit `(unless (= ,d ,v) (rec-temp-free ,d ,target))))
+            (loop for (x . sv) in saved do (funcall emit `(rec-restore-if ,x ,sv)))
+            (setq prev (append (and (eq to :mid) (list target)) (remove-if-not #'symbolp reads)))))
+        (when mid (funcall emit `(rec-temp-free ,mid ,res)))
+        (loop for a in args for k in okinds
+              when (eq k :i64) do (funcall emit `(rec-temp-free ,a ,res)))
+        res)))
+
   (defun mem-leaf-p (p)
     "a value of the pool a form reads from memory (POOL-OPERANDS)"
     (and (eq (car p) :leaf) (consp (second p)) (eq (car (second p)) :pool)))
@@ -180,14 +303,9 @@
                                      (values (max need held 1) (if (eq kind class) 1 0)))))
                              (let ((vbounce (if (eq class :v128) (non-evex-vec-bounce-count plan) 0)))
                              (cond ((not (eq kind class)) (values (max need (+ held vbounce)) 0))
-                                   ;; RAX and RDX, which a result in an implicit register
-                                   ;; passes over (REC-TEMP-AVOIDING)
-                                   ((and (consp (second plan)) (eq (car (second plan)) :out)) (values (max need (+ held 3)) 1))
-                                   ;; and a division's divisor copied out of them (REC-DIV)
-                                   ((and (consp (second plan)) (eq (car (second plan)) :div)) (values (max need (+ held 4)) 1))
-                                   ;; a form with a fixed register (a shift by CL): its result
-                                   ;; passes over the fixed one (REC-FIXED-FORM, REC-TEMP-AVOIDING)
-                                   ((getf (tile-of (second plan)) :fixed) (values (max need (+ held 3)) 1))
+                                   ;; a form with fixed registers (MUL's RAX and RDX, a shift's CL): its
+                                   ;; result passes over them, an operand may be copied out (FIXED-TEMPS)
+                                   ((fixed-temps (second plan)) (values (max need (+ held (fixed-temps (second plan)))) 1))
                                    ;; the form's scratch destination and the flag's register
                                    ((and (consp (second plan)) (member (car (second plan)) '(:cfout1 :ofout1)))
                                     (values (max need (+ held 2)) 1))
@@ -478,7 +596,7 @@
      :values n :loads n), KEY (kind . subplan); the scratch registers the
      shared plans hold at once (SHARED-TEMPS) and the pool values and reads
      of them), or nil: nothing repeats, or a plan has a result in an implicit register
-     (REC-MUL-HIGH takes its operands' registers), or a write is left out
+     (GEN-STEPS takes its operands' registers), or a write is left out
      under a static test"
     (let* ((writes (writes-pool-operands writes))
            (kinds (mapcar (lambda (w) (cons (car w) (plan-kind (car w) (cdr w)))) writes))
@@ -491,7 +609,7 @@
                    writes)
            (notany (lambda (w) (> (plan-count (cdr w) (lambda (p kind)
                                                         (declare (ignore kind))
-                                                        (and (eq (car p) :op) (consp (second p)) (member (car (second p)) '(:out :div)))))
+                                                        (and (eq (car p) :op) (implicit-result-p (second p)))))
                                   0))
                    writes)
            (let ((temps (shared-temps writes kinds uses :i64)) (vtemps (shared-temps writes kinds uses :v128))
@@ -700,8 +818,7 @@
                (notany (lambda (w) (member (caar w) '(:call :call-arg :trap))) writes)
                (notany (lambda (w) (> (plan-count (cdr w) (lambda (p kind)
                                                             (declare (ignore kind))
-                                                            (and (eq (car p) :op) (consp (second p))
-                                                                 (member (car (second p)) '(:out :div)))))
+                                                            (and (eq (car p) :op) (implicit-result-p (second p)))))
                                       0))
                        writes))
       (let* ((writes (writes-pool-operands writes))

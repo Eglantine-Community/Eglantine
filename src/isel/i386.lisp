@@ -224,8 +224,8 @@
   (defun i386-out-tiles ()
     "(:out form EDX) tiles: the high half of a one-operand MUL's or IMUL's
      product (EDX:EAX <- EAX * r/m32), its operands the register operand and
-     EAX, from the form's body; the recompiler emits them (gen.lisp,
-     emit.lisp's REC-MUL-HIGH)"
+     EAX, from the form's body; the recompiler emits them (gen.lisp's
+     GEN-STEPS)"
     (let ((out nil))
       (dolist (f (isa.i386::i386-form-list) (nreverse out))
         (let ((ops (isa.x86:x86f-operands f)))

@@ -267,7 +267,7 @@
         (setq *x86-scalar-tiles*
               (append (mapcan #'x86-tile (remove-if #'x86-vector-form-p (isa.x86:x86-form-list)))
                       (x86-cc-tiles) (x86-carry-tiles) (x86-flag-out-tiles)
-                      (remove-if-not #'x86-out-emitted-p (x86-out-tiles))
+                      (remove-if-not #'x86-out-placed-p (x86-out-tiles))
                       ;; the scalar float forms on general registers, and their comparisons (x86vec.lisp)
                       (x86-scalar-gpr-tiles) (x86-cmp-gpr-tiles)))))
 
@@ -672,7 +672,7 @@
     "the form of division F's description that sets register HI to the high half of the dividend whose
      low half is register LO: LO's sign (SIGNEDNESS :signed: a form of no operand that writes only HI,
      from LO: CQO), else 0 (a two-register form that gives 0 when both are one register: XOR); the
-     cheapest of those, the first by name of equals"
+     cheapest of those (below for equals)"
     (let* ((mode (x86-form-mode f))
            (rlo (nth lo (isa.x86::x86-mode-gprs mode)))
            (cands
@@ -699,9 +699,19 @@
                                     (and v (x86-same-on-samples-p (subst (first (first ops)) (first (second ops)) v) 0
                                                                   (list (first (first ops))))))))))))
               (isa.x86::x86-mode-list mode))))
-      (or (first (stable-sort (sort (copy-list cands) #'string< :key (lambda (g) (symbol-name (isa.x86:x86f-name g))))
-                       #'< :key (lambda (g) (isa.x86::x86-form-cost-units (isa.x86:x86f-name g)))))
-          (error "~S: no form sets the dividend's high half" (isa.x86:x86f-name f)))))
+      ;; of equal cost, the one with the most results that are constants whatever its operands (XOR's CF
+      ;; and OF: no carry chain, a result no input's value reaches), then by name
+      (flet ((constant-results (g)
+               (multiple-value-bind (w env) (symexec (split-traps (isa.x86:x86f-body g))
+                                                     (mapcar (lambda (o) (cons (first o) (first o))) (isa.x86:x86f-operands g)))
+                 (+ (count-if (lambda (x) (and (symbolp (car x)) (integerp (simp (cdr x))))) w)
+                    (count-if (lambda (o) (let ((v (second (assoc (first o) env))))
+                                            (and (not (eq v (first o))) (integerp (simp v)))))
+                              (isa.x86:x86f-operands g))))))
+        (or (first (stable-sort (stable-sort (sort (copy-list cands) #'string< :key (lambda (g) (symbol-name (isa.x86:x86f-name g))))
+                                             #'> :key #'constant-results)
+                                #'< :key (lambda (g) (isa.x86::x86-form-cost-units (isa.x86:x86f-name g)))))
+            (error "~S: no form sets the dividend's high half" (isa.x86:x86f-name f))))))
 
   ;; ---- divisions: tiles that trap ---------------------------------------------------
   ;; DIV and IDIV raise #DE for a zero divisor or a quotient past the result's width. Their tiles,
@@ -844,14 +854,27 @@
         (dolist (e effects) (walk (cdr e))))
       (if conds `(logior ,trap ,@(reverse conds)) trap)))
 
-  (defun x86-out-emitted-p (tile)
-    "does the recompiler emit TILE, (:out form result): a one-operand MUL's
-     or IMUL's (r/m64) high half (RDX) or low (RAX), its other operand RAX
-     (src/rec/gen.lisp, emit.lisp's REC-MUL-HIGH)"
-    (let ((op (getf tile :op)))
-      (and (member (symbol-name (second op)) '("MUL.R/M64" "IMUL.R/M64") :test #'string=)
-           (member (symbol-name (third op)) '("RDX" "RAX") :test #'string=)
-           (= (count-if #'x86-implicit-gpr-p (getf tile :params)) 1))))
+  (defun x86-out-placed-p (tile)
+    "does the recompiler's allocator (src/rec/gen.lisp, GEN-STEPS) place TILE, (:out form result), at the
+     cost of its form alone: the result in a register the form's encoding does not name, each register
+     the form reads that way found in an operand's register instead (the two traded, the result the
+     same: MUL's RAX and r/m, X86-STEP-SWAPS), that operand a whole general register (64 bits), nothing
+     set up before it. Another :out tile is the search's only (X86-SEARCH-TILES)"
+    (let* ((op (getf tile :op))
+           (f (isa.x86:find-x86-form (second op)))
+           (params (getf tile :params)))
+      (and f (x86-symexec-p f)
+           (every (lambda (i) (find (symbol-name (cdr i)) params :key #'symbol-name :test #'string=))
+                  (getf (x86-constraints f) :ins))
+           (let ((steps (x86-tile-steps op tile #'isa.x86:find-x86-form)))
+             (and (= (length steps) 1)
+                  (let ((s (first steps)))
+                    (and (getf s :from) (getf s :ins) (null (getf s :setup))
+                         (every (lambda (i)
+                                  (let ((o (find (cdr (assoc (car i) (getf s :swap))) (isa.x86:x86f-operands f)
+                                                 :key #'first)))
+                                    (and o (eq (third o) 'isa.x86::gpr) (eql (fourth o) 64))))
+                                (getf s :ins)))))))))
 
   (defun x86-carry-tiles ()
     "(:cf producer consumer), (:cfout producer consumer) and (:ofout
@@ -941,7 +964,7 @@
 
   (defun x86-search-tiles ()
     "the tiles for the search only (above)"
-    (or *x86-search-tiles* (setq *x86-search-tiles* (remove-if #'x86-out-emitted-p (x86-out-tiles)))))
+    (or *x86-search-tiles* (setq *x86-search-tiles* (remove-if #'x86-out-placed-p (x86-out-tiles)))))
 
   (defvar *x86-all-tiles* nil
     "(tiles search all by-op): X86-ALL-TILES' list and its tiles by operation, the first of each, kept

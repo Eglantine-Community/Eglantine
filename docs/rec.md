@@ -132,10 +132,19 @@ generated code walks it in post order:
 | immediate leaf | the value, as the form's immediate |
 | form | `(rec-dest want rwin o1 o2)` picks the result register, then the form is emitted with each operand in its encoding role (reg, r/m, vvvv, imm) |
 | memory form | the r/m is `[r9 + addr]`, the address register a child |
-| flags pair `(:cc producer consumer)` | the producer (CMP, TEST, BT) on the first two children, then SETcc and MOVZX r32, r/m8, or CMOVcc into a copy of `dest` (`rec-dest-cmov`: the copy is a move, which keeps the flags) |
+| flags pair `(:cc producer consumer)` | the producer (CMP, TEST, BT) on the first two children, then SETcc and MOVZX r32, r/m8 into one of the registers the producer read (when it dies there), or CMOVcc into a copy of `dest` made after the producer (a move keeps the flags) |
 | carry pair `(:cf producer consumer)`, `(:cfout ...)`, `(:ofout ...)` | the producer (BT, CMP) on the first two children sets CF, then the consumer's destination is copied in (a move keeps the flags) and the consumer (ADC, SBB) runs; `:cfout` and `:ofout` are its carry out or overflow, SETB or SETO then MOVZX r32, r/m8 |
 | one form's flag `(:cfout1 form)`, `(:ofout1 form)` | the form (ADD, SUB, CMP ...) on the children, its destination a scratch copy, then SETB or SETO and MOVZX r32, r/m8: the carry or the overflow as a value |
-| implicit result `(:out form result)` | a one-operand MUL or IMUL r/m64: `rec-mul-high` puts one operand in RAX (either way round), pushes and pops the temporaries the instruction holds in RAX and RDX, and moves RDX (the high half) or RAX out; the plan counts the two registers it passes over |
+| implicit result `(:out form result)`, division `(:div form result)` | a one-operand MUL or IMUL r/m64 (one operand in RAX, either way round), DIV or IDIV (RDX first set by CQO or a register less itself); the fixed registers' holders are pushed and popped around it unless their value dies there, and RDX or RAX moved out; the plan counts the registers it passes over |
+
+The tiles in that table but the plain form and the memory form are one mechanism: isel reads each tile
+as the forms it runs and each form's constraints from its description (`x86-tile-steps`,
+`x86-constraints` in `src/isel/x86.lisp`: the registers its encoding does not name, read or written; its
+destination, tied or only written, 8 bits or wider; the flags), and `gen-steps` (`gen.lisp`) is the one
+allocator that places them: a tied destination copied in just before its form, a written-only one after a
+flags producer in a register that producer read, fixed registers kept around the form
+(`rec-save-if`) unless what they hold dies there, an operand copied out of a register written before the
+form reads it, a result in a register the encoding does not name moved out of it.
 
 A form's operands are computed in order and each holds its scratch register
 until the form has read it; then it is free again (`rec-temp-free`), and
@@ -178,7 +187,7 @@ a repeated subplan is computed again, and another thread may store between
 two reads of one load), and one that fits only shared (the SPU's shufb: 23
 forms and 7 constants instead of a tree too wide for the XMM temporaries)
 is native through it. Not shared: a variant with a result in an implicit
-register (`rec-mul-high` takes its operands' registers) or with a write
+register (`gen-steps` takes its operands' registers) or with a write
 left out under a static test.
 
 **The spill area.** A variant whose plans fit neither as trees nor shared
@@ -1380,7 +1389,7 @@ interpreter, called from the block.
 | npc, LR and CTR taken as 32-bit (the PS3's effective addresses are 32 bits): a plan writes their low word | `ppci386.lisp`, `*ppu-i386-addr-slots*` |
 | a static choice inside a write (BO's bits, MFSPR's SPR) split into guarded variants | `ppu-i386-choices` |
 | EBP the state; EAX ECX EDX EBX ESI EDI temporaries, ESI EDI also hot halves in a block whose instructions need four temporaries or fewer (the SPU's map shares them); 2^16 table slots | `src/rec/ppci386m.lisp`, `emit.lisp` (`rec-choose-hot`) |
-| SETcc into a register without a byte form (ESI, EDI) through EAX; a shift by CL (`:fixed`); MUL's and IMUL's EDX | `emit.lisp` (`rec-setcc`, `rec-fixed-form`, `rec-mul-high`) |
+| SETcc into a register without a byte form (ESI, EDI) through EAX; a shift by CL (`:fixed`); MUL's and IMUL's EDX | `gen.lisp` (`gen-steps`) |
 | guest memory: `[address + host-mem-base]`, one displacement (DOS: the window's 40000000h; 0 for the regions, guest = host) | `emit.lisp`, `rec-x86-mem` |
 | blocks link (`:chain t`): a normal exit jumps through its cell to the next block; on IA-32 the chain record stays the block's third argument and a link pops the frame and jumps (the caller's arguments are the next block's) | `src/rec/ppci386.lisp`, `emit.lisp` (`rec-emit-link`, `rec-chain-arg`), `tools/ctil/resolute/dos/dos.c` (`host_code_run_chain`) |
 
