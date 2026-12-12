@@ -242,6 +242,12 @@ function(xspe_eval_test name)
         set_tests_properties(${name}_ecl PROPERTIES LABELS oracle)
     endif()
 endfunction()
+# ctil in Lisp (tools/ctil/src): its reader, as the C of the engine ctilread in ctil and as Lisp in ECL. Each
+# case prints as ctil --read prints btil's forms, but a float as its bits and a character as its code
+xspe_eval_test(ctil_read ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_SOURCE_DIR}/src/core/types.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/host.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/package.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/form.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/rdnum.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/read.lisp ${xspe_tests}/ctil/read.lisp)
 xspe_eval_test(core_isa ${XSPE_CORE} ${xspe_tests}/core/isa.lisp)
 xspe_eval_test(core_call ${XSPE_CORE} ${xspe_tests}/core/call.lisp)
 xspe_eval_test(core_sigmatch ${XSPE_CORE} ${xspe_tests}/core/sigmatch.lisp)
