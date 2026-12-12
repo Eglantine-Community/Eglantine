@@ -640,6 +640,55 @@ TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/
     }
 }
 
+TEST_CASE("Direct Ampere BRX finds a jump table loaded before an if/else",
+          "[ampere_direct][video_core]") {
+    const auto skip_rel = Rel50(16);
+    const auto brx_rel = Rel50(-9 * 16);
+    const auto self_rel = Rel50(-16);
+    std::array<Instruction, 14> code{{
+        NOP,                                                                // 0
+        {{0x04047817U, 1U, 0x03800000U, Sched}},                            // 1: IMNMX R4, R4, 1, PT
+        {{0x04047819U, 2U, 0x000006ffU, Sched}},                            // 2: SHF.L.U32 R4, R4, 2
+        {{0x04007b82U, (1U << 22), 0x00000800U, Sched}},                    // 3: LDC R0, c[1][R4]
+        {{0x0500720cU, 255U, (5U << 12) | (7U << 17) | (7U << 20) | (7U << 23), Sched}}, // 4: ISETP
+        {{0x00000947U, skip_rel[0], 0x03800000U | skip_rel[1], Sched}},     // 5: @P0 BRA 7
+        {{0x00067802U, 1U, 0xf00U, Sched}},                                 // 6: MOV R6, 1
+        {{0x00007941U, 0U, 0x03800000U, Sched}},                            // 7: BSYNC B0
+        {{0x00007949U, brx_rel[0], 0x03800000U | brx_rel[1], Sched}},       // 8: BRX R0, 0x0
+        {{0x00057802U, 11U, 0xf00U, Sched}},                                // 9
+        EXIT,                                                               // 10
+        {{0x00057802U, 22U, 0xf00U, Sched}},                                // 11
+        EXIT,                                                               // 12
+        {{0x00007947U, self_rel[0], 0x03800000U | self_rel[1], Sched}},     // 13
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code, {9U * 16U, 11U * 16U});
+    CHECK(CountSyntaxNodes(program, Shader::IR::AbstractSyntaxNode::Type::If) >= 2);
+
+    // A branch that reaches the join without the load leaves the target unknown.
+    const auto bypass_rel = Rel50(5 * 16);
+    code[0] = {{0x00001947U, bypass_rel[0], 0x03800000U | bypass_rel[1], Sched}}; // @P1 BRA 6
+    IrPools bypass_pools;
+    CHECK_THROWS_AS(TranslateDirect(bypass_pools, code, {9U * 16U, 11U * 16U}),
+                    Shader::NotImplementedException);
+}
+
+TEST_CASE("Direct Ampere SULD keeps strong memory order", "[ampere_direct][video_core]") {
+    // SULD.P.2D from Xenoblade Chronicles 3's cloud shader (strong, system scope), then weak.
+    for (const auto& [word, barriers] : {std::pair{0x001f4100U, 2U}, std::pair{0x001e8100U, 0U}}) {
+        CAPTURE(word);
+        const std::array<Instruction, 3> code{{
+            {{0x080a7b97U, 0x60804800U, word, Sched}},
+            {{0x02007386U, 10U, 0x0010a900U, Sched}}, // STG [R2], R10
+            EXIT,
+        }};
+        IrPools pools;
+        const auto program = TranslateDirect(pools, code);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::ImageRead) == 1U);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::DeviceMemoryBarrier) == barriers);
+    }
+}
+
 TEST_CASE("Direct Ampere if-converts predicated Tier 1 integer and logic ALU",
           "[ampere_direct][video_core]") {
     const std::array<Instruction, 6> code{{
