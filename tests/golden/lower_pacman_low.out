@@ -1,0 +1,4 @@
+frame 1 hash E0BFDA635617DFE5 size 224x288
+frame 2 hash E0BFDA635617DFE5 size 224x288
+frames 2, sentinel A5, irqs 20, audio-nz 1
+pixels tile DF3FFF spr 0000FF bg 000000

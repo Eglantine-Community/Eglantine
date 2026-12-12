@@ -713,6 +713,9 @@ foreach(area
         dev/pokey
         dev/ym2610
         dev/tiasound
+        dev/namcowsg
+        dev/sid
+        dev/ym2203
         dev/ohci
         dev/ehci
         dev/xhci
@@ -765,6 +768,10 @@ foreach(area
         sys/odyssey2
         sys/taitof2
         sys/galaxian
+        sys/sms
+        sys/pacman
+        sys/segas16
+        sys/mc10
         sys/dc
         sys/saturn
         sys/threedo

@@ -1,0 +1,4 @@
+frame 1 hash 496D29C2A2F603AD size 256x192
+frame 2 hash F68F2EDD717A4635 size 256x192
+frames 2, sentinel 5A, irqs 2, audio-nz 1
+pixels tile FFFF00 spr FF0000 bg 0000FF

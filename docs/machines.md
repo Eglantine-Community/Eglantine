@@ -72,6 +72,10 @@ checks that it does). Replace both when the machine's first area is written.
 | Magnavox Odyssey 2 / Philips Videopac G7000 (Intel 8048 MCS-48, Intel 8244/8245 VDC 160x200 grid/characters/sprites & 24-bit shift-register sound, 128 B external RAM, banked cartridge / `O2RM` loader) | `odyssey2` | `src/sys/odyssey2` |
 | Taito F2 System arcade board (68000 + Z80, Yamaha YM2610 OPNB FM/SSG/ADPCM-A/B, TC0100SCN 320x224 2-scroll + FG0 tilemap, TC0200OBJ 16x16 sprites, 4096-colour RGB555 palette RAM, `TF2!` / P-ROM loader) | `taitof2` | `src/sys/taitof2` |
 | Galaxian-class Z80 arcade hardware (Z80, 224x256 LFSR scrolling colour starfield + column-scroll tilemap + 8 sprites + 8 bullets, 32-entry `BBGGGRRR` colour PROM, AY-3-8910 PSG, VBlank NMI, flat / `GALX` loader) | `galaxian` | `src/sys/galaxian` |
+| Sega Master System (Z80, Sega 315-5124 Mode 4 VDP 256x192 64-colour scrolling tilemap & 64 sprites, SN76489 PSG, Sega 3-slot ROM/SRAM mapper, 8 KiB RAM, `.sms` ROM loader) | `sms` | `src/sys/sms` |
+| Namco Z80 arcade board (Z80, Namco 3-voice WSG wavetable PSG, 224x288 8x8 tilemap, 8 16x16 hardware sprites, 32-entry `BBGGGRRR` colour PROM, IM 2 VBlank IRQ, `PACM`/ROM loader) | `pacman` | `src/sys/pacman` |
+| Sega System 16B arcade board (68000 + Z80, YM2151 OPM FM, dual 320x224 scrolling tilemap planes, hardware sprites, 15-bit `sBGR555` Palette RAM, Level 4 VBlank IRQ, `S16B`/ROM loader) | `segas16` | `src/sys/segas16` |
+| TRS-80 MC-10 (MC6803 with 128-byte internal RAM & 16-bit timer/OCF IRQ, MC6847 VDG 256x192 9-colour renderer, 1-bit sound DAC, 20 KiB RAM, `MC10`/ROM loader) | `mc10` | `src/sys/mc10` |
 | NEC TurboGrafx-16 / PC Engine (HuC6280 with 21-bit MPR MMU, HuC6270 VDC tiles/sprites/DMA, HuC6260 VCE palette, `.pce` HuCard loader) | `pce` | `src/sys/pce` |
 | NEC PC-FX (V810 with separate memory/I/O bus, 2 MiB RAM, dual HuC6270 VDCs, HuC6261 YUV compositor, HuC6272 KING KRAM, priority ICU/Timer, BIOS/ELF32/flat loader) | `pcfx` | `src/sys/pcfx` |
 | Microsoft Xbox (the machine, the XBE loader and the kernel's exports, mle; the guest stops at IA-32 forms not described yet; NV2A not connected) | `xbox` | `src/sys/xbox` |

@@ -1,0 +1,4 @@
+frame 1 hash ADB5AFEB8178BAA5 size 320x224
+frame 2 hash ADB5AFEB8178BAA5 size 320x224
+frames 2, sentinel 0016, irqs 2, z80 5A, audio-nz 1
+pixels bg FFFF00 fg 00FF00 spr FF0000 back 0000FF
