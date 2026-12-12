@@ -914,22 +914,95 @@
 
   (defvar *x86-gather-tiles* nil "(tiles . ((tile data control) ...))")
 
+  ;; What a gather tile's result byte k is for each control byte v is a fact of the form alone. Run on
+  ;; symbols (X86-FORM-BYTES), it took 4 in 10 of the CPU time of the PPU's plan search, found again in
+  ;; each worker and for each map. The tiles file (DUMP-X86-TILES, gen/x86tiles.lisp) now holds the
+  ;; gather tiles and their tables, made once where the tiles are; a search reads them. Where no tiles
+  ;; file gave them, a tile's tables are made at its first use, the same way.
+
+  (defvar *x86-gather-facts* nil
+    "(tiles . ((place data control bytes firsts done) ...)): the gather tiles of TILES (X86-GATHER-TILES),
+     each by its place in TILES, with its tables (X86-GATHER-EMPTY), every lane in them; set by the tiles
+     file, nil where none")
+
+  (defvar *x86-gather-made* (make-hash-table :test 'equal)
+    "a gather tile's operation -> its tables (X86-GATHER-EMPTY), made here a lane at a time because no
+     tiles file gave them")
+
   (defun x86-gather-tiles ()
-    "((tile data-param control-param) ...): the :v128 tiles of two :v128
+    "((tile data-param control-param [bytes firsts done]) ...): the :v128 tiles of two :v128
      operands each of whose result bytes k reads byte k of the control and
-     bytes of the data only"
+     bytes of the data only, with their tables when the tiles file gave them"
     (let ((tiles (x86-tiles)))
       (unless (eq (car *x86-gather-tiles*) tiles)
         (setq *x86-gather-tiles*
               (cons tiles
-                    (loop for tl in tiles
-                          for f = (and (symbolp (getf tl :op)) (eq (getf tl :rkind) :v128)
-                                       (equal (getf tl :okinds) '(:v128 :v128))
-                                       (not (getf tl :finite)) (isa.x86:find-x86-form (getf tl :op)))
-                          for g = (and f (loop for (d c) in (list (getf tl :params) (reverse (getf tl :params)))
-                                               when (x86-gather-tile-p f d c) return (list tl d c)))
-                          when g collect g))))
+                    (if (eq (car *x86-gather-facts*) tiles)
+                        (mapcar (lambda (e) (cons (nth (first e) tiles) (rest e))) (cdr *x86-gather-facts*))
+                        (loop for tl in tiles
+                              for f = (and (symbolp (getf tl :op)) (eq (getf tl :rkind) :v128)
+                                           (equal (getf tl :okinds) '(:v128 :v128))
+                                           (not (getf tl :finite)) (isa.x86:find-x86-form (getf tl :op)))
+                              for g = (and f (loop for (d c) in (list (getf tl :params) (reverse (getf tl :params)))
+                                                   when (x86-gather-tile-p f d c) return (list tl d c)))
+                              when g collect g)))))
       (cdr *x86-gather-tiles*)))
+
+  (defconstant +x86-gather-zero+ 16 "a gather table's code of a result byte 0")
+  (defconstant +x86-gather-other+ 17 "a gather table's code of a result byte that is no data byte and not 0")
+
+  (defun x86-gather-row (gt k)
+    "the 256 codes of gather tile GT's result byte K, (tile data control), one for each control byte v of
+     lane K (X86-FORM-BYTES): data byte j (0 to 15), +X86-GATHER-ZERO+ or +X86-GATHER-OTHER+"
+    (let ((f (isa.x86:find-x86-form (getf (first gt) :op))))
+      (loop for v below 256
+            collect (let ((b (nth k (x86-form-bytes f (list (cons (third gt) (ash v (* 8 k)))) k))))
+                      (cond ((eql b 0) +x86-gather-zero+)
+                            ((and (consp b) (eq (car b) 'bit-field) (eq (second b) (second gt))
+                                  (integerp (third b)) (= (mod (third b) 8) 0) (eql (fourth b) 8)
+                                  (<= 0 (third b) 120))
+                             (floor (third b) 8))
+                            (t +x86-gather-other+))))))
+
+  (defun x86-gather-empty ()
+    "-> (bytes firsts done), the tables of a gather tile with no lane in them yet: BYTES, at 256 k + v, the
+     code of result byte k with control byte k v (X86-GATHER-ROW); FIRSTS, at 17 k + code, the lowest
+     control byte that gives the code there, or nil; DONE, a bit for each lane in them"
+    (list (make-array 4096 :initial-element +x86-gather-other+) (make-array 272 :initial-element nil) 0))
+
+  (defun x86-gather-fill (tables k row)
+    "TABLES (X86-GATHER-EMPTY) with lane K's ROW (X86-GATHER-ROW) in them -> TABLES"
+    (let ((bytes (first tables)) (firsts (second tables)))
+      (loop for code in row for v from 0
+            do (setf (svref bytes (+ (* 256 k) v)) code)
+               (when (and (< code +x86-gather-other+) (null (svref firsts (+ (* 17 k) code))))
+                 (setf (svref firsts (+ (* 17 k) code)) v)))
+      (setf (third tables) (logior (third tables) (ash 1 k)))
+      tables))
+
+  (defun x86-gather-tables (gt k)
+    "(bytes firsts done) of gather tile GT with lane K in them: the tiles file's (every lane), else made
+     here a lane at a time, at its first use (X86-GATHER-ROW)"
+    (let ((tables (or (cdddr gt)
+                      (let ((op (getf (first gt) :op)))
+                        (or (gethash op *x86-gather-made*)
+                            (setf (gethash op *x86-gather-made*) (x86-gather-empty)))))))
+      (if (logbitp k (third tables)) tables (x86-gather-fill tables k (x86-gather-row gt k)))))
+
+  (defun x86-gather-facts (tiles)
+    "the gather tiles of TILES with their tables, as *X86-GATHER-FACTS* holds them (the tiles file): the
+     rows of all of them in WORKER-COUNT workers at once (WORKER-MAP)"
+    (let* ((*x86-tiles* tiles) (*x86-gather-tiles* nil)
+           (gts (x86-gather-tiles))
+           (rows (worker-map (lambda (item) (x86-gather-row (nth (car item) gts) (cdr item)))
+                             (loop for i below (length gts) append (loop for k below 16 collect (cons i k)))
+                             :what "the x86-64 gather tiles' tables"
+                             :name (lambda (item) (format nil "~A byte ~D" (getf (first (nth (car item) gts)) :op)
+                                                          (cdr item))))))
+      (loop for gt in gts for i from 0
+            collect (let ((tables (x86-gather-empty)))
+                      (loop for k below 16 for row in (nthcdr (* 16 i) rows) do (x86-gather-fill tables k row))
+                      (list* (position (first gt) tiles) (second gt) (third gt) tables)))))
 
   (defun x86-form-bytes (f binds &optional only)
     "the 16 result bytes of form F with the operands of BINDS ((name . value) ...)
@@ -967,27 +1040,20 @@
                                          (t (every #'ok (cdr x))))))
                           (ok b))))))
 
-  (defvar *x86-gather-controls* nil "(((tile-op k source) . control byte) ...) found")
+  (defun x86-gather-code (want)
+    "the code of a gather table (X86-GATHER-MAKE) for WANT, a data byte or nil for 0; nil for no byte"
+    (cond ((null want) +x86-gather-zero+)
+          ((and (integerp want) (<= 0 want 15)) want)
+          (t nil)))
 
   (defun x86-gather-control (gt map)
     "the 128-bit control making gather tile GT, (tile data control), give
-     MAP (X86-GATHER-MAP), found byte by byte among the byte values; nil
-     when a byte has none"
-    (let ((f (isa.x86:find-x86-form (getf (first gt) :op))) (c 0))
+     MAP (X86-GATHER-MAP): byte by byte the lowest byte value that gives it
+     (its tables, X86-GATHER-TABLES); nil when a byte has none"
+    (let ((c 0))
       (loop for k below 16 for want in map
-            do (let* ((key (list (getf (first gt) :op) k want))
-                      (hit (let ((known (assoc key *x86-gather-controls* :test #'equal)))
-                             (if known
-                                 (cdr known)
-                                 (let ((v (loop for v below 256
-                                                when (let ((b (nth k (x86-form-bytes f (list (cons (third gt) (ash v (* 8 k)))) k))))
-                                                       (if want
-                                                           (and (consp b) (eq (car b) 'bit-field) (eq (second b) (second gt))
-                                                                (eql (third b) (* 8 want)) (eql (fourth b) 8))
-                                                           (eql b 0)))
-                                                  return v)))
-                                   (push (cons key v) *x86-gather-controls*)
-                                   v)))))
+            do (let* ((code (x86-gather-code want))
+                      (hit (and code (svref (second (x86-gather-tables gt k)) (+ (* 17 k) code)))))
                  (unless hit (return-from x86-gather-control nil))
                  (setq c (logior c (ash hit (* 8 k))))))
       c))
@@ -1028,26 +1094,11 @@
                   (when (or (null best) (< c best))
                     (setq best c best-plan cand))))))))))
 
-  (defvar *x86-gather-byte-cache* (make-hash-table :test 'equal)
-    "(tile-op k byte-val) -> source byte 0..15, :zero, or :other")
-
   (defun x86-gather-byte-gives (gt k byte-val want)
     "does gather tile GT, with control byte BYTE-VAL in lane K, produce WANT
-     (a source byte index 0..15, or nil for zero)?"
-    (let* ((op (getf (first gt) :op))
-           (key (list op k byte-val))
-           (got (multiple-value-bind (v hit) (gethash key *x86-gather-byte-cache*)
-                  (if hit
-                      v
-                      (let* ((f (isa.x86:find-x86-form op))
-                             (b (nth k (x86-form-bytes f (list (cons (third gt) (ash byte-val (* 8 k)))) k)))
-                             (res (cond ((eql b 0) :zero)
-                                        ((and (consp b) (eq (car b) 'bit-field) (eq (second b) (second gt))
-                                              (integerp (third b)) (= (mod (third b) 8) 0) (eql (fourth b) 8))
-                                         (floor (third b) 8))
-                                        (t :other))))
-                        (setf (gethash key *x86-gather-byte-cache*) res))))))
-      (if want (eql got want) (eq got :zero))))
+     (a source byte index 0..15, or nil for zero)? (its tables, X86-GATHER-TABLES)"
+    (let ((code (x86-gather-code want)))
+      (and code (eql code (svref (first (x86-gather-tables gt k)) (+ (* 256 k) byte-val))))))
 
   (defun x86-gather-dyn-count (expr)
     "the one dynamic subexpression of EXPR (not static, not EXPR itself) whose

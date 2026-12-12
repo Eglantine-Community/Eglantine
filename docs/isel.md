@@ -766,6 +766,12 @@ A gather of two values (`x86-gather-map2`: each byte one of either's or
 the other's bytes 0 (`x86-vec-gather2-cover`): two PSHUFB and a POR. A
 byte read as an OR of bytes of which all but one are 0 or past their
 value's width is that one (`x86-gather-byte`).
+The gather tiles and the result of each control byte in each lane, with the
+lowest control byte for each source byte, are facts of the forms: the
+host's tiles file (`dump-x86-tiles`, `gen/x86tiles.lisp`) holds them,
+made once in the workers (`x86-gather-facts`), and every search reads them
+there. Run in each search instead, they were 4 in 10 of the CPU time of
+the PPU's plans.
 lqa and stqa are (:smem
 MOVDQA) and PSHUFB, proved; a
 non-temporal store (VMOVNTDQ as MOVNTDQ) is never selected.
