@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# dist: multi-architecture main and nightly distribution builds of xspe (tools/dist/dist.sh) published as
+# dist: multi-architecture edge and nightly distribution builds of xspe (tools/dist/dist.sh) published as
 # GitHub Releases (tools/dist/publish.py).
 #
 # Triggers:
-# - push to main: builds all architectures and updates the rolling `main` prerelease.
+# - push to main: builds all architectures and updates the rolling `edge` prerelease (never tags `main`).
 # - schedule (daily 03:23 UTC): builds all architectures and publishes both a dated `nightly-YYYY-MM-DD-<sha>`
 #   prerelease (keeping the latest 14) and the rolling `nightly` prerelease.
-# - workflow_dispatch: manual run with selectable channel (`auto`, `main`, `nightly`, `none`).
+# - workflow_dispatch: manual run with selectable channel (`auto`, `edge`, `nightly`, `none`).
 #
 # Each archive holds: xcc (xcc.exe / XCC.EXE), xspe (xmb GUI, xspe.exe on Windows, xspe.apk on Android,
 # xspe.app on iOS, XSPE.EXE + XSPE.COM on MS-DOS), src/ (git archive), LICENSE and README.
@@ -24,11 +24,11 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: 'Release channel to publish (auto, main, nightly, none)'
+        description: 'Release channel to publish (auto, edge, nightly, none)'
         required: false
         default: 'auto'
         type: choice
-        options: [auto, main, nightly, none]
+        options: [auto, edge, nightly, none]
 
 permissions:
   contents: read
@@ -257,7 +257,7 @@ jobs:
             if [ "$EVENT_NAME" = "schedule" ]; then
               channel=nightly
             else
-              channel=main
+              channel=edge
             fi
           fi
           python3 tools/dist/publish.py \

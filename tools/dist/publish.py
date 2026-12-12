@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Publish xspe dist archives to rolling main and daily nightly GitHub Releases.
+"""Publish xspe dist archives to rolling edge and daily nightly GitHub Releases.
 
 Usage:
-    python3 tools/dist/publish.py --repo OWNER/REPO --channel main|nightly \\
+    python3 tools/dist/publish.py --repo OWNER/REPO --channel edge|nightly \\
         --sha FULL_SHA --artifacts DIR [--run-url URL] [--keep 14] [--dry-run]
 
 Behaviour:
   - Scans DIR recursively for xspe-*.tar.gz and xspe-*.zip archives and writes
     SHA256SUMS.txt beside them.
-  - channel=main:
-      Updates the rolling prerelease tagged "main" (moving the tag to SHA,
+  - channel=edge:
+      Updates the rolling prerelease tagged "edge" (moving the tag to SHA,
       uploading the new archives + SHA256SUMS.txt, and removing stale archives
-      from older commits).
+      from older commits). Never creates a tag named "main" or "master".
   - channel=nightly:
       Creates/updates a dated prerelease "nightly-YYYY-MM-DD-<short7>", prunes
       dated nightlies past --keep, and updates the rolling prerelease "nightly"
@@ -194,7 +194,7 @@ def move_tag_if_exists(repo: str, tag: str, sha: str, dry_run: bool) -> None:
     if dry_run:
         print(f"[dry-run] update tag ref tags/{tag} -> {sha}")
         return
-    # Update existing tag ref cleanly so rolling main/nightly tags always point to the built commit
+    # Update existing tag ref cleanly so rolling edge/nightly tags always point to the built commit
     subprocess.run(
         [
             "gh", "api", "--method", "PATCH",
@@ -205,6 +205,9 @@ def move_tag_if_exists(repo: str, tag: str, sha: str, dry_run: bool) -> None:
         text=True,
         capture_output=True,
     )
+
+
+FORBIDDEN_TAGS = frozenset({"main", "master", "HEAD"})
 
 
 def upsert_release(
@@ -218,6 +221,8 @@ def upsert_release(
     prune_stale: bool,
     dry_run: bool,
 ) -> None:
+    if tag in FORBIDDEN_TAGS:
+        raise ValueError(f"publish.py: refusing to publish release tag {tag!r} (collides with branch/ref name)")
     existing = None if dry_run else get_release(repo, tag)
     new_names = {p.name for p in assets}
 
@@ -297,7 +302,7 @@ def prune_dated_nightlies(repo: str, keep: int, dry_run: bool) -> None:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Publish xspe dist archives to GitHub Releases")
     ap.add_argument("--repo", required=True, help="GitHub repository (owner/name)")
-    ap.add_argument("--channel", required=True, choices=["main", "nightly"], help="Release channel")
+    ap.add_argument("--channel", required=True, choices=["edge", "nightly"], help="Release channel")
     ap.add_argument("--sha", required=True, help="Full commit SHA")
     ap.add_argument("--artifacts", required=True, type=Path, help="Directory with downloaded dist artifacts")
     ap.add_argument("--checkout", type=Path, default=Path("."), help="Git checkout for commit history")
@@ -326,11 +331,11 @@ def main(argv: list[str]) -> int:
         changes = git_changes(args.checkout, prev_sha, args.sha)
 
         notes_file = stage_dir / "NOTES.md"
-        if args.channel == "main":
-            tag = "main"
-            title = f"xspe main ({short7})"
+        if args.channel == "edge":
+            tag = "edge"
+            title = f"xspe edge ({short7})"
             notes_text = build_notes(
-                channel="main",
+                channel="edge",
                 tag=tag,
                 sha=args.sha,
                 date_str=date_str,
