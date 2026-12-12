@@ -800,3 +800,65 @@
 (format t "native screen: ~A~%"
         (bufplan-case (:native gs-picture :screen) (:scanout-tiled "scanout tiled") (:scanout-linear "scanout linear")
                       (:dmabuf "dmabuf") (:shm "shm") (:fused "fused") (:today "today")))
+
+;;;; ---- Adreno: WRITEBACK memory and its cache operations; textures reused by content (PR 9) -----------------------
+;;;; On the Adreno the GPU does not snoop the CPU's caches: KGSL memory is write-combined, or WRITEBACK (cached)
+;;;; with a clean before the GPU reads what the CPU wrote and an invalidate before the CPU reads what the GPU
+;;;; wrote. Today the CPU reads the GPU's sync words back from write-combined memory (Q3). Textures are decoded from
+;;;; the guest's memory on every draw (Q4); a texture whose content was decoded before can be reused, found by a
+;;;; hash of its source.
+
+(defmacro declare-a8 (host &key (hit 0) rates)
+  `(progn
+     (define-buffer-host ,host
+       :memories ((:host-wc :where :host :cpu :wc :gpu :local)
+                  (:host-wb :where :host :cpu :cached :gpu :local :ops (:clean :inv))
+                  (:system :where :host :cpu :cached :gpu :none))
+       :rates ,(or rates '(((:cpu :read :host-wb) nil) ((:cpu :write :host-wc) nil) ((:cpu :write :host-wb) nil)
+                           ((:gpu :read :host-wc) nil) ((:gpu :read :host-wb) nil) ((:gpu :write :host-wb) nil)
+                           ((:gpu :write :host-wc) nil) ((:cpu :read :system) nil) ((:cpu :decode) nil)
+                           ((:cpu :hash) nil)))
+       :engines ((:cpu-copy) (:gpu-compute))
+       :in-flight 1)
+     ;; the sync words the GPU writes and the CPU reads back every sync
+     (define-buffer ,host sync :memory (:any-of :host-wc :host-wb) :writer :gpu :ring 1 :bytes 65536
+       :access (((:gpu :write :mem) :bytes 1))
+       :cpu-reads ((:sync-words :kind :value :bytes 65536 :terms (((:cpu :read :mem) :bytes 1)))))
+     ;; vertices the CPU writes and the GPU reads
+     (define-buffer ,host verts :memory (:any-of :host-wc :host-wb) :writer :cpu :ring 1 :bytes 1048576
+       :access (((:cpu :write :mem) :bytes 1) ((:gpu :read :mem) :bytes 1)))
+     ;; the command stream, in WRITEBACK memory: cleaned before the GPU reads it
+     (define-buffer ,host cmds :memory :host-wb :writer :cpu :ring 1)
+     (define-buffer ,host guest :memory :system :writer :cpu :ring 1)
+     (define-buffer ,host tex :memory :host-wc :writer :cpu :ring 1)
+     ;; a texture decoded into GPU memory on every draw, or reused when its source's hash was decoded before
+     (define-buffer-copy ,host tex-up :from guest :to tex :bytes (65536 16777216)
+       :options ((:decode :engine :cpu-copy
+                          :terms (((:cpu :read :src) :bytes 1) ((:cpu :decode) :bytes 1) ((:cpu :write :dst) :bytes 1)))
+                 (:reuse :engine :cpu-copy :reuse-of :decode :hit ,hit
+                         :check (((:cpu :read :src) :bytes 1) ((:cpu :hash) :bytes 1))))
+       :today :decode)))
+;; the sync words: write-combined memory is illegal for them (a CPU read, no shadow of what the GPU writes); in
+;; WRITEBACK memory with an invalidate first. The vertices: a rate decides, today's write-combined memory stays
+(declare-a8 :a8)
+(bufplan-reads-table :a8 'sync)
+(bufplan-reads-table :a8 'verts)
+(format t "a8: sync ~A, invalidate ~S, clean verts ~S, clean cmds ~S~%"
+        (bufplan-memory-case (:a8 sync) (:host-wc "wc") (:host-wb "writeback"))
+        (bufplan-buffer-obliged (:a8 sync) :inv-before-cpu-read) (bufplan-buffer-obliged (:a8 verts) :clean-before-gpu-read)
+        (bufplan-buffer-obliged (:a8 cmds) :clean-before-gpu-read))
+;; textures, no content ever seen twice (hit 0): decoding stays, the reuse dominated (its check costs, saves nothing)
+(bufplan-copy-table :a8 'tex-up)
+;; nine draws in ten reuse a texture: a rate decides without them; measured (the test's numbers): reuse
+(declare-a8 :a8 :hit 90)
+(bufplan-copy-table :a8 'tex-up)
+(declare-a8 :a8 :hit 90
+  :rates (((:cpu :read :host-wb) 100000) ((:cpu :write :host-wc) 60000) ((:cpu :write :host-wb) 100000)
+          ((:gpu :read :host-wc) 40000) ((:gpu :read :host-wb) 50000) ((:gpu :write :host-wb) 50000)
+          ((:gpu :write :host-wc) 40000) ((:cpu :read :system) 100000) ((:cpu :decode) 2000000)
+          ((:cpu :hash) 300000)))
+(bufplan-copy-table :a8 'tex-up)
+(bufplan-reads-table :a8 'verts)
+(format t "a8 measured: verts ~A, clean ~S~%"
+        (bufplan-memory-case (:a8 verts) (:host-wc "wc") (:host-wb "writeback"))
+        (bufplan-buffer-obliged (:a8 verts) :clean-before-gpu-read))

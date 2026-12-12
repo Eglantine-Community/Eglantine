@@ -25,6 +25,10 @@
 ;;;;                                     ; most one call takes; nil: the host has it but it is not usable here
 ;;;;   :in-flight N)                     ; submissions the GPU may have in flight
 ;;;;
+;;;; A memory may declare :ops (:clean :inv): the CPU caches it and the GPU does not snoop it (an SoC's WRITEBACK
+;;;; memory). A buffer placed there owes the operations: :inv-before-cpu-read when the CPU reads what the GPU
+;;;; wrote in place, :clean-before-gpu-read when the CPU writes it (BUFPLAN-BUFFER-OBLIGED).
+;;;;
 ;;;; An import is a memory too: (NAME :where :host :cpu ... :gpu :remote :from MEMORY :align N :limit BYTES
 ;;;;   :ops (:clean :inv) :when FACT :available nil): MEMORY's pages made GPU-visible where they are (pinned host
 ;;;;   pages), at an alignment, within a limit, with the cache operations each use needs.
@@ -71,6 +75,8 @@
 ;;;;   :options ((OPTION :engine ENGINE :terms (TERM ...) :when FACT :available nil
 ;;;;                     :import :src|:dst|(:src :dst)    ; that end reached through its memory's import
 ;;;;                     :write-in-place t                ; the source's writer writes the destination instead
+;;;;                     :reuse-of OTHER :check (TERM ...) :hit PERCENT   ; OTHER skipped when the content was
+;;;;                                                      ; copied before: the check always, OTHER on a miss
 ;;;;                     :moves :span|:dirty) ...)        ; by runs (BUFPLAN-RUNS-CASE): the bytes it moves
 ;;;;   :today OPTION)                               ; the option the code takes now
 ;;;;   In a copy's TERM, :src and :dst in a key stand for the source's and destination's memory (an imported end:
@@ -792,9 +798,26 @@
               (getf (cdr option) :terms))))
 
   (defun bufplan-copy-counts (host copy option facts bytes)
-    (bufplan-terms (bufplan-copy-terms host copy option facts) bytes))
+    "OPTION's counts for BYTES. An option of :reuse-of OTHER :check (TERM ...) :hit PERCENT skips OTHER's copy when
+     the source's content is one already copied (a texture decoded before): the check always, OTHER's counts the
+     (100 - PERCENT) of the times it misses (rounded down)"
+    (let ((of (getf (cdr option) :reuse-of)))
+      (if of
+          (bufplan-add (bufplan-terms (bufplan-copy-terms host copy (list (car option) :terms (getf (cdr option) :check))
+                                                          facts)
+                                      bytes)
+                       (mapcar (lambda (c) (cons (car c) (floor (* (cdr c) (- 100 (getf (cdr option) :hit 0))) 100)))
+                               (bufplan-copy-counts host copy (assoc of (getf copy :options)) facts bytes)))
+          (bufplan-terms (bufplan-copy-terms host copy option facts) bytes))))
 
   (defun bufplan-copy-range (host copy option facts)
+    (let ((of (getf (cdr option) :reuse-of)))
+      (if (and of (getf (cdr option) :available t))
+          (let ((r (bufplan-copy-range-1 host copy (assoc of (getf copy :options)) facts)))
+            (if (first r) r (list nil (format nil "reuses ~(~A~): ~A" of (second r)))))
+          (bufplan-copy-range-1 host copy option facts))))
+
+  (defun bufplan-copy-range-1 (host copy option facts)
     "-> (lo hi): the sizes OPTION of COPY may take under FACTS, or (nil why)"
     (let* ((p (cdr option)) (engine (getf p :engine))
            (e (assoc engine (getf (bufplan-host host) :engines)))
@@ -847,12 +870,13 @@
           ((null legal)
            (list :segments nil :note "no legal option" :rejected why :today-bad today-bad))
           ((every (lambda (l) (and (null (nth-value 1 (bufplan-split host (counts (car l) 0))))
-                                   (null (nth-value 1 (bufplan-split host (counts (car l) 4))))))
+                                   (null (nth-value 1 (bufplan-split host (counts (car l) 400))))))
                   legal)
-           ;; each line: (option lo hi fixed slope-per-4-bytes); 4 x price(b) = 4 fixed + slope b, in integers
+           ;; each line: (option lo hi fixed slope-per-400-bytes); 400 x price(b) = 400 fixed + slope b, in integers (400:
+           ;; exact for a term in words and for a reuse's whole percent)
            (let ((lines (mapcar (lambda (l)
                                   (let ((f (bufplan-split host (counts (car l) 0))))
-                                    (list (car l) (second l) (third l) f (- (bufplan-split host (counts (car l) 4)) f))))
+                                    (list (car l) (second l) (third l) f (- (bufplan-split host (counts (car l) 400)) f))))
                                 legal))
                  (starts (list lo)) (segs nil))
              (dolist (a lines)
@@ -861,14 +885,14 @@
                  ;; a's line rises above b's past their crossing: the first size there starts a segment
                  (let ((den (- (fifth a) (fifth b))))
                    (when (> den 0)
-                     (let ((x (+ (floor (* 4 (- (fourth b) (fourth a))) den) 1)))
+                     (let ((x (+ (floor (* 400 (- (fourth b) (fourth a))) den) 1)))
                        (when (and (> x lo) (<= x hi)) (push x starts)))))))
              (setq starts (sort (remove-duplicates starts) #'<))
              (do ((r starts (cdr r))) ((null r))
                (let ((s (car r)) (e (if (cdr r) (- (cadr r) 1) hi)) (best nil) (bp 0))
                  (dolist (l lines)
                    (when (and (<= (second l) s) (<= s (third l)))
-                     (let ((p (+ (* 4 (fourth l)) (* (fifth l) s))))
+                     (let ((p (+ (* 400 (fourth l)) (* (fifth l) s))))
                        (when (or (null best) (< p bp)) (setq best (car l) bp p)))))
                  (if (and segs (eq (third (car segs)) best))
                      (setf (second (car segs)) e)
@@ -1090,6 +1114,18 @@
                                                       (car r)))
                                                (getf buf :cpu-reads))))))))
 
+  (defun bufplan-memory-obligations (host name memname ways)
+    "the coherence operations buffer NAME owes in memory MEMNAME (its :ops: a memory the CPU caches and the GPU
+     does not snoop), given its reads' WAYS ((read way obligation) ...): a GPU-written buffer the CPU reads in
+     place is invalidated first (:inv-before-cpu-read); a CPU-written buffer is cleaned before the GPU reads it
+     (:clean-before-gpu-read)"
+    (let ((ops (getf (bufplan-memory host memname) :ops)) (buf (bufplan-buffer host name)) (out nil))
+      (when (and (member :inv ops) (eq (getf buf :writer) :gpu) (some (lambda (w) (eq (second w) :in-place)) ways))
+        (push :inv-before-cpu-read out))
+      (when (and (member :clean ops) (eq (getf buf :writer) :cpu))
+        (push :clean-before-gpu-read out))
+      out))
+
   (defun bufplan-reads-table (host name)
     "print buffer NAME's plan in every class: each memory it may take, each CPU read's way there, the choice"
     (let* ((h (bufplan-host host)) (buf (bufplan-buffer host name)) (nclass (ash 1 (length (getf h :classes)))))
@@ -1112,11 +1148,12 @@
                   (dolist (nt (fifth p)) (format t "      ~A~%" nt)))
                 (format t "    ~(~A~): not legal: ~A~%" (first p) (third p))))
           (if (getf plan :memory)
-              (format t "    plan: ~(~A~)~A; obligations:~{ ~(~A~)~}~A; today ~A~%" (getf plan :memory)
-                      (if (getf plan :note) (format nil ", today's memory stays (~A)" (getf plan :note)) "")
-                      (remove-duplicates (remove nil (mapcar #'third (getf plan :ways))))
-                      (if (some #'third (getf plan :ways)) "" " none")
-                      (bufplan-counts-string host (getf plan :today-counts)))
+              (let ((ob (append (remove-duplicates (remove nil (mapcar #'third (getf plan :ways))))
+                                (bufplan-memory-obligations host name (getf plan :memory) (getf plan :ways)))))
+                (format t "    plan: ~(~A~)~A; obligations:~{ ~(~A~)~}~A; today ~A~%" (getf plan :memory)
+                        (if (getf plan :note) (format nil ", today's memory stays (~A)" (getf plan :note)) "")
+                        ob (if ob "" " none")
+                        (bufplan-counts-string host (getf plan :today-counts))))
               (format t "    plan: none: no memory is legal~%"))))))
 
   (defun bufplan-read-key (host name read class)
@@ -1640,6 +1677,20 @@
          (declare (ignorable ,@vs))
          ,(bufplan-class-switch h (loop for c below n collect (body (bufplan-runs-solve host copy c)))
                                 (lambda (form) form))))))
+
+(defmacro bufplan-buffer-obliged ((host buffer) obligation)
+  "t when buffer BUFFER, in the memory the run's class places it, owes OBLIGATION (:inv-before-cpu-read,
+   :clean-before-gpu-read), else nil (the file's header)"
+  (unless (member obligation '(:inv-before-cpu-read :clean-before-gpu-read))
+    (error "bufplan-buffer-obliged ~S ~S: no obligation ~S" host buffer obligation))
+  (let* ((h (bufplan-host host)) (n (ash 1 (length (getf h :classes)))))
+    (bufplan-class-switch h (loop for c below n
+                                  collect (let ((plan (bufplan-reads-solve host buffer c)))
+                                            (if (and (getf plan :memory)
+                                                     (member obligation (bufplan-memory-obligations
+                                                                         host buffer (getf plan :memory) (getf plan :ways))))
+                                                :yes :no)))
+                          (lambda (k) (eq k :yes)))))
 
 (defmacro bufplan-set-class (host fact value)
   "the run's FACT of HOST (VALUE 0 or 1), at open"

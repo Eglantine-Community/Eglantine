@@ -580,4 +580,33 @@ native gs-picture: 1146880 bytes from out
     not taken: screen shm for xr24/amd-tiled: takes no xr24/amd-tiled layout
     not taken: hash in-place for xr24/amd-tiled: takes no xr24/amd-tiled layout
 native screen: today
+a8 sync: 65536 bytes, 1 CPU reads
+  class (none):
+    today's in-place reads break a fact: sync-words (a CPU read of host-wc)
+    host-wc: not legal: sync-words has no legal way: in-place: a CPU read of write-combined memory; shadow: not bounded (no :shadow price);
+    host-wb: sync-words in-place; price 65536 gpu-write-host-wb + 65536 cpu-read-host-wb
+      sync-words not shadow: not bounded (no :shadow price)
+    plan: host-wb; obligations: inv-before-cpu-read; today 65536 gpu-write-host-wc + 65536 cpu-read-host-wc
+a8 verts: 1048576 bytes, 0 CPU reads
+  class (none):
+    host-wc:; price 1048576 cpu-write-host-wc + 1048576 gpu-read-host-wc
+    host-wb:; price 1048576 cpu-write-host-wb + 1048576 gpu-read-host-wb
+    plan: host-wc, today's memory stays (an unmeasured rate decides: cpu-write-host-wc gpu-read-host-wc cpu-write-host-wb gpu-read-host-wb); obligations: none; today 1048576 cpu-write-host-wc + 1048576 gpu-read-host-wc
+a8: sync writeback, invalidate T, clean verts NIL, clean cmds T
+a8 tex-up: 65536..16777216 bytes from guest to tex, today decode
+  class (none):
+    65536..16777216 bytes: decode (cpu-copy), 65536 cpu-read-system + 65536 cpu-decode + 65536 cpu-write-host-wc at 65536, 16777216 cpu-read-system + 16777216 cpu-decode + 16777216 cpu-write-host-wc at 16777216
+a8 tex-up: 65536..16777216 bytes from guest to tex, today decode
+  class (none):
+    today's stays: an unmeasured rate decides: cpu-read-system cpu-decode cpu-write-host-wc cpu-hash
+a8 tex-up: 65536..16777216 bytes from guest to tex, today decode
+  class (none):
+    65536..16777216 bytes: reuse (cpu-copy), 40368880000 fs at 65536, 10334763760000 fs at 16777216
+    today decode: 141557760000 fs at 65536, 36238786560000 fs at 16777216
+a8 verts: 1048576 bytes, 0 CPU reads
+  class (none):
+    host-wc:; price 104857600000 fs
+    host-wb:; price 157286400000 fs
+    plan: host-wc; obligations: none; today 104857600000 fs
+a8 measured: verts wc, clean NIL
 [exit 0]
