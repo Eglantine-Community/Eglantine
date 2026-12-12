@@ -65,7 +65,7 @@ public:
 
     Frame* AcquireFrame() override {
         Frame* frame = present_manager.GetRenderFrame();
-        const auto& layout = window.GetFramebufferLayout();
+        const auto layout = window.GetFramebufferLayout();
         const VkFormat format = present_manager.FrameFormat();
         if (format != render_pass_format) {
             render_pass = CreatePresentRenderPass(device, format);

@@ -432,7 +432,6 @@ private slots:
     void OnGameListRefresh();
     void InitializeHotkeys();
     void ToggleFullscreen();
-    bool UsingExclusiveFullscreen();
     void ShowFullscreen();
     void HideFullscreen();
     void ToggleWindowMode();
@@ -548,6 +547,8 @@ private:
     std::set<u64> asked_recommended_settings;
 
     GRenderWindow* render_window = nullptr;
+    QWidget* fullscreen_window = nullptr;
+    std::optional<Qt::WindowFlags> fullscreen_window_flags;
     GameList* game_list = nullptr;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;

@@ -51,6 +51,10 @@ VTX-HLE applies the resolution multiplier to compatible raster targets. At 1× t
 
 The window's physical pixel dimensions determine the final output size. A Switch 2 game started in a normal window fits the current display's available area, with space for the window decorations and visible bars. Fullscreen and maximized windows keep their window mode. The View menu offers Reset Window Size commands for 720p, 900p, 1080p, 1440p and 4K, fitted to the available display area.
 
+On Windows, the desktop app goes fullscreen on the monitor containing the game window and covers that monitor's taskbar while the game window is active. Leaving fullscreen restores the previous window geometry and window state.
+
+**View → Fill Display in Fullscreen** is enabled by default. It scales the whole game picture to the display edges on both the emulated GPU and VTX-HLE paths. A display with a different aspect ratio can make the picture appear wider or taller. Turn the option off to use the configured aspect ratio in fullscreen.
+
 ### Anisotropy values
 
 Anisotropy is an advanced renderer setting. **Default** keeps the game's requested value; **Automatic** adds anisotropy according to the internal resolution scale. You can also choose 2x, 4x, 8x, or 16x, which add to the game's requested value. The resulting value is limited by the device.
