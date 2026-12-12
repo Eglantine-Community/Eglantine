@@ -35,6 +35,18 @@
 (defmethod-rsx NV0039_SET_OBJECT #x2000 (value)
   "bind NV0039 memory-to-memory DMA object on its subchannel")
 
+(defun rsx-copy-line (src dst length)
+  "Copy a contiguous NV0039 line in forward byte order."
+  (declare (type (unsigned-byte 32) src dst length))
+  ;; A write less than a word ahead of the read can feed that same
+  ;; word. In this case the whole line must advance one byte at a time.
+  (let ((words (if (< (wrap 32 (- dst src)) 8) 0 (ash length -3))))
+    (dotimes (i words)
+      (mem-write 64 (wrap 32 (+ dst (* i 8))) (mem-read 64 (wrap 32 (+ src (* i 8))))))
+    (dotimes (i (- length (* words 8)))
+      (let ((b (+ (* words 8) i)))
+        (mem-write 8 (wrap 32 (+ dst b)) (mem-read 8 (wrap 32 (+ src b))))))))
+
 (defmethod-rsx NV0039_BUFFER_NOTIFY #x2328 (value)
   "copy LINE_COUNT lines of LINE_LENGTH_IN elements with FORMAT strides, optionally notifying"
   (let* ((in (rsx-address rsx (mreg NV0039_SET_CONTEXT_DMA_BUFFER_IN) (mreg NV0039_OFFSET_IN)))
@@ -49,8 +61,7 @@
       (let ((src (wrap 32 (+ in (* line pitch-in)))) (dst (wrap 32 (+ out (* line pitch-out)))))
         (rsx-display-wrote rsx dst (* length out-inc))
         (if (and (= in-inc 1) (= out-inc 1))
-            (dotimes (b length)
-              (mem-write 8 (wrap 32 (+ dst b)) (mem-read 8 (wrap 32 (+ src b)))))
+            (rsx-copy-line src dst length)
             (dotimes (b length)
               (mem-write 8 (wrap 32 (+ dst (* b out-inc))) (mem-read 8 (wrap 32 (+ src (* b in-inc)))))))))
     (when (/= value 0)
