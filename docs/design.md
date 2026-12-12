@@ -338,6 +338,8 @@ src/isa/jvm       the Java Virtual Machine: the editions of the specification (J
                   one description, its stack effects in the opcode table; a guest, its runtime in src/sys/jvm
 src/isa/subleq    SUBLEQ, the one-instruction computer: 8- to 64-bit cells, the Mazonka-Kolodin and
                   esolangs.org I/O, SUBNEG, as models of one description; a guest, and a host (src/isel/sq.lisp)
+src/isa/bf        brainfuck: the cell width, the tape length and the end of input as models of one
+                  description (Müller's compiler and three others); a guest, the CPU only
 src/isa/malbolge  Malbolge: the 10-trit machine of 1998 and Malbolge Unshackled (3-adic values to a bound of
                   the build) as models of one description; a guest, the CPU only
 src/isa/avm1      ActionScript 1/2 (AVM1): SWF 3..8+ ActionRecord bytecode, tagged stack, registers, heap objects

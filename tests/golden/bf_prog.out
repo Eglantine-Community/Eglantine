@@ -1,0 +1,23 @@
+hello
+mul93: Hello World!
+
+  ran 906 ended
+bf8z: Hello World!
+
+  ran 906 ended
+bf8m: Hello World!
+
+  ran 906 ended
+bf32: Hello World!
+
+  ran 906 ended
+rule
+mul93: 1
+  ran 51 ended
+bf8z: 0
+  ran 51 ended
+bf8m: /
+  ran 51 ended
+bf32: 0
+  ran 51 ended
+[exit 0]

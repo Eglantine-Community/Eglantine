@@ -63,6 +63,7 @@
   * [Vintage PC sound (src/core/audfm.lisp, src/dev/isa, src/dev/opl, src/dev/sb16, src/dev/gus)](#vintage-pc-sound-srccoreaudfmlisp-srcdevisa-srcdevopl-srcdevsb16-srcdevgus)
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
+  * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
   * [Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)](#hewlett-packard-pa-risc-srcisahppa-toolsisagenhppalisp)
   * [Renesas RX (src/isa/rx, tools/isagen/rx.lisp)](#renesas-rx-srcisarx-toolsisagenrxlisp)
   * [Qualcomm Hexagon (src/isa/hexagon, tools/isagen/hexagon.lisp)](#qualcomm-hexagon-srcisahexagon-toolsisagenhexagonlisp)
@@ -4892,6 +4893,25 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   (https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt): the
   characters of the category Zs (U+0020, U+00A0, U+1680, U+2000 to U+200A,
   U+202F, U+205F, U+3000).
+
+### brainfuck (src/isa/bf)
+
+- **[BF2]** U. Müller, brainfuck-2 (Aminet dev/lang/brainfuck-2.lha, dated
+  1993-06-09: readme, bfc, bfc.asm, bfi), its Aminet readme
+  https://aminet.net/dev/lang/brainfuck-2.readme (SHA-256
+  0bcc37b6...7ea3136b, read 2026-12-12). The eight commands and their
+  meaning ("+ Increases element under pointer" ... ", Reads char and stores
+  ASCII under ptr"). The archive itself was not read: its facts on the cells
+  and the end of input come through [ESO-BF].
+- **[ESO-BF]** Esolang wiki, *Brainfuck*, revision 205620 of 2026-12-01
+  (https://esolangs.org/w/index.php?oldid=205620), CC0 1.0. The commands,
+  "All characters other than ><+-.,[] should be considered comments", the
+  tape of cells set to zero, "Implementation issues" (Müller's compiler:
+  30000 cells of 8 bits, the cell kept at EOF; his interpreter: C's EOF,
+  usually -1; 8 or 32-bit cells with 30000 cells; wrapping hides the sign;
+  EOF 0, -1 or no change), "Conventions" (wrap; no negative addresses), and
+  the programs Hello World, cell size and the cats (committed in the tests).
+  The models of src/isa/bf.
 
 ### Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)
 

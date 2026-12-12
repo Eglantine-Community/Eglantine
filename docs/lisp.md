@@ -144,6 +144,7 @@ The ISA packages, one a line in alphabetical order (a new ISA adds its own line)
 - `ISA.AVM2`
 - `ISA.AVR`
 - `ISA.BFIN`
+- `ISA.BF`
 - `ISA.BPF`
 - `ISA.CBC`
 - `ISA.CRIS`
