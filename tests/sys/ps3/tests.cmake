@@ -5,6 +5,9 @@
 # Bidirectional Cell (PPU + 6x SPU + RSX) multi-domain passplan dispatch, real ISA lowering, and handwritten assembly benchmark
 xspe_eval_test(ps3_cell_dispatch ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX}
     ${PROJECT_SOURCE_DIR}/src/sys/ps3/cellplan.lisp ${CMAKE_CURRENT_LIST_DIR}/cell_dispatch.lisp)
+xspe_eval_test(ps3_cellbench_export ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX}
+    ${PROJECT_SOURCE_DIR}/src/sys/ps3/cellplan.lisp ${CMAKE_CURRENT_LIST_DIR}/cellbench/export_payloads.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/cellbench_export.lisp)
 if(XSPE_MACHINE STREQUAL "ps3")
     # the pad's solve onto the abstract HID state, its transform proved (hidpad.lisp)
     xspe_eval_test(ps3_hidpad ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2}

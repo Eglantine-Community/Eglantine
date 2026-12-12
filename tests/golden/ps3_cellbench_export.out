@@ -1,0 +1,3 @@
+export_payloads: W1 ppu sol=16 hw=16 naive-spu=49 | W2 spu sol=104 hw=114 ppu-vmx=19 | W3 6x spu sol=(585 597 597 597 597 597) hw=(639 651 651 651 651 651) | ok
+ps3_cellbench_export: ok
+[exit 0]

@@ -489,8 +489,10 @@ Each target maps its own forms onto classes:
   heterogeneous `:cell` passplan host), and `cell-bus` contention without
   replacing the build's `*cost-cpu*` or `*cost-gpu*`, lowered to executable
   PPU/SPU/RSX machine code and a C99 runtime dispatcher by
-  `src/sys/ps3/cellplan.lisp` (tests `ppu_cost`, `spu_cost`,
-  `rsx_bidir`, `rsx_cost`, `ps3_cell_dispatch`, `lower_cell_dispatch`).
+  `src/sys/ps3/cellplan.lisp`, with a reproducible PS3 hardware benchmark
+  harness in `tests/sys/ps3/cellbench/` (tests `ppu_cost`, `spu_cost`,
+  `rsx_bidir`, `rsx_cost`, `ps3_cell_dispatch`, `ps3_cellbench_export`,
+  `lower_cell_dispatch`).
 
 ## Coverage (znver4, gp108; printed by the tests `x86_cost` and `spirv_cost`)
 
