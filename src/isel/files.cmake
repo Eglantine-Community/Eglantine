@@ -222,6 +222,8 @@ endif()
 set(XSPE_ISEL_NEEDS_PM4VK gcn)
 set(XSPE_ISEL_NEEDS_RDNAVK pm4)
 set(XSPE_ISEL_NEEDS_SM86VK sm53)
+# vux86: VU's arithmetic is the EE's (src/isa/vu/files.cmake), ISA.MIPS's files before VU's
+set(XSPE_ISEL_NEEDS_VUX86 mips)
 foreach(guest ${XSPE_GUESTS})
     xspe_pair_name(${guest} g)
     foreach(host ${XSPE_GPU_ISAS} ${XSPE_HOST})

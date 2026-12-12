@@ -8,7 +8,8 @@
 #   xspe_host_tiles(OUT HOST)                    HOST's tiles file, its rule added; empty when HOST declares none
 #   xspe_pair_plans(OUT PAIR TILES)              PAIR's plans files (one per part), their rules added; empty when
 #                                                PAIR declares none. Searched with the build's selection, the
-#                                                guest's and the host's ISA, isel, TILES and the pair's files
+#                                                guest's and the host's ISA (and the guests it needs), isel, TILES
+#                                                and the pair's files
 function(xspe_lisp_declared out macro name)
     set(found "")
     foreach(f ${ARGN})
@@ -59,7 +60,13 @@ function(xspe_pair_plans out pair tiles)
     string(TOUPPER ${h} H)
     string(TOUPPER ${guest} G)
     string(TOUPPER ${host} HI)
-    set(in ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_${G}} ${XSPE_${HI}} ${XSPE_ISEL_CORE} ${XSPE_ISEL_${H}} ${tiles}
+    # the files of the other guests the pair needs (XSPE_ISEL_NEEDS_<PAIR>, src/isel/files.cmake), before the guest's
+    set(needs)
+    foreach(need ${XSPE_ISEL_NEEDS_${P}})
+        string(TOUPPER ${need} N)
+        list(APPEND needs ${XSPE_${N}})
+    endforeach()
+    set(in ${XSPE_CORE} ${XSPE_BUILD_LISP} ${needs} ${XSPE_${G}} ${XSPE_${HI}} ${XSPE_ISEL_CORE} ${XSPE_ISEL_${H}} ${tiles}
         ${XSPE_ISEL_${P}})
     # the parts run at once: the workers shared among them
     math(EXPR workers "(${XSPE_CTIL_WORKERS} + ${parts} - 1) / ${parts}")
