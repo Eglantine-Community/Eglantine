@@ -80,6 +80,9 @@
 (defconstant +b-wait-sub+ 512 "a pattern is being bound")
 (defconstant +b-supplied+ 1024 "the variable in slot E was supplied: its supplied-p (slot F) is T")
 
+(defconstant +ev-chr+ 256 "the characters kept, one for each code below it")
+(defconstant +ev-sd+ 2 "the string designators at a time")
+
 (defstore evs *evs*
   (mode) (form) (env) (fenv) (acc) (cur) (nvals) (vals +ev-vals+)
   (fn) (args) (call)
@@ -93,6 +96,8 @@
   (bsp) (bsym +ev-binds+) (bold +ev-binds+) (bflags +ev-binds+)
   ;; the expansion of a macro call, by its cons: 1 + the fenv it was expanded under (0: none), then it
   (x-fenv +hp-conses+) (x-exp +hp-conses+) (x-used)
+  ;; the characters of codes below 256, one each (btil's mk_chr); two string designators (evseq.lisp)
+  (chr +ev-chr+) (sd-kind +ev-sd+) (sd-ref +ev-sd+) (sd-len +ev-sd+)
   ;; the error: 1, its line (0: none), the place of its message in the printed text
   (err) (err-line) (err-start)
   (gensym-n)

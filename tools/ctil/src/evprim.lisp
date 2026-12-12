@@ -56,6 +56,26 @@
   ("MAKE-SYMBOL" 1 1 +p-make-symbol+) ("GENSYM" 0 1 +p-gensym+) ("GET" 2 3 +p-get+) ("%PUT" 3 3 +p-put+)
   ("SYMBOL-PLIST" 1 1 +p-symbol-plist+) ("%MARK-SPECIAL" 1 1 +p-mark-special+)
   ("PRIN1" 1 2 +p-prin1+) ("PRINC" 1 2 +p-princ+) ("PRINT" 1 2 +p-print+) ("TERPRI" 0 1 +p-terpri+)
+  ;; evseq.lisp's
+  ("STRING" 1 1 +p-string+) ("CHAR" 2 2 +p-char+) ("SCHAR" 2 2 +p-schar+) ("%SET-CHAR" 3 3 +p-set-char+)
+  ("CHAR=" 2 2 +p-char-eq+) ("CHAR<" 2 2 +p-char-lt+) ("CHAR-UPCASE" 1 1 +p-char-upcase+)
+  ("CHAR-DOWNCASE" 1 1 +p-char-downcase+) ("CHAR-CODE" 1 1 +p-char-code+) ("CODE-CHAR" 1 1 +p-code-char+)
+  ("CHARACTERP" 1 1 +p-characterp+) ("ALPHANUMERICP" 1 1 +p-alphanumericp+) ("ALPHA-CHAR-P" 1 1 +p-alpha-char-p+)
+  ("UPPER-CASE-P" 1 1 +p-upper-case-p+) ("LOWER-CASE-P" 1 1 +p-lower-case-p+) ("DIGIT-CHAR-P" 1 2 +p-digit-char-p+)
+  ("%STRING=" 2 2 +p-string-eq+) ("%STRING-EQUAL" 2 2 +p-string-equal+) ("STRING<" 2 2 +p-string-lt+)
+  ("STRING-UPCASE" 1 1 +p-string-upcase+) ("STRING-DOWNCASE" 1 1 +p-string-downcase+)
+  ("%MAKE-STRING" 1 2 +p-make-string+) ("%STRING-CONCAT" 0 #xFFFF +p-string-concat+)
+  ("%CHARS-TO-STRING" 1 1 +p-chars-to-string+) ("SUBSEQ" 2 3 +p-subseq+) ("ELT" 2 2 +p-elt+)
+  ("VECTOR" 0 #xFFFF +p-vector+) ("VECTORP" 1 1 +p-vectorp+) ("%LIST-TO-VECTOR" 1 1 +p-list-to-vector+)
+  ("%SEQ-TO-LIST" 1 1 +p-seq-to-list+) ("SVREF" 2 2 +p-svref+) ("%SET-SVREF" 3 3 +p-set-svref+)
+  ("%MAKE-VECTOR" 2 2 +p-make-vector+) ("%MARK-CONSTANT" 1 1 +p-mark-constant+) ("FLOATP" 1 1 +p-floatp+)
+  ("%KIND" 1 1 +p-kind+) ("BYTE" 2 2 +p-byte+) ("BYTE-SIZE" 1 1 +p-byte-size+)
+  ("BYTE-POSITION" 1 1 +p-byte-position+) ("LDB" 2 2 +p-ldb+) ("DPB" 3 3 +p-dpb+)
+  ("%SET-FDEFINITION" 2 2 +p-set-fdefinition+) ("FDEFINITION" 1 1 +p-fdefinition+)
+  ("MACRO-FUNCTION" 1 2 +p-macro-function+) ("%DEFINE-VARIABLE" 2 2 +p-define-variable+)
+  ("EQUALP" 2 2 +p-equalp+) ("INTERN" 1 2 +p-intern+) ("FIND-PACKAGE" 1 1 +p-find-package+)
+  ("FIND-SYMBOL" 1 2 +p-find-symbol+) ("PACKAGE-NAME" 1 1 +p-package-name+)
+  ("SYMBOL-PACKAGE" 1 1 +p-symbol-package+) ("%FN-NAME-SYM" 1 1 +p-fn-name-sym+) ("%NATIVE-EVAL" 1 1 +p-native-eval+)
   ;; the backquote's (EV-QQ)
   (nil 0 #xFFFF +p-qq-list+) (nil 0 #xFFFF +p-qq-append+) (nil 1 1 +p-qq-copy+) (nil 1 1 +p-qq-vector+))
 
@@ -414,7 +434,10 @@
                         (t (iv-load 0 a0) (setf (ivs ovf) 0) (iv-shift 2 0 n) (ev-ovf-check form)))))))
       ((= k +p-integer-length+) (if (ev-int-ok a0 form) (progn (iv-load 0 a0) (h-imm (iv-length 0))) +nil+))
       ;; equality and types
-      ((= k +p-eq+) (ev-bool (= a0 a1)))
+      ;; btil's EQ: also two equal integers, and two characters of one code
+      ((= k +p-eq+) (ev-bool (or (= a0 a1) (and (ev-int-p a0) (ev-int-p a1) (= (ev-cmp a0 a1 form) 0))
+                                 (and (not (h-imm-p a0)) (not (h-imm-p a1)) (= (h-kind a0) +k-chr+)
+                                      (= (h-kind a1) +k-chr+) (= (hps code (h-index a0)) (hps code (h-index a1)))))))
       ((= k +p-eql+) (ev-bool (ev-eql a0 a1)))
       ((= k +p-equal+) (ev-bool (ev-equal a0 a1)))
       ((= k +p-consp+) (ev-bool (h-consp a0)))
@@ -558,7 +581,7 @@
                     (setq tail c x (hp-cdr x))))
          head))
       ((= k +p-qq-vector+) (hp-vector-of-list a0))
-      (t (ev-fail form "internal: no such primitive" form)))))
+      (t (ev-prim-seq k args form)))))
 
 ;;; ---- the backquote --------------------------------------------------------------------------------
 
@@ -643,6 +666,7 @@
         (evs s-block-mark) (sym-set-flag (hp-new-symbol (nm-literal "BLOCK-MARK")) +sf-uninterned+)
         (evs s-tag-mark) (sym-set-flag (hp-new-symbol (nm-literal "TAG-MARK")) +sf-uninterned+)
         (evs s-macro-mark) (sym-set-flag (hp-new-symbol (nm-literal "MACRO-MARK")) +sf-uninterned+))
+  (dotimes (c 256) (setf (evs chr c) +nil+))
   (ev-register-prims)
   0)
 
@@ -693,5 +717,3 @@
   (evs err-start))
 (ctil-entry pr-length "pr_length" () "the bytes of the printed text" (prs nout))
 
-;; the evaluator runs ctil's C of the entries of these files from here on, when ctil was built from them
-#+ctil (%engine 'ctilcore)
