@@ -540,11 +540,11 @@ xspe_ctil_opts(TESTS isel_ppca64 OPTS --workers ${XSPE_CTIL_WORKERS})
 xspe_cdc60_files(isel_glue_c60 "cdc6600" ON)
 xspe_eval_test(isel_glue ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_RV64} ${isel_ppc_cell} ${isel_glue_c60}
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${XSPE_ISEL_A64} ${XSPE_ISEL_RV64} ${XSPE_ISEL_PPC}
-    ${XSPE_ISEL_C60} ${PROJECT_SOURCE_DIR}/src/isel/glue.lisp ${CMAKE_CURRENT_LIST_DIR}/glue.lisp)
+    ${XSPE_ISEL_C60} ${CMAKE_CURRENT_LIST_DIR}/glue.lisp)
 i386_files(isel_glue_i386 i486 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/feat0.lisp)
 xspe_eval_test(isel_glue_i386 ${XSPE_CORE} ${isel_glue_i386} ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/i486.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386}
-    ${PROJECT_SOURCE_DIR}/src/isel/glue.lisp ${CMAKE_CURRENT_LIST_DIR}/glue386.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/glue386.lisp)
 xspe_eval_test(isel_a64x86 ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_A64X86}
     ${CMAKE_CURRENT_LIST_DIR}/a64x86.lisp)
 set_tests_properties(isel_a64x86 PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})

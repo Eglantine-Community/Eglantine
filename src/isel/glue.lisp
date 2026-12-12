@@ -21,8 +21,9 @@
 ;;;;           context displacement D is an offset into the state, below 2^31 (emitx86.lisp's disp32 holds it
 ;;;;           as a positive signed value)
 ;;;; Memory is the host's own, little-endian (MEM-READ, MEM-WRITE). Where the host table declares :memory,
-;;;; HOST-MEMORY-MODEL writes it as the table's accesses: in its wide space when it has one (x86-64's and
-;;;; IA-32's [base + disp32]), else its flat memory. A DEFINSN host's tiles read memory as its ISA does,
+;;;; HOST-MEMORY-MODEL writes it as the table's accesses: in its wide space when it has one and its words
+;;;; are wider than its flat memory's addresses (x86-64's [base + disp32]), else its flat memory (IA-32's,
+;;;; whose addresses wrap at 32 bits as the host's do). A DEFINSN host's tiles read memory as its ISA does,
 ;;;; the goal's own spelling.
 ;;;;
 ;;;; :control goals are listed and refused with their reason: a tile's result is a value or a store
@@ -32,7 +33,7 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(*glue-goals* glue-cover glue-prove glue-table proved-glue-plan))
+  (export '(*glue-goals* glue-cover glue-prove glue-table proved-glue-plan proved-glue-form))
 
   (defparameter *glue-goals*
     (list
@@ -87,8 +88,10 @@
     "GOAL's expression on HOST (a table) whose word is W bits, its memory the table's"
     (let ((e (funcall (third goal) w)) (m (getf host :memory)))
       (cond ((null m) e)
-            ;; the context is in the host's wide space where it has one (x86: [base + disp32], 64-bit addresses)
-            ((getf m :space-read)
+            ;; the context is in the host's wide space where it has one and its words are wider than its flat
+            ;; memory's addresses (x86-64: [base + disp32], 64-bit addresses); else in its flat memory, whose
+            ;; addresses wrap as the host's own (IA-32: at 32 bits)
+            ((and (getf m :space-read) (> w (or (getf m :address-width) 32)))
              (host-memory-model (sublis '((mem-read . wmem-read) (mem-write . wmem-write)) e) host))
             (t (host-memory-model e host)))))
 
@@ -127,34 +130,86 @@
           (prove-store-same e b :fields fields :reg-width w :isa nil)
           (prove-same e b :fields fields :reg-width w :isa nil))))
 
-  (defun proved-glue-plan (name host w &key (width w) fields operands kinds body bindings)
-    "cover NAME for WIDTH-bit values in W-bit registers. With OPERANDS already placed, match one form
-     with those operand kinds and BODY. In both cases prove the plan against the goal before use."
+  (defun glue-goal-at (name w width &optional bindings fields)
+    "glue goal NAME for WIDTH-bit values in W-bit registers, as a goal (header): BINDINGS substituted in its
+     expression, FIELDS in place of its own"
     (let* ((base (or (assoc name *glue-goals*) (error "unknown glue goal ~S" name)))
            (expr (sublis bindings (funcall (third base) width)))
            (args (or fields (funcall (fourth base) width))))
-      ;; Word comparisons on a wider host ignore the high bits of both operands.
+      ;; Word comparisons on a wider host ignore the high bits of both operands; a store narrower than the
+      ;; word writes the low bits of its register.
       (when (and (< width w) (member name '(:eq :ltu)))
         (dolist (r '((:reg a) (:reg b)))
           (setq expr (subst `(wrap ,width ,r) r expr :test #'equal))))
-      (let* ((goal (list name (second base) (lambda (bits) (declare (ignore bits)) expr)
-                         (lambda (bits) (declare (ignore bits)) args)))
-             (plan
-               (if operands
-                   (let ((tile (find-if
-                                (lambda (tl)
-                                  (and (eq (getf tl :rkind) (second goal))
-                                       (equal kinds (getf tl :okinds))
-                                       (equal body (sublis (mapcar #'cons (getf tl :params) operands) (getf tl :body)))))
-                                (funcall (host-entry host :tiles)))))
-                     (unless tile (error "no glue form for ~S with ~S" body kinds))
-                     `(:op ,(getf tile :op) ,(second goal) ,kinds ,@(mapcar (lambda (x) (list :leaf x)) operands)))
-                   (multiple-value-bind (cost p why) (glue-cover goal w host)
-                     (declare (ignore cost))
-                     (or p (error "glue ~S: ~A" name why))))))
-        (let ((proof (glue-prove goal w host plan)))
-          (unless (eq (first proof) :proved) (error "glue ~S: ~S for ~S" name proof plan)))
-        plan)))
+      (when (and (< width w) (eq name :store))
+        (setq expr (subst `(wrap ,width (:reg v)) '(:reg v) expr :test #'equal)))
+      (list name (second base) (lambda (bits) (declare (ignore bits)) expr)
+            (lambda (bits) (declare (ignore bits)) args))))
+
+  (defun proved-glue-plan (name host w &key (width w) fields operands kinds body bindings)
+    "cover NAME for WIDTH-bit values in W-bit registers. With OPERANDS already placed, match one form
+     with those operand kinds and BODY. In both cases prove the plan against the goal before use."
+    (let* ((goal (glue-goal-at name w width bindings fields))
+           (plan
+             (if operands
+                 (let ((tile (find-if
+                              (lambda (tl)
+                                (and (eq (getf tl :rkind) (second goal))
+                                     (equal kinds (getf tl :okinds))
+                                     (equal body (sublis (mapcar #'cons (getf tl :params) operands) (getf tl :body)))))
+                              (funcall (host-entry host :tiles)))))
+                   (unless tile (error "no glue form for ~S with ~S" body kinds))
+                   `(:op ,(getf tile :op) ,(second goal) ,kinds ,@(mapcar (lambda (x) (list :leaf x)) operands)))
+                 (multiple-value-bind (cost p why) (glue-cover goal w host)
+                   (declare (ignore cost))
+                   (or p (error "glue ~S: ~A" name why))))))
+      (let ((proof (glue-prove goal w host plan)))
+        (unless (eq (first proof) :proved) (error "glue ~S: ~S for ~S" name proof plan)))
+      plan))
+
+  (defun glue-tile-match (pattern e params binds)
+    "BINDS extended so that PATTERN, a tile's body whose PARAMS are its variables, is E; :fail where it is not"
+    (cond ((eq binds :fail) :fail)
+          ((and (symbolp pattern) (member pattern params))
+           (let ((b (assoc pattern binds)))
+             (cond ((null b) (acons pattern e binds))
+                   ((equal (cdr b) e) binds)
+                   (t :fail))))
+          ((atom pattern) (if (equal pattern e) binds :fail))
+          ((or (atom e) (/= (length pattern) (length e))) :fail)
+          (t (let ((b binds))
+               (loop for p in pattern for x in e do (setq b (glue-tile-match p x params b)))
+               b))))
+
+  (defun glue-placed-plan (goal w host)
+    "the plan of one tile of HOST whose body is GOAL's expression with each of its operands one of the goal's
+     own (a register, an immediate, an address the emitter places in the form's memory operand): the
+     first such tile, in the table's order; nil when none"
+    (let ((e (glue-goal-expr goal w host)))
+      (dolist (tl (funcall (host-entry host :tiles)) nil)
+        (when (eq (getf tl :rkind) (second goal))
+          (let ((b (glue-tile-match (getf tl :body) e (getf tl :params) nil)))
+            ;; an operand the emitter places is a register, an immediate or an address: never an access itself
+            (unless (or (eq b :fail) (/= (length b) (length (getf tl :params)))
+                        (some (lambda (x) (mentions-p (cdr x) '(le-mem le-store x86-smem x86-sstore wmem-read wmem-write
+                                                                mem-read mem-write)))
+                              b))
+              (return `(:op ,(getf tl :op) ,(second goal) ,(getf tl :okinds)
+                            ,@(mapcar (lambda (p) (list :leaf (cdr (assoc p b)))) (getf tl :params))))))))))
+
+  (defun proved-glue-form (name host w &key (width w))
+    "the one form that does glue goal NAME for WIDTH-bit values on HOST (its words W bits): the plan of its cover
+     when that is one form over the goal's own operands, else the one tile whose body is the goal with operands
+     the emitter places (GLUE-PLACED-PLAN); proved against the goal (GLUE-PROVE) -> the plan"
+    (let* ((goal (glue-goal-at name w width))
+           (cover (multiple-value-bind (c p) (glue-cover goal w host) (declare (ignore c)) p))
+           (plan (if (and (consp cover) (eq (car cover) :op) (every (lambda (c) (eq (car c) :leaf)) (cddddr cover)))
+                     cover
+                     (glue-placed-plan goal w host))))
+      (unless plan (error "glue ~S at ~D bits: no form of the host is the goal" name width))
+      (let ((proof (glue-prove goal w host plan)))
+        (unless (eq (first proof) :proved) (error "glue ~S: ~S for ~S" name proof plan)))
+      plan))
 
   (defun glue-table (title host w)
     "print HOST's glue table (a table, its words W bits): each goal's plan and proof, or why it has none"

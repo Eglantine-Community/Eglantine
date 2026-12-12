@@ -27,6 +27,15 @@ x86-64: 12 of 19 goals covered, 12 proved
   emitx86 add-imm: add.r/m64.imm32, the plan's add.r/m64.imm32: same; 48 81 C1 78 56 34 12
   emitx86 v128-load: movdqu.xmm.xmm/m128, the plan more than one form
   emitx86 v128-store: movdqu.xmm/m128.xmm, no plan
+  x86-64 rec-glue load 64: mov.r64.r/m64
+  x86-64 rec-glue load 32: mov.r32.r/m32
+  x86-64 rec-glue load 16: movzx.r32.r/m16
+  x86-64 rec-glue load 8: movzx.r32.r/m8
+  x86-64 rec-glue store 64: mov.r/m64.r64
+  x86-64 rec-glue store 32: mov.r/m32.r32
+  x86-64 rec-glue store 16: mov.r/m16.r16
+  x86-64 rec-glue store 8: mov.r/m8.r8
+  x86-64 rec-glue move 64: mov.r/m64.r64
 A64: the glue on 64-bit words
   load cost 2005 proved (:OP (:SMEM :LOAD 64) :I64 (:I64 :SPACE) (:OP "add-addsub-shift-64" :I64 (:I64 :I64) (:LEAF (:REG BASE)) (:LEAF D)) (:LEAF :WIDE))
   load32 cost 2005 proved (:OP (:SMEM :LOAD 32) :I64 (:I64 :SPACE) (:OP "add-addsub-shift-64" :I64 (:I64 :I64) (:LEAF (:REG BASE)) (:LEAF D)) (:LEAF :WIDE))

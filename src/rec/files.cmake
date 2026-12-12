@@ -16,9 +16,6 @@ if(NOT XSPE_MACHINE_INTERP)
     set(xspe_rec_pairs ${XSPE_MACHINE_REC_PAIRS})
 endif()
 if(xspe_rec_pairs)
-    if(XSPE_CPU_HOST_REC_FAMILY_${XSPE_HOST} STREQUAL "a64")
-        list(APPEND XSPE_LISP ${PROJECT_SOURCE_DIR}/src/isel/glue.lisp)
-    endif()
     list(APPEND XSPE_LISP
         ${CMAKE_CURRENT_LIST_DIR}/package.lisp
         ${CMAKE_CURRENT_LIST_DIR}/regmap.lisp)

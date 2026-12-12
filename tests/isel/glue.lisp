@@ -53,8 +53,17 @@
                    (format t "  emitx86 ~(~A~): ~(~A~), the plan a leaf (the host's leaf rule)~%" (car e) (cdr e)))
                   (t (format t "  emitx86 ~(~A~): ~(~A~), the plan more than one form~%" (car e) (cdr e))))))))))
 
+(defun glue-rec-forms (title host w)
+  "the form of each goal src/rec/emitx86.lisp takes from the table (REC-GLUE), proved (PROVED-GLUE-FORM)"
+  (let ((*print-pretty* nil))
+    (dolist (g '((:load 64) (:load 32) (:load 16) (:load 8) (:store 64) (:store 32) (:store 16) (:store 8) (:move 64)))
+      (let* ((width (min (second g) w))
+             (op (second (proved-glue-form (first g) host w :width width))))
+        (format t "  ~A rec-glue ~(~A~) ~D: ~(~A~)~%" title (first g) width (if (consp op) (second op) op))))))
+
 (glue-table "x86-64" (isel-host :x86) 64)
 (glue-x86-check)
+(glue-rec-forms "x86-64" (isel-host :x86) 64)
 (glue-table "A64" (isel-host :a64) 64)
 (glue-table "RV64" (insn-host 'isa.rv64::rv64) 64)
 (glue-table "PPC64" (isel-host :ppc) 64)

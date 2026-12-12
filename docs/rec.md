@@ -384,6 +384,17 @@ instruction is one the host predicts: going through `ppu-step`'s decoding
 switch (an indirect jump) made BLES02219 1.5 times slower (118 against 178 M
 instructions/s).
 
+The block's own state traffic on x86-64 and IA-32 is not named in the emitter: a word, or a field of
+8, 16 or 32 bits zero-extended, loaded from or stored to a base register plus a displacement (the
+state, the chain record, the stack), and a register copied to another, are each the form of the glue
+goal's proved plan on the host's table (`rec-glue` in `emitx86.lisp`, `isel:proved-glue-form` in
+`src/isel/glue.lisp`). That is the cover's plan when it is one form over the goal's own operands
+(x86-64's `[base + disp32]` tiles), else the one tile whose body is the goal with its operands placed
+by the emitter (IA-32's table reaches `[base + d]` only as an address in the form's memory operand; a
+copy is a leaf of every cover). The build proves each against its goal once, when it expands the
+emitter. The immediates, pushes, jumps and calls are still named: their goals have no tile (a
+constant is a leaf of the cover, control flow no value).
+
 Struct offsets and the addresses of the step entries are host facts only the lowered C
 knows: `(slot-offset ppu gpr)` and `(entry-address rec-step/add)`
 (`src/core/native.lisp`) lower to `offsetof()` and to the entry's address; a

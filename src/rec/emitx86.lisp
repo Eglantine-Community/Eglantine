@@ -65,6 +65,32 @@
       (list (i386-sym "I386-FORM-INDEX") (intern (symbol-name name) :isa.i386))
       `(x86-form-index ,name)))
 
+;; The glue's forms: the host's form for a goal of the recompiler's glue (src/isel/glue.lisp: a state word
+;; loaded or stored at a base register + d, a register copied) is the one the host's isel table covers the
+;; goal with, proved equal to the goal when the build expands the emitter, not a form named here. A goal no
+;; cover writes as one form over its own operands (the copy, a leaf; IA-32's [base + d], which its table
+;; reaches only as an address the form's memory operand places) is the one tile whose body is the goal
+;; (ISEL:PROVED-GLUE-FORM).
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *rec-glue-forms* (make-hash-table :test 'equal)
+    "(goal width) -> the host's form name for it, once per build")
+
+  (defun rec-glue-form-name (goal width)
+    "the name of the host's form for glue GOAL on WIDTH-bit values (the host's word at most; nil: the word)"
+    (let ((key (list goal width)))
+      (or (gethash key *rec-glue-forms*)
+          (let* ((w (if (rec-i386-p) 32 64))
+                 (plan (isel:proved-glue-form goal (isel::isel-host (if (rec-i386-p) :i386 :x86)) w
+                                              :width (if width (min width w) w)))
+                 (op (second plan)))
+            (setf (gethash key *rec-glue-forms*) (if (consp op) (second op) op)))))))
+
+(defmacro rec-glue (goal &optional width)
+  "the index of the host's form for glue GOAL (src/isel/glue.lisp) on WIDTH-bit values, the host's word at
+   most (nil: the word): the form of its proved plan (REC-GLUE-FORM-NAME). Its operands are the goal's, in the
+   form's own places (rec-x86, rec-x86-ctx, rec-x86-at)"
+  `(rec-form-exact ,(rec-glue-form-name goal width)))
+
 (defmacro rec-host-case (&key x86-64 i386)
   "the forms of the host's case"
   `(progn ,@(if (rec-i386-p) i386 x86-64)))
@@ -162,7 +188,7 @@
 (defun rec-mov (dst src)
   (declare (type u8 dst src))
   (unless (= dst src)
-    (rec-x86 (rec-form mov.r/m64.r64) src dst 0 0)))
+    (rec-x86 (rec-glue :move) src dst 0 0)))
 
 (defun rec-x86-ctx-imm (form disp imm)
   "form FORM with the memory operand [context + DISP] and the immediate IMM"
@@ -173,12 +199,12 @@
 ;; a guest GPR narrower than 64 bits is held zero-extended: MOV r32, r/m32 clears the high half
 (defun rec-load-gpr (r g)
   (declare (type u8 r) (type u16 g))
-  (rec-x86-ctx (if (= *rec-gpr-bytes* 8) (rec-form mov.r64.r/m64) (rec-form mov.r32.r/m32))
+  (rec-x86-ctx (if (= *rec-gpr-bytes* 8) (rec-glue :load 64) (rec-glue :load 32))
                r (rec-gpr-off g)))
 
 (defun rec-store-gpr (g r)
   (declare (type u8 r) (type u16 g))
-  (rec-x86-ctx (if (= *rec-gpr-bytes* 8) (rec-form mov.r/m64.r64) (rec-form mov.r/m32.r32))
+  (rec-x86-ctx (if (= *rec-gpr-bytes* 8) (rec-glue :store 64) (rec-glue :store 32))
                r (rec-gpr-off g)))
 
 ;; a guest register wider than the host's held as 32-bit words (the SPU on
@@ -188,13 +214,13 @@
   "a temporary loaded with word W of the translated guest's GPR file"
   (declare (type u32 w))
   (let ((r (rec-temp)))
-    (rec-x86-ctx (rec-form mov.r32.r/m32) r (+ *rec-gpr-base* (* 4 w)))
+    (rec-x86-ctx (rec-glue :load 32) r (+ *rec-gpr-base* (* 4 w)))
     r))
 
 (defun rec-word-out (w r)
   "word W of the translated guest's GPR file = register R"
   (declare (type u32 w) (type u8 r))
-  (rec-x86-ctx (rec-form mov.r/m32.r32) r (+ *rec-gpr-base* (* 4 w)))
+  (rec-x86-ctx (rec-glue :store 32) r (+ *rec-gpr-base* (* 4 w)))
   nil)
 
 (defun rec-state-in (off width)
@@ -203,10 +229,10 @@
    or fewer a word"
   (declare (type u32 off) (type u8 width))
   (let ((r (rec-temp)))
-    (rec-x86-ctx (cond ((> width 32) (rec-form mov.r64.r/m64))
-                       ((> width 16) (rec-form mov.r32.r/m32))
-                       ((> width 8) (rec-form movzx.r32.r/m16))
-                       (t (rec-form movzx.r32.r/m8)))
+    (rec-x86-ctx (cond ((> width 32) (rec-glue :load 64))
+                       ((> width 16) (rec-glue :load 32))
+                       ((> width 8) (rec-glue :load 16))
+                       (t (rec-glue :load 8)))
                  r off)
     r))
 
@@ -218,17 +244,17 @@
   (declare (type u32 off) (type u8 width r))
   (let ((store (cond ((> width 32) 64) ((> width 16) 32) ((> width 8) 16) (t 8))))
     (declare (type u8 store))
-    (cond ((= store 64) (rec-x86-ctx (rec-form mov.r/m64.r64) r off))
-          ((= store 32) (rec-x86-ctx (rec-form mov.r/m32.r32) r off))
-          ((= store 16) (rec-x86-ctx (rec-form mov.r/m16.r16) r off))
+    (cond ((= store 64) (rec-x86-ctx (rec-glue :store 64) r off))
+          ((= store 32) (rec-x86-ctx (rec-glue :store 32) r off))
+          ((= store 16) (rec-x86-ctx (rec-glue :store 16) r off))
           (t (rec-host-case
-               :x86-64 ((rec-x86-ctx (rec-form mov.r/m8.r8) r off))
+               :x86-64 ((rec-x86-ctx (rec-glue :store 8) r off))
                ;; IA-32: ESI, EDI and EBP have no byte form, so R goes through AL: EAX and R swapped
                ;; around the store (XCHG keeps the flags), both as they were after it
                :i386 ((if (rec-byte-reg-p r)
-                          (rec-x86-ctx (rec-form mov.r/m8.r8) r off)
+                          (rec-x86-ctx (rec-glue :store 8) r off)
                           (progn (rec-x86 (rec-form xchg.r/m64.r64) 0 r 0 0)
-                                 (rec-x86-ctx (rec-form mov.r/m8.r8) 0 off)
+                                 (rec-x86-ctx (rec-glue :store 8) 0 off)
                                  (rec-x86 (rec-form xchg.r/m64.r64) 0 r 0 0)))))))
     (when (< width store)
       (rec-x86-ctx-imm (cond ((= store 32) (rec-form and.r/m32.imm32))
@@ -244,7 +270,7 @@
   (if (and (= *rec-aot* 1) (or (< v #x80000000) (>= v #xFFFFFFFF80000000)))
       (rec-x86-ctx-imm (rec-form mov.r/m64.imm32) off v)
       (progn (rec-x86 (rec-form mov.r64.imm64) 0 0 0 v)
-             (rec-x86-ctx (rec-form mov.r/m64.r64) 0 off))))
+             (rec-x86-ctx (rec-glue :store 64) 0 off))))
 
 (defun rec-store-pc (off v)
   "the guest's pc or npc at [context + OFF] = V, at its width"
@@ -453,7 +479,7 @@
 (defun rec-emit-epilogue ()
   ;; a linked block returns the instructions of the blocks the chain ran before it too
   (when (= *rec-chain* 1)
-    (rec-x86-at (rec-form mov.r64.r/m64) 1 4 (rec-chain-arg) 0)             ; rcx: the chain record
+    (rec-x86-at (rec-glue :load 64) 1 4 (rec-chain-arg) 0)             ; rcx: the chain record
     (rec-x86-at (rec-form add.r32.r/m32) 0 1 0 0))                          ; eax += its total
   (rec-emit-pops)
   (rec-x86 (rec-form ret) 0 0 0 0))
@@ -491,7 +517,7 @@
    rel32 ends. The cell's key (u64 at 8) is its block's guest address, compared with the guest's pc; a guest
    whose blocks are keyed by more than their address (a mode) redefines it to compare the key it gives
    rec-link-after with the one its state makes (x86-64)"
-  (rec-x86-at (rec-form mov.r64.r/m64) 8 2 8 0)                                ; r8: the cell's key
+  (rec-x86-at (rec-glue :load 64) 8 2 8 0)                                ; r8: the cell's key
   (rec-x86-ctx (if (= *rec-pc-bytes* 8) (rec-form cmp.r64.r/m64) (rec-form cmp.r32.r/m32)) 8 (rec-pc-off))
   (rec-x86 (rec-form jne.rel32) 0 0 0 0)
   *rec-pos*)
@@ -504,7 +530,7 @@
   (declare (type u32 n cost))
   (rec-host-case
     :x86-64 (
-      (rec-x86-at (rec-form mov.r64.r/m64) 1 4 0 0)                             ; rcx: the chain record
+      (rec-x86-at (rec-glue :load 64) 1 4 0 0)                             ; rcx: the chain record
       (rec-x86-at (rec-form add.r/m32.imm32) 0 1 0 n)                           ; total += n
       (rec-x86-at (rec-form sub.r/m32.imm32) 0 1 4 cost)                        ; left -= its cost
       (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 *rec-native-before*)        ; its native ones
@@ -517,26 +543,26 @@
         (setq *rec-guard-jump* *rec-pos*))
       (setq *rec-guard-own* (rec-emit-link-guard))                             ; the guest's own test
       (when (= *rec-cell-per-inst* 1)
-        (rec-x86-at (rec-form mov.r32.r/m32) 0 1 40 0)                          ; eax: the instance
+        (rec-x86-at (rec-glue :load 32) 0 1 40 0)                          ; eax: the instance
         (rec-x86 (rec-form shl.r/m64.imm8) 0 0 0 5)                             ; its cell, 32 bytes each
         (rec-x86 (rec-form add.r64.r/m64) 2 0 0 0))
-      (rec-x86-at (rec-form mov.r64.r/m64) 0 2 0 0)                             ; rax: its entry
+      (rec-x86-at (rec-glue :load 64) 0 2 0 0)                             ; rax: its entry
       (rec-x86 (rec-form test.r/m64.r64) 0 0 0 0)
       (rec-x86 (rec-form je.rel32) 0 0 0 0)
       (let ((guard (if (>= *rec-chain-guard* 0) *rec-guard-jump* 0)) (none *rec-pos*)
             (stale0 0) (stale1 0) (short 0) (other 0))
         (when (= *rec-cell-per-inst* 1)
-          (rec-x86-at (rec-form mov.r64.r/m64) 8 2 24 0)                        ; r8: the epoch it was filled in
-          (rec-x86-at (rec-form mov.r64.r/m64) 6 1 48 0)                        ; rsi: this instance's page stamps
-          (rec-x86-at (rec-form movzx.r32.r/m8) 7 2 20 0)                       ; edi: target block's first page
+          (rec-x86-at (rec-glue :load 64) 8 2 24 0)                        ; r8: the epoch it was filled in
+          (rec-x86-at (rec-glue :load 64) 6 1 48 0)                        ; rsi: this instance's page stamps
+          (rec-x86-at (rec-glue :load 8) 7 2 20 0)                       ; edi: target block's first page
           (rec-emit-m (rec-form cmp.r64.r/m64) 8 6 7 8 0 0 0)                   ; filled epoch < stamps[p0]?
           (rec-x86 (rec-form jb.rel32) 0 0 0 0)
           (setq stale0 *rec-pos*)
-          (rec-x86-at (rec-form movzx.r32.r/m8) 7 2 21 0)                       ; edi: target block's last page
+          (rec-x86-at (rec-glue :load 8) 7 2 21 0)                       ; edi: target block's last page
           (rec-emit-m (rec-form cmp.r64.r/m64) 8 6 7 8 0 0 0)                   ; filled epoch < stamps[p1]?
           (rec-x86 (rec-form jb.rel32) 0 0 0 0)
           (setq stale1 *rec-pos*))
-        (rec-x86-at (rec-form mov.r32.r/m32) 8 2 16 0)                         ; r8d: its length
+        (rec-x86-at (rec-glue :load 32) 8 2 16 0)                         ; r8d: its length
         (rec-x86-at (rec-form cmp.r/m32.r32) 8 1 4 0)                          ; left < length?
         (rec-x86 (rec-form jb.rel32) 0 0 0 0)
         (setq short *rec-pos*)
@@ -544,7 +570,7 @@
         ;; the next block's entry takes the state and memory where a call would pass them
         (rec-mov 7 (rec-reg :context))
         (rec-mov 6 (rec-reg :membase))
-        (rec-x86-at (rec-form mov.r64.r/m64) 2 4 0 0)                         ; rdx: the chain record
+        (rec-x86-at (rec-glue :load 64) 2 4 0 0)                         ; rdx: the chain record
         (rec-emit-pops)
         (rec-x86 (rec-form jmp.r/m64) 0 0 0 0)
         (rec-patch-rel32 none)
@@ -554,7 +580,7 @@
         (unless (= stale1 0) (rec-patch-rel32 stale1))
         (rec-patch-rel32 short)
         (rec-patch-rel32 other)
-        (rec-x86-at (rec-form mov.r/m64.r64) 2 1 8 0)                          ; the cell, for the run loop
+        (rec-x86-at (rec-glue :store 64) 2 1 8 0)                          ; the cell, for the run loop
         (rec-x86 (rec-form mov.r32.imm32) 0 0 0 0)                              ; n is in the total
         (rec-emit-jmp *rec-exit*)))
     ;; IA-32: the same with ECX the chain record and EDX the cell, EAX the value compared; a 64-bit
@@ -562,7 +588,7 @@
     ;; caller's three arguments where its own call left them: the pops, then JMP. No local table
     ;; links here (*rec-cell-per-inst*: the SPU's map, spui386.lisp, :chain nil)
     :i386 (
-      (rec-x86-at (rec-form mov.r32.r/m32) 1 4 (rec-chain-arg) 0)               ; ecx: the chain record
+      (rec-x86-at (rec-glue :load 32) 1 4 (rec-chain-arg) 0)               ; ecx: the chain record
       (rec-x86-at (rec-form add.r/m32.imm32) 0 1 0 n)                           ; total += n
       (rec-x86-at (rec-form sub.r/m32.imm32) 0 1 4 cost)                        ; left -= its cost
       (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 *rec-native-before*)        ; its native ones
@@ -582,25 +608,25 @@
             (progn (setq *rec-pos* at)
                    (rec-x86 (rec-form jmp.rel32) 0 0 0 0)
                    (setq *rec-guard-own* *rec-pos*))))
-      (rec-x86-at (rec-form mov.r32.r/m32) 0 2 0 0)                             ; eax: its entry
+      (rec-x86-at (rec-glue :load 32) 0 2 0 0)                             ; eax: its entry
       (rec-x86 (rec-form test.r/m64.r64) 0 0 0 0)
       (rec-x86 (rec-form je.rel32) 0 0 0 0)
       (let ((guard (if (>= *rec-chain-guard* 0) *rec-guard-jump* 0)) (none *rec-pos*)
             (short 0) (other 0) (other-hi 0))
-        (rec-x86-at (rec-form mov.r32.r/m32) 0 2 16 0)                          ; eax: its length
+        (rec-x86-at (rec-glue :load 32) 0 2 16 0)                          ; eax: its length
         (rec-x86-at (rec-form cmp.r/m32.r32) 0 1 4 0)                           ; left < length?
         (rec-x86 (rec-form jb.rel32) 0 0 0 0)
         (setq short *rec-pos*)
-        (rec-x86-at (rec-form mov.r32.r/m32) 0 2 8 0)                           ; eax: its guest pc
+        (rec-x86-at (rec-glue :load 32) 0 2 8 0)                           ; eax: its guest pc
         (rec-x86-ctx (rec-form cmp.r32.r/m32) 0 (rec-pc-off))
         (rec-x86 (rec-form jne.rel32) 0 0 0 0)
         (setq other *rec-pos*)
         (when (= *rec-pc-bytes* 8)
-          (rec-x86-at (rec-form mov.r32.r/m32) 0 2 12 0)                        ; its high word
+          (rec-x86-at (rec-glue :load 32) 0 2 12 0)                        ; its high word
           (rec-x86-ctx (rec-form cmp.r32.r/m32) 0 (+ (rec-pc-off) 4))
           (rec-x86 (rec-form jne.rel32) 0 0 0 0)
           (setq other-hi *rec-pos*))
-        (rec-x86-at (rec-form mov.r32.r/m32) 0 2 0 0)                           ; eax: its entry
+        (rec-x86-at (rec-glue :load 32) 0 2 0 0)                           ; eax: its entry
         (rec-emit-pops)
         (rec-x86 (rec-form jmp.r/m64) 0 0 0 0)                                  ; jmp eax
         (rec-patch-rel32 none)
@@ -609,7 +635,7 @@
         (rec-patch-rel32 other)
         (unless (= other-hi 0) (rec-patch-rel32 other-hi))
         (unless (= *rec-guard-own* 0) (rec-patch-rel32 *rec-guard-own*))
-        (rec-x86-at (rec-form mov.r/m32.r32) 2 1 8 0)                           ; the cell, for the run loop
+        (rec-x86-at (rec-glue :store 32) 2 1 8 0)                           ; the cell, for the run loop
         (rec-x86 (rec-form mov.r32.imm32) 0 0 0 0)                              ; n is in the total
         (rec-emit-jmp *rec-exit*))))
   nil)
@@ -629,14 +655,14 @@
     (when (= *rec-chain* 1)
       (rec-host-case
         :x86-64 ((rec-x86 (rec-form sub.r/m64.imm8) 0 4 0 16)
-                 (rec-x86-at (rec-form mov.r/m64.r64) 2 4 0 0))
+                 (rec-x86-at (rec-glue :store 64) 2 4 0 0))
         ;; IA-32: it stays the third argument (rec-chain-arg)
         :i386 (nil)))
     (rec-host-case
       :x86-64 ((rec-mov (rec-reg :context) 7)                    ; rdi: the state
                (rec-mov (rec-reg :membase) 6))                   ; rsi: guest memory
       ;; cdecl: the state is the first argument, above the return address
-      :i386 ((rec-emit-m (rec-form mov.r32.r/m32) (rec-reg :context) 4 8 1 (+ pad (* 4 *rec-npush*) 4) 0 0)))
+      :i386 ((rec-emit-m (rec-glue :load 32) (rec-reg :context) 4 8 1 (+ pad (* 4 *rec-npush*) 4) 0 0)))
     (rec-load-hot)
     (rec-emit-entry-facts)
     ;; a block of a function's frame is entered here from the function's other blocks, which may have written
@@ -667,10 +693,10 @@
     ((and (= *rec-npc-set* 0) (rec-aot-frame-pc-p pc)) nil)
     ((= *rec-npc-set* 1)
       (if (= *rec-pc-bytes* 8)
-          (progn (rec-x86-ctx (rec-form mov.r64.r/m64) 0 (rec-npc-off))
-                 (rec-x86-ctx (rec-form mov.r/m64.r64) 0 (rec-pc-off)))
-          (progn (rec-x86-ctx (rec-form mov.r32.r/m32) 0 (rec-npc-off))
-                 (rec-x86-ctx (rec-form mov.r/m32.r32) 0 (rec-pc-off)))))
+          (progn (rec-x86-ctx (rec-glue :load 64) 0 (rec-npc-off))
+                 (rec-x86-ctx (rec-glue :store 64) 0 (rec-pc-off)))
+          (progn (rec-x86-ctx (rec-glue :load 32) 0 (rec-npc-off))
+                 (rec-x86-ctx (rec-glue :store 32) 0 (rec-pc-off)))))
     (t (rec-store-pc (rec-pc-off) pc)
        (rec-store-pc (rec-npc-off) pc)
        (rec-npc-sync pc)))
@@ -750,7 +776,7 @@
         (when (oddp nargs) (rec-x86 (rec-form add.r/m64.imm8) 0 4 0 8)))
       (dotimes (k nargs)
         (rec-x86 (rec-form pop.r64) 0 (rec-sysv-arg-reg k) 0 0))
-      (rec-x86-at (rec-form mov.r64.r/m64) 7 4 0 0)
+      (rec-x86-at (rec-glue :load 64) 7 4 0 0)
       (rec-emit-entry-call addr 1)
       (rec-x86 (rec-form pop.r64) 0 (rec-reg :context) 0 0)
       (rec-x86 (rec-form pop.r64) 0 (rec-reg :membase) 0 0))
@@ -768,12 +794,12 @@
     (let ((cont *rec-pos*))
       (declare (type u32 cont))
       (if (= *rec-pc-bytes* 8)
-          (progn (rec-x86-ctx (rec-form mov.r64.r/m64) 0 (rec-npc-off))
-                 (rec-x86-ctx (rec-form mov.r/m64.r64) 0 (rec-pc-off)))
-          (progn (rec-x86-ctx (rec-form mov.r32.r/m32) 0 (rec-npc-off))
-                 (rec-x86-ctx (rec-form mov.r/m32.r32) 0 (rec-pc-off))))
+          (progn (rec-x86-ctx (rec-glue :load 64) 0 (rec-npc-off))
+                 (rec-x86-ctx (rec-glue :store 64) 0 (rec-pc-off)))
+          (progn (rec-x86-ctx (rec-glue :load 32) 0 (rec-npc-off))
+                 (rec-x86-ctx (rec-glue :store 32) 0 (rec-pc-off))))
       (when (= *rec-chain* 1)
-        (rec-x86-at (rec-form mov.r64.r/m64) 1 4 (rec-chain-arg) 0)
+        (rec-x86-at (rec-glue :load 64) 1 4 (rec-chain-arg) 0)
         (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 (+ *rec-native-before* 1)))
       (rec-x86 (rec-form mov.r32.imm32) 0 0 0 (+ *rec-insn-index* 1))
       (rec-emit-jmp *rec-exit*)
@@ -840,8 +866,8 @@
              (when (= *rec-step-pos* 1)
                ;; edx: the run's instructions before this one (the chain record's total past the two pushes)
                (if (= *rec-chain* 1)
-                   (progn (rec-x86-at (rec-form mov.r64.r/m64) 2 4 (+ (rec-chain-arg) 16) 0)
-                          (rec-x86-at (rec-form mov.r32.r/m32) 2 2 0 0)
+                   (progn (rec-x86-at (rec-glue :load 64) 2 4 (+ (rec-chain-arg) 16) 0)
+                          (rec-x86-at (rec-glue :load 32) 2 2 0 0)
                           (rec-x86 (rec-form add.r/m32.imm32) 0 2 0 i))
                    (rec-x86 (rec-form mov.r32.imm32) 0 2 0 i)))
              (rec-insn-arg insn)                                             ; rsi: the instruction word
@@ -857,8 +883,8 @@
              (declare (type u32 wb pad))
              (when (= *rec-step-pos* 1)
                (if (= *rec-chain* 1)
-                   (progn (rec-x86-at (rec-form mov.r32.r/m32) 0 4 (rec-chain-arg) 0)
-                          (rec-x86-at (rec-form mov.r32.r/m32) 0 0 0 0)
+                   (progn (rec-x86-at (rec-glue :load 32) 0 4 (rec-chain-arg) 0)
+                          (rec-x86-at (rec-glue :load 32) 0 0 0 0)
                           (rec-x86 (rec-form add.r/m32.imm32) 0 0 0 i))
                    (rec-x86 (rec-form mov.r32.imm32) 0 0 0 i))
                (when (> pad 0) (rec-x86 (rec-form sub.r/m32.imm8) 0 4 0 pad))
@@ -876,7 +902,7 @@
   (let ((patch (- *rec-pos* 1)))
     (when (= *rec-chain* 1)
       ;; the native instructions before this one, in the chain record (on IA-32 the block's third argument)
-      (rec-x86-at (rec-form mov.r64.r/m64) 1 4 (rec-chain-arg) 0)
+      (rec-x86-at (rec-glue :load 64) 1 4 (rec-chain-arg) 0)
       (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 *rec-native-before*))
     (rec-x86 (rec-form mov.r32.imm32) 0 0 0 (+ i 1))
     (rec-emit-jmp *rec-exit*)

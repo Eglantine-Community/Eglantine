@@ -459,7 +459,7 @@
   (declare (type u32 slot) (type u8 kind r))
   (if (= kind 1)
       (rec-vstate-out (rec-spill-off slot) r)
-      (rec-x86-ctx (rec-form mov.r/m64.r64) r (rec-spill-off slot)))
+      (rec-x86-ctx (rec-glue :store 64) r (rec-spill-off slot)))
   nil)
 
 (defun rec-spill-in (slot kind)
@@ -469,7 +469,7 @@
       (rec-vstate-in (rec-spill-off slot))
       (let ((r (rec-temp)))
         (declare (type u8 r))
-        (rec-x86-ctx (rec-form mov.r64.r/m64) r (rec-spill-off slot))
+        (rec-x86-ctx (rec-glue :load 64) r (rec-spill-off slot))
         r)))
 
 (defun rec-x86-spill (form reg slot vvvv)
