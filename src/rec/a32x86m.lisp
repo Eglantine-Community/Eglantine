@@ -14,17 +14,15 @@
 
 (in-package :rec)
 
-(define-regmap :a32
-    ((:membase r9)
-     (:context r10)
-     (:gpr-alias r11 r12 r13 r14 r15)
-     (:vec-scratch xmm0)
-     (:vec-alias xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15)
-     (:scratch rax rcx rdx rsi rdi r8 rbx rbp)
-     (:gpr-bits 32)
-     (:pc-bits 32)
-     ;; Thumb blocks start at halfwords
-     (:slot-shift 1)))
+(define-derived-regmap :a32
+  ;; pinned: one XMM temporary and the other fifteen as vector aliases, as the Vita's recompiler was brought up
+  ;; (the rule gives a guest of 32-bit GPRs all sixteen as scratch and no vector alias); kept so its code stays
+  ;; the same until its plans are measured with the derived roles
+  :pins ((:vec-scratch (xmm0) "the AArch32 bring-up's one vector temporary; its code unchanged")
+         (:vec-alias (xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15)
+          "the AArch32 bring-up's vector aliases; its code unchanged"))
+  ;; Thumb blocks start at halfwords
+  :keys ((:gpr-bits 32) (:pc-bits 32) (:slot-shift 1)))
 
 ;; The state a translation knows besides the fields and the pc: the
 ;; instruction set (*rec-thumb*) and ITSTATE (the IT block), from the block's

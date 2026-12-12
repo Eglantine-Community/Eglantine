@@ -14,17 +14,7 @@
     (unless (eq cpu :m68000)
       (error "the m68k recompiler on x86-64 holds the m68000's registers: the build's CPU is ~S ~
               (the build model's :cpu, XSPE_MACHINE_CPU; cmake/recpairs.cmake's XSPE_REC_PAIR_MODELS_m68kx86)" cpu))
-    `(define-regmap :m68k
-         ((:membase r9)
-          (:context r10)
-          (:gpr-alias r11 r12 r13 r14 r15)
-          (:vec-scratch xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15)
-          (:vec-alias)
-          (:scratch rax rcx rdx rsi rdi r8 rbx rbp)
-          (:gpr-bits 32)
-          (:pc-bits 32)
-          (:slot-shift 1)
-          (:gprs 8))
-       :state isa.m68k::m68k)))
+    `(define-derived-regmap :m68k :state isa.m68k::m68k
+       :keys ((:gpr-bits 32) (:pc-bits 32) (:slot-shift 1) (:gprs 8)))))
 
 (define-m68k-x86-regmap)

@@ -276,8 +276,8 @@ interpreter does.
 
 ## Host registers
 
-The PPU's map is the table in `ppcx86m.lisp` (`define-regmap`), so changing a
-role is a one-line change; build-time checks keep the roles apart and keep `rsp` out.
+The PPU's map is derived in `ppcx86m.lisp` (`define-derived-regmap`, "Derived" below); a pair
+changes a role with a pin; build-time checks keep the roles apart and keep `rsp` out.
 
 | Register | Role |
 |---|---|
@@ -316,7 +316,9 @@ context, the rest up to the top the GPR aliases (8 at most; none for a guest who
 form names, and a guest whose GPRs are 128-bit vectors gets the registers only the widest encoding names as
 aliases. On x86-64 this is the table above. A pair may pin a role, giving its registers and the reason; the test
 `rec_regmapderive` prints each CPU host's derived map (RV64's from its ABI alone: no hand map, no layer yet) and
-every x86-64 pair's against the table it wrote by hand.
+every x86-64 pair's against the table it wrote by hand. Every x86-64 pair derives its map except the VU1's
+(`ps2x86m.lisp`, still a table); the A32 pair pins its vector scratch and aliases (one temporary, fifteen aliases)
+from its bring-up.
 
 **Assumption, to confirm:** the request named `%r10` both as the runtime
 pointer and as the first of the hot aliases (`%r10, %r11, ..., %r15`). Here

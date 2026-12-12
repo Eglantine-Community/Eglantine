@@ -31,17 +31,7 @@
               (the build model's :cpu, XSPE_MACHINE_CPU; cmake/recpairs.cmake's XSPE_REC_PAIR_MODELS_mipsx86)" cpu))
     ;; the guest's stack pointer's host address, where the machine's stack is direct: the host's frame pointer
     ;; (regmap.lisp, REGMAP-STACK-HOST), no longer a scratch register then
-    (let ((sh (and (regmap-stack-host :x86-64) (intern (string-upcase (regmap-stack-host :x86-64)) :rec))))
-      `(define-regmap :mips
-           ((:membase r9)
-            (:context r10)
-            ,@(when sh `((:stack-host ,sh)))
-            (:gpr-alias r11 r12 r13 r14 r15)
-            (:vec-scratch xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15)
-            (:vec-alias)
-            (:scratch rax rcx rdx rsi rdi r8 ,@(remove sh '(rbx rbp) :test #'string-equal))
-            (:gpr-bits ,(isa.mips::mips-model-prop :xlen cpu))
-            (:pc-bits 32)
-            (:npc-step 4))))))
+    `(define-derived-regmap :mips :stack-host t
+       :keys ((:gpr-bits ,(isa.mips::mips-model-prop :xlen cpu)) (:pc-bits 32) (:npc-step 4)))))
 
 (define-mips-x86-regmap)
