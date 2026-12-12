@@ -11,15 +11,10 @@
 
 (in-package :rec)
 
-(defmacro define-vu1-x86-regmap ()
-  (let ((sh (and (regmap-stack-host :x86-64) (intern (string-upcase (regmap-stack-host :x86-64)) :rec))))
-    `(define-regmap :vu1
-         ((:membase r9)
-          (:context r10)
-          (:vec-scratch xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15)
-          (:vec-alias)
-          (:scratch rax rcx rdx rsi rdi r8 ,@(remove sh '(rbx rbp) :test #'string-equal))
-          (:pc-bits 32))
-       :state isa.vu::vu)))
-
-(define-vu1-x86-regmap)
+;; derived (regmap.lisp, REGMAP-DERIVE) as the R5900's is: the shared roles the same, the host's frame pointer out
+;; of the scratch registers where the machine's stack is direct (the R5900's map holds the guest's stack pointer there)
+(define-derived-regmap :vu1 :state isa.vu::vu :stack-host t
+  ;; pinned: the rule gives VI (16 bits, the :gpr file) the hot-register aliases; the glue keeps none of its
+  ;; registers in a host register across a block
+  :pins ((:gpr-alias () "the VU1 glue holds no VI register in a host register"))
+  :keys ((:pc-bits 32)))
