@@ -64,6 +64,7 @@
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
+  * [UNIVAC 1100 (src/isa/u1100)](#univac-1100-srcisau1100)
   * [UNIVAC I (src/isa/univac1)](#univac-i-srcisaunivac1)
   * [HP Saturn (src/isa/saturn, tools/isagen/saturn.lisp)](#hp-saturn-srcisasaturn-toolsisagensaturnlisp)
   * [Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)](#hewlett-packard-pa-risc-srcisahppa-toolsisagenhppalisp)
@@ -4921,6 +4922,29 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   EOF 0, -1 or no change), "Conventions" (wrap; no negative addresses), and
   the programs Hello World, cell size and the cats (committed in the tests).
   The models of src/isa/bf.
+
+### UNIVAC 1100 (src/isa/u1100)
+
+The files are bitsavers.org's, fetched 2026-12-12 from its mirror bitsavers.trailing-edge.com at the
+same paths. Each is a scan with an OCR layer. Sperry Rand's documents, read for facts.
+
+- **[U1108-R1]** Sperry Rand, UNIVAC Division. *UNIVAC 1108 Multi-Processor System Processor and Storage
+  Programmers Reference*, UP-4053 Rev. 1, 317 pages, `pdf/univac/1100/1108/UP-4053r1_1108prog.pdf`
+  (SHA-256 `98ffc3d8bbaa98e37b1ea656aaa24a3e83de2e33d0704104b7ba9368beea06bb`). The primary source:
+  the word and the adder (section 4), the instruction word and the j field (5, Figs. 5-1 and 5-2), the
+  control registers (Table 3-6), the PSR (Fig. 9-1), the shifts (6-54 to 6-60), the table and the times
+  (Appendix E).
+- **[U1108-66]** Sperry Rand, UNIVAC Division. *UNIVAC 1108 Processor and Storage* (preliminary),
+  UP-4053, 1966, 280 pages, `pdf/univac/1100/1108/UP-4053_1108_Processor_and_Storage_Reference_Manual_1966.pdf`
+  (SHA-256 `b12395e44d20c0a3cd06ffddf5ecbc743228b216a49e4180e058833a0bc07adc`). Section 7's worked
+  examples, the values of `tests/isa/u1100/sem.lisp`. Its PSR layout and its names of D0 and D1 differ
+  from Rev. 1: not used for them.
+- **[U1107]** Remington Rand UNIVAC. *Technical Bulletin, UNIVAC 1107 Central Computer*, UT-2463,
+  November 1961, 85 pages, `pdf/univac/1107/UT-2463_CPU_Nov61.pdf` (SHA-256
+  `2414d9caab7d5181faf7b92c2c88d8cf73b621ced69bb17af8a1d849a68b403f`). The film memory, the 1107's
+  codes (Appendix A), the worked examples of PDF p36, p52 and p53.
+- **[WP-2200]** Wikipedia, "Unisys 2200 Series system architecture", revision oldid 1332615047. Basic
+  Mode and Extended Mode of the 2200, a secondary source *(unverified against Unisys 3850 7802)*.
 
 ### UNIVAC I (src/isa/univac1)
 

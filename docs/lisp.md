@@ -191,6 +191,7 @@ The ISA packages, one a line in alphabetical order (a new ISA adds its own line)
 - `ISA.TILE`
 - `ISA.TRICORE`
 - `ISA.USSE`
+- `ISA.U1100`
 - `ISA.UNIVAC1`
 - `ISA.VAX`
 - `ISA.VK`

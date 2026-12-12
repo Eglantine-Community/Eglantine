@@ -342,6 +342,8 @@ src/isa/bf        brainfuck: the cell width, the tape length and the end of inpu
                   description (Müller's compiler and interpreter, and three others); a guest, the CPU only
 src/isa/malbolge  Malbolge: the 10-trit machine of 1998 and Malbolge Unshackled (3-adic values to a bound of
                   the build) as models of one description; a guest, the CPU only
+src/isa/u1100     the UNIVAC 1100 series (the 1107, the 1108): 36-bit one's complement, each machine a model;
+                  a guest, its encoders a host part; the floating point, the I/O and the guard mode refused
 src/isa/univac1   the UNIVAC I (1951): words of 12 characters, the decimal adder, the pairs of instructions;
                   a guest, the CPU only (no Uniservo)
 src/isa/saturn    the HP Saturn of the HP 48: the 1LR2/1LT8, 1LK7 and 1LF2 levels of SASM as models of one
