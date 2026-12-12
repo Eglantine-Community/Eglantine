@@ -155,6 +155,7 @@ The ISA packages, one a line in alphabetical order (a new ISA adds its own line)
 - `ISA.DXIL`
 - `ISA.EPIPHANY`
 - `ISA.EZ80`
+- `ISA.F8`
 - `ISA.FRV`
 - `ISA.HEXAGON`
 - `ISA.IA64`

@@ -1,0 +1,169 @@
+f3851
+ ADC 3E to 209A                                          8408
+ ADC A2 (negative) to 213E                               8416
+ AI 7E to 3F: A, (O Z C S)                               (189 (1 0 0 0))
+ AM: A, DC0, (O Z C S)                                   (236 8511 (0 0 0 0))
+ AI 66, AMD: 51 + 60 decimal                             (17 4859 1)
+ decimal 80 - 79                                         (1 0)
+ decimal 21 + 67                                         (136 0)
+ AS 11: A, (O Z C S)                                     (166 (1 0 0 0))
+ AS I: A, ISAR, (O Z C S)                                (32 18 (0 0 1 1))
+ AS D: ISAR O'20'                                        16
+ AS S: ISAR O'21'                                        17
+ LR A,I at O'27': ISAR                                   16
+ LR A,D at O'20': ISAR                                   23
+ AI: B3 + 71: A, OVF, CARRY                              (36 0 1)
+ AI: 67 + 24: A, OVF, CARRY                              (139 1 0)
+ AI: 65 + 76: A, OVF, CARRY                              (219 1 0)
+ AI: 9D + D1: A, OVF, CARRY                              (110 1 1)
+ CI D5 with A 1B: A, (O Z C S)                           (27 (0 0 1 0))
+ CI 40 with A 40: ZERO and CARRY                         (0 1 1 1)
+ CM: A, DC0, (O Z C S)                                   (27 12289 (0 0 1 0))
+ COM 8B: A, (O Z C S)                                    (116 (0 0 0 1))
+ DS D: r, ISAR, (O Z C S)                                (22 18 (0 0 1 1))
+ DS 5 of 0: r, (O Z C S)                                 (255 (0 0 0 0))
+ XM: A, DC0, (O Z C S)                                   (181 7653 (0 0 0 0))
+ LNK FF with CARRY: A, (O Z C S)                         (0 (0 1 1 1))
+ INC 7F: A, (O Z C S)                                    (128 (1 0 0 0))
+ SR 1 of 81                                              (64 (0 0 0 1))
+ SL 1 of C3                                              (134 (0 0 0 0))
+ SR 4 of 86                                              8
+ SL 4 of 1F                                              240
+ EI then AI: ICB kept                                    1
+ DI: ICB                                                 0
+ LR W,J of FF: W (5 bits), hold                          (31 1)
+ LR J,W                                                  31
+ JMP 1234: PC0, A, hold                                  (4660 18 1)
+ PI 2345: PC0, PC1, A                                    (9029 259 35)
+ POP: PC0                                                259
+ PK: PC0, PC1                                            (16400 769)
+ LR K,P: K                                               (3 1)
+ LR P0,Q: PC0                                            21862
+ DCI, LR Q,DC, LR H,DC                                   (190 239 190 239)
+ XDC: DC0, DC1                                           (43981 4660)
+ BC forward (figure 6-1)                                 19295
+ BC backward (figure 6-2)                                46610
+ BC with CARRY 0: falls through                          46739
+ BT 0 with W 0F                                          258
+ BT 4 with W 04                                          272
+ BT 4 with W 0B                                          258
+ BF 0 with W 0F                                          272
+ BF 8 with W 08                                          258
+ BF 8 with W 07                                          272
+ BF 15 with W 00                                         272
+ BR7 at ISARL 7: falls through                           258
+ BR7 at ISARL 6: branches                                259
+ LISU 5, LISL 3, LR A,IS                                 43
+ LR IS,A of FF                                           63
+ LIS 9                                                   9
+ ST at 4000, CLR, LM at 4001: A, DC0, (4000)             (165 16386 90)
+ NS 1: F0 and 3C                                         (48 (0 0 0 1))
+ XS 1: 30 xor 3C                                         12
+ NI F0 of 0C: ZERO                                       (0 (0 1 0 1))
+ OI 81, XI 01                                            (128 (0 0 0 0))
+ OUTS 1, INS 1: A, (O Z C S)                             (197 (0 0 0 0))
+ OUTS 7: the byte, hold                                  (51 1)
+ OUT 80, IN 80                                           (68 68)
+ opcode 2D: illegal, PC0                                 (1 256)
+ opcode 2E: illegal, PC0                                 (1 256)
+ opcode 2F: illegal, PC0                                 (1 256)
+ opcode A2: illegal, PC0                                 (1 256)
+ opcode B3: illegal, PC0                                 (1 256)
+ opcode 3F: illegal, PC0                                 (1 256)
+ opcode 4F: illegal, PC0                                 (1 256)
+ opcode 5F: illegal, PC0                                 (1 256)
+ opcode CF: illegal, PC0                                 (1 256)
+ opcode DF: illegal, PC0                                 (1 256)
+ opcode EF: illegal, PC0                                 (1 256)
+ opcode FF: illegal, PC0                                 (1 256)
+ reset: PC0, PC1, ICB                                    (0 4660 0)
+ interrupt with ICB 0                                    0
+ interrupt after EI (held)                               0
+ interrupt after NOP                                     (1 1280 258 0)
+f3853
+ ADC 3E to 209A                                          8408
+ ADC A2 (negative) to 213E                               8416
+ AI 7E to 3F: A, (O Z C S)                               (189 (1 0 0 0))
+ AM: A, DC0, (O Z C S)                                   (236 8511 (0 0 0 0))
+ AI 66, AMD: 51 + 60 decimal                             (17 4859 1)
+ decimal 80 - 79                                         (1 0)
+ decimal 21 + 67                                         (136 0)
+ AS 11: A, (O Z C S)                                     (166 (1 0 0 0))
+ AS I: A, ISAR, (O Z C S)                                (32 18 (0 0 1 1))
+ AS D: ISAR O'20'                                        16
+ AS S: ISAR O'21'                                        17
+ LR A,I at O'27': ISAR                                   16
+ LR A,D at O'20': ISAR                                   23
+ AI: B3 + 71: A, OVF, CARRY                              (36 0 1)
+ AI: 67 + 24: A, OVF, CARRY                              (139 1 0)
+ AI: 65 + 76: A, OVF, CARRY                              (219 1 0)
+ AI: 9D + D1: A, OVF, CARRY                              (110 1 1)
+ CI D5 with A 1B: A, (O Z C S)                           (27 (0 0 1 0))
+ CI 40 with A 40: ZERO and CARRY                         (0 1 1 1)
+ CM: A, DC0, (O Z C S)                                   (27 12289 (0 0 1 0))
+ COM 8B: A, (O Z C S)                                    (116 (0 0 0 1))
+ DS D: r, ISAR, (O Z C S)                                (22 18 (0 0 1 1))
+ DS 5 of 0: r, (O Z C S)                                 (255 (0 0 0 0))
+ XM: A, DC0, (O Z C S)                                   (181 7653 (0 0 0 0))
+ LNK FF with CARRY: A, (O Z C S)                         (0 (0 1 1 1))
+ INC 7F: A, (O Z C S)                                    (128 (1 0 0 0))
+ SR 1 of 81                                              (64 (0 0 0 1))
+ SL 1 of C3                                              (134 (0 0 0 0))
+ SR 4 of 86                                              8
+ SL 4 of 1F                                              240
+ EI then AI: ICB kept                                    1
+ DI: ICB                                                 0
+ LR W,J of FF: W (5 bits), hold                          (31 1)
+ LR J,W                                                  31
+ JMP 1234: PC0, A, hold                                  (4660 18 1)
+ PI 2345: PC0, PC1, A                                    (9029 259 35)
+ POP: PC0                                                259
+ PK: PC0, PC1                                            (16400 769)
+ LR K,P: K                                               (3 1)
+ LR P0,Q: PC0                                            21862
+ DCI, LR Q,DC, LR H,DC                                   (190 239 190 239)
+ XDC: DC0, DC1                                           (4660 43981)
+ BC forward (figure 6-1)                                 19295
+ BC backward (figure 6-2)                                46610
+ BC with CARRY 0: falls through                          46739
+ BT 0 with W 0F                                          258
+ BT 4 with W 04                                          272
+ BT 4 with W 0B                                          258
+ BF 0 with W 0F                                          272
+ BF 8 with W 08                                          258
+ BF 8 with W 07                                          272
+ BF 15 with W 00                                         272
+ BR7 at ISARL 7: falls through                           258
+ BR7 at ISARL 6: branches                                259
+ LISU 5, LISL 3, LR A,IS                                 43
+ LR IS,A of FF                                           63
+ LIS 9                                                   9
+ ST at 4000, CLR, LM at 4001: A, DC0, (4000)             (165 16386 90)
+ NS 1: F0 and 3C                                         (48 (0 0 0 1))
+ XS 1: 30 xor 3C                                         12
+ NI F0 of 0C: ZERO                                       (0 (0 1 0 1))
+ OI 81, XI 01                                            (128 (0 0 0 0))
+ OUTS 1, INS 1: A, (O Z C S)                             (197 (0 0 0 0))
+ OUTS 7: the byte, hold                                  (51 1)
+ OUT 80, IN 80                                           (68 68)
+ opcode 2D: illegal, PC0                                 (1 256)
+ opcode 2E: illegal, PC0                                 (1 256)
+ opcode 2F: illegal, PC0                                 (1 256)
+ opcode A2: illegal, PC0                                 (1 256)
+ opcode B3: illegal, PC0                                 (1 256)
+ opcode 3F: illegal, PC0                                 (1 256)
+ opcode 4F: illegal, PC0                                 (1 256)
+ opcode 5F: illegal, PC0                                 (1 256)
+ opcode CF: illegal, PC0                                 (1 256)
+ opcode DF: illegal, PC0                                 (1 256)
+ opcode EF: illegal, PC0                                 (1 256)
+ opcode FF: illegal, PC0                                 (1 256)
+ reset: PC0, PC1, ICB                                    (0 4660 0)
+ interrupt with ICB 0                                    0
+ interrupt after EI (held)                               0
+ interrupt after NOP                                     (1 1280 258 0)
+lengths of 20 28 2C 84 8F 9F A4                          (2 3 1 2 2 2 1)
+clocks of PI, JMP, DCI, LR K,P, DS                       (26 22 24 16 6)
+rows                                                     67
+0 wrong
+[exit 0]

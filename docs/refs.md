@@ -5685,6 +5685,24 @@ documents, read for facts.
   `src/isa/score/gen/opcodes.lisp` (512 canonical encodings: 424 on `score7`,
   387 on `score3`).
 
+### Fairchild F8 (src/isa/f8)
+
+- **[F3850DS]** Fairchild, *F3850 Central Processing Unit*, data sheet, March
+  1982 (4027-028-A-23-022), as kept by bitsavers,
+  http://bitsavers.trailing-edge.com/components/fairchild/f8/Fairchild_-_F3850_Central_Processing_Unit_datasheet_-_1982.pdf
+  (SHA-256 1b427f614c03738210c954fa871edb30dbe6abb4c69aec85ce14229c7f96e458,
+  read 2026-12-12; a scan with no text layer). Figures 2 to 4 (the ISAR, the
+  scratchpad names), figure 7 and table 1 (the status bits), "Power on
+  Detect", table 3 (every opcode: its cycles S and L, its status bits, the
+  interrupt column, the function). The table of src/isa/f8/ops.lisp.
+- **[F8GP77]** Fairchild, *F8 Guide to Programming*, 1977, as kept by
+  bitsavers,
+  http://bitsavers.trailing-edge.com/components/fairchild/f8/F8_Guide_To_Programming_1977.pdf
+  (SHA-256 b56a5cbd9a2671ba2140cdb0e34acdbe000afa28e8a98ca7882b370e0285e141,
+  read 2026-12-12; an OCR text layer). Chapter 2 (the 3851 and 3852, DC1),
+  chapter 6 (each instruction, its worked examples, table 6-2 of the
+  scratchpad operands, the branch tables 6-3 to 6-5), appendix D.
+
 ### Host: window systems (docs/window.md)
 
 - **[XPROTO]** X Window System Protocol, X Consortium Standard, X Version 11,
