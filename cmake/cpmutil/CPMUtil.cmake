@@ -193,7 +193,8 @@ function(cpm_download url file)
     endif()
 
     foreach(i RANGE 5)
-        file(DOWNLOAD ${url} ${file}
+        # quoted: a gitweb URL has ";" in it (cpmfile.json's binutils-a29k-opc), which a list would cut
+        file(DOWNLOAD "${url}" "${file}"
             ${args}
             STATUS ret)
 

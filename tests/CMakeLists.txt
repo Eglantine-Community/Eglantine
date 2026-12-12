@@ -703,6 +703,11 @@ add_test(NAME cmake_ps3_font
 add_test(NAME cmake_ctr_font
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/ctrfont
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ctrfont.cmake)
+# cpm_download of a URL with ";" in it, as cpmfile.json's gitweb URLs have (cmake/cpmutil/CPMUtil.cmake)
+add_test(NAME cmake_cpm_semicolon
+    COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/cpmsemi
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cpmsemi.cmake)
+set_tests_properties(cmake_cpm_semicolon PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 # Horizon's shared font stand-ins (cmake/plfont.cmake) without network or with an empty XSPE_PL_FONT_DIR
 add_test(NAME cmake_pl_font
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/plfont
