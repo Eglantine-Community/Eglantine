@@ -482,6 +482,13 @@
   (dotimes (k n nil)
     (setf (aref a (+ b k)) (ldb (byte 8 (* 8 (- n 1 k))) v))))
 
+;; 8 bytes of A from B, big-endian: the form ctil's lowering gives a widened byte-compare loop
+;; (loop_widen_rewrite, lower.c), here as that loop
+(defun %be-word64 (a b)
+  (let ((v 0))
+    (dotimes (k 8 v)
+      (setq v (logior (ash v 8) (aref a (+ b k)))))))
+
 (defmacro dotimes ((var count &optional result) &body body)
   (let ((n (gensym "N")))
     (multiple-value-bind (decls forms) (%split-decls body)

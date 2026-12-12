@@ -770,6 +770,15 @@ add_test(NAME lower_memcopy_c
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_memcopy_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=memcopy_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/memcopy.lisp"
         "-DMATCH=_host_mem_get\\(;_host_mem_put\\(" -P ${xspe_tests}/cmatch.cmake)
+# loop unswitching, loop fission for bulk host_mem_get fusion, and 64-bit byte-compare widening
+# (loop_unswitch_rewrite, loop_fission_rewrite, loop_widen_rewrite in tools/btil/src/lower.c):
+# positive equivalence and negative soundness checks (lower_loopopts), plus C pattern checks (lower_loopopts_c)
+xspe_lower_test(loopopts ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/loopopts.lisp)
+add_test(NAME lower_loopopts_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=loopopts_c
+        "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/loopopts.lisp"
+        "-DMATCH=_host_mem_get\\(;_host_mem_put\\(;_be_word64\\(;_host_mem_read64\\("
+        -P ${xspe_tests}/cmatch.cmake)
 # independent loops (src/core/par.lisp): a tile loop on the resolute's workers, a leaf row loop in lanes, a leaf
 # loop alone, a loop of a count that is not a constant (split, or workers where the pool was not measured); the
 # sums as ECL's (lower_indep), and in the C the workers' calls and the lanes' pragma (lower_indep_c)
@@ -1055,6 +1064,12 @@ elseif(XSPE_MACHINE STREQUAL "ps3")
     message(STATUS "all_areas not registered: its golden expects the recompiler in the build (XSPE_HOST=${XSPE_HOST}, XSPE_MACHINE_INTERP=${XSPE_MACHINE_INTERP})")
 endif()
 xspe_lower_test(spu ${XSPE_CORE} ${XSPE_SPU} ${CMAKE_CURRENT_SOURCE_DIR}/lower/spu.lisp)
+# untouched src/isa/spu/mfc.lisp witness: mfc-line-same widens to 64-bit loads and getllar splits into host_mem_get
+add_test(NAME lower_spu_loopopts_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_spu_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=spu_loopopts_c
+        "-DINPUT=${XSPE_CORE};${XSPE_SPU};${CMAKE_CURRENT_SOURCE_DIR}/lower/spu.lisp"
+        "-DMATCH=_be_word64\\(;_host_mem_read64\\(;_host_mem_get\\("
+        -P ${xspe_tests}/cmatch.cmake)
 # a decoder over one run of encoding bits dispatches once (decode-flat), against the tree it replaces
 xspe_lower_test(flatdecode ${XSPE_CORE} ${XSPE_SPU} ${CMAKE_CURRENT_SOURCE_DIR}/lower/flatdecode.lisp)
 # every SPU compare stepped from edge and random operands against ctil's evaluator, run while the program is lowered
@@ -1064,6 +1079,12 @@ xspe_lower_test(spucmp ${XSPE_CORE} ${XSPE_SPU_PXC8I} ${CMAKE_CURRENT_SOURCE_DIR
 xspe_lower_test(spuops ${XSPE_CORE} ${XSPE_SPU_PXC8I} ${CMAKE_CURRENT_SOURCE_DIR}/lower/spuops.lisp)
 xspe_lower_test(ppu ${XSPE_CORE} ${XSPE_PPC} ${CMAKE_CURRENT_SOURCE_DIR}/lower/ppu.lisp)
 xspe_lower_test(rsx ${XSPE_CORE} ${XSPE_RSX} ${CMAKE_CURRENT_SOURCE_DIR}/lower/rsx.lisp)
+# untouched src/isa/rsx/nv406e.lisp witness: rsx-display-check unswitches (logbitp 0 w) out of the y loop
+add_test(NAME lower_rsx_loopopts_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_rsx_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=rsx_loopopts_c
+        "-DINPUT=${XSPE_CORE};${XSPE_RSX};${CMAKE_CURRENT_SOURCE_DIR}/lower/rsx.lisp"
+        "-DMATCH=if \\(\\(\\(\\(uint64_t\\)\\(v_rsx__w_[0-9]+\\)\\) >> 0\\) & 1\\);uint32_t v_n_[0-9]+ = \\(\\(uint32_t\\)\\(v_n_[0-9]+\\)\\);"
+        -P ${xspe_tests}/cmatch.cmake)
 xspe_lower_test(texfmt ${XSPE_CORE} ${XSPE_RSX} ${XSPE_VK_PINNED} ${CMAKE_CURRENT_SOURCE_DIR}/lower/texfmt.lisp)
 # a 24-bit depth through a 32-bit float and back, every value (a D32 image for a D24 surface)
 xspe_lower_test(depth24 ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/depth24.lisp)

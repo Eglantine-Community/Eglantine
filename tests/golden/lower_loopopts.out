@@ -1,0 +1,20 @@
+unswitch eq ok=60
+unswitch eq bad=0
+unswitch slot flag=0: 100
+unswitch slot flag=1: 155
+unswitch slot n=0: 100
+unswitch copy roundtrip: 1
+variant var (10,1): 25
+variant var (10,0): 30
+variant slot (10,0): 25
+fission slots ok=3
+fission slots bad=0
+fission globals eq=1
+no-fiss same-array sum=2462978820
+no-fiss params sum=2462978820
+widen ok=78
+widen bad=0
+no-widen index=5
+no-widen index-match=999
+no-widen strided=1
+no-widen mutating count=4

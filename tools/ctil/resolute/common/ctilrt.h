@@ -1055,6 +1055,14 @@ CTIL_INLINE uint64_t CTIL_N(be_word)(const uint8_t *p, unsigned n)
 	return x;
 }
 
+/* 8 big-endian bytes of A from B: what ctil's loop widening (loop_widen_rewrite) uses to compare a byte array
+   against 64-bit guest memory reads; B + 8 within SIZE */
+CTIL_INLINE uint64_t CTIL_N(be_word64)(const uint8_t *a, uint64_t size, uint64_t b, const char *where)
+{
+	CTIL_CHECK(b <= size && 8 <= size - b, "index out of bounds", where);
+	return CTIL_N(be_word)(a + b, 8);
+}
+
 CTIL_INLINE CTIL_N(u128) CTIL_N(be_gather)(CTIL_N(u128) v, const uint8_t *a, uint64_t size, uint64_t b, uint64_t n,
 					    unsigned w, const char *where)
 {
