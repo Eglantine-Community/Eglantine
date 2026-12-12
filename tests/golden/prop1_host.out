@@ -1,0 +1,6 @@
+29 tiles: abs absneg add addabs adds and andn sub cmps cmpsub max maxs min mins mov movd movi movs neg or rev rol ror sar shl shr subabs subs xor
+29 instructions with a tile's form, 29 covered, 29 of them run 16/16 as host code
+not covered:
+program: 9 instructions as host code: add shl xor sub andn rol neg max or
+from 100 5 3 ff00 1000 0: R10 FC48 R14 FFF83D07 R15 FF05; 32/32 runs agree
+[exit 0]

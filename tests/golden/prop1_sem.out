@@ -1,0 +1,44 @@
+abs: a8800000                                        A8800000
+addsx: d8800000                                      D8800000
+rdlong: 08800000                                     8800000
+xor: 6c800000                                        6C800000
+wrlong (R = 0): 08000000                             8000000
+cmp is sub with NR                                   843C0604
+cogid 5: the hub operation 1, I = 1                  CFC0A01
+mov 1,#7 wz wc                                       A3FC0207
+nop: 0                                               0
+the rows and aliases                                 (72 7)
+add ffffffff + 1: 0, Z, C                            (0 (1 1))
+sub 3 - 5: C (borrow)                                (4294967294 1)
+cmps -1, 1: C (signed less), D kept                  (4294967295 (0 1))
+add, addx: 64-bit 1:ffffffff + 2:1 = 4:0             (4 0 (0 0))
+adds 7fffffff + 1: C (overflow)                      1
+addabs 10 + |-3|: 13, C (note 3: no borrow of 10 - S) (13 0)
+neg 5: -5, C = S[31] = 0                             (4294967291 0)
+cmpsub 9 - 4 = 5; 3 stays 3 and C = 0                (5 3 0)
+max 9,4: 4 (C = 0); mins -5,-2: -2                   (4 0 4294967294)
+sumc with C: 10 - 3                                  7
+and f0f0, 3070: 3070, C = parity (odd: 5 bits)       (12400 (0 1))
+muxc with C: ff00 | f0                               FFF0
+rcl 80000001 by 4 with C: 1f, C = 1                  (31 1)
+rcr 80000001 by 4 with C: f8000000, C = 1            (4160749568 1)
+rev 13 by 24: the low 8 bits reversed, c8            C8
+sar 80000000 by 4; ror 12345678 by 8                 (4160749568 2014458966)
+movs, movd, movi                                     (341 87040 4286578688)
+if_z runs with Z, if_nz does not                     (1 0)
+djnz loop of 5: 15                                   F
+jmpret 20,#sub: D[8:0] = 1, back through jmp 20      (1 9)
+tjz of 0 jumps over                                  (0 2)
+movs on the next instruction: not seen; after one: seen (1 7)
+wrlong, rdlong; rdbyte of 11; the ROM not written    (287454020 17 0)
+cog 0: rdlong at CNT 0 takes 8; the next waits 8 more 18
+two instructions between hub instructions cost nothing 18
+cog 3: its window at CNT 6: 14 clocks                E
+locknew 0; lockset C 0 then 1; cogid 2               (0 1 2)
+coginit (new): cog 0 started, PAR 4, code 0          (0 0 1 4)
+waitcnt 100: CNT 100 (4 for MOV, then until 100), D 150 (100 150)
+waitpeq with the pin low: the cog waits              1
+CNT as S: the counter, not its shadow                0
+PAR written: the shadow; read as S: PAR              (5 0)
+0 wrong
+[exit 0]

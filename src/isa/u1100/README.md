@@ -56,7 +56,8 @@ Each refused part stops with its exception, P at the instruction.
 
 ## The 2200
 
-The Unisys 2200 series is not described. Its manual (Unisys 3850 7802, revision 004) is behind Unisys's
-"Terms of Public Use", which only the user can accept. A secondary source ([WP-2200]) says that its
-Basic Mode keeps the instructions of the 1108, and that its Extended Mode has another instruction
-format. The commit body gives the options.
+The Unisys 2200 series is a skeleton: `model/u2200.lisp`. The maintainer will get a reference for it
+later. The model is not in `XSPE_U1100_MODELS` by default, and a build that names it stops with the
+reason. Its comment lists what the description needs: Basic Mode, Extended Mode as a mode of the model,
+the models of the series, and the parts to refuse until described. A secondary source ([WP-2200]) says
+that Basic Mode keeps the instructions of the 1108 *(unverified)*.

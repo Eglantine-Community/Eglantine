@@ -5780,6 +5780,38 @@ read 2026-12-12; no licence stated.
   disagree: the operands of PUSHW, POPW and RET, SAVEUR's order, the
   accumulated FP flags. No code taken.
 
+### Parallax Propeller (src/isa/prop1)
+
+- **[P1MAN]** Parallax Inc., *Propeller Manual*, version 1.2 (2011,
+  1.2.0-11.06.14-CWR), P8X32A-Web-PropellerManual-v1.2.pdf, through the
+  Internet Archive (snapshot 20230520154838; parallax.com no longer serves
+  it), SHA-256
+  273327044e4f34897e38324c15ba3783800e05b5486289811ddfb136404242f8.
+  Copyright Parallax, duplication for education only: a reference only
+  (the maintainer's choice). No generator reads it, and no copy is kept,
+  in git or in a cache. The facts: the Master Table (pp.254, 255), which
+  src/isa/prop1/enc.lisp's rows agree with; the conditions (table 3-3), the cog's RAM and
+  special registers (table 1-3), the hub (pp.21 to 30), each
+  instruction's page (chapter 3).
+- **[P1DS]** Parallax Inc., *Propeller P8X32A Datasheet*, rev. 1.4
+  (14 June 2011), through the Internet Archive (snapshot
+  20230520161004), SHA-256
+  c160519a8012990485803a4af8f2be8dde8c155725478f152f7e658121638550.
+  Facts only: the pipeline (4.x), the table of 6.4 (REV, the future
+  opcodes 000100 to 000111).
+- **[FLEXSPIN]** Total Spectrum Software, spin2cpp/flexspin v7.8.1,
+  commit `2abc71f923b8a1d367ba3298b0b805292311e08e`,
+  frontends/lexer.c (`instr_p1`), MIT. The base words: an independent
+  check of the generated patterns (tests/isa/prop1/sem.lisp). No code
+  taken.
+- **[P2SHEET]** Parallax, *Parallax Propeller 2 Instructions v35 - Rev
+  B/C Silicon* (a Google sheet, CSV export of 2026-12-12, SHA-256
+  53fca2432530b327b5dab6a9758972d89079bc68bae860fc339a7f4ad7e4223f) and
+  [P2DOC] *Parallax Propeller 2 Documentation 2021-05-18 v35* (text
+  export, SHA-256
+  5236f5c4bf7d524abc3e382cbe52b84d64c207ef7e40baa395aae7cc5e4bd8cd). No
+  licence stated. Read for the refusal of the Propeller 2 only.
+
 ### Fairchild F8 (src/isa/f8)
 
 - **[F3850DS]** Fairchild, *F3850 Central Processing Unit*, data sheet, March

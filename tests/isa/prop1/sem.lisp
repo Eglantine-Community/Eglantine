@@ -1,0 +1,123 @@
+;; the Propeller 1 (src/isa/prop1): encodings and instructions on sample states. Where a value comes from:
+;;
+;;   [FLEXSPIN]  the base words of flexspin's instr_p1 table (MIT): ABS a8800000, ADDSX d8800000, RDLONG
+;;               08800000, XOR 6c800000 (R = 1, CON = 0): an independent check of the generated patterns
+;;   [P1MAN]     the Master Table's Z and C columns and notes, table 3-3 (the conditions), p.24 (the hub
+;;               window), the pipeline of [P1DS] 4.x (an instruction that changes the next one)
+;;   ours        the values, worked here from those rules
+(in-package :isa.prop1)
+
+(defvar *fails* 0)
+
+(defun want (what got expected)
+  (format t "~52A ~A~:[  WRONG, want ~A~;~]~%" what
+          (if (integerp got) (format nil "~X" got) got) (equal got expected)
+          (if (integerp expected) (format nil "~X" expected) expected))
+  (unless (equal got expected) (incf *fails*)))
+
+(defun enc (it) (first (prop1-assemble 0 (list it))))
+
+(defun run-cog (items &key (steps 200) (regs nil) (zf 0) (cf 0) (cogid 0))
+  "ITEMS at cog address 0 and HALT (a jump to itself) after them; REGS ((addr . value) ...) set first"
+  (let ((cpu (make-prop1)))
+    (multiple-value-bind (longs labels) (prop1-assemble 0 (append items (list :halt '(jmp (:imm :halt)))))
+      (loop for w in longs for k from 0 do (setf (aref (prop1-ram cpu) k) w))
+      (loop for (a . v) in regs do (setf (aref (prop1-ram cpu) a) (ldb (byte 32 0) v)))
+      (setf (prop1-ir cpu) (aref (prop1-ram cpu) 0) (prop1-zf cpu) zf (prop1-cf cpu) cf (prop1-cogid cpu) cogid)
+      (prop1-run cpu (cdr (assoc :halt labels)) steps)
+      cpu)))
+
+(defun r (cpu a) (aref (prop1-ram cpu) a))
+(defun zc (cpu) (list (prop1-zf cpu) (prop1-cf cpu)))
+
+(defun main ()
+  ;; ---- encodings ([FLEXSPIN]: R = 1, CON = 0, D = S = 0)
+  (want "abs: a8800000" (logand (enc '(abs 0 0 (:if 0))) #xFFFFFFFF) #xa8800000)
+  (want "addsx: d8800000" (enc '(addsx 0 0 (:if 0))) #xd8800000)
+  (want "rdlong: 08800000" (enc '(rdlong 0 0 (:if 0))) #x08800000)
+  (want "xor: 6c800000" (enc '(xor 0 0 (:if 0))) #x6c800000)
+  (want "wrlong (R = 0): 08000000" (enc '(wrlong 0 0 (:if 0))) #x08000000)
+  (want "cmp is sub with NR" (enc '(cmp 3 4)) (logand (enc '(sub 3 4)) (lognot (ash 1 23))))
+  (want "cogid 5: the hub operation 1, I = 1" (enc '(cogid 5)) #x0cfc0a01)
+  (want "mov 1,#7 wz wc" (enc '(mov 1 (:imm 7) :wz :wc)) #xa3fc0207)
+  (want "nop: 0" (enc '(nop)) 0)
+  (want "the rows and aliases" (list (length (prop1-ops)) (length (prop1-aliases))) '(72 7))
+  ;; ---- arithmetic
+  (let ((c (run-cog '((add 10 11 :wz :wc)) :regs '((10 . #xFFFFFFFF) (11 . 1)))))
+    (want "add ffffffff + 1: 0, Z, C" (list (r c 10) (zc c)) '(0 (1 1))))
+  (let ((c (run-cog '((sub 10 11 :wc)) :regs '((10 . 3) (11 . 5)))))
+    (want "sub 3 - 5: C (borrow)" (list (r c 10) (prop1-cf c)) '(#xFFFFFFFE 1)))
+  (let ((c (run-cog '((cmps 10 11 :wz :wc)) :regs '((10 . -1) (11 . 1)))))
+    (want "cmps -1, 1: C (signed less), D kept" (list (r c 10) (zc c)) '(#xFFFFFFFF (0 1))))
+  (let ((c (run-cog '((add 10 12 :wc) (addx 11 13 :wz :wc))
+                    :regs '((10 . #xFFFFFFFF) (11 . 1) (12 . 1) (13 . 2)))))
+    (want "add, addx: 64-bit 1:ffffffff + 2:1 = 4:0" (list (r c 11) (r c 10) (zc c)) '(4 0 (0 0))))
+  (let ((c (run-cog '((adds 10 11 :wc)) :regs '((10 . #x7FFFFFFF) (11 . 1)))))
+    (want "adds 7fffffff + 1: C (overflow)" (prop1-cf c) 1))
+  (let ((c (run-cog '((addabs 10 11 :wc)) :regs '((10 . 10) (11 . -3)))))
+    (want "addabs 10 + |-3|: 13, C (note 3: no borrow of 10 - S)" (list (r c 10) (prop1-cf c)) '(13 0)))
+  (let ((c (run-cog '((neg 10 11 :wc)) :regs '((11 . 5)))))
+    (want "neg 5: -5, C = S[31] = 0" (list (r c 10) (prop1-cf c)) '(#xFFFFFFFB 0)))
+  (let ((c (run-cog '((cmpsub 10 11 :wc) (cmpsub 12 11 :wc)) :regs '((10 . 9) (11 . 4) (12 . 3)))))
+    (want "cmpsub 9 - 4 = 5; 3 stays 3 and C = 0" (list (r c 10) (r c 12) (prop1-cf c)) '(5 3 0)))
+  (let ((c (run-cog '((max 10 11 :wc) (mins 12 13)) :regs '((10 . 9) (11 . 4) (12 . -5) (13 . -2)))))
+    (want "max 9,4: 4 (C = 0); mins -5,-2: -2" (list (r c 10) (prop1-cf c) (r c 12)) '(4 0 #xFFFFFFFE)))
+  (let ((c (run-cog '((sumc 10 11)) :regs '((10 . 10) (11 . 3)) :cf 1)))
+    (want "sumc with C: 10 - 3" (r c 10) 7))
+  ;; ---- logic, shifts
+  (let ((c (run-cog '((and 10 11 :wz :wc)) :regs '((10 . #xF0F0) (11 . #x3070)))))
+    (want "and f0f0, 3070: 3070, C = parity (odd: 5 bits)" (list (r c 10) (zc c)) '(#x3070 (0 1))))
+  (let ((c (run-cog '((muxc 10 11)) :regs '((10 . #xFF00) (11 . #x00F0)) :cf 1)))
+    (want "muxc with C: ff00 | f0" (r c 10) #xFFF0))
+  (let ((c (run-cog '((rcl 10 (:imm 4) :wc)) :regs '((10 . #x80000001)) :cf 1)))
+    (want "rcl 80000001 by 4 with C: 1f, C = 1" (list (r c 10) (prop1-cf c)) '(#x1F 1)))
+  (let ((c (run-cog '((rcr 10 (:imm 4) :wc)) :regs '((10 . #x80000001)) :cf 1)))
+    (want "rcr 80000001 by 4 with C: f8000000, C = 1" (list (r c 10) (prop1-cf c)) '(#xF8000000 1)))
+  (let ((c (run-cog '((rev 10 (:imm 24))) :regs '((10 . #x13)))))
+    (want "rev 13 by 24: the low 8 bits reversed, c8" (r c 10) #xC8))
+  (let ((c (run-cog '((sar 10 (:imm 4)) (ror 11 (:imm 8))) :regs '((10 . #x80000000) (11 . #x12345678)))))
+    (want "sar 80000000 by 4; ror 12345678 by 8" (list (r c 10) (r c 11)) '(#xF8000000 #x78123456)))
+  (let ((c (run-cog '((movs 10 (:imm #x155)) (movd 11 (:imm #x0AA)) (movi 12 (:imm #x1FF))))))
+    (want "movs, movd, movi" (list (r c 10) (r c 11) (r c 12)) '(#x155 #x15400 #xFF800000)))
+  ;; ---- conditions ([P1MAN] table 3-3: bit 2C+Z of CON)
+  (let ((c (run-cog '((mov 10 (:imm 1) (:if #b1010)) (mov 11 (:imm 1) (:if #b0101))) :zf 1)))
+    (want "if_z runs with Z, if_nz does not" (list (r c 10) (r c 11)) '(1 0)))
+  ;; ---- jumps
+  (let ((c (run-cog '((mov 10 (:imm 5)) :loop (add 11 (:imm 3)) (djnz 10 (:imm :loop))))))
+    (want "djnz loop of 5: 15" (r c 11) 15))
+  (let ((c (run-cog '((jmpret 20 (:imm :sub)) (jmp (:imm :halt)) :sub (mov 21 (:imm 9)) (jmp 20)))))
+    (want "jmpret 20,#sub: D[8:0] = 1, back through jmp 20" (list (r c 20) (r c 21)) '(1 9)))
+  (let ((c (run-cog '((tjz 10 (:imm :z)) (mov 11 (:imm 1)) :z (mov 12 (:imm 2))))))
+    (want "tjz of 0 jumps over" (list (r c 11) (r c 12)) '(0 2)))
+  ;; ---- the pipeline: MOVS changes the next instruction too late; the one after sees it
+  (let ((c (run-cog '((movs :a (:imm 7)) :a (mov 10 (:imm 1)) (movs :b (:imm 7)) (nop) :b (mov 11 (:imm 1))))))
+    (want "movs on the next instruction: not seen; after one: seen" (list (r c 10) (r c 11)) '(1 7)))
+  ;; ---- the hub
+  (let ((c (run-cog '((wrlong 10 11) (rdlong 12 11) (rdbyte 13 14) (wrlong 10 15) (rdlong 16 15))
+                    :regs '((10 . #x11223344) (11 . #x100) (14 . #x103) (15 . #x9000)))))
+    (want "wrlong, rdlong; rdbyte of 11; the ROM not written"
+          (list (r c 12) (r c 13) (r c 16)) '(#x11223344 #x11 0)))
+  (let ((c (run-cog '((rdlong 10 11) (rdlong 10 11)) :regs '((11 . #x100)))))
+    (want "cog 0: rdlong at CNT 0 takes 8; the next waits 8 more" (prop1-cnt c) (+ 8 16)))
+  (let ((c (run-cog '((rdlong 10 11) (nop) (nop) (rdlong 10 11)) :regs '((11 . #x100)))))
+    (want "two instructions between hub instructions cost nothing" (prop1-cnt c) (+ 8 4 4 8)))
+  (let ((c (run-cog '((rdlong 10 11)) :regs '((11 . #x100)) :cogid 3)))
+    (want "cog 3: its window at CNT 6: 14 clocks" (prop1-cnt c) 14))
+  (let ((c (run-cog '((locknew 10 :wc) (lockset 10 :wc) (lockset 10 :wc) (lockclr 10 :wc) (cogid 11)) :cogid 2)))
+    (want "locknew 0; lockset C 0 then 1; cogid 2" (list (r c 10) (prop1-cf c) (r c 11)) '(0 1 2)))
+  (let ((c (run-cog '((coginit 10 :wr :wc)) :regs '((10 . #x0004000C)))))
+    (want "coginit (new): cog 0 started, PAR 4, code 0"
+          (list (r c 10) (prop1-cf c) (prop1-hub-running (prop1-hub c)) (aref (prop1-hub-boot-par (prop1-hub c)) 0))
+          '(0 0 1 4)))
+  (let ((c (run-cog '((mov 10 (:imm 100)) (waitcnt 10 (:imm 50))))))
+    (want "waitcnt 100: CNT 100 (4 for MOV, then until 100), D 150"
+          (list (prop1-cnt c) (r c 10)) '(100 150)))
+  (let ((c (run-cog '((waitpeq 10 11)) :regs '((10 . 1) (11 . 1)))))
+    (want "waitpeq with the pin low: the cog waits" (prop1-exc c) +exc-wait+))
+  (let ((c (run-cog '((mov 10 #x1F1)) :regs '((#x1F1 . 77)))))
+    (want "CNT as S: the counter, not its shadow" (r c 10) 0))
+  (let ((c (run-cog '((mov 10 #x1F0) (mov #x1F0 (:imm 5)) (mov 11 #x1F0)) :regs '((#x1F0 . 0)))))
+    (want "PAR written: the shadow; read as S: PAR" (list (r c #x1F0) (r c 11)) '(5 0)))
+  (format t "~D wrong~%" *fails*))
+
+(main)
