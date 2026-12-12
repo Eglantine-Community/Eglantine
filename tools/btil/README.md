@@ -13,11 +13,17 @@ compiler that builds the first ctil in Lisp, and it stays the bootstrap after th
   resolutes. The CMake target `ctil` is btil's binary until ctil in Lisp passes the tests.
 - A part of ctil moves to Lisp when the C that btil lowers from it gives the same output as btil's C on
   every test.
-- ctil in Lisp is in `tools/ctil/src/`, package `CTIL`. It keeps its forms in a store of arrays, not in
-  conses: each object is a number, with its kind, its two fields, its value and its line
-  (`form.lisp`). Its first part is the reader (`read.lisp`, with the numbers in `rdnum.lisp`), which
-  btil lowers into ctil as the engine `ctilread`. It reads as btil's `reader.c` does, but it keeps a
-  symbol as written (its package as text) and `#.` as an object, for a later stage that evaluates.
-  The test `ctil_read` runs its cases as the engine's C and, with the ECL oracle, as Lisp. The next
-  part is the lowering, top-down, from the form store to the xcc tree, with its printer.
+- ctil in Lisp is in `tools/ctil/src/`, package `CTIL`, which btil lowers into ctil as the engine
+  `ctilcore`. The maintainer chose the order: the evaluator moves to Lisp first, and the lowering is
+  then written inside it, top-down, to xcc's tree with its printer.
+  - `heap.lisp` is the heap: every object in arrays, by a 32-bit handle with btil's layout (the kind and
+    the index; an integer immediate with the top bit set). It has the packages and their symbols, and
+    each name once in a pool, so that two names compare as integers.
+  - `read.lisp` (with the numbers in `rdnum.lisp`) reads as btil's `reader.c` does, into the heap, and
+    interns each symbol as it reads. `#.` waits for the evaluator.
+  - `print.lisp` prints an object as btil's `prin1` does, with the shortest float that reads back.
+  - The evaluator comes next: a machine with an explicit stack in the heap, so that the collector
+    finds every handle, as the maintainer chose.
+  - The test `ctil_read` compares the reader and the printer, as the engine's C, with `ctil --read` on
+    each file of `tests/ctil/rd/` and `tests/reader/`; `ctil_read_ecl` does it with ECL running the Lisp.
 - The second stage (ctil in Lisp, lowered by itself) must give the same C as the first: a fixed point.

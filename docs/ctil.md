@@ -280,9 +280,9 @@ and `src/isel/holes.lisp` use), STOKE's MCMC chains
 (`src/isel/stokecore.lisp`, which `src/isel/stoke.lisp`'s `%stoke-search`
 uses), and MCA's analytic price of a block (`src/isel/mcacore.lisp`, which
 `src/isel/mca.lisp`'s `mca-dag-cost` uses: the x86-64 cover prices each
-candidate with it), and the reader of ctil in Lisp (`tools/ctil/src/read.lisp`,
-`tools/btil/README.md`), which reads a file's text into the arrays of its form
-store (`tools/ctil/src/form.lisp`). An engine keeps its state in one store
+candidate with it), and ctil in Lisp (`tools/btil/README.md`): its heap
+(`tools/ctil/src/heap.lisp`), its reader into the heap (`read.lisp`) and its
+printer (`print.lisp`), the engine `ctilcore`. An engine keeps its state in one store
 (`defstore`, `src/core/host.lisp`): a struct of counters and fixed-size
 typed arrays, whose capacities the engine's file gives.
 

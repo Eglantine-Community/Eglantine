@@ -1,0 +1,3 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; integers: a trailing point, signs, above 64 bits
+1. -7 +8 123456789012345678901234567890 -9223372036854775808 9223372036854775808 #xFFFFFFFFFFFFFFFF

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ctil in Lisp's reader and printer (tools/ctil/src) against btil's ctil --read: for each file of FILES, what
+# ctil --read prints (its forms, or its read error) must be what tests/ctil/read.lisp prints with the reader
+# in Lisp, which ctil runs as the C of the engine ctilcore. With ECL, ECL runs the Lisp and must print the same.
+# cmake -DCTIL=... [-DCTIL_OPTS=@file] [-DECL=...] "-DENGINE=a.lisp;..." "-DFILES=x.lisp;..." -DDRIVER=read.lisp
+#       -DOUT=dir -P rdcmp.cmake
+if(CTIL_OPTS)
+    set(opts ${CTIL_OPTS})
+endif()
+set(btil "")
+set(list "(in-package :ctil)\n(setq *rd-files* (list")
+foreach(f ${FILES})
+    execute_process(COMMAND ${CTIL} ${opts} --read ${f} OUTPUT_VARIABLE o ERROR_VARIABLE e)
+    string(APPEND btil "${o}${e}")
+    string(APPEND list "\n \"${f}\"")
+endforeach()
+file(WRITE ${OUT}/rdfiles.lisp "${list}))\n")
+# the list is loaded after the package's file (the ENGINE's), before the driver
+set(input ${ENGINE} ${OUT}/rdfiles.lisp ${DRIVER})
+execute_process(COMMAND ${CTIL} ${opts} --eval ${input} OUTPUT_VARIABLE lisp ERROR_VARIABLE err RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "ctil --eval failed (${rc}): ${err}")
+endif()
+if(NOT lisp STREQUAL btil)
+    file(WRITE ${OUT}/rdcmp.btil.got "${btil}")
+    file(WRITE ${OUT}/rdcmp.lisp.got "${lisp}")
+    message(FATAL_ERROR "ctil in Lisp reads otherwise than btil: diff -u ${OUT}/rdcmp.btil.got ${OUT}/rdcmp.lisp.got")
+endif()
+if(ECL)
+    set(args)
+    foreach(f ${input})
+        list(APPEND args --load ${f})
+    endforeach()
+    execute_process(COMMAND ${ECL} --norc -q
+            --eval "(setq *debugger-hook* (lambda (c h) (declare (ignore h)) (format *error-output* \"~A~%\" c) (ext:quit 1)))"
+            ${args} --eval "(ext:quit 0)"
+        OUTPUT_VARIABLE ecl ERROR_VARIABLE err RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "ecl failed (${rc}): ${err}")
+    endif()
+    if(NOT ecl STREQUAL btil)
+        file(WRITE ${OUT}/rdcmp.btil.got "${btil}")
+        file(WRITE ${OUT}/rdcmp.ecl.got "${ecl}")
+        message(FATAL_ERROR "ECL's run of ctil in Lisp reads otherwise than btil: diff -u ${OUT}/rdcmp.btil.got ${OUT}/rdcmp.ecl.got")
+    endif()
+endif()
+message(STATUS "PASS: the same for each file")

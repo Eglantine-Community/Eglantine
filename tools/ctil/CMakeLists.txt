@@ -51,7 +51,7 @@ endfunction()
 # itself. ctil1 has none and lowers them into ctil2; ctil2 lowers them into ctil, the one every other step runs
 # (an unoptimised ctil is molasses to run, so ctil gives itself its own optimisations). Each engine: its
 # name, the C prefix of its lowered code and the Lisp files it is lowered from, in load order.
-set(ctil_engines egcore satcore fegcore fusecore regcore holecore stokecore mcacore plancore ctilread)
+set(ctil_engines egcore satcore fegcore fusecore regcore holecore stokecore mcacore plancore ctilcore)
 set(ctil_engine_prefix_egcore egc)
 set(ctil_engine_prefix_satcore satc)
 set(ctil_engine_prefix_fegcore fegc)
@@ -61,7 +61,7 @@ set(ctil_engine_prefix_holecore hlc)
 set(ctil_engine_prefix_stokecore stk)
 set(ctil_engine_prefix_mcacore mcac)
 set(ctil_engine_prefix_plancore plnc)
-set(ctil_engine_prefix_ctilread rdc)
+set(ctil_engine_prefix_ctilcore ctc)
 set(ctil_engine_lisp_egcore
     ${PROJECT_SOURCE_DIR}/src/core/package.lisp
     ${PROJECT_SOURCE_DIR}/src/core/types.lisp
@@ -131,15 +131,16 @@ set(ctil_engine_lisp_plancore
     ${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/plancore.lisp)
-# ctil in Lisp (tools/ctil/src): its reader, into its form store
-set(ctil_engine_lisp_ctilread
+# ctil in Lisp (tools/ctil/src): its heap, its reader into it and its printer
+set(ctil_engine_lisp_ctilcore
     ${PROJECT_SOURCE_DIR}/src/core/package.lisp
     ${PROJECT_SOURCE_DIR}/src/core/types.lisp
     ${PROJECT_SOURCE_DIR}/src/core/host.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/package.lisp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/form.lisp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/heap.lisp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/read.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rdnum.lisp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/read.lisp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/print.lisp)
 add_library(ctil_engines1 OBJECT ${btil_src}/engines0.c)
 ctil_program(ctil1 ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines1)
 set(ctil_engines_list "")

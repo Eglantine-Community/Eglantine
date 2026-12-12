@@ -242,12 +242,32 @@ function(xspe_eval_test name)
         set_tests_properties(${name}_ecl PROPERTIES LABELS oracle)
     endif()
 endfunction()
-# ctil in Lisp (tools/ctil/src): its reader, as the C of the engine ctilread in ctil and as Lisp in ECL. Each
-# case prints as ctil --read prints btil's forms, but a float as its bits and a character as its code
-xspe_eval_test(ctil_read ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_SOURCE_DIR}/src/core/types.lisp
+# ctil in Lisp (tools/ctil/src): its heap, reader and printer, as the C of the engine ctilcore in ctil (and
+# as Lisp in ECL, ctil_read_ecl), print each file as ctil --read prints it (tests/ctil/rdcmp.cmake)
+set(ctil_read_engine ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_SOURCE_DIR}/src/core/types.lisp
     ${PROJECT_SOURCE_DIR}/src/core/host.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/package.lisp
-    ${PROJECT_SOURCE_DIR}/tools/ctil/src/form.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/rdnum.lisp
-    ${PROJECT_SOURCE_DIR}/tools/ctil/src/read.lisp ${xspe_tests}/ctil/read.lisp)
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/heap.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/read.lisp
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/rdnum.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/print.lisp)
+file(GLOB ctil_read_files ${xspe_tests}/ctil/rd/*.lisp ${xspe_tests}/reader/*.lisp)
+foreach(t ctil_read ctil_read_ecl)
+    if(t STREQUAL "ctil_read_ecl" AND NOT XSPE_ECL_ORACLE)
+        continue()
+    endif()
+    set(ecl "")
+    if(t STREQUAL "ctil_read_ecl")
+        set(ecl -DECL=${XSPE_ECL})
+    endif()
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${t})
+    add_test(NAME ${t}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${t}.rsp ${ecl}
+            "-DENGINE=${ctil_read_engine}" "-DFILES=${ctil_read_files}" -DDRIVER=${xspe_tests}/ctil/read.lisp
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t} -P ${xspe_tests}/ctil/rdcmp.cmake)
+    set_tests_properties(${t} PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
+endforeach()
+set_tests_properties(ctil_read PROPERTIES LABELS golden)
+if(XSPE_ECL_ORACLE)
+    set_tests_properties(ctil_read_ecl PROPERTIES LABELS oracle)
+endif()
 xspe_eval_test(core_isa ${XSPE_CORE} ${xspe_tests}/core/isa.lisp)
 xspe_eval_test(core_call ${XSPE_CORE} ${xspe_tests}/core/call.lisp)
 xspe_eval_test(core_sigmatch ${XSPE_CORE} ${xspe_tests}/core/sigmatch.lisp)
