@@ -1288,7 +1288,7 @@
      decide replaced by their value"
     (cond ((atom x) x)
           ((eq (car x) 'quote) x)
-          (t (let ((x (cons (car x) (mapcar #'static-fold (cdr x)))))
+          (t (let ((x (keep-same x (cons (car x) (mapcar #'static-fold (cdr x))))))
                (cond ((and (eq (car x) 'if) (= (length x) 4) (member (second x) '(t nil)))
                       (if (second x) (third x) (fourth x)))
                      ((and (eq (car x) 'not) (member (second x) '(t nil))) (not (second x)))
@@ -1322,13 +1322,18 @@
                     (or value
                         (multiple-value-bind (lo hi) (const-range (second test)) (and lo (= lo 0) (= hi 1))))
                     (second test))))
-      (labels ((walk (y)
-                 (cond ((equal y test) value)
-                       ((and bit (equal y bit)) (if value 1 0))
-                       ((atom y) y)
-                       ((eq (car y) 'quote) y)
-                       (t (cons (car y) (mapcar #'walk (cdr y)))))))
-        (walk x))))
+      ;; a DAG walked once: a form met again gives the same answer (SEEN)
+      (let ((seen (make-hash-table :test 'eq)))
+        (labels ((walk (y)
+                   (cond ((equal y test) value)
+                         ((and bit (equal y bit)) (if value 1 0))
+                         ((atom y) y)
+                         ((eq (car y) 'quote) y)
+                         (t (multiple-value-bind (v found) (gethash y seen)
+                              (if found
+                                  v
+                                  (setf (gethash y seen) (keep-same y (cons (car y) (mapcar #'walk (cdr y)))))))))))
+          (walk x)))))
 
   (defun saturation-flags-differ (v)
     "V a lane map of saturation flags, (vmap w (lambda (p...) (wrap w (satu-p k x))) a...) or SATS-P's (the wrap

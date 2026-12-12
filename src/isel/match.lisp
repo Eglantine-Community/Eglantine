@@ -680,6 +680,14 @@
                   (push (list w params outer f) (car *simp-lane-leaves*))
                   f))))))
 
+  (defun keep-same (x new)
+    "X when NEW, a list rebuilt from X, holds the same elements (EQ), else NEW: a form rebuilt with
+     nothing changed stays the form, so that the EQ memos of a search (SIMP's, UWIDTH's, STATIC-P's) know
+     it, and a form read twice in a DAG stays one object"
+    (do ((a x (cdr a)) (b new (cdr b)))
+        ((or (atom a) (atom b)) (if (and (null a) (null b)) x new))
+      (unless (eq (car a) (car b)) (return new))))
+
   (defun simp (x)
     "X simplified (SIMP-1), the answer kept while a search runs (*SIMP-MEMO*)"
     (if (or (atom x) (null *simp-memo*) *range-facts*)
@@ -707,7 +715,7 @@
                   (*uwidth-leaf* (simp-lane-leaf w canon-params outer-leaf))
                   (body (simp (list 'wrap w (sublis rename (third (third x)))))))
              (list* 'vmap w (list 'lambda canon-params body) reordered-args)))
-          (t (let ((x (if (symbolp (car x)) (cons (car x) (mapcar #'simp (cdr x))) (mapcar #'simp x))))
+          (t (let ((x (keep-same x (if (symbolp (car x)) (cons (car x) (mapcar #'simp (cdr x))) (mapcar #'simp x)))))
                (cond ;; constant-index lane access in bit-shift / dpb form so vector
                      ;; extract/insert tiles (pextrd, pinsrd, movd, movq) unify directly
                      ((and (eq (car x) 'lane-le) (integerp (second x)) (integerp (fourth x)))
