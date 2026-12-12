@@ -1,0 +1,44 @@
+A, C: (882)                                      035802467913
+A, C: rA, rX                                     (000000000000 023456789012)
+X twice: rA, rX                                  (000360000360 000120000120)
+P0880: rA, rX, rF                                (081000000001 080000000001 270000000003)
+M0880: rA, rX, rF                                (081000000002 030000000001 270000000003)
+N0880: rA, rX, rF                                (-81000000002 -30000000001 270000000003)
+D: rA, rX                                        (041152263057 041152263056)
+012456014892 + 032A69CZ154G                      044A25CZ643G
+A00006C00125 + 007B0319800Z                      A07B09C9812Z
+500003000000 + 000001900000                      500004900000
+036000500000 + 001562300000                      037562800000
+-00000000000 A -00000000000                      -00000000000
+-00000000000 S 000000000000                      -00000000000
+000000000005 A -00000000005                      000000000000
+-00000000005 S -00000000005                      000000000000
+B + C in one position: a stop                    4
+S on B12345678901: rX                            A12345678901
+04000, -7000                                     00000000ABCD
+;5000, .8000                                     00000000ABCD
+.0: a stop                                       6
+E                                                CITY IS N.Y.
+T: 012345678910 > 009761835011                   T
+T: -12345678910 > 009761835011                   NIL
+T: 012345678910 > -99999999999                   T
+T: -12345678910 > -99999999999                   T
+T: 0BCDEFGHIJKL > 023456789ABC                   T
+T: -BCDEFGHIJKL > 023456789ABC                   NIL
+T: 0BCDEFGHIJKL > -DEFGHIJKLMN                   T
+T: -BCDEFGHIJKL > -DEFGHIJKLMN                   T
+T: 0123456789AB > 234567890ABC                   NIL
+T: 34567890ABCD > -567890ABCDE                   T
+T: 67890ABCDEFG > 7890ABCDEFGH                   NIL
+R after the overflow: (004)                      000000U00024
+the stop at 003                                  (2 4)
+the counter at the end: (020)                    V99940W00880
+the stop at 000                                  2
+V050 W063                                        (BBBBBBBBBBBB AAAAAAAAAAAA)
+V059 W100                                        (AAAAAAAAAAAA ZZZZZZZZZZZZ)
+the swap                                         (022222222222 011111111111 2)
+1n: tape, refused                                7
+10m: type-in, refused                            8
+B00A12: the tank selector                        5
+0 wrong
+[exit 0]

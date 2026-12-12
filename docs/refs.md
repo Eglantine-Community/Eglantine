@@ -64,6 +64,7 @@
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
+  * [UNIVAC I (src/isa/univac1)](#univac-i-srcisaunivac1)
   * [HP Saturn (src/isa/saturn, tools/isagen/saturn.lisp)](#hp-saturn-srcisasaturn-toolsisagensaturnlisp)
   * [Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)](#hewlett-packard-pa-risc-srcisahppa-toolsisagenhppalisp)
   * [Renesas RX (src/isa/rx, tools/isagen/rx.lisp)](#renesas-rx-srcisarx-toolsisagenrxlisp)
@@ -4920,6 +4921,31 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   EOF 0, -1 or no change), "Conventions" (wrap; no negative addresses), and
   the programs Hello World, cell size and the cats (committed in the tests).
   The models of src/isa/bf.
+
+### UNIVAC I (src/isa/univac1)
+
+The four files are bitsavers.org's (`pdf/univac/univac1/`), fetched 2026-12-12 from its mirror
+bitsavers.trailing-edge.com at the same paths. Each is a scan with an OCR layer. Remington Rand's
+documents, read for facts.
+
+- **[U1-M54]** Remington Rand, Electronic Computer Department, Training Section. *Manual of Operation for
+  UNIVAC System* ("The Central Computer of the UNIVAC System"), 1954, 125 pages, no document number,
+  `UNIVAC1_Operating_Manual_1954.pdf` (SHA-256
+  `0cdd7e10fa467fb690a61eeea616dec89e78635398aaf422201746c5ffa5744c`). The registers and memory (PDF p9,
+  p56), the cycle (p11), the instructions (p60 to 63, p70, p73), the overflow (p63), the character code
+  (Chart C, p122), the adds with letters and the swap (p13, p14).
+- **[U1-M59]** Sperry Rand. *Basic Programming, UNIVAC I Data Automation System*, U1592 Rev. 1A,
+  1958-1959, `UNIVAC1_Programming_1959.pdf` (SHA-256
+  `2b4c3c18112a5a0820cf886e417cb605408b635fdc6bdaf658638c7d738c3efc`). The rules of printed p106 to 120
+  (V, W, Y, Z, the shifts, S, the overflow, R), the multiply and divide (p30, p31, p110 to 113), T (p39 to
+  40), and the worked examples of `tests/isa/univac1/sem.lisp`.
+- **[U1-M53]** Remington Rand, Eckert-Mauchly Division. *Programming for the UNIVAC Fac-tronic System*,
+  January 1953, `UNIVAC_Programming_Jan53.pdf` (SHA-256
+  `43c5d264ca939465bfa316cd7ea949f1fa6459863df741f800c09bd877bc2606`). The adder's rules (PDF p55 to 63),
+  the C-10 list of times (PDF p244 to 251).
+- **[U1-CARD]** Eckert-Mauchly Computer Corp. *UNIVAC System* code card, 1951, `UnivacI_RefCard.pdf`
+  (SHA-256 `87a6858433286efffcbf4c7bcdb96460d62ad656d06d7125af924fed4542d97f`). The older character code
+  of 1951 (README.md, "Open choices").
 
 ### HP Saturn (src/isa/saturn, tools/isagen/saturn.lisp)
 
