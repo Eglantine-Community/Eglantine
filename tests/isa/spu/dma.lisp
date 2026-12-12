@@ -92,3 +92,23 @@
   (mfc-execute cpu #x44 0 8 #x1000 #x2000 0)
   (format t "list: error ~X: " (spu-mfc-error cpu))
   (mfc-error-say cpu) (terpri))
+
+;; A full command queue blocks the command, but not its arguments.
+(let ((cpu (make-spu)))
+  (setf (spu-mfc-qcount cpu) 16 (spu-status cpu) +spu-running+)
+  (spu-chan-write cpu +mfc-lsa+ 32)
+  (unless (and (= (spu-mfc-lsa cpu) 32) (= (spu-status cpu) +spu-running+))
+    (error "MFC argument blocked"))
+  (spu-chan-write cpu +mfc-cmd+ #x40)
+  (unless (and (= (spu-wait-ch cpu) +mfc-cmd+) (= (spu-status cpu) +spu-waiting+)
+               (= (spu-mfc-qcount cpu) 16))
+    (error "full MFC queue accepted a command")))
+
+(dolist (ch (list +spu-wroutmbox+ +spu-wroutintrmbox+))
+  (let ((cpu (make-spu)))
+    (setf (spu-status cpu) +spu-running+)
+    (spu-chan-write cpu ch 11)
+    (spu-chan-write cpu ch 22)
+    (unless (and (= (spu-wait-ch cpu) ch) (= (spu-status cpu) +spu-waiting+)
+                 (= (if (= ch +spu-wroutmbox+) (spu-out-mbox cpu) (spu-out-intr-mbox cpu)) 11))
+      (error "full outbound mailbox overwritten"))))

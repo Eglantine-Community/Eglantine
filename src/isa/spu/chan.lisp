@@ -143,8 +143,23 @@
            v))
         (t 0)))
 
+(defun spu-stall (cpu ch)
+  "block on channel CH: the instruction is retried when the SPU resumes"
+  (declare (type spu cpu) (type (unsigned-byte 7) ch))
+  (setf (spu-npc cpu) (spu-pc cpu)
+        (spu-wait-ch cpu) ch
+        (spu-status cpu) (logior (logandc2 (spu-status cpu) +spu-running+) +spu-waiting+))
+  nil)
+
+;; Only the command queue and the two outbound mailboxes can block
+;; a valid write [SPUISA]. Test their counts in the selected arm.
+(defmacro when-writable (cpu ch &body body)
+  `(if (= (spu-chcnt ,cpu ,ch) 0)
+       (spu-stall ,cpu ,ch)
+       (progn ,@body)))
+
 (defun spu-wrch (cpu ch v)
-  "write V to channel CH (its count is nonzero)"
+  "write V to channel CH or stall until it has space"
   (declare (type spu cpu) (type (unsigned-byte 7) ch) (type (unsigned-byte 32) v))
   (cond ((= ch +spu-wreventmask+) (setf (spu-event-mask cpu) v))
         ((= ch +spu-wreventack+)
@@ -163,20 +178,20 @@
         ((= ch +mfc-eal+) (setf (spu-mfc-eal cpu) v))
         ((= ch +mfc-size+) (setf (spu-mfc-size cpu) (bit-field v 0 16)))
         ((= ch +mfc-tagid+) (setf (spu-mfc-tag cpu) (bit-field v 0 5)))
-        ((= ch +mfc-cmd+) (mfc-enqueue cpu v) (mfc-drain cpu))
+        ((= ch +mfc-cmd+)
+         (when-writable cpu +mfc-cmd+
+           (mfc-enqueue cpu v) (mfc-drain cpu)))
         ((= ch +mfc-wrtagmask+) (setf (spu-mfc-tag-mask cpu) v))
         ((= ch +mfc-wrtagupdate+) (setf (spu-mfc-tag-update cpu) (bit-field v 0 2) (spu-mfc-tag-req cpu) 1))
         ((= ch +mfc-wrliststallack+) (mfc-stall-ack cpu (bit-field v 0 5)))
-        ((= ch +spu-wroutmbox+) (setf (spu-out-mbox cpu) v (spu-out-mbox-count cpu) 1))
-        ((= ch +spu-wroutintrmbox+) (setf (spu-out-intr-mbox cpu) v (spu-out-intr-mbox-count cpu) 1)))
-  nil)
-
-(defun spu-stall (cpu ch)
-  "block on channel CH: the instruction is retried when the SPU resumes"
-  (declare (type spu cpu) (type (unsigned-byte 7) ch))
-  (setf (spu-npc cpu) (spu-pc cpu)
-        (spu-wait-ch cpu) ch
-        (spu-status cpu) (logior (logandc2 (spu-status cpu) +spu-running+) +spu-waiting+))
+        ((= ch +spu-wroutmbox+)
+         (when-writable cpu +spu-wroutmbox+
+           (setf (spu-out-mbox cpu) v (spu-out-mbox-count cpu) 1)))
+        ((= ch +spu-wroutintrmbox+)
+         (when-writable cpu +spu-wroutintrmbox+
+           (setf (spu-out-intr-mbox cpu) v (spu-out-intr-mbox-count cpu) 1)))
+        ;; Preserve count and stall effects for writes to read channels.
+        (t (when-writable cpu ch nil)))
   nil)
 
 ;;; Declared call effects for SPU channel instructions ([SPUISA] section 10,
@@ -239,9 +254,7 @@
    :flags nil
    :end-block t
    :doc "Write VAL to SPU channel CH; stalls when count is zero, halts on MFC error [SPUISA].")
-  (if (= (spu-chcnt cpu ch) 0)
-      (spu-stall cpu ch)
-      (spu-wrch cpu ch val)))
+  (spu-wrch cpu ch val))
 
 ;; the channel number sits in the ra field [SPUISA]
 (defspu rdch :rr #x00d (rt (ch ra))
