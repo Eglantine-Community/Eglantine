@@ -17,5 +17,5 @@ i386-emit-mem: the form has no ModRM r/m for memory, i386-emit writes it: RET
 i386-emit: the r/m is memory only, which i386-emit-mem writes: LEA.R32.M
 refused 17, taken 8, wrong 0
 i386-emit: r8 cannot be encoded in 32-bit mode (3 bits: r0 to r7) as ModRM.reg: ADD.R/M32.R32
-ctil: <src>/tools/ctil/lisp/prelude.lisp:<line>: index 1 out of range: (%SET-SVREF COMMON-LISP::A (CAR COMMON-LISP::SUBS) COMMON-LISP::V)
+ctil: <src>/tools/ctil/lisp/prelude.lisp:<line>: index 1 out of range for vector of length 1: (%SET-AREF COMMON-LISP::A (CAR COMMON-LISP::SUBS) COMMON-LISP::V)
 [exit 1]

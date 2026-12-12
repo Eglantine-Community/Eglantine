@@ -1,4 +1,4 @@
 held: 16 XMM temporaries
 rec: the instruction at 0000000000001234 holds more registers at once than the map's 16 scratch XMM
-ctil: <src>/tools/ctil/lisp/prelude.lisp:<line>: index 9 out of range: (%SET-SVREF COMMON-LISP::A (CAR COMMON-LISP::SUBS) COMMON-LISP::V)
+ctil: <src>/tools/ctil/lisp/prelude.lisp:<line>: index 9 out of range for vector of length 8: (%SET-AREF COMMON-LISP::A (CAR COMMON-LISP::SUBS) COMMON-LISP::V)
 [exit 1]

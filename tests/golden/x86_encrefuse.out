@@ -32,5 +32,5 @@ x86-emit: the r/m is memory only, which x86-emit-mem writes: LEA.R64.M
 i386-emit: 32-bit mode has no VEX or EVEX form: VPCMPEQD.XMM.XMM.XMM/M128
 refused 32, taken 16, wrong 0
 x86-emit: xmm17 cannot be encoded in VEX (4 bits: xmm0 to xmm15) as ModRM.reg: VPCMPEQD.XMM.XMM.XMM/M128
-ctil: <src>/tools/ctil/lisp/prelude.lisp:<line>: index 1 out of range: (%SET-SVREF COMMON-LISP::A (CAR COMMON-LISP::SUBS) COMMON-LISP::V)
+ctil: <src>/tools/ctil/lisp/prelude.lisp:<line>: index 1 out of range for vector of length 1: (%SET-AREF COMMON-LISP::A (CAR COMMON-LISP::SUBS) COMMON-LISP::V)
 [exit 1]
