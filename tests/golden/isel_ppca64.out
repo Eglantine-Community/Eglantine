@@ -1,4 +1,4 @@
-the PPU's instructions 376, with an A64 plan 123
+the PPU's instructions 377, with an A64 plan 123
 add addc addi addic addis and andc b bc bcctr bclr cntlzd
 cntlzw dcbf dcbst dcbt dcbtst divdu divwu dss dst dstst eieio eqv
 extsb extsh extsw fabs fmr fnabs fneg icbi isync lbz lbzu lbzux

@@ -13,8 +13,8 @@
 ;;;; with VMX's rules around them (below, "single-precision lanes").
 ;;;;
 ;;;; TODO: vrefp/vrsqrtefp return the correctly rounded value where the Cell
-;;;; gives its estimate (a model feature, model.lisp, once known); vexptefp
-;;;; and vlogefp are not defined yet (illegal).
+;;;; gives its estimate (a model feature, model.lisp, once known); vlogefp
+;;;; is not defined yet (illegal).
 ;;;;
 ;;;; Every instruction here is a model's with the feature :vmx (the Cell,
 ;;;; ppc64le); the 750 family has none, and primary opcode 4 is its paired
@@ -408,6 +408,14 @@
                                   (let ((r (ffma :f32 :rne a c (fneg :f32 b))))
                                     (vf-out (if (fnan-p :f32 r) r (fneg :f32 r)))))))
                        (reg vr va) (reg vr vb) (reg vr vc))))
+
+;; [AVPEM] vexptefp, Table 6-5. Use the core exponential for the estimate, with the VMX
+;; NaN and non-Java rules on each lane. Integral powers in range are exact.
+(defvx2 vexptefp 394 "Vector 2 Raised to the Exponent Estimate Floating-Point"
+  (vmap 32 (lambda (y)
+             (let ((x (vf-in y)))
+               (if (fnan-p :f32 x) (fquiet :f32 x) (vf-out (fexp2 :f32 x)))))
+        b))
 
 ;; reciprocal and reciprocal square root: [AVPEM] bounds the estimates'
 ;; error (1/4096), this gives the correctly rounded 1/x and the reciprocal

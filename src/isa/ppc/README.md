@@ -124,7 +124,8 @@ output against `tests/golden/`; ECL under `XSPE_ECL_ORACLE`).
 * FP with exceptions enabled (no FRT update, scaled results, interrupts),
   NI mode.
 * `vrefp`, `vrsqrtefp`: the Cell's estimate values (now correctly rounded;
-  a model feature once known); `vexptefp`, `vlogefp`. (`fres` and
+  a model feature once known). `vexptefp` uses the core exponential.
+  `vlogefp` is still undefined. (`fres` and
   `frsqrte` give the Cell's estimates under `:estimate-tables`.)
 * The timebase frequency is the model's (`:timebase-hz`), but the unix
   resolute's `host-timebase` counts at the Cell's 79.8 MHz; a second model

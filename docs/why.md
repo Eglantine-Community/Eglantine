@@ -178,7 +178,7 @@ one measure across pairs):
 
 | Guest to host | Covered | Printed by |
 |---|---|---|
-| PowerPC (`cell`) to x86-64 | 216 of 376 instructions with native code | `isel_ppu` |
+| PowerPC (`cell`) to x86-64 | 268 of 377 instructions with native code | `isel_ppu` |
 | SPU to x86-64, a PS3 build | 177 of 194 instructions | `isel_spux86f` |
 | SPU to x86-64, flags kept as an `lle` build keeps them | 162 of 194 | `isel_spux86` |
 | VR4300 to x86-64 | 35 of 39 instructions with one register result | `isel_vr4300x86` |
