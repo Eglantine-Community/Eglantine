@@ -73,6 +73,7 @@ srem-as-sdiv-mul-sub: proved, 4 instances
 wrap-dec-is-add: proved, 16 instances
 sub-borrow-is-add: proved, 4 instances
 sub-is-add-complement: proved, 16 instances
+wrapped-not-is-xor: proved, 16 instances
 zero-test-is-carry: proved, 16 instances
 carry-out-is-sum-bit: proved for operands of its :widths ((a w) (b w) (c 1)), 4 instances (wider operands: refuted)
 not-borrow-is-sum-bit: proved for operands of its :widths ((a w) (b w) (c 1)), 4 instances (wider operands: refuted)
@@ -83,7 +84,7 @@ add-lt-is-borrow: proved for operands of its :widths ((c w) (d w)), 4 instances 
 add-carry-lt-is-carry-out: proved for operands of its :widths ((c w)), 4 instances (wider operands: refuted)
 sub-lt-is-borrow-flat: proved for operands of its :widths ((c w) (d w)), 4 instances (wider operands: refuted)
 sub-lt-is-borrow-group: proved for operands of its :widths ((c w) (d w)), 4 instances (wider operands: refuted)
-axioms: 85, 0 not proved
+axioms: 86, 0 not proved
 a false axiom, (a | b) & m = a | (b & m): refuted
 a false axiom on a test, b2i (b2i t = 1) = b2i (not t): refuted
 ~a + b + 1 and b - a: apart before saturation, one class after 5 rounds

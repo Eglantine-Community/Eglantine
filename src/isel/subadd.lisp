@@ -29,3 +29,14 @@
 (defrewrite sub-is-add-complement (w a b)
   (wrap w (- a b))
   (wrap w (+ (+ a (logxor b (- (ash 1 w) 1))) 1)))
+
+;; a w-bit complement is its low w bits xor w ones: an immediate's stays an
+;; immediate below 2^w (255 - imm), a loaded byte's is one exclusive or with
+;; 2^w - 1 (the 6600's BXi Xj-Xk with 377B: it complements only a whole
+;; 60-bit word). Where the complement and the exclusive or price the same,
+;; the cover keeps the complement as written (tile.lisp's COVER-BETTER-P: a
+;; tile beats a rewrite in a tie), so the SPU's SPIR-V plans keep OpNot
+;; (isel_tile)
+(defrewrite wrapped-not-is-xor (w x)
+  (wrap w (lognot x))
+  (logxor (wrap w x) (- (ash 1 w) 1)))

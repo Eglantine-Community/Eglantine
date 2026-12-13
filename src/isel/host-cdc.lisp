@@ -57,19 +57,6 @@
   (+ a b c)
   (+ (+ a b) c))
 
-;;; ---- a w-bit complement as an exclusive or -------------------------------------------------------
-;;
-;; The 6600 complements a whole 60-bit word (BXi -Xk). A guest's w-bit
-;; complement (subadd.lisp's SUB-BORROW-IS-ADD: the 6502's SBC) is its low w
-;; bits xor w ones: an immediate's stays an immediate below 2^w (255 - imm),
-;; a loaded byte's is one BXi Xj-Xk with 377B. True on every host
-;; (tests/isel/ocadd.lisp); loaded for every host it gave the SPU's SPIR-V
-;; plans an OpBitwiseXor with a constant where OpNot costs the same
-;; (isel_tile), so it stays with the CDC hosts.
-(defrewrite wrapped-not-is-xor (w x)
-  (wrap w (lognot x))
-  (logxor (wrap w x) (- (ash 1 w) 1)))
-
 ;;; ---- a compare's flag on the long adder -------------------------------------------------------
 ;;
 ;; The 6600 has no instruction that sets a register from a compare; only a

@@ -277,10 +277,10 @@ neg.r/m8: dest 6, sf -, zf 5, pf -, of -, af -, cf -
 neg.r/m16: dest 7, sf -, zf 5, pf -, of -, af -, cf -
 neg.r/m32: dest 2, sf -, zf 4, pf -, of -, af -, cf -
 neg.r/m64: dest 1, sf -, zf 4, pf -, of -, af -, cf -
-not.r/m8: dest -
-not.r/m16: dest -
-not.r/m32: dest -
-not.r/m64: dest -
+not.r/m8: dest 6
+not.r/m16: dest 7
+not.r/m32: dest 4
+not.r/m64: dest 6
 or.al.imm8: dest -, af u, of 1, cf 1, sf -, zf -, pf -
 or.ax.imm16: dest -, af u, of 1, cf 1, sf -, zf -, pf -
 or.eax.imm32: dest -, af u, of 1, cf 1, sf -, zf -, pf -
@@ -509,8 +509,8 @@ xor.r8.r/m8: dest 7, af u, of 1, cf 1, sf -, zf 6, pf -
 xor.r16.r/m16: dest 8, af u, of 1, cf 1, sf -, zf 6, pf -
 xor.r32.r/m32: dest 3, af u, of 1, cf 1, sf -, zf 6, pf -
 xor.r64.r/m64: dest 1, af u, of 1, cf 1, sf -, zf 4, pf -
-andn.r32a.r32b.r/m32: dest 2, af u, pf u, of 1, cf 1, zf -, sf -
-andn.r64a.r64b.r/m64: dest 1, af u, pf u, of 1, cf 1, zf -, sf -
+andn.r32a.r32b.r/m32: dest 2, af u, pf u, of 1, cf 1, zf 9, sf -
+andn.r64a.r64b.r/m64: dest 1, af u, pf u, of 1, cf 1, zf 10, sf -
 bextr.r32a.r/m32.r32b: dest -, sf u, af u, pf u, of 1, cf 1, zf -
 bextr.r64a.r/m64.r64b: dest -, sf u, af u, pf u, of 1, cf 1, zf -
 blsi.r32.r/m32: dest 4, af u, pf u, of 1, cf -, zf 7, sf -
@@ -536,12 +536,12 @@ sarx.r64a.r/m64.r64b: dest -
 shlx.r64a.r/m64.r64b: dest -
 shrx.r64a.r/m64.r64b: dest -
 forms: 537
-dest: covered 147, not covered 312
+dest: covered 151, not covered 308
 implicit: covered 6, not covered 12
 cf: covered 94, not covered 194
 pf: covered 3, not covered 222, undefined 59
 af: covered 25, not covered 99, undefined 160
-zf: covered 106, not covered 137, undefined 17
+zf: covered 108, not covered 135, undefined 17
 sf: covered 9, not covered 226, undefined 49
 of: covered 90, not covered 128, undefined 78
 form: unread 52
