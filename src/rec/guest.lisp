@@ -62,6 +62,10 @@
      (rec-state-off SLOT) the slot's offset, each (rec-state-width SLOT) its
      bits (isel's GUEST-SLOTS, from DEFREGS and DEFCONTROL)"
     (cond ((atom form) form)
+          ;; the recompiler's scratch word: its own slot, or the spill area's last (REC-SCRATCH-OFF-FORM)
+          ((and (eq (car form) 'rec-state-off) (symbolp (second form))
+                (string= (symbol-name (second form)) "REC-SCRATCH"))
+           (rec-scratch-off-form state))
           ((and (eq (car form) 'rec-state-off) (symbolp (second form)))
            `(slot-offset ,state ,(intern (symbol-name (second form)) (symbol-package state))))
           ((and (eq (car form) 'rec-state-width) (symbolp (second form)))

@@ -43,3 +43,8 @@
   ;; with too few slots it says so
   (let ((*rec-gen-spill-slots* 8))
     (format t "a spill area of 8 slots: ~A~%" (or (rec-unfit-line insn (list v)) "fits"))))
+
+;; the scratch word a float flag tile's status goes through (genx86.lisp, REC-SCRATCH-OFF-FORM): the SPU's
+;; state names none, so it is the last slot of its spill area, which no variant spills to
+(format t "the SPU's spill slots: ~D, its scratch word: ~(~S~)~%"
+        (rec-spill-slots 'isa.spu::spu) (rec-scratch-off-form 'isa.spu::spu))
