@@ -150,9 +150,12 @@ if(xspe_x86_need_ia32)
     list(APPEND XSPE_LISP ${XSPE_I386})
 endif()
 if(NOT xspe_x86_need_ia32 OR XSPE_HOST STREQUAL "x86" OR XSPE_X86_SYSTEM)
+    # the build CPU's model (HOST) before the state: its vector registers are the model's (state.lisp)
     if(NOT xspe_x86_need_ia32)
         list(APPEND XSPE_LISP
             ${CMAKE_CURRENT_LIST_DIR}/package.lisp
+            ${CMAKE_CURRENT_LIST_DIR}/hostcpu.lisp
+            ${xspe_x86_hostcpu}
             ${CMAKE_CURRENT_LIST_DIR}/state.lisp)
         if(XSPE_X86_BUS)
             list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/bus.lisp)
@@ -165,6 +168,8 @@ if(NOT xspe_x86_need_ia32 OR XSPE_HOST STREQUAL "x86" OR XSPE_X86_SYSTEM)
             ${CMAKE_CURRENT_LIST_DIR}/defx86.lisp)
     else()
         list(APPEND XSPE_LISP
+            ${CMAKE_CURRENT_LIST_DIR}/hostcpu.lisp
+            ${xspe_x86_hostcpu}
             ${CMAKE_CURRENT_LIST_DIR}/state.lisp)
         if(XSPE_X86_BUS)
             list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/bus.lisp)
@@ -173,8 +178,6 @@ if(NOT xspe_x86_need_ia32 OR XSPE_HOST STREQUAL "x86" OR XSPE_X86_SYSTEM)
             ${CMAKE_CURRENT_LIST_DIR}/pcmpstr-ops.lisp)
     endif()
     list(APPEND XSPE_LISP
-        ${CMAKE_CURRENT_LIST_DIR}/hostcpu.lisp
-        ${xspe_x86_hostcpu}
         ${CMAKE_CURRENT_LIST_DIR}/gen/gp.lisp
         ${CMAKE_CURRENT_LIST_DIR}/gen/sse.lisp
         ${CMAKE_CURRENT_LIST_DIR}/gen/avx.lisp

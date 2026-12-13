@@ -118,6 +118,10 @@
   (written-pages :width 64)
   (wanted-pages :width 64))
 
+;; the register fields of the encodings (RT, RA, RB, RC) are 7 bits: each names all 128 registers
+;; ([SPUISA], "Instruction formats"). The file has no views: a lane is reached only through a form
+(defreach spu (gpr :rr 7))
+
 ;; register n as a v128: deprecated, (reg gpr n) inside an instruction
 (defmacro gpr (n) `(aref (spu-gpr cpu) ,n))
 

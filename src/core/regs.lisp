@@ -111,6 +111,84 @@
     "the names of KEY's register files, in order"
     (mapcar #'rf-name (find-regs key)))
 
+  ;; ---- units and slots -------------------------------------------------------------------------
+  ;;
+  ;; A unit is one storage register: register n of a file with storage, its bits the slot's element
+  ;; (the file's :storage, else its width). REGS-UNITS gives them in DEFREGS order, a file's registers
+  ;; from 0 up. A slot is where a register of any file or view lives: (unit lsb width), the unit's
+  ;; bits lsb .. lsb + width - 1; a register is the list of its slots, from its low bits up
+  ;; (RF-STORAGE-BITS: a :join view has one slot per part, an :alias view one in its base's unit).
+
+  (defun rf-unit-bits (key f)
+    "the bits of a unit of file F (of KEY, with storage): its :storage, else its width for KEY's model"
+    (or (rf-storage f) (let ((*isa-context* key)) (static-value (rf-width f) nil))))
+
+  (defun regs-units (key)
+    "-> a vector of KEY's units, one per storage register, each (:file name :n n :bits w); N is nil for a file
+     of one register"
+    (coerce (loop for f in (find-regs key)
+                  for bits = (rf-unit-bits key f)
+                  append (if (rf-count f)
+                             (loop for n below (rf-count f) collect (list :file (rf-name f) :n n :bits bits))
+                             (list (list :file (rf-name f) :n nil :bits bits))))
+            'vector))
+
+  (defun regs-unit (key file n)
+    "the index in REGS-UNITS of KEY of register N (nil: the one) of FILE, a file with storage"
+    (let ((at 0))
+      (dolist (f (find-regs key) (error "~S has no register file ~S with storage" key file))
+        (when (same-name-p (rf-name f) file)
+          (unless (if (rf-count f) (and (integerp n) (< -1 n (rf-count f))) (null n))
+            (error "~S's file ~S has no register ~S (its count: ~S)" key file n (rf-count f)))
+          (return (+ at (or n 0))))
+        (incf at (or (rf-count f) 1)))))
+
+  (defun regs-slots (key file &optional n)
+    "-> ((unit lsb width) ...): the slots of register N (nil: the one) of KEY's FILE, a file or a view, from its
+     low bits up"
+    (let ((f (regs-file key file)))
+      (loop for (sf slsb sw) in (rf-storage-bits key f)
+            collect (list (regs-unit key (rf-name sf) (and (rf-count sf) n)) slsb sw))))
+
+  ;; ---- reach -----------------------------------------------------------------------------------
+  ;;
+  ;; Which registers of a file an instruction can name is a fact of its encoding: the width of the
+  ;; register field. DEFREACH declares, per encoding of the ISA, the bits its field for FILE has and
+  ;; the features (of the ISA's model) that encoding needs:
+  ;;
+  ;;   (defreach x86 (xmm :rex 4) (xmm :vex 4) (xmm :evex 5 :features (:avx512f :avx512vl)))
+  ;;
+  ;; A field of B bits names registers 0 .. 2^B - 1 of the file, those it has.
+
+  (defvar *reg-reach* (make-hash-table :test 'eq) "state type -> ((file encoding bits features) ...)")
+
+  (defun regs-reach (key file)
+    "-> ((encoding bits features) ...): the encodings DEFREACH declares for KEY's FILE, in order"
+    (loop for (f enc bits features) in (gethash (isa-key key) *reg-reach*)
+          when (same-name-p f file) collect (list enc bits features)))
+
+  (defun regs-reached (key file &key (model nil model-p) every)
+    "the numbers of FILE's registers (of KEY) an encoding names: those some encoding names, or with EVERY those
+     each names; only the encodings whose features MODEL (a model's name) has, when MODEL is given (nil: none
+     has any). Nil when DEFREACH declares no encoding of FILE"
+    (let* ((f (regs-file key file))
+           (encs (remove-if-not (lambda (e) (or (null (third e)) (not model-p)
+                                                (and model (model-has-all model (third e)))))
+                                (regs-reach key file)))
+           (n (and encs (reduce (if every #'min #'max) (mapcar (lambda (e) (ash 1 (second e))) encs)))))
+      (and n (loop for i below (min n (or (rf-count f) 1)) collect i)))))
+
+(defmacro defreach (state &rest entries)
+  "declare the register fields of STATE's encodings: each (file encoding bits &key features), the field for
+   FILE of ENCODING has BITS bits, and ENCODING needs FEATURES of the ISA's model"
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (setf (gethash ',state *reg-reach*)
+           ',(mapcar (lambda (e) (destructuring-bind (file enc bits &key features) e (list file enc bits features)))
+                     entries))
+     ',state))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+
   (defun parse-reg-field (spec)
     "(name lsb &optional (width 1) &key count stride) -> (name lsb width count stride)"
     (destructuring-bind (name lsb &optional (width 1) &key count stride) spec

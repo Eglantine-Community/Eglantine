@@ -30,6 +30,9 @@
 ;;;;     :args (:int (REG...) :float (REG...) :vec (REG...))
 ;;;;     :results (:int (REG...) :float (REG...))
 ;;;;     :callee-saved (REG...)  what a called function preserves (general registers)
+;;;;     :callee-saved-bits ((FILE FIRST LAST LSB WIDTH) ...)  what it preserves of other register files:
+;;;;                             bits LSB .. LSB + WIDTH - 1 of FILE's registers FIRST .. LAST (FILE a DEFREGS
+;;;;                             file of the ISA's state, compared by name; ABI-CALLEE-SAVED-SLOTS)
 ;;;;     :reserved ((ROLE REG) ...)  registers the ABI gives a fixed use (:zero :toc :tls :gp :platform :kernel
 ;;;;                             :assembler :veneer): never a value's)
 ;;;;     :host T                 the convention the recompiler's blocks keep on a CPU host of its ISA (the
@@ -145,6 +148,11 @@
   (defun abi-reserved (name role)
     "the register ABI NAME reserves for ROLE (:toc :tls :gp :platform ...), nil for none"
     (second (assoc role (abi name :reserved))))
+
+  (defun abi-callee-saved-slots (name state)
+    "-> ((unit lsb width) ...): the bits of STATE's units (REGS-UNITS) ABI NAME's :callee-saved-bits keep"
+    (loop for (file first last lsb width) in (abi name :callee-saved-bits)
+          append (loop for n from first to last collect (list (regs-unit state file n) lsb width))))
 
   (defun abi-fixed-regs (name)
     "the registers of ABI NAME that never hold a value a function computes: the stack pointer, the reserved ones,
@@ -279,7 +287,7 @@
 ;; Microsoft x64: the Xbox Series (xsx) guest, a Windows PE32+ program. One register a position,
 ;; whichever class (the 1st argument RCX or XMM0, the 2nd RDX or XMM1, ...); the caller leaves 32
 ;; bytes of home space above the return address (the hook layout's :win64, src/core/hook.lisp); no
-;; red zone. XMM6-XMM15 are callee-saved as well (general registers only listed here)
+;; red zone. XMM6-XMM15 are callee-saved as well (:callee-saved-bits)
 (defabi win64 :isa x86-64 :ref "[MSX64ABI] \"x64 calling convention\" *(unverified: from memory)*"
   :word-bits 64
   :sp "RSP" :grows :down :align 16 :red-zone 0
@@ -288,6 +296,7 @@
          :float ("XMM0" "XMM1" "XMM2" "XMM3"))
   :results (:int ("RAX") :float ("XMM0"))
   :callee-saved ("RBX" "RBP" "RDI" "RSI" "R12" "R13" "R14" "R15")
+  :callee-saved-bits ((xmm 6 15 0 128))
   ;; MSVC's object model on x64: the vfptr at 0, the vftable's slot -1 the Complete Object Locator's address;
   ;; the locator, TypeDescriptor, ClassHierarchyDescriptor and BaseClassDescriptors refer to each other by
   ;; 32-bit offsets from the image base, which the locator gives itself (pSelf) ([MSVCRTTI]: clang's
@@ -375,6 +384,8 @@
          :float ("V0" "V1" "V2" "V3" "V4" "V5" "V6" "V7"))
   :results (:int ("X0" "X1") :float ("V0" "V1"))
   :callee-saved ("X19" "X20" "X21" "X22" "X23" "X24" "X25" "X26" "X27" "X28")
+  ;; of V8-V15 only the low 64 bits (D8-D15): [AAPCS64] 6.1.2
+  :callee-saved-bits ((vreg 8 15 0 64))
   :reserved ((:veneer "X16") (:veneer "X17") (:platform "X18"))
 ;; Itanium with the Arm 64-bit C++ ABI's pointer to member function: the virtual flag in adj's low bit, as code
 ;; addresses use every bit of ptr ([CPPABI64] 4.2.1; clang's GenericAArch64, [CLANG19] ItaniumCXXABI.cpp). The

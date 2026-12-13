@@ -4,7 +4,8 @@
 ;;;; x86-64 is never emulated: this state exists so that each form's semantics
 ;;;; is a function that can be run on sample values (the tests) and read by
 ;;;; ctil's selection. Sixteen general-purpose registers, sixteen vector
-;;;; registers (the low 128 bits in XMM, the upper ones of a ymm in YMMH, YMM the view of both),
+;;;; registers (the low 128 bits in XMM, the upper ones of a ymm in YMMH, YMM the view of both;
+;;;; thirty-two with AVX-512, the bits 511-256 in ZMMH, ZMM the view of the three),
 ;;;; RFLAGS and MXCSR (flag registers with named fields), the x87 control,
 ;;;; status and tag words (FLDCW, FNSTCW, FNSTSW, FNINIT, FNCLEX), the fault a form
 ;;;; raised, and MVAL, the value of a memory-only operand (m64, m128): memory
@@ -20,13 +21,29 @@
 ;; width is the unit of its encoding, the byte ([SDM] Vol. 2A, 2.1)
 (defisa x86 :width 8 :endian :little :state x86 :doc "x86-64")
 
-(defstruct (x86 (:conc-name x86-))
+;; The vector registers the build's CPU has ([SDM] Vol. 1, 15.1 *(unverified: Vol. 1 is not pinned)*; Vol. 2A,
+;; 2.7.1): sixteen, xmm0-xmm15 and their ymm upper halves; with AVX-512 (the model HOST's :avx512f, hostcpu.lisp,
+;; loaded before this file) thirty-two, each 512 bits: xmm, ymmh and zmmh, the bits 511-256 of zmm n.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun x86-avx512-p ()
+    "does the build's x86 model (HOST) have AVX-512's registers (:avx512f)?"
+    (and (find-model 'host nil) (model-has-all 'host '(:avx512f)) t))
+
+  (defun x86-nvec ()
+    "the vector registers of the build's x86 model: 32 with AVX-512, else 16"
+    (if (x86-avx512-p) 32 16)))
+
+(defmacro define-x86-struct ()
+ `(defstruct (x86 (:conc-name x86-))
   (gprs (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (16)))
-  (xmm (make-array 16 :element-type '(unsigned-byte 128) :initial-element 0)
-   :type (simple-array (unsigned-byte 128) (16)))
-  (ymmh (make-array 16 :element-type '(unsigned-byte 128) :initial-element 0)
-   :type (simple-array (unsigned-byte 128) (16)))
+  (xmm (make-array ,(x86-nvec) :element-type '(unsigned-byte 128) :initial-element 0)
+   :type (simple-array (unsigned-byte 128) (,(x86-nvec))))
+  (ymmh (make-array ,(x86-nvec) :element-type '(unsigned-byte 128) :initial-element 0)
+   :type (simple-array (unsigned-byte 128) (,(x86-nvec))))
+  ,@(when (x86-avx512-p)
+      '((zmmh (make-array 32 :element-type '(unsigned-byte 256) :initial-element 0)
+         :type (simple-array (unsigned-byte 256) (32)))))
   (k (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (8)))
   (rflags 2 :type u64)                            ; bit 1 is reserved and reads 1 ([SDM] Vol. 1, 3.4.3)
@@ -50,17 +67,24 @@
   (gsbase 0 :type u64)
   ;; User Interrupt Flag (TESTUI, UIRET) and PRNG state for default RDRAND/RDSEED hooks
   (uif 0 :type u8)
-  (rng #x9E3779B97F4A7C15 :type u64))
+  (rng #x9E3779B97F4A7C15 :type u64)))
+(define-x86-struct)
 
 ;; the register files ([SDM] Vol. 1, 3.4.1-3.4.3 and 10.2.3: RFLAGS's status
 ;; flags and MXCSR at their architectural positions, LSB-0)
-(defregs x86
+(defmacro define-x86-regs ()
+ `(defregs x86
   (gpr :count 16 :width 64 :role :gpr :slot x86-gprs)
-  (xmm :count 16 :width 128 :slot x86-xmm)
-  (ymmh :count 16 :width 128 :slot x86-ymmh :doc "bits 255-128 of ymm n")
+  (xmm :count ,(x86-nvec) :width 128 :slot x86-xmm)
+  (ymmh :count ,(x86-nvec) :width 128 :slot x86-ymmh :doc "bits 255-128 of ymm n")
   ;; YMMn: XMMn in bits 127-0, YMMHn above ([SDM] Vol. 1, 14.1.1 *(unverified: Vol. 1 is not pinned)*;
   ;; Vol. 2A, 2.3.10: a VEX.128 write zeroes the bits above 127, a legacy SSE one keeps them)
-  (ymm :count 16 :width 256 :join (xmm ymmh))
+  (ymm :count ,(x86-nvec) :width 256 :join (xmm ymmh))
+  ;; with AVX-512, ZMMn: YMMn in bits 255-0, ZMMHn above ([SDM] Vol. 1, 15.1). No form reads or writes
+  ;; bits 511-256 yet (README, "Coverage and TODO"): the file is the register's storage
+  ,@(when (x86-avx512-p)
+      '((zmmh :count 32 :width 256 :slot x86-zmmh :doc "bits 511-256 of zmm n")
+        (zmm :count 32 :width 512 :join (xmm ymmh zmmh))))
   (k :count 8 :width 64 :slot x86-k :doc "AVX-512 opmask registers k0-k7")
   (rflags :width 64 :role :flags :fields ((cf 0) (pf 2) (af 4) (zf 6) (sf 7) (df 10) (of 11)))
   (mxcsr :width 32 :fields ((ie 0) (de 1) (ze 2) (oe 3) (ue 4) (pe 5) (daz 6)
@@ -71,7 +95,16 @@
   (ftw :width 16)
   (st :count 8 :width 80 :storage 128 :slot x86-st)
   ;; MMX's mm0-mm7: the low 64 bits of the x87's physical registers R0-R7 (Vol. 1, 9.5.1)
-  (mm :count 8 :width 64 :alias (st 0)))
+  (mm :count 8 :width 64 :alias (st 0))))
+(define-x86-regs)
+
+;; the register fields of 64-bit mode's encodings ([SDM] Vol. 2A, 2.1.5, 2.2.1, 2.3.5, 2.7.1): ModRM's reg
+;; and r/m are 3 bits, and REX.R and REX.B make them 4 (a legacy form, :rex); VEX.R, VEX.B and VEX.vvvv
+;; name 16 vector registers; EVEX's R' and V' make them 5, the 32 of AVX-512, an xmm operand of an
+;; EVEX.128 form with AVX512VL. The emitter refuses a register past these (encfit.lisp, X86-ROOM)
+(defreach x86
+  (gpr :rex 4)
+  (xmm :rex 4) (xmm :vex 4) (xmm :evex 5 :features (:avx512f :avx512vl)))
 
 ;; the faults a form raises, by meaning ((raise kind) in a body: docs/norm.md,
 ;; topic 3), with the code X86-FAULT records: the vector + 1 of [SDM] Vol. 3A,

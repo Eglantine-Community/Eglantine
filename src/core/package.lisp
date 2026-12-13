@@ -106,6 +106,7 @@
     #:regfile #:regfile-p #:rf-name #:rf-count #:rf-width #:rf-storage #:rf-zero #:rf-zero-reads
     #:rf-slot #:rf-role #:rf-scratch #:rf-fields #:rf-uniform #:rf-doc
     #:rf-alias #:rf-join #:rf-view-p #:regs-views #:rf-storage-bits
+    #:regs-units #:regs-unit #:regs-slots #:rf-unit-bits #:defreach #:regs-reach #:regs-reached
     ;; flags as registers (regs.lisp): docs/norm.md, topic 2
     #:reg-field #:set-reg-field #:set-reg-fields #:rf-field
     ;; exceptions and traps (exc.lisp): docs/norm.md, topic 3
@@ -137,7 +138,7 @@
     #:build-case #:build-has #:build-value
     ;; calling conventions as data (abi.lisp)
     #:defabi #:defabi-isa #:abi #:abi-object-model #:abi-om #:define-rtti #:rtti-name-hash #:abi-reg-number #:abi-reg-dwarf #:abi-args #:abi-results #:abi-reserved
-    #:abi-fixed-regs #:abi-of-build #:abi-hosts #:abi-isa-names #:abi-of-host #:abi-number #:abi-dwarf
+    #:abi-fixed-regs #:abi-callee-saved-slots #:abi-of-build #:abi-hosts #:abi-isa-names #:abi-of-host #:abi-number #:abi-dwarf
     #:host-model #:host-dynamic-p #:host-model-case #:host-model-of
     ;; the host locks and the sections that run without one (lock.lisp)
     #:deflock #:weak-section #:strongly #:weak-globals #:lock-free-hosts

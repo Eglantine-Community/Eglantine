@@ -127,9 +127,20 @@
   (nzcv :width 4 :role :flags :slot a64-nzcv :fields ((v 0) (c 1) (z 2) (n 3)))
   ;; V0-V31, and FPCR and FPSR at their architectural bits (Arm ARM D19)
   (vreg :count 32 :width 128 :slot a64-v)
+  ;; the views of Vn by width (Arm ARM A1.4, "SIMD and floating-point registers"): Qn its 128 bits, Dn,
+  ;; Sn, Hn and Bn its low 64, 32, 16 and 8
+  (q :count 32 :width 128 :alias (vreg 0))
+  (d :count 32 :width 64 :alias (vreg 0))
+  (s :count 32 :width 32 :alias (vreg 0))
+  (h :count 32 :width 16 :alias (vreg 0))
+  (b :count 32 :width 8 :alias (vreg 0))
   (fpcr :width 32 :slot a64-fpcr :fields ((ahp 26) (dn 25) (fz 24) (rmode 22 2)))
   (fpsr :width 32 :role :flags :slot a64-fpsr
         :fields ((n 31) (z 30) (c 29) (v 28) (qc 27) (idc 7) (ixc 4) (ufc 3) (ofc 2) (dzc 1) (ioc 0))))
+
+;; the register fields of the encodings: Rd, Rn, Rm, Rt (and Ra, Rt2) are 5 bits, for the general registers
+;; and the SIMD and floating-point ones alike (Arm ARM C4.1)
+(defreach a64 (gpr :base 5) (vreg :base 5))
 
 (defmacro define-a64-exceptions ()
   (if (a64-has :el3)

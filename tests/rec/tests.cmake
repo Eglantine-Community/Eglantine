@@ -280,6 +280,12 @@ endif()
 # RTTI reader of the aapcs64 object model over a hand-built Itanium image: direct, guarded and unknown calls
 xspe_eval_test(rec_devirt ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/rec/package.lisp
     ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp ${CMAKE_CURRENT_LIST_DIR}/devirt.lisp)
+# the units and slots of the hosts' register files and views, their encodings' reach, and the vector lists the
+# recompiler derives from them (x86-64 with AVX-512, A64, SPU), against the manuals' values; the weighted
+# preferences of a derived map
+xspe_eval_test(rec_slots ${XSPE_CORE} ${XSPE_X86} ${XSPE_A64_EL0} ${XSPE_SPU} ${XSPE_ISEL_CORE}
+    ${PROJECT_SOURCE_DIR}/src/rec/package.lisp ${PROJECT_SOURCE_DIR}/src/rec/regmap.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/slots.lisp)
 
 if(NOT "ppc" IN_LIST XSPE_GUESTS)
     return()

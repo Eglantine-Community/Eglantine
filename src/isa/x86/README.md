@@ -359,10 +359,12 @@ without `FI` (PBLENDVB), `DOWN TO` (SHLD), `m := 0, k := 0;` (PDEP),
 pointers and branches (`rel`: control flow is the recompiler's, not a
 semantics) are rows not read as forms. Next:
 
-* `zmm`: declared with the first `EVEX.512` form read, a file of the model
-  present when it has `:avx512f` (a view `:join` of `xmm`, `ymmh` and its
-  upper storage), so the PS4's guest, with no AVX-512, has none; until then
-  no form reads or writes bits 511-256;
+* `zmm`: declared (`state.lisp`) when the build CPU's model (`host`,
+  loaded before the state) has `:avx512f`, a view `:join` of `xmm`, `ymmh`
+  and `zmmh` (bits 511-256), with `xmm` and `ymmh` 32 registers; without it
+  16 and no `zmm`. The guest role (the PS4's) names only the first 16.
+  No form reads or writes bits 511-256 yet, and a VEX or EVEX.128 write does
+  not zero them (`x86-set-vreg`): next, with the first `EVEX.512` form read;
 
 * the procedures some pages call but define under another name
   (`LOGICAL_RIGHT_SHIFT_QWORDS_256b`; a procedure another page defines,
@@ -377,8 +379,9 @@ semantics) are rows not read as forms. Next:
 ## The normalized vocabulary (docs/norm.md)
 
 * `state.lisp` declares the register files with `defregs` (`gpr`, `xmm`,
-  `ymmh`, `ymm` the view of both (`:join`), `rflags` with its six status
-  fields, `mxcsr` with its fields), the
+  `ymmh`, `ymm` the view of both (`:join`), `zmmh` and `zmm` with AVX-512,
+  `rflags` with its six status fields, `mxcsr` with its fields), the register
+  fields' widths with `defreach` (REX and VEX 4 bits, EVEX 5), the
   faults with `defexceptions` (kinds by meaning, codes = the vector + 1 of
   Vol. 3A's Table 6-1: #MF 17, #XM 20, the same as `ia32/state.lisp`'s),
   memory with `defmem x86 :order :le :addr-width 64`. The six flag slots are
