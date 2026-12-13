@@ -1012,3 +1012,11 @@ set_property(TEST isel_vux86 APPEND PROPERTY LABELS slow)
 xspe_eval_test(isel_mxgfx ${XSPE_CORE} ${XSPE_LIB} ${XSPE_MME} ${XSPE_SM53_GM20B}
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/src/isel/mxgfx.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mxgfx.lisp)
+# Multi-file guest-register placement solver (Gaps 9 & 10) and per-instruction register classes with
+# zero-cost renaming (Gap 13) across CDC 6600, PowerPC/Cell PPU, A64 and x86-64 (src/isel/regclass.lisp)
+xspe_eval_test(isel_regclass ${XSPE_CORE} ${isel_c60_6600} ${isel_ppc_cell} ${XSPE_A64_EL0}
+    ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/regclass.lisp)
+# Parallel-unit scoreboard cycle model and block-level constant hoisting cost model (Gap 14) across
+# CDC 6600, PowerPC/Cell PPU and x86-64 (src/isel/scoreboard.lisp)
+xspe_eval_test(isel_scoreboard ${XSPE_CORE} ${isel_c60_6600} ${XSPE_ISEL_CORE}
+    ${CMAKE_CURRENT_LIST_DIR}/scoreboard.lisp)

@@ -1,0 +1,33 @@
+=== Gap 14a: CDC 6600 parallel-unit scoreboard ===
+3 independent BX (1 boolean unit): naive=9 critical-path=3 scoreboard=9 struct-stalls=4
+4 independent ops across 2xINC+BOOL+SHIFT: naive=12 scoreboard=6 saved=6
+6502 ADC #$12 + INX on CDC 6600: naive=18 cp=12 scoreboard=12 saved=6
+6502 LDA+ADC+STA+DEY+INX+BNE (mem-lat=5): naive=40 orig-sb=32 resched-sb=31 saved-vs-naive=9
+
+=== Gap 14a: PowerPC / Cell PPU dual-issue scoreboard ===
+PPU mixed LSU+FXU+FPU+VXU: naive=21 orig-sb=12 resched-sb=9 saved-vs-naive=12
+
+=== Gap 14a: x86-64 OOO scoreboard on isel plan DAGs ===
+parallel vs serial 3-op ALU DAG: naive=(3 vs 3) scoreboard=(2 vs 3)
+shl+xor vs shl+shl (1 shift unit): scoreboard=(2 vs 3)
+
+=== Gap 14b: Block-level constant hoisting cost model ===
+CDC 6600 mask 377B via SX0 B0+377B (setup=3, inline=6/use, hoisted=3/use):
+  uses=1: inline=6 hoisted=6 net-saving=0 min-uses=2 profitable=NIL
+  uses=2: inline=12 hoisted=9 net-saving=3 min-uses=2 profitable=T
+  uses=3: inline=18 hoisted=12 net-saving=6 min-uses=2 profitable=T
+  uses=4: inline=24 hoisted=15 net-saving=9 min-uses=2 profitable=T
+CDC 6600 mask 377B via MX0+BX0 (setup=6, inline=6/use, hoisted=3/use):
+  uses=1: inline=6 hoisted=9 net-saving=-3 min-uses=3 profitable=NIL
+  uses=2: inline=12 hoisted=12 net-saving=0 min-uses=3 profitable=NIL
+  uses=3: inline=18 hoisted=15 net-saving=3 min-uses=3 profitable=T
+  uses=4: inline=24 hoisted=18 net-saving=6 min-uses=3 profitable=T
+CDC 6600 4-mask block scoreboard: inline=16 cyc (8 insns) vs hoisted-X0=15 cyc (5 insns) saved=1 cyc
+CDC 6600 mask+shift block (shift-unit relief): inline=27 cyc (9 insns) vs hoisted-X0=16 cyc (7 insns) saved=11 cyc
+Pressure sensitivity (spill-penalty=12):
+  uses=4 spare=1: hoisted=1 saved=9 spills=0
+  uses=4 spare=0: hoisted=0 saved=0 reason=pressure-blocked
+  uses=8 spare=0: hoisted=1 saved=9 spills=1
+PowerPC PPU multi-file hoisting (1 spare GPR, 1 spare VR): hoisted=(:HI64-MASK :VPERM-LE) kept=((:SMALL-C :PRESSURE-BLOCKED)) total-saved=32
+ALL SCOREBOARD CHECKS PASSED
+[exit 0]
