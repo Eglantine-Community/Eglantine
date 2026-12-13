@@ -1195,9 +1195,7 @@
     ("VEXTRACTF64X2 xmm1/m128 {k1}{z}, zmm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 19 /r ib")
     ("VEXTRACTF32X8 ymm1/m256 {k1}{z}, zmm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W0 1B /r ib")
     ("VEXTRACTF64x4 ymm1/m256 {k1}{z}, zmm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 1B /r ib")
-    ("VEXTRACTI32X4 xmm1/m128 {k1}{z}, ymm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.256.66.0F3A.W0 39 /r ib")
     ("VEXTRACTI32x4 xmm1/m128 {k1}{z}, zmm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W0 39 /r ib")
-    ("VEXTRACTI64X2 xmm1/m128 {k1}{z}, ymm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.256.66.0F3A.W1 39 /r ib")
     ("VEXTRACTI64X2 xmm1/m128 {k1}{z}, zmm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 39 /r ib")
     ("VEXTRACTI32X8 ymm1/m256 {k1}{z}, zmm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W0 3B /r ib")
     ("VEXTRACTI64x4 ymm1/m256 {k1}{z}, zmm2, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 3B /r ib")
@@ -1407,9 +1405,7 @@
     ("VINSERTF64X2 zmm1 {k1}{z}, zmm2, xmm3/m128, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 18 /r ib")
     ("VINSERTF32X8 zmm1 {k1}{z}, zmm2, ymm3/m256, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W0 1A /r ib")
     ("VINSERTF64X4 zmm1 {k1}{z}, zmm2, ymm3/m256, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 1A /r ib")
-    ("VINSERTI32X4 ymm1 {k1}{z}, ymm2, xmm3/m128, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.256.66.0F3A.W0 38 /r ib")
     ("VINSERTI32X4 zmm1 {k1}{z}, zmm2, xmm3/m128, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W0 38 /r ib")
-    ("VINSERTI64X2 ymm1 {k1}{z}, ymm2, xmm3/m128, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.256.66.0F3A.W1 38 /r ib")
     ("VINSERTI64X2 zmm1 {k1}{z}, zmm2, xmm3/m128, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 38 /r ib")
     ("VINSERTI32X8 zmm1 {k1}{z}, zmm2, ymm3/m256, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W0 3A /r ib")
     ("VINSERTI64X4 zmm1 {k1}{z}, zmm2, ymm3/m256, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 3A /r ib")
@@ -1901,4 +1897,4 @@
     ("VSCATTERPF1QPS vm64z {k1}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F38.W0 C7 /6 /vsib")
     ("VSCATTERPF1DPD vm32y {k1}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F38.W1 C6 /6 /vsib")
     ("VSCATTERPF1QPD vm64z {k1}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F38.W1 C7 /6 /vsib")))
-;;; 1737 rows not read as forms
+;;; 1733 rows not read as forms

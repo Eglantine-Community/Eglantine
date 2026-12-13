@@ -72,6 +72,14 @@
 (emits "vfmadd231sd xmm1, xmm2, xmm11, {rd-sae}" vfmadd231sd.xmm.xmm.xmm.rd-sae 1 11 2 0
        #x62 #xD2 #xED #x38 #xB9 #xCB)
 (emits "vsqrtss xmm0, xmm1, xmm2, {ru-sae}" vsqrtss.xmm.xmm.xmm.ru-sae 0 2 1 0 #x62 #xF1 #x76 #x58 #x51 #xC2)
+;; EVEX.256 lane moves (EVEX.L'L 01), with registers from 16 up in each field: R' and X (ModRM.reg, .rm) and V'
+(emits "vinserti32x4 ymm17, ymm18, xmm19, 1" vinserti32x4.ymm.ymm.xmm/m128.imm8 17 19 18 1
+       #x62 #xA3 #x6D #x20 #x38 #xCB #x01)
+(emits "vinserti64x2 ymm1, ymm2, xmm3, 0" vinserti64x2.ymm.ymm.xmm/m128.imm8 1 3 2 0 #x62 #xF3 #xED #x28 #x38 #xCB #x00)
+(emits "vinserti32x4 ymm3, ymm30, xmm7, 1" vinserti32x4.ymm.ymm.xmm/m128.imm8 3 7 30 1
+       #x62 #xF3 #x0D #x20 #x38 #xDF #x01)
+(emits "vextracti32x4 xmm20, ymm21, 1" vextracti32x4.xmm/m128.ymm.imm8 21 20 0 1 #x62 #xA3 #x7D #x28 #x39 #xEC #x01)
+(emits "vextracti64x2 xmm4, ymm25, 1" vextracti64x2.xmm/m128.ymm.imm8 25 4 0 1 #x62 #x63 #xFD #x28 #x39 #xCC #x01)
 (emits "vcvtsd2si rax, xmm1, {rz-sae}" vcvtsd2si.r64.xmm.rz-sae 0 1 0 0 #x62 #xF1 #xFF #x78 #x2D #xC1)
 (emits "vcvtsd2ss xmm1, xmm2, xmm3, {rd-sae}" vcvtsd2ss.xmm.xmm.xmm.rd-sae 1 3 2 0 #x62 #xF1 #xEF #x38 #x5A #xCB)
 (emits "vcvtss2usi r10d, xmm9, {ru-sae}" vcvtss2usi.r32.xmm.ru-sae 10 9 0 0 #x62 #x51 #x7E #x58 #x79 #xD1)

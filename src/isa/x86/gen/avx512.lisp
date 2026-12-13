@@ -3259,6 +3259,24 @@
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
+(defx86 vextracti32x4.xmm/m128.ymm.imm8 "EVEX.256.66.0F3A.W0 39 /r ib"
+  ((dest :rm vec 128 :w :mem 128) (src1 :reg vec 256 :r) (src2 :imm imm 8 :r))
+  (:asm "VEXTRACTI32X4 xmm1/m128, ymm2, imm8") (:page "VEXTRACTI128/VEXTRACTI32x4/VEXTRACTI64x2/VEXTRACTI32x8/VEXTRACTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512f)
+  (cond
+    ((= (bit-at src2 0) 0)
+      (setq dest (dpb (wrap 128 src1) (byte 128 0) dest)))
+    ((= (bit-at src2 0) 1)
+      (setq dest (dpb (bit-field src1 128 128) (byte 128 0) dest)))))
+
+(defx86 vextracti64x2.xmm/m128.ymm.imm8 "EVEX.256.66.0F3A.W1 39 /r ib"
+  ((dest :rm vec 128 :w :mem 128) (src1 :reg vec 256 :r) (src2 :imm imm 8 :r))
+  (:asm "VEXTRACTI64X2 xmm1/m128, ymm2, imm8") (:page "VEXTRACTI128/VEXTRACTI32x4/VEXTRACTI64x2/VEXTRACTI32x8/VEXTRACTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512dq)
+  (cond
+    ((= (bit-at src2 0) 0)
+      (setq dest (dpb (wrap 128 src1) (byte 128 0) dest)))
+    ((= (bit-at src2 0) 1)
+      (setq dest (dpb (bit-field src1 128 128) (byte 128 0) dest)))))
+
 (defx86 vfixupimmpd.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 54 /r ib"
   ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
   (:asm "VFIXUPIMMPD xmm1, xmm2, xmm3/m128, imm8") (:page "VFIXUPIMMPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
@@ -4132,6 +4150,32 @@
   (setq dest (dpb (x86-fp-getmant :f32 src2 (bit-field src1 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-getmant :f32 src2 (bit-field src1 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-getmant :f32 src2 (bit-field src1 96 32)) (byte 32 96) dest)))
+
+(defx86 vinserti32x4.ymm.ymm.xmm/m128.imm8 "EVEX.256.66.0F3A.W0 38 /r ib"
+  ((dest :reg vec 256 :w) (src1 :vvvv vec 256 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:asm "VINSERTI32X4 ymm1, ymm2, xmm3/m128, imm8") (:page "VINSERTI128/VINSERTI32x4/VINSERTI64x2/VINSERTI32x8/VINSERTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512f)
+  (let ((temp 0))
+    (declare (type (unsigned-byte 256) temp))
+    (setq temp (dpb src1 (byte 256 0) temp))
+    (cond
+      ((= (bit-at src3 0) 0)
+        (setq temp (dpb src2 (byte 128 0) temp)))
+      ((= (bit-at src3 0) 1)
+        (setq temp (dpb src2 (byte 128 128) temp))))
+    (setq dest temp)))
+
+(defx86 vinserti64x2.ymm.ymm.xmm/m128.imm8 "EVEX.256.66.0F3A.W1 38 /r ib"
+  ((dest :reg vec 256 :w) (src1 :vvvv vec 256 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:asm "VINSERTI64X2 ymm1, ymm2, xmm3/m128, imm8") (:page "VINSERTI128/VINSERTI32x4/VINSERTI64x2/VINSERTI32x8/VINSERTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512dq)
+  (let ((temp 0))
+    (declare (type (unsigned-byte 256) temp))
+    (setq temp (dpb src1 (byte 256 0) temp))
+    (cond
+      ((= (bit-at src3 0) 0)
+        (setq temp (dpb src2 (byte 128 0) temp)))
+      ((= (bit-at src3 0) 1)
+        (setq temp (dpb src2 (byte 128 128) temp))))
+    (setq dest temp)))
 
 (defx86 vpblendmb.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 66 /r"
   ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
@@ -6051,4 +6095,4 @@
   (setq dest (dpb (logxor (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logxor (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-;;; 582 forms: 582 with semantics, 0 unread
+;;; 586 forms: 586 with semantics, 0 unread

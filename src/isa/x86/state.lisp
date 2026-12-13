@@ -234,14 +234,19 @@
   (with-isa (x86)
     (if (= w 256) (reg ymm n) (reg xmm n))))
 
-;; a W-bit write of vector register N: a VEX form zeroes the bits above W,
-;; a legacy SSE form keeps them
+;; a W-bit write of vector register N: a VEX or EVEX form zeroes the bits above W up to the register's
+;; width (MAXVL: 512 with AVX-512, zmmh too: Vol. 2A, 2.3.10, and the EVEX forms' Operation, 'DEST[MAXVL-1:VL]
+;; := 0'), a legacy SSE form keeps them
+(defmacro x86-zero-zmmh (n)
+  (if (x86-avx512-p) `(set-reg zmmh ,n 0) nil))
+
 (defun x86-set-vreg (cpu n w v vex)
   (declare (type x86 cpu))
   (with-isa (x86)
-    (cond ((= w 256) (set-reg ymm n (wrap 256 v)))
+    (cond ((= w 256) (set-reg ymm n (wrap 256 v))
+                     (when vex (x86-zero-zmmh n)))
           (t (set-reg xmm n (wrap 128 v))
-             (when vex (set-reg ymmh n 0)))))
+             (when vex (set-reg ymmh n 0) (x86-zero-zmmh n)))))
   nil)
 
 ;; the memory-only operand's value as W bits, and its write

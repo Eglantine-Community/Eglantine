@@ -96,7 +96,7 @@
      pblendw insertps movhlps movlhps movss movsd movddup movshdup movsldup
      movhps movlps movhpd movlpd vpermilps vpermilpd)
     (:vperm vpermd vpermq vpermps vpermpd vperm2i128 vperm2f128 vinserti128 vinsertf128
-     vextracti128 vextractf128 vpbroadcastb vpbroadcastw vpbroadcastd vpbroadcastq
+     vextracti128 vextractf128 vinserti32x4 vinserti64x2 vextracti32x4 vextracti64x2 vpbroadcastb vpbroadcastw vpbroadcastd vpbroadcastq
      vbroadcastss vbroadcastsd vbroadcasti128 vbroadcastf128 vpermb vpermw vpermi2b vpermt2b)
     (:vblend vpblendd blendps blendpd)
     (:vblendv pblendvb blendvps blendvpd)

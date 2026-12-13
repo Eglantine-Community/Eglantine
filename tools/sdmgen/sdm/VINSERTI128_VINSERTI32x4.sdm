@@ -1,0 +1,15 @@
+# VINSERTI128/VINSERTI32x4/VINSERTI64x2/VINSERTI32x8/VINSERTI64x4—Insert Packed -- override
+# Erratum L-103: the EVEX sections set TEMP_DEST from SRC1 and then write TMP_DEST, another name, and loop over
+# the writemask. The forms read are the EVEX.256 VINSERTI32X4 and VINSERTI64X2 (the lane moves of xmm16-xmm31's
+# upper halves, forms.c's k_evex256), whose mask is not modelled (k0: every element written), as the EVEX.128 forms':
+# each as VINSERTI128 is, one name, under 'FORM <its Lisp name>'. VINSERTI128's section as the page writes it.
+@operation
+FORM vinserti128.ymm.ymm.xmm/m128.imm8
+FORM vinserti32x4.ymm.ymm.xmm/m128.imm8
+FORM vinserti64x2.ymm.ymm.xmm/m128.imm8
+TEMP[255:0] := SRC1[255:0]
+CASE (imm8[0]) OF
+   0: TEMP[127:0] := SRC2[127:0]
+   1: TEMP[255:128] := SRC2[127:0]
+ESAC
+DEST := TEMP

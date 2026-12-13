@@ -321,6 +321,8 @@ L-*n* found here.
 | L-100 | AESENC, AESENCLAST, AESDEC, AESDECLAST | the VEX sections' `(KL,VL) = (1,128), (2,256)` loops over `SRC1.xmm[i]`; ShiftRows ... InvMixColumns, [FIPS197]'s, not defined | each lane's round per form; the transformations `aes.lisp`'s macros | the four `.sdm`, `lisp.c`, `aes.lisp` |
 | L-101 | AESKEYGENASSIST | temporaries declared by slices of `SRC [127: 96]`, X2 and X0 set and not read; SubWord, RotWord not defined | each temporary set whole; `aes.lisp`'s SubWord and RotWord | `AESKEYGENASSIST.sdm` |
 | L-102 | PCLMULQDQ | `define PCLMUL128(X,Y):`, loops closed by indentation, the product bit by bit (4096 steps); the VEX loops of L-100 | the same sum gathered by the second operand's bits: the first shifted left by j for each bit j that is 1 (64 steps), per lane | `PCLMULQDQ.sdm` |
+| L-103 | VINSERTI32X4, VINSERTI64X2 | `TEMP_DEST` set from SRC1, then `TMP_DEST` written; a loop over the writemask | the EVEX.256 forms, unmasked, as VINSERTI128's section | `VINSERTI128_VINSERTI32x4.sdm` |
+| L-104 | VEXTRACTI32X4, VEXTRACTI64X2 | a loop over the writemask into `TMP_DEST` | the EVEX.256 forms, unmasked, as VEXTRACTI128's register destination section | `VEXTRACTI128_VEXTRACTI32x4.sdm` |
 | L-19 | COMISD, COMISS, UCOMISD, UCOMISS | `RESULT := OrderedCompare(DEST[63:0] <> SRC[63:0]) { CASE (RESULT) OF UNORDERED: ZF,PF,CF := 111; ... }` | the compare of two operands, then each flag | the four `.sdm` |
 
 Floating-point pages (a title that says `Floating-Point`, a precision, or
@@ -354,8 +356,10 @@ without `FI` (PBLENDVB), `DOWN TO` (SHLD), `m := 0, k := 0;` (PDEP),
 
 `gen/*.lisp` ends with its counts; `*x86-unread*` lists the rest. Of EVEX
 (AVX-512), the scalar forms with embedded rounding and the unmasked
-`EVEX.128` vector forms without broadcast or embedded rounding are read;
-`EVEX.256`/`EVEX.512` vector forms, masks, MMX, x87, system and segment operands, VSIB, far
+`EVEX.128` vector forms without broadcast or embedded rounding are read, and
+of `EVEX.256` the lane moves VINSERTI32X4, VINSERTI64X2, VEXTRACTI32X4 and
+VEXTRACTI64X2 (`forms.c`'s `k_evex256`, unmasked); the other `EVEX.256` and
+the `EVEX.512` vector forms, masks, MMX, x87, system and segment operands, VSIB, far
 pointers and branches (`rel`: control flow is the recompiler's, not a
 semantics) are rows not read as forms. Next:
 
@@ -363,8 +367,9 @@ semantics) are rows not read as forms. Next:
   loaded before the state) has `:avx512f`, a view `:join` of `xmm`, `ymmh`
   and `zmmh` (bits 511-256), with `xmm` and `ymmh` 32 registers; without it
   16 and no `zmm`. The guest role (the PS4's) names only the first 16.
-  No form reads or writes bits 511-256 yet, and a VEX or EVEX.128 write does
-  not zero them (`x86-set-vreg`): next, with the first `EVEX.512` form read;
+  No form reads or writes bits 511-256 yet; a VEX or EVEX write zeroes them
+  (`x86-set-vreg`), a legacy SSE one keeps them. Next: the first `EVEX.512`
+  forms (ctil's integers stop at 256 bits, `docs/ctil.md`);
 
 * the procedures some pages call but define under another name
   (`LOGICAL_RIGHT_SHIFT_QWORDS_256b`; a procedure another page defines,

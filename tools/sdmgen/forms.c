@@ -40,6 +40,18 @@ static int hex2(const char* s, int* out) {
 }
 
 /* the opcode column: NULL, or why it isn't read */
+/* the EVEX.256 forms read: the 128-bit lane moves of a ymm (Vol. 2C, VINSERTI128/VINSERTI32x4/..., and
+   VEXTRACTI128/VEXTRACTI32x4/...), which reach xmm16-xmm31's upper halves, as no VEX form does. The other
+   EVEX.256 and every EVEX.512 form stay unread */
+static const char* const k_evex256[] = {"VINSERTI32X4", "VINSERTI64X2", "VEXTRACTI32X4", "VEXTRACTI64X2"};
+
+static int evex256_read(const char* mnem) {
+    unsigned i;
+    for (i = 0; i < sizeof k_evex256 / sizeof *k_evex256; ++i)
+        if (!strcmp(mnem, k_evex256[i])) return 1;
+    return 0;
+}
+
 static const char* parse_opcode(Form* f, const char* s0) {
     char buf[96];
     char* tok[24];
@@ -117,7 +129,8 @@ static const char* parse_opcode(Form* f, const char* s0) {
                 char* dot = strchr(q, '.');
                 size_t l = dot ? (size_t)(dot - q) : strlen(q);
 #define IS(x) (l == strlen(x) && !strncmp(q, x, l))
-                if (ev && (IS("256") || IS("512")))
+                if (ev && IS("256") && evex256_read(f->mnem)) f->vex_l = 1;
+                else if (ev && (IS("256") || IS("512")))
                     return "an EVEX 256/512-bit vector form is not modelled";
                 if (ev && (IS("MAP5") || IS("MAP6"))) return "an EVEX map 5 or 6 form (AVX512-FP16) is not modelled";
                 if (ev && IS("LLIG")) f->vex_l = 0, f->vex_lig = 1;
