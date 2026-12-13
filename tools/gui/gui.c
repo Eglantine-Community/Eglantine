@@ -3707,7 +3707,7 @@ static void key(App *a, int ks, const char *text, int n)
 		a->out_edited = 1;
 }
 
-/* ---- X11 ---- */
+/* ---- the window ---- */
 
 static double now(void)
 {
@@ -3770,13 +3770,10 @@ static int on_event(App *a, const Ev *e)
 	return 0;
 }
 
-/* the window, on X11 (xwin.c) or on DOS's VGA screen (vga.c) */
+/* the window: on DOS's VGA screen (vga.c), the only back end left (README.md, "The MS-DOS GUI") */
 static int run_window(App *a)
 {
 	int w = 1100, h = 760;
-	/* deprecated (README.md, "Deprecated front ends"): the tools of the command line stay */
-	fprintf(stderr, "gui: this window is deprecated: xmb replaces it (tools/gui/README.md, \"Deprecated front "
-			"ends\")\n");
 	Plat *p = plat_open(&w, &h, "xspe kit builder");
 	if (!p)
 		return 1;
@@ -3932,28 +3929,17 @@ static int shot(App *a, const char *path, const char *logfile, int w, int h, int
 static void usage(FILE *f)
 {
 	fprintf(f,
-		"usage: gui [--src DIR]                       the window (X11)\n"
-		"       gui --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]\n"
-		"           [--configure-only] [-D NAME=VALUE]...  build kit.<console>.<model>.<mode> without CMake\n"
-		"       gui --list [--src DIR]                 the consoles and their modes\n"
-		"       gui --describe MACHINE [MODE] [--src DIR]\n"
+		"usage: gui [--src DIR]                       the window (MS-DOS's VGA)\n"
 		"       gui --shot FILE.ppm [--tab welcome|kits|board|explore|view|isa] [--angle RAD] [--machine M] [--mode M]\n"
 		"           [--kit PATH] [--translate]          (the explorer's kit, and its Translate pressed)\n"
 		"           [--log FILE] [--size WxH] [--vga] [--popup] [--sub config|info|log] [--open FILE]\n"
 		"           [--tip X,Y] [--src DIR]  the window drawn into a PPM file, no display (--vga: DOS's\n"
 		"           320x200 screen; --popup: the tab's option menu open; --sub: the Kit manager's sub-tab;\n"
-		"           --open: a file under src/ in the Viewer; --tip: the tooltip for the point X,Y)\n"		"           [--form NAME|LINE] [--graph] [--click X,Y]... [--isa NAME] [--insn NAME] [--imode N]\n"
+		"           --open: a file under src/ in the Viewer; --tip: the tooltip for the point X,Y)\n"
+		"           [--form NAME|LINE] [--graph] [--click X,Y]... [--isa NAME] [--insn NAME] [--imode N]\n"
 		"           (the Viewer's form and its graph; presses first; the ISA tab's ISA, entry and view)\n"
-		"       gui --options MACHINE [MODE] [--format lh|gui|panel] [-D NAME=VALUE]...  the cache entries\n"
-		"           the CMake files define (lh: as cmake -LH lists them)\n"
-		"       gui --isa-list ISA|all                the ISA tab's reading of src/isa\n"
-		"       gui --accuracy MACHINE [MODE]          print accuracy preset and CMake options\n"
-		"       gui --sync [ensure|clone|update|status] [--src DIR] [--url URL] [--branch NAME]\n"
-		"                                              clone or update the source tree via libgit2\n"
-		"       gui -P SCRIPT | -E COMMAND...          the build's own `cmake -P` and `cmake -E`\n"
-		"The source tree is --src, else the working folder or one above it that has src/sys, else ./src or\n"
-		"<program>/src, else the tree the GUI was built in. The build folder is --out, else\n"
-		"SRC/build-kit/MACHINE.MODE.\n");
+		"The tools without a window (as kitcli):\n");
+	cli_usage(f, "gui");
 }
 
 int main(int argc, char **argv)
@@ -3964,16 +3950,12 @@ int main(int argc, char **argv)
 	int tool_rc = cli_run(argc, argv, "gui", self);
 	if (tool_rc != -1)
 		return tool_rc;
-	const char *src = NULL, *out = NULL, *machine = NULL, *mode = NULL, *vk = "spec", *shotp = NULL,
-		   *logp = NULL;
-	int jobs = 0, cfg = 0, list = 0, desc = 0, build = 0, w = 1100, h = 760, ndefs = 0, tab = 0, translate = 0;
+	const char *src = NULL, *machine = NULL, *mode = NULL, *shotp = NULL, *logp = NULL;
+	int w = 1100, h = 760, ndefs = 0, tab = 0, translate = 0;
 	double angle = 0.6;
 	int vga = 0, popup = 0, sub = -1, tipx = -1, tipy = -1;
-	const char *openp = NULL, *formp = NULL, *isalist = NULL, *isap = NULL, *insnp = NULL;
+	const char *openp = NULL, *formp = NULL, *isap = NULL, *insnp = NULL;
 	int imode = -1;
-	const char *optfmt = NULL, *mopt_m = NULL, *mopt_f = NULL;
-	const char *sync_act = NULL, *sync_url = NULL, *sync_branch = NULL, *acc_m = NULL, *acc_mode = NULL;
-	int vkset = 0; /* 1: --vk-limits given */
 	int graph = 0, nclick = 0, clicks[16];
 	const char *kitarg = NULL;
 	const char **defs = calloc((size_t)argc + 1, sizeof *defs);
@@ -3985,13 +3967,6 @@ int main(int argc, char **argv)
 			return 0;
 		} else if (!strcmp(s, "--src") && more) {
 			src = argv[++i];
-		} else if (!strcmp(s, "--out") && more) {
-			out = argv[++i];
-		} else if (!strcmp(s, "--jobs") && more) {
-			jobs = atoi(argv[++i]);
-		} else if (!strcmp(s, "--vk-limits") && more) {
-			vk = argv[++i];
-			vkset = 1;
 		} else if (!strncmp(s, "-D", 2) && (s[2] || more)) {
 			const char *d = s[2] ? s + 2 : argv[++i];
 			if (!strchr(d, '=')) {
@@ -3999,17 +3974,6 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			defs[ndefs++] = d;
-		} else if (!strcmp(s, "--configure-only")) {
-			cfg = 1;
-		} else if (!strcmp(s, "--list")) {
-			list = 1;
-		} else if (!strcmp(s, "--isa-list") && more) {
-			isalist = argv[++i];
-		} else if ((!strcmp(s, "--build") || !strcmp(s, "--describe")) && more) {
-			*(s[2] == 'b' ? &build : &desc) = 1;
-			machine = argv[++i];
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				mode = argv[++i];
 		} else if (!strcmp(s, "--shot") && more) {
 			shotp = argv[++i];
 		} else if (!strcmp(s, "--machine") && more) {
@@ -4038,33 +4002,6 @@ int main(int argc, char **argv)
 			sub = !strcmp(t, "config") ? SUB_CONF : !strcmp(t, "log") ? SUB_LOG : SUB_DESC;
 		} else if (!strcmp(s, "--open") && more) {
 			openp = argv[++i];
-		} else if (!strcmp(s, "--machine-options") && i + 2 < argc) {
-			/* --machine-options MACHINE FEATURES: the console's own options from its description */
-			mopt_m = argv[++i];
-			mopt_f = argv[++i];
-		} else if (!strcmp(s, "--accuracy") && more) {
-			acc_m = argv[++i];
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				acc_mode = argv[++i];
-		} else if (!strcmp(s, "--sync")) {
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				sync_act = argv[++i];
-			else
-				sync_act = "ensure";
-		} else if (!strcmp(s, "--url") && more) {
-			sync_url = argv[++i];
-		} else if (!strcmp(s, "--branch") && more) {
-			sync_branch = argv[++i];
-		} else if (!strcmp(s, "--options") && more) {
-			/* --options MACHINE [MODE] [--format lh|gui] */
-			build = 1;
-			machine = argv[++i];
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				mode = argv[++i];
-			optfmt = optfmt ? optfmt : "lh";
-			vkset = vkset ? vkset : 2;
-		} else if (!strcmp(s, "--format") && more) {
-			optfmt = argv[++i];
 		} else if (!strcmp(s, "--isa") && more) {
 			isap = argv[++i];
 		} else if (!strcmp(s, "--insn") && more) {
@@ -4107,69 +4044,6 @@ int main(int argc, char **argv)
 	} else {
 		default_src_for(self, srcbuf, sizeof srcbuf);
 	}
-	if (sync_act)
-		return front_sync(sync_act, sync_url, srcbuf, sync_branch);
-	if (acc_m) {
-		if (!is_tree(srcbuf)) {
-			fprintf(stderr, "gui: %s is not an xspe source tree (no CMakeLists.txt and src/sys): give --src\n",
-				srcbuf);
-			return 1;
-		}
-		return front_accuracy_report(srcbuf, acc_m, acc_mode);
-	}
-	if (list || desc || build) {
-		if (!is_tree(srcbuf)) {
-			fprintf(stderr, "gui: %s is not an xspe source tree (no CMakeLists.txt and src/sys): give --src\n",
-				srcbuf);
-			return 1;
-		}
-	}
-	if (mopt_m)
-		return front_machine_options(srcbuf, mopt_m, mopt_f);
-	if (isalist) {
-		/* the ISA tab's reading, as text: each ISA, its entries and how many are read; or one ISA's entries */
-		char(*names)[32];
-		int n = isa_names(srcbuf, &names);
-		for (int i = 0; i < n; i++) {
-			if (strcmp(isalist, "all") && strcmp(isalist, names[i]))
-				continue;
-			Isa isa;
-			isa_load(srcbuf, names[i], &isa);
-			printf("%-8s %5d entries %5d read  %s\n", names[i], isa.n, isa.nread, isa.unread);
-			if (strcmp(isalist, "all")) {
-				printf("  %s\n", isa.notes);
-				for (int k = 0; k < isa.n; k++)
-					printf("  %s %s:%d [%s] %s%s\n", isa.v[k].name, isa.files[isa.v[k].file], isa.v[k].line,
-					       isa.v[k].section, isa.v[k].enc[0] ? isa.v[k].enc : "UNREAD: ", isa.v[k].unread);
-			}
-			isa_free(&isa);
-		}
-		free(names);
-		return 0;
-	}
-	if (list) {
-		MachInfo *ms;
-		int n = mach_list(srcbuf, &ms);
-		for (int i = 0; i < n; i++) {
-			char modes[16] = "";
-			for (int k = 0; k < ms[i].nmodes; k++)
-				snprintf(modes + strlen(modes), sizeof modes - strlen(modes), "%s%s", k ? "," : "",
-					 ms[i].modes[k]);
-			int sk = ms[i].refused[0] && !strstr(ms[i].title, "skeleton");
-			printf("%-10s %-12s %s%s\n", ms[i].name, modes, ms[i].title, sk ? " (a skeleton)" : "");
-		}
-		free(ms);
-		return 0;
-	}
-	if (desc) {
-		char kit[256];
-		char *t = mach_describe(srcbuf, machine, mode, kit, sizeof kit, NULL);
-		fputs(t ? t : "", stdout);
-		free(t);
-		return kit[0] ? 0 : 1;
-	}
-	if (build)
-		return front_build(self, srcbuf, machine, mode, out, jobs, vk, vkset, cfg, defs, optfmt);
 	App *a = calloc(1, sizeof *a);
 	app_init(a, self, srcbuf, machine, mode);
 	for (int i = 0; kitarg && i < a->nkits; i++)

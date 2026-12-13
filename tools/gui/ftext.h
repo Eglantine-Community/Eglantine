@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   ftext.h: the dumb GUI's letters, from the system's FreeType and the system's fonts (README.md, "The dumb GUI").
+   ftext.h: xmb's letters, from the system's FreeType and the system's fonts (README.md, "The cross-bar GUI").
    fontconfig finds the fonts when the build has it (-DHAVE_FC); else a fixed list of the usual paths. The text is
    UTF-8. Each glyph is rendered once for each size and kept. */
 #ifndef GUI_FTEXT_H

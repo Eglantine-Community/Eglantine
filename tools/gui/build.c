@@ -1125,7 +1125,7 @@ int kit_options(const BuildOpts *o, const char *format)
 	int lh = !strcmp(format, "lh"), panel = !strcmp(format, "panel");
 	if (panel) {
 		/* the build's switches, as cmake/switch.cmake wrote them in gen/build.lisp: the branches of a
-		   machine's BUILD-CASE that this build takes (dumb reads its options from the description) */
+		   machine's BUILD-CASE that this build takes (xmb reads its options from the description) */
 		char bl[PATH_MAX + 32], line[8192];
 		snprintf(bl, sizeof bl, "%s/gen/build.lisp", o->out);
 		FILE *f = fopen(bl, "r");

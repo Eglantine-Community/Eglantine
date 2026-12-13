@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   sdlfe.h: what the two SDL front ends (dumb.c, xmb.c) share and front.c cannot hold, because it is SDL's: the
-   canvas on the window, the file dialogs, the presses of --shot, and the command line with its tools (--build,
-   --options, -P, -E, --machine-options). */
+   sdlfe.h: what xmb needs and front.c cannot hold, because it is SDL's: the canvas on the window, the file
+   dialogs, the presses of --shot, and the command line (its tools are cli.c's). */
 #ifndef GUI_SDLFE_H
 #define GUI_SDLFE_H
 

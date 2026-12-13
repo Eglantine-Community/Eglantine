@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   front.h: what the two front ends share (README.md): the window of gui.c (Xlib or VGA, Motif's look) and the
-   dumb GUI of dumb.c (SDL 3, for people who know little about computers). The program's own path, the source
+   front.h: what the front ends share (README.md): xmb (SDL 3), the MS-DOS GUI of gui.c (VGA, Motif's look) and
+   the tools of the command line (cli.c). The program's own path, the source
    tree and the build folder, the kits already built, the children (a build is the program itself with --build),
    and the build without a window. Neither front end has its own copy of these. */
 #ifndef GUI_FRONT_H
@@ -88,7 +88,7 @@ int front_build(const char *self, const char *src, const char *machine, const ch
 /* --sync [ensure|clone|update|status]: sync SRC via libgit2, printing progress and status lines -> 0 or 1 */
 int front_sync(const char *action, const char *url, const char *dir, const char *branch);
 
-/* ---- the shell: what the SDL front ends (dumb.c, xmb.c) do, apart from how they look ----
+/* ---- the shell: what xmb does, apart from how it looks ----
 
    The consoles and the kits, the games library, the configuration file, the children (the build, a game, the
    options child) and their output, the options of a console from its description, and a file that a mode

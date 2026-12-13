@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   metro.h: the dumb GUI's drawing (README.md, "The dumb GUI"): flat rectangles in a small palette, with alpha, on
+   metro.h: xmb's drawing (README.md, "The cross-bar GUI"): flat rectangles in a small palette, with alpha, on
    draw.h's Canvas (32-bit 0x00RRGGBB pixels in memory). No bevels and no gradients. The alpha makes the fades of
    screens and dialogs and the highlights of hover and press. */
 #ifndef GUI_METRO_H

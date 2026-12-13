@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   metro.c: the dumb GUI's flat drawing with alpha (metro.h). Each dot is blended in integers: 8 bits a channel. */
+   metro.c: xmb's flat drawing with alpha (metro.h). Each dot is blended in integers: 8 bits a channel. */
 #include "port.h"
 #include "metro.h"
 

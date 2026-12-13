@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   front.c: what the two front ends share (front.h): gui.c's window and dumb.c's. Moved here from gui.c, so that
-   neither front end keeps its own copy. */
+   front.c: what the front ends share (front.h): xmb, gui.exe on MS-DOS (gui.c), and the tools (cli.c), so that
+   none keeps its own copy. */
 #include "port.h"
 #include "front.h"
 #include "mopts.h"
@@ -1015,7 +1015,7 @@ void fe_gdir_move(Fe *a, int i, int d)
 	fe_find_games(a);
 }
 
-/* the games folder is kept in $XDG_CONFIG_HOME/xspe/dumb.cfg (else ~/.config/xspe/dumb.cfg) as "games=PATH" */
+/* the games folders are kept in the front end's file ($XDG_CONFIG_HOME/xspe/xmb.cfg) as "games.N=PATH" */
 
 static int fe_conf_path(const Fe *a, char *out, size_t size, int dirs)
 {
@@ -1971,7 +1971,7 @@ int fe_picked(Fe *a, int st, const char *path)
 			return FE_PICK_STARTED;
 		}
 	} else if (st == 1) {
-		/* a folder added to the others (xmb's Add a folder), or the one folder (dumb's Choose folder) */
+		/* a folder added to the others (xmb's Add a folder), or the one folder (--games) */
 		if (!a->pick_add)
 			fe_gdir_clear(a);
 		if (fe_gdir_add(a, path) < 0)

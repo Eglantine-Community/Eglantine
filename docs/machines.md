@@ -128,7 +128,7 @@ None — every machine under `src/sys` is active.
 
 ## The names
 
-Each `machine.cmake` names its machine for the front ends (`tools/gui`: `dumb`, `xmb`), before anything
+Each `machine.cmake` names its machine for the front ends (`tools/gui`: `xmb`), before anything
 that can stop a build, so that a skeleton has its names too:
 
 | Variable | What it is | Example |

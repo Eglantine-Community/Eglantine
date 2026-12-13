@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   icons.h: the icons of the dumb GUI's games (README.md, "The dumb GUI"). A game's icon comes from the extension of
+   icons.h: the icons of xmb's games (README.md, "The cross-bar GUI"). A game's icon comes from the extension of
    its file name only: the program never opens or reads a game's file. The icons are drawn in code, with
    rectangles and letters; there are no image files. */
 #ifndef GUI_ICONS_H

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   sdlfe.c: the SDL parts that dumb.c and xmb.c share (sdlfe.h). */
+   sdlfe.c: the SDL parts of xmb (sdlfe.h), apart from its look. */
 #include "port.h"
 #include "sdlfe.h"
 #include "cli.h"

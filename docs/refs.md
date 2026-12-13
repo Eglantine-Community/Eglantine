@@ -110,7 +110,7 @@
 * [Measurements](#measurements)
 * [Android (docs/android.md)](#android-docsandroidmd)
   * [Android arm64 HLE (src/os/android, src/sys/android/arm64)](#android-arm64-hle-srcosandroid-srcsysandroidarm64)
-* [The archives of the dumb GUI (tools/dist)](#the-archives-of-the-dumb-gui-toolsdist)
+* [The archives of the GUI (tools/dist)](#the-archives-of-the-gui-toolsdist)
 * [The cross-bar GUI (tools/gui/xmb.c)](#the-cross-bar-gui-toolsguixmbc)
 
 xspe cites its sources. **Rule:** every fact, algorithm or table taken
@@ -8339,7 +8339,7 @@ code is never translated or copied. Cite the file and the commit.
   1026, `R_AARCH64_RELATIVE` 1027) and LP64 procedure call standard (`src/os/android/loader.lisp`,
   `src/os/android/svc.lisp`, `src/sys/android/arm64/abi.lisp`).
 
-## The archives of the dumb GUI (tools/dist)
+## The archives of the GUI (tools/dist)
 
 - [SDL3-MAIN] SDL 3.4.22 (`release-3.4.22`, zlib licence), `include/SDL3/SDL_main.h`: on iOS and tvOS
   SDL_MAIN_NEEDED (SDL's own main starts the application delegate and the run loop, then calls the program's);

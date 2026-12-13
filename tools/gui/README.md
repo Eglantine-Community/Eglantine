@@ -2,40 +2,26 @@
 # tools/gui: the kit builder
 
 `tools/gui` builds a kit for people who do not want to use CMake. You choose
-a console, read what it is made of, choose a mode and press **Build**. The
-program builds `kit.<console>.<model>.<mode>` with the system's `cc`. The log
-shows each command it runs and that command's output while the build runs.
+a console, read what it is made of, choose a mode and build it. The
+program builds `kit.<console>.<model>.<mode>` with the system's `cc`, and
+shows each command that it runs and that command's output.
 
-It is one C99 program, built by the system's `cc` with plain Xlib. It does
-not use Motif or any other toolkit. It draws in Motif's style itself. The
-same program also runs on MS-DOS, on the VGA's 320x200 screen (see
-[On MS-DOS](#on-ms-dos)). A second front end, `dumb`, does the same with
-SDL 3 and plain words for people who know little about computers (see
-[The dumb GUI](#the-dumb-gui)). A third, `xmb`, does the same as `dumb`
-with the cross bar of RetroArch's legacy XMB menu (see [The cross-bar GUI](#the-cross-bar-gui)).
+It has these programs:
 
-## Deprecated front ends
+- `xmb` is the GUI: SDL 3 and FreeType, with the cross bar of RetroArch's
+  legacy XMB menu (see [The cross-bar GUI](#the-cross-bar-gui)).
+- `kitcli` has the tools of the command line only (see
+  [Without a window](#without-a-window)). `xmb` takes the same tools.
+- `gui.exe` is the GUI of MS-DOS, where SDL 3 does not run (see
+  [The MS-DOS GUI](#the-ms-dos-gui)).
 
-`xmb` is the GUI of xspe. The window in Motif's style (`gui`, with its
-Board, Viewer, ISA and Compiler Explorer tabs) and the dumb GUI (`dumb`)
-are deprecated (the user chose this on 2026-12-13):
-
-- They get no new features. The features of this session (more than one
-  games folder, the look, the groups of machines, a machine of the user's
-  own, the disks and their overlays) are only in `xmb`.
-- They still build and run. When one opens its window, it says on stderr
-  that it is deprecated and that `xmb` replaces it.
-- Their tools of the command line are not deprecated: `--build`,
-  `--options`, `--machine-options`, `--accuracy`, `--sync`, `-P` and `-E`
-  are the same in the three programs, and `make check` runs them with
-  `gui`.
-- MS-DOS has only `gui.exe` (`make dos`), because SDL 3 does not run
-  there. It stays until `xmb` has a way to draw on the VGA.
+The window in Motif's style on X11 and Windows, and the dumb GUI, were
+removed on 2026-12-13 (the user's choice): `xmb` replaces them.
 
 ```sh
-cd tools/gui && make        # POSIX make; X11 from /usr/local, /usr/X11R6 or /opt/X11
-./gui                       # the window
-./gui --build ps3 hle       # the same build with no window
+cd tools/gui && make        # xmb and kitcli: POSIX make, pkg-config, SDL 3 and FreeType
+./xmb                       # the GUI
+./kitcli --build ps3 hle    # the same build with no window
 ```
 
 The program finds the source tree in this order:
@@ -52,9 +38,13 @@ The program finds the source tree in this order:
 xspe does not compile itself yet, so the builder needs the sources: it reads
 the tree when it runs, and it builds from that tree.
 
-## The window
+## The MS-DOS GUI
 
-Deprecated: `xmb` replaces it (see [Deprecated front ends](#deprecated-front-ends)).
+`gui.exe` (`make dos`, `gui.c` with `vga.c`) is the GUI on MS-DOS, on the
+VGA's 320x200 screen (see [On MS-DOS](#on-ms-dos)). Its window is the
+notebook below, in Motif's style. It has none of `xmb`'s new parts (more
+than one games folder, the groups of machines, the disks, a machine of
+the user's own). It stays until `xmb` can draw on the VGA.
 
 The window is a notebook with five tabs: Home (Welcome), Kits (the Kit
 manager), Board, Explore (the Compiler Explorer) and Viewer. Tabs and
@@ -316,7 +306,7 @@ in the line, notebook tabs, diamond radio buttons, a sunken ring around the
 default button, and scroll bars with arrows. The letters are X11's
 misc-fixed fonts, 6x13 and 7x13B ([XMISCFIXED], public domain). They are
 compiled into `font.h` by `fontgen.c` (`make fonts`), so the program does
-not need the X server's fonts.
+not need any font of the system (DOS has none).
 
 ## Without a window
 
@@ -340,7 +330,7 @@ kitcli --sync [ensure|clone|update|status] [--url URL] [--branch NAME]
 kitcli -P SCRIPT | -E COMMAND...               the build's own `cmake -P` and `cmake -E`
 ```
 
-The old window (`gui`) also takes `--shot`:
+The MS-DOS GUI (`gui.exe`) also takes `--shot`:
 
 ```
 gui --shot FILE.ppm [--tab welcome|kits|board|explore|view|isa] [--angle RAD] [--machine M] [--mode M]
@@ -382,12 +372,9 @@ sources and the ctil command. You can compare that output with a real
 
 ## On MS-DOS
 
-The window has two back ends behind `plat.h`. Both draw the same picture
-with the same code (`draw.c`); a back end only shows the picture and
-reads the input.
+The window has one back end behind `plat.h`: it only shows the picture
+that `draw.c` draws and reads the input.
 
-- `xwin.c` is X11's: a window of any size, the picture sent with
-  XPutImage.
 - `vga.c` is MS-DOS's, for a DJGPP program under a DPMI host (CWSDPMI or
   HDPMI32). It uses these:
   - The screen: VGA mode 13h, 320x200 in 256 colours.
@@ -399,9 +386,8 @@ reads the input.
 
   The facts are in [DOSVGA] and are not checked yet.
 
-A screen smaller than 760x520 gets the small UI. That is DOS's 320x200,
-or an X11 window made that small: the choice follows the size, not the
-system. The small UI has the same tabs and the same layout as the large
+A screen smaller than 760x520 gets the small UI. That is DOS's 320x200:
+the choice follows the size. The small UI has the same tabs and the same layout as the large
 one, with smaller metrics:
 
 - There is one font, 8x8, with no bold: the BIOS font as it is.
@@ -439,11 +425,10 @@ make dos        # gui.exe, with i586-pc-msdosdjgpp-gcc (`make dos DJGPP=...` for
 
 ## On Windows
 
-`make win` makes `w64/gui.exe` with MinGW-w64's cross compiler (`WINCC`,
-`x86_64-w64-mingw32-gcc` by default). `make win-dumb` makes
-`w64/dumb.exe` when `WINPKG` names a `pkg-config` that finds SDL 3 and
-FreeType for MinGW. Each system has one code path, chosen when the program
-is compiled:
+`make win-xmb` makes `w64/xmb.exe` with MinGW-w64's cross compiler
+(`WINCC`, `x86_64-w64-mingw32-gcc` by default), when `WINPKG` names a
+`pkg-config` that finds SDL 3 and FreeType for MinGW. Each system has one
+code path, chosen when the program is compiled:
 
 - The children (`proc.c`): POSIX has `fork`, `execv`, pipes, `poll`,
   `waitpid` and a process group. Windows has `CreateProcess` with
@@ -451,8 +436,6 @@ is compiled:
   anonymous pipe has no event to wait on), `WaitForMultipleObjects` for
   the build's jobs, and a job object, so that Stop ends what the child
   started too. A stopped child's status is 143 on both (`PROC_STOPPED`).
-- The window (`wwin.c`): a Win32 window. The picture goes to GDI as a
-  32-bit top-down DIB, straight from the canvas, with no copy.
 - The POSIX names that Windows' C library has not (`win/`): `uname`,
   `fnmatch`, `glob`, `realpath` (with `/` between the names), `setenv`,
   `sysconf`, and `mkdir` with two arguments. There are no symbolic links.
@@ -463,197 +446,14 @@ Tested under Wine 11 (no Windows machine here): `-P` of `regex.cmake` and
 `relpath.cmake` gives cmake's output; `execute_process` gives a child's
 stdout, stderr, exit code and working folder; a program that is not there
 gives 127; `file(GLOB)` and `file(GLOB_RECURSE)` find files from a drive;
-`--machine-options` reads the fixture. Not tested: the window on Windows,
+`--machine-options` reads the fixture. Not tested: `xmb` on Windows,
 and a kit's build there. The build needs a C compiler that the Windows
 side can run (`cc` on the `PATH`, or `CC`), and the tree's CMake files and
 ctil have not been run on Windows.
 
-## The dumb GUI
-
-Deprecated: `xmb` replaces it (see [Deprecated front ends](#deprecated-front-ends)).
-
-`dumb` is a second front end of the kit builder. It is for people who know
-little about computers. It does what the window does: choose a console and
-a mode, make the kit, and show the log. It also has a library of games. The
-words are plain, the basic choices come first, and the details are behind
-one **More** on each screen.
-
-```sh
-cd tools/gui && make dumb   # needs pkg-config, SDL 3 and FreeType; fontconfig if it is there
-./dumb                      # the window
-./dumb --games ~/Games      # the window, with this games folder
-```
-
-It uses the same logic as `gui`, not a copy of it: `mach.c` reads the
-consoles, `front.c` finds the kits and runs the children, and the build is
-the program itself with `--build` (`build.c`). So `dumb` is also the
-build's `cmake -P` and `cmake -E`, as `gui` is.
-
-### The screens
-
-- **Start**: three large tiles: **Games**, **Consoles** and **Messages**
-  (the log). While a kit is made, a tile shows its progress. While a game
-  runs, a tile stops it.
-- **Consoles**: a tile for each console whose games the library knows,
-  with a tick when its kit is made. **More** also shows the other machines
-  and, in grey, the skeletons.
-- **A console**: "Ready to play" or "Not made yet", the mode as plain words
-  ("Games" for HLE, "Homebrew" for MLE, "Whole console" for LLE; only the
-  modes in its `XSPE_MACHINE_MODES`), and **Make it**. HLE is chosen first
-  where the machine has it, else the machine's first mode. **More** shows
-  the kit's file name, the build folder, the source tree, the Vulkan limits
-  ("Standard" is `spec`, "This computer's" is `device`), the number of
-  jobs, and the two groups below. You can make a kit and play with no
-  choice at all: each choice starts at its default.
-- **Graphics driver** (in More): "Automatic: the processor and every GPU
-  of this computer" (`XSPE_GPUS=auto`, docs/multigpu.md), then the values
-  of `XSPE_GPU` that the CMake files take for this console and this
-  computer, each alone, in plain words ("Vulkan", "3dfx Voodoo card", ...).
-  The program runs `dumb --options MACHINE MODE --format panel` in a child,
-  as `gui`'s Config does, and shows only the values with no refusal.
-  Automatic, `XSPE_GPUS`'s default, is marked "(usual)" and is chosen
-  first. Another choice is kept as `gpu.<machine>`, and the build gets it
-  as `-D XSPE_GPUS=VALUE`, one slot.
-- **Files and options of this console** (in More): the console's own
-  options, read from its description before its kit is made: the
-  `define-machine-options` form of `src/sys/<machine>/main.lisp`
-  (`mopts.c`). The reader takes the branch of each `build-case` that the
-  build's switches take, and expands the machine's own macros of the form
-  `` (defmacro NAME (&rest MORE) `(define-machine-options ... ,@MORE)) ``. It
-  evaluates nothing else, and refuses another form with its reason. The
-  switches come from the made kit's `gen/build.lisp`, else from the
-  `@features` line of `--options`. Only a file or a folder (`:path`, a path
-  shorthand) and an on-off flag are shown. An option that only other modes
-  need (`:needs`, docs/run.md, "The files a mode needs") is not shown, so
-  the PS1's `--bios` is not shown in HLE. One that this mode needs comes
-  first, marked **Needed**. A file is chosen in SDL's file dialog. Each
-  choice is kept as `opt.<machine>.<mode>.<option>`, and the game runs as
-  `KIT OPTION VALUE ... FILE`.
-- **One file first**: when a game starts in a kit whose mode needs a file
-  that is not chosen yet, a dialog says so in plain words and opens the
-  file dialog. The game starts when the file is chosen. In HLE it never
-  asks.
-- **Making**: "Getting ready" while the CMake files run, then "step N of
-  M" with a bar, from the build's `[n/total]` lines. **Stop** stops the
-  build's process group. **More** shows the log. The log is also written to
-  `<build>/gui/log.txt`, as `gui` writes it.
-- **Games**: the files of the games folder, and of its folders two levels
-  down, whose extension is a game's. A `.bin` with a `.cue` beside it is
-  not shown: the `.cue` is the game. **Choose folder** opens SDL's folder
-  dialog. The folder is kept in `$XDG_CONFIG_HOME/xspe/dumb.cfg` (else
-  `~/.config/xspe/dumb.cfg`, or `--conf FILE`), with the choices of More,
-  as `NAME=VALUE` lines.
-- **Play**: a dialog with the consoles whose kit is made. The consoles that
-  the extension names come first, as "Suggested". The game runs as
-  `KIT FILE`, and its output goes to Messages.
-
-A game's icon comes from the extension of its file name only (`icons.c`).
-The program never opens or reads a game's file. There are four icons, each
-drawn with rectangles and letters, with no image files:
-
-| Icon | Extensions |
-|---|---|
-| A disc | `.iso`, `.cue`, `.bin`, `.chd`, `.cso` |
-| A box (a package) | `.pkg`, `.vpk`, `.nsp`, `.cia` |
-| A cartridge | `.xci`, `.nes`, `.gb`, `.gbc`, `.gba`, `.nds`, `.3ds`, `.z64`, `.n64`, `.v64`, `.md`, `.gen`, `.smd`, `.a26` |
-| A window (a program) | `.elf`, `.self`, `.nro`, `.nso`, `.xbe`, `.exe`, `.dol`, `.pbp`, `.jar`, `.swf` |
-
-The keys: Escape, Backspace and Android's back button go back, or close a
-dialog. Tab and the arrows move the focus, and Return or Space presses. The
-wheel and Page Up and Page Down scroll.
-
-### The look
-
-- Flat: rectangles of one colour, no bevels and no gradients. Large tiles
-  and large letters.
-- A small palette: a dark grey background, white and grey words, three
-  pastel accents (violet, yellow, green) with dark words on them, a pastel
-  red for Stop and for errors, and a pastel grey (`metro.h`).
-- Short fades, made with alpha in the software renderer: a screen fades
-  into the next in 0.22 s, a dialog fades in and out in 0.18 s, and a
-  control is lit in 0.12 s when the pointer comes on it. A press flashes
-  for 0.25 s.
-
-### Phones and small windows
-
-The same screens fit a phone. The page is the window's safe area (SDL's
-`SDL_GetWindowSafeArea`, which leaves out a notch and the system bars),
-less a margin. All sizes are multiplied by the display's scale
-(`SDL_GetWindowDisplayScale`, or `--scale`). A page under 640 points wide
-is narrow:
-
-- The grids have fewer, wider columns. The tiles stretch to the page.
-- A screen's own action (More, Change folder, Clear) goes under the title.
-- The buttons stack, and each is as wide as the page.
-- The details put each label over its value.
-
-Each screen scrolls when it is longer than the window. A drag scrolls too:
-a press that moves more than 12 points presses nothing. A finger leaves no
-highlight behind it.
-
-### How it draws
-
-The program writes 32-bit pixels (0x00RRGGBB) into memory, with `draw.h`'s
-`Canvas`. When the window surface is 32-bit XRGB, the canvas is the
-surface's own pixels, and there is no copy. Else the canvas is the
-program's own memory, and `SDL_BlitSurface` converts it once for each
-picture. SDL's GPU renderer is not used.
-
-The letters come from the system's FreeType (`ftext.c`). The fonts are the
-system's: fontconfig's choice for `sans-serif` (regular, bold and light)
-and `monospace` (the log), when the build has fontconfig. Else the first
-file of a fixed list of the usual paths that FreeType can open (DejaVu,
-Noto and Liberation on Linux and the BSDs, Arial on macOS, Segoe UI on
-Windows). `--font FILE` gives one file for all. When no font is found, the
-program stops and names the paths it tried. No font is in the tree.
-
-Each glyph is rendered once for each size and kept. A picture is drawn only
-when something changes: an event, a child's output, or a fade that runs.
-
-### Without a display
-
-```
-dumb --shot FILE.ppm [--screen home|consoles|console|build|games|log] [--machine M] [--mode M]
-     [--more] [--dialog play|quit] [--game N] [--log FILE] [--games DIR] [--size WxH]
-     [--click X,Y]... [--key NAME]... [--wait MS] [--dump FILE]
-dumb --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device] [-D NAME=VALUE]...
-dumb --options MACHINE [MODE] [--format lh|gui|panel]
-dumb --machine-options MACHINE FEATURES
-```
-
-`--shot` runs the real window loop with SDL's offscreen video driver
-(unless `SDL_VIDEODRIVER` names another), then writes the picture as a PPM
-file:
-
-- `--click` is a press and its release, given to SDL as events. The
-  presses go in turn, each after the screen and the dialogs stop fading.
-- `--wait` is the time after the last press (400 ms by default). A small
-  value shows a fade in its middle.
-- `--log` reads a file as a build's output, with its progress.
-- `--size 390x800` shows the phone layout.
-- With `--shot`, the configuration file is read only when `--conf FILE`
-  names it, and it is never written. A test gives its own file, for example
-  with `gpu.ps1=voodoo` or `opt.nx.mle.--keys=PATH`.
-
-### What it does not do yet
-
-- Of the CMake options of `gui`'s Config, it shows only `XSPE_GPU`. A kit
-  made with it has the other options' defaults, as `gui --build` without
-  `-D` has.
-- A kit option that takes a number or a word (for example the PS1's
-  `--cpi`) is not shown. Its default applies.
-- It has no Board, Viewer, ISA or Compiler Explorer.
-- A phone build is not made yet. The layout is ready for it, but the build
-  runs children with `fork()`, which iOS does not allow, and a phone has no
-  C compiler to make a kit. On a phone, the program could only run kits
-  that another computer made.
-- SDL's folder dialog may not open everywhere (for example, the offscreen
-  driver). Then a dialog says so, and `--games` gives the folder.
-
 ## The cross-bar GUI
 
-`xmb` is a third front end. It does what `dumb` does, with the same
-functions, defaults and options, and with the look of RetroArch's legacy
+`xmb` is the GUI of the kit builder. It has the look of RetroArch's legacy
 XMB menu ([RETROARCH] in `docs/refs.md`, v1.22.2): the categories (Games,
 a category for each group of machines, Making, Messages, Settings) are on
 one horizontal line, and the items of the chosen category are in a column
@@ -677,12 +477,12 @@ cd tools/gui && make xmb    # needs pkg-config, SDL 3 and FreeType; fontconfig i
 ./xmb --games ~/Games       # the window, with this games folder
 ```
 
-It has no logic of its own. The shell in `front.c` (the consoles, the
+Most of its logic is the shell in `front.c` (the consoles, the
 kits, the games, the configuration, the build, a game, the options child,
 a file that a mode needs) and the SDL parts in `sdlfe.c` (the canvas, the
-file dialogs, `--shot`'s presses, the command line) are the ones that
-`dumb` uses. Only the drawing and the input are in `xmb.c`. Its choices go
-in `xmb.cfg`, beside `dumb.cfg`, with the same keys.
+file dialogs, `--shot`'s presses, the command line). The drawing
+and the input are in `xmb.c`, and a part of its logic is in Lisp (see
+[The Lisp UI](#the-lisp-ui)). Its choices go in `xmb.cfg`.
 
 ### Games folders
 
@@ -699,7 +499,6 @@ The folders are kept in the configuration as `games.0=DIR`,
 `games.1=DIR` and so on, in their order. A file with the older `games=DIR`
 gives the first folder, and the next change writes `games.0`. `--games
 DIR` gives the one folder of this run and does not change the file.
-`dumb`'s **Choose folder** makes the list that one folder.
 
 ### Disks
 
@@ -810,7 +609,7 @@ No file comes from RetroArch or its assets: each icon (the categories,
 the actions, the kinds of game, the radios and switches) is drawn in
 `xmb.c` from lines, discs, rings and fills, in the flat white style of the
 monochrome theme. The console boxes show the console's short name. The
-letters are the system's font, through FreeType, as in `dumb`.
+letters are the system's font, through FreeType.
 
 The drawing is light enough for a software rasteriser. The heights of the
 ribbon's 4096 points are computed as RetroArch's vertex shader does. Between
@@ -850,18 +649,30 @@ machine: 1.4 to 1.5 ms at 1280x720, 0.7 to 0.8 ms at 640x480 (0.16 to
 - An SDL gamepad: the pad and the left stick move, A (south) opens, B
   (east) and Back go back, the shoulders move by 8.
 
-`--shot` and the other options are those of `dumb`
-([Without a display](#without-a-display)), with these screens and
-dialogs: `--screen games|consoles|console|build|log|settings`,
+`--shot FILE.ppm` runs the real window loop with SDL's offscreen video driver
+(unless `SDL_VIDEODRIVER` names another), then writes the picture as a PPM
+file:
+
+- `--click` is a press and its release, given to SDL as events. The
+  presses go in turn, each after the screen and the dialogs stop fading.
+- `--wait` is the time after the last press (400 ms by default). A small
+  value shows a fade in its middle.
+- `--log` reads a file as a build's output, with its progress.
+- `--size 390x800` shows the phone layout.
+- With `--shot`, the configuration file is read only when `--conf FILE`
+  names it, and it is never written. A test gives its own file, for example
+  with `gpu.ps1=voodoo` or `opt.nx.mle.--keys=PATH`.
+
+Its screens and dialogs are `--screen games|consoles|console|build|log|settings`,
 `--dialog play|quit`. In `--shot`, the animations use a clock of 1/60 s for
 each picture, so the pictures are the same each time; `--wait` is in real
 time, so a child (the options child) has its time.
 
-Two more options are for the tests, and only `xmb` takes them:
+Two more options are for the tests:
 
 - `--key NAME` gives a key to the input, in turn with the `--click`
   presses: `left`, `right`, `up`, `down`, `enter`, `esc`, `pgup` and
-  `pgdn`. An unknown name stops the program with exit status 2.
+  `pgdn`, `home` and `end`. An unknown name stops the program with exit status 2.
 - `--dump FILE` writes what the screen shows as text: the bar (the chosen
   category in brackets), the items of the column, the open list with its
   rows (`>` is the chosen one, `info` a row that does nothing, `off` a row
@@ -879,6 +690,25 @@ display or configuration.
 Not tested yet: the drags and the wheel (`--click` makes only presses), a
 real gamepad, a real touch screen, and the window on a display (the tests
 use SDL's offscreen driver).
+
+### How it draws
+
+The program writes 32-bit pixels (0x00RRGGBB) into memory, with `draw.h`'s
+`Canvas`. When the window surface is 32-bit XRGB, the canvas is the
+surface's own pixels, and there is no copy. Else the canvas is the
+program's own memory, and `SDL_BlitSurface` converts it once for each
+picture. SDL's GPU renderer is not used.
+
+The letters come from the system's FreeType (`ftext.c`). The fonts are the
+system's: fontconfig's choice for `sans-serif` (regular, bold and light)
+and `monospace` (the log), when the build has fontconfig. Else the first
+file of a fixed list of the usual paths that FreeType can open (DejaVu,
+Noto and Liberation on Linux and the BSDs, Arial on macOS, Segoe UI on
+Windows). `--font FILE` gives one file for all. When no font is found, the
+program stops and names the paths it tried. No font is in the tree.
+
+Each glyph is rendered once for each size and kept. A picture is drawn only
+when something changes: an event, a child's output, or a fade that runs.
 
 ### The Lisp UI
 
@@ -987,19 +817,18 @@ libraries, and custom commands and targets.
 
 | File | What it is |
 |---|---|
-| `gui.c` | The window and its tabs, the editor, the input, the program's options, and the children (the build, the explorer's kit) |
-| `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build`, `--accuracy`, `--sync` and `--machine-options`; friendly accuracy presets (`Fast (HLE)` / `Balanced (MLE)` / `Accurate (LLE)`); and the shell of the SDL front ends: the consoles and kits, the games and their file extensions, the configuration, the build, source sync, a game and the options child, a file that a mode needs |
+| `gui.c` | The MS-DOS GUI: the window and its tabs, the editor, the input, its options, and the children (the build, the explorer's kit) |
+| `cli.c`, `cli.h` | The tools of the command line: `--build`, `--options`, `--list`, `--describe`, `--machine-options`, `--accuracy`, `--isa-list`, `--sync`, `-P`, `-E` |
+| `kitcli.c` | `kitcli`: the tools with no window |
+| `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build`, `--accuracy`, `--sync` and `--machine-options`; friendly accuracy presets (`Fast (HLE)` / `Balanced (MLE)` / `Accurate (LLE)`); and the shell of xmb: the consoles and kits, the games and their file extensions, the configuration, the build, source sync, a game and the options child, a file that a mode needs |
 | `sync.c`, `sync.h` | Source-tree auto-clone into `src/` and fast-forward pull of `origin/main` via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
-| `sdlfe.c`, `sdlfe.h` | The SDL parts of the SDL front ends: the canvas on the window, the file dialogs, the presses of `--shot`, the command line |
+| `sdlfe.c`, `sdlfe.h` | The SDL parts of xmb: the canvas on the window, the file dialogs, the presses of `--shot`, the command line |
 | `mopts.c`, `mopts.h` | A console's own options, read from its `define-machine-options` with the build's switches (`--machine-options MACHINE FEATURES` prints them) |
-| `dumb.c` | The dumb GUI: its screens, the SDL 3 window and input, its options |
 | `xmb.c` | The cross-bar GUI: its bar, column and panels, its pictures and background, its input |
-| `metro.c`, `metro.h` | The dumb GUI's flat drawing with alpha, and its palette |
-| `ftext.c`, `ftext.h` | The dumb GUI's letters: the system's FreeType, and the system's fonts through fontconfig or a list of paths |
+| `metro.c`, `metro.h` | xmb's flat drawing with alpha, and its palette |
+| `ftext.c`, `ftext.h` | xmb's letters: the system's FreeType, and the system's fonts through fontconfig or a list of paths |
 | `icons.c`, `icons.h` | A game's icon from its kind (front.c has the kind of each file name extension), drawn with rectangles and letters |
 | `plat.h` | What a back end gives the window: the screen, the events, the time |
-| `xwin.c` | The X11 back end |
-| `wwin.c` | The Windows back end: a Win32 window, the picture through GDI |
 | `proc.c`, `proc.h` | The children: one interface, one code path for POSIX and one for Windows |
 | `win/` | The POSIX headers and names that Windows' C library has not (`winport.c`) |
 | `vga.c` | The MS-DOS back end: DJGPP, DPMI, VGA mode 13h, int 33h, int 16h |
@@ -1014,8 +843,8 @@ libraries, and custom commands and targets.
 | `sexp.c`, `sexp.h` | Lisp read as data, for the Viewer and the ISA tab; the index of the tree's `def...` lines |
 | `lgraph.c`, `lgraph.h` | The graph of a Lisp form: coalescing, kinds, layout, drawing, the legend ([CLHS]) |
 | `isa.c`, `isa.h` | The ISA tab's reading of `src/isa/<isa>`: the definers, the encodings, the contents |
-| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `gui --options`. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
+| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `kitcli --options`. `make check-ui`: `uitest.c` against `ui.txt`, the Lisp logic lowered. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
 | `build.c`, `build.h` | The configure, the build graph and its jobs |
 | `modules/` | The CMake modules the build includes (`CheckCCompilerFlag`, `CheckIncludeFile`), written for the reader |
 | `fontgen.c` | Makes `font.h` from the misc-fixed PCF files |
-| `Makefile` | POSIX make: `gui`, `dumb`, `dos`, `check`, `fonts` |
+| `Makefile` | POSIX make: `xmb`, `kitcli`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |

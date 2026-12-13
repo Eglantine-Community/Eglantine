@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   ftext.c: the dumb GUI's letters (ftext.h): the system's FreeType renders each glyph into 8-bit coverage, which
+   ftext.c: xmb's letters (ftext.h): the system's FreeType renders each glyph into 8-bit coverage, which
    is blended onto the canvas. The fonts are the system's: fontconfig's choice for "sans-serif" in the regular,
    bold and light weights and for "monospace" (with -DHAVE_FC), else the first file of a fixed list that FreeType
    can open. No font is in the tree. */

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
    plat.h: the GUI's back ends, what the window needs of a system: a screen to show the picture on, and the
-   keyboard, the mouse and the time. xwin.c is X11's (a window of any size); vga.c is MS-DOS's under a DPMI host
-   (DJGPP: mode 13h, 320x200 in 256 colours). gui.c is the same on both. */
+   keyboard, the mouse and the time. vga.c is the one back end, MS-DOS's under a DPMI host (DJGPP: mode 13h,
+   320x200 in 256 colours); the X11 and Win32 ones went when xmb became the GUI. */
 #ifndef GUI_PLAT_H
 #define GUI_PLAT_H
 
