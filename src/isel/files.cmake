@@ -44,6 +44,8 @@ set(XSPE_ISEL_GRV ${CMAKE_CURRENT_LIST_DIR}/fmodel${XSPE_FLOAT_MODEL}.lisp ${CMA
 set(XSPE_ISEL_HOSTISA ${CMAKE_CURRENT_LIST_DIR}/hostisa.lisp)
 # IEEE 754 primitives lowered to integer tile plans for hosts without hardware IEEE float tiles (softf.lisp)
 set(XSPE_ISEL_SOFTF ${CMAKE_CURRENT_LIST_DIR}/softf.lisp)
+# Cell BE (SPU & PPU VMX/AltiVec) 128-bit SIMD host tiles and shared lane cover (cellvec.lisp)
+set(XSPE_ISEL_CELLVEC ${CMAKE_CURRENT_LIST_DIR}/cellvec.lisp)
 set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/package.lisp
     ${CMAKE_CURRENT_LIST_DIR}/egcore.lisp

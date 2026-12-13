@@ -1,0 +1,69 @@
+=== Derived Cell Host Vector Tiles ===
+SPU :v128 tiles: 148, lane views: 143 (w8 23, w16 32, w32 68, w64 20)
+VMX :v128 tiles: 139, lane views: 123 (w8 26, w16 32, w32 59, w64 6)
+SPU tile SAT self-check: 148/148 tiles proved, 143/143 lane views proved
+VMX tile SAT self-check: 139/139 tiles proved, 123/123 lane views proved
+
+=== Representative x86-64 -> Cell SPU & VMX Plans ===
+  paddb.xmm.xmm/m128: SPU=- | VMX=1 proved (vaddubm)
+  paddw.xmm.xmm/m128: SPU=1 proved (ah) | VMX=1 proved (vadduhm)
+  paddd.xmm.xmm/m128: SPU=1 proved (a) | VMX=1 proved (vadduwm)
+  psubw.xmm.xmm/m128: SPU=1 proved (sfh) | VMX=1 proved (vsubuhm)
+  psubd.xmm.xmm/m128: SPU=1 proved (sf) | VMX=1 proved (vsubuwm)
+  paddsb.xmm.xmm/m128: SPU=- | VMX=1 proved (vaddsbs)
+  paddusw.xmm.xmm/m128: SPU=4 proved (or ah clgth) | VMX=1 proved (vadduhs)
+  pmullw.xmm.xmm/m128: SPU=- | VMX=2 proved (vmladduhm)
+  pmulld.xmm.xmm/m128: SPU=5 proved (a mpyu mpyh) | VMX=-
+  pmaddwd.xmm.xmm/m128: SPU=2 proved (mpyhha mpy) | VMX=3 proved (vadduwm vmulesh vmulosh)
+  vpdpwssd.xmm.xmm.xmm/m128~2: SPU=2 proved (mpyhha mpya) | VMX=4 proved (vadduwm vmulosh vmulesh)
+  pand.xmm.xmm/m128: SPU=1 proved (and) | VMX=1 proved (vand)
+  pandn.xmm.xmm/m128: SPU=1 proved (andc) | VMX=1 proved (vandc)
+  por.xmm.xmm/m128: SPU=1 proved (or) | VMX=1 proved (vor)
+  pxor.xmm.xmm/m128: SPU=1 proved (xor) | VMX=1 proved (vxor)
+  pavgb.xmm.xmm/m128: SPU=1 proved (avgb) | VMX=1 proved (vavgub)
+  pavgw.xmm.xmm/m128: SPU=4 proved (sfh or rothmi xor) | VMX=1 proved (vavguh)
+  pabsd.xmm.xmm/m128: SPU=4 proved (selb sfi cgt) | VMX=3 proved (vmaxsw vsubuwm)
+  pmaxsd.xmm.xmm/m128: SPU=2 proved (selb cgt) | VMX=1 proved (vmaxsw)
+  pminub.xmm.xmm/m128: SPU=2 proved (selb clgtb) | VMX=1 proved (vminub)
+  pcmpeqb.xmm.xmm/m128: SPU=1 proved (ceqb) | VMX=1 proved (vcmpequb)
+  pcmpgtd.xmm.xmm/m128: SPU=1 proved (cgt) | VMX=1 proved (vcmpgtsw)
+  pshufb.xmm.xmm/m128: SPU=8 proved (andc cgtb shufb andbi xorbi) | VMX=8 proved (vandc vperm vxor vcmpgtsb)
+  pslld.xmm.imm8: SPU=2 proved (shl) | VMX=4 proved (vand vslw)
+  psrld.xmm.imm8: SPU=1 proved (rotmi) | VMX=4 proved (vand vsrw)
+  psrad.xmm.imm8: SPU=1 proved (rotmai) | VMX=2 proved (vsraw)
+  vpsllvd.xmm.xmm.xmm/m128: SPU=5 proved (shl selb clgt) | VMX=4 proved (vand vslw vcmpgtuw)
+  vpsrlvd.xmm.xmm.xmm/m128: SPU=6 proved (rotm sfi selb clgt) | VMX=4 proved (vand vsrw vcmpgtuw)
+  vpsravd.xmm.xmm.xmm/m128: SPU=6 proved (rotma sfi selb clgt) | VMX=5 proved (vsraw vsel vcmpgtuw)
+  vprold.xmm.xmm/m128.imm8: SPU=- | VMX=7 proved (vor vand vsrw vslw)
+  vprord.xmm.xmm/m128.imm8: SPU=2 proved (rot) | VMX=2 proved (vrlw)
+  vplzcntd.xmm.xmm/m128: SPU=1 proved (clz) | VMX=-
+  vpopcntb.xmm.xmm/m128: SPU=1 proved (cntb) | VMX=-
+
+=== x86-64 128-bit Integer Lane Maps -> Cell SPU & VMX ===
+x86-64 xmm forms: 351, maps: 566
+  Cell SPU: 444/566 covered, 444 proved, 0 refuted (baseline insn-host: 28/566)
+  Cell VMX: 472/566 covered, 472 proved, 0 refuted (baseline: 0/566)
+  Cell (SPU or VMX): 477/566 covered
+
+=== x86-64 FP32 128-bit Lane Maps -> Cell PPU VMX ===
+  cmpps-eq: 1 proved (vcmpeqfp)
+  cmpps-lt: 1 proved (vcmpgtfp)
+  cmpps-le: 1 proved (vcmpgefp)
+  cmpps-gt: 1 proved (vcmpgtfp)
+  cmpps-ge: 1 proved (vcmpgefp)
+  roundps-rne: 1 proved (vrfin)
+  roundps-rtz: 1 proved (vrfiz)
+  roundps-rup: 1 proved (vrfip)
+  roundps-rdn: 1 proved (vrfim)
+  x86-64 FP32 -> VMX: 9/9 covered, 9 proved, 0 refuted
+
+=== A64 NEON 128-bit Lane Maps -> Cell SPU & VMX ===
+A64 NEON exact lane tiles: 520
+  Cell SPU: 137/520 covered, 137 proved, 0 refuted
+  Cell VMX: 173/520 covered, 173 proved, 0 refuted
+  Cell (SPU or VMX): 178/520 covered
+
+=== Cross-Covering Cell VMX <-> Cell SPU ===
+  VMX -> SPU: 51/105 covered, 51 proved, 0 refuted
+  SPU -> VMX: 65/113 covered, 65 proved, 0 refuted
+[exit 0]
