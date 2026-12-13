@@ -124,12 +124,18 @@
   "the state program K starts from, and its data"
   (declare (type isa.mips::mips cpu) (type u32 k))
   (isa.mips::mips-reset cpu #x80001000)
-  (setf (aref (isa.mips::mips-cop0 cpu) 12) 0)            ; Status: kernel mode, no interrupts
+  (setf (aref (isa.mips::mips-cop0 cpu) 12) #x60000000)   ; Status: kernel mode, no interrupts, COP1 and COP2 usable
   (dotimes (i 32) (setf (aref (isa.mips::mips-gpr cpu) i) (aref *init* (+ (* 32 k) i))))
   (setf (aref (isa.mips::mips-gpr cpu) 0) 0
         (aref (isa.mips::mips-gpr cpu) 29) #xFFFFFFFF80040000
         (isa.mips::mips-hi cpu) 0 (isa.mips::mips-lo cpu) 0)
-  (dotimes (i 64) (isa.mips::mips-bus-write32 (+ +data+ (* 4 i)) (wrap 32 (* (+ i 1) #x9E3779B9)))))
+  (dotimes (i 64) (isa.mips::mips-bus-write32 (+ +data+ (* 4 i)) (wrap 32 (* (+ i 1) #x9E3779B9))))
+  ;; the exception vector (80000180h): back past the instruction that raised (a trap condition that held, an
+  ;; overflow), so the program goes on: MFC0 k1, EPC; ADDIU k1, k1, 4; MTC0 k1, EPC; ERET
+  (isa.mips::mips-bus-write32 #x180 #x401B7000)
+  (isa.mips::mips-bus-write32 #x184 #x277B0004)
+  (isa.mips::mips-bus-write32 #x188 #x409B7000)
+  (isa.mips::mips-bus-write32 #x18C #x42000018))
 
 (defun mix (h x)
   (declare (type u64 h x))
@@ -169,7 +175,14 @@
     (declare (type u32 n) (type u64 ha hb))
     (load-program k)
     (init *a* k)
-    (dotimes (i +rlen+) (isa.mips::vr4300-step *a*))
+    ;; the reference: the machine's run loop with the recompiler off, so an exception (a trap condition that
+    ;; holds, an overflow) is taken as the recompiled run's interpreter way takes it
+    (setq *rec-enabled* 0)
+    (loop
+      (when (>= n +rlen+) (return))
+      (setq sys.n64::*budget* (- +rlen+ n))
+      (setq n (+ n (sys.n64::cpu-steps *a* 1))))
+    (setq *rec-enabled* 1 n 0)
     (setq ha (state-hash *a*))
     (init *b* k)
     (loop

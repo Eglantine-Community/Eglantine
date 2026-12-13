@@ -10,8 +10,9 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
   (defun host-tile-traps-p (op)
-    "does the x86-64 form OP trap itself where the instruction's conditions hold (DIV: isel's :traps)?"
-    (getf (isel::x86-tile-of op) :traps))
+    "does the host's form OP (x86-64's or IA-32's: the register map's :host) trap itself where the
+     instruction's conditions hold (DIV: isel's :traps)?"
+    (getf (funcall (find-symbol (if (rec-i386-p) "I386-TILE-OF" "X86-TILE-OF") :isel) op) :traps))
 
   (defun tile-of (op)
     "the host's tile OP (the register map's :host: x86.lisp's or i386.lisp's)"

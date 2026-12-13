@@ -1,4 +1,4 @@
-unaligned jump: pc 80000494 BadVAddr FFFFFFFF8000100A EPC FFFFFFFF8000100A same
+unaligned jump: pc 80000188 BadVAddr FFFFFFFF800010A6 EPC FFFFFFFF800010A6 same
 prog 0 budget 1000: state ECF972490D45EB32 same
 prog 0 budget 3: state ECF972490D45EB32 same
 prog 1 budget 1000: state 1A0D83FFE22C2F16 same
@@ -79,7 +79,7 @@ prog 38 budget 1000: state C15D2DB7807D8458 same
 prog 38 budget 6: state C15D2DB7807D8458 same
 prog 39 budget 1000: state 0BC92AA2771F93DB same
 prog 39 budget 7: state 0BC92AA2771F93DB same
-blocks 1156, run 511 (went on through links 20); instructions native 36335, interpreted 664; branches 646 (native slots 557)
+blocks 1152, run 548 (went on through links 20); instructions native 35824, interpreted 664; branches 646 (native slots 557)
 native loads: lb lbu lh lhu lw ld lwu
 byte slots: ldv FFFFFFFF0107F008, r1-r4 A5A5A5A5 0000002F 12345678 9ABCDEF0 same
 linked block left at an interpreted instruction: ran 1, natives 3 same

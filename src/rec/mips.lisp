@@ -122,6 +122,36 @@
     "the symbol PREFIX-PARTS... of a guest's glue"
     (intern (format nil "~A-~{~A~}" (symbol-name prefix) parts) :rec)))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun mips-plan-place (slot)
+    "the control place SLOT is (nnpc, ldv), nil for another"
+    (let* ((c (find-control 'isa.mips::mips))
+           (value (getf (getf c :load-delay) :value)))
+      (dolist (place (list (getf c :nnpc) value))
+        (when (and place (core::same-name-p slot (state-slot 'isa.mips::mips (car place))))
+          (return-from mips-plan-place place)))
+      nil))
+
+  (defun mips-limb-bits () (if (rec-i386-p) 32 64))
+
+  (defun mips-slot-limb (slot)
+    "-> (values file k): SLOT as limb K of the register of FILE, a file of one register of the state
+     (DEFREGS), its name the file's (limb 0) or WIDE-HI-NAME's of it; nil when SLOT is no such place"
+    (let* ((name (symbol-name slot)) (n (length name))
+           (files (remove-if #'rf-count (find-regs 'isa.mips::mips)))
+           (file (lambda (base) (find base files :key (lambda (r) (symbol-name (rf-name r))) :test #'string=))))
+      (cond ((funcall file name) (values (funcall file name) 0))
+            ((and (> n 3) (string= "-HI" (subseq name (- n 3))) (funcall file (subseq name 0 (- n 3))))
+             (values (funcall file (subseq name 0 (- n 3))) 1))
+            (t (let ((at (search "-L" name :from-end t)))
+                 (when (and at (> (- n at) 2) (every #'digit-char-p (subseq name (+ at 2)))
+                            (funcall file (subseq name 0 at)))
+                   (values (funcall file (subseq name 0 at)) (parse-integer name :start (+ at 2)))))))))
+
+  (defun mips-slot-known-p (slot)
+    "does a plan's (:slot SLOT) name a place of the state (REC-STATE-OFF)?"
+    (and (or (mips-plan-place slot) (mips-slot-limb slot)) t)))
+
 ;;; ---- the emitters, from the host pair's plans ------------------------------------------
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -164,6 +194,57 @@
         f
         (let ((d (or (find f (insn-fields insn) :key #'first) (error "~A: ~S is no field" (insn-name insn) f))))
           `(ldb (byte ,(third d) ,(second d)) insn))))
+
+;; The auto pair's plans (isel's DEFINE-AUTO-PAIR: every instruction of the model searched, sampled and
+  ;; proved by the generic front, no list) where the build declares one for the model and host: an
+  ;; instruction's native emitter takes them before the hand pair's (MIPS-REC-VARIANTS), and a branch's
+  ;; condition its (:branch T 1 likely) plan. What the block's own glue runs stays its: the loads and stores
+  ;; (the machine's map: REC-MEM-READ, REC-MEM-WRITE and its write tracking), a branch's target, delay slot,
+  ;; link and likely skip, and a register jump.
+  (defun mips-auto-rows (isa key)
+    "((name variant ...) ...): the auto pair's plans of ISA onto host KEY, nil when the build has none"
+    (isel:auto-pair-plans-for isa key))
+
+  (defun mips-plan-leaves-ok-p (plan)
+    "does every leaf of PLAN read a place the block's state names: a GPR, a register of a MIPS file, a
+     state slot (MIPS-SLOT-KNOWN-P) or a value of the fields?"
+    (cond ((atom plan) t)
+          ((eq (car plan) :leaf)
+           (let ((x (second plan)))
+             (or (not (and (consp x) (keywordp (car x))))
+                 (eq (car x) :reg)
+                 (and (eq (car x) :slot) (mips-slot-known-p (second x)))
+                 (and (eq (car x) :rf) (cddr x)
+                      (find (symbol-name (second x)) (find-regs 'isa.mips::mips)
+                            :key (lambda (r) (symbol-name (rf-name r))) :test #'string=)
+                      t))))
+          (t (every #'mips-plan-leaves-ok-p (cdr plan)))))
+
+  (defun mips-auto-native-variants (row)
+    "ROW's (MIPS-AUTO-ROWS) variants whose writes a native emitter commits, a GPR's word, a state slot's
+     (REC-STATE-OFF) and the trap conditions (:trap), and whose plans read the block's state; nil when one
+     of its variants writes anything else (a store, a branch's goal: the block's glue)"
+    (let ((ok (lambda (v)
+                (every (lambda (w)
+                         (and (case (caar w)
+                                ((:gpr :gpr-then :trap) t)
+                                (:slot (and (not (mips-plan-place (second (car w)))) (mips-slot-known-p (second (car w)))))
+                                (t nil))
+                              (mips-plan-leaves-ok-p (cdr w))))
+                       (third v)))))
+      (and (every ok (cdr row)) (some #'third (cdr row)) (cdr row))))
+
+  (defun mips-auto-branch-variants (row)
+    "the variants of ROW (MIPS-AUTO-ROWS), a delay-slot branch's, as the block's condition plans: each one's
+     (:branch T 1 likely) write, the condition 0 or 1, to nnpc (the hand pair's MIPS-REC-BRANCH-WRITES'
+     place), its links (the glue's) left out; nil when a variant has no such write or another one"
+    (let ((out (loop for v in (cdr row)
+                     for b = (find :branch (third v) :key #'caar)
+                     ;; a trap condition (COP1's unusable check) is no link: such a branch is the interpreter's
+                     collect (and b (every (lambda (w) (member (caar w) '(:branch :gpr :gpr-then))) (third v))
+                                  (mips-plan-leaves-ok-p (cdr b))
+                                  (list (first v) (second v) (list (cons (list :slot 'nnpc 32) (cdr b))) (fourth v))))))
+      (and out (every #'identity out) out)))
 
   (defun mips-vaddr (insn)
     "the virtual address a load or store INSN accesses, as code of INSN (the
@@ -437,6 +518,7 @@
      P-BRANCH-LINK-REG and P-BRANCH-LINK (a link's register, 255 for none,
      and its value)"
     (let* ((variants (isel:mips-rec-branch-variants key isa)) (decode (mips-decoder isa))
+           (auto (mips-auto-rows isa key))
            (pc64 (model-has-all (isa-model isa) '(:pc64)))
            (defs nil) (kinds nil) (conds nil) (targets nil) (lregs nil) (lvals nil) (bregs nil))
       (dolist (i (isa-insn-list isa))
@@ -451,7 +533,10 @@
               (push `(,k ,(mips-static-code (cdr l) i)) lvals)))
           (when info
             (let* ((always (eq (getf info :cond) t))
-                   (vs (second (assoc (insn-name i) variants)))
+                   ;; the auto pair's condition first (MIPS-AUTO-BRANCH-VARIANTS), else the hand pair's
+                   (vs (or (let* ((r (assoc (insn-name i) auto)) (a (and r (mips-auto-branch-variants r))))
+                             (and a (some #'variant-fits-p a) a))
+                           (second (assoc (insn-name i) variants))))
                    (fits (and vs (some #'variant-fits-p vs))))
               (when (or always fits)
                 (unless always
@@ -527,6 +612,23 @@
         (eval-when (:compile-toplevel :load-toplevel :execute)
           (defun ,(mips-rec-name prefix "WINDOW-NAMES") () ',(reverse names)))))))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun mips-emitter-rows (isa key access)
+    "(name variants traps) of each instruction of ISA with a native emitter: the auto pair's variants
+     (MIPS-AUTO-NATIVE-VARIANTS, their trap conditions a (:trap) write of their own, so no TRAPS) where the
+     build has an auto pair onto KEY and the CPU's accesses are the machine's (ACCESS :memory), else the hand
+     pair's (MIPS-REC-VARIANTS); a load, a store or a branch the block's glue runs is never the auto pair's"
+    (let ((auto nil))
+      (when (eq access :memory)
+        (dolist (r (mips-auto-rows isa key))
+          (let* ((i (find-insn isa (first r)))
+                 (vs (and (not (isel:mips-load-info i)) (not (isel:mips-store-info i)) (not (mips-branch-info i))
+                          (mips-auto-native-variants r))))
+            (when (and vs (some #'variant-fits-p vs))
+              (push (list (first r) vs nil) auto)))))
+      (append (remove-if (lambda (x) (assoc (first x) auto)) (isel:mips-rec-variants key isa))
+              (nreverse auto)))))
+
 ;; The emitters of a guest of the model whose ISA is ISA (the build's CPU
 ;; when absent) from its pair KEY's plans (the host's), named from PREFIX
 ;; (rec when absent: block.lisp's hooks): P-NATIVE (an instruction with one
@@ -536,10 +638,10 @@
 ;; hooks; :window the RSP's DMEM (WINDOW-DEFS); P-COVERED-NAMES
 (defmacro define-mips-emitters (&key (isa '(rec-mips-isa)) (prefix 'rec) (key '(rec-mips-isel-host)) mask
                                      (access :memory))
-  (let ((defs nil) (cases nil) (names nil) (outside nil) (isa (eval isa)) (key (eval key)))
+  (let ((defs nil) (cases nil) (names nil) (outside nil) (twoways nil) (isa (eval isa)) (key (eval key)))
     (dolist (i (isa-insn-list isa))
       (when (mips-outside-p i) (push (insn-index i) outside)))
-    (dolist (x (isel:mips-rec-variants key isa))
+    (dolist (x (mips-emitter-rows isa key access))
       (destructuring-bind (name variants traps) x
         ;; a trap condition is the interpreter's (no plan tests one yet)
         (when (and variants (null traps) (some #'variant-fits-p variants))
@@ -548,6 +650,9 @@
             (unless (member (insn-index insn) outside)
               (push (gen-emitter fn insn variants) defs)
               (push `(,(insn-index insn) (,fn insn emit)) cases)
+              ;; a way through the interpreter besides its native code (a trap condition, isel's (:trap))
+              (when (some (lambda (v) (find :trap (third v) :key #'caar)) variants)
+                (push (insn-index insn) twoways))
               ;; covered by the tiles, not only in its r0 form (isel's MIPS-R0-NOOP)
               (when (some #'third variants) (push name names)))))))
     ;; an instruction whose description writes nothing and has no trap condition (SYNC, PREF, the R5900's
@@ -569,6 +674,11 @@
        (defun ,(mips-rec-name prefix "OUTSIDE-P") (insn)
          (declare (type u32 insn))
          (case (,(mips-decoder isa) insn) (,outside t) (t nil)))
+       (defun ,(mips-rec-name prefix "TWO-WAYS-P") (insn)
+         "has INSN's native code a way through the interpreter (a trap condition's: REC-TRAP-JOIN)? Such an
+          instruction is not native in a delay slot, whose interpreter's way needs the slot's state"
+         (declare (type u32 insn))
+         (case (,(mips-decoder isa) insn) (,twoways t) (t nil)))
        ,@(branch-defs isa prefix key mask)
        ,@(ecase access
            (:memory `(,@(vaddr-defs)
@@ -825,20 +935,30 @@
 (define-mips-control-offsets)
 
 ;; the state slots a plan writes: nnpc, where a block keeps its branch's
-;; condition; ldv, a load's value in flight (the R3000A's)
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun mips-plan-place (slot)
-    (let* ((c (find-control 'isa.mips::mips))
-           (value (getf (getf c :load-delay) :value)))
-      (dolist (place (list (getf c :nnpc) value))
-        (when (core::same-name-p slot (state-slot 'isa.mips::mips (car place)))
-          (return-from mips-plan-place place)))
-      (error "No MIPS control plan writes ~S" slot))))
-
-(defmacro rec-state-off (slot) (mips-control-off (mips-plan-place slot)))
+;; condition; ldv, a load's value in flight (the R3000A's); and a register of
+;; a file of one (DEFREGS: HI, LO), whole or as a host word of it: the auto
+;; pair's plans (isel's autopair.lisp) hold a register wider than the host's
+;; as host words, isel's WIDE-HI-NAME naming the upper ones (HI-HI, the bits
+;; 32 to 63 on IA-32), each in its own place of the state's word (the host's
+;; byte order: limb k at k host words past the register)
+(defmacro rec-state-off (slot)
+  (let ((place (mips-plan-place slot)))
+    (if place
+        (mips-control-off place)
+        (multiple-value-bind (f k) (mips-slot-limb slot)
+          (unless f (error "No MIPS plan place ~S: no control place, no register of a file of one" slot))
+          `(+ (slot-offset isa.mips::mips ,(state-slot 'isa.mips::mips (rf-slot f)))
+              ,(* k (floor (mips-limb-bits) 8)))))))
 (defmacro rec-state-width (slot)
-  (let ((c (find-control 'isa.mips::mips)))
-    (if (equal (mips-plan-place slot) (getf c :nnpc)) (getf c :addr-width) 64)))
+  (let ((c (find-control 'isa.mips::mips)) (place (mips-plan-place slot)))
+    (cond ((equal place (getf c :nnpc)) (getf c :addr-width))
+          (place 64)
+          ;; a register's place a host register holds: a host word of it at most
+          (t (multiple-value-bind (f k) (mips-slot-limb slot)
+               (unless f (error "No MIPS plan place ~S" slot))
+               (if (> k 0)
+                   (mips-limb-bits)
+                   (min (rf-unit-bits 'isa.mips::mips f) (mips-limb-bits))))))))
 
 ;; a register of a file of the state, isel's (:rf FILE n) (the R5900's gprhi, a GPR's high 64 bits, which a
 ;; multimedia instruction's plans read and write): its offset, N an expression of the fields, and its bits, from
@@ -962,7 +1082,7 @@
       (let ((branches (intern (format nil "*~A-BRANCHES*" (symbol-name prefix)) :rec))
             (slots (intern (format nil "*~A-SLOTS-NATIVE*" (symbol-name prefix)) :rec))
             (kind (n "BRANCH-KIND")) (bcond (n "BRANCH-COND")) (target (n "BRANCH-TARGET")) (breg (n "BRANCH-REG"))
-            (link-reg (n "BRANCH-LINK-REG")) (link (n "BRANCH-LINK")) (native (n "NATIVE"))
+            (link-reg (n "BRANCH-LINK-REG")) (link (n "BRANCH-LINK")) (native (n "NATIVE")) (two-ways (n "TWO-WAYS-P"))
             (next (n "BRANCH-NEXT")) (link-out (n "BRANCH-LINK-OUT")) (emit-branch (n "EMIT-BRANCH"))
             (slot-state (n "SLOT-STATE"))
             (land (lambda (prev) (and delay `((rec-land ,prev insn))))))
@@ -1003,7 +1123,8 @@
              ,@(when cpu
                  `(;; the call's record (REC-CALL-DECIDE): the block's branch, then whether its slot is native
                    (cond ((= *rec-cnt-state* 1)
-                          (setq *rec-cnt-slot-native* (if (,native insn nil) 1 0) *rec-cnt-state* 2))
+                          (setq *rec-cnt-slot-native* (if (and (not (,two-ways insn)) (,native insn nil)) 1 0)
+                                *rec-cnt-state* 2))
                          ((and (= *rec-cnt-state* 0) (/= (,kind insn) 0))
                           (setq *rec-cnt-br-pc* (wrap 32 *rec-insn-pc*) *rec-cnt-br-insn* insn *rec-cnt-state* 1)))
                    (rec-syscall-before insn (wrap 32 *rec-insn-pc*))
@@ -1137,7 +1258,7 @@
                        ((= *rec-br* 1)
                         ;; the delay slot
                         (setq *rec-br* 2)
-                        (if (,native insn t)
+                        (if (and (not (,two-ways insn)) (,native insn t))
                             (progn ,@(funcall land 'prev)
                                    (setq *rec-br-slot* 1 ,slots (+ ,slots 1)) t)
                             ,(if cpu

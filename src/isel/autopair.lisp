@@ -25,7 +25,18 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(guest-plans auto-pair-plans auto-pair-refusals define-auto-pair print-auto-pair auto-pair-trivial-p))
+  (export '(guest-plans auto-pair-plans auto-pair-refusals define-auto-pair print-auto-pair auto-pair-trivial-p
+            auto-pair-plans-for))
+
+  (defvar *auto-pairs* nil
+    "((guest host plans-function) ...): each auto pair the build declares (DEFINE-AUTO-PAIR), for a
+     recompiler's glue to find its plans by the guest ISA and the host key (AUTO-PAIR-PLANS-FOR)")
+
+  (defun auto-pair-plans-for (guest host)
+    "the plans ((name variant ...) ...) of the auto pair of GUEST (an ISA) on HOST (an ISEL-HOST key) that the
+     build declares, nil when it declares none"
+    (let ((e (find-if (lambda (x) (and (eq (first x) guest) (eq (second x) host))) *auto-pairs*)))
+      (and e (funcall (third e)))))
 
   (defvar *auto-pair-budget* 40000000
     "the steps (core's EFFORT-CHECK) one instruction's search may take in GUEST-PLANS (WITH-EFFORT): past
@@ -203,6 +214,8 @@
          (defun ,plans ()
            ,(format nil "the ~A recompiler's plans: every ~(~A~) instruction searched, checked and proved" name guest)
            (car (or ,var
+                    ;; a build without the guest (a pair file every model of its ISA loads): no plans
+                    (and (not (gethash ',guest core::*isas*)) (setq ,var (cons nil nil)))
                     (setq ,var (let ((all (loop for k from 0 below ,parts
                                                 collect (auto-pair-plans ,what ',guest (isel-host ,host)
                                                                          :part k :parts ,parts))))
@@ -211,9 +224,15 @@
                                        (sort (loop for a in all append (cdr a)) #'<
                                              :key (lambda (e) (insn-index (find-insn ',guest (first e)))))))))))
          (defun ,refusals () (,plans) (cdr ,var))
+         (eval-when (:compile-toplevel :load-toplevel :execute)
+           (setq *auto-pairs* (cons (list ',guest ,host ',plans)
+                                    (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
+                                               *auto-pairs*))))
          (defun ,dump (&optional (part 0) (parts 1))
            ,(format nil "print part PART of PARTS of the ~A plans as a file that adds them to ~A" name var)
-           (let ((r (auto-pair-plans ,what ',guest (isel-host ,host) :part part :parts parts))
+           (let ((r (if (gethash ',guest core::*isas*)
+                        (auto-pair-plans ,what ',guest (isel-host ,host) :part part :parts parts)
+                        (cons nil nil)))
                  (*print-pretty* nil))
              (format t ";;;; ~(~A~)pl~D.lisp - the ~A plans of this build, part ~D of ~D (cmake/isplans.cmake). GENERATED.~%"
                      ,name part ,name (1+ part) parts)

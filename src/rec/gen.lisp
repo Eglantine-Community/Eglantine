@@ -1178,8 +1178,6 @@
         (error "a variant stores ~D times into a declared space: one write hook call an instruction" stores))
       (when (> (length calls) 1)
         (error "a variant makes ~D calls: at most one defcall per instruction" (length calls)))
-      (when (and trap (find-if #'then-write-p writes))
-        (error "a variant with a trap condition and a write planned after the commits: no emitter"))
       (labels ((emit-write (w &key no-commit)
                  (let* ((target (car w)) (plan (cdr w)) (kind (plan-kind target plan)) (effect (eq kind :effect))
                         (same (and (not effect) (plan-same plan target))))

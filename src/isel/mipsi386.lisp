@@ -203,3 +203,10 @@
                                            (b2i (/= (wrap 32 (ash (wrap 64 ,va) -32)) #xFFFFFFFF)))
                                   0 :fields (mips-field-widths insn) :isa (insn-isa insn))))
                (and (not (eq (car r) :proved)) r)))))
+
+;; ---- the VR4300 with no list: the auto pair ------------------------------------------
+;; Every VR4300 instruction searched, sampled and proved by the generic front (autopair.lisp; its 64-bit
+;; registers as 32-bit words by frontwide.lisp, its traps planned as guards, its branches' conditions as
+;; goals), in a build that has the model: src/rec/mips.lisp takes these plans before the hand pair's above
+;; (MIPS-EMITTER-ROWS), which stay for what the auto pair does not plan yet.
+(define-auto-pair "mipsi386" :guest isa.mips::vr4300 :host :i386 :var *mipsi386-auto*)
