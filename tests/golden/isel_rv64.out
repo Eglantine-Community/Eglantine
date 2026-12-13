@@ -1,4 +1,4 @@
-rv64 tiles: 40 (no rv64 cost model: each costs 1)
+rv64 tiles: 57 (no rv64 cost model: each costs 1)
 lui [1] (%1 lui imm20) when (/= rd 0) verified 50/50
 addi [1] (%1 addi (reg rs1) imm12) when (/= rd 0) verified 50/50
 slti [1] (%1 slti (reg rs1) imm12) when (/= rd 0) verified 50/50

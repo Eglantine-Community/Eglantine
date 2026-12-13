@@ -1,4 +1,4 @@
-r5900 -> r5900: 61 r5900 tiles (no MIPS cost model: each costs 1, 2 if it can trap)
+r5900 -> r5900: 80 r5900 tiles (no MIPS cost model: each costs 1, 2 if it can trap)
 add [1] (%1 addu (reg rs) (reg rt)) when (/= rd 0) unless (= (add-overflow 32 (reg rs) (reg rt)) 1) verified 50/50
 addi [1] (%1 addiu (reg rs) imm) when (/= rt 0) unless (= (add-overflow 32 (reg rs) (sext 16 imm)) 1) verified 50/50
 addu [1] (%1 addu (reg rs) (reg rt)) when (/= rd 0) verified 50/50
@@ -125,7 +125,7 @@ sdl: proved
 sdr: proved
 plzcw: proved
 r5900 -> r5900: 61 coverings, 59 proved, 0 refuted, 0 unknown, 2 unsupported
-r3000a -> r5900: 61 r5900 tiles (no MIPS cost model: each costs 1, 2 if it can trap)
+r3000a -> r5900: 80 r5900 tiles (no MIPS cost model: each costs 1, 2 if it can trap)
 add [1] (%1 addu (reg rs) (reg rt)) when (/= rd 0) unless (= (add-overflow 32 (wrap 32 (reg rs)) (wrap 32 (reg rt))) 1) verified 50/50
 addi [1] (%1 addiu (reg rs) imm) when (/= rt 0) unless (= (add-overflow 32 (wrap 32 (reg rs)) (sext 16 imm)) 1) verified 50/50
 addu [1] (%1 addu (reg rs) (reg rt)) when (/= rd 0) verified 50/50
