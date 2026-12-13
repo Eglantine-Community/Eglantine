@@ -1084,18 +1084,24 @@
      (core's WITH-EFFORT): past it, it is refused so (with WHY), the same
      on every machine. FRESH (and BUDGET): memo tables of each instruction's own, so
      that its work does not depend on what its worker searched before"
+    (multiple-value-bind (limb-width limbs stride) (guest-wide-spec isa host)
     (let* ((sl (or slots (guest-slots isa)))
            (fl (if files files (guest-files isa)))
            ;; a register's value wrapped to the host's register width (a DEFINSN host's :gpr-width), else 64
            (hw (host-entry host :gpr-width 64))
            (front (guest-front isa host :no-stores (or no-stores (eq strategy :synth))
                                :slots sl :files fl :extra-readers extra-readers
-                               :drop-flags drop-flags :fpr-compat fpr-compat :seeds seeds :combine combine)))
+                               :drop-flags drop-flags :fpr-compat fpr-compat :seeds seeds :combine combine))
+           ;; a guest's registers wider than the host's: each write as host words (frontwide.lisp)
+           (front (if limb-width (guest-wide-front isa front limb-width limbs stride sl) front))
+           (cover-slots (if limb-width (guest-wide-slots sl limb-width limbs) sl)))
       (when (and *p2-egraph-fuse-enabled* (isel-superopt-enabled-p))
         (ensure-inferred-rules))
       (with-isel-host (host)
         (let ((*static-p* #'static-p)
-              (*uwidth-leaf* (guest-uwidth-leaf-for isa :slots sl))
+              (*uwidth-leaf* (if limb-width
+                                 (guest-wide-uwidth (guest-uwidth-leaf-for isa :slots sl) limb-width sl)
+                                 (guest-uwidth-leaf-for isa :slots sl)))
               (*pure-fns* (guest-readers isa :extra extra-readers))
               (*prove-isa* isa)
               (memos (make-hash-table :test 'equal))
@@ -1158,11 +1164,12 @@
                                    (*uwidth-memo* (make-hash-table :test 'equal))
                                    (*const-range-memo* (make-hash-table :test 'equal))
                                    (*synth-cache* (make-hash-table :test 'equal))
-                                   (items (funcall front insn))
-                                   (port-memo *port-cover-memo*)
                                    ;; WHY: the cases SEARCH-VARIANTS drops for a write it has no plan for
-                                   ;; (:best's runs drop a case one engine misses, and keep another's)
-                                   (uncovered (and why (not (eq strategy :best)) (list nil))))
+                                   ;; (:best's runs drop a case one engine misses, and keep another's), and
+                                   ;; those the front drops (a write wider than the host's, frontwide.lisp)
+                                   (uncovered (and why (not (eq strategy :best)) (list nil)))
+                                   (items (let ((*search-uncovered* uncovered)) (funcall front insn)))
+                                   (port-memo *port-cover-memo*))
                               (flet ((search-with (source memo-table port)
                                        ;; a cover's memos hold what one tile set found
                                        (let ((*tile-source* source) (*port-cover-memo* port)
@@ -1170,14 +1177,14 @@
                                              (*search-uncovered* uncovered))
                                          (if (eq strategy :best)
                                              (best-search-variants
-                                              insn items (cover-strategy (guest-memo isa insn memo-table) sl hw) sl isa
+                                              insn items (cover-strategy (guest-memo isa insn memo-table) cover-slots hw) sl isa
                                               (lambda (v)
                                                 (prove-guest-variant isa host (insn-name insn) v
                                                                      :slots sl :files fl :extra-readers extra-readers
                                                                      :fpr-compat fpr-compat)))
                                              (search-variants insn (lambda (i) (declare (ignore i)) items)
                                                               (ecase strategy
-                                                                (:cover (cover-strategy (guest-memo isa insn memo-table) sl hw))
+                                                                (:cover (cover-strategy (guest-memo isa insn memo-table) cover-slots hw))
                                                                 (:egraph (egraph-strategy))
                                                                 (:synth (synth-strategy :slots sl :isa isa))))))))
                                 (guest-search-entry
@@ -1201,10 +1208,15 @@
                         :what (format nil "the ~(~A~) plan search" (core::isa-key isa))
                         :name (lambda (x) (insn-name (cdr x)))
                         :limit limit
-                        :failed (and failed (lambda (x message) (funcall failed (insn-name (cdr x)) message)))))))))))
+                        :failed (and failed (lambda (x message) (funcall failed (insn-name (cdr x)) message))))))))))))
 
   (defun verify-guest-variant (isa host name variant samples &key slots files extra-readers)
     "VERIFY-PLANS of VARIANT of ISA instruction NAME on HOST; a (:trap) plan's value its trap conditions"
+    (multiple-value-bind (limb-width limbs stride) (guest-wide-spec isa host)
+      (when limb-width
+        (return-from verify-guest-variant
+          (verify-guest-wide-variant isa host name variant samples limb-width limbs stride
+                                     :slots slots :files files :extra-readers extra-readers))))
     (let ((sl (or slots (guest-slots isa)))
           (fl (if files files (guest-files isa))))
       (destructuring-bind (cost guards writes assume) variant
@@ -1263,7 +1275,13 @@
   (defun prove-guest-variant (isa host name variant &key slots files extra-readers fpr-compat)
     "-> (values status pinned-p) proving every write of VARIANT against raw
      guest semantics by SAT (memory model, byte order, :space wrapping,
-     128-bit lanes and flags included)"
+     128-bit lanes and flags included); a guest's registers wider than the host's, write by host word
+     (frontwide.lisp)"
+    (multiple-value-bind (limb-width limbs stride) (guest-wide-spec isa host)
+      (when limb-width
+        (return-from prove-guest-variant
+          (prove-guest-wide-variant isa host name variant limb-width limbs stride
+                                    :slots slots :files files :extra-readers extra-readers :fpr-compat fpr-compat))))
     (let ((sl (or slots (guest-slots isa)))
           (fl (if files files (guest-files isa))))
       (destructuring-bind (cost guards writes assume) variant

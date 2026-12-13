@@ -325,6 +325,19 @@ i386_files(isel_vr_i386 i486 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/feat0.lisp
 xspe_eval_test(isel_vr4300i386 ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/mips/vrhle.lisp ${isel_vr} ${isel_vr_i386}
     ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/i486.lisp ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${XSPE_ISEL_MIPSI386} ${CMAKE_CURRENT_LIST_DIR}/vr4300i386.lisp)
+# VR4300 -> IA-32 (i486) through autopair.lisp (GUEST-PLANS), no pair file: each instruction searched,
+# sampled and proved, a 64-bit register as two 32-bit halves (the generic front's split); the coverage
+xspe_eval_test(isel_vr4300i486auto ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/mips/vrhle.lisp ${isel_vr} ${isel_vr_i386}
+    ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/i486.lisp ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${CMAKE_CURRENT_LIST_DIR}/vr4300i486au.lisp)
+set_tests_properties(isel_vr4300i486auto PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+xspe_ctil_opts(TESTS isel_vr4300i486auto OPTS --workers ${XSPE_CTIL_WORKERS})
+# RV64 -> IA-32 (i486) the same way: a second guest wider than its host, split by the same generic front
+xspe_eval_test(isel_rv64i486auto ${XSPE_CORE} ${XSPE_RV64} ${isel_vr_i386}
+    ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/i486.lisp ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${CMAKE_CURRENT_LIST_DIR}/rv64i486au.lisp)
+set_tests_properties(isel_rv64i486auto PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+xspe_ctil_opts(TESTS isel_rv64i486auto OPTS --workers ${XSPE_CTIL_WORKERS})
 # VR4300 -> IA-32 on a Pentium MMX (p5): each 64-bit value covered whole with the MMX class, proved and priced
 # against the halves' plans (what the pair, with no 64-bit write yet, would gain)
 i386_files(isel_vr_mmx i586 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/featmmx.lisp)

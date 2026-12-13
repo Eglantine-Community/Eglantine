@@ -504,7 +504,10 @@
                   (length insns))))))
 
   ;; the host table (tile.lisp): what a pair onto IA-32 binds with
+  ;; :gpr-width, its registers' bits: a guest's wider registers are host-word limbs in the generic front
+  ;; (frontwide.lisp)
   (define-isel-host :i386
+    :gpr-width 32
     :tiles i386-tiles :search-tiles i386-all-tiles :leaf-p i386-leaf-p :cost i386-cost :leaf-cost i386-leaf-cost :plan-cost i386-plan-cost
     :unify-hook x86-unify-hook :bind-target i386-bind-target :operand i386-operand-value
     :memory (:order :le :read le-mem :write le-store :address-width 32 :space-read x86-smem :space-write x86-sstore)))

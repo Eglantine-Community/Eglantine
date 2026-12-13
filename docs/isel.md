@@ -330,6 +330,14 @@ one front-end per pair:
   multi-limb loads from the core-vocabulary semantics, and proves each
   split by SAT (`isel_split`). `ppci386.lisp` and `mipsi386.lisp` use it
   for their 64-bit registers on 32-bit IA-32;
+* `frontwide.lisp`: the same split in the generic front, for every guest
+  whose general registers are wider than the host table's `:gpr-width`
+  (`guest-wide-spec`): `guest-search` covers each limb of a register or a
+  wide slot as a write of its own, the upper limbs a `(:gpr-then ...)`
+  where they are the sign of limb 0, and `prove-guest-variant` and
+  `verify-guest-variant` hold each limb to the guest's value. An auto pair
+  (`autopair.lisp`) of a 64-bit guest on IA-32 needs no pair file for it
+  (`isel_vr4300i486auto`, `isel_rv64i486auto`);
 * `recplans.lisp`: the plans the recompiler takes, got right after the
   pairs and before the machine's own areas ("The search cache", below).
 

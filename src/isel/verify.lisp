@@ -73,7 +73,7 @@
   (defun target-width (isa target)
     "the width of the place TARGET (header) names in ISA's state"
     (ecase (car target)
-      ((:gpr :reg) (state-width isa (core::rf-name (gpr-file isa))))
+      ((:gpr :reg :gpr-then) (state-width isa (core::rf-name (gpr-file isa))))
       (:rf (state-width isa (second target)))
       (:fpr (state-width isa :fpr))
       (:slot (third target))
@@ -406,7 +406,7 @@
       (and acc (fboundp acc) (symbol-function acc))))
 
   (defun verify-plans (insn plans samples &key guards assume traps host (image #'identity) slots files
-                                                statics slot-value bytes registers clobbered dead canon)
+                                                statics slot-value bytes registers clobbered dead canon exprs)
     "-> how many of SAMPLES random runs (header) of guest instruction INSN
      its PLANS ((target . plan) ..., of HOST's tiles: a host table) do alike,
      and how many the plans applied to (a static choice may leave the
@@ -429,7 +429,8 @@
      a contract leaves out, search.lisp), not compared; CANON: the canonical
      body the instruction's accesses are read from, where it is not
      INSN-CANON's (AArch32's with its static state in: a store behind the IT
-     block's test has no address there)"
+     block's test has no address there); EXPRS ((target . expression) ...): each target's expression, in
+     the guest's terms, in place of its plan's (a split guest's limbs put together, frontwide.lisp)"
     (let* ((isa (insn-isa insn))
            (gpr (gpr-file isa)) (gname (core::rf-name gpr)) (gw (state-width isa gname))
            ;; an ISA without register fields (the 6502's A, X, Y): its whole file
@@ -454,8 +455,10 @@
            (plan-fns (mapcar (lambda (w)
                                (if (eq (caar w) :call)
                                    (constantly :call)
-                                   (state-function (host-plan-expr (cdr w) host
-                                                                   :uncovered '(throw 'uncovered :none) :traps t)
+                                   (state-function (if exprs
+                                                       (cdr (assoc (car w) exprs :test #'equal))
+                                                       (host-plan-expr (cdr w) host
+                                                                       :uncovered '(throw 'uncovered :none) :traps t))
                                                    isa args)))
                              plans))
            (writes (if canon (let ((*assume* assume)) (symexec canon)) (guest-writes insn assume)))

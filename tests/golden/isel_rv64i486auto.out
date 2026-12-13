@@ -1,0 +1,9 @@
+rv64 -> i386 (i486): 37 of 52 instructions with a proved plan (70 variants), 0 of them partial; 5 with only plans that write nothing (5 variants); 10 refused
+  6 no covering: the host's tiles cover none of its cases: beq bne blt bge bltu bgeu
+  4 trivial: no covering of one of its cases: a write to (:WIDER-THAN-HOST (:GPR ISA.RV64::RD)): sll srl sra sraw
+  2 no case: a write it cannot take: (:EFFECT RAISE): ecall ebreak
+  1 no case: a write that does not split into 32-bit words: (:SLOT NPC 64): jalr
+  1 no case: a write that does not split into 32-bit words: (:STORE): sd
+  1 trivial: no covering of one of its cases: a write to (:GPR (+ 32 ISA.RV64::RD)): slli
+with a plan: lui auipc addi slti sltiu xori ori andi slli srli srai addiw slliw srliw sraiw add sub sll slt sltu xor srl sra or and addw subw sllw srlw sraw lb lh lw lbu lhu lwu ld sb sh sw jal fence
+[exit 0]
