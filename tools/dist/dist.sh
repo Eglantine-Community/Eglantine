@@ -6,11 +6,12 @@
 #   xcc       tools/xcc, the C compiler to the C bitcode, built for the platform (xcc.exe on Windows, XCC.EXE on DOS)
 #   xspe      the GUI: xmb on Linux/macOS/Windows (xspe.exe on Windows), xspe.apk on Android, xspe.app on iOS,
 #             XSPE.EXE (VGA Motif GUI) and XSPE.COM (32-bit DOS kit loader) on MS-DOS
-#   src/      the source of the commit (git archive)
+#   src/      the source of the commit (git archive): bundled by default only on targets without libgit2 (dos-*),
+#             or when -S / --bundle-src is passed; libgit2-enabled GUIs clone and update src/ on demand
 #   LICENSE   COPYING, GPL-3.0-or-later
 #   README    how to start xspe, what xcc is for, where the source is
 #
-# usage: dist.sh [-t TARGET] [-o OUT] [-w WORK] [-j JOBS] [-r REV] [-x XCCDIR] [--system-deps]
+# usage: dist.sh [-t TARGET] [-o OUT] [-w WORK] [-j JOBS] [-r REV] [-x XCCDIR] [-S|--bundle-src] [--system-deps]
 #
 #   -t TARGET      linux-x86_64 linux-arm64 linux-i686 linux-armhf linux-armel linux-riscv64 linux-ppc64le
 #                  linux-ppc64 linux-ppc linux-s390x linux-loongarch64 linux-mips64el linux-mipsel linux-sparc64
@@ -26,11 +27,12 @@
 #   -r REV         the commit (HEAD)
 #   -x XCCDIR      keep the built xcc in XCCDIR, and use it again while its sources, compiler and flags are the
 #                  same (XCCDIR/xcc.stamp holds them)
-#   --system-deps  SDL 3 and FreeType from this machine's pkg-config, not the pinned sources (Linux and macOS,
-#                  the target this machine's own)
+#   -S, --bundle-src  include src/ (git archive) in the archive even when the GUI has libgit2 auto-clone
+#   --system-deps  SDL 3, FreeType and libgit2 from this machine's pkg-config, not the pinned sources (Linux and
+#                  macOS, the target this machine's own)
 #
-# The pins are cpmfile.json's: sdl3, freetype, android-ndk, android-build-tools, android-platform, llvm-mingw,
-# djgpp, and ia64-{gcc,libc,libc-dev,linux-headers}. They go to the package cache (CPM_SOURCE_CACHE, else
+# The pins are cpmfile.json's: sdl3, freetype, libgit2, mbedtls, android-ndk, android-build-tools, android-platform,
+# llvm-mingw, djgpp, and ia64-{gcc,libc,libc-dev,linux-headers}. They go to the package cache (CPM_SOURCE_CACHE, else
 # <source>/.cache/cpm), checked by SHA-512 (tools/dist/fetch.cmake). It needs cmake, git, make, pkg-config, tar
 # and a C compiler; zip for the zip archives; for Android also javac, java, keytool and unzip; for macOS and iOS
 # Xcode; for linux-ia64 also ar and python3.
@@ -48,7 +50,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-target='' out=$PWD/dist work='' jobs=2 rev=HEAD xccdir='' sysdeps=0 keepwork=0
+target='' out=$PWD/dist work='' jobs=2 rev=HEAD xccdir='' sysdeps=0 keepwork=0 bundle_src=''
 
 die() {
 	echo "dist.sh: $*" >&2
@@ -67,6 +69,7 @@ while [ $# -gt 0 ]; do
 	-j) jobs=${2:?}; shift 2 ;;
 	-r) rev=${2:?}; shift 2 ;;
 	-x) xccdir=${2:?}; shift 2 ;;
+	-S | --bundle-src) bundle_src=1; shift ;;
 	--system-deps) sysdeps=1; shift ;;
 	-h | --help) usage ;;
 	*) echo "dist.sh: $1: not an option" >&2; usage ;;
@@ -167,14 +170,39 @@ full=$(git -C "$root" rev-parse --verify "$rev^{commit}") || die "$rev: not a co
 short=$(printf %.12s "$full")
 echo "dist.sh: $target, commit $full"
 
-# the commit's tree, twice: one to build in, one for src/
+# default src/ bundling: off when the GUI ships with libgit2 auto-clone, on for MS-DOS (or when --system-deps
+# lacks libgit2)
+have_libgit2=0
+if [ "$os" != dos ]; then
+	if [ $sysdeps = 1 ]; then
+		if pkg-config --exists libgit2; then
+			have_libgit2=1
+		else
+			echo "dist.sh: note: --system-deps has no libgit2; bundling src/ in the archive" >&2
+		fi
+	else
+		have_libgit2=1
+	fi
+fi
+if [ -z "$bundle_src" ]; then
+	if [ $have_libgit2 = 1 ]; then
+		bundle_src=0
+	else
+		bundle_src=1
+	fi
+fi
+
+# the commit's tree: always unpacked into $tree to build from; also into $stage/src when bundling src/
 git -C "$root" archive --format=tar "$full" >"$work/src.tar"
 tree=$work/tree
 stage=$work/stage
 rm -rf "$tree" "$stage"
-mkdir -p "$tree" "$stage/src"
+mkdir -p "$tree" "$stage"
 tar -xf "$work/src.tar" -C "$tree"
-tar -xf "$work/src.tar" -C "$stage/src"
+if [ "$bundle_src" = 1 ]; then
+	mkdir -p "$stage/src"
+	tar -xf "$work/src.tar" -C "$stage/src"
+fi
 rm -f "$work/src.tar"
 
 # ---- the toolchain of the target ----
@@ -435,7 +463,7 @@ else
 	fi
 fi
 
-# ---- SDL 3 and FreeType (all GUI targets except MS-DOS) ----
+# ---- SDL 3, FreeType and libgit2 (all GUI targets except MS-DOS) ----
 
 deps=$work/deps
 pkgc='pkg-config'
@@ -469,6 +497,32 @@ if [ "$os" != dos ]; then
 			-DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF $sdl_extra
 		build_dep freetype -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
 			-DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HVF=ON
+		git2_https=''
+		case $os in
+		linux | android)
+			build_dep mbedtls -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
+				-DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DMBEDTLS_FATAL_WARNINGS=OFF
+			cert_arg=''
+			for cp in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/certs; do
+				if [ -e "$cp" ]; then
+					cert_arg="-DCERT_LOCATION=$cp"
+					break
+				fi
+			done
+			git2_https="-DUSE_HTTPS=mbedTLS -DMBEDTLS_ROOT_DIR=$deps -DCMAKE_PREFIX_PATH=$deps $cert_arg"
+			;;
+		windows)
+			git2_https="-DUSE_HTTPS=Schannel"
+			;;
+		macos | ios)
+			git2_https="-DUSE_HTTPS=SecureTransport"
+			;;
+		esac
+		# shellcheck disable=SC2086
+		build_dep libgit2 -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_CLI=OFF -DBUILD_EXAMPLES=OFF \
+			-DUSE_SSH=OFF -DUSE_NTLMCLIENT=OFF -DUSE_GSSAPI=OFF -DUSE_ICONV=OFF \
+			-DUSE_BUNDLED_ZLIB=ON -DUSE_HTTP_PARSER=builtin -DREGEX_BACKEND=builtin \
+			-DUSE_SHA1=CollisionDetection -DUSE_SHA256=Builtin $git2_https
 		# only the pinned builds: not the machine's own .pc files (and so no fontconfig: ftext.c's list of paths)
 		PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig
 		export PKG_CONFIG_LIBDIR
@@ -508,7 +562,7 @@ android | ios)
 	make -C "$gui" -j"$jobs" CC="$cc" CFLAGS="$cflags" PKG_CONFIG="$pkgc" $objs
 	# shellcheck disable=SC2086
 	$cc -std=c99 -O2 $($pkgc --cflags sdl3) -c "$here/sdlmain.c" -o "$gui/sdlmain.o"
-	libs="$($pkgc --libs sdl3 freetype2) -lm"
+	libs="$($pkgc --libs sdl3 freetype2) $($pkgc --exists libgit2 && $pkgc --libs libgit2) -lm"
 	if [ "$os" = android ]; then
 		# shellcheck disable=SC2086
 		(cd "$gui" && $cc -shared -Wl,-soname,libmain.so -o libmain.so $objs sdlmain.o $libs)
@@ -541,6 +595,7 @@ android)
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.xspe.gui"
     android:versionCode="1" android:versionName="$ver">
   <uses-sdk android:minSdkVersion="$api" android:targetSdkVersion="36"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
   <uses-feature android:glEsVersion="0x00020000"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <application android:label="xspe" android:extractNativeLibs="true" android:hardwareAccelerated="true">
@@ -625,13 +680,25 @@ esac
 cp "$tree/COPYING" "$stage/LICENSE"
 case $os in
 linux | macos)
-	start="Start it from this folder:
+	if [ "$bundle_src" = 1 ]; then
+		start="Start it from this folder:
 
     ./xspe --src src
 
 --src names the source tree, from which xspe makes a kit (an emulator for one
 console). xspe makes a kit with a C compiler: cc on the PATH, or the one that
 CC names. xcc cannot make a kit yet (\"xcc\", below)."
+	else
+		start="Start it from this folder:
+
+    ./xspe
+
+On first launch, xspe downloads its source tree from GitHub into src/ using
+libgit2. Use Settings -> Update xspe sources (or ./xspe --sync ensure --src src)
+to pull updates from origin/main, or pass --src DIR for an existing checkout.
+xspe makes a kit with a C compiler: cc on the PATH, or the one that CC names.
+xcc cannot make a kit yet (\"xcc\", below)."
+	fi
 	if [ "$os" = macos ]; then
 		start="$start
 
@@ -642,13 +709,25 @@ xspe or xcc, remove the quarantine first:
 	fi
 	;;
 windows)
-	start="Start it from this folder:
+	if [ "$bundle_src" = 1 ]; then
+		start="Start it from this folder:
 
     xspe.exe --src src
 
 --src names the source tree, from which xspe makes a kit (an emulator for one
 console). xspe makes a kit with a C compiler: cc on the PATH, or the one that
 CC names. xcc cannot make a kit yet (\"xcc\", below)."
+	else
+		start="Start it from this folder:
+
+    xspe.exe
+
+On first launch, xspe downloads its source tree from GitHub into src/ using
+libgit2. Use Settings -> Update xspe sources (or xspe.exe --sync ensure --src src)
+to pull updates from origin/main, or pass --src DIR for an existing checkout.
+xspe makes a kit with a C compiler: cc on the PATH, or the one that CC names.
+xcc cannot make a kit yet (\"xcc\", below)."
+	fi
 	;;
 dos)
 	start="Run XSPE.EXE under a 32-bit DPMI host (such as CWSDPMI.EXE or HDPMI32)
@@ -702,11 +781,26 @@ if [ "$os" = dos ]; then
   XCC.EXE   a C compiler to C bitcode (tools/xcc)
   src/      the source code of this build
   LICENSE   the licence: GPL-3.0-or-later"
-else
+elif [ "$bundle_src" = 1 ]; then
 	contents="  $item     the window of xspe (xmb, tools/gui)
   $xcc_name      a C compiler (tools/xcc)
   src/     the source code of this build
   LICENSE  the licence: GPL-3.0-or-later"
+else
+	contents="  $item     the window of xspe (xmb, tools/gui; clones/updates src/ via libgit2)
+  $xcc_name      a C compiler (tools/xcc)
+  LICENSE  the licence: GPL-3.0-or-later"
+fi
+
+if [ "$bundle_src" = 1 ]; then
+	src_note="src/ is the source of commit $full,
+from https://github.com/scarletnx/xspe. LICENSE (GPL-3.0-or-later) gives the
+terms. Each part of src/ names its own licence and source."
+else
+	src_note="This build was made from commit $full of
+https://github.com/scarletnx/xspe. The source tree is not bundled in this
+archive; the GUI clones it into src/ via libgit2 and pulls origin/main on
+request. LICENSE (GPL-3.0-or-later) gives the terms."
 fi
 
 cat >"$stage/README" <<EOR
@@ -737,13 +831,15 @@ makes a kit.
 The source
 ----------
 
-src/ is the source of commit $full,
-from https://github.com/scarletnx/xspe. LICENSE (GPL-3.0-or-later) gives the
-terms. Each part of src/ names its own licence and source.
+$src_note
 EOR
 
 cd "$stage"
-items="$xcc_name $item src LICENSE README"
+if [ "$bundle_src" = 1 ]; then
+	items="$xcc_name $item src LICENSE README"
+else
+	items="$xcc_name $item LICENSE README"
+fi
 name=xspe-$short-$target
 case $os in
 android | ios | windows | dos)

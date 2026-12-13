@@ -38,6 +38,126 @@
 
 const char *const mode_name[3] = {"hle", "mle", "lle"};
 
+static const AccuracyPreset accuracy_presets[3] = {
+	{
+		"hle",
+		"Fast (HLE)",
+		"Fastest for commercial games. Hooks known SDK functions and enables speed relaxations.",
+		"Relaxations on: SDK hooks, direct stack, sparse page tables, async GPU",
+		1,
+	},
+	{
+		"mle",
+		"Balanced (MLE)",
+		"Balanced accuracy for games and homebrew. Runs the guest CPU without SDK hooks or relaxations; xspe answers OS services.",
+		"Relaxations off: unrelaxed guest stack & fine page tables; OS services answered by xspe",
+		0,
+	},
+	{
+		"lle",
+		"Accurate (LLE)",
+		"Full-system accuracy. Models console hardware and runs original system firmware with all relaxations off. Needs system files.",
+		"Relaxations off: full hardware modelled, console's own firmware & boot chain",
+		0,
+	},
+};
+
+const AccuracyPreset *fe_accuracy_preset(const char *mode)
+{
+	if (!mode)
+		return NULL;
+	for (int i = 0; i < 3; i++)
+		if (!strcmp(accuracy_presets[i].mode, mode))
+			return &accuracy_presets[i];
+	return NULL;
+}
+
+int fe_accuracy_choices(const MachInfo *m, const AccuracyPreset *out[3], int *default_idx)
+{
+	int n = 0;
+	if (!m) {
+		if (default_idx)
+			*default_idx = 0;
+		return 0;
+	}
+	int def = fe_default_mode(m);
+	for (int k = 0; k < m->nmodes && n < 3; k++) {
+		const AccuracyPreset *p = fe_accuracy_preset(m->modes[k]);
+		if (p) {
+			if (out)
+				out[n] = p;
+			if (default_idx && k == def)
+				*default_idx = n;
+			n++;
+		}
+	}
+	if (default_idx && (*default_idx < 0 || *default_idx >= n))
+		*default_idx = 0;
+	return n;
+}
+
+int fe_accuracy_cmake_opts(const MachInfo *m, const char *mode, char *out, size_t size)
+{
+	if (!m || !out || !size)
+		return -1;
+	if (!mode || !mode[0])
+		mode = m->nmodes ? m->modes[fe_default_mode(m)] : "hle";
+	int ok = 0;
+	for (int k = 0; k < m->nmodes; k++)
+		if (!strcmp(m->modes[k], mode))
+			ok = 1;
+	if (!ok)
+		return -1;
+	const AccuracyPreset *p = fe_accuracy_preset(mode);
+	if (!p)
+		return -1;
+	const char *rel = p->relaxations_on ? "ON" : "OFF";
+	snprintf(out, size,
+		 "-DXSPE_MODE=%s -DXSPE_DIRECT_STACK=%s -DXSPE_PT_SPARSE=%s -DXSPE_GPU_THREAD=%s "
+		 "-DXSPE_MEDIA_UNSAFE_DECODE=%s",
+		 p->mode, rel, rel, rel, rel);
+	return 0;
+}
+
+int front_accuracy_report(const char *src, const char *machine, const char *mode)
+{
+	MachInfo *ms = NULL;
+	int n = mach_list(src, &ms);
+	const MachInfo *m = NULL;
+	for (int i = 0; i < n; i++)
+		if (!strcmp(ms[i].name, machine)) {
+			m = &ms[i];
+			break;
+		}
+	if (!m) {
+		fprintf(stderr, "accuracy: unknown machine %s\n", machine);
+		free(ms);
+		return 1;
+	}
+	const AccuracyPreset *choices[3];
+	int def = 0;
+	int nc = fe_accuracy_choices(m, choices, &def);
+	const char *chosen = mode && mode[0] ? mode : (nc ? choices[def]->mode : "hle");
+	char opts[256];
+	if (fe_accuracy_cmake_opts(m, chosen, opts, sizeof opts) < 0) {
+		fprintf(stderr, "accuracy: machine %s does not support mode %s\n", machine, chosen);
+		free(ms);
+		return 1;
+	}
+	const AccuracyPreset *p = fe_accuracy_preset(chosen);
+	printf("machine\t%s\n", m->name);
+	printf("default\t%s\n", nc ? choices[def]->mode : "hle");
+	printf("modes\t");
+	for (int i = 0; i < nc; i++)
+		printf("%s%s", i ? "," : "", choices[i]->mode);
+	printf("\n");
+	printf("selected\t%s\t%s\n", p->mode, p->title);
+	printf("relaxations\t%s\n", p->relaxations_on ? "on" : "off");
+	printf("cmake\t%s\n", opts);
+	free(ms);
+	return 0;
+}
+
 /* ---- the program's own path, the build's CMAKE_COMMAND ---- */
 
 void self_path(const char *argv0, char *out, size_t size)
@@ -90,28 +210,88 @@ int is_tree(const char *dir)
 	return !access(p, R_OK);
 }
 
-/* the source tree when none is given: the working folder or one above it, else the tree the GUI was built in */
-void default_src(char *out, size_t size)
+int resolve_src_path(const char *path, char *out, size_t size)
 {
-	char d[PATH_MAX];
-	if (getcwd(d, sizeof d))
+	if (!path || !path[0] || !out || !size)
+		return -1;
+	if (realpath(path, out))
+		return 0;
+	if (errno != ENOENT)
+		return -1;
+	/* target folder does not exist yet (e.g. --src src before auto-clone): resolve its parent */
+	char copy[PATH_MAX], pbuf[PATH_MAX];
+	snprintf(copy, sizeof copy, "%s", path);
+	size_t len = strlen(copy);
+	while (len > 1 && copy[len - 1] == '/')
+		copy[--len] = 0;
+	char *sl = strrchr(copy, '/');
+	const char *base = sl ? sl + 1 : copy;
+	if (!sl) {
+		if (!getcwd(pbuf, sizeof pbuf))
+			return -1;
+		snprintf(out, size, "%s/%s", pbuf, base);
+		return 0;
+	}
+	if (sl == copy) {
+		snprintf(out, size, "/%s", base);
+		return 0;
+	}
+	*sl = 0;
+	if (!realpath(copy, pbuf))
+		return -1;
+	snprintf(out, size, "%s/%s", pbuf, base);
+	return 0;
+}
+
+/* the source tree when none is given: CWD or above, ./src, <exe>/src, GUI_SRC, else <exe>/src for auto-clone */
+void default_src_for(const char *self, char *out, size_t size)
+{
+	char d[PATH_MAX], cand[PATH_MAX];
+	if (getcwd(d, sizeof d)) {
+		char walk[PATH_MAX];
+		snprintf(walk, sizeof walk, "%s", d);
 		for (;;) {
-			if (is_tree(d)) {
-				snprintf(out, size, "%s", d);
+			if (is_tree(walk)) {
+				snprintf(out, size, "%s", walk);
 				return;
 			}
-			char *s = strrchr(d, '/');
-			if (!s || s == d)
+			char *s = strrchr(walk, '/');
+			if (!s || s == walk)
 				break;
 			*s = 0;
 		}
+		snprintf(cand, sizeof cand, "%s/src", d);
+		if (is_tree(cand)) {
+			snprintf(out, size, "%s", cand);
+			return;
+		}
+	}
+	char exesrc[PATH_MAX] = "";
+	if (self && self[0]) {
+		const char *sl = strrchr(self, '/');
+		if (sl && sl > self) {
+			snprintf(exesrc, sizeof exesrc, "%.*s/src", (int)(sl - self), self);
+			if (is_tree(exesrc)) {
+				snprintf(out, size, "%s", exesrc);
+				return;
+			}
+		}
+	}
 	if (GUI_SRC[0] && is_tree(GUI_SRC)) {
 		snprintf(out, size, "%s", GUI_SRC);
 		return;
 	}
-	if (!getcwd(out, size))
-		snprintf(out, size, ".");
+	if (exesrc[0]) {
+		snprintf(out, size, "%s", exesrc);
+		return;
+	}
+	if (getcwd(d, sizeof d))
+		snprintf(out, size, "%s/src", d);
+	else
+		snprintf(out, size, "src");
 }
+
+void default_src(char *out, size_t size) { default_src_for(NULL, out, size); }
 
 void default_out(const char *src, const char *machine, const char *mode, char *out, size_t size)
 {
@@ -316,6 +496,59 @@ int front_machine_options(const char *src, const char *machine, const char *feat
 	return r < 0;
 }
 
+typedef struct {
+	const char *last_stage;
+	unsigned int last_done, last_total;
+} SyncPrintState;
+
+static int front_sync_cb(void *ctx, const SyncProgress *p)
+{
+	SyncPrintState *st = ctx;
+	int stage_changed = !st->last_stage || strcmp(st->last_stage, p->stage);
+	/* throttle noisy object/checkout callbacks to keep pipe output brisk */
+	if (!stage_changed && p->total > 0 && p->done < p->total && p->done - st->last_done < 32 &&
+	    p->total == st->last_total)
+		return 0;
+	st->last_stage = p->stage;
+	st->last_done = p->done;
+	st->last_total = p->total;
+	printf("@sync\t%s\t%u\t%u\t%lu\n", p->stage, p->done, p->total, (unsigned long)p->bytes);
+	return 0;
+}
+
+int front_sync(const char *action, const char *url, const char *dir, const char *branch)
+{
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (!action || !action[0])
+		action = "ensure";
+	if (!strcmp(action, "status")) {
+		char head[16] = "";
+		int sup = xspe_sync_supported();
+		int repo = xspe_sync_is_repo(dir);
+		int tree = is_tree(dir);
+		xspe_sync_head(dir, head, sizeof head);
+		printf("supported\t%d\nrepo\t%d\ntree\t%d\nhead\t%s\ndir\t%s\n", sup, repo, tree, head, dir);
+		return 0;
+	}
+	SyncPrintState ps = {NULL, 0, 0};
+	SyncStatus st;
+	SyncResult r;
+	if (!strcmp(action, "clone"))
+		r = xspe_sync_clone(url, dir, branch, front_sync_cb, &ps, &st);
+	else if (!strcmp(action, "update"))
+		r = xspe_sync_update(dir, branch, front_sync_cb, &ps, &st);
+	else if (!strcmp(action, "ensure"))
+		r = xspe_sync_ensure(url, dir, branch, front_sync_cb, &ps, &st);
+	else {
+		fprintf(stderr, "sync: unknown action '%s' (want ensure, clone, update, or status)\n", action);
+		return 2;
+	}
+	printf("@sync-done\t%d\t%s\t%s\n", (int)r, st.head, st.msg);
+	if (r < 0)
+		fprintf(stderr, "sync: %s\n", st.msg);
+	return r < 0 ? 1 : 0;
+}
+
 /* ---- the shell (front.h): what the SDL front ends do, apart from how they look ---- */
 
 static const GameExt exts[] = {
@@ -406,19 +639,23 @@ void fe_title(const MachInfo *m, char *out, size_t size)
 	}
 }
 
-/* a mode in plain words: its name and what it is for (CLAUDE.md, "Know what each mode is for") */
+/* a mode in plain words: friendly accuracy label and explanation (docs/direction.md, docs/relaxations.md) */
 const char *fe_mode_title(const char *m)
 {
-	return !strcmp(m, "hle") ? "Games" : !strcmp(m, "mle") ? "Homebrew" : "Whole console";
+	const AccuracyPreset *p = fe_accuracy_preset(m);
+	return p ? p->title : m;
 }
 
 const char *fe_mode_words(const char *m)
 {
-	return !strcmp(m, "hle")	? "The usual choice. The fastest way to play the console's own games."
-	       : !strcmp(m, "mle") ? "For homebrew: programs that fans made for the console. xspe answers the "
-				     "console's system."
-				   : "The whole console, with its own system software. The slowest. It needs its "
-				     "system files.";
+	const AccuracyPreset *p = fe_accuracy_preset(m);
+	return p ? p->summary : "";
+}
+
+const char *fe_mode_relaxations(const char *m)
+{
+	const AccuracyPreset *p = fe_accuracy_preset(m);
+	return p ? p->relaxations : "";
 }
 
 /* a GPU back end (XSPE_GPU, src/files.cmake's doc) in plain words */
@@ -590,12 +827,10 @@ const char *fe_cur_mode(const Fe *a)
 	return m->nmodes ? m->modes[a->modei < m->nmodes ? a->modei : 0] : "hle";
 }
 
-/* the mode a console starts in: HLE where the machine has it, else its first (XSPE_MACHINE_MODES) */
+/* the mode a console starts in: its declared default (XSPE_MACHINE_MODES[0]) */
 int fe_default_mode(const MachInfo *m)
 {
-	for (int k = 0; k < m->nmodes; k++)
-		if (!strcmp(m->modes[k], "hle"))
-			return k;
+	(void)m;
 	return 0;
 }
 
@@ -1065,6 +1300,114 @@ void fe_mo_refresh(Fe *a, const MachInfo *m, const char *mode, const char *kit)
 		a->mokey[0] = 0; /* asked again when the switches come */
 }
 
+static void fe_sync_line(Fe *a, const char *s)
+{
+	if (!strncmp(s, "@sync\t", 6)) {
+		char stage[64] = "";
+		unsigned int done = 0, total = 0;
+		unsigned long bytes = 0;
+		if (sscanf(s + 6, "%63[^\t]\t%u\t%u\t%lu", stage, &done, &total, &bytes) >= 1) {
+			snprintf(a->sync_stage, sizeof a->sync_stage, "%s", stage);
+			a->sync_done = done;
+			a->sync_total = total;
+			a->sync_bytes = (size_t)bytes;
+		}
+		return;
+	}
+	if (!strncmp(s, "@sync-done\t", 11)) {
+		int code = -1;
+		char head[16] = "", msg[512] = "";
+		const char *p = s + 11;
+		const char *t1 = strchr(p, '\t');
+		if (t1) {
+			code = atoi(p);
+			const char *t2 = strchr(t1 + 1, '\t');
+			if (t2) {
+				snprintf(head, sizeof head, "%.*s", (int)(t2 - (t1 + 1)), t1 + 1);
+				snprintf(msg, sizeof msg, "%s", t2 + 1);
+			}
+		}
+		if (head[0])
+			snprintf(a->sync_head, sizeof a->sync_head, "%s", head);
+		snprintf(a->sync_msg, sizeof a->sync_msg, "%s", msg);
+		a->sync_state = code == SYNC_OK ? S_DONE : code == SYNC_UP_TO_DATE ? S_UP_TO_DATE : S_FAILED;
+		fe_log_add(a, msg[0] ? msg : (code >= 0 ? "== sources synced" : "== source sync failed"));
+		return;
+	}
+	fe_log_add(a, s);
+}
+
+void fe_reload_tree(Fe *a)
+{
+	char prev_name[32] = "";
+	if (a->cur >= 0 && a->cur < a->nmach)
+		snprintf(prev_name, sizeof prev_name, "%s", a->machs[a->cur].name);
+	free(a->machs);
+	a->machs = NULL;
+	a->nmach = mach_list(a->src, &a->machs);
+	a->cur = -1;
+	a->kitname[0] = a->kitfor[0] = a->optkey[0] = a->mokey[0] = 0;
+	fe_find_kits(a);
+	xspe_sync_head(a->src, a->sync_head, sizeof a->sync_head);
+	if (prev_name[0])
+		fe_choose_name(a, prev_name, NULL);
+}
+
+void fe_sync_start(Fe *a, const char *action)
+{
+	if (a->s.pid || a->b.pid)
+		return;
+	if (!action || !action[0])
+		action = "ensure";
+	char *argv[] = {a->self, "--sync", (char *)action, "--src", a->src, NULL};
+	char cmd[PATH_MAX * 2];
+	snprintf(cmd, sizeof cmd, "$ %s --sync %s --src %s", a->self, action, a->src);
+	fe_log_add(a, "");
+	fe_log_add(a, cmd);
+	char err[256] = "";
+	a->s.fd = spawn_piped(argv, &a->s.pid, err, sizeof err);
+	a->s.npart = 0;
+	a->sync_done = a->sync_total = 0;
+	a->sync_bytes = 0;
+	snprintf(a->sync_stage, sizeof a->sync_stage, "Connecting");
+	a->sync_msg[0] = 0;
+	if (a->s.fd < 0) {
+		a->s.pid = 0;
+		a->sync_state = S_FAILED;
+		snprintf(a->sync_msg, sizeof a->sync_msg, "%s", err);
+		fe_log_add(a, err);
+		a->say(a->ui, "Could not start source update.", FE_SAY_SYNC);
+		return;
+	}
+	a->sync_state = S_RUNNING;
+}
+
+void fe_sync_stop(Fe *a)
+{
+	if (a->s.pid) {
+		fe_child_stop(&a->s);
+		a->sync_state = S_FAILED;
+		snprintf(a->sync_msg, sizeof a->sync_msg, "Source sync stopped.");
+		fe_log_add(a, "== source sync stopped");
+	}
+}
+
+static void fe_sync_end(Fe *a)
+{
+	int st = 0;
+	child_wait(a->s.pid, &st);
+	a->s.pid = 0;
+	if (a->sync_state == S_RUNNING) {
+		a->sync_state = st == 0 ? S_DONE : S_FAILED;
+		if (!a->sync_msg[0])
+			snprintf(a->sync_msg, sizeof a->sync_msg,
+				 st == 0 ? "Sources synced." : "Source sync failed (exit %d).", st);
+	}
+	if (a->sync_state == S_DONE || a->sync_state == S_UP_TO_DATE)
+		fe_reload_tree(a);
+	a->say(a->ui, a->sync_msg[0] ? a->sync_msg : "Source sync finished.", FE_SAY_SYNC);
+}
+
 static void fe_child_line(Fe *a, int kind, const char *s)
 {
 	switch (kind) {
@@ -1073,6 +1416,9 @@ static void fe_child_line(Fe *a, int kind, const char *s)
 		break;
 	case CH_GAME:
 		fe_log_add(a, s);
+		break;
+	case CH_SYNC:
+		fe_sync_line(a, s);
 		break;
 	default:
 		fe_opts_line(a, s);
@@ -1084,8 +1430,8 @@ static void fe_child_line(Fe *a, int kind, const char *s)
 int fe_read_children(Fe *a)
 {
 	int got = 0;
-	Child *cs[3] = {&a->b, &a->r, &a->o};
-	for (int k = 0; k < 3; k++) {
+	Child *cs[4] = {&a->b, &a->r, &a->o, &a->s};
+	for (int k = 0; k < 4; k++) {
 		Child *ch = cs[k];
 		for (int i = 0; i < 64 && ch->fd >= 0; i++) {
 			if (proc_poll(&ch->fd, 1, 0, NULL) <= 0)
@@ -1095,6 +1441,8 @@ int fe_read_children(Fe *a)
 					fe_build_end(a);
 				else if (k == CH_GAME)
 					fe_game_end(a);
+				else if (k == CH_SYNC)
+					fe_sync_end(a);
 				else {
 					int st;
 					child_wait(ch->pid, &st);
@@ -1124,12 +1472,13 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 		a->say = say_none;
 	snprintf(a->self, sizeof a->self, "%s", self);
 	snprintf(a->src, sizeof a->src, "%s", src);
-	a->b.fd = a->r.fd = a->o.fd = -1;
+	a->b.fd = a->r.fd = a->o.fd = a->s.fd = -1;
 	a->cur = -1;
 	a->jobs = ncpu();
 	a->follow = 1;
 	a->nmach = mach_list(a->src, &a->machs);
 	fe_find_kits(a);
+	xspe_sync_head(a->src, a->sync_head, sizeof a->sync_head);
 	a->saveconf = saveconf;
 	if (readconf)
 		fe_conf_load(a);
@@ -1137,11 +1486,18 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 		snprintf(a->games, sizeof a->games, "%s", games);
 	fe_find_games(a);
 	if (!a->nmach) {
-		snprintf(a->msg, sizeof a->msg,
-			 "xspe's source files were not found in %s. Start this program from the xspe folder, or with "
-			 "--src FOLDER.",
-			 a->src);
-		a->ask = FE_ASK_MSG;
+		if (xspe_sync_supported()) {
+			snprintf(a->msg, sizeof a->msg,
+				 "xspe's source files are not in %s yet. Download them from %s now?",
+				 a->src, XSPE_SYNC_DEFAULT_URL);
+			a->ask = FE_ASK_SYNC;
+		} else {
+			snprintf(a->msg, sizeof a->msg,
+				 "xspe's source files were not found in %s. Start this program from the xspe folder, "
+				 "or with --src FOLDER.",
+				 a->src);
+			a->ask = FE_ASK_MSG;
+		}
 	}
 }
 
@@ -1193,6 +1549,7 @@ void fe_quit(Fe *a)
 		a->r.pid = 0;
 	}
 	fe_child_stop(&a->o);
+	fe_child_stop(&a->s);
 }
 
 int fe_picked(Fe *a, int st, const char *path)
@@ -1294,4 +1651,24 @@ const char *fe_phase_words(const Fe *a, char *buf, size_t size)
 		return "Stopped.";
 	}
 	return "";
+}
+
+/* the sync progress in plain words */
+const char *fe_sync_phase_words(const Fe *a, char *buf, size_t size)
+{
+	if (a->sync_state == S_RUNNING) {
+		if (a->sync_total > 0)
+			snprintf(buf, size, "%s: %u / %u", a->sync_stage[0] ? a->sync_stage : "Syncing",
+				 a->sync_done, a->sync_total);
+		else
+			snprintf(buf, size, "%s...", a->sync_stage[0] ? a->sync_stage : "Syncing");
+		return buf;
+	}
+	if (a->sync_msg[0])
+		return a->sync_msg;
+	if (a->sync_head[0]) {
+		snprintf(buf, size, "Commit %s", a->sync_head);
+		return buf;
+	}
+	return a->nmach ? "Ready" : "Not downloaded";
 }

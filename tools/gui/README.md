@@ -25,7 +25,11 @@ The program finds the source tree in this order:
 1. `--src DIR`.
 2. The working folder, or the first folder above it that has
    `CMakeLists.txt` and `src/sys`.
-3. The tree the program was built in.
+3. `./src` or `<program>/src` when it already has `CMakeLists.txt` and `src/sys`.
+4. The tree the program was built in.
+5. Otherwise `<program>/src` (or `./src`), where the GUI can automatically
+   clone `https://github.com/scarletnx/xspe.git` via `libgit2` when built
+   with `libgit2` support (`--sync ensure|clone|update|status`).
 
 xspe does not compile itself yet, so the builder needs the sources: it reads
 the tree when it runs, and it builds from that tree.
@@ -61,10 +65,11 @@ Tooltips also name the radio buttons and the parts of the Board.
 Under it are three sub-tabs:
 
 - **Config** (the configuration):
-  - The mode: HLE (the game's SDK hooked), MLE (the kernel and services)
-    or LLE (the hardware modelled, under the console's own firmware).
-    Only the modes in the machine's `XSPE_MACHINE_MODES` can be chosen
-    (docs/run.md).
+  - **Accuracy**: **Fast (HLE)** (SDK hooks and speed relaxations on),
+    **Balanced (MLE)** (kernel and services answered, relaxations off) or
+    **Accurate (LLE)** (hardware modelled under the console's own firmware,
+    relaxations off). Only the modes in the machine's `XSPE_MACHINE_MODES`
+    can be chosen (`docs/run.md`, `docs/direction.md`, `docs/relaxations.md`).
   - The Vulkan limits: `spec` (the specification's minimums) or `device`
     (`vulkaninfo` on this machine, `cmake/vklimits.cmake`).
   - The **GPU back end** (`XSPE_GPU`): its `STRINGS`, and the values the
@@ -788,7 +793,8 @@ libraries, and custom commands and targets.
 | File | What it is |
 |---|---|
 | `gui.c` | The window and its tabs, the editor, the input, the program's options, and the children (the build, the explorer's kit) |
-| `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build` and `--machine-options`; and the shell of the SDL front ends: the consoles and kits, the games and their file extensions, the configuration, the build, a game and the options child, a file that a mode needs |
+| `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build`, `--accuracy`, `--sync` and `--machine-options`; friendly accuracy presets (`Fast (HLE)` / `Balanced (MLE)` / `Accurate (LLE)`); and the shell of the SDL front ends: the consoles and kits, the games and their file extensions, the configuration, the build, source sync, a game and the options child, a file that a mode needs |
+| `sync.c`, `sync.h` | Source-tree auto-clone into `src/` and fast-forward pull of `origin/main` via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
 | `sdlfe.c`, `sdlfe.h` | The SDL parts of the SDL front ends: the canvas on the window, the file dialogs, the presses of `--shot`, the command line |
 | `mopts.c`, `mopts.h` | A console's own options, read from its `define-machine-options` with the build's switches (`--machine-options MACHINE FEATURES` prints them) |
 | `dumb.c` | The dumb GUI: its screens, the SDL 3 window and input, its options |

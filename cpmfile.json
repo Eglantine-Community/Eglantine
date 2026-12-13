@@ -392,6 +392,18 @@
         "url": "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz",
         "version": "2.15.0"
     },
+    "libgit2": {
+        "hash": "96924a4fd87669ad91d40669946cd249b646f3ce85380fc12b553b6c20338ff3c1df5faa6f168b2ca12ed20c8309116a05021f9710ee7ff61e5b8a249172b0ba",
+        "package": "libgit2",
+        "url": "https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.7.tar.gz",
+        "version": "1.9.7"
+    },
+    "mbedtls": {
+        "hash": "795d0aee31970cd96b131090557f98ba4fbcdaf09ccd12232329a316b10ba33de9fb404e946e709dd5f3e26714405c9133e69fdcdb638fbe1df931de4d8c5f1e",
+        "package": "mbedtls",
+        "url": "https://github.com/Mbed-TLS/mbedtls/releases/download/v3.6.3.1/mbedtls-3.6.3.1.tar.bz2",
+        "version": "3.6.3.1"
+    },
     "android-ndk": {
         "hash": "7b8e9e73a08e8bbca01084bf462d189853400efaabaf439ee3a96370a4c354e776a7bed32f8f9dd87e422b31783dbb39338a12457147691a2d3b1b1e611e2e22",
         "package": "AndroidNDK",

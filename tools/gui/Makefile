@@ -13,13 +13,14 @@ CC = cc
 CFLAGS = -std=c99 -O2 -g -Wall -Wextra -Wno-unused-parameter
 X11INC = -I/usr/local/include -I/usr/X11R6/include -I/opt/X11/include
 X11LIB = -L/usr/local/lib -L/usr/X11R6/lib -L/opt/X11/lib -lX11
-CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o
+CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o sync.o
 OBJS = gui.o $(CORE) draw.o voyager.o asmhl.o board.o lgraph.o isa.o xwin.o
-SRCS = gui.c front.c build.c cmk.c proc.c draw.c mach.c rx.c voyager.c asmhl.c board.c sexp.c mopts.c lgraph.c isa.c
+SRCS = gui.c front.c build.c cmk.c proc.c sync.c draw.c mach.c rx.c voyager.c asmhl.c board.c sexp.c mopts.c lgraph.c isa.c
 DOSSRCS = $(SRCS) vga.c spawn.c
 DJGPP = i586-pc-msdosdjgpp-gcc
 FONTDIR = /usr/local/share/fonts/misc
 PKG_CONFIG = pkg-config
+USE_LIBGIT2 = auto
 RSVG = rsvg-convert
 DUMBOBJS = dumb.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
 XMBOBJS = xmb.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
@@ -27,12 +28,15 @@ XMBOBJS = xmb.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
 all: gui
 
 gui: $(OBJS)
-	$(CC) $(CFLAGS) -o gui $(OBJS) $(X11LIB) -lm
+	$(CC) $(CFLAGS) -o gui $(OBJS) $(X11LIB) \
+		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
 
-gui.o: gui.c port.h front.h build.h cmk.h draw.h mach.h asmhl.h voyager.h plat.h board.h sexp.h lgraph.h isa.h
+gui.o: gui.c port.h front.h sync.h build.h cmk.h draw.h mach.h asmhl.h voyager.h plat.h board.h sexp.h lgraph.h isa.h
 	$(CC) $(CFLAGS) -c gui.c
-front.o: front.c port.h front.h build.h cmk.h mach.h spawn.h mopts.h proc.h
+front.o: front.c port.h front.h sync.h build.h cmk.h mach.h spawn.h mopts.h proc.h
 	$(CC) $(CFLAGS) -DGUI_SRC=\"`cd ../.. && pwd`\" -c front.c
+sync.o: sync.c port.h sync.h
+	$(CC) $(CFLAGS) `test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(PKG_CONFIG) --cflags libgit2` -c sync.c
 build.o: build.c port.h build.h cmk.h mach.h proc.h
 	$(CC) $(CFLAGS) -DGUI_SRC=\"`cd ../.. && pwd`\" -c build.c
 cmk.o: cmk.c port.h cmk.h rx.h proc.h
@@ -64,11 +68,13 @@ xwin.o: xwin.c port.h plat.h draw.h
 
 dumb: $(DUMBOBJS)
 	$(CC) $(CFLAGS) -o dumb $(DUMBOBJS) `$(PKG_CONFIG) --libs sdl3 freetype2` \
-		`$(PKG_CONFIG) --exists fontconfig && $(PKG_CONFIG) --libs fontconfig` -lm
+		`$(PKG_CONFIG) --exists fontconfig && $(PKG_CONFIG) --libs fontconfig` \
+		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
 
 xmb: $(XMBOBJS)
 	$(CC) $(CFLAGS) -o xmb $(XMBOBJS) `$(PKG_CONFIG) --libs sdl3 freetype2` \
-		`$(PKG_CONFIG) --exists fontconfig && $(PKG_CONFIG) --libs fontconfig` -lm
+		`$(PKG_CONFIG) --exists fontconfig && $(PKG_CONFIG) --libs fontconfig` \
+		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
 
 xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h sdlfe.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags sdl3` -c xmb.c
@@ -101,32 +107,40 @@ dos: gui.exe
 # the POSIX headers that Windows' C library has not
 WINCC = x86_64-w64-mingw32-gcc
 WINPKG = x86_64-w64-mingw32-pkg-config
-WINSRCS = gui.c front.c build.c cmk.c proc.c mach.c rx.c sexp.c mopts.c draw.c voyager.c asmhl.c board.c lgraph.c \
-	isa.c wwin.c win/winport.c
-WINCORE = front.c build.c cmk.c proc.c mach.c rx.c sexp.c mopts.c win/winport.c
+WINSRCS = gui.c front.c build.c cmk.c proc.c sync.c mach.c rx.c sexp.c mopts.c draw.c voyager.c asmhl.c board.c \
+	lgraph.c isa.c wwin.c win/winport.c
+WINCORE = front.c build.c cmk.c proc.c sync.c mach.c rx.c sexp.c mopts.c win/winport.c
 WINFLAGS = $(CFLAGS) -Iwin -DGUI_SRC=\"\"
 
 win: w64/gui.exe
 
 w64/gui.exe: $(WINSRCS) *.h win/*.h win/sys/*.h
 	mkdir -p w64
-	$(WINCC) $(WINFLAGS) -o w64/gui.exe $(WINSRCS) -lgdi32 -luser32 -lm
+	$(WINCC) $(WINFLAGS) `test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(WINPKG) --cflags libgit2` \
+		-o w64/gui.exe $(WINSRCS) \
+		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && $(WINPKG) --libs libgit2` -lgdi32 -luser32 -lm
 
 win-dumb: w64/dumb.exe
 
 w64/dumb.exe: dumb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
 	mkdir -p w64
-	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` -o w64/dumb.exe dumb.c sdlfe.c draw.c metro.c \
-		ftext.c icons.c $(WINCORE) `$(WINPKG) --libs sdl3 freetype2` -lm
+	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` \
+		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(WINPKG) --cflags libgit2` \
+		-o w64/dumb.exe dumb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) \
+		`$(WINPKG) --libs sdl3 freetype2` \
+		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && $(WINPKG) --libs libgit2` -lm
 
 win-xmb: w64/xmb.exe
 
 w64/xmb.exe: xmb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
 	mkdir -p w64
-	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` -o w64/xmb.exe xmb.c sdlfe.c draw.c metro.c \
-		ftext.c icons.c $(WINCORE) `$(WINPKG) --libs sdl3 freetype2` -lm
+	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` \
+		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(WINPKG) --cflags libgit2` \
+		-o w64/xmb.exe xmb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) \
+		`$(WINPKG) --libs sdl3 freetype2` \
+		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && $(WINPKG) --libs libgit2` -lm
 
-gui.exe: $(DOSSRCS) spawn.h port.h front.h plat.h build.h cmk.h draw.h font.h mach.h asmhl.h voyager.h rx.h board.h sexp.h lgraph.h isa.h
+gui.exe: $(DOSSRCS) spawn.h port.h front.h sync.h plat.h build.h cmk.h draw.h font.h mach.h asmhl.h voyager.h rx.h board.h sexp.h lgraph.h isa.h
 	$(DJGPP) $(CFLAGS) -U__STRICT_ANSI__ -march=i486 -o gui.exe $(DOSSRCS) -lm
 
 fontgen: fontgen.c
@@ -144,6 +158,8 @@ check: gui
 	./gui -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
 	./gui -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
 	sh tests/mopts.sh ./gui 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
+	sh tests/accuracy.sh ./gui 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
+	sh tests/sync.sh ./gui && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
 	@for m in nx ps3 n64; do \
 		./gui --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
 			diff tests/options/$$m.lh - || exit 1; \

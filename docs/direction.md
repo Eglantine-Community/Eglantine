@@ -109,9 +109,10 @@ path by hand.
 
 Accuracy is a choice of the build: `hle`, `mle` or `lle` (`XSPE_MODE`;
 [design.md](design.md), "HLE, MLE and LLE", gives what each one is for).
-In the tree: the three modes, as build switches. Direction: the same
-choice shown to the average user in a friendly form (a plain choice in
-the kit builder, `tools/gui`) that maps to the mode and its relaxations
+In the tree: the three modes as build switches, and a friendly accuracy
+selector (**Fast (HLE)**, **Balanced (MLE)**, **Accurate (LLE)**) in the
+kit builder (`tools/gui`) that reads each machine's supported modes from
+its `machine.cmake` and maps them to `XSPE_MODE` and its relaxations
 ([relaxations.md](relaxations.md)).
 
 ## Costs paid at build time

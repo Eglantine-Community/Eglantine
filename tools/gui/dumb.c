@@ -32,13 +32,13 @@
 /* ---- the state ---- */
 
 enum { SC_HOME, SC_CONSOLES, SC_CONSOLE, SC_BUILD, SC_GAMES, SC_LOG, NSCREENS };
-enum { DL_NONE, DL_PLAY, DL_QUIT, DL_MSG, DL_NEED };
+enum { DL_NONE, DL_PLAY, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC };
 
 /* what can be pressed: a kind and an index make an id */
 enum {
 	I_BACK = 1, I_GAMES, I_CONSOLES, I_LOG, I_PROGRESS, I_STOPGAME, I_TILE, I_MORE, I_MODE, I_MAKE, I_TOGAMES,
 	I_VK, I_JOBSDN, I_JOBSUP, I_STOP, I_RETRY, I_GAME, I_CHOOSE, I_KIT, I_CANCEL, I_OK, I_QUIT, I_CLEAR, I_GPU,
-	I_KOPT
+	I_KOPT, I_SYNC
 };
 #define ID(k, i) ((k) << 16 | ((i) & 0xffff))
 
@@ -334,7 +334,7 @@ static void draw_home(App *a)
 		char sub[160];
 		uint32_t col;
 		int w, h;
-	} t[5];
+	} t[6];
 	int n = 0;
 	t[n].id = ID(I_GAMES, 0), t[n].title = "Games", t[n].col = M_VIOLET, t[n].w = wide, t[n].h = wide_h;
 	if (a->f.games[0])
@@ -360,6 +360,15 @@ static void draw_home(App *a)
 	t[n].id = ID(I_LOG, 0), t[n].title = "Messages", t[n].col = M_MIST, t[n].w = sq, t[n].h = sq_h;
 	snprintf(t[n].sub, sizeof t[n].sub, a->f.nlog ? "%d lines" : "Nothing yet", a->f.nlog);
 	n++;
+	if (xspe_sync_supported()) {
+		char sbuf[128];
+		t[n].id = ID(I_SYNC, 0);
+		t[n].title = a->f.s.pid ? "Stop update" : a->f.nmach ? "Update xspe" : "Download xspe";
+		t[n].col = a->f.s.pid ? M_YELLOW : a->f.nmach ? M_MIST : M_GREEN;
+		t[n].w = sq, t[n].h = sq_h;
+		snprintf(t[n].sub, sizeof t[n].sub, "%s", fe_sync_phase_words(&a->f, sbuf, sizeof sbuf));
+		n++;
+	}
 	int x = x0, rowh = 0;
 	for (int i = 0; i < n; i++) {
 		if (x + t[i].w > x0 + w && x > x0)
@@ -378,6 +387,12 @@ static void draw_home(App *a)
 				go(a, SC_BUILD);
 			else if (k == I_STOPGAME && a->f.r.pid)
 				child_kill(a->f.r.pid);
+			else if (k == I_SYNC) {
+				if (a->f.s.pid)
+					fe_sync_stop(&a->f);
+				else
+					fe_sync_start(&a->f, "ensure");
+			}
 		}
 		int pad = S(a, 14);
 		ft_draw_fit(c, r.x + pad, r.y + pad, r.w - 2 * pad, t[i].sub, FT_REG, S(a, 16), M_INK, 200);
@@ -481,10 +496,10 @@ static void draw_console(App *a)
 				  "takes some minutes.";
 	y += ft_draw_wrap(c, x0, y, w, why, FT_REG, S(a, 17), M_DIM, 255, 4) + S(a, 22);
 
-	/* the mode, when there is a choice */
+	/* the accuracy mode, when there is a choice */
 	if (!m->refused[0] && m->nmodes > 1) {
-		y += ft_draw_wrap(c, x0, y, w, "What do you want to play?", FT_BOLD, S(a, 18), M_TEXT, 255, 2) + S(a, 10);
-		int ow = a->narrow ? w : S(a, 270), oh = a->narrow ? S(a, 88) : S(a, 104), g = S(a, 10), x = x0;
+		y += ft_draw_wrap(c, x0, y, w, "Accuracy", FT_BOLD, S(a, 18), M_TEXT, 255, 2) + S(a, 10);
+		int ow = a->narrow ? w : S(a, 270), oh = a->narrow ? S(a, 102) : S(a, 118), g = S(a, 10), x = x0;
 		for (int i = 0; i < m->nmodes; i++) {
 			if (x + ow > x0 + w && x > x0)
 				x = x0, y += oh + g;
@@ -500,7 +515,7 @@ static void draw_console(App *a)
 			ft_draw(c, r.x + pad, r.y + pad, fe_mode_title(m->modes[i]), -1, FT_BOLD, S(a, 18), on ? M_INK : M_TEXT,
 				255);
 			ft_draw_wrap(c, r.x + pad, r.y + pad + S(a, 28), r.w - 2 * pad, fe_mode_words(m->modes[i]), FT_REG,
-				     S(a, 14), on ? M_INK : M_DIM, 255, 3);
+				     S(a, 14), on ? M_INK : M_DIM, 255, 4);
 			x += ow + g;
 		}
 		y += oh + S(a, 24);
@@ -548,6 +563,8 @@ static void draw_console(App *a)
 		/* the kit's name, from the CMake files as the build reads them: asked once for each console and mode */
 		fe_kit_name(&a->f, m, mode);
 	}
+	snprintf(v, sizeof v, "%s — %s", fe_mode_title(mode), fe_mode_relaxations(mode));
+	detail(a, x0, &y, w, "Accuracy", v);
 	snprintf(v, sizeof v, "%s (the mode %s)", m->name, mode);
 	detail(a, x0, &y, w, "Short name", v);
 	if (m->refused[0]) {
@@ -965,6 +982,16 @@ static void draw_dialog(App *a)
 			a->quit = 1;
 		if (button(a, ID(I_CANCEL, 0), (Rect){x + bw + S(a, 10), by, bw, bh}, "Keep going", 0, a->dlg_open))
 			a->dlg_open = 0;
+	} else if (a->dlg == DL_SYNC) {
+		ft_draw(c, x, y, "Download xspe sources?", -1, FT_LIGHT, S(a, 30), M_TEXT, 255);
+		y += ft_line(FT_LIGHT, S(a, 30)) + S(a, 8);
+		ft_draw_wrap(c, x, y, w, a->f.msg, FT_REG, S(a, 17), M_DIM, 255, 5);
+		if (button(a, ID(I_OK, 2), (Rect){x, by, bw, bh}, "Download", M_VIOLET, a->dlg_open)) {
+			a->dlg_open = 0;
+			fe_sync_start(&a->f, "ensure");
+		}
+		if (button(a, ID(I_CANCEL, 0), (Rect){x + bw + S(a, 10), by, bw, bh}, "Later", 0, a->dlg_open))
+			a->dlg_open = 0;
 	} else {
 		ft_draw_wrap(c, x, y, w, a->f.msg, FT_REG, S(a, 17), M_TEXT, 255, 6);
 		if (button(a, ID(I_OK, 0), (Rect){p.x + p.w - pad - bw, by, bw, bh}, "OK", M_VIOLET, a->dlg_open))
@@ -1243,7 +1270,7 @@ static void take_ask(App *a)
 {
 	if (!a->f.ask)
 		return;
-	a->dlg = a->f.ask == FE_ASK_NEED ? DL_NEED : DL_MSG, a->dlg_open = 1;
+	a->dlg = a->f.ask == FE_ASK_NEED ? DL_NEED : a->f.ask == FE_ASK_SYNC ? DL_SYNC : DL_MSG, a->dlg_open = 1;
 	a->f.ask = FE_ASK_NONE;
 	a->redraw = 1;
 }
@@ -1295,7 +1322,7 @@ static int run(App *a, const char *shot, int wait_ms)
 				return sv_shot_write(&a->v.cv, shot, "dumb");
 			}
 		}
-		int ms = animating(a) || shot ? 16 : a->f.b.pid || a->f.r.pid ? 50 : -1;
+		int ms = animating(a) || shot ? 16 : a->f.b.pid || a->f.r.pid || a->f.s.pid ? 50 : -1;
 		if (a->toast[0] && ms < 0)
 			ms = 100;
 		if (SDL_WaitEventTimeout(&e, ms))

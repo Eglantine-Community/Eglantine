@@ -10,6 +10,7 @@
 #include "proc.h"
 #include "mach.h"
 #include "mopts.h"
+#include "sync.h"
 
 #include <limits.h>
 #include <stddef.h>
@@ -19,12 +20,32 @@
 /* the three modes, in the order of the radio buttons */
 extern const char *const mode_name[3];
 
+/* friendly accuracy preset for a mode (docs/direction.md, "Accuracy: hle, mle and lle"; docs/relaxations.md) */
+typedef struct {
+	const char *mode;        /* "hle", "mle", or "lle" */
+	const char *title;       /* "Fast (HLE)", "Balanced (MLE)", or "Accurate (LLE)" */
+	const char *summary;     /* 1-line plain-language description */
+	const char *relaxations; /* 1-line summary of the mode's relaxations */
+	int relaxations_on;      /* 1 when HLE speed relaxations are enabled, 0 when off */
+} AccuracyPreset;
+
+const AccuracyPreset *fe_accuracy_preset(const char *mode);
+/* the supported accuracy presets of M, read from M->modes (machine.cmake): their count, and the default index */
+int fe_accuracy_choices(const MachInfo *m, const AccuracyPreset *out[3], int *default_idx);
+/* CMake options for M in MODE (NULL: machine default) into OUT -> 0 on success, -1 if MODE is unsupported */
+int fe_accuracy_cmake_opts(const MachInfo *m, const char *mode, char *out, size_t size);
+/* --accuracy MACHINE [MODE]: print the machine's supported accuracy presets and CMake option mapping */
+int front_accuracy_report(const char *src, const char *machine, const char *mode);
+
 /* this program's absolute path, the build's CMAKE_COMMAND */
 void self_path(const char *argv0, char *out, size_t size);
 /* 1 when DIR has CMakeLists.txt and src/sys */
 int is_tree(const char *dir);
-/* the source tree when none is given: the working folder or one above it, else the tree the GUI was built in */
+/* resolve PATH to an absolute path even when its final folder does not exist yet (for auto-clone into src/) */
+int resolve_src_path(const char *path, char *out, size_t size);
+/* the source tree when none is given: CWD or above, ./src, <exe>/src, GUI_SRC, else <exe>/src for auto-clone */
 void default_src(char *out, size_t size);
+void default_src_for(const char *self, char *out, size_t size);
 /* SRC/build-kit/MACHINE.MODE */
 void default_out(const char *src, const char *machine, const char *mode, char *out, size_t size);
 int ncpu(void);
@@ -56,6 +77,8 @@ void child_kill(Proc pid);
 int front_machine_options(const char *src, const char *machine, const char *features);
 int front_build(const char *self, const char *src, const char *machine, const char *mode, const char *out,
 		int jobs, const char *vk, int vkset, int cfg, const char **defs, const char *optfmt);
+/* --sync [ensure|clone|update|status]: sync SRC via libgit2, printing progress and status lines -> 0 or 1 */
+int front_sync(const char *action, const char *url, const char *dir, const char *branch);
 
 /* ---- the shell: what the SDL front ends (dumb.c, xmb.c) do, apart from how they look ----
 
@@ -79,14 +102,16 @@ int game_console(const char *machine);
 
 /* the build's phases and its end */
 enum { B_NONE, B_CONFIG, B_STEPS, B_DONE, B_FAILED, B_STOPPED };
+/* source sync states */
+enum { S_NONE, S_RUNNING, S_DONE, S_UP_TO_DATE, S_FAILED };
 /* the kinds of a log line, for its colour */
 enum { L_TEXT, L_CMD, L_STATUS, L_ERROR, L_WARN, L_GOOD };
 /* the children */
-enum { CH_BUILD, CH_GAME, CH_OPTS };
-/* what the shell asks the front end to show: a message (msg), or the question for a needed file (need) */
-enum { FE_ASK_NONE, FE_ASK_MSG, FE_ASK_NEED };
-/* the kinds of a short message (say): any, or the end of a build */
-enum { FE_SAY, FE_SAY_BUILD };
+enum { CH_BUILD, CH_GAME, CH_OPTS, CH_SYNC };
+/* what the shell asks the front end to show: a message (msg), a needed file (need), or auto-clone prompt (sync) */
+enum { FE_ASK_NONE, FE_ASK_MSG, FE_ASK_NEED, FE_ASK_SYNC };
+/* the kinds of a short message (say): any, end of a build, or end of a source sync */
+enum { FE_SAY, FE_SAY_BUILD, FE_SAY_SYNC };
 /* what a file dialog's answer did (fe_picked) */
 enum { FE_PICK_NONE, FE_PICK_SETTING, FE_PICK_GAMES, FE_PICK_ERROR, FE_PICK_STARTED };
 
@@ -163,6 +188,13 @@ typedef struct Fe {
 	MOpt need;
 	int need_game, need_go;
 	char need_kit[PATH_MAX], need_cons[128], need_key[256];
+
+	/* source tree synchronisation child (--sync ensure|update) */
+	Child s;
+	int sync_state;
+	unsigned int sync_done, sync_total;
+	size_t sync_bytes;
+	char sync_stage[64], sync_head[16], sync_msg[512];
 } Fe;
 
 /* the shell of PROG on the tree SRC (absolute), with this program SELF: the consoles, the kits, the configuration
@@ -184,6 +216,7 @@ int fe_picked(Fe *a, int st, const char *path);
 void fe_title(const MachInfo *m, char *out, size_t size);
 const char *fe_mode_title(const char *m);
 const char *fe_mode_words(const char *m);
+const char *fe_mode_relaxations(const char *m);
 const char *fe_gpu_words(const char *v);
 
 void fe_log_add(Fe *a, const char *s);
@@ -207,6 +240,10 @@ int fe_play_choices(const Fe *a, const Game *g, int *out, int max, int *hinted_n
 int fe_listed(const Fe *a, int i, int all);
 const char *fe_kit_name(Fe *a, const MachInfo *m, const char *mode);
 const char *fe_phase_words(const Fe *a, char *buf, size_t size);
+const char *fe_sync_phase_words(const Fe *a, char *buf, size_t size);
 int fe_opts_shown(const Fe *a, const char *mode, int *needed);
+void fe_reload_tree(Fe *a);
+void fe_sync_start(Fe *a, const char *action);
+void fe_sync_stop(Fe *a);
 
 #endif

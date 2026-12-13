@@ -126,7 +126,7 @@ project").
 | Tool | What it does | Document |
 |---|---|---|
 | `tools/android` | `apk.sh`: packages a non-rooted Android `NativeActivity` kit library (`lib<kit>.so`) into a signed APK with `aapt2` and `apksigner` | [android.md](android.md), "App" |
-| `tools/dist` | `dist.sh` and its CMake/make helpers: packages release archives of the `xmb` GUI (`tools/gui`) together with `xcc` and the source tree for each platform | `tools/dist/dist.sh`, [tools/gui/README.md](../tools/gui/README.md) |
+| `tools/dist` | `dist.sh` and its CMake/make helpers: packages release archives of the `xmb` GUI (`tools/gui`, with `libgit2` auto-clone/update of `src/`) together with `xcc` for each platform (bundling `src/` by default only for `dos-*`, or with `-S`) | `tools/dist/dist.sh`, [tools/gui/README.md](../tools/gui/README.md) |
 | `tools/dosload` | `XSPE.COM`, the loader that runs a 32-bit xspe program on MS-DOS (a build with `XSPE_PLATFORM=dos`), and the scripts that run and time one on an emulated PC | [tools/dosload/README.md](../tools/dosload/README.md), [run.md](run.md), "MS-DOS" |
 | `tools/wlprobe` | configure-time probe of the running Wayland compositor and dma-buf devices (`XSPE_WINDOW_MODEL=native`), printing `:needs` facts for `wayland_raw` | [window.md](window.md), [build-models.md](build-models.md) |
 | `tools/x11probe` | configure-time probe of the target X server (`XSPE_WINDOW_MODEL=native`), writing `x11facts.h` for the X11 window back ends | [window.md](window.md), [build-models.md](build-models.md) |

@@ -45,13 +45,13 @@ static const char *const cat_name[NCAT] = {"Games", "Consoles", "Making", "Messa
 /* what an item or a row does */
 enum {
 	A_NONE, A_PICK_GAMES, A_GAME, A_STOP_GAME, A_CONSOLE, A_ALLCONS, A_TO_CONSOLES, A_LOG, A_BUILD_STOP,
-	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_QUIT,
+	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT,
 	/* the rows of a panel */
 	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_CLEAR, P_PLAY
 };
 /* the panels */
 enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG };
-enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED };
+enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC };
 /* the glyphs of the items that are not a game or a console */
 enum { G_GAMES, G_CONSOLES, G_MAKE, G_MESSAGES, G_SETTINGS, G_FOLDER, G_STOP, G_AGAIN, G_PAGE, G_TRASH, G_JOBS,
        G_LIMITS, G_QUIT, G_MORE, G_DISC, G_BOX, G_CART, G_WINDOW, G_MODE_HLE, G_MODE_MLE, G_MODE_LLE, G_BUILD,
@@ -736,6 +736,18 @@ static void make_items(App *a, int cat)
 		}
 		break;
 	case C_CONSOLES: {
+		if (!f->nmach && xspe_sync_supported()) {
+			char sbuf[128];
+			Item *it = add(a, A_SYNC, 0, IK_GLYPH, f->s.pid ? G_STOP : G_AGAIN);
+			snprintf(it->title, sizeof it->title, "%s",
+				 f->s.pid ? "Stop downloading sources" : "Download xspe sources");
+			snprintf(it->val, sizeof it->val, "%s", f->s.pid ? "Syncing..." : "Clone");
+			it->val_col = f->s.pid ? X_AMBER : X_SKY;
+			snprintf(it->sub, sizeof it->sub, "%.230s",
+				 f->s.pid ? fe_sync_phase_words(f, sbuf, sizeof sbuf)
+					  : "Clone xspe into src/ so consoles can be listed and built.");
+			break;
+		}
 		int hidden = 0;
 		for (int i = 0; i < f->nmach; i++) {
 			if (!fe_listed(f, i, a->all)) {
@@ -832,6 +844,30 @@ static void make_items(App *a, int cat)
 		snprintf(it->val, sizeof it->val, "%s", f->vkdev ? "This computer's" : "Standard");
 		it->val_col = X_SKY;
 		snprintf(it->sub, sizeof it->sub, "Standard limits make an emulator that runs on any computer.");
+		{
+			char sbuf[128];
+			it = add(a, A_SYNC, 0, IK_GLYPH, f->s.pid ? G_STOP : G_AGAIN);
+			snprintf(it->title, sizeof it->title, "%s",
+				 f->s.pid ? "Stop source update"
+					  : (f->nmach ? "Update xspe sources" : "Download xspe sources"));
+			if (f->s.pid) {
+				snprintf(it->val, sizeof it->val, "Syncing...");
+				it->val_col = X_AMBER;
+			} else if (!xspe_sync_supported()) {
+				snprintf(it->val, sizeof it->val, "Unavailable");
+				it->val_col = X_ICE;
+			} else if (f->sync_head[0]) {
+				snprintf(it->val, sizeof it->val, "%s", f->sync_head);
+				it->val_col = X_MINT;
+			} else {
+				snprintf(it->val, sizeof it->val, "%s", f->nmach ? "Pull" : "Clone");
+				it->val_col = X_SKY;
+			}
+			snprintf(it->sub, sizeof it->sub, "%.230s",
+				 f->s.pid || f->sync_msg[0]
+					 ? fe_sync_phase_words(f, sbuf, sizeof sbuf)
+					 : "Clone or fast-forward pull origin/main into src/ via libgit2.");
+		}
 		it = add(a, A_QUIT, 0, IK_GLYPH, G_QUIT);
 		snprintf(it->title, sizeof it->title, "Quit");
 		snprintf(it->sub, sizeof it->sub, "Close xspe.");
@@ -1070,6 +1106,7 @@ static void make_rows(App *a)
 		}
 
 	/* console details */
+	add_row(a, R_INFO, 0, 0, mode_glyph(mode), "Accuracy", fe_mode_title(mode), fe_mode_relaxations(mode));
 	snprintf(v, sizeof v, "%s (%s mode)", m->name, mode);
 	add_row(a, R_INFO, 0, 0, G_INFO, "Short name", v, "Machine identifier and active emulation mode.");
 	const char *kn = fe_kit_name(f, m, mode);
@@ -1152,6 +1189,14 @@ static void act_item(App *a, const Item *it)
 	case A_VK:
 		f->vkdev = !f->vkdev;
 		break;
+	case A_SYNC:
+		if (f->s.pid)
+			fe_sync_stop(f);
+		else if (xspe_sync_supported())
+			fe_sync_start(f, "ensure");
+		else
+			f->say(f->ui, "Built without libgit2; update src/ manually with git.", FE_SAY_SYNC);
+		break;
 	case A_QUIT:
 		open_dialog(a, DL_QUIT);
 		break;
@@ -1224,6 +1269,9 @@ static int dlg_buttons(const App *a, const char **b)
 	case DL_NEED:
 		b[0] = "Choose file", b[1] = "Cancel";
 		return 2;
+	case DL_SYNC:
+		b[0] = "Download", b[1] = "Later";
+		return 2;
 	case DL_MSG:
 		b[0] = "OK";
 		return 1;
@@ -1241,6 +1289,8 @@ static void dlg_press(App *a, int i)
 		f->need_go = 1;
 		sv_pick(f, a->v.win, 0);
 	}
+	if (a->dlg == DL_SYNC && i == 0)
+		fe_sync_start(f, "ensure");
 	a->dlg = DL_NONE;
 }
 
@@ -1729,6 +1779,9 @@ static void draw_dialog(App *a, const Lay *l)
 			 "%s needs a file from your own console before a game can start. Choose it once: xspe keeps it.",
 			 f->need_cons);
 		snprintf(small, sizeof small, "%s (%s)", f->need.what, f->need.name);
+	} else if (a->dlg == DL_SYNC) {
+		snprintf(title, sizeof title, "Download xspe sources?");
+		snprintf(body, sizeof body, "%s", f->msg);
 	} else {
 		snprintf(title, sizeof title, "xspe");
 		snprintf(body, sizeof body, "%s", f->msg);
@@ -1825,6 +1878,9 @@ static void draw_chrome(App *a, const Lay *l)
 		char t[128];
 		fe_title(&f->machs[f->bmach], t, sizeof t);
 		snprintf(status, sizeof status, "Making %s: %s", t, fe_phase_words(f, buf, sizeof buf));
+		scol = X_AMBER;
+	} else if (f->s.pid) {
+		snprintf(status, sizeof status, "Sources: %s", fe_sync_phase_words(f, buf, sizeof buf));
 		scol = X_AMBER;
 	} else if (f->r.pid) {
 		snprintf(status, sizeof status, "Playing %.200s", f->rgame);
@@ -2205,7 +2261,7 @@ static void take_ask(App *a)
 {
 	if (!a->f.ask)
 		return;
-	open_dialog(a, a->f.ask == FE_ASK_NEED ? DL_NEED : DL_MSG);
+	open_dialog(a, a->f.ask == FE_ASK_NEED ? DL_NEED : a->f.ask == FE_ASK_SYNC ? DL_SYNC : DL_MSG);
 	a->f.ask = FE_ASK_NONE;
 }
 
@@ -2259,7 +2315,7 @@ static int run(App *a, const char *shot, int wait_ms)
 				    a->t - a->focus_t <= XMB_DESC_DELAY + XMB_DESC_FADE + 0.05)) ||
 				  (a->hover_id && (a->t - a->hover_t >= XMB_DESC_DELAY &&
 						   a->t - a->hover_t <= XMB_DESC_DELAY + XMB_DESC_FADE + 0.05));
-		int busy = moving || fading_desc || a->down || a->f.b.pid || a->f.r.pid || a->f.o.pid;
+		int busy = moving || fading_desc || a->down || a->f.b.pid || a->f.r.pid || a->f.o.pid || a->f.s.pid;
 		if (SDL_WaitEventTimeout(&e, busy ? 16 : 33))
 			on_event(a, &e);
 	}

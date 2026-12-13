@@ -298,14 +298,17 @@ static void usage(FILE *f, const char *prog, const char *screens, const char *di
 		"           unless SDL_VIDEODRIVER says another): the presses in turn, then WAIT ms (400)\n"
 		"       %s --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]\n"
 		"           [-D NAME=VALUE]...   the build without a window, as gui --build\n"
+		"       %s --accuracy MACHINE [MODE] [--src DIR]   print the accuracy preset and CMake options\n"
+		"       %s --sync [ensure|clone|update|status] [--src DIR] [--url URL] [--branch NAME]   sync sources\n"
 		"       %s --machine-options MACHINE FEATURES   the console's own options, read from its description\n"
 		"       %s --options MACHINE [MODE] [--format lh|gui|panel]   the build's options, as gui --options\n"
 		"       %s -P SCRIPT | -E COMMAND...   the build's own `cmake -P` and `cmake -E`\n"
-		"The source tree is --src, else the working folder or one above it that has src/sys, else the tree the\n"
-		"program was built in. The games folder is --games, else the one chosen last time.\n"
+		"The source tree is --src, else the working folder or one above it that has src/sys, else ./src or\n"
+		"<program>/src (auto-cloned when libgit2 is built in), else the tree the program was built in.\n"
+		"The games folder is --games, else the one chosen last time.\n"
 		"The choices are kept in --conf FILE, else $XDG_CONFIG_HOME/xspe/%s.cfg (~/.config/xspe/%s.cfg).\n"
 		"--shot reads them only from --conf, and never writes them.\n",
-		prog, prog, screens, dialogs, prog, prog, prog, prog, prog, prog);
+		prog, prog, screens, dialogs, prog, prog, prog, prog, prog, prog, prog, prog);
 }
 
 int sv_args(int argc, char **argv, const char *prog, const char *screens, const char *dialogs, SvArgs *o)
@@ -315,6 +318,7 @@ int sv_args(int argc, char **argv, const char *prog, const char *screens, const 
 	if (argc > 1 && argv[1][0] == '-' && argv[1][1] && strchr("DPE", argv[1][1]))
 		return cmk_main(argc, argv, o->self);
 	const char *out = NULL, *vk = "spec", *optfmt = NULL, *mopt_m = NULL, *mopt_f = NULL;
+	const char *sync_act = NULL, *sync_url = NULL, *sync_branch = NULL, *acc_m = NULL, *acc_mode = NULL;
 	int build = 0, jobs = 0, vkset = 0, ndefs = 0;
 	if (!o->w)
 		o->w = 1280, o->h = 760;
@@ -352,6 +356,19 @@ int sv_args(int argc, char **argv, const char *prog, const char *screens, const 
 		} else if (!strcmp(s, "--machine-options") && i + 2 < argc) {
 			mopt_m = argv[++i];
 			mopt_f = argv[++i];
+		} else if (!strcmp(s, "--accuracy") && more_args) {
+			acc_m = argv[++i];
+			if (i + 1 < argc && argv[i + 1][0] != '-')
+				acc_mode = argv[++i];
+		} else if (!strcmp(s, "--sync")) {
+			if (i + 1 < argc && argv[i + 1][0] != '-')
+				sync_act = argv[++i];
+			else
+				sync_act = "ensure";
+		} else if (!strcmp(s, "--url") && more_args) {
+			sync_url = argv[++i];
+		} else if (!strcmp(s, "--branch") && more_args) {
+			sync_branch = argv[++i];
 		} else if (!strcmp(s, "--options") && more_args) {
 			/* the build's options, as gui --options (the GPU back ends of More are read so) */
 			build = 2;
@@ -406,13 +423,27 @@ int sv_args(int argc, char **argv, const char *prog, const char *screens, const 
 		}
 	}
 	if (o->src) {
-		if (!realpath(o->src, o->srcbuf)) {
+		if (resolve_src_path(o->src, o->srcbuf, sizeof o->srcbuf) < 0) {
 			fprintf(stderr, "%s: %s: %s\n", prog, o->src, strerror(errno));
 			rc = 1;
 			goto out;
 		}
 	} else {
-		default_src(o->srcbuf, sizeof o->srcbuf);
+		default_src_for(o->self, o->srcbuf, sizeof o->srcbuf);
+	}
+	if (sync_act) {
+		rc = front_sync(sync_act, sync_url, o->srcbuf, sync_branch);
+		goto out;
+	}
+	if (acc_m) {
+		if (!is_tree(o->srcbuf)) {
+			fprintf(stderr, "%s: %s is not an xspe source tree (no CMakeLists.txt and src/sys): give --src\n",
+				prog, o->srcbuf);
+			rc = 1;
+			goto out;
+		}
+		rc = front_accuracy_report(o->srcbuf, acc_m, acc_mode);
+		goto out;
 	}
 	if (mopt_m) {
 		rc = front_machine_options(o->srcbuf, mopt_m, mopt_f);

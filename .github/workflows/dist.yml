@@ -8,11 +8,11 @@
 #   prerelease (keeping the latest 14) and the rolling `nightly` prerelease.
 # - workflow_dispatch: manual run with selectable channel (`auto`, `edge`, `nightly`, `none`).
 #
-# Each archive holds: xcc (xcc.exe / XCC.EXE), xspe (xmb GUI, xspe.exe on Windows, xspe.apk on Android,
-# xspe.app on iOS, XSPE.EXE + XSPE.COM on MS-DOS), src/ (git archive), LICENSE and README.
+# Each archive holds: xcc (xcc.exe / XCC.EXE), xspe (xmb GUI with libgit2 auto-clone/update, xspe.exe on Windows,
+# xspe.apk on Android, xspe.app on iOS, XSPE.EXE + XSPE.COM + src/ on MS-DOS), LICENSE and README.
 #
-# All actions are pinned by commit SHA; external toolchains and dependencies (SDL 3, FreeType, Android NDK/SDK,
-# llvm-mingw, DJGPP, and the IA-64 toolchain/sysroot) are pinned by SHA-512 in cpmfile.json.
+# All actions are pinned by commit SHA; external toolchains and dependencies (SDL 3, FreeType, libgit2, mbedTLS,
+# Android NDK/SDK, llvm-mingw, DJGPP, and the IA-64 toolchain/sysroot) are pinned by SHA-512 in cpmfile.json.
 # Nothing here reads a game, a firmware or a key.
 name: dist
 
@@ -99,7 +99,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ninja-build binutils \
+            ninja-build binutils bzip2 \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libwayland-dev libwayland-bin libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev
           # Cross-GCC packages list libc6-dev-*-cross in Recommends, so install them with recommends enabled
@@ -121,7 +121,7 @@ jobs:
 
       - name: Build tools (Android)
         if: startsWith(matrix.target, 'android-')
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build bzip2
 
       - name: pkg-config (macOS and iOS)
         if: startsWith(matrix.target, 'macos-') || startsWith(matrix.target, 'ios-')
@@ -136,6 +136,8 @@ jobs:
           path: |
             .cache/cpm/sdl3
             .cache/cpm/freetype
+            .cache/cpm/libgit2
+            .cache/cpm/mbedtls
             .cache/cpm/androidndk
             .cache/cpm/androidbuildtools
             .cache/cpm/androidplatform
@@ -180,7 +182,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates cmake git make ninja-build pkg-config tar gzip xz-utils \
+            ca-certificates cmake git make ninja-build pkg-config tar gzip bzip2 xz-utils \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libwayland-dev libwayland-bin libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev
           apt-get install -y gcc-loongarch64-linux-gnu
@@ -197,6 +199,8 @@ jobs:
           path: |
             .cache/cpm/sdl3
             .cache/cpm/freetype
+            .cache/cpm/libgit2
+            .cache/cpm/mbedtls
           key: dist-pins-Linux-linux-${{ hashFiles('cpmfile.json') }}
           restore-keys: |
             dist-pins-Linux-linux-

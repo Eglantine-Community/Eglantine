@@ -1,0 +1,78 @@
+== nx
+machine	nx
+default	hle
+modes	hle,mle,lle
+selected	hle	Fast (HLE)
+relaxations	on
+cmake	-DXSPE_MODE=hle -DXSPE_DIRECT_STACK=ON -DXSPE_PT_SPARSE=ON -DXSPE_GPU_THREAD=ON -DXSPE_MEDIA_UNSAFE_DECODE=ON
+== nx hle
+machine	nx
+default	hle
+modes	hle,mle,lle
+selected	hle	Fast (HLE)
+relaxations	on
+cmake	-DXSPE_MODE=hle -DXSPE_DIRECT_STACK=ON -DXSPE_PT_SPARSE=ON -DXSPE_GPU_THREAD=ON -DXSPE_MEDIA_UNSAFE_DECODE=ON
+== nx mle
+machine	nx
+default	hle
+modes	hle,mle,lle
+selected	mle	Balanced (MLE)
+relaxations	off
+cmake	-DXSPE_MODE=mle -DXSPE_DIRECT_STACK=OFF -DXSPE_PT_SPARSE=OFF -DXSPE_GPU_THREAD=OFF -DXSPE_MEDIA_UNSAFE_DECODE=OFF
+== nx lle
+machine	nx
+default	hle
+modes	hle,mle,lle
+selected	lle	Accurate (LLE)
+relaxations	off
+cmake	-DXSPE_MODE=lle -DXSPE_DIRECT_STACK=OFF -DXSPE_PT_SPARSE=OFF -DXSPE_GPU_THREAD=OFF -DXSPE_MEDIA_UNSAFE_DECODE=OFF
+== ps3
+machine	ps3
+default	hle
+modes	hle,mle
+selected	hle	Fast (HLE)
+relaxations	on
+cmake	-DXSPE_MODE=hle -DXSPE_DIRECT_STACK=ON -DXSPE_PT_SPARSE=ON -DXSPE_GPU_THREAD=ON -DXSPE_MEDIA_UNSAFE_DECODE=ON
+== ps3 mle
+machine	ps3
+default	hle
+modes	hle,mle
+selected	mle	Balanced (MLE)
+relaxations	off
+cmake	-DXSPE_MODE=mle -DXSPE_DIRECT_STACK=OFF -DXSPE_PT_SPARSE=OFF -DXSPE_GPU_THREAD=OFF -DXSPE_MEDIA_UNSAFE_DECODE=OFF
+== n64 lle
+machine	n64
+default	hle
+modes	hle,lle
+selected	lle	Accurate (LLE)
+relaxations	off
+cmake	-DXSPE_MODE=lle -DXSPE_DIRECT_STACK=OFF -DXSPE_PT_SPARSE=OFF -DXSPE_GPU_THREAD=OFF -DXSPE_MEDIA_UNSAFE_DECODE=OFF
+== ps1
+machine	ps1
+default	hle
+modes	hle
+selected	hle	Fast (HLE)
+relaxations	on
+cmake	-DXSPE_MODE=hle -DXSPE_DIRECT_STACK=ON -DXSPE_PT_SPARSE=ON -DXSPE_GPU_THREAD=ON -DXSPE_MEDIA_UNSAFE_DECODE=ON
+== xbox
+machine	xbox
+default	mle
+modes	mle
+selected	mle	Balanced (MLE)
+relaxations	off
+cmake	-DXSPE_MODE=mle -DXSPE_DIRECT_STACK=OFF -DXSPE_PT_SPARSE=OFF -DXSPE_GPU_THREAD=OFF -DXSPE_MEDIA_UNSAFE_DECODE=OFF
+== q35
+machine	q35
+default	lle
+modes	lle
+selected	lle	Accurate (LLE)
+relaxations	off
+cmake	-DXSPE_MODE=lle -DXSPE_DIRECT_STACK=OFF -DXSPE_PT_SPARSE=OFF -DXSPE_GPU_THREAD=OFF -DXSPE_MEDIA_UNSAFE_DECODE=OFF
+== bad: ps1 lle
+accuracy: machine ps1 does not support mode lle
+== bad: ps3 lle
+accuracy: machine ps3 does not support mode lle
+== bad: xbox hle
+accuracy: machine xbox does not support mode hle
+== bad: q35 hle
+accuracy: machine q35 does not support mode hle

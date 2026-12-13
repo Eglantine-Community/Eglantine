@@ -33,7 +33,7 @@
 #include "front.h"
 #include "plat.h"
 
-static const char *const mode_label[3] = {"HLE: hooks", "MLE: services", "LLE: hardware"};
+static const char *const mode_label[3] = {"Fast (HLE)", "Balanced (MLE)", "Accurate (LLE)"};
 
 /* ---- widgets ---- */
 
@@ -521,8 +521,10 @@ static const char *const sub_name[NSUB] = {"Config", "Info", "Log"};
 static const char *const sub_tip[NSUB] = {"Configuration: the mode and the Vulkan limits",
 					  "Description: the console's parts, areas and switches, read from the tree",
 					  "Log: the build's commands and their output"};
-static const char *const mode_tip[3] = {"HLE: the game's SDK hooked", "MLE: the kernel and its services",
-					"LLE: the hardware modelled, under the console's own firmware"};
+static const char *const mode_tip[3] = {
+	"Fast (HLE): commercial games, SDK hooks and speed relaxations on",
+	"Balanced (MLE): games and homebrew, OS services answered, relaxations off",
+	"Accurate (LLE): full console hardware and firmware, relaxations off"};
 static const char *const vk_tip[2] = {"spec: the Vulkan specification's minimums",
 				      "device: this machine's limits, from vulkaninfo"};
 
@@ -546,7 +548,7 @@ typedef struct {
 	int out_edited;
 	Field *focus;
 	int ed_focus;
-	Button b_rescan;
+	Button b_rescan, b_sync;
 	/* Kit manager */
 	MachInfo *machs;
 	int nmach, cur, mode, vkdev, jobs;
@@ -856,8 +858,10 @@ static void layout(App *a)
 	a->f_tree = (Rect){rx, P.y + P.h - treeh, rw, treeh};
 	a->wel.r = (Rect){rx, P.y, rw, P.h - treeh - 8};
 	int fy = a->f_tree.y + fb + 8, fx = rx + 12, fw = rw - 24;
-	a->src.r = (Rect){fx, fy + fb + 2, fw - 96 - 8, bh};
-	a->b_rescan.r = (Rect){fx + fw - 96, fy + fb + 2, 96, bh};
+	int rsw = 82, syw = 88;
+	a->src.r = (Rect){fx, fy + fb + 2, fw - rsw - syw - 14, bh};
+	a->b_sync.r = (Rect){fx + fw - rsw - syw - 6, fy + fb + 2, syw, bh};
+	a->b_rescan.r = (Rect){fx + fw - rsw, fy + fb + 2, rsw, bh};
 	a->out.r = (Rect){fx, fy + 2 * fb + bh + 14, fw, bh};
 
 	layout_kits(a, P, bh, 8);
@@ -917,6 +921,10 @@ static void draw_welcome(App *a)
 	draw_field(c, &a->out, a->focus == &a->out);
 	a->b_rescan.enabled = a->pid == 0;
 	draw_button(c, &a->b_rescan, 0);
+	if (!small) {
+		a->b_sync.enabled = a->pid == 0 && xspe_sync_supported();
+		draw_button(c, &a->b_sync, 0);
+	}
 }
 
 /* a Motif option menu: a raised button with the choice in it and the small raised bar at its right */
@@ -1010,7 +1018,7 @@ static void draw_kits(App *a)
 	} else if (a->view == SUB_CONF) {
 		draw_opts(a);
 		cv_clip(c, (Rect){S.x, S.y, a->f_opts.x - 8 - S.x, S.h});
-		cv_text(c, S.x, S.y, "Mode", -1, FONT_B, C_TEXT);
+		cv_text(c, S.x, S.y, "Accuracy", -1, FONT_B, C_TEXT);
 		for (int i = 0; i < 3; i++) {
 			draw_radio(c, a->radio[i], mode_text(i), a->mode == i, a->modes_ok[i] && a->pid == 0);
 			if (!small) /* the words a tooltip gives on the small screen */
@@ -1177,8 +1185,11 @@ static const char *hit_tip(App *a, int x, int y)
 	Button *bs[12];
 	int n = 0;
 	bs[n++] = &a->b_quit;
-	if (a->tab == TAB_WELCOME)
+	if (a->tab == TAB_WELCOME) {
 		bs[n++] = &a->b_rescan;
+		if (!draw_is_small())
+			bs[n++] = &a->b_sync;
+	}
 	if (a->tab == TAB_KITS) {
 		for (int i = 0; i < NSUB; i++)
 			if (inside(a->subtabs[i], x, y))
@@ -1656,7 +1667,7 @@ static const char *opt_pin(const App *a, int i)
 	if (!strcmp(n, "XSPE_MACHINE"))
 		return "set by Console above";
 	if (!strcmp(n, "XSPE_MODE"))
-		return "set by Mode";
+		return "set by Accuracy";
 	if (!strcmp(n, "XSPE_VK_LIMITS"))
 		return "set by Vulkan limits";
 	return kit_unhonoured(n);
@@ -1963,7 +1974,7 @@ static void draw_opts_list(App *a)
 		uint32_t tc = sel ? C_SELTEXT : C_TEXT;
 		char t[400];
 		if (row <= ROW_ADV) {
-			const char *what = row == ROW_MODE ? "Mode" : row == ROW_VK ? "Vulkan limits" : row == ROW_GPU ? "GPU"
+			const char *what = row == ROW_MODE ? "Accuracy" : row == ROW_VK ? "Vulkan limits" : row == ROW_GPU ? "GPU"
 					 : row == ROW_FILTER ? "Filter" : "Advanced";
 			const char *val = row == ROW_MODE ? mode_name[a->mode] : row == ROW_VK ? (a->vkdev ? "device" : "spec")
 					: row == ROW_GPU ? a->gpu_label : row == ROW_FILTER ? a->ofilter.buf : a->oadv ? "on" : "off";
@@ -3150,6 +3161,8 @@ static void app_init(App *a, const char *self, const char *src, const char *mach
 	a->jobs = ncpu();
 	a->b_rescan.label = "Scan";
 	a->b_rescan.tip = "Read the source tree again: its consoles and their parts";
+	a->b_sync.label = "Update";
+	a->b_sync.tip = "Clone or fast-forward pull origin/main into Source tree via libgit2";
 	a->b_file.label = a->file_label;
 	a->b_file.tip = "The file shown: choose another of the console's Lisp files";
 	a->b_file.enabled = 1;
@@ -3455,6 +3468,8 @@ static void press(App *a, int x, int y)
 	if (a->tab == TAB_WELCOME) {
 		if (button_press(a, &a->b_rescan, x, y))
 			return;
+		if (!draw_is_small() && button_press(a, &a->b_sync, x, y))
+			return;
 		Field *fs[2] = {&a->src, &a->out};
 		for (int i = 0; i < 2; i++)
 			if (inside(fs[i]->r, x, y)) {
@@ -3557,6 +3572,17 @@ static void release(App *a, int x, int y)
 			snprintf(want, sizeof want, "%s", a->machs[a->cur].name);
 		a->out_edited = 0;
 		scan(a, want);
+	} else if (b == &a->b_sync) {
+		SyncStatus sst;
+		xspe_sync_ensure(NULL, a->src.buf, NULL, NULL, NULL, &sst);
+		char want[32] = "";
+		if (a->cur >= 0)
+			snprintf(want, sizeof want, "%s", a->machs[a->cur].name);
+		a->out_edited = 0;
+		scan(a, want);
+		pane_add(&a->wel, "", C_TEXT, FONT_R);
+		pane_add(&a->wel, sst.msg[0] ? sst.msg : "Source sync finished.",
+			 sst.code < 0 ? C_ERROR : C_STATUS, FONT_B);
 	} else if (b == &a->b_build) {
 		build_start(a);
 	} else if (b == &a->b_stop) {
@@ -3917,9 +3943,13 @@ static void usage(FILE *f)
 		"       gui --options MACHINE [MODE] [--format lh|gui|panel] [-D NAME=VALUE]...  the cache entries\n"
 		"           the CMake files define (lh: as cmake -LH lists them)\n"
 		"       gui --isa-list ISA|all                the ISA tab's reading of src/isa\n"
+		"       gui --accuracy MACHINE [MODE]          print accuracy preset and CMake options\n"
+		"       gui --sync [ensure|clone|update|status] [--src DIR] [--url URL] [--branch NAME]\n"
+		"                                              clone or update the source tree via libgit2\n"
 		"       gui -P SCRIPT | -E COMMAND...          the build's own `cmake -P` and `cmake -E`\n"
-		"The source tree is --src, else the working folder or one above it that has src/sys, else the tree the\n"
-		"GUI was built in. The build folder is --out, else SRC/build-kit/MACHINE.MODE.\n");
+		"The source tree is --src, else the working folder or one above it that has src/sys, else ./src or\n"
+		"<program>/src, else the tree the GUI was built in. The build folder is --out, else\n"
+		"SRC/build-kit/MACHINE.MODE.\n");
 }
 
 int main(int argc, char **argv)
@@ -3936,6 +3966,7 @@ int main(int argc, char **argv)
 	const char *openp = NULL, *formp = NULL, *isalist = NULL, *isap = NULL, *insnp = NULL;
 	int imode = -1;
 	const char *optfmt = NULL, *mopt_m = NULL, *mopt_f = NULL;
+	const char *sync_act = NULL, *sync_url = NULL, *sync_branch = NULL, *acc_m = NULL, *acc_mode = NULL;
 	int vkset = 0; /* 1: --vk-limits given */
 	int graph = 0, nclick = 0, clicks[16];
 	const char *kitarg = NULL;
@@ -4005,6 +4036,19 @@ int main(int argc, char **argv)
 			/* --machine-options MACHINE FEATURES: the console's own options from its description */
 			mopt_m = argv[++i];
 			mopt_f = argv[++i];
+		} else if (!strcmp(s, "--accuracy") && more) {
+			acc_m = argv[++i];
+			if (i + 1 < argc && argv[i + 1][0] != '-')
+				acc_mode = argv[++i];
+		} else if (!strcmp(s, "--sync")) {
+			if (i + 1 < argc && argv[i + 1][0] != '-')
+				sync_act = argv[++i];
+			else
+				sync_act = "ensure";
+		} else if (!strcmp(s, "--url") && more) {
+			sync_url = argv[++i];
+		} else if (!strcmp(s, "--branch") && more) {
+			sync_branch = argv[++i];
 		} else if (!strcmp(s, "--options") && more) {
 			/* --options MACHINE [MODE] [--format lh|gui] */
 			build = 1;
@@ -4050,12 +4094,22 @@ int main(int argc, char **argv)
 	}
 	char srcbuf[PATH_MAX];
 	if (src) {
-		if (!realpath(src, srcbuf)) {
+		if (resolve_src_path(src, srcbuf, sizeof srcbuf) < 0) {
 			fprintf(stderr, "gui: %s: %s\n", src, strerror(errno));
 			return 1;
 		}
 	} else {
-		default_src(srcbuf, sizeof srcbuf);
+		default_src_for(self, srcbuf, sizeof srcbuf);
+	}
+	if (sync_act)
+		return front_sync(sync_act, sync_url, srcbuf, sync_branch);
+	if (acc_m) {
+		if (!is_tree(srcbuf)) {
+			fprintf(stderr, "gui: %s is not an xspe source tree (no CMakeLists.txt and src/sys): give --src\n",
+				srcbuf);
+			return 1;
+		}
+		return front_accuracy_report(srcbuf, acc_m, acc_mode);
 	}
 	if (list || desc || build) {
 		if (!is_tree(srcbuf)) {
