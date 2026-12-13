@@ -3,10 +3,10 @@
 # make check: hermetic local-bare-repo test of libgit2 source sync (clone, up-to-date, fast-forward pull,
 # untracked build-kit tolerance, dirty tracked-file safety, diverged branch refusal, and offline/missing URL).
 # Uses no network.
-# sh tests/sync.sh ./gui (from tools/gui)
+# sh tests/sync.sh ./kitcli (from tools/gui)
 set -eu
 
-bin=${1:?usage: sync.sh ./gui}
+bin=${1:?usage: sync.sh ./kitcli}
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/xspe-sync-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT

@@ -5,6 +5,7 @@
    and `cmake -E` (cmk.c), which the build's own commands call. */
 #include "port.h"
 #include "build.h"
+#include "cli.h"
 #include "cmk.h"
 #include "draw.h"
 #include "mach.h"
@@ -3959,8 +3960,10 @@ int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
 	self_path(argv[0], self, sizeof self);
-	if (argc > 1 && argv[1][0] == '-' && strchr("DPE", argv[1][1]) && argv[1][1])
-		return cmk_main(argc, argv, self);
+	/* the tools of the command line (cli.c) */
+	int tool_rc = cli_run(argc, argv, "gui", self);
+	if (tool_rc != -1)
+		return tool_rc;
 	const char *src = NULL, *out = NULL, *machine = NULL, *mode = NULL, *vk = "spec", *shotp = NULL,
 		   *logp = NULL;
 	int jobs = 0, cfg = 0, list = 0, desc = 0, build = 0, w = 1100, h = 760, ndefs = 0, tab = 0, translate = 0;

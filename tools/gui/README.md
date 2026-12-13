@@ -320,18 +320,32 @@ not need the X server's fonts.
 
 ## Without a window
 
+The tools of the command line are in `cli.c`. `make kitcli` builds
+`kitcli`, a program with only these tools. It needs the system's cc, and
+libgit2 when it is there. It needs no X11 and no SDL. `xmb` takes the same
+tools before it opens its window (`xmb --build ps1` is `kitcli --build
+ps1`), and `make check` runs them through `kitcli`.
+
 ```
-gui --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]
-    [--configure-only] [-D NAME=VALUE]...
-gui --list [--src DIR]                      the consoles and their modes
-gui --describe MACHINE [MODE] [--src DIR]   the Components pane as text
-gui --options MACHINE [MODE] [--format lh|gui|panel] [-D NAME=VALUE]...
-                                            the CMake files' cache entries (lh: as cmake -LH)
-gui --isa-list ISA|all                      the ISA tab's reading of src/isa
+kitcli --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]
+       [--configure-only] [-D NAME=VALUE]...
+kitcli --list [--src DIR]                      the consoles and their modes
+kitcli --describe MACHINE [MODE] [--src DIR]   a console, its kit and its parts, as text
+kitcli --options MACHINE [MODE] [--format lh|gui|panel] [-D NAME=VALUE]...
+                                               the CMake files' cache entries (lh: as cmake -LH)
+kitcli --machine-options MACHINE FEATURES      the console's own options, read from its description
+kitcli --accuracy MACHINE [MODE]               the accuracy preset and its CMake options
+kitcli --isa-list ISA|all                      the reading of src/isa
+kitcli --sync [ensure|clone|update|status] [--url URL] [--branch NAME]
+kitcli -P SCRIPT | -E COMMAND...               the build's own `cmake -P` and `cmake -E`
+```
+
+The old window (`gui`) also takes `--shot`:
+
+```
 gui --shot FILE.ppm [--tab welcome|kits|board|explore|view|isa] [--angle RAD] [--machine M] [--mode M]
     [--kit PATH] [--translate] [--log FILE] [--size WxH] [--vga] [--popup] [--sub config|info|log] [--open FILE] [--tip X,Y]
     [--form NAME|LINE] [--graph] [--click X,Y]... [--isa NAME] [--insn NAME] [--imode N] [-D NAME=VALUE]...
-gui -P SCRIPT | -E COMMAND...               the build's own `cmake -P` and `cmake -E`
 ```
 
 `-D NAME=VALUE` sets a cache entry after the GUI's own entries, as `cmake -D`

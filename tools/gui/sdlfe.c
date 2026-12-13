@@ -2,6 +2,7 @@
    sdlfe.c: the SDL parts that dumb.c and xmb.c share (sdlfe.h). */
 #include "port.h"
 #include "sdlfe.h"
+#include "cli.h"
 #include "cmk.h"
 #include "ftext.h"
 
@@ -301,35 +302,25 @@ static void usage(FILE *f, const char *prog, const char *screens, const char *di
 		"           [--click X,Y]... [--key NAME]... [--wait MS] [--dump FILE]   the window drawn into a PPM\n"
 		"           file (SDL's offscreen driver unless SDL_VIDEODRIVER says another): the presses and the keys\n"
 		"           in turn, then WAIT ms (400). --dump FILE (xmb): what the screen shows, as text\n"
-		"       %s --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]\n"
-		"           [-D NAME=VALUE]...   the build without a window, as gui --build\n"
-		"       %s --accuracy MACHINE [MODE] [--src DIR]   print the accuracy preset and CMake options\n"
-		"       %s --sync [ensure|clone|update|status] [--src DIR] [--url URL] [--branch NAME]   sync sources\n"
-		"       %s --machine-options MACHINE FEATURES   the console's own options, read from its description\n"
-		"       %s --options MACHINE [MODE] [--format lh|gui|panel]   the build's options, as gui --options\n"
-		"       %s -P SCRIPT | -E COMMAND...   the build's own `cmake -P` and `cmake -E`\n"
-		"The source tree is --src, else the working folder or one above it that has src/sys, else ./src or\n"
-		"<program>/src (auto-cloned when libgit2 is built in), else the tree the program was built in.\n"
-		"The games folder is --games, else the one chosen last time.\n"
+		"The source tree is --src (auto-cloned when libgit2 is built in and there is none).\n"
+		"The games folder is --games, else the ones chosen last time.\n"
 		"The choices are kept in --conf FILE, else $XDG_CONFIG_HOME/xspe/%s.cfg (~/.config/xspe/%s.cfg).\n"
-		"--shot reads them only from --conf, and never writes them.\n",
-		prog, prog, screens, dialogs, prog, prog, prog, prog, prog, prog, prog, prog);
+		"--shot reads them only from --conf, and never writes them.\n"
+		"The tools without a window (as kitcli):\n",
+		prog, prog, screens, dialogs, prog, prog);
+	cli_usage(f, prog);
 }
 
 int sv_args(int argc, char **argv, const char *prog, const char *screens, const char *dialogs, SvArgs *o)
 {
 	self_path(argv[0], o->self, sizeof o->self);
-	/* the build calls this program as cmake: -P SCRIPT, -E COMMAND, and -DNAME=VALUE... -P SCRIPT (as gui) */
-	if (argc > 1 && argv[1][0] == '-' && argv[1][1] && strchr("DPE", argv[1][1]))
-		return cmk_main(argc, argv, o->self);
-	const char *out = NULL, *vk = "spec", *optfmt = NULL, *mopt_m = NULL, *mopt_f = NULL;
-	const char *sync_act = NULL, *sync_url = NULL, *sync_branch = NULL, *acc_m = NULL, *acc_mode = NULL;
-	int build = 0, jobs = 0, vkset = 0, ndefs = 0;
+	/* the tools of the command line (cli.c), the build's cmake -P and -E among them */
+	int rc = cli_run(argc, argv, prog, o->self);
+	if (rc != -1)
+		return rc;
 	if (!o->w)
 		o->w = 1280, o->h = 760;
 	o->wait_ms = 400;
-	int rc = -1;
-	const char **defs = calloc((size_t)argc + 1, sizeof *defs);
 	for (int i = 1; i < argc; i++) {
 		const char *s = argv[i];
 		int more_args = i + 1 < argc;
@@ -339,51 +330,6 @@ int sv_args(int argc, char **argv, const char *prog, const char *screens, const 
 			goto out;
 		} else if (!strcmp(s, "--src") && more_args) {
 			o->src = argv[++i];
-		} else if (!strcmp(s, "--out") && more_args) {
-			out = argv[++i];
-		} else if (!strcmp(s, "--jobs") && more_args) {
-			jobs = atoi(argv[++i]);
-		} else if (!strcmp(s, "--vk-limits") && more_args) {
-			vk = argv[++i], vkset = 1;
-		} else if (!strncmp(s, "-D", 2) && (s[2] || more_args)) {
-			const char *d = s[2] ? s + 2 : argv[++i];
-			if (!strchr(d, '=')) {
-				fprintf(stderr, "%s: -D wants NAME=VALUE, not %s\n", prog, d);
-				rc = 2;
-				goto out;
-			}
-			defs[ndefs++] = d;
-		} else if (!strcmp(s, "--build") && more_args) {
-			build = 1;
-			o->machine = argv[++i];
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				o->mode = argv[++i];
-		} else if (!strcmp(s, "--machine-options") && i + 2 < argc) {
-			mopt_m = argv[++i];
-			mopt_f = argv[++i];
-		} else if (!strcmp(s, "--accuracy") && more_args) {
-			acc_m = argv[++i];
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				acc_mode = argv[++i];
-		} else if (!strcmp(s, "--sync")) {
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				sync_act = argv[++i];
-			else
-				sync_act = "ensure";
-		} else if (!strcmp(s, "--url") && more_args) {
-			sync_url = argv[++i];
-		} else if (!strcmp(s, "--branch") && more_args) {
-			sync_branch = argv[++i];
-		} else if (!strcmp(s, "--options") && more_args) {
-			/* the build's options, as gui --options (the GPU back ends of More are read so) */
-			build = 2;
-			o->machine = argv[++i];
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				o->mode = argv[++i];
-			optfmt = optfmt ? optfmt : "lh";
-			vkset = vkset ? vkset : 2;
-		} else if (!strcmp(s, "--format") && more_args) {
-			optfmt = argv[++i];
 		} else if (!strcmp(s, "--conf") && more_args) {
 			o->conf = argv[++i];
 		} else if (!strcmp(s, "--games") && more_args) {
@@ -448,35 +394,6 @@ int sv_args(int argc, char **argv, const char *prog, const char *screens, const 
 	} else {
 		default_src_for(o->self, o->srcbuf, sizeof o->srcbuf);
 	}
-	if (sync_act) {
-		rc = front_sync(sync_act, sync_url, o->srcbuf, sync_branch);
-		goto out;
-	}
-	if (acc_m) {
-		if (!is_tree(o->srcbuf)) {
-			fprintf(stderr, "%s: %s is not an xspe source tree (no CMakeLists.txt and src/sys): give --src\n",
-				prog, o->srcbuf);
-			rc = 1;
-			goto out;
-		}
-		rc = front_accuracy_report(o->srcbuf, acc_m, acc_mode);
-		goto out;
-	}
-	if (mopt_m) {
-		rc = front_machine_options(o->srcbuf, mopt_m, mopt_f);
-		goto out;
-	}
-	if (build) {
-		if (!is_tree(o->srcbuf)) {
-			fprintf(stderr, "%s: %s is not an xspe source tree (no CMakeLists.txt and src/sys): give --src\n",
-				prog, o->srcbuf);
-			rc = 1;
-			goto out;
-		}
-		rc = front_build(o->self, o->srcbuf, o->machine, o->mode, out, jobs, vk, vkset, 0, defs,
-				 build == 2 ? optfmt : NULL);
-	}
 out:
-	free(defs);
 	return rc;
 }

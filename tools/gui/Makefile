@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tools/gui: xspe's kit builder (README.md). POSIX make and the system's cc; X11 from its usual places.
 #   make            the program, ./gui (its window is deprecated: xmb replaces it; its tools stay)
+#   make kitcli     the tools of the command line without a window (cli.c): --build, --options, --list, ...
 #   make check      the tests (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
 #                   a machine's options read from its description)
 #   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
@@ -16,8 +17,10 @@ CFLAGS = -std=c99 -O2 -g -Wall -Wextra -Wno-unused-parameter
 X11INC = -I/usr/local/include -I/usr/X11R6/include -I/opt/X11/include
 X11LIB = -L/usr/local/lib -L/usr/X11R6/lib -L/opt/X11/lib -lX11
 CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o sync.o
-OBJS = gui.o $(CORE) draw.o voyager.o asmhl.o board.o lgraph.o isa.o xwin.o
-SRCS = gui.c front.c build.c cmk.c proc.c sync.c draw.c mach.c rx.c voyager.c asmhl.c board.c sexp.c mopts.c lgraph.c isa.c
+# the tools of the command line (cli.c): in kitcli and in xmb
+CLIOBJS = cli.o isa.o
+OBJS = gui.o $(CORE) cli.o draw.o voyager.o asmhl.o board.o lgraph.o isa.o xwin.o
+SRCS = gui.c front.c build.c cmk.c proc.c sync.c draw.c mach.c rx.c voyager.c asmhl.c board.c sexp.c mopts.c lgraph.c isa.c cli.c
 DOSSRCS = $(SRCS) vga.c spawn.c
 DJGPP = i586-pc-msdosdjgpp-gcc
 FONTDIR = /usr/local/share/fonts/misc
@@ -25,7 +28,7 @@ PKG_CONFIG = pkg-config
 USE_LIBGIT2 = auto
 RSVG = rsvg-convert
 DUMBOBJS = dumb.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
-XMBOBJS = xmb.o ui.o uihost.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
+XMBOBJS = xmb.o ui.o uihost.o sdlfe.o $(CORE) $(CLIOBJS) draw.o metro.o ftext.o icons.o
 # xmb's logic in Lisp (ui/, the static subset, README.md "The Lisp UI"): ctil0, the C99 ctil of tools/btil built
 # with this cc, lowers it to ui.c with the prefix gui; its host calls are in ui/xmbhost.h, its trap in uihost.c
 BTIL = ../btil/src
@@ -102,6 +105,13 @@ uihost.o: uihost.c ui/xmbhost.h
 	$(CC) $(CFLAGS) -c uihost.c
 uitest: tests/uitest.c ui.o uihost.o
 	$(CC) $(CFLAGS) -I. -o uitest tests/uitest.c ui.o uihost.o -lm
+kitcli: kitcli.o $(CORE) $(CLIOBJS)
+	$(CC) $(CFLAGS) -o kitcli kitcli.o $(CORE) $(CLIOBJS) \
+		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
+kitcli.o: kitcli.c port.h cli.h front.h
+	$(CC) $(CFLAGS) -c kitcli.c
+cli.o: cli.c port.h cli.h cmk.h front.h isa.h mach.h
+	$(CC) $(CFLAGS) -c cli.c
 metro.o: metro.c port.h metro.h draw.h
 	$(CC) $(CFLAGS) -c metro.c
 xspe_icon.h: ../../dist/mascot.svg
@@ -115,7 +125,7 @@ xspe_icon.h: ../../dist/mascot.svg
 		rm -f xspe_icon.h; \
 	fi
 
-sdlfe.o: sdlfe.c port.h sdlfe.h front.h cmk.h draw.h ftext.h mopts.h mach.h proc.h xspe_icon.h
+sdlfe.o: sdlfe.c port.h sdlfe.h cli.h front.h cmk.h draw.h ftext.h mopts.h mach.h proc.h xspe_icon.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags sdl3` `test -f xspe_icon.h && echo -DGUI_HAVE_ICON` -c sdlfe.c
 ftext.o: ftext.c port.h ftext.h metro.h draw.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags freetype2` \
@@ -131,7 +141,7 @@ WINCC = x86_64-w64-mingw32-gcc
 WINPKG = x86_64-w64-mingw32-pkg-config
 WINSRCS = gui.c front.c build.c cmk.c proc.c sync.c mach.c rx.c sexp.c mopts.c draw.c voyager.c asmhl.c board.c \
 	lgraph.c isa.c wwin.c win/winport.c
-WINCORE = front.c build.c cmk.c proc.c sync.c mach.c rx.c sexp.c mopts.c win/winport.c
+WINCORE = front.c build.c cmk.c proc.c sync.c mach.c rx.c sexp.c mopts.c cli.c isa.c win/winport.c
 WINFLAGS = $(CFLAGS) -Iwin -DGUI_SRC=\"\"
 
 win: w64/gui.exe
@@ -175,15 +185,15 @@ fonts: fontgen
 	./fontgen bold fontgen.b.pcf regular fontgen.r.pcf small fontgen.s.pcf > font.h
 	rm -f fontgen.b.pcf fontgen.r.pcf fontgen.s.pcf
 
-check: gui
-	./gui -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
-	./gui -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
-	./gui -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
-	sh tests/mopts.sh ./gui 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
-	sh tests/accuracy.sh ./gui 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
-	sh tests/sync.sh ./gui && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
+check: kitcli
+	./kitcli -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
+	./kitcli -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
+	./kitcli -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
+	sh tests/mopts.sh ./kitcli 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
+	sh tests/accuracy.sh ./kitcli 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
+	sh tests/sync.sh ./kitcli && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
 	@for m in nx ps3 n64; do \
-		./gui --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
+		./kitcli --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
 			diff tests/options/$$m.lh - || exit 1; \
 	done; echo 'options: the same as cmake -LH for nx, ps3 and n64'
 
