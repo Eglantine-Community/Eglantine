@@ -1,0 +1,31 @@
+=== Gap 12: CDC 6600 derived SA-* word-memory tiles ===
+derived tile entries: 48 (20 unique ops), all record Ai clobber: yes
+derived ops: (:WORD-LOAD-ADDR ISA.CDC60::SA-BK) (:WORD-LOAD-ZERO ISA.CDC60::SA-BK) (:WORD-LOAD-REG ISA.CDC60::SA-BK) (:WORD-STORE-ADDR ISA.CDC60::SA-BK) (:WORD-STORE-ZERO ISA.CDC60::SA-BK) (:WORD-STORE-REG ISA.CDC60::SA-BK) (:WORD-LOAD-ADDR ISA.CDC60::SA-XK) (:WORD-LOAD ISA.CDC60::SA-XK) (:WORD-STORE-ADDR ISA.CDC60::SA-XK) (:WORD-STORE ISA.CDC60::SA-XK) (:WORD-LOAD-ADDR ISA.CDC60::SA-XB) (:WORD-LOAD-ZERO ISA.CDC60::SA-XB) (:WORD-STORE-ADDR ISA.CDC60::SA-XB) (:WORD-STORE-ZERO ISA.CDC60::SA-XB) (:WORD-LOAD-ADDR ISA.CDC60::SA-BB) (:WORD-LOAD-ZERO ISA.CDC60::SA-BB) (:WORD-STORE-ADDR ISA.CDC60::SA-BB) (:WORD-STORE-ZERO ISA.CDC60::SA-BB) (:WORD-LOAD-ADDR ISA.CDC60::SA-BMB) (:WORD-STORE-ADDR ISA.CDC60::SA-BMB)
+  lda-zp cost 3 proved op=(:WORD-LOAD-ZERO ISA.CDC60::SA-BK)
+  lda-abs cost 3 proved op=(:WORD-LOAD-ZERO ISA.CDC60::SA-BK)
+  sta-zp cost 9 proved op=(:WORD-STORE-ZERO ISA.CDC60::SA-BK)
+  sta-abs cost 9 proved op=(:WORD-STORE-ZERO ISA.CDC60::SA-BK)
+  lda-absx cost 3 proved op=(:WORD-LOAD-ADDR ISA.CDC60::SA-XK)
+  sta-absx cost 9 proved op=(:WORD-STORE-ADDR ISA.CDC60::SA-XK)
+  sa-bk-ld cost 3 proved op=(:WORD-LOAD-ADDR ISA.CDC60::SA-BK)
+  sa-xb-ld cost 3 proved op=(:WORD-LOAD-ADDR ISA.CDC60::SA-XB)
+derived SA-* shapes: 8/8 covered, 8/8 SAT-proved
+soundness: #x3FFFF (-0) refused by guarded B0+K: yes
+=== Gap 12: General INSN-MULTI-RESULT-TILES on PowerPC PPU ===
+  ppu addc: 1 derived tile(s), rkind=:I64, clobbers=((:PLACE (:FLAG ISA.PPC::XER ISA.PPC::CA)))
+  ppu subfc: 1 derived tile(s), rkind=:I64, clobbers=((:PLACE (:FLAG ISA.PPC::XER ISA.PPC::CA)))
+  ppu add: 1 derived tile(s), rkind=:I64, clobbers=((:PLACE (:FLAG ISA.PPC::CR ISA.PPC::CRF 0)))
+  ppu and: 1 derived tile(s), rkind=:I64, clobbers=((:PLACE (:FLAG ISA.PPC::CR ISA.PPC::CRF 0)))
+=== Gap 17: Static guest PC ===
+guest-pc-width: mos6502=16 ppu=64
+JSR raw store mentions m6502-pc: yes
+JSR :static-pc store: (MEM-WRITE 8 (LOGIOR 256 (WRAP 8 (- (:RF ISA.M6502::S) 1))) (WRAP 8 (+ PC 2)))
+JSR static-field-widths: ((PC . 16) (ISA.M6502::ADDR . 16)), uwidth(pc)=16
+static-p: pc=yes (wrap 8 (+ pc 2))=yes (ash (wrap 16 (+ pc 2)) -8)=yes
+insn-leaf-p (:field 18): pc=yes (wrap 8 (+ pc 2))=yes
+BRK :static-pc free of (m6502-pc cpu): yes
+static-pc load (word-mem (+ pc 2)): cost 3 proved op=(:WORD-LOAD-ZERO ISA.CDC60::SA-BK)
+=== 6502 -> CDC 6600 write coverage (before vs after Gap 12 + Gap 17) ===
+  before (synthetic SA-XK only): 12/726 writes covered, 12/12 SAT-proved
+  after  (derived SA-* + static-pc): 36/726 writes covered, 36/36 SAT-proved
+[exit 0]

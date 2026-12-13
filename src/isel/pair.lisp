@@ -126,7 +126,7 @@
     "GUEST-GUARDS of what INSN writes when no trap condition holds"
     (guest-guards insn (lambda (i a) (guest-writes i a :traps t))))
 
-  (defun insn-pair-tilings (guest host &key (result #'insn-pair-result) uwidth static-fields)
+  (defun insn-pair-tilings (guest host &key (result #'insn-pair-result) uwidth static-fields (static-pc static-fields))
     "for each GUEST instruction RESULT gives a value of (-> dest, value and
      trap conditions in HOST's terms): (name cost plan dest guards
      traps), cost and plan nil when no covering exists. HOST: a host table;
@@ -135,7 +135,9 @@
      a function, what it gives for the instruction (the pair's view of the
      guest's registers); with STATIC-FIELDS, the instruction's fields are
      known when it is translated (*FIELD-WIDTHS*: a recompiler's host takes
-     them as immediates or constants)"
+     them as immediates or constants); with STATIC-PC (defaulting to
+     STATIC-FIELDS), DEFCONTROL's :pc place is also treated as the static
+     field PC of width :addr-width"
     (let* ((all (funcall (host-entry host :tiles)))
            (safe (remove-if (lambda (tl) (getf tl :traps)) all))
            (out nil))
@@ -145,21 +147,20 @@
           (dolist (insn (isa-insn-list guest) (nreverse out))
             (multiple-value-bind (dest e traps) (funcall result insn)
               (when e
-                (let* ((e (if (getf host :memory) (host-memory-model e host guest) e))
+                (let* ((e (if static-pc (guest-static-pc guest e) e))
+                       (e (if (getf host :memory) (host-memory-model e host guest) e))
+                       (fwidths (guest-static-field-widths insn :include-pc static-pc))
                        (*tile-source* (if traps (lambda () all) (lambda () safe)))
-                      (*uwidth-leaf* (cond ((functionp uwidth) (funcall uwidth insn))
-                                           (uwidth (guest-uwidth-leaf insn))
-                                           (t *uwidth-leaf*)))
-                      (*field-widths* (if static-fields
-                                          (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn))
-                                          *field-widths*)))
+                       (*uwidth-leaf* (cond ((functionp uwidth) (funcall uwidth insn))
+                                            (uwidth (guest-uwidth-leaf insn))
+                                            (t *uwidth-leaf*)))
+                       (*field-widths* (if (or static-fields static-pc) fwidths *field-widths*)))
                   (multiple-value-bind (cost plan guards)
                       (one-write-result insn
                                         (lambda (i) (list (list (guest-assumptions i)
                                                                 (list (cons (dest-target dest) e))
                                                                 (lambda () (insn-pair-guards i)))))
-                                        (normal-cover-strategy
-                                         (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn))))
+                                        (normal-cover-strategy fwidths))
                     (push (list (insn-name insn) cost plan dest guards traps) out))))
               ;; an instruction of two or more results: a host instruction that makes them all, for a pair
               ;; that reads its instructions whole (*SX-STATE-VIEW*; its printer and verification take the
@@ -203,7 +204,8 @@
                                  ;; what it writes where no trap condition holds, the plan's domain
                                  (fields (guest-field-widths guest insn))
                                  (slots (guest-slots guest)))
-                            (multiple-value-bind (ws traps) (guest-writes insn (guest-assumptions insn) :traps t)
+                            (multiple-value-bind (ws traps)
+                                (guest-writes insn (guest-assumptions insn) :traps t :static-pc t)
                               (let* ((mem-p (and (getf host :memory)
                                                  (some (lambda (w) (mentions-p (cdr w) '(mem-read mem-write))) ws)))
                                      (no-trap (and mem-p traps `(and ,@(mapcar (lambda (tr) `(not ,tr)) traps)))))

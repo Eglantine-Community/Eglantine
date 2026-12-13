@@ -1,0 +1,56 @@
+=== DEFREGS flag bits ===
+mos6502 P bits: ((:FLAG P C) (:FLAG P Z) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U) (:FLAG P V) (:FLAG P N))
+z80 F bits: ((:FLAG F CF) (:FLAG F NF) (:FLAG F PVF) (:FLAG F XF) (:FLAG F HF) (:FLAG F YF) (:FLAG F ZF) (:FLAG F SF))
+a64 NZCV bits: ((:FLAG NZCV V) (:FLAG NZCV C) (:FLAG NZCV Z) (:FLAG NZCV N))
+ppu CR bit count: 32, XER bits: ((:FLAG XER SO) (:FLAG XER OV) (:FLAG XER CA) (:FLAG XER COUNT))
+=== MOS 6502 blocks ===
+6502 SEC; LDA; ADC; STA; BNE (exit-live=nil): 7 flag writes, 2 live, 5 dead (71% eliminated)
+  sec-imp reads=NIL writes=((:FLAG P C)) live-flags-out=((:FLAG P C)) dead-flags=NIL
+  lda-imm reads=NIL writes=((:FLAG P Z) (:FLAG P N) (:REG ISA.M6502:+RA+)) live-flags-out=((:FLAG P C)) dead-flags=((:FLAG P Z) (:FLAG P N))
+  adc-imm reads=((:REG ISA.M6502:+RA+) (:FLAG P C)) writes=((:FLAG P C) (:FLAG P V) (:FLAG P N) (:FLAG P Z) (:REG ISA.M6502:+RA+)) live-flags-out=((:FLAG P Z)) dead-flags=((:FLAG P C) (:FLAG P V) (:FLAG P N))
+  sta-zp reads=((:REG ISA.M6502:+RA+)) writes=NIL live-flags-out=((:FLAG P Z)) dead-flags=NIL
+  bne-rel reads=((:FLAG P Z)) writes=NIL live-flags-out=NIL dead-flags=NIL
+6502 INX; INX; BEQ (exit-live=nil): 4 flag writes, 1 live, 3 dead (75% eliminated)
+  inx-imp reads=((:REG ISA.M6502:+RX+)) writes=((:FLAG P Z) (:FLAG P N) (:REG ISA.M6502:+RX+)) live-flags-out=NIL dead-flags=((:FLAG P Z) (:FLAG P N))
+  inx-imp reads=((:REG ISA.M6502:+RX+)) writes=((:FLAG P Z) (:FLAG P N) (:REG ISA.M6502:+RX+)) live-flags-out=((:FLAG P Z)) dead-flags=((:FLAG P N))
+  beq-rel reads=((:FLAG P Z)) writes=NIL live-flags-out=NIL dead-flags=NIL
+6502 CMP; BCS (exit-live=nil): 3 flag writes, 1 live, 2 dead (66% eliminated)
+  cmp-imm reads=((:REG ISA.M6502:+RA+)) writes=((:FLAG P Z) (:FLAG P N) (:FLAG P C)) live-flags-out=((:FLAG P C)) dead-flags=((:FLAG P Z) (:FLAG P N))
+  bcs-rel reads=((:FLAG P C)) writes=NIL live-flags-out=NIL dead-flags=NIL
+6502 LDA; PHP; LDA; PLP; BNE (exit-live=nil): 12 flag writes, 3 live, 9 dead (75% eliminated)
+  lda-imm reads=NIL writes=((:FLAG P Z) (:FLAG P N) (:REG ISA.M6502:+RA+)) live-flags-out=((:FLAG P C) (:FLAG P Z) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U) (:FLAG P V) (:FLAG P N)) dead-flags=NIL
+  php-imp reads=((:SLOT S) (:FLAG P C) (:FLAG P Z) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U) (:FLAG P V) (:FLAG P N)) writes=((:SLOT S)) live-flags-out=NIL dead-flags=NIL
+  lda-imm reads=NIL writes=((:FLAG P Z) (:FLAG P N) (:REG ISA.M6502:+RA+)) live-flags-out=NIL dead-flags=((:FLAG P Z) (:FLAG P N))
+  plp-imp reads=((:SLOT S)) writes=((:FLAG P C) (:FLAG P Z) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U) (:FLAG P V) (:FLAG P N) (:SLOT S)) live-flags-out=((:FLAG P Z)) dead-flags=((:FLAG P C) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U) (:FLAG P V) (:FLAG P N))
+  bne-rel reads=((:FLAG P Z)) writes=NIL live-flags-out=NIL dead-flags=NIL
+6502 LDA; ADC; STA (exit-live=C): 6 flag writes, 1 live, 5 dead (83% eliminated)
+  lda-imm reads=NIL writes=((:FLAG P Z) (:FLAG P N) (:REG ISA.M6502:+RA+)) live-flags-out=((:FLAG P C)) dead-flags=((:FLAG P Z) (:FLAG P N))
+  adc-imm reads=((:REG ISA.M6502:+RA+) (:FLAG P C)) writes=((:FLAG P C) (:FLAG P V) (:FLAG P N) (:FLAG P Z) (:REG ISA.M6502:+RA+)) live-flags-out=((:FLAG P C)) dead-flags=((:FLAG P V) (:FLAG P N) (:FLAG P Z))
+  sta-zp reads=((:REG ISA.M6502:+RA+)) writes=NIL live-flags-out=((:FLAG P C)) dead-flags=NIL
+6502 LDA; ADC; STA (exit-live=:all): 6 flag writes, 4 live, 2 dead (33% eliminated)
+  lda-imm reads=NIL writes=((:FLAG P Z) (:FLAG P N) (:REG ISA.M6502:+RA+)) live-flags-out=((:FLAG P C) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U)) dead-flags=((:FLAG P Z) (:FLAG P N))
+  adc-imm reads=((:REG ISA.M6502:+RA+) (:FLAG P C)) writes=((:FLAG P C) (:FLAG P V) (:FLAG P N) (:FLAG P Z) (:REG ISA.M6502:+RA+)) live-flags-out=((:FLAG P C) (:FLAG P Z) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U) (:FLAG P V) (:FLAG P N)) dead-flags=NIL
+  sta-zp reads=((:REG ISA.M6502:+RA+)) writes=NIL live-flags-out=((:FLAG P C) (:FLAG P Z) (:FLAG P I) (:FLAG P D) (:FLAG P B) (:FLAG P U) (:FLAG P V) (:FLAG P N)) dead-flags=NIL
+=== Z80 block ===
+Z80 LD A,imm; ADD A,B; INC A; ADC A,C; JR NZ (exit-live=nil): 17 flag writes, 2 live, 15 dead (88% eliminated)
+  ld-a-imm reads=NIL writes=((:SLOT A)) live-flags-out=NIL dead-flags=NIL
+  add-a-b reads=((:SLOT A) (:SLOT B)) writes=((:SLOT A) (:FLAG F SF) (:FLAG F ZF) (:FLAG F HF) (:FLAG F PVF) (:FLAG F NF) (:FLAG F CF)) live-flags-out=((:FLAG F CF)) dead-flags=((:FLAG F SF) (:FLAG F ZF) (:FLAG F HF) (:FLAG F PVF) (:FLAG F NF))
+  inc-a reads=((:SLOT A)) writes=((:SLOT A) (:FLAG F SF) (:FLAG F ZF) (:FLAG F HF) (:FLAG F PVF) (:FLAG F NF)) live-flags-out=((:FLAG F CF)) dead-flags=((:FLAG F SF) (:FLAG F ZF) (:FLAG F HF) (:FLAG F PVF) (:FLAG F NF))
+  adc-a-c reads=((:SLOT A) (:SLOT C) (:FLAG F CF)) writes=((:SLOT A) (:FLAG F SF) (:FLAG F ZF) (:FLAG F HF) (:FLAG F PVF) (:FLAG F NF) (:FLAG F CF)) live-flags-out=((:FLAG F ZF)) dead-flags=((:FLAG F SF) (:FLAG F HF) (:FLAG F PVF) (:FLAG F NF) (:FLAG F CF))
+  jr-nz reads=((:FLAG F ZF)) writes=NIL live-flags-out=NIL dead-flags=NIL
+=== A64 block ===
+A64 ANDS; ORR; ANDS; B.EQ (exit-live=nil): 8 flag writes, 1 live, 7 dead (87% eliminated)
+  ands-log-shift-64 reads=((:REG ISA.A64::RN) (:REG ISA.A64::RM)) writes=((:REG ISA.A64::RD) (:FLAG NZCV V) (:FLAG NZCV C) (:FLAG NZCV Z) (:FLAG NZCV N)) live-flags-out=NIL dead-flags=((:FLAG NZCV V) (:FLAG NZCV C) (:FLAG NZCV Z) (:FLAG NZCV N))
+  orr-log-shift-64 reads=((:REG ISA.A64::RN) (:REG ISA.A64::RM)) writes=((:REG ISA.A64::RD)) live-flags-out=NIL dead-flags=NIL
+  ands-log-shift-64 reads=((:REG ISA.A64::RN) (:REG ISA.A64::RM)) writes=((:REG ISA.A64::RD) (:FLAG NZCV V) (:FLAG NZCV C) (:FLAG NZCV Z) (:FLAG NZCV N)) live-flags-out=((:FLAG NZCV Z)) dead-flags=((:FLAG NZCV V) (:FLAG NZCV C) (:FLAG NZCV N))
+  b-cond reads=((:FLAG NZCV Z)) writes=NIL live-flags-out=NIL dead-flags=NIL
+=== PPU block ===
+PPU ADD.; ADD.; BC(CR0.EQ) (exit-live=nil): 8 flag writes, 1 live, 7 dead (87% eliminated)
+  add reads=((:REG ISA.PPC::RA) (:REG ISA.PPC::RB) (:FLAG XER SO)) writes=((:FLAG CR CRB 0) (:FLAG CR CRB 1) (:FLAG CR CRB 2) (:FLAG CR CRB 3) (:REG ISA.PPC::RT)) live-flags-out=((:FLAG XER SO)) dead-flags=((:FLAG CR CRB 0) (:FLAG CR CRB 1) (:FLAG CR CRB 2) (:FLAG CR CRB 3))
+  add reads=((:REG ISA.PPC::RA) (:REG ISA.PPC::RB) (:FLAG XER SO)) writes=((:FLAG CR CRB 0) (:FLAG CR CRB 1) (:FLAG CR CRB 2) (:FLAG CR CRB 3) (:REG ISA.PPC::RT)) live-flags-out=((:FLAG CR CRB 2)) dead-flags=((:FLAG CR CRB 0) (:FLAG CR CRB 1) (:FLAG CR CRB 3))
+  bc reads=((:FLAG CR CRB 2)) writes=NIL live-flags-out=NIL dead-flags=NIL
+=== PRUNE-DEAD-WRITES ===
+LDA pruned writes: ((:REG ISA.M6502:+RA+))
+ADC pruned writes: ((:REG ISA.M6502:+RA+) (:FLAG P Z))
+STA pruned writes: ((:STORE))
+[exit 0]

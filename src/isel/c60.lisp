@@ -16,10 +16,12 @@
 ;;;;
 ;;;; For cross-ISA guests (outside *SX-STATE-VIEW*), the host declares a
 ;;;; 60-bit word-addressed memory model (*C60-MEMORY*: 4 guest bytes packed
-;;;; little-endian in bits 31..0 of each 60-bit central-memory word), with
-;;;; SA-XK word-load/store tiles (WORD-MEMORY-TILES) and guarded shift/mask
-;;;; variants whose canonical DEFC60 bodies remain first in the tile list so
-;;;; SAT proofs always check the real 6600 semantics.
+;;;; little-endian in bits 31..0 of each 60-bit central-memory word; callers
+;;;; may pass a pair-specific :memory to C60-HOST), with word-load/store tiles
+;;;; derived directly from DEFC60 SA-* multi-result semantics (DERIVE-WORD-MEMORY-TILES:
+;;;; SAi B0+K, SAi Bj+K, SAi Xj+K, SAi Xj+Bk, SAi Bj+Bk, SAi Bj-Bk, with Ai recorded
+;;;; in :clobbers) and guarded shift/mask variants whose canonical DEFC60 bodies
+;;;; remain first in the tile list so SAT proofs always check the real 6600 semantics.
 ;;;;
 ;;;; Prices: src/isa/cdc60/cost.lisp (the 6600's unit times, minor cycles).
 
@@ -33,91 +35,94 @@
     "CDC 60-bit word-addressed memory model: 4 guest bytes packed little-endian per 60-bit word")
 
   (defvar *c60-tiles* (make-hash-table :test 'eq) "a model's ISA -> its tiles")
-  (defvar *c60-cross-tiles* (make-hash-table :test 'eq) "a model's ISA -> its cross-ISA tiles (with word memory)")
+  (defvar *c60-cross-tiles* (make-hash-table :test 'equal) "(isa . memory) -> its cross-ISA tiles (with word memory)")
 
   (defun c60-tiles (isa)
     "the tiles of model ISA: each instruction with one result (INSN-TILE: an X, A or B register, or a store)"
     (or (gethash isa *c60-tiles*)
         (setf (gethash isa *c60-tiles*) (remove nil (mapcar #'insn-tile (isa-insn-list isa))))))
 
-  (defun c60-cross-tiles (isa)
-    "the cross-ISA tiles of model ISA: canonical DEFC60 register/shift/mask/B-reg tiles (first, so SAT
-     proves against unmodified DEFC60 semantics), word-memory load/store tiles backed by SA-XK, concrete
-     MX(k) mask constants derived from DEFC60 MX, and guarded shift/B-move matching variants"
-    (or (gethash isa *c60-cross-tiles*)
-        (setf (gethash isa *c60-cross-tiles*)
-              (let* ((base (let ((*sx-state-view* t))
-                             (remove-if-not (lambda (tl)
-                                              (and tl
-                                                   (or (eq (getf tl :rkind) :i64)
-                                                       (equal (getf tl :rkind) '(:rf isa.cdc60::breg 18)))))
-                                            (mapcar #'insn-tile (isa-insn-list isa)))))
-                     (mx-tile (find 'isa.cdc60::mx base :key (lambda (x) (getf x :op))))
-                     (sb-tile (find 'isa.cdc60::sb-xk base :key (lambda (x) (getf x :op))))
-                     (m60 (1- (ash 1 60)))
-                     (mx-consts
-                       (when mx-tile
-                         (loop for k from 1 below 60
-                               collect (list :op (list :mx-const 'isa.cdc60::mx k)
-                                             :rkind :i64 :params nil :okinds nil
-                                             :body (wrap 60 (ash (1- (ash 1 k)) (- 60 k)))))))
-                     (sb-zero
-                       (when sb-tile
-                         (let ((real-body (subst 0 'isa.cdc60::q (getf sb-tile :body))))
-                           ;; Canonical real SB-XK(j, 0) body first (for SAT proofs), guarded matcher second
-                           (list (list :op '(:sb-xk0 isa.cdc60::sb-xk)
-                                       :rkind '(:rf isa.cdc60::breg 18)
-                                       :params '(isa.cdc60::j) :okinds '(:i64)
-                                       :body real-body)
-                                 (list :op '(:sb-xk0 isa.cdc60::sb-xk)
-                                       :rkind '(:rf isa.cdc60::breg 18)
-                                       :params '(isa.cdc60::j) :okinds '(:i64)
-                                       :body '(if (or (< isa.cdc60::j 0) (>= isa.cdc60::j #x3FFFF))
-                                                  (undefined 18)
-                                                  (wrap 18 isa.cdc60::j)))))))
-                     ;; Guarded matching variants sharing canonical :op (real DEFC60 body stays first in BASE)
-                     (variants
-                       (list
-                        (list :op 'isa.cdc60::bxor :rkind :i64
-                              :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
-                              :body '(wrap 60 (logior isa.cdc60::j isa.cdc60::k)))
-                        (list :op 'isa.cdc60::bxand :rkind :i64
-                              :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
-                              :body '(wrap 60 (logand isa.cdc60::j isa.cdc60::k)))
-                        (list :op 'isa.cdc60::bxxor :rkind :i64
-                              :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
-                              :body '(wrap 60 (logxor isa.cdc60::j isa.cdc60::k)))
-                        (list :op 'isa.cdc60::bxnot :rkind :i64
-                              :params '(isa.cdc60::k) :okinds '(:i64)
-                              :body `(wrap 60 (logxor isa.cdc60::k ,m60)))
-                        (list :op 'isa.cdc60::bxandn :rkind :i64
-                              :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
-                              :body `(wrap 60 (logand isa.cdc60::j (logxor isa.cdc60::k ,m60))))
-                        (list :op 'isa.cdc60::lx :rkind :i64
-                              :params '(isa.cdc60::i isa.cdc60::jk) :okinds '(:i64 (:field 6))
-                              :body '(if (or (< isa.cdc60::jk 0) (>= isa.cdc60::jk 60))
-                                         (undefined 60)
-                                         (rotl 60 isa.cdc60::i isa.cdc60::jk)))
-                        (list :op 'isa.cdc60::ax :rkind :i64
-                              :params '(isa.cdc60::i isa.cdc60::jk) :okinds '(:i64 (:field 6))
-                              :body '(if (or (< isa.cdc60::jk 0) (>= isa.cdc60::jk 60))
-                                         (undefined 60)
-                                         (wrap 60 (ash (sext 60 isa.cdc60::i) (- isa.cdc60::jk)))))
-                        (list :op 'isa.cdc60::lxb :rkind :i64
-                              :params '(isa.cdc60::k isa.cdc60::j) :okinds '(:i64 (:rf isa.cdc60::breg 18))
-                              :body '(if (or (< isa.cdc60::j 0) (>= isa.cdc60::j 60))
-                                         (undefined 60)
-                                         (rotl 60 isa.cdc60::k isa.cdc60::j)))
-                        (list :op 'isa.cdc60::axb :rkind :i64
-                              :params '(isa.cdc60::k isa.cdc60::j) :okinds '(:i64 (:rf isa.cdc60::breg 18))
-                              :body '(if (or (< isa.cdc60::j 0) (>= isa.cdc60::j 60))
-                                         (undefined 60)
-                                         (wrap 60 (ash (sext 60 isa.cdc60::k) (- isa.cdc60::j))))))))
-                (append base
-                        (word-memory-tiles *c60-memory* 'isa.cdc60::sa-xk 'isa.cdc60::sa-xk)
-                        mx-consts
-                        sb-zero
-                        variants)))))
+  (defun c60-cross-tiles (isa &optional (memory *c60-memory*))
+    "the cross-ISA tiles of model ISA for word-memory model MEMORY: canonical DEFC60
+     register/shift/mask/B-reg tiles (first, so SAT proves against unmodified DEFC60
+     semantics), word-memory load/store tiles derived directly from DEFC60 SA-*
+     multi-result semantics (DERIVE-WORD-MEMORY-TILES), concrete MX(k) mask constants
+     derived from DEFC60 MX, and guarded shift/B-move matching variants"
+    (let ((ckey (cons isa memory)))
+      (or (gethash ckey *c60-cross-tiles*)
+          (setf (gethash ckey *c60-cross-tiles*)
+                (let* ((base (let ((*sx-state-view* t))
+                               (remove-if-not (lambda (tl)
+                                                (and tl
+                                                     (or (eq (getf tl :rkind) :i64)
+                                                         (equal (getf tl :rkind) '(:rf isa.cdc60::breg 18)))))
+                                              (mapcar #'insn-tile (isa-insn-list isa)))))
+                       (mx-tile (find 'isa.cdc60::mx base :key (lambda (x) (getf x :op))))
+                       (sb-tile (find 'isa.cdc60::sb-xk base :key (lambda (x) (getf x :op))))
+                       (m60 (1- (ash 1 60)))
+                       (mx-consts
+                         (when mx-tile
+                           (loop for k from 1 below 60
+                                 collect (list :op (list :mx-const 'isa.cdc60::mx k)
+                                               :rkind :i64 :params nil :okinds nil
+                                               :body (wrap 60 (ash (1- (ash 1 k)) (- 60 k)))))))
+                       (sb-zero
+                         (when sb-tile
+                           (let ((real-body (subst 0 'isa.cdc60::q (getf sb-tile :body))))
+                             ;; Canonical real SB-XK(j, 0) body first (for SAT proofs), guarded matcher second
+                             (list (list :op '(:sb-xk0 isa.cdc60::sb-xk)
+                                         :rkind '(:rf isa.cdc60::breg 18)
+                                         :params '(isa.cdc60::j) :okinds '(:i64)
+                                         :body real-body)
+                                   (list :op '(:sb-xk0 isa.cdc60::sb-xk)
+                                         :rkind '(:rf isa.cdc60::breg 18)
+                                         :params '(isa.cdc60::j) :okinds '(:i64)
+                                         :body '(if (or (< isa.cdc60::j 0) (>= isa.cdc60::j #x3FFFF))
+                                                    (undefined 18)
+                                                    (wrap 18 isa.cdc60::j)))))))
+                       ;; Guarded matching variants sharing canonical :op (real DEFC60 body stays first in BASE)
+                       (variants
+                         (list
+                          (list :op 'isa.cdc60::bxor :rkind :i64
+                                :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
+                                :body '(wrap 60 (logior isa.cdc60::j isa.cdc60::k)))
+                          (list :op 'isa.cdc60::bxand :rkind :i64
+                                :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
+                                :body '(wrap 60 (logand isa.cdc60::j isa.cdc60::k)))
+                          (list :op 'isa.cdc60::bxxor :rkind :i64
+                                :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
+                                :body '(wrap 60 (logxor isa.cdc60::j isa.cdc60::k)))
+                          (list :op 'isa.cdc60::bxnot :rkind :i64
+                                :params '(isa.cdc60::k) :okinds '(:i64)
+                                :body `(wrap 60 (logxor isa.cdc60::k ,m60)))
+                          (list :op 'isa.cdc60::bxandn :rkind :i64
+                                :params '(isa.cdc60::j isa.cdc60::k) :okinds '(:i64 :i64)
+                                :body `(wrap 60 (logand isa.cdc60::j (logxor isa.cdc60::k ,m60))))
+                          (list :op 'isa.cdc60::lx :rkind :i64
+                                :params '(isa.cdc60::i isa.cdc60::jk) :okinds '(:i64 (:field 6))
+                                :body '(if (or (< isa.cdc60::jk 0) (>= isa.cdc60::jk 60))
+                                           (undefined 60)
+                                           (rotl 60 isa.cdc60::i isa.cdc60::jk)))
+                          (list :op 'isa.cdc60::ax :rkind :i64
+                                :params '(isa.cdc60::i isa.cdc60::jk) :okinds '(:i64 (:field 6))
+                                :body '(if (or (< isa.cdc60::jk 0) (>= isa.cdc60::jk 60))
+                                           (undefined 60)
+                                           (wrap 60 (ash (sext 60 isa.cdc60::i) (- isa.cdc60::jk)))))
+                          (list :op 'isa.cdc60::lxb :rkind :i64
+                                :params '(isa.cdc60::k isa.cdc60::j) :okinds '(:i64 (:rf isa.cdc60::breg 18))
+                                :body '(if (or (< isa.cdc60::j 0) (>= isa.cdc60::j 60))
+                                           (undefined 60)
+                                           (rotl 60 isa.cdc60::k isa.cdc60::j)))
+                          (list :op 'isa.cdc60::axb :rkind :i64
+                                :params '(isa.cdc60::k isa.cdc60::j) :okinds '(:i64 (:rf isa.cdc60::breg 18))
+                                :body '(if (or (< isa.cdc60::j 0) (>= isa.cdc60::j 60))
+                                           (undefined 60)
+                                           (wrap 60 (ash (sext 60 isa.cdc60::k) (- isa.cdc60::j))))))))
+                  (append base
+                          (derive-word-memory-tiles isa memory :allow-files '(isa.cdc60::breg))
+                          mx-consts
+                          sb-zero
+                          variants))))))
 
   (defun c60-tile-cost (isa)
     (let ((m (intern (symbol-name isa) :keyword)))
@@ -126,12 +131,12 @@
         (let ((base (if (consp op) (second op) op)))
           (max 1 (or (isa.cdc60:cdc60-insn-cost-units m base) 1))))))
 
-  (defun c60-host (isa)
-    "the host table of CDC 60-bit model ISA"
+  (defun c60-host (isa &key (memory *c60-memory*))
+    "the host table of CDC 60-bit model ISA (with optional cross-ISA word-memory model MEMORY)"
     (if *sx-state-view*
         (insn-host isa :tiles (lambda () (c60-tiles isa)) :cost (c60-tile-cost isa))
         (insn-host isa
-                   :tiles (lambda () (c60-cross-tiles isa))
+                   :tiles (lambda () (c60-cross-tiles isa memory))
                    :cost (c60-tile-cost isa)
-                   :memory *c60-memory*
+                   :memory memory
                    :alternatives (word-host-alternatives 60)))))

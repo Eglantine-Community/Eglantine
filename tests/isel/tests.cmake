@@ -329,6 +329,15 @@ xspe_eval_test(isel_r3000ax86 ${XSPE_CORE} ${isel_r3k} ${XSPE_X86}
 xspe_cdc60_files(isel_c60_6600 "cdc6600" ON)
 xspe_eval_test(isel_r3kc60 ${XSPE_CORE} ${isel_r3k} ${isel_c60_6600} ${XSPE_ISEL_CORE} ${XSPE_ISEL_C60}
     ${CMAKE_CURRENT_LIST_DIR}/r3khost.lisp ${CMAKE_CURRENT_LIST_DIR}/r3kc60.lisp)
+# universal block-level flag and register liveness analysis (src/isel/liveness.lisp): 6502, Z80, A64 and PPU
+xspe_ppc_files(isel_live_ppc cell OFF)
+xspe_eval_test(isel_liveness ${XSPE_CORE} ${isel_m65_l}
+    ${PROJECT_SOURCE_DIR}/src/isa/z80/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/z80/state.lisp
+    ${XSPE_A64_EL0} ${isel_live_ppc} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/liveness.lisp)
+# multi-result host tile derivation (host.lisp / c60.lisp) and static guest pc support (guest.lisp / pair.lisp):
+# CDC 6600 SA-* derived word loads/stores, PPU multi-write tiles, static pc, and 6502 -> CDC 6600 coverage
+xspe_eval_test(isel_multiresult ${XSPE_CORE} ${isel_m65_l} ${isel_c60_6600} ${isel_live_ppc}
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_C60} ${CMAKE_CURRENT_LIST_DIR}/multiresult.lisp)
 xspe_eval_test(isel_r3krv64 ${XSPE_CORE} ${isel_r3k} ${XSPE_RV64} ${XSPE_ISEL_CORE} ${XSPE_ISEL_RV64}
     ${CMAKE_CURRENT_LIST_DIR}/r3khost.lisp ${CMAKE_CURRENT_LIST_DIR}/r3krv64.lisp)
 # generic wide-value split (src/isel/split.lisp): limb geometry, SAT proofs for 64->2x32, 128->4x32 and 32->2x16,

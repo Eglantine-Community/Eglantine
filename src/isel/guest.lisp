@@ -37,6 +37,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(guest-register-fields guest-register-specials guest-flag-field-p guest-mode-field-p guest-assumptions
             guest-variant-assumptions guest-combined-assumptions guest-writes guest-guards field-position
+            guest-pc-width guest-static-pc guest-static-field-widths
             merge-field-writes
             guest-uwidth-leaf file-value-width *guest-value-widths* guest-scratch-registers static-uwidth-leaf static-unchanged lane-write lane-map
             join-views join-view-fold join-view-unfold join-view-write
@@ -246,17 +247,49 @@
                              when (and bits acc (not (member acc taken)))
                                collect (list* acc (guest-slot-sym name) bits))))))))
 
-  (defun guest-writes (insn assume &key traps)
+  (defun guest-pc-width (isa)
+    "width in bits of ISA's guest PC from DEFCONTROL (:addr-width), or nil when undeclared"
+    (let ((ctrl (find-control isa nil)))
+      (and ctrl (getf ctrl :pc) (integerp (getf ctrl :addr-width)) (getf ctrl :addr-width))))
+
+  (defun guest-static-pc (isa expr)
+    "rewrite every occurrence of ISA's DEFCONTROL :pc place (e.g. (m6502-pc cpu)) in EXPR
+     to the translation-time static field symbol PC"
+    (let* ((ctrl (find-control isa nil))
+           (pc-place (and ctrl (getf ctrl :pc))))
+      (if (null pc-place)
+          expr
+          (labels ((walk (x)
+                     (cond ((equal x pc-place) 'pc)
+                           ((atom x) x)
+                           ((eq (car x) 'quote) x)
+                           (t (cons (walk (car x)) (mapcar #'walk (cdr x)))))))
+            (walk expr)))))
+
+  (defun guest-static-field-widths (insn &key (include-pc t))
+    "((field . width) ...) for INSN's fields, prepending (pc . addr-width) when INCLUDE-PC
+     is true and INSN's ISA declares DEFCONTROL :pc and :addr-width"
+    (let ((fields (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn)))
+          (pw (and include-pc (guest-pc-width (insn-isa insn)))))
+      (if (and pw (not (assoc 'pc fields)))
+          (cons (cons 'pc pw) fields)
+          fields)))
+
+  (defun guest-writes (insn assume &key traps static-pc)
     "what INSN writes (symexec of its canonical body) under the field values
      ASSUME, latest first; with TRAPS, SYMEXEC-TRAPS's: the writes when no
      trap condition holds, and those conditions. Under *SX-STATE-VIEW* a scalar field of the state
-     (STATE-FIELDS) is a slot and DEFCONTROL's places are PC and the slot NPC"
+     (STATE-FIELDS) is a slot and DEFCONTROL's places are PC and the slot NPC; with STATIC-PC,
+     DEFCONTROL's :pc place reads as the translation-time static symbol PC even outside *SX-STATE-VIEW*"
     (let* ((*assume* assume)
            (view *sx-state-view*)
            (*sx-state-fields* (and view (mapcar (lambda (f) (cons (first f) (second f))) (state-fields (insn-isa insn)))))
-           (ctrl (and view (find-control (insn-isa insn) nil)))
-           (*sx-control* (and ctrl (consp (getf ctrl :pc)) (consp (getf ctrl :npc))
-                              (cons (getf ctrl :pc) (getf ctrl :npc)))))
+           (ctrl (and (or view static-pc) (find-control (insn-isa insn) nil)))
+           (*sx-control* (cond ((and view ctrl (consp (getf ctrl :pc)) (consp (getf ctrl :npc)))
+                                (cons (getf ctrl :pc) (getf ctrl :npc)))
+                               ((and static-pc ctrl (consp (getf ctrl :pc)))
+                                (cons (getf ctrl :pc) nil))
+                               (t nil))))
       (if traps (symexec-traps (insn-canon insn)) (symexec (insn-canon insn)))))
 
   (defun alpha-equal (a b &optional (pairs (list nil)))
@@ -468,18 +501,21 @@
   (defun guest-uwidth-leaf (insn)
     "a function giving the width of a leaf of INSN's expressions: a GPR its
      file's storage (with *GUEST-VALUE-WIDTHS*, its width: FILE-VALUE-WIDTH),
-     a field of INSN its own; nil for others"
+     a field of INSN its own, PC its DEFCONTROL :addr-width; nil for others"
     (let* ((gpr (find :gpr (core::find-regs (insn-isa insn)) :key #'core::rf-role))
            (w (and gpr (if *guest-value-widths*
                            (file-value-width (insn-isa insn) gpr)
                            (or (core::rf-storage gpr) (core::rf-width gpr)))))
            (fpr (find :fpr (core::find-regs (insn-isa insn)) :key #'core::rf-role))
-           (fw (and fpr (or (core::rf-storage fpr) (core::rf-width fpr)))))
+           (fw (and fpr (or (core::rf-storage fpr) (core::rf-width fpr))))
+           (pw (guest-pc-width (insn-isa insn))))
       (lambda (x)
         (cond ((and (consp x) (eq (car x) :reg)) (and (integerp w) w))
               ((and fpr (consp x) (eq (car x) :rf) (eq (second x) (core::rf-name fpr)))
                (and (integerp fw) fw))
-              ((symbolp x) (third (find x (insn-fields insn) :key #'first)))
+              ((symbolp x)
+               (or (third (find x (insn-fields insn) :key #'first))
+                   (and (eq x 'pc) pw)))
               (t nil)))))
 
   ;; a place a pair's front has no target for may still be written only

@@ -24,7 +24,10 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(host-gpr-width host-gpr-storage fpr-file-name fpr-place-p operand-file operand-files file-place-p file-kind insn-results insn-projection-tiles insn-projections tree-has reads-other-state-p width-normal width-tidy insn-result insn-tile insn-tiles
+  (export '(host-gpr-width host-gpr-storage fpr-file-name fpr-place-p operand-file operand-files file-place-p file-kind
+            insn-results insn-projection-tiles insn-projections insn-field-regimes insn-multi-result-writes
+            insn-multi-result-tiles derive-word-memory-tiles
+            tree-has reads-other-state-p width-normal width-tidy insn-result insn-tile insn-tiles
             insn-leaf-p insn-tile-cost insn-operand-value insn-host le-mem le-store
             word-mem word-store word-mem-bytes word-memory-tiles word-host-alternatives narrow-masks cc-candidates))
 
@@ -443,40 +446,388 @@
                    (result-key-p key e))
           (values key e traps)))))
 
+  (defun insn-field-regimes (insn)
+    "representative assumption alists for INSN partitioned by integer threshold comparisons
+     (= /= < <= > >=) on its register fields in INSN-CANON (including COND clause tests).
+     Always includes the base GUEST-ASSUMPTIONS first; adds one representative per distinct
+     interval of any register field whose value selects different behaviours (e.g. CDC 6600
+     SAi where i=0 is no-op, i=1..5 loads Xi, i=6..7 stores Xi)"
+    (let* ((base (guest-assumptions insn))
+           (rfields (guest-register-fields insn))
+           (splits (mapcar (lambda (f) (cons f (list 0))) rfields)))
+      (labels ((add-splits (f op k)
+                 (let ((entry (assoc f splits)))
+                   (when entry
+                     (case op
+                       ((= /=) (pushnew k (cdr entry)) (pushnew (1+ k) (cdr entry)))
+                       ((<= >) (pushnew (1+ k) (cdr entry)))
+                       ((< >=) (pushnew k (cdr entry)))))))
+               (walk (x aliases)
+                 (when (and (consp x) (not (eq (car x) 'quote)))
+                   (cond
+                     ((and (member (car x) '(let let*)) (listp (second x)))
+                      (let ((next aliases))
+                        (dolist (b (second x))
+                          (when (consp b)
+                            (let ((init (second b)) (env (if (eq (car x) 'let*) next aliases)))
+                              (walk init env)
+                              (let ((f (resolve-field-alias init env rfields)))
+                                (push (cons (first b) f) next)))))
+                        (dolist (form (cddr x)) (walk form next))))
+                     ((eq (car x) 'cond)
+                      (dolist (clause (cdr x))
+                        (when (consp clause)
+                          (dolist (form clause) (walk form aliases)))))
+                     (t
+                      (when (and (member (car x) '(= /= < <= > >=)) (= (length x) 3))
+                        (let ((op (car x))
+                              (f1 (resolve-field-alias (second x) aliases rfields))
+                              (f2 (resolve-field-alias (third x) aliases rfields)))
+                          (cond ((and f1 (integerp (third x))) (add-splits f1 op (third x)))
+                                ((and f2 (integerp (second x)))
+                                 (add-splits f2 (case op (< '>) (<= '>=) (> '<) (>= '<=) (t op)) (second x))))))
+                      (when (null (cdr (last x)))
+                        (dolist (sub (cdr x)) (walk sub aliases))))))))
+        (dolist (form (insn-canon insn)) (walk form nil)))
+      (let ((out (list base)))
+        (dolist (sp splits (nreverse out))
+          (let* ((f (car sp))
+                 (fspec (find f (insn-fields insn) :key #'first))
+                 (w (and fspec (third fspec)))
+                 (lim (and (integerp w) (ash 1 w)))
+                 (pts (and lim
+                           (sort (remove-duplicates
+                                  (remove-if-not (lambda (k) (and (<= 0 k) (< k lim))) (cdr sp)))
+                                 #'<))))
+            (when (> (length pts) 1)
+              (dolist (k pts)
+                (let ((asm (cons (cons f k) (remove f base :key #'car))))
+                  (unless (member asm out :test #'equal)
+                    (push asm out))))))))))
+
+  (defun insn-multi-result-writes (insn &key assume)
+    "-> (values ((key . expr) ...) traps) of INSN's latest non-scratch writes under
+     ASSUME (default GUEST-ASSUMPTIONS), each KEY normalized via RESULT-KEY"
+    (let* ((isa (insn-isa insn))
+           (scratch (guest-scratch-registers isa))
+           (asm (or assume (guest-assumptions insn))))
+      (multiple-value-bind (w0 traps) (guest-writes insn asm :traps t)
+        (let* ((w (remove-if (lambda (x)
+                               (let ((k (car x)))
+                                 (and (consp k) (eq (car k) :place) (consp (second k))
+                                      (member (car (second k)) '(:rf :flag))
+                                      (member (second (second k)) scratch :test #'core::same-name-p))))
+                             (latest-writes w0)))
+               (out (mapcar (lambda (x) (cons (result-key x isa) (cdr x))) w)))
+          (values out traps)))))
+
+  (defun discardable-side-effect-p (key)
+    "true when write KEY is a discardable secondary register/flag/slot clobber
+     (never a memory store :effect or :unsupported)"
+    (and (consp key)
+         (not (eq (car key) :effect))
+         (or (member (car key) '(:reg :rf :flag :slot))
+             (and (eq (car key) :place) (consp (second key))
+                  (member (car (second key)) '(:rf :flag :slot))))))
+
+  (defun build-insn-tile (insn key e traps &key op clobbers)
+    "construct a standard tile plist for INSN's write KEY => E (normalized via WIDTH-NORMAL)
+     with optional custom OP name and discarded secondary write list CLOBBERS"
+    (let* ((store (eq (car key) :effect))
+           (isa (insn-isa insn))
+           (files (operand-files isa))
+           (body (width-normal e insn key))
+           (tr (mapcar (lambda (x) (width-normal `(b2i ,x) insn)) traps))
+           (regs (loop for f in (insn-fields insn)
+                       when (or (tree-has (list :reg (first f)) body) (tree-has (list :reg (first f)) tr))
+                         collect (first f)))
+           (fregs (loop for f in (insn-fields insn)
+                        for file = (and (not (member (first f) regs))
+                                        (find-if (lambda (fl) (or (tree-has (list :rf fl (first f)) body)
+                                                                  (tree-has (list :rf fl (first f)) tr)))
+                                                 files))
+                        when file collect (cons (first f) file)))
+           (imms (loop for f in (insn-fields insn)
+                       when (and (not (member (first f) regs)) (not (assoc (first f) fregs))
+                                 (or (tree-has (first f) body) (tree-has (first f) tr)))
+                         collect f))
+           (vars (append (mapcar (lambda (r) (cons (list :reg r) r)) regs)
+                         (mapcar (lambda (r) (cons (list :rf (cdr r) (car r)) (car r))) fregs)))
+           (tl (list :op (or op (insn-name insn))
+                     :rkind (cond (store :effect) ((eq (car key) :rf) (file-kind (second key) isa)) (t :i64))
+                     :params (append regs (mapcar #'car fregs) (mapcar #'first imms))
+                     :okinds (append (mapcar (lambda (r) (declare (ignore r)) :i64) regs)
+                                     (mapcar (lambda (r) (file-kind (cdr r) isa)) fregs)
+                                     (mapcar (lambda (f) (list :field (third f))) imms))
+                     :body (sublis vars body :test #'equal)
+                     :traps (sublis vars tr :test #'equal))))
+      (if clobbers (append tl (list :clobbers clobbers)) tl)))
+
+  (defun insn-multi-result-tiles (insn &key assume (primary-p #'result-key-p)
+                                            (discardable-p #'discardable-side-effect-p)
+                                            op-fn)
+    "derive single-result tiles from a multi-write DEFINSN instruction INSN (such as
+     CDC 6600 SAi writing Ai+Xi or PPU add./addc. writing GPR+CR0/XER) whose secondary
+     writes are discardable side-effects (DISCARDABLE-P). Records the discarded secondary
+     writes under :clobbers. Returns a list of tiles (nil if INSN has < 2 writes or has
+     non-discardable secondary effects such as a second memory store)"
+    (let ((isa (insn-isa insn)))
+      (multiple-value-bind (ws traps) (insn-multi-result-writes insn :assume assume)
+        (when (and (>= (length ws) 2)
+                   (not (member :unknown traps))
+                   (notany (lambda (tr) (reads-other-state-p tr isa)) traps))
+          (loop for w in ws
+                for key = (car w)
+                for e = (cdr w)
+                for others = (remove w ws :test #'eq)
+                when (and (consp key) (not (eq e :unknown))
+                          (not (reads-other-state-p e isa))
+                          (funcall primary-p key e)
+                          (every (lambda (ow) (funcall discardable-p (car ow))) others))
+                  collect (build-insn-tile insn key e traps
+                                           :op (and op-fn (funcall op-fn insn key))
+                                           :clobbers (mapcar #'car others)))))))
+
+  (defun strip-redundant-wrap (n expr)
+    "unwrap nested (wrap N ...) wrappers around EXPR"
+    (loop while (and (consp expr) (eq (car expr) 'wrap) (= (length expr) 3) (eql (second expr) n))
+          do (setq expr (third expr)))
+    expr)
+
+  (defun oc-ones-p (n x)
+    "true when X is the N-bit all-ones mask (ones N) or (2^N - 1)"
+    (or (eql x (1- (ash 1 n)))
+        (and (consp x) (eq (car x) 'ones) (= (length x) 2) (eql (second x) n))))
+
+  (defun oc-complement-arg (n x)
+    "if X is (logxor Y (ones N)) or (logxor (ones N) Y), return Y; else nil"
+    (when (and (consp x) (eq (car x) 'logxor) (= (length x) 3))
+      (cond ((oc-ones-p n (third x)) (second x))
+            ((oc-ones-p n (second x)) (third x))
+            (t nil))))
+
+  (defun oc-arith-parts (expr)
+    "recognize an N-bit one's-complement subtractive add or subtract expression:
+       (wrap N (- a (logxor b (ones N)) (b2i (< a (logxor b (ones N)))))) -> (values :add N a b)
+       (wrap N (- a b (b2i (< a b))))                                     -> (values :sub N a b)
+     Returns nil when EXPR is neither"
+    (when (and (consp expr) (eq (car expr) 'wrap) (= (length expr) 3) (integerp (second expr)))
+      (let* ((n (second expr))
+             (inner (strip-redundant-wrap n (third expr))))
+        (when (and (consp inner) (eq (car inner) '-) (= (length inner) 4))
+          (let ((a (second inner))
+                (b (third inner))
+                (brw (fourth inner)))
+            (when (and (consp brw) (eq (car brw) 'b2i) (= (length brw) 2)
+                       (consp (second brw)) (eq (car (second brw)) '<) (= (length (second brw)) 3)
+                       (equal (strip-redundant-wrap n (second (second brw)))
+                              (strip-redundant-wrap n a))
+                       (equal (strip-redundant-wrap n (third (second brw)))
+                              (strip-redundant-wrap n b)))
+              (let ((c (oc-complement-arg n b)))
+                (if c
+                    (values :add n a c)
+                    (values :sub n a b)))))))))
+
+  (defun collect-addr-operands (insn addr-expr allow-files)
+    "extract the operands of ADDR-EXPR for INSN: returns (values ok params okinds vars zero-regs)
+     where OK is nil if ADDR-EXPR reads any state outside GPRs, ALLOW-FILES, and INSN's fields;
+     ZERO-REGS is the list of (param . zero-val) for file operands whose DEFREGS declares :zero"
+    (let* ((isa (insn-isa insn))
+           (regs nil) (fregs nil) (imms nil) (zero-regs nil) (ok t))
+      (labels ((walk (x)
+                 (cond ((atom x)
+                        (when (and (symbolp x) (find x (insn-fields insn) :key #'first))
+                          (pushnew x imms)))
+                       ((eq (car x) 'quote) nil)
+                       ((eq (car x) :reg)
+                        (if (and (symbolp (second x)) (find (second x) (insn-fields insn) :key #'first))
+                            (pushnew (second x) regs)
+                            (setq ok nil)))
+                       ((eq (car x) :rf)
+                        (if (and (cddr x) (symbolp (second x)) (symbolp (third x))
+                                 (member (second x) allow-files :test #'core::same-name-p)
+                                 (find (third x) (insn-fields insn) :key #'first))
+                            (unless (assoc (third x) fregs)
+                              (push (cons (third x) (second x)) fregs))
+                            (setq ok nil)))
+                       ((member (car x) '(:flag :slot)) (setq ok nil))
+                       (t (dolist (sub (cdr x)) (walk sub))))))
+        (walk addr-expr)
+        (when ok
+          (setq regs (nreverse regs)
+                fregs (nreverse fregs)
+                imms (remove-if (lambda (f) (or (member f regs) (assoc f fregs))) (nreverse imms)))
+          (dolist (fr fregs)
+            (let ((rf (core::regs-file isa (cdr fr) nil)))
+              (when (and rf (or (core::rf-zero rf) (core::rf-zero-reads rf)))
+                (push (cons (car fr) (or (core::rf-zero rf) (core::rf-zero-reads rf))) zero-regs))))
+          (let* ((vars (append (mapcar (lambda (r) (cons (list :reg r) r)) regs)
+                               (mapcar (lambda (r) (cons (list :rf (cdr r) (car r)) (car r))) fregs)))
+                 (params (append regs (mapcar #'car fregs) imms))
+                 (okinds (append (mapcar (lambda (r) (declare (ignore r)) :i64) regs)
+                                 (mapcar (lambda (r) (file-kind (cdr r) isa)) fregs)
+                                 (mapcar (lambda (f) (list :field (third (find f (insn-fields insn) :key #'first))))
+                                         imms))))
+            (values t params okinds vars (nreverse zero-regs)))))))
+
+  (defun derive-word-memory-tiles (isa memory &key allow-files)
+    "derive cross-ISA word-load and word-store tiles directly from ISA's multi-result
+     DEFINSN load/store semantics (e.g. CDC 6600 SAi instructions writing address register
+     Ai as a discardable side-effect while loading or storing Xi), for word-memory plist
+     MEMORY. Automatically derives:
+       - multi-operand address forms (canonical one's-complement body first for SAT
+         proofs, plus guarded two's-complement matching variant);
+       - zero-register specializations from DEFREGS :zero (e.g. SAi B0+K);
+       - zero-immediate specializations (e.g. SAi Xj+0, SAi Bj+0).
+     Every derived tile records its discarded address-register write in :clobbers."
+    (destructuring-bind (&key ((:order horder) :le) (read 'word-mem) (write 'word-store)
+                              word-bits word-bytes address-width &allow-other-keys)
+        memory
+      (let* ((k (or word-bytes (word-mem-bytes word-bits)))
+             (val-sym (intern "VAL" :isel))
+             (out nil)
+             (seen (make-hash-table :test 'equal))
+             (*sx-state-view* t))
+        (flet ((wrap-mem (store-p addr)
+                 (if store-p
+                     `(,write ,word-bits ,k ,horder ,addr ,val-sym)
+                     `(,read ,word-bits ,k ,horder ,addr)))
+               (make-tile (op store-p params okinds body clobbers)
+                 (list :op op
+                       :rkind (if store-p :effect :i64)
+                       :params (if store-p (append params (list val-sym)) params)
+                       :okinds (if store-p (append okinds (list :i64)) okinds)
+                       :body body
+                       :clobbers clobbers)))
+          (dolist (insn (isa-insn-list isa) (nreverse out))
+            (let ((name (insn-name insn)))
+              (dolist (asm (insn-field-regimes insn))
+                (multiple-value-bind (ws traps) (insn-multi-result-writes insn :assume asm)
+                  (declare (ignore traps))
+                  (when (>= (length ws) 2)
+                    (let* ((load-w (find-if (lambda (w)
+                                              (and (consp (car w)) (eq (caar w) :reg)
+                                                   (mentions-p (cdr w) '(mem-read))))
+                                            ws))
+                           (store-w (find-if (lambda (w)
+                                               (and (consp (car w)) (eq (caar w) :effect)
+                                                    (eq (second (car w)) 'mem-write)
+                                                    (consp (cdr w))))
+                                             ws))
+                           (primary (or load-w store-w))
+                           (store-p (and store-w (not load-w)))
+                           (others (and primary (remove primary ws :test #'eq))))
+                      (when (and primary others
+                                 (every (lambda (ow) (discardable-side-effect-p (car ow))) others))
+                        ;; find the secondary address-register write whose expression drives the access
+                        (let* ((addr-w (find-if (lambda (ow)
+                                                  (and (consp (car ow)) (eq (caar ow) :rf)
+                                                       (tree-has (cdr ow) (cdr primary))))
+                                                others))
+                               (mode-key (list name store-p)))
+                          (when (and addr-w (not (gethash mode-key seen)))
+                            (setf (gethash mode-key seen) t)
+                            (let* ((raw-addr (width-normal (cdr addr-w) insn (car addr-w)))
+                                   (clobbers (mapcar #'car others)))
+                              (multiple-value-bind (ok params okinds vars zero-regs)
+                                  (collect-addr-operands insn raw-addr allow-files)
+                                (when ok
+                                  (let ((caddr (sublis vars raw-addr :test #'equal)))
+                                    (multiple-value-bind (arith-kind n a b) (oc-arith-parts caddr)
+                                      (let* ((a-unw (if (and n (consp a) (eq (car a) 'wrap) (eql (second a) n))
+                                                        (third a) a))
+                                             (b-unw (if (and n (consp b) (eq (car b) 'wrap) (eql (second b) n))
+                                                        (third b) b))
+                                             (lim (and n (1- (ash 1 n)))))
+                                        ;; 1. Base multi-operand tile (canonical DEFC60 body first, guarded variant second)
+                                        (let ((op (list (if store-p :word-store-addr :word-load-addr) name)))
+                                          (push (make-tile op store-p params okinds
+                                                           (wrap-mem store-p caddr) clobbers)
+                                                out)
+                                          (when (eq arith-kind :add)
+                                            (push (make-tile op store-p params okinds
+                                                             `(if (or (< ,a-unw 0) (< ,b-unw 0)
+                                                                      (>= (+ ,a-unw ,b-unw) ,lim))
+                                                                  (undefined ,word-bits)
+                                                                  ,(wrap-mem store-p `(+ ,a-unw ,b-unw)))
+                                                             clobbers)
+                                                  out)
+                                            (unless (equal a-unw b-unw)
+                                              (push (make-tile op store-p params okinds
+                                                               `(if (or (< ,a-unw 0) (< ,b-unw 0)
+                                                                        (>= (+ ,a-unw ,b-unw) ,lim))
+                                                                    (undefined ,word-bits)
+                                                                    ,(wrap-mem store-p `(+ ,b-unw ,a-unw)))
+                                                               clobbers)
+                                                    out)))
+                                          (when (eq arith-kind :sub)
+                                            (push (make-tile op store-p params okinds
+                                                             `(if (or (< ,a-unw 0) (< ,b-unw 0)
+                                                                      (< ,a-unw ,b-unw) (>= ,a-unw ,lim))
+                                                                  (undefined ,word-bits)
+                                                                  ,(wrap-mem store-p `(- ,a-unw ,b-unw)))
+                                                             clobbers)
+                                                  out)))
+                                        ;; 2. Zero-register specialization from DEFREGS :zero (e.g. SAi B0+K)
+                                        (let ((seen-zk nil))
+                                          (dolist (zr zero-regs)
+                                            (let* ((zparam (car zr))
+                                                   (pos (position zparam params))
+                                                   (p2 (remove zparam params))
+                                                   (k2 (loop for okind in okinds for idx from 0
+                                                             unless (= idx pos) collect okind))
+                                                   (zaddr (subst 0 zparam caddr))
+                                                   (op (list (if store-p :word-store-zero :word-load-zero) name)))
+                                              (when (and (= (length p2) 1) (eq arith-kind :add)
+                                                         (not (member (first k2) seen-zk :test #'equal)))
+                                                (push (first k2) seen-zk)
+                                                (let ((other (first p2)))
+                                                  (push (make-tile op store-p p2 k2
+                                                                   (wrap-mem store-p zaddr) clobbers)
+                                                        out)
+                                                  (push (make-tile op store-p p2 k2
+                                                                   `(if (or (< ,other 0) (>= ,other ,lim))
+                                                                        (undefined ,word-bits)
+                                                                        ,(wrap-mem store-p other))
+                                                                   clobbers)
+                                                        out))))))
+                                        ;; 3. Zero-immediate specialization (q = 0: e.g. SAi Xj+0, SAi Bj+0)
+                                        (when (and (= (length params) 2)
+                                                   (consp (second okinds)) (eq (car (second okinds)) :field)
+                                                   (eq arith-kind :add))
+                                          (let* ((rparam (first params))
+                                                 (rkind (first okinds))
+                                                 (fparam (second params))
+                                                 (zaddr (subst 0 fparam caddr))
+                                                 (is-gpr (eq rkind :i64))
+                                                 (op (list (cond ((and is-gpr store-p) :word-store)
+                                                                 (is-gpr :word-load)
+                                                                 (store-p :word-store-reg)
+                                                                 (t :word-load-reg))
+                                                           name)))
+                                            (if (and is-gpr address-width n (> address-width n))
+                                                ;; abstract wider guest address model (e.g. 32-bit R3000A on 60-bit word memory)
+                                                (push (make-tile op store-p (list rparam) (list rkind)
+                                                                 (wrap-mem store-p rparam) clobbers)
+                                                      out)
+                                                (progn
+                                                  (push (make-tile op store-p (list rparam) (list rkind)
+                                                                   (wrap-mem store-p zaddr) clobbers)
+                                                        out)
+                                                  (push (make-tile op store-p (list rparam) (list rkind)
+                                                                   `(if (or (< ,rparam 0) (>= ,rparam ,lim))
+                                                                        (undefined ,word-bits)
+                                                                        ,(wrap-mem store-p rparam))
+                                                                   clobbers)
+                                                        out))))))))))))))))))))))))
+
   (defun insn-tile (insn &optional (result #'insn-result))
     "the tile of INSN (a DEFINSN instruction of a host), or nil; RESULT
      gives its one write (INSN-RESULT, or a host layer's own)"
     (multiple-value-bind (key e traps) (funcall result insn)
       (when key
-        (let* ((store (eq (car key) :effect))
-               (isa (insn-isa insn))
-               (files (operand-files isa))
-               (body (width-normal e insn key))
-               (tr (mapcar (lambda (x) (width-normal `(b2i ,x) insn)) traps))
-               (regs (loop for f in (insn-fields insn)
-                           when (or (tree-has (list :reg (first f)) body) (tree-has (list :reg (first f)) tr))
-                             collect (first f)))
-               ;; the registers of the other operand files it reads, (field . file), each field once
-               (fregs (loop for f in (insn-fields insn)
-                            for file = (and (not (member (first f) regs))
-                                            (find-if (lambda (fl) (or (tree-has (list :rf fl (first f)) body)
-                                                                      (tree-has (list :rf fl (first f)) tr)))
-                                                     files))
-                            when file collect (cons (first f) file)))
-               (imms (loop for f in (insn-fields insn)
-                           when (and (not (member (first f) regs)) (not (assoc (first f) fregs))
-                                     (or (tree-has (first f) body) (tree-has (first f) tr)))
-                             collect f))
-               (vars (append (mapcar (lambda (r) (cons (list :reg r) r)) regs)
-                             (mapcar (lambda (r) (cons (list :rf (cdr r) (car r)) (car r))) fregs))))
-          (list :op (insn-name insn)
-                :rkind (cond (store :effect) ((eq (car key) :rf) (file-kind (second key) isa)) (t :i64))
-                :params (append regs (mapcar #'car fregs) (mapcar #'first imms))
-                :okinds (append (mapcar (lambda (r) (declare (ignore r)) :i64) regs)
-                                (mapcar (lambda (r) (file-kind (cdr r) isa)) fregs)
-                                (mapcar (lambda (f) (list :field (third f))) imms))
-                :body (sublis vars body :test #'equal)
-                :traps (sublis vars tr :test #'equal))))))
+        (build-insn-tile insn key e traps))))
 
   (defun insn-results (insn)
     "-> ((key . value) ...) of INSN's writes when it has two or more and each is a result (RESULT-KEY-P: a
@@ -551,10 +902,23 @@
         (setf (gethash isa *insn-projections*)
               (loop for i in (isa-insn-list isa) append (insn-projection-tiles i)))))
 
+  (defun static-field-expr-p (expr fields)
+    "true when EXPR is a pure core arithmetic/bitwise expression built solely from
+     integer constants and field symbols in FIELDS (including PC when present)"
+    (cond ((integerp expr) t)
+          ((symbolp expr) (and (assoc expr fields) t))
+          ((consp expr)
+           (and (member (car expr)
+                        '(+ - * ash wrap sext logand logior logxor lognot
+                          bit-at bit-field ldb dpb byte min max mod floor truncate rem))
+                (every (lambda (sub) (static-field-expr-p sub fields)) (cdr expr))))
+          (t nil)))
+
   (defun insn-leaf-p (expr kind fields)
     "is EXPR a free operand of KIND: a register for :i64; for (:field w) a
-     guest field of at most w bits (FIELDS: ((name . width) ...)) or a
-     constant in [0, 2^w)"
+     guest field of at most w bits (FIELDS: ((name . width) ...)), a constant
+     in [0, 2^w), or (when *FIELD-WIDTHS* is bound) a pure static field
+     expression whose CONST-RANGE fits [0, 2^w)"
     (cond ((eq kind :i64) (and (consp expr) (eq (car expr) :reg)))
           ;; the :fpr file's register numbered by a field (header)
           ((eq kind :fpr) (and (consp expr) (eq (car expr) :rf) (consp (cddr expr)) (symbolp (third expr))))
@@ -564,7 +928,10 @@
                 (symbolp (third expr))))
           ((and (consp kind) (eq (car kind) :field))
            (or (and (integerp expr) (<= 0 expr) (< expr (ash 1 (second kind))))
-               (and (symbolp expr) (let ((w (cdr (assoc expr fields)))) (and w (<= w (second kind)))))))
+               (and (symbolp expr) (let ((w (cdr (assoc expr fields)))) (and w (<= w (second kind)))))
+               (and *field-widths* (static-field-expr-p expr *field-widths*)
+                    (multiple-value-bind (lo hi) (const-range expr)
+                      (and lo (>= lo 0) hi (< hi (ash 1 (second kind))))))))
           (t nil)))
 
   (defun insn-operand-value (kind x)
