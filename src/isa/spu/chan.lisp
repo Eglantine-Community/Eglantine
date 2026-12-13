@@ -237,7 +237,7 @@
                      mfc-lsa mfc-eah mfc-eal mfc-size mfc-tag mfc-tag-mask
                      mfc-tag-update mfc-tag-req mfc-tag-busy mfc-stall-stat
                      mfc-atomic-stat mfc-atomic-count mfc-error mfc-qcmd mfc-qtag
-                     mfc-qsize mfc-qlsa mfc-qea mfc-qcount llr-ea llr-valid
+                     mfc-qsize mfc-qlsa mfc-qea mfc-qcount llr-ea llr-valid llr-monitor
                      llr-data out-mbox-count out-intr-mbox-count pc
                      code-pages written-pages wanted-pages)
               :write (event-mask event-stat dec dec-tb dec-frozen srr0
@@ -246,7 +246,7 @@
                       mfc-atomic-stat mfc-atomic-count mfc-error mfc-fail-lsa
                       mfc-fail-ea mfc-fail-size mfc-fail-why
                       mfc-qcmd mfc-qtag mfc-qsize mfc-qlsa mfc-qea mfc-qcount
-                      llr-ea llr-valid llr-data out-mbox out-mbox-count
+                      llr-ea llr-valid llr-monitor llr-data out-mbox out-mbox-count
                       out-intr-mbox out-intr-mbox-count written-pages))
    :blocking (:stall t :halt t :yield nil :slots (npc wait-ch status mfc-error)
               :exit-mask (status (logior +spu-waiting+ +spu-halted+)))

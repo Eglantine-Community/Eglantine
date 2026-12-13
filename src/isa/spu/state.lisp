@@ -92,6 +92,7 @@
   (llr-valid 0 :type (unsigned-byte 1))
   (llr-data (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)
    :type (simple-array (unsigned-byte 8) (128)))
+  (llr-monitor 0 :type (unsigned-byte 32)) ; reserved line plus one, zero after a conflicting store
   ;; the local store's write filter (defmem spu below): the recompiler's code
   ;; pages of the instance this SPU runs, which its run loop copies here from
   ;; its table (rec/lcode.lisp) so that a store reads them from the state it

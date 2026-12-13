@@ -780,6 +780,23 @@
          (host-line-unlock ,a)
          ,r))))
 
+;; A successful reservation store calls this hook inside the stripe.
+;; The machine can record the loss before another load takes the line.
+;; It must not take the scheduler lock here. LINE-STORED wakes sleepers
+;; only after the stripe is free.
+(declaim (notinline line-committed))
+(defun line-committed (ea)
+  (declare (type (unsigned-byte 64) ea) (ignorable ea))
+  nil)
+
+(defmacro line-cas (ea form)
+  (let ((a (gensym "EA")) (ok (gensym "OK")))
+    `(let ((,a ,ea))
+       (line-locked ,a
+         (let ((,ok ,form))
+           (when (= ,ok 1) (line-committed ,a))
+           ,ok)))))
+
 ;; (line-stored ea): a reservation store has changed the 128-byte line that
 ;; holds EA, and its stripe is let go. The stores that take a stripe call it
 ;; in a build whose guest threads are host threads; a system where something

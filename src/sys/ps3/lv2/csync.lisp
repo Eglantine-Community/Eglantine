@@ -40,7 +40,7 @@
 (defun csync-cas (ea old new)
   "the word at EA is OLD: it becomes NEW -> T; else nothing is written"
   (declare (type (unsigned-byte 32) ea old new))
-  (let ((ok (= (line-locked ea (mem-cas 32 ea old new)) 1)))
+  (let ((ok (= (core::line-cas ea (mem-cas 32 ea old new)) 1)))
     (when ok (line-stored ea))
     ok))
 

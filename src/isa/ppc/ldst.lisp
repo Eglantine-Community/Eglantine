@@ -183,7 +183,7 @@
         `(let* ((,a ,ea)
                 (,ok (and (= (ppu-reserve-valid cpu) 1)
                           (= (ash ,a ,shift) (ash (ppu-reserve-addr cpu) ,shift))
-                          (= (line-locked ,a (cas-mem ,n ,a (wrap ,n (ppu-reserve-data cpu)) ,value)) 1))))
+                          (= (core::line-cas ,a (cas-mem ,n ,a (wrap ,n (ppu-reserve-data cpu)) ,value)) 1))))
            (setf (ppu-reserve-valid cpu) 0)
            (when ,ok (line-stored ,a))
            (set-cr-field 0 (logior (ash (b2i ,ok) 1) (xer-so))))

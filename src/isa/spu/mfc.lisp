@@ -182,6 +182,16 @@
 (defmacro line-put (line)
   (if (build-has :spu-cas) `(line-stored ,line) nil))
 
+;; The machine can track a reservation across stores of equal data.
+;; The load and conditional store call these hooks under the line lock.
+(declaim (notinline mfc-reserve mfc-reserved-p))
+(defun mfc-reserve (cpu line)
+  (declare (type spu cpu) (type (unsigned-byte 32) line) (ignorable cpu line))
+  nil)
+(defun mfc-reserved-p (cpu)
+  (declare (type spu cpu) (ignorable cpu))
+  t)
+
 (defun mfc-execute (cpu cmd tag size lsa ea q)
   "perform one MFC command, queue entry Q"
   (declare (type spu cpu) (type (unsigned-byte 8) cmd) (type (unsigned-byte 5) tag q)
@@ -195,22 +205,27 @@
            (dotimes (i 128)
              (let ((b (mem-read 8 (+ line i))))
                (setf (aref (spu-llr-data cpu) i) b
-                     (ls-byte (+ to i)) b))))
+                     (ls-byte (+ to i)) b)))
+           (mfc-reserve cpu line))
          (spu-mem-wrote cpu to 128)
          (setf (spu-llr-ea cpu) line (spu-llr-valid cpu) 1
                (spu-mfc-atomic-stat cpu) +mfc-getllar-success+ (spu-mfc-atomic-count cpu) 1)))
       ((= cmd +mfc-putllc+)
        (let ((line (logand ea (lognot 127))))
          (in-line-lock line
-           (if (and (= (spu-llr-valid cpu) 1) (= (spu-llr-ea cpu) line) (mfc-line-same cpu line))
+           (if (and (= (spu-llr-valid cpu) 1) (= (spu-llr-ea cpu) line) (mfc-reserved-p cpu)
+                    (mfc-line-same cpu line))
                (progn (mfc-put-own cpu (logand lsa #x3FF80) line)
+                      (core::line-committed line)
                       (setf (spu-mfc-atomic-stat cpu) +mfc-putllc-success+))
                (setf (spu-mfc-atomic-stat cpu) +mfc-putllc-failure+)))
          (when (= (spu-mfc-atomic-stat cpu) +mfc-putllc-success+) (line-put line))
          (setf (spu-llr-valid cpu) 0 (spu-mfc-atomic-count cpu) 1)))
       ((or (= cmd +mfc-putlluc+) (= cmd +mfc-putqlluc+))
        (let ((line (logand ea (lognot 127))))
-         (in-line-lock line (mfc-transfer cpu nil (logand lsa #x3FF80) line 128))
+         (in-line-lock line
+           (mfc-transfer cpu nil (logand lsa #x3FF80) line 128)
+           (core::line-committed line))
          (line-put line)
          (when (= (spu-llr-ea cpu) line) (setf (spu-llr-valid cpu) 0))
          (when (= cmd +mfc-putlluc+)

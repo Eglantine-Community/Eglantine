@@ -17,7 +17,8 @@
 ;;;; halts (an invalid instruction, a halt instruction, an MFC error) is
 ;;;; said with its pc and status, and its owner is told.
 ;;;;
-;;;; A reservation store to a watched line ends the reservation [CBEPH].
+;;;; A reservation store ends a reservation from GETLLAR [CBEPH],
+;;;; even before the SPU sleeps and even if the bytes stay the same.
 ;;;; The pool also compares the line between runs for ordinary stores.
 ;;;; SPU_RdEventStat reports the loss as SPU_EVENT_LR.
 ;;;;
@@ -140,7 +141,7 @@
   (if (build-has :spu-cas)
       (let ((a (gensym "EA")))
         ;; The body can decline to write, for example when a queue is full.
-        `(let ((,a ,ea)) (prog1 (line-locked ,a ,@body) (spu-line-notify ,a 0))))
+        `(let ((,a ,ea)) (prog1 (line-locked ,a ,@body) (line-stored ,a))))
       `(progn ,@body)))
 
 (defun spu-wake (slot)
@@ -211,6 +212,39 @@
   (declare (type (unsigned-byte 32) slot r) (type (unsigned-byte 128) v))
   (setf (aref (isa.spu:spu-gpr (spu-cpu slot)) r) v))
 
+;; [CBEPH] GETLLAR starts the reservation, before RdEventStat can
+;; sleep. Only the owner changes the SPU's event and validity fields.
+;; The monitor is shared. The CAS lock protects its publication, test
+;; and invalidation across different stripes. Never take a stripe or
+;; the scheduler lock with this lock held.
+(defhost host-cas-lock () nil nil)
+(defhost host-cas-unlock () nil nil)
+
+(defun isa.spu::mfc-reserve (cpu line)
+  (declare (type isa.spu:spu cpu) (type (unsigned-byte 32) line))
+  (host-cas-lock)
+  (setf (isa.spu::spu-llr-monitor cpu) (+ line 1))
+  (host-cas-unlock)
+  nil)
+
+(defun isa.spu::mfc-reserved-p (cpu)
+  (declare (type isa.spu:spu cpu))
+  (host-cas-lock)
+  (let ((tag (isa.spu::spu-llr-monitor cpu)))
+    (host-cas-unlock)
+    (/= tag 0)))
+
+(defun core::line-committed (ea)
+  (declare (type (unsigned-byte 64) ea))
+  (let ((tag (+ (logand ea (lognot 127)) 1)))
+    (declare (type (unsigned-byte 64) tag))
+    (host-cas-lock)
+    (dotimes (slot spu-max)
+      (when (= (isa.spu::spu-llr-monitor (spu-cpu slot)) tag)
+        (setf (isa.spu::spu-llr-monitor (spu-cpu slot)) 0)))
+    (host-cas-unlock))
+  nil)
+
 (defun spu-lose-reservation (cpu)
   (declare (type isa.spu:spu cpu))
   (setf (isa.spu:spu-llr-valid cpu) 0
@@ -218,14 +252,14 @@
   nil)
 
 (defun spu-line-lost (cpu)
-  "the reserved line changed in memory: the reservation is lost (SPU_EVENT_LR)"
+  "A store cleared the monitor or the bytes changed (SPU_EVENT_LR)."
   (declare (type isa.spu:spu cpu))
   (when (= (isa.spu:spu-llr-valid cpu) 1)
     (let ((ea (isa.spu:spu-llr-ea cpu)) (same 1))
       (declare (type (unsigned-byte 1) same))
       (dotimes (i 128)
         (when (/= (aref (isa.spu:spu-llr-data cpu) i) (mem-read 8 (+ ea i))) (setq same 0)))
-      (when (= same 0) (spu-lose-reservation cpu)))))
+      (when (or (= same 0) (not (isa.spu::mfc-reserved-p cpu))) (spu-lose-reservation cpu)))))
 
 ;;; ---- the wait for a lost reservation, on host threads ---------------------------------------
 ;;;; An SPU that reads SPU_RdEventStat with nothing pending sleeps until an
@@ -238,8 +272,8 @@
 ;;;; stdcx., another SPU's putllc and putlluc, the HLE's spu-shared-line and
 ;;;; cellSync), looks for a watcher of its line once the stripe is let go and
 ;;;; wakes it (line-stored, core's hook). The watch is set, and the line
-;;;; compared, in the line's stripe: a store either came before, and the
-;;;; compare sees it, or takes the stripe after, and finds the watch. A plain
+;;;; checked under the stripe. An earlier store has cleared the monitor.
+;;;; A later store finds the watch after it releases the stripe. A plain
 ;;;; store takes no stripe and wakes nobody; the look of spu-recheck-usec
 ;;;; stays for it.
 
@@ -273,40 +307,34 @@
                  (t nil)))
           (t (spu-line-unwatch slot) nil))))
 
-(defun spu-line-woken (slot line stored)
+(defun spu-line-woken (slot line)
   "Check the watch again with the machine lock held. SLOT could have
    started another wait while the store waited for the lock."
-  (declare (type (unsigned-byte 32) slot) (type (unsigned-byte 64) line) (type (unsigned-byte 1) stored))
+  (declare (type (unsigned-byte 32) slot) (type (unsigned-byte 64) line))
   (when (= (aref *spu-line-watch* slot) line)
     (let ((cpu (spu-cpu slot)))
-      ;; A confirmed store loses the reservation even if it put back
-      ;; the same bytes. A possible HLE write needs the comparison.
-      (if (= stored 1) (spu-lose-reservation cpu) (spu-line-lost cpu))
+      ;; An old notification may reach a new reservation of this line.
+      (spu-line-lost cpu)
       (when (= (isa.spu:spu-llr-valid cpu) 0)
         (spu-line-unwatch slot)
         (setq *spu-line-wakes* (wrap 64 (+ *spu-line-wakes* 1)))
         (sched-unit-wake slot))))
   nil)
 
-(defun spu-line-notify (ea stored)
-  "A reservation store (STORED = 1) or HLE operation touched EA."
-  (declare (type (unsigned-byte 64) ea) (type (unsigned-byte 1) stored))
+(defun line-stored (ea)
+  "A reservation store or possible HLE write touched EA."
+  (declare (type (unsigned-byte 64) ea))
   (unless (= *spu-line-watching* 0)
     (let ((line (logand ea (lognot 127))))
       (declare (type (unsigned-byte 64) line))
       (dotimes (slot spu-max)
         (when (= (aref *spu-line-watch* slot) line)
           (if (= (host-sched-held) 1)
-              (spu-line-woken slot line stored)
+              (spu-line-woken slot line)
               (progn (host-sched-lock)
-                     (spu-line-woken slot line stored)
+                     (spu-line-woken slot line)
                      (host-sched-unlock)))))))
   nil)
-
-(defun line-stored (ea)
-  "A successful reservation store to the line of EA [CBEPH]."
-  (declare (type (unsigned-byte 64) ea))
-  (spu-line-notify ea 1))
 
 (defun spu-report-halt (slot)
   (declare (type (unsigned-byte 32) slot))
