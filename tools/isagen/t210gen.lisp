@@ -1,8 +1,8 @@
-;;;; t210gen.lisp - a Tegra X1 block's register resets and writable bits as src/dev/tegra/gen/<block>.lisp (was tools/t210gen)
+;;;; t210gen.lisp - a Tegra X1 block's register resets and writable bits as src/dev/soc/tegra/gen/<block>.lisp (was tools/t210gen)
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Settings: trm ([T210TRM], docs/refs.md, as `pdftotext -layout` gives it), block (the table to write: xusb).
-;;;; It writes a Lisp table that a device of src/dev/tegra loads: the registers of the TRM's sections the block
+;;;; It writes a Lisp table that a device of src/dev/soc/tegra loads: the registers of the TRM's sections the block
 ;;;; names, each as four words
 ;;;;
 ;;;;     block offset reset writable
@@ -223,7 +223,7 @@
     (dolist (s spec)
       (emit ";;;;   ~D  ~A at ~8,'0Xh ([T210TRM] ~A)~%" (second s) (third s) (fourth s) (first s)))
     (emit-line)
-    (emit-line "(in-package :dev.tegra)")
+    (emit-line "(in-package :dev.soc.tegra)")
     (emit-line)
     (let ((n (* 4 (length rows))) (var (format nil "*~A-regs*" which)))
       (emit "(defconstant +~A-rows+ ~D)~%" which (length rows))

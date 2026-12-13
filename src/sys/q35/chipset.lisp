@@ -1,7 +1,7 @@
 ;;;; chipset.lisp - the Q35 chipset's own PCI functions: the MCH (00:00.0), ICH9's LPC bridge (00:1F.0) and SMBus (00:1F.3).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Each is a function of the attach interface (attach.lisp) with src/dev/pci's
+;;;; Each is a function of the attach interface (attach.lisp) with src/dev/bus/pci's
 ;;;; type 0 header; the registers past the header that the firmware writes
 ;;;; are kept in its words (pci-cfg-set marks them writable) and acted on
 ;;;; after a write. IDs and values are QEMU 11.1.2's ([QEMU-Q35] runs: info

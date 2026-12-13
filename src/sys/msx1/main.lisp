@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.msx1.main
-  (:use :cl :core :lib :isa.z80 :dev.tms9918 :dev.ay8910 :dev.i8255 :sys.msx1 :run))
+  (:use :cl :core :lib :isa.z80 :dev.video.tms9918 :dev.audio.ay8910 :dev.io.i8255 :sys.msx1 :run))
 
 (in-package :sys.msx1.main)
 
@@ -15,7 +15,7 @@
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)")
   (:path "--bios" *opt-bios* "FILE" "optional 32 KiB MSX1 BIOS ROM"))
 
-(define-state :packages (:dev.tms9918 :dev.ay8910 :dev.i8255 :sys.msx1))
+(define-state :packages (:dev.video.tms9918 :dev.audio.ay8910 :dev.io.i8255 :sys.msx1))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

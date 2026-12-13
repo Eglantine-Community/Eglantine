@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.coleco.main
-  (:use :cl :core :lib :isa.z80 :dev.tms9918 :dev.sn76489 :sys.coleco :run))
+  (:use :cl :core :lib :isa.z80 :dev.video.tms9918 :dev.audio.sn76489 :sys.coleco :run))
 
 (in-package :sys.coleco.main)
 
@@ -15,7 +15,7 @@
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)")
   (:path "--bios" *opt-bios* "FILE" "optional 8 KiB ColecoVision BIOS ROM"))
 
-(define-state :packages (:dev.tms9918 :dev.sn76489 :sys.coleco))
+(define-state :packages (:dev.video.tms9918 :dev.audio.sn76489 :sys.coleco))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

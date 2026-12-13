@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.taitof2
-  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.ay8910 :dev.ym2610)
+  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.audio.ay8910 :dev.audio.ym2610)
   (:export
     #:*cpu* #:*z80* #:*now* #:*insns* #:*z80-insns* #:*frames* #:*vline*
     #:*frame-limit* #:*insn-limit* #:*tf2-stop* #:*hash-every* #:*audio-on*

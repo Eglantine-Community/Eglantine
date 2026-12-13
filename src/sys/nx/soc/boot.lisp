@@ -78,7 +78,7 @@
 (defun nx-load-keys (path len)
   "the TSEC key and TSEC root key from the keys file named by the LEN bytes at flat PATH (lines name = hex,
    as Lockpick_RCM writes them, read by lib's keyfile.lisp: tsec_key, and the newest of tsec_root_key_02, _01,
-   _00) -> 1 when both are there; the TSEC then answers STARTCPU (HLE, an open issue: dev/tegra/tsec.lisp). A
+   _00) -> 1 when both are there; the TSEC then answers STARTCPU (HLE, an open issue: dev/soc/tegra/tsec.lisp). A
    secure_boot_key line gives key slot 14 (SOC-SBK), zeros without one"
   (declare (type u32 path len))
   (let ((text (keyfile-stage path len #x100000)))

@@ -3,7 +3,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :test-nx-adsp
-  (:use :cl :core :lib :dev :dev.gic :isa.a32 :sys.nx.soc :sys.nx.adsp))
+  (:use :cl :core :lib :dev :dev.irq.gic :isa.a32 :sys.nx.soc :sys.nx.adsp))
 (in-package :test-nx-adsp)
 
 (defun isa.a32:arm-bus-read8 (a) (declare (type u32 a)) (adsp-read-any a 1))

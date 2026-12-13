@@ -13,7 +13,7 @@
 ;;;; is a hash of every sample the two voices gave, with what the ports
 ;;;; show (ENVX, ENDX, the repeat addresses, the current volumes, STATX).
 ;;;; tests/golden/ps1_spuvoice.out holds the output; it was made before the
-;;;; voices moved to src/dev/spu and did not change with the move.
+;;;; voices moved to src/dev/audio/spu and did not change with the move.
 
 (in-package :sys.ps1)
 

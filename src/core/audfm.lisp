@@ -4,7 +4,7 @@
 ;;;; Part of the abstract audio state (audio.lisp, docs/audio.md, "FM
 ;;;; voices"): the operator synthesis of Yamaha's OPL family, the YM3812
 ;;;; (OPL2) and the YMF262 (OPL3), as one description that a chip's
-;;;; register file writes (src/dev/opl) and a host lowers: the reference on
+;;;; register file writes (src/dev/audio/opl) and a host lowers: the reference on
 ;;;; the CPU, or a real OPL driven with the same writes (the DOS resolute).
 ;;;;
 ;;;; The state: 36 operators (an OPL2 uses the first 18) and 18 channels,
@@ -54,7 +54,7 @@
 ;;;;
 ;;;; One sample is 288 cycles of the chip's clock: 49716 Hz from the PC's
 ;;;; 14.31818 MHz. The timers (80 and 320 microseconds: 4 and 16 samples)
-;;;; are the chip's registers, src/dev/opl.
+;;;; are the chip's registers, src/dev/audio/opl.
 
 (in-package :core)
 
@@ -597,7 +597,7 @@
   nil)
 
 ;;; ---- the registers of the OPL family --------------------------------------------------------------------
-;;; The register file is the chip's (src/dev/opl decodes the ports); its fields are written here, so a host that
+;;; The register file is the chip's (src/dev/audio/opl decodes the ports); its fields are written here, so a host that
 ;;; drives a real OPL takes the same register writes.
 
 ;; register 20h-35h's operator by the low 5 bits (-1: no operator there)

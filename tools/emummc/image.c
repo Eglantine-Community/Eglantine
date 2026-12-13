@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* image.c - the image's extents written as an Android sparse image ([SIMG]: a 28-byte header, magic ED26FF3Ah,
    version 1.0, 4 KiB blocks; chunks with a 12-byte header, RAW CAC1h and DONT_CARE CAC3h): what no extent and no
-   non-zero block of the base image covers is DONT_CARE, which src/dev/sdcard reads as zeros. */
+   non-zero block of the base image covers is DONT_CARE, which src/dev/storage/sdcard reads as zeros. */
 #include "image.h"
 
 #include <stdlib.h>

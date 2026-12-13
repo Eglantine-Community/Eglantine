@@ -1,7 +1,7 @@
 ;;;; fwcfg.lisp - the Q35 machine's fw_cfg: its ports and the items it gives the firmware.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The device is src/dev/fwcfg's, at QEMU's x86 ports ([QEMU-FWCFG]: the
+;;;; The device is src/dev/misc/fwcfg's, at QEMU's x86 ports ([QEMU-FWCFG]: the
 ;;;; selector 510h, the data 511h, the DMA address 514h-51Bh). The items,
 ;;;; made at boot in the staging area, are those of [QEMU-FWCFG] and of a
 ;;;; QEMU 11.1.2 q35 run ([QEMU-Q35] runs *unverified* for the keys past

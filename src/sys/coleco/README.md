@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # src/sys/coleco: ColecoVision
 
-Zilog Z80 (`src/isa/z80`) at 3.579545 MHz, Texas Instruments TMS9918A VDP (`src/dev/tms9918`,
-ports `A0h`–`BFh`, VBlank wired to Z80 NMI), Texas Instruments SN76489 PSG (`src/dev/sn76489`,
+Zilog Z80 (`src/isa/z80`) at 3.579545 MHz, Texas Instruments TMS9918A VDP (`src/dev/video/tms9918`,
+ports `A0h`–`BFh`, VBlank wired to Z80 NMI), Texas Instruments SN76489 PSG (`src/dev/audio/sn76489`,
 ports `E0h`–`FFh`), 1 KiB Work RAM mirrored across `6000h`–`7FFFh`, dual-mode joystick/keypad
 controllers (`80h`/`C0h` mode select, `E0h`–`FFh` read), optional 8 KiB BIOS ROM, and 32 KiB
 cartridge loader (`55h AAh` / `AAh 55h` header).
@@ -11,7 +11,7 @@ cartridge loader (`55h AAh` / `AAh 55h` header).
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `z80`, shared `dev/tms9918`, `dev/sn76489`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `z80`, shared `dev/video/tms9918`, `dev/audio/sn76489`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.coleco` package and exports |
 | `sched.lisp` | NTSC 3.579545 MHz timing (228 T-states/line, 262 lines/frame) and guest memory layout |

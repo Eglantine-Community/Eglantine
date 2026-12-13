@@ -1,7 +1,7 @@
-;;;; reverb.lisp - the SPU's reverb as dev/spu's network against the formula as this file spelled it before.
+;;;; reverb.lisp - the SPU's reverb as dev/audio/spu's network against the formula as this file spelled it before.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; SPU-REVERB (src/sys/ps1/spu.lisp) runs dev/spu's SPU-REVERB-NET on the
+;;;; SPU-REVERB (src/sys/ps1/spu.lisp) runs dev/audio/spu's SPU-REVERB-NET on the
 ;;;; audio state's stages. OLD-SPU-REVERB below is the formula as spu.lisp wrote
 ;;;; it out before (its macros renamed), from [PSXSPX] "SPU Reverb Formula". Both
 ;;;; run from the same SPU RAM and registers, random but for ESA, on random

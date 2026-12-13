@@ -3,7 +3,7 @@
 ## Index
 
 * [Paths](#paths)
-  * [The PS/2 keyboard (Q35's i8042, src/dev/ps2/feed.lisp)](#the-ps2-keyboard-q35s-i8042-srcdevps2feedlisp)
+  * [The PS/2 keyboard (Q35's i8042, src/dev/input/ps2/feed.lisp)](#the-ps2-keyboard-q35s-i8042-srcdevinputps2feedlisp)
   * [The NES controller from a PC keyboard (src/sys/nes/pad.lisp)](#the-nes-controller-from-a-pc-keyboard-srcsysnespadlisp)
   * [The pad (sdl3 + GameCube, PS1, Switch)](#the-pad-sdl3--gamecube-ps1-switch)
   * [Injection and scripts](#injection-and-scripts)
@@ -40,7 +40,7 @@ host device --(back end: sdl3, dos, ...)--> what it delivers --(the solved path)
 |---|---|---|
 | Host | `*HID-SOURCES*` (src/lib/hidpath.lisp) | For each input host and device: the form (`:stream`, `:events`, `:sample`), the encoding (`:pc-set1`, `:usage`, `:abstract`), the host function that reads it, and its host-side work per event (`:ops`). These rows are data for the input hostisas (src/hostisa/input/<host>.lisp, docs/hostisa.md), which schedule the pump. |
 | Encodings | src/lib/hidpc.lisp | A PC keyboard's set 1 (`*HID-SET1*`, its inverse `HID-SET1-INVERSE`, the replies, `HID-SET1-STEP`'s prefix decode). The host and the guest read one table. |
-| Guest | the device's description | What it consumes and its candidate paths: dev.ps2's `*KBC-PATHS*` (feed.lisp), the NES's `*NES-PAD-PATHS*` (pad.lisp), and a pad's `DEFHID-PAD`. |
+| Guest | the device's description | What it consumes and its candidate paths: dev.input.ps2's `*KBC-PATHS*` (feed.lisp), the NES's `*NES-PAD-PATHS*` (pad.lisp), and a pad's `DEFHID-PAD`. |
 | Build | `<build>/gen/build.lisp` | `:platform`, `:input-host` and `:hid-paths` (cmake/switch.cmake; `XSPE_HID_PATHS` forces a path, for example `keyboard=event`). |
 
 **The solver** (`HID-PATH-CHOOSE`, at the macroexpansion of the device's feed form: `KBC-HOST-KEYS`,
@@ -78,7 +78,7 @@ a constant table as a mux tree):
   state-function reference only while each guest bit has at most one key: `HID-PAD-KBD-REFUSAL` checks
   this and also refuses active-low bits and controls served by an axis.
 
-### The PS/2 keyboard (Q35's i8042, src/dev/ps2/feed.lisp)
+### The PS/2 keyboard (Q35's i8042, src/dev/input/ps2/feed.lisp)
 
 The keyboard consumes a byte stream whose encoding is its run-time mode. Its reference consumer is
 `KBC-HID`. For each `(E0h seen, byte)`, the direct table (`*KBC-DIRECT*`, 512 bytes) records one of
@@ -381,7 +381,7 @@ document read yet, and QEMU is not always right) into a 256-byte ring. At the gu
 poll `hidb_pump` takes them (`X_KBREAD`, which empties the 8042 first, so
 it also works polled and takes the bytes a real-mode call left there).
 The bytes are set 1, as the BIOS leaves the 8042 translating: each code's
-usage comes from `hidset1.h`, the inverse of src/dev/ps2's `*HID-SET1*`
+usage comes from `hidset1.h`, the inverse of src/dev/input/ps2's `*HID-SET1*`
 ([KEYCODEMAPDB]), so the guest's keyboard and the host's use one table;
 it is made by tools/isagen/set1.lisp and committed, and `lib_hidset1`
 requires it to be what the generator makes. E0h selects the second

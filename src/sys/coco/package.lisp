@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.coco
-  (:use :cl :core :lib :isa.m6809 :dev.m6821)
+  (:use :cl :core :lib :isa.m6809 :dev.io.m6821)
   (:export
     #:*cpu* #:*pia0* #:*pia1*
     #:*cycles* #:*insns* #:*frames* #:*scanline*

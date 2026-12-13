@@ -6,7 +6,7 @@
  * The chip is found as programs found it ([ADLIBPG]; [86BOX] snd_opl3_nuked.c answers so): the
  * timers' flags reset (04h 60h, then 80h), timer 1 started from FFh (02h FFh, 04h 21h); after 80 us or more the
  * status reads C0h (its flag set) where it read 00h. Its bits 2:1 then tell the chips apart: 0 on a YMF262
- * (OPL3), set on a YM3812 (OPL2) (src/dev/opl, [86BOX]). A machine's YMF262 needs a YMF262; a YM3812 plays on
+ * (OPL3), set on a YM3812 (OPL2) (src/dev/audio/opl, [86BOX]). A machine's YMF262 needs a YMF262; a YM3812 plays on
  * either (an OPL3 in its OPL2 mode; its waveform select, 01h bit 5, *unverified* there).
  *
  * The writes: the register's address at 388h (38Ah for the second bank), then its value at 389h (38Bh). A
@@ -20,7 +20,7 @@
  * the output starts; with no output at all (dosaud.c: no card) each write is made at once. A full queue (4096
  * writes) makes its oldest at once.
  *
- * In a pcm build (XSPE_AUDIO_CHIP 0) it plays a machine's OPL (src/dev/opl OPL-USE-HOST); in an opl2 or opl3
+ * In a pcm build (XSPE_AUDIO_CHIP 0) it plays a machine's OPL (src/dev/audio/opl OPL-USE-HOST); in an opl2 or opl3
  * build also the synth's writes (src/lib/synth.lisp), on the chip the build is for: an opl3 build refuses an
  * OPL2 (HOST-SYNTH-OPEN 0, and the run says so).
  */

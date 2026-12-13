@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.pacman
-  (:use :cl :core :lib :isa.z80 :dev.namcowsg)
+  (:use :cl :core :lib :isa.z80 :dev.audio.namcowsg)
   (:export
     #:+prom+ #:+prom-max+ #:+vram+ #:+cram+ #:+ram+ #:+tilerom+ #:+sprrom+
     #:+screen-w+ #:+screen-h+

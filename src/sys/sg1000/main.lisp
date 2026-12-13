@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.sg1000.main
-  (:use :cl :core :lib :isa.z80 :dev.tms9918 :dev.sn76489 :dev.i8255 :sys.sg1000 :run))
+  (:use :cl :core :lib :isa.z80 :dev.video.tms9918 :dev.audio.sn76489 :dev.io.i8255 :sys.sg1000 :run))
 
 (in-package :sys.sg1000.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: an SG-1000 cartridge ROM (.sg / .rom, up to 48 KiB)"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.tms9918 :dev.sn76489 :dev.i8255 :sys.sg1000))
+(define-state :packages (:dev.video.tms9918 :dev.audio.sn76489 :dev.io.i8255 :sys.sg1000))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

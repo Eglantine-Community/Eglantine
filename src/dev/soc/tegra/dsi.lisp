@@ -1,0 +1,113 @@
+;;;; dsi.lisp - Tegra's DSI host: packets out to the panel, its replies after a bus turnaround; the panel's identity.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; [HEKATE] bdk/display/di.c and di.h (the T210 TRM "DSI" and MIPI DSI,
+;;;; neither read here: *unverified* beyond that use). Registers by word:
+;;;;
+;;;;   09h RD_DATA: the RX FIFO's next word
+;;;;   0Ah WR_DATA: a word into the TX FIFO
+;;;;   0Fh HOST_CONTROL: IMM_BTA (3) hands the bus to the panel for its
+;;;;       reply and reads 1 until the reply is in (here: at once)
+;;;;   13h TRIGGER: HOST (1) sends the TX FIFO's packets, VIDEO (0); both
+;;;;       clear themselves when sent (here: at once)
+;;;;   15h STATUS: the RX FIFO's words (4:0)
+;;;;
+;;;; A packet's first word is its data type (5:0) and two bytes (15:8,
+;;;; 23:16); a long packet's two bytes are its payload's length and the
+;;;; payload follows. The panel takes SET_MAXIMUM_RETURN_PACKET_SIZE (37h)
+;;;; and DCS reads (06h) and answers a DCS read at the next IMM_BTA: an
+;;;; acknowledge-and-escape word (87h), then a DCS long read response (1Ch,
+;;;; the length in 23:8) and the bytes. Every other packet (the panel's
+;;;; init and power sequences) is taken without effect.
+;;;;
+;;;; The panel's identity (DCS 04h GET_DISPLAY_ID, or DAh-DCh a byte each):
+;;;; the manufacturer, the version, the module. The model's panel: JDI
+;;;; LAM062M109A, which [HEKATE] decodes from manufacturer 10h and module
+;;;; 09h (id 0910h); the version byte is the model's, 00h.
+
+(in-package :dev.soc.tegra)
+
+(defconstant +panel-id1+ #x10)
+(defconstant +panel-id2+ #x00)
+(defconstant +panel-id3+ #x09)
+
+(defstruct (tegra-dsi (:include dev) (:conc-name tdsi-))
+  (tx (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (64)))
+  (txn 0 :type (unsigned-byte 32))
+  (rx (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (rxn 0 :type (unsigned-byte 32))
+  (rxr 0 :type (unsigned-byte 32))
+  (maxret 1 :type (unsigned-byte 32))     ; the reply size the host allows
+  (pending 0 :type (unsigned-byte 32)))   ; the DCS command a reply is owed for, #x100 + it; 0 none
+
+(defun tdsi-panel-byte (cmd k)
+  "byte K of the panel's reply to DCS read CMD"
+  (declare (type u32 cmd k))
+  (cond ((= cmd #x04) (cond ((= k 0) +panel-id1+) ((= k 1) +panel-id2+) ((= k 2) +panel-id3+) (t 0)))
+        ((and (= cmd #xDA) (= k 0)) +panel-id1+)
+        ((and (= cmd #xDB) (= k 0)) +panel-id2+)
+        ((and (= cmd #xDC) (= k 0)) +panel-id3+)
+        (t 0)))
+
+(defun tdsi-send (s)
+  "the TX FIFO's packets to the panel"
+  (declare (type tegra-dsi s))
+  (let ((i 0))
+    (loop while (< i (tdsi-txn s)) do
+      (let* ((w (aref (tdsi-tx s) i)) (type (ldb (byte 6 0) w)) (b0 (ldb (byte 8 8) w))
+             (len (ldb (byte 16 8) w)))
+        (setq i (+ i 1))
+        (cond ((= type #x37) (setf (tdsi-maxret s) (max 1 b0)))
+              ((= type #x06) (setf (tdsi-pending s) (+ #x100 b0)))
+              ;; a long packet (data types x9h, xCh-xEh: MIPI DSI *unverified*): its payload skipped
+              ((let ((lo (ldb (byte 4 0) type))) (or (= lo 9) (= lo #xC) (= lo #xD) (= lo #xE)))
+               (setq i (+ i (floor (+ len 3) 4))))))))
+  (setf (tdsi-txn s) 0)
+  nil)
+
+(defun tdsi-reply (s)
+  "the bus turned around: the panel's reply to the DCS read owed, into the RX FIFO"
+  (declare (type tegra-dsi s))
+  (when (/= (tdsi-pending s) 0)
+    (let ((cmd (- (tdsi-pending s) #x100)) (n (tdsi-maxret s)) (w 0))
+      (setf (tdsi-rxn s) 0 (tdsi-rxr s) 0)
+      (setf (aref (tdsi-rx s) 0) #x87 (aref (tdsi-rx s) 1) (logior #x1C (ash n 8)) (tdsi-rxn s) 2)
+      (dotimes (k n)
+        (setq w (logior w (ash (tdsi-panel-byte cmd k) (* 8 (mod k 4)))))
+        (when (or (= (mod k 4) 3) (= k (- n 1)))
+          (when (< (tdsi-rxn s) 32)
+            (setf (aref (tdsi-rx s) (tdsi-rxn s)) w (tdsi-rxn s) (+ (tdsi-rxn s) 1)))
+          (setq w 0)))
+      (setf (tdsi-pending s) 0)))
+  nil)
+
+(defun tdsi-read (s off)
+  (declare (type tegra-dsi s) (type u32 off))
+  (let ((n (ash off -2)))
+    (cond ((= n #x09)
+           (if (>= (tdsi-rxr s) (tdsi-rxn s))
+               0
+               (let ((w (aref (tdsi-rx s) (tdsi-rxr s))))
+                 (setf (tdsi-rxr s) (+ (tdsi-rxr s) 1))
+                 w)))
+          ((= n #x15) (logand (- (tdsi-rxn s) (tdsi-rxr s)) #x1F))
+          ((= n #x13) 0)
+          (t (dev-read s off)))))
+
+(defun tdsi-write (s off v mask)
+  (declare (type tegra-dsi s) (type u32 off v mask))
+  (let ((n (ash off -2)))
+    (cond ((= n #x0A)
+           (when (< (tdsi-txn s) 64)
+             (setf (aref (tdsi-tx s) (tdsi-txn s)) v (tdsi-txn s) (+ (tdsi-txn s) 1))))
+          ((= n #x13)
+           (when (logbitp 1 (dev-merge 0 v mask)) (tdsi-send s)))
+          ((= n #x0F)
+           (dev-store s off v mask)
+           (when (logbitp 3 (dev-reg s off))
+             (tdsi-reply s)
+             (dev-clear-bits s off 8)))
+          (t (dev-store s off v mask))))
+  nil)

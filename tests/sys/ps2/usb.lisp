@@ -1,7 +1,7 @@
 ;;;; usb.lisp - tests of the USB host controller on the IOP: its registers on the bus, its line 22, its channel's enable in DPCR2, its clock.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The controller (src/dev/ohci) through the IOP's bus, the IOP's clock
+;;;; The controller (src/dev/usb/ohci) through the IOP's bus, the IOP's clock
 ;;;; moved by the test:
 ;;;;  - its registers at 1F801600h-1F80165Bh; 1F801680h and the word past the
 ;;;;    second port count as not modelled;

@@ -71,7 +71,7 @@
      Australia, 4 HK/TW/KR, 5 China).
    - ProductModel (3740h) 1, Nx (the Icosa the fuses describe); ColorVariation (3750h) 0, Default.
    - LcdBacklightBrightnessMapping (3760h) zeros *unverified*.
-   - LcdVendorId (3D60h) 10h 00h 09h: JDI, model 0, board 9 (Icosa, JDI), the panel src/dev/tegra/dsi.lisp answers.
+   - LcdVendorId (3D60h) 10h 00h 09h: JDI, model 0, board 9 (Icosa, JDI), the panel src/dev/soc/tegra/dsi.lisp answers.
    - UsbTypeCPowerSourceCircuitVersion (4210h) 0 *unverified*.
    - the housing colors (R, G, B, A) *unverified*: sub (4220h) and bezel (4230h) 0Fh 0Fh 0Fh FFh, black; main 1 to
      3 (4240h-4260h) 82h 82h 82h FFh, gray.

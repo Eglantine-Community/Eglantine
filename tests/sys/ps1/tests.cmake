@@ -10,13 +10,13 @@
 # same with the primitives drawn on Vulkan too, VRAM compared.
 if(XSPE_MACHINE STREQUAL "ps1")
     set(ps1_t ${CMAKE_CURRENT_LIST_DIR})
-    set(ps1_lisp ${XSPE_CORE} ${XSPE_LIB} ${XSPE_MIPS} ${XSPE_PSXGPU} ${XSPE_RCNT} ${XSPE_DEV_SPU} ${XSPE_PS1})
+    set(ps1_lisp ${XSPE_CORE} ${XSPE_LIB} ${XSPE_MIPS} ${XSPE_PSXGPU} ${XSPE_RCNT} ${XSPE_DEV_AUDIO_SPU} ${XSPE_PS1})
     xspe_eval_test(ps1_dev ${ps1_lisp} ${ps1_t}/dev.lisp)
     # the pad's solve onto the abstract HID state, its transform proved (hidpad.lisp)
     xspe_eval_test(ps1_hidpad ${ps1_lisp} ${XSPE_HID_PROVE} ${ps1_t}/hidpad.lisp)
     # the SPU's voices through its ports: every sample of the two captured voices, hashed
     xspe_eval_test(ps1_spuvoice ${ps1_lisp} ${ps1_t}/spuvoice.lisp)
-    # the reverb as dev/spu's network on the audio state's stages, against the formula as spu.lisp spelled it before
+    # the reverb as dev/audio/spu's network on the audio state's stages, against the formula as spu.lisp spelled it before
     xspe_eval_test(ps1_reverb ${ps1_lisp} ${ps1_t}/reverb.lisp)
     # the CPU's instruction fetches through the memory map: the scratchpad, a port, nothing
     xspe_eval_test(ps1_fetch ${ps1_lisp} ${ps1_t}/fetch.lisp)

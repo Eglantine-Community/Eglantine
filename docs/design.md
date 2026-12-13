@@ -58,7 +58,7 @@ executables when they load. See [meta.md](meta.md).
 | Relaxations | The recompiler assumes what a platform's rules make impossible (code read and execute only, read-only data immutable, leaf frames private, vtables intrusive, exceptions cold), each a fact for the solver and never a rule for one instruction sequence; every one is listed, with where it holds and what breaks it, in [relaxations.md](relaxations.md). |
 | Licence | GPL-3.0-or-later. RPCS3 (GPL-2.0-only) is a behaviour and facts reference only. No code is translated from it. |
 | Hooking is shared | The HLE platforms declare a hooked function in one grammar, core's (`src/core/hook.lisp`): after the literal data that name it, the prototype as a keyword plist (`:ret`, `:args` with formal types: `:bool`, `:u8`..`:i64`, `:usize`, `:isize`, `:addr`, `:f32`, `:f64`, and `:void`; `:variadic`, `:layouts` of structs, `:family`, `:effects`, `:via`), then the body. The tables of the declarations are core's (`*hook-decls*` and the others); each platform names its ABI, and core lays out each argument's place in it (`hook-layout`: `:aapcs64` for the Switch and the Ounce, `:sysv64` for the PS4 and the PS5, `:aapcs32` for the Vita); the platform reads a place from its CPU's state. A hook is installed `:import` (the guest's import: an NID thunk, a stub a lookup gives; the guest's code untouched) or `:patch` (a trap at the function's entry), as its platform supports (the Switch both, the default `:any`; the Orbis libraries and the Vita `:import`); `:none` declares and installs nothing; an unsupported way is refused at transpile time. A hook's effect is pessimistic unless it says otherwise (`:effects :any`: any guest memory and state). The Switch's nn hooks (`defhook`), the Orbis libraries' (`defhle`) and the Vita's (`defvhle`) use it; the Orbis and Vita prototypes were written into their forms by a script from AnyPS5's and KytyPS5's C++ signatures and from the Vita NID table (docs/refs.md, [ANYPS5-SIGS], [KYTYPS5], [SCARLETNX]). `tools/ipclist --hle` collects them; the tests `orbis_hookdecl` and `vita_hookdecl` read every declaration file with ctil, no kit, and compare. |
-| HLE, MLE and LLE | A machine's high-level emulation is a layer that can be detached. The three modes have different aims (the maintainer's definitions). **lle** is full system emulation: the hardware modelled from `src/dev` and the machine's bus, running the system's own firmware and boot chain, and, where the system needs it, cycle accurate (the Switch runs Hekate, Atmosphère's fusee and, with its CCPLEX, Exosphère and Horizon's kernel on its T210; a boot ROM the machine does not describe is not run: its payload starts as the ROM leaves one, the `boot-direct` switch). **mle** is intermediate emulation, a traditional emulator, and it must support homebrew: the CPU runs the program, the system's kernel and services are answered by xspe (`XSPE_MACHINE_SERVICE_AREAS`; the Switch's Horizon kernel and SwIPC services), no hardware modelled. **hle** is hooking, as UltraHLE did, whose only aim is commercial games: known functions of a game (those of its SDK) replaced by xspe's own (`XSPE_MACHINE_HLE_AREAS`) on mle's services, and the transpiler may skip guarantees that skew timing or cost speed while what the guest sees stays correct (e.g. float flags no game reads: the PPU's FPSCR flags and the SPU's, single and double precision; cycle-accurate compounds on a constrained host; a flag an instruction exists to give stays, as A64's FPSR.QC of a saturation and FRINTX's Inexact); what only homebrew needs is not an hle goal. Only the Switch is split so yet; the other machines' `XSPE_MACHINE_HLE_AREAS` still hold their systems' services (BIOS, kernels, libraries), mle's by these definitions, and move later. Devices are named by their hardware codenames and derive from a generic family in `src/dev` (`dev` the baseline register file; `gpio`, `fb`, `sdhci`, the `i2c` bus and its chips, the `spi` bus and its chips, `serial` a byte stream both ways with modem lines, `bt` an H4 Bluetooth controller), since devices vary widely: Tegra's blocks are `src/dev/tegra`. The PS1 and PS2 are hle only for now; the PS3 has hle and mle (mle runs the firmware's own libraries from a dump's `/dev_flash`, LV2's kernel answered by xspe and the libraries that need the host kept xspe's: `src/sys/ps3/lv2/README.md`); the Switch has all three modes; the PS4 and the Vita have hle and lle (in lle the Vita loads its game and runs it with every system import unresolved); no machine may make its loader, CPU, memory map or GPU depend on its HLE layer. See "Build switches". |
+| HLE, MLE and LLE | A machine's high-level emulation is a layer that can be detached. The three modes have different aims (the maintainer's definitions). **lle** is full system emulation: the hardware modelled from `src/dev` and the machine's bus, running the system's own firmware and boot chain, and, where the system needs it, cycle accurate (the Switch runs Hekate, Atmosphère's fusee and, with its CCPLEX, Exosphère and Horizon's kernel on its T210; a boot ROM the machine does not describe is not run: its payload starts as the ROM leaves one, the `boot-direct` switch). **mle** is intermediate emulation, a traditional emulator, and it must support homebrew: the CPU runs the program, the system's kernel and services are answered by xspe (`XSPE_MACHINE_SERVICE_AREAS`; the Switch's Horizon kernel and SwIPC services), no hardware modelled. **hle** is hooking, as UltraHLE did, whose only aim is commercial games: known functions of a game (those of its SDK) replaced by xspe's own (`XSPE_MACHINE_HLE_AREAS`) on mle's services, and the transpiler may skip guarantees that skew timing or cost speed while what the guest sees stays correct (e.g. float flags no game reads: the PPU's FPSCR flags and the SPU's, single and double precision; cycle-accurate compounds on a constrained host; a flag an instruction exists to give stays, as A64's FPSR.QC of a saturation and FRINTX's Inexact); what only homebrew needs is not an hle goal. Only the Switch is split so yet; the other machines' `XSPE_MACHINE_HLE_AREAS` still hold their systems' services (BIOS, kernels, libraries), mle's by these definitions, and move later. Devices are named by their hardware codenames and derive from a generic family in `src/dev` (`dev` the baseline register file; `gpio`, `fb`, `sdhci`, the `i2c` bus and its chips, the `spi` bus and its chips, `serial` a byte stream both ways with modem lines, `bt` an H4 Bluetooth controller), since devices vary widely: Tegra's blocks are `src/dev/soc/tegra`. The PS1 and PS2 are hle only for now; the PS3 has hle and mle (mle runs the firmware's own libraries from a dump's `/dev_flash`, LV2's kernel answered by xspe and the libraries that need the host kept xspe's: `src/sys/ps3/lv2/README.md`); the Switch has all three modes; the PS4 and the Vita have hle and lle (in lle the Vita loads its game and runs it with every system import unresolved); no machine may make its loader, CPU, memory map or GPU depend on its HLE layer. See "Build switches". |
 | Guest addresses on a 32-bit host | The user's decision, for the i386 host: a 64-bit guest with no translation of its own maps to the flat 4 GiB as **{4:28}**, `host = (guest >> 60) << 28 \| (guest & #x0FFFFFFF)`: 16 regions of 256 MiB; bits 59:28 are dropped and alias, checked only in a build with the switch `mem-alias-check` (a Debug build), at no cost in a release build. A machine may give its own map instead (core's `defmem-host-map`). The map is a build-time choice (`XSPE_HOST_MAP`: `flat`, `r4o28`, `xor:<hex>`), and it is semantics (core's `host-ea`, in every `mem`, `set-mem` and `cas-mem`), so tiles emit it and proofs cover it. The user's further hint: prefer an XOR transform (`guest XOR k`, one instruction, its own inverse, no table) where a machine's regions allow it, and let the cost model choose when more than one map is correct. A `flat` build (every host but i386, the default) expands exactly as before. See "Guest addresses on a 32-bit host" below. |
 | Game content | Never in the tree. No code, data or assets of a game or a console's firmware are committed: executables, shader or microcode programs, textures, audio, disc sectors, BIOS images, nor listings or dumps of them, in sources, tests or golden files. A test that needs a game reads it from a user-supplied path at test time and is skipped when it is absent; what may be committed is what we computed about it: frame or state hashes, counts, pad scripts. See [tests.md](tests.md), "Game content". |
 
@@ -100,8 +100,8 @@ kit is organised by what things are, not by the PS3:
   its firmware (HLE) and its loader. `src/lib` has the formats any machine
   may use (ELF, ISO 9660, AES, inflate, SHA-1); `src/dev` the devices
   machines share, each described once and instantiated by each machine
-  (`src/dev/rcnt`, the root counters of the PS1 and of the PS2's IOP; `src/dev/ohci`, a USB host
-  controller, the PS2's IOP's; `src/dev/ehci`, a USB 2.0 one; `src/dev/xhci`, an xHCI one; `src/dev/ata`, an ATA channel with its disk, ATAPI drive and bus master DMA; `src/dev/pci`, a PCI function's interrupts (MSI, MSI-X, INTx) and the messages they send; `src/dev/nvme`, an NVM Express controller with its namespace; `src/dev/blk`, the block medium over a host image that the SD card, the ATA devices and the NVMe namespace read; `src/dev/psg`, the sound channels of the Game Boy and the GBA). The PS3 is the first; the
+  (`src/dev/timer/rcnt`, the root counters of the PS1 and of the PS2's IOP; `src/dev/usb/ohci`, a USB host
+  controller, the PS2's IOP's; `src/dev/usb/ehci`, a USB 2.0 one; `src/dev/usb/xhci`, an xHCI one; `src/dev/storage/ata`, an ATA channel with its disk, ATAPI drive and bus master DMA; `src/dev/bus/pci`, a PCI function's interrupts (MSI, MSI-X, INTx) and the messages they send; `src/dev/storage/nvme`, an NVM Express controller with its namespace; `src/dev/storage/blk`, the block medium over a host image that the SD card, the ATA devices and the NVMe namespace read; `src/dev/audio/psg`, the sound channels of the Game Boy and the GBA). The PS3 is the first; the
   PS1 (`-DXSPE_MACHINE=ps1`, src/sys/ps1/README.md) the second: its
   `machine.cmake` routes the R3000A's memory accesses through its memory
   map (the `mips-bus` switch) and runs its guests interpreted (`interp`),
@@ -514,44 +514,44 @@ src/sys/nes       the NES: the 2A03 (m6502's rp2a03) on its bus, twelve master c
                   dots (registers, VBlank and the NMI, the picture dot by dot) and the APU's frame counter;
                   NROM; main.lisp
 src/sys/gb        the Nintendo Game Boy: the GBSM83's bus, an M-cycle of every device per access (timer, serial,
-                  OAM DMA, PPU, APU over src/dev/psg, the cartridge's MBC and clock); main.lisp
+                  OAM DMA, PPU, APU over src/dev/audio/psg, the cartridge's MBC and clock); main.lisp
 src/sys/<other>   25 skeletons (3DO to Q35): a README each, future planning work, and a
                   machine.cmake that stops a build; docs/machines.md lists them
-src/dev/rcnt      root counters described once, a bank the PS1 and the PS2's IOP each make (their
+src/dev/timer/rcnt      root counters described once, a bank the PS1 and the PS2's IOP each make (their
                   XSPE_MACHINE_BASE); the clocks, events and lines stay the machine's
-src/dev/spu       the voices of the PlayStation sound chips described once (ADPCM, interpolation, ADSR,
+src/dev/audio/spu       the voices of the PlayStation sound chips described once (ADPCM, interpolation, ADSR,
                   pitch, noise, the reverb's network), a bank of 24 the PS1's SPU makes and each core of the PS2's SPU2; the
-                  registers, the RAM and the mix stay the chip's. Its files are XSPE_DEV_SPU: XSPE_SPU
+                  registers, the RAM and the mix stay the chip's. Its files are XSPE_DEV_AUDIO_SPU: XSPE_SPU
                   is the Cell's SPU (src/isa/spu)
-src/dev/psg       the Game Boy's four sound channels described once (squares, sweep, wave, noise, lengths,
+src/dev/audio/psg       the Game Boy's four sound channels described once (squares, sweep, wave, noise, lengths,
                   envelopes, the frame sequencer's step), behind NR10-NR52 by number: the Game Boy's APU
                   and the GBA's sound make them; the addresses, the clock and the mix stay the machine's
-src/dev/ohci      an OpenHCI USB host controller on the baseline device (src/dev/dev), no device on its
+src/dev/usb/ohci      an OpenHCI USB host controller on the baseline device (src/dev/dev), no device on its
                   ports yet; the PS2 maps one for its IOP (its XSPE_MACHINE_BASE), and gives it its
                   memory, its clock in bit times and its interrupt line
-src/dev/ehci      an EHCI USB 2.0 host controller on the baseline device, no device on its ports yet;
+src/dev/usb/ehci      an EHCI USB 2.0 host controller on the baseline device, no device on its ports yet;
                   no machine maps one yet, and its tests load it themselves
-src/dev/xhci      an xHCI USB host controller on the baseline device (registers, ports, command and
+src/dev/usb/xhci      an xHCI USB host controller on the baseline device (registers, ports, command and
                   event rings, interrupter), no device on its ports yet; mapped by no machine yet, as
-                  src/dev/ehci
-src/dev/blk       a block medium over a host image, raw or Android sparse, under a write overlay in the
-                  wide space: every device over an image takes its blocks from it (src/dev/sdcard,
-                  src/dev/ata, src/dev/nvme)
-src/dev/ata       an ATA channel on the baseline device: its task file, an ATA disk over an image
+                  src/dev/usb/ehci
+src/dev/storage/blk       a block medium over a host image, raw or Android sparse, under a write overlay in the
+                  wide space: every device over an image takes its blocks from it (src/dev/storage/sdcard,
+                  src/dev/storage/ata, src/dev/storage/nvme)
+src/dev/storage/ata       an ATA channel on the baseline device: its task file, an ATA disk over an image
                   file, an ATAPI DVD-ROM drive over an ISO, the PCI IDE bus master DMA; mapped by no
-                  machine yet (the Xbox's IDE and the PS2's DEV9 disk would), as src/dev/ehci
-src/dev/ahci      an AHCI SATA host bus adapter on the baseline device, as ICH9's at PCI 00:1F.2: its
+                  machine yet (the Xbox's IDE and the PS2's DEV9 disk would), as src/dev/usb/ehci
+src/dev/storage/ahci      an AHCI SATA host bus adapter on the baseline device, as ICH9's at PCI 00:1F.2: its
                   registers, six ports, command lists, received FISes, PRDTs, interrupts (INTA# or MSI
-                  through src/dev/pci); each port's device an ATA disk or an ATAPI drive of src/dev/ata
-src/dev/vga       a standard VGA with the Bochs VBE, as QEMU's PCI 1234:1111: its registers, the window
+                  through src/dev/bus/pci); each port's device an ATA disk or an ATAPI drive of src/dev/storage/ata
+src/dev/video/vga       a standard VGA with the Bochs VBE, as QEMU's PCI 1234:1111: its registers, the window
                   A0000h-BFFFFh (planar, odd/even, chain 4), the DISPI registers, its memory in the
                   flat space (the linear frame buffer BAR), the MMIO BAR, the option ROM given at run
                   time; its picture pixel by pixel (text, 16 and 256 colours, VBE 8-32 bits) for a
                   machine's DEFINE-PICTURE-SHOW
-src/dev/ps2       an i8042 keyboard controller with a PS/2 keyboard and mouse (ports 60h, 64h; IRQ 1
+src/dev/input/ps2       an i8042 keyboard controller with a PS/2 keyboard and mouse (ports 60h, 64h; IRQ 1
                   and 12): commands, queues, set 1 and set 2 keys, IntelliMouse packets; the host's
                   keys (src/lib's host-key-event, HID usages) as its codes, its pointer as the mouse
-src/dev/pci       a PCI function's type 0 configuration header (IDs, CMD, STS, BARs, the expansion ROM),
+src/dev/bus/pci       a PCI function's type 0 configuration header (IDs, CMD, STS, BARs, the expansion ROM),
                   and its interrupts, described once for every PCI device: a device keeps a
                   PCI-IRQ in its struct and hands it its MSI and MSI-X capability words, its MSI-X
                   table and PBA (BAR offsets of its choosing), its CMD (BME, Interrupt Disable) and
@@ -562,10 +562,10 @@ src/dev/pci       a PCI function's type 0 configuration header (IDs, CMD, STS, B
                   bit until they end. A message sent joins one queue for every function, with its
                   requester ID, address and data, which the machine drains and routes to its
                   interrupt controller (PCI-MSG-*); INTA# is the device's baseline line 0
-src/dev/nvme      an NVM Express controller on the baseline device: its PCI Express configuration
+src/dev/storage/nvme      an NVM Express controller on the baseline device: its PCI Express configuration
                   space, registers, admin and I/O queues, PRP lists, MSI-X and INTx interrupts through
-                  src/dev/pci, the Admin command set, one namespace over src/dev/blk with Read, Write,
-                  Flush and Write Zeroes; mapped by no machine yet, as src/dev/ehci
+                  src/dev/bus/pci, the Admin command set, one namespace over src/dev/storage/blk with Read, Write,
+                  Flush and Write Zeroes; mapped by no machine yet, as src/dev/usb/ehci
 src/present       the presenter: the abstract graphics state as Vulkan commands, shown
 src/isel          instruction selection: the generic matcher, pair front-ends; sq.lisp and
                   cbcsq.lisp: the C bitcode lowered to SUBLEQ cells, each instruction's

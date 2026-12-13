@@ -24,10 +24,10 @@ set(XSPE_MACHINE_AREAS)
 # defines src/isa/mips/bus.lisp's functions again); the presenter
 # (src/present) shows the GS's picture (present.lisp)
 set(XSPE_MIPS_BUS ON)
-# the IOP's root counters, a bank of the shared description (src/dev/rcnt); the
-# SPU2 (src/dev/spu2), its voices two banks of the sound chips' (src/dev/spu); the
-# USB host controller (src/dev/ohci, on the baseline device src/dev/dev)
-set(XSPE_MACHINE_BASE dev/rcnt dev/spu dev/spu2 dev/dev dev/ohci)
+# the IOP's root counters, a bank of the shared description (src/dev/timer/rcnt); the
+# SPU2 (src/dev/audio/spu2), its voices two banks of the sound chips' (src/dev/audio/spu); the
+# USB host controller (src/dev/usb/ohci, on the baseline device src/dev/dev)
+set(XSPE_MACHINE_BASE dev/timer/rcnt dev/audio/spu dev/audio/spu2 dev/dev dev/usb/ohci)
 # the binary only: the picture shown through the presenter, the entry
 set(XSPE_MACHINE_GPUS vk mtl)
 if(XSPE_GPU_HAS_RASTER)

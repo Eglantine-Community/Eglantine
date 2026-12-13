@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.cps1.main
-  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.ym2151 :dev.msm6295 :sys.cps1 :run))
+  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.audio.ym2151 :dev.audio.msm6295 :sys.cps1 :run))
 
 (in-package :sys.cps1.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a CPS1 bundle (68k + Z80 + GFX + ADPCM) or raw 68000 Program ROM"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.ym2151 :dev.msm6295 :sys.cps1))
+(define-state :packages (:dev.audio.ym2151 :dev.audio.msm6295 :sys.cps1))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

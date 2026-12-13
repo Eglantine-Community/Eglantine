@@ -50,7 +50,7 @@ set(XSPE_THREADS_HOST ON)
 # a9sys, sys/nx/adsp), on the APE's bus. The T210's boot ROM is not run: a payload
 # starts in IRAM as its RCM leaves one (the boot-direct switch,
 # sys/nx/soc/boot.lisp)
-set(XSPE_MACHINE_DEVICE_AREAS dev/dev dev/gic dev/i2c dev/spi dev/serial dev/bt dev/gpio dev/fb dev/blk dev/sdcard dev/sdhci dev/tegra sys/nx/soc)
+set(XSPE_MACHINE_DEVICE_AREAS dev/dev dev/irq/gic dev/bus/i2c dev/bus/spi dev/io/serial dev/net/bt dev/io/gpio dev/video/fb dev/storage/blk dev/storage/sdcard dev/storage/sdhci dev/soc/tegra sys/nx/soc)
 if(XSPE_MODE STREQUAL "lle")
     set(XSPE_MACHINE_REC)
     list(APPEND XSPE_GUESTS a32)

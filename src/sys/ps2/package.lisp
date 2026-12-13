@@ -6,7 +6,7 @@
 ;;;; loader and the binary's entry.
 
 (defpackage :sys.ps2
-  (:use :cl :core :lib :isa.mips :isa.gs :dev.rcnt :dev.spu2 :dev.ohci)
+  (:use :cl :core :lib :isa.mips :isa.gs :dev.timer.rcnt :dev.audio.spu2 :dev.usb.ohci)
   ;; the machine's writers of guest memory: core's and lib's, and the code-line check of the EE's RAM (mem.lisp)
   (:shadow #:mem-write #:guest-move #:guest-zero #:iso-read-raw)
   (:export

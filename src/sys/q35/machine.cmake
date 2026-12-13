@@ -29,6 +29,6 @@ set(XSPE_MACHINE_IMAGE_OPTIONAL ON)
 set(XSPE_MACHINE_IMAGE_ARGS --bios no-such-bios.bin)
 set(XSPE_MACHINE_CPU ${XSPE_I386_MODELS})
 # the devices of src/dev the board's glue uses (src/sys/q35/files.cmake)
-set(XSPE_MACHINE_DEVICE_AREAS dev/dev dev/pci dev/i8259 dev/i8254 dev/rtc dev/uart dev/fwcfg dev/ioapic dev/lapic
-    dev/hpet dev/acpipm dev/blk dev/ata dev/ahci dev/vga dev/ps2 dev/isa dev/opl dev/sb16 dev/gus dev/pflash)
+set(XSPE_MACHINE_DEVICE_AREAS dev/dev dev/bus/pci dev/irq/i8259 dev/timer/i8254 dev/timer/rtc dev/io/uart dev/misc/fwcfg dev/irq/ioapic dev/irq/lapic
+    dev/timer/hpet dev/timer/acpipm dev/storage/blk dev/storage/ata dev/storage/ahci dev/video/vga dev/input/ps2 dev/bus/isa dev/audio/opl dev/audio/sb16 dev/audio/gus dev/storage/pflash)
 set(XSPE_MACHINE_MAIN ${CMAKE_CURRENT_LIST_DIR}/show.lisp ${CMAKE_CURRENT_LIST_DIR}/main.lisp)

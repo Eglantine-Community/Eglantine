@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.taitof2.main
-  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.ay8910 :dev.ym2610 :sys.taitof2 :run))
+  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.audio.ay8910 :dev.audio.ym2610 :sys.taitof2 :run))
 
 (in-package :sys.taitof2.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a Taito F2 68000 P-ROM or TF2! multi-ROM bundle"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.ay8910 :dev.ym2610 :sys.taitof2))
+(define-state :packages (:dev.audio.ay8910 :dev.audio.ym2610 :sys.taitof2))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

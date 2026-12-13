@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; [PANDOCS "Audio Overview", "Audio Registers", "Audio Details"]. The four channels
-;;;; are src/dev/psg's, the ones the GBA's sound makes too: this file maps the
+;;;; are src/dev/audio/psg's, the ones the GBA's sound makes too: this file maps the
 ;;;; registers NR10-NR52 at $FF10-$FF26 onto them (register N at $FF10 + N),
 ;;;; the wave RAM at $FF30-$FF3F (the channels' one bank), and gives them their
 ;;;; time in the GBA's clock, four to a dot. A register reads back with its
@@ -15,7 +15,7 @@
 ;;;; console, the NRx1 lengths ["Audio Registers", NR52]. Turned on, the
 ;;;; sequencer's next step is 0.
 ;;;;
-;;;; The mixer: each channel's sample (src/dev/psg: -128 to 128, 0 with its DAC
+;;;; The mixer: each channel's sample (src/dev/audio/psg: -128 to 128, 0 with its DAC
 ;;;; off) on the sides NR51 gives it, each side scaled by NR50's 1-8: at most
 ;;;; 4 x 128 x 8 = 4096 a side, times 8 to s16 (saturated: 4096 gives 32767).
 ;;;; The channels are a held level in the audio state (src/core/audio.lisp,

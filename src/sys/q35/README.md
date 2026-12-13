@@ -28,10 +28,10 @@ the limit in the FIS's expansion bytes; an ATAPI device aborts such a PIO comman
 | RAM, the BIOS ROM, PAM shadowing, SMRAM, A20, the memory map | `mem.lisp` | done for SeaBIOS |
 | PCI host: CF8h/CFCh and ECAM at B0000000h; MCH 00:00.0, LPC 00:1F.0, SMBus 00:1F.3 | `board.lisp`, `chipset.lisp` | done for SeaBIOS |
 | Legacy devices: 8259 pair, 8254, RTC/CMOS, port 92h, CF9h reset, 16550 COM1, debugcon 402h, APM B2h/B3h, ACPI PM | `src/dev/*`, `legacy.lisp`, `apic.lisp` | done for SeaBIOS |
-| I/O APIC, local APIC, HPET | `src/dev/ioapic`, `src/dev/lapic`, `src/dev/hpet`, `apic.lisp` | written; SeaBIOS uses the PIC |
-| fw_cfg (signature, ID, file directory, e820, boot order, DMA) | `src/dev/fwcfg`, `fwcfg.lisp` | done; no ACPI tables |
+| I/O APIC, local APIC, HPET | `src/dev/irq/ioapic`, `src/dev/irq/lapic`, `src/dev/timer/hpet`, `apic.lisp` | written; SeaBIOS uses the PIC |
+| fw_cfg (signature, ID, file directory, e820, boot order, DMA) | `src/dev/misc/fwcfg`, `fwcfg.lisp` | done; no ACPI tables |
 | AHCI + ATAPI, std VGA, i8042 + PS/2 | `sata.lisp`, `stdvga.lisp`, `i8042.lisp`, `show.lisp` (the device agent's) | listed |
-| OVMF's flash: the code as the BIOS image, the variable store a CFI flash below it ([QEMU-PFLASH]) | `src/dev/pflash`, `mem.lisp`, `main.lisp` | the flash's commands (program, block erase, status); its writes stay for the run, the file is not written; no write-to-buffer |
+| OVMF's flash: the code as the BIOS image, the variable store a CFI flash below it ([QEMU-PFLASH]) | `src/dev/storage/pflash`, `mem.lisp`, `main.lisp` | the flash's commands (program, block erase, status); its writes stay for the run, the file is not written; no write-to-buffer |
 
 ## Running
 
@@ -47,7 +47,7 @@ kit --no-gpu --bios FILE [-m SIZE] [IMAGE]
   `--hda` .. `--hdf` its ports 0-5, QEMU's drive indices 0-5 as its q35 places `-hda` .. `-hdd`;
   `--hdg` .. `--hdz` on four more ICH9 AHCIs at 00:04.0-00:07.0, each there only with a disk (QEMU
   leaves those indices without a device). A disk's image is never written: its writes go to a
-  write overlay (`src/dev/blk`) and last the run. `--cdrom`, or IMAGE, is the ATAPI drive on port
+  write overlay (`src/dev/storage/blk`) and last the run. `--cdrom`, or IMAGE, is the ATAPI drive on port
   2, so not with `--hdc`. `--vgabios FILE` is the std VGA's option ROM (default: QEMU's
   `vgabios-stdvga.bin` in `/usr/local/share/qemu`, else `/usr/share/qemu`).
 - The serial port (COM1) and debugcon (port 402h) write to the console.
@@ -109,7 +109,7 @@ The glue defines these functions:
 | `(NAME-tick cycles)` | `:tick t` | called after each run slice with the CPU cycles it took |
 | `(NAME-vga-read off size)`, `(NAME-vga-write off size v)` | `:vga t` | the legacy window A0000h-BFFFFh (OFF from A0000h) |
 
-Use `src/dev/pci`'s `pci-cfg` (cfg.lisp) for the type 0 header and `pci-irq` for MSI. The board
+Use `src/dev/bus/pci`'s `pci-cfg` (cfg.lisp) for the type 0 header and `pci-irq` for MSI. The board
 reads the BARs only through `NAME-mmio-p` and `NAME-io-p`. Each function decides its own decode.
 
 **INTx.** The board reads `NAME-line` after each access to the function and after each tick. It
@@ -117,7 +117,7 @@ routes pin P (from the header's Interrupt Pin) of device D to PIRQ[(D + P - 1) m
 does the same for D 31 and 29, through the chipset's D31IR/D29IR registers, which SeaBIOS
 programs. PIRQ A-H go to the 8259s through LPC 60h-63h and 68h-6Bh, and to I/O APIC inputs 16-23.
 
-**MSI.** The board drains the `src/dev/pci` message queue (`pci-msg-count`, `pci-msg-address`,
+**MSI.** The board drains the `src/dev/bus/pci` message queue (`pci-msg-count`, `pci-msg-address`,
 `pci-msg-data`, `pci-msg-consume`) after each access and tick. It sends the messages to the
 local APIC (address FEExxxxxh).
 
@@ -136,7 +136,7 @@ A port range given twice is an error when the board is made. The board keeps the
 A0h-A1h, B2h-B3h, C0h-DFh, 3F8h-3FFh, 402h, 4D0h-4D1h, 510h-51Bh, CF8h-CFFh, the ACPI PM block
 (PMBASE), and the SMBus block.
 
-- **i8042** (60h and 64h, IRQ 1 and 12): `i8042.lisp` over `src/dev/ps2`.
+- **i8042** (60h and 64h, IRQ 1 and 12): `i8042.lisp` over `src/dev/input/ps2`.
 - **VGA**: declare the function with `:vga t` and add the ports
   `(define-q35-ports vga (#x3B0 #x3DF))`. The board sends A0000h-BFFFFh to `NAME-vga-read` and
   `NAME-vga-write`. Then SMRAM (SMRAMC at MCH 9Dh, D_OPEN) does not take the window; SMM is not

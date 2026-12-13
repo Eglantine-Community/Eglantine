@@ -10,7 +10,7 @@ set(XSPE_MACHINE_KIND handheld)
 set(XSPE_GUESTS gbsm83)
 set(XSPE_MACHINE_MODES hle mle lle)
 set(XSPE_MACHINE_CPU gbsm83)
-set(XSPE_MACHINE_BASE dev/psg sys/gb)
+set(XSPE_MACHINE_BASE dev/audio/psg sys/gb)
 set(XSPE_GB_MODEL ${CMAKE_CURRENT_LIST_DIR}/model.lisp)
 set(XSPE_MACHINE_MAIN ${CMAKE_CURRENT_LIST_DIR}/../gb/show.lisp ${CMAKE_CURRENT_LIST_DIR}/../gb/main.lisp)
 # its programs follow no calling convention (hand-written assembly): src/core/abi.lisp's none, no facts

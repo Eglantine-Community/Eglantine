@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.bbcmicro
-  (:use :cl :core :lib :isa.m6502 :dev.mc6845 :dev.sn76489 :dev.m6522)
+  (:use :cl :core :lib :isa.m6502 :dev.video.mc6845 :dev.audio.sn76489 :dev.io.m6522)
   (:export
     #:+cpu-hz+ #:+cycles-per-line+ #:+lines-per-frame+ #:+screen-w+ #:+screen-h+
     #:+ram+ #:+srom+ #:+osrom+

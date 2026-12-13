@@ -24,7 +24,7 @@ one (`--boot-rom`). hle, mle and lle are therefore the same machine.
 | `serial.lisp` | SB, SC, the internal clock, no partner on the cable; the bytes sent (`--serial`) |
 | `dma.lisp` | the OAM DMA and the bus it holds |
 | `ppu.lisp` | the modes and their lengths, LY and LYC, the STAT interrupt, a line's pixels |
-| `apu.lisp` | NR10-NR52 and the wave RAM over `src/dev/psg`'s four channels, the DIV-APU steps, the mixer, out as the audio state's held level at the host's rate |
+| `apu.lisp` | NR10-NR52 and the wave RAM over `src/dev/audio/psg`'s four channels, the DIV-APU steps, the mixer, out as the audio state's held level at the host's rate |
 | `mem.lisp` | the memory map, the I/O registers, an M-cycle of every device |
 | `present.lisp` | the screen's hash (`--frame-hash`) and its hand-off to the presenter |
 | `boot.lisp` | power on, and the state the boot ROM leaves at $0100 |
@@ -55,7 +55,7 @@ Each fact is [PANDOCS]'s (docs/refs.md); the files name the section they used.
   "MBC5", "The Cartridge Header").
 - The APU: its registers' read masks, NR52's power, the DIV-APU event, the
   mixer's panning and volumes ("Audio Registers", "Audio Details"). The
-  channels are `src/dev/psg`'s, [NBA]'s port that the GBA's sound makes too
+  channels are `src/dev/audio/psg`'s, [NBA]'s port that the GBA's sound makes too
   (the GBA's sound is the Game Boy's four channels and two FIFOs).
 - The state at $0100 without a boot ROM: the CPU's registers and the I/O
   registers of the DMG column ("Power-Up Sequence").
@@ -79,7 +79,7 @@ Where no source gave a value, the model chose one, and says so:
 - STOP halts the CPU with DIV cleared until a selected button line is low,
   looked at once a frame; the devices go on meanwhile.
 - The four shades are shown as greys; the mixer has no high-pass filter (the
-  channels' samples are centred instead, src/dev/psg); NR50's VIN bits read
+  channels' samples are centred instead, src/dev/audio/psg); NR50's VIN bits read
   back and mix nothing.
 
 ## What is not described yet
@@ -97,7 +97,7 @@ Named here so that a run says what it cannot do, and not silently:
 
 ## What it shares with the other machines
 
-- The sound channels: `src/dev/psg`, moved out of the GBA's sound (its
+- The sound channels: `src/dev/audio/psg`, moved out of the GBA's sound (its
   `XSPE_MACHINE_BASE`); the GBA keeps its FIFOs, its mixer and its addresses.
 - The run interface (`src/run`): the options, the run loop, the control mode,
   save states, the summary's line of times (`say-run-times`); the screen's

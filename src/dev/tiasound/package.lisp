@@ -1,9 +1,0 @@
-;;;; package.lisp - the DEV.TIASOUND package: Atari TIA 2-channel polynomial audio chip.
-;;;; SPDX-License-Identifier: GPL-3.0-or-later
-
-(defpackage :dev.tiasound
-  (:use :cl :core)
-  (:export
-    #:*tia-audc* #:*tia-audf* #:*tia-audv* #:*tia-out* #:*tia-writes*
-    #:tiasound-reset #:tiasound-write
-    #:tiasound-step #:tiasound-sample-ch #:tiasound-sample))

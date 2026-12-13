@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.vectrex
-  (:use :cl :core :lib :isa.m6809 :dev.m6522 :dev.ay8910)
+  (:use :cl :core :lib :isa.m6809 :dev.io.m6522 :dev.audio.ay8910)
   (:export
     #:*cpu* #:*via*
     #:*cycles* #:*insns* #:*frames* #:*frame-cycles*

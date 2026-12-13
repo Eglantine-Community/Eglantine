@@ -85,7 +85,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     c = os.path.join(a.out, 'ops.c')
     sh([a.ctil, '--emit', c, '-R', 'dos', '--prefix', 'kit'] + a.inputs.split(';') + [os.path.join(here, 'ops.lisp')])
-    # (INPUTS: core, lib, dev.ps2, the m6502 package and src/sys/nes's package.lisp and pad.lisp, then this ops.lisp)
+    # (INPUTS: core, lib, dev.input.ps2, the m6502 package and src/sys/nes's package.lisp and pad.lisp, then this ops.lisp)
     inc = ['-I' + os.path.join(a.rt, d) for d in ('dos', 'unix', 'common', 'hid')]
     flags = ['-m32', '-march=i486', '-O2', '-fno-pic', '-fno-stack-protector', '-DCTIL_PREFIX=kit',
              '-DCTIL_MEM_WINDOW=0x40000000u', '-w'] + inc

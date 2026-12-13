@@ -2,5 +2,5 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.nx.bpmp
-  (:use :cl :core :lib :isa.a32 :dev :dev.fb :dev.sdcard :dev.sdhci :dev.tegra :sys.nx :sys.nx.soc :sys.nx.ccplex :sys.nx.adsp)
+  (:use :cl :core :lib :isa.a32 :dev :dev.video.fb :dev.storage.sdcard :dev.storage.sdhci :dev.soc.tegra :sys.nx :sys.nx.soc :sys.nx.ccplex :sys.nx.adsp)
   (:export #:*bpmp* #:*bpmp-insns* #:*bpmp-stop* #:bpmp-reset #:bpmp-run-frame #:bpmp-say-summary))

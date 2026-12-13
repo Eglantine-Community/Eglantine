@@ -1,4 +1,4 @@
-;;;; kbdpath.lisp - the PS/2 keyboard fed by the DOS host's own 8042 bytes (src/dev/ps2/feed.lisp), in 86Box.
+;;;; kbdpath.lisp - the PS/2 keyboard fed by the DOS host's own 8042 bytes (src/dev/input/ps2/feed.lisp), in 86Box.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; tests/dos/tests.cmake builds it with kbdbuild.lisp (the dos platform and input host), so that KBC-HOST-KEYS is
@@ -13,7 +13,7 @@
 ;;;; HOST-KBD-FEED, its queue and HOST-KEY-EVENT once the pattern's 8 bytes are in, then KBC-HID: today's path; its
 ;;;; last, empty HOST-KEY-EVENT pumps the back end, as a frame's does). Each prints the hash of what the
 ;;;; guest read (the same for all three) and its microseconds; the times are "bench:" lines, not in the golden file.
-(defpackage :doskbd (:use :cl :core :lib :run :dev :dev.ps2))
+(defpackage :doskbd (:use :cl :core :lib :run :dev :dev.input.ps2))
 (in-package :doskbd)
 
 (declaim (type (simple-array u8 (8)) *pat*))
@@ -21,7 +21,7 @@
 (defparameter *c* (make-kbc))
 
 (defmacro chosen-path ()
-  (string-downcase (symbol-name (getf (hid-path-choose :keyboard :ps2-kbd dev.ps2::*kbc-paths*) :path))))
+  (string-downcase (symbol-name (getf (hid-path-choose :keyboard :ps2-kbd dev.input.ps2::*kbc-paths*) :path))))
 
 (defun guest-mode (c)
   "C as SeaBIOS leaves it: interrupts, the system flag and translation on, the keyboard in set 2"

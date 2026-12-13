@@ -23,7 +23,7 @@
 ;;;; - Buses: sums of voices with a level and a clamp rule (AUD-CLAMP), and
 ;;;;   effects as described operations (AUD-FX): a one-pole and a biquad
 ;;;;   filter, a delay and an echo, reverb as a network of the stages below
-;;;;   (the PS SPU's network, dev/spu; I3DL2's parameters, not rendered yet).
+;;;;   (the PS SPU's network, dev/audio/spu; I3DL2's parameters, not rendered yet).
 ;;;; - Streams: frames at a rate, the simplest producer: lib's AUDIO-PUT is
 ;;;;   one, a 48 kHz stereo f32 stream.
 ;;;; - The output: its rate, channels, period and ring are the host's choice
@@ -81,7 +81,7 @@
 ;; the nearer, LINEAR, GAUSS-SPU the PS SPU's 4-point Gaussian, SINC the 8-tap windowed sinc
 (defaudenum aud-interp hold nearest linear gauss-spu sinc)
 ;; an envelope's segment law: LINEAR (AUD-ENV-LINEAR), EXPONENTIAL (AUD-ENV-EXP), SPU-ADSR the PS SPU's rate law
-;; (dev/spu ENV-STEP), PSG-STEP the Game Boy's 4-bit step (dev/psg)
+;; (dev/audio/spu ENV-STEP), PSG-STEP the Game Boy's 4-bit step (dev/audio/psg)
 (defaudenum aud-env none linear exponential spu-adsr psg-step)
 ;; a volume's law: Q15-PAIR a Q15 gain a side (AUD-Q15), EQUAL-POWER a pan position through AUD-PAN-GAIN
 (defaudenum aud-pan q15-pair equal-power)
@@ -290,7 +290,7 @@
 
 ;; Reverb is a network of these stages over a work memory the chip owns (its reads and writes are the chip's,
 ;; masked as its hardware masks them). The PS SPU's network ([PSXSPX] "SPU Reverb Formula") is written with them
-;; in dev/spu (SPU-REVERB-NET).
+;; in dev/audio/spu (SPU-REVERB-NET).
 (defmacro aud-rv-refl (in wall prev vwall viir)
   "a reflection: the input IN plus the WALL sample times VWALL, less the PREVious one, times VIIR, plus PREV"
   `(+ (aud-q15 (- (+ ,in (aud-q15 ,wall ,vwall)) ,prev) ,viir) ,prev))

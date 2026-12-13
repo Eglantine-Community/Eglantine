@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.segas16.main
-  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.ym2151 :sys.segas16 :run))
+  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.audio.ym2151 :sys.segas16 :run))
 
 (in-package :sys.segas16.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: an S16B bundle (68k + Z80 + tiles + sprites) or raw 68000 Program ROM"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.ym2151 :sys.segas16))
+(define-state :packages (:dev.audio.ym2151 :sys.segas16))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

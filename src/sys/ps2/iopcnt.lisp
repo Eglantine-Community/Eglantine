@@ -3,7 +3,7 @@
 ;;;;
 ;;;; [PS2TEK] "IOP Timers": the PS1's three 16-bit counters at 1F801100h +
 ;;;; 10h*N and three 32-bit ones at 1F801480h + 10h*(N-3), a bank of
-;;;; src/dev/rcnt (the counting, the interrupts, the registers and the gates
+;;;; src/dev/timer/rcnt (the counting, the interrupts, the registers and the gates
 ;;;; are described there, shared with the PS1). What is the IOP's, from
 ;;;; [PS2SDK] timrman.c's table and timrman.h: the interrupt lines 4, 5, 6,
 ;;;; 14, 15 and 16; the gates, counter 0's the hblank, 1's and 3's the

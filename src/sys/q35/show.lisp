@@ -4,4 +4,4 @@
 (in-package :sys.q35)
 
 ;; src/lib/picture.lisp: the presenter's picture from the VGA's pixels (#xRRGGBBAA)
-(define-picture-show q35-show (dev.vga:vga-size *vga*) (x y) (dev.vga:vga-pixel *vga* x y))
+(define-picture-show q35-show (dev.video.vga:vga-size *vga*) (x y) (dev.video.vga:vga-pixel *vga* x y))

@@ -18,7 +18,7 @@ if(XSPE_OPUS_REF_DIR)
 endif()
 
 set(XSPE_T210_TRM "" CACHE FILEPATH
-    "the Tegra X1 TRM, a PDF ([T210TRM]): with XSPE_REGEN, the input of src/dev/tegra/gen/xusb.lisp")
+    "the Tegra X1 TRM, a PDF ([T210TRM]): with XSPE_REGEN, the input of src/dev/soc/tegra/gen/xusb.lisp")
 
 # The generators that read another project's files: only with -DXSPE_REGEN=ON.
 if(NOT XSPE_REGEN)
@@ -374,6 +374,6 @@ endif()
 
 # A Tegra X1 block's register resets and writable bits: the TRM's register chapters, as pdftotext -layout gives them
 if(XSPE_T210_TRM)
-    xspe_isagen(tegra_xusb SOURCE t210gen.lisp OUT ${PROJECT_SOURCE_DIR}/src/dev/tegra/gen/xusb.lisp
+    xspe_isagen(tegra_xusb SOURCE t210gen.lisp OUT ${PROJECT_SOURCE_DIR}/src/dev/soc/tegra/gen/xusb.lisp
         SETTINGS block=xusb PDFTEXT trm=${XSPE_T210_TRM})
 endif()

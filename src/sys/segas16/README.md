@@ -9,7 +9,7 @@ Dual-CPU 16-bit arcade board pairing a 10 MHz Motorola 68000 and 4 MHz Z80 sound
 |---|---|
 | Main CPU | Motorola 68000 at 10 MHz (`src/isa/m68k`, model `m68000`, `XSPE_M68K_BUS`), Level 4 autovector VBlank IRQ |
 | Sound CPU | Zilog Z80 at 4 MHz (`src/isa/z80`), 2 KiB sound RAM (`F800h–FFFFh`), woken via NMI on 68000 sound latch write (`C40001h`) |
-| Audio | Shared Yamaha YM2151 OPM 8-ch 4-op stereo FM (`src/dev/ym2151`, Z80 `4000h/4001h`), 48 kHz stereo `f32` |
+| Audio | Shared Yamaha YM2151 OPM 8-ch 4-op stereo FM (`src/dev/audio/ym2151`, Z80 `4000h/4001h`), 48 kHz stereo `f32` |
 | Video | 320×224 raster (`video.lisp`): 64 KiB Tile RAM (`400000h–40FFFFh`, dual BG & FG 64×32 scrolling tilemaps with H/V scroll regs at `40FF80h–40FF9Fh`), 4 KiB Sprite RAM (`440000h–440FFFh`), 4 KiB 15-bit `sBGR555` Palette RAM (`840000h–840FFFh`) |
 | Memory & I/O | Up to 4 MiB 68k Program ROM (`000000h–3FFFFFh`), 64 KiB 68k Work RAM (`FF0000h–FFFFFFh`), active-low JAMMA inputs & sound latch (`C40000h–C400FFh`) |
 | Loader | `S16B` bundle (68k ROM + Z80 sound ROM + tile ROM + sprite ROM) or raw 68000 Program ROM |

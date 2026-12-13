@@ -2,5 +2,5 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.nx.ccplex
-  (:use :cl :core :lib :isa.a64 :dev :dev.gic :sys.nx :sys.nx.soc)
+  (:use :cl :core :lib :isa.a64 :dev :dev.irq.gic :sys.nx :sys.nx.soc)
   (:export #:+ccplex-cores+ #:*ccplex* #:*ccplex-insns* #:ccplex-reset #:ccplex-step #:ccplex-say-summary))

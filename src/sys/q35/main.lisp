@@ -135,7 +135,7 @@
       (let ((v (load-image sys.q35:*opt-ovmf-vars* 2)))
         (declare (type u64 v))
         (when (= v 0) (return-from load-bios fmt-e-io))
-        (dev.pflash:pflash-attach sys.q35::*vars* (wrap 32 v) (ash v -32) 0)
+        (dev.storage.pflash:pflash-attach sys.q35::*vars* (wrap 32 v) (ash v -32) 0)
         (setq sys.q35::*vars-base* (- #x100000000 *bios-size* (ash v -32)))
         (say 1 "q35: OVMF variable store " (udec (floor (ash v -32) 1024)) " KiB at " (hex sys.q35::*vars-base* 8)))))
   (if (/= sys.q35:*opt-ovmf-code* arg-none)
@@ -190,7 +190,7 @@
   (when (>= *fmt-verbose* 2) (say-cpu))
   (say 1 "run: POST code " (hex sys.q35::*post* 2) ", exceptions " (udec (+ *i386-exceptions* isa.i386::*lm-exceptions*)) ", interrupts " (udec sys.q35::*intrs*) " (HPET " (udec sys.q35::*hpet-fires*) ")" ", resets "
        (udec sys.q35::*resets*) ", unassigned accesses " (udec sys.q35::*unassigned*)
-       ", debugcon bytes " (udec sys.q35::*debugcon*) ", serial bytes " (udec (dev.uart:uart-chars sys.q35::*uart*)))
+       ", debugcon bytes " (udec sys.q35::*debugcon*) ", serial bytes " (udec (dev.io.uart:uart-chars sys.q35::*uart*)))
   (say 0 "run: instructions " (udec *insns*) ", frames " (udec *frames*) ", virtual "
        (udec (floor *ticks* (floor +cpu-hz+ 1000))) " ms, real " (udec (floor real-us 1000)) " ms"))
 

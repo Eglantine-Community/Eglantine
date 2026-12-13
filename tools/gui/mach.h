@@ -22,7 +22,7 @@ typedef struct {
 /* the parts of a machine's board for the Kit manager's picture of it (board.c), all of them read from the tree:
    PART_CPU the main CPU's model (XSPE_MACHINE_CPU); PART_COPRO the guests' other models (XSPE_<ISA>_MODELS, or the
    guest's name); PART_CHIP the devices on the chip: the Lisp files of the machine's own device areas
-   (sys/<machine>/...) and of a dev/<x> area whose <x> those files' first lines name (dev/tegra for the Switch,
+   (sys/<machine>/...) and of a dev/<x> area whose <x> those files' first lines name (dev/soc/tegra for the Switch,
    whose soc.lisp says "the Switch's Tegra X1");
    PART_MEM a memory: a file whose name has "ram" or "mem"; PART_CTRL the rest of the hardware: the other device
    areas, else the machine folder's own Lisp files that are not the run's (main, loop, sched, show...) */
@@ -41,7 +41,7 @@ typedef struct {
 	int role;
 	char about[112]; /* the words of its file's first line after " - " (the tooltip), or "" */
 	int on; /* 0: a device this mode does not model (device areas outside lle) */
-	char file[160]; /* its Lisp under src/ (dev/tegra/mc.lisp, isa/mips/model/vr4300.lisp), or "" */
+	char file[160]; /* its Lisp under src/ (dev/soc/tegra/mc.lisp, isa/mips/model/vr4300.lisp), or "" */
 } MachPart;
 
 typedef struct {

@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.coco.main
-  (:use :cl :core :lib :isa.m6809 :dev.m6821 :sys.coco :run))
+  (:use :cl :core :lib :isa.m6809 :dev.io.m6821 :sys.coco :run))
 
 (in-package :sys.coco.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a CoCo .BIN chunked binary or Program Pak cartridge ROM"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.m6821 :sys.coco))
+(define-state :packages (:dev.io.m6821 :sys.coco))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

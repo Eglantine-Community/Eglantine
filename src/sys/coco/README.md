@@ -2,7 +2,7 @@
 # src/sys/coco: TRS-80 Color Computer (CoCo 2)
 
 Motorola MC6809E (`src/isa/m6809`) at 0.895 MHz, dual Motorola MC6821 PIAs
-(`src/dev/m6821`, `FF00h`–`FF03h` Field Sync IRQ + `FF20h`–`FF23h` 6-bit sound
+(`src/dev/io/m6821`, `FF00h`–`FF03h` Field Sync IRQ + `FF20h`–`FF23h` 6-bit sound
 DAC and VDG mode pins), MC6883 SAM (`FFC0h`–`FFDFh` display base, VDG mode, and
 64 KiB RAM map), Motorola MC6847 VDG 256x192 9-colour renderer
 (`SG4`/`CG2`/`CG3`/`CG6`/`RG6`), 64 KiB RAM, and CoCo `.BIN` / Program Pak ROM
@@ -12,7 +12,7 @@ loader.
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `m6809`, `dev/m6821`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `m6809`, `dev/io/m6821`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.coco` package and exports |
 | `sched.lisp` | NTSC 0.895 MHz timing (57 cycles/line, 262 lines/frame) and memory layout |

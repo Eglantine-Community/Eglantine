@@ -555,7 +555,7 @@ the low BITS bits of its argument ARG (from 0) in its result, that the other
 bits depend only on the other bits of that argument (its page), on FN's
 other arguments and on memory, and that a call may be skipped when the same
 call of the page was made and no memory changed since. An SMMU's
-translation is such a function (`tmc-translate`, `src/dev/tegra/mc.lisp`).
+translation is such a function (`tmc-translate`, `src/dev/soc/tegra/mc.lisp`).
 A `dotimes` that stores nothing then computes FN once for each page:
 
 - the loop stores nothing when it, and each function it calls, makes no

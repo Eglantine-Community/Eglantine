@@ -1,4 +1,4 @@
-;;;; sata.lisp - the glue of ICH9's AHCI controllers (src/dev/ahci): the disks and the CD-ROM of the shorthands.
+;;;; sata.lisp - the glue of ICH9's AHCI controllers (src/dev/storage/ahci): the disks and the CD-ROM of the shorthands.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The attach interface of README.md: each controller a PCI function with
@@ -24,7 +24,7 @@
 ;;;; (MAP-CHANGED) after each write to a controller that ran commands.
 ;;;;
 ;;;; A disk's image is never written: its writes go to a write overlay
-;;;; (src/dev/blk) in the wide space, disk N's at (N + 1) x 256 GiB, and last
+;;;; (src/dev/storage/blk) in the wide space, disk N's at (N + 1) x 256 GiB, and last
 ;;;; the run. The media are opened once, at the first reset; a reset keeps
 ;;;; them.
 
@@ -58,44 +58,44 @@
     (let ((var (intern (format nil "*~A*" (symbol-name name)) (find-package :sys.q35)))
           (here (if (= c 0) t `(sata-has-disks ,c))))
       `(progn
-         (declaim (type dev.ahci:ahci ,var))
-         (defparameter ,var (dev.ahci:make-ahci))
+         (declaim (type dev.storage.ahci:ahci ,var))
+         (defparameter ,var (dev.storage.ahci:make-ahci))
          (define-q35-pci ,name :dev ,dev :fn ,fn :mmio t)
          (defun ,(f "RESET") ()
            (when (= *sata-opened* 0)
              (setq *sata-opened* 1)
              (sata-open))
            ;; RAM is the wide space at its physical address (mem.lisp): no flat window
-           (dev.ahci:ahci-set-memory ,var 0 #xFFFFFFFF 0)
-           (dev.ahci:ahci-set-high-memory ,var 0 (ram-end))
-           (dev.ahci:ahci-set-source ,var ,(+ (* dev 8) fn))
-           (dev.ahci:ahci-reset ,var)
+           (dev.storage.ahci:ahci-set-memory ,var 0 #xFFFFFFFF 0)
+           (dev.storage.ahci:ahci-set-high-memory ,var 0 (ram-end))
+           (dev.storage.ahci:ahci-set-source ,var ,(+ (* dev 8) fn))
+           (dev.storage.ahci:ahci-reset ,var)
            nil)
          (defun ,(f "CFG-READ") (off)
            (declare (type u32 off))
-           (if ,here (dev.ahci:ahci-cfg-read ,var off) #xFFFFFFFF))
+           (if ,here (dev.storage.ahci:ahci-cfg-read ,var off) #xFFFFFFFF))
          (defun ,(f "CFG-WRITE") (off v mask)
            (declare (type u32 off v mask))
-           (when ,here (dev.ahci:ahci-cfg-write ,var off v mask))
+           (when ,here (dev.storage.ahci:ahci-cfg-write ,var off v mask))
            nil)
-         (defun ,(f "LINE") () (if ,here (dev.ahci:ahci-line ,var) 0))
+         (defun ,(f "LINE") () (if ,here (dev.storage.ahci:ahci-line ,var) 0))
          (defun ,(f "MMIO-P") (pa)
            (declare (type u64 pa))
-           (let ((b (dev.ahci:ahci-abar ,var)))
+           (let ((b (dev.storage.ahci:ahci-abar ,var)))
              (declare (type u64 b))
              (and ,here (/= b 0) (>= pa b) (< pa (+ b #x1000)))))
          (defun ,(f "MMIO-READ") (pa size)
            (declare (type u64 pa) (type u32 size))
-           (let ((off (wrap 32 (- pa (dev.ahci:ahci-abar ,var)))))
+           (let ((off (wrap 32 (- pa (dev.storage.ahci:ahci-abar ,var)))))
              (declare (type u32 off))
-             (dev-lane-value (dev.ahci:ahci-read ,var (logand off #xFFC)) off size)))
+             (dev-lane-value (dev.storage.ahci:ahci-read ,var (logand off #xFFC)) off size)))
          (defun ,(f "MMIO-WRITE") (pa size v)
            (declare (type u64 pa) (type u32 size v))
-           (let ((off (wrap 32 (- pa (dev.ahci:ahci-abar ,var)))) (n (dev.ahci:ahci-commands ,var)))
+           (let ((off (wrap 32 (- pa (dev.storage.ahci:ahci-abar ,var)))) (n (dev.storage.ahci:ahci-commands ,var)))
              (declare (type u32 off) (type u64 n))
-             (dev.ahci:ahci-write ,var (logand off #xFFC) (wrap 32 (ash v (dev-lane-shift off))) (dev-lane-mask off size))
+             (dev.storage.ahci:ahci-write ,var (logand off #xFFC) (wrap 32 (ash v (dev-lane-shift off))) (dev-lane-mask off size))
              ;; commands ran (their DMA into RAM, at once): code the CPU decoded may be under it
-             (unless (= n (dev.ahci:ahci-commands ,var)) (map-changed)))
+             (unless (= n (dev.storage.ahci:ahci-commands ,var)) (map-changed)))
            nil)))))
 
 (define-q35-ahci sata 31 2 0)
@@ -115,10 +115,10 @@
          (n (host-arg (aref *opt-hd* k) p 4000)))
     (declare (type u32 port p letter) (type (signed-byte 32) n))
     (mem-write 8 letter (+ 97 k))           ; the option's last letter: --hdA
-    (if (or (<= n 0) (= (dev.ahci:ahci-set-disk h port p (wrap 32 n)) 0))
+    (if (or (<= n 0) (= (dev.storage.ahci:ahci-set-disk h port p (wrap 32 n)) 0))
         (say 0 "q35: --hd" (text letter 1) "'s image " (text p (max n 0)) " cannot be opened: no disk there")
         (progn
-          (dev.ahci:ahci-set-overlay h port (ash (+ k 1) +overlay-span-bits+))
+          (dev.storage.ahci:ahci-set-overlay h port (ash (+ k 1) +overlay-span-bits+))
           (say 1 "q35: --hd" (text letter 1) " on AHCI " (udec (floor k 6)) " port " (udec port)
                ", its writes in an overlay for the run"))))
   nil)
@@ -149,7 +149,7 @@
     (unless (= arg +no-arg+)
       (let* ((p (stage-alloc 4096)) (n (host-arg arg p 4096)))
         (declare (type u32 p) (type (signed-byte 32) n))
-        (if (or (<= n 0) (= (dev.ahci:ahci-set-drive *sata* 2 p (wrap 32 n)) 0))
+        (if (or (<= n 0) (= (dev.storage.ahci:ahci-set-drive *sata* 2 p (wrap 32 n)) 0))
             (say 0 "q35: the CD-ROM's image cannot be opened: the drive has no disc")
             (say 1 "q35: the CD-ROM on AHCI port 2")))))
   nil)

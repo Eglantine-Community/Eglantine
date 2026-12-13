@@ -1,7 +1,7 @@
 ;;;; spu2io.lisp - the SPU2 on the IOP: its registers at 1F900000h, its DMA channels 4 and 7, its line 9, its clock.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The SPU2 is src/dev/spu2's description; the IOP ([PS2TEK] "Memory Map",
+;;;; The SPU2 is src/dev/audio/spu2's description; the IOP ([PS2TEK] "Memory Map",
 ;;;; "IOP DMA", "IOP Interrupts") maps its 2 KiB of registers ([PS2TEK] says 1
 ;;;; KB; libsd's and [PCSX2]'s reach 7FFh, IRQINFO at 7C2h for one) at
 ;;;; 1F900000h (16-bit; a 32-bit access is two, a byte one half of one), gives

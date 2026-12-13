@@ -3,7 +3,7 @@
 ;; branch typed by the host function's result and one NIL, which join to no
 ;; usable value. ctil lowered the branches' statements only, and a host call is
 ;; an expression, not a statement: the call was dropped with the value
-;; (src/dev/sdcard's raw block reads read nothing). tests/CMakeLists.txt:
+;; (src/dev/storage/sdcard's raw block reads read nothing). tests/CMakeLists.txt:
 ;; lower_dropeff (tests/golden/lower_dropeff.out).
 (in-package :core)
 

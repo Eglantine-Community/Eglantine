@@ -426,7 +426,7 @@ kit: --cdrom (QEMU's shorthand for a CD-ROM drive's disc) names nothing this mac
 A firmware file with a usual place (a package's `share/qemu`) has that
 place as its default: lib's `arg-path` reads the option's path, else the
 first default that opens. Media are never written: a disk's writes go to
-its write overlay (`src/dev/blk`) and last the run.
+its write overlay (`src/dev/storage/blk`) and last the run.
 
 ## ACPI tables
 
@@ -776,7 +776,7 @@ key pressed or released, at the level of its key (its USB HID usage,
 which an SDL scancode is), with the modifiers held, in the order typed
 (src/lib's `host-key-event`); a key held repeats at the host's rate. The
 machine's keyboard makes them its own codes (the PS/2 keyboard's set 2,
-or set 1 as the i8042 translates them: `src/dev/ps2`). Scripts type with
+or set 1 as the i8042 translates them: `src/dev/input/ps2`). Scripts type with
 key commands ("Scripted input"). A kit built with `-DXSPE_INPUT_HOST=none`
 ("Input") reads no keys either.
 

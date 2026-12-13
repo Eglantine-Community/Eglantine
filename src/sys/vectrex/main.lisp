@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.vectrex.main
-  (:use :cl :core :lib :isa.m6809 :dev.m6522 :dev.ay8910 :sys.vectrex :run))
+  (:use :cl :core :lib :isa.m6809 :dev.io.m6522 :dev.audio.ay8910 :sys.vectrex :run))
 
 (in-package :sys.vectrex.main)
 
@@ -15,7 +15,7 @@
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)")
   (:path "--bios" *opt-bios* "FILE" "optional 8 KiB Vectrex executive BIOS ROM (E000h-FFFFh)"))
 
-(define-state :packages (:dev.m6522 :dev.ay8910 :sys.vectrex))
+(define-state :packages (:dev.io.m6522 :dev.audio.ay8910 :sys.vectrex))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

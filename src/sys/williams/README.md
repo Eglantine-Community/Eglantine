@@ -2,7 +2,7 @@
 # src/sys/williams: Williams 1st-Generation MC6809 Arcade Board
 
 Motorola MC6809 (`src/isa/m6809`) at 1.00 MHz, dual Motorola MC6821 PIAs
-(`src/dev/m6821`, `C804h`–`C807h` and `C80Ch`–`C80Fh`), 304x256 4-bpp
+(`src/dev/io/m6821`, `C804h`–`C807h` and `C80Ch`–`C80Fh`), 304x256 4-bpp
 column-major bitmap framebuffer (`0000h`–`97FFh`, 48 KiB RAM total), 16-entry
 `BBGGGRRR` palette RAM (`C000h`–`C00Fh`), SC2 hardware DMA blitter
 (`CA00h`–`CA07h`), scanline counter (`CB00h`), watchdog (`CBFFh`), 1 KiB CMOS
@@ -12,7 +12,7 @@ RAM (`CC00h`–`CFFFh`), PIA0 Port B sound trigger DAC, and banked ROM loader.
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `m6809`, `dev/m6821`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `m6809`, `dev/io/m6821`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.williams` package and exports |
 | `sched.lisp` | 1.00 MHz timing (64 cycles/line, 262 lines/frame) and flat memory layout |

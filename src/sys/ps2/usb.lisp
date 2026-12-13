@@ -1,7 +1,7 @@
 ;;;; usb.lisp - the USB host controller on the IOP: an OpenHCI one at 1F801600h, its line 22, its DMA channel's enable in DPCR2, its clock.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The controller is src/dev/ohci's description, with two ports ([PCSX2]
+;;;; The controller is src/dev/usb/ohci's description, with two ports ([PCSX2]
 ;;;; pcsx2/USB/USB.cpp's ohci_create; [PS2SDK] iop/usb/usbd/src/hub_resets.c
 ;;;; resets HcRhPortStatus[0] and [1]) and no device on them. What is the
 ;;;; IOP's:

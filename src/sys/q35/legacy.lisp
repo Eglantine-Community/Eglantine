@@ -5,25 +5,25 @@
 ;;;; src/dev, at the ports of QEMU's q35 ([QEMU-Q35] runs: info mtree -f's
 ;;;; I/O address space) and of the PC ([ICH9] 9.3, "I/O Map" *unverified*):
 ;;;;
-;;;;   20h-21h, A0h-A1h  the master and slave 8259 (src/dev/i8259); the
+;;;;   20h-21h, A0h-A1h  the master and slave 8259 (src/dev/irq/i8259); the
 ;;;;                     slave on the master's IR2
 ;;;;   4D0h-4D1h         ELCR: the inputs level triggered, a bit each
 ;;;;                     (IRQ 0, 1, 2, 8, 13 always edge)
-;;;;   40h-43h           the 8254 (src/dev/i8254): counter 0 on IRQ0,
+;;;;   40h-43h           the 8254 (src/dev/timer/i8254): counter 0 on IRQ0,
 ;;;;                     counter 2's GATE and OUT on port 61h
 ;;;;   61h               NMI status and control: bit 0 counter 2's GATE, 1
 ;;;;                     the speaker's data, 4 the refresh toggle (it
 ;;;;                     changes each 15 us *unverified*), 5 counter 2's OUT
-;;;;   70h-73h           the RTC (src/dev/rtc): index (bit 7 masks NMI) and
+;;;;   70h-73h           the RTC (src/dev/timer/rtc): index (bit 7 masks NMI) and
 ;;;;                     data, the upper bank at 72h-73h; IRQ8
 ;;;;   80h               POST codes: kept, said at the end
 ;;;;   92h               bit 1 the A20 gate, bit 0 a write of 1 resets the CPU
 ;;;;   B2h-B3h           APM control (raises an SMI) and status
-;;;;   3F8h-3FFh         COM1, a 16550 (src/dev/uart) on IRQ4, to the console
+;;;;   3F8h-3FFh         COM1, a 16550 (src/dev/io/uart) on IRQ4, to the console
 ;;;;   402h              QEMU's debug console: each byte written to the
 ;;;;                     console; reads E9h ([QEMU-Q35]: isa-debugcon's
 ;;;;                     readback *unverified*)
-;;;;   510h-511h, 514h-51Bh  fw_cfg (src/dev/fwcfg, fwcfg.lisp)
+;;;;   510h-511h, 514h-51Bh  fw_cfg (src/dev/misc/fwcfg, fwcfg.lisp)
 ;;;;   CF8h-CFFh         the PCI host's address and data (board.lisp), and
 ;;;;                     ICH9's Reset Control at CF9h: bit 2 written 1 resets
 ;;;;                     the machine

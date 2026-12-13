@@ -122,10 +122,10 @@
   (w32 #x70019020 (logior #xE0000000 (ash #x80100000 -12)))
   (w32 #x70019ABC (logior #x80000000 5))
   (w32 #x70019A94 (logior #x80000000 #x05050505))
-  (check "smmu off: the SE's address physical" (dev.tegra:tse-iova *se* #x80003010) #x80003010)
+  (check "smmu off: the SE's address physical" (dev.soc.tegra:tse-iova *se* #x80003010) #x80003010)
   (w32 #x70019010 1)
-  (check "the SE's linked list address translated (spl's device space)" (dev.tegra:tse-iova *se* #x80003010) #x80234010)
-  (check "the SE's address below DRAM (TZRAM) as it is" (dev.tegra:tse-iova *se* #x7C010040) #x7C010040)
+  (check "the SE's linked list address translated (spl's device space)" (dev.soc.tegra:tse-iova *se* #x80003010) #x80234010)
+  (check "the SE's address below DRAM (TZRAM) as it is" (dev.soc.tegra:tse-iova *se* #x7C010040) #x7C010040)
   (check "SDMMC1's DMA address translated" (sdhci-iova *sdmmc1* #x80003010) #x80234010)
   (check "SDMMC2 (its ASID register clear) not translated" (sdhci-iova *sdmmc2* #x80003010) #x80003010))
 

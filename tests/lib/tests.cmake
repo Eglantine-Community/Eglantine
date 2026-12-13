@@ -220,12 +220,12 @@ if(WIN32)
     target_link_libraries(hid_win32_xinput_dll PRIVATE user32)
     add_test(NAME hid_win32_xinput_dll COMMAND hid_win32_xinput_dll)
 endif()
-# the dos back end's set-1 table (tools/ctil/resolute/dos/hidset1.h, committed) made again from src/dev/ps2's
+# the dos back end's set-1 table (tools/ctil/resolute/dos/hidset1.h, committed) made again from src/dev/input/ps2's
 # (tools/isagen/set1.lisp) and required to be the same
 list(JOIN XSPE_CORE "|" hid_core)
 list(JOIN XSPE_LIB "|" hid_lib)
 add_test(NAME lib_hidset1 COMMAND ${CMAKE_COMMAND}
-    "-DCMD=${CMAKE_COMMAND};-DCTIL=$<TARGET_FILE:ctil>;-DCTIL_OPTS=@${xspe_ctil_optdir}/lib_hidset1.rsp;-DINPUT=${hid_core}|${hid_lib}|${PROJECT_SOURCE_DIR}/src/dev/dev/package.lisp|${PROJECT_SOURCE_DIR}/src/dev/dev/dev.lisp|${PROJECT_SOURCE_DIR}/src/dev/ps2/package.lisp|${PROJECT_SOURCE_DIR}/src/dev/ps2/ps2.lisp|${PROJECT_SOURCE_DIR}/tools/isagen/set1.lisp;-DOUT=@OUT@;-P;${PROJECT_SOURCE_DIR}/tools/isagen/buildgen.cmake"
+    "-DCMD=${CMAKE_COMMAND};-DCTIL=$<TARGET_FILE:ctil>;-DCTIL_OPTS=@${xspe_ctil_optdir}/lib_hidset1.rsp;-DINPUT=${hid_core}|${hid_lib}|${PROJECT_SOURCE_DIR}/src/dev/dev/package.lisp|${PROJECT_SOURCE_DIR}/src/dev/dev/dev.lisp|${PROJECT_SOURCE_DIR}/src/dev/input/ps2/package.lisp|${PROJECT_SOURCE_DIR}/src/dev/input/ps2/ps2.lisp|${PROJECT_SOURCE_DIR}/tools/isagen/set1.lisp;-DOUT=@OUT@;-P;${PROJECT_SOURCE_DIR}/tools/isagen/buildgen.cmake"
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hidset1/hidset1.h -DREF=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/dos/hidset1.h
     -P ${xspe_tests}/regenfile.cmake)
 # the keyboard-as-pad table the back ends read (tools/ctil/resolute/hid/hidkeypad.h, committed) solved again

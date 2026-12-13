@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.atari800.main
-  (:use :cl :core :lib :isa.m6502 :dev.pokey :dev.m6821 :sys.atari800 :run))
+  (:use :cl :core :lib :isa.m6502 :dev.audio.pokey :dev.io.m6821 :sys.atari800 :run))
 
 (in-package :sys.atari800.main)
 
@@ -15,7 +15,7 @@
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)")
   (:path "--os" *opt-os* "FILE" "optional 10 KiB Atari 800 OS ROM (D800h-FFFFh)"))
 
-(define-state :packages (:dev.pokey :dev.m6821 :sys.atari800))
+(define-state :packages (:dev.audio.pokey :dev.io.m6821 :sys.atari800))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

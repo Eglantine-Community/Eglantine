@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.sms.main
-  (:use :cl :core :lib :isa.z80 :dev.sn76489 :sys.sms :run))
+  (:use :cl :core :lib :isa.z80 :dev.audio.sn76489 :sys.sms :run))
 
 (in-package :sys.sms.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a Master System cartridge ROM (.sms / .rom, up to 1 MiB)"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.sn76489 :sys.sms))
+(define-state :packages (:dev.audio.sn76489 :sys.sms))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

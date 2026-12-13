@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.galaxian
-  (:use :cl :core :lib :isa.z80 :dev.ay8910)
+  (:use :cl :core :lib :isa.z80 :dev.audio.ay8910)
   (:export
     #:*cpu* #:*cycles* #:*insns* #:*frames* #:*scanline*
     #:*frame-limit* #:*insn-limit* #:*gx-stop* #:*hash-every* #:*audio-on*

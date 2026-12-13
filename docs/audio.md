@@ -57,7 +57,7 @@ name)` at transpile time).
 |---|---|---|
 | `aud-format` | `s16le s16be s8 u8 s32le f32le f32be spu-adpcm xa-adpcm level` | a voice's or a stream's samples. Core decodes the ADPCM kinds (`aud-adpcm-predict`: the four filters of [PSXSPX] "SPU ADPCM Samples", XA's the same). `level`: a value held between events, which the output samples (the Game Boy's channels) |
 | `aud-interp` | `hold nearest linear gauss-spu sinc` | the resampling rules ([Resampling](#resampling)) |
-| `aud-env` | `none linear exponential spu-adsr psg-step` | an envelope segment's law: `aud-env-linear`, `aud-env-exp`; `spu-adsr` is dev/spu's `env-step` ([PSXSPX] "Envelope Operation"), `psg-step` dev/psg's |
+| `aud-env` | `none linear exponential spu-adsr psg-step` | an envelope segment's law: `aud-env-linear`, `aud-env-exp`; `spu-adsr` is dev/audio/spu's `env-step` ([PSXSPX] "Envelope Operation"), `psg-step` dev/audio/psg's |
 | `aud-pan` | `q15-pair equal-power` | a volume's law: a Q15 gain a side (`aud-q15`), or a pan position through a cosine table baked at transpile time (`aud-pan-gain`) |
 | `aud-clamp` | `sat16 sat32 wrap16 none` | what a bus does past its range |
 | `aud-fx` | `none one-pole biquad delay echo reverb-spu reverb-i3dl2` | effects: `aud-one-pole`, `aud-biquad-step` (direct form I, Q14, [RBJ-EQ]), `aud-delay-step`, `aud-echo-step`; reverb as a network of stages (below) |
@@ -72,14 +72,14 @@ Voices. `defaudbank` makes a chip's bank as a structure of arrays: the
 core fields every voice has (`addr`, `repeat` its loop's start, `counter`
 its position with 12 fraction bits, `env` and `envctr`, `phase` off,
 attack, decay, sustain, release, `out`), then the chip's own. The PS SPU's
-bank (`src/dev/spu`) is one, of format `spu-adpcm`, interpolation
+bank (`src/dev/audio/spu`) is one, of format `spu-adpcm`, interpolation
 `gauss-spu`, envelope `spu-adsr`.
 
 Reverb is a network of stages over a work memory the chip owns (its reads
 and writes masked as its hardware masks them): `aud-rv-refl` (a
 reflection), `aud-rv-apf-in` and `aud-rv-apf-out` (an all-pass stage, its
 output reading its delayed sample again after its write). The PS SPU's
-network ([PSXSPX] "SPU Reverb Formula") is dev/spu's `spu-reverb-net`: the
+network ([PSXSPX] "SPU Reverb Formula") is dev/audio/spu's `spu-reverb-net`: the
 chip names its registers by [PSXSPX]'s names and gives its work area's
 accessors, so the PS2's SPU2 can make the same network. I3DL2's listener
 reverb ([I3DL2], the Xbox's DirectSound, OpenAL's EFX) has its parameters
@@ -891,8 +891,8 @@ tremolo and vibrato, the noise LFSR). `aud-fm-write` takes a register
 (bit 8 the second bank), `aud-fm-sample` one sample at 49716 Hz of the four
 outputs A-D; with 18 slots it is an OPL2's (the YM3812's own differences,
 [NUKED-OPL2]: its envelope's mute, its delayed channel parameters, its
-DAC, are not described yet: dev/opl says so once). The chip's ports,
-timers and status are `src/dev/opl`'s.
+DAC, are not described yet: dev/audio/opl says so once). The chip's ports,
+timers and status are `src/dev/audio/opl`'s.
 
 ## Wavetable voices
 
@@ -939,11 +939,11 @@ The ISA side of the q35 board (`src/sys/q35/isa.lisp`), cards by QEMU's
 
 | Card | Option | What is described |
 |---|---|---|
-| Sound Blaster 1.x, 2.0, Pro, Pro 2, 16 (`src/dev/sb16`) | `-device sb1`/`sb2`/`sbpro`/`sbpro2`/`sb16,iobase=,irq=,dma=,dma16=,mpu=` | the DSP (1.05 to 4.05): 8/16-bit single and auto-initialised DMA, high speed, ADPCM 2/2.6/4-bit, direct DAC, rates, pause, speaker, identification; the CT1345 and CT1745 mixers as gains; the OPL2 or OPL3; the SB16's MPU-401 UART (MIDI out counted: no synthesizer yet). The first Pro's right OPL2 is not described |
-| AdLib (`src/dev/opl`) | `-device adlib` | a YM3812 at 388h; without one a Sound Blaster answers 388h with its FM |
-| Gravis UltraSound (`src/dev/gus`) | `-device gus,iobase=,irq=,dma=,ram=` | the GF1: 32 voices over its DRAM (poke, DMA from the host), wave and ramp IRQs, timers 1 and 2, the voice count's rate. Not described: DMA to the host, sampling, the rollover bit |
+| Sound Blaster 1.x, 2.0, Pro, Pro 2, 16 (`src/dev/audio/sb16`) | `-device sb1`/`sb2`/`sbpro`/`sbpro2`/`sb16,iobase=,irq=,dma=,dma16=,mpu=` | the DSP (1.05 to 4.05): 8/16-bit single and auto-initialised DMA, high speed, ADPCM 2/2.6/4-bit, direct DAC, rates, pause, speaker, identification; the CT1345 and CT1745 mixers as gains; the OPL2 or OPL3; the SB16's MPU-401 UART (MIDI out counted: no synthesizer yet). The first Pro's right OPL2 is not described |
+| AdLib (`src/dev/audio/opl`) | `-device adlib` | a YM3812 at 388h; without one a Sound Blaster answers 388h with its FM |
+| Gravis UltraSound (`src/dev/audio/gus`) | `-device gus,iobase=,irq=,dma=,ram=` | the GF1: 32 voices over its DRAM (poke, DMA from the host), wave and ramp IRQs, timers 1 and 2, the voice count's rate. Not described: DMA to the host, sampling, the rollover bit |
 
-The 8237 pair (`src/dev/isa`) moves the cards' bytes: pages, 64 KiB and
+The 8237 pair (`src/dev/bus/isa`) moves the cards' bytes: pages, 64 KiB and
 128 KiB boundaries, auto-initialisation, the terminal count. Each card is
 brought to the machine's time at each access and each slice; its next IRQ
 is an event of the board, so a halted CPU wakes for it.
@@ -952,13 +952,13 @@ is an event of the board, so a halted CPU wakes for it.
 
 On the audio state:
 
-* **The PS1** (`src/sys/ps1/spu.lisp`, `src/dev/spu`): the voices as a
-  `defaudbank` with core's ADPCM, Gaussian table and dev/spu's ADSR law;
+* **The PS1** (`src/sys/ps1/spu.lisp`, `src/dev/audio/spu`): the voices as a
+  `defaudbank` with core's ADPCM, Gaussian table and dev/audio/spu's ADSR law;
   the reverb as `spu-reverb-net`; the mix at 44.1 kHz to the ring by the
   host's rule. Bit for bit: Vib-Ribbon's 3000 frames give the same samples
   as before, the old step from s16 to the file (f32 x 32767, truncated)
   aside, which lost a value in two (`gamerun_ps1_audio_*`, `ps1_reverb`).
-* **The Game Boy** (`src/sys/gb/apu.lisp`, `src/dev/psg`): the channels
+* **The Game Boy** (`src/sys/gb/apu.lisp`, `src/dev/audio/psg`): the channels
   as a held level sampled by HOLD over the dot clock at the ring's rate,
   level x 8 into the ring. The stream is the same as before, its step to
   s16 aside (`gb_audio`).
@@ -980,7 +980,7 @@ Not yet, and what each needs:
 | NES (`sys/nes/apu.lisp`) | `audio-put` | its channels as a held level over the CPU clock (as the Game Boy), its non-linear mixer as a rule |
 | Mega Drive (`sys/md/ym.lisp`) | `audio-put` | the YM2612's operators as voices (an FM law in core), the PSG as a held level |
 | Atari 2600 (`sys/a2600/audio.lisp`) | f32 blocks | the TIA's two channels as a held level |
-| PS2 (`sys/ps2/spu2io.lisp`, `dev/spu2`) | f32 blocks | the two cores' banks are dev/spu's already: the mix and its reverb as the PS1's (`spu-reverb-net` on the SPU2's registers) |
+| PS2 (`sys/ps2/spu2io.lisp`, `dev/audio/spu2`) | f32 blocks | the two cores' banks are dev/audio/spu's already: the mix and its reverb as the PS1's (`spu-reverb-net` on the SPU2's registers) |
 | DS (`sys/nds/spu.lisp`) | f32 blocks | 16 voices (PCM8, PCM16, IMA-ADPCM: a core format to add, PSG) with their capture units: read back, so the reference |
 | 3DS (`sys/ctr/audio`) | f32 blocks | the DSP's voices (its firmware's mixer) as voices, its effects as the state's |
 | PS3 (`sys/ps3/lv2/audio.lisp`) | ports as f32 blocks, mixed by the platform | each port an f32 stream: open-loop, so the OS mixer can take it whole |

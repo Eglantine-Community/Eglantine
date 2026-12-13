@@ -6,7 +6,7 @@
 ;;;; BSD-2-Clause notice below), the registers 060h-0A7h (GBATEK "GBA Sound
 ;;;; Controller" *(unverified)*):
 ;;;;
-;;;; - The PSG, the Game Boy's four channels, is src/dev/psg (NBA's PSG/*.cc,
+;;;; - The PSG, the Game Boy's four channels, is src/dev/audio/psg (NBA's PSG/*.cc,
 ;;;;   shared with the Game Boy's APU): the registers 060h-084h are its NR10 to
 ;;;;   NR52 (NR-OF-BYTE), the wave channel with the GBA's two banks (the bank
 ;;;;   not playing at 090h-09Fh). Its frame sequencer steps every 32768 cycles
@@ -56,7 +56,7 @@
 (declaim (type u8 *snd-master* *psg-vol* *dma-ctl* *dma-vols* *bias-res*)
          (type u16 *bias-level*))
 (defparameter *snd-master* 0)            ; SOUNDCNT_X bit 7
-(defparameter *psg-vol* 0)               ; SOUNDCNT_H bits 0-1 (SOUNDCNT_L is NR50 and NR51, src/dev/psg)
+(defparameter *psg-vol* 0)               ; SOUNDCNT_H bits 0-1 (SOUNDCNT_L is NR50 and NR51, src/dev/audio/psg)
 (defparameter *dma-vols* 0)              ; bits 2-3
 (defparameter *dma-ctl* 0)               ; bits 8-15 but the resets: A right, left, timer, B right, left, timer
 (defparameter *bias-level* #x200)
@@ -136,7 +136,7 @@
 ;;; ---- the sequencer and the mixer ----------------------------------------------------------------------
 
 (defun sound-seq-event (at)
-  "the frame sequencer's step at cycle AT (src/dev/psg)"
+  "the frame sequencer's step at cycle AT (src/dev/audio/psg)"
   (declare (type u64 at))
   (psg-seq-step at)
   (board-schedule +ev-sound-seq+ (+ at +seq-cycles+))

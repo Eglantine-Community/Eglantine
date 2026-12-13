@@ -2,15 +2,15 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The ICH9's LPC bridge decodes the legacy ISA side ([ICH9] 5.1): its 8237
-;;;; pair (src/dev/isa/dma.lisp, the ports legacy.lisp gave no transfer to
+;;;; pair (src/dev/bus/isa/dma.lisp, the ports legacy.lisp gave no transfer to
 ;;;; before) and the cards a run names with QEMU's -device (main.lisp), each
 ;;;; at the base, IRQ and DMA channels its properties choose:
 ;;;;
 ;;;;   -device sb16,iobase=0x220,irq=5,dma=1,dma16=5,mpu=0x330
-;;;;                 a Sound Blaster 16 (src/dev/sb16); sbpro2, sbpro, sb2,
+;;;;                 a Sound Blaster 16 (src/dev/audio/sb16); sbpro2, sbpro, sb2,
 ;;;;                 sb1 the older models (no dma16, no MPU), at most one
 ;;;;   -device gus,iobase=0x240,irq=11,dma=1,ram=1024
-;;;;                 a Gravis UltraSound (src/dev/gus), its DRAM in KiB
+;;;;                 a Gravis UltraSound (src/dev/audio/gus), its DRAM in KiB
 ;;;;   -device adlib,iobase=0x388
 ;;;;                 an AdLib: a YM3812 at 388h-389h (QEMU's adlib defaults to
 ;;;;                 220h; the real card's base is 388h). Without one, a

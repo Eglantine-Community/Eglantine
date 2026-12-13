@@ -2,10 +2,10 @@
 # src/sys/bbcmicro: BBC Micro Model B Home Computer
 
 MOS 6502 (`src/isa/m6502`, model `mos6502`, cycle-by-cycle `XSPE_M6502_BUS`) at
-2.00 MHz, Motorola MC6845 CRTC (`src/dev/mc6845`, `FE00h`–`FE01h`), Video ULA
+2.00 MHz, Motorola MC6845 CRTC (`src/dev/video/mc6845`, `FE00h`–`FE01h`), Video ULA
 (`FE20h`–`FE21h`, 16-entry logical-to-physical palette, 640x256 Modes 0/1/2/4/5),
-Texas Instruments SN76489 PSG (`src/dev/sn76489`, driven through the System VIA IC32
-slow-bus strobe), dual MOS 6522 VIAs (`src/dev/m6522`, System VIA `FE40h` with VSync
+Texas Instruments SN76489 PSG (`src/dev/audio/sn76489`, driven through the System VIA IC32
+slow-bus strobe), dual MOS 6522 VIAs (`src/dev/io/m6522`, System VIA `FE40h` with VSync
 CA1 IRQ + User VIA `FE60h`), 32 KiB Main RAM, sideways ROM banking (`FE30h`), and
 binary / optional MOS OS ROM loader.
 
@@ -13,7 +13,7 @@ binary / optional MOS OS ROM loader.
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `m6502` (`mos6502`), `dev/mc6845`, `dev/sn76489`, `dev/m6522`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `m6502` (`mos6502`), `dev/video/mc6845`, `dev/audio/sn76489`, `dev/io/m6522`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.bbcmicro` package and exports |
 | `sched.lisp` | PAL 2.00 MHz timing (128 cycles/line, 312 lines/frame) and flat memory layout |

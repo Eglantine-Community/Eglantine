@@ -1,7 +1,7 @@
 ;;;; rcnt.lisp - the three root counters (timers) at 1F801100h.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; [PSXSPX] "Timers": three 16-bit counters, a bank of src/dev/rcnt (the
+;;;; [PSXSPX] "Timers": three 16-bit counters, a bank of src/dev/timer/rcnt (the
 ;;;; counting, the interrupts, the registers and the gates are described
 ;;;; there, shared with the PS2's IOP), 10h apart. What is the PS1's: the
 ;;;; clock sources, timer 0 the system clock or the GPU's dotclock, timer 1

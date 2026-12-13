@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.atari800
-  (:use :cl :core :lib :isa.m6502 :dev.pokey :dev.m6821)
+  (:use :cl :core :lib :isa.m6502 :dev.audio.pokey :dev.io.m6821)
   (:export
     #:*cpu* #:*pia*
     #:*cycles* #:*insns* #:*frames* #:*scanline*

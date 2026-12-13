@@ -447,13 +447,13 @@ modelled T210) stopped, branch `nxlle`, 2026-12-09.
 ### usb (first blocker)
 
 - Done: XUSB padctl/IPFS/PCI config/xHCI/device windows from the TRM
-  (tools/isagen/t210gen.lisp -> src/dev/tegra/gen/xusb.lisp, src/dev/tegra/xusb.lisp):
+  (tools/isagen/t210gen.lisp -> src/dev/soc/tegra/gen/xusb.lisp, src/dev/soc/tegra/xusb.lisp):
   the device's PCI ID read, the UPHY PLL polls and EP_RELOAD now pass. usb's
   host side (7009_0000h) is never touched in these runs; the host Falcon's
   start is HLE (USBSTS.CNR) and its mailbox is not answered.
 - Then usb probed the BM92T36 PD controller (I2C1 18h), got no acknowledge
   and aborted (run xu3: map identical to fd98's, usb GETs fatal:u).
-- WIP on main (commit "WIP dev/i2c: the BM92T36"). **Pending issue: with it the boot is worse than fd98** (usb stops after usb:pd/usb:pd:c and its dependants never start, see below); it is kept because power delivery must be modelled anyway, so resume from here: the part answers, but usb now
+- WIP on main (commit "WIP dev/bus/i2c: the BM92T36"). **Pending issue: with it the boot is worse than fd98** (usb stops after usb:pd/usb:pd:c and its dependants never start, see below); it is kept because power delivery must be modelled anyway, so resume from here: the part answers, but usb now
   registers only usb:pd and usb:pd:c and loops reading the alert pad (gpio
   session cmd 9, PK4) every 10 ms; hid, psc, fatal and the rest never
   start (ad4.map, ad5.map: worse than fd98). With PK4 low (ad3) it read
@@ -507,15 +507,15 @@ Tracking classic arcade, home-computer and console hardware parity using MAME ha
 
 Completed waves (71 active machines, 49 `src/dev/` packages):
 
-- [x] **Wave 1** (4 shared `src/dev/` chips + 4 boards): `dev/tms9918`, `dev/ay8910`, `dev/sn76489`, `dev/i8255`; `sys/msx1`, `sys/coleco`, `sys/zxspec`, `sys/midway8080`.
-- [x] **Wave 2** (4 shared `src/dev/` chips + 5 boards): `dev/mc6845`, `dev/ym2151`, `dev/msm6295`, `dev/m6522`; `sys/sg1000`, `sys/cpc`, `sys/apple2`, `sys/bbcmicro`, `sys/cps1`.
-- [x] **Wave 3** (`src/isa/m6809` + 2 shared `src/dev/` chips + 4 boards): `isa/m6809`, `dev/m6821`, `dev/pokey`; `sys/williams`, `sys/vectrex`, `sys/atari800`, `sys/coco`.
+- [x] **Wave 1** (4 shared `src/dev/` chips + 4 boards): `dev/video/tms9918`, `dev/audio/ay8910`, `dev/audio/sn76489`, `dev/io/i8255`; `sys/msx1`, `sys/coleco`, `sys/zxspec`, `sys/midway8080`.
+- [x] **Wave 2** (4 shared `src/dev/` chips + 5 boards): `dev/video/mc6845`, `dev/audio/ym2151`, `dev/audio/msm6295`, `dev/io/m6522`; `sys/sg1000`, `sys/cpc`, `sys/apple2`, `sys/bbcmicro`, `sys/cps1`.
+- [x] **Wave 3** (`src/isa/m6809` + 2 shared `src/dev/` chips + 4 boards): `isa/m6809`, `dev/io/m6821`, `dev/audio/pokey`; `sys/williams`, `sys/vectrex`, `sys/atari800`, `sys/coco`.
 
 Remaining high-leverage shared `src/dev/` peripheral chips:
 
-- [ ] `dev/ym2610` / OPN family (`ym2203`, `ym2608`, `ym2610`: 4-op FM + SSG via `dev/ay8910` + ADPCM-A/B for `neogeo`, PC-88/98, Taito F2/B/Z)
-- [ ] `dev/sid` (MOS 6581/8580 3-voice resonant-filter synthesizer, promotable with `sys/c64`)
-- [ ] `dev/namcowsg` (3-channel 4-bit wavetable PSG for early Z80 arcade boards)
+- [ ] `dev/audio/ym2610` / OPN family (`ym2203`, `ym2608`, `ym2610`: 4-op FM + SSG via `dev/audio/ay8910` + ADPCM-A/B for `neogeo`, PC-88/98, Taito F2/B/Z)
+- [ ] `dev/audio/sid` (MOS 6581/8580 3-voice resonant-filter synthesizer, promotable with `sys/c64`)
+- [ ] `dev/audio/namcowsg` (3-channel 4-bit wavetable PSG for early Z80 arcade boards)
 - [ ] `dev/k052109` / `dev/k051960` (Konami tilemap & sprite ASIC pair for 6809/68000 arcade boards)
 - [ ] `dev/saa1099` (Philips 6-channel stereo PSG for SAM Coupe and classic sound cards)
 - [ ] `dev/z80ctc` / `dev/z80pio` / `dev/z80sio` (Z80 daisy-chain counter/timer & I/O family)
@@ -523,16 +523,16 @@ Remaining high-leverage shared `src/dev/` peripheral chips:
 
 Remaining iconic board families:
 
-- [ ] `sms` (Master System / Game Gear: Z80 + Mode 4 VDP extension + `dev/sn76489`)
+- [ ] `sms` (Master System / Game Gear: Z80 + Mode 4 VDP extension + `dev/audio/sn76489`)
 - [ ] `snes` (16-bit `w65c816` console: PPU Mode 0–7 + DMA/HDMA + `isa/spc700` audio subsystem)
 - [ ] `cps2` (68000 + Z80 QSound + CPS-2 object/scroll PPU extension on `sys/cps1`)
-- [ ] `segas16` (System 16 / Super Scaler: 68000 + Z80 + `dev/ym2151` + `dev/i8255` + Sega PCM)
-- [ ] `namco_z80` / `galaxian` (classic Z80 28x36 scrolling tilemap + sprite + `dev/namcowsg` arcade family)
-- [ ] `konami_gx` / `konami_6809` (6809 / 68000 Konami arcade family using `isa/m6809` + `dev/ym2151` + `dev/k052109`)
-- [ ] `taitof2` (68000 + Z80 + TC0100SCN/TC0200OBJ + `dev/ym2610` arcade board)
-- [ ] `atari_vec` (6502 DVG/AVG vector arcade family reusing `dev/pokey`)
-- [ ] `x68000` (Sharp X68000: 68000 + `dev/ym2151` + `dev/msm6295` + `dev/mc68901` + 512x512 multi-layer video)
-- [ ] `pc98` (NEC PC-9801/9821: x86 + `dev/i8255` + uPD7220 GDC + `dev/ym2608`)
+- [ ] `segas16` (System 16 / Super Scaler: 68000 + Z80 + `dev/audio/ym2151` + `dev/io/i8255` + Sega PCM)
+- [ ] `namco_z80` / `galaxian` (classic Z80 28x36 scrolling tilemap + sprite + `dev/audio/namcowsg` arcade family)
+- [ ] `konami_gx` / `konami_6809` (6809 / 68000 Konami arcade family using `isa/m6809` + `dev/audio/ym2151` + `dev/k052109`)
+- [ ] `taitof2` (68000 + Z80 + TC0100SCN/TC0200OBJ + `dev/audio/ym2610` arcade board)
+- [ ] `atari_vec` (6502 DVG/AVG vector arcade family reusing `dev/audio/pokey`)
+- [ ] `x68000` (Sharp X68000: 68000 + `dev/audio/ym2151` + `dev/audio/msm6295` + `dev/mc68901` + 512x512 multi-layer video)
+- [ ] `pc98` (NEC PC-9801/9821: x86 + `dev/io/i8255` + uPD7220 GDC + `dev/ym2608`)
 - [ ] `naomi` / `stv` (SH-4 / SH-2 arcade boards sharing core silicon with `sys/dc` and `sys/saturn`)
 - [ ] `seattle` (Midway MIPS + 3dfx Voodoo `sst1`/`voodoo2` arcade hardware)
 

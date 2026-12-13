@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.gb
-  (:use :cl :core :lib :isa.gbsm83 :dev.psg)
+  (:use :cl :core :lib :isa.gbsm83 :dev.audio.psg)
   (:export
     ;; the clock, the interrupts and the run's counters (sched.lisp)
     #:*dots* #:*insns* #:*frames* #:*frame-limit* #:*insn-limit* #:*gb-stop* #:*frame-done* #:*if* #:*ie*

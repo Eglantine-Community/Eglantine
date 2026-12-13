@@ -1,7 +1,7 @@
-;;;; spu.lisp - the SPU: 24 voices (src/dev/spu), the CD audio input, SPU RAM, capture, reverb, IRQ9; audio out.
+;;;; spu.lisp - the SPU: 24 voices (src/dev/audio/spu), the CD audio input, SPU RAM, capture, reverb, IRQ9; audio out.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The voices are a bank of src/dev/spu's description, which the PS2's SPU2
+;;;; The voices are a bank of src/dev/audio/spu's description, which the PS2's SPU2
 ;;;; makes too: the ADPCM decoding, the interpolation, the envelope, the
 ;;;; pitch counter and the noise generator are there; the registers, the
 ;;;; sound RAM, the IRQ address and the mix are here.
@@ -47,7 +47,7 @@
 ;;;; steps of 44100 passes, as before the audio state), unless audio is off
 ;;;; (*AUDIO-ON* 0). The mix's s16 go to the ring as they are (before, the
 ;;;; platform's f32 x 32767 truncated each one, a value in two lost).
-;;;; The reverb is dev/spu's network (SPU-REVERB-NET) on this chip's
+;;;; The reverb is dev/audio/spu's network (SPU-REVERB-NET) on this chip's
 ;;;; registers and work area.
 
 (in-package :sys.ps1)
@@ -156,7 +156,7 @@
       (setf (aref *spu-ram* a) (logand x #xFF) (aref *spu-ram* (+ a 1)) (logand (ash x -8) #xFF))))
   nil)
 
-;; the reverb's registers by [PSXSPX]'s names, for dev/spu's network: the volumes signed, the offsets x 8 in bytes
+;; the reverb's registers by [PSXSPX]'s names, for dev/audio/spu's network: the volumes signed, the offsets x 8 in bytes
 (defmacro rv-param (name)
   (let* ((names '(dapf1 dapf2 viir vcomb1 vcomb2 vcomb3 vcomb4 vwall vapf1 vapf2 mlsame mrsame mlcomb1 mrcomb1
                   mlcomb2 mrcomb2 dlsame drsame mldiff mrdiff mlcomb3 mrcomb3 mlcomb4 mrcomb4 dldiff drdiff mlapf1

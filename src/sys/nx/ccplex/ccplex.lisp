@@ -20,7 +20,7 @@
 ;;;; access reaches TZRAM and the secure carve-outs (said nowhere yet).
 ;;;;
 ;;;; Interrupts: before each step a core's IRQ and FIQ inputs are the GIC's
-;;;; outputs for its CPU interface (src/dev/gic); its generic timers' outputs
+;;;; outputs for its CPU interface (src/dev/irq/gic); its generic timers' outputs
 ;;;; (A64-TIMER-LINES) drive its PPIs 29 (CNTPS), 30 (CNTP), 27 (CNTV) and 26
 ;;;; (CNTHP) ([GIC400TRM]'s A57 PPI map *(unverified)*), told to the GIC when
 ;;;; they change. The counter (A64-COUNTER) is SysCtr0's (SOC-COUNTER). SEV

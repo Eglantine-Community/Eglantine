@@ -46,7 +46,7 @@
 ;;;; console's six-axis sensor, CAL0's ConsoleSixAxisSensorModuleType 1
 ;;;; ([SWITCHBREW] "Calibration"); SPI4 and chip select 0 are those Horizon's
 ;;;; Bus sysmodule drives, seen in its accesses: COMMAND 4060_0007h, CS_SEL
-;;;; 0). UART-D has the Bluetooth controller, the BCM4356A3 (src/dev/bt),
+;;;; 0). UART-D has the Bluetooth controller, the BCM4356A3 (src/dev/net/bt),
 ;;;; on its line, its reset BT_RST on GPIO PH4, held while PH4 is low
 ;;;; ([SWITCHBREW] "Bus services": UartPort 1 UART-D "Bluetooth", the GPIO
 ;;;; pads BtRst H4 "Bluetooth Reset", ApWakeBt H3, BtWakeAp H5; [AMS]
@@ -86,7 +86,7 @@
 ;;;;   * PINMUX: reads back what was written.
 ;;;; The CCPLEX's blocks (the four Cortex-A57s' side; [AMS] fusee_cpu.cpp's
 ;;;; SetupCpu and StartCpu, secmon_memory_layout.hpp's windows):
-;;;;   * GIC (5004_1000h distributor, 5004_2000h CPU interface): src/dev/gic,
+;;;;   * GIC (5004_1000h distributor, 5004_2000h CPU interface): src/dev/irq/gic,
 ;;;;     each access with the CPU (SOC-CPU) and security (SOC-NS) the bus is
 ;;;;     given (the BPMP's: CPU 0, secure);
 ;;;;   * FLOW (6000_7000h): RAM_REPAIR (40h) REQ (0) is done at once, STS
@@ -180,7 +180,7 @@
 (defparameter *soc-ns* 0)               ; its security: 1 non-secure
 (defparameter *ctr-base* 0)             ; SysCtr0's count at *CTR-US*
 (defparameter *ctr-us* 0)
-;; the keys a TSEC keygen firmware leaves in the SE (an HLE answer, an open issue: dev/tegra/tsec.lisp):
+;; the keys a TSEC keygen firmware leaves in the SE (an HLE answer, an open issue: dev/soc/tegra/tsec.lisp):
 ;; words 0-3 the TSEC key (slot 12), 4-7 the TSEC root key (slot 13), from --keys (soc/boot.lisp); words
 ;; 8-11 the secure boot key (the fuses' SBK, which the boot ROM leaves in slot 14: SOC-SBK)
 (declaim (type (simple-array (unsigned-byte 32) (12)) *tsec-keys*))
@@ -283,12 +283,12 @@
   (let ((r (sd-insert (sdhci-card *sdmmc1*) path len)))
     (when (= r 1)
       (tgpio-drive *gpio* +port-z+ 2 0)
-      ;; the card's writes: an overlay in the wide space, sparse, for the run (src/dev/sdcard)
+      ;; the card's writes: an overlay in the wide space, sparse, for the run (src/dev/storage/sdcard)
       (sd-set-overlay (sdhci-card *sdmmc1*) +sd-overlay-base+))
     r))
 
 (defun soc-share-emmc (sector)
-  "the eMMC on SDMMC4: the SD card's image from SECTOR, laid out as an emuMMC (src/dev/sdcard), its blocks and
+  "the eMMC on SDMMC4: the SD card's image from SECTOR, laid out as an emuMMC (src/dev/storage/sdcard), its blocks and
    writes the card's -> 1, 0 when the card has no image there"
   (declare (type u64 sector))
   (sd-mmc-share (sdhci-card *sdmmc4*) (sdhci-card *sdmmc1*) sector))
@@ -453,7 +453,7 @@
     (dev-set-bits *flow* off 2))
   nil)
 
-;; The UARTs (dev/tegra/uart.lisp) and what is on their lines: the debug consoles, said a line at a time, and
+;; The UARTs (dev/soc/tegra/uart.lisp) and what is on their lines: the debug consoles, said a line at a time, and
 ;; the Bluetooth controller, answered at each access and each tick.
 (defmacro soc-console (con u)
   `(when (> (serial-dev-n (tuart-link ,u)) 0)
@@ -687,7 +687,7 @@
 
 ;; The XUSB complex's windows ([T210TRM] 2.1, Table 1: XUSB_HOST 7009_0000h-7009_9FFFh, XUSB_PADCTL
 ;; 7009_F000h, XUSB_DEV 700D_0000h-700D_9FFFh; the host's and the device's IPFS at their 9000h and PCI config at
-;; their 8000h, 22.16.8, 22.16.9, 22.16.13, 22.16.14): the blocks of dev/tegra/xusb.lisp
+;; their 8000h, 22.16.8, 22.16.9, 22.16.13, 22.16.14): the blocks of dev/soc/tegra/xusb.lisp
 (defun soc-xusb-block-p (w)
   (declare (type u64 w))
   (or (and (>= w #x70090000) (< w #x7009A000)) (and (>= w #x7009F000) (< w #x700A0000))
@@ -753,7 +753,7 @@
           ((soc-xusb-block-p w) (txusb-read *xusb* (soc-xusb-block w) (soc-xusb-offset w)))
           ((and (>= w #x702C0000) (< w #x70300000)) (ape-read32-lines w))
           ((and (>= w #x70110000) (< w #x70110400)) (tdfll-read *dfll* (logand w #x3FF) *soc-us*))
-          ;; the GM20B's BAR0 (dev/tegra/gm20b.lisp)
+          ;; the GM20B's BAR0 (dev/soc/tegra/gm20b.lisp)
           ((and (>= w #x57000000) (< w #x58000000)) (tgm20b-read (logand w #xFFFFFF)))
           ((and (>= w #x58000000) (< w #x59000000)) (tgm20b-bar1-read *mc* (logand w #xFFFFFF)))
           (t (soc-unmapped pa) (if (soc-mmio-plain-p w) (dev-dma-read32 w) 0)))))

@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.pacman.main
-  (:use :cl :core :lib :isa.z80 :dev.namcowsg :sys.pacman :run))
+  (:use :cl :core :lib :isa.z80 :dev.audio.namcowsg :sys.pacman :run))
 
 (in-package :sys.pacman.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a PACM bundle or raw Z80 Program ROM"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.namcowsg :sys.pacman))
+(define-state :packages (:dev.audio.namcowsg :sys.pacman))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

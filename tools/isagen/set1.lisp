@@ -3,11 +3,11 @@
 ;;;;
 ;;;; The inverse of src/lib/hidpc.lisp's *HID-SET1* (each usage's set-1 make code, from [KEYCODEMAPDB]), so that the
 ;;;; guest's keyboard and the host's read one table. Written by buildgen.cmake (ctil --eval after CORE, LIB,
-;;;; src/dev/dev and src/dev/ps2) as tools/ctil/resolute/dos/hidset1.h, which is committed; the test
+;;;; src/dev/dev and src/dev/input/ps2) as tools/ctil/resolute/dos/hidset1.h, which is committed; the test
 ;;;; lib_hidset1 makes it again and requires it to be the same. Two arrays of 128: a code's usage without
 ;;;; and with the E0h prefix (0: no key). Pause (E1h ...) and Print Screen's fake shifts are the back end's.
 
-(in-package :dev.ps2)
+(in-package :dev.input.ps2)
 
 (let ((plain (make-array 128 :initial-element 0)) (e0 (make-array 128 :initial-element 0)))
   (dotimes (u (length *hid-set1*))

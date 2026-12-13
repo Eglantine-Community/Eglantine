@@ -168,7 +168,7 @@ the whole machine. The parts come from the same reading as Info
 - **The devices on the chip**, under the processors. They are the Lisp
   files of the machine's own device areas (`sys/<machine>/...`) and of
   the `dev/<x>` area that those files' first lines name. For the Switch
-  that is `dev/tegra`, because `soc.lisp` says "the Switch's Tegra X1",
+  that is `dev/soc/tegra`, because `soc.lisp` says "the Switch's Tegra X1",
   so the chip is labelled TEGRA.
 - **The memories** beside the chip: a file whose name has `ram` or
   `mem`, such as the N64's `rdram.lisp`. A machine with none gets one

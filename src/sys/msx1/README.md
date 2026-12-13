@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # src/sys/msx1: MSX1 Home Computer
 
-Zilog Z80 (`src/isa/z80`) at 3.579545 MHz, Texas Instruments TMS9918A VDP (`src/dev/tms9918`,
-ports `98h`/`99h`, VBlank IRQ), General Instrument AY-3-8910 PSG (`src/dev/ay8910`, ports
-`A0h`–`A2h`, 3-channel audio + joystick ports), Intel 8255A PPI (`src/dev/i8255`, ports
+Zilog Z80 (`src/isa/z80`) at 3.579545 MHz, Texas Instruments TMS9918A VDP (`src/dev/video/tms9918`,
+ports `98h`/`99h`, VBlank IRQ), General Instrument AY-3-8910 PSG (`src/dev/audio/ay8910`, ports
+`A0h`–`A2h`, 3-channel audio + joystick ports), Intel 8255A PPI (`src/dev/io/i8255`, ports
 `A8h`–`ABh`, 4x16 KiB primary slot banking, keyboard matrix, key-click), 64 KiB Main RAM,
 optional 32 KiB BIOS ROM, and `AB`-header cartridge loader.
 
@@ -11,7 +11,7 @@ optional 32 KiB BIOS ROM, and `AB`-header cartridge loader.
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `z80`, shared `dev/tms9918`, `dev/ay8910`, `dev/i8255`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `z80`, shared `dev/video/tms9918`, `dev/audio/ay8910`, `dev/io/i8255`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.msx1` package and exports |
 | `sched.lisp` | NTSC 3.579545 MHz timing (228 T-states/line, 262 lines/frame) and guest memory layout |

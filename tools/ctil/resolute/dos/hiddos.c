@@ -9,7 +9,7 @@
  * output full 0 and the mouse's 5, are QEMU's [QEMU-PC], *unverified*: QEMU is not always right). The bytes are set 1
  * (the 8042 translates, as the BIOS leaves it): a make code, the break code with bit 7, E0h before the extended
  * keys, E1h 1Dh 45h E1h 9Dh C5h for Pause; Print Screen's E0h 37h with E0h 2Ah / E0h AAh as fake shifts, which the
- * table has no usage for. hidset1.h (made from src/dev/ps2's table, [KEYCODEMAPDB]) gives each code's usage,
+ * table has no usage for. hidset1.h (made from src/dev/input/ps2's table, [KEYCODEMAPDB]) gives each code's usage,
  * which is written straight into kb_down, the state's key array, read in place, and queued as host_key_event's
  * event. At the end the loader gives IRQ 1 back to the BIOS (its masks restored); the BIOS's shift flags are
  * what they were before the run.
@@ -245,7 +245,7 @@ static void hid_dos_open(void)
 }
 
 /* ---- the raw stream (src/lib/hidpath.lisp HOST-KBD-BYTE: the :stream :pc-set1 row) ----
-   A build whose keyboard path is :direct or :decode (src/dev/ps2/feed.lisp) reads the 8042's bytes itself, raw. Its
+   A build whose keyboard path is :direct or :decode (src/dev/input/ps2/feed.lisp) reads the 8042's bytes itself, raw. Its
    first read claims the ring: from then on hidb_pump leaves the keyboard alone (no decode, kb_down stays empty, no
    key events), so that one consumer sees every byte and the decoders' prefix states are never split. */
 static unsigned char kb_raw[64];

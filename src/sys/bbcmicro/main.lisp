@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.bbcmicro.main
-  (:use :cl :core :lib :isa.m6502 :dev.mc6845 :dev.sn76489 :dev.m6522 :sys.bbcmicro :run))
+  (:use :cl :core :lib :isa.m6502 :dev.video.mc6845 :dev.audio.sn76489 :dev.io.m6522 :sys.bbcmicro :run))
 
 (in-package :sys.bbcmicro.main)
 
@@ -19,7 +19,7 @@
   (:path "--os" *opt-os* "FILE" "optional 16 KiB MOS OS ROM (C000h-FFFFh)")
   (:path "--srom" *opt-srom* "FILE" "optional 16 KiB Sideways ROM (slot 15, 8000h-BFFFh)"))
 
-(define-state :packages (:dev.mc6845 :dev.sn76489 :dev.m6522 :sys.bbcmicro))
+(define-state :packages (:dev.video.mc6845 :dev.audio.sn76489 :dev.io.m6522 :sys.bbcmicro))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

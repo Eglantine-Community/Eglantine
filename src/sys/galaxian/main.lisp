@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.galaxian.main
-  (:use :cl :core :lib :isa.z80 :dev.ay8910 :sys.galaxian :run))
+  (:use :cl :core :lib :isa.z80 :dev.audio.ay8910 :sys.galaxian :run))
 
 (in-package :sys.galaxian.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a Galaxian-class Z80 ROM or GALX multi-ROM bundle"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.ay8910 :sys.galaxian))
+(define-state :packages (:dev.audio.ay8910 :sys.galaxian))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

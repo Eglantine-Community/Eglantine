@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Check the sys/ and os/ architecture boundary and layout.
+"""Check the sys/, os/, and dev/ architecture boundary and layout.
 
-Rules enforced across src/sys/ and src/os/:
+Rules enforced across src/sys/, src/os/, and src/dev/:
   1. No new host-backend-named .lisp files outside LEGACY_BACKEND_FILES.
   2. No new CMake conditionals (if/elseif) testing XSPE_GPU or XSPE_HOST outside
      LEGACY_CMAKE_BRANCHES (declarative XSPE_MACHINE_GPUS, comments, and generic
@@ -23,6 +23,11 @@ Rules enforced across src/sys/ and src/os/:
      valid); 3+ level machine nesting, empty skeleton dirs, and unqualified
      duplicate short board names are rejected; src/os/ and each src/os/<os>/
      must carry a non-empty README.md and never contain machine.cmake.
+  7. Shared devices layout: src/dev/dev/ holds the baseline :dev package; every
+     other device lives at 2-level src/dev/<category>/<chip>/ under an approved
+     functional category (DEV_CATEGORIES), carries files.cmake and package.lisp
+     declaring (defpackage :dev.<category>.<chip> ...), never contains
+     machine.cmake, and obeys the host-backend boundary.
 """
 import argparse
 import bisect
@@ -61,6 +66,27 @@ LEGACY_CMAKE_BRANCHES = frozenset({
 })
 
 LEGACY_FRAME_LOOP_FILES = frozenset()
+
+DEV_CATEGORIES = frozenset({
+    'audio',
+    'bus',
+    'coproc',
+    'crypto',
+    'gpu',
+    'input',
+    'io',
+    'irq',
+    'mem',
+    'misc',
+    'net',
+    'soc',
+    'storage',
+    'timer',
+    'usb',
+    'video',
+})
+
+DEFPACKAGE_RE = re.compile(r'\(\s*defpackage\s+(?::|\')?([A-Za-z0-9_.*+-]+)', re.IGNORECASE)
 
 BACKEND_STEM_RE = re.compile(
     r'(?:'
@@ -513,6 +539,93 @@ def _check_os_dir(root, failures):
     )
 
 
+def _check_dev_pkg(root, chip_dir, want_pkg, failures):
+    rel = chip_dir.relative_to(root).as_posix()
+    if not (chip_dir / 'files.cmake').is_file():
+        failures.add(f'{rel}/files.cmake', 0, f'missing files.cmake in {rel}/')
+    pkg_file = chip_dir / 'package.lisp'
+    if not pkg_file.is_file():
+        failures.add(f'{rel}/package.lisp', 0, f'missing package.lisp in {rel}/')
+        return
+    stripped = strip_lisp_comments_and_strings(pkg_file.read_text(encoding='utf-8', errors='replace'))
+    pkgs = [m.group(1).lower() for m in DEFPACKAGE_RE.finditer(stripped)]
+    if want_pkg not in pkgs:
+        got = ', '.join(pkgs) if pkgs else 'none'
+        failures.add(
+            f'{rel}/package.lisp',
+            0,
+            f'expected (defpackage :{want_pkg} ...) matching 2-level layout (found: {got})',
+        )
+
+
+def _check_dev_dir(root, failures):
+    dev_dir = root / 'src' / 'dev'
+    if not dev_dir.is_dir():
+        return
+    for mc in in_order(dev_dir.rglob('machine.cmake')):
+        failures.add(
+            mc.relative_to(root).as_posix(),
+            0,
+            'machine.cmake is not allowed under src/dev/; hardware boards belong in src/sys/',
+        )
+    for d in in_order(p for p in dev_dir.iterdir() if p.is_dir()):
+        if d.name == 'dev':
+            _check_dev_pkg(root, d, 'dev', failures)
+            continue
+        if d.name not in DEV_CATEGORIES:
+            cats = ', '.join(sorted(DEV_CATEGORIES))
+            failures.add(
+                f'src/dev/{d.name}',
+                0,
+                f'uncategorised or unknown src/dev/ directory {d.name!r}; place chips in '
+                f'src/dev/<category>/<chip>/ (approved categories: {cats})',
+            )
+            continue
+        chips = [p for p in in_order(d.iterdir()) if p.is_dir()]
+        if not chips:
+            failures.add(
+                f'src/dev/{d.name}',
+                0,
+                f'empty category directory src/dev/{d.name}/ (no chip subdirectories)',
+            )
+            continue
+        for fc in in_order(d.glob('*.cmake')):
+            failures.add(
+                fc.relative_to(root).as_posix(),
+                0,
+                f'CMake file directly in category directory src/dev/{d.name}/; place inside '
+                f'src/dev/{d.name}/<chip>/',
+            )
+        for lp in in_order(d.glob('*.lisp')):
+            failures.add(
+                lp.relative_to(root).as_posix(),
+                0,
+                f'Lisp file directly in category directory src/dev/{d.name}/; place inside '
+                f'src/dev/{d.name}/<chip>/',
+            )
+        for chip in chips:
+            _check_dev_pkg(root, chip, f'dev.{d.name}.{chip.name}', failures)
+            for nested in in_order(chip.rglob('files.cmake')):
+                if nested.parent != chip:
+                    failures.add(
+                        nested.relative_to(root).as_posix(),
+                        0,
+                        'files.cmake nested 3+ levels under src/dev/; keep chips at '
+                        'src/dev/<category>/<chip>/',
+                    )
+    _check_area_boundary(
+        root,
+        dev_dir,
+        'src/dev',
+        failures,
+        legacy_backend_files=frozenset(),
+        legacy_host_api_files=frozenset(),
+        legacy_cmake_branches=frozenset(),
+        legacy_frame_loop_files=frozenset(),
+        check_frame_loop=False,
+    )
+
+
 def check(
     root,
     *,
@@ -541,6 +654,7 @@ def check(
         check_frame_loop=True,
     )
     _check_os_dir(root, failures)
+    _check_dev_dir(root, failures)
 
     if check_stale:
         for rel in sorted(legacy_backend_files):

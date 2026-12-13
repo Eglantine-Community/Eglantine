@@ -5,7 +5,7 @@
 ;;;; not the only one. Each input host describes here what it delivers, for each device: the form (a :stream of
 ;;;; raw bytes in an encoding, :events of usages, or the abstract :sample row), the encoding, the host function
 ;;;; that reads it, and the price of its host-side C for each event. Each guest device describes what it consumes
-;;;; and offers its candidate paths (dev.ps2's KBC-HOST-KEYS: :struct, :event, :decode, :direct). At macroexpansion
+;;;; and offers its candidate paths (dev.input.ps2's KBC-HOST-KEYS: :struct, :event, :decode, :direct). At macroexpansion
 ;;;; HID-PATH-CHOOSE keeps the candidates that this build's host can feed, that no forced choice excludes and whose
 ;;;; proof holds, prices each on the build's CPU cost model, and takes the cheapest (ties: the least memory, then
 ;;;; the fewest queue hops). The choice is a constant of the build: the code of the other paths is not made.

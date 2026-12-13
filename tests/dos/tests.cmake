@@ -45,7 +45,7 @@ if(XSPE_86BOX_GIVEN AND XSPE_86BOX_ROMS_GIVEN AND XSPE_FREEDOS_ZIP_GIVEN AND XSP
     add_test(NAME dos_hid
         COMMAND ${CMAKE_COMMAND} ${dos_args} -DCTIL_OPTS=@${xspe_ctil_optdir}/dos_hid.rsp "-DINPUT=${dos_hid_in}" -DNAME=hid "-DKEYS_AFTER=hid: ready"
             -DKEYS=1e,30,148,1c -DTIMEOUT=600 -DEXPECTED=${XSPE_GOLDEN_DIR}/dos_hid.out -P ${xspe_tests}/doscmp.cmake)
-    # the PS/2 keyboard (src/dev/ps2) fed by the path solved for the dos host (kbdpath.lisp, src/dev/ps2/feed.lisp):
+    # the PS/2 keyboard (src/dev/input/ps2) fed by the path solved for the dos host (kbdpath.lisp, src/dev/input/ps2/feed.lisp):
     # the 8042's own bytes into the guest keyboard's queue; the same keys as dos_hid, read back at port 60h; and the
     # three paths' bench (their times said, not compared)
     set(dos_kbdpath_in ${XSPE_CORE} ${xspe_tests}/dos/kbdbuild.lisp ${PROJECT_SOURCE_DIR}/src/lib/package.lisp
@@ -54,8 +54,8 @@ if(XSPE_86BOX_GIVEN AND XSPE_86BOX_ROMS_GIVEN AND XSPE_FREEDOS_ZIP_GIVEN AND XSP
         ${PROJECT_SOURCE_DIR}/src/lib/hidkeys.lisp ${PROJECT_SOURCE_DIR}/src/lib/hidpc.lisp
         ${PROJECT_SOURCE_DIR}/src/lib/hidpath.lisp ${PROJECT_SOURCE_DIR}/src/run/package.lisp
         ${PROJECT_SOURCE_DIR}/src/run/hosts.lisp ${PROJECT_SOURCE_DIR}/src/dev/dev/package.lisp
-        ${PROJECT_SOURCE_DIR}/src/dev/dev/dev.lisp ${PROJECT_SOURCE_DIR}/src/dev/ps2/package.lisp
-        ${PROJECT_SOURCE_DIR}/src/dev/ps2/ps2.lisp ${PROJECT_SOURCE_DIR}/src/dev/ps2/feed.lisp ${xspe_tests}/dos/kbdpath.lisp)
+        ${PROJECT_SOURCE_DIR}/src/dev/dev/dev.lisp ${PROJECT_SOURCE_DIR}/src/dev/input/ps2/package.lisp
+        ${PROJECT_SOURCE_DIR}/src/dev/input/ps2/ps2.lisp ${PROJECT_SOURCE_DIR}/src/dev/input/ps2/feed.lisp ${xspe_tests}/dos/kbdpath.lisp)
     add_test(NAME dos_kbdpath
         COMMAND ${CMAKE_COMMAND} ${dos_args} -DCTIL_OPTS=@${xspe_ctil_optdir}/dos_kbdpath.rsp "-DINPUT=${dos_kbdpath_in}" -DNAME=kbdpath "-DKEYS_AFTER=kbd: ready"
             -DKEYS=1e,30,148,1c -DTIMEOUT=600 -DEXPECTED=${XSPE_GOLDEN_DIR}/dos_kbdpath.out -P ${xspe_tests}/doscmp.cmake)

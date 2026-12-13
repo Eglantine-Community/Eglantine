@@ -155,7 +155,7 @@
 ;; A host with a real chip that plays voices, not samples (an OPL at 388h, the PC speaker) takes register writes,
 ;; in step with the ring: each write carries the output frame it belongs to (AOUT-POS then), and the host makes
 ;; it when the device (or its clock) reaches that frame. Two users: a synth build's solver (synth.lisp, the
-;; chip the build is for), and a machine's own OPL forwarded to the host's (src/dev/opl OPL-USE-HOST).
+;; chip the build is for), and a machine's own OPL forwarded to the host's (src/dev/audio/opl OPL-USE-HOST).
 (defvar *ref-synth-chip* 0 "Reference only: the chip the reference host has (1 speaker, 2 OPL2, 3 OPL3; 0 none)")
 (defvar *ref-synth-log* nil "Reference only: the writes, the last first, as (reg val frame)")
 (defhost host-synth-open ((chip u32)) u32

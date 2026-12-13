@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.dkong
-  (:use :cl :core :lib :isa.z80 :isa.mcs48 :dev.i8255)
+  (:use :cl :core :lib :isa.z80 :isa.mcs48 :dev.io.i8255)
   (:export
     #:*cpu* #:*mcu* #:*cycles* #:*insns* #:*mcu-insns* #:*frames* #:*scanline*
     #:*frame-limit* #:*insn-limit* #:*dk-stop* #:*hash-every* #:*audio-on*

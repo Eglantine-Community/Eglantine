@@ -54,13 +54,13 @@ program, but the hardware a payload such as Hekate's drives, with no boot
 ROM run (the T210's boot ROM is not described: the payload starts as its
 RCM leaves one). `SYS.NX.SOC` (soc/soc.lisp) is the T210 as a bus: IRAM and DRAM
 in the wide space at their physical addresses, the devices of src/dev in
-their windows (Tegra's blocks, src/dev/tegra: I2C1-6, SPI1-4, GPIO, MC and EMC,
+their windows (Tegra's blocks, src/dev/soc/tegra: I2C1-6, SPI1-4, GPIO, MC and EMC,
 SDMMC1-4, DC, DSI, SE, TSEC; TMR, the RTC, CAR, APB_MISC, PMC, PINMUX and
 FUSE as baseline devices with what their drivers wait for), and the board
 around them (the SD card in SDMMC1 with its detect pin PZ1, the charger,
 fuel gauge and temperature sensor on I2C1, the PMIC, its RTC and the CPU
 and GPU regulators on I2C5, the LSM6DS3H six-axis sensor on SPI4's chip
-select 0, src/dev/spi). The binary takes a payload and `--sd FILE`
+select 0, src/dev/bus/spi). The binary takes a payload and `--sd FILE`
 (the card's backing image: a raw disk image or an Android sparse image,
 `img2simg`, so a large card needs no large file): soc/boot.lisp places the payload in IRAM at
 4001_0000h, as RCM does, with the SoC at reset.
@@ -99,22 +99,22 @@ out of reset at Exosphère's start, 4003_0000h (said with --log 1).
 
 The CCPLEX (sys/nx/ccplex) runs there: four Cortex-A57s of src/isa/a64's
 a57 model, beside the BPMP, an instruction of each running core for each
-of the BPMP's, on the same bus (the GIC-400, src/dev/gic, with their
+of the BPMP's, on the same bus (the GIC-400, src/dev/irq/gic, with their
 timers on its PPIs; the flow controller, SB, SysCtr0 as their counter).
 Exosphère's loader stub asks for a warm reset (RMR_EL3) and starts again;
 the secure monitor says `OHAYO` on UART A (said as `nx uart:` lines: UART
 A, B, C and E are consoles with nothing on their far end; UART-D, at
-interrupt 90, has the Bluetooth controller, a BCM4356A3 of src/dev/bt,
+interrupt 90, has the Bluetooth controller, a BCM4356A3 of src/dev/net/bt,
 behind it, held in reset while PH4 is low), makes the SE's secure reference
 key, checks its sticky bits, releases cores 1 to 3 and enters Horizon's
 kernel at EL1; it starts the system modules at EL0 (SVCs from EL0 are
 seen; `--log 2` says each SVC, SMC, IPC request and abort from EL0, and
 each SD-MMC command). With `--emmc @SECTOR` the eMMC in SDMMC4 is the
-emuMMC that tools/emummc puts on the SD card (src/dev/sdcard: the card
+emuMMC that tools/emummc puts on the SD card (src/dev/storage/sdcard: the card
 speaking MMC, its BOOT0, BOOT1 and user area a window of the card's
 image): FS brings it up and mounts SYSTEM. The MC's SMMU translates the
 SD-MMC controllers' and the SE's DMA addresses with the tables Horizon's
-kernel makes (src/dev/tegra/mc.lisp); the SE's addresses below DRAM (the
+kernel makes (src/dev/soc/tegra/mc.lisp); the SE's addresses below DRAM (the
 secure monitor's IRAM and TZRAM) are not translated, a model's choice.
 Key slot 14 holds the SBK from `--keys`' `secure_boot_key`, zeros
 without one: the console is then one of its own, whose device and BIS
@@ -122,7 +122,7 @@ keys differ from the keys file's, and tools/emummc encrypts SYSTEM and
 USER with the BIS key it derives the same way. ncm builds the content
 meta database from SYSTEM's NCAs, and boot (Atmosphère's) reads
 SystemVersion through FS. Boot's I2C driver waits for the controllers'
-interrupts (src/dev/tegra/i2c.lisp: INTERRUPT_STATUS and _MASK, the
+interrupts (src/dev/soc/tegra/i2c.lisp: INTERRUPT_STATUS and _MASK, the
 FIFOs' DATA_REQ levels, a long read streamed through the RX FIFO; the
 lines on the GIC's SPIs 38, 84, 92, 120, 53 and 63); boot checks the USB
 clocks that the boot ROM leaves in CAR (PLLU and UTMIP) and reboots to
@@ -130,7 +130,7 @@ the payload when they differ. Boot shows its splash: the DC reads its
 window through the MC's SMMU (the DC's client, MC_SMMU_DC_ASID): as
 the hardware does, each fetch of a pixel is translated (TDC-FETCH).
 The cheap form, one translation for each 4 KiB page, is the
-transpiler's: the translation is DEFINE-PAGED (src/dev/tegra/mc.lisp),
+transpiler's: the translation is DEFINE-PAGED (src/dev/soc/tegra/mc.lisp),
 so a loop of fetches that stores nothing translates each page once
 (docs/ctil.md, "Calls once for each page"). Measured to frame 1900
 (fbsd-srv, two runs each, the same picture hash E2E2D1F2): 132.8 and
@@ -140,11 +140,11 @@ that. No gain is measured on this run: the translation is a small
 part of it, and the earlier 136.9 s against 128.7 s (one run each) were
 noise. Boot's splash shows at frame 1900. Boot then waits for
 5 frames on host1x's sync point 9, which the DC increments at each
-frame (src/dev/tegra/host1x.lisp: only the sync points of host1x), and
+frame (src/dev/soc/tegra/host1x.lisp: only the sync points of host1x), and
 tells pm that boot is done. pm launches boot2's system modules. pcv
 (the module that registers pcv, clkrst, rgltr, rtc and bpc) sets its
 clocks through CAR's CLK_ENB_x_SET registers and reads them back, then
-moves the CPU's clock to the DFLL (src/dev/tegra/dfll.lisp: the
+moves the CPU's clock to the DFLL (src/dev/soc/tegra/dfll.lisp: the
 loop's samples, 32 x DIV cycles of the 51 MHz reference, 80 us for
 pcv's DIV; the closed loop locked in one sample; the monitor's NEW
 flag, which pcv polls; the I2C status; no voltage sent).
@@ -152,7 +152,7 @@ pcv then puts PLLX in IDDQ and reads PLLX_HW_CTRL_CFG (CAR 548h): its
 reset value, SWCTL set ([T210TRM] 5.2.207; the CPU clock's registers in
 CAR start at their reset values, src/sys/nx/soc). pcv goes on: it sets
 EMC's clock and polls the MC's CLIENT_HOTRESET_STATUS registers (204h,
-974h), which read FLUSH_DONE (src/dev/tegra/mc.lisp, [T210TRM]
+974h), which read FLUSH_DONE (src/dev/soc/tegra/mc.lisp, [T210TRM]
 18.11.1.57). Boot stops later: FS sets the SD card up again through
 pcv (clkrst 25 MHz; rgltr 3.3 V, then 1.8 V for the card's signals) and
 the pad calibration of SDMMC1; then the process that serves gpio and
@@ -183,14 +183,14 @@ succeeds: MAILBOX1 B0B0B0B0h, the Falcon halted, and the SE's key slots
 12 and 13 holding the two keys ([AMS]). The firmware is not run or
 checked. Whether the TSEC stays HLE, or its Falcon is described and its
 firmware run, is not decided. The XUSB host's Falcon is HLE in the same way
-(src/dev/tegra/xusb.lisp): usb loads its firmware into the L2IMEM and starts
+(src/dev/soc/tegra/xusb.lisp): usb loads its firmware into the L2IMEM and starts
 it; the start is answered as the firmware comes up (the xHCI's USBSTS drops
 CNR, its capability registers set), and its mailbox is not answered yet. The SE does AES (ECB,
 CBC, OFB, CTR, key slots), SHA-256 and a random source of its own; RSA, the
 SRK and the context save are refused. SD writes go to an overlay in the
 wide space (sparse: memory only for the blocks written), for the run:
 the backing image is never written. The devices are tested without a CPU
-(tests/dev/tegra), driven as Hekate's drivers drive them.
+(tests/dev/soc/tegra), driven as Hekate's drivers drive them.
 
 ## Plan
 

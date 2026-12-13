@@ -1,12 +1,12 @@
 ;;;; ops.lisp - the PS/2 keyboard's input paths as entries, for i486ops.sh's instruction counts (docs/hid.md, "Paths").
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Loaded after tests/dos/kbdbuild.lisp (the dos platform and input host), lib, dev.ps2. Each entry runs N times the
+;;;; Loaded after tests/dos/kbdbuild.lisp (the dos platform and input host), lib, dev.input.ps2. Each entry runs N times the
 ;;;; bytes of A, B and Up pressed and released (8 bytes, 6 key events) through one path into the keyboard, the guest
 ;;;; reading its bytes at port 60h after each pattern, as tests/dos/kbdpath.lisp's bench does. floor is the guest's
 ;;;; side alone (the bytes put in the queue and read back), which every path pays; raw is the host's raw read alone
 ;;;; (HOST-KBD-BYTE, its X_KBREAD stubbed to give the pattern's bytes).
-(defpackage :kbdops (:use :cl :core :lib :dev :dev.ps2))
+(defpackage :kbdops (:use :cl :core :lib :dev :dev.input.ps2))
 (in-package :kbdops)
 
 (declaim (type (simple-array u8 (8)) *pat*))
@@ -35,7 +35,7 @@
             (1 (kbc-set1-byte *c* b))
             (2 (host-kbd-feed b))
             (4 (setq h (wrap 32 (+ h (host-kbd-byte)))))
-            (t (dev.ps2::kq-put *c* b) (dev.ps2::ob-fill *c*)))))
+            (t (dev.input.ps2::kq-put *c* b) (dev.input.ps2::ob-fill *c*)))))
       (when (= path 2)
         (loop (let ((e (host-key-event)))
                 (declare (type u32 e))

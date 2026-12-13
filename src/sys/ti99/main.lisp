@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.ti99.main
-  (:use :cl :core :lib :isa.tms9900 :dev.tms9918 :dev.sn76489 :dev.tms5220 :sys.ti99 :run))
+  (:use :cl :core :lib :isa.tms9900 :dev.video.tms9918 :dev.audio.sn76489 :dev.audio.tms5220 :sys.ti99 :run))
 
 (in-package :sys.ti99.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a TI-99/4A Console ROM or TI99 Console+Cartridge bundle"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.tms9918 :dev.sn76489 :dev.tms5220 :sys.ti99))
+(define-state :packages (:dev.video.tms9918 :dev.audio.sn76489 :dev.audio.tms5220 :sys.ti99))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

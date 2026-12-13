@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.ti99
-  (:use :cl :core :lib :isa.tms9900 :dev.tms9918 :dev.sn76489 :dev.tms5220)
+  (:use :cl :core :lib :isa.tms9900 :dev.video.tms9918 :dev.audio.sn76489 :dev.audio.tms5220)
   (:export
     #:*cpu* #:*cycles* #:*insns* #:*frames* #:*frame-limit* #:*insn-limit*
     #:*scanline* #:*ti99-stop* #:*hash-every* #:*audio-on* #:*audio-samples* #:*audio-nonzero*

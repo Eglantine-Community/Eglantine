@@ -3,8 +3,8 @@
 
 Motorola 68000 (`src/isa/m68k`, model `m68000`, `XSPE_M68K_BUS`) at 10.00 MHz, Zilog Z80
 sound CPU (`src/isa/z80`) at 4.00 MHz, Yamaha YM2151 OPM 8-channel 4-operator stereo FM
-(`src/dev/ym2151`, Z80 `F000h`/`F001h` + Z80 IRQ), OKI MSM6295 4-channel 4-bit ADPCM
-(`src/dev/msm6295`, Z80 `F002h`), CPS-A/B 384x224 custom PPU (Scroll 1 8x8, Scroll 2 16x16,
+(`src/dev/audio/ym2151`, Z80 `F000h`/`F001h` + Z80 IRQ), OKI MSM6295 4-channel 4-bit ADPCM
+(`src/dev/audio/msm6295`, Z80 `F002h`), CPS-A/B 384x224 custom PPU (Scroll 1 8x8, Scroll 2 16x16,
 Scroll 3 32x32, 16x16 OBJ sprites with flip/block chaining, 12-bit+brightness palette, and
 16x16 hardware multiplier), 192 KiB GFX RAM, 64 KiB 68000 Work RAM, JAMMA inputs, and
 `CPS1` bundle / raw 68000 P-ROM loader.
@@ -13,7 +13,7 @@ Scroll 3 32x32, 16x16 OBJ sprites with flip/block chaining, 12-bit+brightness pa
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `m68k` (`m68000`), `z80`, shared `dev/ym2151`, `dev/msm6295`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `m68k` (`m68000`), `z80`, shared `dev/audio/ym2151`, `dev/audio/msm6295`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.cps1` package and exports |
 | `sched.lisp` | 20 MHz master clock, dual-CPU state, event scheduler, and flat memory layout |

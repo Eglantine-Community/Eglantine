@@ -15,7 +15,7 @@
 ;;;;                      which the ADSP fetches at its address 0 ("LOVEC", 23.2.1.5); the 64 KiB ARAM, which
 ;;;;                      the ADSP sees at 0040_0000h and the CCPLEX through APERTURE_DATA (800h-FFFh, the
 ;;;;                      2 KiB at APERTURE_BASE's 20:11)
-;;;;   AGIC   702F_8000h  (23.1.8) a GIC-400 (dev/gic) with two CPU interfaces: 0 the CCPLEX's, 1 the ADSP's;
+;;;;   AGIC   702F_8000h  (23.1.8) a GIC-400 (dev/irq/gic) with two CPU interfaces: 0 the CCPLEX's, 1 the ADSP's;
 ;;;;                      its distributor at 702F_9000h and CPU interface at 702F_A000h ([LINUXDT] tegra210.dtsi,
 ;;;;                      the agic node's reg). Its SPIs (23.1.8.1, Table 117): the mailboxes full (32-35:
 ;;;;                      SHRD_MBOX n's TAG set) and empty (36-39: TAG clear), the ADSP in WFI (84). Interface 0's

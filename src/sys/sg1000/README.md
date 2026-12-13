@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # src/sys/sg1000: SG-1000 / SC-3000 8-Bit System
 
-Zilog Z80 (`src/isa/z80`) at 3.579545 MHz, Texas Instruments TMS9918A VDP (`src/dev/tms9918`,
-ports `BEh`/`BFh`, VBlank IRQ), Texas Instruments SN76489 PSG (`src/dev/sn76489`, ports
-`40h`–`7Fh`), Intel 8255A PPI (`src/dev/i8255`, ports `DCh`–`DFh`, dual active-low joysticks),
+Zilog Z80 (`src/isa/z80`) at 3.579545 MHz, Texas Instruments TMS9918A VDP (`src/dev/video/tms9918`,
+ports `BEh`/`BFh`, VBlank IRQ), Texas Instruments SN76489 PSG (`src/dev/audio/sn76489`, ports
+`40h`–`7Fh`), Intel 8255A PPI (`src/dev/io/i8255`, ports `DCh`–`DFh`, dual active-low joysticks),
 1 KiB Work RAM (`C000h`–`C3FFh`, mirrored across `C000h`–`FFFFh`), and up to 48 KiB cartridge
 ROM loader.
 
@@ -11,7 +11,7 @@ ROM loader.
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `z80`, shared `dev/tms9918`, `dev/sn76489`, `dev/i8255`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `z80`, shared `dev/video/tms9918`, `dev/audio/sn76489`, `dev/io/i8255`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.sg1000` package and exports |
 | `sched.lisp` | NTSC 3.579545 MHz timing (228 T-states/line, 262 lines/frame) and guest memory layout |

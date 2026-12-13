@@ -10,8 +10,8 @@
 ;;;; The devices' models are src/dev's.
 
 (defpackage :sys.q35
-  (:use :cl :core :lib :isa.i386 :dev :dev.pci :dev.i8259 :dev.i8254 :dev.rtc :dev.uart :dev.fwcfg :dev.ioapic
-        :dev.lapic :dev.hpet :dev.acpipm :dev.isa :dev.opl :dev.sb16 :dev.gus)
+  (:use :cl :core :lib :isa.i386 :dev :dev.bus.pci :dev.irq.i8259 :dev.timer.i8254 :dev.timer.rtc :dev.io.uart :dev.misc.fwcfg :dev.irq.ioapic
+        :dev.irq.lapic :dev.timer.hpet :dev.timer.acpipm :dev.bus.isa :dev.audio.opl :dev.audio.sb16 :dev.audio.gus)
   ;; the CPU: the system level's one (long.lisp), shared by the i386 and x86 guests
   (:import-from #:isa.i386 #:*cpu*)
   (:export

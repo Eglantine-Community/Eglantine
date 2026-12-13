@@ -358,8 +358,8 @@ foreach(area ${xspe_areas})
         include(${CMAKE_CURRENT_LIST_DIR}/${area}/files.cmake)
         set(added ${XSPE_LISP})
         list(REMOVE_ITEM added ${before})
-        # an area with an ISA's name (dev/spu, the sound chips' voices, beside isa/spu, the Cell's SPU)
-        # takes its folder's name in front, XSPE_DEV_SPU: XSPE_SPU stays the ISA's files
+        # an area with an ISA's name (dev/audio/spu, the sound chips' voices, beside isa/spu, the Cell's SPU)
+        # takes its folder's name in front, XSPE_DEV_AUDIO_SPU: XSPE_SPU stays the ISA's files
         if(name IN_LIST XSPE_ISAS)
             get_filename_component(parent ${area} DIRECTORY)
             string(REPLACE "/" "_" parent "${parent}")

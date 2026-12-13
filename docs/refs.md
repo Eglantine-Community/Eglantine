@@ -49,18 +49,18 @@
   * [The GameCube DSP (src/isa/gcdsp)](#the-gamecube-dsp-srcisagcdsp)
   * [The GBSM83 (src/isa/gbsm83: the Game Boy's CPU)](#the-gbsm83-srcisagbsm83-the-game-boys-cpu)
   * [Control Data: the 160, the 6000 and Cyber series (src/isa/cdc12, src/isa/cdc60, src/isa/cdc48, src/isa/cdc16)](#control-data-the-160-the-6000-and-cyber-series-srcisacdc12-srcisacdc60-srcisacdc48-srcisacdc16)
-  * [USB host controllers (src/dev/ehci, src/dev/xhci)](#usb-host-controllers-srcdevehci-srcdevxhci)
-  * [PCI functions (src/dev/pci)](#pci-functions-srcdevpci)
-  * [Storage controllers (src/dev/ata)](#storage-controllers-srcdevata)
+  * [USB host controllers (src/dev/usb/ehci, src/dev/usb/xhci)](#usb-host-controllers-srcdevusbehci-srcdevusbxhci)
+  * [PCI functions (src/dev/bus/pci)](#pci-functions-srcdevbuspci)
+  * [Storage controllers (src/dev/storage/ata)](#storage-controllers-srcdevstorageata)
   * [File formats and algorithms](#file-formats-and-algorithms)
-  * [The Q35 PC (src/sys/q35, the i386 system level, src/dev/i8259 and the other PC devices)](#the-q35-pc-srcsysq35-the-i386-system-level-srcdevi8259-and-the-other-pc-devices)
+  * [The Q35 PC (src/sys/q35, the i386 system level, src/dev/irq/i8259 and the other PC devices)](#the-q35-pc-srcsysq35-the-i386-system-level-srcdevirqi8259-and-the-other-pc-devices)
   * [ACPI tables and AML (src/lib/acpi, tools/acpi)](#acpi-tables-and-aml-srclibacpi-toolsacpi)
   * [Microsoft Xbox (src/sys/xbox, src/lib/xdvdfs.lisp)](#microsoft-xbox-srcsysxbox-srclibxdvdfslisp)
   * [Xbox 360 (src/sys/x360, src/isa/ppc/model/xenon.lisp)](#xbox-360-srcsysx360-srcisappcmodelxenonlisp)
   * [Microsoft Xbox Series X|S (src/sys/xsx, tools/xgdkgen)](#microsoft-xbox-series-xs-srcsysxsx-toolsxgdkgen)
   * [Sega Mega Drive / Genesis (src/sys/md)](#sega-mega-drive--genesis-srcsysmd)
   * [The flattened devicetree (src/lib/fdt, tools/fdt)](#the-flattened-devicetree-srclibfdt-toolsfdt)
-  * [Vintage PC sound (src/core/audfm.lisp, src/dev/isa, src/dev/opl, src/dev/sb16, src/dev/gus)](#vintage-pc-sound-srccoreaudfmlisp-srcdevisa-srcdevopl-srcdevsb16-srcdevgus)
+  * [Vintage PC sound (src/core/audfm.lisp, src/dev/bus/isa, src/dev/audio/opl, src/dev/audio/sb16, src/dev/audio/gus)](#vintage-pc-sound-srccoreaudfmlisp-srcdevbusisa-srcdevaudioopl-srcdevaudiosb16-srcdevaudiogus)
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
@@ -397,7 +397,7 @@ they belong to.
   "Copyright (c) 2014-2018"): the flush registers (7_0000h FB_FLUSH, 7_0004h,
   7_000Ch, 7_0010h; PENDING bit 0, OUTSTANDING bit 1) and MMU_VPR_INFO
   (10_0CD0h, FETCH bit 2), MMU_WPR_INFO (10_0CD4h) and MMU_CTRL (10_0C80h),
-  read as facts for src/dev/tegra/gm20b.lisp. For PTOP (gm20b.lisp, its
+  read as facts for src/dev/soc/tegra/gm20b.lisp. For PTOP (gm20b.lisp, its
   values built, not read from a GM20B): `hw/gm20b/hw_top_gm20b.h`
   (364a1870b3e4d5d518f6c267701d1cc73182978211180b436ccd7d90b98337f8: the
   topology registers 2_2430h-2_245Ch, DEVICE_INFO's 64 words and fields),
@@ -1254,7 +1254,7 @@ they belong to.
   Unit (GPU)" (commands, rendering attributes, masking, wrapping, GPUSTAT,
   GP1, timings, dithering), "Sound Processing Unit (SPU)" (ADPCM, pitch,
   the Gaussian table, envelopes, voice flags, noise: the voices of
-  src/dev/spu, which the PS2's SPU2 shares; transfers, IRQ),
+  src/dev/audio/spu, which the PS2's SPU2 shares; transfers, IRQ),
   "CDROM Drive" (ports, commands, responses, delays, stat, GetID, sector
   delivery) and "CDROM Format", "Serial Interfaces (SIO)", "Controllers and
   Memory Cards" (the pad's sequence), "Kernel (BIOS)" (the function tables,
@@ -1317,13 +1317,13 @@ they belong to.
   FBRST's STC, a stall on a channel's last quadword), `VUops.cpp` (the
   micro decode tables), `Dmac.h`, `Hw.h`, `Counters.cpp`, `FW.cpp` and
   `FW.h` (the IOP's i.LINK link controller: its node ID, PHY access,
-  interrupt registers). For the SPU2 (src/dev/spu2), of the same
+  interrupt registers). For the SPU2 (src/dev/audio/spu2), of the same
   commit and read the same way: `pcsx2/SPU2/spu2sys.cpp` (a core's
   reset, the writes of ATTR, ADMAS, ENDX and the port at 1ACh, STATX's
   bit 7 on ATTR's transfer mode, SetIrqCall and IRQINFO), `Dma.cpp` (a
   DMA's STATX bits, AutoDMA's blocks in MEMIN), `spu2.cpp` (STATX at a
   DMA's end: interruptDMA4/7), `defs.h` (the port's write: TSA steps
-  and wraps in 20 bits), `regs.h`. Where src/dev/spu2 does not follow
+  and wraps in 20 bits), `regs.h`. Where src/dev/audio/spu2 does not follow
   it (a DMA here moves its data at once and meets IRQA at any of its
   halfwords; the pace of AutoDMA's halves), the file says so. For its
   voices and mix: `regs.h` (the voices' registers and addresses, PMON,
@@ -1332,14 +1332,14 @@ they belong to.
   halves cleared by a write, a voice's start), `Mixer.cpp` (the order
   of a sample: both cores' voices, core 0's mix times AVOL into core
   1's; the gates; a voice's reads meeting IRQA; NextA). The voice
-  itself is src/dev/spu's, from [PSXSPX]; where the SPU2 here differs
+  itself is src/dev/audio/spu's, from [PSXSPX]; where the SPU2 here differs
   from [PCSX2] (a block read whole, the noise generator, a voice
   started at once, LSAX against the loop start flag) the file says so.
-  For the USB host controller (src/dev/ohci, src/sys/ps2/usb.lisp), of
+  For the USB host controller (src/dev/usb/ohci, src/sys/ps2/usb.lisp), of
   the same commit and read the same way: `pcsx2/USB/USB.cpp` (an OHCI
   at 1F801600h with two ports; an access narrower than a word
   dropped), `pcsx2/USB/qemu-usb/usb-ohci.cpp` and `USBinternal.h`
-  (QEMU's OHCI: the root hub's reset values). Where src/dev/ohci reads
+  (QEMU's OHCI: the root hub's reset values). Where src/dev/usb/ohci reads
   [OHCI] another way (MIE after a reset, the error count of a retired
   TD, a TD retired at its third error), the file says so. For the IPU
   (src/sys/ps2/ipu.lisp), of the same commit: `pcsx2/IPU/IPU.cpp` and
@@ -1354,12 +1354,12 @@ they belong to.
   (its code tables, against which the file's rows, written from ISO/IEC
   13818-2 Annex B, were checked). Where the file differs (IPU_TOP read
   as [PS2TEK] has it, IDEC's quantiser step as [PLAY] takes it) it says
-  so. For the ATA channel (src/dev/ata), of the same commit:
+  so. For the ATA channel (src/dev/storage/ata), of the same commit:
   `pcsx2/DEV9/DEV9.h` (SHA-256
   `358312265c8b52e0d0a4cd2bbb278d61e6a798fa4a9692b5cd93d40f42422409`):
   the PS2 hard disk's task file on the SPEED chip, at its register base +
   40h, a register every 2 bytes, Alternate Status and Device Control at +
-  5Ch, and the SPEED's own DMA registers (the reason src/dev/ata gives
+  5Ch, and the SPEED's own DMA registers (the reason src/dev/storage/ata gives
   another DMA engine the device's data phase).
 - **[GSUM]** Sony Computer Entertainment Inc. *GS User's Manual*
   (PlayStation 2 developer documentation): the GS's registers, local
@@ -1394,7 +1394,7 @@ they belong to.
   "IOP Timers" (the IOP's six root counters: src/sys/ps2/iopcnt.lisp),
   "SIO2 Registers" and "IOP DMA" (src/sys/ps2/sio2.lisp, iopcpu.lisp),
   "SPU2 AutoDMA" (ADMAS's bits, MEMIN's eight buffers and a block's
-  layout: src/dev/spu2), the SPU2's place in "Memory Map", "IOP
+  layout: src/dev/audio/spu2), the SPU2's place in "Memory Map", "IOP
   DMA" (channels 4 and 7) and "IOP Interrupts" (line 9:
   src/sys/ps2/spu2io.lisp), "Image Processing Unit
   (IPU)" (its registers and commands, IPU_CMD read with no command,
@@ -1408,12 +1408,12 @@ they belong to.
   Host Controller Interface Specification for USB*, Release 1.0a,
   09/14/99 (`hcir1_0a.pdf`, PDF SHA-256
   `588a27e934e3fd17ade596321d482ffb2269db17576293cd646065abd59f2a98`).
-  The USB host controller of src/dev/ohci: the endpoint and transfer
+  The USB host controller of src/dev/usb/ohci: the endpoint and transfer
   descriptors, the completion codes and the HCCA (chapter 4), the
   states (5.1.2), the frame interval's toggle (5.4), frames, lists, the
   done queue and interrupts (chapter 6), the operational registers and
   the root hub (chapter 7); the sections are cited in the file and in
-  its tests (tests/dev/ohci).
+  its tests (tests/dev/usb/ohci).
 
 ### AArch64 and the Switch's GPUs (src/isa/a64, src/isa/sm53, src/isa/sm86)
 
@@ -2021,7 +2021,7 @@ they belong to.
   and "Error codes" as of 2026-12-03, "Rtld" as of 2026-12-06, and "NRR"
   (the header and the certification's layout) and "RO services" (the
   commands of ldr:ro and ro:1, the NRR kind that each takes) as of
-  2026-12-07, and for src/dev/bt and src/sys/nx/soc (raw wiki text, read
+  2026-12-07, and for src/dev/net/bt and src/sys/nx/soc (raw wiki text, read
   2026-12-08): "Bus services" (SHA-256 4d86a57d68a50bff849635341c522a66d0dcb413939fb8a2e5c694177b182814:
   UART port 1 is UART-D for Bluetooth, the IPortSession commands, the
   pads BtRst PH4, ApWakeBt PH3, BtWakeAp PH5), "Bluetooth Driver
@@ -2071,27 +2071,27 @@ they belong to.
   d92d9f41be6318234be21d2abc02e0539abc0224dbb7eabd4f8e3d74667aac78.
   Not in the tree and never committed (its licence); a copy given by the
   maintainer. Cited by section. The Switch's T210 as src/sys/nx/soc and
-  src/dev/tegra model it: CAR (chapter 5), the DFLL (CL-DVFS), the display
+  src/dev/soc/tegra model it: CAR (chapter 5), the DFLL (CL-DVFS), the display
   controller and host1x; the SPI controller (chapter 37: 37.1-37.2 its
   modes, packing, byte and bit order, PIO transfers and interrupts, 37.3
-  its registers and reset values; src/dev/tegra/spi.lisp), SPI1-4's
+  its registers and reset values; src/dev/soc/tegra/spi.lisp), SPI1-4's
   windows (2.1, Table 1, "SPI 2B-1" to "SPI 2B-4") and interrupts 59, 82,
   83, 93 (3.2, Tables 8 and 9). The UART (chapter 36: 36.1 its FIFOs,
   the RTS/CTS flow control and the modem lines, 36.2.21 and 36.3 its
   registers, reset values, IIR codes and priorities (Table 232), the
-  RX and TX triggers, the RX timeout and EORD; src/dev/tegra/uart.lisp),
+  RX and TX triggers, the RX timeout and EORD; src/dev/soc/tegra/uart.lisp),
   UART-A to E's windows (2.1) and the interrupts of A to D, 36, 37, 46,
   90 (3.2); E has none listed. The FIFO is "36 deep" in 36.1's feature
   list and 32 deep by RX_FIFO_TRIG's range: the model takes 32
   *(unverified which is right)*. The APB DMA (21.2.5 its global
   registers, 21.2.6 a channel's: CSR, STA, DMA_BYTE_STA, CSRE, AHB_PTR,
   AHB_SEQ, APB_PTR, APB_SEQ, WCOUNT, WORD_TRANSFER, their reset values and
-  the REQ_SEL numbers, UART-D 19; src/dev/tegra/apbdma.lisp).
+  the REQ_SEL numbers, UART-D 19; src/dev/soc/tegra/apbdma.lisp).
 - **[NXDMESG]** fluxcoil wiki. *software:dmesg:aarch64_nintendo_switch*, a
   Nintendo Switch's Linux boot log,
   https://fluxcoil.net/wiki/software/dmesg/aarch64_nintendo_switch (read
   2026-12-07; the page has no version). Its line `nouveau 57000000.gpu:
-  NVIDIA GM20B (12b000a1)`: the GM20B's NV_PMC_BOOT_0 (src/dev/tegra/gm20b.lisp).
+  NVIDIA GM20B (12b000a1)`: the GM20B's NV_PMC_BOOT_0 (src/dev/soc/tegra/gm20b.lisp).
   The same value in a Jetson Nano's log,
   https://linux-hardware.org/?log=dmesg&probe=1ccd6eee0e (read 2026-12-07).
 
@@ -2464,7 +2464,7 @@ they belong to.
   states (`Sources/Bus/Bus.cc`: each region's cycles, the cartridge's first
   and sequential accesses, a sequence broken at a 128 KiB boundary). Its
   sound (`Sources/HW/APU`) is ported: the FIFOs and the mixer in
-  src/sys/gba/apu.lisp, the PSG's four channels (`PSG/*.cc`) in src/dev/psg,
+  src/sys/gba/apu.lisp, the PSG's four channels (`PSG/*.cc`) in src/dev/audio/psg,
   which the Game Boy's APU makes too.
 - **[GBATESTS]** J. Smolka, gba-tests, https://github.com/jsmolka/gba-tests,
   commit `a7113b67e63f83a9b321696ddd7042ccfad6c881`, MIT: test programs of
@@ -3461,28 +3461,28 @@ were read as images.
   linked into a harness outside the repository, gave the same results as
   src/isa/cdc60/float.lisp on 7200 operand pairs (src/isa/cdc60/README.md).
 
-### USB host controllers (src/dev/ehci, src/dev/xhci)
+### USB host controllers (src/dev/usb/ehci, src/dev/usb/xhci)
 
-The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
+The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
 
 - **[EHCI]** Intel Corporation. *Enhanced Host Controller Interface
   Specification for Universal Serial Bus*, Revision 1.0, March 12, 2002.
-  The USB 2.0 host controller of src/dev/ehci: the capability and
+  The USB 2.0 host controller of src/dev/usb/ehci: the capability and
   operational registers and the ports (chapter 2), the iTD, qTD and QH
   (chapter 3), the frame index, the periodic and asynchronous schedules,
   the queue heads' overlay and the interrupts (chapter 4); the sections
-  are cited in the file and in its tests (tests/dev/ehci). *Version not
+  are cited in the file and in its tests (tests/dev/usb/ehci). *Version not
   pinned (not on the server: Intel's site refuses an automated
   download); every register and descriptor bit taken from it was checked
   against [FBSDUSB], and the values the specification leaves to the
   implementation are [QEMU]'s.*
 - **[XHCI]** Intel Corporation. *eXtensible Host Controller Interface for
   Universal Serial Bus (xHCI)*, Revision 1.2, May 2019. The host
-  controller of src/dev/xhci: the command, event and transfer rings, the
+  controller of src/dev/usb/xhci: the command, event and transfer rings, the
   commands, the interrupters and the root hub (chapter 4), the
   registers (chapter 5), the TRBs and the event ring segment table
   (chapter 6), the Supported Protocol capability (7.2); the sections are
-  cited in the file and in its tests (tests/dev/xhci). *Version not
+  cited in the file and in its tests (tests/dev/usb/xhci). *Version not
   pinned (not on the server, as [EHCI]); every register, TRB and
   completion code bit taken from it was checked against [FBSDUSB], and
   the values the specification leaves to the implementation are
@@ -3504,7 +3504,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   registers' values: CAPLENGTH 20h, no companion, IST 8; a port's reset
   value; an iTD's XactErr on an IN only; NakCnt reloaded from RL; a
   qTD halted at the first error of a port with no device, which
-  src/dev/ehci reads [EHCI] another way and says so), `hw/usb/hcd-xhci.c`
+  src/dev/usb/ehci reads [EHCI] another way and says so), `hw/usb/hcd-xhci.c`
   (the register space's layout: CAPLENGTH 40h, RTSOFF 1000h, DBOFF
   2000h; HCSPARAMS2 and HCCPARAMS1; the Supported Protocol
   capabilities' words, the USB 3 ports first; a port's PORTSC with no
@@ -3516,7 +3516,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   of a channel with no device reads 0) and `hw/ide/atapi.c`
   (`5d968e8c62877d8f0263a53bdcd8557e4ce1cd799a3f7bb95b1e1b3e0720d62e`:
   the packet commands a unit attention lets through; a medium change
-  reported as UNIT ATTENTION 28h), for src/dev/ata; `hw/pci/msi.c`
+  reported as UNIT ATTENTION 28h), for src/dev/storage/ata; `hw/pci/msi.c`
   (`ffb228f697a54f7534d57c872a5f6013e5a50779a912df20f377805565dee57f`: a
   vector's data with its low MME bits the vector; an MME past MMC clamped;
   a masked vector's message pending, the pending bits read only, those of
@@ -3524,7 +3524,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   (`81859a764122f149a02a06d96e310010f0256db3e1cef17ad5e9925302334712`: a
   vector masked by the function or its entry, the entries masked at
   reset, a pending bit sent when unmasked and left set when its event
-  ends), for src/dev/pci; `hw/nvme/ctrl.c`
+  ends), for src/dev/bus/pci; `hw/nvme/ctrl.c`
   (`47c1eb1ad322551b3a2282358c89879eec55911977b33c365f56050f1aad9a27`:
   CAP's MQES, CQR, TO and MPSMAX; a start that fails setting CSTS.CFS, its
   checks; CC 0 after a Controller Reset; SHST cleared with SHN; Identify's
@@ -3533,9 +3533,9 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   outstanding; the events kept while their type is masked, 64 at most; the
   admin queue's vector not coalesced) and `include/hw/pci/pci_regs.h`
   (`e2b24e08881d657ee166c5e754f0258d0355273b2ae5daeb3c7064dab17e96b5`:
-  PCI_PM_CAP_VER_1_2, 3, the power management capability's version), for src/dev/nvme.
+  PCI_PM_CAP_VER_1_2, 3, the power management capability's version), for src/dev/storage/nvme.
 
-### PCI functions (src/dev/pci)
+### PCI functions (src/dev/bus/pci)
 
 - **[PCIE]** PCI-SIG. *PCI Express Base Specification*, revision 3.0 and later (*unverified*: from memory, the
   document not read; the edition to pin when it is). A link's lanes carry 2.5 and 5 GT/s with 8b/10b encoding
@@ -3548,11 +3548,11 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   `71bb15e4749c1dd6ae582a17ffe964b3318221cbaaa17a1ddc8261a88f101e91`
   (https://nvmexpress.org/wp-content/uploads/NVM-Express-1_4-2019.06.10-Ratified.pdf).
   Its section 2 gives the PCI configuration space of an NVMe function,
-  which src/dev/pci takes for any function: the MSI capability's 64-bit
+  which src/dev/bus/pci takes for any function: the MSI capability's 64-bit
   layout with per-vector masking (2.3), the MSI-X capability (2.4), D3hot
   blocking interrupts (2.2.3); and the interrupt behaviours, MSI on a
   status bit's rise (7.5.1), MSI-X's masking and pending bits (7.5.2).
-  src/dev/nvme: the PCI Express configuration space of a controller (2),
+  src/dev/storage/nvme: the PCI Express configuration space of a controller (2),
   the controller registers (3.1), the queues, the command and completion
   formats, PRP lists and the status codes (4.1-4.6), the Admin command set
   (5: Abort, Asynchronous Event Request, Create and Delete I/O queues, Get
@@ -3560,22 +3560,22 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   SMART / Health and Firmware Slot logs, Identify), the NVM command set (6:
   namespaces, Flush, Read, Write, Write Zeroes), the resets, queue setup,
   interrupts, initialization and shutdown (7.3-7.6), NQNs (7.9); the
-  sections are cited in the files and in their tests (tests/dev/nvme).
+  sections are cited in the files and in their tests (tests/dev/storage/nvme).
 - **[PCIREGS]** Linux's `include/uapi/linux/pci_regs.h` as QEMU carries it,
   `include/standard-headers/linux/pci_regs.h` at [QEMU]'s commit (SHA-256
   `51d2a1344da2a56e913e9d69b3b5d90eaaf4fb0bf96e672a5674ea819182c69b`),
   GPL-2.0 WITH Linux-syscall-note: the MSI and MSI-X capabilities' register
   offsets and bits, and the MSI-X table entry's layout (16 bytes: the
   message address, its upper half, the data, the vector control), which
-  the PCI specifications (not public) define, for src/dev/pci. Read for
+  the PCI specifications (not public) define, for src/dev/bus/pci. Read for
   facts, nothing copied.
 - **[FBSDPCI]** FreeBSD 16.0-CURRENT (main-n290673-9d48e88e0236),
   `/usr/include/dev/pci/pcireg.h` (SHA-256
   `726a86cbda3d280135977337c7b19ecbaefc7b5da61d27b774b99cf756d2bc24`),
   BSD-2-Clause: the same capabilities' bits and a table entry's Mask bit,
-  against which src/dev/pci's were checked. Read for facts, nothing copied.
+  against which src/dev/bus/pci's were checked. Read for facts, nothing copied.
 
-### Storage controllers (src/dev/ata)
+### Storage controllers (src/dev/storage/ata)
 
 - **[ATA6]** T13. *Information Technology - AT Attachment with Packet
   Interface - 6 (ATA/ATAPI-6)*, working draft T13/1410D revision 3a, 14
@@ -3583,19 +3583,19 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   `a39075eee5434a28fdf69be200696e8abcb451aefe98fa8a33ee08170b588a5c`,
   as course reading lists keep it
   (https://pdos.csail.mit.edu/6.828/2018/readings/hardware/ATA-d1410r3a.pdf).
-  src/dev/ata: the registers and how both devices take a write (7.1-7.15,
+  src/dev/storage/ata: the registers and how both devices take a write (7.1-7.15,
   tables 14-18), interrupts (6.3), the 48-bit feature set (6.20), the
   commands (clause 8), IDENTIFY DEVICE and IDENTIFY PACKET DEVICE (8.15,
   8.16), PACKET (8.23), the protocols and resets (9.1-9.12), a single
   device's answers for the absent one (9.16); the sections are cited in
-  the files and in their tests (tests/dev/ata).
+  the files and in their tests (tests/dev/storage/ata).
 - **[BMIDE]** B. Hosler, Intel Corporation. *Programming Interface for Bus
   Master IDE Controller*, revision 1.0, 16 May 1994, SHA-256
   `64b75a969ee24e5f9ad1727c99f0ba9f48a2e5d97ec38ca54422147e41b772c0`
   (https://pdos.csail.mit.edu/6.828/2005/readings/hardware/IDE-BusMaster.pdf):
   the interface SFF-8038i took up (the SFF committee's own copy is not
   public): the PRD table, the command, status and table registers, the
-  status bits after a transfer, the errors (src/dev/ata/bmdma.lisp).
+  status bits after a transfer, the errors (src/dev/storage/ata/bmdma.lisp).
 - **[MMC5]** T10. *SCSI Multi-Media Commands - 5 (MMC-5)*, working draft
   T10/1675-D revision 4, 24 October 2006, SHA-256
   `cbf10837b80b3264ab4269a882157b28ba0a10ca1bfd6871bab20ba05563531c`
@@ -3606,34 +3606,34 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   STOP UNIT, PREVENT ALLOW MEDIUM REMOVAL, GET CONFIGURATION with the
   feature descriptors of 5.3, GET EVENT STATUS NOTIFICATION's media
   class, READ DISC INFORMATION), the LBA to MSF translation
-  (table 641), the sense codes (annex F) (src/dev/ata/atapi.lisp).
+  (table 641), the sense codes (annex F) (src/dev/storage/ata/atapi.lisp).
 - **[FBSDATA]** FreeBSD 16.0-CURRENT (main-n290673-9d48e88e0236),
   `/usr/include/sys/ata.h` (SHA-256
   `550dc5a6d83806a7d0546618b5b86da1cfcf836539ba748b771c4c5679b05c39`),
   BSD-2-Clause: struct ata_params, IDENTIFY DEVICE's and IDENTIFY PACKET
-  DEVICE's words and bits, against which src/dev/ata's were checked.
+  DEVICE's words and bits, against which src/dev/storage/ata's were checked.
   Read for facts, nothing copied.
 - **[FBSDCAM]** The same FreeBSD, `/usr/include/cam/scsi/scsi_all.h`
   (SHA-256 `e63ff6e26b62a0eead6c936f2d10895070cbaa4d136ab7dd8ffdb92bbd50e10f`),
   BSD-2-Clause: struct scsi_inquiry_data (the version values, RMB) and
   struct scsi_sense_data_fixed (the fixed sense format 70h, the sense
   keys), which stand for SPC-3 (not on the server) in
-  src/dev/ata/atapi.lisp. Read for facts, nothing copied.
+  src/dev/storage/ata/atapi.lisp. Read for facts, nothing copied.
 - **[AHCI131]** Intel Corporation. *Serial ATA Advanced Host Controller
   Interface (AHCI)*, revision 1.3.1, SHA-256
   `3bbd4b7fc7dbef60948f3e56575d860ffc02a4d3571a20cd757aa2b22fa8e56a`
   (https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf).
-  src/dev/ahci: the HBA's and the ports' registers (3.1, 3.3), the
+  src/dev/storage/ahci: the HBA's and the ports' registers (3.1, 3.3), the
   received FIS structure, command list, command table and PRDT (4.2),
   the port's state machine (5.3), errors and their recovery (6.1, 6.2),
   the resets (10.4), interrupts (10.7); the sections are cited in the
-  files and in their tests (tests/dev/ahci).
+  files and in their tests (tests/dev/storage/ahci).
 - **[FBSDAHCI]** FreeBSD 15.1-RELEASE-p6, `/usr/src/sys/dev/ahci/ahci.c`
   (SHA-256 `e2fa349c22cde3d015a095d38e7ed5ce3455e26d6b9830e48094e9116efa8a8f`)
   and `ahci.h` (`e55cb5afaadca5537eaa9f4d99284c2176fb3ad9ed85f0ba3a9aeab0a5f481d1`),
   BSD-2-Clause: the bytes of the H2D Register FIS it builds
   (ahci_setup_fis) and of the D2H Register FIS it reads, which the
-  Serial ATA specification (not public) defines, for src/dev/ahci. Read
+  Serial ATA specification (not public) defines, for src/dev/storage/ahci. Read
   for facts, nothing copied.
 - **[QEMU-PC]** QEMU, https://gitlab.com/qemu-project/qemu, commit
   `c883f556042f9b8d6714829836161a371e6398ea` (2026-11-19),
@@ -3647,8 +3647,8 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   CAP's 6 ports and 32 slots, IS set again while a port's cause stays,
   the PIO Setup FIS's bytes) and `hw/ide/ahci-internal.h`
   (`888e9b0c5784cb067bc816647346f63523b9dd004756d028aabdab0e45da0677`: the
-  ABAR's 4 KiB, the signatures EB140101h and 00000101h), for src/dev/ahci.
-  For src/dev/vga: `hw/display/vga.c`
+  ABAR's 4 KiB, the signatures EB140101h and 00000101h), for src/dev/storage/ahci.
+  For src/dev/video/vga: `hw/display/vga.c`
   (`0cbbd0dff5e17e981f80491f7421472ac49ca1494e436a05c2cdfe0366fed085`: the
   VGA registers' write masks, the window's chain-4, odd/even and planar
   accesses with the write and read modes, the chain-4 alias, the DISPI
@@ -3667,7 +3667,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   DISPI indexes, IDs B0C0h-B0C5h, the ENABLE bits, the maxima 16000 x
   12000 x 32). The subsystem 1AF4h:1100h, revision 00h and the BARs' sizes
   as QEMU 11.1.2's `info pci` shows them on q35.
-  For src/dev/ps2: `hw/input/pckbd.c`
+  For src/dev/input/ps2: `hw/input/pckbd.c`
   (`422c143acf84e6221eac018a1ebf5b2bf602d947b542afca7d99bb6ad3a31c7a`: the i8042's
   status and command-byte bits, its commands, the output port, the
   extended state's sources of the output buffer and their order; the
@@ -3687,7 +3687,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   or BSD-3-Clause, read for facts. `data/keymaps.csv` (SHA-256
   `26a8da612aafebc67b69d7c47a35a86a912f5576d15f6e1447928d49b4de6117`): each
   key's USB HID usage and its AT set 1 and set 2 codes (the first row of
-  each usage), src/dev/ps2's tables, the same table QEMU makes its own
+  each usage), src/dev/input/ps2's tables, the same table QEMU makes its own
   from; its Sun and ADB columns for the keyboards of those machines.
 - **[HID-UT]** USB Implementers Forum, *HID Usage Tables for Universal
   Serial Bus (USB)*, version 1.7 (dated 01/27/2026 on usb.org's document
@@ -3719,7 +3719,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   (SHA-256 `06f6ad1fdf9fa1e9b51fdab4e5b0fbc9d32212cc1e52730e75945867438528a3`),
   BSD-2-Clause: the controller registers' and the status field's bits, and
   the offsets of the Identify controller and namespace structures, the
-  error log entry, the SMART / Health and firmware pages that src/dev/nvme
+  error log entry, the SMART / Health and firmware pages that src/dev/storage/nvme
   writes, printed with `offsetof` on that system and found equal to
   [NVME14]'s. Read for facts, nothing copied.
 
@@ -3815,8 +3815,8 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   functions through [SAILARM]'s SHA1hash and SHA256hash.
   SHA-1 for NIDs (src/lib/sha1.lisp); SHA-256 at run time, section 6.2 with
   the constants of 4.2.2 and 5.3.3 worked out from their definitions
-  (src/lib/sha256.lisp), for Tegra's SE (src/dev/tegra/se.lisp); the
-  examples "abc" and the two-block message are tests/dev/tegra's expected
+  (src/lib/sha256.lisp), for Tegra's SE (src/dev/soc/tegra/se.lisp); the
+  examples "abc" and the two-block message are tests/dev/soc/tegra's expected
   digests (also what OpenSSL 3 and FreeBSD's sha256(1) give).
   SHA-512 (section 6.4, the constants of 4.2.3 and 5.3.5) for the kit
   builder's `file(SHA512)` (tools/gui/cmk.c), which checks the stand-in fonts
@@ -3829,7 +3829,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   (magic ED26FF3Ah, version 1.0, header and chunk header sizes, block size,
   blocks, chunks, checksum) and the 12-byte chunk header (RAW CAC1h, FILL
   CAC2h with 4 bytes of pattern, DONT_CARE CAC3h, CRC32 CAC4h; the chunk's
-  blocks and its bytes with the header). The images of src/dev/blk's
+  blocks and its bytes with the header). The images of src/dev/storage/blk's
   medium (an SD card's, an ATA disk's); the images the tests and the runs read were made by
   img2simg of FreeBSD's android-tools 37.0.0.
 - **[HACTOOL]** SciresM. hactool 1.4.0, https://github.com/SciresM/hactool,
@@ -3869,8 +3869,8 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
 - **[SP800-38A]** M. Dworkin. *Recommendation for Block Cipher Modes of
   Operation: Methods and Techniques*. NIST Special Publication 800-38A,
   December 2001. The CBC-AES128 (F.2.1, F.2.2) and CTR-AES128 (F.5.1)
-  vectors of tests/dev/tegra, for Tegra's SE datapath
-  (src/dev/tegra/se.lisp); checked against OpenSSL 3's aes-128-cbc and
+  vectors of tests/dev/soc/tegra, for Tegra's SE datapath
+  (src/dev/soc/tegra/se.lisp); checked against OpenSSL 3's aes-128-cbc and
   aes-128-ctr.
 - **[SP800-38D]** M. Dworkin. *Recommendation for Block Cipher Modes of
   Operation: Galois/Counter Mode (GCM) and GMAC*. NIST Special Publication
@@ -4085,7 +4085,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
     `spawnvp(P_WAIT, ...)` (`<process.h>`), which runs a program to its
     end and gives its exit code. DOS has no `fork()`.
 
-### The Q35 PC (src/sys/q35, the i386 system level, src/dev/i8259 and the other PC devices)
+### The Q35 PC (src/sys/q35, the i386 system level, src/dev/irq/i8259 and the other PC devices)
 
 - **[SDM3]** Intel Corporation. *Intel 64 and IA-32 Architectures Software
   Developer's Manual, Volume 3: System Programming Guide*, order number
@@ -4151,43 +4151,43 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   status bits 7, 5, 4; the erase done at the command), and
   `hw/i386/pc_sysfw.c`, the PC's flash: 4 KiB sectors, 8 bits wide, pflash0
   (OVMF's code) ending at 4 GiB with pflash1 (the variable store) below it,
-  the last 128 KiB of pflash0 below 1 MiB. src/dev/pflash, src/sys/q35/mem.lisp.
+  the last 128 KiB of pflash0 below 1 MiB. src/dev/storage/pflash, src/sys/q35/mem.lisp.
   *unverified* against 11.1.2's sources.
 - **[QEMU-FWCFG]** QEMU 11.1.2 `docs/specs/fw_cfg.rst`: the selector and data
   ports 510h/511h, the DMA address at 514h (big endian), the signature
   "QEMU", the ID bits, the file directory (big-endian count, 64-byte
-  entries), the DMA control bits. src/dev/fwcfg.
+  entries), the DMA control bits. src/dev/misc/fwcfg.
 - **[ICH9]** Intel Corporation. *Intel I/O Controller Hub 9 (ICH9) Family
   Datasheet*, 316972-004 *unverified*: the LPC's configuration registers,
   the ACPI PM block (PM1_STS/EN/CNT, PM_TMR, GPE0, SMI_EN 30h, SMI_STS 34h),
   the 8259 ELCR at 4D0h/4D1h, port 61h, the RTC's upper bank, port 92h, CF9h.
-  src/dev/acpipm, src/sys/q35/chipset.lisp and legacy.lisp.
+  src/dev/timer/acpipm, src/sys/q35/chipset.lisp and legacy.lisp.
 - **[Q35]** Intel Corporation. *Intel 3 Series Express Chipset Family
   Datasheet*, 316966-002 *unverified*: the MCH's PCIEXBAR (60h), PAM0-PAM6
   (90h-96h), SMRAMC (9Dh: G_SMRAME, D_OPEN, D_LCK). src/sys/q35/chipset.lisp,
   mem.lisp.
 - **[8259A]** Intel Corporation. *8259A Programmable Interrupt Controller*,
   231468-003 *unverified*: ICW1-ICW4, OCW1-OCW3, priorities, special mask,
-  poll, auto EOI. src/dev/i8259.
+  poll, auto EOI. src/dev/irq/i8259.
 - **[8254]** Intel Corporation. *8254 Programmable Interval Timer*,
   231164-005 *unverified*: the modes 0-5, the control word, latches,
-  read-back, GATE. src/dev/i8254.
+  read-back, GATE. src/dev/timer/i8254.
 - **[MC146818]** Motorola. *MC146818A Real-Time Clock Plus RAM* *unverified*
   revision: registers A-D, the divider, SET, DM, 24/12, the periodic and
-  update-ended interrupts. src/dev/rtc.
+  update-ended interrupts. src/dev/timer/rtc.
 - **[PC16550D]** National Semiconductor (Texas Instruments). *PC16550D
   Universal Asynchronous Receiver/Transmitter with FIFOs*, SNLS378C
   *unverified*: the registers, the divisor latch, IIR's priorities, loopback.
-  src/dev/uart.
+  src/dev/io/uart.
 - **[IOAPIC]** Intel Corporation. *82093AA I/O Advanced Programmable Interrupt
   Controller (IOAPIC)*, 290566-001 *unverified*: IOREGSEL/IOWIN, the
-  redirection table, remote IRR. src/dev/ioapic.
+  redirection table, remote IRR. src/dev/irq/ioapic.
 - **[HPET]** Intel Corporation. *IA-PC HPET (High Precision Event Timers)
   Specification*, revision 1.0a *unverified*: the capabilities, the
-  configuration (legacy replacement), the timers' comparators. src/dev/hpet.
+  configuration (legacy replacement), the timers' comparators. src/dev/timer/hpet.
 - **[CIVIL]** Howard Hinnant, *chrono-Compatible Low-Level Date Algorithms*
   (https://howardhinnant.github.io/date_algorithms.html), days_from_civil and
-  civil_from_days *unverified* page revision: the RTC's calendar (src/dev/rtc).
+  civil_from_days *unverified* page revision: the RTC's calendar (src/dev/timer/rtc).
 
 ### ACPI tables and AML (src/lib/acpi, tools/acpi)
 
@@ -4711,7 +4711,7 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   the host interface for a later resolute; nothing in the tree drives the
   card yet. *(unverified: read from memory.)*
 
-### Vintage PC sound (src/core/audfm.lisp, src/dev/isa, src/dev/opl, src/dev/sb16, src/dev/gus)
+### Vintage PC sound (src/core/audfm.lisp, src/dev/bus/isa, src/dev/audio/opl, src/dev/audio/sb16, src/dev/audio/gus)
 
 - **[NUKED-OPL3]** Nuke.YKT, *Nuked OPL3* 1.8, https://github.com/nukeykt/Nuked-OPL3
   commit `765ec962e473aeb767e4cba74ffdc8f588ffbfe8` (2026-08-24), LGPL-2.1+.
@@ -4769,16 +4769,16 @@ The OpenHCI controller (src/dev/ohci) is [OHCI], under the PS2 above.
   pointer flip-flop, the modes, auto-initialisation, the terminal count.
   [PCAT-TR] IBM *Personal Computer AT Technical Reference* (1984)
   *unverified*: the second controller for words at C0h-DFh, the page
-  registers at 81h-8Fh, the 64 KiB and 128 KiB pages. src/dev/isa/dma.lisp.
+  registers at 81h-8Fh, the 64 KiB and 128 KiB pages. src/dev/bus/isa/dma.lisp.
   *(unverified: read from memory; 86Box's src/dma.c agrees.)*
 - **[SB16HW]** Creative Technology Ltd. *Sound Blaster Series Hardware
   Programming Guide* (1996) *unverified* edition: the DSP's ports, its reset
   and AAh, the commands of DSP versions 1.xx-4.xx (14h, 1Ch, 40h, 41h, 48h,
   Bxh/Cxh and their mode byte, D0h-DAh, E1h), the IRQ acknowledge at 2xEh
   (8-bit) and 2xFh (16-bit), the CT1345 and CT1745 mixers' registers (30h-47h,
-  80h-82h), the MPU-401 UART (3Fh, FEh). src/dev/sb16. *(unverified: read
+  80h-82h), the MPU-401 UART (3Fh, FEh). src/dev/audio/sb16. *(unverified: read
   from memory; where 86Box differs, the file says which it follows: 86Box's
-  2xEh read acknowledges both IRQs, src/dev/sb16 follows Creative.)* The
+  2xEh read acknowledges both IRQs, src/dev/audio/sb16 follows Creative.)* The
   ADPCM tables, the reference byte of 75h/77h/17h and the copyright string
   of E3h are [86BOX]'s (snd_sb_dsp.c, from DOSBox); the 4-bit ADPCM test's
   hash is a replay of 86Box's decode, not of a card.
@@ -6723,7 +6723,7 @@ code is never translated or copied. Cite the file and the commit.
   CRCPASS, MAILBOX1 B0B0B0B0h for success), kfuse/kfuse_registers.hpp,
   include/exosphere/pkg1/pkg1_se_key_slots.hpp (the keygen's key slots 12
   and 13), and fusee/program/source (the order of fusee's boot, its eMMC
-  and SD reads, its framebuffer at C040_0000h). Used by src/dev/tegra
+  and SD reads, its framebuffer at C040_0000h). Used by src/dev/soc/tegra
   (tsec.lisp) and src/sys/nx/soc; nothing of its code is in xspe. For
   the CCPLEX, the same commit read 2026-12-05: exosphere/loader_stub
   (loader_stub.ld: the stub at 4003_0000h; start.s: the warm reset
@@ -6735,14 +6735,14 @@ code is never translated or copied. Cite the file and the commit.
   and se_suspend.cpp (which security registers are written and checked),
   uart/uart_api.cpp and uart_registers.hpp (the LSR bits the log waits
   on), include/exosphere/pkg1/pkg1_error_types.hpp (the error codes).
-  Used by src/dev/tegra (se.lisp), src/sys/nx/soc (the UARTs) and
+  Used by src/dev/soc/tegra (se.lisp), src/sys/nx/soc (the UARTs) and
   src/sys/nx/ccplex. For the UART and Bluetooth, the same commit read
   2026-12-08: libraries/libexosphere/source/uart/uart_registers.hpp (MIE
   at 28h, VENDOR_STATUS at 2Ch, its TX_IDLE bit 0 and RX_IDLE bit 1),
   libraries/libstratosphere/source/gpio/driver/board/nintendo/nx/impl:
   gpio_internal_pad_map_combination.inc (BtRst Port_H_4, ApWakeBt H_3,
   BtWakeAp H_5) and gpio_initial_config_icosa.inc (BtRst an output, low).
-  Used by src/dev/tegra/uart.lisp and src/sys/nx/soc. For
+  Used by src/dev/soc/tegra/uart.lisp and src/sys/nx/soc. For
   tools/emummc, the same commit read 2026-12-04:
   fusee/program/source/fusee_emummc.cpp (a partition emuMMC: BOOT0's 4 MiB
   at the sector, the user area 8 MiB after it to the card's end; the GPT
@@ -6761,7 +6761,7 @@ code is never translated or copied. Cite the file and the commit.
   ncm_content_manager_impl.cpp (the built-in system storage flat, the SD
   card's and the user's hashed; the system content meta database rebuilt
   from the registered contents when its save, 8000000000000120h, is
-  missing or empty). For src/dev/gic, the same commit:
+  missing or empty). For src/dev/irq/gic, the same commit:
   libraries/libexosphere/source/gic/gic_api.cpp (the GICv2 distributor's
   and CPU interface's register layouts, the values Exosphère's
   InitializeCommon and InitializeCoreUnique write: every SPI and SGI/PPI
@@ -6895,20 +6895,20 @@ code is never translated or copied. Cite the file and the commit.
   display controller and DSI with the panel ids (bdk/display/di.c, di.h),
   the SE (bdk/sec/se.c, se_t210.h), the TSEC (bdk/sec/tsec.c, tsec_t210.h),
   the board's I2C parts and their addresses (bdk/power, bdk/thermal), the
-  payload's load address (bdk/memory_map.h). Used by src/dev/i2c,
-  src/dev/gpio, src/dev/tegra and src/sys/nx/soc; nothing of its code is
+  payload's load address (bdk/memory_map.h). Used by src/dev/bus/i2c,
+  src/dev/io/gpio, src/dev/soc/tegra and src/sys/nx/soc; nothing of its code is
   in xspe. Read again 2026-12-05 (the same commit): bdk/soc/t210.h's host1x
   (HOST1X_BASE 5000_0000h, HOST1X_CH0_SYNC_BASE 2100h, the sync points
   from F80h in it, SYNCPT_9 at 24h of them) and bdk/display/di.h
   (DC_CMD_GENERAL_INCR_SYNCPT 00h: index 7:0, condition 15:8, the
   condition COND_REG_WR_SAFE 3; DC_CMD_CONT_SYNCPT_VSYNC 28h: index
   7:0, ENABLE 8). Used by
-  src/dev/tegra (host1x.lisp) and src/sys/nx/soc.
+  src/dev/soc/tegra (host1x.lisp) and src/sys/nx/soc.
 
 - **[GICV2]** Arm Limited. *ARM Generic Interrupt Controller Architecture
   Specification, GIC architecture version 1.0 and 2.0*, ARM IHI 0048B.b,
   2013. https://developer.arm.com/documentation/ihi0048/b/ *(unverified:
-  not read here; the rules src/dev/gic states are from memory where
+  not read here; the rules src/dev/irq/gic states are from memory where
   [FREEBSDGIC] and [AMS] do not confirm them)*. The distributor, the CPU
   interface, the Security Extensions' banking and views, IAR's special
   ids, the binary points, EOImode.
@@ -6930,7 +6930,7 @@ code is never translated or copied. Cite the file and the commit.
   sys/arm/arm/gic_common.h and gic.c (BSD-2-Clause), as installed in
   /usr/src of the build machine. The GICv2 register offsets (GICD_* and
   GICC_*), the ICFGR trigger bit (1: edge), GICD_TYPER's ITLinesNumber and
-  SecurityExtn (bit 10). Used by src/dev/gic.
+  SecurityExtn (bit 10). Used by src/dev/irq/gic.
 - **[FREEBSDDT]** The Linux kernel's device trees as FreeBSD 15.1-RELEASE-p6
   carries them, sys/contrib/device-tree/src/arm64/nvidia/tegra210.dtsi
   (GPL-2.0), as installed in /usr/src of the build machine. Read for
@@ -6959,7 +6959,7 @@ code is never translated or copied. Cite the file and the commit.
   address 68h, UPDATE0's UDR bit 0 and RBUDR bit 4, the 16000 us that
   the driver waits after an update request on the MAX77620) and
   include/linux/mfd/max77686-private.h (the RTC registers 00h-0Dh of
-  the MAX77686, 05h reserved there). Used by src/dev/i2c (parts.lisp).
+  the MAX77686, 05h reserved there). Used by src/dev/bus/i2c (parts.lisp).
   The MAX77620 datasheet (Maxim, now Analog Devices) is not read: its
   pages refuse automated clients.
 
@@ -6973,7 +6973,7 @@ code is never translated or copied. Cite the file and the commit.
   (tegra_spi_read_rx_fifo_to_client_rxbuf,
   tegra_spi_fill_tx_fifo_from_client_txbuf); INTR_MASK's bits cleared to
   enable the interrupts (tegra_spi_setup); RDY written back to clear it.
-  Used by src/dev/tegra/spi.lisp.
+  Used by src/dev/soc/tegra/spi.lisp.
 
 - **[LINUXSERTEGRA]** The Linux kernel, tag v6.12 (GPL-2.0),
   drivers/tty/serial/serial-tegra.c (SHA-256
@@ -6981,7 +6981,7 @@ code is never translated or copied. Cite the file and the commit.
   read 2026-12-08 for facts only: TEGRA_UART_FIFO_SIZE 32, the ISR's
   decoding of IIR (the RX timeout and EORD with the RX data), the IER
   bits it sets for DMA and PIO receive, RX_FIFO_CFG. Used by
-  src/dev/tegra/uart.lisp.
+  src/dev/soc/tegra/uart.lisp.
 
 - **[LINUXAPBDMA]** The Linux kernel, tag v6.12 (GPL-2.0),
   drivers/dma/tegra20-apb-dma.c (SHA-256
@@ -6989,7 +6989,7 @@ code is never translated or copied. Cite the file and the commit.
   read 2026-12-08 for facts only: WCOUNT as the length in bytes less 4
   (tegra_dma_prep_wcount), the count WORD_TRANSFER gives
   (get_current_xferred_count), IRQ_MASK_SET at 20h, ISE_EOC written back
-  to clear it. Used by src/dev/tegra/apbdma.lisp.
+  to clear it. Used by src/dev/soc/tegra/apbdma.lisp.
 
 - **[LINUXXHCITEGRA]** The Linux kernel, tag v6.12 (GPL-2.0),
   drivers/usb/host/xhci-tegra.c (SHA-256
@@ -6999,7 +6999,7 @@ code is never translated or copied. Cite the file and the commit.
   registers (FALCON_CPUCTL 100h: STARTCPU, HALTED, STOPPED), the L2IMEM
   load (MP_ILOAD_ATTR, BASE_LO/HI, L2IMEMOP_TRIG, its RESULT's VLD) and
   the wait for USBSTS's CNR after the start
-  (tegra_xusb_load_firmware_rom). Used by src/dev/tegra/xusb.lisp.
+  (tegra_xusb_load_firmware_rom). Used by src/dev/soc/tegra/xusb.lisp.
 
 - **[LINUXXUSBPHY]** The Linux kernel, tag v6.12 (GPL-2.0),
   drivers/phy/tegra/xusb-tegra210.c (SHA-256
@@ -7007,14 +7007,14 @@ code is never translated or copied. Cite the file and the commit.
   read 2026-12-09 for facts only: the order of a UPHY PLL's bring-up
   (tegra210_pex_uphy_enable: enable and wait for LOCKDET_STATUS,
   CAL_EN and wait for CAL_DONE, RCAL_EN and wait for RCAL_DONE). Used by
-  src/dev/tegra/xusb.lisp.
+  src/dev/soc/tegra/xusb.lisp.
 
 - **[LINUXXUDC]** The Linux kernel, tag v6.12 (GPL-2.0),
   drivers/usb/gadget/udc/tegra-xudc.c (SHA-256
   4d16eff07beae6f3399d57f459355079162f9d824f0b5c532e399a2e21166143),
   read 2026-12-09 for facts only: the device controller's EP_HALT (50h),
   EP_PAUSE (54h), EP_RELOAD (58h), EP_STCHG (5Ch) and the waits on them
-  (ep_reload, ep_pause, ep_halt). Used by src/dev/tegra/xusb.lisp.
+  (ep_reload, ep_pause, ep_halt). Used by src/dev/soc/tegra/xusb.lisp.
 
 - **[L4TBM92]** The Switch's L4T kernel, CTCaer/switch-l4t-kernel-4.9
   (branch linux-dev at 2d0059fd3167a8df756de2aa0489d4aa70a9fc15, GPL-2.0),
@@ -7023,7 +7023,7 @@ code is never translated or copied. Cite the file and the commit.
   read 2026-12-09 for facts only: the BM92T's ALERT_STATUS bits
   (ALERT_CMD_DONE, bit 2), STATUS1's LASTCMD field (6:4, 0 complete), the
   command codes (SYS_RESET_CMD 0D0Dh) and the read that clears the alerts
-  (bm92t_system_reset_auto). Used by src/dev/i2c/parts.lisp.
+  (bm92t_system_reset_auto). Used by src/dev/bus/i2c/parts.lisp.
 
 - **[L4TDTS]** The Switch's L4T device trees, CTCaer/switch-l4t-platform-t210-nx
   (branch linux-dev at cf785c4c176499b301170d79fe57b77f365b73cd, GPL-2.0),
@@ -7040,26 +7040,26 @@ code is never translated or copied. Cite the file and the commit.
   the PCM settings (FC1Ch, FC1Dh), Download Minidriver (FC2Eh), the patch
   download as Write RAM (FC4Ch) records then Launch RAM (FC4Eh), the
   return lengths btbcm checks, and the subversion table (2230Fh is the
-  BCM4356A2; the Switch's 2409h is not in it). Used by src/dev/bt.
+  BCM4356A2; the Switch's 2409h is not in it). Used by src/dev/net/bt.
 
 - **[LINUXHCIBCM]** The Linux kernel, tag v6.12 (GPL-2.0),
   drivers/bluetooth/hci_bcm.c (SHA-256
   dade33a665826c1002d7604b1683978a87886f364fbe220ea13418b6ab404183), read
   2026-12-08 for facts only: Update UART Baud Rate (FC18h: two zero
   bytes, then the rate, 32 bits), the sleep mode (FC27h) and FC45h. Used
-  by src/dev/bt (bcm.lisp).
+  by src/dev/net/bt (bcm.lisp).
 
 - **[LINUXHCIH]** The Linux kernel, tag v6.12 (GPL-2.0),
   include/net/bluetooth/hci.h (SHA-256
   a81264acec08d0beafef1f3675a990af4f8f2455d586a45fb5e2e2b619160115), read
   2026-12-08 for facts only: the opcodes' and events' numbers, as a
-  cross-check of [BTCORE54]. Used by src/dev/bt.
+  cross-check of [BTCORE54]. Used by src/dev/net/bt.
 
 - **[WSBTVENDOR]** Wireshark, tag v4.4.2 (GPL-2.0-or-later),
   epan/dissectors/packet-bthci_vendor.c (SHA-256
   f6e778ab76f6d2a4c973e927743dec57f6cf835611e21553688af898331cb746),
   read 2026-12-09 for facts only: the Broadcom vendor opcodes it names
-  (BROADCOM_OPCODE_VALS); FD98h is not among them. Used by src/dev/bt
+  (BROADCOM_OPCODE_VALS); FD98h is not among them. Used by src/dev/net/bt
   (bcm.lisp).
 
 - **[BTCORE54]** Bluetooth SIG. *Bluetooth Core Specification*, version
@@ -7072,7 +7072,7 @@ code is never translated or copied. Cite the file and the commit.
   return values and defaults: page timeout 2000h, connection accept
   timeout 1F40h, the scan activities, the default event mask
   00001FFFFFFFFFFFh), 7.7 (the events: Inquiry Complete, Command
-  Complete, Command Status, Hardware Error). Used by src/dev/bt (hci.lisp).
+  Complete, Command Status, Hardware Error). Used by src/dev/net/bt (hci.lisp).
 
 - **[LINUXLSM6DSX]** The Linux kernel, tag v6.12 (GPL-2.0),
   drivers/iio/imu/st_lsm6dsx/st_lsm6dsx_core.c (SHA-256
@@ -7080,7 +7080,7 @@ code is never translated or copied. Cite the file and the commit.
   2026-12-08 for facts only: the LSM6DS3H's entry, WHO_AM_I 69h, CTRL1_XL
   (10h) ODR 7:4 and FS 3:2 (00 0.061, 10 0.122, 11 0.244, 01 0.488
   mg/LSB), CTRL2_G (11h), CTRL3_C (12h) SW_RESET 0, BDU 6, BOOT 7: the
-  same fields as [LSM6DS3]'s. Used by src/dev/spi (parts.lisp).
+  same fields as [LSM6DS3]'s. Used by src/dev/bus/spi (parts.lisp).
 
 - **[LSM6DS3H]** STMicroelectronics. *LSM6DS3H: iNEMO inertial module:
   always-on 3D accelerometer and 3D gyroscope*, datasheet, DocID028370
@@ -7090,7 +7090,7 @@ code is never translated or copied. Cite the file and the commit.
   its first 26 of 104 pages: 4.1 Table 3 (LA_So 0.061, 0.122, 0.244,
   0.488 mg/LSB at +-2, 4, 8, 16 g; G_So 4.375 to 70 mdps/LSB) and 4.3
   Table 5 (16 LSB/°C, 0 LSB at 25 °C). Its register map (section 8) was
-  not read: [LSM6DS3]'s is used. Used by src/dev/spi (parts.lisp).
+  not read: [LSM6DS3]'s is used. Used by src/dev/bus/spi (parts.lisp).
 
 - **[LSM6DS3]** STMicroelectronics. *LSM6DS3: iNEMO inertial module:
   always-on 3D accelerometer and 3D gyroscope*, datasheet, DocID026899
@@ -7102,7 +7102,7 @@ code is never translated or copied. Cite the file and the commit.
   CTRL10_C 38h) and 9 (CTRL1_XL, CTRL2_G, CTRL3_C, CTRL9_XL, CTRL10_C,
   STATUS_REG, the outputs, FIFO_STATUS1-4). The LSM6DS3, not the
   LSM6DS3H of the Switch: the H's own map is *unverified* beyond
-  [LINUXLSM6DSX]. Used by src/dev/spi.
+  [LINUXLSM6DSX]. Used by src/dev/bus/spi.
 
 - **[COREBOOT210]** coreboot, tag 4.11,
   src/soc/nvidia/tegra210/include/soc/clk_rst.h and clst_clk.h
@@ -7122,7 +7122,7 @@ code is never translated or copied. Cite the file and the commit.
   reference's 51 MHz (REF_CLOCK_RATE) and the sample period, DFLL_CONFIG
   04h's DIV = reference / (sample rate x 32) (dfll_set_default_params).
   It does not say how MONITOR_DATA's NEW clears, nor how long the
-  closed loop takes to lock. Used by src/dev/tegra (dfll.lisp).
+  closed loop takes to lock. Used by src/dev/soc/tegra (dfll.lisp).
 
 - **[GCCINT11]** Free Software Foundation. *GNU Compiler Collection (GCC)
   Internals*, for GCC 11.1.0, section 18.15 "Condition Code Status" with
@@ -7756,7 +7756,7 @@ code is never translated or copied. Cite the file and the commit.
   (how the card's and the pads' transfers are laid out); the
   headers of each library's exports under `iop/system/*/include`,
   `iop/security/secrman/include/secrman.h` and
-  `iop/cdvd/cdvdman/include/cdvdman.h`. For the SPU2 (src/dev/spu2,
+  `iop/cdvd/cdvdman/include/cdvdman.h`. For the SPU2 (src/dev/audio/spu2,
   src/sys/ps2/spu2io.lisp), how libsd drives it:
   `iop/sound/libsd/include/spu2regs.h` and
   `common/include/libsd-common.h` (the registers' addresses, ATTR's
@@ -7862,7 +7862,7 @@ code is never translated or copied. Cite the file and the commit.
   GPCPLL_CFG and its LOCK bit 17, 13_7014h GPCPLL_DVFS1 and DFS_CAL_DONE
   bit 31, 13_701Ch NDIV_SLOWDOWN, 13_28A0h GPC_BCAST_NDIV_SLOWDOWN_DEBUG
   and DYNRAMP_DONE_SYNCED bit 24) and what the driver waits for
-  (src/dev/tegra/gm20b.lisp). Also, same tag: `nvkm/subdev/top/gk104.c`
+  (src/dev/soc/tegra/gm20b.lisp). Also, same tag: `nvkm/subdev/top/gk104.c`
   (834dcf42fee7cb42442d5a60315f4bf8ab401add3ea2e0845af5b34566843b99, "Copyright
   2016 Red Hat Inc.", MIT): gk104_top_parse, the format of PTOP's
   DEVICE_INFO words (NOT_VALID, DATA, ENUM, ENGINE_TYPE; the chain bit 31;

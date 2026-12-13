@@ -232,6 +232,63 @@ def main():
             'src/sys/foo/loop.lisp: stale LEGACY_FRAME_LOOP_FILES entry',
             allow_frame_loop=('src/sys/foo/loop.lisp',),
         ),
+        expect_case(
+            'valid 2-level src/dev layout with baseline src/dev/dev',
+            {
+                'src/dev/dev/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/dev/package.lisp': '(defpackage :dev (:use :cl))\n',
+                'src/dev/audio/ym2151/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/audio/ym2151/package.lisp': '(defpackage :dev.audio.ym2151 (:use :cl :core))\n',
+                'src/dev/soc/tegra/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/soc/tegra/package.lisp': '(defpackage :dev.soc.tegra (:use :cl :core))\n',
+                'src/dev/soc/tegra/gen/xusb.lisp': '(in-package :dev.soc.tegra)\n',
+            },
+            '',
+        ),
+        expect_case(
+            'uncategorised 1-level chip under src/dev rejected',
+            {
+                'src/dev/ym2151/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/ym2151/package.lisp': '(defpackage :dev.ym2151 (:use :cl))\n',
+            },
+            "src/dev/ym2151: uncategorised or unknown src/dev/ directory 'ym2151'",
+            cli_no_stale=True,
+        ),
+        expect_case(
+            'mismatched 1-level defpackage under 2-level src/dev rejected',
+            {
+                'src/dev/audio/ym2151/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/audio/ym2151/package.lisp': '(defpackage :dev.ym2151 (:use :cl))\n',
+            },
+            'src/dev/audio/ym2151/package.lisp: expected (defpackage :dev.audio.ym2151 ...)',
+        ),
+        expect_case(
+            '3-level nested files.cmake under src/dev rejected',
+            {
+                'src/dev/audio/ym2151/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/audio/ym2151/package.lisp': '(defpackage :dev.audio.ym2151 (:use :cl))\n',
+                'src/dev/audio/ym2151/sub/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/x.lisp)\n',
+            },
+            'src/dev/audio/ym2151/sub/files.cmake: files.cmake nested 3+ levels under src/dev/',
+        ),
+        expect_case(
+            'machine.cmake under src/dev rejected',
+            {
+                'src/dev/audio/ym2151/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/audio/ym2151/package.lisp': '(defpackage :dev.audio.ym2151 (:use :cl))\n',
+                'src/dev/audio/ym2151/machine.cmake': 'set(XSPE_GUESTS z80)\n',
+            },
+            'src/dev/audio/ym2151/machine.cmake: machine.cmake is not allowed under src/dev/',
+        ),
+        expect_case(
+            'host API reference inside src/dev rejected',
+            {
+                'src/dev/video/vga/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
+                'src/dev/video/vga/package.lisp': '(defpackage :dev.video.vga (:use :cl))\n',
+                'src/dev/video/vga/vga.lisp': '(defun bad () (isa.vk:vk-cmd 1))\n',
+            },
+            'src/dev/video/vga/vga.lisp:1: references host API package isa.vk inside src/dev/',
+        ),
     ]
     bad = [c for c in cases if c]
     for b in bad:

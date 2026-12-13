@@ -20,7 +20,7 @@
 ;;;;
 ;;;; The BIOS image is the top of 4 GiB too (its size below 100000000h),
 ;;;; read only. With OVMF it is OVMF's code, and its variable store is a
-;;;; CFI flash just below (src/dev/pflash, QEMU's pflash1 [QEMU-PFLASH]). Above RAM's top the board decodes MMIO (board.lisp:
+;;;; CFI flash just below (src/dev/storage/pflash, QEMU's pflash1 [QEMU-PFLASH]). Above RAM's top the board decodes MMIO (board.lisp:
 ;;;; Q35-MMIO-READ, -WRITE). The A20 gate (port 92h, the i8042's output
 ;;;; port) masks address bit 20 while closed.
 ;;;;
@@ -44,8 +44,8 @@
 (defparameter *bios-size* 0)
 (defparameter *pam* (make-array 13 :element-type 'u8 :initial-element 0))
 ;; OVMF's variable store (--ovmf): a CFI flash below the code, which is the BIOS image's place
-(declaim (type dev.pflash:pflash *vars*) (type u32 *vars-base*))
-(defparameter *vars* (dev.pflash:make-pflash))
+(declaim (type dev.storage.pflash:pflash *vars*) (type u32 *vars-base*))
+(defparameter *vars* (dev.storage.pflash:make-pflash))
 (defparameter *vars-base* 0)
 (defparameter *code-gen* 1)
 
@@ -147,8 +147,8 @@
              (declare (type u32 v))
              (dotimes (k size) (setq v (logior v (ash (low-read8 (+ a k)) (* 8 k)))))
              v))
-          ((and (>= a *vars-base*) (< a (+ *vars-base* (dev.pflash:pflash-size *vars*))))
-           (dev.pflash:pflash-read *vars* (- a *vars-base*) size))
+          ((and (>= a *vars-base*) (< a (+ *vars-base* (dev.storage.pflash:pflash-size *vars*))))
+           (dev.storage.pflash:pflash-read *vars* (- a *vars-base*) size))
           ((and (>= a (- #x100000000 *bios-size*)) (> *bios-size* 0))
            (let ((v 0) (off (- a (- #x100000000 *bios-size*))))
              (declare (type u32 v off))
@@ -174,8 +174,8 @@
            (when (/= (ash a -12) (ash (+ a size -1) -12)) (code-touched (+ a size -1)))
            (case size (1 (wmem-write 8 a (wrap 8 v))) (2 (wmem-write 16 a (wrap 16 v) :le)) (otherwise (wmem-write 32 a v :le))))
           ((< a #x100000) (dotimes (k size) (low-write8 (+ a k) (ldb (byte 8 (* 8 k)) v))))
-          ((and (>= a *vars-base*) (< a (+ *vars-base* (dev.pflash:pflash-size *vars*))))
-           (dev.pflash:pflash-write *vars* (- a *vars-base*) size v))
+          ((and (>= a *vars-base*) (< a (+ *vars-base* (dev.storage.pflash:pflash-size *vars*))))
+           (dev.storage.pflash:pflash-write *vars* (- a *vars-base*) size v))
           ((and (>= a (- #x100000000 *bios-size*)) (> *bios-size* 0)) nil)
           (t (mmio-write a size v))))
   nil)
@@ -194,6 +194,6 @@
   "RAM's contents stay (the wide space); the map at power-on: PAM all ROM, A20 open"
   (dotimes (k 13) (setf (aref *pam* k) 0))
   (setq *a20-mask* #xFFFFFFFF)
-  (dev.pflash:pflash-reset *vars*)
+  (dev.storage.pflash:pflash-reset *vars*)
   (map-changed)
   nil)

@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.dkong.main
-  (:use :cl :core :lib :isa.z80 :isa.mcs48 :dev.i8255 :sys.dkong :run))
+  (:use :cl :core :lib :isa.z80 :isa.mcs48 :dev.io.i8255 :sys.dkong :run))
 
 (in-package :sys.dkong.main)
 
@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: a TKG4 flat Z80 ROM or DKG4 multi-ROM bundle"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the screen every N frames (default 0: never)"))
 
-(define-state :packages (:dev.i8255 :sys.dkong))
+(define-state :packages (:dev.io.i8255 :sys.dkong))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

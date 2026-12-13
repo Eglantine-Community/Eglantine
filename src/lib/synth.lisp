@@ -25,7 +25,7 @@
 ;;;; writes a solve: a new key-on past it waits for the next solve. Each write goes to HOST-SYNTH-WRITE with the
 ;;;; output's frame (AOUT-POS), which the host makes when its clock reaches that frame.
 ;;;;
-;;;; A machine's own OPL on an OPL host is forwarded instead (src/dev/opl OPL-USE-HOST): the chip is then the
+;;;; A machine's own OPL on an OPL host is forwarded instead (src/dev/audio/opl OPL-USE-HOST): the chip is then the
 ;;;; guest's, and the solver writes nothing more (SYN-RELEASE).
 
 (in-package :lib)

@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.segas16
-  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.ym2151)
+  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.audio.ym2151)
   (:export
     #:+prom+ #:+prom-max+ #:+ram+ #:+tileram+ #:+sprram+ #:+palram+
     #:+zram+ #:+srom+ #:+srom-max+ #:+tilerom+ #:+sprrom+

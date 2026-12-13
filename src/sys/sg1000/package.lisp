@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.sg1000
-  (:use :cl :core :lib :isa.z80 :dev.tms9918 :dev.sn76489 :dev.i8255)
+  (:use :cl :core :lib :isa.z80 :dev.video.tms9918 :dev.audio.sn76489 :dev.io.i8255)
   (:export
     #:+cpu-hz+ #:+cycles-per-line+ #:+lines-per-frame+ #:+screen-w+ #:+screen-h+
     #:+ram+ #:+cart+

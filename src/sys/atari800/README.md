@@ -2,9 +2,9 @@
 # src/sys/atari800: Atari 800 Home Computer
 
 MOS 6502 (`src/isa/m6502`, model `mos6502`, cycle-by-cycle `XSPE_M6502_BUS`) at
-1.79 MHz, Atari POKEY (`src/dev/pokey`, `D200h`–`D2FFh`: 4-channel poly-counter
+1.79 MHz, Atari POKEY (`src/dev/audio/pokey`, `D200h`–`D2FFh`: 4-channel poly-counter
 audio, `RANDOM` LFSR, timer IRQs and keyboard), Motorola MC6821 PIA
-(`src/dev/m6821`, `D300h`–`D3FFh`: joystick ports), ANTIC Display List DMA
+(`src/dev/io/m6821`, `D300h`–`D3FFh`: joystick ports), ANTIC Display List DMA
 (`D400h`–`D4FFh`, Modes 2/D/E/F, LMS, JVB, VBI NMI) + GTIA 128-colour NTSC
 palette (`D000h`–`D0FFh`, 320x192 scanout), 48 KiB RAM, and `.XEX` / cartridge
 ROM loader.
@@ -13,7 +13,7 @@ ROM loader.
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `m6502` (`mos6502`), `dev/pokey`, `dev/m6821`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `m6502` (`mos6502`), `dev/audio/pokey`, `dev/io/m6821`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.atari800` package and exports |
 | `sched.lisp` | NTSC 1.79 MHz timing (114 cycles/line, 262 lines/frame) and flat memory layout |

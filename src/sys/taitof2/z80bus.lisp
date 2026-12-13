@@ -44,15 +44,15 @@
       (mem-read 8 (+ +srom+ (mod off *srom-size*)))
       #x76))
 
-;;; ---- YM2610 ADPCM ROM Callbacks (redefining src/dev/ym2610/ym2610.lisp) -------------------------
+;;; ---- YM2610 ADPCM ROM Callbacks (redefining src/dev/audio/ym2610/ym2610.lisp) -------------------------
 
-(defun dev.ym2610::ym2610-adpcma-read (addr)
+(defun dev.audio.ym2610::ym2610-adpcma-read (addr)
   (declare (type u32 addr))
   (if (> *adpcma-size* 0)
       (mem-read 8 (+ +adpcma+ (mod addr *adpcma-size*)))
       0))
 
-(defun dev.ym2610::ym2610-adpcmb-read (addr)
+(defun dev.audio.ym2610::ym2610-adpcmb-read (addr)
   (declare (type u32 addr))
   (if (> *adpcmb-size* 0)
       (mem-read 8 (+ +adpcmb+ (mod addr *adpcmb-size*)))

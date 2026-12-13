@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.cps1
-  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.ym2151 :dev.msm6295)
+  (:use :cl :core :lib :isa.m68k :isa.z80 :dev.audio.ym2151 :dev.audio.msm6295)
   (:export
     #:+master-hz+ #:+bus-clocks+ #:+z80-clocks+ #:+line-clocks+ #:+lines-per-frame+
     #:+screen-w+ #:+screen-h+

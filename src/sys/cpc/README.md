@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # src/sys/cpc: Amstrad CPC 464/6128 Home Computer
 
-Zilog Z80 (`src/isa/z80`) at 4.00 MHz, Motorola MC6845 CRTC (`src/dev/mc6845`, I/O
+Zilog Z80 (`src/isa/z80`) at 4.00 MHz, Motorola MC6845 CRTC (`src/dev/video/mc6845`, I/O
 `BCxx`–`BFxx`), Gate Array (I/O `7Fxx`: 27-colour hardware palette, Modes 0/1/2 640x200
 scanout, 52-line HSync 300 Hz IRQ divider, 128 KiB RAM & ROM banking), AY-3-8912 PSG
-(`src/dev/ay8910`, bridged through Intel 8255A PPI `src/dev/i8255` at `F4xx`–`F7xx`),
+(`src/dev/audio/ay8910`, bridged through Intel 8255A PPI `src/dev/io/i8255` at `F4xx`–`F7xx`),
 10-row keyboard/joystick matrix, and `.sna` (`MV - SNA`) snapshot / binary loader.
 
 ## Layout
 
 | File | Role |
 |---|---|
-| `machine.cmake` | Selects `z80`, shared `dev/mc6845`, `dev/ay8910`, `dev/i8255`, `vk`/`sw` presenter |
+| `machine.cmake` | Selects `z80`, shared `dev/video/mc6845`, `dev/audio/ay8910`, `dev/io/i8255`, `vk`/`sw` presenter |
 | `files.cmake` | Load order for the machine description |
 | `package.lisp` | `:sys.cpc` package and exports |
 | `sched.lisp` | PAL 4.00 MHz timing (256 T-states/line, 312 lines/frame) and 128 KiB RAM layout |

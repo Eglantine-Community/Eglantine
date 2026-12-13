@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.sms
-  (:use :cl :core :lib :isa.z80 :dev.sn76489)
+  (:use :cl :core :lib :isa.z80 :dev.audio.sn76489)
   (:export
     #:+ram+ #:+sram+ #:+cart+ #:+cart-max+ #:+screen-w+ #:+screen-h+
     #:*cpu* #:*cycles* #:*insns* #:*frames* #:*frame-limit* #:*insn-limit*
