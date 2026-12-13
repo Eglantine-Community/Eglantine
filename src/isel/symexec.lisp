@@ -295,7 +295,10 @@
            (t
             ;; a trap on data, for a front that plans the trap conditions (*TRAP-PLACE*): the
             ;; instruction is the other branch, and the test is or'ed into the place
-            (when (and *trap-place* (not (and *static-test-p* (funcall *static-test-p* tv))))
+            ;; a test that reads no state (the fields, the instruction's word: A64's reserved encodings)
+            ;; is decided when the instruction is translated, so it is no trap condition
+            (when (and *trap-place* (not (and *static-test-p* (funcall *static-test-p* tv)))
+                       (sx-reads-state-p tv))
               (cond ((trap-raise-p (third form))
                      (return-from sx (sx (fourth form) env (sx-trap tv w1))))
                     ((and (cdddr form) (trap-raise-p (fourth form)))
@@ -466,6 +469,15 @@
      \"Trap conditions in isel\"): the instruction is ELSE, and the place is
      written with its value so far (the place itself: no condition yet) or'ed
      with (b2i TEST). A test on fields alone stays a guard (LONE-EFFECT-P)")
+
+  (defun sx-reads-state-p (x)
+    "does X read the guest's state at run time: a register (:reg, :rf, :flag), a place of the CPU (an
+     accessor of CPU), or memory?"
+    (cond ((eq x 'cpu) t)
+          ((atom x) nil)
+          ((eq (car x) 'quote) nil)
+          ((member (car x) '(:reg :rf :flag :slot :fpr)) t)
+          (t (or (sx-reads-state-p (car x)) (sx-reads-state-p (cdr x))))))
 
   (defun sx-trap (test w)
     "the writes W and one more trap condition TEST, in *TRAP-PLACE*"

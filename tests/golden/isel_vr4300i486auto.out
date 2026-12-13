@@ -1,12 +1,15 @@
-vr4300 -> i386 (i486): 59 of 237 instructions with a proved plan (85 variants), 0 of them partial; 9 with only plans that write nothing (9 variants); 169 refused
-  116 no case: a value symexec cannot follow: (:EFFECT RAISE): add addi sub dadd daddi dsub teq tne tge tgeu tlt tltu teqi tnei tgei tgeiu tlti tltiu mfc2 cfc2 dmfc2 mtc2 ctc2 dmtc2 lwc2 swc2 ldc2 sdc2 add.s add.d sub.s sub.d mul.s mul.d div.s div.d sqrt.s sqrt.d abs.s abs.d neg.s neg.d mov.s mov.d cvt.s.d cvt.d.s round.w.s round.w.d round.l.s round.l.d trunc.w.s trunc.w.d trunc.l.s trunc.l.d ceil.w.s ceil.w.d ceil.l.s ceil.l.d floor.w.s floor.w.d floor.l.s floor.l.d cvt.w.s cvt.w.d cvt.l.s cvt.l.d cvt.s.w cvt.d.w cvt.s.l cvt.d.l c.f.s c.f.d c.un.s c.un.d c.eq.s c.eq.d c.ueq.s c.ueq.d c.olt.s c.olt.d c.ult.s c.ult.d c.ole.s c.ole.d c.ule.s c.ule.d c.sf.s c.sf.d c.ngle.s c.ngle.d c.seq.s c.seq.d c.ngl.s c.ngl.d c.lt.s c.lt.d c.nge.s c.nge.d c.le.s c.le.d c.ngt.s c.ngt.d mfc1 dmfc1 mtc1 dmtc1 cfc1 ctc1 dcfc1 dctc1 c1 c1x lwc1 ldc1 swc1 sdc1
+vr4300 -> i386 (i486): 76 of 237 instructions with a proved plan (107 variants), 0 of them partial; 9 with only plans that write nothing (9 variants); 152 refused
+  52 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS::MIPS-FP-RAISE): round.w.s round.w.d round.l.s round.l.d trunc.w.s trunc.w.d trunc.l.s trunc.l.d ceil.w.s ceil.w.d ceil.l.s ceil.l.d floor.w.s floor.w.d floor.l.s floor.l.d cvt.w.s cvt.w.d cvt.l.s cvt.l.d c.f.s c.f.d c.un.s c.un.d c.eq.s c.eq.d c.ueq.s c.ueq.d c.olt.s c.olt.d c.ult.s c.ult.d c.ole.s c.ole.d c.ule.s c.ule.d c.sf.s c.sf.d c.ngle.s c.ngle.d c.seq.s c.seq.d c.ngl.s c.ngl.d c.lt.s c.lt.d c.nge.s c.nge.d c.le.s c.le.d c.ngt.s c.ngt.d
+  13 no case: a write that does not split into 32-bit words: (:TRAP): mfc2 cfc2 dmfc2 mov.s mov.d bc1f bc1t bc1fl bc1tl mfc1 dmfc1 cfc1 ctc1
+  13 no case: a write it cannot take: (:EFFECT RAISE): syscall break bc2f bc2t bc2fl bc2tl c2 c2rsv lwc2 swc2 ldc2 sdc2 rfe
   11 no case: a write it cannot take: (:EFFECT ISA.MIPS:VR4300-TRANSLATE): lb lbu lh lhu lw lwl lwr ld lwu ldl ldr
+  9 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS::FP-FINISH-D): add.d sub.d mul.d div.d sqrt.d abs.d neg.d cvt.d.s cvt.d.l
+  9 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS::FP-FINISH-S): add.s sub.s mul.s div.s sqrt.s abs.s neg.s cvt.s.d cvt.s.l
   8 no case: a value symexec cannot follow: (:EFFECT MEM-WRITE): sb sh sw swl swr sd sdl sdr
-  6 no case: a write it cannot take: (:PLACE (ISA.MIPS:MIPS-CE CPU)): bc2f bc2t bc2fl bc2tl c2 c2rsv
-  5 no case: a next pc after the slot that is not one static target under one condition: eret bc1f bc1t bc1fl bc1tl
+  4 no case: a write it cannot take: (:EFFECT ISA.MIPS::VR4300-FP-UNIMPLEMENTED): dcfc1 dctc1 c1 c1x
   4 trivial: no covering of one of its cases: a write to (:WIDER-THAN-HOST (:GPR ISA.MIPS::RD)): srav dsllv dsrlv dsrav
+  3 no case: a write it cannot take: (:PLACE (ISA.MIPS:MIPS-COP2L CPU)): mtc2 ctc2 dmtc2
   3 no case: a write that does not split into 32-bit words: (:SLOT LO 64): mult dmult dmultu
-  3 no case: a write it cannot take: (:EFFECT RAISE): syscall break rfe
   3 no case: a write that does not split into 32-bit words: (:SLOT HI 64): divu ddiv ddivu
   3 trivial: no covering of one of its cases: a write to (:GPR ISA.MIPS::RD): sra dsrl dsra
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS:VR4300-TLB-WRITE): tlbwi tlbwr
@@ -15,9 +18,18 @@ vr4300 -> i386 (i486): 59 of 237 instructions with a proved plan (85 variants), 
   2 no case: a write it cannot take: (:PLACE (ISA.MIPS:MIPS-LLBIT CPU)): ll lld
   2 trivial: no covering of one of its cases: a write to (:GPR (+ 32 ISA.MIPS::RD)): dsll dsrl32
   2 no case: a branch target that reads a register: a register jump: jr jalr
+  2 no covering: the host's tiles cover none of its cases: sub multu
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:VR4300-FPR-READ64): sdc1
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:VR4300-FPR-READ32): swc1
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:VR4300-FPR-WRITE64): ldc1
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:VR4300-FPR-WRITE32): lwc1
+  1 no case: a write it cannot take: (:EFFECT ISA.MIPS:VR4300-FPR-WRITE64): dmtc1
+  1 no case: a write it cannot take: (:EFFECT ISA.MIPS:VR4300-FPR-WRITE32): mtc1
+  1 no case: a write it cannot take: (:EFFECT ISA.MIPS::FP-FINISH-D): cvt.d.w
+  1 no case: a write it cannot take: (:EFFECT ISA.MIPS::FP-FINISH-S): cvt.s.w
+  1 no case: a next pc after the slot that is not one static target under one condition: eret
   1 no case: a value symexec cannot follow: :UNSUPPORTED: tlbp
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-TLBW): tlbr
   1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:VR4300-GAP): div
-  1 no covering: the host's tiles cover none of its cases: multu
-with a plan: cache addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv srav slt sltu slti sltiu mfhi mflo mthi mtlo beq bne blez bgtz bltz bgez bltzal bgezal j jal daddu daddiu dsubu dsll dsrl dsra dsll32 dsrl32 dsra32 dsllv dsrlv dsrav beql bnel blezl bgtzl bltzl bgezl bltzall bgezall sync sync.p mfc0 dmfc0 cfc0 ctc0 bc0f bc0t bc0fl bc0tl wait c0
+with a plan: cache add addi addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv srav slt sltu slti sltiu mfhi mflo mthi mtlo beq bne blez bgtz bltz bgez bltzal bgezal j jal dadd daddu daddi daddiu dsub dsubu dsll dsrl dsra dsll32 dsrl32 dsra32 dsllv dsrlv dsrav beql bnel blezl bgtzl bltzl bgezl bltzall bgezall teq tne tge tgeu tlt tltu teqi tnei tgei tgeiu tlti tltiu sync sync.p mfc0 dmfc0 cfc0 ctc0 bc0f bc0t bc0fl bc0tl wait c0
 [exit 0]

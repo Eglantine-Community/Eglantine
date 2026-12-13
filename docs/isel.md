@@ -337,7 +337,11 @@ one front-end per pair:
   where they are the sign of limb 0, and `prove-guest-variant` and
   `verify-guest-variant` hold each limb to the guest's value. An auto pair
   (`autopair.lisp`) of a 64-bit guest on IA-32 needs no pair file for it
-  (`isel_vr4300i486auto`, `isel_rv64i486auto`);
+  (`isel_vr4300i486auto`, `isel_rv64i486auto`). An auto pair plans its
+  guest's traps on what an instruction reads (`*trap-guests*`): an
+  overflow or a trap instruction writes `(:trap)`, its conditions, and
+  the recompiler leaves it to the interpreter where they hold; a test of
+  the fields or the instruction's word alone stays a static guard;
 * `frontflow.lisp`: a branch of a guest with a delay slot (DEFCONTROL
   `:delay 1`) as one goal of the generic front, `((:branch T 1 likely) .
   (b2i C))`: nnpc's `(if C T nnpc)`, the taken flag's `(if C 1 taken)`

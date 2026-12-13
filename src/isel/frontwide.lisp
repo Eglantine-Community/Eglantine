@@ -123,7 +123,8 @@
             ;; a call of the ISA's (DEFCALL) as it is; its arguments of at most a limb, their low limbs
             (:call (push ef out))
             ;; a branch goal's condition (frontflow.lisp), 0 or 1: its limb 0, the others 0
-            (:branch
+            ;; a branch goal's condition (frontflow.lisp) and the trap conditions (*TRAP-GUESTS*), 0 or 1
+            ((:branch :trap)
              (let ((parts (funcall split v)))
                (unless (and parts (not (wide-split-none-p (first parts))) (every (lambda (x) (eql x 0)) (cdr parts)))
                  (return :fail))
@@ -140,8 +141,13 @@
      that the instruction's other cases are a partial plan, not a whole one, and *GUEST-EFFECTS-WHY* says
      so when no case is left"
     (lambda (insn)
-      (let* ((items (funcall front insn))
+      (let* (;; the guest's effects at the guest's widths (a register its 64 bits), not the limbs' that the
+             ;; search binds: a value read at a limb's width would lose its sign extensions
+             (items (let ((*uwidth-leaf* (guest-uwidth-leaf-for isa :slots slots))
+                          (*uwidth-memo* (make-hash-table :test 'equal)))
+                      (funcall front insn)))
              (lost nil)
+             (*uwidth-memo* (make-hash-table :test 'equal))
              (out (loop for item in items
                         for writes = (guest-wide-writes isa insn (second item) limb-width limbs stride slots)
                         if (eq writes :fail)
@@ -228,7 +234,12 @@
                                    :extra-readers extra-readers :fpr-compat fpr-compat)
             (if (or (eq effects :fail) (not (equal (mapcar #'car effects) joined)))
                 (values (list :unsupported "symexec gives other writes") nil)
-                (let ((pre `(and ,@(remove-if #'seed-guard-p guards) ,@(and pin (list pin)))))
+                (let* ((pre `(and ,@(remove-if #'seed-guard-p guards) ,@(and pin (list pin))))
+                       ;; trap conditions (*TRAP-GUESTS*): their plan's value not 0 exactly where they hold,
+                       ;; the other writes where none holds (PROVE-TRAP-WRITES)
+                       (trap (let ((e (assoc *guest-trap-place* effects :test #'equal)))
+                               (and e (sublis view (cdr e) :test #'equal))))
+                       (quiet (if trap `(and ,pre (= ,trap 0)) pre)))
                   (values
                    (or (loop for (target . plan) in writes
                              for (place k) = (multiple-value-list (guest-wide-limb-of target stride sl limbs limb-width))
@@ -238,9 +249,13 @@
                                        ((eq (car target) :call)
                                         (prove-call-target target (cdr (assoc place effects :test #'equal)) plan))
                                        ((and (consp p) (eq (car p) :unsupported)) p)
+                                       ((equal target *guest-trap-place*)
+                                        (prove-same `(b2i (/= ,trap 0))
+                                                    `(b2i (/= (wrap ,limb-width ,(funcall operand :i64 p)) 0))
+                                                    :fields fields :slots proof-slots :assume pre :isa isa))
                                        ((eq (car target) :store)
                                         (prove-store-same v (funcall operand :effect p)
-                                                          :fields fields :slots proof-slots :assume pre :isa isa
+                                                          :fields fields :slots proof-slots :assume quiet :isa isa
                                                           :reg-width limb-width))
                                        (t
                                         (let* ((x (funcall operand :i64 p))
@@ -255,7 +270,7 @@
                                                     (t wl))))
                                           (prove-same `(wrap ,(min limb-width w) (ash (wrap ,w ,v) ,(- (* k limb-width))))
                                                       `(wrap ,(min limb-width w) ,got)
-                                                      :fields fields :slots proof-slots :assume pre :isa isa))))
+                                                      :fields fields :slots proof-slots :assume quiet :isa isa))))
                              unless (eq (car r) :proved) return (append r (list target)))
                        (list :proved))
                    pin))))))))
@@ -296,9 +311,13 @@
         (declare (ignore cost))
         (let* ((insn (find-insn isa name))
                (*pure-fns* (guest-readers isa :extra extra-readers))
-               (exprs (guest-wide-exprs writes host stride sl limbs limb-width
-                                        (guest-wide-view insn stride sl limbs limb-width))))
+               (all (guest-wide-exprs writes host stride sl limbs limb-width
+                                      (guest-wide-view insn stride sl limbs limb-width)))
+               ;; the trap conditions' plan: where its value is not 0 the interpreter runs the instruction
+               (trap (cdr (assoc *guest-trap-place* all :test #'equal)))
+               (exprs (remove *guest-trap-place* all :key #'car :test #'equal)))
           (verify-plans insn (mapcar (lambda (e) (list (car e))) exprs) samples
+                        :traps (and trap (list `(b2i (/= (wrap ,limb-width ,trap) 0))))
                         :guards (remove-if #'seed-guard-p guards) :assume assume :host host :slots sl :files fl
                         :exprs exprs
                         :values (guest-branch-values isa insn assume (mapcar #'car exprs)

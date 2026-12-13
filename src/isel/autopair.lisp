@@ -104,7 +104,11 @@
      ((name reason) ...) the others, and the instructions some of whose variants (or cases the cover has
      no plan for) were dropped, with the first reason (a partial plan: the dropped guards run in the
      interpreter; \"trivial: \" when each variant kept writes nothing, AUTO-PAIR-TRIVIAL-P)"
-    (let* ((todo (loop for i in (sort (copy-list (isa-insn-list isa)) #'< :key #'insn-index)
+    (let* (;; a trap on what an instruction reads is a guard, not a refusal: the plan writes the conditions,
+           ;; (:trap), and the recompiler leaves the instruction to the interpreter where they hold
+           ;; (front.lisp, *TRAP-GUESTS*; docs/norm.md, "Trap conditions in isel")
+           (*trap-guests* (adjoin isa *trap-guests*))
+           (todo (loop for i in (sort (copy-list (isa-insn-list isa)) #'< :key #'insn-index)
                        when (and (= (mod (insn-index i) parts) part)
                                  (or (null names) (member (insn-name i) names)))
                          collect (insn-name i)))
