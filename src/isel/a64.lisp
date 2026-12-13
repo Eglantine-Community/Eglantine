@@ -731,10 +731,12 @@
   (defvar *a64-tile-index* nil "the tiles by their :op (EQUAL)")
 
   (defun a64-scalar-tiles ()
-    "scalar integer A64 tiles: the DEFINSN-derived integer forms, comparisons, flat loads/stores and 7-bit shifts"
+    "scalar integer and GPR-hosted scalar FP A64 tiles: DEFINSN-derived integer forms, comparisons, flat
+     loads/stores, 7-bit shifts, and (:xmm OP) scalar FP tiles (a64vec.lisp)"
     (or *a64-scalar-tiles*
         (setq *a64-scalar-tiles*
-              (append (a64-insn-tiles) (a64-cc-tiles) (a64-memory-tiles) (a64-shift7-tiles)))))
+              (append (a64-insn-tiles) (a64-cc-tiles) (a64-memory-tiles) (a64-shift7-tiles)
+                      (when (fboundp 'a64-scalar-gpr-fp-tiles) (a64-scalar-gpr-fp-tiles))))))
 
   (defun a64-tiles ()
     "every A64 tile: scalar integer, derived scalar FP and 128-bit NEON (a64vec.lisp), comparisons, memory and shift7"
@@ -833,9 +835,10 @@
     "the price of encoding INSN in A64's cost model (isa/a64/cost.lisp)"
     (or (isa.a64::a64-insn-cost-units insn) (error "a64.lisp: ~S has no price" insn)))
 
-  (defparameter *a64-alu-forms* '("UBFM" "SBFM" "EXTR" "MOVZ" "MOVK" "MOVN")
+  (defparameter *a64-alu-forms* '("UBFM" "SBFM" "EXTR" "MOVZ" "MOVK" "MOVN" "SHL-ADVSIMD" "USHR-ADVSIMD" "SSHR-ADVSIMD")
     "the encodings priced as one ALU form (an ADD's): the cost model prices a form by what its semantics does, and
-     these semantics are the general bitfield and wide-move procedures, which the hardware runs in one ALU step")
+     these semantics are the general bitfield, wide-move and NEON immediate-shift procedures, which the hardware
+     runs in one ALU step")
 
   (defun a64-form-units (insn)
     (if (some (lambda (p) (let ((n (symbol-name insn))) (and (>= (length n) (length p)) (string= p n :end2 (length p)))))
@@ -855,12 +858,16 @@
          (if (and c (core:call-blocks-p c)) 500 0))))
 
   (defun a64-cost (op kind)
-    "OP's price: its form's, a comparison's two forms', a call's, a load's or a store's"
-    (declare (ignore kind))
-    (if (and (consp op) (eq (car op) :call))
-        (a64-call-cost (second op))
-        (let ((tl (a64-tile-of op)))
-          (+ (a64-form-units (getf tl :insn)) (if (getf tl :consumer) (a64-form-units (getf tl :consumer)) 0)))))
+    "OP's price: its form's, a comparison's two forms', a GPR-hosted FP form's plus FMOV transfers, a call's, a load's or a store's"
+    (cond ((and (consp op) (eq (car op) :call)) (a64-call-cost (second op)))
+          ((and (consp op) (eq (car op) :xmm))
+           (let* ((tl (a64-tile-of op))
+                  (fmov (a64-form-units 'isa.a64::fmov-float-gen-x2d)))
+             (+ (a64-cost (second op) kind)
+                (* (+ (count-if #'identity (getf tl :widths)) (if (getf tl :rwidth) 1 0)) fmov))))
+          (t
+           (let ((tl (a64-tile-of op)))
+             (+ (a64-form-units (getf tl :insn)) (if (getf tl :consumer) (a64-form-units (getf tl :consumer)) 0))))))
 
   (defun a64-constant-moves (v)
     "how many forms put the 64-bit constant V in a register: a MOVZ and a MOVK per further nonzero halfword"
@@ -882,56 +889,166 @@
           ((integerp expr) (* (a64-constant-moves expr) (a64-form-units 'isa.a64::movz-64)))
           (t (a64-form-units 'isa.a64::movz-64))))
 
+  (defun a64-range-fits-6-p (n)
+    "T when non-integer N is provably in [0, 63] (via CONST-RANGE or UWIDTH), so (bit-field n 0 6) == n."
+    (and (not (integerp n))
+         (not (and (consp n) (eq (car n) 'bit-field) (eql (third n) 0) (eql (fourth n) 6)))
+         (multiple-value-bind (lo hi) (const-range n)
+           (if (and lo hi) (and (>= lo 0) (<= hi 63)) (let ((un (uwidth n))) (and un (<= un 6)))))))
+
+  (defun a64-divd-alt (expr)
+    "Bridge signed 64-bit div-by-0 / INT64_MIN/-1 -> 0 (PPU DIVD) to A64 SDIV-64."
+    (let ((tr (and (eql (third expr) 0) (consp (fourth expr)) (eq (car (fourth expr)) 'wrap)
+                   (eql (second (fourth expr)) 64) (third (fourth expr)))))
+      (when (and (consp tr) (eq (car tr) 'truncate) (= (length tr) 3)
+                 (consp (second tr)) (eq (car (second tr)) 'sext) (eql (second (second tr)) 64)
+                 (consp (third tr)) (eq (car (third tr)) 'sext) (eql (second (third tr)) 64))
+        (let* ((a (third (second tr))) (b (third (third tr)))
+               (want-s `(if (= (sext 64 ,b) 0) (= (sext 64 ,b) 0)
+                            (if (= (sext 64 ,a) -9223372036854775808) (= (sext 64 ,b) -1) nil)))
+               (want-u `(if (= ,b 0) (= ,b 0)
+                            (if (= ,a 9223372036854775808) (= ,b 18446744073709551615) nil))))
+          (when (or (equal (second expr) want-s) (equal (second expr) want-u))
+            `(if (and (= ,a #x8000000000000000) (= ,b #xFFFFFFFFFFFFFFFF)) 0
+                 (if (= ,b 0) 0
+                     (if (= ,b 18446744073709551615) (wrap 64 (- ,a))
+                         (wrap 64 (truncate (sext 64 ,a) (sext 64 ,b)))))))))))
+
   (defun a64-alternatives (expr kind)
-    "Sound scalar A64 identities (plus VOCABULARY-ALTERNATIVES) bridging guest expressions to derived A64 scalar tiles:
-     (1) shift counts already fitting in 6 bits match LSLV-64's (bit-field s1 0 6),
-     (2) signed comparisons with a narrower (sext k b) operand (k < w) widen to (sext w (wrap w (sext k b)))
-         so 32/64-bit CMP+CSEL/CSET tiles match directly."
-    (let ((out (vocabulary-alternatives expr kind)))
+    "Sound scalar A64 identities (plus VOCABULARY-ALTERNATIVES and scalar exact-FP bridges) mapping
+     guest expressions onto derived A64 scalar tiles."
+    (let ((out (append (vocabulary-alternatives expr kind)
+                       (when (fboundp 'a64-scalar-fp-alternatives)
+                         (a64-scalar-fp-alternatives expr kind)))))
       (when (consp expr)
         (case (car expr)
           (dpb
-           ;; (dpb v (byte w pos) base) where v fits in w bits -> (dpb (wrap w v) (byte w pos) base) (matches INS)
            (when (and (eq kind :v128) (= (length expr) 4)
                       (consp (third expr)) (eq (car (third expr)) 'byte))
              (let* ((v (second expr)) (bw (second (third expr))) (uv (uwidth v)))
                (when (and (integerp bw) (< bw 64) uv (<= uv bw)
                           (not (and (consp v) (eq (car v) 'wrap) (eql (second v) bw))))
                  (push `(dpb (wrap ,bw ,v) ,(third expr) ,(fourth expr)) out)))))
+          (bit-at
+           (when (and (eq kind :i64) (= (length expr) 3))
+             (let ((x (second expr)) (k (third expr)))
+               (push (cond ((eql k 0) `(logand ,x 1))
+                           ((integerp k) `(logand (ash ,x ,(- k)) 1))
+                           (t `(logand (ash ,x (- ,k)) 1)))
+                     out))))
           (wrap
-           (when (and (eql (second expr) 64) (= (length expr) 3)
-                      (consp (third expr)) (eq (car (third expr)) 'ash) (= (length (third expr)) 3))
-             (let* ((x (second (third expr)))
-                    (n (third (third expr)))
-                    (un (uwidth n)))
-               (when (and un (<= un 6) (not (integerp n))
-                          (not (and (consp n) (eq (car n) 'bit-field) (eql (third n) 0) (eql (fourth n) 6))))
-                 (push `(wrap 64 (ash ,x (bit-field ,n 0 6))) out)))))
+           (when (and (eql (second expr) 64) (= (length expr) 3) (consp (third expr)))
+             (case (car (third expr))
+               (+
+                (when (> (length (third expr)) 3)
+                  (let ((args (cdr (third expr))))
+                    (push `(wrap 64 (+ (wrap 64 (+ ,(first args) ,(second args))) ,@(cddr args))) out))))
+               (ash
+                (when (= (length (third expr)) 3)
+                  (let ((x (second (third expr))) (n (third (third expr))))
+                    (when (a64-range-fits-6-p n)
+                      (push `(wrap 64 (ash ,x (bit-field ,n 0 6))) out))
+                    (when (and (consp n) (eq (car n) '-) (= (length n) 2) (a64-range-fits-6-p (second n))
+                               (consp x) (eq (car x) 'sext) (= (length x) 3))
+                      (case (second x)
+                        (64 (push `(wrap 64 (ash ,x (- (bit-field ,(second n) 0 6)))) out))
+                        (32 (push `(wrap 64 (ash (sext 64 (wrap 64 ,x)) (- (bit-field ,(second n) 0 6)))) out)))))))
+               (fcvt-to-int
+                (when (and (= (length (third expr)) 6) (eql (fifth (third expr)) -2147483648)
+                           (eql (sixth (third expr)) 2147483647))
+                  (push `(wrap 64 (sext 32 (wrap 32 ,(third expr)))) out))))))
+          (ash
+           (when (and (eq kind :i64) (= (length expr) 3))
+             (let ((x (second expr)) (n (third expr)))
+               (when (and (a64-range-fits-6-p n)
+                          (let ((ux (uwidth x)))
+                            (multiple-value-bind (lo hi) (const-range n)
+                              (declare (ignore lo)) (and ux hi (<= (+ ux hi) 64)))))
+                 (push `(wrap 64 (ash ,x (bit-field ,n 0 6))) out))
+               (when (and (consp n) (eq (car n) '-) (= (length n) 2) (a64-range-fits-6-p (second n)))
+                 (push `(ash ,x (- (bit-field ,(second n) 0 6))) out)))))
+          (1-
+           (when (and (eq kind :i64) (= (length expr) 2) (consp (second expr))
+                      (eq (car (second expr)) 'ash) (= (length (second expr)) 3) (eql (second (second expr)) 1))
+             (let ((n (third (second expr))))
+               (when (or (a64-range-fits-6-p n)
+                         (and (consp n) (eq (car n) 'bit-field) (eql (third n) 0) (eql (fourth n) 6)))
+                 (push `(wrap 64 (- (wrap 64 (ash 1 ,n)) 1)) out)))))
+          (logand
+           (when (and (eq kind :i64) (= (length expr) 3))
+             (let ((a (second expr)) (b (third expr)))
+               (when (and (consp a) (eq (car a) 'sext) (integerp (second a)) (< (second a) 64)
+                          (let ((ub (uwidth b))) (and ub (<= ub 64))))
+                 (push `(logand (wrap 64 ,a) ,b) out))
+               (when (and (consp b) (eq (car b) 'sext) (integerp (second b)) (< (second b) 64)
+                          (let ((ua (uwidth a))) (and ua (<= ua 64))))
+                 (push `(logand ,a (wrap 64 ,b)) out)))))
+          (rotl
+           (when (and (eq kind :i64) (eql (second expr) 32) (= (length expr) 4) (not (integerp (fourth expr))))
+             (push `(rotr 32 ,(third expr) (mod (wrap 32 (wrap 32 (- ,(fourth expr)))) 32)) out)))
+          (carry-out
+           (when (and (eq kind :i64) (eql (second expr) 64))
+             (case (length expr)
+               (4 (push `(b2i (> ,(third expr) (wrap 64 (+ ,(third expr) ,(fourth expr))))) out))
+               (5 (let ((a (third expr)) (b (fourth expr)) (c (fifth expr)))
+                    (push `(logior (b2i (> ,a (wrap 64 (+ ,a ,b))))
+                                   (b2i (> (wrap 64 (+ ,a ,b)) (wrap 64 (+ (wrap 64 (+ ,a ,b)) ,c)))))
+                          out))))))
+          (add-overflow
+           (when (and (eq kind :i64) (eql (second expr) 64))
+             (case (length expr)
+               (4 (let* ((a (third expr)) (b (fourth expr)) (s `(wrap 64 (+ ,a ,b))))
+                    (push `(b2i (< (sext 64 (logand (logxor ,a ,s) (logxor ,b ,s))) 0)) out)))
+               (5 (let* ((a (third expr)) (b (fourth expr)) (c (fifth expr))
+                         (s `(wrap 64 (+ (wrap 64 (+ ,a ,b)) ,c))))
+                    (when (let ((uc (uwidth c))) (and uc (<= uc 1)))
+                      (push `(b2i (< (sext 64 (logand (logxor ,a ,s) (logxor ,b ,s))) 0)) out)))))))
           (if
-           (when (and (= (length expr) 4) (consp (second expr))
-                      (member (car (second expr)) '(< <= > >=)) (= (length (second expr)) 3))
-             (let ((op (car (second expr))) (a (second (second expr))) (b (third (second expr)))
-                   (tb (third expr)) (fb (fourth expr)))
-               (when (and (consp a) (eq (car a) 'sext) (member (second a) '(32 64))
-                          (consp b) (eq (car b) 'sext) (integerp (second b)) (< (second b) (second a)))
-                 (let ((w (second a)))
-                   (push `(if (,op ,a (sext ,w (wrap ,w ,b))) ,tb ,fb) out)))
-               (when (and (consp b) (eq (car b) 'sext) (member (second b) '(32 64))
-                          (consp a) (eq (car a) 'sext) (integerp (second a)) (< (second a) (second b)))
-                 (let ((w (second b)))
-                   (push `(if (,op (sext ,w (wrap ,w ,a)) ,b) ,tb ,fb) out))))))
+           (when (and (= (length expr) 4) (consp (second expr)))
+             (when (and (eq (car (second expr)) '>=) (= (length (second expr)) 3) (eql (third (second expr)) 64)
+                        (let ((n (second (second expr))))
+                          (or (a64-range-fits-6-p n)
+                              (and (consp n) (eq (car n) 'bit-field) (eql (third n) 0) (eql (fourth n) 6)))))
+               (push (fourth expr) out))
+             (when (and (member (car (second expr)) '(< <= > >=)) (= (length (second expr)) 3))
+               (let ((op (car (second expr))) (a (second (second expr))) (b (third (second expr)))
+                     (tb (third expr)) (fb (fourth expr)))
+                 (when (and (consp a) (eq (car a) 'sext) (member (second a) '(32 64))
+                            (consp b) (eq (car b) 'sext) (integerp (second b)) (< (second b) (second a)))
+                   (push `(if (,op ,a (sext ,(second a) (wrap ,(second a) ,b))) ,tb ,fb) out))
+                 (when (and (consp b) (eq (car b) 'sext) (member (second b) '(32 64))
+                            (consp a) (eq (car a) 'sext) (integerp (second a)) (< (second a) (second b)))
+                   (push `(if (,op (sext ,(second b) (wrap ,(second b) ,a)) ,b) ,tb ,fb) out))))
+             (when (eq kind :i64)
+               (let ((d (a64-divd-alt expr))) (when d (push d out))))))
           ((b2i)
-           (when (and (= (length expr) 2) (consp (second expr))
-                      (member (car (second expr)) '(< <= > >=)) (= (length (second expr)) 3))
-             (let ((op (car (second expr))) (a (second (second expr))) (b (third (second expr))))
-               (when (and (consp a) (eq (car a) 'sext) (member (second a) '(32 64))
-                          (consp b) (eq (car b) 'sext) (integerp (second b)) (< (second b) (second a)))
-                 (let ((w (second a)))
-                   (push `(b2i (,op ,a (sext ,w (wrap ,w ,b)))) out)))
-               (when (and (consp b) (eq (car b) 'sext) (member (second b) '(32 64))
-                          (consp a) (eq (car a) 'sext) (integerp (second a)) (< (second a) (second b)))
-                 (let ((w (second b)))
-                   (push `(b2i (,op (sext ,w (wrap ,w ,a)) ,b)) out))))))))
+           (when (and (= (length expr) 2) (consp (second expr)))
+             (let ((c (second expr)))
+               (cond
+                 ((and (eq (car c) 'if) (= (length c) 4) (equal (second c) (third c)))
+                  (push `(logior (b2i ,(second c)) (b2i ,(fourth c))) out))
+                 ((and (eq (car c) 'if) (= (length c) 4) (null (fourth c)))
+                  (push `(logand (b2i ,(second c)) (b2i ,(third c))) out))
+                 ((and (eq (car c) 'not) (= (length c) 2) (consp (second c)) (eq (car (second c)) 'if))
+                  (push `(logxor 1 (b2i ,(second c))) out))
+                 ((= (length c) 3)
+                  (let ((op (car c)) (a (second c)) (b (third c)))
+                    (when (and (member op '(= /=)) (eql b 0) (consp a) (eq (car a) 'sext) (member (second a) '(32 64)))
+                      (push `(b2i (,op (wrap ,(second a) ,(third a)) 0)) out))
+                    (when (and (member op '(= /=)) (eql b 0) (consp a) (eq (car a) 'if) (= (length a) 4)
+                               (consp (second a)) (eq (car (second a)) '>=) (= (length (second a)) 3)
+                               (eql (third (second a)) 64)
+                               (let ((n (second (second a))))
+                                 (or (a64-range-fits-6-p n)
+                                     (and (consp n) (eq (car n) 'bit-field) (eql (third n) 0) (eql (fourth n) 6)))))
+                      (push `(b2i (,op ,(fourth a) 0)) out))
+                    (when (member op '(< <= > >=))
+                      (when (and (consp a) (eq (car a) 'sext) (member (second a) '(32 64))
+                                 (consp b) (eq (car b) 'sext) (integerp (second b)) (< (second b) (second a)))
+                        (push `(b2i (,op ,a (sext ,(second a) (wrap ,(second a) ,b)))) out))
+                      (when (and (consp b) (eq (car b) 'sext) (member (second b) '(32 64))
+                                 (consp a) (eq (car a) 'sext) (integerp (second a)) (< (second a) (second b)))
+                        (push `(b2i (,op (sext ,(second b) (wrap ,(second b) ,a)) ,b)) out)))))))))))
       out))
 
   ;; ---- control forms (glue.lisp's control goals): each branch of the description as its effects -------

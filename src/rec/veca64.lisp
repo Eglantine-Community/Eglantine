@@ -275,6 +275,12 @@
   (rec-a64 (a64-gpr-to-v128-word dst src))
   nil)
 
+(defun rec-g2f (width dst src)
+  "GPR -> scalar FP V-register bit-exact move (FMOV Sd, Wn / FMOV Dd, Xn)"
+  (declare (type u8 width dst src))
+  (rec-a64 (if (= width 32) (a64-fmov-word :g2f 32 dst src) (a64-fmov-word :g2f 64 dst src)))
+  nil)
+
 (defun rec-f2g (width dst src)
   "scalar FP V-register -> GPR bit-exact move (FMOV Wd, Sn / FMOV Xd, Dn)"
   (declare (type u8 width dst src))

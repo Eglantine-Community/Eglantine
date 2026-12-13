@@ -1,18 +1,16 @@
-r3000a -> a64: 25 of 115 instructions with a proved plan (46 variants), 0 of them partial; 2 with only plans that write nothing (2 variants); 88 refused
+r3000a -> a64: 37 of 115 instructions with a proved plan (60 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 78 refused
   56 no case: a value symexec cannot follow: (:EFFECT RAISE): add addi sub mfc0 mtc0 rfe c0 lwc0 swc0 mfc1 mtc1 cfc1 ctc1 bc1f bc1t lwc1 swc1 c1 mfc3 mtc3 cfc3 ctc3 bc3f bc3t lwc3 swc3 c3 mfc2 cfc2 mtc2 ctc2 bc2f bc2t rtps rtpt nclip avsz3 avsz4 mvmva sqr op gpf gpl dpcs dpct intpl dcpl ncs nct nccs ncct ncds ncdt cc cdp c2
-  8 no case: a write it cannot take: (:PLACE (ISA.MIPS:MIPS-NNPC CPU)): beq bne blez bgtz bltz bgez bltzal bgezal
   4 no case: a write it cannot take: (:EFFECT RAISE): syscall break bc0f bc0t
-  4 no case: a write it cannot take: (:PLACE (ISA.MIPS:MIPS-JMP CPU)): j jal jr jalr
+  2 no case: a branch target that reads a register: a register jump: jr jalr
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE32): swl swr
   2 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE32): sw swc2
   2 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-LFV): lwl lwr
   2 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-BUS-READ16): lh lhu
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-READ8): lb lbu
   2 no covering: the host's tiles cover none of its cases: div divu
-  2 trivial: no covering of one of its cases: a write to (:GPR ISA.MIPS::RD): sra srav
   1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:GTE-WRITE): lwc2
   1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE16): sh
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE8): sb
   1 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-BUS-READ32): lw
-with a plan: addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv srav slt sltu slti sltiu mult multu mfhi mflo mthi mtlo
+with a plan: addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv srav slt sltu slti sltiu mult multu mfhi mflo mthi mtlo beq bne blez bgtz bltz bgez bltzal bgezal j jal
 [exit 0]

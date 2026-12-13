@@ -200,7 +200,7 @@
   (defparameter *a64-fp-primitives*
     '(fadd fsub fmul fdiv fsqrt ffma fcvt fround-int int-to-f fcvt-to-int
       fmax fmin fabs fneg fsign feq flt fle funord fnan-p fsnan-p fzero-p finf-p
-      fsubnormal-p fquiet fdefault-nan fdaz fftz fflags)
+      fsubnormal-p fquiet fdaz fftz fflags)
     "core IEEE float vocabulary forms that A64-FP-INLINE never evaluates at derivation time")
 
   (defun a64-fp-inline (x &optional env)
@@ -318,6 +318,21 @@
                  (consp (second (second x))) (eq (car (second (second x))) 'if)
                  (eql (third (second (second x))) 1) (eql (fourth (second (second x))) 0))
             (a64-fp-cmp-clean `(if ,(second (second (second x))) ,(third x) ,(fourth x))))
+           ;; (or (= (feq fmt a b) 1) (= (flt fmt b a) 1)) -> (= (fle fmt b a) 1) (NEON FCMGE/FCMLE)
+           ((and (eq (car x) 'or) (= (length x) 3)
+                 (consp (second x)) (eq (car (second x)) '=) (eql (third (second x)) 1)
+                 (consp (third x)) (eq (car (third x)) '=) (eql (third (third x)) 1)
+                 (consp (second (second x))) (consp (second (third x))))
+            (let ((p1 (second (second x))) (p2 (second (third x))))
+              (cond ((and (eq (car p1) 'feq) (eq (car p2) 'flt) (eq (second p1) (second p2))
+                          (or (and (equal (third p1) (third p2)) (equal (fourth p1) (fourth p2)))
+                              (and (equal (third p1) (fourth p2)) (equal (fourth p1) (third p2)))))
+                     `(= (fle ,(second p2) ,(third p2) ,(fourth p2)) 1))
+                    ((and (eq (car p2) 'feq) (eq (car p1) 'flt) (eq (second p1) (second p2))
+                          (or (and (equal (third p1) (third p2)) (equal (fourth p1) (fourth p2)))
+                              (and (equal (third p1) (fourth p2)) (equal (fourth p1) (third p2)))))
+                     `(= (fle ,(second p1) ,(third p1) ,(fourth p1)) 1))
+                    (t x))))
            ;; (if (or (if c t nil) (if c t nil)) ...) or nested (or (if c a b) (if c d e))
            ((and (eq (car x) 'or) (= (length x) 3)
                  (consp (second x)) (eq (car (second x)) 'if)
@@ -727,6 +742,122 @@
                 (append (loop for key in (nreverse order) collect (cdr (gethash key best)))
                         (a64-fcmp-tiles))))))
 
+  ;; ---- exact A64 FP semantics & GPR-hosted scalar FP tiles (shared by scalar PPU & NEON lanes) ----------
+
+  (defun a64-fp-invalid-guard (op fmt args)
+    "IEEE 754 invalid-operation predicate for core FP primitive OP on non-NaN ARGS of format FMT."
+    (case op
+      (fadd (destructuring-bind (a b) args
+              `(and (finf-p ,fmt ,a) (finf-p ,fmt ,b) (/= (fsign ,fmt ,a) (fsign ,fmt ,b)))))
+      (fsub (destructuring-bind (a b) args
+              `(and (finf-p ,fmt ,a) (finf-p ,fmt ,b) (= (fsign ,fmt ,a) (fsign ,fmt ,b)))))
+      (fmul (destructuring-bind (a b) args
+              `(or (and (finf-p ,fmt ,a) (fzero-p ,fmt ,b))
+                   (and (fzero-p ,fmt ,a) (finf-p ,fmt ,b)))))
+      (fdiv (destructuring-bind (a b) args
+              `(or (and (fzero-p ,fmt ,a) (fzero-p ,fmt ,b))
+                   (and (finf-p ,fmt ,a) (finf-p ,fmt ,b)))))
+      (fsqrt (destructuring-bind (a) args
+               `(and (not (fzero-p ,fmt ,a)) (= (fsign ,fmt ,a) 1))))
+      (ffma (destructuring-bind (a b c) args
+              `(or (and (finf-p ,fmt ,a) (fzero-p ,fmt ,b))
+                   (and (fzero-p ,fmt ,a) (finf-p ,fmt ,b))
+                   (and (or (finf-p ,fmt ,a) (finf-p ,fmt ,b))
+                        (finf-p ,fmt ,c)
+                        (/= (logxor (fsign ,fmt ,a) (fsign ,fmt ,b)) (fsign ,fmt ,c))))))
+      (t nil)))
+
+  (defun a64-fp-inject-invalid (expr)
+    "Make ARMv8 default-NaN invalid-op result explicit around leaf IEEE primitives in derived :raw EXPR."
+    (cond
+      ((atom expr) expr)
+      ((and (eq (car expr) 'if) (= (length expr) 4))
+       `(if ,(second expr) ,(third expr) ,(a64-fp-inject-invalid (fourth expr))))
+      ((and (eq (car expr) 'wrap) (= (length expr) 3))
+       `(wrap ,(second expr) ,(a64-fp-inject-invalid (third expr))))
+      ((and (member (car expr) '(fadd fsub fmul fdiv fsqrt ffma))
+            (member (second expr) '(:f32 :f64)) (keywordp (third expr)))
+       (let* ((fmt (second expr))
+              (qnan (if (eq fmt :f32) #x7FC00000 #x7FF8000000000000))
+              (inv (a64-fp-invalid-guard (car expr) fmt (cdddr expr))))
+         (if inv `(if ,inv ,qnan ,expr) expr)))
+      (t expr)))
+
+  (defvar *a64-scalar-gpr-fp-tiles* nil)
+
+  (defun a64-scalar-gpr-fp-tiles ()
+    "Derived A64 scalar FP tiles wrapped on :i64 GPRs as (:xmm OP) for guests with :i64 FPR leaves (PPU)."
+    (or *a64-scalar-gpr-fp-tiles*
+        (setq *a64-scalar-gpr-fp-tiles*
+              (loop for tl in (a64-fp-tiles)
+                    for params = (getf tl :params)
+                    for okinds = (getf tl :okinds)
+                    for rkind = (getf tl :rkind)
+                    unless (or (eq rkind :v128) (member :v128 okinds)
+                               (member (getf tl :body) params)
+                               (and (consp (getf tl :body)) (eq (car (getf tl :body)) 'wrap)
+                                    (member (third (getf tl :body)) params)))
+                      collect (let* ((widths (mapcar (lambda (k) (case k (:f64 64) (:f32 32) (t nil))) okinds))
+                                     (sub (loop for p in params for w in widths when (eql w 32) collect (cons p `(wrap 32 ,p))))
+                                     (base (if (getf tl :exact)
+                                               (getf tl :body)
+                                               (a64-fp-inject-invalid (or (getf tl :raw) (getf tl :body))))))
+                                (list :op (list :xmm (getf tl :op)) :rkind :i64 :params params
+                                      :okinds (mapcar (lambda (k) (if (and (consp k) (eq (car k) :imm)) k :i64)) okinds)
+                                      :body (simp (sublis sub base)) :widths widths
+                                      :rwidth (case rkind (:f64 64) (:f32 32) (t nil)) :exact t))))))
+
+  (defvar *a64-exact-fp-tables* (make-hash-table :test 'eq) "tile-list -> hash-table of (op fmt mode) -> (:params :body)")
+
+  (defun a64-exact-fp-inst (tiles op fmt mode args)
+    "Instantiate a derived exact A64 FP tile from TILES matching (OP FMT MODE) on ARGS, or nil."
+    (let ((ht (gethash tiles *a64-exact-fp-tables*)))
+      (unless ht
+        (setq ht (make-hash-table :test 'equal))
+        (labels ((leaf-fp (x)
+                   (cond ((atom x) nil)
+                         ((and (eq (car x) 'if) (= (length x) 4)) (leaf-fp (fourth x)))
+                         ((and (eq (car x) 'wrap) (= (length x) 3)) (leaf-fp (third x)))
+                         ((and (member (car x) '(fadd fsub fmul fdiv fsqrt ffma))
+                               (member (second x) '(:f32 :f64)) (keywordp (third x)))
+                          (list (car x) (second x) (third x) (cdddr x)))
+                         ((and (member (car x) '(fmax fmin)) (member (second x) '(:f32 :f64)))
+                          (list (car x) (second x) nil (cddr x)))
+                         (t nil))))
+          (dolist (tl tiles)
+            (when (getf tl :exact)
+              (let ((spec (leaf-fp (getf tl :body))) (params (getf tl :params)))
+                (when (and spec (every (lambda (a) (member a params)) (fourth spec))
+                           (= (length (remove-duplicates (fourth spec))) (length (fourth spec))))
+                  (let ((key (list (first spec) (second spec) (third spec))))
+                    (unless (gethash key ht)
+                      (setf (gethash key ht) (list :params (fourth spec) :body (getf tl :body))))))))))
+        (setf (gethash tiles *a64-exact-fp-tables*) ht))
+      (let ((e (gethash (list op fmt mode) ht)))
+        (when e (sublis (mapcar #'cons (getf e :params) args) (getf e :body))))))
+
+  (defun a64-scalar-fp-alternatives (expr kind)
+    "Bridge guest binary64 exact-NaN FP expressions (first-NaN-quieted + #x7FF8000000000000 on invalid)
+     to derived A64 (:xmm OP) exact scalar FP tiles."
+    (when (and (eq kind :i64) (consp expr))
+      (let ((parts (fp-guest-nan-form expr)))
+        (when parts
+          (destructuring-bind (test nan q tail) parts
+            (let ((ops (fp-guest-operands tail)))
+              (when (and ops (eql (fexact-constant q) #x7FF8000000000000) (fp-guest-nan-arm-p test nan ops nil))
+                (let ((x (a64-exact-fp-inst (a64-scalar-gpr-fp-tiles) (car tail) :f64 (third tail) (cdddr tail))))
+                  (when x
+                    (let ((val (case (car tail)
+                                 (fsqrt x)
+                                 ((fadd fsub fmul fdiv)
+                                  `(if ,(fp-nan-bits-p (first ops)) (logior ,(first ops) ,(ash 1 51)) ,x))
+                                 (ffma
+                                  `(if ,(fp-nan-bits-p (first ops)) (logior ,(first ops) ,(ash 1 51))
+                                       (if ,(fp-nan-bits-p (second ops)) (logior ,(second ops) ,(ash 1 51)) ,x))))))
+                      (when val
+                        (list (if (every (lambda (a) (or (atom a) (keywordp (car a)))) (cdddr tail))
+                                  (simp val) val)))))))))))))
+
   ;; ---- deriving 128-bit NEON (:v128) tiles directly from src/isa/a64 DEFINSNs ----------------------------
 
   (defparameter *a64-neon-fields*
@@ -872,15 +1003,20 @@
                  ;; Constant splat from GPR (DUP Vd.T, Rn) or from a vector element (DUP Vd.T, Vn.T[idx])
                  ((and (= (length used-params) 1) (member (first lane-okinds) '(:i64 :v128)))
                   (values `(vsplat ,w ,lbody) nil nil))
-                 ;; Whole-vector lane map (standard NEON ALU, compare, shift, FP, TBL)
+                 ;; Whole-vector lane map (standard NEON ALU, compare, shift, FP, TBL):
+                 ;; for :finite FP ops, keep the exact NaN-preserving :raw lane body on :v128 and expose both
+                 ;; finite and exact lane views so exact-NaN guests (SPU dfa..dfnma, VMX FP) match natively.
                  ((every (lambda (k) (not (eq k :i64))) lane-okinds)
                   (let* ((vparams (loop for p in used-params for k in lane-okinds
                                         when (eq k (lane-kind w)) collect p))
-                         (whole (if vparams
-                                    `(vmap ,w (lambda ,vparams ,lbody) ,@vparams)
-                                    raw)))
-                    (values whole (list (list w used-params lbody lane-okinds)) fin)))
-                 (t (values raw nil fin))))))
+                         (exact-lb (and fin (a64-lane-clean lbody1 w lane-params whole-params)))
+                         (exact-ok (and exact-lb (a64-vec-body-closed-p exact-lb)))
+                         (wb (if exact-ok exact-lb lbody))
+                         (whole (if vparams `(vmap ,w (lambda ,vparams ,wb) ,@vparams) raw))
+                         (fin-lanes (list (list w used-params lbody lane-okinds)))
+                         (ex-lanes (and exact-ok (list (list w used-params exact-lb lane-okinds)))))
+                    (values whole fin-lanes fin ex-lanes)))
+                 (t (values raw nil fin nil))))))
 
           ;; Case 2: Container byte/element reversal (REV16/REV32/REV64):
           ;; (lane-le w s0 (logxor e mask)) with mask = 1, 3, 7 -> container width c = w * (mask + 1)
@@ -1076,11 +1212,12 @@
                                      :insn (insn-name insn) :fixed fixed
                                      :fields (append (mapcar #'first src-specs) imms)
                                      :same same :bits bits :exprs exprs)
-                               (multiple-value-bind (whole lanes fin)
+                               (multiple-value-bind (whole lanes fin exact-lanes)
                                    (a64-extract-vmap-lanes raw (second raw) params src-kinds)
                                  (when (and whole (a64-vec-body-closed-p whole))
                                    (list :op op :rkind :v128 :params params :tied (and tied 0) :okinds src-kinds
-                                         :body whole :raw raw :lanes lanes :finite fin :exact (not fin)
+                                         :body whole :raw raw :lanes lanes :exact-lanes exact-lanes
+                                         :finite nil :lane-finite fin :exact t
                                          :insn (insn-name insn) :fixed fixed
                                          :fields (append (mapcar #'first src-specs) imms)
                                          :same same :bits bits :exprs exprs))))))
@@ -1138,32 +1275,43 @@
                  (let ((quick (a64-build-neon-tile (a64-op-name insn "probe") insn
                                                    '((q . 1) (immh . 4) (immb . 1)) nil :bits bits)))
                    (when (and quick (not (getf quick :tied)))
-                     (dolist (spec '((8 1 3) (16 2 4) (32 4 5) (64 8 6)))
-                       (destructuring-bind (es base eb) spec
-                         (let* ((probe (a64-build-neon-tile (a64-op-name insn (format nil "q1-e~D-imm" es)) insn
-                                                            '((q . 1)) '(k)
-                                                            :widths `((k . ,eb))
-                                                            :exprs `((immh . (logior ,base (ash k -3)))
-                                                                     (immb . (logand k 7)))
-                                                            :bits bits))
-                                (is-shl (and probe (not (getf probe :tied))
-                                             (let ((lb (and (getf probe :lanes) (third (first (getf probe :lanes))))))
-                                               (and lb (consp lb) (eq (car lb) 'wrap) (consp (third lb)) (eq (car (third lb)) 'ash)
-                                                    (eq (third (third lb)) 's1))))))
-                           (when is-shl (emit probe))
-                           ;; Constant right-shift counts (sh = es - k) for non-SHL immediate shifts
-                           (unless is-shl
-                             (dolist (sh (remove-if-not (lambda (k) (and (>= k 1) (<= k es)))
-                                                        '(1 7 8 15 16 24 31 32 63)))
-                               (let* ((kk (- es sh))
-                                      (ih (logior base (ash kk -3)))
-                                      (ib (logand kk 7)))
-                                 (when (and (>= kk 0) (< kk es))
-                                   (let ((tl (a64-build-neon-tile (a64-op-name insn (format nil "q1-e~D-k~D" es sh)) insn
-                                                                  `((q . 1) (immh . ,ih) (immb . ,ib)) nil :bits bits)))
-                                     (when (and tl (not (getf tl :tied))
-                                                (not (and (getf tl :lanes) (integerp (third (first (getf tl :lanes)))))))
-                                       (emit tl)))))))))))))
+                     (let* ((qlb (and (getf quick :lanes) (third (first (getf quick :lanes)))))
+                            (pure-shift (and (consp qlb)
+                                             (or (eq (car qlb) 'ash)
+                                                 (and (eq (car qlb) 'wrap) (consp (third qlb))
+                                                      (eq (car (third qlb)) 'ash))))))
+                       (dolist (spec '((8 1 3) (16 2 4) (32 4 5) (64 8 6)))
+                         (destructuring-bind (es base eb) spec
+                           (let* ((probe (a64-build-neon-tile (a64-op-name insn (format nil "q1-e~D-imm" es)) insn
+                                                              '((q . 1)) '(k)
+                                                              :widths `((k . ,eb))
+                                                              :exprs `((immh . (logior ,base (ash k -3)))
+                                                                       (immb . (logand k 7)))
+                                                              :bits bits))
+                                  (is-shl (and probe (not (getf probe :tied))
+                                               (let ((lb (and (getf probe :lanes) (third (first (getf probe :lanes))))))
+                                                 (and lb (consp lb) (eq (car lb) 'wrap) (consp (third lb)) (eq (car (third lb)) 'ash)
+                                                      (eq (third (third lb)) 's1)))))
+                                  (base-ks (if pure-shift
+                                               '(1 2 3 4 7 8 11 12 15 16 23 24 29 31 32 52 53 63)
+                                               '(1 7 8 15 16 24 31 32 63)))
+                                  (counts (remove-duplicates
+                                           (loop for k in base-ks
+                                                 when (and (>= k 1) (< k es)) collect k
+                                                 when (and pure-shift (>= (- es k) 1) (< (- es k) es)) collect (- es k)))))
+                             (when is-shl (emit probe))
+                             ;; Constant shift counts for pure SHL/USHR/SSHR (and standard counts for other right-shifts)
+                             (when (or is-shl (not is-shl))
+                               (dolist (sh (if is-shl (if pure-shift counts nil) counts))
+                                 (let* ((kk (if is-shl sh (- es sh)))
+                                        (ih (logior base (ash kk -3)))
+                                        (ib (logand kk 7)))
+                                   (when (and (>= kk 0) (< kk es))
+                                     (let ((tl (a64-build-neon-tile (a64-op-name insn (format nil "q1-e~D-k~D" es sh)) insn
+                                                                    `((q . 1) (immh . ,ih) (immb . ,ib)) nil :bits bits)))
+                                       (when (and tl (not (getf tl :tied))
+                                                  (not (and (getf tl :lanes) (integerp (third (first (getf tl :lanes)))))))
+                                         (emit tl))))))))))))))
 
                 ;; (q imm5): DUP (element), DUP (general), UMOV, SMOV
                 ((a64-has-fields-p imm-fields '(isa.a64::q isa.a64::imm5))
@@ -1249,16 +1397,22 @@
   (defvar *a64-vec-tiles* nil "(neon-tiles . lane-tiles)")
 
   (defun a64-vec-tiles ()
-    "Lane views of A64's derived :v128 NEON tiles: one lane tile per (w params body okinds) in :lanes."
+    "Lane views of A64's derived :v128 NEON tiles: finite and exact lane views per tile."
     (let ((tiles (a64-neon-tiles)))
       (unless (eq (car *a64-vec-tiles*) tiles)
         (setq *a64-vec-tiles*
               (cons tiles
                     (loop for tl in tiles
+                          for lfin = (getf tl :lane-finite)
                           append (loop for (w params body okinds) in (getf tl :lanes)
                                        collect (list :op (getf tl :op) :rkind (lane-kind w)
                                                      :params params :okinds okinds :body body
-                                                     :finite (getf tl :finite) :exact (getf tl :exact)
+                                                     :finite lfin :exact (not lfin)
+                                                     :insn (getf tl :insn)))
+                          append (loop for (w params body okinds) in (getf tl :exact-lanes)
+                                       collect (list :op (getf tl :op) :rkind (lane-kind w)
+                                                     :params params :okinds okinds :body body
+                                                     :finite nil :exact t
                                                      :insn (getf tl :insn)))))))
       (cdr *a64-vec-tiles*)))
 
@@ -1271,43 +1425,243 @@
   ;; NEON spellings (USHL/SSHL signed shift counts, NEG/MLA/UABD/BIC/ORN/BSL shapes) and
   ;; static byte-shift TBL cover live here.
 
-  (defun a64-vec-shiftby-tbl-cover (expr kind leaves memo)
-    "Cover 128-bit static byte shifts (ash x (- (* 8 n))) and (wrap 128 (ash x (* 8 n))) via derived
-     TBL (len=0) with a static 128-bit byte-index control vector (SPU rotqmbyi, shlqbyi)."
-    (when (and (eq kind :v128) (consp expr))
-      (let ((tbl (find-if (lambda (tl)
-                            (and (eq (getf tl :insn) 'isa.a64::tbl-advsimd)
-                                 (equal (getf tl :okinds) '(:v128 :v128))))
-                          (a64-neon-tiles)))
-            (dir nil) (src nil) (cnt nil))
+  ;; ---- semantic 1-operand byte-gather cover via derived NEON TBL ------------------------------------------
+
+  (defvar *a64-tbl-tile* :none)
+  (defvar *in-a64-gather* nil)
+
+  (defun a64-tbl-tile ()
+    "Discover A64's single-register 16-byte gather tile purely from its derived 8-bit lane body."
+    (when (eq *a64-tbl-tile* :none)
+      (setq *a64-tbl-tile*
+            (find-if (lambda (tl)
+                       (and (equal (getf tl :okinds) '(:v128 :v128))
+                            (equal (getf tl :body)
+                                   '(vmap 8 (lambda (s1) (if (< s1 16) (wrap 8 (lane-le 8 s0 (logand s1 15))) 0)) s1))))
+                     (a64-neon-tiles))))
+    *a64-tbl-tile*)
+
+  (defun a64-expr-small-p (x limit)
+    "T when S-expression X has at most LIMIT cons cells."
+    (labels ((walk (e n)
+               (cond ((< n 0) -1)
+                     ((atom e) n)
+                     (t (let ((n1 (walk (car e) (1- n))))
+                          (if (< n1 0) -1 (walk (cdr e) n1)))))))
+      (>= (walk x limit) 0)))
+
+  (defun a64-probe-byte-map (expr op-expr)
+    "Evaluate EXPR (a 128-bit function of OP-EXPR) on 5 full-width probes (all-1s, all-0s, 0..15,
+     255-k complement, and mixed-bit #xA5^(17*k)) to read its exact 16-byte gather map, or nil."
+    (when (and (a64-expr-small-p expr 250)
+               (not (some (lambda (f) (tree-has f expr))
+                          '(bit-at fadd fsub fmul fdiv fsqrt ffma feq flt fle fcvt int-to-f fcvt-to-int fround-int fmax fmin))))
+      (let* ((p3 (1- (ash 1 128)))
+             (e3 (subst p3 op-expr expr :test #'equal)))
+        (when (plain-calls-p e3)
+          (let ((v3 (eval e3)))
+            (when (and (integerp v3)
+                       (loop for k below 16 for b = (ldb (byte 8 (* 8 k)) v3)
+                             always (or (= b 0) (= b 255))))
+              (let ((v4 (eval (subst 0 op-expr expr :test #'equal))))
+                (when (eql v4 0)
+                  (let* ((p0 (loop for k below 16 sum (ash k (* 8 k))))
+                         (p1 (loop for k below 16 sum (ash (- 255 k) (* 8 k))))
+                         (p2 (loop for k below 16 sum (ash (logxor #xA5 (ldb (byte 8 0) (* 17 k))) (* 8 k))))
+                         (v0 (eval (subst p0 op-expr expr :test #'equal)))
+                         (v1 (eval (subst p1 op-expr expr :test #'equal)))
+                         (v2 (eval (subst p2 op-expr expr :test #'equal))))
+                    (when (and (integerp v0) (integerp v1) (integerp v2))
+                      (let ((map (make-array 16)))
+                        (dotimes (k 16 map)
+                          (let ((b3 (ldb (byte 8 (* 8 k)) v3))
+                                (b0 (ldb (byte 8 (* 8 k)) v0))
+                                (b1 (ldb (byte 8 (* 8 k)) v1))
+                                (b2 (ldb (byte 8 (* 8 k)) v2)))
+                            (cond ((and (= b3 0) (= b0 0) (= b1 0) (= b2 0))
+                                   (setf (aref map k) :zero))
+                                  ((and (= b3 255) (< b0 16) (= b1 (- 255 b0))
+                                        (= b2 (logxor #xA5 (ldb (byte 8 0) (* 17 b0)))))
+                                   (setf (aref map k) b0))
+                                  (t (return nil))))))))))))))))
+
+  (defun a64-tbl-ctrl (map)
+    (loop for k below 16 sum (ash (if (eq (aref map k) :zero) 16 (aref map k)) (* 8 k))))
+
+  (defun a64-vec-gather-cover (expr kind leaves memo)
+    "Cover 1-operand 128-bit byte gathers (constant splats/swaps, static byte shifts, and dynamic 0..31
+     byte shifts/rotates such as SPU rotqby/rotqmby/shlqby and PPU vslo/vsro/lvlx/lvrx/vsplt*) using
+     A64's semantically discovered TBL tile."
+    (when (and (eq kind :v128) (consp expr)
+               (member (car expr) '(ash wrap rotl rotr vmap logior bit-field vsplat))
+               (not (member expr *in-a64-gather* :test #'equal)))
+      (let ((*in-a64-gather* (cons expr *in-a64-gather*))
+            (tbl (a64-tbl-tile))
+            (ops nil))
+        (labels ((collect-ops (x)
+                   (cond ((atom x) nil)
+                         ((and (member (car x) '(:reg :slot :rf)) (not (static-p x)))
+                          (pushnew x ops :test #'equal))
+                         ((eq (car x) 'quote) nil)
+                         (t (mapc #'collect-ops (cdr x))))))
+          (collect-ops expr))
         (cond
-          ;; Right shift by 8*n bytes: (ash x (- (* 8 n))) or (ash x (* -8 n))
-          ((and (eq (car expr) 'ash) (= (length expr) 3)
-                (consp (third expr)) (eq (car (third expr)) '-) (= (length (third expr)) 2)
-                (consp (second (third expr))) (eq (car (second (third expr))) '*)
-                (eql (second (second (third expr))) 8)
-                (static-p (third (second (third expr)))))
-           (setq dir :right src (second expr) cnt (third (second (third expr)))))
-          ;; Left shift by 8*n bytes: (wrap 128 (ash x (* 8 n)))
-          ((and (eq (car expr) 'wrap) (eql (second expr) 128) (= (length expr) 3)
-                (consp (third expr)) (eq (car (third expr)) 'ash) (= (length (third expr)) 3)
-                (consp (third (third expr))) (eq (car (third (third expr))) '*)
-                (eql (second (third (third expr))) 8)
-                (static-p (third (third (third expr)))))
-           (setq dir :left src (second (third expr)) cnt (third (third (third expr))))))
-        (when (and tbl dir (not (static-p src)))
-          (multiple-value-bind (sc splan) (cover src :v128 leaves memo)
-            (when sc
-              ;; Build static 128-bit TBL index vector:
-              ;; right shift by n bytes: byte k reads byte k + n (if < 16 else 16 -> 0)
-              ;; left shift by n bytes: byte k reads byte k - n (if >= 0 else 16 -> 0)
-              (let* ((ctrl `(vlanes-le 8 16 (k)
-                              ,(if (eq dir :right)
-                                   `(let ((idx (+ k ,cnt))) (if (< idx 16) idx 16))
-                                   `(if (< k ,cnt) 16 (- k ,cnt)))))
-                     (plan (list :op (getf tbl :op) :v128 '(:v128 :v128) splan (list :leaf ctrl))))
-                (values (+ sc (a64-cost (getf tbl :op) :v128) (a64-leaf-cost ctrl :v128))
-                        plan))))))))
+          ((and tbl (= (length ops) 1) (eql (uwidth (first ops)) 128))
+           (let ((src (first ops)))
+             (if (not (free-symbols-p (subst 0 src expr :test #'equal)))
+                 (let ((map (a64-probe-byte-map expr src)))
+                   (when map
+                     (multiple-value-bind (sc splan) (cover src :v128 leaves memo)
+                       (when sc
+                         (let ((ctrl (a64-tbl-ctrl map)))
+                           (values (+ sc (a64-cost (getf tbl :op) :v128) (a64-leaf-cost ctrl :v128))
+                                   (list :op (getf tbl :op) :v128 '(:v128 :v128) splan (list :leaf ctrl))))))))
+                 (labels ((find-scnt (x)
+                            (cond ((atom x) (and (symbolp x) (not (keywordp x)) (not (boundp x))
+                                                 (not (member x '(t nil)))
+                                                 (multiple-value-bind (lo hi) (const-range x)
+                                                   (and lo hi (>= lo 0) (<= (- hi lo) 32) (list x lo hi)))))
+                                  ((member (car x) '(:reg :slot :rf quote)) nil)
+                                  ((and (static-p x) (not (integerp x)))
+                                   (multiple-value-bind (lo hi) (const-range x)
+                                     (if (and lo hi (>= lo 0) (<= (- hi lo) 32))
+                                         (list x lo hi)
+                                         (some #'find-scnt (cdr x)))))
+                                  (t (some #'find-scnt (cdr x))))))
+                   (let ((hit (find-scnt expr)))
+                     (when (and hit (not (free-symbols-p (subst 0 (first hit) (subst 0 src expr :test #'equal) :test #'equal))))
+                       (destructuring-bind (scnt lo hi) hit
+                         (when (a64-probe-byte-map (subst lo scnt expr :test #'equal) src)
+                           (let ((ctls (loop for v from lo to hi
+                                             for m = (a64-probe-byte-map (subst v scnt expr :test #'equal) src)
+                                             if m collect (cons v (a64-tbl-ctrl m)) else do (return nil))))
+                             (when ctls
+                               (multiple-value-bind (sc splan) (cover src :v128 leaves memo)
+                                 (when sc
+                                   (let ((ctrl (reduce (lambda (vc rest) `(if (= ,scnt ,(car vc)) ,(cdr vc) ,rest))
+                                                       (butlast ctls) :from-end t :initial-value (cdr (car (last ctls))))))
+                                     (values (+ sc (a64-cost (getf tbl :op) :v128) (a64-leaf-cost ctrl :v128))
+                                             (list :op (getf tbl :op) :v128 '(:v128 :v128) splan (list :leaf ctrl))))))))))))))))
+          ((and tbl (= (length ops) 2))
+           (labels ((find-cnt (x)
+                      (cond ((atom x) nil)
+                            ((member (car x) '(:reg :slot :rf quote)) nil)
+                            (t (multiple-value-bind (lo hi) (const-range x)
+                                 (if (and lo hi (>= lo 0) (<= hi 31) (not (static-p x))
+                                          (some (lambda (o) (tree-has o x)) ops)
+                                          (not (every (lambda (o) (tree-has o x)) ops)))
+                                     (cons x hi)
+                                     (some #'find-cnt (cdr x))))))))
+             (let* ((hit (find-cnt expr))
+                    (cnt (car hit))
+                    (hi (cdr hit))
+                    (src (and cnt (find-if-not (lambda (o) (tree-has o cnt)) ops))))
+               (when (and src (eql (uwidth src) 128) (not (tree-has src cnt))
+                          (not (free-symbols-p (subst 0 cnt (subst 0 src expr :test #'equal) :test #'equal))))
+                 (let* ((m0 (a64-probe-byte-map (subst 0 cnt expr :test #'equal) src))
+                        (m1 (and m0 (>= hi 1) (a64-probe-byte-map (subst 1 cnt expr :test #'equal) src))))
+                   (when m1
+                     (let* ((iota #x0F0E0D0C0B0A09080706050403020100)
+                            (rev-iota #x000102030405060708090A0B0C0D0E0F)
+                            (cands
+                              (list (cons (lambda (j k) (logand (- j k) 15))
+                                          `(vmap 8 (lambda (i s) (logand (wrap 8 (- i s)) 15)) ,iota (vsplat 8 ,cnt)))
+                                    (cons (lambda (j k) (logand (- j k) 255))
+                                          `(vmap 8 (lambda (i s) (wrap 8 (- i s))) ,iota (vsplat 8 ,cnt)))
+                                    (cons (lambda (j k) (logand (+ j k) 255))
+                                          `(vmap 8 (lambda (i s) (wrap 8 (+ i s))) ,iota (vsplat 8 ,cnt)))
+                                    (cons (lambda (j k) (logand (+ (- 15 j) k) 255))
+                                          `(vmap 8 (lambda (i s) (wrap 8 (+ i s))) ,rev-iota (vsplat 8 ,cnt)))
+                                    (cons (lambda (j k) (logand (- 15 j k) 255))
+                                          `(vmap 8 (lambda (i s) (wrap 8 (- i s))) ,rev-iota (vsplat 8 ,cnt)))))
+                            (match
+                              (find-if (lambda (cand)
+                                         (let ((fn (car cand)))
+                                           (and (loop for j below 16
+                                                      for b0 = (funcall fn j 0) for b1 = (funcall fn j 1)
+                                                      always (and (eql (aref m0 j) (if (< b0 16) b0 :zero))
+                                                                  (eql (aref m1 j) (if (< b1 16) b1 :zero))))
+                                                (loop for k from 2 to hi
+                                                      for mk = (a64-probe-byte-map (subst k cnt expr :test #'equal) src)
+                                                      always (and mk (loop for j below 16 for bk = (funcall fn j k)
+                                                                           always (eql (aref mk j) (if (< bk 16) bk :zero))))))))
+                                       cands)))
+                       (when match
+                         (multiple-value-bind (sc splan) (cover src :v128 leaves memo)
+                           (when sc
+                             (multiple-value-bind (cc cplan) (cover (simp (cdr match)) :v128 leaves memo)
+                               (when cc
+                                 (values (+ sc cc (a64-cost (getf tbl :op) :v128))
+                                         (list :op (getf tbl :op) :v128 '(:v128 :v128) splan cplan))))))))))))))))))
+
+  ;; ---- widened 32->64 lane cover (SPU single-precision FP via NEON .2D) -----------------------------------
+
+  (defun a64-whole-plan (expr holes)
+    "Cover 128-bit EXPR over dummy (:reg ...) leaves HOLES and substitute each hole's subplan."
+    (let* ((*in-a64-gather* (cons expr *in-a64-gather*))
+           (outer *uwidth-leaf*)
+           (*uwidth-leaf* (lambda (x) (if (assoc x holes :test #'equal) 128 (and outer (funcall outer x))))))
+      (multiple-value-bind (c plan) (cover expr :v128 nil (make-hash-table :test 'equal))
+        (when c
+          (labels ((plug (p)
+                     (cond ((eq (car p) :leaf)
+                            (let ((h (assoc (second p) holes :test #'equal))) (if h (cdr h) p)))
+                           ((eq (car p) :op) (list* :op (second p) (third p) (fourth p) (mapcar #'plug (cddddr p))))
+                           (t p))))
+            (values (plug plan) c))))))
+
+  (defun a64-widened-bind-target (outer)
+    "Width-sound bind-target for widened 64-bit lanes: VEC-FINITE-BIND plus rejecting signed (sext ...)
+     on non-modular :laneW operands."
+    (let ((fin (vec-finite-bind outer)))
+      (lambda (tile var kind sub)
+        (let ((w (lane-kind-width kind)))
+          (if (and w (consp sub) (eq (car sub) 'sext)
+                   (not (modular-only-p var (getf tile :body) w)))
+              :reject
+              (funcall fin tile var kind sub))))))
+
+  (defun a64-vec-widened-cover (params body arg-plans)
+    "Cover a 32-bit lane BODY (known <= 32 bits) via 64-bit NEON (.2D) on even and odd lane halves."
+    (let* ((outer-uwidth *uwidth-leaf*)
+           (lane-uwidth (lambda (x) (if (member x params) 32 (and outer-uwidth (funcall outer-uwidth x)))))
+           (u (let ((*uwidth-leaf* lane-uwidth)) (uwidth body))))
+      (when (and u (<= u 32))
+        (multiple-value-bind (lc lplan)
+            (let* ((tiles (remove-if
+                           (lambda (tl)
+                             (let ((b (getf tl :body)))
+                               (or (tree-has 'feq b) (tree-has 'flt b) (tree-has 'fle b)
+                                   (tree-has 'int-to-f b)
+                                   (and (getf tl :exact) (tree-has 'fnan-p b)))))
+                           (a64-vec-width-tiles 64)))
+                   (*tile-source* (lambda () tiles))
+                   (*leaf-p* #'vec-leaf-p)
+                   (*leaf-cost* #'a64-vec-leaf-cost)
+                   (*alternatives* #'a64-lane-alternatives)
+                   (*lane-cover* nil)
+                   (*static-p* nil)
+                   (*lane-leaves* params)
+                   (*constant-lanes* nil)
+                   (*bind-target* (a64-widened-bind-target *bind-target*))
+                   (*uwidth-leaf* lane-uwidth)
+                   (*range-leaf* lane-uwidth)
+                   (memo (make-hash-table :test 'equal)))
+              (cover (simp body) :lane64 params memo))
+          (when lc
+            (let* ((x '(:reg %wide-x)) (y '(:reg %wide-y))
+                   (halves
+                     (loop for spell in (list `(vmap 64 (lambda (q) (logand q 4294967295)) ,x)
+                                              `(vmap 64 (lambda (q) (ash q -32)) ,x))
+                           collect (let ((args (mapcar (lambda (ap) (cons (car ap) (a64-whole-plan spell (list (cons x (cdr ap))))))
+                                                       arg-plans))
+                                         (*v128-plan-memo* (make-hash-table :test 'eq)))
+                                     (and (every #'cdr args) (lane-plan-v128 lplan :lane64 64 args))))))
+              (when (every #'identity halves)
+                (multiple-value-bind (pack pc)
+                    (a64-whole-plan `(logior ,x (vmap 64 (lambda (q) (wrap 64 (ash q 32))) ,y))
+                                    (list (cons x (first halves)) (cons y (second halves))))
+                  (when pack (values (+ (* 2 lc) pc) pack))))))))))
 
   (defun a64-vec-leaf-cost (expr kind)
     (cond
@@ -1335,9 +1689,17 @@
            (wrap ,w (ash ,xv (- (- ,s))))
            (wrap ,w (ash ,xv ,s)))))
 
+  (defun a64-neg-shift-count (w k)
+    "Rewrite negated shift count K in width W: (- c v) -> (wrap w (- v c)), (- v) -> v, integer -> mod 2^W."
+    (cond ((integerp k) (ldb (byte w 0) (- k)))
+          ((and (consp k) (eq (car k) '-) (= (length k) 3)) `(wrap ,w (- ,(third k) ,(second k))))
+          ((and (consp k) (eq (car k) '-) (= (length k) 2))
+           (if (eql (uwidth (second k)) w) (second k) `(wrap ,w ,(second k))))
+          (t `(wrap ,w (- ,k)))))
+
   (defun a64-lane-host-alternatives (expr w)
-    "A64 NEON-specific lane spellings (USHL/SSHL signed shift counts, NEG/MLA/UABD/BIC/ORN/BSL/carry
-     shapes) passed as HOST to tile.lisp's host-neutral LANE-ALTERNATIVES."
+    "A64 NEON-specific lane spellings (USHL/SSHL/immediate shifts, NEG/MLA/UABD/BIC/ORN/BSL/carry,
+     and exact-FP bridges for SPU binary64 and VMX binary32) passed to tile.lisp's LANE-ALTERNATIVES."
     (let ((out nil))
       (case (car expr)
         (wrap
@@ -1354,7 +1716,7 @@
                   (let ((u1 (uwidth (second (second e)))) (u2 (uwidth (third (second e)))))
                     (when (and u1 u2 (<= u1 w) (<= u2 w))
                       (push e out)))))
-               ;; (wrap w (ash x n)): left shift -> USHL, arithmetic right shift -> SSHL
+               ;; (wrap w (ash x n)): immediate SHL/SSHR, or variable USHL/SSHL
                (ash
                 (when (and (= (length e) 3) (not (tree-has 'max e)))
                   (let ((x (second e)) (n (third e)))
@@ -1369,9 +1731,10 @@
                             (k (cond ((and (integerp n) (< n 0)) (- n))
                                      ((and (consp n) (eq (car n) '-) (= (length n) 2)) (second n))
                                      (t nil))))
+                        (when (and (integerp k) (> k 0) (< k w))
+                          (push `(wrap ,w (ash ,x ,(- k))) out))
                         (when (and k (a64-shift-range-p k 127))
-                          (let ((neg-k (if (integerp k) (ldb (byte w 0) (- k)) `(wrap ,w (- ,k)))))
-                            (push (a64-ushl-shape w v neg-k t) out))))))))
+                          (push (a64-ushl-shape w v (a64-neg-shift-count w k) t) out)))))))
                ;; MLA operand order and wrapped factors: (+ (* a b) c) -> (+ c (* (wrap w a) (wrap w b)))
                (+
                 (when (= (length (cdr e)) 2)
@@ -1397,16 +1760,17 @@
                       (let ((wa (if (and (consp a) (eq (car a) 'wrap) (eql (second a) w)) a `(wrap ,w ,a)))
                             (wb (if (and (consp b) (eq (car b) 'wrap) (eql (second b) w)) b `(wrap ,w ,b))))
                         (push `(wrap ,w (* ,wa ,wb)) out))))))))))
-        ;; Logical right shift (ash x (- k)) -> USHL with negative count
+        ;; Logical right shift (ash x (- k)) -> immediate USHR or variable USHL
         (ash
          (when (and (= (length expr) 3) (not (tree-has 'max expr)))
            (let* ((x (second expr)) (n (third expr))
                   (k (cond ((and (integerp n) (< n 0)) (- n))
                            ((and (consp n) (eq (car n) '-) (= (length n) 2)) (second n))
                            (t nil))))
+             (when (and (integerp k) (> k 0) (< k w))
+               (push `(ash ,x ,(- k)) out))
              (when (and k (a64-shift-range-p k 127))
-               (let ((neg-k (if (integerp k) (ldb (byte w 0) (- k)) `(wrap ,w (- ,k)))))
-                 (push (a64-ushl-shape w x neg-k nil) out))))))
+               (push (a64-ushl-shape w x (a64-neg-shift-count w k) nil) out)))))
         ;; Bitwise BIC: (logand a (wrap w (lognot b))) -> (logand a (lognot b))
         (logand
          (when (= (length expr) 3)
@@ -1469,7 +1833,86 @@
                     (not (and (consp (fourth expr)) (eq (car (fourth expr)) 'logand) (eql (third (fourth expr)) 15))))
            (multiple-value-bind (lo hi) (lane-range (fourth expr) 8)
              (when (and lo (>= lo 0) (<= hi 15))
-               (push `(if (< ,(fourth expr) 16) (wrap 8 (lane-le 8 ,(third expr) (logand ,(fourth expr) 15))) 0) out))))))
+               (push `(if (< ,(fourth expr) 16) (wrap 8 (lane-le 8 ,(third expr) (logand ,(fourth expr) 15))) 0) out)))))
+        ;; Lane rotate count modulo W so both shift counts fit in [0, W] for NEON USHL
+        (rotl
+         (when (and (eql (second expr) w) (= (length expr) 4)
+                    (let ((u (uwidth (fourth expr)))) (or (null u) (> (ash 1 u) w))))
+           (push `(rotl ,w ,(third expr) (logand ,(fourth expr) ,(1- w))) out)))
+        ;; SPU binary64 default-NaN ops (dfa..dfnma) & non-NaN binary32 VMX FMUL (vcfux/vcfsx) via derived exact NEON tiles
+        ((fadd fsub fmul fdiv ffma)
+         (cond
+           ((and (= w 64) (eq (second expr) :f64) (keywordp (third expr)))
+            (let* ((args (cdddr expr))
+                   (x (a64-exact-fp-inst (funcall *tile-source*) (car expr) :f64 (third expr) args))
+                   (inv (a64-fp-invalid-guard (car expr) :f64 args)))
+              (when (and x inv)
+                (let ((any-nan (reduce (lambda (a b) `(or ,a ,b))
+                                       (mapcar (lambda (a) `(fnan-p :f64 ,a)) args))))
+                  (push `(if (or ,any-nan ,inv) #x7FF8000000000000 ,x) out)))))
+           ((and (= w 32) (eq (car expr) 'fmul) (eq (second expr) :f32) (keywordp (third expr))
+                 (= (length expr) 5)
+                 (every (lambda (a)
+                          (or (and (integerp a) (<= (logand a #x7FFFFFFF) #x7F800000))
+                              (and (consp a) (eq (car a) 'int-to-f))
+                              (and (consp a) (eq (car a) 'ash) (= (length a) 3) (eql (third a) 23)
+                                   (multiple-value-bind (lo hi) (const-range (second a))
+                                     (and lo (>= lo 0) (< hi 255))))))
+                        (cdddr expr)))
+            (let ((x (a64-exact-fp-inst (funcall *tile-source*) 'fmul :f32 (third expr) (cdddr expr))))
+              (when x (push x out))))))
+        ;; Saturating float->int of binary32 FMUL (VMX vctsxs/vctuxs): FCVT-TO-INT maps every NaN to 0,
+        ;; so the scaled input FMUL can use A64's exact NEON FMUL directly
+        (fcvt-to-int
+         (when (and (= w 32) (= (length expr) 6) (eq (second expr) :f32)
+                    (consp (fourth expr)) (eq (car (fourth expr)) 'fmul)
+                    (eq (second (fourth expr)) :f32) (keywordp (third (fourth expr))))
+           (let ((x (a64-exact-fp-inst (funcall *tile-source*) 'fmul :f32 (third (fourth expr)) (cdddr (fourth expr)))))
+             (when x
+               (push `(fcvt-to-int :f32 ,(third expr) ,x ,(fifth expr) ,(sixth expr)) out)))))
+        ;; VMX binary32 FP NaN tests and NaN-guarded IEEE ops (inside REST no operand is NaN,
+        ;; so core IEEE op == A64's exact NEON FP lane body identically)
+        (if
+         (when (and (= w 32) (= (length expr) 4) (consp (second expr)))
+           (let ((c (second expr)))
+             (cond
+               ((and (eq (car c) 'fnan-p) (eq (second c) :f32) (= (length c) 3))
+                (push `(if (> (logand ,(third c) #x7FFFFFFF) #x7F800000) ,(third expr) ,(fourth expr)) out))
+               ((and (eq (car c) 'fsnan-p) (eq (second c) :f32) (= (length c) 3))
+                (push `(if (and (> (logand ,(third c) #x7FFFFFFF) #x7F800000) (= (logand ,(third c) #x00400000) 0))
+                           ,(third expr) ,(fourth expr))
+                      out))
+               ((and (eq (car c) 'or)
+                     (every (lambda (p) (and (consp p) (eq (car p) 'fnan-p) (eq (second p) :f32) (= (length p) 3)))
+                            (cdr c)))
+                (let* ((guarded (mapcar #'third (cdr c)))
+                       (rest (fourth expr))
+                       (u (if (and (consp rest) (eq (car rest) 'wrap) (eql (second rest) 32)) (third rest) rest))
+                       (flush (and (consp u) (eq (car u) 'fftz) (eq (second u) :f32)))
+                       (u1 (if flush (third u) u))
+                       (neg-nan (and (consp u1) (eq (car u1) 'if) (= (length u1) 4)
+                                     (consp (second u1)) (eq (car (second u1)) 'fnan-p) (eq (second (second u1)) :f32)
+                                     (equal (third (second u1)) (third u1))
+                                     (equal (fourth u1) `(logxor ,(third u1) #x80000000))))
+                       (op-form (if neg-nan (third u1) u1)))
+                  (when (consp op-form)
+                    (let* ((op (car op-form))
+                           (args (cond ((and (member op '(fadd fsub fmul fdiv ffma)) (eq (second op-form) :f32)
+                                             (keywordp (third op-form)))
+                                        (cdddr op-form))
+                                       ((and (member op '(fmax fmin)) (eq (second op-form) :f32))
+                                        (cddr op-form))
+                                       (t nil)))
+                           (mode (if (member op '(fmax fmin)) nil (third op-form))))
+                      (flet ((unneg (v)
+                               (if (and (consp v) (eq (car v) 'logxor) (= (length v) 3) (eql (third v) #x80000000))
+                                   (second v) v)))
+                        (when (and args (every (lambda (v) (member (unneg v) guarded :test #'equal)) args))
+                          (let ((x (a64-exact-fp-inst (funcall *tile-source*) op :f32 mode args)))
+                            (when (and x (not (equal x expr)))
+                              (let* ((x1 (if neg-nan `(if (fnan-p :f32 ,x) ,x (logxor ,x #x80000000)) x))
+                                     (x2 (if flush `(fftz :f32 ,x1) x1)))
+                                (push `(if ,c ,(third expr) ,x2) out)))))))))))))))
       (nreverse out)))
 
   (defun a64-lane-alternatives (expr kind)
@@ -1480,11 +1923,11 @@
         (lane-alternatives expr w (a64-lane-host-alternatives expr w)))))
 
   (defun a64-vec-lane-cover (expr kind leaves memo)
-    "A64 :lane-cover hook: delegates VMAP lane-body covering to the host-neutral core in tile.lisp
-     using A64's derived NEON tiles."
+    "A64 :lane-cover hook: 1-operand semantic TBL byte gathers and VMAP lane-body covering via
+     tile.lisp's host-neutral core using A64's derived NEON tiles."
     (when (eq kind :v128)
-      (multiple-value-bind (tc tplan) (a64-vec-shiftby-tbl-cover expr kind leaves memo)
-        (when tc (return-from a64-vec-lane-cover (values tc tplan))))
+      (multiple-value-bind (gc gplan) (a64-vec-gather-cover expr kind leaves memo)
+        (when gc (return-from a64-vec-lane-cover (values gc gplan))))
       (let ((parts (vmap-parts (if (eq (car expr) 'vmap) expr (bitwise-as-lanes expr)))))
         (when (and parts (member (first parts) *lane-widths*))
           (destructuring-bind (w0 p0 b0 a0) parts
@@ -1494,4 +1937,4 @@
                        (static-p (sublis (mapcar (lambda (p) (cons p 0)) p0) b0)))
               (return-from a64-vec-lane-cover (values (a64-leaf-cost expr :v128) (list :leaf expr)))))
           (vec-lane-cover-body parts leaves memo #'a64-vec-width-tiles #'a64-vec-leaf-cost
-                               #'a64-lane-alternatives))))))
+                               #'a64-lane-alternatives #'a64-vec-widened-cover))))))

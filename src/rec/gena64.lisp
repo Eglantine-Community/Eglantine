@@ -181,6 +181,55 @@
                    (push `(rec-a64-shift7 ,(if (eq (second (second p)) :left) 1 0) ,r ,(first args) ,(second args)) forms)
                    (free-operands args (fourth p) r 255)
                    r))
+               (fp-node (p want)
+                 "GPR-hosted scalar FP tile (:xmm INNER-OP): FMOV float GPR operands into V temps, run the
+                  scalar FP form or (:fcc ...) pair, and FMOV any float result back to a GPR."
+                 (let* ((tile (tile-of (second p)))
+                        (inner-op (second (second p)))
+                        (inner-tile (tile-of inner-op))
+                        (widths (getf tile :widths))
+                        (rwidth (getf tile :rwidth))
+                        (okinds (fourth p))
+                        (args (operands p))
+                        (vtemps nil)
+                        (vargs (loop for a in args for w in widths
+                                     collect (if w
+                                                 (let ((v (new-var 'u8)))
+                                                   (push `(setq ,v (rec-vtemp)) forms)
+                                                   (push `(rec-g2f ,w ,v ,a) forms)
+                                                   (push v vtemps)
+                                                   v)
+                                                 a)))
+                        (r (new-var 'u8)))
+                   (setq vtemps (nreverse vtemps))
+                   (flet ((vdest ()
+                            (or (first vtemps)
+                                (let ((v (new-var 'u8)))
+                                  (push `(setq ,v (rec-vtemp)) forms)
+                                  (push v vtemps)
+                                  v))))
+                     (cond
+                       ((and (consp inner-op) (eq (car inner-op) :fcc))
+                        (push `(rec-a64 ,(a64-fcc-word inner-tile (first vargs) (second vargs))) forms)
+                        (if rwidth
+                            (let ((vr (vdest)))
+                              (push `(rec-a64 ,(a64-fconsumer-word inner-tile vr vargs)) forms)
+                              (push `(setq ,r (rec-dest ,want 255 255 255)) forms)
+                              (push `(rec-f2g ,rwidth ,r ,vr) forms))
+                            (progn
+                              (push `(setq ,r (rec-dest ,want 255 255 255)) forms)
+                              (push `(rec-a64 ,(a64-fconsumer-word inner-tile r vargs)) forms))))
+                       (rwidth
+                        (let ((vr (vdest)))
+                          (push `(rec-a64 ,(a64-form-word inner-tile vr vargs)) forms)
+                          (push `(setq ,r (rec-dest ,want 255 255 255)) forms)
+                          (push `(rec-f2g ,rwidth ,r ,vr) forms)))
+                       (t
+                        (push `(setq ,r (rec-dest ,want 255 255 255)) forms)
+                        (push `(rec-a64 ,(a64-form-word inner-tile r vargs)) forms))))
+                   (dolist (v vtemps) (push `(rec-vtemp-free ,v 255) forms))
+                   (free-operands args okinds r 255)
+                   r))
                (form-node (p want)
                  (let* ((tile (tile-of (second p)))
                         (rkind (third p))
@@ -218,6 +267,7 @@
                       r))
                    ((and (consp (second p)) (eq (car (second p)) :cc)) (cc-node p want))
                    ((and (consp (second p)) (eq (car (second p)) :fcc)) (fcc-node p want))
+                   ((and (consp (second p)) (eq (car (second p)) :xmm)) (fp-node p want))
                    ((and (consp (second p)) (eq (car (second p)) :mem)) (mem-node p want))
                    ((and (consp (second p)) (eq (car (second p)) :smem)) (smem-node p want))
                    ((and (consp (second p)) (eq (car (second p)) :shift7)) (shift7-node p want))
@@ -239,11 +289,15 @@
                    (cond
                      (def
                       ;; already computed in a dominating path: decrement remaining uses and unpin on last reader
-                      (let ((rem (decf (fourth def)))
-                            (reg (third def)))
-                        (when (and (= rem 0) (null path)
-                                   (not (some (lambda (f) (member (first def) f :test #'equal)) frames)))
-                          (push (if (eq kind :v128) `(rec-vunpin ,reg) `(rec-unpin ,reg)) forms))
+                      ;; unless under a static choice, live in an enclosing form, or held for commit (fourth = nil)
+                      (let ((reg (third def)))
+                        (when path (setf (fourth def) nil))
+                        (when (fourth def)
+                          (decf (fourth def))
+                          (when (= (fourth def) 0)
+                            (if (some (lambda (f) (member (first def) f :test #'equal)) frames)
+                                (setf (fourth def) nil)
+                                (push (if (eq kind :v128) `(rec-vunpin ,reg) `(rec-unpin ,reg)) forms))))
                         (when frames (push (first def) (first frames)))
                         reg))
                      (multi
@@ -252,7 +306,7 @@
                       (let ((reg (compute p kind 255)))
                         (pop frames)
                         (push (if (eq kind :v128) `(rec-vpin ,reg) `(rec-pin ,reg)) forms)
-                        (push (list (cons kind p) path reg (1- (cdr use))) (getf (cdr share) :defs))
+                        (push (list (cons kind p) path reg (and (null path) (1- (cdr use)))) (getf (cdr share) :defs))
                         (when frames (push (cons kind p) (first frames)))
                         reg))
                      (t
@@ -261,6 +315,13 @@
                                  (prog1 (compute p kind want) (pop frames)))
                           (compute p kind want)))))))
         (let ((root (node plan kind want)))
+          ;; a shared value that is this write's result stays pinned until the instruction commits
+          (when (and share root)
+            (dolist (d (getf (cdr share) :defs))
+              (when (eq (third d) root)
+                (setf (fourth d) nil)
+                (when (and forms (member (car (first forms)) '(rec-unpin rec-vunpin)) (eq (second (first forms)) root))
+                  (pop forms)))))
           ;; gen.lisp commits :f32/:f64 roots via scalar rec-state-out (which expects a GPR):
           ;; move the final scalar FP V-register result to a GPR via FMOV and free the V temp.
           (when (and root (member kind '(:f32 :f64)))
