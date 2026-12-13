@@ -770,6 +770,7 @@ foreach(area
         dev/soc/tegra
         dev/storage/ahci
         dev/storage/ata
+        dev/storage/blk
         dev/storage/nvme
         dev/storage/pflash
         dev/timer/hpet

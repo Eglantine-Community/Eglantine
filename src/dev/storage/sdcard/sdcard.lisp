@@ -398,7 +398,7 @@
         ((= cmd 23) (if (= st +sd-tran+) (progn (setf (sd-count c) arg) (sd-r1 c)) (sd-illegal c)))
         ((or (= cmd 24) (= cmd 25))
          (cond ((/= st +sd-tran+) (sd-illegal c))
-               ((= (blk-overlay (sd-med c)) 0)
+               ((not (blk-writable-p (sd-med c)))
                 (unless (logbitp 0 (sd-said c))
                   (setf (sd-said c) (logior (sd-said c) 1))
                   (say 0 "sdcard: writes refused: the card has no write overlay"))

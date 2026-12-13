@@ -110,7 +110,7 @@
     (cond ((/= st 0) st)
           ((> (* 512 n) +nvme-xfer-max+) +sc-field+)
           ((/= (range-check o slba n) 0) +sc-lba-range+)
-          ((and (= write 1) (= (blk-overlay (nvme-med o)) 0)) (read-only o slba))
+          ((and (= write 1) (not (blk-writable-p (nvme-med o)))) (read-only o slba))
           (t
            (setq st (prp-map o (* 512 n)))
            (when (= st 0)
@@ -130,7 +130,7 @@
     (declare (type u64 slba) (type u32 n st))
     (cond ((/= st 0) st)
           ((/= (range-check o slba n) 0) +sc-lba-range+)
-          ((= (blk-overlay (nvme-med o)) 0) (read-only o slba))
+          ((not (blk-writable-p (nvme-med o))) (read-only o slba))
           (t (buf-zero o 512)
              (dotimes (k n) (blk-write (nvme-med o) (+ slba k) (nvme-buf o)))
              +sc-ok+))))

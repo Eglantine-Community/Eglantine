@@ -436,7 +436,7 @@
   (put64 o 0 (nvme-blocks o))
   (put64 o 8 (nvme-blocks o))
   (put64 o 16 (nvme-blocks o))
-  (put8 o 99 (if (= (blk-overlay (nvme-med o)) 0) 1 0))   ; NSATTR: write protected without an overlay
+  (put8 o 99 (if (blk-writable-p (nvme-med o)) 0 1))      ; NSATTR: write protected when it takes no writes
   (dotimes (k 8) (put8 o (+ 120 k) (ldb (byte 8 (- 56 (* 8 k))) (nvme-eui64 o))))
   (put32 o 128 #x00090000)                 ; LBAF0: 512-byte blocks, no metadata
   nil)

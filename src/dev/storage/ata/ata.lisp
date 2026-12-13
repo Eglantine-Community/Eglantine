@@ -771,7 +771,7 @@
           ((= (ad-chs d) 0) (fail c d +er-idnf+))                         ; no valid translation ([ATA5] 8.16.8)
           ((and (= chs 1) (not (chs-ok d))) (fail c d +er-idnf+))         ; [ATA5] 6.2.2 item 2
           ((not (range-ok d lba n ext)) (fail c d +er-idnf+))
-          ((and (= out 1) (= (blk-overlay (ad-med d)) 0))
+          ((and (= out 1) (not (blk-writable-p (ad-med d))))
            (dev-refuse c +rf-no-overlay+ "ata: a write to the disk at unit " (udec (ad-unit d))
                        " with no write overlay (ATA-SET-OVERLAY) is aborted")
            (fail c d +er-abrt+))
