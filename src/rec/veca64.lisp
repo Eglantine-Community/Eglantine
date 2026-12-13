@@ -7,6 +7,7 @@
 ;;;;   - AAPCS64 makes V0..V7 and V16..V31 caller-saved across C calls (24 full 128-bit NEON registers),
 ;;;;     leaving V8..V15 untouched so blocks save and restore zero SIMD registers in their prologue/epilogue.
 ;;;;     V0..V7 and V16..V23 (16 registers) serve as per-instruction temporaries, while V24..V31 (8 registers)
+;;;;     (derived from the A64 description and AAPCS64's :callee-saved-bits: define-a64-vec-tables)
 ;;;;     plus any unused scratch above the block's peak hold hot 128-bit guest registers (flushed before any
 ;;;;     call or fallback via REC-VFLUSH-DIRTY and reloaded via REC-VLOAD-HOT).
 ;;;;   - Every instruction word comes from src/isa/a64 encodings via A64W / A64-FORM-WORD and proved glue forms
@@ -17,23 +18,32 @@
 (in-package :rec)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defconstant +rec-nvscratch+ 16 "A64 caller-saved NEON scratch registers (V0..V7, V16..V23)")
-  (defconstant +rec-nvalias-extra+ 8 "A64 extra caller-saved NEON registers for hot vector aliases (V24..V31)")
   (defconstant +rec-pool-insn+ 32 "static 128-bit constants one guest instruction's plans may read")
   (defconstant +rec-pool-insn-loads+ 96 "reads of them one guest instruction's code may hold")
   (defconstant +rec-pool-max+ 512 "the pool's values (deduplicated per block)")
   (defconstant +rec-pool-loads+ 6144 "the reads of them in a block"))
 
-(declaim (type (simple-array u8 (16)) *rec-vscratch*)
-         (type (simple-array u8 (8)) *rec-valias-extra*))
-(defparameter *rec-vscratch*
-  (make-array 16 :element-type '(unsigned-byte 8)
-              :initial-contents '(0 1 2 3 4 5 6 7 16 17 18 19 20 21 22 23))
-  "A64 NEON temporaries in allocation order (all caller-saved under AAPCS64)")
-(defparameter *rec-valias-extra*
-  (make-array 8 :element-type '(unsigned-byte 8)
-              :initial-contents '(24 25 26 27 28 29 30 31))
-  "A64 NEON registers reserved for block-hot 128-bit vector aliases (all caller-saved under AAPCS64)")
+;; the V registers a block takes, from the A64 description (regmap.lisp, HOST-VECTOR-SPLIT): those the 5-bit
+;; register fields name (src/isa/a64/state.lisp, DEFREACH) of which AAPCS64 keeps no bit across a call
+;; (:callee-saved-bits, D8-D15), the top *REGMAP-ALIAS-MOST* of them the vector aliases
+(defmacro define-a64-vec-tables ()
+  (multiple-value-bind (scratch wide alias) (host-vector-split :a64)
+    (declare (ignore wide))
+    (unless scratch (error "veca64.lisp: no V registers for A64's blocks (is src/isa/a64 loaded?)"))
+    `(progn
+       (eval-when (:compile-toplevel :load-toplevel :execute)
+         (defconstant +rec-nvscratch+ ,(length scratch) "A64 caller-saved NEON scratch registers")
+         (defconstant +rec-nvalias-extra+ ,(length alias) "A64 caller-saved NEON registers for hot vector aliases"))
+       (declaim (type (simple-array u8 (,(length scratch))) *rec-vscratch*)
+                (type (simple-array u8 (,(length alias))) *rec-valias-extra*))
+       (defparameter *rec-vscratch*
+         (make-array ,(length scratch) :element-type '(unsigned-byte 8) :initial-contents ',scratch)
+         "A64 NEON temporaries in allocation order (all caller-saved under AAPCS64)")
+       (defparameter *rec-valias-extra*
+         (make-array ,(length alias) :element-type '(unsigned-byte 8) :initial-contents ',alias)
+         "A64 NEON registers reserved for block-hot 128-bit vector aliases (all caller-saved under AAPCS64)"))))
+
+(define-a64-vec-tables)
 
 ;;; ---- proved A64 vector and scalar-FP glue encodings --------------------------------------------------
 

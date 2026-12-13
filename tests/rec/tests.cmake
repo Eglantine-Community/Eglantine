@@ -347,7 +347,7 @@ xspe_eval_test(rec_regmapmix ${rec_lisp_pinned_mode} ${rec_t}/regmapmix.lisp)
 xspe_eval_test(rec_regmapvec ${rec_lisp_pinned_mode} ${rec_t}/regmapvec.lisp)
 # the register maps derived from the hosts' descriptions (regmap.lisp, REGMAP-DERIVE): each CPU host's, RV64's from
 # its ABI alone; every x86-64 pair's against the table it wrote by hand; a pin without a reason refused
-xspe_eval_test(rec_regmapderive ${XSPE_CORE} ${XSPE_ISEL_CORE} ${rec_core}/package.lisp ${rec_core}/regmap.lisp
+xspe_eval_test(rec_regmapderive ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${rec_core}/package.lisp ${rec_core}/regmap.lisp
     ${rec_t}/regmapderive.lisp)
 # fewer instances in the table than the machine runs: refused, both counts said
 xspe_eval_test(rec_lcodemach ${rec_lisp_pinned_mode} ${rec_t}/lcodemach.lisp)

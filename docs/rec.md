@@ -324,7 +324,14 @@ not write first, then the argument and result registers, then the callee-saved),
 context, the rest up to the top the GPR aliases (8 at most; none for a guest whose GPRs are wider than 64 bits);
 `:stack-host` takes the ABI's frame pointer out of the role the rule gave it; the vector scratch is the file every
 form names, and a guest whose GPRs are 128-bit vectors gets the registers only the widest encoding names as
-aliases. On x86-64 this is the table above. A pair may pin a role, giving its registers and the reason; the test
+aliases. The vector lists come from the host ISA's description, not from the layer: its register file's units
+(`regs-units`, `src/core/regs.lisp`), the width of each encoding's register field (`defreach`: x86's REX and VEX 4
+bits, EVEX 5, with AVX-512VL in the host's model; A64's 5) and the ABI's `:callee-saved-bits` (AAPCS64's D8-D15),
+in `host-vector-split`. On A64 the same facts give `veca64.lisp`'s V0-V7 and V16-V23 scratch and V24-V31
+aliases. On x86-64 this is the table above. A pair constrains a role with its reason: `(:hard role (register ...)
+reason)` gives its registers (a pin, written `(role (register ...) reason)` in `:pins` before), and `(:prefer
+role (register ...) weight reason)` adds a finite weight to a register in a role of several registers, the rule's
+role worth 1, so that without a preference the rule's map stands; the test
 `rec_regmapderive` prints each CPU host's derived map (RV64's from its ABI alone: no hand map, no layer yet) and
 every x86-64 pair's against the table it wrote by hand. Every x86-64 pair derives its map except the VU1's
 (`ps2x86m.lisp`, still a table); the A32 pair pins its vector scratch and aliases (one temporary, fifteen aliases)

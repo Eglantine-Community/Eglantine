@@ -10,6 +10,9 @@ x86 xmm reach, every encoding: (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
 x86 xmm reach, some encoding: (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31)
 x86 xmm reach, a model without AVX-512: (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
 x86 gpr reach: (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
+x86-64 vector scratch: (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
+x86-64 vectors only EVEX names: (16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31)
+x86-64 the layer's own aliases: NIL
 a64 units (file first count bits): ((:GPR 0 32 64) (:NZCV 32 1 4) (:VREG 33 32 128) (:FPCR 65 1 32) (:FPSR 66 1 32))
 a64 q7: ((40 0 128))
 a64 d7: ((40 0 64))
@@ -18,9 +21,19 @@ a64 h7: ((40 0 16))
 a64 b31: ((64 0 8))
 a64 vreg reach: (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31)
 aapcs64 callee-saved slots: ((41 0 64) (42 0 64) (43 0 64) (44 0 64) (45 0 64) (46 0 64) (47 0 64) (48 0 64))
+a64 vector scratch: (0 1 2 3 4 5 6 7 16 17 18 19 20 21 22 23)
+a64 vectors only a wider encoding names: NIL
+a64 vector aliases: (24 25 26 27 28 29 30 31)
+veca64's tables (+rec-nvscratch+ +rec-nvalias-extra+): (16 8)
 spu units (file first count bits): ((:GPR 0 128 128) (:FPSCR 128 1 128) (:SRR0 129 1 32) (:STATUS 130 1 32) (:STOP-CODE 131 1 32) (:CODE-PAGES 132 1 64) (:WRITTEN-PAGES 133 1 64) (:WANTED-PAGES 134 1 64))
 spu views: NIL
 spu r127: ((127 0 128))
 spu reach: (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127)
+no constraint: the rule's map: T
+xmm15 preferred as an alias, weight 1: a tie keeps the rule's: T
+xmm15 preferred as an alias, weight 2: moved: (15 17)
+a hard constraint after a preference: the hard one: ((XMM0 XMM1 XMM2 XMM3 XMM4 XMM5 XMM6 XMM7 XMM8 XMM9 XMM10 XMM11 XMM12 XMM13 XMM14) (XMM1))
+the pins as hard constraints: T
 0 mismatches
-[exit 0]
+ctil: <src>/src/rec/regmap.lisp:<line>: regmap-derive: the constraint (:PREFER :VEC-ALIAS (XMM15) :INFINITY "no") gives the weight :INFINITY: a weight is a non-negative integer (a pin is :hard): (ERROR "regmap-derive: the constraint ~S ~A" C WHY)
+[exit 1]

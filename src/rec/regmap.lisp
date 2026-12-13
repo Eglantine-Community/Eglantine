@@ -135,27 +135,42 @@
   ;;     host register does not hold (wider than 64 bits: GUEST-CONTEXT)
   ;;   - :stack-host, for a guest whose glue keeps it (REGMAP-STACK-HOST, the ABI's frame pointer), leaves the
   ;;     role the rule gave it
-  ;;   - :vec-scratch the vector registers every form of the layer names; :vec-alias, for a guest whose GPRs are
-  ;;     vectors (128 bits), those only the widest encoding names, where the host's model has it
+  ;;   - the vector roles come from the host ISA's register file of vectors (the layer's :vector-file): its
+  ;;     registers an encoding names (REGS-REACHED, the ISA's DEFREACH) for the host's model, less those of
+  ;;     which the ABI keeps any bit across a call (ABI-CALLEE-SAVED-SLOTS). :vec-scratch those every
+  ;;     encoding names; :vec-alias, for a guest whose GPRs are vectors (128 bits), those only the widest
+  ;;     names (the layer's :alias :wide: x86-64's xmm16-xmm31 with AVX-512VL). A layer whose every encoding
+  ;;     names them all (:alias :top: A64) keeps its top *REGMAP-ALIAS-MOST* as the vector aliases
+  ;;     (HOST-VECTOR-SPLIT); its blocks keep them for any guest (veca64.lisp), so its maps name neither
   ;;
-  ;; A pair may pin a role (its registers given by hand), with its reason: REGMAP-DERIVE refuses a pin without
-  ;; one, and the map is checked as any other (CHECK-REGMAP).
+  ;; A pair constrains the rule's roles (REGMAP-CONSTRAIN), each constraint with its reason:
+  ;;
+  ;;   (:hard role (register ...) reason)          the role's registers, as given: the rule's are replaced
+  ;;   (:prefer role (register ...) weight reason)  each register is worth WEIGHT (a non-negative integer,
+  ;;                                                finite) more in ROLE
+  ;;
+  ;; A register stays in the role the rule gives it, worth 1 there, unless the preferences make another role
+  ;; worth more: no preference keeps the rule's map. A :prefer names a role of several registers (:gpr-alias,
+  ;; :scratch, :vec-scratch, :vec-alias); the hard constraints apply last. The map is checked as any other
+  ;; (CHECK-REGMAP), and the roles the guests of a build share stay the same in each (INSTALL-REGMAP).
 
   (defparameter *rec-host-layers*
     '((:x86-64 :name "x86-64" :layer "emitx86.lisp" :membase t :min-scratch 6
-               :vectors (:prefix "XMM" :first 0 :count 16)
-               ;; xmm16..xmm31: only an EVEX form names them ([SDM] Vol. 2A, 2.6.1.1), on a host with AVX-512VL
-               :wide-vectors (:prefix "XMM" :first 16 :count 16 :model (:isa.x86 "HOST") :features (:avx512f :avx512vl)))
+               ;; xmm16..xmm31: only an EVEX form names them (src/isa/x86/state.lisp, DEFREACH), on a host
+               ;; with AVX-512VL
+               :vector-file (:package "ISA.X86" :state "X86" :file "XMM" :prefix "XMM" :model "HOST" :alias :wide))
       ;; no membase: a guest address's host offset is the displacement's base, HOST-EA's window, or a call
       (:i386 :name "IA-32" :layer "emitx86.lisp" :membase nil :min-scratch 3)
       ;; X0 the calls' argument and result, X29 and X30 the frame record's (emita64.lisp)
-      (:a64 :name "A64" :layer "emita64.lisp" :membase t :min-scratch 6 :own ("X0" :fp :link))
+      (:a64 :name "A64" :layer "emita64.lisp" :membase t :min-scratch 6 :own ("X0" :fp :link)
+            :vector-file (:package "ISA.A64" :state "A64" :file "VREG" :prefix "V" :alias :top))
       ;; no layer writes its code yet (src/isa/rv64/cpuhost.cmake)
       (:rv64 :name "RV64" :layer "none" :membase t :min-scratch 6))
     "the recompiler's host layers' own facts, by host key: :membase whether its maps keep one; :min-scratch the
      scratch registers its plans need at least; :own the GPRs (names, or :fp :link, the ABI's) its blocks keep for
-     themselves, no role's; :vectors the vector registers every form names, :wide-vectors those only the widest
-     encoding names (:model and :features: the host model that has them)")
+     themselves, no role's; :vector-file the host ISA's file of vector registers (:package, :state and :file
+     its DEFREGS, :prefix their names', :model the host's model where the encodings depend on one) and which
+     of them are the vector aliases (:alias, HOST-VECTOR-SPLIT)")
 
   (defparameter *regmap-scratch-want* 8
     "the scratch registers a derived map keeps before it gives a register to an alias: the plans' temporaries (at
@@ -196,15 +211,41 @@
            (out (append (abi-fixed-regs a) (and (stringp (abi a :link)) (list (abi a :link))) (host-layer-own host))))
       (remove-if (lambda (r) (member r out :test #'string=)) (abi-isa-names (abi a :isa) :gprs))))
 
-  (defun host-vector-names (spec)
-    (loop for i from (getf spec :first) below (+ (getf spec :first) (getf spec :count))
-          collect (format nil "~A~D" (getf spec :prefix) i)))
+  (defun host-vector-state (host)
+    "the state type of HOST's vector file (the layer's :vector-file), nil when the layer has none or its ISA is
+     not loaded"
+    (let* ((v (host-layer host :vector-file)) (p (and v (find-package (getf v :package)))))
+      (and p (let ((st (find-symbol (getf v :state) p))) (and st (find-regs st nil) st)))))
+
+  (defun host-vector-split (host)
+    "-> (values every wide alias): the numbers of HOST's vector registers (the layer's :vector-file) a block may
+     take: those every encoding names (REGS-REACHED :every) and those only the widest names, for the host's
+     model, less those of which the host ABI keeps any bit (ABI-CALLEE-SAVED-SLOTS); and the vector aliases of
+     the layer's own (:alias :top: the top *REGMAP-ALIAS-MOST* of EVERY, which then keeps the rest). Nil when
+     the layer has no vector file or its ISA is not loaded"
+    (let* ((v (host-layer host :vector-file)) (st (host-vector-state host)))
+      (when st
+        (let* ((file (find-symbol (getf v :file) (getf v :package)))
+               (m (and (getf v :model) (find-symbol (getf v :model) (getf v :package))))
+               (mkeys (if (getf v :model) (list :model (and m (find-model m nil) m)) nil))
+               (kept (mapcar #'first (abi-callee-saved-slots (abi-of-host host) st)))
+               (free (lambda (ns) (remove-if (lambda (n) (member (regs-unit st file n) kept)) ns)))
+               (all (funcall free (apply #'regs-reached st file mkeys)))
+               (every (funcall free (apply #'regs-reached st file :every t mkeys)))
+               (wide (remove-if (lambda (n) (member n every)) all)))
+          (ecase (getf v :alias)
+            (:wide (values every wide nil))
+            (:top (let ((na (min *regmap-alias-most* (max 0 (- (length every) *regmap-scratch-want*)))))
+                    (values (subseq every 0 (- (length every) na)) wide (subseq every (- (length every) na))))))))))
+
+  (defun host-vector-names (host numbers)
+    "the names of HOST's vector registers NUMBERS (the layer's :vector-file's :prefix)"
+    (let ((p (getf (host-layer host :vector-file) :prefix)))
+      (mapcar (lambda (n) (format nil "~A~D" p n)) numbers)))
 
   (defun host-wide-vectors-p (host)
-    "whether the build's model of HOST has the vector registers only the widest encoding names"
-    (let* ((w (host-layer host :wide-vectors)) (m (getf w :model)))
-      (and w (find-package (first m))
-           (let ((s (find-symbol (second m) (first m)))) (and s (model-has-all s (getf w :features)))))))
+    "whether the build's model of HOST has vector registers only the widest encoding names"
+    (and (nth-value 1 (host-vector-split host)) t))
 
   (defun regmap-without (r names)
     (if r (remove r names :test #'string=) names))
@@ -213,11 +254,70 @@
     "register NAMES as the maps write them: symbols of REC"
     (mapcar (lambda (r) (intern (string-upcase r) :rec)) names))
 
-  (defun regmap-derive (host &key (gpr-alias t) stack-host vec-alias wide-vectors pins keys)
+  (defparameter *regmap-roles* '(:membase :context :stack-host :gpr-alias :vec-scratch :vec-alias :scratch)
+    "the roles of a map")
+
+  (defparameter *regmap-set-roles* '(:gpr-alias :scratch :vec-scratch :vec-alias)
+    "the roles of several registers, which a :prefer constraint may name")
+
+  (defun regmap-check-constraint (c)
+    "C, a constraint (:hard role (register ...) reason) or (:prefer role (register ...) weight reason), checked"
+    (flet ((bad (why) (error "regmap-derive: the constraint ~S ~A" c why)))
+      (unless (and (consp c) (member (car c) '(:hard :prefer))) (bad "is neither (:hard ...) nor (:prefer ...)"))
+      (destructuring-bind (kind role regs &rest more) c
+        (let ((reason (car (last more))))
+          (unless (and (stringp reason) (plusp (length reason)))
+            (bad (format nil "of ~S gives no reason (~(~S~) role (register ...) ~Areason)"
+                         role kind (if (eq kind :prefer) "weight " "")))))
+        (unless (member role *regmap-roles*) (bad (format nil "names ~S, not a role" role)))
+        (unless (and (listp regs) (every #'symbolp regs)) (bad "gives no list of registers"))
+        (when (eq kind :hard)
+          (unless (= (length more) 1) (bad "is not (:hard role (register ...) reason)")))
+        (when (eq kind :prefer)
+          (unless (= (length more) 2) (bad "is not (:prefer role (register ...) weight reason)"))
+          ;; a weight is a count, never an infinity: a pin is a hard constraint of its own kind
+          (unless (and (integerp (first more)) (>= (first more) 0))
+            (bad (format nil "gives the weight ~S: a weight is a non-negative integer (a pin is :hard)" (first more))))
+          (unless (member role *regmap-set-roles*)
+            (bad (format nil "prefers ~S, a role of one register: give it as :hard" role)))))))
+
+  (defun regmap-constrain (roles constraints)
+    "ROLES ((role register ...) ...), the rule's, with CONSTRAINTS (the header): each register in the role worth
+     the most to it (the rule's 1, and its preferences' weights; a tie keeps the rule's role), then the hard
+     constraints' roles as they give them"
+    (mapc #'regmap-check-constraint constraints)
+    (let ((roles (mapcar #'copy-list roles))
+          (prefs (remove :hard constraints :key #'car)))
+      (flet ((worth (r role)
+               (+ (if (member r (cdr (assoc role roles)) :test #'string=) 1 0)
+                  (loop for (nil prole regs w) in prefs
+                        when (and (eq prole role) (member r (mapcar #'symbol-name regs) :test #'string=))
+                          sum w))))
+        (dolist (r (remove-duplicates (loop for c in prefs append (mapcar #'symbol-name (third c)))
+                                      :test #'string= :from-end t))
+          (let* ((now (find-if (lambda (e) (member r (cdr e) :test #'string=)) roles))
+                 (best (car now)) (most (if now (worth r (car now)) 0)))
+            (dolist (role *regmap-set-roles*)
+              (when (> (worth r role) most) (setq best role most (worth r role))))
+            (unless (eq best (car now))
+              (when now (setf (cdr now) (remove r (cdr now) :test #'string=)))
+              (if (assoc best roles)
+                  (setf (cdr (assoc best roles)) (append (cdr (assoc best roles)) (regmap-symbols (list r))))
+                  (setq roles (append roles (list (cons best (regmap-symbols (list r)))))))))))
+      (dolist (c constraints roles)
+        (when (eq (car c) :hard)
+          (let ((e (cons (second c) (regmap-symbols (mapcar #'symbol-name (third c))))))
+            (if (assoc (car e) roles)
+                (setf (cdr (assoc (car e) roles)) (cdr e))
+                (setq roles (append roles (list e)))))))))
+
+  (defun regmap-derive (host &key (gpr-alias t) stack-host vec-alias wide-vectors pins constraints keys)
     "the register map of a guest on HOST by the rule above: GPR-ALIAS whether the guest's GPRs take aliases,
      STACK-HOST the register (a name) of :stack-host or nil, VEC-ALIAS whether its GPRs are vectors,
-     WIDE-VECTORS whether the host has the wide vector registers; PINS ((role (register ...) reason) ...)
-     replace a role's registers, KEYS ((key value) ...) the map's other keys (:gpr-bits, :pc-bits ...)"
+     WIDE-VECTORS whether the host has the wide vector registers; CONSTRAINTS ((:hard role (register ...)
+     reason) (:prefer role (register ...) weight reason) ...) on the rule's roles (REGMAP-CONSTRAIN); PINS
+     ((role (register ...) reason) ...) the hard ones as the maps wrote them before; KEYS ((key value) ...) the
+     map's other keys (:gpr-bits, :pc-bits ...)"
     (let* ((a (abi-of-host host))
            (p (regmap-allocatable host))
            (bases (if (host-layer host :membase) '(:membase :context) '(:context)))
@@ -235,28 +335,28 @@
                                                             (not (member r saved :test #'string=))))
                                            low)
                             (remove-if-not (lambda (r) (member r saved :test #'string=)) low)))
-           (vecs (host-layer host :vectors))
+           ;; a layer whose maps name the vector roles: one whose every encoding does not name all its vectors
+           (vfile (let ((v (host-layer host :vector-file))) (and v (eq (getf v :alias) :wide) v)))
            (roles
              (append
               (mapcar #'list bases base-regs)
               (and stack-host (list (list :stack-host stack-host)))
               (and gpr-alias (list (cons :gpr-alias (regmap-without stack-host top))))
-              (and vecs (list (cons :vec-scratch (host-vector-names vecs))
-                              (cons :vec-alias (and vec-alias wide-vectors
-                                                    (host-vector-names (host-layer host :wide-vectors))))))
+              (and vfile
+                   (multiple-value-bind (every wide) (host-vector-split host)
+                     (unless (host-vector-state host)
+                       (error "regmap-derive: ~A's vector file ~A is not loaded (~A)" (host-layer host :name)
+                              (getf vfile :file) (getf vfile :package)))
+                     (list (cons :vec-scratch (host-vector-names host every))
+                           (cons :vec-alias (and vec-alias wide-vectors (host-vector-names host wide))))))
               (list (cons :scratch (regmap-without stack-host scratch)))))
            (roles (mapcar (lambda (e) (cons (car e) (regmap-symbols (cdr e)))) roles)))
       (dolist (pin pins)
         (destructuring-bind (role regs &optional reason) pin
+          (declare (ignore regs))
           (unless (and (stringp reason) (plusp (length reason)))
-            (error "regmap-derive: the pin of ~S gives no reason (a pin is (role (register ...) reason))" role))
-          (unless (member role '(:membase :context :stack-host :gpr-alias :vec-scratch :vec-alias :scratch))
-            (error "regmap-derive: ~S is not a role" role))
-          (let ((e (cons role (regmap-symbols (mapcar #'symbol-name regs)))))
-            (if (assoc role roles)
-                (setf (cdr (assoc role roles)) (cdr e))
-                (setq roles (append roles (list e)))))))
-      (append roles
+            (error "regmap-derive: the pin of ~S gives no reason (a pin is (role (register ...) reason))" role))))
+      (append (regmap-constrain roles (append constraints (mapcar (lambda (pin) (cons :hard pin)) pins)))
               (and (not (eq host :x86-64)) (list (list :host host)))
               keys)))
 
@@ -446,18 +546,19 @@
          (setf *rec-guest-states* (cons (cons ',guest ',state) (remove ',guest *rec-guest-states* :key #'car))))
        ,@(when first '((define-regmap-tables))))))
 
-(defmacro define-derived-regmap (guest &key state (host :x86-64) stack-host pins keys)
+(defmacro define-derived-regmap (guest &key state (host :x86-64) stack-host pins constraints keys)
   "GUEST's register map derived (REGMAP-DERIVE) from HOST's registers and ABI and from the guest: the GPR width
    of its state STATE (no GPR aliases past 64 bits, vector aliases at 128), STACK-HOST t when its glue keeps the
-   guest's stack pointer in a host register (REGMAP-STACK-HOST); PINS ((role (register ...) reason) ...) and KEYS
-   as REGMAP-DERIVE's. Installed as DEFINE-REGMAP installs a table"
+   guest's stack pointer in a host register (REGMAP-STACK-HOST); CONSTRAINTS ((:hard ...) (:prefer ...) ...),
+   PINS ((role (register ...) reason) ...) and KEYS as REGMAP-DERIVE's. Installed as DEFINE-REGMAP installs a
+   table"
   (let ((bits (regmap-guest-gpr-bits state)))
     `(define-regmap ,guest
          ,(regmap-derive host :gpr-alias (not (and (integerp bits) (> bits 64)))
                               :stack-host (and stack-host (regmap-stack-host host))
                               :vec-alias (eql bits 128)
                               :wide-vectors (host-wide-vectors-p host)
-                              :pins pins :keys keys)
+                              :pins pins :constraints constraints :keys keys)
        :state ,state)))
 
 (defmacro define-regmap-tables ()
