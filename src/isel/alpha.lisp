@@ -8,8 +8,10 @@
 ;;;;
 ;;;;  - The registers R0-R31 are the GPRs (:reg n), 64 bits; R31 reads as
 ;;;;    zero and a write to it is dropped (core's :zero), which the
-;;;;    assumptions on register fields (guest.lisp) take care of. No
-;;;;    condition codes: a compare writes a register.
+;;;;    assumptions on register fields (guest.lisp) take care of. A form
+;;;;    with R31 or F31 as an operand is a tile of its own, as for any host
+;;;;    with a zero register (host.lisp, ZERO-ALIAS-TILES). No condition
+;;;;    codes: a compare writes a register.
 ;;;;  - The cycle counter. Every instruction adds its cycles to PCC's low
 ;;;;    bits (src/isa/alpha/lat.lisp). That write is not the instruction's
 ;;;;    result: it falls away from a tile, and the tile says it clobbers
@@ -52,11 +54,6 @@
   (defun alpha-gpr-width (isa)
     "the bits an Alpha GPR holds, derived from DEFREGS via HOST-GPR-WIDTH"
     (or (host-gpr-width isa) 64))
-
-  (defun alpha-zero-reg (isa role)
-    "the wired-zero register number of ISA's DEFREGS file with ROLE (:gpr or :fpr), or nil"
-    (let ((f (find role (core::find-regs isa) :key #'core::rf-role)))
-      (and f (core::rf-zero f))))
 
   (defun alpha-rf-write-p (w name)
     "is W (a symexec write) a write of the Alpha register NAME: (:place (:rf NAME))?"
@@ -109,43 +106,6 @@
                      (setf (gethash insn *alpha-insn-results*)
                            (multiple-value-list (alpha-insn-result-assume insn (guest-assumptions insn)))))))
 
-  (defun alpha-zero-clean-1 (x)
-    "one bottom-up pass of exact zero-folding identities for zero-register aliases"
-    (if (or (atom x) (eq (car x) 'quote))
-        x
-        (let ((y (cons (car x) (mapcar #'alpha-zero-clean-1 (cdr x)))))
-          (case (car y)
-            (+ (let ((args (remove 0 (cdr y))))
-                 (cond ((null args) 0) ((null (cdr args)) (car args)) (t (cons '+ args)))))
-            (- (cond ((and (= (length y) 3) (eql (second y) 0)) `(- ,(third y)))
-                     ((and (= (length y) 3) (eql (third y) 0)) (second y))
-                     ((and (= (length y) 2) (eql (second y) 0)) 0)
-                     (t y)))
-            (* (if (member 0 (cdr y)) 0 y))
-            (logand (if (member 0 (cdr y)) 0 y))
-            (logior (let ((args (remove 0 (cdr y))))
-                      (cond ((null args) 0) ((null (cdr args)) (car args)) (t (cons 'logior args)))))
-            (logxor (let ((args (remove 0 (cdr y))))
-                      (cond ((null args) 0) ((null (cdr args)) (car args)) (t (cons 'logxor args)))))
-            (logandc2 (cond ((and (= (length y) 3) (eql (second y) 0)) 0)
-                            ((and (= (length y) 3) (eql (third y) 0)) (second y))
-                            (t y)))
-            (logorc2 (cond ((and (= (length y) 3) (eql (second y) 0)) `(lognot ,(third y)))
-                           ((and (= (length y) 3) (eql (third y) 0)) -1)
-                           (t y)))
-            (ash (cond ((eql (second y) 0) 0)
-                       ((eql (third y) 0) (second y))
-                       (t y)))
-            ((wrap sext) (if (eql (third y) 0) 0 y))
-            (t y)))))
-
-  (defun alpha-zero-clean (x)
-    "exact zero-folding identities iterated to a fixed point"
-    (loop for y = x then z
-          for z = (alpha-zero-clean-1 y)
-          until (equal z y)
-          finally (return y)))
-
   (defun alpha-body-closed-p (x)
     "T when X has no leftover (:reg ...) or non-FPCR (:rf ...) register reference"
     (cond ((atom x) (not (eq x :unknown)))
@@ -162,17 +122,12 @@
         (let* ((store (eq (car key) :effect))
                (isa (insn-isa insn))
                (files (operand-files isa))
-               (z-gpr (alpha-zero-reg isa :gpr))
-               (z-fpr (alpha-zero-reg isa :fpr))
-               (fname (fpr-file-name isa))
-               ;; fold fixed wired-zero register fields (:zero 31 in DEFREGS) to 0 before normalization
-               (zsub (loop for (f . v) in fixed
-                           append (append (when (and z-gpr (= v z-gpr)) (list (cons (list :reg f) 0)))
-                                          (when (and z-fpr fname (= v z-fpr)) (list (cons (list :rf fname f) 0))))))
-               (e (if zsub (sublis zsub e0 :test #'equal) e0))
-               (traps (if zsub (mapcar (lambda (tr) (sublis zsub tr :test #'equal)) traps0) traps0))
+               ;; a fixed field at its file's zero register (DEFREGS :zero 31) read as 0 (host.lisp, ZERO-FOLD)
+               (zero (and fixed (nth-value 1 (zero-fold e0 fixed isa))))
+               (e (if zero (zero-fold e0 fixed isa) e0))
+               (traps (if zero (mapcar (lambda (tr) (zero-fold tr fixed isa)) traps0) traps0))
                (body (let ((b (width-normal e insn key)))
-                       (if zsub (alpha-zero-clean b) b)))
+                       (if zero (zero-clean b) b)))
                (tr (mapcar (lambda (x) (width-normal `(b2i ,x) insn)) traps))
                (fixed-names (mapcar #'car fixed))
                (regs (loop for f in (insn-fields insn)
@@ -209,79 +164,25 @@
                   :fixed fixed
                   :clobbers clobbers))))))
 
-  (defun alpha-tree-size (x)
-    "number of AST atoms/nodes in X"
-    (if (atom x) 1 (+ 1 (loop for y in x sum (alpha-tree-size y)))))
-
-  (defun alpha-trivial-alias-p (body params okinds)
-    "T when a zero-register alias collapses to a constant, a bare parameter, or a wrapped parameter"
-    (declare (ignore okinds))
-    (or (integerp body)
-        (member body params)
-        (and (consp body) (eq (car body) 'wrap) (member (third body) params))))
-
-  (defun alpha-canon-key (tl)
-    "parameter-name-independent deduplication key (body . okinds) for TL"
-    (let* ((params (getf tl :params))
-           (sub (loop for p in params for i from 0
-                      collect (cons p (intern (format nil "P~D" i) :isel)))))
-      (cons (sublis sub (getf tl :body) :test #'eq) (getf tl :okinds))))
-
   (defvar *alpha-tiles* (make-hash-table :test 'eq) "a model's ISA -> its tiles")
   (defvar *alpha-tile-index* (make-hash-table :test 'eq) "a model's ISA -> hash table of :op -> tile")
 
   (defun alpha-tiles (isa)
-    "the tiles of Alpha model ISA, derived from its DEFINSNs and DEFREGS :zero register aliases"
+    "the tiles of Alpha model ISA, derived from its DEFINSNs, and the aliases of R31 and F31 (DEFREGS :zero:
+     host.lisp's ZERO-ALIAS-TILES), each the cheapest instruction's on the model"
     (or (gethash isa *alpha-tiles*)
         (let* ((m (intern (symbol-name isa) :keyword))
-               (z-gpr (alpha-zero-reg isa :gpr))
-               (z-fpr (alpha-zero-reg isa :fpr))
-               (base nil)
-               (seen (make-hash-table :test #'equal))
-               (alias-best (make-hash-table :test #'equal))
-               (alias-order nil))
-          ;; 1. Base tiles from every DEFINSN
-          (dolist (i (isa-insn-list isa))
-            (let ((tl (alpha-build-tile i (guest-assumptions i))))
-              (when tl
-                (push tl base)
-                (setf (gethash (alpha-canon-key tl) seen) t))))
-          (setq base (nreverse base))
-          ;; 2. Zero-register aliases derived automatically from DEFREGS :zero (R31 / F31)
-          (dolist (tl base)
-            (when (and (null (getf tl :traps)) (not (eq (getf tl :rkind) :effect)))
-              (let* ((i (find-insn isa (getf tl :insn)))
-                     (assume0 (guest-assumptions i)))
-                (loop for p in (getf tl :params)
-                      for k in (getf tl :okinds)
-                      for z = (cond ((and (eq k :i64) z-gpr) z-gpr)
-                                    ((and (eq k :fpr) z-fpr) z-fpr)
-                                    (t nil))
-                      when z
-                        do (let* ((op (intern (format nil "~A/~A~D" (symbol-name (insn-name i)) (symbol-name p) z)
-                                              :isa.alpha))
-                                  (assume (cons (cons p z) (remove p assume0 :key #'car)))
-                                  (atl (alpha-build-tile i assume :op op :fixed (list (cons p z)))))
-                             (when (and atl (null (getf atl :traps))
-                                        (getf atl :params)
-                                        (not (tree-has nil (getf atl :body)))
-                                        (<= (alpha-tree-size (getf atl :body)) 10)
-                                        (not (alpha-trivial-alias-p (getf atl :body) (getf atl :params) (getf atl :okinds))))
-                               (let ((key (alpha-canon-key atl)))
-                                 (unless (gethash key seen)
-                                   (let ((c (or (isa.alpha::alpha-insn-cost-units m (insn-name i)) 1))
-                                         (old (gethash key alias-best)))
-                                     (cond ((null old)
-                                            (setf (gethash key alias-best) (cons c atl))
-                                            (push key alias-order))
-                                           ((< c (car old))
-                                            (setf (gethash key alias-best) (cons c atl)))))))))))))
-          (let* ((aliases (loop for key in (nreverse alias-order) collect (cdr (gethash key alias-best))))
-                 (all (append base aliases))
-                 (idx (make-hash-table :test #'equal)))
-            (dolist (tl all) (setf (gethash (getf tl :op) idx) tl))
-            (setf (gethash isa *alpha-tile-index*) idx
-                  (gethash isa *alpha-tiles*) all)))))
+               (base (loop for i in (isa-insn-list isa)
+                           for tl = (alpha-build-tile i (guest-assumptions i))
+                           when tl collect tl))
+               (aliases (zero-alias-tiles isa base
+                                          (lambda (i assume op fixed) (alpha-build-tile i assume :op op :fixed fixed))
+                                          :cost (lambda (name) (or (isa.alpha::alpha-insn-cost-units m name) 1))))
+               (all (append base aliases))
+               (idx (make-hash-table :test #'equal)))
+          (dolist (tl all) (setf (gethash (getf tl :op) idx) tl))
+          (setf (gethash isa *alpha-tile-index*) idx
+                (gethash isa *alpha-tiles*) all))))
 
   (defun alpha-tile-of (isa op)
     (alpha-tiles isa)

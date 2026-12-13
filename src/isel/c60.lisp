@@ -122,7 +122,17 @@
                           (derive-word-memory-tiles isa memory :allow-files '(isa.cdc60::breg))
                           mx-consts
                           sb-zero
-                          variants))))))
+                          variants
+                          ;; B0 read as 0 (DEFREGS :zero, host.lisp's ZERO-ALIAS-TILES): SXi B0+K, SBi B0+K,
+                          ;; SXi Xj+B0 ...; last, so a tie keeps the forms above
+                          (let ((*sx-state-view* t)
+                                (cost (c60-tile-cost isa)))
+                            (loop for tl in (insn-zero-aliases isa base :cost (lambda (name) (funcall cost name nil)))
+                                  for w = (cond ((eq (getf tl :rkind) :i64) 60)
+                                                ((equal (getf tl :rkind) '(:rf isa.cdc60::breg 18)) 18))
+                                  ;; the real body first (the proof's), then the sum read as K where exact
+                                  when w collect tl
+                                  when w append (let ((v (oc-zero-add-variant tl w))) (and v (list v)))))))))))
 
   (defun c60-tile-cost (isa)
     (let ((m (intern (symbol-name isa) :keyword)))

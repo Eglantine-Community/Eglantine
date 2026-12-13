@@ -28,6 +28,7 @@
             insn-results insn-projection-tiles insn-projections insn-field-regimes insn-multi-result-writes
             insn-multi-result-tiles derive-word-memory-tiles
             tree-has reads-other-state-p width-normal width-tidy insn-result insn-tile insn-tiles
+            insn-result-under
             insn-leaf-p insn-tile-cost insn-operand-value insn-host le-mem le-store
             word-mem word-store word-mem-bytes word-memory-tiles word-host-alternatives narrow-masks cc-candidates))
 
@@ -449,7 +450,11 @@
      (:effect mem-write)), its value, and the trap conditions (GUEST-WRITES
      with the traps apart); nil when it writes anything else, or reads a
      register other than a GPR or the :fpr file's"
-    (multiple-value-bind (w0 traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (insn-result-under insn (guest-assumptions insn)))
+
+  (defun insn-result-under (insn assume)
+    "INSN-RESULT of INSN with its fields' values ASSUME"
+    (multiple-value-bind (w0 traps) (guest-writes insn assume :traps t)
       (let* ((w (latest-writes w0))
              (isa (insn-isa insn)) (key (and w (result-key (first w) isa))) (e (cdr (first w))))
         (when (and (= (length w) 1) (not (eq e :unknown)) (consp key) (not (member :unknown traps))
@@ -541,24 +546,30 @@
              (and (eq (car key) :place) (consp (second key))
                   (member (car (second key)) '(:rf :flag :slot))))))
 
-  (defun build-insn-tile (insn key e traps &key op clobbers)
+  (defun build-insn-tile (insn key e traps &key op clobbers fixed)
     "construct a standard tile plist for INSN's write KEY => E (normalized via WIDTH-NORMAL)
-     with optional custom OP name and discarded secondary write list CLOBBERS"
+     with optional custom OP name and discarded secondary write list CLOBBERS. With FIXED
+     ((field . n) ...), the fields are no operands, and a register they fix at its file's zero
+     register reads 0 (ZERO-ALIAS-TILES): the tile is INSN's (:insn)"
     (let* ((store (eq (car key) :effect))
            (isa (insn-isa insn))
            (files (operand-files isa))
-           (body (width-normal e insn key))
+           (zero (and fixed (nth-value 1 (zero-fold e fixed isa))))
+           (e (if zero (zero-fold e fixed isa) e))
+           (traps (if zero (mapcar (lambda (tr) (zero-fold tr fixed isa)) traps) traps))
+           (body (let ((b (width-normal e insn key))) (if zero (zero-clean b) b)))
            (tr (mapcar (lambda (x) (width-normal `(b2i ,x) insn)) traps))
-           (regs (loop for f in (insn-fields insn)
+           (fields (remove-if (lambda (f) (assoc (first f) fixed)) (insn-fields insn)))
+           (regs (loop for f in fields
                        when (or (tree-has (list :reg (first f)) body) (tree-has (list :reg (first f)) tr))
                          collect (first f)))
-           (fregs (loop for f in (insn-fields insn)
+           (fregs (loop for f in fields
                         for file = (and (not (member (first f) regs))
                                         (find-if (lambda (fl) (or (tree-has (list :rf fl (first f)) body)
                                                                   (tree-has (list :rf fl (first f)) tr)))
                                                  files))
                         when file collect (cons (first f) file)))
-           (imms (loop for f in (insn-fields insn)
+           (imms (loop for f in fields
                        when (and (not (member (first f) regs)) (not (assoc (first f) fregs))
                                  (or (tree-has (first f) body) (tree-has (first f) tr)))
                          collect f))
@@ -572,7 +583,8 @@
                                      (mapcar (lambda (f) (list :field (third f))) imms))
                      :body (sublis vars body :test #'equal)
                      :traps (sublis vars tr :test #'equal))))
-      (if clobbers (append tl (list :clobbers clobbers)) tl)))
+      (append tl (and clobbers (list :clobbers clobbers)) (and fixed (list :insn (insn-name insn) :fixed fixed)))))
+
 
   (defun insn-multi-result-tiles (insn &key assume (primary-p #'result-key-p)
                                             (discardable-p #'discardable-side-effect-p)
@@ -899,10 +911,14 @@
 
   (defun insn-tiles (isa &optional (result #'insn-result))
     "the tiles of the DEFINSN ISA ISA (a MIPS model, RV64 ...), each
-     instruction's write as RESULT gives it (INSN-TILE)"
+     instruction's write as RESULT gives it (INSN-TILE); with INSN-RESULT's, then the aliases of its zero
+     registers (INSN-ZERO-ALIASES, DEFREGS :zero)"
     (or (gethash isa *insn-tiles*)
         (setf (gethash isa *insn-tiles*)
-              (remove nil (mapcar (lambda (i) (insn-tile i result)) (isa-insn-list isa))))))
+              (let ((base (remove nil (mapcar (lambda (i) (insn-tile i result)) (isa-insn-list isa)))))
+                (if (eq result #'insn-result)
+                    (append base (insn-zero-aliases isa base))
+                    base)))))
 
   (defvar *insn-projections* (make-hash-table :test 'eq) "an ISA -> its INSN-PROJECTION-TILES, all instructions'")
 
