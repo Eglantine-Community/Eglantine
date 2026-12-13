@@ -248,14 +248,16 @@
 
 ;;; ---- reset ---------------------------------------------------------------------------------
 
-;; the processor's signature after reset, in EDX (Vol. 3A, 12.1.3) and CPUID.01H:EAX: family 6, model 7,
-;; stepping 3 *(unverified: a Pentium III's, the i686 model with SSE; no source of xspe gives it)*
-(defconstant +i386-signature+ #x673)
+;; the processor's signature after reset, in EDX (Vol. 3A, 12.1.3) and CPUID.01H:EAX: the model's :signature
+;; (define-i386-model), else family 6, model 7, stepping 3 *(unverified: a Pentium III's, the i686 model with
+;; SSE; no source of xspe gives it)*
+(defconstant +i386-signature+ (or (model-prop (i386-model) :signature) #x673))
 
 (defun i386-reset (cpu)
   "the state after a power-up or RESET (Vol. 3A, Table 12-1): real-address mode at FFFF_FFF0h"
   (declare (type i386 cpu))
   (dotimes (i 8) (setf (aref (i386-gprs cpu) i) 0))
+  (p6msr-reset)
   (setf (aref (i386-gprs cpu) 2) (if (lm-model-p) #x60FB1 +i386-signature+))
   (dotimes (n 6)
     (setf (aref (i386-sel cpu) n) 0 (aref (i386-sbase cpu) n) 0 (aref (i386-slimit cpu) n) #xFFFF
@@ -1121,17 +1123,73 @@
   "V is a canonical address of 48 bits: bits 63:47 all equal (Vol. 1, 3.3.7.1)"
   `(let ((top (ash ,v -47))) (or (= top 0) (= top #x1FFFF))))
 
+;;; The P6 family's MSRs, for a model that has them (model/pentium2.lisp): kept in *I386-P6MSR* by
+;;; P6MSR-SLOT, written and read back unless said:
+;;;   :mtrr   MTRRcap (FEh, read only: 8 variable ranges, the fixed ranges, write combining), MTRRphysBase0-7
+;;;           and MTRRphysMask0-7 (200h-20Fh), the fixed ranges (250h, 258h, 259h, 268h-26Fh), MTRRdefType
+;;;           (2FFh) ([SDM] Vol. 3A, 12.11.1-12.11.2). The memory types change no access: xspe has no cache
+;;;   :mca    MCG_CAP (179h, read only: 5 banks, MCG_CTL present), MCG_STATUS (17Ah), MCG_CTL (17Bh), and
+;;;           MC0-MC4's CTL, STATUS, ADDR, MISC (400h-413h) ([SDM] Vol. 3B, 16.3): no error is ever logged
+;;;   :p6msr  BIOS_UPDT_TRIG (79h): a write asks the processor to load the microcode update at the linear
+;;;           address written; no update is described, so none is loaded (counted in *I386-UCODE-TRIGS*) and
+;;;           BIOS_SIGN_ID (8Bh) keeps the revision 0 in its high half. EBL_CR_POWERON (2Ah): the machine's
+;;;           power-on configuration (I386-POWERON, the board defines it again). BBL_CR_D0-D2 (88h-8Ah),
+;;;           BBL_CR_ADDR (116h), BBL_CR_DECC (118h), BBL_CR_CTL (119h), BBL_CR_TRIG (11Ah) kept;
+;;;           BBL_CR_BUSY (11Bh) reads 0; BBL_CR_CTL3 (11Eh) reads its bit 23, L2 Hardware Disable, set:
+;;;           xspe describes no L2 cache, so the BIOS finds none to set up
+;;;           *(unverified: the P6 MSR table of [SDM] Vol. 4 is not pinned)*
+
+(defmacro p6msr-model-p (feature) (if (member feature (i386-model-features)) t nil))
+
+(declaim (type (simple-array u64 (64)) *i386-p6msr*) (type u32 *i386-ucode-trigs*))
+(defparameter *i386-p6msr* (make-array 64 :element-type 'u64 :initial-element 0))
+(defparameter *i386-ucode-trigs* 0)
+
+(defun p6msr-slot (idx)
+  "the slot of P6 MSR IDX in *I386-P6MSR*, or 64 for one the model has not"
+  (declare (type u32 idx))
+  (cond ((and (p6msr-model-p :mtrr) (>= idx #x200) (<= idx #x20F)) (- idx #x200))            ; 0-15
+        ((and (p6msr-model-p :mtrr) (= idx #x250)) 16)
+        ((and (p6msr-model-p :mtrr) (or (= idx #x258) (= idx #x259))) (+ 17 (- idx #x258)))   ; 17-18
+        ((and (p6msr-model-p :mtrr) (>= idx #x268) (<= idx #x26F)) (+ 19 (- idx #x268)))      ; 19-26
+        ((and (p6msr-model-p :mtrr) (= idx #x2FF)) 27)
+        ((and (p6msr-model-p :mca) (or (= idx #x17A) (= idx #x17B))) (+ 28 (- idx #x17A)))    ; 28-29
+        ((and (p6msr-model-p :mca) (>= idx #x400) (<= idx #x413)) (+ 30 (- idx #x400)))       ; 30-49
+        ((and (p6msr-model-p :p6msr) (>= idx #x88) (<= idx #x8A)) (+ 50 (- idx #x88)))        ; 50-52
+        ((and (p6msr-model-p :p6msr) (= idx #x8B)) 53)
+        ((and (p6msr-model-p :p6msr) (= idx #x116)) 54)
+        ((and (p6msr-model-p :p6msr) (>= idx #x118) (<= idx #x11A)) (+ 55 (- idx #x118)))     ; 55-57
+        (t 64)))
+
+;; the machine's hook: EBL_CR_POWERON (2Ah), the configuration the board's straps give the processor at reset
+(declaim (notinline i386-poweron))
+(defun i386-poweron (cpu)
+  (declare (type i386 cpu) (ignorable cpu))
+  0)
+
+(defun p6msr-reset ()
+  "the P6 MSRs at power-on: 0 ([SDM] Vol. 3A, Table 12-1: the MTRRs are invalid, MTRRdefType 0)"
+  (dotimes (k 64) (setf (aref *i386-p6msr* k) 0))
+  nil)
+
 (defun i386-rdmsr (cpu idx)
   "MSR IDX -> its value, or #GP(0) raised for an index this description does not keep"
   (declare (type i386 cpu) (type u32 idx))
   (case idx
     (#x10 (i386-tsc cpu))                         ; IA32_TIME_STAMP_COUNTER
+    (#xFE (if (p6msr-model-p :mtrr) #x508 (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))
+    (#x179 (if (p6msr-model-p :mca) #x105 (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))
+    (#x2A (if (p6msr-model-p :p6msr) (i386-poweron cpu) (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))
+    (#x11B (if (p6msr-model-p :p6msr) 0 (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))
+    (#x11E (if (p6msr-model-p :p6msr) #x800000 (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))
     (#x1B (i386-apicbase cpu))                    ; IA32_APIC_BASE (Vol. 3A, 13.4.4)
     (#x174 (i386-sysenter-cs cpu))                ; IA32_SYSENTER_CS, _ESP, _EIP (Vol. 3B, SYSENTER)
     (#x175 (i386-sysenter-esp cpu))
     (#x176 (i386-sysenter-eip cpu))
     (#x277 (i386-pat cpu))                        ; IA32_PAT (Vol. 3A, 14.12.2)
     (otherwise
+     (if (< (p6msr-slot idx) 64)
+         (aref *i386-p6msr* (p6msr-slot idx))
      (if (lm-model-p)
          ;; IA-32e mode's MSRs (Vol. 3A, 2.2.1, 5.8.8; [SDM] SYSCALL, SWAPGS)
          (case idx
@@ -1144,7 +1202,7 @@
            (#xC0000101 (i386-gsb64 cpu))          ; IA32_GS_BASE
            (#xC0000102 (i386-kgsbase cpu))        ; IA32_KERNEL_GS_BASE
            (otherwise (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0))
-         (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))))
+         (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0))))))
 
 (defun i386-wrmsr (cpu idx v)
   (declare (type i386 cpu) (type u32 idx) (type u64 v))
@@ -1157,7 +1215,17 @@
     (#x175 (setf (i386-sysenter-esp cpu) (wrap 32 v)))
     (#x176 (setf (i386-sysenter-eip cpu) (wrap 32 v)))
     (#x277 (setf (i386-pat cpu) v))
+    (#x79 (if (p6msr-model-p :p6msr)
+              (setq *i386-ucode-trigs* (+ *i386-ucode-trigs* 1))
+              (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0))))
+    ;; the read-only P6 MSRs and those that keep nothing: a write is taken and changes nothing
+    ((#xFE #x179 #x2A #x11B #x11E)
+     (unless (or (and (= idx #xFE) (p6msr-model-p :mtrr)) (and (= idx #x179) (p6msr-model-p :mca))
+                 (p6msr-model-p :p6msr))
+       (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0)))
     (otherwise
+     (if (< (p6msr-slot idx) 64)
+         (setf (aref *i386-p6msr* (p6msr-slot idx)) v)
      (if (lm-model-p)
          (case idx
            ;; EFER: SCE, LME, NXE written, LMA kept; a reserved bit, or LME changed while paging is on, is
@@ -1186,7 +1254,7 @@
                   (otherwise (setf (i386-kgsbase cpu) v)))))
            (#xC0000084 (setf (i386-fmask cpu) (wrap 32 v)))
            (otherwise (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0)))
-         (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0)))))
+         (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0))))))
   nil)
 
 ;; the machine's hook: IA32_APIC_BASE written (the local APIC's window moved, or the APIC turned off)
@@ -1199,9 +1267,14 @@
 
 (defmacro cpuid-edx-1 ()
   "CPUID.01H:EDX of this build: FPU (0), PSE (3), TSC (4), MSR (5), PAE (6), CX8 (8), APIC (9), PGE (13),
-   CMOV (15), PAT (16), and the model's MMX (23), FXSR (24), SSE (25), SEP (11)"
-  (let ((f (i386-model-features)) (v #x1A379))
+   CMOV (15), and the model's PAT (16), MMX (23), FXSR (24), SSE (25), SEP (11), MCE (7), MTRR (12), MCA (14)"
+  (let ((f (i386-model-features)) (v #x0A379))
     (flet ((has (k) (member k f)))
+      (when (has :pat) (setq v (logior v (ash 1 16))))
+      (when (has :mce) (setq v (logior v (ash 1 7))))
+      (when (has :mtrr) (setq v (logior v (ash 1 12))))
+      (when (has :mca) (setq v (logior v (ash 1 14))))
+      (when (has :sep) (setq v (logior v (ash 1 11))))
       (when (has :mmx) (setq v (logior v (ash 1 23))))
       (when (has :fxsr) (setq v (logior v (ash 1 24))))
       (when (has :sse) (setq v (logior v (ash 1 25))))

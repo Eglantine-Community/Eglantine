@@ -17,7 +17,7 @@
 
 (define-i386-model i686
   :doc "P6 family (Pentium Pro): the i586 and CMOVcc, FCMOVcc, FCOMI, RDPMC, UD2; :mmx :sep :fxsr :sse later"
-  :base (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686)
+  :base (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat)
   :optional (:mmx :sep :fxsr :sse)
   :implies ((:sse :fxsr))
   :march (((:sse) . "pentium3") ((:mmx) . "pentium2") (() . "pentiumpro")))

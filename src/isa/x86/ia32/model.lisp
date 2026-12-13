@@ -93,11 +93,11 @@
   (defvar *i386-extra-features* nil
     "the optional features the build adds to its model (XSPE_I386_FEATURES, <build>/gen/i386feat.lisp)"))
 
-(defmacro define-i386-model (name &key doc base optional implies march)
+(defmacro define-i386-model (name &key doc base optional implies march signature)
   "model NAME of the family i386: BASE, the features every such processor has, and those of
    *I386-EXTRA-FEATURES* that OPTIONAL allows, with what IMPLIES ((feature implied...) ...) adds; MARCH,
    ((features . -march) ...), the compiler's -march for the build's C (the first entry whose features the
-   model has)"
+   model has); SIGNATURE, CPUID.01H:EAX and EDX after reset (sys.lisp's default without it)"
   (dolist (f *i386-extra-features*)
     (unless (member f optional)
       (error "XSPE_I386_FEATURES: the model ~(~A~) has no optional feature ~S (it allows ~S)" name f optional)))
@@ -108,7 +108,7 @@
          (features (append base (remove-if (lambda (f) (member f base)) extra))))
     `(progn
        (defmodel ,name :family i386 :isa i386 :doc ,doc :features ,features
-         :optional ,optional
+         :optional ,optional :signature ,signature
          :march ,(cdr (find-if (lambda (m) (every (lambda (f) (member f features)) (car m))) march)))
        ',name)))
 

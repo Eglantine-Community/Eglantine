@@ -13,7 +13,7 @@
 
 (define-i386-model i586
   :doc "Pentium (P5): the i486 and CPUID, CMPXCHG8B, RDTSC, RDMSR/WRMSR; :mmx the P55C"
-  :base (:fpu :i486 :cpuid :cx8 :tsc :msr)
+  :base (:fpu :i486 :cpuid :cx8 :tsc :msr :pat)
   :optional (:mmx)
   :implies ((:mmx :pmc))
   :march (((:mmx) . "pentium-mmx") (() . "pentium")))

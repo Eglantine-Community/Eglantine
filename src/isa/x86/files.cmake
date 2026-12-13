@@ -3,7 +3,7 @@
 #
 # ---- IA-32 mode (ia32/, package ISA.I386) ----
 # XSPE_I386_MODELS: the IA-32 build model (cmake/models.cmake; ia32/model/<name>.lisp:
-# i486, i586, i686, qemu64), one only.
+# i486, i586, i686, pentium2, qemu64), one only.
 # XSPE_I386_FEATURES: optional features the model allows, written to <build>/gen/i386feat.lisp.
 xspe_isa_old_model(i386 XSPE_I386_MODEL)
 xspe_isa_models(i386 ${CMAKE_CURRENT_LIST_DIR}/ia32 i686)
@@ -40,6 +40,7 @@ set(xspe_i386_march_i486 i486)
 set(xspe_i386_march_i586 pentium)
 set(xspe_i386_march_i686 pentiumpro)
 set(xspe_i386_march_qemu64 k8-sse3)
+set(xspe_i386_march_pentium2 pentium2)
 if("mmx" IN_LIST XSPE_I386_FEATURES)
     set(xspe_i386_march_i586 pentium-mmx)
     set(xspe_i386_march_i686 pentium2)

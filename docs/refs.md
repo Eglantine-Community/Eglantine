@@ -4206,6 +4206,15 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   (https://howardhinnant.github.io/date_algorithms.html), days_from_civil and
   civil_from_days *unverified* page revision: the RTC's calendar (src/dev/timer/rtc).
 
+### The Dell Dimension XPS H266 (src/sys/xpsh266, the pentium2 model)
+
+- **[P2SPEC]** Intel Corporation. *Pentium II Processor Specification
+  Update*, order number 243337-049. PDF SHA-256
+  `fcbf4cc6ea2ac8bf9f19637fe8567e98e39cc60611145e2316ae9b165efe7a22` (the
+  user's copy). "Identification Information": the 266/66 parts SL2HC and
+  SL2QB are the C1 stepping, signature 0634h (SL265, C0, is 0633h).
+  src/isa/x86/ia32/model/pentium2.lisp's signature.
+
 ### ACPI tables and AML (src/lib/acpi, tools/acpi)
 
 - **[ACPI66]** Advanced Configuration and Power Interface (ACPI)
