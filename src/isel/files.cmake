@@ -71,6 +71,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/fexact.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fnan.lisp
     ${CMAKE_CURRENT_LIST_DIR}/ffnan.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/fpflags.lisp
     ${CMAKE_CURRENT_LIST_DIR}/prove.lisp
     ${CMAKE_CURRENT_LIST_DIR}/lanes.lisp
     ${CMAKE_CURRENT_LIST_DIR}/slotmodel.lisp
@@ -172,6 +173,10 @@ foreach(host ${xspe_isel_hosts})
         # its lane bodies, when they have a file of their own (x86vec.lisp)
         if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/${h}vec.lisp)
             list(APPEND XSPE_ISEL_${name} ${CMAKE_CURRENT_LIST_DIR}/${h}vec.lisp)
+        endif()
+        # its float flag tiles, when they have a file of their own (x86flags.lisp)
+        if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/${h}flags.lisp)
+            list(APPEND XSPE_ISEL_${name} ${CMAKE_CURRENT_LIST_DIR}/${h}flags.lisp)
         endif()
         # the run-time translator that it makes for a guest from the guest's description and its
         # table, when it has one (spvxl.lisp: DEFINE-SPV-TRANSLATOR; rdnaxl.lisp:

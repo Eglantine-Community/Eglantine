@@ -1,0 +1,143 @@
+;;;; x86flags.lisp - x86-64's float flag tiles: MXCSR's sticky flags after a scalar float form, read from its description.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; A scalar float form (ADDSD, VSQRTSS, VFMADD213SD) writes its IEEE flags into MXCSR (src/isa/x86/fp.lisp:
+;;;; its body's FPX, or-ed into MXCSR's flags by X86-FP-END). The kit's code runs under MXCSR's reset value
+;;;; (fpmode.lisp: round to nearest even, no DAZ or FTZ, every exception masked), so a form run with the
+;;;; flags cleared leaves in MXCSR the reset value and exactly its own flags. A flag tile is that word: its
+;;;; operation (:fpflags FORM), its body MXCSR after the form, a function of the form's float operands, its
+;;;; operands those of the form's scalar tile on general registers (x86vec.lisp's X86-SCALAR-GPR-TILES: a
+;;;; single's operand its register's low 32 bits). The emitter clears the flags (MXCSR loaded with its reset
+;;;; value), runs the form and stores MXCSR into the state's scratch word, then loads that word into the
+;;;; tile's register (src/rec/genx86.lisp; the loads and stores of MXCSR are glue goals, glue.lisp).
+;;;;
+;;;; The body is the description's: each of the form's float forms (X86-FP, X86-FP-FMA) and their helpers
+;;;; expanded, MXCSR bound to its reset value and FPX to 0, then X86-FP-END, whose #XM it checks cannot be
+;;;; taken under the reset value (every value of the flags tried) and leaves out. X86-MXCSR-FLAGS, the one
+;;;; function in it, is written as the places x86's float mode declares for the flags (fpmode.lisp's
+;;;; :exceptions :sticky), checked equal to it on each flag.
+;;;;
+;;;; Beside the body, the tile says what fpflags.lisp's cover needs: :flags-of the operation (OP FMT RM),
+;;;; :flag-args its operands as the body names them, :flag-layout where each of core's flags is in the
+;;;; word ((core-bit . mxcsr-bit) ...), :tininess when the form detects it (x86: after rounding). A form
+;;;; with embedded rounding (an EVEX {er}) records no flag: it has no flag tile.
+
+(in-package :isel)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+
+  (defun x86-flag-mode () (float-mode 'isa.x86::x86))
+
+  (defun x86-flag-layout ()
+    "((core-bit . mxcsr-bit) ...) of core's five IEEE flags (fpflags.lisp's *FFLAG-BITS*), from x86's
+     declared float mode (:exceptions :sticky), each checked against the description's X86-MXCSR-FLAGS"
+    (let ((sticky (getf (getf (x86-flag-mode) :exceptions) :sticky)))
+      (loop for (name . b) in *fflag-bits*
+            collect (let ((at (second (assoc name sticky))))
+                      (unless (and at (eql (isa.x86::x86-mxcsr-flags (ash 1 b)) (ash 1 at)))
+                        (error "x86's declared ~S flag at ~S is not X86-MXCSR-FLAGS' ~S" name at
+                               (isa.x86::x86-mxcsr-flags (ash 1 b))))
+                      (cons b at)))))
+
+  (defun x86-flag-expand (x layout)
+    "X, a float form's body, with each macro of x86's description expanded and X86-MXCSR-FLAGS written as
+     LAYOUT's places"
+    (cond ((atom x) x)
+          ((eq (car x) 'quote) x)
+          ((eq (car x) 'isa.x86::x86-mxcsr-flags)
+           (fflags-moved-up (x86-flag-expand (second x) layout) layout))
+          ((and (symbolp (car x)) (eq (symbol-package (car x)) (find-package :isa.x86)) (macro-function (car x)))
+           (x86-flag-expand (macroexpand-1 x) layout))
+          ((symbolp (car x)) (cons (car x) (mapcar (lambda (y) (x86-flag-expand y layout)) (cdr x))))
+          (t (mapcar (lambda (y) (x86-flag-expand y layout)) x))))
+
+  (defun fflags-moved-up (f layout)
+    "core's flags word F with each flag at the place LAYOUT gives ((core-bit . host-bit) ...): for each
+     distance, F masked and shifted up by it"
+    (let ((groups nil))
+      (dolist (l layout)
+        (let* ((d (- (cdr l) (car l))) (g (assoc d groups)))
+          (if g (setf (cdr g) (logior (cdr g) (ash 1 (car l)))) (push (cons d (ash 1 (car l))) groups))))
+      (cons 'logior (mapcar (lambda (g) (if (= (car g) 0) `(logand ,f ,(cdr g)) `(ash (logand ,f ,(cdr g)) ,(car g))))
+                            (sort groups #'< :key #'car)))))
+
+  (defun x86-flag-end (mx fpx reset flag-bits)
+    "X86-FP-END expanded, with its #XM left out once no value of FPX's FLAG-BITS low bits takes it under
+     MXCSR's RESET value; an error where one does"
+    (labels ((walk (x)
+               (cond ((atom x) x)
+                     ((and (eq (car x) 'when)
+                           (find-if (lambda (f) (and (consp f) (eq (car f) 'raise))) (cddr x)))
+                      (if (loop for k below (ash 1 flag-bits)
+                                never (eval `(let ((,mx ,(logior reset k)) (,fpx ,k)) ,(second x))))
+                          nil
+                          (error "x86's #XM under MXCSR's reset value ~X" reset)))
+                     (t (mapcar #'walk x)))))
+      (walk (x86-flag-expand '(isa.x86::x86-fp-end) nil))))
+
+  (defun x86-flag-word (f layout)
+    "MXCSR after form F under its reset value, its flags cleared (the header), over F's operands; nil where
+     symexec does not follow F's body"
+    (let* ((mx (find-symbol "MXCSR" :isa.x86)) (fpx (find-symbol "FPX" :isa.x86))
+           (reset isa.x86::+mxcsr-reset+)
+           (bits (1+ (reduce #'max (mapcar #'second (getf (getf (x86-flag-mode) :exceptions) :sticky)))))
+           (out (gensym "MXCSR"))
+           (body `((let ((,mx ,reset) (,fpx 0))
+                     ,@(x86-flag-expand (isa.x86:x86f-body f) layout)
+                     ,(x86-flag-end mx fpx reset bits)
+                     (setq ,out ,mx)))))
+      (let ((w (symexec body (mapcar (lambda (o) (cons (first o) (first o))) (isa.x86:x86f-operands f)))))
+        (unless (or (assoc :unsupported w) (some (lambda (x) (eq (cdr x) :unknown)) w))
+          (let ((v (cdr (assoc out w))))
+            (and v (simp v)))))))
+
+  (defun x86-flag-tile (tl layout)
+    "the flag tile (the header) of TL, a scalar float tile on general registers (:xmm FORM) whose body is
+     x86's exact value of a sum, difference, product, quotient, root or fused multiply-add; nil for another"
+    (let* ((op (getf tl :op))
+           (params (getf tl :params))
+           (widths (getf tl :widths))
+           (b (getf tl :body)))
+      (when (and (getf tl :exact) (consp op) (eq (car op) :xmm) (every #'identity widths)
+                 (mentions-p b '(fadd fsub fmul fdiv fsqrt ffma)))
+        (let* ((f (isa.x86:find-x86-form (second op)))
+               (h (and f (x86-flag-word f layout))))
+          (when (and h (mentions-p h '(fflags)))
+            ;; the form's operands as the scalar tile reads them: a double its register, a single its low 32 bits
+            (let* ((h (simp (sublis (loop for p in params for w in widths when (= w 64) collect (cons `(wrap 64 ,p) p))
+                                    h :test #'equal)))
+                   (fl (let ((found nil))
+                         (labels ((walk (x)
+                                    (when (consp x)
+                                      (if (eq (car x) 'fflags) (pushnew x found :test #'equal) (mapc #'walk x)))))
+                           (walk h))
+                         (and (= (length found) 1) (first found))))
+                   (parts (and fl (fflags-parts fl))))
+              (when (and parts (eq (fifth parts) :after)
+                         (every (lambda (a) (or (member a params)
+                                                (and (consp a) (eq (car a) 'wrap) (eql (second a) 32) (member (third a) params))))
+                                (third parts))
+                         (= (length (remove-duplicates (third parts) :test #'equal)) (length (third parts)))
+                         (every (lambda (s) (or (member s params) (member s '(fadd fsub fmul fdiv fsqrt ffma))))
+                                (flatten-symbols-of h)))
+                (list :op (list :fpflags (second op)) :rkind :i64 :params params
+                      :okinds (mapcar (lambda (p) (declare (ignore p)) :i64) params)
+                      :widths widths :rwidth 32 :body h :exact t
+                      :flags-of (second parts) :flag-args (third parts) :flag-layout layout
+                      :tininess (getf (x86-flag-mode) :tininess)))))))))
+
+  (defun flatten-symbols-of (x)
+    "the non-keyword symbols X reads as values (a form's operands), not its operators"
+    (cond ((and (symbolp x) x (not (keywordp x)) (not (eq x t))) (list x))
+          ((and (consp x) (not (eq (car x) 'quote))) (remove-duplicates (mapcan #'flatten-symbols-of (copy-list (cdr x)))))
+          (t nil)))
+
+  (defvar *x86-flag-tiles* nil "(scalar gpr tiles . flag tiles): X86-FLAG-TILES' answer")
+
+  (defun x86-flag-tiles ()
+    "the flag tiles (the header) of the scalar float forms on general registers the build CPU runs"
+    (let ((gpr (x86-scalar-gpr-tiles)))
+      (unless (eq (car *x86-flag-tiles*) gpr)
+        (let ((layout (x86-flag-layout)))
+          (setq *x86-flag-tiles* (cons gpr (remove nil (mapcar (lambda (tl) (x86-flag-tile tl layout)) gpr))))))
+      (cdr *x86-flag-tiles*))))

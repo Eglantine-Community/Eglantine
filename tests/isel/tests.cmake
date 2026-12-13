@@ -828,6 +828,9 @@ xspe_eval_test(isel_fnan ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/spu/hlebui
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${CMAKE_CURRENT_LIST_DIR}/fnan.lisp)
 set_tests_properties(isel_fnan PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 xspe_ctil_opts(TESTS isel_fnan OPTS --workers ${XSPE_CTIL_WORKERS})
+# an IEEE operation's flags word (src/isel/fpflags.lisp): x86-64's flag tiles, MXCSR's flags after a scalar float
+# form (src/isel/x86flags.lisp), the prover's facts of a flags word, and a guest's spelled from a flag tile
+xspe_eval_test(isel_fpflags ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${CMAKE_CURRENT_LIST_DIR}/fpflags.lisp)
 # IEEE 754 binary32 primitives lowered to pure integer tile plans on hosts without IEEE float tiles
 # (src/isel/softf.lisp): integer-only RV64I (64-bit) and CDC 6600 (60-bit ones'-complement), SAT-proved
 # host integer bases, bit-for-bit exact against core/float.lisp across edge cases and rounding modes

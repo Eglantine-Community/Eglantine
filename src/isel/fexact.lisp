@@ -1318,7 +1318,9 @@
             (fp-mode-fma-alternatives expr)
             (fp-single-rule-alternatives expr)
             (fp-round-single-alternatives expr)
-            (fp-flag-alternatives expr)))
+            (fp-flag-alternatives expr)
+            ;; a flags word from the host's flag tiles (fpflags.lisp)
+            (fp-flag-word-alternatives expr)))
 
   ;; ---- float lanes: a guest's NaN rule on the host's exact lane tiles ----------------------
   ;; A guest's float lane whose NaN results are its own (VMX's first NaN quieted, the SPU's doubles' default
