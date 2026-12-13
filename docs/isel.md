@@ -859,6 +859,29 @@ lqa and stqa are (:smem
 MOVDQA) and PSHUFB, proved; a
 non-temporal store (VMOVNTDQ as MOVNTDQ) is never selected.
 
+**A byte move** (`perm-move-forms`, the same file): a tile of one or two
+:v128 data operands and at most one immediate of at most 8 bits moves
+bytes when, for a value of the immediate, each result byte is a byte of
+a data operand or 0. x86's PSHUFD, PSHUFLW, PALIGNR, PSRLDQ, SHUFPS,
+PUNPCKLBW, PMOVZXBW and the blends are such tiles, and so are A64's ZIP1,
+UZP1, TRN1, EXT and REV64. No form is named here either. The maps come
+from the body: result byte k is read on symbols. A shift by a count that
+a few bits of the immediate give (PSHUFD's dword k is its operand
+shifted down by 32 times two bits) is first split into the choice among
+the shifts by each value of those bits (`perm-split-counts`). Then each
+value of the bits that byte k reads is put in. A body that reads the
+immediate in another way (PALIGNR's shift by 8 times it) is read again
+for each value of the immediate. A form that moves no bytes with the
+immediate 0 is taken for none (MPSADBW). A goal is looked up with each
+binding of the form's data operands to the goal's operands or to 0
+(`perm-move-candidates`), and the immediate is the lowest that gives
+it. The cover takes the cheapest by the cost model, a move or a gather
+(a gather on a tie). PSHUFD with an immediate needs no constant, as
+PSHUFB does. A two-value goal takes one move of both when that is
+cheaper than two gathers and an OR (PUNPCKLBW, SHUFPS). The forms and
+their maps are made once before the workers of a pair search start
+(`perm-warm`, front.lisp), as the tiles are.
+
 **Lanes from their index, registers read by index.** A value built lane by
 lane from the lane's index (`vlanes-be`, `vlanes-le`) is, as CANON reads it,
 a map over the vector of lane indices, when its body, canonical, is in the

@@ -1086,7 +1086,7 @@
     (multiple-value-bind (gc gplan) (perm-cover (x86-tiles) expr kind leaves memo)
       (when gc (return-from x86-vec-lane-cover (values gc gplan))))
     (when (and (eq kind :v128) (consp expr) (member (car expr) '(dpb logior ash ldb bit-field wrap)))
-      (multiple-value-bind (gc gplan) (perm-split-cover expr leaves memo)
+      (multiple-value-bind (gc gplan) (perm-split-cover (x86-tiles) expr leaves memo)
         (when gc (return-from x86-vec-lane-cover (values gc gplan)))))
     (multiple-value-bind (bgc bgplan) (x86-vec-bitgather-cover expr kind leaves memo)
       (when bgc (return-from x86-vec-lane-cover (values bgc bgplan))))

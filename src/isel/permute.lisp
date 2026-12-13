@@ -118,6 +118,8 @@
     (cond ((eq x var) :any)
           ((atom x) 0)
           ((eq (car x) 'quote) 0)
+          ((and (eq (car x) 'wrap) (eq (third x) var) (integerp (second x)))
+           (1- (ash 1 (second x))))
           ((and (eq (car x) 'bit-field) (eq (second x) var))
            (if (and (integerp (third x)) (integerp (fourth x)))
                (ash (1- (ash 1 (fourth x))) (third x))
@@ -134,7 +136,7 @@
     (and (consp x) (not (eq (car x) 'quote))
          (or (and (eq (car x) 'bit-field) (eq (second x) data) (not (integerp (third x))))
              (and (eq (car x) 'ldb) (eq (third x) data) (consp (second x)) (not (integerp (third (second x)))))
-             (and (eq (car x) 'ash) (eq (second x) data) (not (integerp (third x))))
+             (and (eq (car x) 'ash) (tree-has data (second x)) (not (integerp (third x))))
              (and (eq (car x) 'lane-le) (eq (third x) data) (not (integerp (fourth x))))
              (some (lambda (y) (perm-moves-p y data)) (cdr x)))))
 
@@ -226,6 +228,7 @@
   (defun perm-warm (tiles)
     "make the permute forms of TILES and their tables before the workers of a search start, not once in each"
     (perm-gather-forms tiles)
+    (perm-move-candidates tiles (make-list 16) 1)
     nil)
 
   (defun perm-code (want)
@@ -249,6 +252,240 @@
     "does gather form GF, with control byte V in lane K, give WANT (a data byte 0 .. 15, or nil for 0)?"
     (let ((code (perm-code want)))
       (and code (eql code (svref (fourth gf) (+ (* 256 k) v))))))
+
+  ;; ---- moves by an immediate or by none: each form's maps over its data operands -------------------------
+  ;; A form with one or two :v128 data operands and at most one immediate of at most 8 bits (x86's PSHUFD,
+  ;; PALIGNR, SHUFPS, PBLENDW, PUNPCKLBW, PSRLDQ; A64's EXT, ZIP1, UZP1, TRN1) moves bytes when, for a value of
+  ;; the immediate, each result byte is a byte of a data operand or 0. Its maps come from its body as the
+  ;; gathers' do: result byte k read on symbols, the immediate's bits that it reads put in, each value
+  ;; simplified (PERM-MOVE-CODES). A body that reads the immediate other than by constant bit fields (a
+  ;; shift by 8 times it: PALIGNR) is read again for each value of the immediate. A goal is then looked up
+  ;; with each binding of the form's data operands to the goal's operands or to 0 (PERM-MOVE-INDEX); the
+  ;; cheapest candidate by the cost model wins against the gathers.
+
+  (defconstant +perm-move-zero+ 32 "a move map's code of a result byte 0")
+
+  (defun perm-fold (x)
+    "X with each subexpression of integers in the operations of a count or a test computed (SIMP leaves
+     (if (> 3 15) 16 3) as it is)"
+    (if (or (atom x) (eq (car x) 'quote) (eq (car x) 'lambda))
+        x
+        (let* ((args (mapcar #'perm-fold (cdr x)))
+               (all (every #'integerp args)))
+          (cond ((and (eq (car x) 'if) (= (length args) 3) (member (first args) '(t nil)))
+                 (if (first args) (second args) (third args)))
+                ((and (eq (car x) 'and) (member nil args)) nil)
+                ((and (eq (car x) 'and) (every (lambda (a) (eq a t)) args)) t)
+                ((and (eq (car x) 'or) (member t args)) t)
+                ((and (eq (car x) 'or) (every #'null args)) nil)
+                ((and (eq (car x) 'not) (member (first args) '(t nil))) (not (first args)))
+                ((and all (member (car x) '(+ - * ash logand logior logxor min max)))
+                 (apply (symbol-function (car x)) args))
+                ((and all (member (car x) '(> < = >= <= /=)))
+                 (apply (symbol-function (car x)) args))
+                ((and all (eq (car x) 'bit-field) (= (length args) 3))
+                 (ldb (byte (third args) (second args)) (first args)))
+                ((and all (eq (car x) 'wrap) (= (length args) 2))
+                 (ldb (byte (first args) 0) (second args)))
+                (t (cons (car x) args))))))
+
+  (defun perm-split-counts (x imm)
+    "X with each shift by a count that a few bits of the immediate IMM give, (ash y n), as the choice among
+     the shifts by each value of those bits: (if (and (= (bit-field imm p 1) b) ...) (ash y c) ...), so
+     that LANE-FIELD reads it (PSHUFD's dword k is SRC shifted down by 32 times two bits of the immediate)"
+    (cond ((or (atom x) (eq (car x) 'quote)) x)
+          ((and (eq (car x) 'ash) (not (integerp (third x))) (tree-has imm (third x)))
+           (let ((m (perm-reads (third x) imm))
+                 (y (perm-split-counts (second x) imm)))
+             (if (and (integerp m) (<= (logcount m) 4))
+                 (let ((bits (loop for b below 8 when (logbitp b m) collect b)))
+                   (reduce (lambda (a rest)
+                             (let ((n (perm-fold (dag-subst a imm (third x)))))
+                               (if (and rest (integerp n))
+                                   `(if (and ,@(mapcar (lambda (b) `(= (bit-field ,imm ,b 1) ,(ldb (byte 1 b) a))) bits))
+                                        (ash ,y ,n) ,rest)
+                                   (if (integerp n) `(ash ,y ,n) (return-from perm-split-counts x)))))
+                           (perm-subsets m) :from-end t :initial-value nil))
+                 (list 'ash y (third x)))))
+          (t (cons (car x) (mapcar (lambda (y) (perm-split-counts y imm)) (cdr x))))))
+
+  (defun perm-move-code (b datas)
+    "the code of B, a result byte simplified: 16 i + j for byte J of the I-th of DATAS, +PERM-MOVE-ZERO+ for 0
+     (a byte of a data operand past its 128 bits too), else nil"
+    (setq b (perm-byte b (mapcar (lambda (d) (cons d 128)) datas)))
+    (cond ((eql b 0) +perm-move-zero+)
+          ((and (consp b) (eq (car b) 'bit-field) (member (second b) datas) (integerp (third b)) (>= (third b) 128))
+           +perm-move-zero+)
+          ((and (consp b) (eq (car b) 'bit-field) (member (second b) datas)
+                (integerp (third b)) (= (mod (third b) 8) 0) (eql (fourth b) 8) (<= 0 (third b) 120))
+           (+ (* 16 (position (second b) datas)) (floor (third b) 8)))
+          ((and (consp b) (eq (car b) 'wrap) (eql (second b) 8) (member (third b) datas))
+           (* 16 (position (third b) datas)))
+          (t nil)))
+
+  (defun perm-move-shape (tl)
+    "-> data parameters and the immediate's (name . width) or nil, when tile TL may move bytes: a :v128 result
+     of one or two :v128 operands and at most one immediate of at most 8 bits; else nil"
+    (let ((ok (getf tl :okinds)))
+      (when (and (atom (getf tl :op)) (eq (getf tl :rkind) :v128) (not (getf tl :mem)) (not (getf tl :finite))
+                 (every (lambda (k) (or (eq k :v128) (and (consp k) (eq (car k) :imm) (<= (second k) 8)))) ok)
+                 (<= 1 (count :v128 ok) 2) (<= (count-if #'consp ok) 1))
+        (values (loop for p in (getf tl :params) for k in ok when (eq k :v128) collect p)
+                (loop for p in (getf tl :params) for k in ok when (consp k) return (cons p (second k)))))))
+
+  (defun perm-move-maps (tl)
+    "-> ((imm . map) ...) of tile TL, MAP a vector of 16 codes (PERM-MOVE-CODE), one for each map it gives
+     with its lowest immediate (0 for a form with none), not a copy of one operand; nil when none"
+    (multiple-value-bind (datas imm) (perm-move-shape tl)
+      (when datas
+        (let* ((body (if imm (perm-split-counts (getf tl :body) (car imm)) (getf tl :body)))
+               (n (if imm (ash 1 (cdr imm)) 1))
+               (sym (catch 'not-lanes
+                      (let ((*lane-field-memo* (make-hash-table :test 'eq)))
+                        (loop for k below 16
+                              collect (simp (perm-body-byte-imm body k datas (and imm (list imm))))))))
+               (masks (and sym imm (mapcar (lambda (b) (perm-reads b (car imm))) sym)))
+               (seen (make-hash-table :test 'equal))
+               (out nil))
+          ;; no immediate, or one read by constant bit fields: each byte's codes for its read bits
+          (cond ((and sym (or (null imm) (every #'integerp masks)))
+                 (let ((rows (loop for b in sym for k from 0
+                                   collect (let ((m (if imm (nth k masks) 0)) (row (make-hash-table)))
+                                             (dolist (a (perm-subsets m) (cons m row))
+                                               (setf (gethash a row)
+                                                     (perm-move-code (if imm (perm-move-value b (car imm) a datas) b)
+                                                                     datas)))))))
+                   (dotimes (v n)
+                     (let ((map (loop for r in rows
+                                      for c = (gethash (logand v (car r)) (cdr r))
+                                      while c collect c)))
+                       (when (= (length map) 16)
+                         (perm-move-keep map v datas seen (lambda (x) (push x out))))))))
+                ;; an immediate read another way: the body read again for each value
+                ;; (a form that moves no bytes with the immediate 0 is taken for none: MPSADBW)
+                ((and imm (some (lambda (d) (perm-moves-p body d)) datas) (perm-move-at body (car imm) 0 datas))
+                 (dotimes (v n)
+                   (let ((map (perm-move-at body (car imm) v datas)))
+                     (when map
+                       (perm-move-keep map v datas seen (lambda (x) (push x out))))))))
+          (nreverse out)))))
+
+  (defun perm-move-keep (map v datas seen keep)
+    "call KEEP with (V . MAP) when MAP is new in SEEN and no copy of one of DATAS"
+    (unless (or (gethash map seen)
+                (loop for i below (length datas)
+                      thereis (loop for c in map for k from 0 always (eql c (+ (* 16 i) k)))))
+      (setf (gethash map seen) t)
+      (funcall keep (cons v map))))
+
+  (defun perm-move-at (body imm v datas)
+    "the map (16 codes, PERM-MOVE-CODE) of BODY with its immediate IMM the integer V, read whole; nil when a
+     byte is no byte of DATAS and not 0"
+    (catch 'not-lanes
+      (let ((*lane-field-memo* (make-hash-table :test 'eq))
+            (b (simp (perm-fold (dag-subst v imm body)))))
+        (loop for k below 16
+              for c = (perm-move-code (simp (perm-body-byte b k datas)) datas)
+              unless c do (return nil)
+              collect c))))
+
+  (defun perm-body-byte-imm (body k vecs imms)
+    "result byte K of BODY over VECS and the immediates IMMS ((name . width) ...), as PERM-BODY-BYTE"
+    (let ((p (vmap-parts body)))
+      (if (and p (<= 8 (first p) 128) (= (mod 128 (first p)) 0) (= (length (second p)) (length (fourth p))))
+          (let* ((w (first p)) (l (floor (* 8 k) w))
+                 (e (sublis (mapcar (lambda (v a) (cons v (if (assoc a imms) a `(bit-field ,a ,(* w l) ,w))))
+                                    (second p) (fourth p))
+                            (third p))))
+            (lane-field (perm-lane-fields e) (- (* 8 k) (* w l)) 8 vecs imms))
+          (lane-field (perm-lane-fields body) (* 8 k) 8 vecs imms))))
+
+  (defun perm-move-value (b imm v datas)
+    "B, a result byte over DATAS and the immediate IMM, with IMM the integer V, read again and simplified"
+    (catch 'not-lanes
+      (let ((*lane-field-memo* nil))
+        (simp (lane-field (perm-fold (dag-subst v imm b)) 0 8 datas nil)))))
+
+  (defun perm-move-forms (tiles)
+    "((tile datas imm-param maps) ...): the tiles of TILES that move bytes (PERM-MOVE-MAPS), in their order"
+    (loop for tl in tiles
+          for maps = (perm-move-maps tl)
+          when maps collect (multiple-value-bind (datas imm) (perm-move-shape tl)
+                              (list tl datas (car imm) maps))))
+
+  (defun perm-bindings (nd nops)
+    "every binding of ND data operands to the NOPS goal operands (0 .. NOPS - 1) or :ZERO, each goal operand
+     taken at least once"
+    (let ((out (list nil)))
+      (dotimes (i nd)
+        (setq out (loop for b in out append (loop for x in (cons :zero (loop for o below nops collect o))
+                                                  collect (append b (list x))))))
+      (remove-if-not (lambda (b) (loop for o below nops always (member o b))) out)))
+
+  (defun perm-bound-map (map binding)
+    "move MAP (codes over the form's data operands) as codes over the goal's operands by BINDING"
+    (mapcar (lambda (c)
+              (if (= c +perm-move-zero+)
+                  c
+                  (let ((o (nth (floor c 16) binding)))
+                    (if (eq o :zero) +perm-move-zero+ (+ (* 16 o) (mod c 16))))))
+            map))
+
+  (defun perm-goal-codes (goal)
+    "GOAL (16 (operand . byte) or nil) as move codes"
+    (mapcar (lambda (g) (if g (+ (* 16 (car g)) (cdr g)) +perm-move-zero+)) goal))
+
+  (defvar *perm-move-index* nil
+    "(tiles . #(index1 index2)): for goals of 1 and 2 operands, goal codes -> ((form binding imm) ...) in the
+     order of the forms, each form and binding once, from its lowest immediate")
+
+  (defun perm-move-candidates (tiles goal nops)
+    "((form binding imm) ...): the moves of TILES that give GOAL (16 (operand . byte) or nil) from NOPS operands"
+    (unless (eq (car *perm-move-index*) tiles)
+      (let ((ix (vector (make-hash-table :test 'equal) (make-hash-table :test 'equal))))
+        (dolist (f (perm-move-forms tiles))
+          (dolist (nops '(1 2))
+            (dolist (b (perm-bindings (length (second f)) nops))
+              (dolist (vm (fourth f))
+                (let* ((key (perm-bound-map (cdr vm) b))
+                       (h (svref ix (1- nops)))
+                       (old (gethash key h)))
+                  (unless (and old (eq (first (first old)) f) (equal (second (first old)) b))
+                    (setf (gethash key h) (cons (list f b (car vm)) old))))))))
+        (dotimes (i 2)
+          (let ((h (svref ix i)))
+            (maphash (lambda (k v) (setf (gethash k h) (nreverse v))) h)))
+        (setq *perm-move-index* (cons tiles ix))))
+    (gethash (perm-goal-codes goal) (svref (cdr *perm-move-index*) (1- nops))))
+
+  (defun perm-best-move (tiles goal operand)
+    "-> cost and plan of GOAL (16 (operand . byte) or nil) by the cheapest move of TILES that gives it
+     (PERM-MOVE-CANDIDATES); OPERAND of a goal operand's index or :ZERO -> its cost and plan, or nil"
+    (let ((nops (1+ (or (loop for g in goal when g maximize (car g)) 0))) (best nil) (best-plan nil) (got nil))
+      (flet ((arg (o)
+               (let ((hit (assoc o got)))
+                 (if hit (cdr hit)
+                     (let ((cp (multiple-value-list (funcall operand o))))
+                       (push (cons o cp) got)
+                       cp)))))
+        (dolist (c (perm-move-candidates tiles goal nops) (values best best-plan))
+          (destructuring-bind (f binding imm) c
+            (let* ((tl (first f))
+                   (args (loop for p in (getf tl :params)
+                               collect (let ((i (position p (second f))))
+                                         (if i (arg (nth i binding)) (list 0 (list :leaf imm)))))))
+              (when (every #'first args)
+                (let* ((cand (list* :op (getf tl :op) :v128 (getf tl :okinds) (mapcar #'second args)))
+                       (cost (if *plan-cost*
+                                 (funcall *plan-cost* cand :v128)
+                                 (+ (funcall *tile-cost* (getf tl :op) :v128) (reduce #'+ (mapcar #'first args))))))
+                  (when (or (null best) (< cost best))
+                    (setq best cost best-plan cand))))))))))
+
+  (defun perm-cover-operand (ops leaves memo)
+    "a function of a goal operand's index or :ZERO -> the cost and plan of that operand of OPS (or of 0) covered"
+    (lambda (o) (cover (if (eq o :zero) 0 (nth o ops)) :v128 leaves memo)))
+
 
   ;; ---- the plans ------------------------------------------------------------------------------------------
 
@@ -279,9 +516,24 @@
               (when (or (null best) (< c best))
                 (setq best c best-plan cand))))))))
 
+  (defun perm-map-goal (map)
+    "MAP (16 bytes of one operand, or nil) as a goal: 16 (0 . byte) or nil"
+    (mapcar (lambda (j) (and j (cons 0 j))) map))
+
+  (defun perm-best-one (tiles map dplan data-cost operand)
+    "-> cost and plan of MAP of one operand, its plan DPLAN of cost DATA-COST: the cheaper of the gather forms
+     (PERM-BEST-CONST) and the moves (PERM-BEST-MOVE, OPERAND as there); a gather on a tie"
+    (multiple-value-bind (gc gplan) (perm-best-const tiles map dplan data-cost)
+      (multiple-value-bind (mc mplan) (perm-best-move tiles (perm-map-goal map) operand)
+        (if (and mc (or (null gc) (< mc gc))) (values mc mplan) (values gc gplan)))))
+
   (defun perm-plan (tiles plan map)
-    "PLAN's value through the cheapest gather form of TILES whose control gives MAP; nil when none"
-    (second (multiple-value-list (perm-best-const tiles map plan 0))))
+    "PLAN's value through the cheapest gather form or move of TILES that gives MAP; nil when none"
+    (second (multiple-value-list
+             (perm-best-one tiles map plan 0
+                            (lambda (o) (if (eq o :zero)
+                                            (cover 0 :v128 nil (make-hash-table :test 'equal))
+                                            (values 0 plan)))))))
 
   (defun perm-static-count (expr)
     "the one subexpression of EXPR known at translation, not a constant, of at most 32 values (a rotate's
@@ -401,11 +653,11 @@
         (when (and map (not (equal map *perm-identity*)))
           (multiple-value-bind (oc oplan) (cover operand :v128 leaves memo)
             (when oc
-              (perm-best-const tiles map oplan oc)))))))
+              (perm-best-one tiles map oplan oc (perm-cover-operand (list operand) leaves memo))))))))
 
   (defvar *perm-split* nil "true while the halves of a two-value gather are covered (no split again)")
 
-  (defun perm-split-cover (expr leaves memo)
+  (defun perm-split-cover (tiles expr leaves memo)
     "-> cost and plan of EXPR, a byte gather of two values by a known map (PERM-GOAL2), as the logior of each
      value's own gather (the other's bytes 0); nil otherwise"
     (unless *perm-split*
@@ -415,5 +667,8 @@
                    (cons 'logior (loop for m in map for k from 0
                                        when (and m (= (car m) i))
                                          collect `(ash (wrap 8 (ash ,(nth i ops) ,(- (* 8 (cdr m))))) ,(* 8 k))))))
-            (let ((*perm-split* t))
-              (cover `(logior ,(half 0) ,(half 1)) :v128 leaves memo))))))))
+            (multiple-value-bind (sc splan) (let ((*perm-split* t))
+                                              (cover `(logior ,(half 0) ,(half 1)) :v128 leaves memo))
+              ;; one move of both (PUNPCKLBW, SHUFPS, PALIGNR) when it is cheaper
+              (multiple-value-bind (mc mplan) (perm-best-move tiles map (perm-cover-operand ops leaves memo))
+                (if (and mc (or (null sc) (< mc sc))) (values mc mplan) (values sc splan))))))))))
