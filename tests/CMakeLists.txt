@@ -445,6 +445,12 @@ ctil_golden(core_workesc --eval ${XSPE_GOLDEN_DIR}/core_workesc.out ${XSPE_CORE}
 # a result that does not read back (a struct in it): an error with the item, not a read error in ctil
 ctil_golden(core_workunr --eval ${XSPE_GOLDEN_DIR}/core_workunr.out ${XSPE_CORE} ${xspe_tests}/core/workunr.lisp)
 xspe_ctil_opts(TESTS core_worker core_workerr core_workesc core_workunr OPTS --workers 3)
+# :failed and :limit: an item that fails, or runs past its limit, has a result of its own and the map goes on
+# (an item has no limit on Win32: tools/btil/src/worker.c)
+if(NOT WIN32)
+    ctil_golden(core_workiso --eval ${XSPE_GOLDEN_DIR}/core_workiso.out ${XSPE_CORE} ${xspe_tests}/core/workiso.lisp)
+    xspe_ctil_opts(TESTS core_workiso OPTS --workers 3)
+endif()
 # ctil killed while its workers run: they stop at the item under way, they do not search the rest
 if(UNIX)
     add_test(NAME core_workkill

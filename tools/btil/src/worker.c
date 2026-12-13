@@ -10,19 +10,22 @@
  *                           (a map inside a map runs in the worker itself)
  *   (%WORKER-FORK N ITEMS)  starts N workers for the items 0 to ITEMS-1; returns NIL in ctil, and K (0 to
  *                           N-1) in the worker K
- *   (%WORKER-NEXT)          in a worker: the next item that no worker took yet, or NIL when there is none.
+ *   (%WORKER-NEXT [LIMIT])  in a worker: the next item that no worker took yet, or NIL when there is none.
  *                           The items wait in one pipe that all the workers read, so a worker that ends
- *                           an item early takes the next one. When ctil itself ends, the system ends
+ *                           an item early takes the next one. LIMIT (seconds, 0 or none: no limit): the
+ *                           item fails, as an error in it does, when it runs past LIMIT seconds by the
+ *                           clock (SIGALRM; not on Win32, where an item has no limit). When ctil itself ends, the system ends
  *                           each worker at once (SIGKILL: Linux's PR_SET_PDEATHSIG, FreeBSD's
  *                           PROC_PDEATHSIG_CTL), whatever it was doing; where it cannot (macOS) the
  *                           worker takes no item after: it says so on stderr and ends (status 3)
  *   (%WORKER-DONE STRING)   in a worker: writes STRING to its pipe and ends the worker (status 0)
- *   (%WORKER-RESULTS)       in ctil: reads each worker's pipe to its end and waits for it; returns
+ *   (%WORKER-RESULTS [ON])  in ctil: reads each worker's pipe to its end and waits for it; returns
  *                           ((status item . text) ...) in worker order. Status 0: TEXT is what the worker
  *                           sent. A number other than 0: the worker failed, with that exit status (an
  *                           error sends its message as TEXT and exits with 1), or minus the signal that
  *                           stopped it; ITEM is the item it was on (NIL: none). NIL: ctil stopped the
- *                           worker, because another worker failed.
+ *                           worker, because another worker failed. ON true: a worker that fails stops no
+ *                           other, which take the items left (WORKER-MAP's :failed).
  *
  * An error in a worker comes to main.c's handler, which calls worker_fail: the item and the message go to
  * the pipe (the item's number, a newline, the message), not to the terminal, and the worker ends.
@@ -356,6 +359,38 @@ void worker_fail(const char *msg)
 	worker_end(msg, 1);
 }
 
+/* SIGALRM in a worker: the item under way ran past %WORKER-NEXT's limit. Its failure as worker_fail
+ * writes it, with only what a signal handler may call (write, _exit) */
+static long worker_limit;           /* in a worker: the limit of the item under way, seconds (0: none) */
+
+static void worker_alarm(int sig)
+{
+	char b[160], d[24];
+	size_t n = 0, k = 0;
+	unsigned long v;
+	const char *m1 = "the item ran past its time limit of ", *m2 = " s (WORKER-MAP's :limit)";
+	(void)sig;
+	v = worker_item < 0 ? 0 : (unsigned long)worker_item;
+	do
+		d[k++] = (char)('0' + v % 10);
+	while ((v /= 10) && k < sizeof d);
+	while (k)
+		b[n++] = d[--k];
+	b[n++] = '\n';
+	while (*m1)
+		b[n++] = *m1++;
+	v = (unsigned long)worker_limit;
+	do
+		d[k++] = (char)('0' + v % 10);
+	while ((v /= 10) && k < sizeof d);
+	while (k)
+		b[n++] = d[--k];
+	while (*m2)
+		b[n++] = *m2++;
+	(void)write_all(worker_fd, b, n);
+	_exit(1);
+}
+
 static int wait_for(pid_t pid)
 {
 	int st;
@@ -484,9 +519,11 @@ DEF(p_worker_next)
 {
 	unsigned char b[4];
 	ssize_t got;
-	(void)args;
+	long limit = args == NIL || car(args) == NIL ? 0 : count_arg(car(args), 0, 0x7FFFFFFFL, "a limit in seconds", form);
 	if (worker_jobs < 0)
 		ctil_error(form, "%%worker-next outside a worker");
+	/* the last item ended in time */
+	alarm(0);
 	/* ctil has ended (killed, a timeout): nothing reads this worker's results, and the items that
 	 * still wait in the pipe would keep every worker at work to the end of the search */
 	if (getppid() != worker_ctil) {
@@ -504,6 +541,11 @@ DEF(p_worker_next)
 	if (got != 4)
 		ctil_error(form, "%%worker-next: the items' pipe gave %ld bytes", (long)got);
 	worker_item = (long)b[0] | (long)b[1] << 8 | (long)b[2] << 16 | (long)b[3] << 24;
+	if (limit > 0) {
+		worker_limit = limit;
+		signal(SIGALRM, worker_alarm);
+		alarm((unsigned)limit);
+	}
 	return mk_int64(worker_item);
 }
 
@@ -530,9 +572,8 @@ DEF(p_worker_results)
 	char *buf[CTIL_MAX_WORKERS];
 	size_t len[CTIL_MAX_WORKERS], cap[CTIL_MAX_WORKERS];
 	int status[CTIL_MAX_WORKERS], done[CTIL_MAX_WORKERS];
-	int n = workers, open = workers, failed = -1, k;
+	int n = workers, open = workers, failed = -1, k, on = args != NIL && car(args) != NIL;
 	L out = NIL;
-	(void)args;
 	if (!workers)
 		ctil_error(form, "%%worker-results: no workers run");
 	for (k = 0; k < n; k++) {
@@ -541,7 +582,7 @@ DEF(p_worker_results)
 		status[k] = 0;
 		done[k] = 0;
 	}
-	/* all the pipes at once, so that a worker that fails stops the others at once */
+	/* all the pipes at once, so that a worker that fails stops the others at once (not with ON) */
 	while (open && failed < 0) {
 		struct pollfd fds[CTIL_MAX_WORKERS];
 		int who[CTIL_MAX_WORKERS], m = 0, i;
@@ -588,7 +629,7 @@ DEF(p_worker_results)
 			worker_pid[k] = 0;
 			done[k] = 1;
 			open--;
-			if (status[k] != 0)
+			if (status[k] != 0 && !on)
 				failed = k;
 		}
 	}
@@ -932,7 +973,7 @@ DEF(p_worker_next)
 	unsigned char b[4];
 	DWORD got = 0;
 	BOOL ok;
-	(void)args;
+	(void)args; /* LIMIT: no time limit on Win32 (the file's header) */
 	if (!win_in_map || win_jobs_h == INVALID_HANDLE_VALUE)
 		ctil_error(form, "%%worker-next outside a worker");
 	if (win_parent_h != INVALID_HANDLE_VALUE && WaitForSingleObject(win_parent_h, 0) == WAIT_OBJECT_0) {
@@ -1075,9 +1116,8 @@ DEF(p_worker_results)
 	HANDLE rth[CTIL_MAX_WORKERS], ev;
 	CRITICAL_SECTION cs;
 	int seen[CTIL_MAX_WORKERS];
-	int n, open, failed = -1, k;
+	int n, open, failed = -1, k, on = args != NIL && car(args) != NIL;
 	L out = NIL;
-	(void)args;
 	if (win_target_seq > 0 && win_seq < win_target_seq)
 		return win_hist_read(form);
 	if (!workers)
@@ -1124,7 +1164,7 @@ DEF(p_worker_results)
 			if (!seen[k] && rd[k].done) {
 				seen[k] = 1;
 				open--;
-				if (rd[k].status != 0 && failed < 0)
+				if (rd[k].status != 0 && failed < 0 && !on)
 					failed = k;
 			}
 		}
@@ -1174,7 +1214,7 @@ void worker_init(void)
 {
 	defprim("%WORKER-COUNT", p_worker_count, 0, 0);
 	defprim("%WORKER-FORK", p_worker_fork, 2, 2);
-	defprim("%WORKER-NEXT", p_worker_next, 0, 0);
+	defprim("%WORKER-NEXT", p_worker_next, 0, 1);
 	defprim("%WORKER-DONE", p_worker_done, 1, 1);
-	defprim("%WORKER-RESULTS", p_worker_results, 0, 0);
+	defprim("%WORKER-RESULTS", p_worker_results, 0, 1);
 }

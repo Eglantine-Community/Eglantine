@@ -68,6 +68,7 @@
     #:+pt-reserved+ #:+pt-size+
     ;; worker processes for a long search at build time (worker.lisp)
     #:worker-map #:worker-count #:*workers* #:*worker-counts*
+    #:*effort-limit* #:*effort-used* #:effort-check #:with-effort
     ;; independent loops: lanes and workers at run time (par.lisp)
     #:independent #:par-worker #:+par-workers-max+
     #:host-write-dec #:host-write-hex #:host-write-string #:host-write-udec #:host-write-char #:host-write-buf #:host-fresh-line #:text-hosts #:text-put-int #:insn #:insn-asm #:insn-body
