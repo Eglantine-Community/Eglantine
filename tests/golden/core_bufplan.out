@@ -609,4 +609,54 @@ a8 verts: 1048576 bytes, 0 CPU reads
     host-wb:; price 157286400000 fs
     plan: host-wc; obligations: none; today 104857600000 fs
 a8 measured: verts wc, clean NIL
+am-passes barriers (today: visible after every pass)
+  rect-copy then rect-copy: visible (writes mem, written by rect-copy too)
+  rect-copy then draws: visible (reads mem, written by rect-copy; writes mem, written by rect-copy too)
+  rect-copy then picture: visible (reads mem, written by rect-copy)
+  rect-copy then pull: visible (reads mem, written by rect-copy)
+  rect-copy then hash: none (no buffer in common)
+  draws then rect-copy: visible (writes mem, written by draws too)
+  draws then draws: visible (reads mem, written by draws; writes mem, written by draws too)
+  draws then picture: visible (reads mem, written by draws)
+  draws then pull: visible (reads mem, written by draws)
+  draws then hash: none (no buffer in common)
+  picture then rect-copy: wait (writes mem, read by picture)
+  picture then draws: wait (writes mem, read by picture)
+  picture then picture: visible (writes out, written by picture too)
+  picture then pull: none (no buffer in common)
+  picture then hash: host (reads out, written by picture)
+  pull then rect-copy: wait (writes mem, read by pull)
+  pull then draws: wait (writes mem, read by pull)
+  pull then picture: none (no buffer in common)
+  pull then pull: visible (writes readback, written by pull too)
+  pull then hash: none (no buffer in common)
+  hash then rect-copy: none (no buffer in common)
+  hash then draws: none (no buffer in common)
+  hash then picture: wait (writes out, read by hash)
+  hash then pull: none (no buffer in common)
+  hash then hash: none (no buffer in common)
+  9 of 25 pairs need no barrier, 6 a weaker one
+barriers: rect-copy then draws :VISIBLE, picture then draws :WAIT, picture then pull :NONE, picture then hash :HOST
+rect-copy makes stale of mem: region, of out: none
+draws makes stale of mem: region, of out: none
+picture makes stale of mem: none, of out: region
+pull makes stale of mem: none, of out: none
+hash makes stale of mem: none, of out: none
+am-passes residency (8 submissions a frame)
+  upload: per-submit (the host's always-valid mapping is not written yet)
+  mem: per-submit (the host's always-valid mapping is not written yet)
+  out: per-submit (the host's always-valid mapping is not written yet)
+  readback: per-submit (the host's always-valid mapping is not written yet)
+  ib: per-submit (the host's always-valid mapping is not written yet)
+  gsm-mem: per-submit (the host's always-valid mapping is not written yet)
+  a frame's lists: 48 submit-handle, today 48 submit-handle
+am-passes residency (8 submissions a frame)
+  upload: always-valid
+  mem: always-valid
+  out: per-submit (exported to another process)
+  readback: always-valid
+  ib: always-valid
+  gsm-mem: per-submit (in an imported memory)
+  a frame's lists: 2400000000 fs, today 7200000000 fs
+always valid: mem T, out NIL, gsm-mem NIL
 [exit 0]

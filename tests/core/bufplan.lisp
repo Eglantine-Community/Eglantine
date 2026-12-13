@@ -862,3 +862,61 @@
 (format t "a8 measured: verts ~A, clean ~S~%"
         (bufplan-memory-case (:a8 verts) (:host-wc "wc") (:host-wb "writeback"))
         (bufplan-buffer-obliged (:a8 verts) :clean-before-gpu-read))
+
+;;;; ---- Passes: barriers by hazard, digests made stale by what a pass writes; residency (PR 10) --------------------
+;;;; amdgpu's launches by kind: the rect copy of uploaded rows into the GS's memory, a batch of draws, the picture,
+;;;; a readback, and the CPU's hash of the picture. Today every dispatch is followed by the strongest barrier (a
+;;;; partial flush and a cache invalidate), and every dispatch clears the digests of all the GS's memory. The
+;;;; host's 14 buffers are named on every submission's list.
+
+(define-buffer-host :am-passes
+  :memories ((:host-cached :where :host :cpu :cached :gpu :remote) (:device :where :device :cpu :none :gpu :local)
+             (:system :where :host :cpu :cached :gpu :none)
+             (:userptr :where :host :cpu :cached :gpu :remote :from :system :align 4096))
+  :rates (((:submit :handle) nil))
+  :barrier-today :visible
+  :always-valid nil
+  :submits 8
+  :in-flight 3)
+(define-buffer :am-passes upload :memory :host-cached :writer :cpu :ring 3)
+(define-buffer :am-passes mem :memory :device :writer :gpu :ring 1)
+(define-buffer :am-passes out :memory :host-cached :writer :gpu :ring 3 :exported t)
+(define-buffer :am-passes readback :memory :host-cached :writer :gpu :ring 1)
+(define-buffer :am-passes ib :memory :host-cached :writer :cpu :ring 3)
+(define-buffer :am-passes gsm-mem :memory :userptr :writer :cpu :ring 1)
+(define-buffer-pass :am-passes rect-copy :reads (upload) :writes ((mem :region)))
+(define-buffer-pass :am-passes draws :reads (mem upload) :writes ((mem :region)))
+(define-buffer-pass :am-passes picture :reads (mem) :writes ((out :region)))
+(define-buffer-pass :am-passes pull :reads (mem) :writes (readback))
+(define-buffer-pass :am-passes hash :agent :cpu :reads (out))
+;; the barrier each pair needs: none where they share no buffer, a wait where the later only writes what the
+;; earlier reads, visibility where it reads or writes what the earlier wrote, a write-back for the CPU
+(bufplan-barrier-table :am-passes)
+(format t "barriers: rect-copy then draws ~S, picture then draws ~S, picture then pull ~S, picture then hash ~S~%"
+        (bufplan-barrier (:am-passes rect-copy draws)) (bufplan-barrier (:am-passes picture draws))
+        (bufplan-barrier (:am-passes picture pull)) (bufplan-barrier (:am-passes picture hash)))
+;; the digests of the GS's memory: stale only where a pass writes it, and only in the region it names
+(dolist (p '(rect-copy draws picture pull hash))
+  (format t "~(~A~) makes stale of mem: ~(~A~), of out: ~(~A~)~%" p
+          (bufplan-invalidates-key :am-passes p 'mem) (bufplan-invalidates-key :am-passes p 'out)))
+;; residency: the always-valid mapping not written: every buffer on every list
+(bufplan-residency-table :am-passes)
+;; written: off the list, except the picture (exported to the window) and the GS's memory (imported)
+(define-buffer-host :am-passes
+  :memories ((:host-cached :where :host :cpu :cached :gpu :remote) (:device :where :device :cpu :none :gpu :local)
+             (:system :where :host :cpu :cached :gpu :none)
+             (:userptr :where :host :cpu :cached :gpu :remote :from :system :align 4096))
+  :rates (((:submit :handle) 150000000))
+  :barrier-today :visible
+  :always-valid t
+  :submits 8
+  :in-flight 3)
+(define-buffer :am-passes upload :memory :host-cached :writer :cpu :ring 3)
+(define-buffer :am-passes mem :memory :device :writer :gpu :ring 1)
+(define-buffer :am-passes out :memory :host-cached :writer :gpu :ring 3 :exported t)
+(define-buffer :am-passes readback :memory :host-cached :writer :gpu :ring 1)
+(define-buffer :am-passes ib :memory :host-cached :writer :cpu :ring 3)
+(define-buffer :am-passes gsm-mem :memory :userptr :writer :cpu :ring 1)
+(bufplan-residency-table :am-passes)
+(format t "always valid: mem ~S, out ~S, gsm-mem ~S~%" (bufplan-always-valid (:am-passes mem))
+        (bufplan-always-valid (:am-passes out)) (bufplan-always-valid (:am-passes gsm-mem)))

@@ -178,6 +178,23 @@
 ;;;; compared at run time on the run's span, dirty bytes and runs (BUFPLAN-RUNS-CASE); else today's stays and the
 ;;;; plan names the rates.
 ;;;;
+;;;; ---- Passes: barriers by hazard, what a launch makes stale; residency ----------------------------------------
+;;;;
+;;;; (define-buffer-pass HOST PASS :reads (BUFFER ...) :writes (BUFFER | (BUFFER :region|:all) ...) :agent :gpu|:cpu)
+;;;; A pass is a kind of launch (a rect copy, a batch of draws, the picture) and what it touches. Between two
+;;;; passes the barrier follows from their hazards, not from habit: none when the later one neither reads what
+;;;; the earlier writes nor writes what it reads or writes; :wait (an execution dependency) when it only writes
+;;;; what the earlier reads; :visible when it reads or writes what the earlier wrote; :host when the later is
+;;;; the CPU's. The host's :barrier-today names what the code emits after every pass now; the table counts the
+;;;; pairs that need less. A pass makes stale only the tracked copies of the buffers it writes, of the region its
+;;;; launch names (:region) or all (:all): a dispatch that writes the picture does not clear the digests of the
+;;;; GS's memory.
+;;;;
+;;;; A buffer leaves the per-submission list (always valid in the GPU's address space) when the host's
+;;;; :always-valid mapping is usable (t; nil: not written; absent: none) and the buffer is not :exported to
+;;;; another process nor in an imported memory. The host's (:submit :handle) rate prices each listed handle, and
+;;;; :submits a frame how many lists.
+;;;;
 ;;;; ---- Rings of submissions ------------------------------------------------------------------------------------
 ;;;;
 ;;;; A buffer of :lifetime :submit is taken by each submission. Today's way (:slots) gives it :ring slices of a
@@ -208,6 +225,9 @@
 ;;;;   memory's import: the backend imports it at open.
 ;;;; (bufplan-runs-case (HOST COPY SPAN DIRTY RUNS) (OPTION form ...) ...)   the option for a run of SPAN bytes
 ;;;;   first to last, DIRTY bytes in RUNS runs: one clause, or a comparison of the measured lines at run time.
+;;;; (bufplan-barrier (HOST A B))           the barrier pass B needs after pass A (:none :wait :visible :host)
+;;;; (bufplan-invalidates (HOST PASS BUFFER))  what PASS makes stale of BUFFER (:none :region :all)
+;;;; (bufplan-always-valid (HOST BUFFER))   t when BUFFER leaves the per-submission list
 ;;;; (bufplan-ring-case (HOST BUFFER) (:slots form ...) (:bytes form ...))   the way of ring buffer BUFFER;
 ;;;;   (bufplan-ring-size (HOST BUFFER)) its bytes and (bufplan-ring-fences (HOST BUFFER)) its submit table.
 ;;;; (bufplan-set-class HOST FACT VALUE)   at open: the run's fact (VALUE 0 or 1)
@@ -249,7 +269,7 @@
           (error "define-buffer-host ~S: memory ~S's :cpu is not :cached, :wc or :none" host (car m))))
       (setq *bufplan-hosts*
             (cons (cons host (list* :index (if old (getf old :index) (length *bufplan-hosts*))
-                                    :buffers nil :flows nil :copies nil props))
+                                    :buffers nil :flows nil :copies nil :passes nil props))
                   (remove host *bufplan-hosts* :key #'car)))
       (when (> (length *bufplan-hosts*) 32)
         (error "bufplan: at most 32 hosts"))
@@ -1372,6 +1392,78 @@
                        (t (format t "    plan: ~(~A~)~%" (getf plan :pick))))))
           (dolist (w (getf plan :rejected)) (format t "    not taken: ~A~%" w))))))
 
+  ;; ---- passes: barriers by hazard, what a pass invalidates; residency --------------------------------------
+
+  (defun bufplan-pass (host name)
+    (or (cdr (assoc name (getf (bufplan-host host) :passes)))
+        (error "bufplan ~S: no pass ~S (define-buffer-pass)" host name)))
+
+  (defun bufplan-pass-writes (pass)
+    "the buffers PASS writes: ((buffer . scope) ...), scope :region (the part its launch names) or :all"
+    (mapcar (lambda (w) (if (consp w) (cons (first w) (or (second w) :all)) (cons w :all))) (getf pass :writes)))
+
+  (defun bufplan-barrier-key (host a b)
+    "the barrier between pass A and a later pass B: (kind why ...). :none when B neither reads what A writes, nor
+     writes what A reads or writes; :wait (an execution dependency) when B only writes what A reads; :visible
+     (A's writes made visible to B's reads) for the GPU; :host when B is the CPU's (A's writes written back where
+     the CPU reads them)"
+    (let* ((pa (bufplan-pass host a)) (pb (bufplan-pass host b))
+           (aw (mapcar #'car (bufplan-pass-writes pa))) (bw (mapcar #'car (bufplan-pass-writes pb)))
+           (raw (remove-if-not (lambda (x) (member x aw)) (getf pb :reads)))
+           (waw (remove-if-not (lambda (x) (member x aw)) bw))
+           (war (remove-if-not (lambda (x) (member x (getf pa :reads))) bw)))
+      (cond ((or raw waw)
+             (list (if (eq (getf pb :agent) :cpu) :host :visible)
+                   (format nil "~{~A~^; ~}"
+                           (append (and raw (list (format nil "reads~{ ~(~A~)~}, written by ~(~A~)" raw a)))
+                                   (and waw (list (format nil "writes~{ ~(~A~)~}, written by ~(~A~) too" waw a)))))))
+            (war (list :wait (format nil "writes~{ ~(~A~)~}, read by ~(~A~)" war a)))
+            (t (list :none "no buffer in common")))))
+
+  (defun bufplan-barrier-table (host)
+    "print, for each ordered pair of HOST's passes, the barrier the later one needs after the earlier, and the
+     barriers today's code emits (one after every pass, the strongest) against the plan's"
+    (let* ((passes (mapcar #'car (getf (bufplan-host host) :passes))) (none 0) (weaker 0))
+      (format t "~(~A~) barriers (today: ~(~A~) after every pass)~%" host (getf (bufplan-host host) :barrier-today))
+      (dolist (a passes)
+        (dolist (b passes)
+          (let ((k (bufplan-barrier-key host a b)))
+            (cond ((eq (first k) :none) (setq none (+ none 1)))
+                  ((not (eq (first k) (getf (bufplan-host host) :barrier-today))) (setq weaker (+ weaker 1))))
+            (format t "  ~(~A~) then ~(~A~): ~(~A~) (~A)~%" a b (first k) (second k)))))
+      (format t "  ~D of ~D pairs need no barrier, ~D a weaker one~%" none (* (length passes) (length passes)) weaker)))
+
+  (defun bufplan-invalidates-key (host pass buffer)
+    "what PASS's launch makes stale of BUFFER's tracked copies (a digest of each granule): :none when it does not
+     write BUFFER, :region (the granules its launch names) or :all"
+    (let ((w (assoc buffer (bufplan-pass-writes (bufplan-pass host pass)))))
+      (if w (cdr w) :none)))
+
+  (defun bufplan-residency (host name)
+    "buffer NAME's residency: (:always-valid nil) when the host's always-valid mapping is usable and the buffer is
+     neither exported to another process nor in an imported memory; else (:per-submit why): named on every
+     submission's list"
+    (let* ((h (bufplan-host host)) (buf (bufplan-buffer host name))
+           (r (getf h :always-valid :absent)) (mem (getf buf :memory)))
+      (cond ((eq r :absent) (list :per-submit "the host has no always-valid mapping"))
+            ((null r) (list :per-submit "the host's always-valid mapping is not written yet"))
+            ((getf buf :exported) (list :per-submit "exported to another process"))
+            ((and (symbolp mem) (getf (bufplan-memory host mem) :from)) (list :per-submit "in an imported memory"))
+            (t (list :always-valid nil)))))
+
+  (defun bufplan-residency-table (host)
+    "print each buffer's residency and the per-submission price of the list today and planned"
+    (let* ((h (bufplan-host host)) (bufs (mapcar #'car (getf h :buffers)))
+           (listed (remove-if-not (lambda (b) (eq (first (bufplan-residency host b)) :per-submit)) bufs))
+           (n (or (getf h :submits) 1)))
+      (format t "~(~A~) residency (~D submissions a frame)~%" host n)
+      (dolist (b bufs)
+        (let ((r (bufplan-residency host b)))
+          (format t "  ~(~A~): ~(~A~)~@[ (~A)~]~%" b (first r) (second r))))
+      (format t "  a frame's lists: ~A, today ~A~%"
+              (bufplan-counts-string host (list (cons '(:submit :handle) (* n (length listed)))))
+              (bufplan-counts-string host (list (cons '(:submit :handle) (* n (length bufs))))))))
+
   ;; ---- what the backend's code reads -----------------------------------------------------------------------
 
   (defun bufplan-class-switch (h keys body)
@@ -1463,6 +1555,26 @@
                  (error "bufplan-case ~S ~S ~S: the plan chose ~S, which has no clause" host flow consumer k))
                `(progn ,@(cdr cl)))))
       (bufplan-class-switch h keys #'body))))
+
+(defmacro define-buffer-pass (host name &rest props)
+  "pass NAME of HOST: :reads (BUFFER ...), :writes (BUFFER | (BUFFER :region|:all) ...), :agent :gpu|:cpu (the
+   file's header)"
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     ,@(mapcar (lambda (b) `(bufplan-buffer ',host ',(if (consp b) (car b) b)))
+               (append (getf props :reads) (getf props :writes)))
+     (bufplan-put ',host :passes ',name ',props)))
+
+(defmacro bufplan-barrier ((host a b))
+  "the barrier pass B needs after pass A: :none, :wait, :visible or :host, a constant (the file's header)"
+  (first (bufplan-barrier-key host a b)))
+
+(defmacro bufplan-invalidates ((host pass buffer))
+  "what PASS makes stale of BUFFER's tracked copies: :none, :region or :all, a constant (the file's header)"
+  (bufplan-invalidates-key host pass buffer))
+
+(defmacro bufplan-always-valid ((host buffer))
+  "t when BUFFER leaves the per-submission list (always valid in the GPU's address space), else nil"
+  (eq (first (bufplan-residency host buffer)) :always-valid))
 
 (defmacro define-buffer-copy (host name &rest props)
   "copy NAME of HOST: :from, :to, :bytes (MIN MAX), :when, :options, :today (the file's header)"
