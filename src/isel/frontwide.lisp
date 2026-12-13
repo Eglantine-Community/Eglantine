@@ -122,6 +122,12 @@
                      out)))
             ;; a call of the ISA's (DEFCALL) as it is; its arguments of at most a limb, their low limbs
             (:call (push ef out))
+            ;; a branch goal's condition (frontflow.lisp), 0 or 1: its limb 0, the others 0
+            (:branch
+             (let ((parts (funcall split v)))
+               (unless (and parts (not (wide-split-none-p (first parts))) (every (lambda (x) (eql x 0)) (cdr parts)))
+                 (return :fail))
+               (push (cons target (funcall norm `(wrap ,limb-width ,(first parts)))) out)))
             (:call-arg
              (let ((parts (and (<= (fourth target) limb-width) (funcall split v))))
                (unless (and parts (not (wide-split-none-p (first parts)))) (return :fail))
@@ -294,4 +300,7 @@
                                         (guest-wide-view insn stride sl limbs limb-width))))
           (verify-plans insn (mapcar (lambda (e) (list (car e))) exprs) samples
                         :guards (remove-if #'seed-guard-p guards) :assume assume :host host :slots sl :files fl
-                        :exprs exprs))))))
+                        :exprs exprs
+                        :values (guest-branch-values isa insn assume (mapcar #'car exprs)
+                                                     :slots sl :files fl :extra-readers extra-readers)
+                        :clobbered (guest-branch-clobbered (mapcar #'car exprs))))))))

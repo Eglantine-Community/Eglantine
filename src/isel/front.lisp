@@ -384,8 +384,16 @@
                      (insn-canon insn)))
            ;; a register written whole in one branch and by fields in the other is one value
            ;; (symexec.lisp, SX-FOLD-REGISTERS)
-           (w (merge-field-writes isa (let ((*sx-field-position* (lambda (place) (field-position isa place))))
-                                        (guest-flag-view-writes isa (symexec body)))))
+           (w (flet ((run ()
+                       (merge-field-writes isa (let ((*sx-field-position* (lambda (place) (field-position isa place))))
+                                                 (guest-flag-view-writes isa (symexec body))))))
+                (let* ((w (run))
+                       ;; a delay slot's branch: NULLIFY and the target's calls followed under their test
+                       (g (guest-control-guards isa w)))
+                  (if g (let ((*guarded-effects* (append g *guarded-effects*))) (run)) w))))
+           ;; ... and its control writes one branch goal (frontflow.lisp)
+           (w (let ((f (guest-branch-fold isa w)))
+                (if (stringp f) (return-from guest-effects (guest-effects-fail f)) f)))
            (call-entries (remove-if-not (lambda (p)
                                           (and (consp (car p)) (eq (caar p) :effect)
                                                (core:find-call (second (car p)))))
@@ -426,6 +434,9 @@
             (let ((target
                     (cond ((eq place :unsupported) :fail)
                           ((and *trap-place* (equal place (list :place *trap-place*))) *guest-trap-place*)
+                          ;; a branch goal (GUEST-BRANCH-FOLD): its static target in the pair's terms
+                          ((guest-branch-target-p place)
+                           (list* :branch (guest-state-view isa (second place) :slots sl :files fl) (cddr place)))
                           ((eq (car place) :reg) (list :gpr (second place)))
                           ((and (eq (car place) :effect)
                                 (member (second place) '(mem-write wmem-write smem-write)))
@@ -1230,6 +1241,9 @@
                                    unless s do (error "the seed ~S: ~A is no slot of ~A" sd (first sd) (core::isa-key isa))
                                    unless (assoc (car s) sl) collect s)))
             (verify-plans (find-insn isa name) (remove *guest-trap-place* writes :key #'car :test #'equal) samples
+                          :values (guest-branch-values isa (find-insn isa name) assume (mapcar #'car writes)
+                                                       :slots sl :files fl :extra-readers extra-readers)
+                          :clobbered (guest-branch-clobbered (mapcar #'car writes))
                           :guards (remove-if #'seed-guard-p guards)
                           :assume assume :host host :slots (append sl seed-slots) :files fl
                           ;; a trap guest's (:trap) plan, as the recompiled code tests it (REC-TRAP-CHECK)

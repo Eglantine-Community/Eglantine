@@ -79,7 +79,8 @@
       (:slot (third target))
       (:field (fourth target))
       (:call-arg (fourth target))
-      (:trap 32)))
+      ;; a branch goal's condition, 0 or 1 (frontflow.lisp), as a trap's
+      ((:trap :branch) 32)))
 
   (defun host-plan-tiles (host)
     "HOST's (a table) tiles a plan may use: a search's, an instruction's results taken together (host.lisp's
@@ -406,7 +407,7 @@
       (and acc (fboundp acc) (symbol-function acc))))
 
   (defun verify-plans (insn plans samples &key guards assume traps host (image #'identity) slots files
-                                                statics slot-value bytes registers clobbered dead canon exprs)
+                                                statics slot-value bytes registers clobbered dead canon exprs values)
     "-> how many of SAMPLES random runs (header) of guest instruction INSN
      its PLANS ((target . plan) ..., of HOST's tiles: a host table) do alike,
      and how many the plans applied to (a static choice may leave the
@@ -430,7 +431,9 @@
      body the instruction's accesses are read from, where it is not
      INSN-CANON's (AArch32's with its static state in: a store behind the IT
      block's test has no address there); EXPRS ((target . expression) ...): each target's expression, in
-     the guest's terms, in place of its plan's (a split guest's limbs put together, frontwide.lisp)"
+     the guest's terms, in place of its plan's (a split guest's limbs put together, frontwide.lisp);
+     VALUES ((target . expression) ...): a target no place of the state holds (a branch goal's condition,
+     frontflow.lisp), its plan's value held to the expression's, in the guest's terms, on the sample"
     (let* ((isa (insn-isa insn))
            (gpr (gpr-file isa)) (gname (core::rf-name gpr)) (gw (state-width isa gname))
            ;; an ISA without register fields (the 6502's A, X, Y): its whole file
@@ -467,6 +470,7 @@
            (address-fields (register-fields-read (mapcar #'third accesses) fields))
            (source-fields (register-fields-read (mapcar #'cdr writes) fields))
            (guard-fn (state-function `(and ,@guards) isa args))
+           (value-fns (loop for (target . e) in values collect (cons target (state-function e isa args))))
            (trap-fn (and traps (state-function `(or ,@(mapcar (lambda (tr) `(= ,tr 1)) traps)) isa args)))
            (exc (find-exceptions isa nil))
            ;; a plan that writes the exceptions' place itself (the SPU's stop and halts write the status, where
@@ -683,6 +687,13 @@
                                                  (when (or (eq (apply fn host-view vals) :none) *host-trapped*)
                                                    (setq good nil))))
                                               ((member (car target) '(:call :call-arg)))
+                                              ;; a value no place holds: the guest's expression's, on the sample
+                                              ((assoc target value-fns :test #'equal)
+                                               (unless (= (ldb (byte (target-width isa target) 0) v)
+                                                          (ldb (byte (target-width isa target) 0)
+                                                               (apply (cdr (assoc target value-fns :test #'equal))
+                                                                      guest-view vals)))
+                                                 (setq good nil)))
                                               ((and call-blocked (not (eq (car target) :slot))))
                                               ((eq (car target) :field)
                                                ;; a field of a slot: put in the slot's expected value

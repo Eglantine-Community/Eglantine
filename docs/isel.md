@@ -338,6 +338,14 @@ one front-end per pair:
   `verify-guest-variant` hold each limb to the guest's value. An auto pair
   (`autopair.lisp`) of a 64-bit guest on IA-32 needs no pair file for it
   (`isel_vr4300i486auto`, `isel_rv64i486auto`);
+* `frontflow.lisp`: a branch of a guest with a delay slot (DEFCONTROL
+  `:delay 1`) as one goal of the generic front, `((:branch T 1 likely) .
+  (b2i C))`: nnpc's `(if C T nnpc)`, the taken flag's `(if C 1 taken)`
+  and a branch-likely's NULLIFY folded exactly (`guest-branch-fold`), T a
+  static target the translator computes, C the condition a plan covers and
+  SAT proves. A guest without a delay slot keeps its next pc as a slot
+  write, and on a split guest (`frontwide.lisp`) each limb of it is
+  covered as a flag and a mask (`branchsel.lisp`);
 * `recplans.lisp`: the plans the recompiler takes, got right after the
   pairs and before the machine's own areas ("The search cache", below).
 

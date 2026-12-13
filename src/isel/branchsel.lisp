@@ -36,9 +36,11 @@
                     (list (simp `(logxor ,b (logand (wrap ,w (- (b2i ,test))) (logxor ,a ,b)))))))))))
 
   (defun next-pc-target-p (target)
-    "is TARGET the guest's next pc, the slot the front writes a branch to ((:slot npc w))?"
+    "is TARGET the guest's next pc, the slot the front writes a branch to ((:slot npc w)), or an upper limb
+     of it on a host of narrower registers ((:slot npc-hi w), frontwide.lisp)?"
     (and (consp target) (eq (car target) :slot) (symbolp (second target))
-         (string= (symbol-name (second target)) "NPC")))
+         (let ((n (symbol-name (second target))))
+           (or (string= n "NPC") (string= n "NPC-HI") (eql 0 (search "NPC-L" n))))))
 
   (defun cover-fallback (c p expr kind memo target &optional leaves)
     "C and P, a write's cover, when it has one; else, for a write of the next pc (NEXT-PC-TARGET-P: a
