@@ -67,6 +67,13 @@ endif()
 xspe_m6502_files(isel_m65_l mos6502 OFF)
 xspe_eval_test(isel_m65 ${XSPE_CORE} ${isel_m65_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL_M65} ${XSPE_ISEL_M65M65}
     ${CMAKE_CURRENT_LIST_DIR}/m65.lisp)
+# 6502 -> the CDC 6600 with no pair file (src/isel/writeplan.lisp, flagview.lisp): each write of each instruction
+# covered alone and proved, the flags as registers and D a static choice of the block; each refusal's reason
+xspe_cdc60_files(isel_m65c60_l "cdc6600" ON)
+xspe_eval_test(isel_m65c60auto ${XSPE_CORE} ${isel_m65_l} ${isel_m65c60_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL_C60}
+    ${CMAKE_CURRENT_LIST_DIR}/m65c60au.lisp)
+set_tests_properties(isel_m65c60auto PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+xspe_ctil_opts(TESTS isel_m65c60auto OPTS --workers ${XSPE_CTIL_WORKERS})
 # 6502 host tiles derived from src/isa/m6502 DEFOP/DEFINSNs (src/isel/m65.lisp): semantic soundness and encode/decode round-trip
 xspe_eval_test(isel_m65tiles ${XSPE_CORE} ${isel_m65_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL_M65}
     ${CMAKE_CURRENT_LIST_DIR}/m65tiles.lisp)

@@ -691,6 +691,32 @@ block backwards; `variant-for-live-flags` drops the writes of the dead
 ones: no host form, no cost. One form's carry or overflow as a value is the
 tile `(:cfout1 form)`, `(:ofout1 form)` (the form, SETB or SETO, MOVZX).
 
+**Flags as registers** (flagview.lisp). A host with no flags (the CDC 6600, MIPS, RISC-V,
+the Alpha) holds each guest flag in a register of its own. For a guest
+named in `*flag-registers*`, the front reads its `:role :flags` register
+(one register: the 6502's P) so: each field of one bit that an instruction
+writes alone is a slot of one bit, `(:slot c)` (`guest-flag-fields`: the
+6502's C Z I D V N); a write of the register whole (PLP) is one write for
+each flag, and a read of it whole (PHP) is the flags at their positions;
+a field that is no flag (B, U) is no state of the view. A flag in
+`*static-flags*` (the 6502's D) is a static choice of the block: it reads
+as the value given there, and the plan is that variant's, under the guard
+`(= (:slot d) 0)`. Such a guest's GPRs are read at their `defregs`
+`:width` when every instruction writes them at most that wide
+(`guest-gpr-held-width`: the 6502's A, X and Y hold 8 bits in a place of
+16), and a DEFINSN host takes a slot as a register operand
+(`insn-leaf-p`). `verify-plans` reads and writes a flag's slot as its bit.
+
+**Each write a result.** `guest-write-plans` (writeplan.lisp) covers each
+write of each instruction alone and proves it by SAT: a register, a store,
+a flag. A write the front cannot take is refused alone, with its reason
+(`*guest-effects-each*`), and stores of one width to one address (a
+read-modify-write's two) are the last one. It is a pair's measure, write by
+write; a recompiler takes an instruction only when every write of it has a
+plan (`guest-plans`). `isel_m65c60auto` runs it for the 6502 on the 6600,
+with no pair file: the pair gives only the flags view and its packing of
+guest bytes (`c60-host :memory`, one byte in each 60-bit word).
+
 **A subplan computed once.** The tree cover plans each write as a tree, so
 a value two forms read (the sum under each bit of a compare, a mask under
 each blend) is in a variant's plans twice. A variant's cost counts it once

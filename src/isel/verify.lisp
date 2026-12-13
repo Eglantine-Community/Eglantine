@@ -136,13 +136,13 @@
       (cond ((and (consp host) (eq (car host) :unsupported)) host)
             ((member (car target) '(:store :sstore))
              (prove-store-same guest host :fields fields :slots slots :assume assume :isa isa
-                                          :reg-width (target-width isa '(:gpr nil))))
+                                          :reg-width (or (guest-gpr-held-width isa) (target-width isa '(:gpr nil)))))
             (t
              (let* ((w (target-width isa target))
                     (kind (if (> w 64) :v128 :i64)))
                (prove-same `(wrap ,w ,guest) `(wrap ,w ,(funcall operand kind host))
                            :fields fields :slots slots :assume assume :isa isa
-                           :reg-width (target-width isa '(:gpr nil))))))))
+                           :reg-width (or (guest-gpr-held-width isa) (target-width isa '(:gpr nil)))))))))
 
   (defun prove-writes (writes plans &rest keys &key host fields slots assume isa)
     "-> (:proved), with :exact and :lemma when a proof had float forms
@@ -213,6 +213,12 @@
                              (f `(,(core::rf-slot f) cpu))
                              ((and c (member (symbol-name name) '("PC" "NPC") :test #'string=))
                               (getf c (intern (symbol-name name) :keyword)))
+                             ;; a flag as a register (front.lisp, *FLAG-REGISTERS*): its bit of the flags register
+                             ((find (symbol-name name) (guest-flag-fields isa) :key (lambda (x) (symbol-name (second x)))
+                                    :test #'string=)
+                              (let ((fl (find (symbol-name name) (guest-flag-fields isa)
+                                              :key (lambda (x) (symbol-name (second x))) :test #'string=)))
+                                `(ldb (byte 1 ,(third fl)) (,(core::rf-slot (guest-flags-file isa)) cpu))))
                              ;; a scalar field of the state (STATE-FIELDS)
                              ((find (symbol-name name) (state-fields isa) :key (lambda (x) (symbol-name (second x)))
                                     :test #'string=)

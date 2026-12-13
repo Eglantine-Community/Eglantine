@@ -119,9 +119,20 @@
                   (push `(wrap ,w (logxor ,top ,all-ones)) out)))))
           (when (consp expr)
             (case (car expr)
+              ;; one bit as 0 or 1 (bit-at x n): shifted down and masked; shifted down alone when it is
+              ;; the top bit of x (UWIDTH n + 1)
+              (bit-at
+               (let ((x (second expr)) (n (third expr)))
+                 (when (and (integerp n) (>= n 0) (< n w))
+                   (push (if (eql n 0) `(wrap ,w (logand ,x 1)) `(wrap ,w (logand (ash ,x ,(- n)) 1))) out)
+                   (when (and (> n 0) (eql (uwidth x) (1+ n)))
+                     (push `(ash ,x ,(- n)) out)))))
               (wrap
                (let ((n (second expr)) (x (third expr)))
-                 (when (and (integerp n) (> n 0) (< n w))
+                 ;; not for a result of a file of n bits (the 6600's B registers): the move above wraps it
+                 ;; already, and its mask's move would be masked again, a form that grows without end
+                 (when (and (integerp n) (> n 0) (< n w)
+                            (not (and (consp kind) (eq (car kind) :rf) (eql (third kind) n))))
                    ;; Low-n-bit wrap via ANDN with a top-(W-n)-bit mask, or via AND with (2^n - 1)
                    (let ((top (wrap w (ash (1- (ash 1 (- w n))) n))))
                      (push `(wrap ,w (logand ,x (logxor ,top ,all-ones))) out))
@@ -919,7 +930,11 @@
      guest field of at most w bits (FIELDS: ((name . width) ...)), a constant
      in [0, 2^w), or (when *FIELD-WIDTHS* is bound) a pure static field
      expression whose CONST-RANGE fits [0, 2^w)"
-    (cond ((eq kind :i64) (and (consp expr) (eq (car expr) :reg)))
+    (cond ((eq kind :i64) (and (consp expr) (or (eq (car expr) :reg)
+                                                ;; a register of the guest's own (a slot: the 6502's S, a flag
+                                                ;; as a register, front.lisp), held in a host register as a
+                                                ;; GPR is (the bind target keeps it to the host's width)
+                                                (and (eq (car expr) :slot) (uwidth expr) t))))
           ;; the :fpr file's register numbered by a field (header)
           ((eq kind :fpr) (and (consp expr) (eq (car expr) :rf) (consp (cddr expr)) (symbolp (third expr))))
           ;; another operand file's register numbered by a field (FILE-KIND: (:rf F width))
@@ -1188,6 +1203,7 @@
           (s (or (host-gpr-storage isa) 64)))
       (append entries
               (list :tiles (lambda () (insn-tiles isa)) :projections (lambda () (insn-projections isa))
+                    :gpr-width w
                     :leaf-p #'insn-leaf-p :cost (insn-tile-cost isa)
                     :bind-target (width-bind-target w s)
                     :unify-hook (insn-unify-hook w)
