@@ -16,7 +16,7 @@
 ;;;; core/libs/prx/libkernel/System/src/Signals.cpp, SignalSets.cpp, UserContext.cpp and
 ;;;; System/include/UserContext.hpp (checks, errors, layouts).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +wait-signal+ 21)          ; a wait for a signal: never woken
 (defparameter *sig-said* 0)

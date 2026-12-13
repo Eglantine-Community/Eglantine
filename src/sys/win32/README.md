@@ -1,21 +1,21 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# src/sys/win32: the Windows DLLs as virtual shared libraries
+# src/sys/win32: Windows x64 target
 
-The DLLs a Windows x64 program imports (kernel32.dll, ntdll.dll, user32.dll, msvcrt.dll, ...), each a
-**virtual shared library**: no file on disk. A machine's DLL manager presents each one as if it were at its
-canonical place (`C:\Windows\System32\<name>`, a driver in `System32\drivers`), and binds an import of it, or
-what `GetProcAddress` gives, to a thunk of the function's hook, as the Switch's NVN procedures are
-(src/sys/horizon/nn). An area, not a machine: a machine names it in `XSPE_MACHINE_HLE_AREAS`.
+`XSPE_MACHINE=win32` (`machine.cmake`) runs a Windows x64 PE32+ program on the shared x86-64 area
+(`src/sys/x64`: the CPU, the PE32+ loader `pe.lisp`, shared with the Xbox Series X|S) composed with
+the Windows OS/HLE layer ([src/os/win32](../../os/win32/README.md): the virtual DLLs, Windows type
+table, API-set map, and NT process/DLL manager in `src/os/win32/nt/`).
 
 ## Files
 
 | File | What it holds |
 | --- | --- |
-| `package.lisp` | the `SYS.WIN32` package |
-| `win32.lisp` | the forms: `defwin32-dll`, a function by its convention (`defwin32-stdcall`, `-cdecl`, `-thiscall`, `-fastcall`, `-stub`), data (`-extern`, `-variable`, `-equate`), `defwin32-apiset`; the tables they fill |
-| `dll/<name>.lisp` | one file a DLL, and only one: its `defwin32-dll`, the forms written by hand, then its stubs |
-| `types.lisp` | the Windows types the prototypes name, what each one is (tools/winspec; `defwin32-type`) |
-| `dll/files.cmake` | the DLLs' files in order (tools/winspec) |
+| `machine.cmake`, `params.lisp` | the machine: the guests, `src/sys/x64` base, `os/win32` and `os/win32/nt` HLE areas, the thunks' range (2 MiB: `+hle-max+` 98304 functions, then the unknown imports), the images' range, 256 modules |
+| `main.lisp` | the program: IMAGE, `--args`, `--dll-dir`, `--dll-override` |
+
+The virtual DLLs (`package.lisp`, `win32.lisp`, `types.lisp`, `dll/*.lisp`) and process/DLL manager
+(`nt/layout.lisp`, `nt/dlls.lisp`, `nt/process.lisp`, `nt/dispatch.lisp`) live in
+[src/os/win32](../../os/win32/README.md) (`:os.win32`).
 
 ## The stubs and tools/winspec
 
@@ -146,7 +146,7 @@ Under (B) the HLE is where Wine's PE side calls its Unix side:
 
 ## What is left (in order)
 
-1. Build the binary and write the synthetic test `win32_load` (tests/sys/win32/mkw32.c, as
+1. Build the binary and write the synthetic test `win32_load` (tests/os/win32/mkw32.c, as
    tests/sys/xsx/mkxsx.c): a virtual import with a body, a stub, an unknown DLL, an API set, a
    forward, the PEB's command line read through GS:[60h]; then `win32_override` with a DLL of our
    own in a `--dll-dir`.
@@ -159,4 +159,4 @@ Under (B) the HLE is where Wine's PE side calls its Unix side:
    own (xmem.dll, xgameruntime.dll, ...), its table (gen/exports.lisp) made by tools/xgdkgen as
    such files. Not done: it touches the xsx agent's files (xmem.lisp, xgr.lisp).
 6. Rebase on main: main's tools/winspec rewrote every dll/*.lisp stub section; keep the forms above
-   `;;; STUBS` and run `python3 -I tools/winspec/winspec.py --wine ~/wine --out src/sys/win32/dll`.
+   `;;; STUBS` and run `python3 -I tools/winspec/winspec.py --wine ~/wine --out src/os/win32/dll`.

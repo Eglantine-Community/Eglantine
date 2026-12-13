@@ -4,7 +4,7 @@
 ;;;; One line for each command declared with a prototype (src/sys/ctr/ipc/iface.lisp):
 ;;;; "INTERFACE<TAB>ID<TAB>NAME<TAB>NORMAL<TAB>TRANSLATE<TAB>REPLY-NORMAL<TAB>REPLY-TRANSLATE", sorted, as
 ;;;; tools/ipclist/ipclist.py --ctr-sizes prints them from the Lisp files without Lisp
-;;;; (tests/sys/horizon/ipclist.cmake compares the two).
+;;;; (tests/os/horizon/ipclist.cmake compares the two).
 
 (in-package :sys.ctr.hle)
 

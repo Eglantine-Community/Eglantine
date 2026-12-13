@@ -1,7 +1,7 @@
 ;;;; params.lisp - the PS4's build-time parameters of the Orbis family's shared area.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; src/sys/orbis is shared by the PS4 and the PS5; what differs between
+;;;; src/os/orbis is shared by the PS4 and the PS5; what differs between
 ;;;; them is a constant here (docs/design.md, "Zero cost"), never a run-time
 ;;;; test: the SELF header's magic and version, and where the loader and the
 ;;;; kernel put things in the guest's address space.
@@ -26,7 +26,7 @@
 ;;;; shadPS4's src/core/loader/elf.h describes them [SHADPS4] (a reference
 ;;;; for facts, no code taken).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 ;; the SELF headers this machine loads: their first words read big-endian (a
 ;; list, fixed at build time: the PS4 has one, 4F 15 3D 1D; self.lisp's

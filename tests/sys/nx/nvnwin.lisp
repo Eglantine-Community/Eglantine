@@ -54,7 +54,7 @@
        (rect (+ +t-obj-base+ #xB50))
        (texarr (+ +t-obj-base+ #xB80))
        (strbuf (+ +t-obj-base+ #xC00))
-       (shown0 sys.horizon.service::*vi-shown*))
+       (shown0 os.horizon.service::*vi-shown*))
   (nvn-queue-builder-set-defaults qb2)
   (nvn-queue-builder-set-device qb2 dev)
   (nvn-queue-initialize q2 qb2)
@@ -120,7 +120,7 @@
   (setq *t-drawn* gpu0 *t-shows* nil)
   (nvn-queue-present-texture q win 0)
   (t-check "present shows texture 0's target" (car (last *t-shows*)) (list gpu0 32 32))
-  (t-check "vi counts the frame" (- sys.horizon.service::*vi-shown* shown0) 1)
+  (t-check "vi counts the frame" (- os.horizon.service::*vi-shown* shown0) 1)
   (t-check "texture 0 free at a syncpoint" (/= (nr32 (+ win +win-syncpt+)) 0) t)
   (t-check "the present reached" (nvn-window-free-p win 0) t)
   (t-check "no black present" *nvn-presents-black* 0)
@@ -183,7 +183,7 @@
   (t-check "index -1 shows black" (car (last *t-shows*)) (list 0 0 0))
   (t-check "black presents" *nvn-presents-black* 2)
   (t-check "presents" (list *nvn-presents* (nr64 (+ win +win-presents+))) (list 4 4))
-  (t-check "vi counted every present" (- sys.horizon.service::*vi-shown* shown0) 4)
+  (t-check "vi counted every present" (- os.horizon.service::*vi-shown* shown0) 4)
 
   ;; 7. the hooks: the lookups give each body, and the trap runs one with the guest's registers
   (hook-install)

@@ -1,0 +1,293 @@
+;;;; relocate.lisp - the dynamic relocations of every module, and their symbols bound across modules.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; What Horizon's rtld does before a program's code runs, for each module
+;;;; in load order: its RELA and REL tables (DT_RELA, DT_REL), its RELR table
+;;;; (DT_RELR) and its jump slots (DT_JMPREL, RELA or REL as DT_PLTREL says).
+;;;; [ELF] and [AAELF64] (ELF for the Arm 64-bit Architecture, 5.7.12
+;;;; "Dynamic relocations"):
+;;;;
+;;;;   R_AARCH64_RELATIVE  1027  B + A
+;;;;   R_AARCH64_ABS64      257  S + A
+;;;;   R_AARCH64_GLOB_DAT  1025  S + A
+;;;;   R_AARCH64_JUMP_SLOT 1026  S + A
+;;;;
+;;;; B the module's base, A the addend (REL: the word at the place), S the
+;;;; symbol's address. A symbol is looked up by name in every module in load
+;;;; order, the first that defines it as global or weak (st_shndx not 0,
+;;;; binding 1 or 2) wins; one no module defines is 0 and counted in
+;;;; *REL-UNRESOLVED* (the HLE will bind the SDK's to its own functions). A
+;;;; RELR entry ([ELF] gABI, DT_RELR): an even word is the offset of a word to
+;;;; relocate by B, and the bitmaps after it cover the 63 words that follow
+;;;; it, bit i the word i words on. The TLS relocations are not done yet
+;;;; (*REL-UNKNOWN*). The loader does not call this: on the console the
+;;;; program relocates itself (program.lisp). It is for a linker that runs
+;;;; in place of rtld, as ScarletNX's own_linker ([SCARLETNX] linker.c), and
+;;;; horizon_load checks it against the test rtld (tests/os/horizon/rtld.s).
+
+(in-package :os.horizon)
+
+(defconstant +r-abs64+ 257)
+(defconstant +r-abs32+ 258)
+(defconstant +r-glob-dat+ 1025)
+(defconstant +r-jump-slot+ 1026)
+(defconstant +r-relative+ 1027)
+(defconstant +shn-common+ #xFFF2)
+(defconstant +stt-file+ 4)
+(defconstant +stb-weak+ 2)
+
+(declaim (type u32 *rel-relative* *rel-abs* *rel-glob* *rel-jump* *rel-relr* *rel-unresolved* *rel-unknown*))
+(defparameter *rel-relative* 0)
+(defparameter *rel-abs* 0)
+(defparameter *rel-glob* 0)
+(defparameter *rel-jump* 0)
+(defparameter *rel-relr* 0)
+(defparameter *rel-unresolved* 0)
+(defparameter *rel-unknown* 0)
+
+(defun str= (a b)
+  "T when the NUL-terminated strings at A and B (wide) are equal"
+  (declare (type u64 a b))
+  (let ((i 0))
+    (declare (type u64 i))
+    (loop
+      (let ((x (wr8 (+ a i))))
+        (when (/= x (wr8 (+ b i))) (return nil))
+        (when (= x 0) (return t))
+        (setq i (+ i 1))))))
+
+(defun symbol-find-in (m name)
+  "the address of the defined symbol named by string NAME (wide) in module M, or 0"
+  (declare (type u32 m) (type u64 name))
+  (let ((base (aref *mod-base* m)) (found 0) (done 0))
+    (declare (type u64 found) (type u8 done))
+    (dotimes (i (aref *mod-nsyms* m))
+      (let* ((s (+ base (aref *mod-symtab* m) (* i +sym-size+)))
+             (info (wr8 (+ s 4)))
+             (stype (logand info #xF))
+             (shndx (ash (wr32 (+ s 4)) -16))
+             (nidx (wr32 s)))
+        (when (and (= done 0) (/= nidx 0) (/= shndx 0) (/= shndx +shn-common+) (/= stype +stt-file+)
+                   (str= (+ base (aref *mod-strtab* m) nidx) name))
+          (setq found (+ base (wr64 (+ s 8))) done 1))))
+    found))
+
+(defun symbol-find (name)
+  "the address of the global or weak symbol named by the string at NAME
+   (wide), defined in the first module that has it -> the address, or 0"
+  (declare (type u64 name))
+  (let ((found 0) (done 0))
+    (declare (type u64 found) (type u8 done))
+    (dotimes (m *mod-count*)
+      (let ((base (aref *mod-base* m)))
+        (dotimes (i (aref *mod-nsyms* m))
+          (let* ((s (+ base (aref *mod-symtab* m) (* i +sym-size+)))
+                 (info (wr8 (+ s 4)))
+                 (bind (ash info -4))
+                 (stype (logand info #xF))
+                 (shndx (ash (wr32 (+ s 4)) -16))
+                 (nidx (wr32 s)))
+            (when (and (= done 0) (/= nidx 0) (/= shndx 0) (/= shndx +shn-common+) (/= stype +stt-file+)
+                       (or (= bind 1) (= bind 2))
+                       (/= (wr8 (+ base (aref *mod-strtab* m) nidx)) 0)
+                       (str= (+ base (aref *mod-strtab* m) nidx) name))
+              (setq found (+ base (wr64 (+ s 8))) done 1))))))
+    found))
+
+(defun symbol-resolve (m index)
+  "resolve module M's symbol INDEX -> (values addr status) where status is 0=found, 1=weak-unresolved, 2=unresolved"
+  (declare (type u32 m) (type u64 index))
+  (if (or (= index 0) (>= index (aref *mod-nsyms* m)))
+      (values 0 2)
+      (let* ((base (aref *mod-base* m)) (s (+ base (aref *mod-symtab* m) (* index +sym-size+)))
+             (shndx (ash (wr32 (+ s 4)) -16)) (bind (ash (wr8 (+ s 4)) -4))
+             (other (logand (wr8 (+ s 5)) 3)))
+        (cond ((and (/= shndx 0) (= bind 0))
+               (values (+ base (wr64 (+ s 8))) 0))        ; a local symbol: its own
+              ((/= other 0)
+               (let ((a (symbol-find-in m (+ base (aref *mod-strtab* m) (wr32 s)))))
+                 (cond ((/= a 0) (values a 0))
+                       ((= bind +stb-weak+) (values 0 1))
+                       (t (setq *rel-unresolved* (+ *rel-unresolved* 1))
+                          (values 0 2)))))
+              (t
+               (let ((a (symbol-find (+ base (aref *mod-strtab* m) (wr32 s)))))
+                 (cond ((/= a 0) (values a 0))
+                       ((= bind +stb-weak+) (values 0 1))
+                       (t (setq *rel-unresolved* (+ *rel-unresolved* 1))
+                          (values 0 2)))))))))
+
+(defun symbol-value-of (m index)
+  "S of module M's symbol INDEX: its definition in some module, or 0"
+  (declare (type u32 m) (type u64 index))
+  (multiple-value-bind (a status) (symbol-resolve m index)
+    (declare (ignore status))
+    a))
+
+(defun relocate-symbol (m offset type sym addend)
+  "apply one symbol relocation (ABS64, ABS32, GLOB_DAT, JUMP_SLOT) of module M at OFFSET"
+  (declare (type u32 m) (type u64 offset type sym addend))
+  (let ((base (aref *mod-base* m)))
+    (multiple-value-bind (addr status) (symbol-resolve m sym)
+      (declare (type u64 addr) (type (unsigned-byte 8) status))
+      (cond ((<= status 1)
+             ;; Found (status 0) -> addr + addend; unresolved weak (status 1) -> addend
+             (if (= type +r-abs32+)
+                 (ww32 (+ base offset) (wrap 32 (+ addr addend)))
+                 (ww64 (+ base offset) (wrap 64 (+ addr addend)))))
+            ;; UNVERIFIED: derived from ScarletNX relocate.c (link_one) —
+            ;; unresolved non-weak JUMP_SLOT keeps base + lazy PLT0 stub; ABS64/ABS32/GLOB_DAT stay untouched
+            ((= type +r-jump-slot+)
+             (ww64 (+ base offset) (wrap 64 (+ base (wr64 (+ base offset))))))))
+    (cond ((or (= type +r-abs64+) (= type +r-abs32+)) (setq *rel-abs* (+ *rel-abs* 1)))
+          ((= type +r-glob-dat+) (setq *rel-glob* (+ *rel-glob* 1)))
+          ((= type +r-jump-slot+) (setq *rel-jump* (+ *rel-jump* 1)))))
+  nil)
+
+(defun relocate-one (m offset type sym addend)
+  "apply one relocation of module M at OFFSET"
+  (declare (type u32 m) (type u64 offset type sym addend))
+  (let ((base (aref *mod-base* m)))
+    (when (< (+ offset 8) (+ (aref *mod-size* m) 1))
+      (cond ((= type +r-relative+)
+             (ww64 (+ base offset) (wrap 64 (+ base addend)))
+             (setq *rel-relative* (+ *rel-relative* 1)))
+            ((or (= type +r-abs64+) (= type +r-abs32+) (= type +r-glob-dat+) (= type +r-jump-slot+))
+             (relocate-symbol m offset type sym addend))
+            ((= type 0) nil)
+            (t (setq *rel-unknown* (+ *rel-unknown* 1)))))))
+
+(defun relocate-table (m table size rela)
+  "module M's relocations at TABLE (SIZE bytes): RELA = 1 for Elf64_Rela (24
+   bytes), 0 for Elf64_Rel (16)"
+  (declare (type u32 m) (type u64 table size) (type u8 rela))
+  (let ((base (aref *mod-base* m)) (entry (if (= rela 1) 24 16)))
+    (dotimes (i (floor size entry))
+      (let* ((r (+ base table (* i entry)))
+             (offset (wr64 r)) (info (wr64 (+ r 8))))
+        (relocate-one m offset (ldb (byte 32 0) info) (ash info -32)
+                      (if (= rela 1) (wr64 (+ r 16)) (wr64 (+ base offset))))))))
+
+(defun relocate-relr (m)
+  (declare (type u32 m))
+  (let ((base (aref *mod-base* m)) (mod-size (aref *mod-size* m)) (where 0))
+    (declare (type u64 mod-size where))
+    (dotimes (i (floor (aref *mod-relrsz* m) 8))
+      (let ((e (wr64 (+ base (aref *mod-relr* m) (* 8 i)))))
+        (if (= (logand e 1) 0)
+            (progn
+              (when (< (+ e 8) (+ mod-size 1))
+                (ww64 (+ base e) (wrap 64 (+ base (wr64 (+ base e)))))
+                (setq *rel-relr* (+ *rel-relr* 1)))
+              (setq where (+ e 8)))
+            (progn
+              (dotimes (k 63)
+                (when (logbitp (+ k 1) e)
+                  (let ((off (+ where (* 8 k))))
+                    (declare (type u64 off))
+                    (when (< (+ off 8) (+ mod-size 1))
+                      (ww64 (+ base off) (wrap 64 (+ base (wr64 (+ base off)))))
+                      (setq *rel-relr* (+ *rel-relr* 1))))))
+              (setq where (+ where (* 63 8)))))))))
+
+(defun relocate-reset ()
+  "no relocation counted"
+  (setq *rel-relative* 0 *rel-abs* 0 *rel-glob* 0 *rel-jump* 0 *rel-relr* 0 *rel-unresolved* 0
+        *rel-unknown* 0)
+  nil)
+
+(defun relocate-all ()
+  "apply every module's relocations, in load order"
+  (relocate-reset)
+  (dotimes (m *mod-count*)
+    (when (/= (aref *mod-relasz* m) 0) (relocate-table m (aref *mod-rela* m) (aref *mod-relasz* m) 1))
+    (when (/= (aref *mod-relsz* m) 0) (relocate-table m (aref *mod-rel* m) (aref *mod-relsz* m) 0))
+    (when (/= (aref *mod-relrsz* m) 0) (relocate-relr m))
+    (when (/= (aref *mod-pltrelsz* m) 0)
+      (relocate-table m (aref *mod-jmprel* m) (aref *mod-pltrelsz* m)
+                      (if (= (aref *mod-pltrel* m) dt-rel) 0 1)))))
+
+;;; ---- the trace of the imports (*HORIZON-TRACE*, --log 4) --------------------------------------
+;;;
+;;; The program's rtld binds the imports, not the loader (program.lisp). The
+;;; trace names the imports that it can find wrong, from the modules'
+;;; relocation tables (RELA, REL, the jump slots) and symbol tables:
+;;;
+;;;   * at the boot (IMPORT-TRACE 0): each symbol relocation (ABS64,
+;;;     GLOB_DAT, JUMP_SLOT) whose symbol is undefined in its module and
+;;;     defined global or weak in no module (SYMBOL-FIND): rtld cannot bind
+;;;     it. "weak" when the import is weak, which rtld binds to 0.
+;;;   * at an exception at address 0 (IMPORT-TRACE 1): each symbol
+;;;     relocation whose word holds 0 at that time.
+;;;
+;;; Each line gives the module, the symbol's name and the address of the
+;;; word (the slot). The trace only reads guest memory.
+
+(defun say-module-at (a)
+  "write \" (MODULE+0xOFFSET)\" of address A, or \" (no module)\""
+  (declare (type u64 a))
+  (let ((m *mod-count*))
+    (declare (type u32 m))
+    (dotimes (i *mod-count*)
+      (when (and (= m *mod-count*) (>= a (aref *mod-base* i)) (< (- a (aref *mod-base* i)) (aref *mod-size* i)))
+        (setq m i)))
+    (if (= m *mod-count*)
+        (host-write-string " (no module)")
+        (progn (host-write-string " (")
+               (host-write-bytes (aref *mod-name* m) (aref *mod-namelen* m))
+               (host-write-string "+0x")
+               (host-write-hex (- a (aref *mod-base* m)) 1)
+               (host-write-string ")"))))
+  nil)
+
+(defun say-wide-name (a)
+  "write the NUL-terminated name at wide A, 128 bytes at most (staged, then written)"
+  (declare (type u64 a))
+  (let ((top *stage-top*) (n 0))
+    (declare (type u64 top n))
+    (loop while (and (< n 128) (/= (wr8 (+ a n)) 0)) do (setq n (+ n 1)))
+    (let ((buf (stage-alloc (wrap 32 (max n 1)))))
+      (declare (type u64 buf))
+      (when (/= buf 0)
+        (dotimes (i n) (mem-write 8 (+ buf i) (wr8 (+ a i))))
+        (host-write-bytes buf (wrap 32 n))))
+    (setq *stage-top* top))
+  nil)
+
+(defun import-trace-table (m table size rela zero)
+  "the lines of module M's relocations at TABLE (SIZE bytes, RELA 1 for Elf64_Rela) for IMPORT-TRACE"
+  (declare (type u32 m) (type u64 table size) (type u8 rela zero))
+  (let ((base (aref *mod-base* m)) (entry (if (= rela 1) 24 16)))
+    (declare (type u64 base entry))
+    (dotimes (i (floor size entry))
+      (let* ((r (+ base table (* i entry))) (offset (wr64 r)) (info (wr64 (+ r 8)))
+             (type (ldb (byte 32 0) info)) (index (ash info -32)))
+        (declare (type u64 r offset info type index))
+        (when (and (/= index 0) (or (= type +r-abs64+) (= type +r-glob-dat+) (= type +r-jump-slot+)))
+          (let* ((s (+ base (aref *mod-symtab* m) (* index +sym-size+)))
+                 (name (+ base (aref *mod-strtab* m) (wr32 s)))
+                 (shndx (ash (wr32 (+ s 4)) -16)) (bind (ash (wr8 (+ s 4)) -4)))
+            (declare (type u64 s name shndx bind))
+            (when (if (= zero 1)
+                      (= (wr64 (+ base offset)) 0)
+                      (and (= shndx 0) (= (symbol-find name) 0)))
+              (host-write-string (if (= zero 1) "nx: [trace] import 0: " "nx: [trace] import unbound: "))
+              (host-write-bytes (aref *mod-name* m) (aref *mod-namelen* m))
+              (host-write-string ", ")
+              (say-wide-name name)
+              (host-write-string ", slot ")
+              (host-write-hex (+ base offset) 10)
+              (when (= bind 2) (host-write-string ", weak"))
+              (host-newline)))))))
+  nil)
+
+(defun import-trace (zero)
+  "a line for each import that no module defines (ZERO 0), or whose slot holds 0 (ZERO 1)"
+  (declare (type u8 zero))
+  (dotimes (m *mod-count*)
+    (when (/= (aref *mod-relasz* m) 0) (import-trace-table m (aref *mod-rela* m) (aref *mod-relasz* m) 1 zero))
+    (when (/= (aref *mod-relsz* m) 0) (import-trace-table m (aref *mod-rel* m) (aref *mod-relsz* m) 0 zero))
+    (when (/= (aref *mod-pltrelsz* m) 0)
+      (import-trace-table m (aref *mod-jmprel* m) (aref *mod-pltrelsz* m)
+                          (if (= (aref *mod-pltrel* m) dt-rel) 0 1) zero)))
+  nil)

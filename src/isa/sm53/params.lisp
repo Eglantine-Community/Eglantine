@@ -13,7 +13,7 @@
 ;;;; it is refused, counted and said once.
 ;;;;
 ;;;; The file is the ISA's, loaded before mmu.lisp: Horizon's parameters
-;;;; (src/sys/horizon/params.lisp) load after the ISAs.
+;;;; (src/os/horizon/params.lisp) load after the ISAs.
 
 (in-package :isa.sm53)
 

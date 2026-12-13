@@ -12,7 +12,7 @@
 ;;;; core/libs/prx/libkernel/Pthread/Posix (Barrier.cpp, Spinlock.cpp, Attr.cpp, Thread.cpp, Atfork.cpp)
 ;;;; and Pthread/src/Thread.cpp (the cleanup handlers).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +wait-spin+ 22)
 (defconstant +wait-barrier+ 23)

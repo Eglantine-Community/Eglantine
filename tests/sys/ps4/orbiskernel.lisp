@@ -1,7 +1,7 @@
 ;; libkernel's calls a homebrew C library makes (OpenOrbis's musl), through the HLE's own functions with
 ;; their arguments in the registers the guest passes them in, lowered to C: ioctl on standard output and on no descriptor; fcntl's commands; cpuset_getaffinity's set and its refusals; the process time counter and its frequency; _nanosleep bound as nanosleep is; _exit's status, last. Each line: the call, RAX,
 ;; and errno when it is -1.
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

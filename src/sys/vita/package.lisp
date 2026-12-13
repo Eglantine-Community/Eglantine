@@ -6,7 +6,7 @@
 ;;;; time), the loader of its SELF and SCE ELF modules (loader/), the CPU's
 ;;;; run loop with the hooks the HLE fills (cpu.lisp), the display
 ;;;; (display.lisp). The HLE (hle/, an area of its own) is in this package
-;;;; too, as the Orbis HLE is in SYS.ORBIS; nothing outside hle/ depends on it.
+;;;; too, as the Orbis HLE is in OS.ORBIS; nothing outside hle/ depends on it.
 
 (defpackage :sys.vita
   (:use :cl :core :lib :isa.a32 :isa.gxm)

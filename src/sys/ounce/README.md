@@ -3,9 +3,9 @@
 
 `XSPE_MACHINE=ounce`. Packages `SYS.OUNCE` (the machine) and
 `SYS.OUNCE.MAIN` (the binary's entry), on Horizon's shared area
-(`SYS.HORIZON`, src/sys/horizon/README.md), which the build loads first
+(`OS.HORIZON`, src/os/horizon/README.md), which the build loads first
 (`XSPE_MACHINE_BASE`) with this machine's parameters (`params.lisp`,
-`XSPE_HORIZON_PARAMS`), as the PS5 loads `src/sys/orbis` with its own
+`XSPE_HORIZON_PARAMS`), as the PS5 loads `src/os/orbis` with its own
 (`XSPE_ORBIS_PARAMS`). "Ounce" is the name of the Switch 2 in ScarletNX
 ([SCARLETNX] `docs/platforms/nx/ounce.md`), the reference for each of its
 facts here (docs/refs.md).
@@ -24,12 +24,12 @@ build-ounce/kit.ounce.a78c.hle --headless --no-gpu game.nsp
 ```
 
 A game's NSP or XCI is read in place, with the user's keys, as on `nx`
-(src/sys/nx/README.md; src/sys/horizon/loader/dump.lisp).
+(src/sys/nx/README.md; src/os/horizon/loader/dump.lisp).
 
 | File | What |
 |---|---|
-| `machine.cmake`, `files.cmake` | the guests, the CPU model, `XSPE_MACHINE_GPUS` (`vk`, `dx12`), `XSPE_NN_HOOK_AREAS` (`sys/nx/nvn`), and the areas; Horizon's area first (`XSPE_MACHINE_BASE sys/horizon`) with this machine's `params.lisp` (`XSPE_HORIZON_PARAMS`), then `../nx/gpuvk.lisp` (or `../nx/gpudx12.lisp` when `-DXSPE_GPU=dx12`) |
-| `params.lisp` | the Switch 2's constants of the shared area (in `SYS.HORIZON`): the ACID's magic at 0x300 and the Switch's at 0x200 refused, an NRR's fields 0x180 bytes further on, the regions and the application pool that GetInfo gives; the other values are the Switch's for now |
+| `machine.cmake`, `files.cmake` | the guests, the CPU model, `XSPE_MACHINE_GPUS` (`vk`, `dx12`), `XSPE_NN_HOOK_AREAS` (`sys/nx/nvn`), and the areas; Horizon's area first (`XSPE_MACHINE_BASE os/horizon`) with this machine's `params.lisp` (`XSPE_HORIZON_PARAMS`), then `../nx/gpuvk.lisp` (or `../nx/gpudx12.lisp` when `-DXSPE_GPU=dx12`) |
+| `params.lisp` | the Switch 2's constants of the shared area (in `OS.HORIZON`): the ACID's magic at 0x300 and the Switch's at 0x200 refused, an NRR's fields 0x180 bytes further on, the regions and the application pool that GetInfo gives; the other values are the Switch's for now |
 | `package.lisp` | `SYS.OUNCE` and its exports |
 | `main.lisp` | the binary's entry, from `src/sys/nx/main.lisp` with no lle mode: an NRO, an NSP or XCI, or an ExeFS loaded, then run on the kernel, reporting presented frames (`*VI-SHOWN*`) and `--log 4` NVN lookups (`nvn-lookups-say`) |
 
@@ -39,8 +39,8 @@ The modes (`XSPE_MODE`, docs/design.md "HLE, MLE and LLE"):
 
 | Mode | What runs | Areas |
 |---|---|---|
-| `mle` | a program (a game or homebrew) on Horizon's kernel and SwIPC services as xspe answers them | the `services` switch: src/sys/horizon/kernel |
-| `hle` (the default) | as mle, with the nn hooks of the game's SDK functions (including `sys/nx/nvn`), commercial games only | the `services` and `hle` switches: src/sys/horizon/nn (`XSPE_NN_HOOK_AREAS sys/nx/nvn`) after the kernel |
+| `mle` | a program (a game or homebrew) on Horizon's kernel and SwIPC services as xspe answers them | the `services` switch: src/os/horizon/kernel |
+| `hle` (the default) | as mle, with the nn hooks of the game's SDK functions (including `sys/nx/nvn`), commercial games only | the `services` and `hle` switches: src/os/horizon/nn (`XSPE_NN_HOOK_AREAS sys/nx/nvn`) after the kernel |
 
 There is no `lle` mode: xspe has no description of the T239 and no boot
 chain to run on it.
@@ -73,7 +73,7 @@ ACID, not at 0x200 ([SCARLETNX] `src/nx/loader/ounce.h`; [SWITCHBREW]
 "NPDM"). The offset is a parameter (`+acid-magic+`), not a run-time
 test: the `ounce` build reads the magic at 0x300 and refuses a Switch
 NPDM by name, and the `nx` build reads it at 0x200 and refuses a Switch 2
-NPDM by name (src/sys/horizon/loader/npdm.lisp):
+NPDM by name (src/os/horizon/loader/npdm.lisp):
 
 ```
 npdm: refused: the NPDM is a Switch program's (its ACID's magic at 0x200): XSPE_MACHINE=nx runs it
@@ -121,7 +121,7 @@ default): no keys, and PAuth runs as ScarletNX runs it (the pointer kept).
 Keys stay on this machine.
 
 The shared kernel's messages start with `nx:` in this build too
-(src/sys/horizon/kernel/boot.lisp).
+(src/os/horizon/kernel/boot.lisp).
 
 ## The GPU model and nvdrv
 
@@ -143,12 +143,12 @@ characteristics of 0xD0 bytes (the request 0xC0E04705), six TPCs, twelve
 SMs, the engine info, `/dev/nvhost-tsg-gpu` and its binds, and the GPU
 addresses below the end of the guest's space free for a map at a fixed
 offset (the allocator's own start past it). The test is
-`horizon_nvdrv_ounce` (tests/sys/horizon), in every build.
+`horizon_nvdrv_ounce` (tests/os/horizon), in every build.
 
 ## Tests
 
 `tests/sys/ounce`: `ounce_load` (in every build) loads the NRO and the
-ExeFS of `tests/sys/horizon` with this machine's parameters, the ExeFS
+ExeFS of `tests/os/horizon` with this machine's parameters, the ExeFS
 with a Switch 2 NPDM (`nxpack npdm2`, its ACID's magic at 0x300), checks
 the module table, runs each program in the A64
 interpreter to its `svc #0x7`, and checks that the Switch's NPDM is
@@ -156,7 +156,7 @@ refused. In a build of this machine, `kit_ounce_nro`, `kit_ounce_exefs`,
 `kit_ounce_nortld`, and `kit_ounce_zbic` run them in the binary to their exit (`ounce_nortld`
 runs the no-`rtld` bootstrap test in every build, `ounce_zbic` the ZBIC-compressed NSO test), and `kit_ounce_nx_refused` checks
 the refusal of the Switch's ExeFS by name; a build of `nx` has
-`kit_nx_ounce_refused` for the other way (tests/sys/horizon).
+`kit_nx_ounce_refused` for the other way (tests/os/horizon).
 `ounce_getinfo` (in every build) checks GetInfo's answers with this
 machine's parameters against ScarletNX's values (`info.lisp`;
 `horizon_getinfo` has the Switch's), and `ounce_counter` and

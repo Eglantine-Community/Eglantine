@@ -50,7 +50,7 @@
 ;;;;   * (gmmu-set-big-page bits): ALLOC_AS_EX's big page size, 16 or 17 ->
 ;;;;     1, or 0 (refused, said once) while pages are mapped
 ;;;;
-;;;; The callers (src/sys/horizon/service/nvdrv.lisp) check that a range is
+;;;; The callers (src/os/horizon/service/nvdrv.lisp) check that a range is
 ;;;; inside the 40 bits and that the guest memory is inside the guest's
 ;;;; space. Not done: ScarletNX's check that the guest memory behind a page
 ;;;; is still mapped (the kit has no memory map yet).

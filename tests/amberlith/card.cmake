@@ -6,7 +6,7 @@
 # name=sha256, the names in IMAGE's folder, as disc.cmake holds them): a file that differs, or is not
 # there, is an error naming the sha256 found and the one pinned. Then the mode file (<card>/amberlith/
 # mode, MODE's words) is written on the card under the binary's --fs-root (OUT/fs/CARD:
-# src/sys/horizon/fs/files.lisp, src/sys/vita/hle/io.lisp), and IMAGE runs headless and deterministic
+# src/os/horizon/fs/files.lisp, src/sys/vita/hle/io.lisp), and IMAGE runs headless and deterministic
 # for at most FRAMES frames (and INSNS instructions when given), without a presenter, or with GPU=1 on
 # the device, headless (the Vita's graphics cases draw): a run that says "run: no presenter" (no
 # Vulkan device) says that line and stops, which the test takes as skipped. What is compared with
@@ -66,7 +66,7 @@ if(GPU AND "${out}${err}" MATCHES "run: no presenter[^\n]*")
     message(STATUS "${CMAKE_MATCH_0}")
     return()
 endif()
-# 0: the process exited or the frames ran out; 3: a stop the binary says (src/sys/horizon/kernel/boot.lisp)
+# 0: the process exited or the frames ran out; 3: a stop the binary says (src/os/horizon/kernel/boot.lisp)
 if(NOT rc EQUAL 0 AND NOT rc EQUAL 3)
     message(FATAL_ERROR "the binary failed (${rc}); see ${OUT}/log.txt\n${err}")
 endif()

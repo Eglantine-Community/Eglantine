@@ -16,7 +16,7 @@
 ;;;;
 ;;;;   * (mii-build fields at name names common): *MII-CI*, the Switch's
 ;;;;     nn::mii::CharInfo (88 bytes) of the fields at AT, under the create
-;;;;     id *MII-ID* (src/sys/horizon/service/mii.lisp: mii:u and mii:e).
+;;;;     id *MII-ID* (src/os/horizon/service/mii.lisp: mii:u and mii:e).
 ;;;;   * (mii-ctr-build listed): *MII-CTR*, database Mii LISTED in the 3DS's
 ;;;;     form (5Ch bytes, 3dbrew's "Mii": version 3, made on a 3DS, its
 ;;;;     fields at their bits; src/sys/ctr/service/applets.lisp: the Mii
@@ -111,7 +111,7 @@
   (make-array 49 :element-type '(unsigned-byte 8) :initial-contents
    '(0 1 0 0 0 2 0 0 3 0 0 0 0 0 0 2 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 2 0 0 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 (defparameter *mii-ci* (make-array 88 :element-type '(unsigned-byte 8) :initial-element 0))
-;; a Mii a machine makes (a random one: src/sys/horizon/service/mii.lisp), its fields in MII-FIELDS' order
+;; a Mii a machine makes (a random one: src/os/horizon/service/mii.lisp), its fields in MII-FIELDS' order
 (defparameter *mii-given* (make-array 49 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *mii-id* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
 

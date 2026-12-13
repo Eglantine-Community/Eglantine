@@ -6,7 +6,7 @@
 ;;;; application messages and event flags, USB storage with no device. The title id is the game
 ;;;; directory's name (no param.sfo here), PPSA99999. Each line: what was done, then what came.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

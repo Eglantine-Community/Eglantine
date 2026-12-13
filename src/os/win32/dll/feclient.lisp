@@ -1,0 +1,63 @@
+;;;; feclient.lisp - feclient.dll, a virtual DLL: its exports, the stubs made from Wine's spec (tools/winspec).
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; Patched by tools/winspec (XSPE_REGEN, cmake/win32.cmake): the header and the stubs after the line
+;;;; STUBS are made again from Wine 957ac7cfa dlls/feclient/feclient.spec ([WINESRC]: names, ordinals, argument
+;;;; kinds, forwards; facts only), the forms between them are kept. Filling a function: its form moved
+;;;; above STUBS with its :ret and :args from the documentation and a body (src/os/win32/README.md).
+
+(in-package :os.win32)
+
+(defwin32-dll "feclient.dll" :path "C:\\Windows\\System32\\feclient.dll")
+
+;;; STUBS (tools/winspec): 50. A stub says its name at its first call and returns 0.
+(defwin32-stub "EfsUtilGetCurrentKey")
+(defwin32-stub "EdpAllowFileAccessForProcess")
+(defwin32-stub "EdpConsumerCredentialCreate")
+(defwin32-stub "EdpConsumerCredentialQuery")
+(defwin32-stub "EdpContainerizeFile")
+(defwin32-stub "EdpCredentialCreate")
+(defwin32-stub "EdpCredentialDelete")
+(defwin32-stub "EdpCredentialExists")
+(defwin32-stub "EdpCredentialQuery")
+(defwin32-stub "EdpDecontainerizeFile")
+(defwin32-stub "EdpDplPolicyEnabledForUser")
+(defwin32-stub "EdpDplStartCredServiceIfDplEnabledForUser")
+(defwin32-stub "EdpDplUpgradePinInfo")
+(defwin32-stub "EdpDplUpgradeVerifyUser")
+(defwin32-stub "EdpDplUserCredentialsSet")
+(defwin32-stub "EdpDplUserUnlockComplete")
+(defwin32-stub "EdpDplUserUnlockStart")
+(defwin32-stub "EdpFree")
+(defwin32-stub "EdpGetContainerIdentity")
+(defwin32-stub "EdpGetCredServiceState")
+(defwin32-stub "EdpIsConsumerDataProtectionEnforced")
+(defwin32-stub "EdpIsConsumerDataProtectionSupported")
+(defwin32-stub "EdpPurgeAppLearningEvents")
+(defwin32-stub "EdpQueryCredServiceInfo")
+(defwin32-stub "EdpQueryDplEnforcedPolicyOwnerIds")
+(defwin32-stub "EdpQueryRevokedPolicyOwnerIds")
+(defwin32-stub "EdpRmsClearKeys")
+(defwin32-stub "EdpSetCredServiceInfo")
+(defwin32-stub "EdpUnprotectFile")
+(defwin32-stub "EdpWriteLogSiteLearningEvents")
+(defwin32-stub "EfsClientCloseFileRaw")
+(defwin32-stub "EfsClientCopyFileRaw")
+(defwin32-stub "EfsClientDecryptFile")
+(defwin32-stub "EfsClientDuplicateEncryptionInfo")
+(defwin32-stub "EfsClientEncryptFileEx")
+(defwin32-stub "EfsClientFileEncryptionStatus")
+(defwin32-stub "EfsClientFreeKeyInfo")
+(defwin32-stub "EfsClientFreeProtectorList")
+(defwin32-stub "EfsClientGetEncryptedFileVersion")
+(defwin32-stub "EfsClientGetKeyInfo")
+(defwin32-stub "EfsClientOpenFileRaw")
+(defwin32-stub "EfsClientQueryProtectors")
+(defwin32-stub "EfsClientReadFileRaw")
+(defwin32-stub "EfsClientWriteFileRaw")
+(defwin32-stub "EfsClientWriteFileWithHeaderRaw")
+(defwin32-stub "EfsReprotectFile")
+(defwin32-stub "FeClientInitialize")
+(defwin32-stub "GetLockSessionUnwrappedKey")
+(defwin32-stub "GetLockSessionWrappedKey")
+(defwin32-stub "OefsCheckSupport")

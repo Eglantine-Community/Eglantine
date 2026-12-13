@@ -116,12 +116,12 @@
 ;;;     FROM of an alias in a run (the unix resolute's table,
 ;;;     CTIL_WMEM_ALIASES: one more stops the run, with a message). The
 ;;;     Switch's are its kernel's SHM-MAX backing blocks
-;;;     (src/sys/horizon/kernel/shmem.lisp, the shm-alias switch).
+;;;     (src/os/horizon/kernel/shmem.lisp, the shm-alias switch).
 ;;;   * (host-wmem-unalias to size): the SIZE bytes at TO are pages of their
 ;;;     own again, zeroed. FROM keeps its bytes.
 ;;;   * (host-wmem-zero to size): the SIZE bytes at TO become zero, as a
 ;;;     program's freed memory does (the Switch's heap that SetHeapSize
-;;;     shrinks, src/sys/horizon/kernel/vmem.lisp). The host gives the
+;;;     shrinks, src/os/horizon/kernel/vmem.lisp). The host gives the
 ;;;     whole pages back, and they come again as zeros when they are next
 ;;;     touched; it writes zeros in the parts of pages at the ends. No page
 ;;;     of the range is an alias's TO (HOST-WMEM-UNALIAS ends one first).

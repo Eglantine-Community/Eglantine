@@ -661,15 +661,15 @@ else()
     set(xspe_shm_alias_hle ON)
 endif()
 xspe_switch(shm-alias VAR XSPE_SHM_ALIAS HLE ${xspe_shm_alias_hle} MLE OFF LLE OFF
-    DOC "a shared memory's map is a second view of its pages, with no copy (src/sys/horizon/kernel/shmem.lisp); off, Map copies it in and Unmap back")
+    DOC "a shared memory's map is a second view of its pages, with no copy (src/os/horizon/kernel/shmem.lisp); off, Map copies it in and Unmap back")
 if(WIN32 AND XSPE_SHM_ALIAS)
     message(FATAL_ERROR "XSPE_SHM_ALIAS=ON (${XSPE_SWITCH_FROM_shm-alias}): the win32 resolute does not "
         "implement 4 KiB wide memory aliasing (VirtualAlloc 64 KiB granularity); -DXSPE_SHM_ALIAS=OFF")
 endif()
 xspe_switch(gpu-thread VAR XSPE_GPU_THREAD HLE ON MLE OFF LLE OFF
-    DOC "the Switch's GPU channels run on a GPU thread of their own (src/sys/horizon/service/nvdrv.lisp); off, at a submission, a CPU syncpoint increment and the services tick")
+    DOC "the Switch's GPU channels run on a GPU thread of their own (src/os/horizon/service/nvdrv.lisp); off, at a submission, a CPU syncpoint increment and the services tick")
 xspe_switch(nv-short-wait VAR XSPE_NV_SHORT_WAIT HLE ON MLE OFF LLE OFF
-    DOC "nvdrv's blocking syncpoint waits not reached are answered Timeout at once, counted (src/sys/horizon/service/nvdrv.lisp); off, the IPC request parks until the value or the timeout")
+    DOC "nvdrv's blocking syncpoint waits not reached are answered Timeout at once, counted (src/os/horizon/service/nvdrv.lisp); off, the IPC request parks until the value or the timeout")
 xspe_switch(mme-alu-zero VAR XSPE_MME_ALU_ZERO HLE ON MLE OFF LLE OFF
     DOC "an MME ALU operation that does not exist gives the result 0, as ScarletNX does (src/isa/mme/insn.lisp); off, the word is skipped and counted")
 # the form of the page tables (src/core/pt.lisp, the maintainer's answers to C3): hle takes the sparse form, mle and

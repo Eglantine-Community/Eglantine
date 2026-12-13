@@ -8,7 +8,7 @@
 ;;;; those addresses back (the zero runs of RFC 5952, the dotted tails), with a buffer too small and a
 ;;;; family it does not have. Each line: the call and RAX, then what it wrote.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

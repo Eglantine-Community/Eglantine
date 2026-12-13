@@ -130,10 +130,10 @@ machine unless it is one:
 | `SYS.FLASH` | `src/sys/flash`: SWF loader, AVM1/AVM2 runtime, and its HLE |
 | `SYS.PS3.LV2`, `SYS.PS3.LOADER` | `src/sys/ps3/lv2`, `src/sys/ps3/loader`: the PS3's firmware and loader |
 | `SCHED` | `src/sched`: the thread machinery that LV2 and Horizon's kernel use (src/sched/README.md) |
-| `SYS.HORIZON.KERNEL` | `src/sys/horizon/kernel`: Horizon's kernel, its threads and their synchronization |
-| `SYS.HORIZON.IPC` | `src/sys/horizon/ipc`: Horizon's IPC (HIPC, CMIF, domains, sessions), loaded inside the kernel's area |
-| `SYS.HORIZON.SERVICE` | `src/sys/horizon/service`: Horizon's services (sm, set), their IPC commands, each declared with its body (`defipc-command`) |
-| `SYS.ORBIS`, `SYS.PS4` | `src/sys/orbis`: the PS4's and PS5's shared loader and kernel HLE; `src/sys/ps4`: the PS4 |
+| `OS.HORIZON.KERNEL` | `src/os/horizon/kernel`: Horizon's kernel, its threads and their synchronization |
+| `OS.HORIZON.IPC` | `src/os/horizon/ipc`: Horizon's IPC (HIPC, CMIF, domains, sessions), loaded inside the kernel's area |
+| `OS.HORIZON.SERVICE` | `src/os/horizon/service`: Horizon's services (sm, set), their IPC commands, each declared with its body (`defipc-command`) |
+| `OS.ORBIS`, `SYS.PS4` | `src/os/orbis`: the PS4's and PS5's shared loader and kernel HLE; `src/sys/ps4`: the PS4 |
 | `PRESENT`, `ISEL`, `REC` | the presenter, instruction selection, the recompiler |
 
 The ISA packages, one a line in alphabetical order (a new ISA adds its own line):

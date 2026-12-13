@@ -29,9 +29,9 @@
 
 (defun nvn-sync-gpu-run ()
   "sync *maxwell-ticks* with the Horizon clock, run Maxwell channels, check nvdrv events and wake NVN waiters"
-  (setq *maxwell-ticks* (max *maxwell-ticks* (sys.horizon.service::gpu-ticks)))
+  (setq *maxwell-ticks* (max *maxwell-ticks* (os.horizon.service::gpu-ticks)))
   (maxwell-run (sched:clock-now))
-  (sys.horizon.service::nv-events-check)
+  (os.horizon.service::nv-events-check)
   (nvn-sync-wake-waiters)
   nil)
 
@@ -140,7 +140,7 @@
         (val (nr32 (+ sync +snc-value+)))
         (slot sched:*thr-current*))
     (declare (type (unsigned-byte 32) sp val slot))
-    (when (and (not (sys.horizon.nn:hook-resumed))
+    (when (and (not (os.horizon.nn:hook-resumed))
                (or (= sp 0) (maxwell-syncpt-reached-p sp val)))
       (return-from nvn-sync-wait +nvn-sync-already-signaled+))
     (nvn-sync-gpu-run)
@@ -149,14 +149,14 @@
       (return-from nvn-sync-wait +nvn-sync-condition-satisfied+))
     (when (or (= timeout-ns 0)
               (/= (aref sched:*thr-state* slot) sched:thread-ready)
-              (= sys.horizon.nn::*hook-on-kcpu* 0))
+              (= os.horizon.nn::*hook-on-kcpu* 0))
       (setf (aref *nvn-sync-wait-armed* slot) 0)
       (return-from nvn-sync-wait +nvn-sync-timeout-expired+))
     ;; UNVERIFIED: derived from ScarletNX nvn_queue.c (nvn_SyncWait): park guest thread cleanly
     ;; across virtual-clock slices until TIMEOUT-NS expires or another thread signals the syncpoint.
     (let ((now (sched:clock-now)))
       (declare (type (unsigned-byte 64) now))
-      (unless (sys.horizon.nn:hook-resumed)
+      (unless (os.horizon.nn:hook-resumed)
         (if (> timeout-ns #x7FFFFFFFFFFFFFFF)
             (setf (aref *nvn-sync-wait-inf* slot) 1
                   (aref *nvn-sync-wait-until* slot) 0)
@@ -175,8 +175,8 @@
           (setf (aref *nvn-sync-wait-sp* slot) sp
                 (aref *nvn-sync-wait-val* slot) val
                 (aref *nvn-sync-wait-armed* slot) 1)
-          (sys.horizon.nn:hook-block-resume (aref sys.horizon.kernel:*k-cpu* slot)
-                                            sys.horizon.kernel:wait-sleep 0 slice)
+          (os.horizon.nn:hook-block-resume (aref os.horizon.kernel:*k-cpu* slot)
+                                            os.horizon.kernel:wait-sleep 0 slice)
           0)))))
 
 (defun nvn-cmd-fence-sync (cb sync condition flags)

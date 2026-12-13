@@ -1,7 +1,7 @@
 # PS4 handoff (branch ps4, ~/lisp-ps3-ps4)
 
 ## Commits (rebased on main 297a938)
-- 622c50e ps4: skeleton + src/sys/orbis (XSPE_MACHINE_BASE in src/files.cmake)
+- 622c50e ps4: skeleton + src/os/orbis (XSPE_MACHINE_BASE in src/files.cmake)
 - 18b3041 orbis: the loader (SELF/ELF, modules, NIDs, linking)  <- what the PS5 builds on
 - 62a33c8 orbis: SELF magics are a build-time list (*self-magics*, self-magic-p)
 - 8c8f8be x86: guest role (memory forms, control flow, decoder/executor, sdmgen L-20..L-33), orbis HLE/CPU, ps4 runs eboot
@@ -27,7 +27,7 @@ GCN: /tmp/gcnpdf/amd.pdf (the pinned PDF), si.txt, gcngen binary.
   32-bit operand size (push.imm32, pop.r/m64 '8F /0', the C7 after it) before going on.
 - Module starts: *mod-init* comes from DT_INIT; libc and Fios2 have none, so no module_start ran. Check whether a
   PRX's e_entry (base+0 here) is its module_start and whether libc needs it before eboot's entry.
-- HLE: only kit::_kit_exit. The registry (defhle, src/sys/orbis/hle.lisp) and dispatch (src/sys/ps4/dispatch.lisp)
+- HLE: only kit::_kit_exit. The registry (defhle, src/os/orbis/hle.lisp) and dispatch (src/sys/ps4/dispatch.lisp)
   work. Next: libkernel (pthread mutex/cond/once/key, __tls_get_addr, sceKernelGetProcParam, memory:
   AllocateDirectMemory/MapDirectMemory/MapFlexibleMemory/mmap in +kmem-base+..+kmem-end+, time, file calls mapping
   /app0 to *game-dir*, sceKernelLoadStartModule = module-load + link-module + guest-call of its entry),
@@ -35,7 +35,7 @@ GCN: /tmp/gcnpdf/amd.pdf (the pinned PDF), si.txt, gcngen binary.
   Unknown NIDs print as their 11 characters; shadPS4's src/core/libraries name them (defhle takes the real name,
   orbis-nid computes the NID).
 - Threads: none (one x86 state). Unity creates threads early: a scheduler (several states, switching at blocking
-  HLE calls) belongs in src/sys/orbis (shared with the PS5).
+  HLE calls) belongs in src/os/orbis (shared with the PS5).
 - GCN: encodings only. Next: semantics from the descriptions (gcngen), src/isa/pm4 (PM4 type-3 packets and
   registers on the gfx state, as src/isa/rsx), gcnspv (GCN -> SPIR-V, docs/shade.md), V#/T#/S# through
   docs/texfmt.md, tiling, VideoOut flip -> presenter.
@@ -65,9 +65,9 @@ RFLAGS has df), all_areas and lowering goldens touching flow.lisp / gstruct.lisp
 yet: add one reading XSPE_TEST_PS4_GAME (skip when absent), committing only counts and hashes.
 
 ## Round 2 (stopped early: the agent's context ran out)
-Commits on 5a55976: 9757b29 (the Orbis HLE in its own areas: src/sys/orbis/hle, src/sys/ps4/hle; the loader, the CPU
+Commits on 5a55976: 9757b29 (the Orbis HLE in its own areas: src/os/orbis/hle, src/sys/ps4/hle; the loader, the CPU
 and the start call hooks only: hle-resolve, hle-call, hle-name, orbis-exit-thunk), 84f3884 (PUSHFQ/POPFQ 64-bit:
-the RSP-by-4 bug). No mode variable (the lead designs the kit-wide toggle; wire sys/orbis/hle and sys/ps4/hle to it).
+the RSP-by-4 bug). No mode variable (the lead designs the kit-wide toggle; wire os/orbis/hle and sys/ps4/hle to it).
 
 Game: same stop, 0x18948FC `66 8C 8F` MOV r/m16, Sreg; RSP now aligned (E07FF2B8).
 
@@ -92,7 +92,7 @@ Game: same stop, 0x18948FC `66 8C 8F` MOV r/m16, Sreg; RSP now aligned (E07FF2B8
    the high bytes in the decoder and x86-reg), CPUID (a Jaguar model table, AMD Family 16h BKDG), x87 if used.
 5. HLE: libkernel (memory, pthreads, TLS, files under /app0, module loading), HLE libc replacing libc.prx (the user:
    libc HLE-replaced, an exception to 'a loaded export wins'; Fios2 and Unity modules stay LLE), a scheduler in
-   src/sys/orbis, VideoOut/GnmDriver/Pad/SystemService/UserService.
+   src/os/orbis, VideoOut/GnmDriver/Pad/SystemService/UserService.
 6. GCN semantics (gcngen), PM4, gcnspv, descriptors, tiling, the flip.
 
 ## Round 3 (ended: context)
@@ -109,7 +109,7 @@ a66ffc3 x86 ymm native (halves gone), 8ae705a Sreg class, 9adaa67 AH..BH, 089465
   SPL..DIL in x86-step; 66+REX.W padding. Unread ymm forms left: VPSHUFB, VPMAXUB/VPMINUB/VPMINSB/VPSUBUSB/VPSADBW
   (elided 'Repeat'), VPSRLW/VPSLLW/VPSRLQ (procedures '..._256b' no page defines), VPUNPCK*BW, VPMULUDQ, VPBLENDVB,
   VBLEND*, VPABS*, VPMULDQ, VPACKUSDW, VPSUBW typo, VRCPPS/VRSQRTPS, VSHUFPD IMM0, VPCMPGTQ.
-- HLE (src/sys/orbis/hle): kernel.lisp, libc.lisp (see orbis/README). libc.prx not loaded in hle mode.
+- HLE (src/os/orbis/hle): kernel.lisp, libc.lisp (see orbis/README). libc.prx not loaded in hle mode.
 - Game: ~1.44M instructions. Fios2 starts, creates 5 threads (recorded, not run); PS4Util.prx and
   Il2CppUserAssemblies.prx load+start via sceKernelLoadStartModule; then `call [rip+0x932B2A]` at 0xC8F718 (slot
   0x15C2248) calls address 0: a function at 0xC8F6F0 loops over two tables calling an import whose slot is 0.
@@ -164,7 +164,7 @@ zeroed + lowering GC roots, 3334cbb accumulator forms (ADD/AND/... AL..RAX, imm)
   HLE thunk at each libc.prx export the HLE defines (56): one heap. stdio, strtod, sscanf, qsort, setjmp, math,
   wide chars, the C++ library and exceptions run as libc.prx's code. libSceLibcInternal imports (Fios2's fflush,
   _Stdout, gmtime...) are still unknown: bind them to libc.prx's libc exports (a library alias hook) next.
-- Threads (src/sys/orbis/hle/thread.lisp): see the file's header. The blocking primitive for others (the GPU
+- Threads (src/os/orbis/hle/thread.lisp): see the file's header. The blocking primitive for others (the GPU
   agent's equeue-block): (thread-block KIND OBJ USEC) -> 1 when the thread blocked (the caller returns at once;
   its call is made again when woken), 0 in a guest-call; (thread-wake KIND OBJ) / (thread-wake-one KIND OBJ);
   (thread-timed-out-p) -> 1 when the wait timed out; kind +wait-equeue+ (7) is reserved for event queues. Recipe

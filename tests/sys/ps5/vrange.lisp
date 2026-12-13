@@ -10,7 +10,7 @@
 ;;;; Addresses are printed as offsets from the first range's start (the allocator's places are the
 ;;;; machine's layout).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

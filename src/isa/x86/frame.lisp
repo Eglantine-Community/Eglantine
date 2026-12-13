@@ -25,7 +25,7 @@
 ;;;; at build time (DEFINE-X86-FRAME-TABLES), and where the frame is comes from the CFI the compiler wrote.
 ;;;;
 ;;;; Observation points: the function's return, and any fault or trap in it. Orbis delivers no signal to a
-;;;; game (src/sys/orbis/hle/services.lisp): a fault stops the run, so no guest code sees the frame at a
+;;;; game (src/os/orbis/hle/services.lisp): a fault stops the run, so no guest code sees the frame at a
 ;;;; fault. A recompiler that delivers one later writes the frame's values back before the handler runs.
 ;;;;
 ;;;; Not a leaf: X86-FRAME-SCAN stops at the first call (+FR-WHY-CALL+) or jump out of the function (a tail

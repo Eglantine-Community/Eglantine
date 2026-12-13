@@ -7,7 +7,7 @@
 ;;;; zone name, military letter, 2-digit year) and asctime texts, and texts that are none of them. Each
 ;;;; line: the call and RAX, then what it wrote.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 (defconstant +t-dt+ (+ +t-mem+ #x40))

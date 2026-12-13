@@ -77,7 +77,7 @@
 ;; of the other kind. The ACB's (agcacb.lisp) the same packets
 (defun agc-push-marker (buf str)
   (declare (type u64 buf str))
-  (let* ((len (if (= str 0) 1 (+ 1 (sys.orbis::c-strlen str)))) (dw (+ 1 (max 1 (floor (+ len 3) 4))))
+  (let* ((len (if (= str 0) 1 (+ 1 (os.orbis::c-strlen str)))) (dw (+ 1 (max 1 (floor (+ len 3) 4))))
          (p (agc-alloc buf dw)))
     (unless (= p 0)
       (agc-w p 0 (agc-pm4 dw #x10 +agc-r-push-marker+))
@@ -544,7 +544,7 @@
   "the GPU's end-of-pipe interrupt as the graphics event 0 of the queues that added it (data: the
    interrupt's context in 31:16, the event in 15:0)"
   (when (logtest (gpu-take-irq) +irq-eop+)
-    (sys.orbis::equeue-trigger 0 +agc-filter-graphics+ (ash (logand (lvp-eop-context *lvp*) #xFFFF) 16)))
+    (os.orbis::equeue-trigger 0 +agc-filter-graphics+ (ash (logand (lvp-eop-context *lvp*) #xFFFF) 16)))
   nil)
 
 ;; (struct {u32 *addr; u32 dwords; u8 flags} *): run it
@@ -595,9 +595,9 @@
 
 ;; (queue, id, udata): the graphics event ID (filter -14), its data the id
 (defhle "libSceAgcDriver" "sceAgcDriverAddEqEvent" :ret :i32 :args ((eq :i64) (id :i32) (udata :addr))
-  (sys.orbis::equeue-add eq id +agc-filter-graphics+ #x21 udata))
+  (os.orbis::equeue-add eq id +agc-filter-graphics+ #x21 udata))
 (defhle "libSceAgcDriver" "sceAgcDriverDeleteEqEvent" :ret :i32 :args ((eq :i64) (id :i32))
-  (sys.orbis::equeue-delete eq id +agc-filter-graphics+))
+  (os.orbis::equeue-delete eq id +agc-filter-graphics+))
 
 ;;; ---- interpolants -------------------------------------------------------------------------------
 

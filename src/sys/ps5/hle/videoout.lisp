@@ -1,7 +1,7 @@
 ;;;; videoout.lisp - libSceVideoOut's functions the PS5 adds: buffer attributes and registration, version 2.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The rest of the library is the Orbis HLE's (src/sys/orbis/hle/videoout.lisp),
+;;;; The rest of the library is the Orbis HLE's (src/os/orbis/hle/videoout.lisp),
 ;;;; whose port, flips and events these buffers go through. The PS5's buffer
 ;;;; attribute has a 64-bit pixel format and DCC fields:
 ;;;;

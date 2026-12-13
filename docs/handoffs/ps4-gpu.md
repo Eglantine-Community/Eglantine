@@ -2,7 +2,7 @@
 
 ## Commits
 - 15c8338 pm4: the command processor as an ISA (src/isa/pm4), Liverpool's tiled layouts (tile.lisp)
-- 67ae4d6 ps4: VideoOut and Gnm HLE, event queues (src/sys/orbis/hle/equeue.lisp), the display: a flipped buffer on screen
+- 67ae4d6 ps4: VideoOut and Gnm HLE, event queues (src/os/orbis/hle/equeue.lisp), the display: a flipped buffer on screen
 - 812e374 pm4: registers -> abstract graphics state at each draw (derive.lisp); draw trace (--log 2); GCN program listings (--log 3)
 
 ## Build / run
@@ -28,7 +28,7 @@
   topology, programs, index; formats: only 8_8_8_8 -> a8b8g8r8).
 - src/sys/ps4/display.lisp (scan-out, flips, labels at +display-labels+ = kdata+0xC0000), gpu.lisp (gpu-submit,
   gpu-take-irq; pm4-event defined again here: GCN listings).
-- HLE (src/sys/ps4/hle): videoout.lisp, gnm.lisp; src/sys/orbis/hle/equeue.lisp (agreed with the lead).
+- HLE (src/sys/ps4/hle): videoout.lisp, gnm.lisp; src/os/orbis/hle/equeue.lisp (agreed with the lead).
   SEAM: equeue-block (a wait with nothing triggered) times out at once (ETIMEDOUT); the scheduler must rewire it to
   block/wake (equeue-trigger is the wake point).
 - Gnm TODO (defhle-todo): SetEmbeddedVs/PsShader (needs our own GCN programs: the console's are firmware), compute
@@ -59,14 +59,14 @@
 4. Registers hand-named from AMD's reference (Mesa sid.h); a generator from Mesa's register JSON is not pinned yet.
 5. VideoOut: one port at 1920x1080 59.94 Hz; flips complete at once (labels 0); a vblank wait advances the guest
    clock by 1/60 s. Flip/GPU events are clear-on-read; a VideoOut event counts its triggers in data bits 15:12.
-6. Event queues live in src/sys/orbis/hle/equeue.lisp (mine, by the lead's agreement).
+6. Event queues live in src/os/orbis/hle/equeue.lisp (mine, by the lead's agreement).
 
 ## Goldens / tests added
 pm4_tile, pm4_packets (tests/golden/*.out), ps4_flip (tests/sys/ps4/flip.out, Vulkan device; skipped without).
 tests/CMakeLists.txt: sys/ps4 added to the test areas. None run by ctest (the lead's merge test).
 
 ## Touched outside my areas
-src/sys/orbis/hle/files.cmake: equeue.lisp added (one line). src/sys/ps4/main.lisp: one summary line (gpu counts).
+src/os/orbis/hle/files.cmake: equeue.lisp added (one line). src/sys/ps4/main.lisp: one summary line (gpu counts).
 
 # Round 2
 

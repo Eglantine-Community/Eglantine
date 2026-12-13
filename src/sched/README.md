@@ -3,7 +3,7 @@
 
 Package `SCHED`. One machinery for the guest threads of the operating
 systems the kit emulates at a high level: LV2 (`src/sys/ps3/lv2`) and
-Horizon's kernel (`src/sys/horizon/kernel`) run their threads on it. It is
+Horizon's kernel (`src/os/horizon/kernel`) run their threads on it. It is
 not an area of `src/files.cmake`: each system that uses it includes
 `files.cmake` before its own files.
 

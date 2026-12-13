@@ -2,11 +2,11 @@
 ;;;; The PS5's game-facing library functions with no known use by the games run so far (user's decision,
 ;;;; 2026-12-10: only the functions a game imports get behaviour; the rest are stubs). Each is a defhle-todo
 ;;;; (logged at its first call, returns 0). Written once by a throwaway script from the NID lists
-;;;; (src/sys/orbis/gen/nids.lisp); from then on edited by hand: give a function behaviour in its library's file,
+;;;; (src/os/orbis/gen/nids.lisp); from then on edited by hand: give a function behaviour in its library's file,
 ;;;; where its registration wins over this one (register-hle), and remove it here.
 ;;;; Loaded last before dispatch.lisp, so a real definition elsewhere is registered first and keeps its name.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defhle-todo "libSceAc3Enc"
   "sceAc3EncCreateEncoder" :ret :i32 :args ((handle :addr) (param :addr) (status :addr))

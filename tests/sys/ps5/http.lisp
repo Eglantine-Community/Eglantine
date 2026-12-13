@@ -6,7 +6,7 @@
 ;;;; [RFC6265] (paths, domains, Secure, Max-Age, Expires), the order of a Cookie header longer paths
 ;;;; first; the rest as http1.lisp, http2.lisp and ssl.lisp say.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

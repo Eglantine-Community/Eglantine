@@ -37,7 +37,7 @@
 #   Registered when XSPE_TEST_VITA_GAME is given.
 # The committed NID table (src/sys/vita/gen/nid.lisp) against a fresh run of its generator on the ScarletNX tree
 # XSPE_SCARLETNX_DIR names: vita_nid_regen (XSPE_REGEN, tools/isagen/sources.cmake); in any build
-# vita_hookdecl: the syntax check of the HLE declarations (tests/sys/orbis/hookdecl.cmake): every file of the
+# vita_hookdecl: the syntax check of the HLE declarations (tests/os/orbis/hookdecl.cmake): every file of the
 # machine read and expanded by ctil with no kit, and the declarations that tools/ipclist collects all in ctil's table;
 # and core's AAPCS32 layout gives each function of the NID table the places tools/isagen/vnidgen.lisp gave (hooklay.lisp)
 if(XSPE_MACHINE STREQUAL "vita")
@@ -48,8 +48,8 @@ if(XSPE_MACHINE STREQUAL "vita")
     add_test(NAME vita_hookdecl
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/vita_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
             -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py -DDIR=${PROJECT_SOURCE_DIR}/src/sys/vita/hle
-            "-DINPUT=${vt_hookdecl_in};${PROJECT_SOURCE_DIR}/tests/sys/orbis/hookdecl.lisp;${CMAKE_CURRENT_LIST_DIR}/hooklay.lisp"
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/tests/sys/orbis/hookdecl.cmake)
+            "-DINPUT=${vt_hookdecl_in};${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.lisp;${CMAKE_CURRENT_LIST_DIR}/hooklay.lisp"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.cmake)
     set_tests_properties(vita_hookdecl PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
     # the pad's solve onto the abstract HID state, its transform proved (hidpad.lisp)
     xspe_eval_test(vita_hidpad ${vt_hookdecl_in} ${XSPE_HID_PROVE} ${CMAKE_CURRENT_LIST_DIR}/hidpad.lisp)

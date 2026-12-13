@@ -1,7 +1,7 @@
 ;;;; params.lisp - the PS5's build-time parameters of the Orbis family's shared area.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; src/sys/orbis is shared by the PS4 and the PS5; what differs is a
+;;;; src/os/orbis is shared by the PS4 and the PS5; what differs is a
 ;;;; constant of the machine's params.lisp (XSPE_ORBIS_PARAMS), never a
 ;;;; run-time test (docs/design.md, "Zero cost"). The names are those of
 ;;;; src/sys/ps4/params.lisp.
@@ -13,7 +13,7 @@
 ;;;; accepts both (SELF_MAGIC_KERNEL = 0xEEF51454 and SELF_MAGIC
 ;;;; = 0x1D3D154F, little-endian) and reads the header and segment records
 ;;;; that follow alike. *SELF-MAGICS* lists them, a build-time list that
-;;;; src/sys/orbis/self.lisp's SELF-MAGIC-P expands into one comparison
+;;;; src/os/orbis/self.lisp's SELF-MAGIC-P expands into one comparison
 ;;;; each. The version byte after the magic: 0, as the PS4's, unverified.
 ;;;;
 ;;;; The address layout is the PS4's in the core's flat 4 GiB
@@ -27,7 +27,7 @@
 ;;;; Il2CppUserAssemblies.prx near 124 MB), so the second range starts at
 ;;;; #x68000000.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *self-magics* '(#x5414F5EE #x4F153D1D)

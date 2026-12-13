@@ -6,7 +6,7 @@ printed as ASL or as a Lisp form, and made from that form, with their lengths an
 set that a PC's firmware takes from QEMU over fw_cfg and the script that links it ([QEMU-LOADER]).
 
 It is not an area of every build: `src/files.cmake` keeps its files in `XSPE_ACPI`, as `XSPE_OPUS` is kept. A
-machine with ACPI includes `files.cmake` here after `XSPE_LIB`'s files (as `src/sys/horizon/files.cmake` includes
+machine with ACPI includes `files.cmake` here after `XSPE_LIB`'s files (as `src/os/horizon/files.cmake` includes
 the Opus decoder's). The tools of [tools/acpi](../../../tools/acpi) are made from the same files.
 
 Why here: every PC-shaped machine (q35 now; any later x86 or Arm server board) makes the same tables, and the

@@ -11,7 +11,7 @@
 ;;;; SQ_THREAD_TRACE_USERDATA_3, then a RELEASE_MEM that writes the buffer's
 ;;;; label and interrupts (KytyPS5's src/libs/agc.cpp, set_flip, and
 ;;;; src/graphics/guest_gpu/pm4.h [KYTYPS5]). The tag marks a flip pending;
-;;;; the end of pipe after it queues it on the display (src/sys/orbis/display.lisp).
+;;;; the end of pipe after it queues it on the display (src/os/orbis/display.lisp).
 ;;;; Interrupts wait in *lvp* until the machine's libraries take them
 ;;;; (gpu-take-irq). A draw goes to the presenter (src/isel/rdnavk.lisp:
 ;;;; the programs translated, the colour target an image), and so does a

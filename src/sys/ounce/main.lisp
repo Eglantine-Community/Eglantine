@@ -6,16 +6,16 @@
 ;;;; line's shared options, the run loop and save states are the run
 ;;;; interface's (src/run/machine.lisp). IMAGE is an NRO (a name that ends
 ;;;; in .nro), an NSP or an XCI (a game's dump, read in place with the
-;;;; user's keys, src/sys/horizon/loader/dump.lisp), or an ExeFS folder
+;;;; user's keys, src/os/horizon/loader/dump.lisp), or an ExeFS folder
 ;;;; (main.npdm, rtld, main, subsdk*, sdk):
-;;;; Horizon's loader (src/sys/horizon/loader) places and relocates it in the
+;;;; Horizon's loader (src/os/horizon/loader) places and relocates it in the
 ;;;; wide space, and refuses an NPDM of the Switch by name (params.lisp). The
 ;;;; main thread starts at the first module's base, its stack pointer at
 ;;;; +CODE-BASE+ (the stack grows down below the code).
 ;;;;
 ;;;;   * In a build with the kernel (the services switch: the mle and hle
 ;;;;     modes, hle the default), the step that boots the kernel
-;;;;     (horizon-boot, src/sys/horizon/kernel/boot.lisp) resets the kernel,
+;;;;     (horizon-boot, src/os/horizon/kernel/boot.lisp) resets the kernel,
 ;;;;     IPC and the services, launches the file system (the temporary
 ;;;;     storage emptied, the RomFS: a dump's, else the game folder's: the
 ;;;;     parent of the ExeFS folder; an NRO has none) and makes the main
@@ -29,7 +29,7 @@
 ;;;; build with the kernel refuses to load one.
 
 (defpackage :sys.ounce.main
-  (:use :cl :core :lib :isa.a64 :sys.horizon :sys.ounce :run))
+  (:use :cl :core :lib :isa.a64 :os.horizon :sys.ounce :run))
 
 (in-package :sys.ounce.main)
 
@@ -49,20 +49,20 @@
   (:word "--tv-resolution" *opt-tv-resolution* "R" "the picture am tells the game the TV in the dock shows: 1080 (1920x1080) or 2160 (3840x2160) (default 1080)" ("1080" "2160") :setting "TV_RESOLUTION")
   (:word "--ldn-addr" *opt-ldn-addr* "WHERE" "the address of local play (ldn) on --net lan and host: iface, the host's interface's (127.0.0.N when it has none); loop, 127.0.0.N, the first N that no other console on this host has, for several consoles on one host (default iface)" ("iface" "loop") :setting "LDN_ADDR"))
 
-;; the TV's picture to am and ldn's address to ldn (src/sys/horizon/service/am.lisp, ldn.lisp), in a build with
+;; the TV's picture to am and ldn's address to ldn (src/os/horizon/service/am.lisp, ldn.lisp), in a build with
 ;; the services: their variables are found when this expands, not named where a build without them reads them
 (defmacro ounce-apply-tv ()
   (when (build-has :services)
-    `(progn (setq ,(find-symbol "*AM-TV-2160*" "SYS.HORIZON.SERVICE") (if (= *opt-tv-resolution* 1) 1 0))
-            (setq ,(find-symbol "*LDN-ADDR-LOOP*" "SYS.HORIZON.SERVICE") (if (= *opt-ldn-addr* 1) 1 0)))))
+    `(progn (setq ,(find-symbol "*AM-TV-2160*" "OS.HORIZON.SERVICE") (if (= *opt-tv-resolution* 1) 1 0))
+            (setq ,(find-symbol "*LDN-ADDR-LOOP*" "OS.HORIZON.SERVICE") (if (= *opt-ldn-addr* 1) 1 0)))))
 
 ;; the save state: with the kernel, the thread machinery's too (sched's define-machine-state); sched is loaded
 ;; with the kernel only, so its macro is found when this expands, not named where a build without it reads it
 (defmacro ounce-define-state ()
-  ;; a dump's keys (src/sys/horizon/loader/nca.lisp, keys.lisp) are left out: a state is a file
+  ;; a dump's keys (src/os/horizon/loader/nca.lisp, keys.lisp) are left out: a state is a file
   (if (build-has :services)
-      `(,(find-symbol "DEFINE-MACHINE-STATE" "SCHED") :packages (:sys.horizon :sys.ounce) :except (*nca-key* *tik-key*))
-      `(define-state :packages (:sys.horizon :sys.ounce) :except (*nca-key* *tik-key*))))
+      `(,(find-symbol "DEFINE-MACHINE-STATE" "SCHED") :packages (:os.horizon :sys.ounce) :except (*nca-key* *tik-key*))
+      `(define-state :packages (:os.horizon :sys.ounce) :except (*nca-key* *tik-key*))))
 
 (ounce-define-state)
 
@@ -82,10 +82,10 @@
 
 (defun machine-size () (+ 1280 (* 65536 720)))
 
-;; the frames shown: with the kernel, vi's count (src/sys/horizon/service/vi.lisp, *VI-SHOWN*), as the Switch's
+;; the frames shown: with the kernel, vi's count (src/os/horizon/service/vi.lisp, *VI-SHOWN*), as the Switch's
 ;; (src/sys/nx/main.lisp, NX-FRAMES); with no kernel, none. vi's variable is found when this expands
 (defmacro ounce-frames ()
-  (if (build-has :services) (find-symbol "*VI-SHOWN*" "SYS.HORIZON.SERVICE") 0))
+  (if (build-has :services) (find-symbol "*VI-SHOWN*" "OS.HORIZON.SERVICE") 0))
 (define-machine-counters :frames (ounce-frames) :insns *ounce-insns*
                          :clock (build-case (:services (horizon-clock)) (t 0)) :loaded ((apply-options) (rec-reset-if-any)))
 

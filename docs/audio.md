@@ -984,9 +984,9 @@ Not yet, and what each needs:
 | DS (`sys/nds/spu.lisp`) | f32 blocks | 16 voices (PCM8, PCM16, IMA-ADPCM: a core format to add, PSG) with their capture units: read back, so the reference |
 | 3DS (`sys/ctr/audio`) | f32 blocks | the DSP's voices (its firmware's mixer) as voices, its effects as the state's |
 | PS3 (`sys/ps3/lv2/audio.lisp`) | ports as f32 blocks, mixed by the platform | each port an f32 stream: open-loop, so the OS mixer can take it whole |
-| PS4, PS5 (`sys/orbis`) | sceAudioOut ports | as the PS3's |
+| PS4, PS5 (`os/orbis`) | sceAudioOut ports | as the PS3's |
 | Vita (`sys/vita/hle/audio.lisp`) | f32 blocks | sceAudioOut ports as streams |
-| Switch (`sys/horizon`) | `audio-put` | audren's voices (ADPCM, PCM, its biquads, its reverb and I3DL2 reverb) as the state's voices and effects; open-loop, so lowerable whole |
+| Switch (`os/horizon`) | `audio-put` | audren's voices (ADPCM, PCM, its biquads, its reverb and I3DL2 reverb) as the state's voices and effects; open-loop, so lowerable whole |
 | Xbox (`sys/xbox`) | the APU not described | the APU's voice processor as voices, its global processor's I3DL2 reverb: needs the I3DL2 network |
 | GameCube (`sys/gc`) | the AI's counter, no sound | the DSP's AX voices, the AI's streaming input |
 

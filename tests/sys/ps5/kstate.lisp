@@ -7,7 +7,7 @@
 ;;;; module loaded; then the CPU's CPUID answer for the leaves
 ;;;; Unity's start-up reads (src/sys/ps5/cpu.lisp) and XCR0. Each line: the call and RAX.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

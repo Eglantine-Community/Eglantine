@@ -5,7 +5,7 @@
 ;;;; reports a pad does not give, a port's data inside the system, the checks of the update calls,
 ;;;; the VR controllers (none open). Each line: what was done, then what came.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

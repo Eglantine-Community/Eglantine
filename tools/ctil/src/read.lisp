@@ -10,7 +10,7 @@
 
 ;;; ---- capacities and codes -----------------------------------------------------------------------
 
-;; The largest file of the tree, src/sys/orbis/gen/nids.lisp, is 2.2 MB of text and 37106 lists.
+;; The largest file of the tree, src/os/orbis/gen/nids.lisp, is 2.2 MB of text and 37106 lists.
 (defconstant +rd-text+ 4194304 "bytes of one text")
 (defconstant +rd-tops+ 65536 "top-level forms of one text")
 (defconstant +rd-labels+ 64 "#n= labels in one top-level form")

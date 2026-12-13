@@ -89,15 +89,15 @@ project").
 
 | Tool | Reads | Writes | Document |
 |---|---|---|---|
-| `tools/isagen/svcgen.lisp` | ScarletNX's `hos.svc` | the Switch's SVCs, `src/sys/horizon/gen/svc.lisp` | [src/sys/horizon/kernel/README.md](../src/sys/horizon/kernel/README.md) |
-| `tools/ipclist` | the Lisp files of src/sys/horizon (no Lisp run) | Horizon's IPC interfaces and commands as JSON, or their raw sizes (`--sizes`, the test `horizon_ipclist`) | [src/sys/horizon/ipc/README.md](../src/sys/horizon/ipc/README.md) |
+| `tools/isagen/svcgen.lisp` | ScarletNX's `hos.svc` | the Switch's SVCs, `src/os/horizon/gen/svc.lisp` | [src/os/horizon/kernel/README.md](../src/os/horizon/kernel/README.md) |
+| `tools/ipclist` | the Lisp files of src/os/horizon (no Lisp run) | Horizon's IPC interfaces and commands as JSON, or their raw sizes (`--sizes`, the test `horizon_ipclist`) | [src/os/horizon/ipc/README.md](../src/os/horizon/ipc/README.md) |
 | `tools/isagen/vnidgen.lisp` | the `.hook` specifications of ScarletNX's Vita driver | the Vita's functions by NID, `src/sys/vita/gen/nid.lisp` | [src/sys/vita/README.md](../src/sys/vita/README.md) |
 | `tools/isagen/psp.lisp` | pspsdk's `pspkerror.h`, for its facts | the PSP's kernel error codes, `src/sys/psp/gen/sce.lisp` | [refs.md](refs.md) |
 | `tools/isagen/xkgen.lisp` | nxdk's `xboxkrnl.exe.def` | the Xbox kernel's exports by ordinal, `src/sys/xbox/kernel/gen/exports.lisp` | [src/sys/xbox/README.md](../src/sys/xbox/README.md) |
 | `tools/isagen/agcdefs.lisp` | KytyPS5's `agcRegisterDefaults.inc` (its values, as data) and Mesa's `gfx103.json` (the registers' names by address) | libSceAgc's register-default tables, `src/sys/ps5/hle/agcregs.lisp` | [refs.md](refs.md) ([KYTYPS5], [MESAREGS]); its usage in `tools/isagen/agcdefs.lisp` |
-| `tools/isagen/onidgen.lisp` | AnyPS5's `core/libs/prx` headers and KytyPS5's `LIB_NAME`/`LIB_FUNC` tables (names, NIDs, library names only) | the Orbis libraries' functions by NID, `src/sys/orbis/gen/nids.lisp` (no build loads it: the universe the HLE is counted against) | [refs.md](refs.md) ([ANYPS5], [KYTYPS5]); `cmake/orbis.cmake` |
+| `tools/isagen/onidgen.lisp` | AnyPS5's `core/libs/prx` headers and KytyPS5's `LIB_NAME`/`LIB_FUNC` tables (names, NIDs, library names only) | the Orbis libraries' functions by NID, `src/os/orbis/gen/nids.lisp` (no build loads it: the universe the HLE is counted against) | [refs.md](refs.md) ([ANYPS5], [KYTYPS5]); `cmake/orbis.cmake` |
 | `tools/isagen/p3fngen.lisp` | RPCS3's module registrations and LV2 system call table (names and numbers only) | the PS3's PRX functions by module and LV2's named system calls, `src/sys/ps3/gen/funcs.lisp` (no build loads it: the universe the HLE is counted against) | [refs.md](refs.md) ([RPCS3]); `cmake/ps3.cmake` |
-| `tools/winspec` | Wine's `.spec` files | Windows DLL export stubs, one Lisp file a DLL under `src/sys/win32/dll` | `cmake/win32.cmake`; `tools/winspec/winspec.py` |
+| `tools/winspec` | Wine's `.spec` files | Windows DLL export stubs, one Lisp file a DLL under `src/os/win32/dll` | `cmake/win32.cmake`; `tools/winspec/winspec.py` |
 | `tools/xgdkgen` | Blackwall's console DLL export headers (one-time import, not pinned) | `src/sys/xsx/gen/exports.lisp` | [refs.md](refs.md); `tools/xgdkgen/xgdkgen.py` |
 | `tools/hidgen` | the input paths' C, built for FreeBSD/i386 (`i486ops/`) | the measured `:ops` of each path (`i486ops/ops.lisp`) | [hid.md](hid.md) |
 | `tools/isagen/keypad.lisp`, `tools/isagen/set1.lisp` | `src/lib/hidkeys.lisp` and `src/lib/hidpc.lisp` (through `ctil --eval`) | committed C lookup tables for the HID back ends (`hidkeypad.h`, `hidset1.h`) | [hid.md](hid.md) |

@@ -2,9 +2,9 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The scan-out buffers, the flip queue, vblanks and labels are the Orbis
-;;;; display's (src/sys/orbis/display.lisp); this file is the PS4's
+;;;; display's (src/os/orbis/display.lisp); this file is the PS4's
 ;;;; DISPLAY-SHOW, which that file calls at a flip. What VideoOut's HLE
-;;;; (src/sys/orbis/hle/videoout.lisp) asks for, an lle build's kernel driver
+;;;; (src/os/orbis/hle/videoout.lisp) asks for, an lle build's kernel driver
 ;;;; would: this file does not depend on the HLE.
 ;;;;
 ;;;; A buffer's tiling is 0, the GPU's Display2DThin (tile mode 10), or 1,

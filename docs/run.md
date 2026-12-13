@@ -671,7 +671,7 @@ A setting is declared where its option would be: `(:setting "--option"
 ## The Switch's shared fonts
 
 No system data is needed. pl:u gives the six shared fonts in a shared memory
-of the console's size, 0x1100000 bytes (src/sys/horizon/service/pl.lisp). The
+of the console's size, 0x1100000 bytes (src/os/horizon/service/pl.lisp). The
 fonts are the stand-ins that ScarletNX compiles in: Noto Sans JP, SC, TC and
 KR subsets, and yuzu's button glyphs (docs/refs.md [NXFONTS]), each pinned in
 cpmfile.json (`noto-sans-*-subset`, `yuzu-oss-extension`). The build compiles them
@@ -846,7 +846,7 @@ On `lan` and `host`, each socket of the console is a host socket (`src/lib/netho
   query out of the LAN. The console's own servers, and others that refuse an emulated console (ScarletNX's list),
   are EAI_AGAIN on each mode, said once. IPv4 alone, and a service is a port number: a service name is
   EAI_SERVICE, said once.
-- Local play (the Switch's ldn, `src/sys/horizon/service/ldnlan.lisp`) speaks ldn_mitm's protocol, as ScarletNX
+- Local play (the Switch's ldn, `src/os/horizon/service/ldnlan.lisp`) speaks ldn_mitm's protocol, as ScarletNX
   does, on port 11452: a console on `lan` or `host` finds the networks of the others on the LAN and joins them.
   Its address is the host's interface's, or 127.0.0.N with the first N that no other console on this host has
   (the Switch's `--ldn-addr loop`, for several consoles on one host). A bind of the game's socket to 0.0.0.0 then
@@ -1225,7 +1225,7 @@ than duplicating them in `src/sys/<machine>/loop.lisp`: use
 (with `lib:define-event-slots` for cycle-scheduled device events when needed),
 and declare HLE/BIOS/OS call interceptions with `define-hook`
 (`src/core/hook.lisp`, as in `src/sys/ps1`, `src/sys/xbox`, and
-`src/sys/horizon`) instead of ad-hoc PC or SWI dispatch tables.
+`src/os/horizon`) instead of ad-hoc PC or SWI dispatch tables.
 `tools/ci/check-sys.py` rejects new hand-rolled `*frame-done*` loops under
 `src/sys/`.
 

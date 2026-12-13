@@ -4,7 +4,7 @@
 ;; sends to itself; the refusals (EBADF, ENOTSOCK, EAFNOSUPPORT, a port nobody listens on). One thread: a call
 ;; that would block is made non-blocking by MSG_DONTWAIT, so it answers EAGAIN (35) instead of waiting. Each
 ;; line: the call, RAX, and errno when it is -1.
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

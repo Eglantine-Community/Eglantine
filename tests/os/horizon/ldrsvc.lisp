@@ -1,0 +1,186 @@
+;; ldr:ro and ro:1 (src/os/horizon/service/ldr.lisp) through sm, as nn::ro calls them: each command with good
+;; input and with its refusals. The images are ours: an NRR and NROs that this file writes. Each "ok" line checks
+;; a value worked out by hand, not taken from xspe's output:
+;;  - the results: module 22 of Switchbrew "Error codes" and ScarletNX's result_codes.inc (InvalidAddress 1025 =
+;;    80216, InvalidSize 1026 = 80416, NotLoaded 1028 = 80816, NotRegistered 1029 = 80A16, InvalidSession 1030 =
+;;    80C16, InvalidProcess 1031 = 80E16, NroAlreadyLoaded 3 = 616, InvalidNroImage 4 = 816, InvalidNrrImage 6 =
+;;    C16, NotAuthorized 9 = 1216, InvalidNrrKind 10 = 1416), in the order of Atmosphère's ro;
+;;  - the hashes: the SHA-256 of each NRO image, from Python's hashlib on the same bytes;
+;;  - the addresses: the lowest free ones from 0x08000000 with a guard page on either side (the map is empty but
+;;    the sources); the states: AliasCode 8 and AliasCodeData 9, Normal 5, of k_memory_block.h.
+(in-package :os.horizon.ipc)
+
+(defconstant +nrr+ #x0A000000)    ; the program's NRR (two pages)
+(defconstant +nro+ #x0A100000)    ; an NRO's image, 0x3000 bytes, and its BSS of 0x1000 at +bss+
+(defconstant +bss+ #x0A200000)
+(defconstant +nro2+ #x0A300000)   ; a second image, and its BSS
+(defconstant +bss2+ #x0A400000)
+(defconstant +title+ #x0100000000123000)
+(defparameter *hash-good* "53d4c495586c01e7efcdaf3612889de9a0da6a29120f915e11468162b05f3ca2")
+(defparameter *hash-mod2* "c25adf51e2eccb38292d2ba6a1505be07bc8f4f74b8db60e5a52725dc49c416f")
+
+(defun put-hash (a hex)
+  (flet ((nib (c) (position c "0123456789abcdef")))
+    (dotimes (i 32) (ww8 (+ a i) (+ (* 16 (nib (char hex (* 2 i)))) (nib (char hex (+ 1 (* 2 i)))))))))
+
+(defun put-nrr (&key (magic #x3052524E) (size #x2000) (title +title+) (kind 0) (mask #xFFFFFFFFFFFFF000)
+                     (pattern #x0100000000123000) (off #x350) (count 2))
+  (dotimes (i #x2000) (ww8 (+ +nrr+ i) 0))
+  (ww32 +nrr+ magic)
+  (ww64 (+ +nrr+ #x10) mask) (ww64 (+ +nrr+ #x18) pattern)
+  (ww64 (+ +nrr+ #x330) title) (ww32 (+ +nrr+ #x338) size) (ww8 (+ +nrr+ #x33C) kind)
+  (ww32 (+ +nrr+ #x340) off) (ww32 (+ +nrr+ #x344) count)
+  (put-hash (+ +nrr+ #x350) *hash-good*)
+  (put-hash (+ +nrr+ #x370) *hash-mod2*))
+
+(defun put-nro (a &key (mod #x11) (tweak nil) (bss #x1000) (text #x1000))
+  "an NRO image of 0x3000 bytes at A: text, read-only data and data of a page each"
+  (dotimes (i #x3000) (ww8 (+ a i) 0))
+  (ww32 a #xD503201F)
+  (ww32 (+ a #x10) #x304F524E)
+  (loop for v in (list #x3000 0 0 text #x1000 #x1000 #x2000 #x1000 bss 0) for i from 0
+        do (ww32 (+ a #x18 (* 4 i)) v))
+  (dotimes (i 32) (ww8 (+ a #x40 i) (logand (+ mod i) #xFF)))
+  (loop for c across "ro data" for i from 0 do (ww8 (+ a #x1000 i) (char-code c)))
+  (ww64 (+ a #x2000) #x1122334455667788)
+  (when tweak (ww8 (+ a #x2008) 1)))
+
+(defun blk (a)
+  "the state's type, the permission and the attribute of the block at A"
+  (let ((i (os.horizon.kernel::vm-index a)))
+    (list (logand (aref os.horizon.kernel::*vm-state* i) #xFF) (aref os.horizon.kernel::*vm-perm* i)
+          (aref os.horizon.kernel::*vm-attr* i))))
+
+(defun w64 (v) (list (lo v) (hi v)))
+(defun load-nro (h nro size bss bss-size what)
+  (request 4 0 (append '(0 0) (w64 nro) (w64 size) (w64 bss) (w64 bss-size)) :pid t)
+  (ask h what 2))
+(defun unload-nro (h a what) (request 4 1 (append '(0 0) (w64 a)) :pid t) (ask h what 0))
+(defun load-nrr (h a size what &key (cmd 2) copy)
+  (request 4 cmd (append '(0 0) (w64 a) (w64 size)) :pid t :copy copy)
+  (ask h what 0))
+(defun unload-nrr (h a what) (request 4 3 (append '(0 0) (w64 a)) :pid t) (ask h what 0))
+
+(boot)
+(setq os.horizon::*npdm-title* +title+)
+(dolist (a (list +nrr+ +nro+ +bss+ +nro2+ +bss2+))
+  (os.horizon.kernel:vm-alloc-map a #x100000))
+(put-nrr)
+(put-nro +nro+)
+
+(format t "~%---- RegisterProcessHandle (4)~%")
+(defparameter *ro* (open-service "ldr:ro"))
+(defparameter *ro1* (open-service "ro:1"))
+(check "LoadNrr before Initialize: InvalidProcess" (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") #x80E16)
+(request 4 4 '(0 0) :pid t :copy (list #x1234))
+(check "a handle of no process: InvalidProcess" (ask *ro* "RegisterProcessHandle" 0) #x80E16)
+(request 4 4 '(0 0) :copy (list #xFFFF8001))
+(check "no process id: sf refuses it, InvalidCmifRequest (11-420)" (ask *ro* "RegisterProcessHandle" 0) #x3480B)
+(request 4 4 '(0 0) :pid t :copy (list #xFFFF8001))
+(check "the process's pseudo-handle" (ask *ro* "RegisterProcessHandle" 0) 0)
+(request 4 4 '(0 0) :pid t :copy (list #xFFFF8001))
+(check "again: InvalidSession" (ask *ro* "RegisterProcessHandle" 0) #x80C16)
+(request 4 4 '(0 0) :pid t :copy (list #xFFFF8001))
+(check "ro:1, the process registered: InvalidSession" (ask *ro1* "RegisterProcessHandle" 0) #x80C16)
+(check "ro:1's LoadNrr: InvalidProcess" (load-nrr *ro1* +nrr+ #x2000 "ro:1 RegisterModuleInfo") #x80E16)
+
+(format t "~%---- RegisterModuleInfo (2)~%")
+(check "an address off a page: InvalidAddress" (load-nrr *ro* (+ +nrr+ #x10) #x2000 "RegisterModuleInfo") #x80216)
+(check "a size of 0: InvalidSize" (load-nrr *ro* +nrr+ 0 "RegisterModuleInfo") #x80416)
+(check "a size off a page: InvalidSize" (load-nrr *ro* +nrr+ #x1800 "RegisterModuleInfo") #x80416)
+(put-nrr :magic #x3052524F)
+(check "no NRR0: InvalidNrrImage" (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") #xC16)
+(check "the refused NRR unmapped: the source Normal RW again" (list (blk +nrr+) (blk #x08001000)) '((5 3 0) (0 0 0)))
+(put-nrr :size #x1000)
+(check "another size: InvalidSize" (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") #x80416)
+(put-nrr :pattern #x0100000000999000)
+(check "a program id the certification does not allow: NotAuthorized"
+       (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") #x1216)
+(put-nrr :title #x0100000000123800 :pattern #x0100000000123000)
+(check "another program than the process's: InvalidNrrImage" (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") #xC16)
+(put-nrr :kind 1)
+(check "a JitPlugin NRR: InvalidNrrKind" (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") #x1416)
+(put-nrr :count #x100)
+(check "a hash list past the NRR: InvalidNrrImage" (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") #xC16)
+(put-nrr)
+(check "a good NRR" (load-nrr *ro* +nrr+ #x2000 "RegisterModuleInfo") 0)
+(check "its view at the lowest free address, AliasCode; the source Locked with no permission"
+       (list (blk #x08001000) (blk +nrr+)) '((8 0 0) (5 0 1)))
+
+(format t "~%---- MapManualLoadModuleMemory (0)~%")
+(check "an address off a page: InvalidAddress" (load-nro *ro* (+ +nro+ 4) #x3000 +bss+ #x1000 "LoadNro") #x80216)
+(check "a size off a page: InvalidSize" (load-nro *ro* +nro+ #x2800 +bss+ #x1000 "LoadNro") #x80416)
+(check "a size of 0: InvalidSize" (load-nro *ro* +nro+ 0 +bss+ #x1000 "LoadNro") #x80416)
+(check "a BSS off a page: InvalidAddress" (load-nro *ro* +nro+ #x3000 (+ +bss+ 8) #x1000 "LoadNro") #x80216)
+(check "a BSS size off a page: InvalidSize" (load-nro *ro* +nro+ #x3000 +bss+ #x800 "LoadNro") #x80416)
+(put-nro +nro+ :text #x800)
+(check "a segment off a page: InvalidNroImage" (load-nro *ro* +nro+ #x3000 +bss+ #x1000 "LoadNro") #x816)
+(put-nro +nro+)
+(check "a BSS size other than the image's: InvalidNroImage" (load-nro *ro* +nro+ #x3000 +bss+ #x2000 "LoadNro") #x816)
+(put-nro +nro+ :tweak t)
+(check "a byte changed, a hash no NRR holds: NotAuthorized" (load-nro *ro* +nro+ #x3000 +bss+ #x1000 "LoadNro")
+       #x1216)
+(check "the refused NRO unmapped: the sources Normal RW again" (list (blk +nro+) (blk +bss+) (blk #x08004000))
+       '((5 3 0) (5 3 0) (0 0 0)))
+(put-nro +nro+)
+(check "a good NRO" (load-nro *ro* +nro+ #x3000 +bss+ #x1000 "LoadNro") 0)
+(check "at the lowest free address, past the NRR's view and a guard page" (reply64 0) #x08004000)
+(check "text AliasCode RX, read-only data AliasCode R, data and BSS AliasCodeData RW"
+       (list (blk #x08004000) (blk #x08005000) (blk #x08006000) (blk #x08007000)) '((8 5 0) (8 1 0) (9 3 0) (9 3 0)))
+(check "its image and BSS copied" (list (wr32 #x08004010) (wr64 #x08006000)) '(#x304F524E #x1122334455667788))
+(check "the sources Locked with no permission" (list (blk +nro+) (blk +bss+)) '((5 0 1) (5 0 1)))
+(format t "a trace names an address in it:")
+(say-module-at #x08004010)
+(format t "~%")
+(put-nro +nro2+)
+(check "the same image again: NroAlreadyLoaded" (load-nro *ro* +nro2+ #x3000 +bss2+ #x1000 "LoadNro") #x616)
+(check "the second source RW again" (blk +nro2+) '(5 3 0))
+(put-nro +nro2+ :mod #x51)
+(check "another NRO the NRR holds" (load-nro *ro* +nro2+ #x3000 +bss2+ #x1000 "LoadNro") 0)
+(check "after the first, past a guard page" (reply64 0) #x08009000)
+
+(format t "~%---- UnmapManualLoadModuleMemory (1)~%")
+(check "an address off a page: InvalidAddress" (unload-nro *ro* #x08004010 "UnloadNro") #x80216)
+(check "no NRO there: NotLoaded" (unload-nro *ro* #x08005000 "UnloadNro") #x80816)
+(ww64 #x08006008 #xABCD)
+(check "the first NRO" (unload-nro *ro* #x08004000 "UnloadNro") 0)
+(check "its views free, its sources RW with what the views held"
+       (list (blk #x08004000) (blk +nro+) (blk +bss+) (wr64 (+ +nro+ #x2008))) '((0 0 0) (5 3 0) (5 3 0) #xABCD))
+(check "again: NotLoaded" (unload-nro *ro* #x08004000 "UnloadNro") #x80816)
+(put-nro +nro+)
+(check "loaded again, at the same address" (list (load-nro *ro* +nro+ #x3000 +bss+ #x1000 "LoadNro") (reply64 0))
+       '(0 #x08004000))
+
+(format t "~%---- UnregisterModuleInfo (3)~%")
+(check "an address off a page: InvalidAddress" (unload-nrr *ro* (+ +nrr+ 8) "UnloadNrr") #x80216)
+(check "no NRR from there: NotRegistered" (unload-nrr *ro* +nro+ "UnloadNrr") #x80A16)
+(check "the NRR" (unload-nrr *ro* +nrr+ "UnloadNrr") 0)
+(check "its view free, its source RW" (list (blk #x08001000) (blk +nrr+)) '((0 0 0) (5 3 0)))
+(check "again: NotRegistered" (unload-nrr *ro* +nrr+ "UnloadNrr") #x80A16)
+(check "the NRO's unload, its NRR gone" (unload-nro *ro* #x08004000 "UnloadNro") 0)
+(put-nro +nro+)
+(check "an NRO with no NRR: NotAuthorized" (load-nro *ro* +nro+ #x3000 +bss+ #x1000 "LoadNro") #x1216)
+
+(format t "~%---- RegisterProcessModuleInfo (10)~%")
+(check "a handle of no process: InvalidProcess"
+       (load-nrr *ro* +nrr+ #x2000 "RegisterProcessModuleInfo" :cmd 10 :copy (list #x1234)) #x80E16)
+(put-nrr :kind 1)
+(check "ldr:ro's kind is User: InvalidNrrKind"
+       (load-nrr *ro* +nrr+ #x2000 "RegisterProcessModuleInfo" :cmd 10 :copy (list #xFFFF8001)) #x1416)
+(put-nrr)
+(check "a User NRR" (load-nrr *ro* +nrr+ #x2000 "RegisterProcessModuleInfo" :cmd 10 :copy (list #xFFFF8001)) 0)
+
+(format t "~%---- the session's close~%")
+(put-nro +nro+)
+(check "an NRO" (load-nro *ro* +nro+ #x3000 +bss+ #x1000 "LoadNro") 0)
+(let ((cpu (aref os.horizon.kernel:*k-cpu* 0)))
+  (setf (aref (a64-x cpu) 0) *ro*)
+  (os.horizon.kernel::svc-close-handle cpu))
+(check "its NROs and NRRs gone: every source RW, the views free"
+       (list (blk +nrr+) (blk +nro+) (blk +bss+) (blk +nro2+) (blk +bss2+) (blk #x08001000) (blk #x08004000)
+             (blk #x08009000))
+       '((5 3 0) (5 3 0) (5 3 0) (5 3 0) (5 3 0) (0 0 0) (0 0 0) (0 0 0)))
+(defparameter *ro-again* (open-service "ldr:ro"))
+(request 4 4 '(0 0) :pid t :copy (list #xFFFF8001))
+(check "a new session registers the process" (ask *ro-again* "RegisterProcessHandle" 0) 0)
+(format t "requests with no body here: ~D, to undeclared commands: ~D~%" *ipc-todo* *ipc-unknown*)

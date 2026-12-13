@@ -8,7 +8,7 @@
 ;;;; argument at *argOnRunOut; info, names, the size check. Each line: the call and RAX (or where the
 ;;;; CPU goes), then what it wrote.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 (defconstant +t-fa+ (+ +t-mem+ #x100))

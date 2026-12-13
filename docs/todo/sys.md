@@ -26,7 +26,7 @@ eboot and sce_module, 311 of the plugins); the run after it has not been made ye
    game-facing libraries (a list of 170: kernel, Agc, VideoOut, audio, pad, user and system services, save data,
    network, HTTP, PSN, dialogs, fonts, camera, VR, ...) gets an HLE: real behaviour for each function KytyPS5 or
    AnyPS5 implements (about 7,800), `defhle-todo` (logged, returns 0) for those with no known behaviour (AnyPS5
-   only says NotImplemented, or the name is unknown: about 2,700). The NIDs are src/sys/orbis/gen/nids.lisp.
+   only says NotImplemented, or the name is unknown: about 2,700). The NIDs are src/os/orbis/gen/nids.lisp.
    Tools (outside the repository, on fbsd-srv): ~/.cache/ps5-stubs/BATCH.md (the brief), gamelibs.txt (the
    list), gfclass.txt (each missing function's class), remain.py BUILD LIB... (what is left of a library in a
    build's kit.c), batches.txt (the order). Done 2026-12-10: every function of every library on the list has an HLE (real or
@@ -386,7 +386,7 @@ eboot and sce_module, 311 of the plugins); the run after it has not been made ye
 4. **GDS** (ds_* with the GDS bit) is not modelled; one dispatch writes it. Proposal: a small buffer per queue,
    as Mesa does.
 5. **Failing tests not caused by this work:** ps4_draw ("fmt 110592", its pixels match), x86_enc and
-   x86_semall fail on main too ([#961](https://github.com/scarletnx/xspe/issues/961)). sys.orbis has no kernel tests.
+   x86_semall fail on main too ([#961](https://github.com/scarletnx/xspe/issues/961)). os.orbis has no kernel tests.
 
 ## Horizon IPC: hand declarations against the dumps
 
@@ -541,7 +541,7 @@ Remaining iconic board families:
 - [#50](https://github.com/scarletnx/xspe/issues/50) — lv2: cellJpgDec (through FFmpeg's mjpeg), and gethostbyname/inet_pton for sys_net (`src/lib`)
 - [#60](https://github.com/scarletnx/xspe/issues/60) — lv2: sys_net's socket calls are unknown NIDs that answer 0
 - [#105](https://github.com/scarletnx/xspe/issues/105) — ps2: the debug console drops the character that follows a full 255-character line (`src/sys/ps2/io.lisp`)
-- [#156](https://github.com/scarletnx/xspe/issues/156) — sys/horizon: the long file names of a game in a save, mapped for an 8.3 host (`src/sys/horizon/fs/files.lisp`)
+- [#156](https://github.com/scarletnx/xspe/issues/156) — os/horizon: the long file names of a game in a save, mapped for an 8.3 host (`src/os/horizon/fs/files.lisp`)
 - [#196](https://github.com/scarletnx/xspe/issues/196) — ps3: a disc game's boot to its first menu (game-e956814f)
 - [#201](https://github.com/scarletnx/xspe/issues/201) — ps3: a game's audio breaks in the kit's own output (clicks and gaps)
 - [#208](https://github.com/scarletnx/xspe/issues/208) — ps3: a disc game's boot to its first menu (game-d4b22901) (`src/isa/spu`)
@@ -565,7 +565,7 @@ Remaining iconic board families:
 - [#742](https://github.com/scarletnx/xspe/issues/742) — sys/ps2: SIF-DELIVER reads past a 16-word packet slot (trap at iop.lisp:114 on a game's boot)
 - [#799](https://github.com/scarletnx/xspe/issues/799) — xspe: what stops our games
 - [#843](https://github.com/scarletnx/xspe/issues/843) — ps4: 11 of Amberlith's reference cases fail on the x86 guest
-- [#950](https://github.com/scarletnx/xspe/issues/950) — mii: the Mii's picture (a user's bust), for a menu that shows users (`src/lib/mii`, `src/sys/horizon/service/accpic.lisp`)
+- [#950](https://github.com/scarletnx/xspe/issues/950) — mii: the Mii's picture (a user's bust), for a menu that shows users (`src/lib/mii`, `src/os/horizon/service/accpic.lisp`)
 - [#982](https://github.com/scarletnx/xspe/issues/982) — ps3 hle: cellSysmoduleIsLoaded says loaded after an unload (`src/sys/ps3/lv2/sysutil.lisp`, `src/sys/vita/hle/kernel.lisp`)
 - [#988](https://github.com/scarletnx/xspe/issues/988) — ps3: lle, step 1: the PUP's lv2_kernel.self on an LV1 the host answers (`src/sys/ps3/machine.cmake`, `docs/run.md`, `docs/design.md`)
 - [#1051](https://github.com/scarletnx/xspe/issues/1051) — PS3: PSL1GHT's rsxtest stalls in its flip wait and its cube is not drawn

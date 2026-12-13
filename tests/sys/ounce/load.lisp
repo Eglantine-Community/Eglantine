@@ -1,11 +1,11 @@
-;; The Switch 2's loader: Horizon's loader (src/sys/horizon) with the
+;; The Switch 2's loader: Horizon's loader (src/os/horizon) with the
 ;; Switch 2's parameters (src/sys/ounce/params.lisp), on the programs of
-;; tests/sys/horizon (mkfix.cmake). hello.nro loads (an NRO has no NPDM);
+;; tests/os/horizon (mkfix.cmake). hello.nro loads (an NRO has no NPDM);
 ;; exefs2/, the test rtld, main and subsdk0 with a Switch 2 NPDM (nxpack
 ;; npdm2: its ACID's magic at 0x300), loads and runs to its svc #0x7 (its
 ;; rtld relocates it) with the values the assembly leaves; exefs/, the same with a Switch NPDM (its
 ;; magic at 0x200), is refused. Only computed values are printed, no path.
-(in-package :sys.horizon)
+(in-package :os.horizon)
 
 (defvar *fails* 0)
 

@@ -7,7 +7,7 @@
 ;;;; (AnyPS5's nid_patcher), so the functions AnyPS5 gives with them are defined under the plain name.
 ;;;; (defhle-named lib "#NID" "name" ...) defines a function by its NID with NAME in the call log.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defmacro defhle-alias (lib nid name)
   "LIB's export NID (\"#\" and eleven characters) runs the HLE function of NAME (its plain NID's, else

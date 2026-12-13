@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
    Copyright 2026 the ScarletNX contributors
-   plfont: the stand-ins of Horizon's shared fonts (pl:u, src/sys/horizon/service/pl.lisp) as a C file of byte
+   plfont: the stand-ins of Horizon's shared fonts (pl:u, src/os/horizon/service/pl.lisp) as a C file of byte
    arrays, which the unix and win32 resolutes copy into the shared memory (host_pl_font_size, host_pl_font_copy).
    cmake/plfont.cmake runs it at build time on the font files it finds, which never go into git.
    Usage: plfont OUT.c JP.ttf SC.ttf TC.ttf KR.ttf EXT.cpp ("-" for a file that is not there)

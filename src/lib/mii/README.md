@@ -2,7 +2,7 @@
 
 Package `LIB.MII` (uses `CL`, `CORE` and `LIB`). The Mii the 3DS and the Switch share, and the parts a Mii's head is
 drawn from, in the static subset of [docs/lisp.md](../../../docs/lisp.md). It is not an area of every build:
-`src/files.cmake` keeps its files in `XSPE_MII`, and the machines with Miis (`src/sys/horizon`'s, `src/sys/ctr`) load
+`src/files.cmake` keeps its files in `XSPE_MII`, and the machines with Miis (`src/os/horizon`'s, `src/sys/ctr`) load
 them after `XSPE_LIB`. Ported from ScarletNX's `src/common/utilities/mii_db.c`, `mii_model.c` and the 3DS's Mii
 selector, which owe the six default Miis and the 3DS's colours to Eden's `raw_data.cpp`.
 
@@ -15,7 +15,7 @@ selector, which owe the six default Miis and the 3DS's colours to Eden's `raw_da
 | `file.lisp` | the Switch's MiiModel (system data 0100000000000802): its six files (NFTR, NFSR) as the SDK reads them, each part a zlib stream (`src/lib/deflate.lisp`), the SRGB textures the Linear ones' bytes |
 
 Held to ScarletNX's own: the textures the same bytes, the shapes but a normal's or a tangent's step. The Switch serves
-the MiiModel through fsp-srv (`src/sys/horizon/fs/sysdata.lisp`), the 3DS the Mii data archive through fs:USER's NCCH
+the MiiModel through fsp-srv (`src/os/horizon/fs/sysdata.lisp`), the 3DS the Mii data archive through fs:USER's NCCH
 archive (`src/sys/ctr/service/fs.lisp`).
 
 Tests: `lib_mii` and `lower_lib_mii` (the 3DS's form field by field, `tests/lib/mii/db.lisp`), `lower_lib_miimodel`

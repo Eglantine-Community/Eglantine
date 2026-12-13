@@ -21,7 +21,7 @@
 ;;;; array to fill is EINVAL. A whole path longer than 1023 bytes is
 ;;;; ENAMETOOLONG.
 
-(in-package :sys.orbis)                  ; the kernel's descriptors and errors (src/sys/orbis/hle)
+(in-package :os.orbis)                  ; the kernel's descriptors and errors (src/os/orbis/hle)
 
 (defconstant +kapr-path-max+ 1024)
 

@@ -3,8 +3,8 @@
 # recompiled to x86-64 in hle and mle: the pair a64x86 below), its GPU's channels, engines and
 # SM53 shaders live in src/isa/sm53, and the 3D engine's macro unit runs
 # macros (src/isa/mme, before sm53, which uses it). Horizon's shared
-# area (src/sys/horizon: the loader, later the kernel and the services) comes
-# first, XSPE_MACHINE_BASE, with its parameters (src/sys/horizon/params.lisp, XSPE_HORIZON_PARAMS).
+# area (src/os/horizon: the loader, later the kernel and the services) comes
+# first, XSPE_MACHINE_BASE, with its parameters (src/os/horizon/params.lisp, XSPE_HORIZON_PARAMS).
 # the machine's short name, its maker and its kind, for the front ends (docs/machines.md, "The names")
 set(XSPE_MACHINE_NAME "Nintendo Switch")
 set(XSPE_MACHINE_MAKER "Nintendo")
@@ -16,10 +16,10 @@ set(XSPE_MACHINE_GPUS vk dx12)
 # -DXSPE_MACHINE_INTERP=ON or --interp interprets. Not in lle (below): the a57 model's exception levels, MMU
 # and interrupts are not translated
 set(XSPE_MACHINE_REC a64)
-set(XSPE_MACHINE_BASE sys/horizon)
+set(XSPE_MACHINE_OS horizon)
 # the build fixes the machine's layout, and the list of the devices that can
 # hotplug with the bound of each: *hotplug* in the Horizon parameters
-# (src/sys/horizon/params.lisp), now the controllers on the Npads (No1 to No8
+# (src/os/horizon/params.lisp), now the controllers on the Npads (No1 to No8
 # and Handheld), later USB. The kernel's event table is sized from the
 # devices there too. Nothing else hotplugs.
 # the modes (cmake/switch.cmake): lle runs the console's own software on the
@@ -32,14 +32,14 @@ set(XSPE_MACHINE_CPU a57)
 # the network state's sockets (src/lib/net.lisp): bsd's descriptors of all sessions, 256
 set(XSPE_MACHINE_NET_SOCKETS 256)
 # mle and hle: the kernel's threads and their synchronization, on the thread
-# machinery (src/sys/horizon/kernel, with the SVC table only), IPC, the
+# machinery (src/os/horizon/kernel, with the SVC table only), IPC, the
 # services and the file system: the binary boots the program on them
 # (main.lisp)
-# hle: the nn hooks (src/sys/horizon/nn, which loads the NVN hooks of
+# hle: the nn hooks (src/os/horizon/nn, which loads the NVN hooks of
 # XSPE_NN_HOOK_AREAS, src/sys/nx/nvn, before its dispatch)
-set(XSPE_MACHINE_AREAS sys/horizon/kernel sys/horizon/nn)
-set(XSPE_MACHINE_SERVICE_AREAS sys/horizon/kernel)
-set(XSPE_MACHINE_HLE_AREAS sys/horizon/nn)
+set(XSPE_MACHINE_AREAS os/horizon/kernel os/horizon/nn)
+set(XSPE_MACHINE_SERVICE_AREAS os/horizon/kernel)
+set(XSPE_MACHINE_HLE_AREAS os/horizon/nn)
 set(XSPE_NN_HOOK_AREAS sys/nx/nvn)
 # the kernel's threads on host threads, unless a run is --deterministic (src/sched)
 set(XSPE_THREADS_HOST ON)

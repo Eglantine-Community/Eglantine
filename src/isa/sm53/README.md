@@ -104,7 +104,7 @@ the call's subchannel. The GPU reads and writes memory through its own
 address space. The 3D engine's macros run on the model's macro unit
 (`src/isa/mme`, the GM20B's, or `src/isa/mme2`, the GA10F's Turing unit).
 
-Nothing here is Horizon's: nvdrv (`src/sys/horizon/service/nvdrv.lisp`)
+Nothing here is Horizon's: nvdrv (`src/os/horizon/service/nvdrv.lisp`)
 maps the address space, opens the channels and submits the jobs for the
 program, as a program's own nvgpu calls would in lle mode. The syncpoints
 and the channels are the GPU device's, here, and nvdrv keeps no syncpoint
@@ -137,7 +137,7 @@ launch's program address and constant buffer sizes from QMD 3.0, and
 SEND_SIGNALING_PCAS2_B with its dependence counter in `compute.lisp`;
 the macros on the Turing unit, with its data RAM, the MME DMA methods
 and the barrier of MME_DMA_READ_FIFOED (`macro-mme2.lisp`).
-nvdrv (src/sys/horizon/service) answers with the model's classes and
+nvdrv (src/os/horizon/service) answers with the model's classes and
 its characteristics, and opens the TSG device under `:tsg`.
 
 | File | What |

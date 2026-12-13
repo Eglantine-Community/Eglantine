@@ -226,9 +226,9 @@ reads expand into straight-line code:
 The machines ported: the PS1's SIO and HLE BIOS pad (`ps1-pad`, src/sys/ps1/sio.lisp and
 src/sys/ps1/bios/kernel.lisp: identity, active low), the PS2's DualShock 2 (`ps2-pad`,
 src/sys/ps2/iop.lisp and ds2.lisp), the PS3's cellPad (`ps3-pad`, src/sys/ps3/lv2/pad.lisp), the
-Orbis pad (`orbis-pad`, src/sys/orbis/hle/pad.lisp), the Vita's SceCtrl (`vita-pad`,
+Orbis pad (`orbis-pad`, src/os/orbis/hle/pad.lisp), the Vita's SceCtrl (`vita-pad`,
 src/sys/vita/hle/sys.lisp), the GameCube's SI controller (`gc-pad`, src/sys/gc/si.lisp), the
-Switch's hid service (`nx-pad`, src/sys/horizon/service/hid.lisp), the NES's controller (`nes-pad`,
+Switch's hid service (`nx-pad`, src/os/horizon/service/hid.lisp), the NES's controller (`nes-pad`,
 src/sys/nes/pad.lisp), the Game Boy (`gb-pad`, src/sys/gb/joypad.lisp), the GBA (`gba-pad`,
 src/sys/gba/io.lisp), the Mega Drive (`md-pad`, src/sys/md/io.lisp), the DS (`nds-pad`,
 src/sys/nds/io.lisp), the 3DS (`ctr-pad`, src/sys/ctr/service/hid.lisp), the N64 (`n64-pad`,

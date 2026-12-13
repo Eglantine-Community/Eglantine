@@ -5,22 +5,22 @@
 ;;;; line's shared options, the run loop and save states are the run
 ;;;; interface's (src/run/machine.lisp). IMAGE is a game's directory (its
 ;;;; eboot.bin, sce_module/) or an executable (a SELF or an ELF): the
-;;;; shared Orbis loader (src/sys/orbis/boot.lisp) loads and links it with
+;;;; shared Orbis loader (src/os/orbis/boot.lisp) loads and links it with
 ;;;; the PS5's parameters (params.lisp), and the shared x86-64 interpreter
-;;;; (src/sys/orbis/cpu.lisp) runs it, as on the PS4; its flips are shown
+;;;; (src/os/orbis/cpu.lisp) runs it, as on the PS4; its flips are shown
 ;;;; by the PS5's display (display.lisp). There is no GPU yet: a program that
 ;;;; draws with the CPU into its scan-out buffers is shown, one that submits
 ;;;; to libSceAgc is not.
 
 (defpackage :sys.ps5.main
-  (:use :cl :core :lib :sys.orbis :sys.ps5 :run))
+  (:use :cl :core :lib :os.orbis :sys.ps5 :run))
 
 (in-package :sys.ps5.main)
 
 (define-machine-options "IMAGE: a PS5 game's directory (eboot.bin, sce_module/), or its executable (SELF or ELF)")
 
 ;; the machine's state, for save states
-(define-state :packages (:sys.x64 :sys.orbis :sys.ps5))
+(define-state :packages (:sys.x64 :os.orbis :sys.ps5))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)))
@@ -29,9 +29,9 @@
 
 (defun machine-size () (+ 1920 (* 65536 1080)))
 (defun machine-title-id ()
-  (cond ((/= sys.orbis::*game-sfo* 0) (title-sfo-id sys.orbis::*game-sfo* sys.orbis::*game-sfo-size* 0))
-        ((/= sys.orbis::*game-param-json* 0)
-         (title-json-title-id sys.orbis::*game-param-json* sys.orbis::*game-param-json-size*))
+  (cond ((/= os.orbis::*game-sfo* 0) (title-sfo-id os.orbis::*game-sfo* os.orbis::*game-sfo-size* 0))
+        ((/= os.orbis::*game-param-json* 0)
+         (title-json-title-id os.orbis::*game-param-json* os.orbis::*game-param-json-size*))
         (t nil)))
 (define-machine-counters :frames *dsp-flips* :insns *cpu-insns* :loaded ((apply-options)))
 
@@ -50,7 +50,7 @@
 
 (defun machine-peek (address) (declare (type u32 address)) (mem-read 32 address :le))
 
-;; the scheduler's timer (src/sys/orbis/cpu.lisp's hooks): the display's next vblank
+;; the scheduler's timer (src/os/orbis/cpu.lisp's hooks): the display's next vblank
 (defun sched-timer-next () *dsp-next-vblank*)
 (defun sched-timer-due () (display-tick) nil)
 

@@ -11,7 +11,7 @@
 ;;;; core/libs/prx/libkernel/Semaphore/src/Ksem.cpp, Pthread/Posix/Sem.cpp and Time/Ktimer.cpp
 ;;;; (checks, limits, errors).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (declaim (type (simple-array u64 (32)) *ksem* *ktimer-end* *ktimer-int*)
          (type (simple-array u8 (32)) *ktimer-live*)

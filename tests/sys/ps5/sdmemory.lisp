@@ -7,7 +7,7 @@
 ;;;; again: what was written read from the files. Below $KIT_FS_ROOT; the test removes an earlier run's
 ;;;; files first. Each line: what was done, then what came.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

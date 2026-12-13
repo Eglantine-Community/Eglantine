@@ -1,0 +1,21 @@
+;;;; package.lisp - the OS.HORIZON.NN package: the SDK's functions that the kit describes, its nn hooks.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; A hook takes a function that a program's module exports (nn::os's
+;;;; locks, the C library's, the allocators') at its entry, and does what
+;;;; the function does, on the guest's own data, with the kernel's waits
+;;;; (src/os/horizon/nn/README.md). Each function is a DEFHOOK form, its
+;;;; prototype and its body together.
+
+(defpackage :os.horizon.nn
+  (:use :cl :core :lib :lib.opus :isa.a64 :os.horizon :sched :os.horizon.kernel)
+  (:export
+    ;; the forms (hook.lisp)
+    #:defhook-family #:defhook-struct #:defhook #:field #:struct-size
+    ;; a body's helpers (hook.lisp)
+    #:hook-tag #:hook-block #:hook-block-resume #:hook-resumed #:hook-woke #:hook-retry #:hook-original
+    #:hook-attach-event #:hook-attach-handle #:hook-destroy-event
+    ;; the install, dynamic resolution and counts (dispatch.lisp)
+    #:hook-install #:hook-trap #:hook-call-guest #:hook-resolve-stub #:hook-lookup-trace #:+hook-entries+ #:*hook-sites* #:*hook-site-addr*
+    #:*hook-site-entry* #:*hook-calls* #:*hook-missed* #:*hook-undescribed* #:*hook-aliases*
+    #:*hook-no-original* #:*hook-full* #:hook-say-name))

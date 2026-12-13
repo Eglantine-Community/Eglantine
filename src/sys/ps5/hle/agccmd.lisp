@@ -323,7 +323,7 @@
         p)))
 (defun agc-strlen (str)
   (declare (type u64 str))
-  (if (= str 0) 0 (sys.orbis::c-strlen str)))
+  (if (= str 0) 0 (os.orbis::c-strlen str)))
 (defhle "libSceAgc" "sceAgcDcbSetMarker" :ret :addr :args ((buf :addr) (str :addr) (color :u32)) (progn color (agc-marker buf str (agc-strlen str) 1)))
 (defhle "libSceAgc" "sceAgcAcbSetMarker" :ret :addr :args ((buf :addr) (str :addr) (color :u32)) (progn color (agc-marker buf str (agc-strlen str) 1)))
 (defhle "libSceAgc" "sceAgcDcbSetMarkerSpan" :ret :addr :args ((buf :addr) (str :addr) (len :u32) (color :u32)) (progn color (agc-marker buf str (logand len #xFFFFFFFF) 1)))

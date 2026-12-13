@@ -14,8 +14,8 @@ if(XSPE_MACHINE STREQUAL "xone")
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/xone_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
             -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py
             "-DDIR=${PROJECT_SOURCE_DIR}/src/sys/xsx/hle;${PROJECT_SOURCE_DIR}/src/sys/xsx/gen"
-            "-DINPUT=${xone_hookdecl_in};${PROJECT_SOURCE_DIR}/tests/sys/orbis/hookdecl.lisp"
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/tests/sys/orbis/hookdecl.cmake)
+            "-DINPUT=${xone_hookdecl_in};${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.lisp"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.cmake)
     set_tests_properties(xone_hookdecl PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
 if(XSPE_MACHINE STREQUAL "xone" AND TARGET ${XSPE_PREFIX})

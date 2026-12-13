@@ -7,7 +7,7 @@
 ;;;; is one function here: the first four are kmisc.lisp's and kproc.lisp's under their plain names;
 ;;;; the two counters run ksce.lisp's functions.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defhle-aliases "libSceFiber"
   ("#Tz4RNUCBbGI" "sceKernelRtldThreadAtexitIncrement")

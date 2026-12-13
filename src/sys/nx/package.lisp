@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.nx
-  (:use :cl :core :lib :isa.a64 :sys.horizon)
+  (:use :cl :core :lib :isa.a64 :os.horizon)
   (:export #:*nx-cpu* #:*nx-insns* #:*nx-frames*
            ;; the boot-direct start, defined in an lle build (soc/boot.lisp, bpmp/bpmp.lisp)
            #:nx-boot-direct #:nx-cpu-direct-reset #:nx-run-direct #:nx-direct-insns #:nx-direct-summary))

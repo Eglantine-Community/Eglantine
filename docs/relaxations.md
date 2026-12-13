@@ -75,7 +75,7 @@ be inlined.
 
 **If broken.** A program that makes such pages writable (`mprotect`) breaks the facts. The facts must then be dropped
 for those pages, with the code compiled from them (today `mprotect` is accepted and ignored,
-`src/sys/orbis/hle/posix.lisp`; it has to report the range before this relaxation is relied on).
+`src/os/orbis/hle/posix.lisp`; it has to report the range before this relaxation is relied on).
 
 ## The guest stack is always ours
 

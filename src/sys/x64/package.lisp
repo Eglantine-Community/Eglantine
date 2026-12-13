@@ -6,7 +6,7 @@
 ;;;; run loop, the HLE thunks' range, calls into guest code in the
 ;;;; machine's calling convention, the PE32+ loader (pe.lisp). The machine's build-time parameters
 ;;;; (XSPE_X64_PARAMS, its params.lisp) come right after this file: the
-;;;; thunks' range and the guest's ABI. The Orbis family (src/sys/orbis)
+;;;; thunks' range and the guest's ABI. The Orbis family (src/os/orbis)
 ;;;; has the same pieces of its own still (src/sys/x64/README.md: the
 ;;;; plan to move it here).
 

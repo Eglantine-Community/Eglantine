@@ -25,7 +25,7 @@
 ;;;; (t-aprop) AudioPropagation: a system's memory and the system, a room, a source, its paths and
 ;;;; position, a render of silence, the source and system destroyed.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 the ScarletNX contributors
-# Horizon's shared fonts (pl:u, src/sys/horizon/service/pl.lisp): no console's, but the stand-ins ScarletNX compiles
+# Horizon's shared fonts (pl:u, src/os/horizon/service/pl.lisp): no console's, but the stand-ins ScarletNX compiles
 # in (docs/refs.md [NXFONTS]): NotoSansJP-Subset.ttf, NotoSansSC-Subset.ttf, NotoSansTC-Subset.ttf,
 # NotoSansKR-Subset.ttf and yuzu's font_nintendo_extended.cpp, each pinned in cpmfile.json (noto-sans-*-subset,
 # yuzu-oss-extension). The build reads them from XSPE_PL_FONT_DIR when set, from ScarletNX's package cache

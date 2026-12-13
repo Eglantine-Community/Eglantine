@@ -5,7 +5,7 @@
 ;;;; padding checked; the flags; download data's mount points, block size and quotas; temporary data.
 ;;;; Each line: what was done, then what came.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

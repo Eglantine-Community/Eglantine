@@ -23,7 +23,7 @@
 ;;;; not an alias (two addresses of one memory are not modelled); a protection change sets the
 ;;;; ranges' protection. A command outside the window is logged and skipped.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +amm-window+ #x10000000)                  ; 256 MiB
 (defparameter *amm-base* 0)

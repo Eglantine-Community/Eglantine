@@ -712,14 +712,14 @@ they belong to.
   src/isa/gcn/README.md.
 - **[X8664ABI]** *System V Application Binary Interface, AMD64 Architecture
   Processor Supplement* (the psABI): argument registers (3.2.3), the
-  relocation types src/sys/orbis/link.lisp applies. *Version not pinned.*
+  relocation types src/os/orbis/link.lisp applies. *Version not pinned.*
 - **[DREPPER-TLS]** U. Drepper. *ELF Handling For Thread-Local Storage*,
-  version 0.20, 2013: TLS variant II (src/sys/orbis/cpu.lisp).
+  version 0.20, 2013: TLS variant II (src/os/orbis/cpu.lisp).
 - **[LSB-EH]** The Linux Foundation. *Linux Standard Base Core
   Specification 3.0*, 10.6 "Exception Frames" (`.eh_frame_hdr`: version,
   `eh_frame_ptr_enc`, the encoded `eh_frame_ptr`; the DWARF pointer
   encodings, 10.5.1): the unwind information libkernel reports
-  (src/sys/orbis/hle/posix.lisp). *Version as named.* Also 10.6.1 (the CIE
+  (src/os/orbis/hle/posix.lisp). *Version as named.* Also 10.6.1 (the CIE
   and FDE of `.eh_frame`, their augmentation strings "zR", "zPLR" and
   data), 10.6.2 (`.eh_frame_hdr`'s sorted table): src/lib/cfi.lisp.
 - **[DWARF5]** DWARF Debugging Information Format Committee. *DWARF
@@ -1424,7 +1424,7 @@ they belong to.
 
 - **[SCARLETNX]** ScarletNX, https://github.com/scarletnx/ScarletNX, commit
   `6954af4202ee3073a3ea4f6effdac90cdfbe9f09` (2026-11-29),
-  GPL-3.0-or-later. (The dumps read in place, src/sys/horizon/loader, at
+  GPL-3.0-or-later. (The dumps read in place, src/os/horizon/loader, at
   commit `705f4ace1fa0397e080775b8e66c6284a1ef38ed`: `src/nx/runtime/driver/container.c`
   (a ticket's title key, its signature's type and the body after it, a
   personalized one refused; the program chosen from the NCAs' headers, the
@@ -1445,12 +1445,12 @@ they belong to.
   semaphore, ported to src/isa/sm53/report.lisp;
   `src/nx/hle/services/network/ssl.swipc`,
   `src/nx/hle/services/network/ssl.c`, and `src/nx/hle/result_codes.inc`,
-  ported to `src/sys/horizon/service/ssl.lisp`, with `tests/sys/horizon/sslsvc.lisp`;
+  ported to `src/os/horizon/service/ssl.lisp`, with `tests/os/horizon/sslsvc.lisp`;
   `src/nx/hle/services/vi.c`, `src/nx/runtime/present.c`,
   `src/nx/gpu/vk/renderer.c`, `src/nx/gpu/vk/surface.c`,
   `src/nx/gpu/vk/present_quad.frag`, and `src/nx/gpu/texture/texconv.glsl`,
-  queued buffer presentation ported to `src/sys/horizon/service/vi.lisp`,
-  `src/sys/horizon/service/nvmem.lisp`, and `src/sys/nx/gpuvk.lisp`; and
+  queued buffer presentation ported to `src/os/horizon/service/vi.lisp`,
+  `src/os/horizon/service/nvmem.lisp`, and `src/sys/nx/gpuvk.lisp`; and
   `src/nx/gpu/vk/quad_indices.h` (`snx_quad_triangles`, `snx_quad_indices`)
   and `src/nx/gpu/vk/polygon_edges.h` (`snx_polygon_edges`), quad/quad-strip
   triangle expansion and closed line-loop index rewriting ported to
@@ -1503,7 +1503,7 @@ they belong to.
   `tsc_generate.cpp` and `format_traits.inc`, Copyright (C) 2018-2020 fincs, zlib);
   `src/nx/gpu/shader/sm53.decode` (its encodings are [EDEN]'s) and
   `sm86.decode` (its encodings are [NAK]'s); `src/nx/hle/svc/hos.svc`, which
-  tools/isagen/svcgen.lisp reads (cmake/horizon.cmake: src/sys/horizon/gen/svc.lisp as
+  tools/isagen/svcgen.lisp reads (cmake/horizon.cmake: src/os/horizon/gen/svc.lisp as
   committed is what it writes from commit
   `9ef32632dafe236dc06939e93b9ac1e3a4e366fd`, as is src/sys/vita/gen/nid.lisp
   from that commit's `src/vita/hle/*.hook`, by tools/isagen/vnidgen.lisp), and `tools/svcgen/svcgen.c`, which
@@ -1511,7 +1511,7 @@ they belong to.
   (its declarations and register allocation, GPL-3.0-or-later and
   GPL-2.0-or-later). `tools/sailscaf/parse.c` and
   `sailgen.h` are ScarletNX's `tools/sailgen` front end, copied unchanged.
-  Horizon's IPC and services (src/sys/horizon/ipc, src/sys/horizon/service):
+  Horizon's IPC and services (src/os/horizon/ipc, src/os/horizon/service):
   `src/nx/hle/kernel/ipc.c` and
   `ipc.h` (HIPC and CMIF parsed and answered, domains, sessions, the
   control requests, and unmapped-page pointer checks in `ipc.c`, `sync.c`,
@@ -1522,8 +1522,8 @@ they belong to.
   Project, 2018 and 2021 yuzu Emulator Project, GPL-2.0-or-later),
   `result_codes.inc` (the results' names), and `tools/swipc/swipc.c`, whose
   layout of each command xspe's DEFIPC-COMMAND ports
-  (src/sys/horizon/ipc/iface.lisp). The Switch's IPC declarations
-  (src/sys/horizon/ipc/ifaces.lisp, src/sys/horizon/service) were first
+  (src/os/horizon/ipc/iface.lisp). The Switch's IPC declarations
+  (src/os/horizon/ipc/ifaces.lisp, src/os/horizon/service) were first
   taken from this commit's `types.swipc`, `sm.swipc` and `set.swipc`, then
   from fs.swipc, time.swipc and pl.swipc, which xspe kept until 2026-12-10.
   These three are the .swipc files that ScarletNX removed when it answered
@@ -1534,7 +1534,7 @@ they belong to.
   `src/nx/hle/services/pl.swipc` at
   `d0e7cedbc0c659a9640d8d25a5ad7ea43cc91dc4` (removed by 9d371eb8); its
   `types.swipc` is the same at those commits and at this one. Horizon's
-  time service (src/sys/horizon/service/time.lisp): `src/nx/hle/services/time.c`
+  time service (src/os/horizon/service/time.lisp): `src/nx/hle/services/time.c`
   at `8faabf0862601fbf283ea64115ba27eee4539bb1`, the last commit that has it
   (the clocks, the shared memory, the snapshots, the calendar; ported from
   Eden's `src/core/hle/service/psc/time/` and `glue/time/manager.cpp`,
@@ -1542,22 +1542,22 @@ they belong to.
   GPL-2.0-or-later), and `tests/time_service.c`, whose values its test checks.
   At this commit, `src/nx/hle/services/acc.swipc`, `vi.swipc`, `am.swipc` and `hid.swipc`,
   from which
-  the declarations in src/sys/horizon/service were first taken;
+  the declarations in src/os/horizon/service were first taken;
   `src/nx/hle/services/acc.c` and `src/common/utilities/users.c` (the first
   user, the network service account; ported from Eden's
   `src/core/hle/service/acc/acc.cpp`, copyright 2026 Eden Emulator Project,
   2018 yuzu Emulator Project, GPL-2.0-or-later) and `tests/acc_service.c`
-  (src/sys/horizon/service/acc.lisp);
+  (src/os/horizon/service/acc.lisp);
   `src/nx/hle/services/am.c` (the proxy, the common state, the
   controllers, the launch parameter and the storages; ported from Eden's
   `src/core/hle/service/am/`, copyright 2026 Eden Emulator Project, 2018,
   2021 and 2024 yuzu Emulator Project, GPL-2.0-or-later) and
-  `tests/am_service.c` (src/sys/horizon/service/am.lisp);
+  `tests/am_service.c` (src/os/horizon/service/am.lisp);
   `src/nx/hle/services/hid.c` and `hid_layout.h` (the shared memory, its
   rings, the npads' headers and states; ported from Eden's `src/hid_core/`,
   copyright 2025 and 2026 Eden Emulator Project, 2018, 2021 and 2023 yuzu
   Emulator Project, GPL-2.0-or-later), whose `#define` lines the test
-  horizon_hid_layout_scarletnx reads (src/sys/horizon/service/hid.lisp,
+  horizon_hid_layout_scarletnx reads (src/os/horizon/service/hid.lisp,
   hidlay.lisp);
   `src/nx/hle/services/vi.c` and `vi.h` (the display service, its layers,
   the binder driver and each layer's buffer queue; ported from Eden's
@@ -1566,11 +1566,11 @@ they belong to.
   Project, GPL-2.0-or-later, and 2010 The Android Open Source Project,
   with the NvGraphicBuffer's planes as libnx lays them out, ISC) and
   `src/nx/hle/result_codes.inc`'s vi results
-  (src/sys/horizon/service/vi.lisp);
+  (src/os/horizon/service/vi.lisp);
   `src/nx/hle/services/misc.c`'s lm part (OpenLogger, the log packet's
   fields; ported from Eden's `src/core/hle/service/lm/lm.cpp`, copyright
   2026 Eden Emulator Project, yuzu Emulator Project, GPL-2.0-or-later)
-  (src/sys/horizon/service/lm.lisp).
+  (src/os/horizon/service/lm.lisp).
   At commit `370c8620c268312a4236352a08c70dee89b90097`, the last before
   ScarletNX answered the audio device and hwopus natively,
   `src/nx/hle/services/audio.c` (audren:u's work buffer size by revision,
@@ -1585,7 +1585,7 @@ they belong to.
   layout; ported from Eden's `src/audio_core/renderer/system_manager.cpp`,
   `renderer/system.cpp` and `renderer/behavior/info_updater.cpp`,
   copyright 2025-2026 Eden Emulator Project, 2019-2022 yuzu Emulator
-  Project, GPL-2.0-or-later) (src/sys/horizon/service/audio.lisp); and
+  Project, GPL-2.0-or-later) (src/os/horizon/service/audio.lisp); and
   of the DSP, `audren_dsp.c`'s update_voice, take_wave, voice_prepare,
   voice_channel, end_wave, decode_pcm, decode_adpcm, make_lut and
   bessel_i0 (the resampler's tables), resample, the voice biquads,
@@ -1613,7 +1613,7 @@ they belong to.
   `renderer/mix/mix_context.cpp`, `renderer/splitter/` and
   `renderer/sink/`, copyright 2025-2026 Eden Emulator Project, 2019-2022
   yuzu Emulator Project, GPL-2.0-or-later)
-  (src/sys/horizon/service/audrdsp.lisp).
+  (src/os/horizon/service/audrdsp.lisp).
   The NVN HLE layer (src/sys/nx/nvn): at commit
   `c2057750a376efca3f983cdadb2c5ad6b060ab1f`, `docs/layers/gpu/nvn.md`,
   `docs/history/nvn-investigation.md`, `src/nx/gpu/nvn/nvn.h` (MIT,
@@ -1637,7 +1637,7 @@ they belong to.
   results) and `nvn_obj.h`'s `NvnWindowBuilder` (0x2c bytes) and
   `NvnWindow` (0x148 bytes), and `nvn.hook`'s window family.
   Horizon's
-  file system service (src/sys/horizon/fs, src/sys/horizon/service/fsp.lisp):
+  file system service (src/os/horizon/fs, src/os/horizon/service/fsp.lisp):
   at commit `3e55ae453d8ce31449e508785bdd5f0dd98e35e5`, the last before its
   fsp-srv went (3781d4c4: ScarletNX answers `nn::fs` natively since), `fs.c`
   (the RomFS image from a `romfs/` folder, ported from Eden's
@@ -1645,9 +1645,9 @@ they belong to.
   Emulator Project, GPL-2.0-or-later; the save folders; the IStorage,
   IFileSystem, IFile and IDirectory handlers and their checks) and
   `src/common/filesystem/tree.c` (the paths, create, remove and rename).
-  Horizon's nn hooks (src/sys/horizon/nn): at this commit, `src/nx/nn/hooks.hook`
+  Horizon's nn hooks (src/os/horizon/nn): at this commit, `src/nx/nn/hooks.hook`
   (the declarations, the struct layouts and their versions, from which
-  the `defhook` forms of src/sys/horizon/nn were first taken, 2026-12-10)
+  the `defhook` forms of src/os/horizon/nn were first taken, 2026-12-10)
   and `tools/hookgen/hookgen.c` (the split of a declaration by its structs'
   layouts, which xspe's tools/hookgen ported until then); `docs/platforms/nx/hooks.md`, and
   `src/nx/nn/hook.c` and `version.c` (the install, the middleware label's
@@ -1674,10 +1674,10 @@ they belong to.
   GPL-2.0-or-later). The test maxwell_engines compares with the output of
   a program that runs these files and `tests/gpu_park.c`'s harness on the
   same pushbuffers.
-  The Switch 2's services (src/sys/horizon/service/gsv.lisp, am.lisp,
-  src/sys/horizon/nn/pl.lisp, audio.lisp): at this commit,
+  The Switch 2's services (src/os/horizon/service/gsv.lisp, am.lisp,
+  src/os/horizon/nn/pl.lisp, audio.lisp): at this commit,
   `src/nx/hle/services/gsv.swipc` and `native_video.swipc`, from which
-  the declarations in src/sys/horizon/service were first taken; `src/nx/hle/services/gsv.c`,
+  the declarations in src/os/horizon/service were first taken; `src/nx/hle/services/gsv.c`,
   `native_video.c` and `native_video_core.c` (the native memories and
   images, CalculateNativeImageSize, the video memory pools,
   MapNativeImage/UnmapNativeImage/QueryNativeImage, the sessions,
@@ -1687,7 +1687,7 @@ they belong to.
   `audio.c` (the built-in fonts, the audio inputs), from which the
   `defhook` forms were first taken.
   At this commit, `src/nx/hle/services/nvdrv.swipc`, from which the
-  declarations in src/sys/horizon/service were first taken;
+  declarations in src/os/horizon/service were first taken;
   `src/nx/hle/services/nvdrv.c`, `nvdrv.h`, `nvdrv_ioctl.h`,
   `nvdrv_nvmap.h`, `nvdrv_as_gpu.h`, `nvdrv_ctrl.h`, `nvdrv_ctrl_gpu.h` and
   `nvdrv_gpu.h` (the devices, the syncpoints and their event slots, the
@@ -1696,9 +1696,9 @@ they belong to.
   copyright 2026 Eden Emulator Project, 2018, 2021 and 2022 yuzu Emulator
   Project, 2021 and 2022 Skyline Team and Contributors,
   GPL-2.0-or-later) and `tests/nvdrv_service.c`, whose cases and values the
-  test horizon_nvdrv repeats (src/sys/horizon/service/nvmem.lisp,
+  test horizon_nvdrv repeats (src/os/horizon/service/nvmem.lisp,
   nvdrv.lisp). Its nvdrv for the Switch 2, at this commit
-  (src/sys/horizon/service/nvdrv.lisp and nvmem.lisp with the GPU model
+  (src/os/horizon/service/nvdrv.lisp and nvmem.lisp with the GPU model
   ga10f, src/isa/sm53/model/ga10f.lisp): `src/nx/hle/services/nvdrv.c`
   (`gpu_characteristics_s2`, the answer of 0xD0 bytes to the request
   0xC0E04705 in the second output only, its classes, versions and limits;
@@ -1712,7 +1712,7 @@ they belong to.
   (an ACID's signature and key of 0x180 bytes each, its magic at 0x300),
   `src/nx/hle/services/ldr.c` and `src/nx/nn/ro.c` (an NRR's fields
   0x180 bytes further on), read for facts (src/sys/ounce/params.lisp,
-  src/sys/horizon/params.lisp). The system parameters of both machines,
+  src/os/horizon/params.lisp). The system parameters of both machines,
   read for facts at this commit: `src/nx/memory/mem.c` (LAYOUT39, the
   39-bit layout of the Switch's regions after Eden's
   `k_address_space_info.cpp`; mem_layout_large_heap and
@@ -1722,9 +1722,9 @@ they belong to.
   pools), `src/nx/runtime/main.c` (npdm_layout; the NPDM's system resource
   size at 0x14), `src/nx/runtime/clock.c` (clock_rate: the Switch 2's
   31.25 MHz system tick) and `docs/platforms/nx/ounce.md`,
-  `docs/platforms/nx/memory-accounting.md` (src/sys/horizon/params.lisp,
+  `docs/platforms/nx/memory-accounting.md` (src/os/horizon/params.lisp,
   src/sys/ounce/params.lisp and machine.cmake,
-  src/sys/horizon/kernel/info.lisp, the tests horizon_getinfo,
+  src/os/horizon/kernel/info.lisp, the tests horizon_getinfo,
   ounce_getinfo and ounce_counter). The SM86 semantics without control
   flow (src/isa/sm86: int.lisp, pred.lisp, io.lisp, exec.lisp), at this
   commit: `src/nx/gpu/shader/sail/sm86.sail`, `gpu.sail` and `lut3.sail`
@@ -1985,12 +1985,12 @@ they belong to.
 - **[LZ4BLOCK]** Y. Collet. *LZ4 Block Format Description*,
   `doc/lz4_Block_format.md` of https://github.com/lz4/lz4, tag `v1.10.0`
   (commit `ebb370ca83af193212df4dcbadcc5d87bc0de2f0`), BSD-2-Clause. The
-  block format src/sys/horizon/loader/lz4.lisp decodes and
-  tests/sys/horizon/nxpack.c writes (sequences, the end rules).
+  block format src/os/horizon/loader/lz4.lisp decodes and
+  tests/os/horizon/nxpack.c writes (sequences, the end rules).
 - **[AAELF64]** Arm. *ELF for the Arm 64-bit Architecture (AArch64)*,
   `aaelf64/aaelf64.rst` of https://github.com/ARM-software/abi-aa, commit
   `47ff1c95a125e34ada367b497684e5b3fd4670a9`. The dynamic relocations
-  (5.7.12) src/sys/horizon/loader/relocate.lisp applies.
+  (5.7.12) src/os/horizon/loader/relocate.lisp applies.
 - **[AADWARF64]** Arm. *DWARF for the Arm 64-bit Architecture (AArch64)*,
   `aadwarf64/aadwarf64.rst` of https://github.com/ARM-software/abi-aa
   (2024Q3), "DWARF register names": X0-X30 are 0-30 and SP is 31, the
@@ -2003,7 +2003,7 @@ they belong to.
   Switch or only the Switch 2 has it; no layouts. The file
   `~/mb/all_ipc.json` on the maintainer's machine, 827414 bytes, SHA-256
   `7c2db1de5e91b8cf58edee5584122f4a53069444d04f5bfda6c2e06e77ce893d`,
-  dated 2026-09-03. The declarations in src/sys/horizon/service/stubs were
+  dated 2026-09-03. The declarations in src/os/horizon/service/stubs were
   first taken from it (2026-12-10): the interfaces and commands that the
   .swipc files did not have, their names, their service names, and the
   versions in each declaration's `:firmware`. It is not tracked: the
@@ -2017,7 +2017,7 @@ they belong to.
   23.0.1 (`ns2/23.0.1`) and of two SDKs (`sdk_22.2.0.json`,
   `sdk_22.2.8.json`): each command's raw bytes in and out, pid, buffer
   attributes and fixed sizes, handles and objects. The layouts of the
-  declarations in src/sys/horizon/service/stubs were first taken from it
+  declarations in src/os/horizon/service/stubs were first taken from it
   (2026-12-10): the Switch's newest firmware first, the Switch 2's first for
   a Switch 2-only command (`:layout` names the dump; `:note` gives where the
   two firmwares differ). Not tracked either.
@@ -2039,8 +2039,8 @@ they belong to.
   044b003dd72a72b9debbab0605f49c762469957a428a8ce74ed8a351ac11dc82)
   (a wiki: no revision is pinned, the
   facts are checked against [SCARLETNX]'s loader.c, hos.svc, ipc.c and
-  result_codes.inc). The executable formats of src/sys/horizon/loader, the
-  SVC numbers, the message format and the results of src/sys/horizon/ipc.
+  result_codes.inc). The executable formats of src/os/horizon/loader, the
+  SVC numbers, the message format and the results of src/os/horizon/ipc.
   For tools/emummc, read 2026-12-04: "Flash Filesystem" (revision 15580:
   the user area's GPT partitions of the 32 GB eMMC, their offsets, sizes,
   type GUIDs and BIS keys, the backup header at 747BFFE00h; BOOT0's BCTs,
@@ -2153,7 +2153,7 @@ they belong to.
   Architecture*, `aapcs64/aapcs64.rst` of https://github.com/ARM-software/abi-aa
   (2024Q3): 6.4 (the integer arguments in X0-X7, the result in X0), 6.1.1
   (IP0 and IP1, X16 and X17, which a veneer may change), as the nn hooks read
-  and give the SDK's arguments (src/sys/horizon/nn).
+  and give the SDK's arguments (src/os/horizon/nn).
 - **[AAELF32]** Arm. *ELF for the Arm Architecture*, `aaelf32/aaelf32.rst` of
   the same repository (2024Q3), 5.6: the relocation codes
   src/sys/vita/loader/reloc.lisp applies (ABS32, REL32, PREL31, the
@@ -3710,7 +3710,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   the same numbers: its scancodes are page 07h's usages.
 - **[WHATWGENC]** WHATWG, *Encoding Standard*, Living Standard, last updated 2026 (index-windows-1252:
   the bytes 80-9F of Windows-1252 as Unicode). Facts (a table of 32 values) in
-  src/sys/orbis/hle/ces.lisp.
+  src/os/orbis/hle/ces.lisp.
 - **[W3CPAD]** W3C, *Gamepad*, W3C Working Draft 19 November 2026,
   https://www.w3.org/TR/2026/WD-gamepad-20261119/, "Remapping" (the Standard
   Gamepad): buttons 0-3 the right cluster's bottom, right, left and top, 4-7
@@ -3753,7 +3753,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   version 1.3*. RFC 1951, 1996. Compressed SELF segments (src/lib/inflate.lisp).
 - **[RFC8259]** T. Bray, Ed. *The JavaScript Object Notation (JSON) Data
   Interchange Format*. RFC 8259, December 2017: the grammar libSceJson2's
-  parser reads (src/sys/orbis/hle/json.lisp).
+  parser reads (src/os/orbis/hle/json.lisp).
 - **[RFC8878]** Y. Collet, M. Kucherawy. *Zstandard Compression and the
   'application/zstd' Media Type*. RFC 8878, February 2021: the frame, the
   blocks, the literals (Huffman, 4.2), the sequences and FSE (4.1), the
@@ -3845,7 +3845,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   reversed, then the big-endian offset over 16), nca.h and ivfc.h (the IVFC
   header at 8 of a section header, its six levels, the RomFS at the last's
   offset; the RomFS header and its directory and file entries). Used by
-  tools/emummc (nca.c); none of its code is in xspe. src/sys/horizon/loader
+  tools/emummc (nca.c); none of its code is in xspe. src/os/horizon/loader
   reads a dump by the same facts, read 2026-12-07 at ScarletNX commit
   `705f4ace1fa0397e080775b8e66c6284a1ef38ed`: nca.c and nca.h (the header's
   fields: the content type, the two key generation fields and the master
@@ -3856,7 +3856,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   pki.c (header_key, key_area_key_* and titlekek_* made from the master
   keys and their sources), xci.c and xci.h (the header's magic at 100h,
   after a card key area of 1000h bytes or not, the root HFS0's offset at
-  130h, its partitions), pfs0.h and hfs0.h (the tables); tests/sys/horizon's
+  130h, its partitions), pfs0.h and hfs0.h (the tables); tests/os/horizon's
   mknsp.c writes its synthetic dumps by them, and ScarletNX's extraction
   (`scarletnx -x`, hactool) reads those dumps back, the update's too.
 - **[FATGEN]** Microsoft. *FAT: General Overview of On-Disk Format*
@@ -3907,7 +3907,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   whether it is encrypted, at Ch its generation, which takes the counter's
   bytes 4 to 7), past the counter table's end the section's own counter, the
   tables AES-CTR from the section header at 100h and 120h. Written as Lisp
-  from these facts in src/sys/horizon/loader/dump.lisp.
+  from these facts in src/os/horizon/loader/dump.lisp.
 - **[MORTON66]** G. M. Morton. *A computer oriented geodetic data base and a
   new technique in file sequencing*. Technical report, IBM Ltd., Ottawa, 1966.
   Z-order (Morton) layout of swizzled RSX textures and surfaces.
@@ -3956,7 +3956,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   `XSPE_PL_FONT_DIR`, ScarletNX's package cache, or the package cache fetched at
   configure time, never from git; tools/plfont (ScarletNX's `src/nx/nn/pl_font.c`
   at 6954af42, ported) gives each cmap U+E000 to U+E1FF and writes their bytes
-  for the binary: pl:u's shared fonts (src/sys/horizon/service/pl.lisp).
+  for the binary: pl:u's shared fonts (src/os/horizon/service/pl.lisp).
 - **[3DBREW]** 3DBrew, the Nintendo 3DS wiki, https://www.3dbrew.org/, as
   [SCARLETNX]'s 3DS sources cite it (not read directly for xspe; but
   "Certificates" read 2026-12-08, raw wiki text, for tools/emummc's
@@ -4308,23 +4308,23 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   (src/sys/xbox/kernel/misc.lisp's RtlTimeFieldsToTime and RtlTimeToTimeFields, written again in Lisp).
 - **[RFC2822]** P. Resnick (ed.), "Internet Message Format", RFC 2822, April 2001: the date-time
   (3.3: day-name, day, month name, year, time, zone as +hhmm / -hhmm) and the obsolete forms (4.3: a
-  2-digit year, zone names, military letters) (src/sys/orbis/hle/rtc2.lisp, tests/sys/ps5/rtc2.lisp).
+  2-digit year, zone names, military letters) (src/os/orbis/hle/rtc2.lisp, tests/sys/ps5/rtc2.lisp).
 - **[RFC3339]** G. Klyne, C. Newman, "Date and Time on the Internet: Timestamps", RFC 3339, July 2002:
   the date-time grammar (5.6), its examples (5.8), the leap second as second 60 (5.7)
-  (src/sys/orbis/hle/rtc.lisp, rtc2.lisp, tests/sys/ps5/rtc.lisp).
+  (src/os/orbis/hle/rtc.lisp, rtc2.lisp, tests/sys/ps5/rtc.lisp).
 - **[RFC3986]** T. Berners-Lee, R. Fielding, L. Masinter, "Uniform Resource Identifier (URI): Generic
   Syntax", RFC 3986, January 2005: the components (3), unreserved characters (2.3), remove_dot_segments
-  (5.2.4) and its examples (5.4) (src/sys/orbis/hle/http.lisp, http1.lisp's merge and sweep,
+  (5.2.4) and its examples (5.4) (src/os/orbis/hle/http.lisp, http1.lisp's merge and sweep,
   tests/sys/ps5/uri.lisp).
 - **[RFC4291]** R. Hinden, S. Deering, "IP Version 6 Addressing Architecture", RFC 4291, February 2006:
-  the text forms of an address (2.2) (src/sys/orbis/hle/net.lisp's inet_pton).
+  the text forms of an address (2.2) (src/os/orbis/hle/net.lisp's inet_pton).
 - **[RFC6265]** A. Barth, "HTTP State Management Mechanism", RFC 6265, April 2011: the Set-Cookie
   attributes (5.2), the cookie date algorithm (5.1.1), domain matching (5.1.3), the Cookie header's order
-  (5.4) (src/sys/orbis/hle/http1.lisp, tests/sys/ps5/http.lisp).
+  (5.4) (src/os/orbis/hle/http1.lisp, tests/sys/ps5/http.lisp).
 - **[VIGNA-XORSHIFT]** S. Vigna, "An experimental exploration of Marsaglia's xorshift generators,
   scrambled", ACM Transactions on Mathematical Software 42(4), article 30, 2016,
   doi:10.1145/2845077: xorshift64* (shifts 12, 25, 27; multiplier #x2545F4914F6CDD1D)
-  (src/sys/orbis/hle/rtc.lisp's libSceRandom; the STOKE chains' PRNG, src/isel/stokecore.lisp).
+  (src/os/orbis/hle/rtc.lisp's libSceRandom; the STOKE chains' PRNG, src/isel/stokecore.lisp).
 - **[RFC2104]** H. Krawczyk, M. Bellare, R. Canetti, "HMAC: Keyed-Hashing for Message Authentication",
   RFC 2104, February 1997: the inner and outer pads 36h and 5Ch over a 64-byte block (XcHMAC,
   src/sys/xbox/kernel/misc.lisp; lib's hmac-sha1).
@@ -4367,12 +4367,12 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   (https://learn.microsoft.com/en-us/windows/win32/apiindex/windows-apisets, read 2026-12-10; a web
   page: no revision is pinned). An import of an API-set contract (api-ms-win-*, ext-ms-win-*) resolves
   to its host DLL; the loader compares the name without its last version number
-  (src/sys/win32/nt/dlls.lisp). *(unverified: from memory, not read again for this entry.)*
+  (src/os/win32/nt/dlls.lisp). *(unverified: from memory, not read again for this entry.)*
 - **[MSDOCS-PROC]** Microsoft. *Processes and Threads* reference (ExitProcess, GetCommandLineW,
   GetCurrentProcess, GetCurrentThread, GetCurrentProcessId, GetCurrentThreadId), Microsoft Learn
   (https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/, read 2026-12-10; a web
   page: no revision is pinned). The pseudo handles (HANDLE)-1 and (HANDLE)-2
-  (src/sys/win32/dll/kernel32.lisp). *(unverified: from memory, not read again for this entry.)*
+  (src/os/win32/dll/kernel32.lisp). *(unverified: from memory, not read again for this entry.)*
 - **[MSX64ABI]** Microsoft. *x64 calling convention* and *x64 ABI conventions*, Microsoft Learn
   (https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention, read 2026-12-10; a web page:
   no revision is pinned). The arguments' four register slots RCX, RDX, R8, R9 or XMM0-XMM3 (one slot
@@ -6826,7 +6826,7 @@ code is never translated or copied. Cite the file and the commit.
   enabled); libmesosphere kern_k_device_page_table.cpp (DeviceName_Dc
   is the client MC_SMMU_DC_ASID) and libvapours tegra_mc.hpp
   (MC_SMMU_DC_ASID 240h).
-  For ldr:ro (src/sys/horizon/service/ldr.lisp), master at commit
+  For ldr:ro (src/os/horizon/service/ldr.lisp), master at commit
   `7945d7ab50311bb97c9d491bd83e429378d5f60b`, read 2026-12-07:
   stratosphere/ro/source/impl/ro_service_impl.cpp (each command's checks
   and results in their order: InvalidAddress, InvalidSize, TooManyNrr and
@@ -7158,7 +7158,7 @@ code is never translated or copied. Cite the file and the commit.
   relocations the linker applies (`src/core/linker.cpp`); the libraries'
   NIDs, arguments and results (`src/core/libraries/`); the Liverpool's
   PM4 packets and registers (`src/video_core/amdgpu/`). Each use names
-  its file (src/sys/orbis, src/sys/ps4).
+  its file (src/os/orbis, src/sys/ps4).
 - **[ANYPS5]** AnyPS5, https://github.com/boykopovar/AnyPS5, commit
   `4c882c3a942a3dabbae1870bf67145efe9734c2b` (2026-12-08), GPL-2.0-only:
   a relinker of PS5 executables and implementations of the PS5's system
@@ -7170,7 +7170,7 @@ code is never translated or copied. Cite the file and the commit.
   the GPU's ISA as gfx1013 (`tools/gfx1013_isa_forms.txt`,
   `tools/isa_profiles.py`).
   Read at commit `4c882c3a942a3dabbae1870bf67145efe9734c2b` (2026-12-08)
-  for src/sys/orbis/hle (json.lisp): sce::Json's classes, their sizes,
+  for src/os/orbis/hle (json.lisp): sce::Json's classes, their sizes,
   offsets and value types, getters' defaults, the parser's and
   serializer's rules and error codes (`core/libs/prx/libSceJson2`).
   At the same commit for services.lisp and dialog.lisp: the user's settings
@@ -7227,7 +7227,7 @@ code is never translated or copied. Cite the file and the commit.
   error codes (`libSceVideoOut/src/Output.cpp`, `src/Event.cpp`, `src/Buffer.cpp`, `src/VideoOutDriver.cpp`,
   `InventoryExports.cpp`, `include/VideoOutDriver.hpp`) (src/sys/ps5/hle/vout2.lisp).
   At commit `4c882c3a942a3dabbae1870bf67145efe9734c2b` (the checkout read for these): the audio
-  libraries' checks and codes (src/sys/ps5/hle/aout2.lisp, src/sys/orbis/hle/audio.lisp):
+  libraries' checks and codes (src/sys/ps5/hle/aout2.lisp, src/os/orbis/hle/audio.lisp):
   `core/libs/prx/libSceAudioOut/src/AudioOut.cpp` (sceAudioOut2Initialize's ALREADY_INITIALIZED,
   sceAudioOutGetPortState's null state, sceAudioOutSetMixLevelPadSpk), and
   `core/libs/prx/libSceAudioIn/Export.cpp` (the open's checks, a port without a device).
@@ -7239,8 +7239,8 @@ code is never translated or copied. Cite the file and the commit.
   (src/sys/ps5/hle/acm.lisp); `core/libs/prx/libSceGameUpdate/Export.cpp` (the request ids and
   their limit, TOO_MANY_REQUESTS) (src/sys/ps5/hle/gameupd.lisp);
   `core/libs/prx/libSceVideodec2/include/Api.hpp` (the functions' names, by NID)
-  (src/sys/orbis/hle/vdec2.lisp).
-  For the library batches (src/sys/ps5/hle/aout2.lisp, src/sys/orbis/hle/audio.lisp,
+  (src/os/orbis/hle/vdec2.lisp).
+  For the library batches (src/sys/ps5/hle/aout2.lisp, src/os/orbis/hle/audio.lisp,
   ajm.lisp): `core/libs/prx/libSceAudioOut/src` (AudioOut.cpp: the Ex and Sys ports' modes, rates
   and checks, the monitor infos' sizes, the last output time, Outputs; AudioOut2System.cpp,
   AudioOut2Low.cpp, AudioOut2Context.cpp, AudioOut2User.cpp: the low-latency context's limits and
@@ -7252,7 +7252,7 @@ code is never translated or copied. Cite the file and the commit.
   resample ratio's check, the MP3 header's tables and Xing/LAME fields, the console batch's chunk
   layout and refusals; `src/DriverQueries.cpp`: the queries' flag checks; `Export.cpp` and
   `include/Api.hpp`: the Wwise Vorbis header packet's parameter, layout and codes).
-  For libSceNgs2 (src/sys/orbis/hle/ngs2.lisp): `core/libs/prx/libSceNgs2.native`
+  For libSceNgs2 (src/os/orbis/hle/ngs2.lisp): `core/libs/prx/libSceNgs2.native`
   (`include/Ngs2Types.hpp`: the structures' layouts, error codes, rack ids, waveform types, events,
   state flags, parameter ids; `src/System.cpp`, `src/Rack.cpp`: the options' defaults and checks, the
   infos' layouts, the query ids; `src/Voice.cpp`, `src/Render.cpp`: the events' state changes, the
@@ -7260,12 +7260,12 @@ code is never translated or copied. Cite the file and the commit.
   infos, the VAG and RIFF parsers' fields and checks; `Export.cpp`: the module enumerations' guest
   layouts, the streams' option, size, query ids and command checks; `PendingExports.cpp`: the FFT
   work's header, size and twiddle table).
-  For libSceAudio3d (src/sys/orbis/hle/audio3d.lisp, its speaker arrays in
+  For libSceAudio3d (src/os/orbis/hle/audio3d.lisp, its speaker arrays in
   src/sys/ps5/hle/aout2.lisp): `core/libs/prx/libSceAudio3d/Export.cpp` (the error codes, the open
   parameters' defaults, layout and checks, the one port and its queue, the beds', objects' and
   attributes' checks, the port's attributes and status, the report handlers' codes, the errors'
   texts, the AudioOut ports through the library).
-  For libSceAudioPropagation (src/sys/orbis/hle/aprop.lisp):
+  For libSceAudioPropagation (src/os/orbis/hle/aprop.lisp):
   `core/libs/prx/libSceAudioPropagation` (`AudioPropagation.hpp`: the error codes, the structures'
   ids, sizes and layouts; `Export.cpp`: the options' checks and the CPU memory's size, the objects'
   and attributes' checks, a source's default info and attributes, the attributes' reset values,
@@ -7284,7 +7284,7 @@ code is never translated or copied. Cite the file and the commit.
   `history.html`). tools/progress (docs/progress.md) has the idea, not its
   code.
   `tools/isa_profiles.py`). The Orbis HLE of the PS4's and the PS5's
-  shared libraries (src/sys/orbis/hle): libSceNet's error codes, socket
+  shared libraries (src/os/orbis/hle): libSceNet's error codes, socket
   options, epoll, pool and resolver checks (`core/libs/prx/libSceNet/Export.cpp`);
   libSceFiber's codes and checks, least context, option block magic, info
   block, flags and context fill (`core/libs/prx/libSceFiber/Export.cpp`);
@@ -7302,7 +7302,7 @@ code is never translated or copied. Cite the file and the commit.
   flags, __elf_phdr_match_addr and the internal segment information
   (`core/libs/prx/libkernel/Module`).
   At the same commit for the table of the Orbis libraries' functions
-  (src/sys/orbis/gen/nids.lisp, tools/isagen/onidgen.lisp): the names each library under
+  (src/os/orbis/gen/nids.lisp, tools/isagen/onidgen.lisp): the names each library under
   `core/libs/prx/<library>` declares in its `include` headers, and the NIDs of
   its functions known by NID only (`*Unknown_<nid>_nid_no_patch`,
   `*Inventory_<nid>_nid_no_patch`); names and library names only.
@@ -7319,7 +7319,7 @@ code is never translated or copied. Cite the file and the commit.
   calls (`core/libs/prx/libSceNpEntitlementAccess/Export.cpp`); libSceNpTrophy2's reward icon, trophy
   list and unlock callbacks (`core/libs/prx/libSceNpTrophy2/src/Context.cpp`, `GameInfo.cpp`).
   At commit `4c882c3a942a3dabbae1870bf67145efe9734c2b` for libkernel's PS5 second names (src/sys/ps5/hle
-  kalias.lisp, kproc.lisp, ksig.lisp, kpthr.lisp, ksync.lisp, ksys.lisp, kmisc.lisp, kps5.lisp; src/sys/orbis/hle
+  kalias.lisp, kproc.lisp, ksig.lisp, kpthr.lisp, ksync.lisp, ksys.lisp, kmisc.lisp, kps5.lisp; src/os/orbis/hle
   pthrex.lisp, ksce.lisp): the functions exported again with a `_nid_postfix` and their NIDs
   (`core/libs/prx/libkernel`); the process ids, limits, signals, sigsetjmp and ucontext offsets, kernel and
   named semaphores, kernel timers, barriers and spin locks, sysconf and sysctl values, system version
@@ -7328,28 +7328,28 @@ code is never translated or copied. Cite the file and the commit.
   (`System/src/ThermalSensors.cpp`, `Sandbox.cpp`, `Process.cpp`, `Coredump.cpp`, `Error.cpp`); the
   direct memory, resident and mapper calls (`DirectMemory/Export.cpp`, `SysExports.Mapper.cpp`).
   At the same commit for libSceNet's other exports, libSceNetCtl and libSceNetCtlAp (src/sys/ps5/hle
-  snet5.lisp, src/sys/orbis/hle netctl.lisp): the interfaces' names, flags and SceNetInterfaceInfo
+  snet5.lisp, src/os/orbis/hle netctl.lisp): the interfaces' names, flags and SceNetInterfaceInfo
   layout, the DNS, sync object, thread, resolver record and memory pool stats layouts, the daemons' and dump
   calls' checks and codes, the IPv4 text forms (parse_ipv4_parts), the DHCP option search (#DnB6WJ91HGg,
   `InventoryExports.cpp`), sceNetIoctl's command checks (`core/libs/prx/libSceNet/Export.cpp`,
   `include/Net.hpp`); NetCtl's callback tables, states, results and codes, NetCtlAp's states, sizes and codes
   (`core/libs/prx/libSceNetCtl/Export.cpp`, `core/libs/prx/libSceNetCtlAp/Export.cpp`).
-  At the same commit for libSceHttp (src/sys/orbis/hle/http1.lisp): the codes, the objects' option defaults
+  At the same commit for libSceHttp (src/os/orbis/hle/http1.lisp): the codes, the objects' option defaults
   and checks, the epoll calls, the cookie jar's limits, Domain rule, default path and SceHttpCookieStats
   layout, the URI build, copy, merge, sweep and unescape checks and sizes, the status line and header field
   parsers' checks and answers, the second NIDs of sceHttpInit and sceHttpTerm and AnyPS5's own
   Aps5HttpClient calls (`core/libs/prx/libSceHttp/Export.cpp`, `src/Options.cpp`, `src/Cookies.cpp`,
   `src/Uri.cpp`, `src/Parse.cpp`, `src/Client.cpp`, `src/HttpErrors.hpp`, `include/Http.hpp`).
-  At the same commit for libSceHttp2 (src/sys/orbis/hle/http2.lisp): the settings' defaults, the cookie box
+  At the same commit for libSceHttp2 (src/os/orbis/hle/http2.lisp): the settings' defaults, the cookie box
   calls and codes, the memory pool stats layout, the WebSocket checks and codes
   (`core/libs/prx/libSceHttp2/Export.cpp`, `Cookies.cpp`, `Transport.hpp`, `include/Http2.hpp`).
-  At the same commit for libSceSsl (src/sys/orbis/hle/ssl.lisp): the connection, verify option, version,
+  At the same commit for libSceSsl (src/os/orbis/hle/ssl.lisp): the connection, verify option, version,
   ALPN, CA list and certificate checks and codes, the NanoSSL key stubs
   (`core/libs/prx/libSceSsl/Export.cpp`, `SslTypes.hpp`).
 - **[CXX17]** ISO/IEC 14882:2017, *Programming languages - C++*, 21.6.2
   [new.delete] (the replaceable operators new and delete: the sized,
   nothrow and std::align_val_t forms and their arguments), which
-  src/sys/orbis/hle/libc.lisp's operators follow; their names mangled as
+  src/os/orbis/hle/libc.lisp's operators follow; their names mangled as
   the Itanium C++ ABI has them, as the game's imports name them.
 - **[MESAREGS]** Mesa 26.3.1 (cpmfile `mesa`, the release tarball),
   `src/amd/registers/gfx103.json` (SHA-256
@@ -7424,7 +7424,7 @@ code is never translated or copied. Cite the file and the commit.
   the C++ prototypes of the PS4's and PS5's library functions (`core/libs/prx/*/include/*.hpp`, the
   declarations marked `APS5_VABI`, their typedefs in `core/libs/SceTypes.hpp`), from which a script mapped each
   function's arguments and result to the formal hook types of src/core/hook.lisp in the `defhle` forms of
-  src/sys/orbis/hle and src/sys/ps5/hle (first; [KYTYPS5]'s `KYTY_SYSV_ABI` definitions and their `LIB_FUNC`
+  src/os/orbis/hle and src/sys/ps5/hle (first; [KYTYPS5]'s `KYTY_SYSV_ABI` definitions and their `LIB_FUNC`
   NIDs, `src/libs`, `src/kernel`, at its commit below, for the functions AnyPS5 does not declare). A prototype
   with a type the script could not map (long double, __int128, a struct by value, an unresolved typedef) was
   not used: that function keeps :u64 arguments.
@@ -7432,8 +7432,8 @@ code is never translated or copied. Cite the file and the commit.
   `d3e325159e5ce6cdb580c6f6b360430489fd0cda` (2026-12-04), GPL-2.0-only:
   libSceLibcInternal's NIDs as `src/libs/libC.cpp` and libcInternal export them (which C function each
   is), _Execute_once's flag values and call, init_env's parameters, catchReturnFromMain's log-and-return
-  (src/sys/orbis/hle/libci.lisp);
-  a PS5 emulator, read for facts only, no code taken (src/sys/orbis,
+  (src/os/orbis/hle/libci.lisp);
+  a PS5 emulator, read for facts only, no code taken (src/os/orbis,
   src/sys/ps5, src/isa/rdna): libSceAgc's register-default tables
   (`src/libs/agcRegisterDefaults.inc`, SHA-256
   `6b5c2103964ca1e65073c9e1ed687dacb6655404d096e9b919a194d57e0c06ba`, read
@@ -7452,12 +7452,12 @@ code is never translated or copied. Cite the file and the commit.
   (`src/graphics/guest_gpu/tile.cpp`, Gen5RenderTargetOffsetInBlock,
   LOG2_BLOCK_THIN_64KB; `gpu_defs.h`, kRenderTarget = #x1B); the NIDs of
   the libraries' functions (`src/libs/*.cpp`, LIB_FUNC).
-  For src/sys/orbis/hle (json.lisp): sce::Json's Value layout and value
+  For src/os/orbis/hle (json.lisp): sce::Json's Value layout and value
   types (`src/libs/libJson2.cpp`).
-  For src/sys/orbis/hle (fiber.lisp) and src/sys/ps5/hle (fiber5.lisp):
+  For src/os/orbis/hle (fiber.lisp) and src/sys/ps5/hle (fiber5.lisp):
   libSceFiber's codes, SceFiberInfo and the NIDs of its functions, among
   them six libkernel ones (`src/libs/libKernel.cpp`, namespace Fiber).
-  For src/sys/orbis/hle (services.lisp, savedata.lisp, dialog.lisp) and
+  For src/os/orbis/hle (services.lisp, savedata.lisp, dialog.lisp) and
   src/sys/ps5/hle (videoout.lisp): the user's accessibility settings, age
   level and game presets (`src/libs/libUserService.cpp`); add-on and
   temporary data (`src/libs/libAppContent.cpp`); the system service's
@@ -7487,14 +7487,14 @@ code is never translated or copied. Cite the file and the commit.
   DISPATCH_INDIRECT, the indirect draws' registers and COPY_DATA's reference
   clock (`src/graphics/guest_gpu/command_processor/pm4Handlers.cpp`)
   (src/isa/pm4/packet.lisp).
-  The audio libraries (src/sys/ps5/hle/aout2.lisp, src/sys/orbis/hle/audio.lisp, ajm.lisp,
+  The audio libraries (src/sys/ps5/hle/aout2.lisp, src/os/orbis/hle/audio.lisp, ajm.lisp,
   avplay.lisp): libSceAudioOut2's structures, error codes, defaults, port handles and queue model
   (`src/libs/libAudio2.cpp`); audio out's port state and routes, audio in's checks and silent state
   (`src/libs/audio.cpp`, `src/libs/audio_internal.h`, `src/libs/errno.h`); libSceAjm's batch,
   job and sideband layouts, flags and codes (`src/libs/ajm.cpp`, `src/libs/ajm/*.h`);
   libSceAvPlayer's structures, events, codes and per-call checks (`src/libs/avPlayer.cpp`).
   The libraries Unity's plugins import (src/sys/ps5/hle/ampr.lisp, acm.lisp, gameupd.lisp,
-  src/sys/orbis/hle/audiodec.lisp, vdec2.lisp): libSceAmpr's gather/scatter state, map brackets,
+  src/os/orbis/hle/audiodec.lisp, vdec2.lisp): libSceAmpr's gather/scatter state, map brackets,
   counters, record sizes and limits (`src/libs/libAmpr.cpp`); ampr2.lisp's AMM checks, the PRT
   allocation's types, GiveDirectMemory's checks, the OnCompletion forms (`src/libs/libAmpr.cpp`) and the
   AMM range (`src/kernel/memory.h`); libSceAudiodec's structures, sizes,
@@ -7502,19 +7502,19 @@ code is never translated or copied. Cite the file and the commit.
   memory sizes and codes (`src/libs/libVideoDec2.cpp`, `src/libs/videoDec2Decoder.cpp`);
   libSceAcm's contexts and batches (`src/libs/acm.cpp`, `src/libs/acm.h`); libSceGameUpdate's
   structures and codes (`src/libs/libGameUpdate.cpp`).
-  For the library batches (src/sys/ps5/hle/aout2.lisp, src/sys/orbis/hle/audio.lisp, ajm.lisp):
+  For the library batches (src/sys/ps5/hle/aout2.lisp, src/os/orbis/hle/audio.lisp, ajm.lisp):
   the loudness of silence and the speaker array's memory size (`src/libs/libAudio2.cpp`,
   `src/libs/audioSpeakerArray.cpp`); the HQ open (`src/libs/audio.cpp`); libSceAjm's job sizes,
   encode, resample and statistics jobs, the ATRAC9 config and MP3 frame infos' layouts
   (`src/libs/ajm.cpp`, `src/libs/audio.h`).
-  For libSceNgs2 (src/sys/orbis/hle/ngs2.lisp): the waveform blocks' passes, the pan work and
+  For libSceNgs2 (src/os/orbis/hle/ngs2.lisp): the waveform blocks' passes, the pan work and
   parameter, the default speaker angles and PanInit's checks, the geometry structures' layouts and
   defaults, the listener's axes (`src/libs/ngs2.cpp`).
   For libSceAudio3d: ObjectSetAttribute as SetAttributes of one, the attribute's layout
   (`src/libs/audio3d.cpp`).
   For libSceAudioPropagation: rays none, a count of 0 (`src/libs/libAudio.cpp`).
   the libraries' functions (`src/libs/*.cpp`, LIB_FUNC). The Orbis HLE
-  (src/sys/orbis/hle): libkernel's time-zone conversions
+  (src/os/orbis/hle): libkernel's time-zone conversions
   (`src/kernel/pthread.cpp`) and sceKernelStopUnloadModule's arguments
   (`src/libs/libKernel.cpp`); libSceHttp2's handles, options and request
   answers, its async send, read and wait (`src/libs/libHttp2.cpp`); libSceNetCtl's codes, union and
@@ -7522,7 +7522,7 @@ code is never translated or copied. Cite the file and the commit.
   libSceNpWebApi2's errors and calls (`src/libs/libNpWebApi2.cpp`);
   libSceRandom, libSceRemoteplay and sceNetHtons (`src/libs/libNet.cpp`).
   At the same commit for the table of the Orbis libraries' functions
-  (src/sys/orbis/gen/nids.lisp, tools/isagen/onidgen.lisp): the libraries (`LIB_NAME`) and
+  (src/os/orbis/gen/nids.lisp, tools/isagen/onidgen.lisp): the libraries (`LIB_NAME`) and
   NIDs (`LIB_FUNC`) of `src/libs/*.cpp` that AnyPS5's headers do not give;
   names and NIDs only.
   For the Unity plugins' imports: sceNetNtohs, sceNetCtlGetNatInfo's layout, libSceNpManager's
@@ -7534,14 +7534,14 @@ code is never translated or copied. Cite the file and the commit.
   (`src/libs/libNpEntitlementAccess.cpp`); libSceNpTrophy2's structures, codes, the trophy package's
   container and files, the progress points (`src/libs/libTrophy.cpp`, `src/common/trophies.cpp`,
   `src/common/trophies.h`) and libSceNpUniversalDataSystem's calls and its trophy events
-  (`src/libs/libTrophy.cpp`) (src/sys/orbis/hle/np.lisp, npmisc.lisp, npent.lisp, trophy2.lisp,
+  (`src/libs/libTrophy.cpp`) (src/os/orbis/hle/np.lisp, npmisc.lisp, npent.lisp, trophy2.lisp,
   npuds.lisp); the APR path calls with a prefix or a result per path and sceKernelAprGetFileStat
   (`src/libs/libAmpr.cpp`) (src/sys/ps5/hle/kapr.lisp); scePthreadGetname and scePthreadRename
   (`src/kernel/pthread.cpp`), sceKernelQueryMemoryProtection (`src/kernel/memory.cpp`),
   sceKernelCheckReachability (`src/kernel/fileSystem.cpp`) (thread.lisp, posix.lisp).
   The four functions libScePosix shares with libkernel (`src/libs/libKernel.cpp`, the functions
   registered in both): libkernel's forms serve both (a NID is one function).
-  For libkernel's sce calls (src/sys/orbis/hle/ksce.lisp, src/sys/ps5/hle/kps5.lisp): the asynchronous
+  For libkernel's sce calls (src/os/orbis/hle/ksce.lisp, src/sys/ps5/hle/kps5.lisp): the asynchronous
   I/O requests, results, states, ids and errors and the timer, read, write and file events
   (`src/libs/libKernel.cpp`); the batch map and memory pool entries, the pool's checks, PRT apertures,
   available direct memory and page table statistics (`src/kernel/memory.cpp`, `src/kernel/memory.h`).
@@ -7826,10 +7826,10 @@ code is never translated or copied. Cite the file and the commit.
 - **[C11]** ISO/IEC 9899:2011, *Programming languages - C*, as its last public working draft N1570
   (2011-04-12), https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf: 7.12 (sin, cos), 7.22.1.4
   (strtol), 7.27 (gmtime, localtime, mktime, difftime, strftime's conversions in the "C" locale),
-  7.21.5.2 (fflush) for src/sys/orbis/hle/libci.lisp, from memory of the text *(unverified)*.
+  7.21.5.2 (fflush) for src/os/orbis/hle/libci.lisp, from memory of the text *(unverified)*.
 - **[POSIX]** IEEE Std 1003.1-2024 (The Open Group Base Specifications Issue 8),
   https://pubs.opengroup.org/onlinepubs/9799919799/: setenv's errors (EINVAL for an empty name or one
-  with '=') for src/sys/orbis/hle/libci.lisp, from memory of the text *(unverified)*.
+  with '=') for src/os/orbis/hle/libci.lisp, from memory of the text *(unverified)*.
 - **[C23]** ISO/IEC 9899:2024, *Programming languages - C*, as its last public
   working draft N3220 (2024-02-22), https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf.
   6.3.1.3 (conversions of integers), 6.5.5 to 6.5.12 (the operators): what each

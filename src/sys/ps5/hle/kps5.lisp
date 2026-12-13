@@ -15,7 +15,7 @@
 ;;;; src/kernel/memory.cpp, memory.h and src/libs/libKernel.cpp; [ANYPS5] core/libs/prx/libkernel
 ;;;; (DirectMemory/Export.cpp, SysExports.cpp, SysExports.Mapper.cpp, System/src/Coredump.cpp).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defparameter *coredump-handler* 0)
 (declaim (type u64 *coredump-handler*))

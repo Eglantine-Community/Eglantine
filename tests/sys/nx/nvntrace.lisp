@@ -1,6 +1,6 @@
 ;; nvntrace.lisp - the trace of the NVN lookups (*HORIZON-TRACE*, --log 4): src/sys/nx/nvn/hooks.lisp's
-;; nvnBootstrapLoader and nvnDeviceGetProcAddress through src/sys/horizon/nn/dispatch.lisp's HOOK-LOOKUP-TRACE,
-;; and NVN-LOOKUPS-SAY (src/sys/horizon/svc.lisp). The values to check by hand:
+;; nvnBootstrapLoader and nvnDeviceGetProcAddress through src/os/horizon/nn/dispatch.lisp's HOOK-LOOKUP-TRACE,
+;; and NVN-LOOKUPS-SAY (src/os/horizon/svc.lisp). The values to check by hand:
 ;;  - a lookup that gives a function has no line, and is counted;
 ;;  - a lookup that gives 0 has a line: the thread, the loader, the name, x30 with its module and offset, and
 ;;    why: "nvnNonExistentFunc" is in no hook; "nvnSyncInitializeFromNvRmSyncNVX" is in ScarletNX's nvn.hook
@@ -9,7 +9,7 @@
 ;;    no module;
 ;;  - the counts' line comes one time: 3 gave a function, 5 gave 0;
 ;;  - the trace off: no line and no count, and each lookup gives the same address as with the trace on.
-(in-package :sys.horizon.nn)
+(in-package :os.horizon.nn)
 
 (host-wmem-reserve 39)
 
@@ -33,7 +33,7 @@
 (let ((p (stage-alloc 8)))
   (dotimes (i 4) (mem-write 8 (+ p i) (char-code (char "main" i))))
   (setq *mod-count* 1)
-  (sys.horizon::module-clear 0)
+  (os.horizon::module-clear 0)
   (setf (aref *mod-base* 0) +base+ (aref *mod-size* 0) #x10000 (aref *mod-name* 0) p (aref *mod-namelen* 0) 4))
 (hook-install)
 

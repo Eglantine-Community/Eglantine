@@ -7,7 +7,7 @@
 ;;;; and waited for; the bytes read, the result buffer; the commands CRI's middleware adds (sizes,
 ;;;; a write to an address, a marker, a kernel event, a NOP) run in order. Each line: the call and RAX.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defmacro t-call (label f a0 a1 a2 a3 &optional (a4 0) (a5 0) (s0 0))
   "run the HLE function F with RDI .. R9 and the first stack argument; say LABEL and RAX -> RAX"

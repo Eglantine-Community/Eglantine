@@ -3,7 +3,7 @@
 ;; written there, read back, cut short, its size, the host's own path of it, the file and the folder removed (a
 ;; folder that is not empty refused); a name that only begins with "/data" is no mount, and the save data's unmount
 ;; refuses "/data". The test removes an earlier run's file and folders first.
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

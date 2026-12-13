@@ -13,7 +13,7 @@
 ;;;; (File/src/Stdio.cpp, DirectMemory/PosixMemory.cpp, Time/Time.cpp, Pthread/Posix/Thread.cpp,
 ;;;; Module/src/DynamicLoader.cpp: the checks and errors).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +wait-umtx+ 24)
 

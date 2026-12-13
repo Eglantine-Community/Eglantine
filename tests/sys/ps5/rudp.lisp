@@ -7,7 +7,7 @@
 ;;;; poll's entries, its capacity, a cancel before a wait and a wait of no time; the end. Each line: the
 ;;;; call and RAX, then what it wrote.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 (defconstant +t-pool+ (+ +t-mem+ #x1000))

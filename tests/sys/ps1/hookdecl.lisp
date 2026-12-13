@@ -1,7 +1,7 @@
 ;;;; hookdecl.lisp - the PS1 BIOS's syscall-like hooks in core's table (src/sys/ps1/bios/decl.lisp), for ps1_hookdecl.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; After tests/sys/orbis/hookdecl.lisp's lines: each entry's count of numbers, and the static binding a
+;;;; After tests/os/orbis/hookdecl.lisp's lines: each entry's count of numbers, and the static binding a
 ;;;; recompiler makes (HOOK-SYSCALL-BIND) for a few selector values, the mask applied; a wrong one says DIFFER.
 
 (in-package :sys.ps1.bios)

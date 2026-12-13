@@ -17,7 +17,7 @@
 ;;;; its own answer, a name has none (RESOLVER_ENOHOST). Facts: [ANYPS5] core/libs/prx/libSceNet
 ;;;; (Export.cpp, InventoryExports.cpp, include/Net.hpp): the checks, error codes, layouts and states.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +snet-eintr+ 4)
 (defconstant +snet-ebusy+ 16)

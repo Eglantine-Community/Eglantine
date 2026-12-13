@@ -4,7 +4,7 @@
 ;; buffer that holds one record, one too small for any; fstat and read of it; getdents of a file and of no
 ;; descriptor; the folder opened for writing. Each record: its d_fileno, d_reclen, d_type and name. The test
 ;; removes an earlier run's files first.
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

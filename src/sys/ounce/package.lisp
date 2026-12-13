@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :sys.ounce
-  (:use :cl :core :lib :isa.a64 :sys.horizon)
+  (:use :cl :core :lib :isa.a64 :os.horizon)
   (:export #:*ounce-cpu* #:*ounce-insns*))
 
 (in-package :sys.ounce)

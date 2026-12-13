@@ -1,0 +1,52 @@
+;; csrng, spl: and the profanity filters ngc:u and ngct:u
+;; (src/os/horizon/service/spl.lisp and ngc.lisp) through sm, as Amberlith's
+;; csrng and ngc cases ask them. Each "ok" line checks a value against
+;; ScarletNX's misc.c (csrng and spl at 6954af42, ngc at b1f75bf5).
+(in-package :os.horizon.ipc)
+
+(defun bytes (a n) (loop for i below n collect (wr8 (+ a i))))
+
+(boot)
+
+(format t "~%---- csrng and spl~%")
+(defparameter *csrng* (open-service "csrng"))
+(put-string +buf+ "" #x200)
+(request 4 0 '() :b (list (list +buf+ 37)))
+(ask *csrng* "GenerateRandomBytes 37" 0)
+(check "bytes written, to the buffer's end only"
+       (list (notevery #'zerop (bytes +buf+ 8)) (notevery #'zerop (bytes (+ +buf+ 29) 8)) (wr8 (+ +buf+ 37))) '(t t 0))
+(request 4 0 '() :b (list (list (+ +buf+ #x100) 37)))
+(ask *csrng* "GenerateRandomBytes 37 again" 0)
+(check "other bytes" (equal (bytes +buf+ 37) (bytes (+ +buf+ #x100) 37)) nil)
+(defparameter *spl* (open-service "spl:"))
+(put-string +buf+ "" #x40)
+(request 4 7 '() :c (list (list +buf+ 32)))
+(ask *spl* "spl: GenerateRandomBytes 32" 0)
+(check "bytes written" (notevery #'zerop (bytes +buf+ 32)) t)
+
+(format t "~%---- ngc~%")
+(defparameter *ngc* (open-service "ngc:u"))
+(request 4 0 '())
+(ask *ngc* "GetContentVersion" 1)
+(check "version 1" (reply32 0) 1)
+(put-string +buf+ "a text" 7)
+(request 4 1 '(#xFFFF 0 0 0 0 0 0 0 0) :a (list (list +buf+ 7)))
+(ask *ngc* "Check" 1)
+(check "no word found" (reply32 0) 0)
+(put-string (+ +buf+ #x100) "xxxxxxxxxx" 16)
+(request 4 2 '(#xFFFF 0 0 0 0 0 0 0 0) :a (list (list +buf+ 7)) :b (list (list (+ +buf+ #x100) 16)))
+(ask *ngc* "Mask" 1)
+(check "nothing masked, the text back" (list (reply32 0) (guest-string (+ +buf+ #x100) 16)) '(0 "a text"))
+(put-string (+ +buf+ #x100) "xxxxxxxxxx" 16)
+(request 4 5 '(#xFFFF 0 0 0 0 0 0 0 0) :a (list (list +buf+ 7)) :b (list (list (+ +buf+ #x100) 3)))
+(ask *ngc* "Mask2, an output of 3 bytes" 1)
+(check "as much as the output holds" (bytes (+ +buf+ #x100) 4) (list 97 32 116 120))
+(defparameter *ngct* (open-service "ngct:u"))
+(request 4 0 '() :x (list (list +buf+ 7)))
+(ask *ngct* "Match" 1)
+(check "nothing matched" (logand (reply32 0) #xFF) 0)
+(put-string (+ +buf+ #x100) "xxxxxxxxxx" 16)
+(request 4 1 '() :x (list (list +buf+ 7)) :c (list (list (+ +buf+ #x100) 16)))
+(ask *ngct* "Filter" 0)
+(check "the text back" (guest-string (+ +buf+ #x100) 16) "a text")
+(format t "requests with no body here: ~D, to undeclared commands: ~D~%" *ipc-todo* *ipc-unknown*)

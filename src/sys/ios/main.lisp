@@ -12,7 +12,7 @@
 (define-machine-options "IMAGE: an ARM64 Mach-O 64-bit executable or raw AArch64 binary"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the 320x240 display every N frames (default 0: never)"))
 
-(define-state :packages (:sys.ios))
+(define-state :packages (:os.darwin :sys.ios))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)

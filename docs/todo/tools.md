@@ -44,7 +44,7 @@ See [#214](https://github.com/scarletnx/xspe/issues/214) and [#967](https://gith
 ## Open GitHub issues
 
 - [#214](https://github.com/scarletnx/xspe/issues/214) — Long term: xspe's own C compiler, building the generated kit
-- [#218](https://github.com/scarletnx/xspe/issues/218) — ctil: lower byte loops over guest memory to the host's memcpy, memmove, memset, memcmp and memchr (`src/sys/horizon/nn/libc.lisp`, `src/sys/horizon/nn/libcstr.lisp`)
+- [#218](https://github.com/scarletnx/xspe/issues/218) — ctil: lower byte loops over guest memory to the host's memcpy, memmove, memset, memcmp and memchr (`src/os/horizon/nn/libc.lisp`, `src/os/horizon/nn/libcstr.lisp`)
 - [#234](https://github.com/scarletnx/xspe/issues/234) — claude_ste100 fails on main
 - [#241](https://github.com/scarletnx/xspe/issues/241) — docs_check (docs/texfmt.md's index) and present_picagpu fail on main (`docs/texfmt.md`)
 - [#562](https://github.com/scarletnx/xspe/issues/562) — ctil: emit the sad paths (traps, exceptions, rare write-backs) out of line on its own (`tools/btil/src/lower.c`)

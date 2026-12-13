@@ -52,7 +52,7 @@ case('Lisp', {'a.lisp': '(defun f () (%getenv "XSPE_X"))\n; (%getenv "IN_A_COMME
      ['a.lisp:1: %getenv reads XSPE_X'])
 case('CMake', {'CMakeLists.txt': 'set(X "$ENV{XSPE_X}")\n# $ENV{IN_A_COMMENT}\n'}, 1, ['CMakeLists.txt:1: $ENV reads XSPE_X'])
 case('Python', {'t.py': 'import os\nx = os.environ.get("XSPE_X")\ny = os.environ["HOME"]\n'}, 1, ['t.py:2: os.environ reads XSPE_X'])
-case('a getenv implemented, not called', {'src/sys/win32/dll/ucrtbase.lisp': '(%getenv name)\n'}, 0)
+case('a getenv implemented, not called', {'src/os/win32/dll/ucrtbase.lisp': '(%getenv name)\n'}, 0)
 case('the ratchet allows what it lists', {'a.c': 'getenv("KIT_A"); getenv("KIT_B");\n'}, 0, left='a.c 2\n')
 case('... and no more', {'a.c': 'getenv("KIT_A"); getenv("KIT_B"); getenv("KIT_C");\n'}, 1,
      ['a.c: 3 reads, tools/ci/getenv-left.txt allows 2'], left='a.c 2\n')

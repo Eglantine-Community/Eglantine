@@ -16,7 +16,7 @@
 ;;;; agccmd.lisp's packets and a buffer of them run by the command processor. Each line:
 ;;;; the call and RAX, then what it wrote.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defmacro t-call (label f a0 a1 a2 &optional (a3 0) (a4 0) (a5 0))
   "run the HLE function F with RDI .. R9; say LABEL and RAX -> RAX"

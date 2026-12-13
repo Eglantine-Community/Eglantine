@@ -113,7 +113,7 @@
   (t-check "q2 unparked on GEQUAL wrap" (mx-parked (nvn-queue-channel q2)) 0)
   (t-check "zero skipped ops or timeouts" (list isa.sm53::*mx-skipped* isa.sm53::*mx-timeouts*) '(0 0))
 
-  ;; 3. nvnBootstrapLoader & nvnDeviceGetProcAddress + sys.horizon.nn hook-trap dispatch (int + float args)
+  ;; 3. nvnBootstrapLoader & nvnDeviceGetProcAddress + os.horizon.nn hook-trap dispatch (int + float args)
   (hook-install)
   (let* ((p-gpa (nvn-bootstrap-loader (t-put-cstr strbuf "nvnDeviceGetProcAddress")))
          (p-th (nvn-device-get-proc-address dev (t-put-cstr (+ strbuf 64) "nvnDeviceGetTextureHandle")))
@@ -124,7 +124,7 @@
     (t-check "GetProcAddress resolves GetTextureHandle" (> p-th 0) t)
     (t-check "GetProcAddress resolves SetLineWidth (f32)" (> p-lw 0) t)
     (t-check "unknown proc returns 0" p-unk 0)
-    ;; decode SVC immediate from standard +hook-base+ stub and dispatch via sys.horizon.nn:hook-trap
+    ;; decode SVC immediate from standard +hook-base+ stub and dispatch via os.horizon.nn:hook-trap
     (let* ((insn (nr32 p-th))
            (imm (ldb (byte 16 5) insn)))
       (setf (aref (a64-x cpu) 0) dev
@@ -134,7 +134,7 @@
       (t-check "hook-trap handled GetTextureHandle" (hook-trap cpu imm) 0)
       (t-check "X0 returned texture handle" (aref (a64-x cpu) 0) #x110300107)
       (t-check "PC returned to X30" (a64-pc cpu) #x400000))
-    ;; verify AAPCS64 float argument (S0 in V0) through sys.horizon.nn:hook-trap
+    ;; verify AAPCS64 float argument (S0 in V0) through os.horizon.nn:hook-trap
     (nvn-cmd-begin-recording cb)
     (let* ((insn (nr32 p-lw))
            (imm (ldb (byte 16 5) insn)))
@@ -185,7 +185,7 @@
   (t-check "null event get returns 0" (nvn-event-get-value 0) 0)
   (sched:clock-skip 500)
   (nvn-event-signal ev +nvn-event-signal-write+ 7)
-  (t-check "EventSignal synced maxwell-ticks to clock" *maxwell-ticks* (sys.horizon.service::gpu-ticks))
+  (t-check "EventSignal synced maxwell-ticks to clock" *maxwell-ticks* (os.horizon.service::gpu-ticks))
   (nvn-cmd-begin-recording cb)
   (nvn-cmd-wait-event cb ev +nvn-event-wait-equal+ 9)
   (nvn-cmd-fence-sync cb snc 0 0)

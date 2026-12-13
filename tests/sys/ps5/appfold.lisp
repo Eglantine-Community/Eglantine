@@ -6,7 +6,7 @@
 ;;;; /app0/media/modules/IL2CPPUSER.PRX and /app0/Media/Modules/Missing.prx: the host path's tail
 ;;;; and whether the host opens it.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defun t-fold (guest)
   (declare (type u32 guest))

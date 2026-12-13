@@ -18,7 +18,7 @@
 ;;;; (rec-run cpu stop max) is a drop-in for (a64-run cpu stop max)
 ;;;; (src/isa/a64/exec.lisp): run until pc = STOP, an exception is pending, or
 ;;;; MAX instructions ran -> the number run. Horizon's OS-RUN
-;;;; (src/sys/horizon/kernel/thread.lisp: a thread's code, up to an SVC, a
+;;;; (src/os/horizon/kernel/thread.lisp: a thread's code, up to an SVC, a
 ;;;; fault or a jump to 0) is redefined here to run it. An SVC (Horizon's,
 ;;;; or the nn hooks' trap) raises :syscall in its interpreter entry, which
 ;;;; leaves the block with the SVC counted and the pc on it, as a64-run
@@ -100,15 +100,15 @@
 
 ;;; ---- Horizon's thread runs ------------------------------------------------------------
 
-;; the kernel's OS-RUN (src/sys/horizon/kernel/thread.lisp: a thread's A64 code up to an exception,
+;; the kernel's OS-RUN (src/os/horizon/kernel/thread.lisp: a thread's A64 code up to an exception,
 ;; a jump to 0 or MAX instructions) runs blocks. Without the kernel (a build with the services
 ;; switch off) nothing would run them: the CPU would be interpreted while the run's first line says
 ;; recompiled, so that build is refused. Stale-code drops use *REC-STALE* and REC-DROP-STALE (block.lisp).
 (defmacro define-os-run ()
-  (let ((name (and (find-package :sys.horizon.kernel) (find-symbol "OS-RUN" :sys.horizon.kernel)))
-        (gone (and (find-package :sys.horizon.kernel) (find-symbol "OS-CODE-GONE" :sys.horizon.kernel))))
+  (let ((name (and (find-package :os.horizon.kernel) (find-symbol "OS-RUN" :os.horizon.kernel)))
+        (gone (and (find-package :os.horizon.kernel) (find-symbol "OS-CODE-GONE" :os.horizon.kernel))))
     (unless name
-      (error "the A64 recompiler runs Horizon's threads (OS-RUN of src/sys/horizon/kernel/thread.lisp), and ~
+      (error "the A64 recompiler runs Horizon's threads (OS-RUN of src/os/horizon/kernel/thread.lisp), and ~
               this build has no kernel (the services switch is off): -DXSPE_MACHINE_INTERP=ON interprets"))
     `(progn
        ;; a thread's run first drops the blocks of code that went: it holds no lock of the kernel here, as a

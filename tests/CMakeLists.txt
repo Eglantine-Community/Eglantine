@@ -825,9 +825,9 @@ foreach(area
         sys/nx
         sys/ps4
         sys/ps5
-        sys/orbis
+        os/orbis
         sys/ps3
-        sys/horizon
+        os/horizon
         sys/ounce
         sys/vita
         sys/nds
@@ -838,7 +838,7 @@ foreach(area
         sys/x360
         sys/xone
         sys/xsx
-        sys/win32
+        os/win32
         sys/q35
         sys/subleq
         sys/cy18

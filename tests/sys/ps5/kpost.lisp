@@ -4,7 +4,7 @@
 ;;;;
 ;;;; Each line: the call and RAX (a POSIX call's -1 with errno after it), then what it wrote.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

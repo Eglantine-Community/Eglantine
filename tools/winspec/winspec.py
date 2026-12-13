@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""winspec: the Windows DLLs' exports as stubs, one Lisp file a DLL (src/sys/win32/dll, cmake/win32.cmake).
+"""winspec: the Windows DLLs' exports as stubs, one Lisp file a DLL (src/os/win32/dll, cmake/win32.cmake).
 
   tools/winspec/winspec.py --wine DIR --out DIR [--check]
 
@@ -559,9 +559,9 @@ def render(module, spec_rel, commit, kept, entries):
         ';;;; Patched by tools/winspec (XSPE_REGEN, cmake/win32.cmake): the header and the stubs after the line',
         ';;;; STUBS are made again from Wine %s %s ([WINESRC]: names, ordinals, argument' % (commit, spec_rel),
         ';;;; kinds, forwards; facts only), the forms between them are kept. Filling a function: its form moved',
-        ';;;; above STUBS with its :ret and :args from the documentation and a body (src/sys/win32/README.md).',
+        ';;;; above STUBS with its :ret and :args from the documentation and a body (src/os/win32/README.md).',
         '',
-        '(in-package :sys.win32)',
+        '(in-package :os.win32)',
         '',
         '(defwin32-dll %s :path %s)' % (lstr(module), lstr(canonical_path(module))),
     ]
@@ -692,7 +692,7 @@ class Protos:
             ';;;; and :win-args), kept for later analysis: (defwin32-type SYMBOL :hook TYPE :kind KIND :c "WORDS"',
             ';;;; [:pointers N]); KIND scalar, enum, struct, union, handle, pointer, function-pointer.',
             '',
-            '(in-package :sys.win32)',
+            '(in-package :os.win32)',
             '']
         for sym in sorted(self.used):
             hook, kind, words, ptr = self.used[sym]
@@ -704,7 +704,7 @@ class Protos:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--wine', required=True, help='a Wine tree (its dlls/)')
-    ap.add_argument('--out', required=True, help='src/sys/win32/dll')
+    ap.add_argument('--out', required=True, help='src/os/win32/dll')
     ap.add_argument('--check', action='store_true', help='change nothing; exit 1 if a run would change a file')
     a = ap.parse_args()
     head_file = os.path.join(a.wine, '.git', 'HEAD')

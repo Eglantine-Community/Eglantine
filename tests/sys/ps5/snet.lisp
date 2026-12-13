@@ -6,7 +6,7 @@
 ;;;; a.b, a.b.c; octal and hex parts; white space may end it) as [ANYPS5] core/libs/prx/libSceNet/Export.cpp
 ;;;; (parse_ipv4_parts) has them; the rest as snet5.lisp and netctl.lisp say.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

@@ -1,4 +1,4 @@
-;;;; json.lisp - libSceJson2 (src/sys/orbis/hle/json.lisp) as a game's code calls it.
+;;;; json.lisp - libSceJson2 (src/os/orbis/hle/json.lisp) as a game's code calls it.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; A text parsed (every kind of value, escapes, a surrogate pair, the integers at the edges of
@@ -8,7 +8,7 @@
 ;;;; push_back, referArray and assignment, a value assigned one of its own members; texts the
 ;;;; parser refuses, nesting at its limit and past it. Each line: what was done, then what came.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

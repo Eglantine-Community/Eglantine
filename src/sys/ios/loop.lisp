@@ -19,6 +19,7 @@
   (host-wmem-reserve +aspace-bits+)
   (setq *now* 0 *insns* 0 *frames* 0 *ios-stop* 0 *frame-done* 0 *exit-code* 0)
   (sched-reset)
+  (darwin-configure-abi)
   (darwin-reset)
   (loader-reset)
   (let ((cpu *cpu*))

@@ -2,7 +2,7 @@
 
 `XSPE_MACHINE=ps4`. Packages `SYS.PS4` (the machine) and `SYS.PS4.MAIN`
 (the binary's entry), on top of the Orbis family's shared area
-(`SYS.ORBIS`, src/sys/orbis/README.md), which the build loads first
+(`OS.ORBIS`, src/os/orbis/README.md), which the build loads first
 (`XSPE_MACHINE_BASE`).
 
 Guests: `x86` (the APU's eight Jaguar cores: x86-64, src/isa/x86 in its
@@ -13,15 +13,15 @@ no x86 -> x86 pair yet, and guest code is never run natively.
 | File | What |
 |---|---|
 | `machine.cmake`, `files.cmake` | the guests, the shared area, the entry |
-| `params.lisp` | the PS4's constants for src/sys/orbis: SELF magic and version, the address layout |
+| `params.lisp` | the PS4's constants for src/os/orbis: SELF magic and version, the address layout |
 | `package.lisp` | `SYS.PS4` |
 | `main.lisp` | the binary's entry (docs/run.md) |
-| `display.lisp` | how the display shows a buffer (`display-show`; the scan-out buffers, flips and labels are src/sys/orbis/display.lisp's): a buffer the GPU drew from its image, otherwise read from guest memory, detiled (`isa.pm4:tile-offset`, Display2DThin) and shown as a picture through the presenter |
+| `display.lisp` | how the display shows a buffer (`display-show`; the scan-out buffers, flips and labels are src/os/orbis/display.lisp's): a buffer the GPU drew from its image, otherwise read from guest memory, detiled (`isa.pm4:tile-offset`, Display2DThin) and shown as a picture through the presenter |
 | `gpu.lisp` | submissions: `gpu-submit` runs a command buffer on `*lvp*` at once (its clock the guest's), `gpu-take-irq` hands the interrupts it raised to the libraries |
 | `hle/gnm.lisp` | libSceGnmDriver (HLE area): submissions (with a flip, and what the prepare-flip NOP asks), the helpers writing PM4 (shaders of every stage, draws, indirect draws, dispatches, flip waits, markers, the default state as CLEAR_STATE), the end-of-pipe event |
 
 The event queues the display and the GPU signal are libkernel's
-(`src/sys/orbis/hle/equeue.lisp`); without threads a wait on an empty
+(`src/os/orbis/hle/equeue.lisp`); without threads a wait on an empty
 queue times out at once (`equeue-block`, the seam for the scheduler).
 
 The display and the GPU files do not depend on the HLE: in lle mode

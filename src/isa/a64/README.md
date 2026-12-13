@@ -88,7 +88,7 @@ XZR and with an odd Rs), and `a64_sem_cas` runs it again as host atomics
 of them, evaluated, lowered with the plain read and write
 (`lower_a64lse`) and with the unix resolute's host atomics
 (`lower_a64lse_cas`). `a64_lse_kernel` and `a64_lse_host`
-(tests/sys/horizon, `lse.s`) run four guest threads of them on Horizon's
+(tests/os/horizon, `lse.s`) run four guest threads of them on Horizon's
 kernel, in the deterministic mode and on host threads: a count that an
 atomic loses comes out short. `a64_qemu_a78c` runs `qemu/body.s`,
 `qemu/lse.s` and `qemu/a78c.s` (RDM, DotProd, FlagM) on the a78c model and

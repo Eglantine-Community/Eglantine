@@ -4,7 +4,7 @@
 ;;;; Facts from AnyPS5's core/libs/prx/libSceVideoOut (src/Output.cpp, src/Event.cpp, src/Buffer.cpp,
 ;;;; src/VideoOutDriver.cpp, InventoryExports.cpp, include/VideoOutDriver.hpp, SceTypes.hpp) [ANYPS5] and
 ;;;; KytyPS5's src/graphics/presentation/videoOut.cpp and src/libs/errno.h [KYTYPS5]. The port is the
-;;;; Orbis HLE's one (src/sys/orbis/hle/videoout.lisp: handle 1, the main bus, 1920x1080 SDR 59.94 Hz)
+;;;; Orbis HLE's one (src/os/orbis/hle/videoout.lisp: handle 1, the main bus, 1920x1080 SDR 59.94 Hz)
 ;;;; with the PS5's buffers (videoout.lisp). Where AnyPS5 raises a guest exception these answer the
 ;;;; error code it names (*approximate*: no exception).
 ;;;;
@@ -32,7 +32,7 @@
 
 (defun vo2-fresh ()
   "no buffer was ever registered on the port"
-  (let ((any (if (> sys.orbis::*vo-groups* 0) 1 0)))
+  (let ((any (if (> os.orbis::*vo-groups* 0) 1 0)))
     (dotimes (k 16) (when (= (aref *vo2-buffer-used* k) 1) (setq any 1)))
     (= any 0)))
 
@@ -41,23 +41,23 @@
 (defun vo2-add-event (eq handle ident udata)
   (declare (type u64 eq handle ident udata))
   (cond ((/= (wrap 32 handle) 1) +vo-error-invalid-handle+)
-        ((= (sys.orbis::eq-index eq) 16) +vo-error-invalid-event-queue+)
-        (t (let ((r (sys.orbis::equeue-add eq ident sys.orbis::+filter-video-out+ 1 udata)))
-             (cond ((/= r 0) (if (= r sys.orbis::+kernel-enomem+) +vo-error-no-memory+ +vo-error-invalid-event-queue+))
+        ((= (os.orbis::eq-index eq) 16) +vo-error-invalid-event-queue+)
+        (t (let ((r (os.orbis::equeue-add eq ident os.orbis::+filter-video-out+ 1 udata)))
+             (cond ((/= r 0) (if (= r os.orbis::+kernel-enomem+) +vo-error-no-memory+ +vo-error-invalid-event-queue+))
                    (t (when (= ident +vo-event-set-mode+)
-                        (let ((s (sys.orbis::eq-find (sys.orbis::eq-index eq) ident sys.orbis::+filter-video-out+)))
-                          (setf (aref sys.orbis::*ev-triggered* s) 1 (aref sys.orbis::*ev-fflags* s) 1
-                                (aref sys.orbis::*ev-data* s) (logior (ash *vo2-output-mode* 16) (ash 1 12)))))
+                        (let ((s (os.orbis::eq-find (os.orbis::eq-index eq) ident os.orbis::+filter-video-out+)))
+                          (setf (aref os.orbis::*ev-triggered* s) 1 (aref os.orbis::*ev-fflags* s) 1
+                                (aref os.orbis::*ev-data* s) (logior (ash *vo2-output-mode* 16) (ash 1 12)))))
                       0))))))
 (defun vo2-delete-event (eq handle ident)
   (declare (type u64 eq handle ident))
   (cond ((/= (wrap 32 handle) 1) +vo-error-invalid-handle+)
-        ((= (sys.orbis::eq-index eq) 16) +vo-error-invalid-event-queue+)
-        (t (let ((r (sys.orbis::equeue-delete eq ident sys.orbis::+filter-video-out+)))
+        ((= (os.orbis::eq-index eq) 16) +vo-error-invalid-event-queue+)
+        (t (let ((r (os.orbis::equeue-delete eq ident os.orbis::+filter-video-out+)))
              (cond ((= r 0) 0)
-                   ((= r sys.orbis::+kernel-enoent+) +vo-error-invalid-event-ps5+)
-                   ((= r sys.orbis::+kernel-enomem+) +vo-error-no-memory+)
-                   ((= r sys.orbis::+kernel-ebadf+) +vo-error-invalid-event-queue+)
+                   ((= r os.orbis::+kernel-enoent+) +vo-error-invalid-event-ps5+)
+                   ((= r os.orbis::+kernel-enomem+) +vo-error-no-memory+)
+                   ((= r os.orbis::+kernel-ebadf+) +vo-error-invalid-event-queue+)
                    (t +vo-error-device-failure+))))))
 ;; (equeue, handle, udata) / (equeue, handle)
 (defhle "libSceVideoOut" "sceVideoOutAddPreVblankStartEvent" :ret :i32 :args ((eq :i64) (h :i32) (ud :addr)) (vo2-add-event eq h +vo-event-pre-vblank+ ud))
@@ -162,7 +162,7 @@
 (defhle "libSceVideoOut" "sceVideoOutAdjustColorSpaceConversion_" :ret :i32 :args ((handle :i32) (settings :addr) (size :u32))
   (if (< (wrap 32 size) 32) +vo-error-invalid-value+ (vo2-adjust-color handle settings)))
 ;; (settings, float gamma, size): gamma 0.1 to 2.0 stored
-(sys.orbis::defhle-fp "libSceVideoOut" "sceVideoOutColorSettingsSetGamma_" :int ((settings :int) (gamma :f32) (size :int))
+(os.orbis::defhle-fp "libSceVideoOut" "sceVideoOutColorSettingsSetGamma_" :int ((settings :int) (gamma :f32) (size :int))
   (cond ((< (wrap 32 size) 16) +vo-error-invalid-value+)
         ((= settings 0) +vo-error-invalid-address+)
         ((or (fnan-p :f32 gamma) (= (flt :f32 gamma +f32-gamma-min+) 1) (= (flt :f32 +f32-gamma-max+ gamma) 1))
@@ -176,10 +176,10 @@
   (vo2-csc-default settings))
 (defhle "libSceVideoOut" "sceVideoOutColorSpaceConversionSettingsSetDefaultSdrToHdrConversion_" :ret :i32 :args ((settings :addr) (size :u32))
   (if (< (wrap 32 size) 32) +vo-error-invalid-value+ (vo2-csc-default settings)))
-(sys.orbis::defhle-fp "libSceVideoOut" "sceVideoOutColorSpaceConversionSettingsSetSdrToHdrConversion" :int
+(os.orbis::defhle-fp "libSceVideoOut" "sceVideoOutColorSpaceConversionSettingsSetSdrToHdrConversion" :int
     ((settings :int) (luma :f32) (option :int))
   (progn luma option (if (= settings 0) +vo-error-invalid-address+ 0)))
-(sys.orbis::defhle-fp "libSceVideoOut" "sceVideoOutColorSpaceConversionSettingsSetSdrToHdrConversion_" :int
+(os.orbis::defhle-fp "libSceVideoOut" "sceVideoOutColorSpaceConversionSettingsSetSdrToHdrConversion_" :int
     ((settings :int) (luma :f32) (option :int) (size :int))
   (progn luma option
          (cond ((< (wrap 32 size) 32) +vo-error-invalid-value+) ((= settings 0) +vo-error-invalid-address+) (t 0))))
@@ -200,7 +200,7 @@
   (let ((s (wrap 32 set)))
     (cond ((= attr 0) +vo-error-invalid-address+)
           ((/= (wrap 32 handle) 1) +vo-error-invalid-handle+)
-          ((or (>= s 4) (>= s sys.orbis::*vo-groups*)) +vo-error-invalid-index+)
+          ((or (>= s 4) (>= s os.orbis::*vo-groups*)) +vo-error-invalid-index+)
           ((or (/= (mem-read 32 (+ attr 28) :le) 0) (/= (mem-read 64 (+ attr 32) :le) 0)) +vo-error-invalid-option+)
           ((/= (mem-read 32 (+ attr 8) :le) 0) +vo-error-invalid-aspect+)
           ((> (mem-read 32 (+ attr 12) :le) (mem-read 32 (+ attr 20) :le)) +vo-error-invalid-pitch+)
@@ -216,7 +216,7 @@
           ((/= (wrap 32 handle) 1) +vo-error-invalid-handle+)
           ((or (< m 1) (> m 6)) +vo-error-invalid-value+)
           ((and (/= i #xFFFFFFFF) (or (>= i 16) (= (aref *vo2-buffer-used* i) 0))) +vo-error-invalid-index+)
-          (t (unless (= i #xFFFFFFFF) (sys.orbis::vo-flip i arg))
+          (t (unless (= i #xFFFFFFFF) (os.orbis::vo-flip i arg))
              (setq *vo2-eop-token* (wrap 32 (+ *vo2-eop-token* 1)))
              (when (= *vo2-eop-token* 0) (setq *vo2-eop-token* 1))
              (mem-write 32 token *vo2-eop-token* :le)

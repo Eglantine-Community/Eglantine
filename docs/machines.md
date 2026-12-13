@@ -21,15 +21,15 @@ checks that it does). Replace both when the machine's first area is written.
 | PlayStation | `ps1` | `src/sys/ps1` |
 | PlayStation 2 | `ps2` | `src/sys/ps2` |
 | PlayStation 3 | `ps3` | `src/sys/ps3` |
-| PlayStation 4 | `ps4` | `src/sys/ps4` |
-| PlayStation 5 (CPU-drawn programs; no GPU) | `ps5` | `src/sys/ps5` |
+| PlayStation 4 | `ps4` | `src/sys/ps4`, `src/os/orbis` |
+| PlayStation 5 (CPU-drawn programs; no GPU) | `ps5` | `src/sys/ps5`, `src/os/orbis` |
 | Microsoft Xbox Series X\|S (PE32+ titles load and run on the CPU; XMem and XGameRuntime's start; no GPU) | `xsx` | `src/sys/xsx` |
 | Microsoft Xbox One (Gen8 profile on `src/sys/xsx` and `src/sys/x64`: PE32+ titles, XMem and XGameRuntime HLE; no GPU) | `xone` | `src/sys/xone`, `src/sys/xsx` |
-| Windows x64 (WIP: PE32+ programs load with the virtual DLLs and DLL overrides; transpiles, not yet run or tested) | `win32` | `src/sys/win32` |
+| Windows x64 (WIP: PE32+ programs load with the virtual DLLs and DLL overrides; transpiles, not yet run or tested) | `win32` | `src/sys/win32`, `src/os/win32` |
 | PlayStation Vita | `vita` | `src/sys/vita` |
 | PlayStation Portable (programs load and run their threads; files, the GE, the display and audio not described yet) | `psp` | `src/sys/psp` |
-| Nintendo Switch | `nx` | `src/sys/nx` |
-| Nintendo Switch 2 (Cortex-A78C at EL0, GA10F GPU model with `mme2` and `sm86`, GPU presenter and NVN HLE hooks) | `ounce` | `src/sys/ounce` |
+| Nintendo Switch | `nx` | `src/sys/nx`, `src/os/horizon` |
+| Nintendo Switch 2 (Cortex-A78C at EL0, GA10F GPU model with `mme2` and `sm86`, GPU presenter and NVN HLE hooks) | `ounce` | `src/sys/ounce`, `src/os/horizon` |
 | Nintendo 64 | `n64` | `src/sys/n64` |
 | Nintendo GameCube (a DOL as the IPL leaves one; `gx` described with a reference rasterizer) | `gc` | `src/sys/gc` |
 | Nintendo Wii (Broadway with 8 BATs, 64 MiB MEM2, Hollywood MMIO and minimal synchronous IOS HLE on `src/sys/gc`) | `wii` | `src/sys/wii`, `src/sys/gc` |
@@ -41,7 +41,7 @@ checks that it does). Replace both when the machine's first area is written.
 | Nintendo Entertainment System (NTSC) | `nes` | `src/sys/nes` |
 | Nintendo 3DS | `ctr` | `src/sys/ctr` |
 | Nokia N-Gage (ARMv4T, 176x208 LCD, keypad/audio MMIO, Symbian OS 6.1 SWI HLE and E32/ELF32 loader) | `ngage` | `src/sys/ngage` |
-| Apple iOS (AArch64 EL0 HLE: 24 MHz counter, 39-bit wide space, Darwin TLS `TPIDRRO_EL0`/`x18`, Mach-O 64-bit & `LC_DYLD_CHAINED_FIXUPS` loader, Darwin/XNU `svc #0x80` BSD/Mach traps and `libSystem` stubs) | `ios` | `src/sys/ios` |
+| Apple iOS (AArch64 EL0 HLE on `src/os/darwin`: 24 MHz counter, 39-bit wide space, Darwin TLS `TPIDRRO_EL0`/`x18`, Mach-O 64-bit & `LC_DYLD_CHAINED_FIXUPS` loader, Darwin/XNU `svc #0x80` BSD/Mach traps and `libSystem` stubs) | `ios` | `src/sys/ios`, `src/os/darwin` |
 | Android arm64 (AArch64 EL0 on `src/os/android`: 39-bit guest address space, bionic `TPIDR_EL0` TLS, ELF64/`ET_DYN` dynamic loader, Linux AArch64 SVC and bionic HLE hooks) | `android/arm64` (`arm64`) | `src/sys/android/arm64`, `src/os/android` |
 | Atari 2600 | `a2600` | `src/sys/a2600` |
 | Atari ST (MC68000 with 24-bit bus errors, ST Shifter low/med/high planar video, MC68901 MFP timers/IRQs, YM2149 stubs, GEMDOS `.PRG` loader) | `st` | `src/sys/st` |

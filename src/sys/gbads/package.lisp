@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; src/sys/gbads is the base area of XSPE_MACHINE=gba and nds
-;;;; (XSPE_MACHINE_BASE, as src/sys/orbis is the PS4's and the PS5's): the
+;;;; (XSPE_MACHINE_BASE, as src/os/orbis is the PS4's and the PS5's): the
 ;;;; board's clock, events and interrupts and the hooks the machine defines
 ;;;; again (board.lisp), the CPU's privileged state for the machine, its stop
 ;;;; and the run loop (cpu.lisp), the four timers (timers.lisp), the BIOS's

@@ -4,7 +4,7 @@
  * The fixture of the ps5 machine's tests (tests/sys/ps5): nothing in it
  * comes from a console or a game. It writes DIR/eboot.elf, a 64-bit
  * little-endian x86-64 ELF of type ET_SCE_DYNEXEC with what the Orbis
- * loader (src/sys/orbis) reads, DIR/eboot.bin, the same in a SELF
+ * loader (src/os/orbis) reads, DIR/eboot.bin, the same in a SELF
  * container with the PS5's magic, and DIR/eboot4.bin, the same with the
  * PS4's magic, which the PS5 also loads (src/sys/ps5/params.lisp), in the
  * PS4's format of the dynamic section:
@@ -17,7 +17,7 @@
  *   0x3800          PT_SCE_DYNLIBDATA: string table, symbols, JMPREL
  *
  * and DIR/eboot5.elf, DIR/eboot5.bin (with the PS5's magic), the same in
- * the PS5's format (src/sys/orbis/module.lisp): no PT_SCE_DYNLIBDATA, the
+ * the PS5's format (src/os/orbis/module.lisp): no PT_SCE_DYNLIBDATA, the
  * dynamic section and the tables in a PT_LOAD segment with no access
  * flags, named by the standard tags as addresses from the base and by the
  * _1 module and library tags:
@@ -38,7 +38,7 @@
  * with bytes (flags bit 11 "blocked" and the header's index in bits 20-31,
  * the offset of its bytes in the SELF, their size twice), then the ELF's
  * headers and the segments' bytes. The layouts are those
- * src/sys/orbis/self.lisp reads (after shadPS4's src/core/loader/elf.h
+ * src/os/orbis/self.lisp reads (after shadPS4's src/core/loader/elf.h
  * and AnyPS5's tools/unwrap_self.py, facts only). No signature, digest or
  * extended information: the loader reads none of them.
  *

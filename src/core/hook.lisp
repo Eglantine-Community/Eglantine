@@ -2,8 +2,8 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; A platform's HLE replaces functions of a program's libraries or SDK by
-;;;; bodies in Lisp (the Switch's nn hooks, src/sys/horizon/nn; the PS4's and
-;;;; the PS5's libraries, src/sys/orbis/hle and src/sys/ps5/hle; the Vita's,
+;;;; bodies in Lisp (the Switch's nn hooks, src/os/horizon/nn; the PS4's and
+;;;; the PS5's libraries, src/os/orbis/hle and src/sys/ps5/hle; the Vita's,
 ;;;; src/sys/vita/hle). Each such function is declared once, in a top-level
 ;;;; form of its platform (defhook, defhle, defvhle), with its prototype as a
 ;;;; keyword plist after the literal data that names it, then its body if it

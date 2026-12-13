@@ -11,7 +11,7 @@ if(XSPE_MACHINE STREQUAL "ctr")
             COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/ctr_ipclist.rsp -DPYTHON=${XSPE_PYTHON3} -DMODE=--ctr-sizes
                 -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py -DDIR=${PROJECT_SOURCE_DIR}/src/sys/ctr
                 "-DINPUT=${ctr_ipc_in};${CMAKE_CURRENT_LIST_DIR}/ipclist.lisp" -DOUT=${CMAKE_CURRENT_BINARY_DIR}
-                -P ${PROJECT_SOURCE_DIR}/tests/sys/horizon/ipclist.cmake)
+                -P ${PROJECT_SOURCE_DIR}/tests/os/horizon/ipclist.cmake)
         set_tests_properties(ctr_ipclist PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
         # the pad's solve onto the abstract HID state, its transform proved (hidpad.lisp)
         xspe_eval_test(ctr_hidpad ${ctr_ipc_in} ${XSPE_HID_PROVE} ${CMAKE_CURRENT_LIST_DIR}/hidpad.lisp)

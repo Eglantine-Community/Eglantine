@@ -1,0 +1,60 @@
+;;;; msvfw32.lisp - msvfw32.dll, a virtual DLL: its exports, the stubs made from Wine's spec (tools/winspec).
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; Patched by tools/winspec (XSPE_REGEN, cmake/win32.cmake): the header and the stubs after the line
+;;;; STUBS are made again from Wine 957ac7cfa dlls/msvfw32/msvfw32.spec ([WINESRC]: names, ordinals, argument
+;;;; kinds, forwards; facts only), the forms between them are kept. Filling a function: its form moved
+;;;; above STUBS with its :ret and :args from the documentation and a body (src/os/win32/README.md).
+
+(in-package :os.win32)
+
+(defwin32-dll "msvfw32.dll" :path "C:\\Windows\\System32\\msvfw32.dll")
+
+;;; STUBS (tools/winspec): 47. A stub says its name at its first call and returns 0.
+(defwin32-stdcall "VideoForWindowsVersion" :ordinal 2 :ret :u32 :args () :win-ret win-dword :win-args ())
+(defwin32-stdcall "DrawDibBegin" :ret :i32 :args ((hdd :addr) (hdc :addr) (dx-dst :i32) (dy-dst :i32) (lpbi :addr) (dx-src :i32) (dy-src :i32) (w-flags :u32)) :win-ret win-bool :win-args (win-hdrawdib win-hdc win-int win-int win-lpbitmapinfoheader win-int win-int win-uint))
+(defwin32-stdcall "DrawDibChangePalette" :ret :i32 :args ((hdd :addr) (i-start :i32) (i-len :i32) (lppe :addr)) :win-ret win-bool :win-args (win-hdrawdib win-int win-int win-lppaletteentry))
+(defwin32-stdcall "DrawDibClose" :ret :i32 :args ((hdd :addr)) :win-ret win-bool :win-args (win-hdrawdib))
+(defwin32-stdcall "DrawDibDraw" :ret :i32 :args ((hdd :addr) (hdc :addr) (x-dst :i32) (y-dst :i32) (dx-dst :i32) (dy-dst :i32) (lpbi :addr) (lp-bits :addr) (x-src :i32) (y-src :i32) (dx-src :i32) (dy-src :i32) (w-flags :u32)) :win-ret win-bool :win-args (win-hdrawdib win-hdc win-int win-int win-int win-int win-lpbitmapinfoheader win-lpvoid win-int win-int win-int win-int win-uint))
+(defwin32-stdcall "DrawDibEnd" :ret :i32 :args ((hdd :addr)) :win-ret win-bool :win-args (win-hdrawdib))
+(defwin32-stdcall "DrawDibGetBuffer" :ret :addr :args ((hdd :addr) (lpbi :addr) (dw-size :u32) (dw-flags :u32)) :win-ret win-lpvoid :win-args (win-hdrawdib win-lpbitmapinfoheader win-dword win-dword))
+(defwin32-stdcall "DrawDibGetPalette" :ret :addr :args ((hdd :addr)) :win-ret win-hpalette :win-args (win-hdrawdib))
+(defwin32-stdcall "DrawDibOpen" :ret :addr :args () :win-ret win-hdrawdib :win-args ())
+(defwin32-stdcall "DrawDibProfileDisplay" :ret :u32 :args ((lpbi :addr)) :win-ret win-dword :win-args (win-lpbitmapinfoheader))
+(defwin32-stdcall "DrawDibRealize" :ret :u32 :args ((hdd :addr) (hdc :addr) (f-background :i32)) :win-ret win-uint :win-args (win-hdrawdib win-hdc win-bool))
+(defwin32-stdcall "DrawDibSetPalette" :ret :i32 :args ((hdd :addr) (hpal :addr)) :win-ret win-bool :win-args (win-hdrawdib win-hpalette))
+(defwin32-stdcall "DrawDibStart" :ret :i32 :args ((hdd :addr) (rate :u32)) :win-ret win-bool :win-args (win-hdrawdib win-dword))
+(defwin32-stdcall "DrawDibStop" :ret :i32 :args ((hdd :addr)) :win-ret win-bool :win-args (win-hdrawdib))
+(defwin32-stdcall "DrawDibTime" :ret :i32 :args ((hdd :addr) (lpddtime :addr)) :win-ret win-bool :win-args (win-hdrawdib win-lpdrawdibtime))
+(defwin32-stdcall "GetOpenFileNamePreview" :ret :i32 :args ((lpofn :addr)) :win-ret win-bool :win-args (win-lpopenfilenamea))
+(defwin32-stdcall "GetOpenFileNamePreviewA" :ret :i32 :args ((lpofn :addr)) :win-ret win-bool :win-args (win-lpopenfilenamea))
+(defwin32-stdcall "GetOpenFileNamePreviewW" :ret :i32 :args ((lpofn :addr)) :win-ret win-bool :win-args (win-lpopenfilenamew))
+(defwin32-stdcall "GetSaveFileNamePreviewA" :ret :i32 :args ((lpofn :addr)) :win-ret win-bool :win-args (win-lpopenfilenamea))
+(defwin32-stdcall "GetSaveFileNamePreviewW" :ret :i32 :args ((lpofn :addr)) :win-ret win-bool :win-args (win-lpopenfilenamew))
+(defwin32-stdcall "ICClose" :ret :i64 :args ((hic :addr)) :win-ret win-lresult :win-args (win-hic))
+(defwin32-cdecl "ICCompress" :ret :u64 :args ((long1 :i64) (long2 :i64) (ptr3 :addr) (ptr4 :addr) (ptr5 :addr) (ptr6 :addr) (ptr7 :addr) (ptr8 :addr) (long9 :i64) (long10 :i64) (long11 :i64) (ptr12 :addr) (ptr13 :addr)))
+(defwin32-stdcall "ICCompressorChoose" :ret :i32 :args ((hwnd :addr) (ui-flags :u32) (pv-in :addr) (lp-data :addr) (pc :addr) (lpsz-title :addr)) :win-ret win-bool :win-args (win-hwnd win-uint win-lpvoid win-lpvoid win-pcompvars win-lpstr))
+(defwin32-stdcall "ICCompressorFree" :ret :void :args ((pc :addr)) :win-ret win-void :win-args (win-pcompvars))
+(defwin32-cdecl "ICDecompress" :ret :u64 :args ((long1 :i64) (long2 :i64) (ptr3 :addr) (ptr4 :addr) (ptr5 :addr) (ptr6 :addr)))
+(defwin32-cdecl "ICDraw" :ret :u64 :args ((long1 :i64) (long2 :i64) (ptr3 :addr) (ptr4 :addr) (long5 :i64) (long6 :i64)))
+(defwin32-cdecl "ICDrawBegin" :ret :u64 :args ((long1 :i64) (long2 :i64) (long3 :i64) (long4 :i64) (long5 :i64) (long6 :i64) (long7 :i64) (long8 :i64) (long9 :i64) (ptr10 :addr) (long11 :i64) (long12 :i64) (long13 :i64) (long14 :i64) (long15 :i64) (long16 :i64)))
+(defwin32-stdcall "ICGetDisplayFormat" :ret :addr :args ((hic :addr) (in :addr) (out :addr) (depth :i32) (width :i32) (height :i32)) :win-ret win-hic :win-args (win-hic win-bitmapinfoheader* win-bitmapinfoheader* win-int win-int win-int))
+(defwin32-stdcall "ICGetInfo" :ret :i64 :args ((hic :addr) (picinfo :addr) (cb :u32)) :win-ret win-lresult :win-args (win-hic win-icinfo* win-dword))
+(defwin32-stdcall "ICImageCompress" :ret :addr :args ((hic :addr) (ui-flags :u32) (lpbi-in :addr) (lp-bits :addr) (lpbi-out :addr) (l-quality :i32) (pl-size :addr)) :win-ret win-handle :win-args (win-hic win-uint win-lpbitmapinfo win-lpvoid win-lpbitmapinfo win-long win-long*))
+(defwin32-stdcall "ICImageDecompress" :ret :addr :args ((hic :addr) (ui-flags :u32) (lpbi-in :addr) (lp-bits :addr) (lpbi-out :addr)) :win-ret win-handle :win-args (win-hic win-uint win-lpbitmapinfo win-lpvoid win-lpbitmapinfo))
+(defwin32-stdcall "ICInfo" :ret :i32 :args ((type :u32) (handler :u32) (info :addr)) :win-ret win-bool :win-args (win-dword win-dword win-icinfo*))
+(defwin32-stdcall "ICInstall" :ret :i32 :args ((type :u32) (handler :u32) (lparam :i64) (desc :addr) (flags :u32)) :win-ret win-bool :win-args (win-dword win-dword win-lparam win-char* win-uint))
+(defwin32-stdcall "ICLocate" :ret :addr :args ((type :u32) (handler :u32) (in :addr) (out :addr) (mode :u16)) :win-ret win-hic :win-args (win-dword win-dword win-bitmapinfoheader* win-bitmapinfoheader* win-word))
+(defwin32-stub "ICMThunk")
+(defwin32-stdcall "ICOpen" :ret :addr :args ((fcc-type :u32) (fcc-handler :u32) (w-mode :u32)) :win-ret win-hic :win-args (win-dword win-dword win-uint))
+(defwin32-stdcall "ICOpenFunction" :ret :addr :args ((fcc-type :u32) (fcc-handler :u32) (w-mode :u32) (lpfn-handler :addr)) :win-ret win-hic :win-args (win-dword win-dword win-uint win-driverproc))
+(defwin32-stdcall "ICRemove" :ret :i32 :args ((type :u32) (handler :u32) (flags :u32)) :win-ret win-bool :win-args (win-dword win-dword win-uint))
+(defwin32-stdcall "ICSendMessage" :ret :i64 :args ((hic :addr) (msg :u32) (l-param1 :u64) (l-param2 :u64)) :win-ret win-lresult :win-args (win-hic win-uint win-dword_ptr win-dword_ptr))
+(defwin32-stdcall "ICSeqCompressFrame" :ret :addr :args ((pc :addr) (ui-flags :u32) (lp-bits :addr) (pf-key :addr) (pl-size :addr)) :win-ret win-lpvoid :win-args (win-pcompvars win-uint win-lpvoid win-bool* win-long*))
+(defwin32-stdcall "ICSeqCompressFrameEnd" :ret :void :args ((pc :addr)) :win-ret win-void :win-args (win-pcompvars))
+(defwin32-stdcall "ICSeqCompressFrameStart" :ret :i32 :args ((pc :addr) (lpbi-in :addr)) :win-ret win-bool :win-args (win-pcompvars win-lpbitmapinfo))
+(defwin32-cdecl "MCIWndCreate" :ret :u64 :args ((long1 :i64) (long2 :i64) (long3 :i64) (str4 :addr)))
+(defwin32-cdecl "MCIWndCreateA" :ret :u64 :args ((long1 :i64) (long2 :i64) (long3 :i64) (str4 :addr)))
+(defwin32-cdecl "MCIWndCreateW" :ret :u64 :args ((long1 :i64) (long2 :i64) (long3 :i64) (wstr4 :addr)))
+(defwin32-cdecl "MCIWndRegisterClass" :ret :u64 :args ())
+(defwin32-stub "StretchDIB")

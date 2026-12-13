@@ -1,4 +1,4 @@
-;;;; onidgen.lisp - the Orbis libraries' functions by NID as src/sys/orbis/gen/nids.lisp (was tools/onidgen)
+;;;; onidgen.lisp - the Orbis libraries' functions by NID as src/os/orbis/gen/nids.lisp (was tools/onidgen)
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Settings: anyps5 (an AnyPS5 checkout), anyps5-version (its commit), anyps5-files (the files under
@@ -17,7 +17,7 @@
 ;;;;   that AnyPS5's names give already is one function; another is added to the library LIB_NAME names
 ;;;;   (libSce<Library>, or <Library> when it starts with "lib"), with its function's name when that name's NID is
 ;;;;   the NID (the name is then the export's own), else with no name.
-;;;; A NID is SHA-1(name ++ salt)'s first 8 bytes, little-endian, in the base-64 alphabet of src/sys/orbis/nid.lisp
+;;;; A NID is SHA-1(name ++ salt)'s first 8 bytes, little-endian, in the base-64 alphabet of src/os/orbis/nid.lisp
 ;;;; ([SHADPS4]). The output is sorted, so a run on the same trees gives the same file. UNVERIFIED: no AnyPS5 or
 ;;;; KytyPS5 tree was on the machine of the port; trees made from the committed file gave the bytes of
 ;;;; tools/onidgen/onidgen.py.
@@ -255,7 +255,7 @@
           (length names))
     (emit-line ";;;; Orbis functions, for counting the HLE against. Made again with the target orbis_nid_gen (XSPE_REGEN).")
     (emit-line)
-    (emit-line "(in-package :sys.orbis)")
+    (emit-line "(in-package :os.orbis)")
     (emit-line)
     (loop for lib in names for first = t then nil
           do (unless first (emit-line))

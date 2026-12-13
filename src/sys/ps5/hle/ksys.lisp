@@ -12,7 +12,7 @@
 ;;;; length. The system software is 01.000.000 (#x01000000), as the sources give it. As [ANYPS5]
 ;;;; core/libs/prx/libkernel/System/src/SystemConfiguration.cpp and SoftwareVersion.cpp.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defmacro define-sysconf-table (&rest pairs)
   "(sysconf-constant name) of the console's table: (name value) PAIRS -> the value, or :none"

@@ -1,0 +1,61 @@
+;;;; wsnmp32.lisp - wsnmp32.dll, a virtual DLL: its exports, the stubs made from Wine's spec (tools/winspec).
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; Patched by tools/winspec (XSPE_REGEN, cmake/win32.cmake): the header and the stubs after the line
+;;;; STUBS are made again from Wine 957ac7cfa dlls/wsnmp32/wsnmp32.spec ([WINESRC]: names, ordinals, argument
+;;;; kinds, forwards; facts only), the forms between them are kept. Filling a function: its form moved
+;;;; above STUBS with its :ret and :args from the documentation and a body (src/os/win32/README.md).
+
+(in-package :os.win32)
+
+(defwin32-dll "wsnmp32.dll" :path "C:\\Windows\\System32\\wsnmp32.dll")
+
+;;; STUBS (tools/winspec): 48. A stub says its name at its first call and returns 0.
+(defwin32-stub "SnmpGetTranslateMode" :ordinal 100)
+(defwin32-stdcall "SnmpSetTranslateMode" :ordinal 101 :ret :u32 :args ((translate-mode :u32)) :win-ret win-snmpapi_status :win-args (win-smiuint32))
+(defwin32-stub "SnmpGetRetransmitMode" :ordinal 102)
+(defwin32-stdcall "SnmpSetRetransmitMode" :ordinal 103 :ret :u32 :args ((retransmit-mode :u32)) :win-ret win-snmpapi_status :win-args (win-smiuint32))
+(defwin32-stub "SnmpGetTimeout" :ordinal 104)
+(defwin32-stub "SnmpSetTimeout" :ordinal 105)
+(defwin32-stub "SnmpSetRetry" :ordinal 106)
+(defwin32-stub "SnmpGetRetry" :ordinal 107)
+(defwin32-stub "_SnmpConveyAgentAddress@4" :ordinal 108)
+(defwin32-stub "_SnmpSetAgentAddress@4" :ordinal 109)
+(defwin32-stub "SnmpGetVendorInfo" :ordinal 120)
+(defwin32-stdcall "SnmpStartup" :ordinal 200 :ret :u32 :args ((major :addr) (minor :addr) (level :addr) (translate-mode :addr) (retransmit-mode :addr)) :win-ret win-snmpapi_status :win-args (win-smilpuint32 win-smilpuint32 win-smilpuint32 win-smilpuint32 win-smilpuint32))
+(defwin32-stdcall "SnmpCleanup" :ordinal 201 :ret :u32 :args () :win-ret win-snmpapi_status :win-args ())
+(defwin32-stdcall "SnmpOpen" :ordinal 202 :ret :addr :args ((hwnd :addr) (msg :u32)) :win-ret win-hsnmp_session :win-args (win-hwnd win-uint))
+(defwin32-stub "SnmpClose" :ordinal 203)
+(defwin32-stub "SnmpSendMsg" :ordinal 204)
+(defwin32-stub "SnmpRecvMsg" :ordinal 205)
+(defwin32-stub "SnmpRegister" :ordinal 206)
+(defwin32-stub "SnmpCreateSession" :ordinal 220)
+(defwin32-stub "SnmpListen" :ordinal 221)
+(defwin32-stub "SnmpCancelMsg" :ordinal 222)
+(defwin32-stub "SnmpStrToEntity" :ordinal 300)
+(defwin32-stub "SnmpEntityToStr" :ordinal 301)
+(defwin32-stub "SnmpFreeEntity" :ordinal 302)
+(defwin32-stub "SnmpSetPort" :ordinal 320)
+(defwin32-stub "SnmpStrToContext" :ordinal 400)
+(defwin32-stub "SnmpContextToStr" :ordinal 401)
+(defwin32-stub "SnmpFreeContext" :ordinal 402)
+(defwin32-stub "SnmpCreatePdu" :ordinal 500)
+(defwin32-stub "SnmpGetPduData" :ordinal 501)
+(defwin32-stub "SnmpSetPduData" :ordinal 502)
+(defwin32-stub "SnmpDuplicatePdu" :ordinal 503)
+(defwin32-stub "SnmpFreePdu" :ordinal 504)
+(defwin32-stub "SnmpCreateVbl" :ordinal 600)
+(defwin32-stub "SnmpDuplicateVbl" :ordinal 601)
+(defwin32-stub "SnmpFreeVbl" :ordinal 602)
+(defwin32-stub "SnmpCountVbl" :ordinal 603)
+(defwin32-stub "SnmpGetVb" :ordinal 604)
+(defwin32-stub "SnmpSetVb" :ordinal 605)
+(defwin32-stub "SnmpDeleteVb" :ordinal 606)
+(defwin32-stub "SnmpFreeDescriptor" :ordinal 900)
+(defwin32-stub "SnmpEncodeMsg" :ordinal 901)
+(defwin32-stub "SnmpDecodeMsg" :ordinal 902)
+(defwin32-stub "SnmpStrToOid" :ordinal 903)
+(defwin32-stub "SnmpOidToStr" :ordinal 904)
+(defwin32-stub "SnmpOidCopy" :ordinal 905)
+(defwin32-stub "SnmpOidCompare" :ordinal 906)
+(defwin32-stub "SnmpGetLastError" :ordinal 999)

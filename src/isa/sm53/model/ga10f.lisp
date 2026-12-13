@@ -21,7 +21,7 @@
 ;;;;     PREFETCH_SCHEDULE (9), INVALIDATE_PREFETCH_COPY_SCHEDULE (0xA),
 ;;;;     DECREMENT_DEPENDENCE (7) and INCREMENT_DEPENDENCE (0xC) on the QMD's
 ;;;;     dependence counter (word 4, bits 14 to 29).
-;;;;   * nvdrv (src/sys/horizon/service/nvdrv.lisp, nvmem.lisp): the
+;;;;   * nvdrv (src/os/horizon/service/nvdrv.lisp, nvmem.lisp): the
 ;;;;     characteristics of the 0xC0E04705 request, six TPCs (mask 0x3F) of
 ;;;;     two SMs, the engines' list, the TSG device that groups channel fds
 ;;;;     (/dev/nvhost-tsg-gpu), a channel's OPEN and user syncpoint, and the

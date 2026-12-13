@@ -52,13 +52,13 @@
           (a64-npc cpu) caller
           (a64-exc cpu) +exc-none+)
     (loop for step from 0 below 64 do
-      (sys.horizon.kernel:os-run cpu 100000)
+      (os.horizon.kernel:os-run cpu 100000)
       (cond ((= (a64-exc cpu) +exc-breakpoint+) (return t))
             ((= (a64-exc cpu) +exc-syscall+)
              (let* ((pc (a64-pc cpu))
                     (n (ldb (byte 16 5) (nr32 pc))))
                (setf (a64-exc cpu) +exc-none+ (a64-pc cpu) (wrap 64 (+ pc 4)))
-               (when (/= (sys.horizon.kernel:hook-trap cpu n) 0) (return nil))))
+               (when (/= (os.horizon.kernel:hook-trap cpu n) 0) (return nil))))
             (t (return nil))))))
 
 (t-reset)
@@ -77,7 +77,7 @@
        (stub-set-cb (lookup "nvnCommandBufferSetMemoryCallback"))
        (stub-set-data (lookup "nvnCommandBufferSetMemoryCallbackData"))
        (stub-cb-on (lookup "nvnCommandBufferSetCommandMemoryCallbackEnabled"))
-       (cpu (aref sys.horizon.kernel:*k-cpu* sched:*thr-current*)))
+       (cpu (aref os.horizon.kernel:*k-cpu* sched:*thr-current*)))
   ;; Guest callback layout at DATA:
   ;;   0x00 count, 0x08 last_event, 0x10 last_min_size, 0x18 last_cb,
   ;;   0x20 stub_add_cmd, 0x28 stub_add_ctl, 0x30 pool, 0x38 cmd_off, 0x40 cmd_size,

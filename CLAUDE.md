@@ -6,7 +6,7 @@ descriptions, ctil and `src/isel` also make a recompiler for each guest and host
 (`build/kit.ps3.cell.hle`, `<prefix>.<console>.<model>.<mode>`) holds no Lisp runtime.
 
 The default machine is the PS3. `docs/machines.md` lists all the machines. The Switch (`nx`) and the Switch 2
-(`ounce`) are on Horizon (`src/sys/horizon`).
+(`ounce`) are on Horizon (`src/os/horizon`).
 
 Read `README.md` for the list of documents. `docs/design.md` gives the decisions and the layout. This file holds the
 rules that sessions get wrong, and it points to the skills that hold the procedures.

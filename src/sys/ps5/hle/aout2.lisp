@@ -27,7 +27,7 @@
 ;;;; sceAudioOut2Initialize answers ALREADY_INITIALIZED (#x80268004) as [ANYPS5]
 ;;;; core/libs/prx/libSceAudioOut/src/AudioOut.cpp has it.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +ao2-error-invalid-param+ #x80268001)
 (defconstant +ao2-error-out-of-resource+ #x80268002)

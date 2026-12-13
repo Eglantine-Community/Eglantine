@@ -166,7 +166,7 @@ set(XSPE_CORE ${XSPE_LISP})
 # XSPE_MACHINE_AREAS (its system, src/sys/<machine>/...), of which
 # XSPE_MACHINE_SERVICE_AREAS are the system's kernel and services answered by
 # xspe, XSPE_MACHINE_HLE_AREAS hooks of a game's functions (XSPE_NN_HOOK_AREAS: the
-# machine's own hook bodies, which src/sys/horizon/nn loads before its dispatch), XSPE_MACHINE_DEVICE_AREAS
+# machine's own hook bodies, which src/os/horizon/nn loads before its dispatch), XSPE_MACHINE_DEVICE_AREAS
 # the modelled hardware (src/dev/<device>, or the machine's own bus),
 # XSPE_MACHINE_MODES, and the
 # switches it sets (cmake/switch.cmake). A second inclusion (the tests pin
@@ -313,7 +313,7 @@ if(XSPE_DEVICES)
     endforeach()
 endif()
 # XSPE_MACHINE_BASE: areas a machine shares with others of its family, loaded
-# before the machine's own (src/sys/orbis for the PS4 and the PS5)
+# before the machine's own (src/os/orbis for the PS4 and the PS5)
 # (on the Voodoo the presenter comes after isel: it plans with src/isel/vd.lisp's combine match,
 # and no pair of isel uses it; on the SGX it covers its programs with src/isel/usse.lisp;
 # on the PICA200 the presenter's vertex program is covered by src/isel/pica.lisp; on an Intel GPU its

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # src/sys/nx/nvn: the NVN hooks' layer in hle
 
-Package `SYS.NX.NVN`. Loaded in `hle` mode inside `src/sys/horizon/nn`,
+Package `SYS.NX.NVN`. Loaded in `hle` mode inside `src/os/horizon/nn`,
 before its dispatch (`XSPE_NN_HOOK_AREAS` in `src/sys/nx/machine.cmake`).
 
 Rather than bypassing the GPU description with a second renderer, this layer

@@ -3,7 +3,7 @@
 Package `LIB.OPUS` (uses `CL`, `CORE` and `LIB`). A decoder of Opus packets ([RFC6716], with the changes of
 [RFC8251]) to 16-bit PCM, in the static subset of [docs/lisp.md](../../../docs/lisp.md). It is not an area of every
 build: `src/files.cmake` keeps its files in `XSPE_OPUS`, and a machine that decodes Opus loads them after
-`XSPE_LIB`. The first user is hwopus (`src/sys/horizon/service/audio.lisp`).
+`XSPE_LIB`. The first user is hwopus (`src/os/horizon/service/audio.lisp`).
 
 ## What is normative
 
@@ -35,7 +35,7 @@ The user owns each decoder's state (a `defstruct`). The packet and the output ar
 
 A multistream state does not hold its decoders. One decoder is 87 KB in C (CELT 48 KB, SILK 22 KB, the frame
 buffers 17 KB), so 255 of them would be 22 MB in each state. The user keeps one pool of decoders for all its
-states, of the size that it needs (hwopus: `src/sys/horizon/service/audio.lisp`), and gives each state the indexes
+states, of the size that it needs (hwopus: `src/os/horizon/service/audio.lisp`), and gives each state the indexes
 of its streams' decoders. The state keeps 255 indexes, the most streams that [RFC7845] allows.
 
 Limits, said here once:

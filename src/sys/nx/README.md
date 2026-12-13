@@ -2,8 +2,8 @@
 # src/sys/nx: the Nintendo Switch
 
 `XSPE_MACHINE=nx`. Packages `SYS.NX` (the machine) and `SYS.NX.MAIN` (the
-binary's entry), on Horizon's shared area (`SYS.HORIZON`,
-src/sys/horizon/README.md), which the build loads first
+binary's entry), on Horizon's shared area (`OS.HORIZON`,
+src/os/horizon/README.md), which the build loads first
 (`XSPE_MACHINE_BASE`).
 
 Guests: `a64` (the CPU, src/isa/a64; in mle and hle recompiled onto x86-64,
@@ -16,8 +16,8 @@ The modes (`XSPE_MODE`, docs/design.md "HLE, MLE and LLE"):
 | Mode | What runs | Areas |
 |---|---|---|
 | `lle` | the console's own software on the modelled T210: Hekate, Atmosphère's fusee, then (with the CCPLEX) Exosphère, Horizon's kernel and its system modules | the `devices` and `boot-direct` switches: src/dev, sys/nx/soc, sys/nx/bpmp |
-| `mle` | a program (a game or homebrew) on Horizon's kernel and SwIPC services as xspe answers them, as a traditional emulator | the `services` switch: src/sys/horizon/kernel (IPC, the services, the file system inside it) |
-| `hle` (the default) | as mle, with the nn hooks of the game's SDK functions (src/sys/horizon/nn: nn::os, the allocators, the C library), commercial games only | the `services` and `hle` switches: src/sys/horizon/nn after the kernel |
+| `mle` | a program (a game or homebrew) on Horizon's kernel and SwIPC services as xspe answers them, as a traditional emulator | the `services` switch: src/os/horizon/kernel (IPC, the services, the file system inside it) |
+| `hle` (the default) | as mle, with the nn hooks of the game's SDK functions (src/os/horizon/nn: nn::os, the allocators, the C library), commercial games only | the `services` and `hle` switches: src/os/horizon/nn after the kernel |
 
 In mle and hle the binary takes an NRO, a game's NSP or XCI, or an ExeFS
 folder and loads it in the wide space (the program relocates itself, as on
@@ -28,7 +28,7 @@ folder's, the parent of the ExeFS folder) and runs the main thread on the
 kernel.
 
 A dump (an NSP or an XCI, a decrypted DNSP or DXCI too) is read in place,
-never extracted (src/sys/horizon/loader/dump.lisp): its program's NCA is
+never extracted (src/os/horizon/loader/dump.lisp): its program's NCA is
 decrypted as it is read, the ExeFS's files into the staging area, the
 RomFS's bytes as fsp-srv reads them, with the user's keys (`--keys`,
 `--title-keys`; by default prod.keys and title.keys where ScarletNX reads
@@ -197,10 +197,10 @@ the backing image is never written. The devices are tested without a CPU
 The port of ScarletNX's HLE (its kernel and SwIPC services are mle's here;
 its nn hooks hle's), in the order of the port plan: the kernel
 (threads on the thread machinery and their sync are in
-src/sys/horizon/kernel, which the binary runs; handles of other
+src/os/horizon/kernel, which the binary runs; handles of other
 objects, memory SVCs, TLS) on the
 SVC table that the build generates from ScarletNX's `hos.svc`; IPC and the
-first services (src/sys/horizon/ipc: HIPC, CMIF, domains; src/sys/horizon/service: sm, set and
+first services (src/os/horizon/ipc: HIPC, CMIF, domains; src/os/horizon/service: sm, set and
 fsp-srv, run by the binary); the file system; hid, time, am, acc; the nn hooks; nvdrv
 and GPFIFO; the Maxwell ISA; SM53 to SPIR-V; vi, present and NVN.
 
@@ -227,7 +227,7 @@ In `hle` and `mle` a build takes `--keys`, `--title-keys` and `--update`, for a 
 | `--emmc FILE\|@SECTOR` | no eMMC | only in an `lle` build: the eMMC in SDMMC4; a file laid out as an emuMMC (BOOT0, BOOT1, the user area; its writes refused), or `@SECTOR` (decimal, or hex after `0x`): the SD card's image from that sector, its writes the card's |
 | `--watch VA` | 0: none | only in an `lle` build: each CPU write to the 64 bytes from virtual address VA, any process's, said with its pc (with `--log 1`) |
 | `--watch-pa PA` | 0: none | only in an `lle` build: each CPU write to the 64 bytes from physical address PA, at any EL, said |
-| `--ldn-addr WHERE` | iface | only in an `hle` or `mle` build: the address of local play (ldn) on `--net lan` and `host`: `iface`, the host's interface's (127.0.0.N when it has none); `loop`, 127.0.0.N with the first N that no other console on this host has, for several consoles on one host (`src/sys/horizon/service/ldnlan.lisp`) |
+| `--ldn-addr WHERE` | iface | only in an `hle` or `mle` build: the address of local play (ldn) on `--net lan` and `host`: `iface`, the host's interface's (127.0.0.N when it has none); `loop`, 127.0.0.N with the first N that no other console on this host has, for several consoles on one host (`src/os/horizon/service/ldnlan.lisp`) |
 
 Its own settings (environment variables; the Option cell has the option that sets one):
 

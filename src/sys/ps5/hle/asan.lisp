@@ -8,7 +8,7 @@
 ;;;; kernel's allocations; the kit's guest memory ends below 4 GiB, so no shadow is mapped: __asan_init
 ;;;; says so once, and an instrumented check that reads the shadow reads memory the kit does not have.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defhle "libSceDbgAddressSanitizer" "__asan_init" :ret :void :args ()
   (say 1 "asan: an AddressSanitizer build: its shadow memory (from #x10000000000) is not mapped, its checks"

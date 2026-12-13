@@ -26,14 +26,14 @@ if(XSPE_MACHINE STREQUAL "ps1")
     # without the font's files, cmake/ps1.cmake)
     xspe_eval_test(ps1_kanji ${ps1_lisp} ${XSPE_BIOS} ${ps1_t}/kanji.lisp)
     # ps1_hookdecl: the BIOS's declarations (decl.lisp) read and expanded by ctil with no kit, and those
-    # tools/ipclist collects all in ctil's table (tests/sys/orbis/hookdecl.cmake); each entry's numbers and the
+    # tools/ipclist collects all in ctil's table (tests/os/orbis/hookdecl.cmake); each entry's numbers and the
     # static bindings of a few selector values (hookdecl.lisp)
     find_program(XSPE_PYTHON3 python3)
     add_test(NAME ps1_hookdecl
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/ps1_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
             -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py -DDIR=${PROJECT_SOURCE_DIR}/src/sys/ps1/bios
-            "-DINPUT=${ps1_lisp};${XSPE_BIOS};${PROJECT_SOURCE_DIR}/tests/sys/orbis/hookdecl.lisp;${ps1_t}/hookdecl.lisp"
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/tests/sys/orbis/hookdecl.cmake)
+            "-DINPUT=${ps1_lisp};${XSPE_BIOS};${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.lisp;${ps1_t}/hookdecl.lisp"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.cmake)
     set_tests_properties(ps1_hookdecl PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 
     # the MDEC against xps1emu's mdec.c (random colour macroblocks; mdecdiff.c)

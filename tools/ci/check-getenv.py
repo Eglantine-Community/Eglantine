@@ -44,7 +44,7 @@ ALLOWED = re.compile(
 )
 
 NOT_READS = re.compile(
-    r'^(src/sys/win32/dll/|tools/xcc/libc/|tests/xcc/|cmake/cpmutil/|src/sys/orbis/gen/nids\.lisp$|'
+    r'^(src/os/win32/dll/|tools/xcc/libc/|tests/xcc/|cmake/cpmutil/|src/os/orbis/gen/nids\.lisp$|'
     r'tools/ci/check-getenv\.py$|tools/ci/test-check-getenv\.py$)'
 )
 

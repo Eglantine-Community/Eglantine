@@ -5,7 +5,7 @@
 ;;;; event callbacks, the user groups (none) and a function of no known behaviour. Each line: what was
 ;;;; done, then what came.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

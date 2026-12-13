@@ -1,10 +1,10 @@
 ;;;; params.lisp - the Switch 2's constants for Horizon's shared area: the Switch's, its NPDM and NRR apart.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; src/sys/horizon is shared by the Switch and the Switch 2; what differs
+;;;; src/os/horizon is shared by the Switch and the Switch 2; what differs
 ;;;; is a constant of the machine's params.lisp (XSPE_HORIZON_PARAMS), never
 ;;;; a run-time test (docs/design.md, "Zero cost"). The names are those of
-;;;; src/sys/horizon/params.lisp, the Switch's, which says where each value
+;;;; src/os/horizon/params.lisp, the Switch's, which says where each value
 ;;;; comes from.
 ;;;;
 ;;;; What differs now, from [SCARLETNX] (docs/platforms/nx/ounce.md, and the
@@ -22,7 +22,7 @@
 ;;;; the Switch 2's, with its source: the GPU's syncpoints and events. A
 ;;;; value kept from the Switch is not a fact of the Switch 2.
 
-(in-package :sys.horizon)
+(in-package :os.horizon)
 
 ;; Ounce applications may use guest cores 0 through 5 ([SCARLETNX] src/nx/hle/kernel/kernel.h, NCORES)
 (defconstant +cores+ 6)
@@ -38,8 +38,8 @@
 (defconstant +alloc-hi+ #x7FE0000000)
 
 ;;; The regions of a 64-bit program's 39-bit space and its memory, as
-;;; GetInfo gives them (src/sys/horizon/kernel/info.lisp). The Switch's
-;;; layout (src/sys/horizon/params.lisp) with two regions larger, as
+;;; GetInfo gives them (src/os/horizon/kernel/info.lisp). The Switch's
+;;; layout (src/os/horizon/params.lisp) with two regions larger, as
 ;;; [SCARLETNX] gives a Switch 2 program (docs/platforms/nx/ounce.md;
 ;;; src/nx/memory/mem.c, mem_layout_large_heap and mem_layout_ounce_alias;
 ;;; src/nx/runtime/main.c, npdm_layout), "the sizes GetInfo answers a native
@@ -85,7 +85,7 @@
 ;;; its longer keys and signatures: a header of 0x4D0 bytes, the size of
 ;;; the NRR at 0x4B8 and its kind at 0x4BC ([SCARLETNX]
 ;;; src/nx/hle/services/ldr.c, ro_register_nrr, and src/nx/nn/ro.c). ldr:ro
-;;; reads it (src/sys/horizon/service/ldr.lisp). No source gives the layout
+;;; reads it (src/os/horizon/service/ldr.lisp). No source gives the layout
 ;;; of its certification, so ldr:ro does not check its program id mask and
 ;;; pattern (+NRR-PATTERN-CHECK+ 0), as ScarletNX does not.
 
@@ -111,7 +111,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *hotplug* `((npad ,+npad-hotplug+))))
 
-;;; The kernel's events (src/sys/horizon/kernel/event.lisp). The build fixes
+;;; The kernel's events (src/os/horizon/kernel/event.lisp). The build fixes
 ;;; the table from the devices: each device has its events at fixed slots
 ;;; from the boot on, and no event comes into existence on first use (the
 ;;; maintainer's answer to question 3 of PR #221). After them come the
@@ -137,15 +137,15 @@
 (defconstant +event-max+ (+ +ev-devices+ +ev-requests+))
 
 ;;; The audio ins that nn::audio's ListAudioIns names, in the hle mode
-;;; (src/sys/horizon/nn/audio.lisp): the Switch 2's microphone, built in
+;;; (src/os/horizon/nn/audio.lisp): the Switch 2's microphone, built in
 ;;; ([SCARLETNX] src/nx/nn/audio.c, nnaudio_list_ins); the Switch has none.
 
 (defconstant +audio-in-microphone+ 1)
 
 ;;; am's ISelfController GetGraphicsSupervisor (2000) gives a session of the
-;;; graphics supervisor (src/sys/horizon/service/gsv.lisp; [SCARLETNX]
+;;; graphics supervisor (src/os/horizon/service/gsv.lisp; [SCARLETNX]
 ;;; src/nx/hle/services/am.swipc, am.c); the Switch refuses it by name
-;;; (src/sys/horizon/params.lisp), and *AM-GSV-OTHER* is not said here.
+;;; (src/os/horizon/params.lisp), and *AM-GSV-OTHER* is not said here.
 
 (defconstant +am-graphics-supervisor+ 1)
 (eval-when (:compile-toplevel :load-toplevel :execute)

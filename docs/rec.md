@@ -1514,14 +1514,14 @@ run by Horizon's threads on host threads), with:
 | memory: the wide space (`defmem :space 39`). A block takes its base as membase (`host-code-run-wide`, `host-code-run-chain-wide`: the unix resolute's reservation, refused on a host of soft aliases), and a plan's `(:smem form)` is the form on `[membase + address]`, the address masked by the plan as the interpreter masks it | `define-rec-wide-space` (space.lisp) |
 | a native store calls no write hook: the wide space's is DEFMEM's, which does nothing | `rec-space-store-check` |
 | a state slot narrower than its storage (NZCV's 4 bits, a byte of the state) read with MOVZX, written at its storage's width with its bits above the slot cleared in place, as the interpreter keeps them | `rec-state-in`, `rec-state-out` (emit.lisp) |
-| the run: Horizon's `os-run` (src/sys/horizon/kernel/thread.lisp: a thread's code up to an exception, a jump to 0 or the slice's budget) runs blocks, after it drops them all when code went (`os-code-gone`: ldr:ro's unload); a build without the kernel (the services switch off) is refused, as nothing would run them | `define-os-run`, `rec-run`, `rec-drop-stale` |
+| the run: Horizon's `os-run` (src/os/horizon/kernel/thread.lisp: a thread's code up to an exception, a jump to 0 or the slice's budget) runs blocks, after it drops them all when code went (`os-code-gone`: ldr:ro's unload); a build without the kernel (the services switch off) is refused, as nothing would run them | `define-os-run`, `rec-run`, `rec-drop-stale` |
 | an SVC (Horizon's, or the nn hooks' trap) is an interpreter call that raises `:syscall`: its block leaves with it counted and the pc on it, as `a64-run` leaves it, and the kernel answers it between two runs | `a64-step-body` |
 | a block ends at an instruction that may write the next pc or always raises (SVC, BRK, HLT, UDF); one that raises for some of its fields (an undefined shift) ends none, and leaves its block when it does | `a64-ends-block-p` |
 | a run goes on through links unless a linked block could hold the stop: none can hold 0, where no block is entered | `rec-chain-room` |
 
 Guest code is assumed not to change once run, as the PowerPC's: on the
 console a program's code pages are not writable. ldr:ro's modules come and
-go at run time (src/sys/horizon/service/ldr.lisp): a loaded NRO needs
+go at run time (src/os/horizon/service/ldr.lisp): a loaded NRO needs
 nothing, as its blocks are translated at their first run, by address; an
 unload calls the kernel's `os-code-gone`, which the recompiler defines to
 mark its blocks stale, and the next `os-run` drops every block (the other
@@ -1595,7 +1595,7 @@ end as the interpreter's, whole, linked and one instruction at a time.
 Status: facts only. The PS4's and the PS5's modules carry DWARF call frame information (`.eh_frame` and its
 `.eh_frame_hdr`, PT_GNU_EH_FRAME); `src/lib/cfi.lisp` reads it and `src/isa/x86/frame.lisp` turns each function
 into facts for a recompiler of the x86-64 guest. That recompiler does not exist yet: the x86-64 guest runs in the
-interpreter (src/sys/orbis/cpu.lisp; no `XSPE_MACHINE_REC` in the PS4's or the PS5's machine.cmake), so nothing
+interpreter (src/os/orbis/cpu.lisp; no `XSPE_MACHINE_REC` in the PS4's or the PS5's machine.cmake), so nothing
 compiles from these facts today. They are where its solver starts (docs/relaxations.md, "The guest stack is always
 ours", gives the exact rules).
 
@@ -1608,7 +1608,7 @@ ours", gives the exact rules).
 | the hook point for non-leaf functions | `x86-frame-scan`'s first call (`+fr-why-call+`) or jump out (`+fr-why-jump+`) |
 
 Of the other guests with a recompiler, the Switch's NSOs carry `.eh_frame_hdr` too (their MOD0 header names it,
-src/sys/horizon/loader/mod0.lisp); an AArch64 reader of the frames would take the same `cfi.lisp` with `*cfi-sp*` 31.
+src/os/horizon/loader/mod0.lisp); an AArch64 reader of the frames would take the same `cfi.lisp` with `*cfi-sp*` 31.
 
 **Tests.** `x86_frame` and `lower_x86_frame` (evaluated and lowered, the same output): the module
 `tests/isa/x86/frame.s` (our assembly, its CFI written by the assembler from its directives; its bytes in

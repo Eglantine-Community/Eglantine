@@ -15,7 +15,7 @@
   addr)
 
 (t-reset)
-(sys.horizon.nn:hook-install)
+(os.horizon.nn:hook-install)
 
 (t-check "gpu gpfifo class is ga10f" (isa.sm53:mx-model-value :gpfifo-class) #xC76F)
 (t-check "gpu model has tsg" (isa.sm53:mx-model-has :tsg) t)
@@ -34,7 +34,7 @@
        (idx (+ +t-obj-base+ #xB40))
        (texarr (+ +t-obj-base+ #xB80))
        (strbuf (+ +t-obj-base+ #xC00))
-       (shown0 sys.horizon.service::*vi-shown*))
+       (shown0 os.horizon.service::*vi-shown*))
   (let ((gpa-name (t-put-cstr strbuf "nvnDeviceGetProcAddress"))
         (init-name (t-put-cstr (+ strbuf #x40) "nvnDeviceInitialize"))
         (pres-name (t-put-cstr (+ strbuf #x80) "nvnQueuePresentTexture"))
@@ -44,20 +44,20 @@
     (t-check "proc nvnQueuePresentTexture nonzero" (/= (nvn-device-get-proc-address dev pres-name) 0) t)
     (t-check "proc unknown is 0" (nvn-device-get-proc-address dev miss-name) 0))
 
-  (let ((found0 sys.horizon.service::*nvn-found*)
-        (zero0 sys.horizon.service::*nvn-zero*))
-    (setq sys.horizon.service::*horizon-trace* 1
-          sys.horizon.service::*nvn-said* 0
-          sys.horizon.service::*nvn-found* 0
-          sys.horizon.service::*nvn-zero* 0)
+  (let ((found0 os.horizon.service::*nvn-found*)
+        (zero0 os.horizon.service::*nvn-zero*))
+    (setq os.horizon.service::*horizon-trace* 1
+          os.horizon.service::*nvn-said* 0
+          os.horizon.service::*nvn-found* 0
+          os.horizon.service::*nvn-zero* 0)
     (nvn-device-get-proc-address dev (+ strbuf #x80))
     (nvn-device-get-proc-address dev (+ strbuf #xC0))
-    (sys.horizon.service:nvn-lookups-say)
-    (t-check "trace counted found" sys.horizon.service::*nvn-found* 1)
-    (t-check "trace counted zero" sys.horizon.service::*nvn-zero* 1)
-    (setq sys.horizon.service::*horizon-trace* 0
-          sys.horizon.service::*nvn-found* found0
-          sys.horizon.service::*nvn-zero* zero0))
+    (os.horizon.service:nvn-lookups-say)
+    (t-check "trace counted found" os.horizon.service::*nvn-found* 1)
+    (t-check "trace counted zero" os.horizon.service::*nvn-zero* 1)
+    (setq os.horizon.service::*horizon-trace* 0
+          os.horizon.service::*nvn-found* found0
+          os.horizon.service::*nvn-zero* zero0))
 
   (dolist (pair (list (list tex0 #x20000) (list tex1 #x24000)))
     (nvn-texture-builder-set-defaults texb)
@@ -78,4 +78,4 @@
   (setq *t-shows* nil)
   (nvn-queue-present-texture q win 0)
   (t-check "present shows texture 0" (car (last *t-shows*)) (list (nr64 (+ tex0 +tex-gpu+)) 64 64))
-  (t-check "vi counts presented frame" (- sys.horizon.service::*vi-shown* shown0) 1))
+  (t-check "vi counts presented frame" (- os.horizon.service::*vi-shown* shown0) 1))

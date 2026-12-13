@@ -22,7 +22,7 @@
 ;;;; again gets its id again); a read opens the file, reads and closes it (the kernel has 64
 ;;;; descriptors, a game resolves hundreds of files).
 
-(in-package :sys.orbis)                  ; the kernel's descriptors and errors (src/sys/orbis/hle)
+(in-package :os.orbis)                  ; the kernel's descriptors and errors (src/os/orbis/hle)
 
 (defconstant +apr-files+ 1024)
 (defconstant +apr-path-max+ 256)

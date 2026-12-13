@@ -38,7 +38,7 @@ variable names a checkout (`XSPE_SCARLETNX_DIR`).
 | `tricore.lisp` | QEMU's `target/tricore` (`tricore-opcodes.h`, `csfr.h.inc`) to `src/isa/tricore/gen/` (`part`: opcodes, csfr) |
 | `opusgen.lisp` | RFC 6716's Appendix A source to `src/lib/opus/gen/` (`part`: silk, celt) |
 | `costmean.lisp` | The committed GPU cost models to `src/isa/spirv/cost/generic/<name>.lisp`, their mean |
-| `svcgen.lisp` | ScarletNX's `hos.svc` to `src/sys/horizon/gen/svc.lisp` (with Eden's register allocation) |
+| `svcgen.lisp` | ScarletNX's `hos.svc` to `src/os/horizon/gen/svc.lisp` (with Eden's register allocation) |
 | `psp.lisp` | pspsdk's `pspkerror.h` to `src/sys/psp/gen/sce.lisp` |
 | The binutils generators | GNU binutils' opcode tables to each ISA's `gen/` (`targets`: each model's features): the list below |
 | `mx.lisp` | NVIDIA's open-gpu-doc class headers and nvgpu's GMMU header to `src/isa/sm53/gen/` (`part`, `model`) |
@@ -48,7 +48,7 @@ variable names a checkout (`XSPE_SCARLETNX_DIR`).
 | `vnidgen.lisp` | ScarletNX's Vita `.hook` specifications to `src/sys/vita/gen/nid.lisp`, each argument placed by AAPCS32 |
 | `xkgen.lisp` | nxdk's `xboxkrnl.exe.def` to `src/sys/xbox/kernel/gen/exports.lisp` |
 | `p3fngen.lisp` | RPCS3's module registrations and LV2 system call table (facts only) to `src/sys/ps3/gen/funcs.lisp` |
-| `onidgen.lisp` | AnyPS5's library headers and KytyPS5's `LIB_FUNC` tables (facts only) to `src/sys/orbis/gen/nids.lisp` |
+| `onidgen.lisp` | AnyPS5's library headers and KytyPS5's `LIB_FUNC` tables (facts only) to `src/os/orbis/gen/nids.lisp` |
 | `agcdefs.lisp` | KytyPS5's `agcRegisterDefaults.inc` and Mesa's `gfx103.json` to `src/sys/ps5/hle/agcregs.lisp` |
 | `t210gen.lisp` | The Tegra X1 TRM's register chapters (`XSPE_T210_TRM`, a PDF) to `src/dev/soc/tegra/gen/xusb.lisp` |
 | `ctrfont.lisp` | Azahar's shared font header to the bytes of the 3DS's shared font RomFS, at build time (`cmake/ctr.cmake`) |

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The Switch 2 machine (src/sys/ounce). ounce_load, in every build: Horizon's
 # loader with the Switch 2's parameters (src/sys/ounce/params.lisp) on the
-# programs of tests/sys/horizon (its horizon_fix fixture, mkfix.cmake): the
+# programs of tests/os/horizon (its horizon_fix fixture, mkfix.cmake): the
 # NRO, the ExeFS with a Switch 2 NPDM (exefs2/) loaded and run to their SVC,
 # the ExeFS with a Switch NPDM (exefs/) refused. Without llvm-mc or ld.lld
 # the tests are not added.
@@ -12,7 +12,7 @@ if(XSPE_LLVM_MC AND XSPE_LD_LLD)
     set(oz_params_build ${XSPE_HORIZON_PARAMS})
     set(XSPE_LISP)
     set(XSPE_HORIZON_PARAMS ${PROJECT_SOURCE_DIR}/src/sys/ounce/params.lisp)
-    include(${PROJECT_SOURCE_DIR}/src/sys/horizon/files.cmake)
+    include(${PROJECT_SOURCE_DIR}/src/os/horizon/files.cmake)
     set(oz_area ${XSPE_LISP})
     set(XSPE_LISP ${XSPE_LISP_SAVED})
     set(XSPE_HORIZON_PARAMS ${oz_params_build})
@@ -20,10 +20,10 @@ if(XSPE_LLVM_MC AND XSPE_LD_LLD)
         ${oz_t}/load.lisp)
     set_tests_properties(ounce_load PROPERTIES FIXTURES_REQUIRED horizon_fix)
     xspe_eval_test(ounce_nortld ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_A78C} ${oz_area} ${oz_fix}/paths.lisp
-        ${PROJECT_SOURCE_DIR}/tests/sys/horizon/nortld.lisp)
+        ${PROJECT_SOURCE_DIR}/tests/os/horizon/nortld.lisp)
     set_tests_properties(ounce_nortld PROPERTIES FIXTURES_REQUIRED horizon_fix)
     xspe_eval_test(ounce_zbic ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_A78C} ${oz_area} ${oz_fix}/paths.lisp
-        ${PROJECT_SOURCE_DIR}/tests/sys/horizon/zbic.lisp)
+        ${PROJECT_SOURCE_DIR}/tests/os/horizon/zbic.lisp)
     set_tests_properties(ounce_zbic PROPERTIES FIXTURES_REQUIRED horizon_fix)
 endif()
 # ounce_counter and lower_ounce_counter, in every build: the 31.25 MHz counter of the build model
@@ -34,28 +34,28 @@ set(oz_counter ${XSPE_CORE} ${CMAKE_CURRENT_LIST_DIR}/ouncebuild.lisp ${XSPE_A64
 xspe_eval_test(ounce_counter ${oz_counter} ${PROJECT_SOURCE_DIR}/tests/isa/a64/run.lisp)
 xspe_lower_run(lower_ounce_counter ounce_counter ${oz_counter})
 # ounce_getinfo, in every build: GetInfo with this machine's parameters (src/sys/ounce/params.lisp), each
-# answer against ScarletNX's (info.lisp), on the kernel files of tests/sys/horizon (hz_kernel_ipc) and its
-# driver (tests/sys/horizon/getinfo.lisp); horizon_getinfo has the Switch's
+# answer against ScarletNX's (info.lisp), on the kernel files of tests/os/horizon (hz_kernel_ipc) and its
+# driver (tests/os/horizon/getinfo.lisp); horizon_getinfo has the Switch's
 set(XSPE_LISP_SAVED ${XSPE_LISP})
 set(oz_params_build ${XSPE_HORIZON_PARAMS})
 set(XSPE_LISP)
 set(XSPE_HORIZON_PARAMS ${PROJECT_SOURCE_DIR}/src/sys/ounce/params.lisp)
-include(${PROJECT_SOURCE_DIR}/src/sys/horizon/files.cmake)
+include(${PROJECT_SOURCE_DIR}/src/os/horizon/files.cmake)
 set(oz_area_svc ${XSPE_LISP})
 set(XSPE_LISP ${XSPE_LISP_SAVED})
 set(XSPE_HORIZON_PARAMS ${oz_params_build})
 xspe_eval_test(ounce_getinfo ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${oz_area_svc} ${hz_kernel_ipc}
-    ${CMAKE_CURRENT_LIST_DIR}/info.lisp ${PROJECT_SOURCE_DIR}/tests/sys/horizon/getinfo.lisp)
-# ounce_nvn, in every build: NVN hooks (src/sys/nx/nvn through src/sys/horizon/nn with
+    ${CMAKE_CURRENT_LIST_DIR}/info.lisp ${PROJECT_SOURCE_DIR}/tests/os/horizon/getinfo.lisp)
+# ounce_nvn, in every build: NVN hooks (src/sys/nx/nvn through src/os/horizon/nn with
 # XSPE_NN_HOOK_AREAS sys/nx/nvn) on ounce's parameters, Cortex-A78C, MME2 and GA10F GPU model
 set(XSPE_LISP_SAVED ${XSPE_LISP})
 set(XSPE_LISP)
-include(${PROJECT_SOURCE_DIR}/src/sys/horizon/kernel/files.cmake)
+include(${PROJECT_SOURCE_DIR}/src/os/horizon/kernel/files.cmake)
 set(oz_nvn_kern ${XSPE_LISP})
 set(XSPE_LISP)
 set(XSPE_NN_HOOK_AREAS_SAVED ${XSPE_NN_HOOK_AREAS})
 set(XSPE_NN_HOOK_AREAS sys/nx/nvn)
-include(${PROJECT_SOURCE_DIR}/src/sys/horizon/nn/files.cmake)
+include(${PROJECT_SOURCE_DIR}/src/os/horizon/nn/files.cmake)
 set(XSPE_NN_HOOK_AREAS ${XSPE_NN_HOOK_AREAS_SAVED})
 set(oz_nvn_nn ${XSPE_LISP})
 set(XSPE_LISP ${XSPE_LISP_SAVED})
@@ -77,7 +77,7 @@ set_tests_properties(ounce_sm86vk PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 # the NRO and the Switch 2 ExeFS, which run on the kernel to their
 # ExitProcess (without the kernel, the A64 interpreter runs them to that
 # SVC), and refuses the Switch's ExeFS by name. A build of the Switch has the
-# other refusal (kit_nx_ounce_refused, tests/sys/horizon).
+# other refusal (kit_nx_ounce_refused, tests/os/horizon).
 if(XSPE_LLVM_MC AND XSPE_LD_LLD AND TARGET ${XSPE_PREFIX} AND XSPE_MACHINE STREQUAL "ounce")
     if(XSPE_SERVICES)
         set(oz_kit_nro "the program relocates itself, as on the console\nfs: an NRO has no game folder: no RomFS\nnx: the process exited")

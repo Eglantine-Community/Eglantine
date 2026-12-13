@@ -8,7 +8,7 @@
 ;;;; $KIT_FS_ROOT; the test deletes an earlier run's directories first. Each line: what was done, then
 ;;;; what came.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

@@ -1,12 +1,12 @@
 ---
 name: xspe-port-scarletnx
-description: "Port the HLE of the Switch from ScarletNX into xspe. It covers the tables from a ScarletNX tree, the behavior that new Lisp takes from its C, the citations and the licenses. Use it when you work on src/sys/horizon, src/sys/nx or tools/isagen/svcgen.lisp. Use it also when you read ScarletNX code for xspe."
+description: "Port the HLE of the Switch from ScarletNX into xspe. It covers the tables from a ScarletNX tree, the behavior that new Lisp takes from its C, the citations and the licenses. Use it when you work on src/os/horizon, src/sys/nx or tools/isagen/svcgen.lisp. Use it also when you read ScarletNX code for xspe."
 ---
 
 # Port from ScarletNX
 
 ScarletNX (`[SCARLETNX]` in `docs/refs.md`) is a static recompiler for the Switch, in C. It has an HLE of Horizon. xspe
-ports that HLE as a description in Lisp (`src/sys/horizon`, `src/sys/nx`). A port takes the behavior and the tables.
+ports that HLE as a description in Lisp (`src/os/horizon`, `src/sys/nx`). A port takes the behavior and the tables.
 It does not copy C into `src/`.
 
 ## The plan
@@ -26,15 +26,15 @@ Read the README before you start a step. Do not skip a step without an answer fr
 A table that ScarletNX keeps in a declaration file comes from that file at build time. Nothing pins the commit, and
 the output stays out of git (`docs/design.md`, "Tables of another project").
 
-The IPC interfaces are different. They have no generator. Declare each interface with `defipc-interface` in `src/sys/horizon/ipc/ifaces.lisp`.
+The IPC interfaces are different. They have no generator. Declare each interface with `defipc-interface` in `src/os/horizon/ipc/ifaces.lisp`.
 Declare each command with `defipc-command`, with its prototype and its body, in a file of
-`src/sys/horizon/service` (`service/README.md`). Read the prototype from the ScarletNX `.swipc` file.
+`src/os/horizon/service` (`service/README.md`). Read the prototype from the ScarletNX `.swipc` file.
 
 | Table | Input in ScarletNX | Generator | Output |
 | --- | --- | --- | --- |
-| the SVCs | `src/nx/hle/svc/hos.svc` | `tools/isagen/svcgen.lisp` (target `horizon_svc_gen`) | `src/sys/horizon/gen/svc.lisp`, committed |
+| the SVCs | `src/nx/hle/svc/hos.svc` | `tools/isagen/svcgen.lisp` (target `horizon_svc_gen`) | `src/os/horizon/gen/svc.lisp`, committed |
 | A64, SM53, SM86 encodings | the Sail and decode files | `tools/sailscaf` (the `xspe-sail` skill) | `src/isa/<isa>/gen/`, committed |
-| IPC interfaces | `src/nx/hle/services/*.swipc` | none: written by hand | `defipc-command` forms in `src/sys/horizon/service` |
+| IPC interfaces | `src/nx/hle/services/*.swipc` | none: written by hand | `defipc-command` forms in `src/os/horizon/service` |
 | hooks | `*.hook` | not yet | the next steps of the plan |
 
 ```sh
@@ -60,7 +60,7 @@ cmake --build build-nx && ctest --test-dir build-nx -R 'horizon_|kit_nx_|a64' --
 2. Read the facts that ScarletNX gives. Examples are the result codes, the layouts, the order of the replies and
    the lessons in its CLAUDE.md.
 3. Write the behavior in the static subset, in the vocabulary of xspe. A thread blocks through the thread machinery,
-   not through a host lock. Guest memory is the wide space of core (`src/sys/horizon/loader/lz4.lisp`: `wr8` ...
+   not through a host lock. Guest memory is the wide space of core (`src/os/horizon/loader/lz4.lisp`: `wr8` ...
    `ww64`).
 4. Do not port what belongs to ScarletNX alone: its LLVM backend, its host threads, its settings and its file
    layout. Ask the maintainer when a part is not clearly HLE.
@@ -79,8 +79,8 @@ cmake --build build-nx && ctest --test-dir build-nx -R 'horizon_|kit_nx_|a64' --
 
 ## Tests
 
-- `horizon_load`: an NRO and an ExeFS that `tests/sys/horizon/mkfix.cmake` builds from assembly. It needs `llvm-mc`
+- `horizon_load`: an NRO and an ExeFS that `tests/os/horizon/mkfix.cmake` builds from assembly. It needs `llvm-mc`
   and `ld.lld`. Without them, CMake does not add the test.
 - `horizon_svc`: the SVC table. `kit_nx_hello_nro`, `kit_nx_exefs`: the binary of an `nx` build runs the fixtures to
   their SVC.
-- A test program is ours, from assembly in `tests/sys/horizon/`. Never use an NSO, an NRO or a RomFS from a game.
+- A test program is ours, from assembly in `tests/os/horizon/`. Never use an NSO, an NRO or a RomFS from a game.

@@ -8,19 +8,19 @@
 ;;;; (nt/dlls.lisp). The run ends when the program exits or faults.
 
 (defpackage :sys.win32.main
-  (:use :cl :core :lib :sys.x64 :sys.win32 :run))
+  (:use :cl :core :lib :sys.x64 :os.win32 :run))
 
 (in-package :sys.win32.main)
 
 (define-machine-options "IMAGE: a Windows x64 program (a PE32+ executable)"
-  (:path "--args" sys.win32::*opt-args* "TEXT" "the program's command line after its name, as one argument")
-  (:path "--dll-dir" sys.win32::*opt-dll-dir* "DIRS"
+  (:path "--args" os.win32::*opt-args* "TEXT" "the program's command line after its name, as one argument")
+  (:path "--dll-dir" os.win32::*opt-dll-dir* "DIRS"
          "directories of real PE32+ DLLs (split by \":\") that take the place of the virtual DLLs of their names")
-  (:path "--dll-override" sys.win32::*opt-dll-override* "NAMES"
+  (:path "--dll-override" os.win32::*opt-dll-override* "NAMES"
          "the DLLs --dll-dir overrides: \"all\" (the default) or file names split by \",\" (kernel32.dll,ucrtbase.dll)"))
 
 ;; the machine's state, for save states
-(define-state :packages (:sys.x64 :sys.win32))
+(define-state :packages (:sys.x64 :os.win32))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)))
@@ -31,11 +31,11 @@
 
 (defun machine-boot ()
   (apply-options)
-  (let ((r (sys.win32::w32-load-program *opt-image*)))
+  (let ((r (os.win32::w32-load-program *opt-image*)))
     (when (= r fmt-ok)
       (say 0 "win32: entry " (hex (aref *mod-entry* 0) 8) " of " (udec *mod-count*) " modules; imports: "
            (udec *link-module*) " from modules, " (udec *link-hle*) " virtual, " (udec *link-unknown*) " unknown")
-      (sys.win32::w32-start))
+      (os.win32::w32-start))
     r))
 
 (defun machine-exit-status () "the program's exit code (its entry's result, or ExitProcess's)" (wrap 32 *exit-code*))

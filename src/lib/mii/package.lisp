@@ -1,7 +1,7 @@
 ;;;; package.lisp - the LIB.MII package: the Mii the 3DS and the Switch share, and the parts a Mii's head is drawn from.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Not an area of every build: the machines with Miis (src/sys/horizon's, src/sys/ctr) load it after LIB.
+;;;; Not an area of every build: the machines with Miis (src/os/horizon's, src/sys/ctr) load it after LIB.
 
 (defpackage :lib.mii
   (:use :cl :core :lib)

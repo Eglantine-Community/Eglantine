@@ -262,7 +262,7 @@
 ;; [PSXSPX] "Controllers - Standard Digital/Analog Controllers"). The unix
 ;; resolute: a pad script, the control mode, else SDL 3. Reference: port 0
 ;; connected, nothing pressed.
-(declaim (notinline host-pad-state host-pad-axes)) ; a test gives its own pads (tests/sys/horizon/hidsvc.lisp, amhid.lisp)
+(declaim (notinline host-pad-state host-pad-axes)) ; a test gives its own pads (tests/os/horizon/hidsvc.lisp, amhid.lisp)
 (defhost host-pad-state ((port u32)) u64
   (if (= port 0) (ash 1 32) 0))
 

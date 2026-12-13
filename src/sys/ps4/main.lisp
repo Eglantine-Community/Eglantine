@@ -7,13 +7,13 @@
 ;;;; directory (holding eboot.bin, sce_module/, sce_sys/) or an eboot.bin.
 
 (defpackage :sys.ps4.main
-  (:use :cl :core :lib :sys.orbis :sys.ps4 :run))
+  (:use :cl :core :lib :os.orbis :sys.ps4 :run))
 
 (in-package :sys.ps4.main)
 
 (define-machine-options "IMAGE: a PS4 game's directory (eboot.bin, sce_module/), or its eboot.bin")
 
-(define-state :packages (:sys.x64 :sys.orbis :sys.ps4))
+(define-state :packages (:sys.x64 :os.orbis :sys.ps4))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)))
@@ -22,9 +22,9 @@
 
 (defun machine-size () (+ 1280 (* 65536 720)))
 (defun machine-title-id ()
-  (cond ((/= sys.orbis::*game-sfo* 0) (title-sfo-id sys.orbis::*game-sfo* sys.orbis::*game-sfo-size* 0))
-        ((/= sys.orbis::*game-param-json* 0)
-         (title-json-title-id sys.orbis::*game-param-json* sys.orbis::*game-param-json-size*))
+  (cond ((/= os.orbis::*game-sfo* 0) (title-sfo-id os.orbis::*game-sfo* os.orbis::*game-sfo-size* 0))
+        ((/= os.orbis::*game-param-json* 0)
+         (title-json-title-id os.orbis::*game-param-json* os.orbis::*game-param-json-size*))
         (t nil)))
 (define-machine-counters :frames *dsp-flips* :insns *cpu-insns* :loaded ((apply-options)))
 
@@ -40,7 +40,7 @@
 
 (defun machine-peek (address) (declare (type u32 address)) (mem-read 32 address :le))
 
-;; the scheduler's timer (src/sys/orbis/cpu.lisp's hooks): the display's next vblank
+;; the scheduler's timer (src/os/orbis/cpu.lisp's hooks): the display's next vblank
 (defun sched-timer-next () *dsp-next-vblank*)
 (defun sched-timer-due () (display-tick) nil)
 

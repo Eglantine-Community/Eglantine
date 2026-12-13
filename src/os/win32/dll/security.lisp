@@ -1,0 +1,49 @@
+;;;; security.lisp - security.dll, a virtual DLL: its exports, the stubs made from Wine's spec (tools/winspec).
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; Patched by tools/winspec (XSPE_REGEN, cmake/win32.cmake): the header and the stubs after the line
+;;;; STUBS are made again from Wine 957ac7cfa dlls/security/security.spec ([WINESRC]: names, ordinals, argument
+;;;; kinds, forwards; facts only), the forms between them are kept. Filling a function: its form moved
+;;;; above STUBS with its :ret and :args from the documentation and a body (src/os/win32/README.md).
+
+(in-package :os.win32)
+
+(defwin32-dll "security.dll" :path "C:\\Windows\\System32\\security.dll")
+
+;;; STUBS (tools/winspec): 36. A stub says its name at its first call and returns 0.
+(defwin32-stdcall "AcceptSecurityContext" :ret :i32 :args ((ph-credential :addr) (ph-context :addr) (p-input :addr) (f-context-req :u32) (target-data-rep :u32) (ph-new-context :addr) (p-output :addr) (pf-context-attr :addr) (pts-expiry :addr)) :win-ret win-security_status :win-args (win-pcredhandle win-pctxthandle win-psecbufferdesc win-ulong win-ulong win-pctxthandle win-psecbufferdesc win-ulong* win-ptimestamp) :forward "secur32.AcceptSecurityContext")
+(defwin32-stdcall "AcquireCredentialsHandleA" :ret :i32 :args ((psz-principal :addr) (psz-package :addr) (f-credentials-use :u32) (pv-logon-id :addr) (p-auth-data :addr) (p-get-key-fn :addr) (pv-get-key-argument :addr) (ph-credential :addr) (pts-expiry :addr)) :win-ret win-security_status :win-args (win-sec_char* win-sec_char* win-ulong win-pluid win-pvoid win-sec_get_key_fn win-pvoid win-pcredhandle win-ptimestamp) :forward "secur32.AcquireCredentialsHandleA")
+(defwin32-stdcall "AcquireCredentialsHandleW" :ret :i32 :args ((psz-principal :addr) (psz-package :addr) (f-credentials-use :u32) (pv-logon-id :addr) (p-auth-data :addr) (p-get-key-fn :addr) (pv-get-key-argument :addr) (ph-credential :addr) (pts-expiry :addr)) :win-ret win-security_status :win-args (win-sec_wchar* win-sec_wchar* win-ulong win-pluid win-pvoid win-sec_get_key_fn win-pvoid win-pcredhandle win-ptimestamp) :forward "secur32.AcquireCredentialsHandleW")
+(defwin32-stdcall "AddSecurityPackageA" :ret :i32 :args ((name :addr) (options :addr)) :win-ret win-security_status :win-args (win-lpstr win-security_package_options*) :forward "secur32.AddSecurityPackageA")
+(defwin32-stdcall "AddSecurityPackageW" :ret :i32 :args ((name :addr) (options :addr)) :win-ret win-security_status :win-args (win-lpwstr win-security_package_options*) :forward "secur32.AddSecurityPackageW")
+(defwin32-stdcall "ApplyControlToken" :ret :i32 :args ((ph-context :addr) (p-input :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-psecbufferdesc) :forward "secur32.ApplyControlToken")
+(defwin32-stdcall "CompleteAuthToken" :ret :i32 :args ((ph-context :addr) (p-token :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-psecbufferdesc) :forward "secur32.CompleteAuthToken")
+(defwin32-stdcall "DecryptMessage" :ret :i32 :args ((ph-context :addr) (p-message :addr) (message-seq-no :u32) (pf-qop :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-psecbufferdesc win-ulong win-pulong) :forward "secur32.DecryptMessage")
+(defwin32-stdcall "DeleteSecurityContext" :ret :i32 :args ((ph-context :addr)) :win-ret win-security_status :win-args (win-pctxthandle) :forward "secur32.DeleteSecurityContext")
+(defwin32-stdcall "DeleteSecurityPackageA" :ret :i32 :args ((name :addr)) :win-ret win-security_status :win-args (win-lpstr) :forward "secur32.DeleteSecurityPackageA")
+(defwin32-stdcall "DeleteSecurityPackageW" :ret :i32 :args ((name :addr)) :win-ret win-security_status :win-args (win-lpwstr) :forward "secur32.DeleteSecurityPackageW")
+(defwin32-stdcall "EncryptMessage" :ret :i32 :args ((ph-context :addr) (f-qop :u32) (p-message :addr) (message-seq-no :u32)) :win-ret win-security_status :win-args (win-pctxthandle win-ulong win-psecbufferdesc win-ulong) :forward "secur32.EncryptMessage")
+(defwin32-stdcall "EnumerateSecurityPackagesA" :ret :i32 :args ((pc-packages :addr) (pp-package-info :addr)) :win-ret win-security_status :win-args (win-pulong win-psecpkginfoa*) :forward "secur32.EnumerateSecurityPackagesA")
+(defwin32-stdcall "EnumerateSecurityPackagesW" :ret :i32 :args ((pc-packages :addr) (pp-package-info :addr)) :win-ret win-security_status :win-args (win-pulong win-psecpkginfow*) :forward "secur32.EnumerateSecurityPackagesW")
+(defwin32-stdcall "ExportSecurityContext" :ret :i32 :args ((ph-context :addr) (f-flags :u32) (p-packed-context :addr) (p-token :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-ulong win-psecbuffer win-void**) :forward "secur32.ExportSecurityContext")
+(defwin32-stdcall "FreeContextBuffer" :ret :i32 :args ((pv :addr)) :win-ret win-security_status :win-args (win-void*) :forward "secur32.FreeContextBuffer")
+(defwin32-stdcall "FreeCredentialsHandle" :ret :i32 :args ((ph-credential :addr)) :win-ret win-security_status :win-args (win-pcredhandle) :forward "secur32.FreeCredentialsHandle")
+(defwin32-stdcall "ImpersonateSecurityContext" :ret :i32 :args ((ph-context :addr)) :win-ret win-security_status :win-args (win-pctxthandle) :forward "secur32.ImpersonateSecurityContext")
+(defwin32-stdcall "ImportSecurityContextA" :ret :i32 :args ((psz-package :addr) (p-packed-context :addr) (token :addr) (ph-context :addr)) :win-ret win-security_status :win-args (win-sec_char* win-psecbuffer win-void* win-pctxthandle) :forward "secur32.ImportSecurityContextA")
+(defwin32-stdcall "ImportSecurityContextW" :ret :i32 :args ((psz-package :addr) (p-packed-context :addr) (token :addr) (ph-context :addr)) :win-ret win-security_status :win-args (win-sec_wchar* win-psecbuffer win-void* win-pctxthandle) :forward "secur32.ImportSecurityContextW")
+(defwin32-stdcall "InitSecurityInterfaceA" :ret :addr :args () :win-ret win-psecurityfunctiontablea :win-args () :forward "secur32.InitSecurityInterfaceA")
+(defwin32-stdcall "InitSecurityInterfaceW" :ret :addr :args () :win-ret win-psecurityfunctiontablew :win-args () :forward "secur32.InitSecurityInterfaceW")
+(defwin32-stdcall "InitializeSecurityContextA" :ret :i32 :args ((ph-credential :addr) (ph-context :addr) (psz-target-name :addr) (f-context-req :u32) (reserved1 :u32) (target-data-rep :u32) (p-input :addr) (reserved2 :u32) (ph-new-context :addr) (p-output :addr) (pf-context-attr :addr) (pts-expiry :addr)) :win-ret win-security_status :win-args (win-pcredhandle win-pctxthandle win-sec_char* win-ulong win-ulong win-ulong win-psecbufferdesc win-ulong win-pctxthandle win-psecbufferdesc win-ulong* win-ptimestamp) :forward "secur32.InitializeSecurityContextA")
+(defwin32-stdcall "InitializeSecurityContextW" :ret :i32 :args ((ph-credential :addr) (ph-context :addr) (psz-target-name :addr) (f-context-req :u32) (reserved1 :u32) (target-data-rep :u32) (p-input :addr) (reserved2 :u32) (ph-new-context :addr) (p-output :addr) (pf-context-attr :addr) (pts-expiry :addr)) :win-ret win-security_status :win-args (win-pcredhandle win-pctxthandle win-sec_wchar* win-ulong win-ulong win-ulong win-psecbufferdesc win-ulong win-pctxthandle win-psecbufferdesc win-ulong* win-ptimestamp) :forward "secur32.InitializeSecurityContextW")
+(defwin32-stdcall "MakeSignature" :ret :i32 :args ((ph-context :addr) (f-qop :u32) (p-message :addr) (message-seq-no :u32)) :win-ret win-security_status :win-args (win-pctxthandle win-ulong win-psecbufferdesc win-ulong) :forward "secur32.MakeSignature")
+(defwin32-stdcall "QueryContextAttributesA" :ret :i32 :args ((ph-context :addr) (ul-attribute :u32) (p-buffer :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-ulong win-void*) :forward "secur32.QueryContextAttributesA")
+(defwin32-stdcall "QueryContextAttributesW" :ret :i32 :args ((ph-context :addr) (ul-attribute :u32) (p-buffer :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-ulong win-void*) :forward "secur32.QueryContextAttributesW")
+(defwin32-stdcall "QueryCredentialsAttributesA" :ret :i32 :args ((ph-credential :addr) (ul-attribute :u32) (p-buffer :addr)) :win-ret win-security_status :win-args (win-pcredhandle win-ulong win-void*) :forward "secur32.QueryCredentialsAttributesA")
+(defwin32-stdcall "QueryCredentialsAttributesW" :ret :i32 :args ((ph-credential :addr) (ul-attribute :u32) (p-buffer :addr)) :win-ret win-security_status :win-args (win-pcredhandle win-ulong win-void*) :forward "secur32.QueryCredentialsAttributesW")
+(defwin32-stdcall "QuerySecurityContextToken" :ret :i32 :args ((ph-context :addr) (ph-token :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-handle*) :forward "secur32.QuerySecurityContextToken")
+(defwin32-stdcall "QuerySecurityPackageInfoA" :ret :i32 :args ((psz-package-name :addr) (pp-package-info :addr)) :win-ret win-security_status :win-args (win-sec_char* win-psecpkginfoa*) :forward "secur32.QuerySecurityPackageInfoA")
+(defwin32-stdcall "QuerySecurityPackageInfoW" :ret :i32 :args ((psz-package-name :addr) (pp-package-info :addr)) :win-ret win-security_status :win-args (win-sec_wchar* win-psecpkginfow*) :forward "secur32.QuerySecurityPackageInfoW")
+(defwin32-stdcall "RevertSecurityContext" :ret :i32 :args ((ph-context :addr)) :win-ret win-security_status :win-args (win-pctxthandle) :forward "secur32.RevertSecurityContext")
+(defwin32-stdcall "SealMessage" :ret :u64 :args ((ptr1 :addr) (long2 :i64) (ptr3 :addr) (long4 :i64)) :forward "secur32.SealMessage")
+(defwin32-stdcall "UnsealMessage" :ret :u64 :args ((ptr1 :addr) (ptr2 :addr) (long3 :i64) (ptr4 :addr)) :forward "secur32.UnsealMessage")
+(defwin32-stdcall "VerifySignature" :ret :i32 :args ((ph-context :addr) (p-message :addr) (message-seq-no :u32) (pf-qop :addr)) :win-ret win-security_status :win-args (win-pctxthandle win-psecbufferdesc win-ulong win-pulong) :forward "secur32.VerifySignature")

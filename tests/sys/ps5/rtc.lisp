@@ -7,7 +7,7 @@
 ;;;; "t" and "z", a leap second, and texts that are not RFC 3339 or name no date. Each line: the call
 ;;;; and RAX, then the text or the tick. RFC 3339 5.8's examples are among them [RFC3339].
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +t-mem+ #x00100000)
 

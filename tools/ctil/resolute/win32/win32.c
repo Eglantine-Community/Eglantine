@@ -2600,7 +2600,7 @@ static int32_t win32_copy_if_file(const char *path, size_t cap, int n, uint32_t 
  * setup.c keys_home): its data folder ($XDG_DATA_HOME/scarletnx when set and absolute, else
  * %APPDATA%\scarletnx, else ~/.local/share/scarletnx), then ~/.switch (%USERPROFILE%\.switch when
  * $HOME is unset). WHICH 0 is prod.keys, 1 title.keys -> the length of the first path that is a
- * regular file, written at EA (at most MAX bytes), or -1 (src/sys/horizon/loader/keys.lisp) */
+ * regular file, written at EA (at most MAX bytes), or -1 (src/os/horizon/loader/keys.lisp) */
 int32_t CTIL_N(host_nx_keys_path)(uint32_t which, uint32_t ea, uint32_t max)
 {
 	const char *name = which == 0 ? "prod.keys" : "title.keys";

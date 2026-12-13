@@ -1,4 +1,4 @@
-;;;; svcgen.lisp - Horizon's SVC table as src/sys/horizon/gen/svc.lisp (was tools/svcgen)
+;;;; svcgen.lisp - Horizon's SVC table as src/os/horizon/gen/svc.lisp (was tools/svcgen)
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;; Copyright 2026 the ScarletNX contributors
 ;;;; Ported from Eden (tools/svc_generator.py: the declarations' parsing and the register allocation):
@@ -17,7 +17,7 @@
 ;;;;   the count. Outputs go out in their own count after the return value, unaligned
 ;;;; - an input wider than a register takes several, starting at an even one while they are parameters
 ;;;; - an output without a * (out_* by value) is an address the SVC writes through, so it is an input
-;;;; It writes a DEFSVC-DECL form for each SVC (src/sys/horizon/svc.lisp reads them): its number, its name, its
+;;;; It writes a DEFSVC-DECL form for each SVC (src/os/horizon/svc.lisp reads them): its number, its name, its
 ;;;; flags, its return type and registers, and each argument with its type, its direction and its registers in each
 ;;;; ABI.
 
@@ -210,11 +210,11 @@
   (emit-line ";;;; the test horizon_svc_regen, cmake/horizon.cmake).")
   (emit-line ";;;;")
   (emit-line ";;;; The declarations are Eden's (tools/svc_generator.py, GPL-3.0-or-later and GPL-2.0-or-later), as ScarletNX's")
-  (emit-line ";;;; hos.svc carries them; the registers are Eden's allocation. src/sys/horizon/svc.lisp reads each form:")
+  (emit-line ";;;; hos.svc carries them; the registers are Eden's allocation. src/os/horizon/svc.lisp reads each form:")
   (emit-line ";;;;   (defsvc-decl NUMBER lisp-name \"Name\" :flags (...) :ret \"Type\" :ret64 (r) :ret32 (r)")
   (emit-line ";;;;     :args ((lisp-name \"Type\" :in|:out|:out-address (64-bit registers) (32-bit registers)) ...))")
   (emit-line)
-  (emit-line "(in-package :sys.horizon)")
+  (emit-line "(in-package :os.horizon)")
   (emit-line)
   (emit "(defsvc-types")
   (dolist (ty types) (emit " (\"~A\" ~D ~D)" (svc-type-name ty) (svc-type-s32 ty) (svc-type-s64 ty)))

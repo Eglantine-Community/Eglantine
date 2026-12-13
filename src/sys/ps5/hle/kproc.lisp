@@ -10,7 +10,7 @@
 ;;;; ENOEXEC: no second program runs. system has no shell (127 << 8). As [ANYPS5]
 ;;;; core/libs/prx/libkernel/System/src/Process.cpp and Login.cpp (the checks, errors and values).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +rlim-inf+ #x7FFFFFFFFFFFFFFF)
 (declaim (type (simple-array u64 (15)) *rlim-cur* *rlim-max*))

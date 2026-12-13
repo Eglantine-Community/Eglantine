@@ -13,7 +13,7 @@
 ## Planned sibling boards
 
 Future Macintosh hardware generations live beside `quadra800/` here and compose with OS layers under
-[src/os/](../../os/README.md) (such as a future `src/os/darwin/`):
+[src/os/](../../os/README.md) (such as [src/os/darwin/](../../os/darwin/README.md)):
 
 - **PowerPC Macintosh (`powermac`):** `src/isa/ppc` with Open Firmware.
 - **Intel x86-64 Macintosh (`x86`):** `src/isa/x86` with EFI and Mach-O/Darwin.

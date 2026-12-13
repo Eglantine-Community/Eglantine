@@ -260,7 +260,7 @@ alone. The game runs stay for real games. Each is a build target, `gamerun_<name
   its extraction by ScarletNX's `-x`; `XSPE_TEST_NX_KEYS`, else the prod.keys where ScarletNX
   keeps it; `XSPE_TEST_NX_UPDATE`, an update laid over the dump, the extraction then `-x` with
   `--update`): each ExeFS and RomFS file read in place from the dump, byte for byte against the
-  extraction's (`tests/sys/horizon/dumpchk.lisp`), in any build.
+  extraction's (`tests/os/horizon/dumpchk.lisp`), in any build.
 
 * **Another machine's build** (`-DXSPE_MACHINE=ps1`) runs its own tests
   besides the ISAs' and the core's: tests/sys/ps1 (`ps1_dev`, the MDEC

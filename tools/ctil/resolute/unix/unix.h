@@ -58,7 +58,7 @@ void CTIL_N(host_write_bytes)(uint32_t ea, uint32_t len);
 int32_t CTIL_N(host_arg)(uint32_t i, uint32_t ea, uint32_t max);
 int32_t CTIL_N(host_disc_key)(uint32_t ea);
 int32_t CTIL_N(host_npdrm_license)(uint32_t cid, uint32_t ea);
-/* the Switch's keys files (src/sys/horizon/loader/keys.lisp) */
+/* the Switch's keys files (src/os/horizon/loader/keys.lisp) */
 int32_t CTIL_N(host_nx_keys_path)(uint32_t which, uint32_t ea, uint32_t max);
 int32_t CTIL_N(host_ctr_keys_path)(uint32_t ea, uint32_t max);
 /* the 3DS's software keyboard's answer given ahead, $KIT_SWKBD_TEXT (src/sys/ctr/service/applets.lisp) */
@@ -935,7 +935,7 @@ static inline void CTIL_N(host_wmem_write128)(uint64_t ea, CTIL_N(u128) v)
 	CTIL_N(host_wmem_write64)(ea + 8, v.hi);
 }
 
-/* Horizon's shared fonts (src/sys/horizon/service/pl.lisp): the stand-in of each type that a build with
+/* Horizon's shared fonts (src/os/horizon/service/pl.lisp): the stand-in of each type that a build with
  * CTIL_PL_FONTS compiles in, from the file tools/plfont writes (cmake/plfont.cmake), and no font in another build
  * (the lowered tests, the dos resolute, a kit built with no font files). host_pl_font_size gives the bytes of
  * TYPE's font (0 to 5), 0 for none; host_pl_font_copy writes them at TO in the wide space */

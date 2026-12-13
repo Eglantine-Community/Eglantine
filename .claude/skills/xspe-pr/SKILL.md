@@ -32,7 +32,7 @@ Co-Authored-By: ...
 ```
 
 - The subject is `area: phrase`. The area is the directory or the system: `lv2`, `isel`, `rec`, `present`, `gfx`,
-  `ctil`, `tests`, `docs`, `lib`, `isa/a64`, `sys/horizon`. Join two areas with a comma: `isa/sm53, isa/sm86:`.
+  `ctil`, `tests`, `docs`, `lib`, `isa/a64`, `os/horizon`. Join two areas with a comma: `isa/sm53, isa/sm86:`.
 - The phrase tells the result, not a command: `lv2: a path's "." and ".." resolved, as LV2 does`, and
   `isel: RCC, SFL and STR matched, not written by hand`.
 - Use the British forms of words (colour, licence, behaviour), as the docs do.

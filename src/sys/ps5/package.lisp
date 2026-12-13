@@ -3,10 +3,10 @@
 ;;;;
 ;;;; One package for the machine's own files (src/sys/ps5/README.md): what
 ;;;; the PS5 changes on top of the Orbis loader, CPU, display and kernel it
-;;;; shares with the PS4 (SYS.ORBIS): how its display lays out and shows a
+;;;; shares with the PS4 (OS.ORBIS): how its display lays out and shows a
 ;;;; buffer (display.lisp), its own libraries' HLE (hle/).
 
 (defpackage :sys.ps5
-  (:use :cl :core :lib :sys.orbis :isa.pm4)
+  (:use :cl :core :lib :os.orbis :isa.pm4)
   (:export
     #:gpu-submit #:gpu-take-irq #:*gpu-submits* #:*gpu-flips*))

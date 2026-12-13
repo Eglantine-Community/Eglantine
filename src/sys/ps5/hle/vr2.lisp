@@ -23,7 +23,7 @@
 ;;;; SceVrTracker2ResultData #x1A8 (handle 0, timestamp #x10, flipArg #x58);
 ;;;; SceVrTracker2PlayAreaBoundaryGeometryData #xC08 (its size at 0, the number of points at 4).
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defconstant +hmd2-error-already-initialized+ #x8A720001)
 (defconstant +hmd2-error-not-initialized+ #x8A720002)

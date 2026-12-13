@@ -1,11 +1,11 @@
 ;;;; hooklist.lisp - the nn hooks' table, for the test nx_hooklist.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; One line for each declaration (src/sys/horizon/nn/hook.lisp):
+;;;; One line for each declaration (src/os/horizon/nn/hook.lisp):
 ;;;; "SYMBOL<TAB>HANDLER<TAB>RET<TAB>ARGS<TAB>KEY<TAB>LO<TAB>HI<TAB>VIA", sorted, as tools/ipclist/ipclist.py --hooks
-;;;; prints them from the Lisp files without Lisp (tests/sys/horizon/ipclist.cmake compares the two).
+;;;; prints them from the Lisp files without Lisp (tests/os/horizon/ipclist.cmake compares the two).
 
-(in-package :sys.horizon.nn)
+(in-package :os.horizon.nn)
 
 (defmacro hooklist-lines ()
   (let ((lines nil))

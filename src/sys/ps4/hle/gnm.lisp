@@ -218,7 +218,7 @@
 (defun gnm-take-irqs ()
   "the GPU's interrupts as Gnm events"
   (when (logtest (gpu-take-irq) +irq-eop+)
-    (sys.orbis::equeue-trigger +gnm-eop-event+ +gnm-filter+ +gnm-eop-event+))
+    (os.orbis::equeue-trigger +gnm-eop-event+ +gnm-filter+ +gnm-eop-event+))
   nil)
 
 (defun gnm-submit (count dcbs sizes)
@@ -245,7 +245,7 @@
         (when (or (= kind #x68750778) (= kind #x68750781))          ; PrepareFlipLabel, InterruptLabel
           (mem-write 32 (logand (mem-read 32 (+ at 8) :le) #xFFFFFFFC) (mem-read 32 (+ at 16) :le) :le))
         (when (or (= kind #x68750780) (= kind #x68750781))          ; PrepareFlipInterrupt(Label)
-          (sys.orbis::equeue-trigger +gnm-eop-event+ +gnm-filter+ +gnm-eop-event+)))))
+          (os.orbis::equeue-trigger +gnm-eop-event+ +gnm-filter+ +gnm-eop-event+)))))
   nil)
 
 (defun gnm-submit-flip (count dcbs sizes handle index mode arg)
@@ -253,7 +253,7 @@
   (let ((r (gnm-submit count dcbs sizes)))
     (if (/= r 0)
         r
-        (progn (sys.orbis::vo-flip index arg) (gnm-prepared-flip count dcbs sizes) 0))))
+        (progn (os.orbis::vo-flip index arg) (gnm-prepared-flip count dcbs sizes) 0))))
 
 ;; (count *dcb *dcb-sizes *ccb *ccb-sizes)
 (defhle "libSceGnmDriver" "sceGnmSubmitCommandBuffers" (count dcbs sizes ccbs csizes)
@@ -273,9 +273,9 @@
 ;;; ---- events and the rest --------------------------------------------------------------------
 
 (defhle "libSceGnmDriver" "sceGnmAddEqEvent" (eq id udata)
-  (sys.orbis::equeue-add eq id +gnm-filter+ #x21 udata))
+  (os.orbis::equeue-add eq id +gnm-filter+ #x21 udata))
 (defhle "libSceGnmDriver" "sceGnmDeleteEqEvent" (eq id)
-  (sys.orbis::equeue-delete eq id +gnm-filter+))
+  (os.orbis::equeue-delete eq id +gnm-filter+))
 (defhle "libSceGnmDriver" "sceGnmGetEqEventType" (ev) (mem-read 64 (+ ev 16) :le))
 (defhle "libSceGnmDriver" "sceGnmIsUserPaEnabled" () 0)
 (defhle "libSceGnmDriver" "sceGnmGetGpuCoreClockFrequency" () 800000000)
@@ -568,9 +568,9 @@
 
 ;; the context state's packet by the application's SDK: before 4.00 #x20 dwords, else #x100
 (defhle "libSceGnmDriver" "sceGnmDrawInitToDefaultContextStateInternalSize" :ret :i32 :args ()
-  (if (< (sys.orbis::procparam-sdk) #x04000000) #x20 #x100))
+  (if (< (os.orbis::procparam-sdk) #x04000000) #x20 #x100))
 (defhle "libSceGnmDriver" "sceGnmDrawInitToDefaultContextStateInternalCommand" :ret :i32 :args ((cmdbuf :addr) (size :u32))
-  (if (< (sys.orbis::procparam-sdk) #x04000000)
+  (if (< (os.orbis::procparam-sdk) #x04000000)
       (if (= size #x20) (gnm-init-state cmdbuf size #x20) 0)
       (if (= size #x100) (gnm-init-state cmdbuf size #x100) 0)))
 

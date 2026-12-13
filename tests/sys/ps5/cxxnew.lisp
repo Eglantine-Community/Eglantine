@@ -8,7 +8,7 @@
 ;;;; _Znwm, the sized delete (its entry null: delete's) and the aligned new (memalign's, its
 ;;;; arguments swapped) jump to the game's functions, RAX untouched. Each line: the call, then a check.
 
-(in-package :sys.orbis)
+(in-package :os.orbis)
 
 (defmacro t-call (f a0 a1 a2)
   `(let ((c *cpu*))

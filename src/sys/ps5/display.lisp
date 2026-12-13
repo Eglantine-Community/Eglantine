@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The scan-out buffers, the flip queue, vblanks and labels are the Orbis
-;;;; display's (src/sys/orbis/display.lisp); this file is the PS5's
+;;;; display's (src/os/orbis/display.lisp); this file is the PS5's
 ;;;; DISPLAY-SHOW, which that file calls at a flip. It does not depend on
 ;;;; the HLE.
 ;;;;

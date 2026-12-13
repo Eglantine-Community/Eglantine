@@ -1,0 +1,19 @@
+;;;; package.lisp - the OS.HORIZON.SERVICE package: Horizon's services, the bodies of their IPC commands.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; Each service is a file of DEFIPC-COMMAND forms (src/os/horizon/ipc/iface.lisp),
+;;;; each command declared with its body (src/os/horizon/service/README.md). The IPC area serves
+;;;; the requests and makes the dispatch from these bodies.
+
+(defpackage :os.horizon.service
+  (:use :cl :core :lib :isa.a64 :isa.sm53 :os.horizon :sched :os.horizon.kernel :os.horizon.ipc
+        :os.horizon.fs :lib.opus :lib.mii)
+  (:export
+    ;; the results (sm.lisp, set.lisp)
+    #:rc-sm-invalid-name #:rc-sm-not-registered #:rc-sm-not-allowed #:rc-set-language-out-of-range
+    ;; the system's settings (set.lisp)
+    #:*set-language*
+    ;; nvdrv syncpoint allocator (nvdrv.lisp)
+    #:nv-syncpt-alloc #:nv-syncpt-free
+    ;; a frame the GPU drew, shown (vi.lisp)
+    #:vi-show-gpu))

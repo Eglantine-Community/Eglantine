@@ -1,4 +1,4 @@
-;;;; hooks.lisp - NVN hook bindings into sys/horizon/nn.
+;;;; hooks.lisp - NVN hook bindings into os/horizon/nn.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;; Copyright 2026 the ScarletNX contributors
 ;;;; After ScarletNX's src/nx/gpu/nvn/nvn.hook and nvn_loader.c ([SCARLETNX]).
@@ -9,20 +9,20 @@
 ;;;; nvnDeviceGetProcAddress) are declared here so
 ;;;; hook-install traps a game's nvnBootstrapLoader export at boot; each call to
 ;;;; nvnBootstrapLoader or nvnDeviceGetProcAddress resolves the requested name via
-;;;; sys.horizon.nn:hook-resolve-stub, allocating a standard stub site in +hook-base+
-;;;; (`svc #(+hook-trap+ + 1 + site)`) dispatched by sys.horizon.nn:hook-trap.
+;;;; os.horizon.nn:hook-resolve-stub, allocating a standard stub site in +hook-base+
+;;;; (`svc #(+hook-trap+ + 1 + site)`) dispatched by os.horizon.nn:hook-trap.
 
 (in-package :sys.nx.nvn)
 
 ;;; ---- routed loaders (nvn.hook `route` lines) ---------------------------------------------------------------
 
 (defun nvn-bootstrap-loader (name-addr)
-  "resolve NAME-ADDR through sys.horizon.nn's hook table -> stub guest address, or 0 (traced at --log 4)"
+  "resolve NAME-ADDR through os.horizon.nn's hook table -> stub guest address, or 0 (traced at --log 4)"
   (declare (type (unsigned-byte 64) name-addr))
   (hook-lookup-trace 0 name-addr (hook-resolve-stub name-addr)))
 
 (defun nvn-device-get-proc-address (dev name-addr)
-  "resolve NAME-ADDR for NVNdevice DEV through sys.horizon.nn's hook table -> stub guest address, or 0 (traced
+  "resolve NAME-ADDR for NVNdevice DEV through os.horizon.nn's hook table -> stub guest address, or 0 (traced
    at --log 4)"
   (declare (type (unsigned-byte 64) dev name-addr) (ignore dev))
   (hook-lookup-trace 1 name-addr (hook-resolve-stub name-addr)))

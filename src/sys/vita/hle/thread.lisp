@@ -10,7 +10,7 @@
 ;;;; same each time. The guest's clock is the instruction count (params.lisp:
 ;;;; 444 an microsecond); when every thread waits, it jumps to the first
 ;;;; wake-up, the display's vblanks done on the way. This is the Orbis HLE's
-;;;; scheduler (src/sys/orbis/hle/thread.lisp) on the A32 state. The
+;;;; scheduler (src/os/orbis/hle/thread.lisp) on the A32 state. The
 ;;;; console's kernel runs the ready threads of the best priority on its
 ;;;; three cores; here the next thread is the ready one of the best priority
 ;;;; (round robin among equals), and a ready thread that did not run for 8

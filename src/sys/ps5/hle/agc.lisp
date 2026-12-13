@@ -47,7 +47,7 @@
       (let* ((nregs 0) (nptrs 0) (ntypes (aref *agc-defs* (+ at 8))))
         (dotimes (k 4)
           (setq nregs (+ nregs (aref *agc-defs* (+ at k))) nptrs (+ nptrs (aref *agc-defs* (+ at 4 k)))))
-        (let ((p (sys.orbis::heap-alloc (+ #x40 (* 8 nregs) (* 8 nptrs) (* 12 ntypes)) 16)))
+        (let ((p (os.orbis::heap-alloc (+ #x40 (* 8 nregs) (* 8 nptrs) (* 12 ntypes)) 16)))
           (unless (= p 0)
             (let ((regs (+ p #x40)) (ptrs (+ p #x40 (* 8 nregs))) (src (+ at 9)) (psrc (+ at 9 (* 2 nregs))))
               (dotimes (k 4)

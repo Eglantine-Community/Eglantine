@@ -7,13 +7,13 @@
 ;;;; in .nro), an NSP or an XCI (a game's dump, read in place with the
 ;;;; user's keys: --keys, --title-keys, and --update for an update's dump
 ;;;; laid over it), or an ExeFS folder (main.npdm, rtld, main, subsdk*, sdk):
-;;;; Horizon's loader (src/sys/horizon/loader) places and relocates it in the
+;;;; Horizon's loader (src/os/horizon/loader) places and relocates it in the
 ;;;; wide space. The main thread starts at the first module's base, its
 ;;;; stack pointer at +CODE-BASE+ (the stack grows down below the code).
 ;;;;
 ;;;;   * In a build with the kernel (the services switch: the mle and hle
 ;;;;     modes, hle the default), the step
-;;;;     that boots the kernel (horizon-boot, src/sys/horizon/kernel/boot.lisp)
+;;;;     that boots the kernel (horizon-boot, src/os/horizon/kernel/boot.lisp)
 ;;;;     resets the kernel, IPC and the services, launches the file system
 ;;;;     (the temporary storage emptied, the RomFS: a dump's, else the game
 ;;;;     folder's: the parent of the ExeFS folder, as the extraction leaves
@@ -33,7 +33,7 @@
 ;;;; build with the kernel refuses to load one.
 
 (defpackage :sys.nx.main
-  (:use :cl :core :lib :isa.a64 :sys.horizon :sys.nx :run))
+  (:use :cl :core :lib :isa.a64 :os.horizon :sys.nx :run))
 
 (in-package :sys.nx.main)
 
@@ -66,19 +66,19 @@
        (:path "--update" *opt-update* "FILE" "an update's NSP or XCI, laid over the game's (default: the one IMAGE holds, if any)")
        (:word "--ldn-addr" *opt-ldn-addr* "WHERE" "the address of local play (ldn) on --net lan and host: iface, the host's interface's (127.0.0.N when it has none); loop, 127.0.0.N, the first N that no other console on this host has, for several consoles on one host (default iface)" ("iface" "loop") :setting "LDN_ADDR"))))
 
-;; ldn's address to the services (src/sys/horizon/service/ldn.lisp), in a build with them: ldn's variable is
+;; ldn's address to the services (src/os/horizon/service/ldn.lisp), in a build with them: ldn's variable is
 ;; found when this expands, not named where a build without them reads it
 (defmacro nx-apply-ldn ()
   (when (build-has :services)
-    `(setq ,(find-symbol "*LDN-ADDR-LOOP*" "SYS.HORIZON.SERVICE") (if (= *opt-ldn-addr* 1) 1 0))))
+    `(setq ,(find-symbol "*LDN-ADDR-LOOP*" "OS.HORIZON.SERVICE") (if (= *opt-ldn-addr* 1) 1 0))))
 
 ;; the save state: with the kernel, the thread machinery's too (sched's define-machine-state); sched is loaded
 ;; with the kernel only, so its macro is found when this expands, not named where a build without it reads it
 (defmacro nx-define-state ()
-  ;; a dump's keys (src/sys/horizon/loader/nca.lisp, keys.lisp) are left out: a state is a file
+  ;; a dump's keys (src/os/horizon/loader/nca.lisp, keys.lisp) are left out: a state is a file
   (if (build-has :services)
-      `(,(find-symbol "DEFINE-MACHINE-STATE" "SCHED") :packages (:sys.horizon :sys.nx) :except (*nca-key* *tik-key*))
-      `(define-state :packages (:sys.horizon :sys.nx) :except (*nca-key* *tik-key*))))
+      `(,(find-symbol "DEFINE-MACHINE-STATE" "SCHED") :packages (:os.horizon :sys.nx) :except (*nca-key* *tik-key*))
+      `(define-state :packages (:os.horizon :sys.nx) :except (*nca-key* *tik-key*))))
 
 (nx-define-state)
 
@@ -103,13 +103,13 @@
 (defun machine-title-id ()
   (build-case (:boot-direct nil) (t (title-hex *npdm-title* 16))))
 
-;; the frames shown: with the kernel, vi's count (src/sys/horizon/service/vi.lisp, *VI-SHOWN*): each frame of the
+;; the frames shown: with the kernel, vi's count (src/os/horizon/service/vi.lisp, *VI-SHOWN*): each frame of the
 ;; shown layer once its fences are reached, from the binder's QUEUE_BUFFER or NVN's QueuePresentTexture, as
 ;; ScarletNX's g_frames counts frame_shown ([SCARLETNX], present.c); boot-direct: the display's frames. vi is
 ;; loaded with the kernel only, so its variable is found when this expands, not named where a build without it
 ;; reads it
 (defmacro nx-frames ()
-  (if (build-has :services) (find-symbol "*VI-SHOWN*" "SYS.HORIZON.SERVICE") '*nx-frames*))
+  (if (build-has :services) (find-symbol "*VI-SHOWN*" "OS.HORIZON.SERVICE") '*nx-frames*))
 (define-machine-counters :frames (nx-frames) :insns *nx-insns* :clock (build-case (:services (horizon-clock)) (t 0))
                          :loaded ((apply-options) (rec-reset-if-any)))
 

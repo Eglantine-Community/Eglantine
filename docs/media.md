@@ -405,7 +405,7 @@ deadline wait), the engine's time a picture measured per codec and resolution. F
 (intel-vaapi-driver's gen9_mfd.c, media-driver; MIT) as references only.
 
 **NVIDIA NVDEC.** On the Switch side the guest's own video goes to the T210's NVDEC through host1x
-(nvhost-nvdec, not modelled yet: src/sys/horizon/service/nvdrv.lisp) and VIC converts ([T210TRM]); an HLE of it
+(nvhost-nvdec, not modelled yet: src/os/horizon/service/nvdrv.lisp) and VIC converts ([T210TRM]); an HLE of it
 lands on this state. As a host back end, a Tegra's or a desktop GPU's NVDEC takes picture parameters close to
 the SPS/PPS/slice fields (the class headers of NVIDIA's open-gpu-doc and open-gpu-kernel-modules, [NVOGD]);
 through nvhost on Linux for Tegra, through the CUDA video API (cuvid) on desktop: an API back end, priced the same.

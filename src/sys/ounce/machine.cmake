@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The Nintendo Switch 2 (README.md), "Ounce" in ScarletNX ([SCARLETNX]
 # docs/platforms/nx/ounce.md). Its system is Horizon, as the Switch's: the
-# shared area (src/sys/horizon: the loader, the kernel, IPC, the services)
+# shared area (src/os/horizon: the loader, the kernel, IPC, the services)
 # comes first, XSPE_MACHINE_BASE, with this machine's parameters
 # (params.lisp, XSPE_HORIZON_PARAMS).
 #
@@ -47,7 +47,7 @@ set(XSPE_MACHINE_REC a64)
 if(NOT DEFINED CACHE{XSPE_A64_MODEL})
     set(XSPE_A64_MODEL a78c CACHE STRING "AArch64 CPU model: src/isa/a64/model/<model>.lisp (el0, a78c, a57)")
 endif()
-set(XSPE_MACHINE_BASE sys/horizon)
+set(XSPE_MACHINE_OS horizon)
 set(XSPE_HORIZON_PARAMS ${CMAKE_CURRENT_LIST_DIR}/params.lisp)
 # the modes (cmake/switch.cmake): mle runs a program on Horizon's kernel and
 # SwIPC services as xspe answers them; hle adds the nn hooks of a game's SDK
@@ -73,12 +73,12 @@ set(XSPE_A64_CNTFRQ 31250000)
 set(XSPE_A64_PAC_KEYS "" CACHE STRING
     "PAC keys Horizon gives: APIAKeyHi_EL1 APIAKeyLo_EL1 .. APGAKeyHi_EL1 APGAKeyLo_EL1, ten in hex; empty: none")
 set(XSPE_A64_PAC_ENABLE "" CACHE STRING "SCTLR_EL1's PAC enable bits Horizon sets: of EnIA EnIB EnDA EnDB")
-# the kernel, IPC, the services and the file system (src/sys/horizon/kernel)
-# in mle and hle; the nn hooks (src/sys/horizon/nn, which loads the NVN hooks
+# the kernel, IPC, the services and the file system (src/os/horizon/kernel)
+# in mle and hle; the nn hooks (src/os/horizon/nn, which loads the NVN hooks
 # of XSPE_NN_HOOK_AREAS, src/sys/nx/nvn, before its dispatch) on them in hle
-set(XSPE_MACHINE_AREAS sys/horizon/kernel sys/horizon/nn)
-set(XSPE_MACHINE_SERVICE_AREAS sys/horizon/kernel)
-set(XSPE_MACHINE_HLE_AREAS sys/horizon/nn)
+set(XSPE_MACHINE_AREAS os/horizon/kernel os/horizon/nn)
+set(XSPE_MACHINE_SERVICE_AREAS os/horizon/kernel)
+set(XSPE_MACHINE_HLE_AREAS os/horizon/nn)
 set(XSPE_NN_HOOK_AREAS sys/nx/nvn)
 # the kernel's threads on host threads, unless a run is --deterministic (src/sched)
 set(XSPE_THREADS_HOST ON)

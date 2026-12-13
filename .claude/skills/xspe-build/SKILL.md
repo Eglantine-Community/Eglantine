@@ -82,7 +82,7 @@ The Lisp reads the switches at transpile time with `build-case`, `build-has` and
 
 A new machine needs `src/sys/<machine>/machine.cmake` with `XSPE_GUESTS`, `XSPE_MACHINE_AREAS`,
 `XSPE_MACHINE_HLE_AREAS`, `XSPE_MACHINE_MODES` and `XSPE_MACHINE_MAIN`. A machine that shares an OS area sets
-`XSPE_MACHINE_BASE` (`sys/orbis`, `sys/horizon`). Its loader, CPU, memory map and GPU must not depend on its HLE
+`XSPE_MACHINE_BASE` (`os/orbis`, `os/horizon`). Its loader, CPU, memory map and GPU must not depend on its HLE
 areas.
 
 ## Dependencies

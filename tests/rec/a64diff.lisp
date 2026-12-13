@@ -354,7 +354,7 @@
                (host-write-dec ran) (host-write-string " counted in blocks), state ") (host-write-hex hb 16)))
     (host-newline)))
 
-;; A thread's return to 0 (Horizon's OS-RUN, src/sys/horizon/kernel/thread.lisp): MOVZ X0, #5 and
+;; A thread's return to 0 (Horizon's OS-RUN, src/os/horizon/kernel/thread.lisp): MOVZ X0, #5 and
 ;; RET with X30 0 run 2 instructions and stop with pc 0 and no exception, interpreted, recompiled
 ;; (OS-RUN redefined by the recompiler) and with the recompiler off (--interp, *REC-ENABLED* 0)
 (defmacro a64-word (name &rest fields)
@@ -369,7 +369,7 @@
   (init *b* 0)
   (setf (aref (isa.a64::a64-x *b*) 30) 0)
   (setq *rec-enabled* on)
-  (let ((n (sys.horizon.kernel::os-run *b* 100)))
+  (let ((n (os.horizon.kernel::os-run *b* 100)))
     (setq *rec-enabled* 1)
     (host-write-string "return to 0, recompiler ") (host-write-dec on) (host-write-string ": ")
     (host-write-dec n) (host-write-string " run, pc ") (host-write-hex (isa.a64::a64-pc *b*) 10)
@@ -387,14 +387,14 @@
   (host-wmem-write32 (+ +org+ 4) (a64-word isa.a64::ret :rn 30))
   (init *b* 0)
   (setf (aref (isa.a64::a64-x *b*) 30) 0)
-  (sys.horizon.kernel::os-run *b* 100)
+  (os.horizon.kernel::os-run *b* 100)
   (let ((first (aref (isa.a64::a64-x *b*) 0)))
     (declare (type u64 first))
     (host-wmem-write32 +org+ (a64-word isa.a64::movz-64 :rd 0 :imm16 7 :hw 0))
-    (when (= gone 1) (sys.horizon.kernel::os-code-gone +org+ #x1000))
+    (when (= gone 1) (os.horizon.kernel::os-code-gone +org+ #x1000))
     (init *b* 0)
     (setf (aref (isa.a64::a64-x *b*) 30) 0)
-    (sys.horizon.kernel::os-run *b* 100)
+    (os.horizon.kernel::os-run *b* 100)
     (host-write-string "other code at the address, the old said gone ") (host-write-dec gone)
     (host-write-string ": x0 ") (host-write-dec first) (host-write-string " then ")
     (host-write-dec (aref (isa.a64::a64-x *b*) 0))

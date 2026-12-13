@@ -14,10 +14,10 @@ returns, also for bad arguments.
 | System | Area | Define a function with | State and tests |
 | --- | --- | --- | --- |
 | PS3 LV2 and libraries | `src/sys/ps3/lv2/` (`SYS.PS3.LV2`) | `defhle "module" "name"`, `deflv2 NUMBER "name"`, `defhle-todo`, `deflv2-todo` (`abi.lisp`) | `lv2/README.md`, `tests/sys/ps3/lv2/`, the `ps3-kernel` skill |
-| PS4 and PS5 (Orbis) | `src/sys/orbis/hle/` (`SYS.ORBIS`), `src/sys/ps4/hle/`, `src/sys/ps5/hle/` | `defhle "lib" "name"`, `defhle-fp`, `defhle-todo` (`hle.lisp`), the NID dispatch `define-orbis-dispatch` | `src/sys/orbis/README.md`, `tests/sys/ps4/`, `tests/sys/ps5/` |
+| PS4 and PS5 (Orbis) | `src/os/orbis/hle/` (`OS.ORBIS`), `src/sys/ps4/hle/`, `src/sys/ps5/hle/` | `defhle "lib" "name"`, `defhle-fp`, `defhle-todo` (`hle.lisp`), the NID dispatch `define-orbis-dispatch` | `src/os/orbis/README.md`, `tests/sys/ps4/`, `tests/sys/ps5/` |
 | PS1 BIOS | `src/sys/ps1/bios/` (`calls.lisp`: the A, B and C tables) | a branch of the table, `unknown-call` for the rest | `src/sys/ps1/README.md`, `tests/sys/ps1/` |
 | PS2 EE kernel and IOP | `src/sys/ps2/kern.lisp`, `iop.lisp`, `sys.lisp` | the syscall table, the SIF RPC servers | `src/sys/ps2/README.md`, `tests/sys/ps2/` |
-| Horizon (the Switch) | `src/sys/horizon/` (`SYS.HORIZON`, `SYS.HORIZON.KERNEL`, `SYS.HORIZON.IPC`, `SYS.HORIZON.SERVICE`) | `defsvc` on the SVC table from `hos.svc`, and `defipc-command` with each IPC command's prototype and body (`ipc/iface.lisp`) | `src/sys/horizon/README.md`, `ipc/README.md`, `service/README.md`, the `xspe-port-scarletnx` skill |
+| Horizon (the Switch) | `src/os/horizon/` (`OS.HORIZON`, `OS.HORIZON.KERNEL`, `OS.HORIZON.IPC`, `OS.HORIZON.SERVICE`) | `defsvc` on the SVC table from `hos.svc`, and `defipc-command` with each IPC command's prototype and body (`ipc/iface.lisp`) | `src/os/horizon/README.md`, `ipc/README.md`, `service/README.md`, the `xspe-port-scarletnx` skill |
 
 Read the README of the area first. Its coverage list tells what works and what is a TODO.
 

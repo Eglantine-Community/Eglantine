@@ -6,7 +6,7 @@ collected without Lisp.
 Usage: ipclist.py [--sizes | --ctr-sizes | --hooks | --hle] DIR...
 
 Reads each .lisp file under each DIR (sorted) as s-expressions and collects the top-level forms
-(src/sys/horizon/ipc/README.md, "Declarations"):
+(src/os/horizon/ipc/README.md, "Declarations"):
 
   (defipc-interface "Name" :services ("svc:" ...) :fallback "f")        and, in the generated table, :commands
   (defipc-alias "svc:" "Name")
@@ -20,11 +20,11 @@ and the 3DS's (src/sys/ctr/README.md, "IPC and the services"):
   (defctr-command "Interface" ID "Name" :args (...) :outs (...) :out-handles (...) BODY...)
   (defctr-raw-command "Interface" ID (NORMAL TRANSLATE) BODY...)
 
-and the Switch's nn hooks (src/sys/horizon/nn/README.md, "Declarations"):
+and the Switch's nn hooks (src/os/horizon/nn/README.md, "Declarations"):
 
   (defhook HANDLER "SYMBOL" :family F :ret TYPE :args ((NAME TYPE) ...) [:key K :lo LO :hi HI] ... BODY...)
 
-and the HLE declarations of the Orbis libraries (src/sys/orbis/hle/hle.lisp) and of the Vita
+and the HLE declarations of the Orbis libraries (src/os/orbis/hle/hle.lisp) and of the Vita
 (src/sys/vita/hle/hle.lisp), in the shared prototype grammar (src/core/hook.lisp):
 
   (defhle "LIB" "NAME" :ret TYPE :args ((NAME TYPE) ...) [:variadic 1] [:via V] BODY...)

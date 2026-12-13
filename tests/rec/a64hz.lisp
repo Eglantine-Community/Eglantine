@@ -2,15 +2,15 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Loaded after the A64 files and before src/rec, in place of
-;;;; src/sys/horizon/kernel: its package, OS-RUN (a thread's A64 code up
+;;;; src/os/horizon/kernel: its package, OS-RUN (a thread's A64 code up
 ;;;; to an exception, a jump to 0 or MAX instructions) and OS-CODE-GONE (code
 ;;;; that went), as thread.lisp has them. The recompiler redefines OS-RUN to
 ;;;; run blocks, and OS-CODE-GONE to drop them.
 
-(defpackage :sys.horizon.kernel
+(defpackage :os.horizon.kernel
   (:use :cl :core :isa.a64))
 
-(in-package :sys.horizon.kernel)
+(in-package :os.horizon.kernel)
 
 (declaim (notinline os-run))
 (defun os-run (cpu max)

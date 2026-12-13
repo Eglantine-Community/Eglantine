@@ -1,7 +1,7 @@
 # The Game Boy Advance and the DS: what they share
 
 `src/sys/gbads` is the base area of two machines, `XSPE_MACHINE=gba` and `nds` (their `XSPE_MACHINE_BASE`, as
-`src/sys/orbis` is the PS4's and the PS5's). Both run one AArch32 CPU through their memory maps (the a32-bus switch),
+`src/os/orbis` is the PS4's and the PS5's). Both run one AArch32 CPU through their memory maps (the a32-bus switch),
 recompiled a block at a time (`src/rec/a32x86.lisp`, `cpu.lisp`; the DS's ARM7 interpreted), on a board whose
 clock and interrupts work the same way, and both have the same BIOS calls for arithmetic, copies and decompression.
 Each machine keeps only its own: its memory map, its devices,
