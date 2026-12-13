@@ -1,4 +1,6 @@
+core2: 331 2005 27545 - - - -; lacks 1235 priced forms
 glc: 201 1003 10015 331 501 1010 504; lacks 0 priced forms
+nocona: 251 2510 52063 - - - -; lacks 1259 priced forms
 rpl: 201 1003 10015 331 501 1010 504; lacks 490 priced forms
 skl: 251 1003 21036 331 1001 1010 504; lacks 499 priced forms
 skx: 251 1003 21036 331 1001 1010 504; lacks 21 priced forms

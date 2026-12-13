@@ -16,7 +16,7 @@ class on one machine. The build loads one model per host ISA:
 
 | CMake cache variable | Default | Models | Files |
 |---|---|---|---|
-| `XSPE_COST_CPU` | `auto` | `znver1`..`znver5`, `skl`, `skx`, `glc`, `rpl`, `x86v2`..`x86v4`; `generic` | `src/isa/x86/cost/<model>.lisp`; `src/core/cost/generic.lisp` |
+| `XSPE_COST_CPU` | `auto` | `znver1`..`znver5`, `skl`, `skx`, `glc`, `rpl`, `x86v2`..`x86v4`, `core2`, `nocona`; `generic` | `src/isa/x86/cost/<model>.lisp`; `src/core/cost/generic.lisp` |
 | `XSPE_COST_GPU` | `auto` | `gp108`, `gp107`, `sm75`, `ga104`, `ad102`, `raven`, `renoir`, `vangogh`, `navi22`, `raphael`, `navi44`, `g715`, `m5`; `generic`; `vkdesk`, `vkmobile`, `applegpu` | `src/isa/spirv/cost/<vendor>/<family>/<chip>.lisp`; `src/isa/spirv/cost/generic.lisp`; `src/isa/spirv/cost/generic/<name>.lisp` |
 
 A build model ([build-models.md](build-models.md)) sets both defaults: `auto` for a native CPU or GPU, the level's
@@ -43,6 +43,7 @@ The choice is a build-time constant: nothing tests the model at run time
 | `znver1`..`znver3` | Zen+ (Ryzen 5 3550H), Zen 2 (Ryzen 5 3600, Steam Deck), Zen 3 (Ryzen 7 5825U) | ucas: Zen 4's rows plus about ten latencies measured per core; the rest estimates |
 | `skl`, `skx`, `glc`, `rpl` | Intel Skylake client, Skylake-X, Golden Cove, Raptor Lake | ucas: uops.info, Agner Fog, Intel's optimization manual, measured on an i5-9400 |
 | `x86v2`..`x86v4` | the x86-64-v2/v3/v4 levels | ucas: per class the worst of the cores that implement the level |
+| `core2`, `nocona` | Intel Core 2 of 65 nm (Merom), Pentium 4 with EM64T (Prescott) | Agner Fog's tables [AGNER], by hand (not costgen's): a class the table gives no throughput for has no row; no simulated block. Chosen only by `-DXSPE_COST_CPU`, not by `auto` |
 | `generic` (CPU) | a core none of the above is | the median of ucas's eight cores, per kind of operation (below) |
 | `gp108` | NVIDIA GT 1030 (GP108, sm_61) | ucas's prelude `gt1030`, measured on the card (`tests/gt1030`) |
 | `ga104` | NVIDIA RTX 3060 Ti (GA104, sm_86) | ucas's prelude `ga104 : sm86`, measured on the card (`tests/ga104`); sm86's estimates where the fit gives nothing |
