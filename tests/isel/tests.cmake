@@ -346,6 +346,9 @@ xspe_eval_test(isel_r3kc60 ${XSPE_CORE} ${isel_r3k} ${isel_c60_6600} ${XSPE_ISEL
 # the 64-bit wrap finds no cover (COVER-STRATEGY), each plan proved
 xspe_eval_test(isel_r3kc60plans ${XSPE_CORE} ${isel_r3k} ${isel_c60_6600} ${XSPE_ISEL_CORE} ${XSPE_ISEL_C60}
     ${CMAKE_CURRENT_LIST_DIR}/r3kc60gp.lisp)
+# the CDC adders' range rewrites (host-cdc.lisp): proved for operands of their :widths, refuted for wider ones
+xspe_eval_test(isel_ocadd ${XSPE_CORE} ${isel_c60_6600} ${XSPE_ISEL_CORE} ${XSPE_ISEL_C60}
+    ${CMAKE_CURRENT_LIST_DIR}/ocadd.lisp)
 # universal block-level flag and register liveness analysis (src/isel/liveness.lisp): 6502, Z80, A64 and PPU
 xspe_ppc_files(isel_live_ppc cell OFF)
 xspe_eval_test(isel_liveness ${XSPE_CORE} ${isel_m65_l}

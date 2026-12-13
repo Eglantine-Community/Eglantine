@@ -1,0 +1,21 @@
+oc-add-60: (+ j k) = (wrap 60 (- j (logxor k (ones 60)) (b2i (< j (logxor k (ones 60))))))
+  operands of its :widths ((j 58) (k 58)): proved
+  operands of 60 bits, the adder's: refuted
+oc-add-18: (+ j k) = (wrap 60 (sext 18 (- j (logxor k (ones 18)) (b2i (< (wrap 18 j) (logxor k (ones 18)))))))
+  operands of its :widths ((j 16) (k 16)): proved
+  operands of 18 bits, the adder's: refuted
+add-three-as-two: (+ a b c) = (+ (+ a b) c)
+  every operand: proved
+wrap-dec-is-add: (wrap w (- x 1)) = (wrap w (+ x (- (ash 1 w) 1)))
+  at 8 bits, every operand: proved
+  at 16 bits, every operand: proved
+  at 60 bits, every operand: proved
+sub-borrow-is-add: (wrap w (- a b (- 1 c))) = (wrap w (+ a (logxor b (- (ash 1 w) 1)) c))
+  at 8 bits, every operand: proved
+  at 16 bits, every operand: proved
+  at 60 bits, every operand: proved
+sub-is-add-complement: (wrap w (- a b)) = (wrap w (+ (+ a (logxor b (- (ash 1 w) 1))) 1))
+  at 8 bits, every operand: proved
+  at 16 bits, every operand: proved
+  at 60 bits, every operand: proved
+[exit 0]

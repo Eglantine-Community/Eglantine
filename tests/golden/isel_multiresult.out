@@ -26,6 +26,6 @@ insn-leaf-p (:field 18): pc=yes (wrap 8 (+ pc 2))=yes
 BRK :static-pc free of (m6502-pc cpu): yes
 static-pc load (word-mem (+ pc 2)): cost 3 proved op=(:WORD-LOAD-ZERO ISA.CDC60::SA-BK)
 === 6502 -> CDC 6600 write coverage (before vs after Gap 12 + Gap 17) ===
-  before (synthetic SA-XK only): 87/726 writes covered, 87/87 SAT-proved
-  after  (derived SA-* + static-pc): 87/726 writes covered, 87/87 SAT-proved
+  before (synthetic SA-XK only): 196/726 writes covered, 196/196 SAT-proved
+  after  (derived SA-* + static-pc): 196/726 writes covered, 196/196 SAT-proved
 [exit 0]
