@@ -363,6 +363,10 @@ xspe_eval_test(isel_r3kppc ${XSPE_CORE} ${isel_r3k_flat} ${isel_ppc_cell} ${XSPE
 # x86-64's AF (the carry out of bit 3) on the PPU: covered, and proved with x86 as the guest ISA
 xspe_eval_test(isel_x86af ${XSPE_CORE} ${XSPE_X86} ${isel_ppc_cell} ${XSPE_ISEL_CORE} ${XSPE_ISEL_PPC}
     ${CMAKE_CURRENT_LIST_DIR}/x86af.lisp)
+# x86-64 as a guest on the Cell: each write of each scalar register form covered on the PPU and proved
+# (tests/isel/x86cell.lisp), so that a fix of a gap shows in the golden file
+xspe_eval_test(isel_x86cell ${XSPE_CORE} ${XSPE_X86} ${isel_ppc_cell} ${XSPE_SPU} ${XSPE_ISEL_CORE} ${XSPE_ISEL_PPC} ${XSPE_ISEL_X86}
+    ${CMAKE_CURRENT_LIST_DIR}/x86cell.lisp)
 # Arbitrary cross-ISA automatic isel matrix with zero pair files and zero hand-written host tiles,
 # plus neutral host-core hook checks (*never-static*, register-host-space-memory, :call-cost)
 xspe_sh_files(isel_cross_sh4 "sh4" OFF)
