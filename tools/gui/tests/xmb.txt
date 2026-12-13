@@ -25,6 +25,7 @@ list: PlayStation of the tests (Ready)
   info Graphics driver = Unavailable
   row start the game with no logo = Off
   row a log of each call = Off
+  row Save as my own machine
   info Accuracy = Fast (HLE)
   info Short name = ps1 (hle mode)
   info Emulator file = (not known)
@@ -72,6 +73,7 @@ list: PlayStation of the tests (Ready)
 > row start the game with no logo = On
     about: --fast-boot
   row a log of each call = Off
+  row Save as my own machine
   info Accuracy = Fast (HLE)
   info Short name = ps1 (hle mode)
   info Emulator file = (not known)
@@ -297,6 +299,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -322,6 +325,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -347,6 +351,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -372,6 +377,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -397,6 +403,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -422,6 +429,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -447,6 +455,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -472,6 +481,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -497,6 +507,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -522,6 +533,7 @@ list: XPS H266 of the tests (Ready)
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -544,6 +556,7 @@ list: XPS H266 of the tests (Ready)
   row an NE2000 network card = Off
   row Start it = Its disks
   row Choose a disk
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -566,6 +579,7 @@ list: XPS H266 of the tests (Ready)
   row an NE2000 network card = Off
   row Start it = Its disks
   row Choose a disk
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -588,6 +602,7 @@ list: XPS H266 of the tests (Ready)
   row an NE2000 network card = Off
   row Start it = Its disks
   row Choose a disk
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -610,6 +625,7 @@ list: XPS H266 of the tests (Ready)
   row an NE2000 network card = Off
   row Start it = Its disks
   row Choose a disk
+  row Save as my own machine
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -623,3 +639,73 @@ list: Messages (3 lines)
   log $ WORK/tree/build-kit/xpsh266.lle/kit.xpsh266.pentium2.lle -m 32 -device sb16
   log kit: -m 32 -device sb16
 said: XPS H266 of the tests has stopped.
+== mine_save
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item My XPS H266 of the tests = Ready
+  item Show fewer machines
+list: My XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+> row Make it again = Rebuild
+    about: Ready to play. Rebuild after updating xspe.
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Memory = 32 MiB
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Choose a disk
+  row Remove my machine
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+said: Saved as My XPS H266 of the tests, under XPS H266 of the tests.
+== mine_list
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+    about: Ready to play. Open to configure or rebuild.
+  item My XPS = Ready
+  item Show fewer machines
+== mine_open
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+  item XPS H266 of the tests = Ready
+> item My XPS = Ready
+  item Show fewer machines
+list: My XPS (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+> row Memory = 48 MiB
+    about: Bank 0: 2 SIMMs of 16 MiB (4M x 32) · Bank 1: 2 SIMMs of 8 MiB (2M x 32)
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = On
+  row Start it = Its disks
+  row Choose a disk
+  row Remove my machine
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== mine_run
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making [Messages] Settings
+> item All messages = 3 lines
+  item Clear messages
+list: Messages (3 lines)
+  log 
+  log $ WORK/tree/build-kit/xpsh266.lle/kit.xpsh266.pentium2.lle -m 48 -device ne2k
+  log kit: -m 48 -device ne2k
+said: My XPS has stopped.
+== mine_del
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+  item XPS H266 of the tests = Ready
+> item Show fewer machines
+    about: Only those whose games the library lists.
+said: My XPS removed.

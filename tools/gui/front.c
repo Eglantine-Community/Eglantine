@@ -1062,6 +1062,58 @@ static void fe_conf_save(Fe *a)
 }
 
 /* KEY set to VALUE (NULL or "": taken out), and the file written again */
+const char *fe_owner(const Fe *a) { return a->owner[0] ? a->owner : a->cur >= 0 ? a->machs[a->cur].name : ""; }
+
+int fe_mine_save(Fe *a, int m, const char *title)
+{
+	char k[64], from[96], to[96];
+	int n = 1;
+	for (;; n++) {
+		snprintf(k, sizeof k, "mine.%d", n);
+		if (!fe_conf_get(a, k))
+			break;
+	}
+	snprintf(from, sizeof from, "opt.%s.", fe_owner(a));
+	snprintf(to, sizeof to, "opt.%s~%d.", a->machs[m].name, n);
+	/* the choices of the machine shown now (the machine or one of the user's), under the new name */
+	for (int i = 0, nc = a->nconf; i < nc; i++)
+		if (!strncmp(a->ckey[i], from, strlen(from))) {
+			char nk[512], *v = xstrdup(a->cval[i]);
+			snprintf(nk, sizeof nk, "%s%s", to, a->ckey[i] + strlen(from));
+			fe_conf_put(a, nk, v);
+			free(v);
+		}
+	fe_conf_put(a, k, a->machs[m].name);
+	char nk[80], name[160];
+	snprintf(nk, sizeof nk, "mine.%d.name", n);
+	snprintf(name, sizeof name, "%s", title);
+	fe_conf_put(a, nk, name);
+	return n;
+}
+
+void fe_mine_remove(Fe *a, int n)
+{
+	char k[64], id[96], o[112], c[112];
+	snprintf(k, sizeof k, "mine.%d", n);
+	const char *base = fe_conf_get(a, k);
+	if (!base)
+		return;
+	snprintf(id, sizeof id, "%s~%d", base, n);
+	snprintf(o, sizeof o, "opt.%s.", id);
+	snprintf(c, sizeof c, "commit.%s.", id);
+	for (int i = a->nconf - 1; i >= 0; i--)
+		if (i < a->nconf && (!strncmp(a->ckey[i], o, strlen(o)) || !strncmp(a->ckey[i], c, strlen(c)))) {
+			char *key = xstrdup(a->ckey[i]);
+			fe_conf_put(a, key, NULL);
+			free(key);
+		}
+	snprintf(o, sizeof o, "mine.%d.name", n);
+	fe_conf_put(a, o, NULL);
+	fe_conf_put(a, k, NULL);
+	if (!strcmp(a->owner, id))
+		a->owner[0] = 0;
+}
+
 void fe_conf_put(Fe *a, const char *key, const char *value)
 {
 	int i = 0;
@@ -1230,7 +1282,7 @@ static int fe_kit_needs(Fe *a, const char *kit)
 		return 0; /* the kit says it, if it needs one */
 	int found = 0;
 	for (int i = 0; i < mo.n && !found; i++) {
-		snprintf(a->need_key, sizeof a->need_key, "opt.%s.%s.%s", mach, mode, mo.v[i].name);
+		snprintf(a->need_key, sizeof a->need_key, "opt.%s.%s.%s", a->owner[0] ? a->owner : mach, mode, mo.v[i].name);
 		if ((mo.v[i].needs & bit) && mo.v[i].kind == MO_PATH && !fe_conf_get(a, a->need_key)) {
 			a->need = mo.v[i];
 			snprintf(a->need_mach, sizeof a->need_mach, "%s", mach);
@@ -1285,7 +1337,7 @@ int fe_overlay(const char *image, long long *blocks)
 static int fe_commit_next(Fe *a, const char *mach, const char *mode, char *out, size_t size)
 {
 	char pre[96];
-	snprintf(pre, sizeof pre, "commit.%s.%s.", mach, mode);
+	snprintf(pre, sizeof pre, "commit.%s.%s.", a->owner[0] ? a->owner : mach, mode);
 	for (int i = 0; i < a->nconf; i++)
 		if (!strncmp(a->ckey[i], pre, strlen(pre))) {
 			snprintf(out, size, "%s", a->ckey[i] + strlen(pre));
@@ -1309,10 +1361,10 @@ void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 		return;
 	}
 	/* the kit's options from the configuration: opt.<machine>.<mode>.<option>, a flag's value "1" */
-	char km[48], mach[32] = "", mode[8] = "", pre[64];
+	char km[48], mach[32] = "", mode[8] = "", pre[112];
 	kit_machine(kit, km, sizeof km);
 	sscanf(km, "%31s %7s", mach, mode);
-	snprintf(pre, sizeof pre, "opt.%s.%s.", mach, mode);
+	snprintf(pre, sizeof pre, "opt.%s.%s.", a->owner[0] ? a->owner : mach, mode);
 	char **argv = xmalloc((size_t)(2 * a->nconf + 6) * sizeof *argv);
 	char **made = xmalloc((size_t)(a->nconf + 1) * sizeof *made); /* the option names cut at '#' */
 	int na = 0, nmade = 0;

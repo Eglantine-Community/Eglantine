@@ -201,6 +201,7 @@ typedef struct Fe {
 	/* a game waits for a file that its kit's mode needs (FE_ASK_NEED) */
 	MOpt need;
 	int need_game, need_go;
+	char owner[48]; /* the user's own machine shown now (BASE~N, fe_owner), or "" */
 	char need_kit[PATH_MAX], need_cons[128], need_key[256], need_mach[64], need_mode[16];
 
 	/* source tree synchronisation child (--sync ensure|update) or background thread (Android/iOS) */
@@ -258,6 +259,13 @@ int fe_gdir_add(Fe *a, const char *dir);
 void fe_gdir_remove(Fe *a, int i);
 void fe_gdir_move(Fe *a, int i, int d);
 const char *fe_conf_get(const Fe *a, const char *key);
+/* the name of the options in the configuration (opt.NAME.<mode>.<option>, commit.NAME...): the user's own
+   machine shown now (owner, "BASE~N"), else the machine's */
+const char *fe_owner(const Fe *a);
+/* the user's own machine N (mine.N=BASE, mine.N.name=TITLE): a copy of the choices of the machine shown now
+   (M its base) -> N; or taken out with its choices */
+int fe_mine_save(Fe *a, int m, const char *title);
+void fe_mine_remove(Fe *a, int n);
 void fe_conf_put(Fe *a, const char *key, const char *value);
 void fe_build_start(Fe *a);
 void fe_build_stop(Fe *a);

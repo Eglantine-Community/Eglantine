@@ -55,10 +55,10 @@ typedef struct {
 /* what an item or a row does */
 enum {
 	A_NONE, A_PICK_GAMES, A_GAME, A_STOP_GAME, A_CONSOLE, A_ALLCONS, A_TO_CONSOLES, A_LOG, A_BUILD_STOP,
-	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS, A_LOOK,
+	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS, A_LOOK, A_MINE,
 	/* the rows of a panel */
 	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD, P_THEME, P_BG, P_CAT,
-	P_DISK, P_DISK_ADD, P_BOOT, P_MEM, P_DEV
+	P_DISK, P_DISK_ADD, P_BOOT, P_MEM, P_DEV, P_MINE_SAVE, P_MINE_DEL
 };
 /* the panels */
 enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS, PN_LOOK };
@@ -149,6 +149,7 @@ typedef struct {
 
 	int dlg, dsel, ndbtn, dlg_arg; /* dlg_arg: the folder of DL_GDIR, the disk of DL_DISK (DISK_ARG) */
 	int dbtn[6];                   /* DL_DISK: the DB_ of each button */
+	int mine;                      /* the user's own machine of the panel (mine.N), when f.owner is set */
 	int mem_opt, mem_mib;          /* the panel's Memory row: its option (-1 none), the size that it shows */
 	double dlgv;
 
@@ -1032,6 +1033,23 @@ static void make_items(App *a, int cat)
 			if (!m->kind_known && f->ngroups)
 				snprintf(it->sub, sizeof it->sub, "Its kind \"%.40s\" is not in cmake/kinds.cmake: it is here "
 					 "for that reason.", m->kind);
+			/* the user's own machines of this one (mine.N=NAME), under it */
+			for (int k = 0; k < f->nconf; k++) {
+				int n = 0, len = 0;
+				if (sscanf(f->ckey[k], "mine.%d%n", &n, &len) != 1 || f->ckey[k][len] || strcmp(f->cval[k], m->name))
+					continue;
+				char nk[64];
+				snprintf(nk, sizeof nk, "mine.%d.name", n);
+				const char *t = fe_conf_get(f, nk);
+				Item *u = add(a, A_MINE, n, IK_CONSOLE, 0);
+				u->ext = m->name;
+				snprintf(u->title, sizeof u->title, "%.100s", t ? t : m->name);
+				snprintf(u->val, sizeof u->val, "%s", ready ? "Ready" : "Not made");
+				u->val_col = ready ? X_MINT : X_ICE;
+				u->badge = ready ? 1 : 0;
+				snprintf(u->sub, sizeof u->sub, "Your own %.80s: its own memory, disks, cards and files.",
+					 it->title);
+			}
 		}
 		Item *it = add(a, A_ALLCONS, 0, IK_GLYPH, G_MORE);
 		snprintf(it->title, sizeof it->title, "%s", a->all ? "Show fewer machines" : "Show all machines");
@@ -1182,6 +1200,7 @@ static const char *cur_mode(const App *a);
 enum { MAXMEM = 40 };
 static int mem_sizes(const MOpt *o, int *v);
 static void mem_dev_rows(App *a);
+static void say(void *ui, const char *s, int kind);
 
 /* ---- the disks (docs/run.md, "Disks"): a run of options --hda..--hdX (MO_SHAPE_DISKS), each an image whose
    writes go to its overlay IMAGE.xov, or in place with --hdX-rw; Disks marks one to commit at the next run ---- */
@@ -1215,7 +1234,7 @@ static void disk_key(const App *a, const MOpt *o, int k, int rw, char *key, size
 {
 	char opt[40], s[40];
 	disk_name(o, k, opt, sizeof opt, s, sizeof s);
-	snprintf(key, size, "opt.%s.%s.%s%s", a->f.machs[a->f.cur].name, cur_mode(a), opt, rw ? "-rw" : "");
+	snprintf(key, size, "opt.%s.%s.%s%s", fe_owner(&a->f), cur_mode(a), opt, rw ? "-rw" : "");
 }
 
 /* disk K's image (NULL: none), RW 1 when it is written in place */
@@ -1237,7 +1256,7 @@ static void commit_key(const App *a, const MOpt *o, int k, char *key, size_t siz
 {
 	char opt[40], s[40];
 	disk_name(o, k, opt, sizeof opt, s, sizeof s);
-	snprintf(key, size, "commit.%s.%s.%s", a->f.machs[a->f.cur].name, cur_mode(a), s);
+	snprintf(key, size, "commit.%s.%s.%s", fe_owner(&a->f), cur_mode(a), s);
 }
 
 /* the rows of the disks of option I: each disk chosen, with its overlay's state, then "Add a disk" while a
@@ -1471,6 +1490,12 @@ static void make_rows(App *a)
 	const char *mode = cur_mode(a), *kit = fe_kit_for(f, m->name, mode);
 	int mine = building(a) && f->bmach == f->cur;
 	fe_title(m, a->ptitle, sizeof a->ptitle);
+	if (f->owner[0]) {
+		char nk[64];
+		snprintf(nk, sizeof nk, "mine.%d.name", a->mine);
+		const char *t = fe_conf_get(f, nk);
+		snprintf(a->ptitle, sizeof a->ptitle, "%.100s", t ? t : f->owner);
+	}
 	if (m->refused[0]) {
 		snprintf(a->pstatus, sizeof a->pstatus, "Not finished");
 		a->pstatus_col = X_ICE;
@@ -1558,7 +1583,7 @@ static void make_rows(App *a)
 			if (o->kind == MO_OTHER || (o->needs && !need) || need != (pass == 0))
 				continue;
 			char key[160];
-			snprintf(key, sizeof key, "opt.%s.%s.%s", m->name, mode, o->name);
+			snprintf(key, sizeof key, "opt.%s.%s.%s", fe_owner(f), mode, o->name);
 			const char *val = fe_conf_get(f, key);
 			if (o->kind == MO_FLAG) {
 				int e = editing(a, ED_ROW, P_FLAG, i), on = e ? a->ed_val : val != NULL;
@@ -1595,6 +1620,14 @@ static void make_rows(App *a)
 		disk_rows(a, i);
 	}
 
+	/* the user's own machine: this one's choices saved under a name of its own, or that one taken out */
+	if (!f->owner[0])
+		add_row(a, R_ITEM, P_MINE_SAVE, 0, G_BOX, "Save as my own machine", "",
+			"A copy of these choices (memory, disks, cards, files) as a machine of your own, under this one.");
+	else
+		add_row(a, R_ITEM, P_MINE_DEL, 0, G_TRASH, "Remove my machine", "",
+			"Its choices go. Its disks' images and their files stay.");
+
 	/* console details */
 	add_row(a, R_INFO, 0, 0, mode_glyph(mode), "Accuracy", fe_mode_title(mode), fe_mode_relaxations(mode));
 	snprintf(v, sizeof v, "%s (%s mode)", m->name, mode);
@@ -1624,6 +1657,7 @@ static void close_panel(App *a)
 {
 	a->panel = PN_NONE;
 	a->ed = ED_NONE;
+	a->f.owner[0] = 0; /* a user's own machine is shown only in its panel */
 	a->focus_t = a->t;
 }
 
@@ -1732,18 +1766,18 @@ static void ed_keep(App *a)
 		fe_conf_put(f, "vk", f->vkdev ? "device" : NULL);
 	} else if (a->ed == ED_ROW && a->ed_act == P_FLAG && f->cur >= 0 && a->ed_arg < f->mo.n) {
 		char key[160];
-		snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, cur_mode(a), f->mo.v[a->ed_arg].name);
+		snprintf(key, sizeof key, "opt.%s.%s.%s", fe_owner(f), cur_mode(a), f->mo.v[a->ed_arg].name);
 		fe_conf_put(f, key, a->ed_val ? "1" : NULL);
 	} else if (a->ed == ED_ROW && a->ed_act == P_MEM && f->cur >= 0 && a->ed_arg < f->mo.n) {
 		char key[160], n[16];
 		int sz[MAXMEM], ns = mem_sizes(&f->mo.v[a->ed_arg], sz);
-		snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, cur_mode(a), f->mo.v[a->ed_arg].name);
+		snprintf(key, sizeof key, "opt.%s.%s.%s", fe_owner(f), cur_mode(a), f->mo.v[a->ed_arg].name);
 		snprintf(n, sizeof n, "%d", sz[a->ed_val < ns ? a->ed_val : 0]);
 		fe_conf_put(f, key, a->ed_val ? n : NULL);
 	} else if (a->ed == ED_ROW && a->ed_act == P_DEV && f->cur >= 0 && a->ed_arg / 32 < f->mo.n) {
 		const MOpt *o = &f->mo.v[a->ed_arg / 32];
 		char key[200];
-		snprintf(key, sizeof key, "opt.%s.%s.%s#%s", f->machs[f->cur].name, cur_mode(a), o->name,
+		snprintf(key, sizeof key, "opt.%s.%s.%s#%s", fe_owner(f), cur_mode(a), o->name,
 			 o->drv[a->ed_arg % 32].name);
 		fe_conf_put(f, key, a->ed_val ? o->drv[a->ed_arg % 32].name : NULL);
 	} else if (a->ed == ED_ROW && a->ed_act == P_THEME) {
@@ -1811,6 +1845,20 @@ static void act_item(App *a, const Item *it)
 		fe_choose(f, it->arg);
 		open_panel(a, PN_CONSOLE, it->arg);
 		break;
+	case A_MINE: {
+		char k[64];
+		snprintf(k, sizeof k, "mine.%d", it->arg);
+		const char *base = fe_conf_get(f, k);
+		for (int i = 0; base && i < f->nmach; i++)
+			if (!strcmp(f->machs[i].name, base)) {
+				fe_choose(f, i);
+				open_panel(a, PN_CONSOLE, i);
+				snprintf(f->owner, sizeof f->owner, "%s~%d", base, it->arg);
+				a->mine = it->arg;
+				make_rows(a);
+			}
+		break;
+	}
 	case A_ALLCONS:
 		a->all = !a->all;
 		break;
@@ -1895,9 +1943,33 @@ static void act_row(App *a, const Row *r)
 	}
 	case P_BOOT: {
 		char t[128];
-		fe_title(m, t, sizeof t);
+		snprintf(t, sizeof t, "%.120s", a->ptitle);
+		fe_game_start(f, -1, fe_kit_for(f, m->name, cur_mode(a)), t); /* before the panel and its owner go */
 		close_panel(a);
-		fe_game_start(f, -1, fe_kit_for(f, m->name, cur_mode(a)), t);
+		break;
+	}
+	case P_MINE_SAVE: {
+		char t[160];
+		fe_title(m, t, sizeof t);
+		int n = fe_mine_save(f, f->cur, "");
+		char nk[64], name[180];
+		snprintf(nk, sizeof nk, "mine.%d.name", n);
+		snprintf(name, sizeof name, n > 1 ? "My %.120s %d" : "My %.120s", t, n);
+		fe_conf_put(f, nk, name);
+		snprintf(f->owner, sizeof f->owner, "%s~%d", m->name, n);
+		a->mine = n;
+		char said[256];
+		snprintf(said, sizeof said, "Saved as %.100s, under %.100s.", name, t);
+		say(a, said, 0);
+		a->psel = -1, a->psel_act = 0;
+		break;
+	}
+	case P_MINE_DEL: {
+		char said[256];
+		snprintf(said, sizeof said, "%s removed.", a->ptitle);
+		fe_mine_remove(f, a->mine);
+		close_panel(a);
+		say(a, said, 0);
 		break;
 	}
 	case P_THEME:
@@ -1952,7 +2024,7 @@ static void act_row(App *a, const Row *r)
 	case P_PATH_DIR:
 	case P_CLEAR: {
 		const MOpt *o = &f->mo.v[r->arg];
-		snprintf(key, sizeof key, "opt.%s.%s.%s", m->name, cur_mode(a), o->name);
+		snprintf(key, sizeof key, "opt.%s.%s.%s", fe_owner(f), cur_mode(a), o->name);
 		if (r->act == P_FLAG)
 			ed_start(a, ED_ROW, P_FLAG, r->arg, r->on);
 		else if (r->act == P_CLEAR)
@@ -2486,7 +2558,7 @@ static void draw_banks(App *a, const Lay *l, const MOpt *o, int mib, Rect r, int
 /* the key of card DRV of option I: opt.<machine>.<mode>.-device#DRIVER (the run gives -device DRIVER) */
 static void dev_key(const App *a, int i, int drv, char *key, size_t size)
 {
-	snprintf(key, size, "opt.%s.%s.%s#%s", a->f.machs[a->f.cur].name, cur_mode(a), a->f.mo.v[i].name,
+	snprintf(key, size, "opt.%s.%s.%s#%s", fe_owner(&a->f), cur_mode(a), a->f.mo.v[i].name,
 		 a->f.mo.v[i].drv[drv].name);
 }
 
@@ -2503,7 +2575,7 @@ static void mem_dev_rows(App *a)
 			continue;
 		char key[200], v[64], sub[400];
 		if (o->shape == MO_SHAPE_MEM) {
-			snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, mode, o->name);
+			snprintf(key, sizeof key, "opt.%s.%s.%s", fe_owner(f), mode, o->name);
 			const char *val = fe_conf_get(f, key);
 			int mib = mem_shown(a, i, val), e = editing(a, ED_ROW, P_MEM, i);
 			char s[32];

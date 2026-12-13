@@ -728,6 +728,17 @@ setting is (`opt.<machine>.<mode>.-device#DRIVER=DRIVER`). The run gives
 `-device DRIVER` for each card that is on. The cards' properties
 (`irq=`, `iobase=`) are not shown yet: each card has its defaults.
 
+### My own machines
+
+A console's panel ends with **Save as my own machine**. It copies the
+choices shown (memory, disks, cards, files, flags) to a machine of the
+user's own, "My TITLE" (`mine.N=BASE`, `mine.N.name=TITLE`, and the
+choices as `opt.BASE~N.<mode>.<option>`). The new machine is listed under
+its base in the category, uses the base's emulator, and opens its own
+panel, where each change is its own. **Remove my machine** takes out its
+choices: the files of its disks stay. A user's machine cannot be renamed
+in xmb yet (no text entry): the name is in the configuration file.
+
 ### Look
 
 Settings, **Look** opens the choices of the look. Each row changes as a

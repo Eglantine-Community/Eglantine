@@ -111,3 +111,11 @@ mem mem_drop; run mem_drop $M4 --key enter --key right --key right --key esc
 mem mem_own; run mem_own $M4 --key enter --key pgdn --key enter
 mem mem_run; run mem_run $M4 --key enter --key right --key enter --key down --key enter --key right --key enter \
 	--key down --key down --key enter --key right --key right --key right --key enter
+
+# the user's own machine: the choices saved under a name of its own, shown under its machine, given to its run, removed
+mem mine_save; run mine_save $M4 --key enter --key right --key enter --key down --key down --key down --key down --key down --key enter
+mine() { printf 'opt.xpsh266.lle.-m=24\nmine.1=xpsh266\nmine.1.name=My XPS\nopt.xpsh266~1.lle.-m=48\nopt.xpsh266~1.lle.-device#ne2k=ne2k\n' > "$work/$1.cfg"; }
+mine mine_list; run mine_list $D --key esc
+mine mine_open; run mine_open $D --key esc --key down --key enter --key down --key down --key down --key down
+mine mine_run; run mine_run $D --key esc --key down --key enter --key down --key down --key down --key down --key down --key down --key down --key enter --key right --key right --key right --key enter
+mine mine_del; run mine_del $D --key esc --key down --key enter --key down --key down --key down --key down --key down --key down --key down --key down --key down --key enter
