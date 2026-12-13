@@ -3,7 +3,6 @@ build-*/
 .cache/
 *.got
 tools/gui/*.o
-tools/gui/gui.exe
 tools/gui/xmb
 tools/gui/xmbtools
 tools/gui/xmbflat

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   isa.c: the ISA tab's reading of src/isa/<isa> (isa.h). */
+   isa.c: --isa-list's reading of src/isa/<isa> (isa.h). */
 #include "port.h"
 #include "isa.h"
 #include "cmk.h"

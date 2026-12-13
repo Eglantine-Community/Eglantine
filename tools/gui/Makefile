@@ -4,7 +4,7 @@
 #   make xmbtools   xmb with no window (nofe.c): the tools of the command line, with the system's cc alone
 #   make check      the tests through xmbtools (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
 #                   a machine's options read from its description)
-#   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
+#   make fonts      font.h again from the misc-fixed 5x8 PCF file (fontgen.c)
 #   make dos        xmb.exe, xmb on MS-DOS under a DPMI host (dosfe.c, the flat look), with DJGPP's cross compiler
 #   make xmbflat    xmb on SDL 3 with the flat look of MS-DOS and its 8x8 letters, to see that look without DOS
 #   make check-xmb  the cross-bar GUI's tests (tests/xmb.sh), with SDL's offscreen driver
@@ -18,8 +18,6 @@ CFLAGS = -std=c99 -O2 -g -Wall -Wextra -Wno-unused-parameter
 CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o sync.o
 # the tools of the command line (cli.c): xmb runs them before it opens its window
 CLIOBJS = cli.o isa.o
-SRCS = gui.c front.c build.c cmk.c proc.c sync.c draw.c mach.c rx.c voyager.c asmhl.c board.c sexp.c mopts.c lgraph.c isa.c cli.c
-DOSSRCS = $(SRCS) vga.c spawn.c
 # xmb on MS-DOS: the back end dosfe.c, the 8x8 letters of bfont.c, the flat look (XMB_FLAT); ui.c (ctil0 on this
 # machine) is compiled on its own, as ui.o is
 XMBDOSSRCS = xmb.c uihost.c xargs.c dosfe.c bfont.c ftlay.c draw.c metro.c icons.c front.c build.c cmk.c mach.c \
@@ -153,18 +151,13 @@ w64/xmb.exe: xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c 
 		`$(WINPKG) --libs sdl3 freetype2` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && $(WINPKG) --libs libgit2` -lm
 
-gui.exe: $(DOSSRCS) spawn.h port.h front.h sync.h plat.h build.h cmk.h draw.h font.h mach.h asmhl.h voyager.h rx.h board.h sexp.h lgraph.h isa.h cli.h
-	$(DJGPP) $(CFLAGS) -U__STRICT_ANSI__ -march=i486 -o gui.exe $(DOSSRCS) -lm
-
 fontgen: fontgen.c
 	$(CC) $(CFLAGS) -o fontgen fontgen.c
 
 fonts: fontgen
-	gzip -dc $(FONTDIR)/7x13B-ISO8859-1.pcf.gz > fontgen.b.pcf
-	gzip -dc $(FONTDIR)/6x13-ISO8859-1.pcf.gz > fontgen.r.pcf
 	gzip -dc $(FONTDIR)/5x8-ISO8859-1.pcf.gz > fontgen.s.pcf
-	./fontgen bold fontgen.b.pcf regular fontgen.r.pcf small fontgen.s.pcf > font.h
-	rm -f fontgen.b.pcf fontgen.r.pcf fontgen.s.pcf
+	./fontgen small fontgen.s.pcf > font.h
+	rm -f fontgen.s.pcf
 
 check: xmbtools
 	./xmbtools -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
@@ -187,5 +180,5 @@ check-ui: uitest
 	./uitest | diff -u tests/ui.txt - && echo 'ui: each entry gives what tests/ui.txt says'
 
 clean:
-	rm -f gui.exe xmb.exe xmb xmbtools xmbflat fontgen xspe_icon.h *.o ui.c ctil0 uitest
+	rm -f xmb.exe xmb xmbtools xmbflat fontgen xspe_icon.h *.o ui.c ctil0 uitest
 	rm -rf w64

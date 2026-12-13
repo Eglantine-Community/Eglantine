@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   fontgen: tools/gui/font.h, the GUI's bitmap fonts, from X11's misc-fixed fonts in PCF ([XMISCFIXED],
+   fontgen: tools/gui/font.h, the stand-in of the BIOS's 8x8 font, from X11's misc-fixed fonts in PCF ([XMISCFIXED],
    font-misc-misc 1.1.3, public domain: "Public domain font. Share and enjoy."). Run by hand (`make fonts`), not
    by a build: font.h is committed, and fontgen is how it was made:
 
-     ./fontgen bold 7x13B-ISO8859-1.pcf regular 6x13-ISO8859-1.pcf small 5x8-ISO8859-1.pcf > font.h
+     ./fontgen small 5x8-ISO8859-1.pcf > font.h
 
-   (the .pcf.gz files decompressed)
+   (the .pcf.gz file decompressed). The bold 7x13B and the regular 6x13 went with the old window (gui.c).
 
    The PCF layout *(unverified: from memory of X.Org's libXfont, src/bitmap/pcfread.c; no copy of its source was
    at hand)*: a table of contents, then the accelerators (the font's ascent and descent), the metrics, the bitmaps
@@ -192,10 +192,9 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: fontgen NAME FILE.pcf [NAME FILE.pcf]...\n");
 		return 1;
 	}
-	printf("/* font.h - the GUI's bitmap fonts, made by tools/gui/fontgen.c (do not edit) from X11's misc-fixed\n"
-	       "   fonts, font-misc-misc 1.1.3 ([XMISCFIXED], public domain): 7x13B (bold), 6x13 (regular) and 5x8\n"
-	       "   (small: the stand-in of the VGA BIOS's 8x8 font in pictures made away from DOS), ISO8859-1, the\n"
-	       "   characters 32 to 126. A row is a byte, its most significant bit the left dot. */\n");
+	printf("/* font.h - the stand-in of the VGA BIOS's 8x8 font in xmb's pictures made away from DOS (bfont.c, draw.c),\n"
+	       "   made by tools/gui/fontgen.c (do not edit) from X11's misc-fixed 5x8 font, font-misc-misc 1.1.3 ([XMISCFIXED],\n"
+	       "   public domain), ISO8859-1, the characters 32 to 126. A row is a byte, its most significant bit the left dot. */\n");
 	for (int i = 1; i + 1 < argc; i += 2) {
 		char up[32];
 		size_t k = 0;

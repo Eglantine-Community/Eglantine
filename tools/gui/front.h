@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   front.h: what the front ends share (README.md): xmb (SDL 3), the MS-DOS GUI of gui.c (VGA, Motif's look) and
-   the tools of the command line (cli.c). The program's own path, the source
+   front.h: what xmb (README.md, on each of its back ends) and the tools of the command line (cli.c) share. The program's own path, the source
    tree and the build folder, the kits already built, the children (a build is the program itself with --build),
-   and the build without a window. Neither front end has its own copy of these. */
+   and the build without a window. Neither has its own copy of these. */
 #ifndef GUI_FRONT_H
 #define GUI_FRONT_H
 

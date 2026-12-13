@@ -53,5 +53,5 @@ int dos_run(char *const argv[], const char *dir, const char *out)
 	return rc < 0 ? 127 << 8 : (rc & 0xff) << 8;
 }
 #else
-typedef int spawn_unused; /* POSIX systems fork (build.c, cmk.c, gui.c) */
+typedef int spawn_unused; /* POSIX systems fork (build.c, cmk.c, proc.c) */
 #endif

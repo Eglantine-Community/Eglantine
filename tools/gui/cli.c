@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* cli.c - the tools of the command line of tools/gui (cli.h), from the old window's main (gui.c) and xmb's
-   (sdlfe.c), now in one place */
+/* cli.c - the tools of the command line of tools/gui (cli.h), which xmb runs before it opens a window */
 #include "port.h"
 #include "cli.h"
 #include "cmk.h"

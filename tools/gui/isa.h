@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   isa.h: the ISA tab's reading of src/isa/<isa>: its instructions, each with its encoding and its behaviour, read
-   from the Lisp the way its definer's macro builds them (README.md, "ISA"). Nothing of an ISA is written here.
+   isa.h: --isa-list's reading of src/isa/<isa>: its instructions, each with its encoding and its behaviour, read
+   from the Lisp the way its definer's macro builds them. Nothing of an ISA is written here.
 
    Every instruction of the tree ends in core/isa.lisp's (DEFINSN isa name encoding options-and-body...), whose
    ENCODING is a string of fixed bits (0 1, . and - free) and fields (name:width), MSB first (PARSE-ENCODING).

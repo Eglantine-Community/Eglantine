@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   front.c: what the front ends share (front.h): xmb, gui.exe on MS-DOS (gui.c), and the tools (cli.c), so that
-   none keeps its own copy. */
+   front.c: what xmb and the tools (cli.c) share (front.h), so that neither keeps its own copy. */
 #include "port.h"
 #include "front.h"
 #include "mopts.h"

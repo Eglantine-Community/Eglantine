@@ -4061,14 +4061,15 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   - tools/gui/tests/regex.txt is cmake's output for 965 such cases.
   - tools/gui/tests/options/{nx,ps3,n64}.lh are `cmake -LH`'s cache entries
     (names, types, docs; values left out, they are the host's) for those
-    machines, made by tools/gui/tests/options/golden.sh; `gui --options`
+    machines, made by tools/gui/tests/options/golden.sh; `xmb --options`
     gives the same.
 
   One difference comes from cmake. On FreeBSD it gives 0 for
   `TOTAL_PHYSICAL_MEMORY`, so CMakeLists.txt sets the ctil workers to 1
   there. The reader gives hw.physmem.
 - **[CLHS]** The Common Lisp syntax and operators, as the kit builder's
-  Lisp reader and graph use them (tools/gui/sexp.c, tools/gui/lgraph.c),
+  Lisp reader and graph used them (tools/gui/sexp.c, and tools/gui/lgraph.c
+  until it was removed with the old window on 2026-12-13),
   from memory of the ANSI standard (X3.226-1994) and the Common Lisp
   HyperSpec *(unverified against their text: neither was read)*. Checked
   against ECL 26.5.5 (FreeBSD package ecl-26.5.5) instead:
@@ -4085,21 +4086,23 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
 - **[XMISCFIXED]** X.Org. font-misc-misc 1.1.3 (FreeBSD package
   font-misc-misc-1.1.3), the misc-fixed fonts `6x13-ISO8859-1.pcf.gz`,
   `7x13B-ISO8859-1.pcf.gz` and `5x8-ISO8859-1.pcf.gz`. They are public
-  domain ("Public domain font. Share and enjoy."). The kit builder's
-  letters (tools/gui/font.h, made by tools/gui/fontgen.c). 5x8 stands in
-  for the VGA BIOS's 8x8 font in pictures of the DOS screen (`--shot
-  --vga`).
+  domain ("Public domain font. Share and enjoy."). The old window's
+  letters were 6x13 and 7x13B. Now only 5x8 is used (tools/gui/font.h,
+  made by tools/gui/fontgen.c): it stands in for the VGA BIOS's 8x8 font
+  in xmb's 8x8 letters away from DOS (`bfont.c`: `xmbtools`, `xmbflat`).
 - **[BOARDS]** The outline of the Nintendo Switch's mainboard (HAC-001),
   from memory *(unverified)*: no photograph, teardown or version was read.
   It is drawn as an L, with a notch in one edge and screw holes near the
   corners, as the maintainer asked. Check it against a teardown before
-  relying on it. The kit builder's board drawing (tools/gui/board.c) uses
-  only this outline. The parts inside come from the tree.
+  relying on it. The kit builder's board drawing (tools/gui/board.c) used
+  only this outline. The parts inside came from the tree. board.c was
+  removed with the old window on 2026-12-13, so nothing uses it now.
 - **[DOSVGA]** The PC's VGA BIOS, mouse driver and keyboard BIOS calls, and
   DJGPP's library for them. All of it is from memory *(unverified)*: no
   source or version was read. Check it against Ralf Brown's Interrupt
   List and DJGPP 2.05's libc reference before relying on it. The kit
-  builder's DOS back end (tools/gui/vga.c) uses these facts:
+  builder's DOS back end (tools/gui/dosfe.c, xmb's; tools/gui/vga.c before
+  2026-12-13) uses these facts:
   - int 10h AH=0Fh gives the current mode in AL. AX=0013h sets mode 13h:
     320x200 in 256 colours, one byte a dot, linear at A0000h.
   - int 10h AX=1130h BH=03h gives ES:BP, the ROM's 8x8 font for the
@@ -4108,10 +4111,13 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
     blue to 3C9h, 6 bits each.
   - int 33h: AX=0 resets the driver and gives AX=FFFFh when there is one.
     AX=1 shows the cursor, AX=2 hides it. AX=3 gives the buttons in BX
-    (bit 0 the left) and the place in CX and DX; in mode 13h CX counts 0
-    to 639.
+    (bit 0 the left, bit 1 the right) and the place in CX and DX; in mode
+    13h CX counts 0 to 639.
   - int 16h: AH=11h sets ZF when no key waits. AH=10h reads one: AH the
-    scan code, AL the character, 0 or E0h for the cursor keys.
+    scan code, AL the character, 0 or E0h for the cursor keys. Scan codes:
+    48h up, 50h down, 4Bh left, 4Dh right, 47h Home, 4Fh End, 49h Page Up,
+    51h Page Down, 0Fh Shift+Tab (AL 0). Characters: 0Dh Enter, 1Bh Esc,
+    08h Backspace, 09h Tab.
   - DJGPP: `__dpmi_int()` with `__dpmi_regs` (`<dpmi.h>`), `dosmemget()`
     and `dosmemput()` (`<sys/movedata.h>`), `outportb()` (`<pc.h>`),
     `uclock()` and `UCLOCKS_PER_SEC` (`<time.h>`), `__dpmi_yield()`, and

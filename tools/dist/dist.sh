@@ -5,7 +5,7 @@
 #
 #   xcc       tools/xcc, the C compiler to the C bitcode, built for the platform (xcc.exe on Windows, XCC.EXE on DOS)
 #   xspe      the GUI: xmb on Linux/macOS/Windows (xspe.exe on Windows), xspe.apk on Android, xspe.app on iOS,
-#             XSPE.EXE (VGA Motif GUI) and XSPE.COM (32-bit DOS kit loader) on MS-DOS
+#             XSPE.EXE (xmb on the VGA, flat look) and XSPE.COM (32-bit DOS kit loader) on MS-DOS
 #   src/      the source of the commit (git archive): bundled by default only on targets without libgit2 (dos-*),
 #             or when -S / --bundle-src is passed; libgit2-enabled GUIs clone and update src/ on demand
 #   LICENSE   COPYING, GPL-3.0-or-later
@@ -541,7 +541,7 @@ if [ "$os" != dos ]; then
 	fi
 fi
 
-# ---- the GUI (xmb on SDL 3 platforms, VGA gui.exe + XSPE.COM on MS-DOS) ----
+# ---- the GUI (xmb: on SDL 3 platforms, and on the VGA as xmb.exe + XSPE.COM on MS-DOS) ----
 
 gui=$tree/tools/gui
 case $os in
@@ -784,10 +784,11 @@ xcc cannot make a kit yet (\"xcc\", below)."
 	fi
 	;;
 dos)
-	start="Run XSPE.EXE under a 32-bit DPMI host (such as CWSDPMI.EXE or HDPMI32)
-in VGA mode 13h (320x200, 256 colours):
+	start="Run XSPE.EXE, the cross-bar GUI (xmb), under a 32-bit DPMI host (such
+as CWSDPMI.EXE or HDPMI32), in VGA mode 13h (320x200, 256 colours). Give
+the games folder with --games, because MS-DOS has no file dialog:
 
-    XSPE.EXE --src src
+    XSPE.EXE --src src --games C:/GAMES
 
 XSPE.COM is the 32-bit DOS kit loader (tools/dosload): it runs a static i386
 ELF kit built with -DXSPE_PLATFORM=dos:
@@ -830,7 +831,7 @@ on a device; on the simulator, run it with xcrun simctl spawn."
 esac
 
 if [ "$os" = dos ]; then
-	contents="  XSPE.EXE  the MS-DOS VGA kit builder GUI (tools/gui, make dos)
+	contents="  XSPE.EXE  xmb, the kit builder GUI, on the VGA (tools/gui, make dos)
   XSPE.COM  the 32-bit MS-DOS kit loader (tools/dosload)
   XCC.EXE   a C compiler to C bitcode (tools/xcc)
   src/      the source code of this build

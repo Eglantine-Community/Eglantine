@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   sexp.h: a reader of the tree's Lisp for the Viewer's graph (lgraph.c) and the ISA tab (isa.c). It reads what
+   sexp.h: a reader of the tree's Lisp for a machine's options (mopts.c) and --isa-list (isa.c). It reads what
    the files are written in, Common Lisp's syntax (CLHS 2, docs/refs.md [CLHS]), as data only: lists, atoms,
    strings, characters, and the prefixes ' ` , ,@ #' #+ #- #. kept as a node of their own. It evaluates nothing,
    and a reader macro it does not know is kept as an atom. Each node keeps its place in the text. */

@@ -76,7 +76,7 @@ jobs:
           - {target: windows-x86, runner: ubuntu-24.04, cache_group: windows}
           - {target: windows-arm64, runner: ubuntu-24.04, cache_group: windows}
           - {target: windows-arm, runner: ubuntu-24.04, cache_group: windows}
-          # MS-DOS (XSPE.EXE VGA GUI + XSPE.COM 32-bit DOS kit loader + XCC.EXE)
+          # MS-DOS (XSPE.EXE xmb on the VGA + XSPE.COM 32-bit DOS kit loader + XCC.EXE)
           - {target: dos-i486, runner: ubuntu-24.04, cache_group: dos}
           # macOS
           - {target: macos-x86_64, runner: macos-15, cache_group: apple}

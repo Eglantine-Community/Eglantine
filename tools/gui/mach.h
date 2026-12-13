@@ -34,7 +34,7 @@ typedef struct {
    declares none (then each machine's group is -1) */
 int mach_groups(const char *src, MachInfo *m, int n, MachGroup **out);
 
-/* the parts of a machine's board for the Kit manager's picture of it (board.c), all of them read from the tree:
+/* the parts of a machine's board, all of them read from the tree (the old window drew them; no front end does now):
    PART_CPU the main CPU's model (XSPE_MACHINE_CPU); PART_COPRO the guests' other models (XSPE_<ISA>_MODELS, or the
    guest's name); PART_CHIP the devices on the chip: the Lisp files of the machine's own device areas
    (sys/<machine>/...) and of a dev/<x> area whose <x> those files' first lines name (dev/soc/tegra for the Switch,
@@ -43,7 +43,7 @@ int mach_groups(const char *src, MachInfo *m, int n, MachGroup **out);
    areas, else the machine folder's own Lisp files that are not the run's (main, loop, sched, show...) */
 enum { PART_CPU, PART_COPRO, PART_CHIP, PART_MEM, PART_CTRL };
 
-/* where a part sits on the chip (board.c's floor plan), read from the words of its file's first line (for a
+/* where a part sits on the chip, read from the words of its file's first line (for a
    processor its model's file, or its ISA's README heading): ROLE_MEMC a memory controller ("memory controller",
    "RDRAM interface"), ROLE_GPU ("GPU", "RDP", "graphics", "shader"), ROLE_DISPLAY ("display", "panel",
    "video", "scan"), ROLE_CPU ("CPU", "processor", "core"), ROLE_IO the rest; the first that matches in that

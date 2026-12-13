@@ -9,13 +9,15 @@ shows each command that it runs and that command's output.
 It has these programs:
 
 - `xmb` is the GUI: SDL 3 and FreeType, with the cross bar of RetroArch's
-  legacy XMB menu (see [The cross-bar GUI](#the-cross-bar-gui)). It also
-  has the tools of the command line (see [Without a window](#without-a-window)).
-- `gui.exe` is the GUI of MS-DOS, where SDL 3 does not run (see
-  [The MS-DOS GUI](#the-ms-dos-gui)).
+  legacy XMB menu (see [The cross-bar GUI](#the-cross-bar-gui)). On MS-DOS
+  it draws on the VGA itself (see [On MS-DOS](#on-ms-dos)). It also has the
+  tools of the command line (see [Without a window](#without-a-window)).
 
 The window in Motif's style on X11 and Windows, and the dumb GUI, were
-removed on 2026-12-13 (the user's choice): `xmb` replaces them.
+removed on 2026-12-13 (the user's choice). The MS-DOS GUI (`gui.exe`, with
+the Welcome, Kit manager, Board, Viewer, ISA and Compiler Explorer tabs)
+was removed after them, when `xmb` came to MS-DOS (the maintainer's choice).
+`xmb` replaces them all.
 
 ```sh
 cd tools/gui && make        # xmb: POSIX make, pkg-config, SDL 3 and FreeType
@@ -36,276 +38,6 @@ The program finds the source tree in this order:
 
 xspe does not compile itself yet, so the builder needs the sources: it reads
 the tree when it runs, and it builds from that tree.
-
-## The MS-DOS GUI
-
-`gui.exe` (`make dos`, `gui.c` with `vga.c`) is the GUI on MS-DOS, on the
-VGA's 320x200 screen (see [On MS-DOS](#on-ms-dos)). Its window is the
-notebook below, in Motif's style. It has none of `xmb`'s new parts (more
-than one games folder, the groups of machines, the disks, a machine of
-the user's own). It stays until `xmb` can draw on the VGA.
-
-The window is a notebook with five tabs: Home (Welcome), Kits (the Kit
-manager), Board, Explore (the Compiler Explorer) and Viewer. Tabs and
-buttons have short names, the same in the large UI and the small one.
-A pointer that rests on one for 0.7 s shows a tooltip that says more.
-Tooltips also name the radio buttons and the parts of the Board.
-
-### Welcome
-
-- **Voyager 1**, turning slowly. The CPU draws it: the program builds a
-  mesh of the bus, the dish, the booms and the antennas, and fills its
-  triangles with a depth buffer and flat shading (`voyager.c`). It does not
-  use GL. The picture is redrawn every 40 ms, but only while this tab is
-  showing.
-- A few words on xspe and kits, and the counts of the tree: consoles that
-  build, skeletons, and kits already built.
-- **Source tree** and **Build folder**. The build folder defaults to
-  `SRC/build-kit/<console>.<mode>`, which `.gitignore` leaves out. Press
-  Return in Source tree, or **Rescan**, to read the tree again.
-
-### Kit manager
-
-- **Console** is a Motif option menu: pressing it pops up the list of
-  each folder of `src/sys` that has a `machine.cmake`, with the first
-  heading of its `README.md`. A skeleton (a `machine.cmake` that stops
-  with `FATAL_ERROR`) is shown in grey, and Build stays off for it.
-
-Under it are three sub-tabs:
-
-- **Config** (the configuration):
-  - **Accuracy**: **Fast (HLE)** (SDK hooks and speed relaxations on),
-    **Balanced (MLE)** (kernel and services answered, relaxations off) or
-    **Accurate (LLE)** (hardware modelled under the console's own firmware,
-    relaxations off). Only the modes in the machine's `XSPE_MACHINE_MODES`
-    can be chosen (`docs/run.md`, `docs/direction.md`, `docs/relaxations.md`).
-  - The Vulkan limits: `spec` (the specification's minimums) or `device`
-    (`vulkaninfo` on this machine, `cmake/vklimits.cmake`).
-  - The **GPU back end** (`XSPE_GPU`): its `STRINGS`, and the values the
-    CMake files test beside them (`cmake/kit.cmake`'s `mtl`). The GUI
-    configures the tree once with each value. A value the CMake files refuse
-    for this console or this host is greyed, and its tooltip is the error,
-    for example `src/files.cmake:121: ... the machine nx is described for
-    vk;vk-cuda;...`.
-    Each value is configured alone (`XSPE_GPUS=VALUE`, one slot), and the
-    panel lists `auto` (`XSPE_GPUS`'s default: the processor and every GPU)
-    first.
-  - **CMake options**: every cache entry the tree's CMake files define, as
-    `cmake -LH` lists them. That is `option()`, `set(... CACHE TYPE DOC)`,
-    and the `find_*` results, each with the `STRINGS` of
-    `set_property(CACHE ...)` and the advanced flag of `mark_as_advanced`.
-    They are grouped by the file that defines them, and a group opens and
-    closes. **Filter** keeps the names or docs that have its words.
-    **Advanced** also shows the advanced and INTERNAL entries. Each entry
-    has a control:
-    - BOOL: a check box;
-    - an entry with STRINGS: a menu;
-    - a number, when the default is a whole number and the doc says it
-      counts (an index, workers, MiB, bytes): `-` and `+`;
-    - other entries: a text field (Return keeps it), with `...` for PATH
-      and FILEPATH, a menu of the folders and files to browse.
-
-    The tooltip is the DOC string, the type, the default (what the CMake
-    files give this console and mode) and the file. A changed entry has a
-    red `*` and its name in bold. The values are kept when the console
-    changes.
-
-    The GUI reads them with `gui --options MACHINE MODE --format panel` in
-    a child, each time the console or the mode changes. It configures in a
-    folder of its own under `$TMPDIR` without the changed values, so the
-    defaults are CMake's. Build passes each changed value as
-    `-D NAME=VALUE`, which the build's configure takes as `cmake -D` would.
-    The log then lists the effective options (`*` for the ones given).
-
-    Some entries are greyed with the reason in their tooltip. Console, Mode
-    and Vulkan limits set `XSPE_MACHINE`, `XSPE_MODE` and `XSPE_VK_LIMITS`.
-    The GUI's build does not honour `XSPE_MEDIA_HOST` and
-    `XSPE_ENABLE_TESTING`: it sets them (none, OFF) itself (`kit_unhonoured` in
-    `build.c`), and the log says so at each build.
-
-  On the small screen, Config is one list instead. Its first rows are Mode,
-  Vulkan limits, GPU, Filter and Advanced, and the groups follow. Each row
-  shows `NAME=VALUE`. The chosen row's control is under the list, one at a
-  time.
-- **Info** (the description). Quick facts come first: the kit, the main
-  CPU, the processors and the number of parts (how many of them this
-  mode models). The text under them is read when the program runs, and
-  computed again for each mode, because a machine's areas can depend on
-  the mode (nx in lle adds the A32 guest and the devices). It shows:
-  - the kit's name and the main CPU;
-  - the guest ISAs with their models and their README headings, and whether
-    each is recompiled onto the CPU host;
-  - the GPU hosts;
-  - the system areas, with the ones this mode leaves out marked;
-  - the devices;
-  - the build switches that are on;
-  - the first comment of `machine.cmake`.
-
-  None of this is written in the GUI. It comes from `machine.cmake`,
-  `cmake/models.cmake` and `cmake/switch.cmake`, run in the GUI's own CMake
-  reader, and from the README files.
-- **Log**. The build's output as it comes in:
-  - commands (`$ ...`) in blue, `-- ...` messages in green and errors in
-    red;
-  - `[n/total]` for each step;
-  - at most 12 rows of a long line (the ctil command names about 300 files).
-
-  The whole log is also written to `<build>/gui/log.txt`.
-Under the sub-tabs' page are **Build**, **Stop** (it stops the build's
-whole process group) and **Clear** (the log). Build shows the Log. Up and
-Down choose a console, Return builds, and Page Up and Page Down scroll the
-log.
-
-### Board
-
-A drawing of the machine's board, in black outlines on white
-with no colour (`board.c`). It shows where the parts roughly sit, not
-the whole machine. The parts come from the same reading as Info
-(`mach.c`, `MachParts`):
-
-- **The chip.** It holds the processors: the main CPU (`XSPE_MACHINE_CPU`,
-  its outline doubled) and the guests' other models (`XSPE_<ISA>_MODELS`).
-  A guest with no models, such as the N64's RDP, is drawn by its ISA's
-  name. Each part has a role, read from the first line of its Lisp file,
-  or for a modelless guest from its ISA's README heading. The roles are the
-  memory controller ("memory controller", "external memory", "RDRAM
-  interface"), the GPU ("GPU", "RDP", "graphics", "shader", "3D", ...),
-  display ("display", "panel", "video", "scan", ...) and the CPU. The chip
-  is laid out by role: the memory controller in a strip on the side the
-  RAM is on, the display blocks in a strip along the bottom, the CPUs at
-  the top left, the GPU at the top right, and the rest under them.
-- **The devices on the chip**, under the processors. They are the Lisp
-  files of the machine's own device areas (`sys/<machine>/...`) and of
-  the `dev/<x>` area that those files' first lines name. For the Switch
-  that is `dev/soc/tegra`, because `soc.lisp` says "the Switch's Tegra X1",
-  so the chip is labelled TEGRA.
-- **The memories** beside the chip: a file whose name has `ram` or
-  `mem`, such as the N64's `rdram.lisp`. A machine with none gets one
-  chip called RAM.
-- **The controllers** in the board's other room: the other device areas.
-  A machine with no device areas gets its own folder's Lisp files
-  instead, without the run's files (main, loop, sched, show and the
-  like).
-
-A device this mode does not model (a device area outside LLE) is drawn
-dashed. Only the outline of the board belongs to a machine. The Switch's
-is an L with a notch and screw holes ([BOARDS]); every other machine's is
-a rectangle.
-
-Choosing a part opens its Lisp file in the Viewer: a device's own file,
-a model's `isa/<guest>/model/<model>.lisp`, or the first Lisp file of a
-controller's area. A part's tooltip names its file.
-
-### Viewer
-
-The Viewer shows a Lisp file of the console, highlighted: comments,
-strings, keywords, numbers, and each def-form's head and name. **File** is
-an option menu of the parts' files. A part chosen on the Board adds its
-file to the list.
-
-**Form** is a menu of the file's top-level forms (`sexp.c` reads the file
-as data). The first click in the text chooses a form and tints it.
-**Text/Graph** switches the chosen form to a graph (`lgraph.c`): a tree
-drawn from the left, a node for each atom or form.
-
-- Arithmetic, comparisons and logic whose arguments are atoms are written
-  as one infix node: `(+ 5 1)` is `5 + 1`, and `(logand x #xff)` is
-  `x & #xff`.
-- Each kind of node has its own shape and colour, shown in the legend:
-  numbers (hexagon), symbols (box), keywords (cut corners), strings (bars
-  at the ends), special forms and macros (a doubled outline, bold; the
-  tree's own macros too), calls (a blue band), infix (a capsule), and
-  data such as lambda lists and bindings (brackets).
-- A node's `-` closes its subtree and `+N` opens it again (N nodes
-  hidden). A big form opens with its deep subtrees closed, so that what
-  shows can be read, and is never drawn smaller.
-- Dragging, the wheel and the arrow keys pan it.
-- Choosing a symbol, in the graph or in the chosen form's text, opens its
-  `def...` in the tree (the same file first, then the same folder).
-  **Back** returns.
-
-### ISA
-
-**ISA** is a menu of `src/isa/*`, and **Contents** is the ISA's
-instructions, grouped by file and by `;;; ----` section. The list is made
-from the files its `files.cmake` loads (`isa.c`).
-
-An instruction's encoding is read the way its definer's macro builds the
-`DEFINSN` call:
-
-- an encoding string passed through;
-- an encoding looked up by name in a table that another definer fills;
-- a definer that expands to other definers;
-- A64's `defa64x` and `defa64w` recipes.
-
-Choosing one shows:
-
-- the encoding as a bit diagram, MSB first, 32 bits a row: fixed bits by
-  their value, free bits blank, and each field as one box with its name
-  and bit numbers (the tooltip gives its bits);
-- the definer, the file and line, the `:doc` and the models;
-- its definition as a graph (the Viewer's, with the options closed) or as
-  text.
-
-The tool never guesses an encoding. When a definer computes it (`rsx`'s
-`(fp-encoding ...)`), or no `DEFINSN` is reached (x86, the API ISAs), the
-entry or the whole ISA is shown as **unread**, with the reason. `gui
---isa-list all` prints the counts. Up and Down step through the entries.
-On the small screen **Ins** is a menu of the entries, and the button cycles
-through the encoding, the graph and the text.
-
-### Compiler Explorer
-
-- **Kits built**. The program lists the kits it finds:
-  - `kit.*` in `SRC/build-kit/*/`;
-  - `kit` and `kit.*` in each `SRC/build*/` that CMake made.
-
-  Each kit is shown with its machine and mode. These come from its name, or
-  from the `CMakeCache.txt` beside it.
-- **Guest assembly (in)**, at the top. An editor for the main CPU's assembly. It starts
-  with a short loop in that CPU's usual syntax (PowerPC, A64, MIPS or
-  x86-64).
-- **Host assembly (out)**, under the guest's. **Translate** runs
-  `KIT --explore FILE.s` and shows what the kit writes.
-
-Both panes go through one small highlighter (`asmhl.c`). It colours
-comments, labels, mnemonics, directives, registers, numbers and strings, and
-a disassembly's addresses and bytes. It recognises them by the shape of the
-words, so it works for every ISA.
-
-The kit does the translating, so the GUI needs no objdump and no assembler
-of its own. A kit built without the option says so in the out pane.
-
-**What the kit is asked for.** A kit built with `-DXSPE_WITH_EXPLORE=ON`
-has `--explore` (docs/run.md, "Explore"); the GUI's builds set it. Which
-machines have it, and what the others lack, is in docs/run.md.
-
-The GUI's side of the interface:
-
-- `KIT --help` names `--explore` when the kit has it.
-- `KIT --explore FILE.s` reads FILE in the main CPU's syntax and recompiles
-  it as the kit would recompile a game's code. It writes the host code to
-  stdout:
-  - a `; ADDRESS: guest instruction` comment line for each guest
-    instruction;
-  - then the host instructions made from it, as
-    `ADDRESS: BYTES  instruction`.
-- On an error it exits with a non-zero status and writes `FILE:LINE:
-  words`.
-
-The pixels are drawn into memory (`draw.c`) and sent to the window with
-`XPutImage`. The program waits with `select` on the X connection and on the
-pipes of its children (the build and the explorer's kit). The build runs as
-a child process, the program itself with `--build`, in its own process
-group. The window keeps answering while the build runs.
-
-The look follows Motif: a grey background, shadows 2 dots wide (light at the
-top and left, dark at the bottom and right), etched frames with their titles
-in the line, notebook tabs, diamond radio buttons, a sunken ring around the
-default button, and scroll bars with arrows. The letters are X11's
-misc-fixed fonts, 6x13 and 7x13B ([XMISCFIXED], public domain). They are
-compiled into `font.h` by `fontgen.c` (`make fonts`), so the program does
-not need any font of the system (DOS has none).
 
 ## Without a window
 
@@ -331,53 +63,21 @@ xmb --sync [ensure|clone|update|status] [--url URL] [--branch NAME]
 xmb -P SCRIPT | -E COMMAND...               the build's own `cmake -P` and `cmake -E`
 ```
 
-The MS-DOS GUI (`gui.exe`) also takes `--shot`:
-
-```
-gui --shot FILE.ppm [--tab welcome|kits|board|explore|view|isa] [--angle RAD] [--machine M] [--mode M]
-    [--kit PATH] [--translate] [--log FILE] [--size WxH] [--vga] [--popup] [--sub config|info|log] [--open FILE] [--tip X,Y]
-    [--form NAME|LINE] [--graph] [--click X,Y]... [--isa NAME] [--insn NAME] [--imode N] [-D NAME=VALUE]...
-```
-
 `-D NAME=VALUE` sets a cache entry after the GUI's own entries, as `cmake -D`
 would. For example, `-D XSPE_CTIL_WORKERS=1` runs ctil's searches in one
 process.
 
-`--shot` draws the window into a PPM file, with no display. It uses the same
-drawing code as the window. It has these options:
-
-- `--tab` chooses the tab.
-- `--angle` turns the spacecraft.
-- `--log` fills the log pane from a file.
-- `--translate` presses Translate (on the kit given with `--kit`) and waits
-  for the kit's answer.
-- `--vga` draws the DOS screen instead: 320x200, 8x8 letters, and the 256
-  colours the VGA shows.
-- `--popup` opens the tab's option menu, `--sub` chooses the Kit
-  manager's sub-tab, `--open FILE` shows a file under `src/` in the
-  Viewer, and `--tip X,Y` shows the tooltip for that point. The letters are misc-fixed's 5x8 in 8x8 cells,
-  as a stand-in for the BIOS font that DOS uses.
-- `--form NAME|LINE` chooses the Viewer's form by its name or its first line, and `--graph` shows it as a graph.
-- `--click X,Y` presses and releases there, up to 8 times, before the
-  picture.
-- `--isa`, `--insn` and `--imode` choose the ISA tab's ISA, entry and view.
-- With `--sub config`, `--popup` opens the GPU back end's menu, and `-D`
-  gives values as if changed in Config. The options are read to the end
-  first, which takes a few seconds because each GPU back end is configured
-  once.
-
-Convert the result with `pnmtopng`. `--configure-only` runs the CMake files
-and prints what they decided: the Lisp files in their order, the kit's C
-sources and the ctil command. You can compare that output with a real
-`cmake` configure.
+`--configure-only` runs the CMake files and prints what they decided: the
+Lisp files in their order, the kit's C sources and the ctil command. You
+can compare that output with a real `cmake` configure.
 
 ## On MS-DOS
 
 `xmb` runs on MS-DOS with its own back end, `dosfe.c` (`xplat.h`), for a
 DJGPP program under a DPMI host (CWSDPMI or HDPMI32). The maintainer chose
-this on 2026-12-13, in place of the old MS-DOS GUI. The logic is the same
-as on the other systems: `xmb.c` and the Lisp of `ui/`, lowered by ctil.
-The back end uses these:
+this on 2026-12-13, in place of the old MS-DOS GUI (`gui.exe`). The logic
+is the same as on the other systems: `xmb.c` and the Lisp of `ui/`,
+lowered by ctil. The back end uses these:
 
 - The screen: VGA mode 13h, 320x200 in 256 colours.
 - The letters: the 8x8 font that the VGA BIOS already has, found with
@@ -837,7 +537,6 @@ libraries, and custom commands and targets.
 
 | File | What it is |
 |---|---|
-| `gui.c` | The MS-DOS GUI: the window and its tabs, the editor, the input, its options, and the children (the build, the explorer's kit) |
 | `cli.c`, `cli.h` | The tools of the command line: `--build`, `--options`, `--list`, `--describe`, `--machine-options`, `--accuracy`, `--isa-list`, `--sync`, `-P`, `-E` |
 | `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build`, `--accuracy`, `--sync` and `--machine-options`; friendly accuracy presets (`Fast (HLE)` / `Balanced (MLE)` / `Accurate (LLE)`); and the shell of xmb: the consoles and kits, the games and their file extensions, the configuration, the build, source sync, a game and the options child, a file that a mode needs |
 | `sync.c`, `sync.h` | Source-tree auto-clone into `src/` and fast-forward pull of `origin/main` via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
@@ -853,23 +552,17 @@ libraries, and custom commands and targets.
 | `bfont.c` | xmb's letters from an 8x8 bitmap font, with no FreeType: the BIOS's on MS-DOS, `font.h`'s stand-in in `xmbtools` and `xmbflat` |
 | `ftlay.c` | The lines of xmb's text for each source of letters: UTF-8, the widths, a line cut with "...", the wraps |
 | `icons.c`, `icons.h` | A game's icon from its kind (front.c has the kind of each file name extension), drawn with rectangles and letters |
-| `plat.h` | What a back end gives the window: the screen, the events, the time |
 | `proc.c`, `proc.h` | The children: one interface, one code path for POSIX and one for Windows |
 | `win/` | The POSIX headers and names that Windows' C library has not (`winport.c`) |
-| `vga.c` | The MS-DOS back end: DJGPP, DPMI, VGA mode 13h, int 33h, int 16h |
 | `spawn.c`, `spawn.h` | MS-DOS's way to run a command: `spawnvp` to its end, its output to a file |
-| `voyager.c`, `voyager.h` | Voyager 1 in 3D, drawn by the CPU |
-| `board.c`, `board.h` | The Kit manager's drawing of a machine's board |
-| `asmhl.c`, `asmhl.h` | The highlighters: assembly (the Compiler Explorer) and Lisp (the Viewer) |
-| `draw.c`, `draw.h`, `font.h` | Drawing into memory: Motif's shadows, frames, radio buttons and arrows, the letters, the small mode, the VGA palette, PPM |
+| `draw.c`, `draw.h`, `font.h` | xmb's picture in memory: the clip, the PPM of `--shot`, the VGA's palette, and the 5x8 stand-in of the BIOS font |
 | `mach.c`, `mach.h` | The consoles and their components, read from the tree; the board's parts; the kit's name |
 | `cmk.c`, `cmk.h` | The CMake reader and `-P`/`-E` ([CMAKE]); SHA-512 for `file(SHA512)` ([FIPS180]) |
 | `rx.c`, `rx.h` | CMake's regular expressions, with CMake's matching: the first alternative that matches wins, not the longest as in POSIX |
-| `sexp.c`, `sexp.h` | Lisp read as data, for the Viewer and the ISA tab; the index of the tree's `def...` lines |
-| `lgraph.c`, `lgraph.h` | The graph of a Lisp form: coalescing, kinds, layout, drawing, the legend ([CLHS]) |
-| `isa.c`, `isa.h` | The ISA tab's reading of `src/isa/<isa>`: the definers, the encodings, the contents |
+| `sexp.c`, `sexp.h` | Lisp read as data, for a machine's options and `--isa-list`; the index of the tree's `def...` lines |
+| `isa.c`, `isa.h` | `--isa-list`'s reading of `src/isa/<isa>`: the definers, the encodings, the contents |
 | `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `xmbtools --options`. `make check-ui`: `uitest.c` against `ui.txt`, the Lisp logic lowered. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
 | `build.c`, `build.h` | The configure, the build graph and its jobs |
 | `modules/` | The CMake modules the build includes (`CheckCCompilerFlag`, `CheckIncludeFile`), written for the reader |
-| `fontgen.c` | Makes `font.h` from the misc-fixed PCF files |
+| `fontgen.c` | Makes `font.h` from the misc-fixed 5x8 PCF file |
 | `Makefile` | POSIX make: `xmb`, `xmbtools`, `xmbflat`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |
