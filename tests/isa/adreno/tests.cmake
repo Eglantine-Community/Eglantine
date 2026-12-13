@@ -144,6 +144,11 @@ foreach(m a610 a830)
             ${PROJECT_SOURCE_DIR}/src/isel/ir3forms.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvadreno.lisp
             ${adreno_grvplans_${m}} ${PROJECT_SOURCE_DIR}/src/present/a8pkg.lisp ${adreno_t}/fsgraphs.lisp
             ${adreno_t}/grvfs.lisp)
+        # newly unlocked grv ops (f2i/f2u/i2f/u2f/fpow/fsub/clz/unorm8/atomic-and/or), cbank folding, 4-MRT, sync
+        xspe_eval_test(adreno_grvops_${m} ${XSPE_CORE} ${XSPE_ADRENO_${M}} ${adreno_src}/ir3exec.lisp
+            ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp
+            ${PROJECT_SOURCE_DIR}/src/isel/ir3forms.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvadreno.lisp
+            ${adreno_grvplans_${m}} ${PROJECT_SOURCE_DIR}/src/present/a8pkg.lisp ${adreno_t}/grvops.lisp)
     endif()
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/adreno_grvkdev_${m}.c
         COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/adreno_grvkdev_${m}.c --prefix ${XSPE_PREFIX} -R unix,adreno

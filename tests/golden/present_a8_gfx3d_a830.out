@@ -1,0 +1,3 @@
+present: the Adreno draws into copies: the machine names no guest memory
+a8_gfx3d (a830): draws 7 delta_draws 3 ring_submits 5 ring_waits 5 (async_overlap 2) PASS
+[exit 0]

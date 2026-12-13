@@ -7,10 +7,10 @@ flt: checksum 4F90D14C, unlike the flushed meaning 0, unlike the exact meaning 1
 fle: checksum 3E3681F3, unlike the flushed meaning 0, unlike the exact meaning 14
 feq: checksum 71A650BF, unlike the flushed meaning 0, unlike the exact meaning 28
 fmad: checksum D45320CD, unlike the flushed meaning 0, unlike the exact meaning 56
-fdiv: checksum E7D0F24E, unlike the flushed meaning 0, unlike the exact meaning 0
+fdiv: checksum CE0E3A3A, unlike the flushed meaning 0, unlike the exact meaning 215
 fmin2: checksum 4844F0AE, unlike the flushed meaning 0, unlike the exact meaning 14
 fmax2: checksum 7C602967, unlike the flushed meaning 0, unlike the exact meaning 14
-frcp: checksum 1E30D9A5, unlike the flushed meaning 0, unlike the exact meaning 0
+frcp: checksum F7708B31, unlike the flushed meaning 0, unlike the exact meaning 104
 ffract: checksum BA437D5B, unlike the flushed meaning 0, unlike the exact meaning 105
 fne: checksum DBA3E2AF, unlike the flushed meaning 0, unlike the exact meaning 28
 grvfk: PASS

@@ -131,16 +131,16 @@
         ((>= kind 2) (apr-caches m scratch)))
   nil)
 
-(defun adreno-present-init (k scratch)
-  "the context's state a 2D copy reads, from the command buffer's dword 0 -> the dwords written, or 0 and why"
-  (declare (type kmd k) (type (unsigned-byte 64) scratch) (ignorable scratch))
+(defun adreno-present-init-at (k at scratch)
+  "the context's state a 2D copy or 3D draw reads, from the command buffer's dword AT -> the dword after it, or 0 and why"
+  (declare (type kmd k) (type (unsigned-byte 32) at) (type (unsigned-byte 64) scratch) (ignorable scratch))
   (if (= +apr-ccu-color+ 0)
       (progn (host-write-string "adreno: the raw present has no CCU layout for this build's model (chip A")
              (host-write-udec +apr-chip+) (host-write-string "XX): its :ccu-sysmem-color-offset is missing")
              (host-newline) 0)
       (let ((m (aref (kmd-map k) 0)))
         (declare (type (unsigned-byte 32) m))
-        (setq *apr-at* 0)
+        (setq *apr-at* at)
         (apr-chip-case
          (6 (apr-event m "CACHE_INVALIDATE")
             (apr-reg m (adreno-reg "SP_UPDATE_CNTL")
@@ -170,6 +170,11 @@
                                        :color_cache_size "CCU_CACHE_SIZE_FULL" :depth_offset (ash +apr-ccu-depth+ -12)
                                        :depth_cache_size "CCU_CACHE_SIZE_FULL"))))
         *apr-at*)))
+
+(defun adreno-present-init (k scratch)
+  "the context's state a 2D copy reads, from the command buffer's dword 0 -> the dwords written, or 0 and why"
+  (declare (type kmd k) (type (unsigned-byte 64) scratch))
+  (adreno-present-init-at k 0 scratch))
 
 (defun apr-copy-impl (k at scratch src src-pitch w h dst dst-pitch layout flag-pitch flag-size src-argb)
   "a W x H RGBA8 copy from SRC (linear, SRC-PITCH bytes a row; SRC-ARGB 0 RGBA/WZYX, 1 ARGB/ZYXW) into DST laid out

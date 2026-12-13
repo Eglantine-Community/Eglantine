@@ -1,6 +1,6 @@
-grv: kernel 1: 789 instructions, 4 registers, branch stack 1
+grv: kernel 1: 723 instructions, 4 registers, branch stack 1
 grv: kernel 1 over 37 lanes: 0 words unlike Lisp's
-grv: kernel 1: 789 instructions, 4 registers, branch stack 1
+grv: kernel 1: 723 instructions, 4 registers, branch stack 1
 grv: kernel 1 over 200 lanes: 0 words unlike Lisp's
 grv: kernel 2: 68 instructions, 3 registers, branch stack 2
 grv: kernel 2 over 37 lanes: 0 words unlike Lisp's

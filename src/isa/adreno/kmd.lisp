@@ -154,6 +154,9 @@
 (defvar *kmd-ref-sync-inv* 0 "reference count of KGSL_GPUMEM_CACHE_INV ioctls")
 (defvar *kmd-ref-alloc-wb* 0 "reference count of WRITEBACK KGSL allocations")
 (defvar *kmd-ref-alloc-wc* 0 "reference count of WRITECOMBINE KGSL allocations")
+(defvar *kmd-ref-ts* 5 "monotonic KGSL reference timestamp returned by IOCTL_KGSL_GPU_COMMAND")
+(defvar *kmd-ref-submits* 0 "reference count of GPU command submissions")
+(defvar *kmd-ref-waits* 0 "reference count of GPU timestamp waits")
 (defparameter +kmd-arg-base+ #x7f0000000000 "the reference block's address")
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -215,7 +218,12 @@
              (let ((op (kmd-ref-get (first (kmd-field struct "op")) 4)))
                (cond ((= op (kmd-const "KGSL_GPUMEM_CACHE_CLEAN")) (incf *kmd-ref-sync-clean*))
                      ((= op (kmd-const "KGSL_GPUMEM_CACHE_INV")) (incf *kmd-ref-sync-inv*)))))
-            ((string= name "IOCTL_KGSL_GPU_COMMAND") (put "timestamp" 5))
+            ((string= name "IOCTL_KGSL_GPU_COMMAND")
+             (incf *kmd-ref-submits*)
+             (put "timestamp" *kmd-ref-ts*)
+             (incf *kmd-ref-ts*))
+            ((string= name "IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID")
+             (incf *kmd-ref-waits*))
             ((string= name "IOCTL_KGSL_GPUOBJ_IMPORT") (put "id" (+ 16 (length *kmd-maps*))))
             ((string= name "IOCTL_KGSL_GPUOBJ_INFO")
              (put "gpuaddr" (+ #x200000000 (* #x100000 (kmd-ref-get (first (kmd-field struct "id")) 4))))
@@ -564,14 +572,20 @@ memory, for the GPU to read), 2 invalidates them (the GPU's writes are what the 
               (if (>= f #x80000000) -1 f))))))
 
 (defun kmd-submit (k bo dwords)
-  "submit DWORDS of buffer BO as an indirect buffer: 1 (KMD-FENCE the fence or timestamp), or 0 and why"
+  "submit DWORDS of buffer BO at offset 0 as an indirect buffer: 1 (KMD-FENCE the fence or timestamp), or 0 and why"
   (declare (type kmd k) (type (unsigned-byte 8) bo) (type (unsigned-byte 32) dwords))
-  (kmd-submit-after k bo dwords -1))
+  (kmd-submit-range k bo 0 dwords -1))
 
 (defun kmd-submit-after (k bo dwords wait-fd)
-  "submit DWORDS of buffer BO as an indirect buffer the GPU runs once the sync file WAIT-FD signals (-1: at once; the
-   caller keeps it and may close it after): 1 (KMD-FENCE the fence or timestamp), or 0 and why"
+  "submit DWORDS of buffer BO at offset 0 waiting on sync file WAIT-FD (-1: at once) -> 1, or 0 and why"
   (declare (type kmd k) (type (unsigned-byte 8) bo) (type (unsigned-byte 32) dwords) (type (signed-byte 32) wait-fd))
+  (kmd-submit-range k bo 0 dwords wait-fd))
+
+(defun kmd-submit-range (k bo byte-offset dwords wait-fd)
+  "submit DWORDS of buffer BO starting at BYTE-OFFSET as an indirect buffer the GPU runs once sync file WAIT-FD
+   signals (-1: at once): 1 (KMD-FENCE the fence or timestamp), or 0 and why"
+  (declare (type kmd k) (type (unsigned-byte 8) bo) (type (unsigned-byte 32) byte-offset dwords)
+           (type (signed-byte 32) wait-fd))
   (host-adreno-arg-clear)
   (let ((rc 0))
     (declare (type (signed-byte 32) rc))
@@ -582,6 +596,7 @@ memory, for the GPU to read), 2 invalidates them (the GPU's writes are what the 
           (kmd-put 256 "drm_msm_gem_submit_bo" "handle" (aref (kmd-handle k) bo))
           (kmd-put 512 "drm_msm_gem_submit_cmd" "type" (kmd-const "MSM_SUBMIT_CMD_BUF"))
           (kmd-put 512 "drm_msm_gem_submit_cmd" "submit_idx" 0)
+          (kmd-put 512 "drm_msm_gem_submit_cmd" "submit_offset" byte-offset)
           (kmd-put 512 "drm_msm_gem_submit_cmd" "size" (* 4 dwords))
           (kmd-put 0 "drm_msm_gem_submit" "flags"
                    (logior (kmd-const "MSM_PIPE_3D0") (if (>= wait-fd 0) (kmd-const "MSM_SUBMIT_FENCE_FD_IN") 0)))
@@ -604,7 +619,8 @@ memory, for the GPU to read), 2 invalidates them (the GPU's writes are what the 
             (kmd-put 0 "kgsl_gpu_command" "synclist" (host-adreno-arg-addr 512))
             (kmd-put 0 "kgsl_gpu_command" "syncsize" (kmd-sizeof "kgsl_command_syncpoint"))
             (kmd-put 0 "kgsl_gpu_command" "numsyncs" 1))
-          (kmd-put 256 "kgsl_command_object" "gpuaddr" (aref (kmd-iova k) bo))
+          (kmd-put 256 "kgsl_command_object" "offset" byte-offset)
+          (kmd-put 256 "kgsl_command_object" "gpuaddr" (+ (aref (kmd-iova k) bo) byte-offset))
           (kmd-put 256 "kgsl_command_object" "size" (* 4 dwords))
           (kmd-put 256 "kgsl_command_object" "flags" (kmd-const "KGSL_CMDLIST_IB"))
           (kmd-put 256 "kgsl_command_object" "id" (aref (kmd-handle k) bo))
@@ -617,16 +633,16 @@ memory, for the GPU to read), 2 invalidates them (the GPU's writes are what the 
           (setf (kmd-fence k) (kmd-get 0 "kgsl_gpu_command" "timestamp"))))
     (if (< rc 0) (progn (kmd-say-failed "the submission" (- rc)) 0) 1)))
 
-(defun kmd-wait (k ms)
-  "wait for the last submission, MS milliseconds at most: 1, or 0 and why"
-  (declare (type kmd k) (type (unsigned-byte 32) ms))
+(defun kmd-wait-ts (k ts ms)
+  "wait for submission timestamp/fence TS, MS milliseconds at most: 1, or 0 and why"
+  (declare (type kmd k) (type (unsigned-byte 32) ts ms))
   (host-adreno-arg-clear)
   (let ((rc 0))
     (declare (type (signed-byte 32) rc))
     (if (= (kmd-kind k) +kmd-msm+)
         ;; msm's timeout is an absolute CLOCK_MONOTONIC time (Mesa's get_abs_timeout)
         (let ((t1 (+ (host-adreno-now-ns) (* ms 1000000))))
-          (kmd-put 0 "drm_msm_wait_fence" "fence" (kmd-fence k))
+          (kmd-put 0 "drm_msm_wait_fence" "fence" ts)
           (kmd-put 0 "drm_msm_wait_fence" "queueid" (kmd-queue k))
           (host-adreno-arg-set64 (+ (kmd-off "drm_msm_wait_fence" "timeout") (kmd-off "drm_msm_timespec" "tv_sec"))
                                  (floor t1 1000000000))
@@ -635,7 +651,12 @@ memory, for the GPU to read), 2 invalidates them (the GPU's writes are what the 
           (setq rc (host-adreno-ioctl (kmd-fd k) (kmd-ioctl "DRM_IOCTL_MSM_WAIT_FENCE"))))
         (progn
           (kmd-put 0 "kgsl_device_waittimestamp_ctxtid" "context_id" (kmd-queue k))
-          (kmd-put 0 "kgsl_device_waittimestamp_ctxtid" "timestamp" (kmd-fence k))
+          (kmd-put 0 "kgsl_device_waittimestamp_ctxtid" "timestamp" ts)
           (kmd-put 0 "kgsl_device_waittimestamp_ctxtid" "timeout" ms)
           (setq rc (host-adreno-ioctl (kmd-fd k) (kmd-ioctl "IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID")))))
     (if (< rc 0) (progn (kmd-say-failed "the wait" (- rc)) 0) 1)))
+
+(defun kmd-wait (k ms)
+  "wait for the last submission, MS milliseconds at most: 1, or 0 and why"
+  (declare (type kmd k) (type (unsigned-byte 32) ms))
+  (kmd-wait-ts k (kmd-fence k) ms))

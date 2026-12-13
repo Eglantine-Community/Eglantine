@@ -892,6 +892,10 @@ foreach(m a610 a830)
         ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
         ${PROJECT_SOURCE_DIR}/src/isel/ir3forms.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvadreno.lisp
         ${XSPE_PRESENT_A8} ${present_t}/a8_gpustate.lisp)
+    xspe_eval_test(present_a8_gfx3d_${m} ${XSPE_CORE} ${XSPE_LIB} ${XSPE_ADRENO_${M}}
+        ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
+        ${PROJECT_SOURCE_DIR}/src/isel/ir3forms.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvadreno.lisp
+        ${XSPE_PRESENT_A8} ${present_t}/a8_gfx3d.lisp)
 endforeach()
 # shared raw-GPU 4 KiB page/range tracker, static/dynamic splitter, budget predictor, and N-in-flight ring (gputrack.lisp)
 xspe_eval_test(present_gputrack ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/present/gputrack.lisp

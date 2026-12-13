@@ -101,6 +101,6 @@
   (define-isel-host :ir3-scalar
     :tiles ir3-tiles :leaf-p ir3-leaf-p :cost ir3-tile-cost :operand ir3-operand-value :partial t :expand t
     :floats t :flush-meaning ir3-flush-meaning
-    ;; binary16 through a half register by cat1's cov, two instructions (grvadreno.lisp's AD-HALF); a division as the
-    ;; SFU's reciprocal times the dividend (AD-FDIV), the GPU's draws native (DraVee, 09/12)
-    :own ("f2h" "h2f" "fquant16" "fdiv")))
+    ;; binary16 through a half register by cat1's cov (AD-HALF); fdiv via rcp*a (AD-FDIV); fpow via log2/mul/exp2
+    ;; (AD-FPOW); fsub via add.f with (neg) on src2; f2i/f2u/i2f/u2f via native cat1 cov; clz via clz.b + min.u
+    :own ("f2h" "h2f" "fquant16" "fdiv" "fsub" "fpow" "f2i" "f2u" "i2f" "u2f" "clz" "funpack-unorm8")))

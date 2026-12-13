@@ -37,7 +37,10 @@
           ((or (<= k 7) (= k 14)) (afk-fold kind da db 0))
           ;; fmad: fadd(fmul a b, c)
           ((= k 8) (afk-daz (afk-fold (grvk-fkind 0) (afk-daz (afk-fold (grvk-fkind 1) da db 0)) dc 0)))
-          ((or (= k 9) (= k 12)) (afk-fold kind a b 0))
+          ;; fdiv (ad-fdiv): mul.f(rcp(b), a) with flushed inputs/outputs
+          ((= k 9) (afk-daz (afk-fold (grvk-fkind 1) (afk-daz (afk-fold (grvk-fkind 12) db 0 0)) da 0)))
+          ;; frcp: SFU rcp(a) with flushed input/output
+          ((= k 12) (afk-daz (afk-fold kind da 0 0)))
           ;; fmin2, fmax2: a select on flt, the operand's word as it is
           ((= k 10) (if (= (afk-fold (grvk-fkind 5) db da 0) 1) b a))
           ((= k 11) (if (= (afk-fold (grvk-fkind 5) da db 0) 1) b a))
