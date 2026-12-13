@@ -1,0 +1,91 @@
+=== 1. Derived SAT-Proved Carry Chains (IA-32, x86-64, A64, PPU) ===
+  i386: 4 carry chains
+    add w=32 cin=nil cout=t: add.r/m32.r32 -> adc.r/m32.r32
+    add w=32 cin=t cout=t: adc.r/m32.r32 -> adc.r/m32.r32
+    sub w=32 cin=nil cout=t: sub.r/m32.r32 -> sbb.r/m32.r32
+    sub w=32 cin=t cout=t: sbb.r/m32.r32 -> sbb.r/m32.r32
+  x86: 8 carry chains
+    add w=32 cin=nil cout=t: add.r/m32.r32 -> adc.r/m32.r32
+    add w=32 cin=t cout=t: adc.r/m32.r32 -> adc.r/m32.r32
+    sub w=32 cin=nil cout=t: sub.r/m32.r32 -> sbb.r/m32.r32
+    sub w=32 cin=t cout=t: sbb.r/m32.r32 -> sbb.r/m32.r32
+    add w=64 cin=nil cout=t: add.r/m64.r64 -> adc.r/m64.r64
+    add w=64 cin=t cout=t: adc.r/m64.r64 -> adc.r/m64.r64
+    sub w=64 cin=nil cout=t: sub.r/m64.r64 -> sbb.r/m64.r64
+    sub w=64 cin=t cout=t: sbb.r/m64.r64 -> sbb.r/m64.r64
+  a64: 8 carry chains
+    add w=32 cin=nil cout=t: adds-addsub-shift-32 -> adcs-32
+    add w=32 cin=t cout=t: adcs-32 -> adcs-32
+    sub w=32 cin=nil cout=t: subs-addsub-shift-32 -> sbcs-32
+    sub w=32 cin=t cout=t: sbcs-32 -> sbcs-32
+    add w=64 cin=nil cout=t: adds-addsub-shift-64 -> adcs-64
+    add w=64 cin=t cout=t: adcs-64 -> adcs-64
+    sub w=64 cin=nil cout=t: subs-addsub-shift-64 -> sbcs-64
+    sub w=64 cin=t cout=t: sbcs-64 -> sbcs-64
+  ppc: 4 carry chains
+    add w=64 cin=nil cout=t: addc -> adde
+    add w=64 cin=t cout=t: adde -> adde
+    sub w=64 cin=nil cout=t: subfc -> subfe
+    sub w=64 cin=t cout=t: subfe -> subfe
+  i386 single-result carry tiles: 335 total (96 :cf, 19 :cfout1)
+=== 2. Derived Double-Width Shift Tiles (SAT-Proved) ===
+  i386: 4 double-shift tiles
+    isa.i386::shld.r/m32.r32.imm8 dir=left w=32 okinds=(:i64 :i64 (:imm 8 :sext)) sat=32
+    isa.i386::shld.r/m32.r32.cl dir=left w=32 okinds=(:i64 :i64 :i64) sat=32
+    isa.i386::shrd.r/m32.r32.imm8 dir=right w=32 okinds=(:i64 :i64 (:imm 8 :sext)) sat=32
+    isa.i386::shrd.r/m32.r32.cl dir=right w=32 okinds=(:i64 :i64 :i64) sat=32
+  x86: 8 double-shift tiles
+    isa.x86::shld.r/m32.r32.imm8 dir=left w=32 okinds=(:i64 :i64 (:imm 8 :sext)) sat=6
+    isa.x86::shld.r/m64.r64.imm8 dir=left w=64 okinds=(:i64 :i64 (:imm 8 :sext)) sat=6
+    isa.x86::shld.r/m32.r32.cl dir=left w=32 okinds=(:i64 :i64 :i64) sat=6
+    isa.x86::shld.r/m64.r64.cl dir=left w=64 okinds=(:i64 :i64 :i64) sat=6
+    isa.x86::shrd.r/m32.r32.imm8 dir=right w=32 okinds=(:i64 :i64 (:imm 8 :sext)) sat=6
+    isa.x86::shrd.r/m64.r64.imm8 dir=right w=64 okinds=(:i64 :i64 (:imm 8 :sext)) sat=6
+    isa.x86::shrd.r/m32.r32.cl dir=right w=32 okinds=(:i64 :i64 :i64) sat=6
+    isa.x86::shrd.r/m64.r64.cl dir=right w=64 okinds=(:i64 :i64 :i64) sat=6
+  a64: 4 double-shift tiles
+    (:dshift :right isa.a64::extr-32 32) dir=right w=32 okinds=(:i64 :i64 (:imm 5 :zext)) sat=1
+    (:dshift :left isa.a64::extr-32 32) dir=left w=32 okinds=(:i64 :i64 (:imm 5 :zext)) sat=1
+    (:dshift :right isa.a64::extr-64 64) dir=right w=64 okinds=(:i64 :i64 (:imm 6 :zext)) sat=1
+    (:dshift :left isa.a64::extr-64 64) dir=left w=64 okinds=(:i64 :i64 (:imm 6 :zext)) sat=1
+=== 3. Live Tree-Cover Selection & SAT Proofs (:search-tiles) ===
+  i386 add64-hi: cost=2002 op=(:cf isa.i386::cmp.r/m32.r32 isa.i386::adc.r/m32.r32) sat=proved
+  i386 sub64-hi: cost=2002 op=(:cf isa.i386::cmp.r/m32.r32 isa.i386::sbb.r/m32.r32) sat=proved
+  i386 shld-const: cost=3003 op=isa.i386::shld.r/m32.r32.imm8 sat=proved
+  i386 shrd-const: cost=3003 op=isa.i386::shrd.r/m32.r32.imm8 sat=proved
+  i386 shld-sym: cost=3003 op=isa.i386::shld.r/m32.r32.imm8 sat=proved
+  i386 shrd-sym: cost=3003 op=isa.i386::shrd.r/m32.r32.imm8 sat=proved
+  a64  extr64-right: cost=501 op=(:dshift :right isa.a64::extr-64 64) sat=proved
+  a64  extr64-left: cost=501 op=(:dshift :left isa.a64::extr-64 64) sat=proved
+=== 4. flagfuse & Wide-Limb Carry/Double-Shift Fusion (SAT) ===
+  x86 ADD32; ADC32 -> i386: 20->2 insns, derived=(isa.i386::add.r/m32.r32 isa.i386::adc.r/m32.r32)
+  x86 SUB32; SBB32 -> i386: 20->2 insns, derived=(isa.i386::sub.r/m32.r32 isa.i386::sbb.r/m32.r32)
+  x86 ADD64; ADC64 -> a64: 36->2 insns, derived=(isa.a64::adds-addsub-shift-64 isa.a64::adcs-64)
+  x86 SUB64; SBB64 -> a64: 36->2 insns, derived=(isa.a64::subs-addsub-shift-64 isa.a64::sbcs-64)
+  x86 ADD64; ADC64 -> ppu: 42->2 insns, derived=(isa.ppc::addc isa.ppc::adde)
+  x86 SUB64; SBB64 -> ppu: 42->2 insns, derived=(isa.ppc::subfc isa.ppc::subfe)
+  64b add -> i386 (2x32): wide-hw-carry-chain 5->2 insns ops=(isa.i386::add.r/m32.r32 isa.i386::adc.r/m32.r32)
+  64b sub -> i386 (2x32): wide-hw-carry-chain 5->2 insns ops=(isa.i386::sub.r/m32.r32 isa.i386::sbb.r/m32.r32)
+  64b shl13 -> i386 (2x32): wide-dshift 4->2 insns ops=(:shl-limb isa.i386::shld.r/m32.r32.imm8)
+  64b shr13 -> i386 (2x32): wide-dshift 4->2 insns ops=(isa.i386::shrd.r/m32.r32.imm8 :shr-limb)
+  64b sar13 -> i386 (2x32): wide-dshift 4->2 insns ops=(isa.i386::shrd.r/m32.r32.imm8 :sar-limb)
+  64b add -> a64 (2x32): wide-hw-carry-chain 5->2 insns ops=(isa.a64::adds-addsub-shift-32 isa.a64::adcs-32)
+  64b sub -> a64 (2x32): wide-hw-carry-chain 5->2 insns ops=(isa.a64::subs-addsub-shift-32 isa.a64::sbcs-32)
+  64b shr13 -> a64 (2x32): wide-dshift 4->2 insns ops=((:dshift :right isa.a64::extr-32 32) :shr-limb)
+  64b add -> cdc6600 (SW): wide-sw-carry-chain 5->4 insns ops=(:sw-add :sw-carry-extract :sw-add-carry :sw-add)
+  128b add -> i386 (4x32): wide-hw-carry-chain 13->4 insns ops=(isa.i386::add.r/m32.r32 isa.i386::adc.r/m32.r32 isa.i386::adc.r/m32.r32 isa.i386::adc.r/m32.r32)
+  128b sub -> i386 (4x32): wide-hw-carry-chain 13->4 insns ops=(isa.i386::sub.r/m32.r32 isa.i386::sbb.r/m32.r32 isa.i386::sbb.r/m32.r32 isa.i386::sbb.r/m32.r32)
+  128b shl13 -> i386 (4x32): wide-dshift 10->4 insns ops=(:shl-limb isa.i386::shld.r/m32.r32.imm8 isa.i386::shld.r/m32.r32.imm8 isa.i386::shld.r/m32.r32.imm8)
+  128b add -> x86-64 (2x64): wide-hw-carry-chain 5->2 insns ops=(isa.x86::add.r/m64.r64 isa.x86::adc.r/m64.r64)
+  128b sub -> x86-64 (2x64): wide-hw-carry-chain 5->2 insns ops=(isa.x86::sub.r/m64.r64 isa.x86::sbb.r/m64.r64)
+  128b shl13 -> x86-64: wide-dshift 4->2 insns ops=(:shl-limb isa.x86::shld.r/m64.r64.imm8)
+  128b shr13 -> x86-64: wide-dshift 4->2 insns ops=(isa.x86::shrd.r/m64.r64.imm8 :shr-limb)
+  128b add -> a64 (2x64): wide-hw-carry-chain 5->2 insns ops=(isa.a64::adds-addsub-shift-64 isa.a64::adcs-64)
+  128b sub -> a64 (2x64): wide-hw-carry-chain 5->2 insns ops=(isa.a64::subs-addsub-shift-64 isa.a64::sbcs-64)
+  128b shl13 -> a64 (2x64): wide-dshift 4->2 insns ops=(:shl-limb (:dshift :left isa.a64::extr-64 64))
+  128b shr13 -> a64 (2x64): wide-dshift 4->2 insns ops=((:dshift :right isa.a64::extr-64 64) :shr-limb)
+  128b add -> ppu (2x64): wide-hw-carry-chain 5->2 insns ops=(isa.ppc::addc isa.ppc::adde)
+  128b sub -> ppu (2x64): wide-hw-carry-chain 5->2 insns ops=(isa.ppc::subfc isa.ppc::subfe)
+  128b add -> rv64 (SW): wide-sw-carry-chain 5->4 insns ops=(:sw-add :sw-carry-extract :sw-add-carry :sw-add)
+=== Summary: 77/77 SAT proofs passed ===
+[exit 0]

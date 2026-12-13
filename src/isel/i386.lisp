@@ -40,13 +40,15 @@
 ;;;;    switch to MMX of that one storage, not its result: the tile is its
 ;;;;    result, and :storage (st) says what it holds.
 ;;;;
-;;;; Not done (docs/isa.md's host checklist): the carry pairs (x86.lisp's
-;;;; (:cf ...) tiles: ADC, SBB).
+;;;;  - carry pairs and double-width shifts: derived generically from DEFX86
+;;;;    semantics in carrysh.lisp ((:cf ...), (:cfout ...), (:ofout ...),
+;;;;    (:cfout1 ...), (:ofout1 ...), SHLD/SHRD) and exposed via :search-tiles
+;;;;    (I386-SEARCH-TILES).
 
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(i386-tiles i386-all-tiles i386-tile-of i386-plan-forms i386-cost i386-plan-cost i386-plan-mca
+  (export '(i386-tiles i386-all-tiles i386-search-tiles i386-tile-of i386-plan-forms i386-cost i386-plan-cost i386-plan-mca
             i386-model-mca *i386-mca-enabled* i386-kind-storage i386-plan-storage))
 
   (defparameter *i386-implicit-gprs* '("EAX" "ECX" "EDX" "EBX" "ESP" "EBP" "ESI" "EDI")
@@ -254,25 +256,33 @@
                                     :body (simp `(wrap 32 ,e)))
                               out))))))))))))
 
-  (defvar *i386-all-tiles* nil "every tile of the build's model, made once per process")
+  (defvar *i386-all-tiles* nil "every tile of the build's model (recompiler + MMX), made once per process")
+  (defvar *i386-search-tiles* nil "every tile of the build's model including derived carry/double-shift tiles")
   (defvar *i386-tiles* nil "the tiles of the build's model the recompiler emits")
 
   (defun i386-tile-kinds (tl) (cons (getf tl :rkind) (getf tl :okinds)))
 
   (defun i386-all-tiles ()
-    "every tile of the build's model: the search's and the prover's (:search-tiles)"
+    "every tile of the build's model (recompiler + MMX)"
     (or *i386-all-tiles*
         (setq *i386-all-tiles* (append (mapcan #'i386-tile (isa.i386::i386-form-list)) (i386-cc-tiles)
                                        (i386-out-tiles)))))
 
+  (defun i386-search-tiles ()
+    "every tile of the build's model plus derived carry and double-shift tiles (:search-tiles)"
+    (or *i386-search-tiles*
+        (setq *i386-search-tiles* (append (i386-all-tiles) (x86-mode-carry-tiles :i386)
+                                          (x86-dshift-tiles :i386)))))
+
   (defun i386-tiles ()
-    "the tiles the recompiler emits: those with no MMX operand or result (src/rec emits no MMX yet)"
+    "the tiles the recompiler emits: those with no MMX operand or result"
     (or *i386-tiles*
         (setq *i386-tiles* (remove-if (lambda (tl) (member :mm64 (i386-tile-kinds tl))) (i386-all-tiles)))))
 
   (defun i386-tile-of (op)
-    "the tile named OP (a form name, (:mem name), (:cc producer consumer)), of every tile"
-    (find op (i386-all-tiles) :key (lambda (x) (getf x :op)) :test #'equal))
+    "the tile named OP (a form name, (:mem name), (:cc producer consumer), ...), of every tile"
+    (or (find op (i386-all-tiles) :key (lambda (x) (getf x :op)) :test #'equal)
+        (find op (i386-search-tiles) :key (lambda (x) (getf x :op)) :test #'equal)))
 
   (defun i386-plan-forms (plan &optional (kind :i64))
     "the names of the forms PLAN's code holds (a value of KIND): a SETcc's
@@ -287,6 +297,15 @@
                               (append (list (second op) (third op))
                                       (and (eq (isa.i386::i386-form-class (isa.i386::i386-form (third op))) :setcc)
                                            (list 'isa.i386::movzx.r32.r/m8))))
+                             ((and (consp op) (member (car op) '(:cf :cfout :ofout)))
+                              (append (list (second op) (third op))
+                                      (case (car op)
+                                        (:cfout '(isa.i386::setb.r/m8 isa.i386::movzx.r32.r/m8))
+                                        (:ofout '(isa.i386::seto.r/m8 isa.i386::movzx.r32.r/m8)))))
+                             ((and (consp op) (member (car op) '(:cfout1 :ofout1)))
+                              (list (second op)
+                                    (if (eq (car op) :cfout1) 'isa.i386::setb.r/m8 'isa.i386::seto.r/m8)
+                                    'isa.i386::movzx.r32.r/m8))
                              ((consp op) (list (second op)))
                              (t (list op)))
                        (loop for c in (cddddr plan) for k in (fourth plan)
@@ -387,6 +406,16 @@
               (if (eq (isa.i386::i386-form-class (isa.i386::i386-form (third op))) :setcc)
                   (i386-form-units 'isa.i386::movzx.r32.r/m8 nil)
                   0)))
+          ((and (consp op) (member (car op) '(:cf :cfout :ofout)))
+           (+ (i386-form-units (second op) nil) (i386-form-units (third op) nil)
+              (case (car op)
+                (:cf 0)
+                (:cfout (+ (i386-form-units 'isa.i386::setb.r/m8 nil) (i386-form-units 'isa.i386::movzx.r32.r/m8 nil)))
+                (:ofout (+ (i386-form-units 'isa.i386::seto.r/m8 nil) (i386-form-units 'isa.i386::movzx.r32.r/m8 nil))))))
+          ((and (consp op) (member (car op) '(:cfout1 :ofout1)))
+           (+ (i386-form-units (second op) nil)
+              (i386-form-units (if (eq (car op) :cfout1) 'isa.i386::setb.r/m8 'isa.i386::seto.r/m8) nil)
+              (i386-form-units 'isa.i386::movzx.r32.r/m8 nil)))
           ((consp op) (i386-form-units (second op) t))
           (t (i386-form-units op nil))))
 
@@ -456,6 +485,16 @@
                                  (let* ((prod (emit (form-class (second op)) (list (first deps) (second deps))))
                                         (ci (emit (form-class (third op)) (cons prod (cddr deps)))))
                                    (if (eq (form-class (third op)) :setcc) (emit :alu (list ci)) ci)))
+                                ((and (consp op) (member (car op) '(:cf :cfout :ofout)))
+                                 (let* ((prod (emit (form-class (second op)) (list (first deps) (second deps))))
+                                        (ci (emit (form-class (third op)) (cons prod (cddr deps)))))
+                                   (case (car op)
+                                     (:cf ci)
+                                     (:cfout (emit :alu (list (emit :setcc (list ci)))))
+                                     (:ofout (emit :alu (list (emit :setcc (list ci))))))))
+                                ((and (consp op) (member (car op) '(:cfout1 :ofout1)))
+                                 (let ((ci (emit (form-class (second op)) deps)))
+                                   (emit :alu (list (emit :setcc (list ci))))))
                                 ((and (consp op) (eq (car op) :out)) (emit (form-class (second op)) deps))
                                 ((and (consp op) (member (car op) '(:mem :smem)))
                                  (let* ((name (second op)) (class (form-class name))
@@ -508,6 +547,6 @@
   ;; (frontwide.lisp)
   (define-isel-host :i386
     :gpr-width 32
-    :tiles i386-tiles :search-tiles i386-all-tiles :leaf-p i386-leaf-p :cost i386-cost :leaf-cost i386-leaf-cost :plan-cost i386-plan-cost
+    :tiles i386-tiles :search-tiles i386-search-tiles :leaf-p i386-leaf-p :cost i386-cost :leaf-cost i386-leaf-cost :plan-cost i386-plan-cost
     :unify-hook x86-unify-hook :bind-target i386-bind-target :operand i386-operand-value
     :memory (:order :le :read le-mem :write le-store :address-width 32 :space-read x86-smem :space-write x86-sstore)))

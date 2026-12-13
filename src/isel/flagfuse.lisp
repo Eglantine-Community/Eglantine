@@ -139,7 +139,7 @@
 
   (defun standard-host-flag-model (kind)
     "Return a declarative host flag/branch capability model for KIND
-     (:ppu, :a64, :rv64, :x86-64, or :cdc6600), deriving DEFREGS facts whenever
+     (:ppu, :a64, :rv64, :x86-64, :i386, or :cdc6600), deriving DEFREGS facts whenever
      the host ISA is loaded."
     (ecase kind
       (:ppu
@@ -297,6 +297,46 @@
                        (:branch-cc . jcc) (:setcc . setcc) (:cmov . cmovcc)
                        (:carry-add-lo . add) (:carry-add-hi . adc)
                        (:carry-sub-lo . sub) (:carry-sub-hi . sbb)
+                       (:add-plain . add) (:sub-plain . sub)))))
+      (:i386
+       (let ((isa (find-loaded-isa "ISA.I386" "I386")))
+         (derive-host-flag-model
+          isa :name :i386
+          :has-cmp-branch-p nil
+          :has-cbz-p nil
+          :has-record-alu-p t
+          :has-record-cmp-alu-p t
+          :separate-signed-unsigned-cmp-p nil
+          :has-cmov-p nil
+          :has-setcc-p t
+          :native-flag-isa isa
+          :hw-carry-widths '(8 16 32)
+          :native-compare-widths '(8 16 32)
+          :eager-flag-costs '((zf . 1) (z . 1) (sf . 1) (n . 1)
+                              (cf . 2) (c . 2) (of . 2) (v . 2)
+                              (pf . 1) (af . 1) (:default . 2))
+          :fused-costs '((:cmp-branch . 2)
+                         (:test-self-branch . 2)
+                         (:test-and-branch . 2)
+                         (:alu-z-branch . 1)
+                         (:alu-cmp-branch . 1)
+                         (:cmp-setcc . 2)
+                         (:cmp-cmov . 3)
+                         (:hw-carry-extra . 0)
+                         (:sw-carry-extra . 2)
+                         (:const-carry-extra . 0))
+          :lazy-costs '((:save-res . 0)
+                        (:save-operand . 1)
+                        (:exit-store-state . 3)
+                        (:reuse-hw-cc . 1)
+                        (:branch-from-cc . 1))
+          :lower-ops '((:cmp-s32 . cmp) (:cmp-u32 . cmp)
+                       (:cmp-z32 . test)
+                       (:test-and . test) (:record-add . add) (:record-sub . sub)
+                       (:branch-cc . jcc) (:setcc . setcc) (:cmov . jcc+mov)
+                       (:carry-add-lo . add) (:carry-add-hi . adc)
+                       (:carry-sub-lo . sub) (:carry-sub-hi . sbb)
+                       (:dshift-left . shld) (:dshift-right . shrd)
                        (:add-plain . add) (:sub-plain . sub)))))
       (:cdc6600
        (let ((isa (find-loaded-isa "ISA.CDC60" "CDC6600")))
@@ -1178,17 +1218,26 @@
                                (prove-flag-expr-same composed-hi host-hi-expr
                                                      :fields fields :reg-width reg-w :isa isa)
                                '(:proved))))
-               (when (eq (car proof) :proved)
-                 (list :fusion-kind (if hw-p :fused-hw-carry-chain :fused-sw-carry-chain)
-                       :width w
-                       :is-sub is-sub
-                       :composed composed-hi
-                       :canonical host-hi-expr
-                       :host-ops host-ops
-                       :extra-cost (host-fused-op-cost host :carry-chain w)
-                       :eliminates-producer nil
-                       :proved t
-                       :proof proof))))
+                (when (eq (car proof) :proved)
+                  (let* ((hname (getf host :name))
+                         (derived-ch (and hw-p (fboundp 'host-carry-chains)
+                                          (find-if (lambda (ch)
+                                                     (and (eq (getf ch :kind) (if is-sub :sub :add))
+                                                          (= (getf ch :width) w)
+                                                          (not (getf ch :chained-in))))
+                                                   (host-carry-chains hname)))))
+                    (list :fusion-kind (if hw-p :fused-hw-carry-chain :fused-sw-carry-chain)
+                          :width w
+                          :is-sub is-sub
+                          :composed composed-hi
+                          :canonical host-hi-expr
+                          :host-ops host-ops
+                          :derived-chain (when derived-ch
+                                           (list (getf derived-ch :lo-op) (getf derived-ch :hi-op)))
+                          :extra-cost (host-fused-op-cost host :carry-chain w)
+                          :eliminates-producer nil
+                          :proved t
+                          :proof proof)))))
             (t nil))))))
 
   ;;; ============================================================================
@@ -1726,6 +1775,7 @@
                                             :fusion-kind (getf fc :fusion-kind)
                                             :canonical (getf fc :canonical)
                                             :host-ops (getf fc :host-ops)
+                                            :derived-chain (getf fc :derived-chain)
                                             :cost total-fused
                                             :proved (getf fc :proved))
                                       fused-pairs)
@@ -1737,6 +1787,7 @@
                                             :consumer ci
                                             :fusion-kind (getf fc :fusion-kind)
                                             :host-ops (getf fc :host-ops)
+                                            :derived-chain (getf fc :derived-chain)
                                             :cost total-fused)
                                       decisions)))))))))
 

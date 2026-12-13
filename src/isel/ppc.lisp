@@ -35,7 +35,7 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(ppc-insn-result ppc-tiles ppc-host *ppc-icache-flush* ppc-encode-icache-flush
+  (export '(ppc-insn-result ppc-tiles ppc-all-tiles ppc-host *ppc-icache-flush* ppc-encode-icache-flush
             ppc-encode-tile-sample ppc-verify-plan-encoders ppc-check-tiles))
 
   ;; ---- CR / XER clobber stripping (base tiles from src/isa/ppc) -----------------------------------------
@@ -374,7 +374,7 @@
       (declare (ignore kind))
       (let ((tl (ppc-tile-of isa op)))
         (cond ((and (consp op) (eq (car op) :cc)) (if (getf tl :invert) 4 3))
-              ((and (consp op) (eq (car op) :shift5)) 2)
+              ((and (consp op) (member (car op) '(:shift5 :cf-chain))) 2)
               ((and tl (getf tl :traps)) 2)
               (t 1)))))
 
@@ -575,7 +575,12 @@
                     (r (prove-same `(wrap 64 ,expected) `(wrap 64 ,mine) :fields fields :reg-width 64 :isa isa)))
                (when (eq (car r) :proved) (incf proved)))))))))
 
+  (defun ppc-all-tiles (&optional (isa 'isa.ppc::ppu))
+    "every PPC tile including derived carry-chain search tiles (carrysh.lisp)"
+    (append (ppc-tiles isa) (host-carry-tiles :ppc)))
+
   (defun ppc-default-tiles () (ppc-tiles 'isa.ppc::ppu))
+  (defun ppc-default-all-tiles () (ppc-all-tiles 'isa.ppc::ppu))
   (defun ppc-default-projections () (insn-projections 'isa.ppc::ppu))
   (defun ppc-default-cost (op kind) (funcall (ppc-tile-cost 'isa.ppc::ppu) op kind))
   (defun ppc-default-bind-target (tile var kind sub)
@@ -584,6 +589,7 @@
   ;; register :ppc as a built-in isel host table (isel-host :ppc, glue.lisp)
   (define-isel-host :ppc
     :tiles ppc-default-tiles
+    :search-tiles ppc-default-all-tiles
     :projections ppc-default-projections
     :leaf-p ppc-leaf-p
     :cost ppc-default-cost

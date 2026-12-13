@@ -1107,6 +1107,15 @@ xspe_eval_test(isel_regclass ${XSPE_CORE} ${isel_c60_6600} ${isel_ppc_cell} ${XS
 # CDC 6600, PowerPC/Cell PPU and x86-64 (src/isel/scoreboard.lisp)
 xspe_eval_test(isel_scoreboard ${XSPE_CORE} ${isel_c60_6600} ${XSPE_ISEL_CORE}
     ${CMAKE_CURRENT_LIST_DIR}/scoreboard.lisp)
+# Universal carry-chain and double-width shift tile derivation + wide-limb fusion (src/isel/carrysh.lisp):
+# SAT-proved across IA-32 (i486), x86-64, A64, PowerPC/Cell PPU, RV64 and CDC 6600
+i386_files(isel_carrysh_i386 i486 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/feat0.lisp)
+list(REMOVE_ITEM isel_carrysh_i386 ${XSPE_X86})
+xspe_eval_test(isel_carrysh ${XSPE_CORE} ${XSPE_X86} ${isel_carrysh_i386}
+    ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/i486.lisp ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp
+    ${isel_ppc_cell} ${XSPE_A64_EL0} ${XSPE_RV64} ${isel_c60_6600}
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${XSPE_ISEL_A64} ${XSPE_ISEL_PPC}
+    ${CMAKE_CURRENT_LIST_DIR}/carrysh.lisp)
 # Universal lazy flags and producer-reader flag fusion (Gap 3, src/isel/flagfuse.lisp):
 # SAT-proved across x86-64 -> PPU/A64/RV64/x86-64, 6502 -> CDC 6600, and A64 -> RV64
 xspe_eval_test(isel_flagfuse ${XSPE_CORE} ${XSPE_X86} ${isel_m65_l} ${isel_c60_6600}

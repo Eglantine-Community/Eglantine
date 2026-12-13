@@ -18,7 +18,7 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(a64-tiles a64-scalar-tiles a64-insn-tiles a64-tile-of))
+  (export '(a64-tiles a64-all-tiles a64-scalar-tiles a64-insn-tiles a64-tile-of))
 
   (defparameter *a64-source-fields* '(isa.a64::rn isa.a64::rm isa.a64::ra)
     "the register fields a form reads, in the order of the tile's sources")
@@ -747,9 +747,19 @@
           (dolist (tl ts) (setf (gethash (getf tl :op) h) tl))
           (setq *a64-tile-index* h *a64-tiles* ts))))
 
+  (defvar *a64-all-tiles* nil)
+
+  (defun a64-all-tiles ()
+    "every A64 tile including carry-chain and double-width extract (EXTR) search tiles (carrysh.lisp)"
+    (or *a64-all-tiles*
+        (setq *a64-all-tiles*
+              (append (a64-tiles) (host-carry-tiles :a64) (host-dshift-tiles :a64)))))
+
   (defun a64-tile-of (op)
     (a64-tiles)
-    (or (gethash op *a64-tile-index*) (error "a64.lisp: no tile ~S" op)))
+    (or (gethash op *a64-tile-index*)
+        (find op (a64-all-tiles) :key (lambda (x) (getf x :op)) :test #'equal)
+        (error "a64.lisp: no tile ~S" op)))
 
   ;; ---- the host table's functions (width facts derived from DEFREGS via HOST-GPR-WIDTH) -------------------
 
@@ -968,6 +978,7 @@
 
   ;; the host table (tile.lisp): what a pair onto A64 binds with
   (define-isel-host :a64
-    :tiles a64-tiles :narrow-tiles a64-scalar-tiles :leaf-p a64-leaf-p :cost a64-cost :leaf-cost a64-leaf-cost
+    :tiles a64-tiles :search-tiles a64-all-tiles :narrow-tiles a64-scalar-tiles :leaf-p a64-leaf-p :cost a64-cost
+    :leaf-cost a64-leaf-cost :unify-hook dshift-unify-hook
     :bind-target a64-bind-target :operand a64-operand-value :alternatives a64-alternatives :lane-cover a64-vec-lane-cover
     :memory (:order :le :read le-mem :write le-store :address-width 32 :space-read a64-smem :space-write a64-sstore)))
