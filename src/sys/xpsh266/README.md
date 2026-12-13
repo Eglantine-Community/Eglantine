@@ -17,7 +17,14 @@ start. An update's four records name no address: they go to the flash at 10000h,
 primary master's disk (`--hda`); `--hdb` to `--hdd` and `--cdrom` are the other IDE units. `-m` chooses the SIMMs
 from the board's table: 8, 16, 24, 32, 40, 48, 64 (the default), 72, 80, 96 or 128 MiB. Where the table gives two
 fits for one size (16, 32, 64 MiB), `-m` takes the first. `--log 2` gives each port that no device answers, one
-time, and the trail of POST codes.
+time, and the trail of POST codes. `--log 3` also gives each IDE command with its task file.
+
+## The run
+
+With Dell's A03 update and FreeDOS 1.4's USB image (`FD14LITE.img`) as `--hda`, the POST finishes. It says
+"NVRAM Checksum Error, NVRAM Cleared", "CMOS Checksum Invalid" (the CMOS starts empty) and "Floppy Disk
+Controller Failure" (the FDC is a gap), and waits for a key. With `--control`, `run 900`, `key esc`, `run 1500`,
+the BIOS boots the disk and FreeDOS's installer asks for its language at frame 2400.
 
 Nothing of the firmware goes into git: the BIOS image, its update program and the option ROM of the VGA stay on
 the user's machine.
@@ -59,6 +66,4 @@ These are not described. Each is said when the program reaches it, or counted:
 - The wiring of the PC87307's GPIO pins: GPIO15 drives SMI# (*unverified*, from what the BIOS does); the
   other inputs read 1.
 - No NMI source: a HLT with IF clear and no SMI pending stops the run, with a message.
-- The POST does not finish yet: it stops at POST code A3h, in the IDE detection. src/dev/storage/ata aborts
-  INITIALIZE DEVICE PARAMETERS (91h), which the BIOS of 1998 sends.
 - INIT resets the whole CPU, its MTRRs too (*unverified*: [SDM3] keeps them).

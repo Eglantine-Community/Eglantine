@@ -103,6 +103,12 @@
 
 (defun ide-port-write (r size v)
   (declare (type u32 r size v))
+  (when (= (logand r 15) 7)                 ; --log 3: each command, with the task file (registers 2-6 read no state)
+    (let ((c (ide-chan (ash r -4))))
+      (say 3 "xpsh266: ide " (udec (ash r -4)) " command " (hex v 2) " count " (hex (dev.storage.ata:ata-read c 2 1) 2)
+           " lba " (hex (dev.storage.ata:ata-read c 5 1) 2) (hex (dev.storage.ata:ata-read c 4 1) 2)
+           (hex (dev.storage.ata:ata-read c 3 1) 2) " device " (hex (dev.storage.ata:ata-read c 6 1) 2)
+           " at " (hex (aref (i386-sel *cpu*) 1) 4) ":" (hex (i386-eip *cpu*) 4))))
   (dev.storage.ata:ata-write (ide-chan (ash r -4)) (logand r 15) size v)
   (ide-sync)
   nil)
