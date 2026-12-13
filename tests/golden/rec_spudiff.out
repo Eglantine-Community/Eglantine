@@ -54,7 +54,7 @@ lockstep: blocks 221, of them up to a call into the machine 82, mismatches 0, st
 context after the SPU's blocks: gprs 0, aliases 0, pc bytes 4
 after a PPU block: gprs 32, aliases 5, pc bytes 8
 table: translated 136, found by content 32, new epochs 34, blocks run 237, instructions in them 868, natively 841
-run: code cache at the end: region 54 KiB used of 262144 (blocks found by address 0 KiB, by content 54 KiB), table 1 blocks of 524288
-run: code made in the run, dropped blocks too: found by address 0 KiB, by content 54 KiB
-run: code cache at the end: region 0 KiB used of 262144 (blocks found by address 0 KiB, by content 0 KiB), table 0 blocks of 524288
-run: code made in the run, dropped blocks too: found by address 0 KiB, by content 54 KiB
+run: code cache at the end: region 52 KiB used of 524288 (blocks found by address 0 KiB, by content 52 KiB), table 1 blocks of 524288
+run: code made in the run, dropped blocks too: found by address 0 KiB, by content 52 KiB
+run: code cache at the end: region 0 KiB used of 524288 (blocks found by address 0 KiB, by content 0 KiB), table 0 blocks of 524288
+run: code made in the run, dropped blocks too: found by address 0 KiB, by content 52 KiB

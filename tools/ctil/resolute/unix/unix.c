@@ -2903,7 +2903,11 @@ bad:
 
 /* ---- the recompiler's code cache (src/rec/hosts.lisp) ---- */
 
-#define CODE_SIZE ((size_t)256 << 20) /* +code-size+ */
+#if UINTPTR_MAX > 0xFFFFFFFFu
+#define CODE_SIZE ((size_t)512 << 20) /* +code-size+ (64-bit) */
+#else
+#define CODE_SIZE ((size_t)256 << 20) /* +code-size+ (32-bit) */
+#endif
 #define CODE_FULL 0xFFFFFFFFu        /* +code-full+ */
 
 static uint8_t *code_base; /* the region where code runs: read-execute */

@@ -3423,7 +3423,11 @@ bad:
 
 /* ---- recompiler code cache & linking ---- */
 
+#if UINTPTR_MAX > 0xFFFFFFFFu
+#define CODE_SIZE ((size_t)512 << 20)
+#else
 #define CODE_SIZE ((size_t)256 << 20)
+#endif
 #define CODE_FULL 0xFFFFFFFFu
 static uint8_t *code_base;
 static size_t code_used;

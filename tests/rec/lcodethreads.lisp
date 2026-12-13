@@ -16,14 +16,8 @@
   (declare (type ppu cpu) (ignore cpu index))
   nil)
 
-(defun test-fetch (ls addr)
-  "the big-endian word at ADDR of the local store LS"
-  (declare (type (simple-array (unsigned-byte 8) (262144)) ls) (type u32 addr))
-  (logior (ash (aref ls addr) 24) (ash (aref ls (+ addr 1)) 16) (ash (aref ls (+ addr 2)) 8)
-          (aref ls (+ addr 3))))
-
-(define-local-code isa.spu::spu :instances 4 :fetch test-fetch
-  :mem-type (simple-array (unsigned-byte 8) (262144)))
+;; the build's table of SPU local code (spux86.lisp: define-local-code
+;; isa.spu::spu, its words read by spu-rec-fetch)
 
 (declaim (type (simple-array isa.spu:spu (4)) *tcpus*))
 (defparameter *tcpus* (let ((v (make-array 4))) (dotimes (i 4 v) (setf (aref v i) (isa.spu:make-spu)))))

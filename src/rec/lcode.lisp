@@ -396,17 +396,21 @@
                (return)))
            same))
 
-       (defun lcode-home (pc)
-         "the first slot the blocks at PC are probed from: a multiplicative
-          hash of the word address, as block.lisp's"
-         (declare (type u32 pc))
-         (ash (wrap 64 (* (ash pc ,(- word-shift)) #x9E3779B97F4A7C15)) (- +lcode-slot-bits+ 64)))
+       (defun lcode-home (pc w0)
+         "the first slot the blocks at PC starting with instruction word W0 are
+          probed from: mixing W0 spreads different jobs loaded at the same
+          address across separate slots instead of clustering them"
+         (declare (type u32 pc) (type ,word w0))
+         (ash (wrap 64 (* (logxor (ash pc ,(- word-shift)) (wrap 64 (* w0 #x517CC1B727220A95)))
+                          #x9E3779B97F4A7C15))
+              (- +lcode-slot-bits+ 64)))
 
        (defun lcode-probe (mem pc)
          "the block whose words MEM holds at PC, or none"
          (declare (type ,mem-type mem) (type u32 pc))
-         (let ((s (lcode-home pc)) (key (+ pc 1)))
-           (declare (type u32 s key))
+         (let* ((w0 (,fetch mem (logand pc +lcode-addr-mask+)))
+                (s (lcode-home pc w0)) (key (+ pc 1)))
+           (declare (type ,word w0) (type u32 s key))
            (loop
              (let ((tag (host-lcode-tag *lcode-tag* s)))
                (when (= tag 0) (return +lcode-none+))
@@ -517,8 +521,9 @@
          "the block of N words at PC of INST, its code at ENTRY in the region,
           MASK its native instructions and CELL its first link cell -> its slot"
          (declare (type u32 inst pc n entry cell) (type u64 mask) (type ,mem-type mem))
-         (let ((s (lcode-home pc)) (at *lcode-used*))
-           (declare (type u32 s at))
+         (let* ((w0 (,fetch mem (logand pc +lcode-addr-mask+)))
+                (s (lcode-home pc w0)) (at *lcode-used*))
+           (declare (type ,word w0) (type u32 s at))
            (loop (when (= (aref *lcode-tag* s) 0) (return))
                  (setq s (logand (+ s 1) (- +lcode-slots+ 1))))
            (dotimes (i n)

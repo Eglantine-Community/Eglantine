@@ -41,8 +41,8 @@
 (in-package :rec)
 
 ;; address space: a page costs memory only once code is written to it, and a
-;; game's blocks pass 64 MiB
-(defconstant +code-size+ (* 256 1024 1024))
+;; game's blocks (PPU + SPU jobs) pass 256 MiB
+(defconstant +code-size+ (* 512 1024 1024))
 (defconstant +code-full+ #xFFFFFFFF)
 (defconstant +code-block-max+ 65536)
 
