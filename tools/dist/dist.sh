@@ -166,7 +166,7 @@ unpack_tar() { # unpack_tar KEY DIR -> DIR/<the archive's top folder>
 	for d in "$2"/*/; do printf '%s\n' "${d%/}"; break; done
 }
 
-full=$(git -C "$root" rev-parse --verify "$rev^{commit}") || die "$rev: not a commit"
+full=$(git -c safe.directory="$root" -C "$root" rev-parse --verify "$rev^{commit}") || die "$rev: not a commit"
 short=$(printf %.12s "$full")
 echo "dist.sh: $target, commit $full"
 
@@ -193,7 +193,7 @@ if [ -z "$bundle_src" ]; then
 fi
 
 # the commit's tree: always unpacked into $tree to build from; also into $stage/src when bundling src/
-git -C "$root" archive --format=tar "$full" >"$work/src.tar"
+git -c safe.directory="$root" -C "$root" archive --format=tar "$full" >"$work/src.tar"
 tree=$work/tree
 stage=$work/stage
 rm -rf "$tree" "$stage"
@@ -272,8 +272,6 @@ PYEOF
 			cat >"$cc" <<EOW
 #!/bin/sh
 exec "$ia64_bin/ia64-linux-gcc" \\
-  -isystem "$sr/usr/include/ia64-linux-gnu" \\
-  -isystem "$sr/usr/include" \\
   -B"$sr/usr/lib/ia64-linux-gnu" \\
   -L"$sr/usr/lib/ia64-linux-gnu" \\
   -L"$sr/lib/ia64-linux-gnu" \\
@@ -281,7 +279,9 @@ exec "$ia64_bin/ia64-linux-gcc" \\
   -Wl,-rpath-link,"$sr/lib/ia64-linux-gnu" \\
   -Wl,-rpath-link,"$sr/usr/lib/ia64-linux-gnu" \\
   -Wl,-rpath-link,"$sr/lib" \\
-  "\$@"
+  "\$@" \\
+  -isystem "$sr/usr/include/ia64-linux-gnu" \\
+  -isystem "$sr/usr/include"
 EOW
 			chmod +x "$cc"
 			cat >"$tc" <<EOT
@@ -509,7 +509,11 @@ if [ "$os" != dos ]; then
 					break
 				fi
 			done
-			git2_https="-DUSE_HTTPS=mbedTLS -DMBEDTLS_ROOT_DIR=$deps -DCMAKE_PREFIX_PATH=$deps $cert_arg"
+			git2_https="-DUSE_HTTPS=mbedTLS -DMBEDTLS_ROOT_DIR=$deps -DMBEDTLS_INCLUDE_DIR=$deps/include"
+			git2_https="$git2_https -DMBEDTLS_LIBRARY=$deps/lib/libmbedtls.a"
+			git2_https="$git2_https -DMBEDX509_LIBRARY=$deps/lib/libmbedx509.a"
+			git2_https="$git2_https -DMBEDCRYPTO_LIBRARY=$deps/lib/libmbedcrypto.a"
+			git2_https="$git2_https -DCMAKE_PREFIX_PATH=$deps $cert_arg"
 			;;
 		windows)
 			git2_https="-DUSE_HTTPS=Schannel"
