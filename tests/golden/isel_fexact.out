@@ -158,7 +158,7 @@ an overflow flag toward zero has no spelling: nil
 an underflow flag with tininess after rounding has none: nil
 invalid by the operands' classes, sampled by the run: 0 of 10800 differ
 overflow to nearest as an infinite result of finite operands, sampled by the run: 0 of 3600 differ
-underflow before rounding as an inexact directed result under the least normal, sampled by the run: 0 of 10800 differ
+underflow before rounding as an inexact directed result under the least normal, sampled by the run: 0 of 14800 differ
   overflow as an infinite result alone: 196 of 3600 differ
   underflow without the zero clause, on x + -x: 400 of 400 differ
   invalid with no test of a NaN addend, on 0 * inf + a quiet NaN: 400 of 400 differ

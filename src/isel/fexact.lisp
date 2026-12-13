@@ -947,9 +947,10 @@
                  (fmt (second op))
                  (from (if cvt (third op) fmt))
                  (args (and at (nthcdr (1+ at) op))))
+            ;; underflow of a quotient or a root too (FP-FLAG-ALTERNATIVES' header); invalid and overflow of the others
             (when (and at (member fmt '(:f32 :f64)) (member from '(:f32 :f64))
-                       (member (car op) '(fadd fsub fmul ffma fcvt))
-                       (= (length args) (case (car op) (ffma 3) (fcvt 1) (t 2))))
+                       (member (car op) (if (eql kv 8) '(fadd fsub fmul fdiv fsqrt ffma fcvt) '(fadd fsub fmul ffma fcvt)))
+                       (= (length args) (case (car op) (ffma 3) ((fcvt fsqrt) 1) (t 2))))
               (flet ((is (class x) (fexact-class-test class from x))
                      (sign-differs (&rest vs) `(/= (logand (logxor ,@vs) ,(if (eq from :f64) (ash 1 63) (ash 1 31))) 0)))
                 (let ((found
@@ -1025,10 +1026,13 @@
                       (ash (bit-field ,p 0 23) 29) (if (logbitp 30 ,p) (bit-field ,q 0 23) 0))))
       (let ((a (dd 'x 'y)) (b (dd 'y 'z)) (c (dd 'z 'x)))
         (loop for e in (append (loop for rm in modes
-                                     append (list `(fadd :f64 ,rm ,a ,b) `(fsub :f64 ,rm ,a ,b) `(fmul :f64 ,rm ,a ,b)
-                                                  `(ffma :f64 ,rm ,a ,b ,c) `(ffma :f64 ,rm ,a ,b (fneg :f64 ,c))
-                                                  `(fcvt :f32 :f64 ,rm ,a)))
-                               (list `(fcvt :f64 :f32 :rne x) `(fadd :f32 :rne x y) `(fmul :f32 :rne x y)))
+                                     append (list* `(fadd :f64 ,rm ,a ,b) `(fsub :f64 ,rm ,a ,b) `(fmul :f64 ,rm ,a ,b)
+                                                   `(ffma :f64 ,rm ,a ,b ,c) `(ffma :f64 ,rm ,a ,b (fneg :f64 ,c))
+                                                   `(fcvt :f32 :f64 ,rm ,a)
+                                                   ;; a quotient's and a root's underflow
+                                                   (and (= k 8) (list `(fdiv :f64 ,rm ,a ,b) `(fsqrt :f64 ,rm ,a)))))
+                               (list* `(fcvt :f64 :f32 :rne x) `(fadd :f32 :rne x y) `(fmul :f32 :rne x y)
+                                      (and (= k 8) (list `(fdiv :f32 :rne x y) `(fsqrt :f32 :rne x)))))
               append (loop for test in (list `(/= (logand (fflags ,@e :tiny :before) ,k) 0)
                                              `(= (logand (fflags ,@e :tiny :before) ,k) 0))
                            collect (let ((sp (fexact-flag-test test)))
@@ -1270,7 +1274,11 @@
   (defun fp-flag-alternatives (expr)
     "a choice on a guest's overflow (to nearest), underflow (tininess before rounding) or inexact
      flag of a binary64 sum, difference, product, fused multiply-add or binary64-to-binary32
-     conversion as tests on the host's exact tile results in :rne or :rup/:rdn"
+     conversion as tests on the host's exact tile results in :rne or :rup/:rdn; and on the underflow
+     flag of a binary32 or binary64 sum, difference, product, quotient or root (the host's exact tiles
+     of either format, fnan.lisp's HOST-EXACT-FMT-INST). A quotient's tininess is decided as a sum's
+     (FEXACT-FLAG-TEST: the exact result lies between its two directed results); a root is never
+     tiny (the root of the least subnormal is a normal), so its test is never true"
     (when (and (consp expr) (eq (car expr) 'if) (= (length expr) 4))
       (let ((parts (fexact-flag-parts (second expr))))
         (when parts
@@ -1280,13 +1288,17 @@
                    (yes (if negated (fourth expr) (third expr)))
                    (no (if negated (third expr) (fourth expr))))
               (when (and at (keywordp (nth at op))
-                         (or cvt (and (member (car op) '(fadd fsub fmul ffma)) (eq (second op) :f64))))
-                (multiple-value-bind (mag inf) (if cvt (values #x7FFFFFFF #x7F800000)
+                         (or cvt
+                             (and (member (car op) '(fadd fsub fmul ffma)) (eq (second op) :f64))
+                             ;; underflow of a binary32 operation, a quotient or a root (the header)
+                             (and (= k 8) (member (car op) '(fadd fsub fmul fdiv fsqrt)) (member (second op) '(:f32 :f64)))))
+                (multiple-value-bind (mag inf) (if (or cvt (eq (second op) :f32))
+                                                   (values #x7FFFFFFF #x7F800000)
                                                    (values #x7FFFFFFFFFFFFFFF #x7FF0000000000000))
                   (flet ((in-mode (m)
-                           (if cvt
-                               (host-exact-fcvt-inst :f32 :f64 m (fifth op))
-                               (host-exact-fp-inst op m))))
+                           (cond (cvt (host-exact-fcvt-inst :f32 :f64 m (fifth op)))
+                                 ((eq (car op) 'ffma) (host-exact-fp-inst op m))
+                                 (t (host-exact-fmt-inst (fexact-in-mode op at m))))))
                     (case k
                       (4 (when (eq (nth at op) :rne)
                            (let ((r (in-mode :rne)))
@@ -1320,7 +1332,8 @@
             (fp-round-single-alternatives expr)
             (fp-flag-alternatives expr)
             ;; a flags word from the host's flag tiles (fpflags.lisp)
-            (fp-flag-word-alternatives expr)))
+            (fp-flag-word-alternatives expr)
+            (fp-flag-nan-arm-alternatives expr)))
 
   ;; ---- float lanes: a guest's NaN rule on the host's exact lane tiles ----------------------
   ;; A guest's float lane whose NaN results are its own (VMX's first NaN quieted, the SPU's doubles' default

@@ -14,7 +14,8 @@
 ;;;; (equal operands give equal flags), with what IEEE 754-2019 says of tininess (7.5): it decides only
 ;;;; whether the underflow flag is raised. Invalid (7.2), division by zero (7.3), overflow (7.4) and
 ;;;; inexact (7.6) are the same whether tininess is detected before or after rounding, so the two
-;;;; readings of one operation share those four flags and differ at most in underflow. Where the guest
+;;;; readings of one operation share those four flags and differ at most in underflow. An operation of a
+;;;; NaN operand signals invalid where one is signaling, and nothing else (6.2). Where the guest
 ;;;; detects tininess before rounding, its underflow flag is FEXACT-FLAG-TEST's spelling (fexact.lisp: the
 ;;;; result inexact and one of its two directed results below the least normal), sampled in the run that
 ;;;; trusts it; else it is the application's own.
@@ -92,7 +93,6 @@
      rounding and one exists, else an application of its own"
     (when *prove-run* (return-from blast-fflags (run-fflags x env)))
     (destructuring-bind (op key args w tiny) (fflags-parts x)
-      (declare (ignore op))
       (let* ((operands (mapcar (lambda (a) (bv-low (blast a env w) w)) args))
              (four (fflags-application key operands 4))
              (spelled (and (eq tiny :before) (fexact-flag-test `(/= (logand ,x 8) 0))))
@@ -100,12 +100,51 @@
                      (progn (pushnew (second spelled) *prove-exact* :test #'string=)
                             (blast-bool (first spelled) env))
                      (bv-bit (fflags-application (append key (list tiny)) operands 1) 0))))
+        ;; IEEE 754-2019 6.2: an operation of a NaN operand signals invalid for a signaling one, and
+        ;; nothing else (core's primitives: IEEE-SNAN-FLAGS); a conversion is left free
+        (unless (eq op 'fcvt)
+          (let ((nan 0) (snan 0) (q (if (= w 64) 51 22)))
+            (dolist (v operands)
+              (setq nan (aig-or nan (bv-fnan v w))
+                    snan (aig-or snan (aig-and (bv-fnan v w) (logxor 1 (bv-bit v q))))))
+            (push (aig-or (logxor 1 nan)
+                          (aig-and (logxor 1 (aig-xor (bv-bit four 0) snan))
+                                   (aig-and (logxor 1 (aig-or (bv-bit four 1) (bv-bit four 2)))
+                                            (logxor 1 (aig-or (bv-bit four 3) uf)))))
+                  *prove-float-facts*)))
         (bv-make 6 (lambda (i)
                      (case i
                        ((0 1 2) (bv-bit four i))
                        (3 uf)
                        (4 (bv-bit four 3))
                        (t 0)))))))
+
+  ;; ---- the cover: a guest's NaN case of its flags, the operation's own ------------------------------------
+
+  (defun fp-flag-nan-arm-alternatives (expr)
+    "EXPR, a guest's flags register after an operation, (if NAN (if (fsnan-p FMT S) (logior F 1) F) (logior F
+     FLAGS)): its NaN case (NAN and S tests and choices of FLAGS' operands alone) the invalid flag where an
+     operand is signaling, as FLAGS gives it there (6.2, BLAST-FFLAGS) -> ((logior F FLAGS)); nil for another"
+    (when (and (consp expr) (eq (car expr) 'if) (= (length expr) 4))
+      (destructuring-bind (test nan-arm tail) (cdr expr)
+        (let ((parts (and (consp tail) (eq (car tail) 'logior) (= (length tail) 3) (fflags-parts (third tail)))))
+          (when (and parts (not (eq (first parts) 'fcvt))
+                     (consp nan-arm) (eq (car nan-arm) 'if) (= (length nan-arm) 4))
+            (let* ((f (second tail)) (ops (third parts)) (fmt (second (second parts)))
+                   (sn (second nan-arm)))
+              (flet ((of-ops (x)
+                       ;; X reads FLAGS' operands only, through NaN tests and choices
+                       (let ((y (sublis (mapcar (lambda (o) (cons o :operand)) ops) x :test #'equal)))
+                         (labels ((ok (z) (cond ((member z '(:operand nil t)) t)
+                                                ((keywordp z) t)
+                                                ((and (consp z) (member (car z) '(if fnan-p fsnan-p)))
+                                                 (every #'ok (cdr z)))
+                                                (t nil))))
+                           (ok y)))))
+                (when (and (consp sn) (eq (car sn) 'fsnan-p) (eq (second sn) fmt)
+                           (equal (third nan-arm) `(logior ,f 1)) (equal (fourth nan-arm) f)
+                           (of-ops test) (of-ops (third sn)))
+                  (list tail)))))))))
 
   ;; ---- the cover: a flags word from a host's flag tile -------------------------------------------------
 
