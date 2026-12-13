@@ -47,13 +47,13 @@ and.r/m64.imm32: dest -, af u, of 1, cf 1, sf -, zf -, pf -
 and.r/m16.imm8: dest 7, af u, of 1, cf 1, sf -, zf 5, pf -
 and.r/m32.imm8: dest 2, af u, of 1, cf 1, sf -, zf 5, pf -
 and.r/m64.imm8: dest 1, af u, of 1, cf 1, sf -, zf 4, pf -
-and.r/m8.r8: dest 7, af u, of 1, cf 1, sf -, zf 6, pf -
-and.r/m16.r16: dest 8, af u, of 1, cf 1, sf -, zf 6, pf -
-and.r/m32.r32: dest 3, af u, of 1, cf 1, sf -, zf 6, pf -
+and.r/m8.r8: dest 6, af u, of 1, cf 1, sf -, zf 5, pf -
+and.r/m16.r16: dest 7, af u, of 1, cf 1, sf -, zf 5, pf -
+and.r/m32.r32: dest 2, af u, of 1, cf 1, sf -, zf 5, pf -
 and.r/m64.r64: dest 1, af u, of 1, cf 1, sf -, zf 4, pf -
-and.r8.r/m8: dest 7, af u, of 1, cf 1, sf -, zf 6, pf -
-and.r16.r/m16: dest 8, af u, of 1, cf 1, sf -, zf 6, pf -
-and.r32.r/m32: dest 3, af u, of 1, cf 1, sf -, zf 6, pf -
+and.r8.r/m8: dest 6, af u, of 1, cf 1, sf -, zf 5, pf -
+and.r16.r/m16: dest 7, af u, of 1, cf 1, sf -, zf 5, pf -
+and.r32.r/m32: dest 2, af u, of 1, cf 1, sf -, zf 5, pf -
 and.r64.r/m64: dest 1, af u, of 1, cf 1, sf -, zf 4, pf -
 bsf.r16.r/m16: dest -, of 1, sf 1, zf 4, af 1, pf -, cf 1
 bsf.r32.r/m32: dest -, of 1, sf 1, zf 3, af 1, pf -, cf 1
@@ -509,7 +509,7 @@ xor.r8.r/m8: dest 7, af u, of 1, cf 1, sf -, zf 6, pf -
 xor.r16.r/m16: dest 8, af u, of 1, cf 1, sf -, zf 6, pf -
 xor.r32.r/m32: dest 3, af u, of 1, cf 1, sf -, zf 6, pf -
 xor.r64.r/m64: dest 1, af u, of 1, cf 1, sf -, zf 4, pf -
-andn.r32a.r32b.r/m32: dest -, af u, pf u, of 1, cf 1, zf -, sf -
+andn.r32a.r32b.r/m32: dest 2, af u, pf u, of 1, cf 1, zf -, sf -
 andn.r64a.r64b.r/m64: dest 1, af u, pf u, of 1, cf 1, zf -, sf -
 bextr.r32a.r/m32.r32b: dest -, sf u, af u, pf u, of 1, cf 1, zf -
 bextr.r64a.r/m64.r64b: dest -, sf u, af u, pf u, of 1, cf 1, zf -
@@ -521,8 +521,8 @@ blsr.r32.r/m32: dest 5, af u, pf u, of 1, cf -, zf 8, sf -
 blsr.r64.r/m64: dest 3, af u, pf u, of 1, cf -, zf 6, sf -
 bzhi.r32a.r/m32.r32b: dest -, af u, pf u, of 1, sf -, zf -, cf -
 bzhi.r64a.r/m64.r64b: dest -, af u, pf u, of 1, sf -, zf -, cf -
-mulx.r32a.r32b.r/m32: dest 5, src1 2
-mulx.r64a.r64b.r/m64: dest 7, src1 1
+mulx.r32a.r32b.r/m32: dest 1, src1 2
+mulx.r64a.r64b.r/m64: dest 1, src1 1
 pdep.r32a.r32b.r/m32: form x
 pdep.r64a.r64b.r/m64: form x
 pext.r32a.r32b.r/m32: form x
@@ -536,7 +536,7 @@ sarx.r64a.r/m64.r64b: dest -
 shlx.r64a.r/m64.r64b: dest -
 shrx.r64a.r/m64.r64b: dest -
 forms: 537
-dest: covered 146, not covered 313
+dest: covered 147, not covered 312
 implicit: covered 6, not covered 12
 cf: covered 94, not covered 194
 pf: covered 3, not covered 222, undefined 59
