@@ -98,3 +98,13 @@
      (when (and (= ,stop 0) (/= ,frame-limit 0) (>= ,frames ,frame-limit))
        (setq ,stop 1))
      nil))
+
+;; (run-frames (STOP FRAMES FRAME-LIMIT) RUN-FRAME):
+;; run frames via RUN-FRAME until STOP is set or FRAMES reaches FRAME-LIMIT (0: none), setting
+;; STOP to 1 when FRAME-LIMIT is reached.
+(defmacro run-frames ((stop frames frame-limit) run-frame)
+  `(loop while (= ,stop 0) do
+     (when (and (/= ,frame-limit 0) (>= ,frames ,frame-limit))
+       (setq ,stop 1)
+       (return))
+     ,run-frame))

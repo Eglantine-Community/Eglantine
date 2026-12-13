@@ -71,6 +71,9 @@
 ;;;;                  the 8-byte linkage area (R1+8; 8-byte aligned for 64-bit);
 ;;;;                  result in R3 (:r 0), R3:R4 (:rr 0), or F1 (:f 0) ([PPC32PEM];
 ;;;;                  GameCube, Wii, Wii U)
+;;;;   :ppc64-elf     (:r N) the Nth of R3-R10, (:f N) the Nth of F1-F13, (:stack OFFSET)
+;;;;                  8-byte aligned parameter save area offset; result in R3 (:r 0) or
+;;;;                  F1 (:f 0) ([PPC64ELF]; PS3 PPU, Xbox 360 Xenon)
 ;;;;   :sh-elf        (:r N) the Nth of R4-R7, (:rr N) a consecutive pair, (:s N)
 ;;;;                  the Nth of FR4-FR11, (:d N) an even pair (DR4..DR10), (:stack
 ;;;;                  OFFSET) byte offset above R15 (4-byte aligned); result in R0
@@ -610,6 +613,19 @@
                           (t (on-stack ty)))))
                 args))))
 
+  (defun hook-layout-ppc64-elf (args)
+    ;; 64-bit PowerPC ELF: R3-R10 (:r 0..7) for ints (all 64-bit words), F1-F13 (:f 0..12) for f32/f64,
+    ;; overflow to 8-byte aligned parameter save area slots (:stack OFFSET)
+    (let ((ni 0) (nf 0) (nsaa 0)
+          (maxi (hook-abi-count 'ppc64-elf :int))
+          (maxf (hook-abi-count 'ppc64-elf :float)))
+      (mapcar (lambda (a)
+                (let ((ty (second a)))
+                  (cond ((and (hook-float-p ty) (< nf maxf)) (prog1 (list :f nf) (incf nf)))
+                        ((and (not (hook-float-p ty)) (< ni maxi)) (prog1 (list :r ni) (incf ni)))
+                        (t (prog1 (list :stack nsaa) (incf nsaa 8))))))
+              args)))
+
   (defun hook-layout (abi args &optional variadic)
     "the place of each of ARGS ((NAME TYPE) ...) in ABI's call (ABI a DEFABI name, a keyword)"
     (ecase abi
@@ -620,6 +636,7 @@
       (:aapcs32 (hook-layout-aapcs32 args variadic))
       (:mips-o32 (hook-layout-o32 args))
       (:ppc32-eabi (hook-layout-ppc32-eabi args))
+      (:ppc64-elf (hook-layout-ppc64-elf args))
       (:sh-elf (hook-layout-sh-elf args))))
 
   (defun hook-ret-place (abi ret &optional variadic)
@@ -637,6 +654,7 @@
           ((eq abi :ppc32-eabi) (cond ((hook-float-p ret) '(:f 0))
                                       ((member ret '(:u64 :i64)) '(:rr 0))
                                       (t '(:r 0))))
+          ((eq abi :ppc64-elf) (if (hook-float-p ret) '(:f 0) '(:r 0)))
           ((eq abi :sh-elf) (cond ((eq ret :f32) '(:s 0))
                                   ((eq ret :f64) '(:d 0))
                                   ((member ret '(:u64 :i64)) '(:rr 0))
@@ -644,6 +662,10 @@
           (t (error "hook-ret-place: no ABI ~S" abi))))
 
   ;; ---- shared SWI/SVC/syscall declarative hook helpers
+
+  (defun hook-eval-const (x)
+    "Resolve a constant symbol X to its value at macroexpand time, or return X unchanged."
+    (if (and (symbolp x) (not (keywordp x)) (boundp x)) (symbol-value x) x))
 
   (defun hook-declare-syscall (where name abi at selector handler plist
                                &key (selector-mask #xFF) (outcomes '(:go)) bases)
@@ -675,11 +697,12 @@
 (defmacro define-swi-hook-macro (macro-name &key abi at (selector :imm) (selector-mask #xFF)
                                             prefix package (outcomes '(:go))
                                             (cpu-sym 'cpu) (cpu-type t)
-                                            (arg-type 'u32)
+                                            (arg-type 'u32) (return-value nil)
                                             arg-form reg-form stack-form ret-form)
   "Define a declarative SWI/SVC hook macro MACRO-NAME backed by HOOK-DECLARE-SYSCALL, HOOK-LAYOUT
    and HOOK-RET-PLACE. Each invocation (MACRO-NAME SWI-NUMS NAME :ret ... :args ... body...)
-   registers the hook in *HOOK-DECLS* and emits a handler DEFUN taking CPU-SYM."
+   registers the hook in *HOOK-DECLS* and emits a handler DEFUN taking CPU-SYM (or 0 args when
+   CPU-SYM is NIL). Constant symbols in SWI-NUMS and AT are resolved at macroexpand time."
   (let ((swi-nums (gensym "SWI-NUMS"))
         (name (gensym "NAME"))
         (proto-and-body (gensym "PROTO-AND-BODY"))
@@ -695,41 +718,49 @@
         (place (gensym "PLACE")))
     `(defmacro ,macro-name (,swi-nums ,name &rest ,proto-and-body)
        (multiple-value-bind (,plist ,body) (hook-split ,proto-and-body)
-         (let* ((,nums (if (listp ,swi-nums) ,swi-nums (list ,swi-nums)))
+         (let* ((,nums (mapcar #'hook-eval-const (if (listp ,swi-nums) ,swi-nums (list ,swi-nums))))
                 (,where (format nil "~A (SWI ~{~2,'0X~^ ~})" ,name ,nums))
                 (,h (intern (format nil "~A~2,'0X" ,prefix (first ,nums)) ,package))
                 (,args (getf ,plist :args))
                 (,ret (getf ,plist :ret)))
-           (hook-declare-syscall ,where ,name ,abi ,at (cons ,selector ,nums) ,h ,plist
+           (hook-declare-syscall ,where ,name ,abi (hook-eval-const ,at) (cons ,selector ,nums) ,h ,plist
                                  :selector-mask ,selector-mask :outcomes ',outcomes)
            (let ((,ret-place (hook-ret-place ,abi ,ret)))
-             `(defun ,,h (,',cpu-sym)
-                ,@',(when (not (eq cpu-type t)) `((declare (type ,cpu-type ,cpu-sym) (ignorable ,cpu-sym))))
-                ,@',(when (eq cpu-type t) `((declare (ignorable ,cpu-sym))))
+             `(defun ,,h ,',(when cpu-sym (list cpu-sym))
+                ,@',(cond ((null cpu-sym) nil)
+                          ((not (eq cpu-type t)) `((declare (type ,cpu-type ,cpu-sym) (ignorable ,cpu-sym))))
+                          (t `((declare (ignorable ,cpu-sym)))))
                 (let ,(loop for ,a in ,args for ,place in (hook-layout ,abi ,args)
                             collect (list (first ,a)
                                           (hook-swi-arg-form ,place ,reg-form ,stack-form ,arg-form)))
                   ,@(when ,args
                       `((declare (type ,',arg-type ,@(mapcar #'first ,args))
                                  (ignorable ,@(mapcar #'first ,args)))))
-                  ,(if ,ret-place
+                  ,(if (and ,ret-place ,ret-form)
                        (funcall ,ret-form ,ret-place `(progn ,@,body))
                        `(progn ,@,body)))
-                nil)))))))
+                ,@',(unless return-value '(nil)))))))))
 
 (defmacro define-swi-dispatch (fn-name &key abi at (mask #xFF)
                                        (cpu-sym 'cpu) (cpu-type t)
-                                       (num-sym 'num) (num-type 'u32)
+                                       (num-sym 'num) (num-type 'u32) num-expr
+                                       (return-value nil)
                                        doc prologue otherwise)
-  "Generate a SWI/SVC dispatcher DEFUN FN-NAME from core's hook table (HOOK-SYSCALLS ABI AT)."
-  (let ((entry (if (symbolp at) (symbol-value at) at)))
-    `(defun ,fn-name (,cpu-sym ,num-sym)
+  "Generate a SWI/SVC dispatcher DEFUN FN-NAME from core's hook table (HOOK-SYSCALLS ABI AT).
+   When CPU-SYM is NIL, handlers take 0 arguments; when NUM-SYM is NIL, NUM-EXPR computes the
+   selector; when RETURN-VALUE is non-nil, the dispatcher returns the matched case value."
+  (let* ((entry (hook-eval-const at))
+         (params (append (when cpu-sym (list cpu-sym)) (when num-sym (list num-sym))))
+         (decls (append (when (and cpu-sym (not (eq cpu-type t))) `((type ,cpu-type ,cpu-sym)))
+                        (when num-sym `((type ,num-type ,num-sym)))))
+         (sel-expr (or num-expr (if mask `(logand ,num-sym ,mask) num-sym)))
+         (call-args (when cpu-sym (list cpu-sym))))
+    `(defun ,fn-name ,params
        ,@(when doc (list doc))
-       (declare ,@(when (not (eq cpu-type t)) `((type ,cpu-type ,cpu-sym)))
-                (type ,num-type ,num-sym))
+       ,@(when decls `((declare ,@decls)))
        ,@prologue
-       (case ,(if mask `(logand ,num-sym ,mask) num-sym)
+       (case ,sel-expr
          ,@(loop for (v nil p) in (hook-syscalls abi entry)
-                 collect `((,v) (,(getf p :handler) ,cpu-sym)))
+                 collect `((,v) (,(getf p :handler) ,@call-args)))
          (otherwise ,@otherwise))
-       nil)))
+       ,@(unless return-value '(nil)))))

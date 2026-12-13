@@ -9,7 +9,7 @@
 
 (defmacro hookclob-print ()
   `(progn
-     ,@(loop for abi in '(:sysv-x86-64 :win64 :aapcs64 :mips-o32 :aapcs32 :sysv-i386 :ppc32-eabi :sh-elf)
+     ,@(loop for abi in '(:sysv-x86-64 :win64 :aapcs64 :mips-o32 :aapcs32 :sysv-i386 :ppc32-eabi :ppc64-elf :sh-elf)
              collect `(format t "~(~A~): void ~S, u32 ~S, u64 ~S, f64 ~S~%" ,abi
                               ',(hook-clobbers "t" abi '(:ret :void)) ',(hook-clobbers "t" abi '(:ret :u32))
                               ',(hook-clobbers "t" abi '(:ret :u64)) ',(hook-clobbers "t" abi '(:ret :f64))))
@@ -26,6 +26,11 @@
                                           (f :u32) (g :u32) (h :u32) (i :u32) (j :u64))))
      (format t "ret ppc32-eabi: ~S~%"
              ',(mapcar (lambda (r) (hook-ret-place :ppc32-eabi r)) '(:void :u32 :u64 :f32 :f64)))
+     (format t "layout ppc64-elf: ~S~%"
+             ',(hook-layout :ppc64-elf '((a :u32) (b :u64) (c :addr) (d :f32) (e :f64)
+                                         (f :u64) (g :u64) (h :u64) (i :u64) (j :u64) (k :u64))))
+     (format t "ret ppc64-elf: ~S~%"
+             ',(mapcar (lambda (r) (hook-ret-place :ppc64-elf r)) '(:void :u32 :u64 :f32 :f64)))
      (format t "layout sh-elf: ~S~%"
              ',(hook-layout :sh-elf '((a :u32) (b :u64) (c :u32) (d :u32)
                                       (f0 :f32) (d0 :f64) (f1 :f32) (x :u64))))
@@ -81,3 +86,44 @@
         (test-swi-dispatch regs #xFF)
         (format t "swi-dispatch: r1=~D r2=~D r3=~D unk=~X calls=~D~%"
                 r1 r2 r3 (aref regs 0) *test-swi-count*)))))
+
+;; End-to-end test of :ppc64-elf with constant-symbol selectors, :selector "R11",
+;; :selector-mask nil, :cpu-sym nil, and :return-value t
+(defconstant +test-ppc64-base+ #x82000100)
+(defconstant +test-ord-a+ 301)
+(defconstant +test-ord-b+ 456)
+(defparameter *test-ppc64-r* (make-array 12 :element-type '(unsigned-byte 64) :initial-element 0))
+
+(define-swi-hook-macro def-test-ppc64
+  :abi :ppc64-elf
+  :at +test-ppc64-base+
+  :selector "R11"
+  :selector-mask nil
+  :prefix "TEST/PPC64-"
+  :package :core
+  :cpu-sym nil
+  :arg-type u64
+  :return-value t
+  :reg-form (lambda (idx) `(aref *test-ppc64-r* ,(+ 3 idx)))
+  :stack-form (lambda (off) `(+ 2000 ,off)))
+
+(def-test-ppc64 +test-ord-a+ "Test::OrdA" :ret :u64 :args ((x :u64) (y :u64))
+  (wrap 64 (+ x (* y 2))))
+
+(def-test-ppc64 +test-ord-b+ "Test::OrdB" :ret :u64 :args ((x :u64))
+  (wrap 64 (+ x 100)))
+
+(define-swi-dispatch test-ppc64-dispatch
+  :abi :ppc64-elf
+  :at +test-ppc64-base+
+  :mask nil
+  :cpu-sym nil
+  :num-sym ord
+  :return-value t
+  :otherwise (999))
+
+(setf (aref *test-ppc64-r* 3) 11 (aref *test-ppc64-r* 4) 20)
+(format t "ppc64-dispatch: a=~D b=~D unk=~D~%"
+        (test-ppc64-dispatch +test-ord-a+)
+        (test-ppc64-dispatch +test-ord-b+)
+        (test-ppc64-dispatch 777))
