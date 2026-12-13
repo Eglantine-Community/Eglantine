@@ -86,6 +86,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/port.lisp
     ${CMAKE_CURRENT_LIST_DIR}/egraph.lisp
     ${CMAKE_CURRENT_LIST_DIR}/synth.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/branchsel.lisp
     ${CMAKE_CURRENT_LIST_DIR}/search.lisp
     ${CMAKE_CURRENT_LIST_DIR}/pair.lisp
     ${CMAKE_CURRENT_LIST_DIR}/flagview.lisp

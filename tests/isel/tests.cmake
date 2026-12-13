@@ -403,6 +403,10 @@ xspe_ppc_files(isel_ppc_cell cell OFF)
 xspe_eval_test(isel_r3kppc ${XSPE_CORE} ${isel_r3k_flat} ${isel_ppc_cell} ${XSPE_ISEL_CORE}
     ${PROJECT_SOURCE_DIR}/src/isel/guest-mips.lisp ${XSPE_ISEL_PPC}
     ${CMAKE_CURRENT_LIST_DIR}/r3kppc.lisp)
+# a guest's conditional branch on a host with no select (the PPU): its next pc as a flag and a mask
+# (tests/isel/branchsel.lisp)
+xspe_eval_test(isel_branchsel ${XSPE_CORE} ${XSPE_RV64} ${isel_ppc_cell} ${XSPE_ISEL_CORE} ${XSPE_ISEL_PPC}
+    ${CMAKE_CURRENT_LIST_DIR}/branchsel.lisp)
 # a host's DEFREGS :join view in the cover: the UNIVAC 1219's A from AU and AL (tests/isel/joincover.lisp)
 xspe_u1219_files(isel_u1219_l "u1219")
 xspe_eval_test(isel_joincover ${XSPE_CORE} ${XSPE_X86} ${isel_u1219_l} ${XSPE_ISEL_CORE}

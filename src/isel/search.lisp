@@ -285,9 +285,11 @@
                         ;; fits (a host of 64-bit registers never comes here)
                         (let ((hx (and (null c) (eq kind :i64) (/= reg-width 64)
                                        (static-split (simp `(wrap ,reg-width ,e))))))
-                          (if (and hx (not (equal hx expr)))
-                              (progn (setq expr hx) (cover hx kind nil memo))
-                              (values c p))))))
+                          (multiple-value-bind (c p) (if (and hx (not (equal hx expr)))
+                                                         (progn (setq expr hx) (cover hx kind nil memo))
+                                                         (values c p))
+                            ;; no cover still: the spellings of branchsel.lisp's fallbacks, last
+                            (cover-fallback c p expr kind memo target))))))
                 (cond
                   ;; the engines' pieces model integers of 64 bits or less and main memory's stores
                   ((and *p2-egraph-fuse-enabled* (isel-superopt-enabled-p)
@@ -321,7 +323,8 @@
       (let* ((kind (write-kind target))
              (memo (make-hash-table :test 'equal))
              (w (if (eq (car target) :slot) (third target) 64)))
-        (multiple-value-bind (best-c best-p) (cover e kind leaves memo)
+        (multiple-value-bind (best-c best-p) (multiple-value-bind (c p) (cover e kind leaves memo)
+                                               (cover-fallback c p e kind memo target leaves))
           (if (and *p2-egraph-fuse-enabled* (isel-superopt-enabled-p))
               (multiple-value-bind (c p)
                   (port-improve-cover e kind w best-c best-p

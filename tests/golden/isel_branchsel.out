@@ -1,0 +1,10 @@
+rv64 -> ppu (no select): 8 of 52 instructions with a proved plan (10 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 0 refused
+jal: [cost 10, npc :leaf] [cost 5, npc :leaf]
+jalr: [cost 17, npc (and isa.ppc::add)] [cost 12, npc (and isa.ppc::add)]
+beq: [cost 16, npc (isa.ppc::xor and isa.ppc::neg (:cc isa.ppc::cmp 64 :eq))]
+bne: [cost 17, npc (isa.ppc::xor and isa.ppc::neg (:cc isa.ppc::cmp 64 :ne))]
+blt: [cost 16, npc (isa.ppc::xor and isa.ppc::neg (:cc isa.ppc::cmp 64 :lt))]
+bge: [cost 17, npc (isa.ppc::xor and isa.ppc::neg (:cc isa.ppc::cmp 64 :ge))]
+bltu: [cost 16, npc (isa.ppc::xor and isa.ppc::neg (:cc isa.ppc::cmpl 64 :lt))]
+bgeu: [cost 17, npc (isa.ppc::xor and isa.ppc::neg (:cc isa.ppc::cmpl 64 :ge))]
+[exit 0]
