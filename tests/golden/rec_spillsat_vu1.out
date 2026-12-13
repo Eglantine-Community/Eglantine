@@ -1,0 +1,4 @@
+the map's scratch registers: 8 general, 16 XMM
+VU1: 7 variants, 42 orders, 0 without the spill; 42 problems, 42 with keys (at most 24), 0 where the walk differs, 0 where the sum is not the peak
+VU1: 413 checks, 261 keeping a key in the spill area: 0 differences; 0 where a prefix fits and all do not
+[exit 0]

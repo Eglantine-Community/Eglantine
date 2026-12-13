@@ -450,12 +450,17 @@
               :file-usage usage
               :nodes-explored nodes))))
 
-  (defun solve-register-placement (model profiles &key pair-ops reserve-temps (exact-limit 16))
+  (defun solve-register-placement (model profiles &key pair-ops reserve-temps (exact-limit 16) (backend :search))
     "Solve optimal host register-file placement for guest register PROFILES on MODEL
      subject to per-file capacity (Gap 10) and width constraints, minimising unary role +
      cross-file move + spill + pairwise operand costs (Gap 9).
-     Uses exact regret-ordered branch-and-bound for N <= EXACT-LIMIT, and regret-greedy +
-     1-opt/2-opt local search for larger blocks."
+     BACKEND :search uses exact regret-ordered branch-and-bound for N <= EXACT-LIMIT, and
+     regret-greedy + 1-opt/2-opt local search for larger blocks; :sat the exact 0-1 problem
+     on satcore.lisp (placesat.lisp, SOLVE-PLACEMENT-SAT) for any N, capacity at each point
+     where live ranges overlap."
+    (when (eq backend :sat)
+      (return-from solve-register-placement
+        (solve-placement-sat model profiles :pair-ops pair-ops :reserve-temps reserve-temps)))
     (let* ((n (length profiles))
            (pvec (coerce profiles 'vector)))
       (when (= n 0)

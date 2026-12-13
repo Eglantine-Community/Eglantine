@@ -104,6 +104,14 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
                 -DNAME=rec_bytes_vu1 "-DONLY=^bytes " -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_bytes_vu1.out ${xspe_golden_args}
                 -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
         set_tests_properties(rec_bytes_vu1 PROPERTIES LABELS golden ${xspe_rec_props})
+        # the spill's choice and the exact 0-1 placement on every variant of those plans (src/rec/spillsat.lisp)
+        set(rec_spillsat_vu1_lisp ${XSPE_CORE} ${XSPE_MIPS} ${XSPE_VU} ${XSPE_X86_BUILD} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
+            ${XSPE_ISEL_VUX86} ${PROJECT_SOURCE_DIR}/src/isel/recplans.lisp)
+        foreach(f package regmap ps2x86m hosts emit emitx86 vec space gen genx86 spillsat)
+            list(APPEND rec_spillsat_vu1_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
+        endforeach()
+        xspe_x86_bytes(rec_spillsat_vu1_lisp ${rec_spillsat_vu1_lisp})
+        xspe_eval_test(rec_spillsat_vu1 ${rec_spillsat_vu1_lisp} ${CMAKE_CURRENT_LIST_DIR}/spillsatvu1.lisp)
     endif()
 endif()
 # The PS1's R3000A recompiled onto x86-64 (src/rec/mips.lisp, ps1.lisp, mipsx86m.lisp) against its interpreter on
@@ -450,7 +458,16 @@ if(XSPE_REC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
         endif()
         xspe_lower_run(rec_bytes_spu rec_bytes_spu NO_ECL ONLY "^bytes " ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BYTES} ${rec_spu}
             ${rec_t}/bytes.lisp ${rec_t}/spuvec.lisp)
-        xspe_search_fixture(rec_bytes_spu_search TESTS rec_bytes_spu INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BYTES} ${rec_spu})
+        # the spill's choice (gen.lisp, SPILL-SELECT) and the exact 0-1 placement on satcore (src/rec/spillsat.lisp,
+        # src/isel/placesat.lisp) on every variant of the rec_bytes tests' plans and of rec_spill's: no difference.
+        # Their searches are the rec_bytes tests' (the same files first)
+        xspe_eval_test(rec_spillsat ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BYTES} ${rec_spu} ${rec_core}/spillsat.lisp
+            ${rec_t}/spillsat.lisp)
+        xspe_search_fixture(rec_bytes_spu_search TESTS rec_bytes_spu rec_spillsat INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BYTES} ${rec_spu})
+        xspe_eval_test(rec_spillsat_ppu ${rec_bytes_isel} ${rec_core}/package.lisp ${rec_core}/regmap.lisp
+            ${rec_core}/ppcx86m.lisp ${rec_core}/hosts.lisp ${rec_core}/emit.lisp ${rec_core}/emitx86.lisp ${rec_core}/vec.lisp
+            ${rec_core}/space.lisp ${rec_core}/gen.lisp ${rec_core}/genx86.lisp ${rec_core}/spillsat.lisp ${rec_t}/spillsatppu.lisp)
+        xspe_search_fixture(rec_spillsat_ppu_search TESTS rec_spillsat_ppu INPUT ${rec_bytes_isel})
     endif()
     # four host threads run one program's blocks at once, translating them as they meet them
     xspe_lower_run(rec_threads rec_threads ${rec_lisp_build} ${rec_t}/threads.lisp ${rec_t}/threads.h ${rec_t}/threads.c)

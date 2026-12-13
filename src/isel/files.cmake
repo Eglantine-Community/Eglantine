@@ -59,6 +59,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/match.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mca.lisp
     ${CMAKE_CURRENT_LIST_DIR}/regclass.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/placesat.lisp
     ${CMAKE_CURRENT_LIST_DIR}/scoreboard.lisp
     ${CMAKE_CURRENT_LIST_DIR}/tile.lisp
     ${CMAKE_CURRENT_LIST_DIR}/symexec.lisp

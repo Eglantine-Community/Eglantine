@@ -461,6 +461,10 @@
                    (t `(if ,c ,a ,b)))))
           (t nil)))
 
+  (defvar *shared-temps-trace* nil
+    "nil, or a cons whose car SHARED-TEMPS pushes, for each node it walks, the most registers held while
+     the node is computed: the live counts whose largest is the peak (spillsat.lisp reads them)")
+
   (defun shared-temps (writes kinds uses class)
     "the most scratch registers of CLASS the emitter holds at once for
      WRITES' plans when each subplan of USES ((key . occurrences) ...) that
@@ -470,7 +474,7 @@
      result (a new register: the copy of a held operand, at worst), a carry
      or flag node one more beside it, and every write's result until the
      commits"
-    (let* ((live 0) (peak 0) (frames nil)
+    (let* ((live 0) (peak 0) (frames nil) (most 0)
            (ids (isel::plan-id-table (mapcar #'cdr writes)))
            (left (make-hash-table :test 'equal))
            (shared (make-hash-table :test 'equal))
@@ -482,7 +486,7 @@
             (when (> (cdr e) 1) (setf (gethash kk shared) t))))
         (dolist (w writes)
           (setf (gethash (kkey (cdr (assoc (car w) kinds :test #'equal)) (cdr w)) kept) t))
-        (labels ((take (n) (incf live n) (setq peak (max peak live)))
+        (labels ((take (n) (incf live n) (setq peak (max peak live) most (max most live)))
                  (last-p (kk)
                    "count an occurrence of KK -> is it the last (its reader frees the register)?"
                    (let ((rem (1- (gethash kk left 0))))
@@ -498,31 +502,34 @@
            (lambda (p kind first args)
              ;; -> the registers of CLASS this value's reader frees after it
              (let ((kk (kkey kind p)))
+               (setq most live)
                ;; the form has run: nothing holds its operands for it any more
                (when (and first (not (eq first :static)) (not (eq (car p) :leaf))) (pop frames))
-               (cond ((eq first :static)
-                      ;; its register is a branch's: freed by its reader only if either's would be
-                      (if (eq kind class) (min (or (first args) 1) (or (second args) 1)) 0))
-                     ((not (eq kind class))
-                      (unless (or (eq (car p) :leaf) (null first))
-                        (let ((vbounce (if (eq class :v128) (non-evex-vec-bounce-count p) 0)))
-                          (take vbounce)
-                          (decf live (+ vbounce (reduce #'+ (remove nil args))))))
-                      0)
-                     ((mem-leaf-p p) 0)
-                     ;; a pool value is loaded where it is read, never held for a later reader
-                     ((and (null first) (gethash kk shared)) (if (last-p kk) 1 0))
-                     ((eq (car p) :leaf)
-                      (take 1)
-                      (if (gethash kk shared) (if (last-p kk) 1 0) 1))
-                     (t
-                      (let ((extra (+ (if (and (eq class :i64) (consp (second p))
-                                               (member (car (second p)) '(:cfout :ofout :cfout1 :ofout1 :cf)))
-                                          1 0)
-                                      (if (eq class :v128) (non-evex-vec-bounce-count p) 0))))
-                        (take (+ 1 extra))
-                        (decf live (+ extra (reduce #'+ (remove nil args))))
-                        (if (gethash kk shared) (if (last-p kk) 1 0) 1))))))
+               (prog1
+                (cond ((eq first :static)
+                       ;; its register is a branch's: freed by its reader only if either's would be
+                       (if (eq kind class) (min (or (first args) 1) (or (second args) 1)) 0))
+                      ((not (eq kind class))
+                       (unless (or (eq (car p) :leaf) (null first))
+                         (let ((vbounce (if (eq class :v128) (non-evex-vec-bounce-count p) 0)))
+                           (take vbounce)
+                           (decf live (+ vbounce (reduce #'+ (remove nil args))))))
+                       0)
+                      ((mem-leaf-p p) 0)
+                      ;; a pool value is loaded where it is read, never held for a later reader
+                      ((and (null first) (gethash kk shared)) (if (last-p kk) 1 0))
+                      ((eq (car p) :leaf)
+                       (take 1)
+                       (if (gethash kk shared) (if (last-p kk) 1 0) 1))
+                      (t
+                       (let ((extra (+ (if (and (eq class :i64) (consp (second p))
+                                                (member (car (second p)) '(:cfout :ofout :cfout1 :ofout1 :cf)))
+                                           1 0)
+                                       (if (eq class :v128) (non-evex-vec-bounce-count p) 0))))
+                         (take (+ 1 extra))
+                         (decf live (+ extra (reduce #'+ (remove nil args))))
+                         (if (gethash kk shared) (if (last-p kk) 1 0) 1))))
+                (when *shared-temps-trace* (push most (car *shared-temps-trace*))))))
            nil
            ;; a form's operands are read when it runs: what they gave it is held till then
            (lambda (p kind) (declare (ignore p kind)) (push (list nil) frames)))
@@ -793,11 +800,9 @@
              (push (list isel::*walk-static* (length (cddddr p)) 0 0 0) frames)))
           (values peak deepest)))))
 
-  (defun spill-select (writes kinds uses roots)
-    "-> the fewest of WRITES' repeated subplans (SPILL-KEY-P), the ones computed first first, that kept in
-     the spill area let the rest of their shared plans fit the scratch registers, and what the plans then
-     hold, general and XMM (SHARED-TEMPS with those read again as a value of their own), and t; nil, what
-     they hold with all of them kept there, and nil when even that does not fit"
+  (defun spill-order (writes kinds uses roots)
+    "WRITES' repeated subplans the spill may keep in the spill area (SPILL-KEY-P), (kind . subplan), in the
+     order they are first computed"
     (let ((order nil))
       (isel::walk-shared writes (lambda (target) (cdr (assoc target kinds :test #'equal)))
                          (lambda (p kind first args)
@@ -809,12 +814,22 @@
                                (push (car e) order)))
                            nil)
                          nil nil)
-      (setq order (nreverse order))
-      (labels ((needs (k)
-                 (let* ((keys (subseq order 0 k))
-                        (u (mapcar (lambda (e) (if (member (car e) keys :test #'equal) (cons (car e) 1) e)) uses)))
-                   (list (shared-temps writes kinds u :i64) (shared-temps writes kinds u :v128))))
-               (fits (n) (and (<= (first n) +rec-nscratch+) (<= (second n) +rec-nvscratch+))))
+      (nreverse order)))
+
+  (defun spill-needs (writes kinds uses keys)
+    "(general XMM): the scratch registers WRITES' shared plans hold at once with KEYS kept in the spill
+     area, each read again as a value of its own (SHARED-TEMPS)"
+    (let ((u (mapcar (lambda (e) (if (member (car e) keys :test #'equal) (cons (car e) 1) e)) uses)))
+      (list (shared-temps writes kinds u :i64) (shared-temps writes kinds u :v128))))
+
+  (defun spill-select (writes kinds uses roots &optional (ncap +rec-nscratch+) (vcap +rec-nvscratch+))
+    "-> the fewest of WRITES' repeated subplans (SPILL-ORDER), the ones computed first first, that kept in
+     the spill area let the rest of their shared plans fit the scratch registers (NCAP general, VCAP
+     XMM), and what the plans then hold, general and XMM (SPILL-NEEDS), and t; nil, what they hold with
+     all of them kept there, and nil when even that does not fit"
+    (let ((order (spill-order writes kinds uses roots)))
+      (labels ((needs (k) (spill-needs writes kinds uses (subseq order 0 k)))
+               (fits (n) (and (<= (first n) ncap) (<= (second n) vcap))))
         (let ((all (needs (length order))))
           (if (not (fits all))
               (values nil (first all) (second all) nil)
@@ -824,6 +839,29 @@
                       do (let* ((mid (floor (+ lo hi) 2)) (n (needs mid)))
                            (if (fits n) (setq hi mid best n) (setq lo (1+ mid)))))
                 (values (subseq order 0 hi) (first best) (second best) t)))))))
+
+  (defun spill-applies-p (writes)
+    "may WRITES' plans take the spill: the guest's state has a spill area, the host is x86-64, no write is
+     a call's or a trap's, and no plan has a result in an implicit register or a division?"
+    (and (> (rec-gen-spill-slots) 0) (eq (rec-host-key) :x86-64)
+         (notany (lambda (w) (member (caar w) '(:call :call-arg :trap))) writes)
+         (notany (lambda (w) (> (plan-count (cdr w) (lambda (p kind)
+                                                      (declare (ignore kind))
+                                                      (and (eq (car p) :op) (implicit-result-p (second p)))))
+                                0))
+                 writes)))
+
+  (defun spill-kinds (writes)
+    "((target . kind) ...) of WRITES"
+    (mapcar (lambda (w) (cons (car w) (plan-kind (car w) (cdr w)))) writes))
+
+  (defun spill-uses (writes kinds)
+    "PATH-USES of WRITES, their KINDS"
+    (path-uses writes (lambda (target) (cdr (assoc target kinds :test #'equal)))))
+
+  (defun spill-roots (writes kinds)
+    "the values of WRITES' results, (kind . plan)"
+    (mapcar (lambda (w) (cons (cdr (assoc (car w) kinds :test #'equal)) (cdr w))) writes))
 
   (defun variant-spill-need (writes &optional (level 1))
     "what WRITES' plans need kept in the guest state's spill area (vec.lisp) under the spill at LEVEL:
@@ -836,17 +874,11 @@
      guest's state has no spill area, the host is not x86-64, a write is a call's or a trap's, or a plan has a
      result in an implicit register or a division (they take their operands' registers, as in
      VARIANT-SHARE-NEED)"
-    (when (and (> (rec-gen-spill-slots) 0) (eq (rec-host-key) :x86-64)
-               (notany (lambda (w) (member (caar w) '(:call :call-arg :trap))) writes)
-               (notany (lambda (w) (> (plan-count (cdr w) (lambda (p kind)
-                                                            (declare (ignore kind))
-                                                            (and (eq (car p) :op) (implicit-result-p (second p)))))
-                                      0))
-                       writes))
+    (when (spill-applies-p writes)
       (let* ((writes (writes-pool-operands writes))
-             (kinds (mapcar (lambda (w) (cons (car w) (plan-kind (car w) (cdr w)))) writes))
-             (uses (path-uses writes (lambda (target) (cdr (assoc target kinds :test #'equal)))))
-             (roots (mapcar (lambda (w) (cons (cdr (assoc (car w) kinds :test #'equal)) (cdr w))) writes))
+             (kinds (spill-kinds writes))
+             (uses (spill-uses writes kinds))
+             (roots (spill-roots writes kinds))
              (reads (spill-pool-reads writes kinds))
              ;; a value read twice or more is copied once and read where the copy lies
              (consts (loop for (v . n) in reads when (> n 1) collect v))

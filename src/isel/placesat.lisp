@@ -1,0 +1,222 @@
+;;;; placesat.lisp - regclass.lisp's register placement as an exact 0-1 problem on satcore.lisp.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; SOLVE-REGISTER-PLACEMENT with :BACKEND :SAT. The problem is regclass.lisp's: values (profiles) with
+;;;; weighted uses, homes in files of a capacity and :spill, prices for a use in a file and a move between
+;;;; files (HOST-ROLE-COST), pair operations (HOST-PAIR-COST). Here it is 0-1:
+;;;;
+;;;;   - one variable for each (value, home): a home is a file the value fits (PROFILE-COMPATIBLE-FILES)
+;;;;     from which each of its uses reaches a file that runs it, or :spill; exactly one is true;
+;;;;   - capacity at each point where values overlap: a sum of weighted variables at most a bound. The
+;;;;     points come from the values' live ranges (each value's start: the values live there, at most
+;;;;     the file's capacity in each file), or the caller gives them (POINTS);
+;;;;   - ordering constraints (ORDER): a value goes to :spill only when the value before it does;
+;;;;   - the cost: the sum of each variable's price (PROFILE-UNARY-COST), and of each pair operation's for
+;;;;     each two homes of its operands (the AND of their variables).
+;;;;
+;;;; The sums are adders in satcore's and-inverter graph, and a bound is a comparator with a constant.
+;;;; The solver answers a model; the next question asks for a cost below that model's, until there is
+;;;; none: the last model is a least cost. Each question starts satcore's solver again on the same graph.
+
+(in-package :isel)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (export '(solve-placement-sat)))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+
+  ;; ---- sums of weighted literals, least significant bit first --------------------------------
+
+  (defun psat-not (l) (logxor l 1))
+
+  (defun psat-add (a b)
+    "the sum of the unsigned bit lists A and B, one bit longer than the longer"
+    (let ((out nil) (c 0))
+      (loop while (or a b)
+            do (let* ((x (if a (pop a) 0)) (y (if b (pop b) 0)) (xy (aig-xor x y)))
+                 (push (aig-xor xy c) out)
+                 (setq c (aig-or (aig-and x y) (aig-and c xy)))))
+      (nreverse (cons c out))))
+
+  (defun psat-term (lit w)
+    "the bits of W (a natural number) when LIT, else 0"
+    (loop for i below (integer-length w) collect (if (logbitp i w) lit 0)))
+
+  (defun psat-sum (terms)
+    "the bits of the sum of TERMS ((literal . weight) ...), each weight a natural number; summed in pairs"
+    (let ((vs (remove nil (mapcar (lambda (e) (psat-term (car e) (cdr e))) terms))))
+      (if (null vs)
+          nil
+          (loop while (cdr vs)
+                do (let ((next nil))
+                     (loop while vs
+                           do (push (if (cdr vs) (psat-add (first vs) (second vs)) (first vs)) next)
+                              (setq vs (cddr vs)))
+                     (setq vs (nreverse next)))
+                finally (return (first vs))))))
+
+  (defun psat-le (bits k)
+    "the literal: the unsigned value of BITS is at most the integer K"
+    (cond ((< k 0) 0)
+          ((> (integer-length k) (length bits)) 1)
+          (t
+           ;; from the top bit: GT, BITS above K so far; SAME, equal so far
+           (let ((gt 0) (same 1))
+             (loop for i from (1- (length bits)) downto 0
+                   for b = (nth i bits)
+                   do (if (logbitp i k)
+                          (setq same (aig-and same b))
+                          (setq gt (aig-or gt (aig-and same b)) same (aig-and same (psat-not b)))))
+             (psat-not gt)))))
+
+  (defun psat-counter (terms k)
+    "the literal: the sum of TERMS ((literal . weight) ...), weights natural numbers, is at most K, as a
+     sequential counter: S_j, the terms so far sum to at least j, for j up to K + 1 (unary, which the solver
+     propagates better than an adder's bits)"
+    (let ((s (make-array (+ k 2) :initial-element 0)))
+      (setf (svref s 0) 1)
+      (dolist (e terms)
+        (let ((x (car e)) (w (cdr e)))
+          (loop for j from (1+ k) downto 1
+                do (setf (svref s j) (aig-or (svref s j) (aig-and x (svref s (max 0 (- j w)))))))))
+      (psat-not (svref s (1+ k)))))
+
+  (defun psat-at-most (terms k)
+    "the literal: the sum of TERMS ((literal . weight) ...), weights integers of any sign, is at most K: a
+     sequential counter when K is small, else an adder and a comparator"
+    (let ((pos nil) (k k))
+      ;; w l = w - w (not l) for a negative w
+      (dolist (e terms)
+        (cond ((> (cdr e) 0) (push e pos))
+              ((< (cdr e) 0) (push (cons (psat-not (car e)) (- (cdr e))) pos) (incf k (- (cdr e))))))
+      (cond ((< k 0) 0)
+            ((<= (reduce #'+ (mapcar #'cdr pos)) k) 1)
+            ((<= k 64) (psat-counter (nreverse pos) k))
+            (t (psat-le (psat-sum (nreverse pos)) k)))))
+
+  ;; ---- the problem --------------------------------------------------------------------------
+
+  (defun psat-homes (model prof reserve-temps)
+    "PROF's homes: the files it fits with room in them from which each of its uses reaches a file that
+     runs it (HOST-ROLE-COST names one), and :spill"
+    (remove-if-not (lambda (fn)
+                     (or (eq fn :spill)
+                         (and (> (effective-file-capacity model fn reserve-temps) 0)
+                              (every (lambda (u)
+                                       (multiple-value-bind (c moved exec) (host-role-cost model fn (car u))
+                                         (declare (ignore c moved))
+                                         exec))
+                                     (getf prof :uses)))))
+                   (profile-compatible-files model prof)))
+
+  (defun psat-interval-points (model profiles reserve-temps)
+    "the capacity points of PROFILES' live ranges: at each value's start (one point when none has a range),
+     the values live there, in each file at most its capacity: ((:cap c :terms ((name file . 1) ...)) ...)"
+    (let* ((starts (remove-duplicates (remove nil (mapcar (lambda (p) (and (getf p :live-end) (getf p :live-start)))
+                                                          profiles))))
+           (times (or (sort starts #'<) (list nil)))
+           (out nil))
+      (dolist (tm times (nreverse out))
+        (let ((live (remove-if-not (lambda (p)
+                                     (or (null tm) (null (getf p :live-start)) (null (getf p :live-end))
+                                         (<= (getf p :live-start) tm (getf p :live-end))))
+                                   profiles)))
+          (dolist (fn (getf model :file-names))
+            (when (cdr live)
+              (push (list :cap (effective-file-capacity model fn reserve-temps)
+                          :terms (mapcar (lambda (p) (list* (getf p :name) fn 1)) live))
+                    out)))))))
+
+  (defun psat-break-symmetry (pvec homes vars points order pair-ops need)
+    "values that only their names tell apart (the same profile, homes and terms of POINTS; none named in
+     ORDER or PAIR-OPS) can swap homes: the solver would prove each bound once for each order of them. Of
+     two such values, the later one takes a home no earlier in its list (NEED each constraint)"
+    (let ((n (length pvec)) (groups nil))
+      (dotimes (i n)
+        (let* ((p (svref pvec i))
+               (name (getf p :name)))
+          (unless (or (member name order)
+                      (find-if (lambda (po) (or (eq (second po) name) (eq (third po) name))) pair-ops))
+            (let* ((terms (let ((k 0) (out nil))
+                            (dolist (pt points (nreverse out))
+                              (dolist (e (getf pt :terms))
+                                (when (eq (first e) name) (push (list k (second e) (cddr e)) out)))
+                              (incf k))))
+                   (sig (list (getf p :width) (getf p :uses) (getf p :pinned-file) (getf p :live-start)
+                              (getf p :live-end) (getf p :home-role) (svref homes i) terms))
+                   (g (assoc sig groups :test #'equal)))
+              (if g (push i (cdr g)) (push (list sig i) groups))))))
+      (dolist (g groups)
+        (let ((members (reverse (cdr g))))
+          (loop for x on members while (cdr x)
+                do (let ((a (first x)) (b (second x)))
+                     (loop for ha in (svref vars a) for pa from 0
+                           do (loop for hb in (svref vars b) for pb from 0
+                                    when (< pb pa)
+                                      do (funcall need (psat-not (aig-and (cdr ha) (cdr hb))))))))))))
+
+  (defun solve-placement-sat (model profiles &key pair-ops reserve-temps points order (budget 0))
+    "SOLVE-REGISTER-PLACEMENT's problem, exact, on satcore.lisp: -> its result (:METHOD :SAT,
+     :NODES-EXPLORED the questions asked), or nil when no placement meets the constraints. POINTS, when
+     given, in place of the live ranges' capacity points: ((:cap c :terms ((name file . weight) ...)) ...),
+     the sum of the weights of the values NAME placed in FILE at most C. ORDER, names: each one is in
+     :spill only when the one before it is. BUDGET, conflicts for each question (0: no limit)"
+    (let* ((n (length profiles))
+           (pvec (coerce profiles 'vector))
+           (homes (make-array n))
+           (vars (make-array n))           ; ((file . literal) ...)
+           (index (make-hash-table :test 'eq))
+           (conj 1)
+           (cost nil)
+           (questions 0))
+      (aig-reset)
+      (labels ((var (i fn) (or (cdr (assoc fn (svref vars i))) 0))
+               (need (l) (setq conj (aig-and conj l)))
+               (named (name) (or (gethash name index) (error "solve-placement-sat: no value ~S" name))))
+        (dotimes (i n)
+          (let ((p (svref pvec i)))
+            (setf (gethash (getf p :name) index) i)
+            (setf (svref homes i) (psat-homes model p reserve-temps))
+            (setf (svref vars i) (mapcar (lambda (fn) (cons fn (aig-input))) (svref homes i)))
+            ;; exactly one home
+            (let ((ls (mapcar #'cdr (svref vars i))))
+              (need (reduce #'aig-or ls :initial-value 0))
+              (loop for x on ls do (dolist (b (cdr x)) (need (psat-not (aig-and (car x) b))))))
+            (dolist (fn (svref homes i))
+              (multiple-value-bind (c mv) (profile-unary-cost model p fn)
+                (declare (ignore mv))
+                (push (cons (var i fn) c) cost)))))
+        (dolist (pt (or points (psat-interval-points model profiles reserve-temps)))
+          (need (psat-at-most (mapcar (lambda (e) (cons (var (named (first e)) (second e)) (cddr e)))
+                                      (getf pt :terms))
+                              (getf pt :cap))))
+        (psat-break-symmetry pvec homes vars points order pair-ops (lambda (l) (need l)))
+        (loop for x on order while (cdr x)
+              do (need (psat-not (aig-and (var (named (second x)) :spill) (psat-not (var (named (first x)) :spill))))))
+        (dolist (po pair-ops)
+          (destructuring-bind (role r1 r2 &optional (w 1)) po
+            (let ((i1 (gethash r1 index)) (i2 (gethash r2 index)))
+              (when (and i1 i2 (/= i1 i2))
+                (dolist (fa (svref homes i1))
+                  (dolist (fb (svref homes i2))
+                    (push (cons (aig-and (var i1 fa) (var i2 fb)) (* w (host-pair-cost model role fa fb))) cost)))))))
+        (let ((bits (psat-sum (remove-if (lambda (e) (<= (cdr e) 0)) cost)))
+              (goal conj)
+              (best nil))
+          ;; no value: the constraints are constants
+          (when (= n 0)
+            (return-from solve-placement-sat
+              (and (= conj 1) (build-placement-result model profiles (make-array 0) pair-ops reserve-temps :sat 0))))
+          (loop
+            (incf questions)
+            (let ((r (aig-solve goal budget)))
+              (cond ((= r +sat-sat+)
+                     (setq best (make-array n))
+                     (dotimes (i n)
+                       (setf (svref best i) (car (find-if (lambda (e) (= (aig-value (cdr e)) 1)) (svref vars i)))))
+                     (let ((c (reduce #'+ (mapcar (lambda (e) (if (= (aig-value (car e)) 1) (cdr e) 0)) cost))))
+                       (when (= c 0) (return))
+                       (setq goal (aig-and conj (psat-le bits (1- c))))))
+                    ((= r +sat-unsat+) (return))
+                    (t (error "solve-placement-sat: satcore answered ~D (cause ~D)" r (aig-failed))))))
+          (and best (build-placement-result model profiles best pair-ops reserve-temps :sat questions)))))))
