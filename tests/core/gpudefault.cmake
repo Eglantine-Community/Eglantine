@@ -79,7 +79,21 @@ check_case(win-ci-dynamic-dx12    dx12   unix    Windows dynamic        ${sys_em
 check_case(mac-ci-dynamic-mtl     mtl    unix    Darwin  dynamic        ${sys_empty} ${no_kgsl}   ON  ON  OFF "${ps3_gpus}" "${ps3_guests}" "")
 check_case(mac-ci-apple-m1        mtl    unix    Darwin  apple-m1       ${sys_empty} ${no_kgsl}   ON  ON  OFF "${ps3_gpus}" "${ps3_guests}" "")
 
+# PS3 XSPE_MACHINE_AUTO_GPUS restricts XSPE_GPU=auto to hosts with complete RSX 3D lowering
+set(ps3_auto_gpus "")
+file(STRINGS "${SRC}/src/sys/ps3/machine.cmake" ps3_auto_lines REGEX "^[ \t]*set\\(XSPE_MACHINE_AUTO_GPUS ")
+foreach(l IN LISTS ps3_auto_lines)
+    if(l MATCHES "set\\(XSPE_MACHINE_AUTO_GPUS[ \t]+([^)]+)\\)")
+        separate_arguments(ps3_auto_gpus UNIX_COMMAND "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+check_case(ps3-auto-linux-amd     vk     unix    Linux   native ${sys_amd}   ${no_kgsl}   ON  OFF OFF "${ps3_auto_gpus}" "${ps3_guests}" "")
+check_case(ps3-auto-android-kgsl  vk     android Linux   native ${sys_amd}   ${fake_kgsl} ON  OFF OFF "${ps3_auto_gpus}" "${ps3_guests}" "")
+check_case(ps3-auto-fbsd-cfl      vk     unix    FreeBSD native ${sys_empty} ${no_kgsl}   ON  OFF OFF "${ps3_auto_gpus}" "${ps3_guests}" "${fbsd_cfl}")
+check_case(ps3-auto-mac-mtl       vk     unix    Darwin  native ${sys_empty} ${no_kgsl}   ON  ON  OFF "${ps3_auto_gpus}" "${ps3_guests}" "")
+check_case(ps3-auto-win-dx12      dx12   unix    Windows native ${sys_empty} ${no_kgsl}   ON  OFF ON  "${ps3_auto_gpus}" "${ps3_guests}" "")
+
 if(failed)
     message(FATAL_ERROR "gpudefault:${failed}")
 endif()
-message(STATUS "cmake_gpu_default: all 27 cases passed")
+message(STATUS "cmake_gpu_default: all 32 cases passed")
