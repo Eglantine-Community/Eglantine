@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :dev.usb.ohci
-  (:use :cl :core :lib :dev)
+  (:use :cl :core :lib :dev :dev.usb.core)
   (:export
     #:ohci #:make-ohci #:+ohci-never+
     #:ohci-set-ports #:ohci-set-memory #:ohci-reset #:ohci-read #:ohci-write

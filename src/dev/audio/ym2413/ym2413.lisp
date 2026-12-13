@@ -16,7 +16,6 @@
 (declaim (type (simple-array u8 (64)) *opll-regs*)
          (type (simple-array u8 (128)) *opll-patches*)
          (type (simple-array u8 (16)) *opll-mult*)
-         (type (simple-array u16 (64)) *opll-qsin* *opll-exp64*)
          (type (simple-array u32 (18)) *opll-phase*)
          (type (simple-array u16 (18)) *opll-eg*)
          (type (simple-array u8 (18)) *opll-eg-state*)
@@ -27,24 +26,6 @@
          (type u32 *opll-noise*)
          (type s32 *opll-out*)
          (type u64 *opll-writes*))
-
-;; 64-entry quarter-sine table: round(4096 * sin(pi/2 * (i + 0.5) / 64))
-(defparameter *opll-qsin*
-  (make-array 64 :element-type 'u16
-              :initial-contents
-              '(  50  151  251  352  452  552  651  751  849  948 1045 1142 1239 1334 1429 1523
-                1616 1708 1799 1889 1978 2065 2152 2237 2320 2403 2483 2563 2641 2717 2791 2864
-                2935 3005 3072 3138 3202 3264 3324 3382 3437 3491 3543 3592 3640 3685 3728 3769
-                3808 3844 3878 3910 3939 3966 3991 4013 4033 4050 4065 4077 4086 4092 4096 4096)))
-
-;; 64-entry exponential attenuation table: round(4096 * 2^(-i/64))
-(defparameter *opll-exp64*
-  (make-array 64 :element-type 'u16
-              :initial-contents
-              '(4096 4052 4008 3965 3922 3880 3838 3797 3756 3716 3676 3636 3597 3558 3520 3482
-                3444 3407 3371 3334 3298 3263 3228 3193 3158 3124 3091 3057 3025 2992 2960 2928
-                2896 2865 2834 2804 2773 2743 2714 2685 2656 2627 2599 2571 2543 2516 2489 2462
-                2435 2409 2383 2358 2332 2307 2282 2258 2233 2209 2185 2162 2139 2116 2093 2070)))
 
 ;; YM2413 frequency multiplier table (x2 fixed-point: 1=0.5, 2=1, 4=2, ..., 30=15)
 (defparameter *opll-mult*
@@ -130,32 +111,9 @@
       (aref *opll-regs* (logand idx 7))
       (aref *opll-patches* (+ (ash (logand inst #x0F) 3) (logand idx 7)))))
 
-(defun opll-sine (phase-idx half-wave)
-  "quarter-sine lookup for 8-bit PHASE-IDX (0..255); HALF-WAVE!=0 rectifies negative half"
-  (declare (type u32 phase-idx) (type u8 half-wave))
-  (let* ((p (logand phase-idx #xFF))
-         (neg (>= p 128))
-         (q (logand p 127))
-         (idx (if (< q 64) q (- 127 q)))
-         (v (aref *opll-qsin* idx)))
-    (declare (type u32 p q idx) (type s32 v))
-    (if neg
-        (if (/= half-wave 0) 0 (- v))
-        v)))
-
 (defun opll-atten (val atten10)
-  "apply 10-bit exponential attenuation (0=0 dB, 1023=mute) to signed VAL"
   (declare (type s32 val) (type u32 atten10))
-  (if (>= atten10 768)
-      0
-      (let* ((sh (ash atten10 -6))
-             (frac (logand atten10 63))
-             (gain (aref *opll-exp64* frac))
-             (neg (< val 0))
-             (av (if neg (- val) val))
-             (scaled (ash (* av gain) (- (+ 12 sh)))))
-        (declare (type u32 sh frac gain av scaled))
-        (if neg (- (the s32 scaled)) (the s32 scaled)))))
+  (fm-atten val atten10 768))
 
 (defun ym2413-write-addr (reg)
   (declare (type u8 reg))
@@ -297,18 +255,17 @@
     (if (= (aref *opll-eg-state* s1) 0)
         0
         (let* ((fb (logand p3 7))
-               (fb-sum (+ (the s32 (aref *opll-fb0* ch)) (the s32 (aref *opll-fb1* ch))))
-               (fb-mod (if (= fb 0) 0 (ash fb-sum (- (- 9 fb)))))
+               (fb-mod (fm-feedback fb (aref *opll-fb0* ch) (aref *opll-fb1* ch) 9))
                (mod-p (logand (+ (ash (aref *opll-phase* s0) -12) fb-mod) #xFF))
-               (mod-raw (opll-sine mod-p (logand (ash p3 -3) 1)))
+               (mod-raw (fm-sine mod-p (logand (ash p3 -3) 1)))
                (mod-att (+ (aref *opll-eg* s0) (ash (logand p2 #x3F) 3)))
                (mod-out (opll-atten mod-raw mod-att))
                (car-p (logand (+ (ash (aref *opll-phase* s1) -12) (ash mod-out -4)) #xFF))
-               (car-raw (opll-sine car-p (logand (ash p3 -4) 1)))
+               (car-raw (fm-sine car-p (logand (ash p3 -4) 1)))
                (car-att (+ (aref *opll-eg* s1) (ash vol 5))))
-          (declare (type u32 fb mod-p mod-att car-p car-att) (type s32 fb-sum fb-mod mod-raw mod-out car-raw))
+          (declare (type u32 fb mod-p mod-att car-p car-att) (type s32 fb-mod mod-raw mod-out car-raw))
           (setf (aref *opll-fb1* ch) (aref *opll-fb0* ch)
-                (aref *opll-fb0* ch) (max -32768 (min 32767 mod-out)))
+                (aref *opll-fb0* ch) (fm-clamp16 mod-out))
           (opll-atten car-raw car-att)))))
 
 (defun opll-step-rhythm (tick-eg)
@@ -334,7 +291,7 @@
     ;; BD (k=0): low-frequency sine thump
     (when (< (aref *opll-rhy-env* 0) 768)
       (setf (aref *opll-rhy-phase* 0) (logand (+ (aref *opll-rhy-phase* 0) 1400) #xFFFFF))
-      (setq acc (+ acc (opll-atten (opll-sine (ash (aref *opll-rhy-phase* 0) -12) 0)
+      (setq acc (+ acc (opll-atten (fm-sine (ash (aref *opll-rhy-phase* 0) -12) 0)
                                    (+ (aref *opll-rhy-env* 0) (ash v-bd 5))))))
     ;; SD (k=1): white noise burst
     (when (< (aref *opll-rhy-env* 1) 768)
@@ -343,7 +300,7 @@
     ;; TOM (k=2): medium pitched sine
     (when (< (aref *opll-rhy-env* 2) 768)
       (setf (aref *opll-rhy-phase* 2) (logand (+ (aref *opll-rhy-phase* 2) 3200) #xFFFFF))
-      (setq acc (+ acc (opll-atten (opll-sine (ash (aref *opll-rhy-phase* 2) -12) 0)
+      (setq acc (+ acc (opll-atten (fm-sine (ash (aref *opll-rhy-phase* 2) -12) 0)
                                    (+ (aref *opll-rhy-env* 2) (ash v-tom 5))))))
     ;; TCY (k=3) & HH (k=4): metallic noise
     (when (< (aref *opll-rhy-env* 3) 768)
@@ -366,7 +323,7 @@
       (setq mix (+ mix (opll-step-channel ch tick-eg))))
     (when rhy-on
       (setq mix (+ mix (opll-step-rhythm tick-eg))))
-    (setq *opll-out* (max -32768 (min 32767 (ash mix -1)))))
+    (setq *opll-out* (fm-clamp16 (ash mix -1))))
   nil)
 
 (defun ym2413-sample ()

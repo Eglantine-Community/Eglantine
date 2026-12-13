@@ -17,7 +17,7 @@
 
 | Category | Scope |
 | --- | --- |
-| `audio/` | PSGs, FM synthesizers, wavetable / ADPCM / speech chips, sound cards, SPUs |
+| `audio/` | PSGs, shared FM core (`fm`) and FM synthesizers, wavetable / ADPCM / speech chips, sound cards, SPUs |
 | `bus/` | System and serial buses and bridges (`i2c`, `isa`, `pci`, `spi`) |
 | `coproc/` | Shared coprocessors and DSP blocks |
 | `crypto/` | Cryptographic engines and security accelerators |
@@ -31,7 +31,7 @@
 | `soc/` | Multi-block SoC device collections (`tegra`) |
 | `storage/` | Block media, ATA/AHCI, NVMe, SD/SDHCI, and parallel flash (`ahci`, `ata`, `blk`, `nvme`, `pflash`, `sdcard`, `sdhci`) |
 | `timer/` | System timers, counters, RTCs, and power-management timers (`acpipm`, `hpet`, `i8254`, `rcnt`, `rtc`) |
-| `usb/` | USB host controllers (`ehci`, `ohci`, `xhci`) |
+| `usb/` | Shared USB host controller core (`core`) and host controllers (`ehci`, `ohci`, `xhci`) |
 | `video/` | Display scanout, CRTCs, VDPs, and VGA (`fb`, `mc6845`, `tms9918`, `vga`) |
 
 ## Contract

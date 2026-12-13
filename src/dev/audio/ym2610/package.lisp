@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :dev.audio.ym2610
-  (:use :cl :core :dev.audio.ay8910)
+  (:use :cl :core :dev.audio.ay8910 :dev.audio.fm)
   (:export
     #:*opnb-regs-a* #:*opnb-regs-b* #:*opnb-addr-a* #:*opnb-addr-b*
     #:*opnb-status0* #:*opnb-status1* #:*opnb-writes*

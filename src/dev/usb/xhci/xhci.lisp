@@ -116,9 +116,9 @@
 
 (in-package :dev.usb.xhci)
 
-(defconstant +xhci-never+ #xFFFFFFFF)
-(defconstant +xhci-uframe-ticks+ 500)
-(defconstant +xhci-command-visits+ 16384)
+(defconstant +xhci-never+ +usb-hc-never+)
+(defconstant +xhci-uframe-ticks+ +usb-uframe-ticks+)
+(defconstant +xhci-command-visits+ +usb-hc-visits+)
 (defconstant +xhci-slots+ 32)
 
 ;; the registers' byte offsets
@@ -173,10 +173,9 @@
 (defconstant +cc-ring-full+ 21)
 (defconstant +cc-ring-stopped+ 24)
 
-(defstruct (xhci (:include dev) (:conc-name xhci-))
+(defstruct (xhci (:include usb-hc) (:conc-name xhci-))
   (usb2 1 :type u32)                      ; the USB 2 ports, after the USB 3 ones
   (usb3 1 :type u32)                      ; the USB 3 ports, from port 1
-  (uframe-left 0 :type u32)               ; ticks to the next microframe boundary; 0 halted
   (pending 0 :type u32)                   ; 1: the interrupter has an event to signal
   (slots 0 :type u32)                     ; the enabled slots, bit N - 1 for slot N
   (cmd-dq 0 :type u64)                    ; the command ring's dequeue pointer
@@ -185,11 +184,7 @@
   (er-base 0 :type u64)                   ; the event ring's segment, 0 TRBs when there is none
   (er-size 0 :type u32)
   (er-enq 0 :type u32)                    ; the enqueue pointer's index in the segment
-  (pcs 1 :type u32)                       ; the producer cycle state
-  (fault 0 :type u32)                     ; an access outside the memory: 1 noted, 2 signalled, halted until a reset
-  (mem 0 :type u32)                       ; the flat address of bus address 0
-  (mask 0 :type u32)                      ; a bus address's bits that select a byte of it
-  (limit 0 :type u64))                    ; the bus addresses below this are memory
+  (pcs 1 :type u32))                      ; the producer cycle state
 
 (defmacro xhci-r (o off) `(dev-reg ,o ,off))
 
@@ -211,31 +206,12 @@
 (defun xhci-set-memory (o flat mask limit)
   "the controller's memory: bus address A below LIMIT is the flat address FLAT + (A & MASK)"
   (declare (type xhci o) (type u32 flat mask) (type u64 limit))
-  (setf (xhci-mem o) flat (xhci-mask o) mask (xhci-limit o) limit)
-  nil)
+  (usb-hc-set-memory o flat mask limit))
 
-(defun rd32 (o a)
-  "the word at bus address A, or 0 with the system error noted when A is no memory"
-  (declare (type xhci o) (type u64 a))
-  (if (and (< a #xFFFFFFF0) (<= (+ a 4) (xhci-limit o)))
-      (mem-read 32 (wrap 32 (+ (xhci-mem o) (logand (wrap 32 a) (xhci-mask o)))) :le)
-      (progn (when (= (xhci-fault o) 0) (setf (xhci-fault o) 1)) 0)))
-
-(defun wr32 (o a v)
-  (declare (type xhci o) (type u64 a) (type u32 v))
-  (if (and (< a #xFFFFFFF0) (<= (+ a 4) (xhci-limit o)))
-      (mem-write 32 (wrap 32 (+ (xhci-mem o) (logand (wrap 32 a) (xhci-mask o)))) v :le)
-      (when (= (xhci-fault o) 0) (setf (xhci-fault o) 1)))
-  nil)
-
-(defun rd64 (o a)
-  (declare (type xhci o) (type u64 a))
-  (logior (rd32 o a) (ash (rd32 o (+ a 4)) 32)))
-
-(defun reg64 (o off)
-  "the 64-bit register whose low word is at byte offset OFF"
-  (declare (type xhci o) (type u32 off))
-  (logior (xhci-r o off) (ash (xhci-r o (+ off 4)) 32)))
+(defmacro rd32 (o a) `(usb-hc-rd32 ,o ,a))
+(defmacro wr32 (o a v) `(usb-hc-wr32 ,o ,a ,v))
+(defmacro rd64 (o a) `(usb-hc-rd64 ,o ,a))
+(defmacro reg64 (o off) `(usb-hc-reg64 ,o ,off))
 
 ;;; ---- the interrupt ----------------------------------------------------------------------------
 
@@ -253,7 +229,7 @@
 (defun xhci-line (o)
   "the interrupt line: 1 while it is up"
   (declare (type xhci o))
-  (dev-irq o))
+  (usb-hc-line o))
 
 (defun interrupter-update (o)
   "pending, EHB clear and IMODC 0: IP, EHB and EINT set, IMODC from IMODI ([XHCI] 4.17.2)"
@@ -341,7 +317,7 @@
           (xhci-r o #x20) #x02000402 (xhci-r o #x24) #x20425355 (xhci-r o #x28) (logior (ash n2 8) (+ n3 1))
           (xhci-r o #x30) #x03000002 (xhci-r o #x34) #x20425355 (xhci-r o #x38) (logior (ash n3 8) 1)))
   (setf (xhci-r o +r-sts+) +s-hch+ (xhci-r o +r-pagesize+) 1 (xhci-r o +r-imod+) 4000
-        (xhci-uframe-left o) 0 (xhci-pending o) 0 (xhci-slots o) 0 (xhci-cmd-dq o) 0 (xhci-rcs o) 0
+        (xhci-frame-left o) 0 (xhci-pending o) 0 (xhci-slots o) 0 (xhci-cmd-dq o) 0 (xhci-rcs o) 0
         (xhci-crr o) 0 (xhci-er-base o) 0 (xhci-er-size o) 0 (xhci-er-enq o) 0 (xhci-pcs o) 1 (xhci-fault o) 0)
   (dotimes (i (xhci-ports o)) (setf (xhci-r o (+ +r-port+ (* 16 i))) +p-reset+))
   nil)
@@ -444,7 +420,7 @@
         (when (logbitp 9 v) (dev-set-bits o +r-sts+ +s-sre+))         ; CRS: nothing saved
         (cond ((and (logbitp 0 v) (not (logbitp 0 was)) (= (xhci-fault o) 0))
                (dev-clear-bits o +r-sts+ +s-hch+)
-               (setf (xhci-uframe-left o) +xhci-uframe-ticks+))
+               (setf (xhci-frame-left o) +xhci-uframe-ticks+))
               ((not (logbitp 0 v)) (halt o)))))
   (irq-update o))
 
@@ -467,9 +443,7 @@
 (defun port-index (o off)
   "the port whose PORTSC is at byte offset OFF, or 255 when OFF is none's"
   (declare (type xhci o) (type u32 off))
-  (if (and (>= off +r-port+) (< off (+ +r-port+ (* 16 (xhci-ports o)))) (= (logand off 15) 0))
-      (ash (- off +r-port+) -4)
-      255))
+  (usb-port-index off +r-port+ (xhci-ports o) 16 255))
 
 (defun xhci-read (o off)
   "the register word at byte offset OFF"
@@ -537,15 +511,15 @@
     (declare (type u32 n))
     (loop while (and (xhci-running-p o) (/= n 0)) do
       (let* ((c (ldb (byte 16 16) (xhci-r o +r-imod+)))
-             (step (min n (min (xhci-uframe-left o) (if (= c 0) #xFFFFFFFF c)))))
+             (step (min n (min (xhci-frame-left o) (if (= c 0) #xFFFFFFFF c)))))
         (declare (type u32 c step))
         (setq n (- n step))
         (unless (= c 0)
           (setf (xhci-r o +r-imod+) (dpb (- c step) (byte 16 16) (xhci-r o +r-imod+)))
           (when (= c step) (interrupter-update o)))
-        (setf (xhci-uframe-left o) (- (xhci-uframe-left o) step))
-        (when (= (xhci-uframe-left o) 0)
-          (setf (xhci-uframe-left o) +xhci-uframe-ticks+)
+        (setf (xhci-frame-left o) (- (xhci-frame-left o) step))
+        (when (= (xhci-frame-left o) 0)
+          (setf (xhci-frame-left o) +xhci-uframe-ticks+)
           (uframe-boundary o)))))
   nil)
 
@@ -556,5 +530,5 @@
   (let ((c (ldb (byte 16 16) (xhci-r o +r-imod+))))
     (declare (type u32 c))
     (cond ((not (xhci-running-p o)) +xhci-never+)
-          ((and (= (xhci-pending o) 1) (/= c 0)) (min c (xhci-uframe-left o)))
-          (t (xhci-uframe-left o)))))
+          ((and (= (xhci-pending o) 1) (/= c 0)) (min c (xhci-frame-left o)))
+          (t (xhci-frame-left o)))))

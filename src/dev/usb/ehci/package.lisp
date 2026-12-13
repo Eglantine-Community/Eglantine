@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :dev.usb.ehci
-  (:use :cl :core :lib :dev)
+  (:use :cl :core :lib :dev :dev.usb.core)
   (:export
     #:ehci #:make-ehci #:+ehci-never+ #:+ehci-uframe-ticks+
     #:ehci-set-ports #:ehci-set-memory #:ehci-reset #:ehci-read #:ehci-write

@@ -116,9 +116,9 @@
 
 (in-package :dev.usb.ehci)
 
-(defconstant +ehci-never+ #xFFFFFFFF)
-(defconstant +ehci-uframe-ticks+ 500)
-(defconstant +ehci-uframe-visits+ 16384)
+(defconstant +ehci-never+ +usb-hc-never+)
+(defconstant +ehci-uframe-ticks+ +usb-uframe-ticks+)
+(defconstant +ehci-uframe-visits+ +usb-hc-visits+)
 
 ;; the registers' byte offsets ([EHCI] 2.2, 2.3: the operational ones at CAPLENGTH 20h)
 (defconstant +r-caps+ #x00)
@@ -162,16 +162,10 @@
 (defconstant +t-halted+ #x40)
 (defconstant +t-xacterr+ #x8)
 
-(defstruct (ehci (:include dev) (:conc-name ehci-))
+(defstruct (ehci (:include usb-hc) (:conc-name ehci-))
   (ports 1 :type u32)                     ; N_PORTS
-  (uframe-left 0 :type u32)               ; ticks to the next microframe boundary; 0 halted
   (itc-left 1 :type u32)                  ; microframes to the next interrupt threshold
-  (pend 0 :type u32)                      ; USBINT and USBERRINT held for the threshold
-  (visits 0 :type u32)                    ; descriptors the microframe's service may still visit
-  (fault 0 :type u32)                     ; 1: an access outside the memory, halted until a reset
-  (mem 0 :type u32)                       ; the flat address of bus address 0
-  (mask 0 :type u32)                      ; a bus address's bits that select a byte of it
-  (limit 0 :type u64))                    ; the bus addresses below this are memory
+  (pend 0 :type u32))                     ; USBINT and USBERRINT held for the threshold
 
 (defmacro ehci-r (o off) `(dev-reg ,o ,off))
 
@@ -191,22 +185,10 @@
 (defun ehci-set-memory (o flat mask limit)
   "the controller's memory: bus address A below LIMIT is the flat address FLAT + (A & MASK)"
   (declare (type ehci o) (type u32 flat mask) (type u64 limit))
-  (setf (ehci-mem o) flat (ehci-mask o) mask (ehci-limit o) limit)
-  nil)
+  (usb-hc-set-memory o flat mask limit))
 
-(defun rd32 (o a)
-  "the word at bus address A, or 0 with the system error noted when A is no memory"
-  (declare (type ehci o) (type u32 a))
-  (if (<= (+ a 4) (ehci-limit o))
-      (mem-read 32 (wrap 32 (+ (ehci-mem o) (logand a (ehci-mask o)))) :le)
-      (progn (setf (ehci-fault o) 1) 0)))
-
-(defun wr32 (o a v)
-  (declare (type ehci o) (type u32 a v))
-  (if (<= (+ a 4) (ehci-limit o))
-      (mem-write 32 (wrap 32 (+ (ehci-mem o) (logand a (ehci-mask o)))) v :le)
-      (setf (ehci-fault o) 1))
-  nil)
+(defmacro rd32 (o a) `(usb-hc-rd32 ,o ,a))
+(defmacro wr32 (o a v) `(usb-hc-wr32 ,o ,a ,v))
 
 ;;; ---- the interrupt and the status --------------------------------------------------------------
 
@@ -224,7 +206,7 @@
 (defun ehci-line (o)
   "the interrupt line: 1 while it is up"
   (declare (type ehci o))
-  (dev-irq o))
+  (usb-hc-line o))
 
 (defun status-update (o)
   "HCHalted, PSS and ASS from RS, PSE and ASE ([EHCI] 2.3.2); Reclamation clear halted"
@@ -250,7 +232,7 @@
   (dev-reset o)
   (setf (ehci-r o +r-caps+) #x01000020 (ehci-r o +r-hcs+) (ehci-ports o) (ehci-r o +r-hcc+) #x82
         (ehci-r o +r-cmd+) #x80000 (ehci-r o +r-sts+) +s-halted+
-        (ehci-uframe-left o) 0 (ehci-itc-left o) 1 (ehci-pend o) 0 (ehci-fault o) 0 (ehci-visits o) 0)
+        (ehci-frame-left o) 0 (ehci-itc-left o) 1 (ehci-pend o) 0 (ehci-fault o) 0 (ehci-visits o) 0)
   (dotimes (i (ehci-ports o)) (setf (ehci-r o (+ +r-port+ (* 4 i))) (logior +p-pp+ +p-po+)))
   nil)
 
@@ -259,9 +241,7 @@
 (defun port-index (o off)
   "the port whose PORTSC is at byte offset OFF, or 15 when OFF is none's"
   (declare (type ehci o) (type u32 off))
-  (if (and (>= off +r-port+) (< off (+ +r-port+ (* 4 (ehci-ports o)))))
-      (ash (- off +r-port+) -2)
-      15))
+  (usb-port-index off +r-port+ (ehci-ports o) 4 15))
 
 (defun command-write (o v)
   "USBCMD written ([EHCI] 2.3.1): HCRESET resets; RS set starts the microframes"
@@ -272,7 +252,7 @@
         (declare (type u32 was))
         (setf (ehci-r o +r-cmd+) (logand v +c-writable+))
         (when (and (logbitp 0 v) (not (logbitp 0 was)))
-          (setf (ehci-uframe-left o) +ehci-uframe-ticks+ (ehci-itc-left o) (itc o)))
+          (setf (ehci-frame-left o) +ehci-uframe-ticks+ (ehci-itc-left o) (itc o)))
         (status-update o)))
   (irq-update o))
 
@@ -328,10 +308,7 @@
 (defun visit-p (o)
   "the microframe's service may visit another descriptor; refused once when it may not"
   (declare (type ehci o))
-  (cond ((= (ehci-fault o) 1) nil)
-        ((> (ehci-visits o) 0) (setf (ehci-visits o) (- (ehci-visits o) 1)) t)
-        (t (dev-refuse o 2 "ehci: a microframe's schedules still ask for service after 16384 descriptors were visited: the microframe's service stops there (the time of a transaction on the bus, which ends a microframe's service, is not described)")
-           nil)))
+  (usb-hc-visit-p o 2 "ehci: a microframe's schedules still ask for service after 16384 descriptors were visited: the microframe's service stops there (the time of a transaction on the bus, which ends a microframe's service, is not described)"))
 
 (defun advance-queue (o qh)
   "the QH's overlay takes its next qTD when that one is Active ([EHCI] 4.10.2) -> 1 when it did"
@@ -458,18 +435,9 @@
 (defun ehci-advance (o ticks)
   "TICKS ticks of 250 ns pass: the microframe boundaries they cross"
   (declare (type ehci o) (type u32 ticks))
-  (let ((n ticks))
-    (declare (type u32 n))
-    (loop while (and (ehci-running-p o) (/= n 0)) do
-      (if (< n (ehci-uframe-left o))
-          (progn (setf (ehci-uframe-left o) (- (ehci-uframe-left o) n))
-                 (setq n 0))
-          (progn (setq n (- n (ehci-uframe-left o)))
-                 (setf (ehci-uframe-left o) +ehci-uframe-ticks+)
-                 (uframe-boundary o)))))
-  nil)
+  (usb-hc-advance-loop o ticks (ehci-running-p o) +ehci-uframe-ticks+ (uframe-boundary o)))
 
 (defun ehci-to-event (o)
   "the ticks to the next microframe boundary, or +EHCI-NEVER+ when no microframe runs"
   (declare (type ehci o))
-  (if (ehci-running-p o) (ehci-uframe-left o) +ehci-never+))
+  (usb-hc-to-event o (ehci-running-p o)))

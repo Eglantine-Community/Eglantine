@@ -732,6 +732,7 @@ foreach(area
         run
         ${xspe_ps3_late_tests}
         dev/audio/ay8910
+        dev/audio/fm
         dev/audio/gus
         dev/audio/msm6295
         dev/audio/namcowsg
@@ -764,6 +765,7 @@ foreach(area
         dev/storage/pflash
         dev/timer/hpet
         dev/timer/rcnt
+        dev/usb/core
         dev/usb/ehci
         dev/usb/ohci
         dev/usb/xhci

@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defpackage :dev.audio.ym2151
-  (:use :cl :core)
+  (:use :cl :core :dev.audio.fm)
   (:export
     #:*opm-regs* #:*opm-addr* #:*opm-status* #:*opm-writes*
     #:*opm-ct* #:*opm-out-l* #:*opm-out-r*

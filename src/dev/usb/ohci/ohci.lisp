@@ -127,8 +127,8 @@
 
 (in-package :dev.usb.ohci)
 
-(defconstant +ohci-never+ #xFFFFFFFF)
-(defconstant +ohci-frame-visits+ 16384)
+(defconstant +ohci-never+ +usb-hc-never+)
+(defconstant +ohci-frame-visits+ +usb-hc-visits+)
 
 ;; the registers' byte offsets ([OHCI] table 7-1)
 (defconstant +r-revision+ #x00)
@@ -176,17 +176,11 @@
 (defconstant +cc-not-responding+ 5)
 (defconstant +cc-data-overrun+ 8)
 
-(defstruct (ohci (:include dev) (:conc-name ohci-))
+(defstruct (ohci (:include usb-hc) (:conc-name ohci-))
   (ports 1 :type u32)                     ; NDP, the root hub's downstream ports
-  (frame-left 0 :type u32)                ; bit times to the next frame boundary; 0 since a reset
   (done-count 7 :type u32)                ; the done queue's interrupt counter
   (ratio 1 :type u32)                     ; control EDs still to get a transaction before a bulk ED
-  (fno 0 :type u32)                       ; 1: FrameNumber's bit 15 changed since HccaFrameNumber was written
-  (visits 0 :type u32)                    ; EDs the frame's service may still visit
-  (fault 0 :type u32)                     ; 1: an access outside the memory, no frame until a reset
-  (mem 0 :type u32)                       ; the flat address of bus address 0
-  (mask 0 :type u32)                      ; a bus address's bits that select a byte of it
-  (limit 0 :type u64))                    ; the bus addresses below this are memory
+  (fno 0 :type u32))                      ; 1: FrameNumber's bit 15 changed since HccaFrameNumber was written
 
 (defmacro ohci-r (o off) `(dev-reg ,o ,off))
 
@@ -208,22 +202,10 @@
 (defun ohci-set-memory (o flat mask limit)
   "the controller's memory: bus address A below LIMIT is the flat address FLAT + (A & MASK)"
   (declare (type ohci o) (type u32 flat mask) (type u64 limit))
-  (setf (ohci-mem o) flat (ohci-mask o) mask (ohci-limit o) limit)
-  nil)
+  (usb-hc-set-memory o flat mask limit))
 
-(defun rd32 (o a)
-  "the word at bus address A, or 0 with the system error noted when A is no memory"
-  (declare (type ohci o) (type u32 a))
-  (if (<= (+ a 4) (ohci-limit o))
-      (mem-read 32 (wrap 32 (+ (ohci-mem o) (logand a (ohci-mask o)))) :le)
-      (progn (setf (ohci-fault o) 1) 0)))
-
-(defun wr32 (o a v)
-  (declare (type ohci o) (type u32 a v))
-  (if (<= (+ a 4) (ohci-limit o))
-      (mem-write 32 (wrap 32 (+ (ohci-mem o) (logand a (ohci-mask o)))) v :le)
-      (setf (ohci-fault o) 1))
-  nil)
+(defmacro rd32 (o a) `(usb-hc-rd32 ,o ,a))
+(defmacro wr32 (o a v) `(usb-hc-wr32 ,o ,a ,v))
 
 ;;; ---- the interrupt ----------------------------------------------------------------------------
 
@@ -245,7 +227,7 @@
 (defun ohci-line (o)
   "the interrupt line: 1 while it is up"
   (declare (type ohci o))
-  (dev-irq o))
+  (usb-hc-line o))
 
 ;;; ---- the resets -----------------------------------------------------------------------------
 
@@ -281,9 +263,7 @@
 (defun port-index (o off)
   "the port whose HcRhPortStatus is at byte offset OFF, or 15 when OFF is none's"
   (declare (type ohci o) (type u32 off))
-  (if (and (>= off +r-port+) (< off (+ +r-port+ (* 4 (ohci-ports o)))))
-      (ash (- off +r-port+) -2)
-      15))
+  (usb-port-index off +r-port+ (ohci-ports o) 4 15))
 
 (defun port-global-p (o i)
   "port I's power follows the global commands: PowerSwitchingMode 0, or its PortPowerControlMask bit clear"
@@ -482,10 +462,7 @@
 (defun visit-p (o)
   "the frame's service may visit another ED; refused once when it may not"
   (declare (type ohci o))
-  (cond ((= (ohci-fault o) 1) nil)
-        ((> (ohci-visits o) 0) (setf (ohci-visits o) (- (ohci-visits o) 1)) t)
-        (t (dev-refuse o 2 "ohci: a frame's lists still ask for service after 16384 endpoint descriptors were visited: the frame's service stops there (the time of a transaction on the bus, which ends a frame's service, is not described)")
-           nil)))
+  (usb-hc-visit-p o 2 "ohci: a frame's lists still ask for service after 16384 endpoint descriptors were visited: the frame's service stops there (the time of a transaction on the bus, which ends a frame's service, is not described)"))
 
 (defun nonperiodic-step (o bulk)
   "one ED of the control list (BULK 0) or the bulk list (1) served from its CurrentED ([OHCI] 6.4.2.2) -> 0 the
@@ -567,18 +544,11 @@
 (defun ohci-advance (o bits)
   "BITS bit times (12 MHz) pass: the frame boundaries they cross"
   (declare (type ohci o) (type u32 bits))
-  (let ((n bits))
-    (declare (type u32 n))
-    (loop while (and (ohci-running-p o) (/= n 0)) do
-      (if (< n (ohci-frame-left o))
-          (progn (setf (ohci-frame-left o) (- (ohci-frame-left o) n))
-                 (setq n 0))
-          (progn (setq n (- n (ohci-frame-left o)))
-                 (setf (ohci-frame-left o) (+ (logand (ohci-r o +r-fmi+) #x3FFF) 1))
-                 (frame-boundary o)))))
-  nil)
+  (usb-hc-advance-loop o bits (ohci-running-p o)
+                       (+ (logand (ohci-r o +r-fmi+) #x3FFF) 1)
+                       (frame-boundary o)))
 
 (defun ohci-to-event (o)
   "the bit times to the next frame boundary, or +OHCI-NEVER+ when no frame runs"
   (declare (type ohci o))
-  (if (ohci-running-p o) (ohci-frame-left o) +ohci-never+))
+  (usb-hc-to-event o (ohci-running-p o)))
