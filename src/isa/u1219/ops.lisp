@@ -77,13 +77,13 @@
 (u12m sin #o01 :k 2) (u12m sout #o02 :k 2) (u12m sexf #o03 :k 2)
 (u12m in #o11 :k 6) (u12m out #o12 :k 6) (u12m exf #o13 :k 6) (u12m rtc #o14 :none 2)
 (u12m instp #o15 :k 2) (u12m outstp #o16 :k 2) (u12m exfstp #o17 :k 2)
-(u12m srsm #o20 :none 2) (u12m skpiin #o21 :k 2) (u12m skpoin #o22 :k 2) (u12m skpfin #o23 :k 2)
+(u12m srsm #o20 :k 2) (u12m skpiin #o21 :k 2) (u12m skpoin #o22 :k 2) (u12m skpfin #o23 :k 2)
 (u12m wtfi #o24 :pair 2) (u12m outov #o26 :k 2) (u12m exfov #o27 :k 2)
 (u12m ril #o30 :pair 2) (u12m exl #o32 :pair 2) (u12m sil #o34 :pair 2) (u12m sxl #o36 :pair 2)
 (u12m rshau #o41 :k :shift) (u12m rshal #o42 :k :shift) (u12m rsha #o43 :k :shift) (u12m sf #o44 :k :sf)
 (u12m lshau #o45 :k :shift) (u12m lshal #o46 :k :shift) (u12m lsha #o47 :k :shift)
 (u12m skp #o50 :k 2) (u12m skpnbo #o51 :none 2) (u12m skpov #o52 :none 2) (u12m skpnov #o53 :none 2)
-(u12m skpodd #o54 :none 2) (u12m skpevn #o55 :none 2) (u12m stop #o56 :k 2) (u12m skpnr #o57 :none 2)
+(u12m skpodd #o54 :none 2) (u12m skpevn #o55 :none 2) (u12m stop #o56 :k 2) (u12m skpnr #o57 :k 2)
 (u12m rnd #o60 :none 2) (u12m cpal #o61 :none 2) (u12m cpau #o62 :none 2) (u12m cpa #o63 :none 2)
 (u12m enticr #o72 :k 2) (u12m entsr #o73 :k 2)
 
@@ -151,8 +151,9 @@
 ;;; operand modification"), its low 16 bits *(unverified: the manual's one
 ;;; example, 03560 + 010000 = 13560, has B positive)*.
 
-(defmacro mword (a) `(wrap 18 (mem 32 (* 4 (wrap 16 ,a)))))
-(defmacro set-mword (a v) `(set-mem 32 (* 4 (wrap 16 ,a)) (wrap 18 ,v)))
+;; word A of this computer: its memory starts at word MBASE of core's memory (state.lisp)
+(defmacro mword (a) `(wrap 18 (mem 32 (* 4 (+ (u1219-mbase cpu) (wrap 16 ,a))))))
+(defmacro set-mword (a v) `(set-mem 32 (* 4 (+ (u1219-mbase cpu) (wrap 16 ,a))) (wrap 18 ,v)))
 
 (defmacro y-p (y) `(logior (logand (insn-pc) #o170000) ,y))
 (defmacro y-sr (y)
@@ -190,6 +191,10 @@
 
 ;;; ---- control -------------------------------------------------------------------------------
 
-(defmacro skip () `(branch-to (+ (insn-pc) 2)))
+;; P + 1 as the step left it: the address after the instruction, or, for an instruction that an interrupt runs
+;; from its entrance register, the P of the program ([PX3943] 1.1f: "the interrupt condition does not initiate
+;; the (P) + 1 sequence"); a skip goes one past it
+(defmacro next-p () `(link-address))
+(defmacro skip () `(branch-to (+ (next-p) 1)))
 (defmacro jump (a) `(branch-to ,a))
 (defmacro refuse (why) `(raise :refused :address insn :unit ,why))

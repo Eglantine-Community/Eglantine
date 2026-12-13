@@ -68,14 +68,16 @@
 
 ;;; ---- Table 1.2-6: unconditional jumps -----------------------------------------------------
 ;;;
-;;; The forms that an interrupt's entrance register runs (RJP, IRJP: store P,
-;;; not P + 1) are not described: no interrupt is (README.md, "Refused").
+;;; Run from an interrupt entrance register, IRJP, IRJPB and RJP store P,
+;;; not P + 1 ("the interrupt condition does not initiate the (P) + 1
+;;; sequence", 1.1f and the entries); their y is u, as the entrance
+;;; registers are in bank 0. NEXT-P (ops.lisp) is the one or the other.
 
 ;; P + 1 to the address in the low 16 bits of (y), then to that address + 1 ([PX3943]'s example: at 22000,
 ;; 30 6500 with (26500) = 017420 stores 022001 at 17420 and goes to 17421)
 (defmacro irjp-to (a)
   `(let ((to (wrap 16 (mword ,a))))
-     (set-mword to (wrap 16 (+ (insn-pc) 1)))
+     (set-mword to (wrap 16 (next-p)))
      (jump (+ to 1))))
 (defu12 irjp (irjp-to (yp)))
 (defu12 irjpb (irjp-to (ypb)))
@@ -87,7 +89,7 @@
 ;; P + 1 to y, "the upper two bits set to zero", then to y + 1
 (defu12 rjp
   (let ((a (yp)))
-    (set-mword a (wrap 16 (+ (insn-pc) 1)))
+    (set-mword a (wrap 16 (next-p)))
     (jump (+ a 1))))
 
 ;;; ---- Table 1.2-7 and 1.2-8: conditional jumps ----------------------------------------------
@@ -255,56 +257,85 @@
 
 ;;; ---- Table 1.2-14: interrupts, I/O --------------------------------------------------------
 ;;;
-;;; The lockouts are kept; no interrupt is described, so they change no
-;;; step. WTFI and RTC wait for or enable an interrupt: refused. SRSM and
-;;; SKPNR belong to the intercomputer channel, OUTOV and EXFOV to a device
-;;; that holds a word: refused.
+;;; The lockouts: SIL and RIL the interrupt lockout (all interrupts), SXL
+;;; and EXL the external interrupt lockout (the channels' external
+;;; interrupts only); the NOTEs: one pair does not change the other. WTFI
+;;; stops the computer until an interrupt (exec.lisp). RTC enables the
+;;; clock's monitor (io.lisp).
 
 (defu12 ril (set-des il 0))
 (defu12 exl (set-des xl 0))
 (defu12 sil (set-des il 1))
 (defu12 sxl (set-des xl 1))
-(defu12 wtfi (refuse +refused-interrupt+))
-(defu12 rtc (refuse +refused-interrupt+))
-(defu12 srsm (refuse +refused-intercomputer+))
-(defu12 skpnr (refuse +refused-intercomputer+))
-(defu12 outov (refuse +refused-override+))
-(defu12 exfov (refuse +refused-override+))
+(defu12 wtfi (setf (u1219-wait cpu) 1))
+(defu12 rtc (setf (u1219-rtcen cpu) 1))
 
-;; channel 0 only: the teletype (io.lisp)
-(defmacro chan0 () `(unless (= k 0) (refuse +refused-channel+)))
+;; a channel of the model: k below its :channels
+(defmacro chan () `(when (>= k ,(u1219-model-prop (first (u1219-models)) :channels)) (refuse +refused-channel+)))
+(defmacro chan-bit () `(ash 1 k))
 
-;; IN, OUT, EXF: (P + 1) and (P + 2) to the control words, the channel active; the next instruction at P + 3
+;; IN, OUT, EXF: (P + 1) and (P + 2) to the control words, the buffer active; output and the external functions
+;; cancel each other (1.5e.3); the next instruction at P + 3
 (defmacro buffer-of (kind)
-  `(let* ((tac (mword (+ (insn-pc) 1))) (cur (mword (+ (insn-pc) 2)))
-          (cw (u1219-tty-cw ,kind)) (r (u1219-tty-check cpu tac cur ,kind)))
-     (chan0)
-     (unless (= r 0) (refuse r))
+  `(let* ((tac (mword (+ (insn-pc) 1))) (cur (mword (+ (insn-pc) 2))) (cw (u1219-bcw k ,kind)))
+     (chan)
      (set-mword cw tac)
      (set-mword (+ cw 1) cur)
-     (u1219-tty-start cpu ,kind)
+     (start-buffer ,kind)
      (branch-to (+ (insn-pc) 3))))
+(defmacro start-buffer (kind)
+  `(progn
+     ,@(case kind
+         (0 '((u1219-set-active cpu k 1 0) (u1219-set-active cpu k 0 1)))
+         (1 '((u1219-set-active cpu k 0 0) (u1219-set-active cpu k 1 1)))
+         (t '((u1219-set-active cpu k 2 1))))))
 (defu12 in (buffer-of 2))
 (defu12 out (buffer-of 0))
 (defu12 exf (buffer-of 1))
 
-;; SIN, SOUT, SEXF: the channel active with the control words that are there
-(defmacro set-active (kind)
-  `(let* ((cw (u1219-tty-cw ,kind))
-          (r (u1219-tty-check cpu (mword cw) (mword (+ cw 1)) ,kind)))
-     (chan0)
-     (unless (= r 0) (refuse r))
-     (u1219-tty-start cpu ,kind)))
-(defu12 sin (set-active 2))
-(defu12 sout (set-active 0))
-(defu12 sexf (set-active 1))
+;; SIN, SOUT, SEXF: the buffer active with the control words that are there
+(defu12 sin (chan) (start-buffer 2))
+(defu12 sout (chan) (start-buffer 0))
+(defu12 sexf (chan) (start-buffer 1))
 
-;; INSTP ends the input buffer; output and the external functions end as they start (io.lisp)
-(defu12 instp (chan0) (setf (u1219-ttyin cpu) 0))
-(defu12 outstp (chan0))
-(defu12 exfstp (chan0))
+;; INSTP, OUTSTP, EXFSTP: the buffer no longer active, no monitor interrupt
+(defu12 instp (chan) (u1219-set-active cpu k 2 0))
+(defu12 outstp (chan) (u1219-set-active cpu k 0 0))
+(defu12 exfstp (chan) (u1219-set-active cpu k 1 0))
 
 ;; skip when the channel's input, output or external function is not active
-(defu12 skpiin (chan0) (when (= (u1219-ttyin cpu) 0) (skip)))
-(defu12 skpoin (chan0) (skip))
-(defu12 skpfin (chan0) (skip))
+(defu12 skpiin (chan) (when (= (logand (u1219-inam cpu) (chan-bit)) 0) (skip)))
+(defu12 skpoin (chan) (when (= (logand (u1219-outam cpu) (chan-bit)) 0) (skip)))
+(defu12 skpfin (chan) (when (= (logand (u1219-efam cpu) (chan-bit)) 0) (skip)))
+
+;; SRSM: the resume designator of channel k's group set; a word that the group's output register held for a
+;; device may be lost ([PX5010] 50 20): an intercomputer word that waits is dropped *(unverified)*
+(defu12 srsm
+  (chan)
+  (let ((g (u1219-group k)))
+    (setf (u1219-resume cpu) (logior (u1219-resume cpu) (ash 1 g)) (u1219-ictd cpu) 0)
+    (loop for c of-type (unsigned-byte 32) from 0 below 16
+          do (when (= (u1219-group c) g)
+               (setf (u1219-ofull cpu) (logand (u1219-ofull cpu) (lognot (ash 1 c))))))))
+;; SKPNR: skip when the resume designator of channel k's group is not set
+(defu12 skpnr (chan) (unless (u1219-resume-p cpu k) (skip)))
+
+;; OUTOV, EXFOV: "Wait for the output device to accept the word in the C register(s)": while channel k holds an
+;; intercomputer word, the instruction runs again (P kept): on an intercomputer channel, while its group waits
+;; for a resume. Then one word of the buffer, active or not, to the
+;; channel's lines. The two control words "must not be equal": when they are, this model moves the word and
+;; ends the buffer, as the I/O sequence does *(model-choice)*
+(defmacro force (kind)
+  `(progn
+     (chan)
+     (if (and (u1219-chan-ic cpu k) (not (u1219-resume-p cpu k)))
+         (branch-to (insn-pc))
+         (let* ((was (logand (u1219-active cpu ,kind) (chan-bit)))
+                (w (logior (wrap 18 (u1219-io-word cpu k ,kind 0)) ,(if (= kind 1) #x40000 0))))
+           ;; a forced word does not start a buffer that was not active
+           (when (= was 0) (u1219-set-active cpu k ,kind 0))
+           (if (u1219-chan-ic cpu k)
+               (u1219-ic-hold cpu k w)
+               (u1219-dev-forced cpu k w))))))
+(defu12 outov (force 0))
+(defu12 exfov (force 1))

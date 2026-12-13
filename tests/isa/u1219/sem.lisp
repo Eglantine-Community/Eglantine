@@ -7,12 +7,150 @@
 
 (in-package :isa.u1219)
 
-(defmacro with-run ((cpu program &key (at #o1000) (steps 1)) setup &body checks)
-  `(let ((,cpu (fresh)))
-     (declare (ignorable ,cpu))
-     ,@setup
-     (run-at ,cpu ',program :at ,at :steps ,steps)
-     ,@checks))
+
+(defun io-tests ()
+  ;; the teletype: EXF 0 (function 11, output), OUT 0 of "HI" CR LF, then the control words ([PX3943]
+  ;; Table 1.2-14: (P + 1) to 40, (P + 2) to 41; the current address past the end, the buffer no longer active)
+  (with-run (cpu ((exf 0) (:word f) (:word f) (out 0) (:word last) (:word hi) (jp 0)
+                  f (:word 11) hi (:text "HI") (:word 13) last (:word 10)) :steps 2)
+      ()
+    (terpri)
+    (want "50:13, 50:12: output, P + 3 twice" (list (u1219-pc cpu) (u1219-ttym cpu) (w #o40) (w #o41) (u1219-outam cpu))
+          '(#o1006 0 #o1013 #o1014 0)))
+  ;; input: EXF 25, IN 0 for three words; two keys typed: input still active; the third ends it
+  (with-run (cpu ((exf 0) (:word f) (:word f) (in 0) (:word #o1102) (:word #o1100) wait (skpiin 0) (jp wait) (jp 0)
+                  f (:word 25)) :steps 4)
+      ((u1219-tty-type cpu (char-code #\a)) (u1219-tty-type cpu (char-code #\Z)))
+    (terpri)
+    (want "50:11: two keys, a made upper case" (list (w #o1100) (w #o1101) (u1219-inam cpu) (u1219-pc cpu)) '(#o101 #o132 1 #o1006))
+    (u1219-tty-type cpu (char-code #\3))
+    (u1219-step cpu) (u1219-step cpu) (u1219-step cpu)
+    (terpri)
+    (want "50:21: the third key, then the skip" (list (w #o1102) (u1219-inam cpu) (u1219-pc cpu) (w #o61)) '(#o63 0 #o1010 #o1103)))
+  ;; the paper tape reader ([U1219-SE] io.rs: function 105, a frame for each input word)
+  (with-run (cpu ((exf 0) (:word f) (:word f) (in 0) (:word #o1102) (:word #o1100) l (jp l) f (:word 105)) :steps 2)
+      ((u1219-tape-feed cpu 1) (u1219-tape-feed cpu #o77) (u1219-tape-feed cpu #o142))
+    (u1219-step cpu) (u1219-step cpu)
+    (want "50:13 105: the tape, 3 frames" (list (u1219-ttym cpu) (w #o1100) (w #o1101) (w #o1102) (u1219-inam cpu)) '(2 1 #o77 #o42 0)))
+  ;; an unknown function word: refused when the teletype takes it, after the EXF
+  (with-run (cpu ((exf 0) (:word f) (:word f) f (:word 7))) ()
+    (want "function 7: refused (function)" (list (u1219-exc cpu) (u1219-refused cpu) (u1219-bad cpu) (u1219-pc cpu)) '(2 7 7 #o1003)))
+  (with-run (cpu ((out #o20) (:word 0) (:word 0))) () (want "50:12 OUT 20: refused (channel)" (list (u1219-exc cpu) (u1219-refused cpu) (u1219-pc cpu)) '(2 4 #o1000)))
+  ;; OUTOV 0 with output not active: one word, the buffer still not active ("whether the buffer is active or not")
+  (with-run (cpu ((outov 0))) ((set-w #o40 #o1101) (set-w #o41 #o1100) (set-w #o1100 (char-code #\Q)))
+    (terpri)
+    (want "50:26 OUTOV 0: Q, the address on" (list (w #o41) (u1219-outam cpu)) '(#o1101 0)))
+
+  ;; channel 3, a device that this test plays: OUT 3 of 3 words, decrementing (bit 17), with the monitor (bit 16)
+  (with-run (cpu ((out 3) (:word #o1100) (:word #o601102) (jp 0)) :steps 1)
+      ((set-w #o1100 #o111) (set-w #o1101 #o222) (set-w #o1102 #o333))
+    (let* ((r1 (u1219-out-request cpu 3)) (a1 (w #o47)) (r2 (u1219-out-request cpu 3)) (r3 (u1219-out-request cpu 3))
+           (r4 (u1219-out-request cpu 3)))
+      (want "OUT 3: the words, the last marked" (list r1 a1 r2 r3 r4) (list #o333 #o601101 #o222 (logior #x80000 #o111) +io-none+))
+      (want "OUT 3: control words, monitor" (list (w #o46) (w #o47) (u1219-outam cpu) (u1219-omp cpu)) '(#o1100 #o601077 0 #o10))))
+  ;; channel 5 input with the continuous data mode: two words, then the CDM words (032, 033) reload the buffer
+  (with-run (cpu ((in 5) (:word #o401101) (:word #o1100) (jp 0)) :steps 1)
+      ((set-w #o32 #o1110) (set-w #o33 #o1110))
+    (let ((acks (list (u1219-input cpu 5 #o11) (u1219-input cpu 5 #o22) (u1219-input cpu 5 #o33) (u1219-input cpu 5 #o44))))
+      (want "IN 5 CDM: 4 words, 3 acknowledged" acks '(1 1 1 0))
+      (want "IN 5 CDM: the words, the reload" (list (w #o1100) (w #o1101) (w #o1110) (w #o72) (w #o73) (u1219-inam cpu))
+            '(#o11 #o22 #o33 #o1110 #o1111 0))))
+  ;; channel 11 (the second eight): EXF 11's words at 0246 and 0247
+  (with-run (cpu ((exf #o13) (:word #o1100) (:word #o1100)) :steps 1) ((set-w #o1100 5))
+    (want "EXF 13: control words at 0246" (list (w #o246) (w #o247) (u1219-efam cpu) (u1219-ef-request cpu #o13))
+          (list #o1100 #o1100 #o4000 (logior #x80000 5))))
+  ;; SKPOIN, SKPFIN, SKPIIN on channel 4; INSTP, OUTSTP stop the buffers
+  (with-run (cpu ((sout 4) (skpoin 4) (outstp 4) (skpoin 4) (jp 0) (sin 4) (skpiin 4) (instp 4) (skpiin 4)) :steps 4) ()
+    (want "50:02, 50:22, 50:16: no skip, then skip" (list (u1219-pc cpu)) '(#o1005))
+    (setf (u1219-pc cpu) #o1005) (u1219-step cpu) (u1219-step cpu) (u1219-step cpu) (u1219-step cpu)
+    (want "50:01, 50:21, 50:15: no skip, then skip" (list (u1219-pc cpu) (u1219-inam cpu)) '(#o1012 0))))
+
+(defun int-tests ()
+  ;; the fault ([PX3943] 1.6b.2a.1, Table 1.2-15): 00 takes 2 us, P goes on; then the entrance register 0 runs
+  ;; an RJP, which stores P (1001), not P + 1 (Table 1.2-6, 76); the lockout set
+  (with-run (cpu ((:word 0)) :steps 2) ((set-w 0 #o761150))
+    (want "00: fault, RJP at 0 stores P" (list (w #o1150) (u1219-pc cpu) (des-bit cpu +des-il+) (u1219-us cpu)) '(#o1001 #o1151 1 6)))
+  ;; 50:77 with AUTO RECOVERY: the entrance at 0500
+  (with-run (cpu ((:word #o507700)) :steps 2) ((u1219-set-console cpu 1 0 0 0 10) (set-w #o500 #o341150))
+    (want "50:77, AUTO RECOVERY: to 0500" (list (u1219-pc cpu)) '(#o1150)))
+  ;; the fault waits while the interrupt lockout is set; RIL lets it in
+  (with-run (cpu ((sil) (:word #o506400) (entalk 5) (ril) (entalk 6)) :steps 5) ((set-w 0 #o761150))
+    (want "50:64 under SIL, taken after RIL" (list (w #o1150) (u1219-pc cpu) (u1219-al cpu)) '(#o1004 #o1151 5)))
+  ;; an entrance register that holds RIL: the interrupt ignored, the program goes on at P (1001); 2 + 2 us
+  (with-run (cpu ((:word 1) (entalk 7)) :steps 3) ((set-w 0 #o503000))
+    (want "01: RIL at 0, the program goes on" (list (u1219-pc cpu) (u1219-al cpu) (des-bit cpu +des-il+) (u1219-us cpu)) '(#o1002 7 0 6)))
+  ;; IRJP at the entrance: P to the address in (y), y = u
+  (with-run (cpu ((:word 0)) :steps 2) ((set-w 0 #o301140) (set-w #o1140 #o1150))
+    (want "00: IRJP at 0 stores P" (list (w #o1150) (u1219-pc cpu)) '(#o1001 #o1151)))
+  ;; no interrupt while the comparison designator is set (CMAL, then the jumps)
+  (with-run (cpu ((cmal #o1100) (jpalz #o1050) (entalk 1)) :steps 1) ((setf (u1219-al cpu) 1) (set-w #o16 #o761150))
+    (u1219-sync cpu) (u1219-step cpu)
+    (want "sync waits through CMAL and 61" (list (u1219-pc cpu) (u1219-intp cpu)) '(#o1002 #o20))
+    (u1219-step cpu)
+    (want "then 70 runs, the designator cleared" (list (u1219-pc cpu)) '(#o1003))
+    (u1219-step cpu)
+    (want "then the synchronizing interrupt" (list (u1219-pc cpu) (w #o1150)) '(#o1151 #o1003)))
+  ;; the synchronizing interrupt to 016; with EXT SYNC DISC, none
+  (with-run (cpu ((entalk 1) (entalk 2)) :steps 1) ((set-w #o16 #o761150))
+    (u1219-sync cpu) (u1219-step cpu)
+    (want "sync: entrance 016" (list (u1219-pc cpu) (w #o1150)) '(#o1151 #o1001)))
+  (with-run (cpu ((entalk 1) (entalk 2)) :steps 1) ((u1219-set-console cpu 0 0 1 0 10) (set-w #o16 #o761150))
+    (u1219-sync cpu) (u1219-step cpu)
+    (want "sync with EXT SYNC DISC: none" (list (u1219-pc cpu)) '(#o1002)))
+  ;; WTFI: 2 us a step until the interrupt; then its entrance register
+  (with-run (cpu ((wtfi) (entalk 1)) :steps 4) ((set-w #o16 #o761150))
+    (want "50:24 WTFI waits" (list (u1219-pc cpu) (u1219-wait cpu) (u1219-us cpu)) '(#o1001 1 8))
+    (u1219-sync cpu) (u1219-step cpu)
+    (want "WTFI: the sync's RJP stores 1001" (list (u1219-pc cpu) (w #o1150) (u1219-wait cpu)) '(#o1151 #o1001 0)))
+
+  ;; the real-time clock: 1024 counts a second; the count at 015 after 978 us (the first at 976.5625)
+  (with-run (cpu (l (jp l)) :steps 489) ((set-w #o15 #o100))
+    (want "RTC: 015 + 1 after 978 us" (list (u1219-us cpu) (w #o15)) '(978 #o101)))
+  ;; the RTC monitor (1.6b.2a.3): RTC (50:14), then (015) = (014): entrance 012, the monitor disabled
+  (with-run (cpu ((rtc) l (jp l)) :steps 1) ((set-w #o14 #o101) (set-w #o15 #o100) (set-w #o12 #o761150))
+    (want "RTC monitor: taken after 978 us" (list (run-until cpu #o1151 2000) (u1219-us cpu) (w #o1150) (u1219-rtcen cpu)) '(489 982 #o1001 0)))
+  ;; the RTC overflow (1.6b.2a.4: 777777 to 0): entrance 013; RTC DISC disables it
+  (with-run (cpu (l (jp l)) :steps 0) ((set-w #o15 #o777777) (set-w #o13 #o761150))
+    (want "RTC overflow: entrance 013" (list (run-until cpu #o1151 2000) (w #o15)) '(490 0)))
+  (with-run (cpu (l (jp l)) :steps 0) ((u1219-set-console cpu 0 1 0 0 10) (set-w #o15 #o777777) (set-w #o13 #o761150))
+    (want "RTC overflow with RTC DISC: none" (list (run-until cpu #o1151 2000) (u1219-intp cpu)) '(2000 0)))
+
+  ;; an external interrupt on channel 3 (1.6b.2b.1): the code at 0107, the entrance 0106
+  (with-run (cpu ((entalk 1) (entalk 2)) :steps 0) ((set-w #o106 #o761150))
+    (want "EI 3: acknowledged, then not" (list (u1219-ext-interrupt cpu 3 #o4321) (u1219-ext-interrupt cpu 3 1)) '(1 0))
+    (u1219-step cpu)
+    (want "EI 3: code at 0107, entrance 0106" (list (w #o107) (u1219-pc cpu) (w #o1150)) '(#o4321 #o1151 #o1000)))
+  ;; channel 9's at 0303 and 0302; SXL holds it, EXL lets it in
+  (with-run (cpu ((sxl) (entalk 1) (exl) (entalk 2)) :steps 2) ((set-w #o302 #o761150))
+    (u1219-ext-interrupt cpu 9 #o77)
+    (u1219-step cpu)
+    (want "EI 9 under SXL: waits, EXL runs" (list (u1219-pc cpu) (w #o303)) '(#o1003 #o77))
+    (u1219-step cpu)
+    (want "EI 9 after EXL: entrance 0302" (list (u1219-pc cpu) (w #o1150)) '(#o1151 #o1003)))
+  ;; the output monitor of channel 2 (the device of this test asks for the one word): entrance 0144
+  (with-run (cpu ((out 2) (:word #o1100) (:word #o201100) (entalk 1) (entalk 2)) :steps 1) ((set-w #o144 #o761150))
+    (u1219-out-request cpu 2)
+    (u1219-step cpu)
+    (want "output monitor 2: entrance 0144" (list (u1219-pc cpu) (w #o1150)) '(#o1151 #o1003)))
+  ;; the input monitor of channel 4: entrance 0170; higher than it, the output monitor of channel 1 (0142)
+  (with-run (cpu ((in 4) (:word #o1100) (:word #o201100) (out 1) (:word #o1100) (:word #o201100) (entalk 1)) :steps 2)
+      ((set-w #o170 #o761150) (set-w #o142 #o761160))
+    (u1219-input cpu 4 #o55) (u1219-out-request cpu 1)
+    (u1219-step cpu)
+    (want "output monitor 1 before input monitor 4" (list (u1219-pc cpu) (w #o1160) (u1219-imp cpu)) '(#o1161 #o1006 #o20))
+    (u1219-step cpu) (u1219-step cpu)
+    (want "input monitor 4 waits: the lockout" (list (u1219-imp cpu)) '(#o20)))
+
+  ;; the intercomputer time-out (1.6b.2a.2): channel 1 intercomputer, RTC bit 0 wired; OUT 1 holds its word; the
+  ;; second time bit 0 of the count goes 0 to 1 with no resume: entrance 011. SKPNR skips; SRSM sets the resume
+  (with-run (cpu ((out 1) (:word #o1100) (:word #o1100) (skpnr 1) (jp 0) l (jp l)) :steps 2)
+      ((u1219-set-console cpu 0 0 0 2 0) (set-w #o15 1) (set-w #o11 #o761150))
+    (want "IC 1: the word held, SKPNR skips" (list (u1219-ic-word cpu 1) (u1219-resume cpu) (u1219-pc cpu)) '(0 #o15 #o1005))
+    (want "IC time-out: entrance 011" (list (run-until cpu #o1151 4000) (w #o15) (w #o1150)) '(1951 5 #o1005)))
+  (with-run (cpu ((out 1) (:word #o1100) (:word #o1100) (srsm 3) (skpnr 1) (entalk 1)) :steps 3)
+      ((u1219-set-console cpu 0 0 0 2 0))
+    (want "50:20 SRSM 3 (group of 1): resume, SKPNR no skip" (list (u1219-resume cpu) (u1219-ofull cpu) (u1219-pc cpu)) '(#o17 0 #o1005)))
+  nil)
 
 (defun sem-tests ()
   ;; Table 1.2-3: ENTBK u = 7701 gives B = 777701; ENTALK 0001 and 7776
@@ -79,7 +217,7 @@
   (with-run (cpu ((addal #o1100))) ((setf (u1219-al cpu) #o777777) (set-w #o1100 #o777777)) (want "14 ADDAL -0 + -0: -0" (list (u1219-al cpu)) '(#o777777)))
   (with-run (cpu ((subal #o1100))) ((setf (u1219-al cpu) #o777777) (set-w #o1100 0)) (want "16 SUBAL -0 - +0: -0" (list (u1219-al cpu)) '(#o777777)))
   (with-run (cpu ((addal #o1100))) ((setf (u1219-al cpu) 5) (set-w #o1100 #o777772)) (want "14 ADDAL 5 + -5: +0" (list (u1219-al cpu)) '(0)))
-  (with-run (cpu ((addal #o1100) (skpov) (entalk 1) (skpov)) :steps 4) ((setf (u1219-al cpu) #o377777) (set-w #o1100 1))
+  (with-run (cpu ((addal #o1100) (skpov) (entalk 1) (skpov)) :steps 3) ((setf (u1219-al cpu) #o377777) (set-w #o1100 1))
     (want "14 overflow, 50:52 skips and clears" (list (u1219-al cpu) (u1219-pc cpu)) '(#o400000 #o1004)))
   (with-run (cpu ((subal #o1100))) ((setf (u1219-al cpu) #o400000) (set-w #o1100 1))
     (want "16 SUBAL -377777 - 1: overflow" (list (u1219-al cpu) (des-bit cpu +des-ov+)) '(#o377777 1)))
@@ -95,7 +233,7 @@
   ;; [PX5010] "Programming considerations" 10: ADDA +0 to +0 = +1, SUBA -0 from +0 = +1
   (with-run (cpu ((adda #o7506))) () (want "20 ADDA +0 + +0: +1" (list (a36 cpu)) '(1)))
   (with-run (cpu ((suba #o7506))) ((set-w #o7506 #o777777) (set-w #o7507 #o777777)) (want "22 SUBA +0 - -0: +1" (list (a36 cpu)) '(1)))
-  (with-run (cpu ((suba #o7506) (skpnbo) (entalk 1)) :steps 3) ((set-a36 cpu 7) (set-w #o7506 3))
+  (with-run (cpu ((suba #o7506) (skpnbo) (entalk 1)) :steps 2) ((set-a36 cpu 7) (set-w #o7506 3))
     (want "22 SUBA 7 - 3, 50:51 skips" (list (a36 cpu) (u1219-pc cpu)) '(4 #o1003)))
   ;; 24: 3 times -4 (by hand): -12, 36 bits
   (with-run (cpu ((mulal #o1100))) ((setf (u1219-al cpu) 3) (set-w #o1100 #o777773)) (want "24 MULAL 3 x -4" (list (a36 cpu)) '(#o777777777763)))
@@ -163,31 +301,9 @@
   (with-run (cpu ((entsr #o11) (slset #o100)) :steps 2) ((set-w #o10100 1) (set-w #o100 2))
     (want "u_SR: 51 takes u_P" (list (u1219-al cpu)) '(2)))
 
-  ;; the teletype: EXF 0 (function 11, output), OUT 0 of "HI" CR LF, then the control words ([PX3943]
-  ;; Table 1.2-14: (P + 1) to 40, (P + 2) to 41, the current address past the end)
-  (with-run (cpu ((exf 0) (:word f) (:word f) (out 0) (:word last) (:word hi) (jp 0)
-                  f (:word 11) hi (:text "HI") (:word 13) last (:word 10)) :steps 2)
-      ()
-    (terpri)
-    (want "50:13, 50:12: output, P + 3 twice" (list (u1219-pc cpu) (u1219-ttym cpu) (w #o40) (w #o41)) '(#o1006 0 #o1013 #o1014)))
-  ;; input: EXF 25, IN 0 for three words; two keys typed: input still active; the third ends it
-  (with-run (cpu ((exf 0) (:word f) (:word f) (in 0) (:word #o1102) (:word #o1100) wait (skpiin 0) (jp wait) (jp 0)
-                  f (:word 25)) :steps 4)
-      ((u1219-tty-type cpu (char-code #\a)) (u1219-tty-type cpu (char-code #\Z)))
-    (terpri)
-    (want "50:11: two keys, a made upper case" (list (w #o1100) (w #o1101) (u1219-ttyin cpu) (u1219-pc cpu)) '(#o101 #o132 1 #o1006))
-    (u1219-tty-type cpu (char-code #\3))
-    (u1219-step cpu) (u1219-step cpu) (u1219-step cpu)
-    (terpri)
-    (want "50:21: the third key, then the skip" (list (w #o1102) (u1219-ttyin cpu) (u1219-pc cpu) (w #o61)) '(#o63 0 #o1010 #o1103)))
-
-  ;; refusals: the exception, P at the instruction, the time not counted
-  (with-run (cpu ((wtfi))) () (want "50:24 WTFI: refused (interrupt)" (list (u1219-exc cpu) (u1219-refused cpu) (u1219-pc cpu) (u1219-us cpu)) '(2 1 #o1000 0)))
-  (with-run (cpu ((out 1) (:word 0) (:word 0))) () (want "50:12 OUT 1: refused (channel)" (list (u1219-exc cpu) (u1219-refused cpu)) '(2 4)))
-  (with-run (cpu ((exf 0) (:word f) (:word f) f (:word 105))) () (want "50:13 function 105: refused (tape)" (list (u1219-exc cpu) (u1219-refused cpu) (w #o40)) '(2 6 0)))
-  (with-run (cpu ((:word 0))) () (want "00: the fault (illegal)" (list (u1219-exc cpu) (u1219-bad cpu) (u1219-pc cpu)) '(1 0 #o1000)))
-  (with-run (cpu ((:word #o507700))) () (want "50:77: the fault (illegal)" (list (u1219-exc cpu) (u1219-bad cpu)) '(1 #o507700)))
-  (with-run (cpu ((:word #o506400))) () (want "50:64, not used: the fault" (list (u1219-exc cpu)) '(1)))
+;; the teletype and the channels: io-tests; the interrupts: int-tests
+  (io-tests)
+  (int-tests)
 
   ;; the time ([PX3943] Table 1.2-2): 2 + 4 + 6 + 14 + 2 + 6 (RSHA 4) + 2 (RSHA 0) + 34 (LSHA 77) + 4 (SF 0)
   (with-run (cpu ((entalk 1) (stral #o1100) (adda #o7506) (mulal #o1100) (jp next) next (rsha 4) (rsha 0)
@@ -197,9 +313,9 @@
   (with-run (cpu ((sf 9))) ((set-a36 cpu 1)) (want "50:44 SF 9 of 1: 9 shifts, 8 us" (list (a36 cpu) (w #o17) (u1219-us cpu)) '(#o1000 0 8)))
 
   ;; the host role: the encoders give the words that the assembler gives ([U1219-SE] instruction.rs encode)
-  (want "the encoders" (list (u1219-enc/out 0) (u1219-enc/stop 1) (u1219-enc/wtfi) (u1219-enc/stral #o2000)
+  (want "the encoders" (list (u1219-enc/out 0) (u1219-enc/stop 1) (u1219-enc/wtfi) (u1219-enc/srsm 3) (u1219-enc/stral #o2000)
                              (u1219-enc/entalk #o7776) (u1219-enc/enticr 1) (u1219-enc/entalk #o10000))
-        (list #o501200 #o505601 #o502400 #o442000 #o707776 #o507201 +enc-refused+))
+        (list #o501200 #o505601 #o502400 #o502003 #o442000 #o707776 #o507201 +enc-refused+))
   (summary))
 
 (sem-tests)

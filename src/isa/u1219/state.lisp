@@ -27,7 +27,26 @@
 ;;;;            of [PX3943] (exec.lisp)
 ;;;;   exc refused bad  an exception for the caller, its reason (a refusal)
 ;;;;            and the word of the instruction
-;;;;   ttym ttyin inq inhd intl  the teletype on channel 0 (io.lisp)
+;;;;   wait     1 after WTFI: no instruction runs until an interrupt
+;;;;   intp     the special interrupts waiting (+INT-FAULT+ ...); eip omp imp,
+;;;;            one bit for each channel, the external interrupts, the output
+;;;;            (and external function) monitors, the input monitors waiting
+;;;;   rtcen    1 after RTC (50:14): the RTC monitor enabled; rtcn the clock's
+;;;;            ticks counted; ictd the intercomputer time-out designator
+;;;;   inam outam efam  one bit for each channel: input, output, external
+;;;;            function active (1.5-5)
+;;;;   resume   the resume designator of each channel group (bit g, io.lisp)
+;;;;   oreg ofull oefm  an intercomputer channel's output register: the word
+;;;;            held until the other computer acknowledges, and whether it is
+;;;;            an external function
+;;;;   the console: autorec (AUTO RECOVERY: the fault to 0500), rtcdisc (RTC
+;;;;            DISC), syncdisc (EXT SYNC DISC), icmask (the channels with
+;;;;            the intercomputer switch on), icbit (the RTC bit wired to the
+;;;;            resume circuit)
+;;;;   mbase    the computer's first word in core's memory: two computers in
+;;;;            one run keep their memories apart (*our layout*)
+;;;;   ttym inq inhd intl tape tphd tptl  the teletype on channel 0 and its
+;;;;            paper tape reader (io.lisp)
 ;;;;
 ;;;; Main memory: word a is the 4 bytes at 4a of core's flat memory, little
 ;;;; endian, the low 18 bits the word: *our layout*. The addresses 0 to 0177
@@ -54,29 +73,58 @@
   (exc 0 :type (unsigned-byte 8))
   (refused 0 :type (unsigned-byte 8))
   (bad 0 :type (unsigned-byte 32))
-  ;; the teletype (io.lisp): its mode (0 output, 1 keyboard input), input active on channel 0, the keys typed
-  ;; and not yet taken (a ring of 256)
+  ;; the interrupts (exec.lisp, io.lisp)
+  (wait 0 :type (unsigned-byte 8))
+  (intp 0 :type (unsigned-byte 8))
+  (eip 0 :type (unsigned-byte 32))
+  (omp 0 :type (unsigned-byte 32))
+  (imp 0 :type (unsigned-byte 32))
+  (rtcen 0 :type (unsigned-byte 8))
+  (rtcn 0 :type (unsigned-byte 64))
+  (ictd 0 :type (unsigned-byte 8))
+  ;; the channels (io.lisp)
+  (inam 0 :type (unsigned-byte 32))
+  (outam 0 :type (unsigned-byte 32))
+  (efam 0 :type (unsigned-byte 32))
+  (resume 15 :type (unsigned-byte 8))
+  (oreg (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (16)))
+  (ofull 0 :type (unsigned-byte 32))
+  (oefm 0 :type (unsigned-byte 32))
+  ;; the console's switches
+  (autorec 0 :type (unsigned-byte 8))
+  (rtcdisc 0 :type (unsigned-byte 8))
+  (syncdisc 0 :type (unsigned-byte 8))
+  (icmask 0 :type (unsigned-byte 32))
+  (icbit 10 :type (unsigned-byte 8))
+  (mbase 0 :type (unsigned-byte 32))
+  ;; the teletype (io.lisp): its mode (0 output, 1 keyboard input, 2 the paper tape reader), the keys typed and
+  ;; not yet taken (a ring of 256), the tape's frames not yet read (a ring of 4096)
   (ttym 0 :type (unsigned-byte 8))
-  (ttyin 0 :type (unsigned-byte 8))
   (inq (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0)
    :type (simple-array (unsigned-byte 8) (256)))
   (inhd 0 :type (unsigned-byte 32))
-  (intl 0 :type (unsigned-byte 32)))
+  (intl 0 :type (unsigned-byte 32))
+  (tape (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (4096)))
+  (tphd 0 :type (unsigned-byte 32))
+  (tptl 0 :type (unsigned-byte 32)))
 
 (defconstant +stop-run+ 0)
 (defconstant +stop-key+ 1)               ; a STOP whose key was set, or STOP with k bit 5
 
 (defconstant +exc-none+ 0)
-(defconstant +exc-fault+ 1)              ; an illegal code: the fault interrupt, not described
 (defconstant +exc-refused+ 2)            ; refused: the reason in u1219-refused (README.md, "Refused")
 
-(defconstant +refused-interrupt+ 1)      ; WTFI, RTC: no interrupt is described
-(defconstant +refused-intercomputer+ 2)  ; SRSM, SKPNR: the resume designator of the intercomputer channel
-(defconstant +refused-override+ 3)       ; OUTOV, EXFOV
-(defconstant +refused-channel+ 4)        ; I/O on a channel other than 0, the teletype's
-(defconstant +refused-io-mode+ 5)        ; a buffer in the continuous data mode or with the monitor interrupt
-(defconstant +refused-tape+ 6)           ; the external function 105: the paper tape reader
-(defconstant +refused-function+ 7)       ; an external function word the teletype does not know
+(defconstant +refused-channel+ 4)        ; I/O on a channel that the model does not have (k >= its :channels)
+(defconstant +refused-function+ 7)       ; an external function word that the teletype does not know
+
+;; the special interrupts (intp), in the order of [PX3943] 1.6c.3
+(defconstant +int-fault+ 1)
+(defconstant +int-ictime+ 2)
+(defconstant +int-rtcmon+ 4)
+(defconstant +int-rtcovf+ 8)
+(defconstant +int-sync+ 16)
 
 ;; the designators' bits (des)
 (defconstant +des-cmp+ 1)
@@ -90,7 +138,7 @@
 (defexceptions u1219 :place (u1219-exc cpu)
   :record ((:address (u1219-bad cpu) 32) (:unit (u1219-refused cpu) 8))
   :exit (return-from u12-sem 0)
-  :kinds ((:illegal +exc-fault+) (:refused +exc-refused+)))
+  :kinds ((:refused +exc-refused+)))
 
 (defregs u1219
   (al :width 18 :storage 32 :slot u1219-al :doc "AL, the lower accumulator")
@@ -102,7 +150,7 @@
        :fields ((cmp 0) (eq 1) (lt 2) (ov 3) (bo 4) (il 5) (xl 6))
        :doc "the designators"))
 
-(defcontrol u1219 :pc (u1219-pc cpu) :npc (u1219-npc cpu) :addr-width 16 :insn-bytes 1 :rel-base :pc)
+(defcontrol u1219 :pc (u1219-pc cpu) :npc (u1219-npc cpu) :addr-width 16 :insn-bytes 1 :rel-base :npc)
 (defmem u1219 :order :le :addr-width 32)
 
 (defmacro with-u1219 (&body body)
@@ -113,11 +161,11 @@
 
 (defun u1219-word (cpu a)
   "the word at address A (16 bits)"
-  (declare (type u1219 cpu) (type (unsigned-byte 32) a) (ignorable cpu))
-  (with-u1219 (the (unsigned-byte 32) (wrap 18 (mem 32 (* 4 (wrap 16 a)))))))
+  (declare (type u1219 cpu) (type (unsigned-byte 32) a))
+  (with-u1219 (the (unsigned-byte 32) (wrap 18 (mem 32 (* 4 (+ (u1219-mbase cpu) (wrap 16 a))))))))
 
 (defun u1219-set-word (cpu a v)
   "V's 18 bits to the word at address A"
-  (declare (type u1219 cpu) (type (unsigned-byte 32) a v) (ignorable cpu))
-  (with-u1219 (set-mem 32 (* 4 (wrap 16 a)) (wrap 18 v)))
+  (declare (type u1219 cpu) (type (unsigned-byte 32) a v))
+  (with-u1219 (set-mem 32 (* 4 (+ (u1219-mbase cpu) (wrap 16 a))) (wrap 18 v)))
   nil)

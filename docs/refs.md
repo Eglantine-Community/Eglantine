@@ -4984,16 +4984,22 @@ Rand's documents, read for facts.
   `44e28f91f1be2a2b0dce93628102932eeb80fcb6dc67f64c1c17360a5a621925`). The primary source: the words
   and the addresses (1.2-4b, 1.2-4c, Table 1.2-1), the codes and the times (Table 1.2-2), each
   instruction (Tables 1.2-3 to 1.2-15) with the worked examples of `tests/isa/u1219/sem.lisp`, the
-  designators (1.2-4d).
+  designators (1.2-4d), the control memory and the interrupt entrances (Tables 1.5-1 and 1.5-2), the I/O
+  section and the buffer control words (1.5e, Figure 1.5-3), the interrupts, their priorities, the
+  channel modes and the intercomputer link (1.6b to 1.6e, Figure 1.6-4), the console's switches (Table
+  1.3-4).
 - **[PX5010]** Sperry Rand, UNIVAC Division. *UNIVAC 1219B Military Computer, Technical Description*,
   PX 5010, 77 pages, `PX5010_1219B_TechDescr.pdf` (SHA-256
   `d9f6a842805a052a43332557a4af149032d8b1cdd44fb577b8186825cc4201bf`). The subtractive adder
   ("Arithmetic"), the entry of each code (DIVA's overflow, ADDALK's time), the I/O word sequence, the
-  "Programming considerations" (STRICR 0 stores 10; ADDA +0 to +0 gives +1).
+  "Programming considerations" (STRICR 0 stores 10; ADDA +0 to +0 gives +1), the interrupts and their
+  entrances ("Interrupts and Assigned Interrupt Addresses"), the I/O signals (Table 1), the priorities and
+  the I/O sequence ("Input/Output Priority"), the resume of a channel group (50 20, 50 57).
 - **[U1219-SE]** The Science Elf, *UNIVAC-1219*, https://github.com/TheScienceElf/UNIVAC-1219, commit
   `93cd39864b9d7acad80885f150df9186cbdc9950`, MIT, Copyright (c) 2026 The Science Elf. An emulator and an
   assembler of the museum's machine, in Rust. Read for facts: the teletype (`io.rs`: the function words
-  9, 11, 25 and 105, the characters printed), the encodings (`instruction.rs`), the times
+  9, 11, 25 and 105, the characters printed; `tape.rs`: the 6-bit frames of the paper tape reader), the
+  real-time clock (`emulator.rs`), the encodings (`instruction.rs`), the times
   (`microseconds()`). The oracle of `src/isa/u1219/README.md` ("Checked against the oracle") is its fork
   https://github.com/nathanfarlow/univac-1219-emu at commit `c6c9220c2532fccc4738340a905ce61226bffd61`
   (MIT, the same copyright line), its `emulator` binary. Its `data/MEMORY.0` is the memory of the

@@ -18,7 +18,7 @@
 
 (defun fresh ()
   "a computer with the control memory (0 to 0177) and the test areas cleared"
-  (clear-words 0 #o200)
+  (clear-words 0 #o400)
   (clear-words #o1000 #o200)
   (clear-words #o7500 #o100)
   (make-u1219))
@@ -35,5 +35,18 @@
 (defun a36 (cpu) (logior (ash (u1219-au cpu) 18) (u1219-al cpu)))
 (defun set-a36 (cpu v) (setf (u1219-au cpu) (ldb (byte 18 18) v) (u1219-al cpu) (ldb (byte 18 0) v)))
 (defun des-bit (cpu bit) (if (= (logand (u1219-des cpu) bit) 0) 0 1))
+
+(defun run-until (cpu pc max)
+  "steps until P is PC, at most MAX -> the steps"
+  (let ((n 0))
+    (loop while (and (/= (u1219-pc cpu) pc) (< n max)) do (u1219-step cpu) (incf n))
+    n))
+
+(defmacro with-run ((cpu program &key (at #o1000) (steps 1)) setup &body checks)
+  `(let ((,cpu (fresh)))
+     (declare (ignorable ,cpu))
+     ,@setup
+     (run-at ,cpu ',program :at ,at :steps ,steps)
+     ,@checks))
 
 (defun summary () (format t "~D checks, ~D wrong~%" *checks* *fails*))

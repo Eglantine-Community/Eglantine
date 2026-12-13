@@ -1,0 +1,4 @@
+steps 9, words on the cable 4
+A: P=001014 stop=000001 resume=000017 outam=000000 24 us
+B: P=001022 stop=000001 ib=000111 ib1=000222 ib2=000333 code=001234 seen=000001 eis=001003 ims=001003 065=201010 34 us
+A's memory at B's addresses: ib=001016

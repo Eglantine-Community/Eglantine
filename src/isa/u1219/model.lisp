@@ -12,6 +12,10 @@
 ;;;;            [U1219-SE] describes (40K, memory.rs). The description
 ;;;;            gives each of the 2^16 addresses a word (README.md,
 ;;;;            "Memory"); this is a fact for a machine, not a limit.
+;;;;   :channels  the I/O channels, 8 or 16 ([PX3943] 1.5e.1: "16 input and
+;;;;            16 output channels"; Table 1.5-1 gives the control words of
+;;;;            channels 8 to 15 "for computers equipped with 16"). An I/O
+;;;;            instruction with k at or past it is refused.
 
 (in-package :isa.u1219)
 

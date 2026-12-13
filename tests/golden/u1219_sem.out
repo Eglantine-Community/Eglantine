@@ -89,19 +89,51 @@ u_SR: SR4 is address bit 15                  7654
 u_SR: 51 takes u_P                           2
 HI
 
-50:13, 50:12: output, P + 3 twice            1006 0 1013 1014
+50:13, 50:12: output, P + 3 twice            1006 0 1013 1014 0
 AZ
 50:11: two keys, a made upper case           101 132 1 1006
 3
 50:21: the third key, then the skip          63 0 1010 1103
-50:24 WTFI: refused (interrupt)              2 1 1000 0
-50:12 OUT 1: refused (channel)               2 4
-50:13 function 105: refused (tape)           2 6 0
-00: the fault (illegal)                      1 0 1000
-50:77: the fault (illegal)                   1 507700
-50:64, not used: the fault                   1
+50:13 105: the tape, 3 frames                2 1 77 42 0
+function 7: refused (function)               2 7 7 1003
+50:12 OUT 20: refused (channel)              2 4 1000
+Q
+50:26 OUTOV 0: Q, the address on             1101 0
+OUT 3: the words, the last marked            333 601101 222 2000111 37777777777
+OUT 3: control words, monitor                1100 601077 0 10
+IN 5 CDM: 4 words, 3 acknowledged            1 1 1 0
+IN 5 CDM: the words, the reload              11 22 33 1110 1111 0
+EXF 13: control words at 0246                1100 1100 4000 2000005
+50:02, 50:22, 50:16: no skip, then skip      1005
+50:01, 50:21, 50:15: no skip, then skip      1012 0
+00: fault, RJP at 0 stores P                 1001 1151 1 6
+50:77, AUTO RECOVERY: to 0500                1150
+50:64 under SIL, taken after RIL             1004 1151 5
+01: RIL at 0, the program goes on            1002 7 0 6
+00: IRJP at 0 stores P                       1001 1151
+sync waits through CMAL and 61               1002 20
+then 70 runs, the designator cleared         1003
+then the synchronizing interrupt             1151 1003
+sync: entrance 016                           1151 1001
+sync with EXT SYNC DISC: none                1002
+50:24 WTFI waits                             1001 1 10
+WTFI: the sync's RJP stores 1001             1151 1001 0
+RTC: 015 + 1 after 978 us                    1722 101
+RTC monitor: taken after 978 us              751 1726 1001 0
+RTC overflow: entrance 013                   752 0
+RTC overflow with RTC DISC: none             3720 0
+EI 3: acknowledged, then not                 1 0
+EI 3: code at 0107, entrance 0106            4321 1151 1000
+EI 9 under SXL: waits, EXL runs              1003 77
+EI 9 after EXL: entrance 0302                1151 1003
+output monitor 2: entrance 0144              1151 1003
+output monitor 1 before input monitor 4      1161 1006 20
+input monitor 4 waits: the lockout           20
+IC 1: the word held, SKPNR skips             0 15 1005
+IC time-out: entrance 011                    3637 5 1005
+50:20 SRSM 3 (group of 1): resume, SKPNR no skip 17 0 1005
 the time of 9 instructions                   112
 50:44 SF 9 of 1: 9 shifts, 8 us              1000 0 10
-the encoders                                 501200 505601 502400 442000 707776 507201 37777777777
-101 checks, 0 wrong
+the encoders                                 501200 505601 502400 502003 442000 707776 507201 37777777777
+132 checks, 0 wrong
 [exit 0]
