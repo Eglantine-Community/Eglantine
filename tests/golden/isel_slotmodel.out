@@ -1,0 +1,17 @@
+prices: move 251, spill 502
+x86-64, AVX-512:
+  :vec 128 bits, 16 homes: xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15
+  :wide 128 bits, 16 homes: xmm16 xmm17 xmm18 xmm19 xmm20 xmm21 xmm22 xmm23 xmm24 xmm25 xmm26 xmm27 xmm28 xmm29 xmm30 xmm31
+  :park 128 bits, 16 homes: ymmh0 ymmh1 ymmh2 ymmh3 ymmh4 ymmh5 ymmh6 ymmh7 ymmh8 ymmh9 ymmh10 ymmh11 ymmh12 ymmh13 ymmh14 ymmh15
+  moves ((:wide :vec 251) (:vec :wide 251) (:park :vec 1004) (:vec :park 1004)), spill 502
+23 temporaries, 3 uses each: total 5271, spills 0; :vec 16 :wide 7
+x86-64, a model without AVX-512:
+  :vec 128 bits, 16 homes: xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15
+  :park 128 bits, 16 homes: ymmh0 ymmh1 ymmh2 ymmh3 ymmh4 ymmh5 ymmh6 ymmh7 ymmh8 ymmh9 ymmh10 ymmh11 ymmh12 ymmh13 ymmh14 ymmh15
+  moves ((:park :vec 1004) (:vec :park 1004)), spill 502
+23 temporaries, 3 uses each: total 10542, spills 7; :vec 16 :spill 7
+A64, AAPCS64:
+  :vec 128 bits, 24 homes: vreg0 vreg1 vreg2 vreg3 vreg4 vreg5 vreg6 vreg7 vreg16 vreg17 vreg18 vreg19 vreg20 vreg21 vreg22 vreg23 vreg24 vreg25 vreg26 vreg27 vreg28 vreg29 vreg30 vreg31
+  moves nil, spill 10
+30 temporaries, 1 use each: total 60, spills 6; :vec 24 :spill 6
+[exit 0]
