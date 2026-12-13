@@ -123,9 +123,11 @@ VIDEO_ASPECT_FORM = re.compile(r'\(:video-aspect\s+\(')
 ACPI_DEF = re.compile(r'\(defparameter\s+\*acpi-options\*')
 ACPI_FORM = re.compile(r'\(:acpi\s*\)')
 ENV_FORM = re.compile(r'\(:env\s+"([A-Z0-9_]+)"')
+HOST_SETTING_FORM = re.compile(r'\(define-host-setting\s+"([A-Z0-9_]+)"')
 # (:refuse "--name" "why"): an option a build may leave out, refused there with WHY (src/run/cli.lisp)
 REFUSE_FORM = re.compile(r'\(:refuse\s+"(--[a-z0-9-]+)"\s+"((?:[^"\\]|\\.)*)"')
-ENV_READ = re.compile(r'CTIL_ENV\("([A-Z0-9_]+)"\)')
+ENV_READ = re.compile(r'\bCTIL_ENV\s*\(([^)]+)\)', re.S)
+ENV_STR = re.compile(r'"([A-Z0-9_]+)"')
 OPTION_WORD = re.compile(r'(?<![\w-])--[a-z][a-z0-9-]*')
 MARKER = re.compile(r'^<!--\s*(options|settings|modes)\s*-->\s*$')
 MODES_SET = re.compile(r'^\s*set\(XSPE_MACHINE_MODES\s+([a-z ]+)\)', re.M)
@@ -474,7 +476,7 @@ class Declared:
     machines opting in with (:acpi) take"""
 
     def __init__(self, path):
-        self.options, self.settings, self.described, self.refused = {}, {}, set(), {}
+        self.options, self.settings, self.setting_files, self.described, self.refused = {}, {}, {}, set(), {}
         self.optin, self.has_acpi = set(), False
         if not path.is_file():
             return
@@ -507,14 +509,30 @@ class Declared:
                     self.optin.add(o.group(2))
         for m in ENV_FORM.finditer(code):
             self.settings.setdefault(m.group(1), (code.count('\n', 0, m.start()) + 1, ''))
+        for m in HOST_SETTING_FORM.finditer(code):
+            self.settings.setdefault(m.group(1), (code.count('\n', 0, m.start()) + 1, ''))
         for m in REFUSE_FORM.finditer(code):
             self.refused.setdefault(m.group(1), re.sub(r'\\(.)', r'\1', m.group(2)))
 
 
 def declarations(root):
-    """{'shared': Declared, '<machine>': Declared, ...} of src/run/machine.lisp and each 1- or 2-level
-    src/sys/<machine>/main.lisp or src/sys/<family>/<board>/main.lisp"""
-    out = {'shared': Declared(root / SHARED)}
+    """{'shared': Declared, '<machine>': Declared, ...} of src/run/machine.lisp (plus subsystem
+    define-host-setting declarations across src/) and each 1- or 2-level src/sys/<machine>/main.lisp
+    or src/sys/<family>/<board>/main.lisp"""
+    shared = Declared(root / SHARED)
+    src_dir = root / 'src'
+    if src_dir.is_dir():
+        for path in in_order(src_dir.rglob('*.lisp')):
+            rel = path.relative_to(root).as_posix()
+            if rel.startswith('src/sys/') or rel == SHARED:
+                continue
+            code = lisp_code(path.read_text(encoding='utf-8', errors='replace'))
+            for m in HOST_SETTING_FORM.finditer(code):
+                name = m.group(1)
+                if name not in shared.settings:
+                    shared.settings[name] = (code.count('\n', 0, m.start()) + 1, '')
+                    shared.setting_files[name] = rel
+    out = {'shared': shared}
     sys_dir = root / 'src/sys'
     if sys_dir.is_dir():
         mains = list(sys_dir.glob('*/main.lisp')) + list(sys_dir.glob('*/*/main.lisp'))
@@ -716,9 +734,13 @@ def check_page(root, name, decl, failures):
                         f'KIT_{n}: the Option cell says {option or "nothing"}, and {file} declares '
                         f'{d.settings[n][1] or "no option for it"}',
                     )
-            for n, (line, _) in sorted(d.settings.items(), key=lambda kv: kv[1][0]):
+            for n, (line, _) in sorted(d.settings.items(), key=lambda kv: (d.setting_files.get(kv[0], file), kv[1][0])):
                 if n not in settings:
-                    failures.add(file, line, f'KIT_{n} has no row in {doc}\'s table under <!-- settings -->')
+                    failures.add(
+                        d.setting_files.get(n, file),
+                        line,
+                        f'KIT_{n} has no row in {doc}\'s table under <!-- settings -->',
+                    )
     elif d.settings:
         failures.add(
             doc,
@@ -781,26 +803,31 @@ def check_settings_read(root, decl, failures):
     described = set().union(*(d.described for d in decl.values()))
     for name, d in decl.items():
         for s, (line, option) in d.settings.items():
+            sfile = d.setting_files.get(s, declared_file(name))
             if s in declared and declared[s][2] != option:
                 failures.add(
-                    declared_file(name),
+                    sfile,
                     line,
                     f'the setting {s} is set by {option or "no option"} here and by '
                     f'{declared[s][2] or "no option"} in {declared[s][0]}',
                 )
-            declared.setdefault(s, (declared_file(name), line, option))
+            declared.setdefault(s, (sfile, line, option))
     read = {}  # NAME -> (file, line)
-    for path in in_order((root / RESOLUTES).rglob('*.[ch]')):
+    for path in in_order((root / RESOLUTES).rglob('*.[chm]')):
         text = path.read_text(encoding='utf-8', errors='replace')
-        for m in ENV_READ.finditer(text):
-            read.setdefault(m.group(1), (path.relative_to(root).as_posix(), text.count('\n', 0, m.start()) + 1))
+        clean = re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group(0).count('\n'), text, flags=re.S)
+        clean = re.sub(r'//[^\n]*', '', clean)
+        for m in ENV_READ.finditer(clean):
+            for s in ENV_STR.findall(m.group(1)):
+                read.setdefault(s, (path.relative_to(root).as_posix(), clean.count('\n', 0, m.start()) + 1))
     for s, (file, line) in sorted(read.items()):
         if s not in declared:
             failures.add(
                 file,
                 line,
-                f'KIT_{s} is read here and no machine declares it: a (:setting "--option" "{s}" ...) or '
-                f'(:env "{s}" ...) in {SHARED} or the machine\'s main.lisp puts it in --help',
+                f'KIT_{s} is read here and no machine declares it: a (define-host-setting "{s}" ...) in its '
+                f'subsystem Lisp file, or (:setting "--option" "{s}" ...) / (:env "{s}" ...) in {SHARED} or '
+                f'the machine\'s main.lisp puts it in --help',
             )
     for s, (file, line, _) in sorted(declared.items()):
         if s not in read and s not in described:

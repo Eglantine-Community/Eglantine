@@ -814,3 +814,7 @@
   "Submit a command buffer via D3DKMTSubmitCommandToHwQueue on HHW-QUEUE -> NTSTATUS."
   (declare (type u32 hhw-queue cmd-len pdd-off pdd-size) (type u64 fence-id cmd-va))
   (host-d3dkmt-submit-command-to-hw-queue hhw-queue fence-id cmd-va cmd-len pdd-off pdd-size))
+
+(define-host-setting "D3DKMT_ADAPTER" "N"
+  "the matching WDDM adapter by index (default: the first matching vendor adapter)"
+  :when :gpu-d3dkmt-nv)

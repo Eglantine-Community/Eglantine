@@ -619,6 +619,8 @@ page ("Each machine's page").
 | `KIT_PAD_SCRIPT` | `--pad-script` | a pad script ("Scripted input"; default: none) |
 | `KIT_PAD_ROUTE` | `--pad-route` | where a scripted run's input is written as a pad script ("Scripted input"; default: none written) |
 | `KIT_PAD_LIVE` |  | a pad script read as live input, merged over a scripted run's script as the keyboard and the gamepad are, its line `close` the window's close button: the tests' hand (default: none) |
+| `KIT_INPUT_DEV` |  | a build with the `evdev` input host: input device paths, comma separated (default: every `/dev/input/event0` to `event31` that opens) |
+| `KIT_INPUT_GRAB` |  | a build with the `evdev` input host: `1` takes each device exclusively with `EVIOCGRAB` (default `0`: shared) |
 | `KIT_JOY` |  | MS-DOS, the dos input back end: the gameport's form, `2x2` (two joysticks, A pad 0 and B pad 1, two axes and two buttons each), `4axis` (one stick of four axes and four buttons, as the CH Flightstick and ThrustMaster FCS) or `none` (the port not read) (default `2x2`; no card or no stick: not read) ([hid.md](hid.md), "The dos back end") |
 | `KIT_JOY_MS` |  | MS-DOS: the axes are timed at most every this many milliseconds (a measure takes up to 1.2 ms; the buttons are read at every poll) (default 8) |
 | `KIT_JOY_CAL` |  | MS-DOS: each axis's ends and centre in microseconds, `lo:mid:hi`, A-X, A-Y, B-X, B-Y apart by commas (default: the centre measured at start, the stick let go, the ends from the pot's model and widened by what is seen) |
@@ -630,7 +632,15 @@ page ("Each machine's page").
 | `KIT_VK_DEVICE` |  | the Vulkan physical device by index (default: the build's GPU by its identity in a device build, else the first discrete GPU; [The GPU a run opens](#the-gpu-a-run-opens)) |
 | `KIT_VK_OFF` |  | keys turned off as the driver table (`tools/ctil/resolute/vulkan/bans.h`) turns them off, a comma list: an extension (`VK_KHR_push_descriptor`, `VK_KHR_dynamic_rendering_local_read`, `VK_EXT_depth_clip_control`, ...) or a command (`vkCmdPushDescriptorSet`); the planner takes another plan (a test of it; default: none) |
 | `KIT_VK_UPLOAD_CHUNK` |  | the upload buffer in allocations of at most this many MB (a test of the split; default: the driver's maximum allocation) |
+| `KIT_VK_UPLOAD_HOST` |  | a Vulkan build: `1` keeps the upload buffer in host RAM instead of device-local host-visible memory (default `0`: device-local when available) |
 | `KIT_VK_PIPELINE_RECORDS` |  | a folder that receives each graphics pipeline's state (`pipeline.txt`, `device.txt`, and `.spv` shaders) before driver creation, kept on driver error or crash for standalone replay (default: none) |
+| `KIT_VK_SYNC_WRITEBACK` |  | a Vulkan build: `1` waits for each GPU readback synchronously instead of reading asynchronously (default `0`: async) |
+| `KIT_PRESENT_MODE` |  | a Vulkan build: the initial present mode (`fifo`, `mailbox` or `immediate`; default: the presenter's choice) |
+| `KIT_PRESENT_TIMING` |  | a Vulkan build: enable present timing telemetry (default: off) |
+| `KIT_MTL_DEVICE` |  | a Metal build: the Metal physical device by index (default `0`: the system default / first Metal 4 device) |
+| `KIT_MTL_OFF` |  | a Metal build: features turned off, a comma list of names or `0x` keys (default: none) |
+| `KIT_MTL_ARCHIVE` |  | a Metal build: path to a Metal binary archive loaded and updated with compiled pipelines (default: none) |
+| `KIT_MTL_CAPTURE` |  | a Metal build: write a Metal GPU capture trace document to this path (requires `MTL_CAPTURE_ENABLED=1`; default: off) |
 | `KIT_DX12_ADAPTER` |  | a build with the dx12 resolute: the DXGI adapter by index (default: the first hardware one that makes a Direct3D 12 device, else a software one); a value that is not a number is refused, `invalid KIT_DX12_ADAPTER=<value>` |
 | `KIT_DX12_OFF` |  | a build with the dx12 resolute: features turned off, a comma list of names or of `0x` keys (default: none) |
 | `KIT_DX12_DEBUG` |  | a build with the dx12 resolute: `0`, `false` or `off` turns Direct3D 12's debug layer off (default: on where the SDK layers are installed) |
@@ -640,6 +650,9 @@ page ("Each machine's page").
 | `KIT_AMDGPU_DEVICE` |  | a build with the amdgpu resolute: the amdgpu render node it opens (default: the first of `/dev/dri/renderD128` to `renderD191` whose driver is amdgpu); a node that does not open, or whose driver is not amdgpu, falls back to that search, and nothing says so yet |
 | `KIT_D3DKMT_ADAPTER` |  | a build with the `d3dkmt` resolute: the matching WDDM adapter by index (default: the first matching vendor adapter found via `D3DKMTEnumAdapters2`) |
 | `KIT_PAR_WORKERS` |  | the worker threads that run the description's independent loops ([docs/ctil.md](ctil.md#independent-loops): the software rasterizer's vertices and tiles, `XSPE_GPU=sw`); 1 runs them on the calling thread alone (default: the online CPUs, at most 32) |
+| `KIT_FRAME_TABLE` |  | on Unix: `0` disables the build's frame deadline wait table and keeps the 2 ms pace (default `1`: enabled) |
+| `KIT_FRAME_CRTC` |  | on Unix: frame deadline phase source, `real` (display vblank) or `fake` (synthetic) (default: automatic) |
+| `KIT_FRAME_STATS` |  | on Unix: `1` prints frame pacing latency statistics at exit; `2` also logs GPU submission stats on Vulkan (default `0`: off) |
 | `KIT_SHADE_DEBUG` |  | a number the machine's presenter reads for a debug view of its shaders (default 0: none) |
 | `KIT_AUDIO_OUT` |  | write the audio as raw stereo s16le (`KIT_AUDIO_FORMAT`'s samples) to this file instead of playing it, at `KIT_AUDIO_RATE` for a machine on the audio state, else at 48 kHz (default: played); with `KIT_AUDIO` naming the build's device host, played and also written, each period as the ring holds it (a check: one copy) |
 | `KIT_AUDIO_RATE` |  | the audio state's output rate, 8000 to 192000 ([audio.md](audio.md); default 48000) |
@@ -665,10 +678,16 @@ the default with `XSPE_ENABLE_TESTING` ON, so the tests' kits run at the
 machine's speed). `nes_pcm_bits` needs `device` and is skipped otherwise
 ([audio.md](audio.md), "Pacing").
 
-A setting is declared where its option would be: `(:setting "--option"
-"NAME" ...)`, or `(:env "NAME" ...)` for one with no option, in
-`src/run/machine.lisp` or the machine's `main.lisp`. One the resolutes read
-(`CTIL_ENV("NAME")`) and no declaration names fails the test `docs_check`.
+A setting is declared declaratively in Lisp where it belongs:
+`(define-host-setting "NAME" "META" "what" :when ...)` in the subsystem Lisp
+file that owns the host interface (`src/present/hosts.lisp`,
+`src/lib/audout.lisp`, `src/lib/window.lisp`, `src/lib/hid.lisp`, etc.), or
+`(:setting "--option" "NAME" ...)` / `(:env "NAME" ...)` in
+`src/run/machine.lisp` or the machine's `main.lisp`. `--help` is generated at
+build time from the active declarations of the loaded subsystems (omitting
+settings of inactive back ends). One the resolutes read (`CTIL_ENV("NAME")`)
+and no declaration names — or a declaration no resolute reads — fails the test
+`docs_check`.
 
 ## The Switch's shared fonts
 

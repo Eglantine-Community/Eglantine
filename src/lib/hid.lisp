@@ -339,3 +339,24 @@
 ;;; 24.2 + 1100 us about a centre of 24.2 + 550 us: LO = MID * 242 / 5742, HI = MID * 11242 / 5742
 (defun hid-gameport-lo (mid) (declare (type u64 mid)) (floor (* mid 242) 5742))
 (defun hid-gameport-hi (mid) (declare (type u64 mid)) (floor (* mid 11242) 5742))
+
+;;; ---- host settings of the input back ends ----------------------------------------------------------
+
+(define-host-setting "PAD_LIVE" "FILE"
+  "a pad script read as live input, merged over a scripted run's script as the keyboard and the gamepad are (the tests' hand; default: none)"
+  :when (:not (:os :dos)))
+(define-host-setting "INPUT_DEV" "PATHS"
+  "evdev input device paths, comma separated (default: every /dev/input/event0 to event31 that opens)"
+  :when :input-evdev)
+(define-host-setting "INPUT_GRAB" "1"
+  "take each evdev device exclusively with EVIOCGRAB (default 0: shared)"
+  :when :input-evdev)
+(define-host-setting "JOY" "MODE"
+  "MS-DOS gameport form: 2x2, 4axis or none (default 2x2)"
+  :when :input-dos)
+(define-host-setting "JOY_MS" "MS"
+  "MS-DOS gameport axis poll interval in milliseconds (default 8)"
+  :when :input-dos)
+(define-host-setting "JOY_CAL" "CAL"
+  "MS-DOS gameport axis calibration lo:mid:hi per axis, comma separated (default: measured at start)"
+  :when :input-dos)

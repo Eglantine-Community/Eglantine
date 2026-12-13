@@ -477,3 +477,24 @@
 (defhost host-vkp-raster-output ((w u32) (h u32)) u32
   (present-ref-trace "raster-output" w h)
   1)
+
+;;; ---- host settings of the Vulkan presenter (tools/ctil/resolute/vulkan/present.c) ------------------
+
+(define-host-setting "VK_DEVICE" "N"
+  "the Vulkan physical device by index (default: the build's XSPE_VK_GPU in a device build, else the first discrete GPU)")
+(define-host-setting "VK_OFF" "KEYS"
+  "Vulkan extensions and commands turned off, a comma list, as the driver table turns them off (default: none)")
+(define-host-setting "VK_UPLOAD_CHUNK" "MB"
+  "the upload buffer in allocations of at most MB megabytes (default: the driver's limit)")
+(define-host-setting "VK_UPLOAD_HOST" "1"
+  "keep the upload buffer in host RAM instead of device-local host-visible memory (default 0: device-local when available)")
+(define-host-setting "VK_PIPELINE_RECORDS" "DIR"
+  "write each graphics pipeline's state and SPIR-V to DIR before driver creation, keeping failures for replay (default: off)")
+(define-host-setting "VK_SYNC_WRITEBACK" "1"
+  "wait for each GPU readback synchronously instead of reading asynchronously (default 0: async)")
+(define-host-setting "PRESENT_MODE" "MODE"
+  "the initial Vulkan present mode: fifo, mailbox or immediate (default: the presenter's choice)")
+(define-host-setting "PRESENT_TIMING" "1"
+  "enable present timing telemetry (default 0: off)")
+(define-host-setting "SHADE_DEBUG" "N"
+  "the presenter's shader debug view, the machine's (default 0: none)")

@@ -424,6 +424,9 @@
       (+ 4 (- n 128))
       -2))
 (defhost host-amdgpu-open-env () s32 -2)
+(define-host-setting "AMDGPU_DEVICE" "FILE"
+  "the amdgpu render node opened (default: the first of /dev/dri/renderD128 to renderD191 whose driver is amdgpu)"
+  :when :gpu-amdgpu)
 (defhost host-amdgpu-close ((fd s32)) nil (declare (ignore fd)) nil)
 (defhost host-amdgpu-ioctl ((fd s32) (request u64)) s32 (amdgpu-ref-ioctl fd request))
 (defhost host-amdgpu-arg-clear () nil (fill *amdgpu-ref-arg* 0) nil)

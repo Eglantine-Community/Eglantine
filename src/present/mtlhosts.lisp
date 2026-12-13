@@ -186,3 +186,14 @@
 (defhost host-mtlp-release ((handle u64)) nil
   (mtlp-trace "release" handle)
   nil)
+
+;;; ---- host settings of the Metal presenter (tools/ctil/resolute/metal/) -----------------------------
+
+(define-host-setting "MTL_DEVICE" "N"
+  "the Metal physical device by index (default 0: the system default / first Metal 4 device)")
+(define-host-setting "MTL_OFF" "KEYS"
+  "Metal features turned off, a comma list of names or 0x keys (default: none)")
+(define-host-setting "MTL_ARCHIVE" "FILE"
+  "path to a Metal binary archive loaded and updated with compiled pipelines (default: none)")
+(define-host-setting "MTL_CAPTURE" "FILE"
+  "write a Metal GPU capture trace document to FILE (requires MTL_CAPTURE_ENABLED=1; default: off)")

@@ -279,3 +279,18 @@
   (declare (type u32 which))
   (host-dx12p-title-fact which)
   nil)
+
+;;; ---- host settings of the Direct3D 12 presenter (tools/ctil/resolute/dx12/) ------------------------
+
+(define-host-setting "DX12_ADAPTER" "N"
+  "the DXGI adapter by index (default: the first hardware one that makes a Direct3D 12 device, else a software one)")
+(define-host-setting "DX12_OFF" "KEYS"
+  "Direct3D 12 features turned off, a comma list of names or 0x keys (default: none)")
+(define-host-setting "DX12_DEBUG" "0"
+  "0, false or off turns the Direct3D 12 debug layer off (default: on where the SDK layers are installed)")
+(define-host-setting "DX12_DEBUG_INFO" "1"
+  "print the Direct3D 12 debug layer's information messages too (default: errors and warnings)")
+(define-host-setting "DXIL_DLL" "FILE"
+  "the dxil.dll that signs shaders (default: the newest under the Windows Kits' bin)")
+(define-host-setting "SHADE_DEBUG" "N"
+  "the presenter's shader debug view, the machine's (default 0: none)")

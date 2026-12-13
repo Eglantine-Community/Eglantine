@@ -320,3 +320,42 @@
     (aud-rs-feed (*put-rs* (aud-f32-s16 left) (aud-f32-s16 right) l r)
       (aout-frame l r)))
   nil)
+
+;;; ---- host settings of the audio hosts --------------------------------------------------------------
+
+(define-host-setting "AUDIO_OUT" "FILE"
+  "write the audio as raw stereo s16le to FILE instead of playing it, at KIT_AUDIO_RATE for a machine on the audio state, else at 48 kHz; with KIT_AUDIO naming the build's device host, played and also written as the device took it"
+  :when (:not (:os :dos)))
+(define-host-setting "AUDIO_RATE" "HZ"
+  "the audio state's output rate, 8000 to 192000 (docs/audio.md; default 48000)"
+  :when (:any (:os :unix) :audio-asio))
+(define-host-setting "AUDIO_PERIOD" "FRAMES"
+  "the audio state's ring period, 16 to 8192 frames (default 256)"
+  :when (:any (:os :unix) :audio-asio))
+(define-host-setting "AUDIO_PERIODS" "N"
+  "the periods in the audio state's ring, 2 to 64: the most the mixer runs ahead of the device (default 8)"
+  :when (:os :unix))
+(define-host-setting "AUDIO_RESAMPLE" "RULE"
+  "the audio state's resampling to the output rate: hold, nearest, linear, gauss-spu or sinc (default: the machine's own: hold, the N64's linear)"
+  :when (:os :unix))
+(define-host-setting "AUDIO_FORMAT" "FORMAT"
+  "the audio state's ring and KIT_AUDIO_OUT's samples: s16le, s16be, s8 or u8 (default s16le)"
+  :when (:os :unix))
+(define-host-setting "AUDIO_MIX" "os"
+  "os: the ring at the machine's own rate, the host's mixer resamples it (default ref: the reference resamples)"
+  :when (:all (:os :unix) (:any :audio-sdl3 :audio-oss :audio-alsa :audio-pulse :audio-pipewire :audio-tinyalsa :audio-aaudio :audio-opensles)))
+(define-host-setting "AUDIO" "HOST"
+  "none or the build's host by name (XSPE_AUDIO_HOST; docs/audio.md): none, no audio; the host, played through it even when KIT_AUDIO_OUT is set, and in a build with no wait (XSPE_AUDIO_PACE=free) only then (default: the build's host, or the file alone when KIT_AUDIO_OUT is set)"
+  :when (:not (:os :dos)))
+(define-host-setting "AUDIO_DEV" "NAME"
+  "the device of the build's host: OSS's device (default /dev/dsp), an ALSA PCM (default: default), or the server's sink (default: the server's)"
+  :when (:any :audio-oss :audio-alsa :audio-pulse :audio-pipewire :audio-tinyalsa :audio-aaudio :audio-opensles))
+(define-host-setting "ASIO_DRIVER" "NAME"
+  "the ASIO driver, by its name under HKEY_LOCAL_MACHINE\\SOFTWARE\\ASIO (default: the first there); one not there is refused with the names there are"
+  :when :audio-asio)
+(define-host-setting "AUDIO_QUEUE" "adaptive"
+  "adaptive: SDL's queue held at a target that the device's underruns raise, by the stream's rate (default: the queue as deep as it filled while the device opened, a block dropped over 200 ms)"
+  :when :audio-sdl3)
+(define-host-setting "AUDIO_STRETCH" "MODE"
+  "pitch-preserving WSOLA time-stretching on live playback when slower than real time: auto, on or off (default auto)"
+  :when (:all (:os :unix) (:any :audio-sdl3 :audio-oss :audio-alsa :audio-pulse :audio-pipewire :audio-tinyalsa :audio-aaudio :audio-opensles)))

@@ -336,3 +336,15 @@
                            " pixels"))))
              (setq *win-seen* (wrap 32 (+ *win-seen* 1))))
     closed))
+
+;;; ---- host settings of the window back ends ---------------------------------------------------------
+
+(define-host-setting "WL_LEASE" "NAME"
+  "the connector the Wayland compositor leases, by its name, such as DP-2 (default: the first one it offers); one not offered is refused with the names offered"
+  :when :window-wayland-lease)
+(define-host-setting "DRM_DEV" "FILE"
+  "the DRM card driven (default /dev/dri/card0)"
+  :when :window-android-kms)
+(define-host-setting "FB_DEV" "FILE"
+  "the framebuffer (default /dev/graphics/fb0, else /dev/fb0)"
+  :when :window-android-fbdev)

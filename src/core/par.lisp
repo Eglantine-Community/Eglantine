@@ -28,3 +28,7 @@
   "the number of the worker that runs the current iteration of an independent loop: 0 here (ctil
    lowers the call to the resolute's)"
   0)
+
+(define-host-setting "PAR_WORKERS" "N"
+  "the worker threads of the description's independent loops (docs/ctil.md; default: the online CPUs, at most 32)"
+  :when (:not (:os :dos)))

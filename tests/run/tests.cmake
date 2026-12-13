@@ -12,6 +12,9 @@ xspe_eval_test(run_title ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_SPIR
 # a boot failure names the IMAGE argument and its fmt-e-* reason (src/run/machine.lisp, src/lib/util.lisp)
 xspe_eval_test(run_boot_error ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${XSPE_RUN}
     ${CMAKE_CURRENT_LIST_DIR}/boot_error.lisp)
+# --help settings come declaratively from loaded Lisp subsystems filtered by the build model (no dead getenv)
+xspe_eval_test(run_help_settings ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${XSPE_RUN}
+    ${CMAKE_CURRENT_LIST_DIR}/help_settings.lisp)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME run_boot_error_bin
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/run_boot_error_bin.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}

@@ -202,7 +202,28 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun build-features ()
     "the build's switches that are on (keywords); nil without a build model"
-    (getf (find-model 'build nil) :features)))
+    (getf (find-model 'build nil) :features))
+
+  (defun host-setting-active-p (when)
+    "T when WHEN matches the current build model (defmodel build).
+     WHEN is NIL (always active), a feature keyword, (:any s...), (:all s...), (:not s),
+     (:platform p...), or (:os o...)."
+    (cond ((null when) t)
+          ((keywordp when) (and (member when (build-features)) t))
+          ((consp when)
+           (ecase (first when)
+             (:any (some #'host-setting-active-p (rest when)))
+             (:all (every #'host-setting-active-p (rest when)))
+             (:not (not (host-setting-active-p (second when))))
+             (:platform (and (member (getf (find-model 'build nil) :platform :unix) (rest when)) t))
+             (:os (and (member (getf (find-model 'build nil) :os :unix) (rest when)) t))))
+          (t (error "define-host-setting: bad :when spec ~S" when))))
+
+  (defun active-host-settings ()
+    "Active platform settings declared via DEFINE-HOST-SETTING as cli.lisp (:env NAME META WHAT) forms."
+    (loop for (name meta what when) in *host-settings*
+          when (host-setting-active-p when)
+            collect (list :env name meta what))))
 
 (defmacro build-case (&rest clauses)
   (let* ((fs (build-features))

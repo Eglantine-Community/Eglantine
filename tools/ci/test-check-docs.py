@@ -256,6 +256,23 @@ CASES = [
         'src/sys/aa/main.lisp:4: the setting AA_RECORD is declared and no resolute reads it (CTIL_ENV("AA_RECORD"))',
     ),
     (
+        'a host setting declared in a subsystem file',
+        {
+            'src/present/hosts.lisp': '(define-host-setting "VK_TEST" "N" "a test setting")\n',
+            'tools/ctil/resolute/vulkan/present.c': 'const char *v = getenv(CTIL_ENV("VK_TEST"));\n',
+            'docs/run.md': ('| `KIT_AUDIO` | | `none`: no audio |\n', '| `KIT_AUDIO` | | `none`: no audio |\n| `KIT_VK_TEST` | | a test setting |\n'),
+        },
+        '',
+    ),
+    (
+        'a dead host setting declared in a subsystem file',
+        {
+            'src/present/hosts.lisp': '(define-host-setting "VK_DEAD" "N" "a dead setting")\n',
+            'docs/run.md': ('| `KIT_AUDIO` | | `none`: no audio |\n', '| `KIT_AUDIO` | | `none`: no audio |\n| `KIT_VK_DEAD` | | a dead setting |\n'),
+        },
+        'src/present/hosts.lisp:1: the setting VK_DEAD is declared and no resolute reads it (CTIL_ENV("VK_DEAD"))',
+    ),
+    (
         'a setting with no row',
         {'docs/run.md': ('| `KIT_AUDIO` | | `none`: no audio |\n', '')},
         'src/run/machine.lisp:7: KIT_AUDIO has no row in docs/run.md\'s table under <!-- settings -->',

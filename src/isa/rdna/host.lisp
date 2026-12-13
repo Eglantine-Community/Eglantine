@@ -40,3 +40,7 @@
   (signed-byte 32) -1)
 (defhost host-hsa-dispatch-ns () (unsigned-byte 64) 0)
 (defhost host-hsa-close () nil nil)
+
+(define-host-setting "HSA_RUNTIME" "FILE"
+  "ROCm's HSA runtime library (default: libhsa-runtime64.so.1)"
+  :when :gpu-rocm)

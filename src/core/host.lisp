@@ -96,6 +96,28 @@
      (dolist (n ',names) (pushnew n *ctil-storeless-hosts*))
      nil))
 
+;; Declarative platform settings (environment variables KIT_<NAME> with no CLI option): each subsystem
+;; declares the settings its resolute actually reads, right beside its defhosts, optionally gated by
+;; :when against defmodel build (host-setting-active-p in model.lisp). DEFINE-MACHINE-OPTIONS collects
+;; active-host-settings at build time so --help is generated from the loaded Lisp descriptions alone.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *host-settings* nil
+    "Platform settings declared by loaded subsystems, in declaration order: ((name meta what when) ...).")
+
+  (defun register-host-setting (name meta what when)
+    (let ((entry (list name meta what when)))
+      (setq *host-settings*
+            (append (remove name *host-settings* :key #'first :test #'string=)
+                    (list entry)))
+      name)))
+
+(defmacro define-host-setting (name meta what &key when)
+  "Declare a platform setting (KIT_<NAME>, no CLI option) owned by the loaded subsystem.
+   WHEN gates it against defmodel build: NIL (always active when this file is loaded), a feature keyword,
+   (:any s...), (:all s...), (:not s), (:platform p...), or (:os o...)."
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (register-host-setting ,name ,meta ,what ',when)))
+
 ;; (defhost name ((param type) ...) result-type body...)
 ;; result-type NIL: the host function returns nothing.
 (defmacro defhost (name params result &body reference)

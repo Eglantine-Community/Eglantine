@@ -179,10 +179,16 @@ foreach(want
         "\noptions of this machine:\n  --alpha +a flag\n  --cpi N +a number of a range [(]default 2[)]\n"
         "\n  --shape S +a word, round or square [(]default round[)] [[]KIT_OPTTEST_SHAPE[]]\n"
         "\n  --video-out MODE +the video modes the console offers the game[^\n]* [[]KIT_VIDEO_OUT[]]\n"
-        "\nsettings with no option [(]environment variables; an option's is named in [[] []][)]:\n  KIT_VK_DEVICE N "
+        "\nsettings with no option [(]environment variables; an option's is named in [[] []][)]:\n"
+        "\n  KIT_VK_DEVICE N "
         "\n  KIT_OPTTEST_RECORD FILE +a setting with no option\n$")
     if(NOT out MATCHES "${want}")
         string(APPEND failed "\n  --help has no match of [${want}]")
+    endif()
+endforeach()
+foreach(dead "KIT_INPUT " "KIT_DX12_ADAPTER" "KIT_MTL_DEVICE" "KIT_AMDGPU_DEVICE" "KIT_ASIO_DRIVER" "KIT_WL_LEASE" "KIT_JOY ")
+    if(out MATCHES "${dead}")
+        string(APPEND failed "\n  --help lists inactive/dead setting [${dead}]")
     endif()
 endforeach()
 if(NOT rc EQUAL 0 OR NOT err STREQUAL "")
