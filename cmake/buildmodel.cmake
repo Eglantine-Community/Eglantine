@@ -105,27 +105,14 @@ function(xspe_model_key var value doc)
     set(${var} "$CACHE{${var}}" PARENT_SCOPE)
 endfunction()
 
-# xspe_model_key_or_probe(<var> <value> <doc>): as xspe_model_key, but VALUE "" (native) means the probe's
-# own default (vklimits.cmake and mtllimits.cmake set VAR when the cache has none): a value the model gave
-# leaves the cache, so the probe decides again
+# xspe_model_key_or_probe(<var> <value> <doc>): kept as a thin wrapper around xspe_model_key;
+# XSPE_VK_LIMITS and XSPE_MTL_LIMITS now default to "auto" under native instead of unsetting cache.
 function(xspe_model_key_or_probe var value doc)
     if(value STREQUAL "")
-        # native: the key's own probe decides; what it writes follows the family when the family changes again
-        # ("<probe>"); a value set by hand stays one ("<override>")
-        set(from "$CACHE{XSPE_MODEL_FROM_${var}}")
-        set(mark "<probe>")
-        if(DEFINED CACHE{${var}} AND DEFINED CACHE{XSPE_MODEL_FROM_${var}})
-            if("$CACHE{${var}}" STREQUAL "${from}")
-                unset(${var} CACHE)
-            elseif(NOT from STREQUAL "<probe>")
-                set(mark "<override>")
-            endif()
-        endif()
-        set(XSPE_MODEL_FROM_${var} "${mark}" CACHE INTERNAL "the value build model last gave ${var}")
-    else()
-        xspe_model_key(${var} "${value}" "${doc}")
-        set(${var} "${${var}}" PARENT_SCOPE)
+        set(value auto)
     endif()
+    xspe_model_key(${var} "${value}" "${doc}")
+    set(${var} "${${var}}" PARENT_SCOPE)
 endfunction()
 
 # ---- the families ----
@@ -208,8 +195,8 @@ set(xspe_gpu_cost_apple-m1 applegpu)
 set(xspe_gpu_cost_dynamic generic)
 set(xspe_gprofile "")
 if(XSPE_GPU_MODEL STREQUAL "native")
-    # vklimits.cmake's own default: device when vulkaninfo runs, else spec
-    set(xspe_vkl "")
+    # auto: try device (vulkaninfo), fall back cleanly to spec without ending the build
+    set(xspe_vkl auto)
     set(xspe_gcost auto)
 elseif(XSPE_GPU_MODEL STREQUAL "dynamic")
     set(xspe_vkl dynamic)
@@ -223,11 +210,11 @@ else()
     set(xspe_vkl spec)
     set(xspe_gcost ${xspe_gpu_cost_${XSPE_GPU_MODEL}})
 endif()
-xspe_model_key_or_probe(XSPE_VK_LIMITS "${xspe_vkl}"
-    "where the Vulkan limits come from: device (vulkaninfo), spec, profile (XSPE_VK_PROFILE) or dynamic (run time)")
+xspe_model_key(XSPE_VK_LIMITS "${xspe_vkl}"
+    "where the Vulkan limits come from: auto (device when vulkaninfo succeeds, else spec), device, spec, profile (XSPE_VK_PROFILE) or dynamic (run time)")
 # Metal (a build with the Metal host): a baseline or dynamic takes the spec tables of family apple7, the
 # M1's (MTLGPUFamilyApple7) [MTLFST]; the AIR cost model of the only Apple GPU measured for apple-m1
-set(xspe_mtl "")
+set(xspe_mtl auto)
 set(xspe_air generic)
 if(NOT XSPE_GPU_MODEL STREQUAL "native")
     set(xspe_mtl spec)
@@ -235,8 +222,8 @@ endif()
 if(XSPE_GPU_MODEL STREQUAL "apple-m1")
     set(xspe_air apple-m5)
 endif()
-xspe_model_key_or_probe(XSPE_MTL_LIMITS "${xspe_mtl}"
-    "where the Metal limits come from: device (mtldevice probe) or spec")
+xspe_model_key(XSPE_MTL_LIMITS "${xspe_mtl}"
+    "where the Metal limits come from: auto (device when mtldevice probe succeeds, else spec), device or spec")
 xspe_model_key(XSPE_COST_AIR ${xspe_air} "AIR GPU cost model: generic or apple-m5")
 xspe_model_key(XSPE_VK_PROFILE "${xspe_gprofile}" "the Vulkan profile of XSPE_VK_LIMITS=profile (src/isa/vk/profiles)")
 xspe_model_key(XSPE_COST_GPU ${xspe_gcost}

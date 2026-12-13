@@ -298,9 +298,9 @@ its code is compiled in:
 | `sdl` | | an alias: `sdl3` |
 | `android` | | an alias: `ainput` in an app, `evdev` rooted |
 | `x11` | | an alias: `x11_raw`, then `x11_xinput`, then `x11_core` (the first that pairs with the window) |
-| `auto` | | an alias: on Windows `rawinput_xinput` when an XInput library is found, else `rawinput` (on other hosts: `x11_raw`, `x11_xinput`, `x11_core`, `sdl3`, `dos`, `ainput`, `evdev`, `none`) |
+| `auto` | | the default: pairs with `XSPE_WINDOW_HOST` — raw/lightweight first on native builds (`x11_raw_xi2` -> `x11_raw_core` -> `x11_raw` with `x11_raw`, `rawinput_xinput` -> `rawinput_xinput_dll` -> `rawinput` with `win_raw`, `evdev` with Wayland, `dos` on DOS, `ainput`/`evdev` on Android, `sdl3` with `sdl3`), broadest coverage on non-native/CI builds (`x11_raw` with `x11_raw`, `rawinput_xinput_dll` with `win_raw`, `sdl3` with `sdl3`), falling back to `none` |
 
-Default: `x11` with an X11 window host, `auto` with `win_raw` (or on Windows without SDL 3), `sdl` when SDL 3 is found, `dos` on MS-DOS, `android` on Android, else `none`. An X11 input back end reads its window's connection, and the `rawinput*` back ends read `win_raw`'s window messages, so configure refuses a mismatched pair: the
+Default: `auto` on every platform. An X11 input back end reads its window's connection, and the `rawinput*` back ends read `win_raw`'s window messages, so configure refuses a mismatched pair: the
 `x11_raw*` input needs the `x11_raw` window, and `x11_xinput` / `x11_core` need `x11_xcb` or `x11_xlib` (XCB's
 connection, through XGetXCBConnection for Xlib). Configure prints what a
 name resolves to. A row is added to `cmake/switch.cmake`'s

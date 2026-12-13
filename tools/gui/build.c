@@ -1183,6 +1183,8 @@ int kit_options(const BuildOpts *o, const char *format)
 		gpu_tested(o->src, &gpus);
 		int nul = open("/dev/null", O_WRONLY), keep2 = dup(2);
 		for (size_t g = 0; g < gpus.n; g++) {
+			if (!strcmp(gpus.v[g], "auto"))
+				continue;
 			size_t nd = 0;
 			while (o->defs && o->defs[nd])
 				nd++;

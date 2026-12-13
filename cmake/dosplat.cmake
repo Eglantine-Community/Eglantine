@@ -36,7 +36,7 @@ include(${PROJECT_SOURCE_DIR}/tools/dosload/dosprog.cmake)
 function(dos_kit_target kit_c)
     set(rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute)
     # the audio host's files (XSPE_AUDIO_HOST: tools/dosload/dosprog.cmake dos_audio)
-    dos_audio("${XSPE_AUDIO_HOST}" ${rt} audio_srcs audio_def)
+    dos_audio("${XSPE_AUDIO_HOST_IS}" ${rt} audio_srcs audio_def)
     add_executable(${XSPE_PREFIX} ${kit_c} ${rt}/dos/dos.c ${rt}/dos/dosrt.c ${rt}/dos/vdpci.c ${rt}/dos/isa.c
         ${rt}/dos/dosaud.c ${audio_srcs} ${rt}/nogpu/nogpu.c)
     # the same name as on unix, kit.n64.vr4300.hle (cmake/kit.cmake), with no .elf: DOS sees its 8.3 part

@@ -499,7 +499,14 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
         target_compile_definitions(${XSPE_PREFIX} PRIVATE CTIL_MEDIA_I915)
         target_include_directories(${XSPE_PREFIX} PRIVATE ${XSPE_GEN_DIR}/mfx)
     endif()
-    xspe_window_check(xspe_sdl3 xspe_icon xspe_window_warnings "${XSPE_WITH_SDL3}" "${XSPE_SDL3_INCLUDE}"
+    set(xspe_want_sdl3 ${XSPE_WITH_SDL3})
+    if(NOT XSPE_WINDOW_HOST_IS STREQUAL "sdl3" AND NOT XSPE_INPUT_HOST_IS STREQUAL "sdl3" AND NOT XSPE_AUDIO_HOST_IS STREQUAL "sdl3")
+        if(NOT XSPE_SDL3_INCLUDE OR NOT XSPE_SDL3_LIBRARY)
+            # native/raw window, input and audio hosts need no SDL 3: avoid a misleading "no window, input or audio" warning
+            set(xspe_want_sdl3 OFF)
+        endif()
+    endif()
+    xspe_window_check(xspe_sdl3 xspe_icon xspe_window_warnings "${xspe_want_sdl3}" "${XSPE_SDL3_INCLUDE}"
         "${XSPE_SDL3_LIBRARY}" "${XSPE_RSVG_CONVERT}")
     foreach(w IN LISTS xspe_window_warnings)
         message(WARNING "${w}")

@@ -573,9 +573,18 @@ add_test(NAME cmake_weak_switch COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_
 # the direct-stack switch: on in hle, off in mle and lle, -DXSPE_DIRECT_STACK overriding either way
 add_test(NAME cmake_stack_switch COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/stackswitch -P ${xspe_tests}/core/stackswitch.cmake)
+# default XSPE_GPU=auto across platforms, native vs CI/dynamic (cmake/gpudefault.cmake)
+add_test(NAME cmake_gpu_default COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gpudefault -P ${xspe_tests}/core/gpudefault.cmake)
+# default XSPE_*_HOST=auto across platforms, native vs CI/dynamic (cmake/switch.cmake)
+add_test(NAME cmake_host_auto COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hostauto -P ${xspe_tests}/core/hostauto.cmake)
 # default XSPE_HOST from CMAKE_SYSTEM_PROCESSOR (cmake/hostdefault.cmake)
 add_test(NAME cmake_host_default COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
     -P ${xspe_tests}/core/hostdefault.cmake)
+# XSPE_VK_LIMITS=auto fallback to spec without vulkaninfo; explicit device stays strict (cmake/vklimits.cmake)
+add_test(NAME cmake_vklimits_auto COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vklimits_auto -P ${xspe_tests}/core/vklimits_auto.cmake)
 # the flags of the C programs that write float reference cases from the host's
 # floats (tests/core/fltcases.cmake): strict IEEE semantics
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")

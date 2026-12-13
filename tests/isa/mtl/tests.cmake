@@ -69,7 +69,7 @@ mtl_limits_test(mtl_limits load)
 mtl_limits_test(mtl_limits_fold fold)
 mtl_limits_test(mtl_limits_spec spec)
 set_tests_properties(mtl_limits_spec PROPERTIES LABELS golden)
-if(XSPE_MTL_LIMITS STREQUAL "device")
+if(XSPE_MTL_LIMITS_IS STREQUAL "device")
     mtl_limits_test(mtl_limits_device device)
 endif()
 

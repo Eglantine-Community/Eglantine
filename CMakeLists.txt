@@ -37,9 +37,6 @@ include(cmake/opus.cmake)
 # what the build knows of its host: native (probed here), a baseline or dynamic, per family
 # (XSPE_BUILD_MODEL, XSPE_CPU_MODEL, XSPE_GPU_MODEL, XSPE_WINDOW_MODEL; docs/build-models.md)
 include(cmake/buildmodel.cmake)
-# the slots of the build's work (XSPE_GPUS, by default auto: sw and every GPU; docs/multigpu.md): after the build
-# models, before anything reads XSPE_GPU, which becomes the first GPU slot's host
-include(cmake/gpuslots.cmake)
 # A build is made for the system that builds it (README, docs/design.md): every C target, and
 # the C the tests and scripts compile from generated code, use the host CPU's full ISA (or the
 # level XSPE_CPU_MODEL names).
@@ -107,6 +104,9 @@ set(XSPE_MACHINE ps3 CACHE STRING "the machine: src/sys/<machine> or src/sys/<fa
 set(XSPE_OS_DIR ${PROJECT_SOURCE_DIR}/src/os)
 include(cmake/machine.cmake)
 xspe_resolve_machine(${PROJECT_SOURCE_DIR}/src/sys "${XSPE_MACHINE}")
+# the slots of the build's work (XSPE_GPUS, by default auto: sw and every GPU; docs/multigpu.md): after the build
+# models and machine resolution, before anything reads XSPE_GPU, which becomes the first GPU slot's host
+include(cmake/gpuslots.cmake)
 # the PS1 BIOS's Kanji font, fetched (cmake/cpmfile.cmake): <build>/gen/ps1font.lisp
 include(cmake/ps1.cmake)
 # Horizon's tables, made from ScarletNX and committed (remade only with XSPE_REGEN), before the binary that loads them;

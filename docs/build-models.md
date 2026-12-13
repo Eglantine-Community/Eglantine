@@ -60,9 +60,9 @@ none of them: its forms read the same data.
 
 A finer key follows its family (`xspe_model_key`): the cache remembers the value the family gave
 (`XSPE_MODEL_FROM_<KEY>`), and when the family changes, a key that still has that value takes the new one, said
-once. A key set to another value is an override: it is kept, and every configure says so. A key that has a probe of
-its own (`XSPE_VK_LIMITS`, `XSPE_MTL_LIMITS`) leaves the cache when its family goes back to `native`, so the probe
-decides again.
+once. A key set to another value is an override: it is kept, and every configure says so. Under `native`,
+`XSPE_VK_LIMITS` and `XSPE_MTL_LIMITS` default to `auto` (trying `device` and falling back cleanly to `spec`
+without ending the build if `vulkaninfo` or the Metal probe is absent or fails).
 
 **Not a build model: `XSPE_FLOAT_MODEL`** (`exact` or `unsafe`, `docs/float.md`). It looks like a family, a key
 with models under `src/isel/fmodel<model>.lisp`, but it chooses the guest's semantics, not what the build knows
@@ -134,8 +134,9 @@ per level where the call outs differ (`tests/golden/isel_grvx64.<level>.out`).
 
 | Value | Family value | Lisp (the plans) | `vklimits.h` |
 |---|---|---|---|
-| `device` | native (vulkaninfo runs) | the device's values | the device's constants |
-| `spec` | native (no vulkaninfo); `apple-m1` | the spec's requirement at `XSPE_VK_API` | the same constants |
+| `auto` (default) | native | tries `device` via `vulkaninfo`; falls back cleanly to `spec` if absent or failing | the device's constants, else the spec's |
+| `device` | explicit | the device's values (strict: fails without `vulkaninfo`) | the device's constants |
+| `spec` | `apple-m1` (or explicit) | the spec's requirement at `XSPE_VK_API` | the same constants |
 | `profile` | `vk-1.3-desktop`, `vk-1.3-mobile` | the profile's requirement, or the spec's where it names none or is weaker | the same constants |
 | `dynamic` | `dynamic` | the spec's requirement (a plan holds on any conforming device) | a struct filled at device creation, the same names reading it |
 

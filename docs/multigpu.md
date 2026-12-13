@@ -28,8 +28,8 @@ efficient set for the machine that builds:
 
 | build model (`XSPE_GPU_MODEL`, [build-models.md](build-models.md)) | `auto` gives |
 |---|---|
-| `native` | `sw` (the processor) and the `XSPE_GPU` host on each display controller of the machine (PCI class `0x03`, from sysfs); a raw host takes only its vendor's devices |
-| `dynamic` (CI) | `sw` and the `XSPE_GPU` host (`vk`, `mtl` or `dx12`, as the platform needs), both priced at run time |
+| `native` | `sw` (the processor) and the `XSPE_GPU` host (`auto` picks raw GPUs first where probed and supported by the machine, e.g. `amdgpu` on Linux RDNA or `i915` on FreeBSD Intel, then the platform GPU API `dx12`/`mtl`/`vk`, falling back to `sw`) on each display controller of the machine (PCI class `0x03`, from sysfs); a raw host takes only its vendor's devices |
+| `dynamic` (CI) | `sw` and the `XSPE_GPU` host (`auto` picks the widest-coverage GPU API per platform: `mtl` on Apple, `vk` on Linux/BSD/Windows/Android, `dx12` on Windows without Vulkan, falling back to `sw`), both priced at run time |
 | a named baseline | `sw` (priced at run time) and the `XSPE_GPU` host on the preset's cost model |
 
 On this machine `auto` gives `sw;vk@0000:03:00.0;vk@0000:11:00.0`, and `sw` becomes its two clusters: `sw:0` (the

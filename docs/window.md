@@ -71,6 +71,7 @@ and no loop in the code.
 | `android_fbdev` | rooted Android: the framebuffer (every level) | winkms.c | — | the framebuffer, two pages panned |
 | `wayland_lease` | a connector leased from the Wayland compositor (wp_drm_lease_device_v1), through atomic KMS, else wayland_raw's window (Linux) | winlease.c, wllease.c, winkms.c, kmsat.c, winwlraw.c, wlraw.c | — | dumb buffers on the lease's fd, also the scanout buffers; the toplevel's, as wayland_raw |
 | `none` | no window system | window.c | — | the platform's direct display, or the screen's own buffer |
+| `auto` | default: raw/lightweight first on native builds (`x11_raw` on Unix/BSD, `wayland_raw` on pure Wayland with a raw/sw GPU, `win_raw` on Windows, `sdl3` on Apple, `android` on Android, `none` on DOS), widest coverage (`sdl3` first) on non-native/CI builds, always falling back cleanly to `none` | | | |
 | `sdl` | alias: `sdl3` | | | |
 | `x11` | alias: `x11_raw`, then `x11_xcb`, then `x11_xlib` | | | |
 | `wayland` | alias: `wayland_raw` | | | |
@@ -79,9 +80,12 @@ and no loop in the code.
 
 The rows are `xspe_host_option`'s (cmake/switch.cmake). An alias resolves at configure time to the first
 candidate that builds and whose library pkg-config finds, and configure prints the result
-(`XSPE_WINDOW_HOST=x11 resolves to x11_xcb`). A concrete name can always be given. A host that cannot build here
-is refused, never swapped. The default is sdl where SDL 3 is found, otherwise win on Windows, otherwise x11,
-otherwise none. MS-DOS is always none. Metal needs sdl, because its layer is SDL's view.
+(`XSPE_WINDOW_HOST=auto resolves to x11_raw`). A concrete name can always be given. A host that cannot build here
+is refused, never swapped. The default is `auto`: on native builds it picks the most raw and lightweight compatible
+host (`x11_raw` on Unix/BSD, `wayland_raw` on a pure Wayland session with a raw/sw GPU, `win_raw` on Windows,
+`sdl3` on Apple, `android` on Android, `none` on MS-DOS); on non-native/CI builds (`XSPE_BUILD_MODEL` or
+`XSPE_WINDOW_MODEL` not `native`) it prefers `sdl3` for maximum runtime coverage and falls back cleanly if SDL 3 is
+absent. Metal needs `sdl3`, because its layer is SDL's view.
 
 x11_raw is preferred, then XCB, then Xlib:
 - x11_raw allocates nothing per event or reply (XCB mallocs each), keeps every request in our own ring with no

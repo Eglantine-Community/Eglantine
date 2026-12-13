@@ -324,6 +324,22 @@ endfunction()
 # I/O completion ports), rio (Registered I/O, Windows 8). io_uring: io_uring_raw, else io_uring_lib. auto: the
 # platform's best that builds, io_uring first on Linux when the kernel allows it, IOCP on Windows. The user's
 # choices of 2026-12-11. The old values ON and OFF are auto and none.
+# Native (this machine: raw & lightweight first) vs non-native / CI (widest coverage per platform)
+set(xspe_host_native ON)
+if(DEFINED XSPE_BUILD_MODEL AND NOT XSPE_BUILD_MODEL STREQUAL "native")
+    set(xspe_host_native OFF)
+endif()
+set(xspe_win_native ${xspe_host_native})
+if(DEFINED XSPE_WINDOW_MODEL AND NOT XSPE_WINDOW_MODEL STREQUAL "native")
+    set(xspe_win_native OFF)
+endif()
+# SDL 3 probe shared by audio, window and input hosts
+find_path(XSPE_SDL3_INCLUDE SDL3/SDL.h)
+find_library(XSPE_SDL3_LIBRARY SDL3)
+set(xspe_have_sdl3 OFF)
+if(XSPE_SDL3_INCLUDE AND XSPE_SDL3_LIBRARY AND (NOT DEFINED XSPE_WITH_SDL3 OR XSPE_WITH_SDL3))
+    set(xspe_have_sdl3 ON)
+endif()
 if(DEFINED CACHE{XSPE_NET_HOST} AND "$CACHE{XSPE_NET_HOST}" MATCHES "^(ON|OFF|TRUE|FALSE|YES|NO|1|0)$")
     if($CACHE{XSPE_NET_HOST})
         set(xspe_net_was auto)
@@ -333,10 +349,18 @@ if(DEFINED CACHE{XSPE_NET_HOST} AND "$CACHE{XSPE_NET_HOST}" MATCHES "^(ON|OFF|TR
     message(STATUS "XSPE_NET_HOST=$CACHE{XSPE_NET_HOST}, a switch before: now the network host ${xspe_net_was}")
     set(XSPE_NET_HOST ${xspe_net_was} CACHE STRING "" FORCE)
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(xspe_net_auto =io_uring_raw,io_uring_lib,sockets)
+# a 32-bit CPU host (i386), Android and DOS have no host network by default; DOS has no sockets
+if(NOT XSPE_PLATFORM STREQUAL "unix" OR XSPE_HOST STREQUAL "i386")
+    set(xspe_net_auto =none)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(xspe_host_native)
+        set(xspe_net_auto =io_uring_raw,io_uring_lib,sockets,none)
+    else()
+        # CI / non-native Linux: BSD sockets cover every Linux kernel and container (even with io_uring disabled)
+        set(xspe_net_auto =sockets,none)
+    endif()
 elseif(WIN32)
-    set(xspe_net_auto =iocp,wsapoll)
+    set(xspe_net_auto =iocp,wsapoll,none)
 else()
     set(xspe_net_auto =sockets,none)
 endif()
@@ -344,12 +368,20 @@ endif()
 # or absent; 1 limits it to privileged users and io_uring_group, 2 to none, and a run must not need privileges.
 # Another build model builds it, and its run refuses it with a message when the kernel does (the dynamic floor)
 set(xspe_net_uring_kernel ON)
-if(XSPE_CPU_MODEL STREQUAL "native" AND EXISTS /proc/sys/kernel/io_uring_disabled)
+if((NOT DEFINED XSPE_CPU_MODEL OR XSPE_CPU_MODEL STREQUAL "native") AND EXISTS /proc/sys/kernel/io_uring_disabled)
     file(READ /proc/sys/kernel/io_uring_disabled xspe_uring_off)
     string(STRIP "${xspe_uring_off}" xspe_uring_off)
     if(NOT xspe_uring_off STREQUAL "0")
         set(xspe_net_uring_kernel OFF)
         message(STATUS "XSPE_NET_HOST: this kernel's io_uring_disabled is ${xspe_uring_off}: no io_uring back end")
+    endif()
+endif()
+set(xspe_have_uring_hdr ON)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND XSPE_PLATFORM STREQUAL "unix" AND CMAKE_C_COMPILER_LOADED)
+    include(CheckIncludeFile)
+    check_include_file(linux/io_uring.h XSPE_HAVE_LINUX_IO_URING)
+    if(NOT XSPE_HAVE_LINUX_IO_URING)
+        set(xspe_have_uring_hdr OFF)
     endif()
 endif()
 # liburing for io_uring_lib (pkg-config)
@@ -366,20 +398,18 @@ if(NOT XSPE_LIBURING_FOUND)
     set(XSPE_HOST_AVAIL_XSPE_NET_HOST_io_uring_lib OFF)
     set(XSPE_HOST_WHY_XSPE_NET_HOST_io_uring_lib "liburing (pkg-config finds none)")
 endif()
+if(NOT xspe_have_uring_hdr)
+    set(XSPE_HOST_AVAIL_XSPE_NET_HOST_io_uring_raw OFF)
+    set(XSPE_HOST_WHY_XSPE_NET_HOST_io_uring_raw "<linux/io_uring.h>")
+endif()
 if(NOT xspe_net_uring_kernel)
     foreach(h io_uring_raw io_uring_lib)
         set(XSPE_HOST_AVAIL_XSPE_NET_HOST_${h} OFF)
         set(XSPE_HOST_WHY_XSPE_NET_HOST_${h} "a kernel that allows io_uring (kernel.io_uring_disabled is ${xspe_uring_off})")
     endforeach()
 endif()
-# a 32-bit CPU host (i386) and DOS have none by default; DOS has no sockets
-if(XSPE_PLATFORM STREQUAL "unix" AND NOT XSPE_HOST STREQUAL "i386")
-    set(xspe_net_host_default auto)
-else()
-    set(xspe_net_host_default none)
-endif()
-xspe_host_option(XSPE_NET_HOST ${xspe_net_host_default}
-    "the host's network under --net lan and host (the default: auto, the platform's best)"
+xspe_host_option(XSPE_NET_HOST auto
+    "the host's network under --net lan and host (the default: auto)"
     ROWS
     "none|unix,android,dos|no host network: a run has --net loop and off alone"
     "sockets|unix|BSD sockets, non-blocking, polled on the machine's tick (unix/net.c)"
@@ -405,8 +435,8 @@ xspe_switch(net-host VAR XSPE_NET_HOST_ON DEFAULT ${xspe_net_on}
 # (Linux 5.6), one io_uring_enter for all of them, by the raw system calls (unix/uring.h, shared with the network's
 # poll); io_uring_lib: the same by liburing. iocp: the image opened overlapped on Windows, its pieces issued together
 # and their completions taken from one I/O completion port. int21: DOS's own reads (dos/dos.c). io_uring:
-# io_uring_raw, else io_uring_lib. auto: io_uring when the kernel allows it, iocp on Windows, mmap elsewhere, DOS's
-# int21. The user's choices of 2026-12-11. The kernel's io_uring and liburing are the network host's probes above.
+# io_uring_raw, else io_uring_lib. auto: io_uring when the kernel allows it on native Linux, mmap on CI/non-native
+# Linux, iocp on Windows, mmap elsewhere, DOS's int21.
 if(NOT xspe_net_uring_kernel)
     foreach(h io_uring_raw io_uring_lib)
         set(XSPE_HOST_AVAIL_XSPE_FILE_HOST_${h} OFF)
@@ -416,8 +446,18 @@ elseif(NOT XSPE_LIBURING_FOUND)
     set(XSPE_HOST_AVAIL_XSPE_FILE_HOST_io_uring_lib OFF)
     set(XSPE_HOST_WHY_XSPE_FILE_HOST_io_uring_lib "liburing (pkg-config finds none)")
 endif()
+if(NOT xspe_have_uring_hdr)
+    set(XSPE_HOST_AVAIL_XSPE_FILE_HOST_io_uring_raw OFF)
+    set(XSPE_HOST_WHY_XSPE_FILE_HOST_io_uring_raw "<linux/io_uring.h>")
+endif()
+if(xspe_host_native)
+    set(xspe_file_auto =io_uring_raw,io_uring_lib,iocp,mmap,pread,int21)
+else()
+    # CI / non-native Linux: mmap covers every kernel and container (even with io_uring disabled)
+    set(xspe_file_auto =iocp,mmap,pread,int21)
+endif()
 xspe_host_option(XSPE_FILE_HOST auto
-    "how a host file that the run opened is read (the default: auto, the platform's best)"
+    "how a host file that the run opened is read (the default: auto)"
     ROWS
     "pread|unix,android|pread(2) a piece, or ReadFile at an offset on Windows (filerd.h)"
     "mmap|unix,android|the file mapped at its first read, each read a copy (mmap(2), or CreateFileMapping on Windows)"
@@ -426,7 +466,7 @@ xspe_host_option(XSPE_FILE_HOST auto
     "io_uring|=io_uring_raw,io_uring_lib|io_uring: the raw system calls, else liburing"
     "iocp|unix:Windows|the image overlapped, its pieces issued together, completions from one I/O completion port"
     "int21|dos|DOS's own reads (dos/dos.c)"
-    "auto|=io_uring_raw,io_uring_lib,iocp,mmap,int21|the platform's best that builds")
+    "auto|${xspe_file_auto}|the platform's best that builds")
 # The audio host (docs/audio.md, "Hosts" and "Synth hosts"): one a build, chosen here and never at run time, as
 # the GPU host is; only its code is compiled into the kit (cmake/kit.cmake, cmake/dosplat.cmake), and the
 # resolute calls it with no indirection (tools/ctil/resolute/unix/pcmhost.h). The table: a value, the platforms
@@ -451,28 +491,72 @@ foreach(m "ALSA;alsa" "PULSE;pulse" "PIPEWIRE;pipewire")
     list(GET m 1 h)
     if(NOT TARGET PkgConfig::XSPE_PC_${v})
         set(XSPE_HOST_AVAIL_XSPE_AUDIO_HOST_${h} OFF)
+        set(XSPE_HOST_WHY_XSPE_AUDIO_HOST_${h} "its library (pkg-config finds none)")
     endif()
 endforeach()
-# pcm: on unix an alias, the platform's hosts in its order of preference; on DOS a host of its own (the card is
-# found at run time: tools/dosload/dosprog.cmake dos_audio)
+if(NOT WIN32 AND XSPE_PLATFORM STREQUAL "unix")
+    if(CMAKE_C_COMPILER_LOADED)
+        include(CheckIncludeFile)
+        check_include_file(sys/soundcard.h XSPE_HAVE_OSS)
+    else()
+        set(XSPE_HAVE_OSS ON)
+    endif()
+    if(NOT XSPE_HAVE_OSS)
+        set(XSPE_HOST_AVAIL_XSPE_AUDIO_HOST_oss OFF)
+        set(XSPE_HOST_WHY_XSPE_AUDIO_HOST_oss "<sys/soundcard.h>")
+    endif()
+endif()
+if(NOT xspe_have_sdl3)
+    set(XSPE_HOST_AVAIL_XSPE_AUDIO_HOST_sdl3 OFF)
+    set(XSPE_HOST_WHY_XSPE_AUDIO_HOST_sdl3 "SDL 3 (XSPE_WITH_SDL3, SDL3/SDL.h)")
+endif()
+# auto (the default): raw/lightweight first on native builds, widest coverage on CI/non-native builds, falling back to none;
+# pcm stays as an alias (on DOS it is the concrete runtime-detected Sound Blaster / GUS host).
 if(XSPE_PLATFORM STREQUAL "dos")
     set(xspe_pcm_plats dos)
+    set(xspe_audio_auto =pcm,none)
 elseif(XSPE_PLATFORM STREQUAL "android")
-    set(xspe_pcm_plats =aaudio,opensles,tinyalsa)
+    set(xspe_pcm_plats =aaudio,opensles,tinyalsa,none)
+    set(xspe_audio_auto =aaudio,opensles,tinyalsa,none)
 elseif(CMAKE_SYSTEM_NAME MATCHES "^(FreeBSD|DragonFly)$")
-    set(xspe_pcm_plats =oss,sdl3)
+    set(xspe_pcm_plats =oss,pipewire,pulse,alsa,sdl3,none)
+    if(xspe_host_native)
+        set(xspe_audio_auto =oss,pipewire,pulse,alsa,sdl3,none)
+    else()
+        set(xspe_audio_auto =oss,sdl3,pipewire,pulse,alsa,none)
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "NetBSD")
+    set(xspe_pcm_plats =oss,pulse,sdl3,none)
+    if(xspe_host_native)
+        set(xspe_audio_auto =oss,pulse,sdl3,none)
+    else()
+        set(xspe_audio_auto =sdl3,oss,pulse,none)
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
+    set(xspe_pcm_plats =pulse,sdl3,none)
+    if(xspe_host_native)
+        set(xspe_audio_auto =pulse,sdl3,none)
+    else()
+        set(xspe_audio_auto =sdl3,pulse,none)
+    endif()
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(xspe_pcm_plats =pipewire,pulse,alsa,sdl3)
+    set(xspe_pcm_plats =pipewire,pulse,alsa,tinyalsa,oss,sdl3,none)
+    if(xspe_host_native)
+        set(xspe_audio_auto =pipewire,alsa,tinyalsa,pulse,oss,sdl3,none)
+    else()
+        # CI / non-native Linux: SDL 3 covers PipeWire, PulseAudio, ALSA and OSS dynamically at run time
+        set(xspe_audio_auto =sdl3,pipewire,pulse,alsa,tinyalsa,none)
+    endif()
+elseif(WIN32)
+    set(xspe_pcm_plats =sdl3,asio,none)
+    set(xspe_audio_auto =sdl3,asio,none)
 else()
-    set(xspe_pcm_plats =sdl3)
+    set(xspe_pcm_plats =sdl3,none)
+    set(xspe_audio_auto =sdl3,none)
 endif()
-if(XSPE_PLATFORM STREQUAL "android")
-    set(xspe_audio_default android)
-else()
-    set(xspe_audio_default pcm)
-endif()
-xspe_host_option(XSPE_AUDIO_HOST ${xspe_audio_default} "the audio host" COLUMNS KEEPS ROWS
-    "pcm|${xspe_pcm_plats}|ring|the platform's PCM host (FreeBSD and DragonFly oss, Linux pipewire, pulse or alsa, the first found, else sdl3, on DOS the Sound Blaster or the Gravis UltraSound found, on Android aaudio, opensles or tinyalsa, the first that builds)"
+xspe_host_option(XSPE_AUDIO_HOST auto "the audio host (the default: auto)" COLUMNS KEEPS ROWS
+    "auto|${xspe_audio_auto}|ring|the platform's best audio host that builds (raw/lightweight first on native builds, widest coverage on CI/non-native, else none)"
+    "pcm|${xspe_pcm_plats}|ring|the platform's PCM host (FreeBSD and DragonFly oss, Linux pipewire/pulse/alsa/tinyalsa, else sdl3/none, on DOS Sound Blaster or GUS, on Android aaudio/opensles/tinyalsa)"
     "android|=aaudio,opensles,tinyalsa|ring|Android's audio: aaudio (an app, API 26+), opensles (an app, API 21 to 25) or tinyalsa (rooted), the first that builds for XSPE_ANDROID_API and XSPE_ANDROID_ROOTED"
     "sb|dos|ring|a Sound Blaster alone (sbhost.c)"
     "gus|dos|ring|a Gravis UltraSound alone (gushost.c)"
@@ -500,7 +584,7 @@ foreach(xspe_ah opl2 opl3 speaker sdl3 oss alsa pulse pipewire asio aaudio opens
         set(XSPE_AUDIO_${xspe_ah_u} OFF)
     endif()
 endforeach()
-if(XSPE_AUDIO_HOST MATCHES "^(opl2|opl3|speaker)$")
+if(XSPE_AUDIO_HOST_IS MATCHES "^(opl2|opl3|speaker)$")
     set(XSPE_AUDIO_SYNTH ON)
 else()
     set(XSPE_AUDIO_SYNTH OFF)
@@ -539,16 +623,21 @@ if(DEFINED CACHE{XSPE_WITH_FFMPEG})
     unset(XSPE_WITH_FFMPEG CACHE)
 endif()
 # FFmpeg is built from source for the machine the build runs on (cmake/ffmpeg.cmake): not on a cross build, an
-# IA-32 host (no 32-bit FFmpeg there) or MS-DOS
+# IA-32 host (no 32-bit FFmpeg there), MS-DOS, Android, or without sh and make.
+find_program(XSPE_FFMPEG_SH NAMES sh bash)
+find_program(XSPE_FFMPEG_MAKE NAMES gmake make)
+mark_as_advanced(XSPE_FFMPEG_SH XSPE_FFMPEG_MAKE)
 if(CMAKE_CROSSCOMPILING OR XSPE_HOST STREQUAL "i386" OR NOT XSPE_PLATFORM STREQUAL "unix")
     set(XSPE_HOST_AVAIL_XSPE_MEDIA_HOST_ffmpeg OFF)
-    set(xspe_media_default none)
-else()
-    set(xspe_media_default ffmpeg)
+    set(XSPE_HOST_WHY_XSPE_MEDIA_HOST_ffmpeg "a native non-i386 unix build")
+elseif(NOT XSPE_FFMPEG_SH OR NOT XSPE_FFMPEG_MAKE)
+    set(XSPE_HOST_AVAIL_XSPE_MEDIA_HOST_ffmpeg OFF)
+    set(XSPE_HOST_WHY_XSPE_MEDIA_HOST_ffmpeg "a POSIX shell (sh) and GNU make (gmake/make)")
 endif()
-xspe_host_option(XSPE_MEDIA_HOST ${xspe_media_default}
-    "the media host (the default: ffmpeg where it builds, else none)"
+xspe_host_option(XSPE_MEDIA_HOST auto
+    "the media host (the default: auto, ffmpeg where it builds, else none)"
     ROWS
+    "auto|=ffmpeg,none|the platform's best media host that builds (ffmpeg where it builds, else none)"
     "ffmpeg|unix|FFmpeg's libavcodec decoders and libswscale's conversions, built from cpmfile.json's release (media/medffm.c, cmake/ffmpeg.cmake)"
     "i915|unix|H.264 on the Intel GPU's video engine (MFX), command streams of our own, no library, every other codec answering HOST-MEDIA-UNBUILT (media/medmfx.c, docs/media.md)"
     "none|unix,dos,android|no decoder: every open answers HOST-MEDIA-UNBUILT (media/media.c's own, or the dos resolute's)")
@@ -785,9 +874,7 @@ xspe_switch(explore VAR XSPE_WITH_EXPLORE DEFAULT OFF
 # is compiled into the kit (cmake/window.cmake) and the GPU host's device layer calls it with no indirection.
 # Its rows are xspe_host_option's: concrete hosts and generic names (aliases) resolved here to the first candidate
 # that builds and whose library is found. Adding a back end is one row here and its file in cmake/window.cmake.
-# what the rows need: SDL 3 (as cmake/kit.cmake finds it), XCB with MIT-SHM, Xlib with XShm (pkg-config)
-find_path(XSPE_SDL3_INCLUDE SDL3/SDL.h)
-find_library(XSPE_SDL3_LIBRARY SDL3)
+# what the rows need: SDL 3 (probed above), XCB with MIT-SHM, Xlib with XShm (pkg-config)
 find_package(PkgConfig QUIET)
 if(PKG_CONFIG_FOUND AND XSPE_PLATFORM STREQUAL "unix" AND NOT WIN32)
     foreach(m "XCB;xcb" "XCB_SHM;xcb-shm" "XCB_RANDR;xcb-randr" "XCB_RENDER;xcb-render" "XCB_XINPUT;xcb-xinput"
@@ -798,10 +885,6 @@ if(PKG_CONFIG_FOUND AND XSPE_PLATFORM STREQUAL "unix" AND NOT WIN32)
             pkg_check_modules(XSPE_PC_${v} QUIET IMPORTED_TARGET GLOBAL ${mod})
         endif()
     endforeach()
-endif()
-set(xspe_have_sdl3 OFF)
-if(XSPE_SDL3_INCLUDE AND XSPE_SDL3_LIBRARY AND (NOT DEFINED XSPE_WITH_SDL3 OR XSPE_WITH_SDL3))
-    set(xspe_have_sdl3 ON)
 endif()
 set(xspe_have_xcb OFF)
 if(TARGET PkgConfig::XSPE_PC_XCB AND TARGET PkgConfig::XSPE_PC_XCB_SHM AND NOT WIN32 AND NOT APPLE)
@@ -829,23 +912,46 @@ if(xspe_have_xraw AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 else()
     set(XSPE_HOST_AVAIL_XSPE_WINDOW_HOST_wayland_lease OFF)
 endif()
-# the default: sdl where SDL 3 is; else win on Windows; else x11; else none. MS-DOS: none
-if(XSPE_PLATFORM STREQUAL "dos")
-    set(xspe_window_default none)
-elseif(XSPE_PLATFORM STREQUAL "android")
-    set(xspe_window_default android)
-elseif(xspe_have_sdl3)
-    set(xspe_window_default sdl)
-elseif(WIN32)
-    set(xspe_window_default win)
-elseif(xspe_have_xraw OR xspe_have_xcb OR xspe_have_xlib)
-    set(xspe_window_default x11)
-else()
-    set(xspe_window_default none)
+# auto (the default): raw/lightweight first on native builds, widest coverage (SDL 3) on CI/non-native builds,
+# respecting the GPU host's window compatibility (Metal requires sdl3; wayland_raw requires a raw/sw GPU; dx12 requires win_raw).
+set(xspe_gpu_wayland_ok OFF)
+if(XSPE_GPU MATCHES "^(voodoo|sgx|pica|i915|amdgpu|sw)$")
+    set(xspe_gpu_wayland_ok ON)
 endif()
-xspe_host_option(XSPE_WINDOW_HOST ${xspe_window_default}
-    "the window host (the default: sdl where SDL 3 is; else win on Windows, x11 on unix, android on Android, none)"
+if(XSPE_PLATFORM STREQUAL "dos")
+    set(xspe_window_auto =none)
+elseif(XSPE_PLATFORM STREQUAL "android")
+    set(xspe_window_auto =android_sc,android_ndk,android_kms,android_fbdev,none)
+elseif(XSPE_GPU STREQUAL "mtl" OR APPLE)
+    set(xspe_window_auto =sdl3,none)
+elseif(WIN32)
+    if(XSPE_GPU STREQUAL "dx12" OR xspe_win_native)
+        set(xspe_window_auto =win_raw,sdl3,none)
+    else()
+        set(xspe_window_auto =sdl3,win_raw,none)
+    endif()
+elseif(xspe_win_native)
+    # Native Unix (Linux, FreeBSD, ...): raw wire protocol first (zero Xlib/XCB/SDL3 overhead);
+    # on a pure Wayland session (WAYLAND_DISPLAY without DISPLAY) with a compatible raw/sw GPU, wayland_raw first.
+    if(xspe_gpu_wayland_ok AND NOT "$ENV{WAYLAND_DISPLAY}" STREQUAL "" AND "$ENV{DISPLAY}" STREQUAL "")
+        set(xspe_window_auto =wayland_raw,x11_raw,x11_xcb,x11_xlib,sdl3,none)
+    elseif(xspe_gpu_wayland_ok)
+        set(xspe_window_auto =x11_raw,x11_xcb,x11_xlib,wayland_raw,sdl3,none)
+    else()
+        set(xspe_window_auto =x11_raw,x11_xcb,x11_xlib,sdl3,none)
+    endif()
+else()
+    # CI / non-native Unix: SDL 3 covers X11, Wayland, KMSDRM and WSI dynamically at run time; fall back cleanly if absent
+    if(xspe_gpu_wayland_ok)
+        set(xspe_window_auto =sdl3,x11_raw,x11_xcb,x11_xlib,wayland_raw,none)
+    else()
+        set(xspe_window_auto =sdl3,x11_raw,x11_xcb,x11_xlib,none)
+    endif()
+endif()
+xspe_host_option(XSPE_WINDOW_HOST auto
+    "the window host (the default: auto, raw/lightweight first on native builds, widest coverage on CI/non-native)"
     ROWS
+    "auto|${xspe_window_auto}|the platform's best window host that builds for this GPU host"
     "sdl3|unix|SDL 3's window: its Vulkan surface, a streaming texture for a picture in memory (window/winsdl.c)"
     "x11_xcb|unix|an X11 window through XCB: VK_KHR_xcb_surface, MIT-SHM for a picture in memory (window/winx11.c)"
     "x11_xlib|unix|an X11 window on Xlib's connection, XCB's paths through XGetXCBConnection: VK_KHR_xlib_surface, MIT-SHM and Present as x11_xcb (window/winxlib.c)"
@@ -957,8 +1063,7 @@ endif()
 # indirection. Adding a back end is one row here and its file in kit.cmake. It follows the window host: the X11
 # back ends read the window's own connection (x11_raw's one pump; XCB's for x11_xinput and x11_core, Xlib's through
 # XGetXCBConnection), so each is available only with its window back end, and the default is the window's family.
-find_path(XSPE_SDL3_INCLUDE SDL3/SDL.h)
-if(NOT XSPE_SDL3_INCLUDE OR (DEFINED XSPE_WITH_SDL3 AND NOT XSPE_WITH_SDL3))
+if(NOT xspe_have_sdl3)
     set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_sdl3 OFF)
 endif()
 set(xspe_x11raw_win OFF)
@@ -971,11 +1076,27 @@ endif()
 foreach(xspe_ih x11_raw x11_raw_xi2 x11_raw_core)
     set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_${xspe_ih} ${xspe_x11raw_win})
 endforeach()
+if(xspe_x11raw_win AND XSPE_X11_FACTS_BAKED AND NOT XSPE_X11_HAS_XI2)
+    set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_x11_raw_xi2 OFF)
+    set(XSPE_HOST_WHY_XSPE_INPUT_HOST_x11_raw_xi2 "XI 2.0 on the probed X server (${XSPE_X11_PROBED})")
+endif()
 set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_x11_core ${xspe_x11xcb_win})
 if(xspe_x11xcb_win AND TARGET PkgConfig::XSPE_PC_XCB_XINPUT)
     set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_x11_xinput ON)
 else()
     set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_x11_xinput OFF)
+endif()
+if(XSPE_PLATFORM STREQUAL "unix" AND CMAKE_C_COMPILER_LOADED)
+    include(CheckIncludeFile)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        check_include_file(linux/input.h XSPE_HAVE_EVDEV)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+        check_include_file(dev/evdev/input.h XSPE_HAVE_EVDEV)
+    endif()
+    if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD)$" AND NOT XSPE_HAVE_EVDEV)
+        set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_evdev OFF)
+        set(XSPE_HOST_WHY_XSPE_INPUT_HOST_evdev "evdev headers (<linux/input.h> or <dev/evdev/input.h>)")
+    endif()
 endif()
 if(WIN32)
     find_library(XSPE_XINPUT_LIB NAMES xinput1_4 xinput9_1_0 xinput)
@@ -983,32 +1104,37 @@ endif()
 if(NOT WIN32 OR NOT XSPE_XINPUT_LIB)
     set(XSPE_HOST_AVAIL_XSPE_INPUT_HOST_rawinput_xinput OFF)
 endif()
-if(WIN32)
-    set(xspe_input_auto =rawinput_xinput,rawinput)
-else()
-    set(xspe_input_auto =x11_raw,x11_xinput,x11_core,sdl3,dos,ainput,evdev,none)
-endif()
-if(xspe_x11raw_win OR xspe_x11xcb_win)
-    set(xspe_input_default x11)
+# auto (the default): pairs with the resolved window host; raw/lightweight first on native builds
+# (e.g. x11_raw_xi2 on FreeBSD/Linux with x11_raw), broadest coverage on CI/non-native builds.
+if(xspe_x11raw_win)
+    if(xspe_win_native)
+        set(xspe_input_auto =x11_raw_xi2,x11_raw_core,x11_raw,none)
+    else()
+        set(xspe_input_auto =x11_raw,x11_raw_xi2,x11_raw_core,none)
+    endif()
+elseif(xspe_x11xcb_win)
+    set(xspe_input_auto =x11_xinput,x11_core,none)
 elseif(XSPE_WINDOW_HOST_IS STREQUAL "win_raw")
-    set(xspe_input_default auto)
+    if(xspe_host_native)
+        set(xspe_input_auto =rawinput_xinput,rawinput_xinput_dll,rawinput,none)
+    else()
+        set(xspe_input_auto =rawinput_xinput_dll,rawinput_xinput,rawinput,none)
+    endif()
 elseif(XSPE_WINDOW_HOST_IS MATCHES "^wayland_(raw|lease)$")
-    # no wl_seat bound yet (wayland_lease has no surface to take a seat's focus): the keys and the pointer of the Wayland window are a later step (docs/window.md)
-    set(xspe_input_default none)
-elseif(XSPE_PLATFORM STREQUAL "unix" AND XSPE_SDL3_INCLUDE AND (NOT DEFINED XSPE_WITH_SDL3 OR XSPE_WITH_SDL3))
-    set(xspe_input_default sdl)
+    set(xspe_input_auto =evdev,none)
+elseif(XSPE_WINDOW_HOST_IS STREQUAL "sdl3")
+    set(xspe_input_auto =sdl3,none)
 elseif(XSPE_PLATFORM STREQUAL "dos")
-    set(xspe_input_default dos)
-elseif(WIN32)
-    set(xspe_input_default auto)
+    set(xspe_input_auto =dos,none)
 elseif(XSPE_PLATFORM STREQUAL "android")
-    set(xspe_input_default android)
+    set(xspe_input_auto =ainput,evdev,none)
 else()
-    set(xspe_input_default none)
+    set(xspe_input_auto =none)
 endif()
-xspe_host_option(XSPE_INPUT_HOST ${xspe_input_default}
-    "the input host (the default: x11 with an X11 window, none with wayland_raw, sdl where SDL 3 is, dos on MS-DOS, auto on Windows, android on Android, else none)"
+xspe_host_option(XSPE_INPUT_HOST auto
+    "the input host (the default: auto, pairing with XSPE_WINDOW_HOST; raw/lightweight first on native builds)"
     ROWS
+    "auto|${xspe_input_auto}|the platform's best input back end that pairs with XSPE_WINDOW_HOST and builds"
     "sdl3|unix|SDL 3's gamepads, the window's keyboard (SDL's own key array, in place) and mouse (tools/ctil/resolute/sdl3/hidsdl.c)"
     "sdl|=sdl3|SDL: the newest SDL there is"
     "rawinput|unix:Windows|Win32's raw input (WM_INPUT): the keyboard, the keyboard as pad 0, and the mouse as the touch panels, with the win_raw window host (tools/ctil/resolute/win32/hidraw.c)"
@@ -1024,7 +1150,6 @@ xspe_host_option(XSPE_INPUT_HOST ${xspe_input_default}
     "evdev|android+root,unix:Linux,unix:FreeBSD|the kernel's input devices, /dev/input/event*, read raw without a wait (tools/ctil/resolute/unix/evdev.c)"
     "android|=ainput,evdev|Android's input: the app's queue, or evdev when rooted"
     "x11|=x11_raw,x11_xinput,x11_core|the X11 window's own connection: x11_raw with the raw window, else XI2 through XCB, else XCB's core events"
-    "auto|${xspe_input_auto}|the platform's best input back end that builds (on Windows: rawinput_xinput when an XInput library is available, else rawinput)"
     "none|unix,dos,android|no device: slot 0 a pad with nothing pressed, the pad script still driving the state")
 foreach(xspe_ih ${XSPE_INPUT_HOST_NAMES})
     string(TOUPPER ${xspe_ih} xspe_ih_u)
@@ -1085,27 +1210,43 @@ xspe_switch(window-mux VAR XSPE_WINDOW_MUXED DOC "a window a screen (XSPE_WINDOW
 # never a run-time switch; each row a command table src/hostisa/wait/<host>.lisp the frame's solver prices.
 # Implemented here: kevent, epoll, poll, select (tools/ctil/resolute/unix/framewait.h); the others are declared rows
 # (their tables), refused until written. Windows keeps its waits (win32.c), DOS its polling (dos.c).
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(xspe_wait_auto =io_uring,epoll,poll)
+if(XSPE_PLATFORM STREQUAL "dos" OR WIN32)
+    set(xspe_wait_auto =native)
+elseif(XSPE_PLATFORM STREQUAL "android")
+    set(xspe_wait_auto =epoll,poll,select)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(xspe_host_native)
+        set(xspe_wait_auto =io_uring,epoll,poll,select)
+    else()
+        # CI / non-native Linux: poll covers every Linux kernel and glibc (epoll_pwait2 needs Linux 5.11 / glibc 2.35)
+        set(xspe_wait_auto =poll,select)
+    endif()
 elseif(CMAKE_SYSTEM_NAME MATCHES "^(FreeBSD|DragonFly|NetBSD|OpenBSD|Darwin)$")
-    set(xspe_wait_auto =kevent,poll)
+    set(xspe_wait_auto =kevent,poll,select)
 elseif(CMAKE_SYSTEM_NAME MATCHES "^(SunOS)$")
-    set(xspe_wait_auto =port,devpoll,poll)
+    set(xspe_wait_auto =port,devpoll,poll,select)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "AIX")
-    set(xspe_wait_auto =pollset,poll)
+    set(xspe_wait_auto =pollset,poll,select)
 else()
     set(xspe_wait_auto =poll,select)
+endif()
+# epoll_pwait2 check on Linux (Linux 5.11+, glibc 2.35+): older hosts fall back cleanly to poll under auto
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND XSPE_PLATFORM STREQUAL "unix" AND CMAKE_C_COMPILER_LOADED)
+    include(CheckSymbolExists)
+    set(xspe_saved_req_defs "${CMAKE_REQUIRED_DEFINITIONS}")
+    list(APPEND CMAKE_REQUIRED_DEFINITIONS -D_GNU_SOURCE)
+    check_symbol_exists(epoll_pwait2 "sys/epoll.h" XSPE_HAVE_EPOLL_PWAIT2)
+    set(CMAKE_REQUIRED_DEFINITIONS "${xspe_saved_req_defs}")
+    if(NOT XSPE_HAVE_EPOLL_PWAIT2)
+        set(XSPE_HOST_AVAIL_XSPE_WAIT_HOST_epoll OFF)
+        set(XSPE_HOST_WHY_XSPE_WAIT_HOST_epoll "epoll_pwait2 in <sys/epoll.h> (Linux 5.11 / glibc 2.35)")
+    endif()
 endif()
 # io_uring: written but not built here (no Linux host; the linuxulator has no io_uring); the declared rows refused
 foreach(h io_uring port devpoll pollset)
     set(XSPE_HOST_AVAIL_XSPE_WAIT_HOST_${h} OFF)
 endforeach()
-if(XSPE_PLATFORM STREQUAL "dos" OR WIN32)
-    set(xspe_wait_default native)
-else()
-    set(xspe_wait_default auto)
-endif()
-xspe_host_option(XSPE_WAIT_HOST ${xspe_wait_default}
+xspe_host_option(XSPE_WAIT_HOST auto
     "the run loop's deadline wait (the default: auto, the platform's best)"
     ROWS
     "kevent|unix:FreeBSD,unix:DragonFly,unix:NetBSD,unix:OpenBSD,unix:Darwin|kqueue's kevent: the fds' EVFILT_READ changes and the wait in one call, the deadline its timeout"
@@ -1118,9 +1259,6 @@ xspe_host_option(XSPE_WAIT_HOST ${xspe_wait_default}
     "pollset|unix:AIX|AIX's pollset_poll (declared)"
     "native|dos,unix:Windows|the platform's own: DOS polls the clock and the retrace, Windows its waitable timer and WaitForMultipleObjectsEx"
     "auto|${xspe_wait_auto}|the platform's best that builds")
-if(XSPE_WAIT_HOST STREQUAL "auto" AND (XSPE_PLATFORM STREQUAL "dos" OR WIN32))
-    set(XSPE_WAIT_HOST_IS native)
-endif()
 
 # ---- <build>/gen/build.lisp ----
 

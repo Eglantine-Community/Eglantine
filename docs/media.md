@@ -59,11 +59,12 @@ no indirection.
 
 | `XSPE_MEDIA_HOST` | is | file | builds on |
 |---|---|---|---|
+| `auto` | default: `ffmpeg` where it builds (native non-i386 unix with `sh` and `make`; without `nasm` on x86-64 builds without x86 asm), else `none` | — | all |
 | `ffmpeg` | FFmpeg 9.0.2's libavcodec decoders (mp3 fixed point, atrac3, atrac3p, atrac9, aac, mjpeg, h264) and libswscale, built from cpmfile.json's release (cmake/ffmpeg.cmake) | media/medffm.c | unix (not a cross build, not an IA-32 host) |
 | `i915` | H.264 on the Intel GPU's video engine (MFX, gen 9: the UHD 630), command streams of our own, no library; every other codec answers HOST-MEDIA-UNBUILT ([The i915 MFX back end](#the-i915-mfx-back-end)) | media/medmfx.c | unix (FreeBSD, Linux: the i915 render node) |
 | `none` | no decoder: every open answers HOST-MEDIA-UNBUILT, nothing of FFmpeg compiled or linked | media/media.c's own (the dos resolute has its own) | unix, dos |
 
-The default is ffmpeg where it builds, else none. `XSPE_WITH_FFMPEG`, the name before, is a deprecated alias for
+The default is `auto` (`ffmpeg` where it builds, else `none`). `XSPE_WITH_FFMPEG`, the name before, is a deprecated alias for
 this cycle: configure says so and sets `XSPE_MEDIA_HOST` from it.
 
 Planned rows ([Raw video engines](#raw-video-engines-the-plan)): `nvdec` (a Tegra's or a discrete NVIDIA GPU's video engine), `vaapi` and `v4l2` (API back ends), and the

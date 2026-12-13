@@ -92,7 +92,7 @@ endfunction()
 vk_limits_test(vk_limits load)
 vk_limits_test(vk_limits_fold fold)
 vk_limits_test(vk_limits_spec spec)
-if(XSPE_VK_LIMITS STREQUAL "device")
+if(XSPE_VK_LIMITS_IS STREQUAL "device")
     vk_limits_test(vk_limits_device device)
 endif()
 

@@ -52,7 +52,7 @@ The user decided these on 2026-12-11:
 | `wsapoll` | Windows | Winsock sockets, non-blocking, `WSAPoll` on the tick (`tools/ctil/resolute/win32/net.c`) | written |
 | `iocp` | Windows | Winsock with I/O completion ports | declared |
 | `rio` | Windows 8 and later | Winsock's Registered I/O: completion queues and registered buffers | declared |
-| `auto` | | the platform's best that builds: `io_uring` (raw, then liburing) when the kernel allows it, then `sockets` on Linux; `iocp` then `wsapoll` on Windows; `sockets` on another unix | |
+| `auto` | | the platform's best that builds: on native Linux `io_uring` (raw, then liburing) when the kernel and headers allow it, then `sockets`; on non-native/CI Linux and other unix systems `sockets`; on Windows `iocp` then `wsapoll`; on DOS/Android/i386 `none` | |
 
 The kernel allows io_uring when `kernel.io_uring_disabled` (Linux 6.6) is 0 or absent. On the `native` build
 model configure reads it from this machine: 1 (privileged users and `io_uring_group` alone) and 2 (no one) leave

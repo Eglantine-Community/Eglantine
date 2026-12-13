@@ -52,7 +52,8 @@ The build makes one emulator binary, named after the C prefix, the console,
 the CPU model and the mode (`build/kit.ps3.cell.hle` with the defaults, see
 [The binary's name](#the-binarys-name)). It holds the machine the build selected
 (`XSPE_MACHINE=ps3`), the recompiler for the CPU host (`XSPE_HOST=x86`) and
-the presenter for the GPU host (`XSPE_GPU=vk`). All of it is lowered from the
+the presenter for the GPU host (`XSPE_GPU=auto`: raw GPU first on native builds,
+widest-coverage GPU API on non-native/CI builds, falling back to `sw`). All of it is lowered from the
 description by ctil at build time.
 
 ## Building
@@ -137,8 +138,9 @@ kit's compiler](#the-kits-compiler)).
 A build is specific to the system that makes it (README, "Builds are
 specific to the building system"): the C is compiled with
 `XSPE_NATIVE_CFLAGS` (default `-march=native -mtune=native`), and the
-Vulkan limits are build-time constants (`XSPE_VK_LIMITS=device|spec`,
-`<build>/gen/vklimits.{lisp,h}`). In a `device` build the binary opens
+Vulkan limits are build-time constants (`XSPE_VK_LIMITS=auto|device|spec|profile|dynamic`,
+default `auto`: tries `device` via `vulkaninfo` and falls back cleanly to `spec`
+without ending the build, `<build>/gen/vklimits.{lisp,h}`). In a `device` build the binary opens
 the GPU the limits were taken from, by its identity ([The GPU a run
 opens](#the-gpu-a-run-opens)); `KIT_VK_DEVICE` still overrides it. Copy a
 binary only to a system with the same CPU and GPU.
@@ -217,8 +219,8 @@ cmake -S . -B build-tools-xcc -G Ninja -DXSPE_BUILD_XCC=ON -DXSPE_TOOLS_CC=xcc &
 
 ### The GPU a run opens
 
-A `device` build (`XSPE_VK_LIMITS=device`, the default where `vulkaninfo`
-runs) takes its facts from one GPU: the Vulkan limits, formats and driver
+A `device` build (`XSPE_VK_LIMITS=auto` where `vulkaninfo` succeeds, or
+explicit `XSPE_VK_LIMITS=device`) takes its facts from one GPU: the Vulkan limits, formats and driver
 bans (`<build>/gen/vklimits.*`) and the GPU cost model (`cmake/hostgpu.cmake`).
 The run must open that GPU, and the tests must see no other. What decides it:
 
@@ -724,9 +726,18 @@ decrypted already (BLES02219's) needs no key.
 ## Window, pad and audio
 
 The frames are shown in a window when a display is there. Which window
-system shows them is fixed when the binary is built: `XSPE_WINDOW_HOST`.
-- sdl (SDL 3), x11 (XCB, else Xlib) or win;
-- none: no window, offscreen only;
+system shows them is fixed when the binary is built: `XSPE_WINDOW_HOST`
+(default `auto`).
+- On native builds, `auto` chooses the most raw and lightweight back end that
+  builds for the host and GPU (`x11_raw` on Unix/BSD, `wayland_raw` on a pure
+  Wayland session with a compatible raw/software GPU, `win_raw` on Windows,
+  `sdl3` on macOS, `android` on Android, `none` on MS-DOS), falling back
+  cleanly to `none` when no window system is available;
+- On non-native/CI builds (`XSPE_BUILD_MODEL` or `XSPE_WINDOW_MODEL` not
+  `native`), `auto` chooses the back end with the widest platform coverage
+  (`sdl3` first where compatible, then native raw hosts, else `none`);
+- Explicit names (`sdl`, `x11`, `x11_raw`, `x11_xcb`, `x11_xlib`,
+  `wayland_raw`, `win`, `android`, `none`) stay strict;
 - see docs/window.md.
 
 With SDL 3 the display is `DISPLAY`, `WAYLAND_DISPLAY` or a driver named by
@@ -816,9 +827,9 @@ The console's sockets are on the network state (`src/lib/net.lisp`), the same fo
 | `host` | the host's network, to each address |
 
 `lan` and `host` need a build with the host's network: `-DXSPE_NET_HOST` names its back end, one a build
-(docs/vnet.md, "Back ends"). `auto`, the default in a unix build on a 64-bit CPU host and in a Windows build,
-takes the platform's best that builds: today `sockets` (BSD sockets, polled) on unix and `wsapoll` on Windows.
-`none`, the default in a DOS build and an i386 host build, leaves it out. A build without it refuses `lan` and
+(docs/vnet.md, "Back ends"). `auto` (the default everywhere) takes the platform's best that builds: on native
+Linux `io_uring_raw` (when the kernel and headers allow it), then `io_uring_lib`, then `sockets`; on non-native/CI
+Linux and other unix systems `sockets`; on Windows `wsapoll`; on MS-DOS, Android and i386 `none`. A build without it refuses `lan` and
 `host`, and says why. With no `--net` and no `KIT_NET`, no host socket opens, and the run calls no host network
 function.
 
@@ -867,7 +878,7 @@ guest's own file system (`host_fs_*`) and the writes are not in it: they stay `r
 | `io_uring` | Linux | `io_uring_raw`, else `io_uring_lib` |
 | `iocp` | Windows | the image opened `FILE_FLAG_OVERLAPPED`, joined to one I/O completion port: the pieces issued together, and their completions taken by `GetQueuedCompletionStatusEx`. A file that the kit made is not overlapped, and is read as in `pread` |
 | `int21` | DOS | DOS's own reads (`dos/dos.c`) |
-| `auto` | | `io_uring` when the kernel allows it (the probe of the network host), `iocp` on Windows, `mmap` on another unix, `int21` on DOS |
+| `auto` | | `io_uring` on native Linux when the kernel and headers allow it, `mmap` on non-native/CI Linux and other unix, `iocp` on Windows, `int21` on DOS |
 
 A read is a batch of pieces next to each other in the file: one piece, or one piece for each page where guest
 memory is mapped page by page. A map, a ring or a port that the host refuses is said once, and each read then
@@ -1545,13 +1556,15 @@ and with a ROM image (`XSPE_TEST_MD_GAME`) the game run `gamerun_md_game`
 
 ## Input
 
-The input back end is a build option, `-DXSPE_INPUT_HOST` (docs/hid.md):
-`sdl3` (SDL 3's gamepads, every one a player slot, and the keyboard, read
-in place), `dos` (MS-DOS: the keyboard through the 8042 and the loader's
-IRQ 1, the gameport at 201h, `KIT_JOY`), `none` (nothing connected but pad 0, nothing pressed: the tests'
-and a headless run's; the pad script still drives pad 0) or the alias
-`sdl` (`sdl3`). Default: `sdl` where SDL 3 is found, `dos` on MS-DOS, else `none`; configure
-prints what the name resolves to. Only the chosen back end is compiled in;
+The input back end is a build option, `-DXSPE_INPUT_HOST` (docs/hid.md),
+defaulting to `auto`: it pairs with the resolved `XSPE_WINDOW_HOST` and picks
+the most raw and lightweight back end on native builds (for example
+`x11_raw_xi2` on FreeBSD/Linux with `x11_raw`, falling back to `x11_raw_core`
+if the probed server lacks XI 2.0; `rawinput_xinput` on Windows; `dos` on
+MS-DOS; `ainput`/`evdev` on Android) or the broadest-coverage back end on
+non-native/CI builds (`sdl3` with `sdl3`, `x11_raw` with `x11_raw`,
+`rawinput_xinput_dll` with `win_raw`), falling back cleanly to `none`.
+Configure prints what `auto` resolves to. Only the chosen back end is compiled in;
 it replaces the `KIT_INPUT` setting of earlier kits. The guest reads the
 host's state at its own poll, with no queue between (docs/hid.md,
 "Latency").
@@ -1594,9 +1607,9 @@ The N64 shows its pictures on a 3dfx Voodoo2 when there is one
 `--frame-hash` does not need the card. No pads and no save states on
 DOS.
 
-The audio host is a build option, `-DXSPE_AUDIO_HOST`: `pcm` (the
-default: a Gravis UltraSound by `ULTRASND`, else a Sound Blaster by
-`BLASTER`), `sb` or `gus` (that card alone), `opl2` or `opl3` (the chip at 388h plays the audio as voices),
+The audio host is a build option, `-DXSPE_AUDIO_HOST`: `auto` (the default,
+resolving on DOS to `pcm`: a Gravis UltraSound by `ULTRASND`, else a Sound Blaster by
+`BLASTER`), `pcm`, `sb` or `gus` (that card alone), `opl2` or `opl3` (the chip at 388h plays the audio as voices),
 `speaker` (the PC speaker plays one voice) or `none`. The cards and chips are
 DOS builds only, and only the chosen one's code is in the binary. A run on a
 PC without the chip the build is for says so and has no audio
