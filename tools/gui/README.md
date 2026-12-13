@@ -866,6 +866,36 @@ Not tested yet: the drags and the wheel (`--click` makes only presses), a
 real gamepad, a real touch screen, and the window on a display (the tests
 use SDL's offscreen driver).
 
+### The Lisp UI
+
+xmb's logic moves to Lisp, in steps. Each step moves one part, and its
+test checks the lowered Lisp. The window, the input, the fonts and the
+files stay in C. The Lisp reaches them only through `defhost`.
+
+- `ui/package.lisp` and `ui/edit.lisp` are in the package `GUI.UI` and use
+  the static subset of `docs/lisp.md`.
+- `make xmb` builds `ctil0`, the C99 ctil of `tools/btil`, with the
+  system's cc (in about 3 seconds). It then lowers core's `package`,
+  `types`, `bits` and `host` files and the files of `ui/` to `ui.c`, with
+  the prefix `gui`.
+- `ui/xmbhost.h` declares the entries (`gui_ENTRY`) and the host
+  functions (`gui_host_NAME`). `uihost.c` has the trap.
+- `make check-ui` runs each entry over a table of cases
+  (`tests/uitest.c`, `tests/ui.txt`). The answers come from the rules
+  above, by hand.
+
+Ported now:
+
+- **edit.lisp**: `ed-next`, the next value of a setting while it changes.
+  A number stops at its ends (Jobs at once, the Memory's sizes). A list of
+  names goes round (the colours, the background). An on-off value turns
+  on an odd step.
+
+Next steps: the keys' routing (`nav`: dialog, edit, panel, column), the
+motion (the springs of the bar and the column), and the layout of
+RetroArch's legacy XMB. The state moves to Lisp structs, and C only draws
+them.
+
 ## How a kit is built without CMake
 
 The build's decisions stay in the build's own CMake files. The GUI runs those

@@ -1,0 +1,11 @@
+ed-next 0 4 1 1 256 -> 5
+ed-next 0 4 -8 1 256 -> 1
+ed-next 0 255 8 1 256 -> 256
+ed-next 0 0 -1 0 6 -> 0
+ed-next 1 4 1 0 4 -> 0
+ed-next 1 0 -1 0 4 -> 4
+ed-next 1 1 8 0 2 -> 2
+ed-next 1 0 1 0 -1 -> 0
+ed-next 2 0 1 0 1 -> 1
+ed-next 2 1 -1 0 1 -> 0
+ed-next 2 1 8 0 1 -> 1

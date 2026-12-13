@@ -27,6 +27,7 @@
 #include "icons.h"
 #include "mopts.h"
 #include "sdlfe.h"
+#include "ui/xmbhost.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1719,21 +1720,24 @@ static void hide_set(App *a, const char *id, int shown)
    round; a category shown or hidden in the draft (never Settings) */
 static void ed_step(App *a, int d)
 {
-	int n = a->ed_act == P_THEME ? NTHEME : a->ed_act == P_BG ? NBG : 2;
+	/* the next value is the Lisp's (ui/edit.lisp, ed-next): Jobs and the Memory's place stop at their ends, the
+	   colours and the background go round, an on-off value turns on an odd step */
 	if (a->ed_act == A_JOBS) {
-		int v = a->ed_val + d;
-		a->ed_val = v < 1 ? 1 : v > 256 ? 256 : v;
+		a->ed_val = gui_ed_next(GUI_ED_CLAMP, a->ed_val, d, 1, 256);
 	} else if (a->ed_act == P_MEM) {
-		/* the sizes in order, from the machine's own (0): no wrap, as Jobs */
-		int sz[MAXMEM], ns = mem_sizes(&a->f.mo.v[a->ed_arg], sz), v = a->ed_val + d;
-		a->ed_val = v < 0 ? 0 : v >= ns ? ns - 1 : v;
+		int sz[MAXMEM], ns = mem_sizes(&a->f.mo.v[a->ed_arg], sz);
+		a->ed_val = gui_ed_next(GUI_ED_CLAMP, a->ed_val, d, 0, ns - 1);
+	} else if (a->ed_act == P_THEME || a->ed_act == P_BG) {
+		a->ed_val = gui_ed_next(GUI_ED_ROUND, a->ed_val, d, 0, (a->ed_act == P_THEME ? NTHEME : NBG) - 1);
 	} else if (a->ed_act == P_CAT) {
-		if (a->ed_arg < a->nall && a->allcats[a->ed_arg].kind != C_SETTINGS && d % 2) {
-			a->ed_val = !a->ed_val;
-			hide_set(a, a->allcats[a->ed_arg].id, a->ed_val);
+		/* Settings is never hidden */
+		if (a->ed_arg < a->nall && a->allcats[a->ed_arg].kind != C_SETTINGS) {
+			int v = gui_ed_next(GUI_ED_TOGGLE, a->ed_val, d, 0, 1);
+			if (v != a->ed_val)
+				hide_set(a, a->allcats[a->ed_arg].id, a->ed_val = v);
 		}
-	} else if (d % 2 || n > 2) {
-		a->ed_val = ((a->ed_val + (d > 0 ? 1 : -1)) % n + n) % n;
+	} else {
+		a->ed_val = gui_ed_next(GUI_ED_TOGGLE, a->ed_val, d, 0, 1);
 	}
 }
 

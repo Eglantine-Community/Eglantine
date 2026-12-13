@@ -6,6 +6,7 @@
 #   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
 #   make dos        gui.exe, the program for MS-DOS under a DPMI host, with DJGPP's cross compiler (vga.c)
 #   make check-xmb  the cross-bar GUI's tests (tests/xmb.sh), with SDL's offscreen driver
+#   make check-ui   xmb's Lisp logic (ui/*.lisp, lowered by ctil) against tests/ui.txt
 #   make dumb       the dumb GUI, ./dumb (deprecated: xmb replaces it): SDL 3 and FreeType through pkg-config, fontconfig when it is there
 #   make xmb        the cross-bar GUI, ./xmb: as dumb, the same shell (front.c, sdlfe.c), its own look
 #   make win        w64/gui.exe for Windows with MinGW-w64 (WINCC): the Win32 window (wwin.c), CreateProcess
@@ -24,7 +25,16 @@ PKG_CONFIG = pkg-config
 USE_LIBGIT2 = auto
 RSVG = rsvg-convert
 DUMBOBJS = dumb.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
-XMBOBJS = xmb.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
+XMBOBJS = xmb.o ui.o uihost.o sdlfe.o $(CORE) draw.o metro.o ftext.o icons.o
+# xmb's logic in Lisp (ui/, the static subset, README.md "The Lisp UI"): ctil0, the C99 ctil of tools/btil built
+# with this cc, lowers it to ui.c with the prefix gui; its host calls are in ui/xmbhost.h, its trap in uihost.c
+BTIL = ../btil/src
+BTILSRCS = $(BTIL)/main.c $(BTIL)/obj.c $(BTIL)/names.c $(BTIL)/ival.c $(BTIL)/reader.c $(BTIL)/print.c \
+	$(BTIL)/eval.c $(BTIL)/builtin.c $(BTIL)/lower.c $(BTIL)/engine.c $(BTIL)/worker.c $(BTIL)/pool.c \
+	$(BTIL)/prof.c $(BTIL)/digest.c $(BTIL)/runcache.c $(BTIL)/engines0.c $(BTIL)/paths.c
+CTILRT = ../ctil/resolute/common
+UILISP = ../../src/core/package.lisp ../../src/core/types.lisp ../../src/core/bits.lisp ../../src/core/host.lisp \
+	ui/package.lisp ui/edit.lisp
 
 all: gui
 
@@ -77,10 +87,21 @@ xmb: $(XMBOBJS)
 		`$(PKG_CONFIG) --exists fontconfig && $(PKG_CONFIG) --libs fontconfig` \
 		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
 
-xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h sdlfe.h
+xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h sdlfe.h ui/xmbhost.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags sdl3` -c xmb.c
 dumb.o: dumb.c port.h front.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h sdlfe.h proc.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags sdl3` -c dumb.c
+ctil0: $(BTILSRCS)
+	$(CC) -std=c99 -O1 -w -I$(CTILRT) -DCTIL_PRELUDE=\"$$PWD/../ctil/lisp/prelude.lisp\" \
+		-DCTIL_CLSYMS=\"$$PWD/../ctil/lisp/clsyms.lisp\" -o ctil0 $(BTILSRCS) -lm -lpthread
+ui.c: ctil0 $(UILISP) ui/xmbhost.h
+	./ctil0 --emit ui.c --prefix gui -R ui/xmbhost $(UILISP)
+ui.o: ui.c
+	$(CC) -std=c99 -O2 -w -I$(CTILRT) -c ui.c
+uihost.o: uihost.c ui/xmbhost.h
+	$(CC) $(CFLAGS) -c uihost.c
+uitest: tests/uitest.c ui.o uihost.o
+	$(CC) $(CFLAGS) -I. -o uitest tests/uitest.c ui.o uihost.o -lm
 metro.o: metro.c port.h metro.h draw.h
 	$(CC) $(CFLAGS) -c metro.c
 xspe_icon.h: ../../dist/mascot.svg
@@ -170,6 +191,10 @@ check: gui
 check-xmb: xmb
 	sh tests/xmb.sh ./xmb 2>&1 | diff -u tests/xmb.txt - && echo 'xmb: each case shows what tests/xmb.txt says'
 
+# xmb's Lisp logic, lowered: each entry over a table of cases (tests/uitest.c)
+check-ui: uitest
+	./uitest | diff -u tests/ui.txt - && echo 'ui: each entry gives what tests/ui.txt says'
+
 clean:
-	rm -f gui gui.exe dumb xmb fontgen xspe_icon.h $(OBJS) $(DUMBOBJS) xmb.o
+	rm -f gui gui.exe dumb xmb fontgen xspe_icon.h $(OBJS) $(DUMBOBJS) xmb.o ui.o uihost.o ui.c ctil0 uitest
 	rm -rf w64
