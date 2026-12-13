@@ -51,9 +51,9 @@
 ;;;; search extracts is proved by prove.lisp before it is used. Axioms only
 ;;;; steer, so a wrong axiom costs search time, never correctness.
 ;;;; tests/isel/egraph.lisp proves each axiom by SAT for any 72-bit signed
-;;;; operands, its widths at 8, 16, 32 and 64; tile.lisp's carry-out-compare
-;;;; holds only for operands of its width, which the saturation does not
-;;;; check when it applies it.
+;;;; operands, its widths at 8, 16, 32 and 64, and fails an axiom that holds
+;;;; only for operands of its width: the saturation applies each axiom with no
+;;;; check of its operands' widths, so each must hold for any operands.
 
 (in-package :isel)
 

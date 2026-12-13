@@ -45,7 +45,7 @@ sext-wrap: proved, 10 instances
 sext-sext: proved, 10 instances
 wrap-and: proved, 4 instances
 wrap-or: proved, 4 instances
-carry-out-compare: proved for operands of its width, 4 instances (wider operands: refuted)
+carry-out-compare: proved, 4 instances
 carry-out-zero-cin: proved, 4 instances
 add-overflow-zero-cin: proved, 4 instances
 carry-out-sub: proved, 4 instances

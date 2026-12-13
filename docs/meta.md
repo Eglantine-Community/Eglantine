@@ -232,9 +232,11 @@ they need not be trusted.
   8 cheaper (addic, addic., andc twice, bclr twice, bcctr twice; all
   proved), 1 dearer (rldicl), 8 lost (mulld., extsb., extsh., extsw., slw
   and srw twice) and none new, in 210 s. rlwinm's write saturates in about
-  0.3 s. Every axiom is proved by SAT (`isel_egraph`); `carry-out-compare`
-  holds only for operands of its width, which the saturation does not
-  check yet.
+  0.3 s. Every axiom is proved by SAT (`isel_egraph`) for operands of any
+  width: the cover and the saturation do not check an operand's width, so
+  an axiom that holds only for operands of its width fails the test
+  (`carry-out-compare` did, and gave wrong plans for x86's AF:
+  `isel_x86af`).
 * **CEGIS** (`synth.lisp`, `ppcx86s.lisp`): of the 255 PPU instructions
   without a plan, 11 get one, 26 variants, all proved against the PPU
   semantics: cntlzw (LZCNT r32) and cntlzw. (its CR0 from SAR and ANDN,

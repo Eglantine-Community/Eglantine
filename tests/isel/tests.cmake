@@ -354,6 +354,9 @@ xspe_ppc_files(isel_ppc_cell cell OFF)
 xspe_eval_test(isel_r3kppc ${XSPE_CORE} ${isel_r3k_flat} ${isel_ppc_cell} ${XSPE_ISEL_CORE}
     ${PROJECT_SOURCE_DIR}/src/isel/guest-mips.lisp ${XSPE_ISEL_PPC}
     ${CMAKE_CURRENT_LIST_DIR}/r3kppc.lisp)
+# x86-64's AF (the carry out of bit 3) on the PPU: covered, and proved with x86 as the guest ISA
+xspe_eval_test(isel_x86af ${XSPE_CORE} ${XSPE_X86} ${isel_ppc_cell} ${XSPE_ISEL_CORE} ${XSPE_ISEL_PPC}
+    ${CMAKE_CURRENT_LIST_DIR}/x86af.lisp)
 # Arbitrary cross-ISA automatic isel matrix with zero pair files and zero hand-written host tiles,
 # plus neutral host-core hook checks (*never-static*, register-host-space-memory, :call-cost)
 xspe_sh_files(isel_cross_sh4 "sh4" OFF)

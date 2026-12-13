@@ -14,6 +14,12 @@
 
 (in-package :isa.x86)
 
+;; the ISA as the generic tools read it (find-isa: the state type of a guest's
+;; proofs, src/isel/verify.lisp). Its instructions are the DEFX86 forms
+;; (defx86.lisp), not DEFINSNs: an instruction is 1 to 15 bytes, so the
+;; width is the unit of its encoding, the byte ([SDM] Vol. 2A, 2.1)
+(defisa x86 :width 8 :endian :little :state x86 :doc "x86-64")
+
 (defstruct (x86 (:conc-name x86-))
   (gprs (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (16)))

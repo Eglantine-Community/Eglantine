@@ -23,7 +23,7 @@
 ;;;;
 ;;;; Rewrites (DEFREWRITE) are identities of the core vocabulary that let a
 ;;;; guest form be covered by operations of a different shape, such as
-;;;; (carry-out w a b) = (b2i (< (wrap w (+ a b)) a)) for w-bit a and b. Each is
+;;;; (carry-out w a b) = (b2i (< (wrap w (+ a b)) (wrap w a))). Each is
 ;;;; checked on sample values by tests/isel (ECL and ctil), so a wrong rule
 ;;;; cannot hide: COVER tries a node as written, then each rewrite of it.
 ;;;;
@@ -2954,10 +2954,15 @@
 
 ;;; ---- the rewrites --------------------------------------------------------------
 
-;; the carry out of a w-bit addition: the wrapped sum is below an operand
+;; the carry out of a w-bit addition: the wrapped sum is below an operand's
+;; low w bits. CARRY-OUT adds the low w bits of each operand (core's bits.lisp),
+;; so the compare is with (wrap w a), not with a: an operand wider than w (x86's
+;; AF, (carry-out 4 dest src) of 8- to 64-bit operands) has bits above w that
+;; the carry does not see. Where a fits in w bits, SIMP drops the wrap, and the
+;; compare is with a itself
 (defrewrite carry-out-compare (w a b)
   (carry-out w a b)
-  (b2i (< (wrap w (+ a b)) a)))
+  (b2i (< (wrap w (+ a b)) (wrap w a))))
 
 ;; explicit zero carry-in equals the 3-argument form
 (defrewrite carry-out-zero-cin (w a b)

@@ -12,7 +12,9 @@
 ;;    counts (the second of ash, the place of a bit field) at 0, 1, 7 and 63,
 ;;    where its condition allows them. An axiom that
 ;;    holds only for operands of its own width (unsigned, as a rewrite of
-;;    carry-out reads them) is proved there, and says so. An operand that
+;;    carry-out reads them) is proved there, says so, and counts as not
+;;    proved: the cover and the saturation apply it to wider operands too
+;;    (x86's AF, (carry-out 4 dest src) of 64 bits). An operand that
 ;;    the axiom uses as a test (b2i's, not's) is a test of a 72-bit operand.
 (defparameter *axiom-widths* '(8 16 32 64))
 (defparameter *axiom-shifts* '(0 1 7 63))
@@ -93,7 +95,10 @@
       (incf n)
       (case (car r)
         (:proved (format t "~(~A~): proved, ~D instances~%" (first ax) (second r)))
-        (:proved-own (format t "~(~A~): proved for operands of its width, ~D instances (wider operands: ~(~A~))~%"
+        ;; the cover and the saturation apply an axiom to operands of any width: one that holds only
+        ;; for operands of its width makes wrong plans (tile.lisp's carry-out-compare did, x86's AF)
+        (:proved-own (incf bad)
+                     (format t "~(~A~): proved for operands of its width only, ~D instances (wider operands: ~(~A~))~%"
                              (first ax) (second r) (third r)))
         (t (incf bad) (format t "~(~A~): ~(~A~) at ~S~%" (first ax) (first r) (second r))))))
   (format t "axioms: ~D, ~D not proved~%" n bad)

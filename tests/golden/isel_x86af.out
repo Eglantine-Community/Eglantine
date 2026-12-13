@@ -1,0 +1,16 @@
+old carry-out-compare on 64-bit operands: refuted
+carry-out-compare on 64-bit operands: proved
+add.r/m8.r8: af (CARRY-OUT 4 (WRAP 8 (:REG ISA.X86::DEST)) (WRAP 8 (:REG ISA.X86::SRC)))
+  plan (:OP (:CC ISA.PPC::CMPL 64 :LT) :I64 (:I64 :I64) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:OP ISA.PPC::ADD :I64 (:I64 :I64) (:LEAF (:REG ISA.X86::DEST)) (:LEAF (:REG ISA.X86::SRC))) (:LEAF 15)) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:LEAF (:REG ISA.X86::DEST)) (:LEAF 15)))
+  proved
+add.r/m16.r16: af (CARRY-OUT 4 (WRAP 16 (:REG ISA.X86::DEST)) (WRAP 16 (:REG ISA.X86::SRC)))
+  plan (:OP (:CC ISA.PPC::CMPL 64 :LT) :I64 (:I64 :I64) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:OP ISA.PPC::ADD :I64 (:I64 :I64) (:LEAF (:REG ISA.X86::DEST)) (:LEAF (:REG ISA.X86::SRC))) (:LEAF 15)) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:LEAF (:REG ISA.X86::DEST)) (:LEAF 15)))
+  proved
+add.r/m32.r32: af (CARRY-OUT 4 (WRAP 32 (:REG ISA.X86::DEST)) (WRAP 32 (:REG ISA.X86::SRC)))
+  plan (:OP (:CC ISA.PPC::CMPL 64 :LT) :I64 (:I64 :I64) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:OP ISA.PPC::ADD :I64 (:I64 :I64) (:LEAF (:REG ISA.X86::DEST)) (:LEAF (:REG ISA.X86::SRC))) (:LEAF 15)) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:LEAF (:REG ISA.X86::DEST)) (:LEAF 15)))
+  proved
+add.r/m64.r64: af (CARRY-OUT 4 (:REG ISA.X86::DEST) (:REG ISA.X86::SRC))
+  plan (:OP (:CC ISA.PPC::CMPL 64 :LT) :I64 (:I64 :I64) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:OP ISA.PPC::ADD :I64 (:I64 :I64) (:LEAF (:REG ISA.X86::DEST)) (:LEAF (:REG ISA.X86::SRC))) (:LEAF 15)) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:LEAF (:REG ISA.X86::DEST)) (:LEAF 15)))
+  proved
+AF of ADD on the PPU: 4 of 4 plans proved
+[exit 0]
