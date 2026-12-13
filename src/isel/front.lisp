@@ -1044,9 +1044,29 @@
           ((or variants (not why))
            (cons name variants))
           (t
-           (list name :refused (if items
-                                   "no covering: the host's tiles cover none of its cases"
-                                   (format nil "no case: ~A" (or *guest-effects-why* "the front takes none of its effects")))))))
+           (list name :refused (cond ((and items (some (lambda (it) (some (lambda (e) (register-count-shift (cdr e)))
+                                                                         (second it)))
+                                                       items))
+                                      ;; a host without a shift by a register count needs a static choice of
+                                      ;; the count, or a loop: neither exists yet (Maty's G10, the 1219)
+                                      "no covering: a shift by a register count, which the host's tiles do not cover")
+                                     (items "no covering: the host's tiles cover none of its cases")
+                                     (t (format nil "no case: ~A"
+                                                (or *guest-effects-why* "the front takes none of its effects"))))))))
+
+  (defun register-count-shift (expr)
+    "the first shift (ASH, ROTL, ROTR) in EXPR whose count reads a register or a slot, else nil"
+    (labels ((state-p (y)
+               (and (consp y)
+                    (or (member (car y) '(:reg :rf :slot :gpr))
+                        (and (not (eq (car y) 'quote)) (some #'state-p (if (listp (cdr y)) (cdr y) nil))))))
+             (walk (y)
+               (when (and (consp y) (not (eq (car y) 'quote)) (listp (cdr y)))
+                 (let ((count (case (car y) (ash (third y)) ((rotl rotr) (fourth y)))))
+                   (if (and count (state-p count))
+                       y
+                       (some #'walk (cdr y)))))))
+      (walk expr)))
 
   (defun guest-search (isa host &key names (strategy :cover) no-stores slots files extra-readers drop-flags fpr-compat
                                     seeds narrow-scalar (combine 1) limit failed why budget fresh)

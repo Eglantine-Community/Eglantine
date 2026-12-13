@@ -708,6 +708,11 @@
         ((or (atom a) (atom b)) (if (and (null a) (null b)) x new))
       (unless (eq (car a) (car b)) (return new))))
 
+  (defun range-within-p (x lo hi)
+    "does X's range (CONST-RANGE) lie within LO .. HI?"
+    (multiple-value-bind (a b) (const-range x)
+      (and a b (<= lo a) (<= b hi))))
+
   (defun simp (x)
     "X simplified (SIMP-1), the answer kept while a search runs (*SIMP-MEMO*)"
     (if (or (atom x) (null *simp-memo*) *range-facts*)
@@ -802,6 +807,27 @@
                            (= (logand (third x) (1+ (third x))) 0)
                            (uwidth (second x)) (<= (uwidth (second x)) (integer-length (third x))))
                       (second x))
+                     ;; a sign extension of a value whose range is below the sign bit changes nothing: the
+                     ;; 1219's RSHA reads (sext 36 a), a guest's a clean 32-bit value (CONST-RANGE)
+                     ((and (eq (car x) 'sext) (integerp (second x)) (= (length x) 3) (consp (third x))
+                           (range-within-p (third x) 0 (1- (ash 1 (1- (second x))))))
+                      (third x))
+                     ;; (min a b) is a where a's range lies at or below b's: the 1219's count (min k 36), k a
+                     ;; 5-bit field
+                     ((and (eq (car x) 'min) (= (length x) 3)
+                           (multiple-value-bind (la ha) (const-range (second x))
+                             (declare (ignore la))
+                             (multiple-value-bind (lb hb) (const-range (third x))
+                               (declare (ignore hb))
+                               (and ha lb (<= ha lb)))))
+                      (second x))
+                     ((and (eq (car x) 'min) (= (length x) 3)
+                           (multiple-value-bind (la ha) (const-range (second x))
+                             (declare (ignore ha))
+                             (multiple-value-bind (lb hb) (const-range (third x))
+                               (declare (ignore lb))
+                               (and la hb (<= hb la)))))
+                      (third x))
                      ;; a signed value of fewer bits is the same signed value
                      ((and (eq (car x) 'sext) (integerp (second x)) (consp (third x))
                            (eq (car (third x)) 'sext) (integerp (second (third x)))
