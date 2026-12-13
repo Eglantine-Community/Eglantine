@@ -5,6 +5,7 @@
 #                   a machine's options read from its description)
 #   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
 #   make dos        gui.exe, the program for MS-DOS under a DPMI host, with DJGPP's cross compiler (vga.c)
+#   make check-xmb  the cross-bar GUI's tests (tests/xmb.sh), with SDL's offscreen driver
 #   make dumb       the dumb GUI, ./dumb: SDL 3 and FreeType through pkg-config, fontconfig when it is there
 #   make xmb        the cross-bar GUI, ./xmb: as dumb, the same shell (front.c, sdlfe.c), its own look
 #   make win        w64/gui.exe for Windows with MinGW-w64 (WINCC): the Win32 window (wwin.c), CreateProcess
@@ -164,6 +165,10 @@ check: gui
 		./gui --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
 			diff tests/options/$$m.lh - || exit 1; \
 	done; echo 'options: the same as cmake -LH for nx, ps3 and n64'
+
+# the cross-bar GUI with SDL's offscreen driver on the tree of the tests (tests/xmb.sh): what each case shows
+check-xmb: xmb
+	sh tests/xmb.sh ./xmb 2>&1 | diff -u tests/xmb.txt - && echo 'xmb: each case shows what tests/xmb.txt says'
 
 clean:
 	rm -f gui gui.exe dumb xmb fontgen xspe_icon.h $(OBJS) $(DUMBOBJS) xmb.o

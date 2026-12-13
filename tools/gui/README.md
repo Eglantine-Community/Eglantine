@@ -579,7 +579,7 @@ when something changes: an event, a child's output, or a fade that runs.
 ```
 dumb --shot FILE.ppm [--screen home|consoles|console|build|games|log] [--machine M] [--mode M]
      [--more] [--dialog play|quit] [--game N] [--log FILE] [--games DIR] [--size WxH]
-     [--click X,Y]... [--wait MS]
+     [--click X,Y]... [--key NAME]... [--wait MS] [--dump FILE]
 dumb --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device] [-D NAME=VALUE]...
 dumb --options MACHINE [MODE] [--format lh|gui|panel]
 dumb --machine-options MACHINE FEATURES
@@ -711,9 +711,28 @@ dialogs: `--screen games|consoles|console|build|log|settings`,
 each picture, so the pictures are the same each time; `--wait` is in real
 time, so a child (the options child) has its time.
 
-Not tested yet: the keys, the drags and the wheel (`--click` makes only
-presses), a real gamepad, a real touch screen, and the window on a display
-(the tests use SDL's offscreen driver).
+Two more options are for the tests, and only `xmb` takes them:
+
+- `--key NAME` gives a key to the input, in turn with the `--click`
+  presses: `left`, `right`, `up`, `down`, `enter`, `esc`, `pgup` and
+  `pgdn`. An unknown name stops the program with exit status 2.
+- `--dump FILE` writes what the screen shows as text: the bar (the chosen
+  category in brackets), the items of the column, the open list with its
+  rows (`>` is the chosen one, `info` a row that does nothing, `off` a row
+  that is off now), the dialog's buttons and the last short message. With
+  `--dump`, `--shot` is not necessary, and the picture is written only when
+  `--shot` names a file. The text is written when the moves stop and the
+  options child has ended, so that it is the same each time.
+
+`make check-xmb` runs `tests/xmb.sh`: each case runs `xmb` with SDL's
+offscreen driver on the tree of the tests (`tests/tree`, machines with no
+build), with kits that are shell scripts and games that are empty files,
+and compares the text with `tests/xmb.txt`. It does not use the user's
+display or configuration.
+
+Not tested yet: the drags and the wheel (`--click` makes only presses), a
+real gamepad, a real touch screen, and the window on a display (the tests
+use SDL's offscreen driver).
 
 ## How a kit is built without CMake
 
@@ -819,7 +838,7 @@ libraries, and custom commands and targets.
 | `sexp.c`, `sexp.h` | Lisp read as data, for the Viewer and the ISA tab; the index of the tree's `def...` lines |
 | `lgraph.c`, `lgraph.h` | The graph of a Lisp form: coalescing, kinds, layout, drawing, the legend ([CLHS]) |
 | `isa.c`, `isa.h` | The ISA tab's reading of `src/isa/<isa>`: the definers, the encodings, the contents |
-| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `gui --options` |
+| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `gui --options`. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
 | `build.c`, `build.h` | The configure, the build graph and its jobs |
 | `modules/` | The CMake modules the build includes (`CheckCCompilerFlag`, `CheckIncludeFile`), written for the reader |
 | `fontgen.c` | Makes `font.h` from the misc-fixed PCF files |

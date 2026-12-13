@@ -298,8 +298,9 @@ static void usage(FILE *f, const char *prog, const char *screens, const char *di
 		"usage: %s [--src DIR] [--games DIR] [--conf FILE] [--font FILE] [--scale F]   the window (SDL 3)\n"
 		"       %s --shot FILE.ppm [--screen %s] [--machine M]\n"
 		"           [--mode M] [--more] [--dialog %s] [--game N] [--log FILE] [--size WxH]\n"
-		"           [--click X,Y]... [--wait MS]   the window drawn into a PPM file (SDL's offscreen driver\n"
-		"           unless SDL_VIDEODRIVER says another): the presses in turn, then WAIT ms (400)\n"
+		"           [--click X,Y]... [--key NAME]... [--wait MS] [--dump FILE]   the window drawn into a PPM\n"
+		"           file (SDL's offscreen driver unless SDL_VIDEODRIVER says another): the presses and the keys\n"
+		"           in turn, then WAIT ms (400). --dump FILE (xmb): what the screen shows, as text\n"
 		"       %s --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]\n"
 		"           [-D NAME=VALUE]...   the build without a window, as gui --build\n"
 		"       %s --accuracy MACHINE [MODE] [--src DIR]   print the accuracy preset and CMake options\n"
@@ -411,8 +412,18 @@ int sv_args(int argc, char **argv, const char *prog, const char *screens, const 
 			o->wait_ms = atoi(argv[++i]);
 		} else if (!strcmp(s, "--click") && more_args) {
 			if (o->nclick < SV_MAXCLICK &&
-			    sscanf(argv[++i], "%d,%d", &o->click_xy[2 * o->nclick], &o->click_xy[2 * o->nclick + 1]) == 2)
+			    sscanf(argv[++i], "%d,%d", &o->click_xy[2 * o->nclick], &o->click_xy[2 * o->nclick + 1]) == 2) {
+				if (o->nstep < (int)(sizeof o->step / sizeof o->step[0]))
+					o->step[o->nstep++] =
+						(SvStep){o->click_xy[2 * o->nclick], o->click_xy[2 * o->nclick + 1], NULL};
 				o->nclick++;
+			}
+		} else if (!strcmp(s, "--key") && more_args) {
+			if (o->nstep < (int)(sizeof o->step / sizeof o->step[0]))
+				o->step[o->nstep++] = (SvStep){0, 0, argv[i + 1]};
+			i++;
+		} else if (!strcmp(s, "--dump") && more_args) {
+			o->dump = argv[++i];
 		} else if (!strcmp(s, "--size") && more_args) {
 			if (sscanf(argv[++i], "%dx%d", &o->w, &o->h) != 2 || o->w < 320 || o->h < 240) {
 				fprintf(stderr, "%s: --size wants WxH, at least 320x240\n", prog);
@@ -426,6 +437,8 @@ int sv_args(int argc, char **argv, const char *prog, const char *screens, const 
 			goto out;
 		}
 	}
+	if (o->dump && !o->shot)
+		o->shot = ""; /* the run of --shot, with no picture written */
 	if (o->src) {
 		if (resolve_src_path(o->src, o->srcbuf, sizeof o->srcbuf) < 0) {
 			fprintf(stderr, "%s: %s: %s\n", prog, o->src, strerror(errno));

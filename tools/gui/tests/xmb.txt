@@ -1,0 +1,38 @@
+== start
+bar: [Games] Consoles Making Messages Settings
+> item Alpha = .CUE
+  item Beta = .ISO
+  item Change the games folder
+== consoles
+bar: Games [Consoles] Making Messages Settings
+> item Snapdragon aDSP of the tests = Not made
+  item CPS-1 of the tests = Not made
+  item Game Boy Advance of the tests = Not made
+  item Nintendo 64 of the tests = Unfinished
+  item PlayStation of the tests = Ready
+  item XPS H266 of the tests = Ready
+  item Test toaster of the tests = Not made
+  item Show fewer consoles
+== console
+bar: Games [Consoles] Making Messages Settings
+  item Snapdragon aDSP of the tests = Not made
+  item CPS-1 of the tests = Not made
+  item Game Boy Advance of the tests = Not made
+  item Nintendo 64 of the tests = Unfinished
+> item PlayStation of the tests = Ready
+  item XPS H266 of the tests = Ready
+  item Test toaster of the tests = Not made
+  item Show fewer consoles
+list: PlayStation of the tests (Ready)
+  row Fast (HLE) = Selected
+  row Balanced (MLE)
+  row Accurate (LLE)
+> row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row start the game with no logo = Off
+  row a log of each call = Off
+  info Accuracy = Fast (HLE)
+  info Short name = ps1 (hle mode)
+  info Emulator file = (not known)
+  info Build folder = ps1.hle

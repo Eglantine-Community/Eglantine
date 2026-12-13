@@ -28,9 +28,17 @@ typedef struct {
 /* the command line of an SDL front end */
 enum { SV_MAXCLICK = 16 };
 
+/* a step of --shot or --dump, in the order of the command line: a press at (X, Y), or a key (KEY: its name) */
 typedef struct {
-	const char *src, *shot, *games, *font, *logp, *screen, *dialog, *machine, *mode, *conf;
+	int x, y;
+	const char *key;
+} SvStep;
+
+typedef struct {
+	const char *src, *shot, *games, *font, *logp, *screen, *dialog, *machine, *mode, *conf, *dump;
 	int w, h, wait_ms, more, game, nclick, click_xy[2 * SV_MAXCLICK];
+	int nstep;
+	SvStep step[SV_MAXCLICK * 4]; /* --click and --key, in turn (xmb) */
 	double scale;
 	char srcbuf[PATH_MAX], self[PATH_MAX];
 } SvArgs;

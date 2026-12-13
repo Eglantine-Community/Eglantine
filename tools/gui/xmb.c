@@ -137,7 +137,9 @@ typedef struct {
 	SDL_Gamepad *pad;
 	int padx, pady;
 
-	int nclick, click_xy[2 * SV_MAXCLICK];
+	int nstep;
+	const SvStep *steps; /* --click and --key, in turn */
+	const char *dump;    /* --dump FILE */
 } App;
 
 static int S(const App *a, double v) { return (int)(v * a->scale + 0.5); }
@@ -2332,6 +2334,65 @@ static void say(void *ui, const char *s, int kind)
 	a->toast_t = a->t;
 }
 
+/* --key NAME: the key that nav takes, or -1 */
+static int key_named(const char *s)
+{
+	static const char *const names[] = {"left", "right", "up", "down", "enter", "esc", "pgup", "pgdn"};
+	for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
+		if (!strcmp(s, names[i]))
+			return i;
+	return -1;
+}
+
+/* --dump FILE: what the screen shows, as text, for the tests: the bar, the column, the open list, the dialog
+   and the last short message -> 0, or 1 when the file cannot be written */
+static int dump(App *a, const char *path)
+{
+	FILE *f = fopen(path, "w");
+	if (!f) {
+		fprintf(stderr, "xmb: %s: %s\n", path, strerror(errno));
+		return 1;
+	}
+	fprintf(f, "bar:");
+	for (int c = 0; c < NCAT; c++)
+		fprintf(f, " %s%s%s", c == a->cat ? "[" : "", cat_name[c], c == a->cat ? "]" : "");
+	fprintf(f, "\n");
+	make_items(a, a->cat);
+	for (int i = 0; i < a->nitems; i++) {
+		const Item *it = &a->items[i];
+		fprintf(f, "%s item %s", i == a->isel[a->cat] ? ">" : " ", it->title);
+		if (it->val[0])
+			fprintf(f, " = %s", it->val);
+		fprintf(f, "\n");
+	}
+	if (a->panel) {
+		make_rows(a);
+		fprintf(f, "list: %s", a->ptitle);
+		if (a->pstatus[0])
+			fprintf(f, " (%s)", a->pstatus);
+		fprintf(f, "\n");
+		for (int i = 0; i < a->nrows; i++) {
+			const Row *r = &a->rows[i];
+			fprintf(f, "%s %s %s", i == a->psel ? ">" : " ", r->kind == R_INFO ? "info" : r->en ? "row" : "off",
+				r->label);
+			if (r->value[0])
+				fprintf(f, " = %s", r->value);
+			fprintf(f, "\n");
+		}
+	}
+	if (a->dlg) {
+		const char *b[8];
+		int n = dlg_buttons(a, b);
+		fprintf(f, "dialog:");
+		for (int i = 0; i < n; i++)
+			fprintf(f, " %s%s%s", i == a->dsel ? "[" : "", b[i], i == a->dsel ? "]" : "");
+		fprintf(f, "\n");
+	}
+	if (a->toast[0])
+		fprintf(f, "said: %s\n", a->toast);
+	return fclose(f) ? 1 : 0;
+}
+
 static int run(App *a, const char *shot, int wait_ms)
 {
 	int nc = 0, frames = 0;
@@ -2354,17 +2415,28 @@ static int run(App *a, const char *shot, int wait_ms)
 		frames++;
 		if (shot) {
 			int still = !moving && !a->down;
-			if (nc < a->nclick && frames > 2 && still) {
-				sv_click(a->click_xy[2 * nc], a->click_xy[2 * nc + 1]);
-				nc++;
+			if (nc < a->nstep && frames > 2 && still) {
+				const SvStep *st = &a->steps[nc++];
+				if (!st->key)
+					sv_click(st->x, st->y);
+				else if (key_named(st->key) < 0) {
+					fprintf(stderr, "xmb: --key %s: no such key\n", st->key);
+					return 2;
+				} else
+					nav(a, key_named(st->key));
 				continue;
 			}
-			if (nc == a->nclick && end < 0 && still)
+			/* --dump waits for the options child too, so that its text is the same each time */
+			if (nc == a->nstep && end < 0 && still && !(a->dump && a->f.o.pid))
 				end = sv_now() + wait_ms / 1000.0;
 			if (end >= 0 && sv_now() >= end) {
 				sv_begin(&a->v, &s);
 				frame(a);
-				return sv_shot_write(&a->v.cv, shot, "xmb");
+				int rc = a->dump ? dump(a, a->dump) : 0;
+				if (shot[0] && !rc)
+					rc = sv_shot_write(&a->v.cv, shot, "xmb");
+				fe_quit(&a->f);
+				return rc;
 			}
 			SDL_Delay(4);
 			continue;
@@ -2401,8 +2473,9 @@ int main(int argc, char **argv)
 		return rc;
 	}
 	a->items = calloc(MAXITEM, sizeof *a->items);
-	a->nclick = o.nclick;
-	memcpy(a->click_xy, o.click_xy, sizeof a->click_xy);
+	a->nstep = o.nstep;
+	a->steps = o.step;
+	a->dump = o.dump;
 	a->scale_override = o.scale;
 	a->mx = a->my = -1;
 	if (sv_open(&a->v, &o, "xmb", 1, &a->scale) < 0) {
