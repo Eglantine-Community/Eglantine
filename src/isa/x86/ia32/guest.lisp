@@ -397,11 +397,12 @@
 (defmacro i386-moffs-opc-p (e)
   `(and (= (i386e map ,e) 0) (>= (i386e opc ,e) #xA0) (<= (i386e opc ,e) #xA3)))
 
-;; string instructions (MOVS ... SCAS: A4-A7, AA-AF of the one-byte map), and those whose repetition
-;; stops on ZF (CMPS, SCAS)
+;; string instructions (MOVS ... SCAS: A4-A7, AA-AF of the one-byte map; INS and OUTS: 6C-6F, which REP
+;; repeats too, [SDM] Vol. 2B "REP/REPE/REPZ/REPNE/REPNZ"), and those whose repetition stops on ZF (CMPS, SCAS)
 (defmacro i386-string-opc-p (e)
   `(and (= (i386e map ,e) 0) (or (and (>= (i386e opc ,e) #xA4) (<= (i386e opc ,e) #xA7))
-                                (and (>= (i386e opc ,e) #xAA) (<= (i386e opc ,e) #xAF)))))
+                                (and (>= (i386e opc ,e) #xAA) (<= (i386e opc ,e) #xAF))
+                                (and (>= (i386e opc ,e) #x6C) (<= (i386e opc ,e) #x6F)))))
 (defmacro i386-zf-string-p (e)
   `(or (= (i386e opc ,e) #xA6) (= (i386e opc ,e) #xA7) (= (i386e opc ,e) #xAE) (= (i386e opc ,e) #xAF)))
 

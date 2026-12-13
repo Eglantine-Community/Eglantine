@@ -20,8 +20,9 @@ endif()
 # - q35_long64 (long64.asm): 64-bit mode, five ticks of the HPET's timer 0 through a 64-bit IDT
 # - q35_pm86 (pm86.asm): a call gate to CPL 0 with a parameter, the I/O permission bit map, a 16-bit TSS,
 #   virtual-8086 mode's entry, INT n and exit
+# - q35_repio (repio.asm): REP OUTSB to debugcon and REP INSB of fw_cfg's signature, CX, SI and DI after them
 find_program(XSPE_NASM nasm)
-foreach(t long64:LtttttK pm86:PGgXTtVivnK)
+foreach(t long64:LtttttK pm86:PGgXTtVivnK repio:RocQEMUK)
     string(REPLACE ":" ";" t ${t})
     list(GET t 0 name)
     list(GET t 1 want)
