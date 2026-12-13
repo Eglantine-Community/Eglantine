@@ -276,7 +276,7 @@
                    (w (if (eq (car target) :slot) (third target) 64))
                    (expr (static-split (simp (if store e `(wrap ,(if (eq kind :v128) 128 64) ,e))))))
               (multiple-value-bind (best-c best-p)
-                  (multiple-value-bind (c p) (cover expr kind nil memo)
+                  (multiple-value-bind (c p) (cover-whole expr kind nil memo)
                     ;; no cover: the same value with its and-nots as masks (MASK-AND-NOT), the SPU's branch targets
                     (let* ((m (and (null c) (mask-and-not expr)))
                            (alt (and m (not (equal m expr)) (static-split (simp m)))))
@@ -323,7 +323,7 @@
       (let* ((kind (write-kind target))
              (memo (make-hash-table :test 'equal))
              (w (if (eq (car target) :slot) (third target) 64)))
-        (multiple-value-bind (best-c best-p) (multiple-value-bind (c p) (cover e kind leaves memo)
+        (multiple-value-bind (best-c best-p) (multiple-value-bind (c p) (cover-whole e kind leaves memo)
                                                (cover-next-pc c p e kind memo target leaves))
           (if (and *p2-egraph-fuse-enabled* (isel-superopt-enabled-p))
               (multiple-value-bind (c p)

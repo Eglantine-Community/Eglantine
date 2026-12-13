@@ -1238,14 +1238,28 @@
         (setq live (nthcdr (- (length live) 3) live)))
       (values (or (first live) -1) (or (second live) -1) (or (third live) -1))))
 
-  (defun x86-pool-constant-p (x kind)
-    "is leaf value X of KIND a constant lane of a lane cover (an integer of a lane kind), which
-     LANE-PLAN-V128 makes a splat of the block's 128-bit pool (src/rec/gen.lisp's POOL-LEAF-P)? A lane
-     cover chooses a lane body's spelling by its price alone (VEC-LANE-COVER-BODY), so there a constant
-     must cost what the emitter pays for it. A :v128 leaf stays free as before: the tree cover's
-     choices between whole vector plans read it, and pricing it there moved them (the SPU's SHLQBI
-     and ROTQBI to a dearer scalar path, ANDHI to VPTERNLOGD)"
-    (and (lane-kind-width kind) (integerp x)))
+  (defun x86-pool-leaf-p (p kind)
+    "is plan node P of KIND a constant of the block's 128-bit pool: an integer of a lane kind (a lane
+     cover's constant, which LANE-PLAN-V128 makes a splat), or a :v128 static leaf (src/rec/gen.lisp's
+     POOL-LEAF-P)? The emitter loads each such value once per plan, or reads it where it lies: 16 bytes
+     of the block and a load either way"
+    (and (consp p) (eq (car p) :leaf)
+         (let ((x (second p)))
+           (or (and (lane-kind-width kind) (integerp x))
+               (and (eq kind :v128)
+                    (or (not (and (consp x) (keywordp (car x)))) (eq (car x) :pool)))))))
+
+  (defun x86-plan-pool-leaves (plan kind)
+    "the pool constants ((kind . leaf-plan) ...) PLAN of KIND loads, each once: what COVER-WHOLE holds
+     (*HELD-LEAVES*) when it covers again"
+    (let ((out nil))
+      (labels ((walk (p k)
+                 (cond ((or (null p) (eq (car p) :call)) nil)
+                       ((eq (car p) :leaf) (when (x86-pool-leaf-p p k) (pushnew (cons k p) out :test #'equal)))
+                       ((eq (car p) :static) (walk (third p) k) (walk (fourth p) k))
+                       (t (loop for c in (cddddr p) for ck in (fourth p) do (walk c ck))))))
+        (walk plan kind))
+      (nreverse out)))
 
   (defun x86-plan-lower-mca (plan &optional (kind :i64) (model *cost-cpu*))
     "Lower PLAN to (values insns-list fallback-extra-units) for MCA under MODEL, as the recompiler
@@ -1287,9 +1301,8 @@
              (forms (x86-mca-form-table model)))
         (labels
             ((lower (p k)
-               (cond ((and seen (consp p) (eq (car p) :leaf) (x86-pool-constant-p (second p) k))
-                      ;; a lane cover's constant is one value of the block's pool (gen.lisp's POOL-LEAF-P),
-                      ;; priced once however many forms read it, as the emitter shares it
+               (cond ((and seen (x86-pool-leaf-p p k))
+                      ;; a pool constant is loaded once however many forms read it, as the emitter shares it
                       (let ((key (cons k p)))
                         (multiple-value-bind (hit found) (gethash key seen)
                           (if found
@@ -1380,14 +1393,13 @@
                  ((eq (car p) :leaf)
                   (let ((x (second p)))
                     (cond
-                      ;; a lane cover's constant: a value of the block's constant pool, which the emitter
-                      ;; reads where it lies or loads (a load either way, and 16 bytes of the block), priced
-                      ;; as that load's cost beside the simulated block: the form that reads it folds it in,
-                      ;; so it adds no instruction of its own to the schedule. Free before, so a lane body
-                      ;; with one more constant could price below one with fewer (the SPU's SFX, once
-                      ;; subadd.lisp's SUB-BORROW-IS-ADD gave it a + not b + c)
-                      ((x86-pool-constant-p x k)
-                       (incf extra (x86-cost-1 'isa.x86::movdqa.xmm.xmm/m128))
+                      ;; a pool constant: 16 bytes of the block, which the emitter loads or reads where
+                      ;; it lies, priced as that load beside the simulated block (the form that reads it
+                      ;; folds it in, so it adds no instruction to the schedule); free where the rest of
+                      ;; the plan loads it already (*HELD-LEAVES*, COVER-WHOLE)
+                      ((x86-pool-leaf-p p k)
+                       (unless (member (cons k p) *held-leaves* :test #'equal)
+                         (incf extra (x86-cost-1 'isa.x86::movdqa.xmm.xmm/m128)))
                        -1)
                       ((not (eq k :i64)) -1)
                       ((and (consp x) (member (car x) '(:reg :call-result))) -1)
@@ -1572,7 +1584,8 @@
         (setq memo (setq *x86-plan-costs* (list isa.x86::*x86-form-list* cm (make-hash-table :test 'equal)
                                                 *plan-cost-scope*))))
       (let ((tab (third memo))
-            (key (list plan kind (find-cost-model model) *x86-domain-bypass-cycles* *x86-plan-registers*)))
+            (key (list plan kind (find-cost-model model) *x86-domain-bypass-cycles* *x86-plan-registers*
+                       *held-leaves*)))
         (multiple-value-bind (hit found) (gethash key tab)
           (if found
               (progn (dolist (note (cdr hit))
@@ -1673,7 +1686,8 @@
         (setq memo (setq *x86-plan-blocks* (list isa.x86::*x86-form-list* cm (make-hash-table :test 'equal)
                                                  *plan-cost-scope*))))
       (let* ((tab (third memo))
-             (key (list (x86-plan-block-key plan) kind (find-cost-model model) *x86-plan-registers*)))
+             (key (list (x86-plan-block-key plan) kind (find-cost-model model) *x86-plan-registers*
+                        *held-leaves*)))
         (multiple-value-bind (hit found) (gethash key tab)
           (if found
               (destructuring-bind (units extra . notes) hit
@@ -1757,7 +1771,7 @@
   (define-isel-host :x86
     :tiles x86-tiles :narrow-tiles x86-scalar-tiles :search-tiles x86-all-tiles :leaf-p x86-leaf-p :cost x86-cost
     :alternatives x86-scalar-alternatives :trap-tiles x86-div-tiles :trap-extend x86-trap-extend
-    :plan-cost x86-plan-cost :share-saving x86-share-saving :leaf-cost x86-leaf-cost :unify-hook x86-unify-hook :bind-target x86-bind-target
+    :plan-cost x86-plan-cost :held-leaves x86-plan-pool-leaves :share-saving x86-share-saving :leaf-cost x86-leaf-cost :unify-hook x86-unify-hook :bind-target x86-bind-target
     :operand x86-operand-value :lane-cover x86-vec-lane-cover :imm-forms x86-imm-forms :lane-forms x86-lane-forms
     :memory (:order :le :read le-mem :write le-store :address-width 32 :space-read x86-smem :space-write x86-sstore)
     :emitter (:rec "GEN-EMITTER")))

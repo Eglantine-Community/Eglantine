@@ -680,6 +680,29 @@
         (let ((*cover-scratch* (cons (cons memo nil) *cover-scratch*)))
           (cover-1 expr kind leaves memo))))
 
+  (defvar *held-leaves* nil
+    "the leaves ((kind . leaf-plan) ...) that the rest of the plan holds already (COVER-WHOLE): a host
+     whose plan cost prices a constant's load (x86's pool constants) prices these as free, as the plan
+     loads each once")
+
+  (defun cover-whole (expr kind leaves memo)
+    "COVER of EXPR, then, for a host that names the leaves a plan loads (:held-leaves, a function
+     (plan kind) -> ((kind . leaf-plan) ...)), the cover again with those leaves held (*HELD-LEAVES*):
+     the cover chooses one subtree at a time, so a subtree priced with a constant that the rest of the
+     plan loads anyway pays for it again, and can lose to a path that shares nothing. The cheaper of the
+     two plans by the host's whole-plan price, which loads each constant once"
+    (multiple-value-bind (c p) (cover expr kind leaves memo)
+      (let* ((f (and c *plan-cost* *isel-host* (host-entry *isel-host* :held-leaves nil)))
+             (held (and f (funcall f p kind))))
+        (if (null held)
+            (values c p)
+            (multiple-value-bind (c2 p2)
+                (let ((*held-leaves* held)) (cover expr kind leaves (make-hash-table :test 'equal)))
+              (if (and c2 (not (equal p2 p)))
+                  (let ((whole (funcall *plan-cost* p kind)) (whole2 (funcall *plan-cost* p2 kind)))
+                    (if (< whole2 whole) (values (+ c (- whole2 whole)) p2) (values c p)))
+                  (values c p)))))))
+
   (defun cover-branch (x test truth kind leaves memo)
     "COVER of X, a branch of a choice on the static TEST taken when TEST is TRUTH: under what the test
      says of the ranges of what it compares (TEST-RANGES, *RANGE-FACTS*: a shift count below 32 there is
