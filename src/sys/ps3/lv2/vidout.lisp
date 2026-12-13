@@ -5,9 +5,10 @@
 ;;;; setting (the binary's --video-out auto, or --video-resolution,
 ;;;; --video-scan, --video-aspect, --video-refresh): a television that takes
 ;;;; the system's resolution and every one under it, 1080 progressive 16:9 at
-;;;; 59.94 Hz for auto. GetState says the system's mode until the game
-;;;; configures one, then the game's; GetResolutionAvailability says 1 for
-;;;; the system's resolution and those under it (the horizontal-scaled
+;;;; 59.94 Hz for auto. GetState says the system's mode (narrowed at boot to the
+;;;; highest mode both the television and the game's PARAM.SFO RESOLUTION mask
+;;;; allow) until the game configures one, then the game's; GetResolutionAvailability
+;;;; says 1 for the system's resolution and those under it (the horizontal-scaled
 ;;;; 1080 modes count as 1080), in the system's aspect or AUTO, as a console
 ;;;; on such a television ([RPCS3] cellVideoOut.cpp keeps one resolution,
 ;;;; available alone). The mode's refresh rate (VIDEO-REFRESH-RATE) is the
@@ -32,6 +33,7 @@
 (defconstant cell_video_out_resolution_576 5)
 (defconstant cell_video_out_output_state_enabled 0)
 (defconstant cell_video_out_output_state_disabled 1)
+(defconstant cell_video_out_aspect_4_3 1)
 (defconstant cell_video_out_aspect_16_9 2)
 (defconstant cell_video_out_scan_mode_interlace 0)
 (defconstant cell_video_out_scan_mode_progressive 1)
@@ -66,6 +68,13 @@
   (declare (type (unsigned-byte 8) id scan aspect refresh))
   (setq *video-system-id* id *video-system-scan* scan *video-system-aspect* aspect *video-system-refresh* refresh
         *video-resolution-id* id *video-aspect* aspect)
+  nil)
+
+(defun video-reset ()
+  "reset the active output mode to the system's setting (before PARAM.SFO or cellVideoOutConfigure)"
+  (setq *video-resolution-id* *video-system-id*
+        *video-aspect* *video-system-aspect*
+        *video-pitch* 0)
   nil)
 
 (defun video-resolution-width (id)
@@ -139,6 +148,56 @@
          (or (= aspect 0) (= aspect *video-system-aspect*)
              (and (= aspect cell_video_out_aspect_4_3) (<= h 576))))))
 
+;; PARAM.SFO RESOLUTION bitmask (SYS_GAME_RESOLUTION_*)
+(defconstant sfo-res-480 #x01)
+(defconstant sfo-res-576 #x02)
+(defconstant sfo-res-720 #x04)
+(defconstant sfo-res-1080 #x08)
+(defconstant sfo-res-480-wide #x10)
+(defconstant sfo-res-576-wide #x20)
+
+(defun video-sd-aspect (mask wide-bit std-bit)
+  "the aspect of an SD mode in PARAM.SFO mask MASK (WIDE-BIT for 16:9, STD-BIT for 4:3), preferring the
+   system's aspect -> aspect code, or 0 when MASK has neither"
+  (declare (type (unsigned-byte 32) mask wide-bit std-bit))
+  (let ((wide (/= (logand mask wide-bit) 0))
+        (std (/= (logand mask std-bit) 0)))
+    (cond ((and (= *video-system-aspect* cell_video_out_aspect_16_9) wide) cell_video_out_aspect_16_9)
+          (std cell_video_out_aspect_4_3)
+          (wide cell_video_out_aspect_16_9)
+          (t 0))))
+
+(defun video-set-initial-mode (id aspect)
+  "set the active output mode to ID and ASPECT, updating the vertical blank rate when it changes"
+  (declare (type (unsigned-byte 32) id aspect))
+  (let ((rate (video-refresh-rate)))
+    (setq *video-resolution-id* (wrap 8 id) *video-aspect* (wrap 8 aspect))
+    (unless (= rate (video-refresh-rate)) (plat-vblank-rate-change rate)))
+  nil)
+
+(defun video-select-sfo-resolution (mask)
+  "narrow the active output mode to the highest mode supported by both the system's television and the
+   game's PARAM.SFO RESOLUTION bitmask MASK (as the console switches output before launching a title);
+   leaves the mode unchanged when MASK has no standard resolution bit or none is available on the system"
+  (declare (type (unsigned-byte 32) mask))
+  (let ((m (logand mask #x3F)))
+    (when (/= m 0)
+      (let* ((a480 (video-sd-aspect m sfo-res-480-wide sfo-res-480))
+             (a576 (video-sd-aspect m sfo-res-576-wide sfo-res-576))
+             (ok1080 (and (/= (logand m sfo-res-1080) 0)
+                          (video-available-p cell_video_out_resolution_1080 *video-system-aspect*)))
+             (ok720 (and (/= (logand m sfo-res-720) 0)
+                         (video-available-p cell_video_out_resolution_720 *video-system-aspect*)))
+             (ok576 (and (/= a576 0) (video-available-p cell_video_out_resolution_576 a576)))
+             (ok480 (and (/= a480 0) (video-available-p cell_video_out_resolution_480 a480)))
+             (pal (= *video-system-refresh* cell_video_out_refresh_rate_50hz)))
+        (cond (ok1080 (video-set-initial-mode cell_video_out_resolution_1080 *video-system-aspect*))
+              (ok720 (video-set-initial-mode cell_video_out_resolution_720 *video-system-aspect*))
+              ((and pal ok576) (video-set-initial-mode cell_video_out_resolution_576 a576))
+              (ok480 (video-set-initial-mode cell_video_out_resolution_480 a480))
+              (ok576 (video-set-initial-mode cell_video_out_resolution_576 a576))))))
+  nil)
+
 (defhle "cellSysutil" "cellVideoOutGetResolutionAvailability"
     ((video-out u32) (resolution-id u32) (aspect u32) (option u32))
   (if (and (= video-out cell_video_out_primary) (video-available-p resolution-id aspect)) 1 0))
@@ -167,7 +226,6 @@
 (defconstant cell_video_out_color_space_rgb 1)
 (defconstant cell_video_out_device_state_available 1)
 (defconstant cell_video_out_rgb_output_range_full 1)
-(defconstant cell_video_out_aspect_4_3 1)
 
 (define-guest-struct cell-video-out-display-mode
   (resolution-id u8) (scan-mode u8) (conversion u8) (aspect u8) (reserved u8 2) (refresh-rates u16))

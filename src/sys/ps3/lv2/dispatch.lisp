@@ -317,6 +317,7 @@
   (prx-thread-reset)
   (tls-reset)
   (sysutil-reset)
+  (video-reset)
   (msgdlg-reset)
   (gcm-reset)
   (plat-reset)

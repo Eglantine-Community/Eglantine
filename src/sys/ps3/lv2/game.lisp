@@ -166,6 +166,43 @@
        ,@(reverse forms)
        ,(+ data-start doff))))
 
+(defmacro sfo-key= (ea literal)
+  "T when the guest bytes at EA equal LITERAL followed by NUL"
+  (let ((p (gensym "P")))
+    `(let ((,p ,ea))
+       (and ,@(loop for c across literal for k from 0
+                    collect `(= (mem-read 8 (+ ,p ,k)) ,(char-code c)))
+            (= (mem-read 8 (+ ,p ,(length literal))) 0)))))
+
+(defmacro sfo-find-literal (sfo size literal)
+  "the index of the entry of SFO whose key is LITERAL, or -1 (uses no scratch buffer)"
+  (let ((s (gensym "S")) (sz (gensym "SZ")) (keys (gensym "K"))
+        (found (gensym "F")) (i (gensym "I")) (k (gensym "P"))
+        (klen (length literal)))
+    `(let ((,s ,sfo) (,sz ,size))
+       (if (not (sfo-valid ,s ,sz))
+           -1
+           (let ((,keys (+ ,s (sfo-le32 (+ ,s 8)))) (,found -1))
+             (declare (type (signed-byte 32) ,found))
+             (dotimes (,i (sfo-le32 (+ ,s 16)))
+               (when (< ,found 0)
+                 (let ((,k (+ ,keys (sfo-le16 (+ ,s 20 (* 16 ,i))))))
+                   (when (and (<= (+ ,k ,klen 1) (+ ,s ,sz)) (sfo-key= ,k ,literal))
+                     (setq ,found ,i)))))
+             ,found)))))
+
+(defun game-apply-sfo-video ()
+  "apply the game's PARAM.SFO RESOLUTION bitmask to the initial video output mode, when present"
+  (when (/= *game-sfo-size* 0)
+    (let ((i (sfo-find-literal *game-sfo* *game-sfo-size* "RESOLUTION")))
+      (declare (type (signed-byte 32) i))
+      (when (and (>= i 0)
+                 (= (sfo-le16 (+ (sfo-entry *game-sfo* i) 2)) sfo-fmt-int)
+                 (<= (+ (sfo-le32 (+ *game-sfo* 12)) (sfo-le32 (+ (sfo-entry *game-sfo* i) 12)) 4)
+                     *game-sfo-size*))
+        (video-select-sfo-resolution (sfo-int *game-sfo* i)))))
+  nil)
+
 ;; the platform's or the loader's way in: the game's PARAM.SFO, SIZE bytes
 ;; at guest EA (copied) -> 1, or 0 when it is not a PSF
 (defun hle-set-game-sfo (ea size)
@@ -174,6 +211,7 @@
         (t (when (= *game-sfo* 0) (setq *game-sfo* (hle-alloc sfo-max-size 16)))
            (guest-copy *game-sfo* ea size)
            (setq *game-sfo-size* size)
+           (game-apply-sfo-video)
            1)))
 
 (defun game-read-file-sfo (path len dst max)
@@ -203,8 +241,9 @@
   (cond ((or (= len 0) (>= len cell_game_dirname_size)) 0)
         (t (when (= *boot-dir* 0) (setq *boot-dir* (hle-alloc cell_game_dirname_size 16)))
            (guest-copy *boot-dir* ea len)
-           ;; its PARAM.SFO is another file than a disc's: read on first use
+           ;; its PARAM.SFO is another file than a disc's: read when present, or on first use
            (setq *boot-dir-len* len *game-sfo-size* 0)
+           (when (game-sfo-ready) (game-apply-sfo-video))
            1)))
 
 (defun game-boot-sfo-path (dst)

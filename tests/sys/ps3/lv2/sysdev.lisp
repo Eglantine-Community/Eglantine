@@ -265,3 +265,76 @@
   (clock-advance-to (+ (clock-now) 1))
   (call cpu io (nid "cellPadGetData") 0 data)
   (unless (= (mem-read 32 data) 24) (error "missing sensor sample at 10 ms")))
+
+;;; PARAM.SFO RESOLUTION narrows the initial output mode at boot (before cellVideoOutConfigure)
+(let ((cpu (make-cpu)) (su (hle-module "cellSysutil")) (fs (hle-module "sys_fs"))
+      (state (+ *m* #xC00)) (cfg (+ *m* #xC40)) (sfo (+ *m* #x2000))
+      (path (+ *m* #x3000)) (fdp (+ *m* #x3100)) (buf (+ *m* #x3200)) (dir (+ *m* #x3300)))
+  (flet ((set-res (mask)
+           (let ((n (sfo-build sfo ("RESOLUTION" :int mask))))
+             (hle-set-game-sfo sfo n)))
+         (cur-mode ()
+           (call cpu su (nid "cellVideoOutGetState") 0 0 state)
+           (list (mem-read 8 (+ state 8)) (mem-read 8 (+ state 9))
+                 (mem-read 8 (+ state 11)) (mem-read 16 (+ state 14)))))
+    ;; 1080i TV with 720-max game (0x37: 480/576/720, no 1080) -> 720p progressive; TV still reports 1080 available
+    (video-system-set 1 0 2 1)
+    (set-res #x37)
+    (check "sfo 0x37 on 1080i system: 720p 16:9 at 59.94 Hz"
+           (cur-mode) (list cell_video_out_resolution_720 cell_video_out_scan_mode_progressive
+                            cell_video_out_aspect_16_9 cell_video_out_refresh_rate_59_94hz))
+    (call cpu su (nid "cellVideoOutGetConfiguration") 0 cfg 0)
+    (check "sfo 0x37: GetConfiguration matches 720, TV still lists 1080 available"
+           (list (mem-read 8 cfg) (avail cpu su 1 0)) (list cell_video_out_resolution_720 1))
+    ;; 1080p game on 1080p system -> 1080; on 720 system -> 720
+    (video-system-set 1 1 2 1)
+    (set-res #x3F)
+    (check "sfo 0x3F on 1080 system: stays 1080"
+           (car (cur-mode)) cell_video_out_resolution_1080)
+    (video-system-set 2 1 2 1)
+    (set-res #x3F)
+    (check "sfo 0x3F on 720 system: capped at 720"
+           (car (cur-mode)) cell_video_out_resolution_720)
+    ;; SD-only game (480 + 576, 4:3 + 16:9): 480 on 59.94 Hz system, 576 on 50 Hz system
+    (video-system-set 1 1 2 1)
+    (set-res #x33)
+    (check "sfo 0x33 on 59.94 Hz 16:9 system: 480 16:9 at 59.94 Hz"
+           (cur-mode) (list cell_video_out_resolution_480 1 cell_video_out_aspect_16_9
+                            cell_video_out_refresh_rate_59_94hz))
+    (video-system-set 1 1 2 2)
+    (set-res #x33)
+    (check "sfo 0x33 on 50 Hz 16:9 system: 576 16:9 at 50 Hz"
+           (cur-mode) (list cell_video_out_resolution_576 1 cell_video_out_aspect_16_9
+                            cell_video_out_refresh_rate_50hz))
+    ;; 480 4:3 only -> switches aspect to 4:3
+    (video-system-set 1 1 2 1)
+    (set-res #x01)
+    (check "sfo 0x01 on 16:9 system: 480 4:3"
+           (list (car (cur-mode)) (caddr (cur-mode)))
+           (list cell_video_out_resolution_480 cell_video_out_aspect_4_3))
+    ;; zero or absent RESOLUTION leaves the system mode untouched
+    (video-system-set 1 1 2 1)
+    (set-res 0)
+    (check "sfo RESOLUTION 0: keeps system 1080" (car (cur-mode)) cell_video_out_resolution_1080)
+    (let ((n (sfo-build sfo ("PARENTAL_LEVEL" :int 1))))
+      (hle-set-game-sfo sfo n))
+    (check "sfo without RESOLUTION: keeps system 1080" (car (cur-mode)) cell_video_out_resolution_1080)
+    ;; hle-reset restores the system's setting
+    (set-res #x37)
+    (hle-reset)
+    (check "hle-reset restores system 1080" (car (cur-mode)) cell_video_out_resolution_1080)
+    ;; HDD game: hle-set-game-dir reads its PARAM.SFO and narrows the initial output mode
+    (ref-fs-reset)
+    (let ((n (sfo-build sfo ("RESOLUTION" :int #x37))))
+      (call cpu fs (nid "cellFsMkdir") (poke-string path "/dev_hdd0/game") #o777)
+      (call cpu fs (nid "cellFsMkdir") (poke-string path "/dev_hdd0/game/NPXX00072") #o777)
+      (call cpu fs (nid "cellFsOpen") (poke-string path "/dev_hdd0/game/NPXX00072/PARAM.SFO")
+            (logior cell_fs_o_wronly cell_fs_o_creat) fdp 0 0)
+      (call cpu fs (nid "cellFsWrite") (mem-read 32 fdp) sfo n buf)
+      (call cpu fs (nid "cellFsClose") (mem-read 32 fdp)))
+    (poke-string dir "NPXX00072")
+    (hle-set-game-dir dir 9)
+    (check "hdd game PARAM.SFO 0x37 narrows initial mode to 720"
+           (car (cur-mode)) cell_video_out_resolution_720)
+    (hle-reset)
+    (video-system-set 1 1 2 1)))

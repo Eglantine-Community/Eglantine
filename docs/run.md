@@ -803,7 +803,7 @@ host's screen: a run with the same options is the same on every machine.
 
 | Machine | `auto` | Its own options |
 |---|---|---|
-| PS3 | a television of 1080 progressive, 16:9, 59.94 Hz, that takes every mode under it: `cellVideoOutGetState` says 1080 until the game configures a mode, `cellVideoOutGetResolutionAvailability` says 1 for 1080, 720, 576 and 480 | `--video-resolution`, `--video-scan`, `--video-aspect`, `--video-refresh` |
+| PS3 | a television of 1080 progressive, 16:9, 59.94 Hz, that takes every mode under it: `cellVideoOutGetState` says the highest mode both the television and the game's `PARAM.SFO` `RESOLUTION` allow (1080 when unspecified) until the game configures a mode, `cellVideoOutGetResolutionAvailability` says 1 for 1080, 720, 576 and 480 | `--video-resolution`, `--video-scan`, `--video-aspect`, `--video-refresh` |
 | PS2 | a console with an HDTV's component cable: the OSD configuration says the video output is component (Y Cb/Cr) and the screen 4:3; the kernel takes the mode the game gives `SetGsCrt` (a PAL mode's 50 Hz; the window the size of a DTV mode's picture) | `--video-aspect`, `--osd-video`, `--console-region` |
 | PS1 | nothing to offer: the game sets its GPU's mode, and the console has no video setting it reads | `--video-aspect` (the window only) |
 

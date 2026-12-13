@@ -68,4 +68,15 @@ ok bgm status: stopped, enabled
 ok bgm status: disabled again
 ok bgm status 2: no buffer
 ok bgm status 2: stopped, 7 reserved bytes 0, nothing past them
+ok sfo 0x37 on 1080i system: 720p 16:9 at 59.94 Hz
+ok sfo 0x37: GetConfiguration matches 720, TV still lists 1080 available
+ok sfo 0x3F on 1080 system: stays 1080
+ok sfo 0x3F on 720 system: capped at 720
+ok sfo 0x33 on 59.94 Hz 16:9 system: 480 16:9 at 59.94 Hz
+ok sfo 0x33 on 50 Hz 16:9 system: 576 16:9 at 50 Hz
+ok sfo 0x01 on 16:9 system: 480 4:3
+ok sfo RESOLUTION 0: keeps system 1080
+ok sfo without RESOLUTION: keeps system 1080
+ok hle-reset restores system 1080
+ok hdd game PARAM.SFO 0x37 narrows initial mode to 720
 [exit 0]
