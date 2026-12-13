@@ -84,10 +84,32 @@
 ;;;;   RESET, PACKET and IDENTIFY PACKET DEVICE (aborted: the PACKET set's,
 ;;;;   as a device without it answers, 8.9.6, 8.16.6), the Power
 ;;;;   Management set (6.11: CHECK POWER MODE, IDLE, IDLE IMMEDIATE, STANDBY,
-;;;;   STANDBY IMMEDIATE, SLEEP). LBA only: CHS translation is obsolete
-;;;;   (6.2) and not described, so a command with the Device register's LBA
-;;;;   bit clear, and INITIALIZE DEVICE PARAMETERS, are aborted, said once.
-;;;;   A range past the capacity (words 61:60 for a 28-bit command, 103:100
+;;;;   STANDBY IMMEDIATE, SLEEP), INITIALIZE DEVICE PARAMETERS, and
+;;;;   RECALIBRATE (10h, [ATA3] 7.20: optional, obsolete since; its function
+;;;;   is vendor specific and the disk has no head to move, so it completes
+;;;;   at once with the normal outputs: cylinder 0, head 0, sector 1 with
+;;;;   the LBA bit clear, an LBA of 0 with it set).
+;;;; - CHS translation. [ATA6] 6.2 makes it obsolete, "but [it] may be
+;;;;   implemented as defined in ATA/ATAPI-5": the disk does, from [ATA5]
+;;;;   6.2, 6.2.1, 6.2.2 and 8.16, for the BIOSes that address a disk by
+;;;;   cylinder, head and sector. The default translation (words 1, 3, 6)
+;;;;   is 63 sectors a track and 16 heads, or fewer for a disk of fewer
+;;;;   than 1008 sectors, and the cylinders the capacity fills, at most
+;;;;   16,383 (C.2.1) *(this description's choice: the device chooses)*.
+;;;;   A hardware reset restores it as the current translation (words 53
+;;;;   bit 0, 54-58); SRST keeps the current one. INITIALIZE DEVICE
+;;;;   PARAMETERS selects any translation of 1 to 255 sectors a track and 1
+;;;;   to 16 heads that gives at least one cylinder, the cylinders computed
+;;;;   from the capacity (at most 16,514,064 sectors and 65,535 cylinders);
+;;;;   another is aborted, word 53 bit 0 is cleared and each media access
+;;;;   command ends with IDNF until a valid one is selected (8.16.8). With the
+;;;;   Device register's LBA bit clear, a 28-bit command's address is
+;;;;   cylinder (LBA High, LBA Mid), head (Device bits 3:0) and sector (LBA
+;;;;   Low), LBA = (cylinder x heads + head) x sectors + sector - 1; an
+;;;;   address outside the current translation ends with IDNF (6.2.2). A
+;;;;   48-bit command with the LBA bit clear is aborted, said once: [ATA6]
+;;;;   gives such a command an LBA only.
+;;;; - A range past the capacity (words 61:60 for a 28-bit command, 103:100
 ;;;;   for a 48-bit one) ends with IDNF before any data (6.2.2). Any other
 ;;;;   command is aborted (ABRT), said once with its code. The Standby
 ;;;;   timer is not described (the device has no clock): IDLE and STANDBY
@@ -134,6 +156,8 @@
 (defconstant +buf-size+ 2048)
 (defconstant +max-mult+ 16)               ; IDENTIFY DEVICE word 47
 (defconstant +lba28-max+ #x0FFFFFFF)       ; words 61:60 at most ([ATA6] 6.2.1)
+(defconstant +chs-max+ 16514064)           ; the sectors a CHS translation reaches at most ([ATA5] 6.2.1)
+(defconstant +chs-def-cyl+ 16383)          ; word 1 at most ([ATA5] 6.2.1, C.2.1)
 
 ;; the reasons refused, a bit each of the channel's DEV-REFUSED
 (defconstant +rf-data8+ 0)
@@ -190,6 +214,9 @@
   (udma 0 :type u32)                       ; the Ultra DMA mode selected: word 88 bits 13:8
   (power #xFF :type u32)                   ; CHECK POWER MODE's answer: FFh Active, 80h Idle, 00h Standby
   (sleep 0 :type u32)                      ; 1: Sleep, until a reset
+  (heads 0 :type u32)                      ; the current CHS translation's heads ([ATA5] word 55)
+  (spt 0 :type u32)                        ; and its sectors a track (word 56)
+  (chs 0 :type u32)                        ; 1: it is valid (word 53 bit 0)
   ;; the ATAPI drive's (atapi.lisp)
   (cdb (make-array 12 :element-type '(unsigned-byte 8) :initial-element 0)
    :type (simple-array (unsigned-byte 8) (12)))
@@ -271,6 +298,41 @@
   (setf (ad-err d) e)
   (done c d (logior (ready d) +st-err+)))
 
+;;; ---- CHS translation ([ATA5] 6.2) --------------------------------------------------------------
+
+(defun chs-sectors (d)
+  "the sectors a CHS translation can reach: the capacity, at most 16,514,064 ([ATA5] 6.2.1 items 4, 8)"
+  (declare (type atad d))
+  (min (ad-blocks d) +chs-max+))
+
+(defun chs-def-spt (d)
+  "word 6: the default translation's sectors a track, 63, or the capacity when it is smaller; 0 with no capacity"
+  (declare (type atad d))
+  (min 63 (chs-sectors d)))
+
+(defun chs-def-heads (d)
+  "word 3: the default translation's heads, 16, or fewer for a disk of fewer than 16 tracks"
+  (declare (type atad d))
+  (let ((s (chs-def-spt d)))
+    (declare (type u32 s))
+    (if (= s 0) 0 (min 16 (floor (chs-sectors d) s)))))
+
+(defun chs-cyls (d h s)
+  "the cylinders of the translation of H heads and S sectors a track: the whole ones the capacity fills, at most
+   65,535 ([ATA5] 6.2: the device computes them; 6.2.1 items 5, 8)"
+  (declare (type atad d) (type u32 h s))
+  (if (or (= h 0) (= s 0)) 0 (min 65535 (floor (chs-sectors d) (* h s)))))
+
+(defun chs-def-cyls (d)
+  "word 1: the default translation's cylinders, at most 16,383 ([ATA5] 6.2.1 item 1, C.2.1)"
+  (declare (type atad d))
+  (min +chs-def-cyl+ (chs-cyls d (chs-def-heads d) (chs-def-spt d))))
+
+(defun chs-cur-cyls (d)
+  "word 54: the current translation's cylinders, 0 when it is not valid"
+  (declare (type atad d))
+  (if (= (ad-chs d) 0) 0 (chs-cyls d (ad-heads d) (ad-spt d))))
+
 ;;; ---- resets ------------------------------------------------------------------------------------
 
 (defun signature (d)
@@ -292,6 +354,8 @@
   (setf (ad-devr d) 0)
   (when (or (= hard 1) (= (ad-kind d) +ata-drive+))
     (setf (ad-mult d) 0 (ad-mdma d) 0 (ad-udma d) 0 (ad-power d) #xFF))
+  (when (and (= hard 1) (= (ad-kind d) +ata-disk+))  ; the default CHS translation ([ATA5] 6.2, 6.2.1 items 5-7)
+    (setf (ad-spt d) (chs-def-spt d) (ad-heads d) (chs-def-heads d) (ad-chs d) (if (= (ad-spt d) 0) 0 1)))
   (when (= (ad-kind d) +ata-drive+)
     (setf (ad-ua d) #x29 (ad-prevent d) 0 (ad-sense d) 0 (ad-asc d) 0 (ad-ascq d) 0))
   nil)
@@ -594,7 +658,7 @@
   "IDENTIFY DEVICE ([ATA6] 8.15, table 27)"
   (declare (type ata c) (type atad d))
   (id-start d)
-  ;; word 0: an ATA device, fixed; words 1, 3, 6 and 54-58 (CHS) obsolete and 0: no CHS translation
+  ;; word 0: an ATA device, fixed
   (if (= (ad-unit d) 0) (id-ascii d 10 "XSPE-ATA-0" 20) (id-ascii d 10 "XSPE-ATA-1" 20))
   (id-ascii d 23 "1.0" 8)
   (id-ascii d 27 "xspe ATA disk" 40)
@@ -606,6 +670,14 @@
     (id-put d 60 (logand n28 #xFFFF))
     (id-put d 61 (ash n28 -16)))
   (id-modes d)
+  ;; CHS ([ATA5] 6.2.1): the default translation in words 1, 3, 6; the current one in words 53 bit 0, 54-58
+  (id-put d 1 (chs-def-cyls d)) (id-put d 3 (chs-def-heads d)) (id-put d 6 (chs-def-spt d))
+  (when (= (ad-chs d) 1)
+    (let ((n (* (chs-cur-cyls d) (ad-heads d) (ad-spt d))))
+      (declare (type u32 n))
+      (id-put d 53 #x0007)
+      (id-put d 54 (chs-cur-cyls d)) (id-put d 55 (ad-heads d)) (id-put d 56 (ad-spt d))
+      (id-put d 57 (logand n #xFFFF)) (id-put d 58 (ash n -16))))
   (id-put d 82 #x4008) (id-put d 85 #x4008)  ; NOP, Power Management
   (id-put d 83 #x7400) (id-put d 86 #x3400)  ; FLUSH CACHE EXT, FLUSH CACHE, 48-bit
   (id-put d 84 #x4000) (id-put d 87 #x4000)
@@ -635,14 +707,45 @@
   (declare (type atad d) (type u64 lba n) (type u32 ext))
   (<= (+ lba n) (if (= ext 1) (ad-blocks d) (min (ad-blocks d) +lba28-max+))))
 
-(defun lba-mode-p (c d)
-  "the Device register's LBA bit: clear, CHS addressing, which is not described (aborted, said once)"
+(defun lba-mode-p (d)
+  "the Device register's LBA bit: set, the command's address is an LBA; clear, a CHS address ([ATA5] 6.2)"
+  (declare (type atad d))
+  (logbitp 6 (ad-devr d)))
+
+(defun chs-ok (d)
+  "the CHS address in the task file within the current translation ([ATA5] 6.2.2 item 2)"
+  (declare (type atad d))
+  (let ((cyl (logior (ash (ad-lba2 d) 8) (ad-lba1 d))) (h (logand (ad-devr d) 15)) (s (ad-lba0 d)))
+    (declare (type u32 cyl h s))
+    (and (< cyl (chs-cur-cyls d)) (< h (ad-heads d)) (>= s 1) (<= s (ad-spt d)))))
+
+(defun chs-lba (d)
+  "the LBA of the CHS address in the task file: ((cylinder x heads) + head) x sectors + sector - 1 ([ATA5] 6.2); 0
+   for an address outside the current translation, which the command refuses (CHS-OK)"
+  (declare (type atad d))
+  (let ((cyl (logior (ash (ad-lba2 d) 8) (ad-lba1 d))) (h (logand (ad-devr d) 15)) (s (ad-lba0 d)))
+    (declare (type u32 cyl h s))
+    (if (chs-ok d) (- (+ (* (+ (* cyl (ad-heads d)) h) (ad-spt d)) s) 1) 0)))
+
+(defun recalibrate (c d)
+  "RECALIBRATE ([ATA3] 7.20): no seek to do; the normal outputs: cylinder 0, head 0 and sector 1 in CHS addressing,
+   all 0 in LBA addressing"
   (declare (type ata c) (type atad d))
-  (if (logbitp 6 (ad-devr d))
-      t
-      (progn (dev-refuse c +rf-chs+ "ata: a command with CHS addressing (the Device register's LBA bit clear) is"
-                         " aborted: CHS translation is obsolete ([ATA6] 6.2) and not described")
-             nil)))
+  (setf (ad-lba2 d) 0 (ad-lba1 d) 0 (ad-lba0 d) (if (lba-mode-p d) 0 1)
+        (ad-devr d) (logand (ad-devr d) #xF0))
+  (done c d (ready d)))
+
+(defun init-params (c d)
+  "INITIALIZE DEVICE PARAMETERS ([ATA5] 8.16): Sector Count the sectors a track, Device bits 3:0 the last head. A
+   translation with no whole cylinder is aborted: word 53 bit 0 cleared, media access ends with IDNF (8.16.8)"
+  (declare (type ata c) (type atad d))
+  (let ((s (ad-count d)) (h (+ (logand (ad-devr d) 15) 1)))
+    (declare (type u32 s h))
+    (setf (ad-spt d) s (ad-heads d) h)
+    (if (= (chs-cyls d h s) 0)
+        (progn (setf (ad-chs d) 0) (fail c d +er-abrt+))
+        (progn (setf (ad-chs d) 1) (done c d (ready d)))))
+  nil)
 
 (defmacro one-of (v &rest codes)
   "1 when V is one of CODES, else 0"
@@ -656,11 +759,17 @@
          (out (one-of v #x30 #x34 #xC5 #x39 #xCA #x35))
          (dma (one-of v #xC8 #x25 #xCA #x35))
          (nodata (one-of v #x40 #x42 #x70))
-         (lba (cmd-lba d ext))
+         (chs (if (lba-mode-p d) 0 1))
+         (lba (if (= chs 1) (chs-lba d) (cmd-lba d ext)))
          (n (if (= v #x70) 1 (cmd-count d ext))))
-    (declare (type u32 ext multiple out dma nodata) (type u64 lba n))
-    (cond ((not (lba-mode-p c d)) (fail c d +er-abrt+))
+    (declare (type u32 ext multiple out dma nodata chs) (type u64 lba n))
+    (cond ((and (= chs 1) (= ext 1))
+           (dev-refuse c +rf-chs+ "ata: a 48-bit command with the Device register's LBA bit clear is aborted: [ATA6]"
+                       " gives it an LBA only")
+           (fail c d +er-abrt+))
           ((and (= multiple 1) (= (ad-mult d) 0)) (fail c d +er-abrt+))   ; [ATA6] 8.30.8
+          ((= (ad-chs d) 0) (fail c d +er-idnf+))                         ; no valid translation ([ATA5] 8.16.8)
+          ((and (= chs 1) (not (chs-ok d))) (fail c d +er-idnf+))         ; [ATA5] 6.2.2 item 2
           ((not (range-ok d lba n ext)) (fail c d +er-idnf+))
           ((and (= out 1) (= (blk-overlay (ad-med d)) 0))
            (dev-refuse c +rf-no-overlay+ "ata: a write to the disk at unit " (udec (ad-unit d))
@@ -741,10 +850,8 @@
     ((#xE0 #xE1 #xE2 #xE3 #xE5 #xE6) (power-cmd c d v))
     (#x00 (fail c d +er-abrt+))                                         ; NOP: always aborted ([ATA6] 8.22)
     ((#x08 #xA0 #xA1) (fail c d +er-abrt+))       ; the PACKET set's: aborted by a device without it (8.9.6, 8.16.6)
-    (#x91                                                               ; INITIALIZE DEVICE PARAMETERS: CHS
-     (dev-refuse c +rf-chs+ "ata: INITIALIZE DEVICE PARAMETERS (91h) is aborted: CHS translation is obsolete"
-                 " ([ATA6] 6.2) and not described")
-     (fail c d +er-abrt+))
+    (#x91 (init-params c d))                                            ; INITIALIZE DEVICE PARAMETERS ([ATA5] 8.16)
+    (#x10 (recalibrate c d))                                            ; RECALIBRATE ([ATA3] 7.20)
     (t (not-described c d v +rf-disk-cmd+)))
   nil)
 

@@ -9,12 +9,14 @@ ok [BMIDE] 2.2: INTRQ's rising edge sets the bus master's Interrupt, not Active:
 ok 7.15.4 a Status read: 58h, the interrupt pending cleared: 5800
 ok 9.5 the last word read: Status 50h, no interrupt at a PIO data-in command's end: 5000
 ok 8.15 word 0: an ATA device, fixed: 00
-ok 8.15 words 1, 3, 6: no CHS translation: 00
+ok [ATA5] 6.2.1 words 1, 3, 6: the default translation of 128 sectors: 1 cylinder, 2 heads, 63 sectors: 10002003F
+ok [ATA5] 6.2.1 words 54-56: the current translation, the default after a reset: 10002003F
+ok [ATA5] 6.2.1 words 58:57: its 126 sectors: 7E
 ok 8.15 word 10: the serial number's first characters, 'X' in bits 15:8: 5853
 ok 8.15 word 27: the model's first characters, 'x' 's': 7873
 ok 8.15 word 47: 80h, 16 sectors a DRQ block at most: 8010
 ok 8.15 words 49, 50: IORDY, LBA, DMA; bit 14: B004000
-ok 8.15 word 53: words 64-70 and 88 valid; 59: multiple off: 60000
+ok 8.15 word 53: words 54-58, 64-70 and 88 valid; 59: multiple off: 70000
 ok 6.2.1 words 61:60: 128 sectors: 80
 ok 8.15 words 63, 64: Multiword DMA 0-2, PIO 3-4, none selected: 70003
 ok 8.15 words 80, 81: ATA-3 to ATA/ATAPI-6, T13 1410D revision 3a: 780019
@@ -56,9 +58,27 @@ ok 7.9 another (51h): ABRT, ERR, not said again: 451
 ok 8.22 NOP: always aborted: 451
 ok 8.16.6 IDENTIFY PACKET DEVICE to the disk: aborted, as a device with no PACKET set answers: 451
 ok 7.15.6.7 the next command clears ERR: 50
-ata: a command with CHS addressing (the Device register's LBA bit clear) is aborted: CHS translation is obsolete ([ATA6] 6.2) and not described
-ok 6.2 CHS addressing (the LBA bit clear): aborted: 451
-ok INITIALIZE DEVICE PARAMETERS (CHS): aborted: 451
+ok [ATA5] 6.2 READ SECTOR(S) at C 0 H 1 S 1 of the default translation: LBA 63: 00
+ok [ATA5] 6.2.2 sector 64 past the track's 63: IDNF: 1051
+ok [ATA5] 6.2.2 head 2 past the 2 heads: IDNF: 1051
+ok [ATA5] 6.2.2 sector 0: IDNF: 1051
+ok [ATA5] 8.16 INITIALIZE DEVICE PARAMETERS, 16 sectors, 4 heads: done: 50
+ok [ATA5] 6.2 C 1 H 3 S 16 of 16 sectors and 4 heads: LBA 127: 00
+ok [ATA5] 6.2.1 word 54: 2 cylinders: 02
+ok [ATA5] 6.2.1 words 55, 56: 4 heads, 16 sectors: 40010
+ok [ATA5] 6.2.1 word 1 stays the default's: 01
+ok [ATA5] 6.2.2 cylinder 2 past the 2 cylinders: IDNF: 1051
+ok [ATA5] 6.2.1 SRST keeps the current translation: word 56 16: 10
+ok [ATA5] 8.16.8 255 sectors and 16 heads: no whole cylinder, aborted: 451
+ok [ATA5] 8.16.8 word 53 bit 0 cleared: 00
+ok [ATA5] 8.16.8 a media access by LBA then: IDNF: 1051
+ok [ATA5] 8.16.8 0 sectors a track: aborted: 451
+ok [ATA5] 8.16 63 sectors, 2 heads again: done: 50
+ok the reads by LBA again: 00
+ata: a 48-bit command with the Device register's LBA bit clear is aborted: [ATA6] gives it an LBA only
+ok a 48-bit command with the LBA bit clear: aborted: 451
+ok [ATA3] 7.20 RECALIBRATE in CHS: done; cylinder 0, head 0, sector 1: 5001010000A0
+ok [ATA3] 7.20 RECALIBRATE in LBA: done; the LBA 0: 5001000000E0
 ata: a command (ECh) written while the device is busy or has DRQ set is dropped ([ATA6] 7.4.3)
 ata: a write of register 3 while the selected device is busy or has DRQ set is dropped ([ATA6] table 16: a malfunction of the host)
 ok 7.4.3, table 16: a command and LBA Low written with DRQ set are dropped: 5803
@@ -204,6 +224,7 @@ ok 8.9 DEVICE RESET with DRQ set: the signature, DEV kept, Error 01h, Status 00h
 ata: a command (E5h) to a device in Sleep is dropped: a reset wakes it ([ATA6] 6.11.1)
 ok 6.11.1 SLEEP: the next command dropped: 40
 ok DEVICE RESET wakes the drive: 00
+ok [ATA5] 6.2.1 a hardware reset restores the default translation: words 55, 56: 2003F
 ok 9.16.1 Device 1 absent: Device 0 answers, Status 00h, Sector Count its, Device with DEV set: 33F0
 ok 9.16.1 a command to Device 1 is dropped: 00
 ok 9.16.1 but EXECUTE DEVICE DIAGNOSTIC: Device 0 selected, its interrupt, Status 50h: 150

@@ -3606,6 +3606,22 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   8.16), PACKET (8.23), the protocols and resets (9.1-9.12), a single
   device's answers for the absent one (9.16); the sections are cited in
   the files and in their tests (tests/dev/storage/ata).
+- **[ATA3]** X3T13. *Information Technology - AT Attachment-3 Interface
+  (ATA-3)*, working draft X3T13/2008D revision 7b, 27 January 1997 (the
+  standard is ANSI X3.298-1997), SHA-256
+  `fc9d1c42b0b3ef916c790bafed05e96d9eba3b221c0e0d3e914e6f948ddd0237`
+  (https://www.scs.stanford.edu/22wi-cs212/pintos/specs/ata-3-std.pdf).
+  src/dev/storage/ata: RECALIBRATE (7.20), which later standards make
+  obsolete and a BIOS of 1998 sends.
+- **[ATA5]** T13. *Information Technology - AT Attachment with Packet
+  Interface - 5 (ATA/ATAPI-5)*, working draft T13/1321D revision 3, 29
+  February 2000 (the standard is ANSI NCITS 340-2000), SHA-256
+  `c6f6b158d1ddf30211c481a24fa271732d472421781ac8497275a0f051da876e`
+  (https://stuff.mit.edu/afs/sipb/contrib/doc/specs/protocol/ata/d1321r3.pdf).
+  [ATA6] 6.2 makes CHS translation obsolete and points here for it.
+  src/dev/storage/ata: CHS translation (6.2), IDENTIFY DEVICE's words 1,
+  3, 6 and 53-58 (6.2.1, C.2.1), the addressing errors (6.2.2),
+  INITIALIZE DEVICE PARAMETERS (8.16).
 - **[BMIDE]** B. Hosler, Intel Corporation. *Programming Interface for Bus
   Master IDE Controller*, revision 1.0, 16 May 1994, SHA-256
   `64b75a969ee24e5f9ad1727c99f0ba9f48a2e5d97ec38ca54422147e41b772c0`

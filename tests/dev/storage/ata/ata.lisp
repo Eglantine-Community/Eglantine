@@ -15,7 +15,12 @@
 ;;;;    of the transfer's size, larger, smaller, the wrong direction, a
 ;;;;    master abort ([BMIDE] 2.1, 2.2, 3.1, 4.0);
 ;;;;  - the error and status bits of a bad command, an address past the
-;;;;    disk, CHS, a command or a write with DRQ set, nIEN, the power modes;
+;;;;    disk, a command or a write with DRQ set, nIEN, the power modes;
+;;;;  - CHS translation ([ATA5] 6.2, 8.16): the default and current
+;;;;    translations in IDENTIFY DEVICE, INITIALIZE DEVICE PARAMETERS, reads
+;;;;    by a CHS address, an address outside the translation, a translation
+;;;;    the disk cannot give, SRST and a hardware reset; RECALIBRATE ([ATA3]
+;;;;    7.20);
 ;;;;  - the drive: PACKET by PIO (DRQ blocks of the byte count limit, an
 ;;;;    odd last one) and by DMA, its sense data and unit attentions, READ
 ;;;;    (10), READ (12), READ CAPACITY, READ TOC, GET CONFIGURATION, GET EVENT
@@ -189,6 +194,61 @@
   (chk "9.2 reset: the drive's Error 01h, Status 00h (DRDY clear)" (logior (ash (r c 1) 8) (r c 8)) #x0100)
   (w c 6 0))
 
+(defun chs-issue (c cyl head sec count cmd)
+  "a CHS address (the Device register's LBA bit clear) and COUNT, then the command"
+  (declare (type ata c) (type u32 cyl head sec count cmd))
+  (w c 2 count) (w c 3 sec) (w c 4 (logand cyl #xFF)) (w c 5 (ash cyl -8)) (w c 6 (logior #xA0 head))
+  (w c 7 cmd))
+
+(defun t-init (c spt heads)
+  "INITIALIZE DEVICE PARAMETERS: SPT sectors a track, HEADS heads -> Error and Status"
+  (declare (type ata c) (type u32 spt heads))
+  (w c 2 spt) (w c 6 (logior #xA0 (- heads 1))) (w c 7 #x91)
+  (logior (ash (r c 1) 8) (r c 7)))
+
+(defun test-chs (c)
+  "[ATA5] 6.2, 6.2.2, 8.16 on the disk of 128 sectors"
+  (declare (type ata c))
+  (chs-issue c 0 1 1 1 #x20)
+  (r c 7) (pio-in c +scratch+ 256)
+  (chk "[ATA5] 6.2 READ SECTOR(S) at C 0 H 1 S 1 of the default translation: LBA 63"
+       (bad-disk +scratch+ (* 63 512) 512) 0)
+  (chs-issue c 0 1 64 1 #x20)
+  (chk "[ATA5] 6.2.2 sector 64 past the track's 63: IDNF" (logior (ash (r c 1) 8) (r c 7)) #x1051)
+  (chs-issue c 0 2 1 1 #x20)
+  (chk "[ATA5] 6.2.2 head 2 past the 2 heads: IDNF" (logior (ash (r c 1) 8) (r c 7)) #x1051)
+  (chs-issue c 0 0 0 1 #x20)
+  (chk "[ATA5] 6.2.2 sector 0: IDNF" (logior (ash (r c 1) 8) (r c 7)) #x1051)
+  (chk "[ATA5] 8.16 INITIALIZE DEVICE PARAMETERS, 16 sectors, 4 heads: done" (t-init c 16 4) #x0050)
+  (chs-issue c 1 3 16 1 #x20)
+  (r c 7) (pio-in c +scratch+ 256)
+  (chk "[ATA5] 6.2 C 1 H 3 S 16 of 16 sectors and 4 heads: LBA 127" (bad-disk +scratch+ (* 127 512) 512) 0)
+  (chk "[ATA5] 6.2.1 word 54: 2 cylinders" (id-word c #xEC 54) 2)
+  (chk "[ATA5] 6.2.1 words 55, 56: 4 heads, 16 sectors" (logior (ash (id-word c #xEC 55) 16) (id-word c #xEC 56))
+       #x00040010)
+  (chk "[ATA5] 6.2.1 word 1 stays the default's" (id-word c #xEC 1) 1)
+  (chs-issue c 2 0 1 1 #x20)
+  (chk "[ATA5] 6.2.2 cylinder 2 past the 2 cylinders: IDNF" (logior (ash (r c 1) 8) (r c 7)) #x1051)
+  (w c 8 4) (w c 8 0)
+  (chk "[ATA5] 6.2.1 SRST keeps the current translation: word 56 16" (id-word c #xEC 56) 16)
+  (chk "[ATA5] 8.16.8 255 sectors and 16 heads: no whole cylinder, aborted" (t-init c 255 16) #x0451)
+  (chk "[ATA5] 8.16.8 word 53 bit 0 cleared" (logand (id-word c #xEC 53) 1) 0)
+  (issue c #xE0 0 1 #x20)
+  (chk "[ATA5] 8.16.8 a media access by LBA then: IDNF" (logior (ash (r c 1) 8) (r c 7)) #x1051)
+  (chk "[ATA5] 8.16.8 0 sectors a track: aborted" (t-init c 0 1) #x0451)
+  (chk "[ATA5] 8.16 63 sectors, 2 heads again: done" (t-init c 63 2) #x0050)
+  (issue c #xE0 3 1 #x20)
+  (r c 7) (pio-in c +scratch+ 256)
+  (chk "the reads by LBA again" (bad-disk +scratch+ (* 3 512) 512) 0)
+  (chs-issue c 0 0 1 1 #x24)
+  (chk "a 48-bit command with the LBA bit clear: aborted" (logior (ash (r c 1) 8) (r c 7)) #x0451)
+  (chs-issue c 5 1 7 1 #x10)
+  (chk "[ATA3] 7.20 RECALIBRATE in CHS: done; cylinder 0, head 0, sector 1"
+       (logior (ash (r c 7) 40) (ash (regs4 c) 8) (r c 6)) #x5001010000A0)
+  (issue c #xE0 #x123456 1 #x10)
+  (chk "[ATA3] 7.20 RECALIBRATE in LBA: done; the LBA 0"
+       (logior (ash (r c 7) 40) (ash (regs4 c) 8) (r c 6)) #x5001000000E0))
+
 (defun test-identify (c)
   (declare (type ata c))
   (w c 6 #xE0)
@@ -200,12 +260,16 @@
   (chk "9.5 the last word read: Status 50h, no interrupt at a PIO data-in command's end"
        (logior (ash (r c 8) 8) (ata-line c)) #x5000)
   (chk "8.15 word 0: an ATA device, fixed" (idw 0) 0)
-  (chk "8.15 words 1, 3, 6: no CHS translation" (logior (idw 1) (idw 3) (idw 6)) 0)
+  (chk "[ATA5] 6.2.1 words 1, 3, 6: the default translation of 128 sectors: 1 cylinder, 2 heads, 63 sectors"
+       (logior (ash (idw 1) 32) (ash (idw 3) 16) (idw 6)) #x10002003F)
+  (chk "[ATA5] 6.2.1 words 54-56: the current translation, the default after a reset"
+       (logior (ash (idw 54) 32) (ash (idw 55) 16) (idw 56)) #x10002003F)
+  (chk "[ATA5] 6.2.1 words 58:57: its 126 sectors" (logior (ash (idw 58) 16) (idw 57)) 126)
   (chk "8.15 word 10: the serial number's first characters, 'X' in bits 15:8" (idw 10) #x5853)
   (chk "8.15 word 27: the model's first characters, 'x' 's'" (idw 27) #x7873)
   (chk "8.15 word 47: 80h, 16 sectors a DRQ block at most" (idw 47) #x8010)
   (chk "8.15 words 49, 50: IORDY, LBA, DMA; bit 14" (logior (ash (idw 49) 16) (idw 50)) #x0B004000)
-  (chk "8.15 word 53: words 64-70 and 88 valid; 59: multiple off" (logior (ash (idw 53) 16) (idw 59)) #x00060000)
+  (chk "8.15 word 53: words 54-58, 64-70 and 88 valid; 59: multiple off" (logior (ash (idw 53) 16) (idw 59)) #x00070000)
   (chk "6.2.1 words 61:60: 128 sectors" (logior (ash (idw 61) 16) (idw 60)) 128)
   (chk "8.15 words 63, 64: Multiword DMA 0-2, PIO 3-4, none selected" (logior (ash (idw 63) 16) (idw 64)) #x00070003)
   (chk "8.15 words 80, 81: ATA-3 to ATA/ATAPI-6, T13 1410D revision 3a" (logior (ash (idw 80) 16) (idw 81)) #x00780019)
@@ -298,10 +362,7 @@
        (logior (ash (r c 1) 8) (r c 7)) #x0451)
   (w c 7 #xEC) (r c 7) (pio-in c +scratch+ 256)
   (chk "7.15.6.7 the next command clears ERR" (r c 7) #x50)
-  (issue c #xA0 0 1 #x20)
-  (chk "6.2 CHS addressing (the LBA bit clear): aborted" (logior (ash (r c 1) 8) (r c 7)) #x0451)
-  (w c 7 #x91)
-  (chk "INITIALIZE DEVICE PARAMETERS (CHS): aborted" (logior (ash (r c 1) 8) (r c 7)) #x0451)
+  (test-chs c)
   ;; a command and a register written with DRQ set
   (issue c #xE0 3 1 #x20)
   (r c 7)
@@ -666,6 +727,10 @@
 (defun test-single ()
   (ata-set-disk *c2* 0 *p0* *n0*)
   (ata-reset *c2*)
+  (t-init *c2* 16 4)
+  (ata-reset *c2*)
+  (chk "[ATA5] 6.2.1 a hardware reset restores the default translation: words 55, 56"
+       (logior (ash (id-word *c2* #xEC 55) 16) (id-word *c2* #xEC 56)) #x0002003F)
   (w *c2* 2 #x33) (w *c2* 6 #xF0)
   (chk "9.16.1 Device 1 absent: Device 0 answers, Status 00h, Sector Count its, Device with DEV set"
        (logior (ash (r *c2* 7) 16) (ash (r *c2* 2) 8) (r *c2* 6)) #x0033F0)
