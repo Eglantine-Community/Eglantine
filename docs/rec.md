@@ -368,7 +368,10 @@ entry:  push the SysV callee-saved registers the block uses; [sub rsp, 8]
         [add rsp, 8]; pop ...; ret
 ```
 
-The stack stays 16-byte aligned for calls. An instruction without native code
+The stack stays 16-byte aligned for calls. The registers a block uses include
+the context and the membase, which every block loads: where the map puts them in
+callee-saved registers (IA-32's EBP), the entry pushes them too
+(`rec-reg-used-p`). An instruction without native code
 becomes an **interpreter call**: the aliases written so far are stored, `pc`
 is set, `r9` and `r10` are pushed (SysV: they, `r11` and all of `xmm` are
 caller-saved), and the instruction's own interpreter entry is called with

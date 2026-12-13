@@ -505,11 +505,18 @@
   "the host registers (a bit each) a guest's glue holds through the whole block being translated, outside the
    aliases and the scratch (the guest stack pointer's host address, mips.lisp): its trampolines save them")
 
+(defmacro rec-base-mask ()
+  "a bit for each host register every block holds from its entry: the context, and the membase where the map
+   has one (a shared role, regmap.lisp)"
+  (reduce #'logior (mapcar (lambda (r) (ash 1 r)) (append (regmap-numbers-opt :membase) (regmap-numbers :context)))
+          :initial-value 0))
+
 (defun rec-reg-used-p (r)
-  "does the block use host register R: an alias given out, a scratch
-   register within the most any of its instructions takes, or one its glue holds"
+  "does the block use host register R: the context or the membase, which every block loads (on IA-32 the context
+   is EBP, which cdecl's callee keeps), an alias given out, a scratch register within the most any of its
+   instructions takes, or one its glue holds"
   (declare (type u8 r))
-  (let ((used (and (< r 32) (logbitp r *rec-held-host*))))
+  (let ((used (and (< r 32) (or (logbitp r (rec-base-mask)) (logbitp r *rec-held-host*)))))
     (dotimes (g *rec-gprs-held*) (when (= (aref *rec-alias* g) r) (setq used t)))
     (dotimes (i *rec-temps-max*) (when (= (aref *rec-scratch* i) r) (setq used t)))
     used))
