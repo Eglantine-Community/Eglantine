@@ -893,9 +893,12 @@
 
   (defun spill-key-file (key) (if (eq (car key) :v128) :v128 :i64))
 
-  (defun spill-solve (problem ncap vcap)
+  (defun spill-solve (problem ncap vcap &key (ordered t) prices)
     "-> PROBLEM's keys SOLVE-PLACEMENT-SAT keeps in the spill area with NCAP general and VCAP XMM scratch
-     registers, and t; nil and nil when none fits"
+     registers, and t; nil and nil when none fits. ORDERED: SPILL-SELECT's order as ordering constraints (a
+     key is kept there only when the one computed before it is). PRICES, one for each key in that order: the
+     cost of keeping it there; else each costs 1. Of two sets of one price, the solver's answer is the same
+     each time (satcore's steps are deterministic)"
     (let* ((order (getf problem :order))
            (names (loop for i below (length order) collect (spill-value-name i)))
            (regs (lambda (n) (loop for i below (max 1 n) collect (spill-value-name i))))
@@ -904,9 +907,10 @@
                    :files (list (isel:make-regfile-spec :name :i64 :width 64 :regs (funcall regs ncap) :roles '((:i64 . 0)))
                                 (isel:make-regfile-spec :name :v128 :width 128 :regs (funcall regs vcap) :roles '((:v128 . 0))))
                    :spill-cost 1))
-           (profiles (loop for k in order for nm in names
+           (profiles (loop for k in order for nm in names for i from 0
                            collect (isel:make-guest-reg-profile :name nm :width (if (eq (spill-key-file k) :v128) 128 64)
-                                                                :uses (list (cons (spill-key-file k) 1)))))
+                                                                :uses (list (cons (spill-key-file k)
+                                                                                  (if prices (nth i prices) 1))))))
            (points nil)
            (seen (make-hash-table :test 'equal)))
       (dolist (class '(:i64 :v128))
@@ -920,7 +924,7 @@
               (unless (or (gethash pt seen) (and (null (getf pt :terms)) (>= (getf pt :cap) 0)))
                 (setf (gethash pt seen) t)
                 (push pt points))))))
-      (let ((r (isel:solve-placement-sat model profiles :points (nreverse points) :order names)))
+      (let ((r (isel:solve-placement-sat model profiles :points (nreverse points) :order (and ordered names))))
         (if r
             (values (loop for k in order for nm in names
                           when (eq (getf (find nm (getf r :assignments) :key (lambda (a) (getf a :name))) :file) :spill)
@@ -929,24 +933,25 @@
             (values nil nil)))))
 
   (defun spill-choose (writes kinds uses roots &optional (ncap +rec-nscratch+) (vcap +rec-nvscratch+))
-    "SPILL-SELECT's answer from the exact placement (SPILL-SOLVE): the fewest of WRITES' repeated subplans,
-     the first computed first, kept in the spill area so that the rest fit NCAP general and VCAP XMM scratch
-     registers -> the keys, the needs (general XMM), and t; nil, the needs with all of them kept there,
-     and nil when even that does not fit (SPILL-SELECT's gate). With none kept there fitting, no problem
-     is built"
+    "the repeated subplans of WRITES (SPILL-ORDER) kept in the spill area so that the rest fit NCAP general and
+     VCAP XMM scratch registers, at the least price (SPILL-KEY-PRICE: a store and a load for each read again),
+     any set of them: the exact placement (SPILL-SOLVE) -> the keys, the needs (general XMM), and t; else
+     SPILL-SELECT's answer (no problem, as when the nodes walked differ with the keys held; no set fits; or
+     the counts do not confirm the solver's set). With none kept there fitting, no problem is built"
     (let* ((order (spill-order writes kinds uses roots))
-           (all (spill-needs writes kinds uses order))
            (none (spill-needs writes kinds uses nil))
            (fits (lambda (n) (and (<= (first n) ncap) (<= (second n) vcap)))))
-      (cond ((not (funcall fits all)) (values nil (first all) (second all) nil))
-            ((funcall fits none) (values nil (first none) (second none) t))
-            (t (let* ((problem (spill-problem writes kinds uses roots))
-                      (keys (multiple-value-bind (k ok) (if problem (spill-solve problem ncap vcap) (values nil nil))
-                              ;; no problem (the nodes walked differ with the keys held) or no answer:
-                              ;; SPILL-SELECT's search
-                              (if ok k (spill-select writes kinds uses roots ncap vcap))))
-                      (n (spill-needs writes kinds uses keys)))
-                 (values keys (first n) (second n) t))))))
+      (if (funcall fits none)
+          (values nil (first none) (second none) t)
+          (let* ((problem (spill-problem writes kinds uses roots))
+                 (prices (mapcar (lambda (k) (spill-key-price (car k) (cdr (assoc k uses :test #'equal)))) order)))
+            (multiple-value-bind (keys ok) (if problem
+                                               (spill-solve problem ncap vcap :ordered nil :prices prices)
+                                               (values nil nil))
+              (let ((n (and ok (spill-needs writes kinds uses keys))))
+                (if (and n (funcall fits n))
+                    (values keys (first n) (second n) t)
+                    (spill-select writes kinds uses roots ncap vcap))))))))
 
   (defun variant-spill-need (writes &optional (level 1))
     "what WRITES' plans need kept in the guest state's spill area (vec.lisp) under the spill at LEVEL:

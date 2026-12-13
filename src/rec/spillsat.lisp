@@ -79,12 +79,23 @@
                           (bump :differ)
                           (format t "differ: caps ~S, spill-select ~D keys (fit ~A), solver ~D keys (fit ~A)~%"
                                   c (length keys) fit (length skeys) sfit))
-                        ;; and what the emitter takes (gen.lisp, SPILL-CHOOSE): the same four values
+                        ;; and what the emitter takes (gen.lisp, SPILL-CHOOSE), any set at the least price: it
+                        ;; fits where SPILL-SELECT's does, its needs are the counts', and it costs no more
                         (multiple-value-bind (ck ct cv cf) (spill-choose writes kinds uses roots (first c) (second c))
-                          (unless (and (equal ck keys) (eql ct temps) (eql cv vtemps) (eq (not cf) (not fit)))
-                            (bump :differ)
-                            (format t "differ: caps ~S, spill-select ~D keys (fit ~A), spill-choose ~D keys (fit ~A)~%"
-                                    c (length keys) fit (length ck) cf)))
+                          (let ((price (lambda (ks) (reduce #'+ (mapcar (lambda (k) (spill-key-price (car k) (cdr (assoc k uses :test #'equal)))) ks)))))
+                            (cond ((and fit (not cf)) (bump :dearer) (format t "dearer: caps ~S, spill-choose does not fit~%" c))
+                                  ((and cf (not (and (<= ct (first c)) (<= cv (second c))
+                                                     (equal (list ct cv) (spill-needs writes kinds uses ck)))))
+                                   (bump :dearer) (format t "dearer: caps ~S, spill-choose's set does not fit~%" c))
+                                  ((and fit (> (funcall price ck) (funcall price keys)))
+                                   (bump :dearer) (format t "dearer: caps ~S, ~D > ~D~%" c (funcall price ck) (funcall price keys)))
+                                  ((and fit (< (funcall price ck) (funcall price keys)))
+                                   (bump :cheaper)
+                                   (incf (gethash :saved stats 0) (- (funcall price keys) (funcall price ck)))
+                                   (when (equal c (list +rec-nscratch+ +rec-nvscratch+)) (bump :map-cheaper)))
+                                  ((and cf (not fit))
+                                   (bump :fits-now)
+                                   (when (equal c (list +rec-nscratch+ +rec-nvscratch+)) (bump :map-fits-now))))))
                         (when (and fit (> (length keys) 0))
                           (bump :spilling)
                           (when (equal c (list +rec-nscratch+ +rec-nvscratch+)) (bump :map-spilling))))))))))))
@@ -109,6 +120,41 @@
                   (let ((*plan-temps-memo* (make-hash-table :test 'eq)))
                     (spill-check-writes ws stats))))))))))
 
+  (defun spill-plan-needs (variant)
+    "(general XMM keys): the scratch registers gen.lisp counts for VARIANT as the emitter writes it
+     (WRITES-ORDER, WRITES-PLAN: shared, as trees or under the spill) and the keys the spill keeps in the
+     spill area, or nil when nothing fits"
+    (multiple-value-bind (o ws fits) (writes-order (third variant))
+      (and fits
+           (with-operand-order (o)
+             (let* ((*plan-temps-memo* (make-hash-table :test 'eq))
+                    (plan (writes-plan ws))
+                    (w (writes-pool-operands ws)))
+               (if plan
+                   (list (getf (cdr plan) :temps) (getf (cdr plan) :vtemps) (getf (cdr plan) :spill-keys))
+                   (list (+ (writes-temps w) (if (find :field w :key #'caar) 1 0)) (writes-temps w :v128) nil)))))))
+
+  (defun spill-peak-check (plans emit)
+    "each instruction of PLANS emitted alone ((EMIT name), as rec_spuenc does), and the scratch registers it
+     took (*REC-NTEMP*, *REC-NVTEMP*) against the most gen.lisp counts for its variants (SPILL-PLAN-NEEDS)
+     -> (instructions equal below above spilling spilling-above): above is an emitter that holds more than its
+     count; spilling, one whose variants keep a key in the spill area"
+    (let ((n 0) (eq 0) (below 0) (above 0) (spilling 0) (spilling-above 0))
+      (dolist (x plans (list n eq below above spilling spilling-above))
+        (let ((needs (remove nil (mapcar #'spill-plan-needs (rest x)))))
+          (when needs
+            (funcall emit (first x))
+            (let ((want (list (reduce #'max (mapcar #'first needs)) (reduce #'max (mapcar #'second needs))))
+                  (got (list *rec-ntemp* *rec-nvtemp*)))
+              (incf n)
+              (when (some #'third needs) (incf spilling))
+              (cond ((or (> (first got) (first want)) (> (second got) (second want)))
+                     (incf above)
+                     (when (some #'third needs) (incf spilling-above))
+                     (format t "above its count: ~(~A~) takes ~S, counted ~S~%" (first x) got want))
+                    ((equal got want) (incf eq))
+                    (t (incf below)))))))))
+
   (defun spill-check-say (what stats)
     "print STATS of SPILL-CHECK-PLANS for WHAT"
     (flet ((n (k) (gethash k stats 0)))
@@ -118,4 +164,6 @@
       (format t "~A: ~D checks, ~D keeping a key in the spill area: ~D differences; ~D where a prefix fits and all do not~%"
               what (n :checks) (n :spilling) (n :differ) (n :gate-refuses))
       (format t "~A: at the map's scratch registers, ~D variant orders keep a key there: the solver places them~%"
-              what (n :map-spilling)))))
+              what (n :map-spilling))
+      (format t "~A: any set at the least price (SPILL-CHOOSE): ~D checks dearer, ~D cheaper (~D units saved), ~D fit where SPILL-SELECT's does not; at the map's, ~D cheaper, ~D fit~%"
+              what (n :dearer) (n :cheaper) (n :saved) (n :fits-now) (n :map-cheaper) (n :map-fits-now)))))

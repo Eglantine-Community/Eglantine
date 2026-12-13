@@ -16,3 +16,18 @@
        (v (list 0 nil (list (cons '(:gpr isa.spu::rt) r)) nil)))
   (spill-check-say "rec_spill" (spill-check-plans (list (list 'isa.spu::a v)))))
 (spill-check-say "SPU" (spill-check-plans (isel:spu-x86-tilings)))
+;; each SPU instruction emitted alone (spuglue.lisp's emitters, as rec_spuenc and rec_bytes_spu write them):
+;; the scratch registers it takes are at most what gen.lisp counts for it, the spill's chosen sets included
+(defun spill-sample (name)
+  (isa-encode 'spu name :rt 3 :ra 4 :rb 5 :rc 6 :i7 5 :i8 9 :i10 7 :i16 #x1234 :i18 #x2345 :ca 1 :sa 2))
+(destructuring-bind (n eq below above spilling spilling-above)
+    (spill-peak-check (remove 'isa.spu::stqd (isel:spu-x86-tilings) :key #'car)
+                      (lambda (name)
+                        (setq *rec-pos* 0 *rec-insn-pc* #x100 *rec-insn-index* 0)
+                        (rec-begin)
+                        (rec-begin-insn)
+                        (unless (rec-native (spill-sample name) t) (error "~A is not native" name))
+                        (rec-pool-flush)))
+  (format t "SPU emitters: ~D instructions, the registers they take equal to the count ~D, below it ~D, above it ~D~%"
+          n eq below above)
+  (format t "SPU emitters that keep a key in the spill area: ~D, above their count ~D~%" spilling spilling-above))

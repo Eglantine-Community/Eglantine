@@ -77,7 +77,7 @@
 (declaim (type (simple-array (unsigned-byte 8) (65536)) *rec-code*)
          (type u32 *rec-pos* *rec-exit*)
          (type u64 *rec-dirty*)
-         (type u8 *rec-ntemp*))
+         (type u8 *rec-ntemp* *rec-nvtemp*))
 
 (defparameter *rec-code* (make-array 65536 :element-type '(unsigned-byte 8) :initial-element 0)
   "the block being written")
@@ -94,6 +94,9 @@
 (defparameter *rec-dirty* 0
   "a bit per alias register (its place in *rec-alias-regs*) whose guest GPR it holds is not yet stored")
 (defparameter *rec-ntemp* 0 "scratch registers taken by the current guest instruction")
+(defparameter *rec-nvtemp* 0
+  "XMM scratch registers taken by the current guest instruction: the most it held at once, as *rec-ntemp*
+   (rec-vtemp takes the first free one; spillsat.lisp compares it with gen.lisp's count)")
 (declaim (type u8 *rec-aot-frame*) (type u32 *rec-aot-inner*) (type (simple-array u16 (16)) *rec-aot-plan*))
 (defparameter *rec-aot-frame* 0
   "1: the block is one of an ahead-of-time function's frame: its aliases the function's, its pushes all the
@@ -247,7 +250,7 @@
 (defparameter *rec-insn-bytes* 4 "the guest instruction's byte size, for pre-call npc")
 
 (defun rec-begin-insn ()
-  (setq *rec-ntemp* 0 *rec-tfree* (logand (- (ash 1 +rec-nscratch+) 1) (lognot *rec-reserved*)
+  (setq *rec-ntemp* 0 *rec-nvtemp* 0 *rec-tfree* (logand (- (ash 1 +rec-nscratch+) 1) (lognot *rec-reserved*)
                                           (lognot *rec-alias-scratch*))
         *rec-pinned* 0 *rec-vpinned* 0 *rec-call-result* +no-reg+)
   nil)

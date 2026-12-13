@@ -2,4 +2,5 @@ the map's scratch registers: 8 general, 16 XMM
 VU1: 7 variants, 42 orders, 0 without the spill; 42 problems, 42 with keys (at most 24), 0 where the walk differs, 0 where the sum is not the peak
 VU1: 413 checks, 261 keeping a key in the spill area: 0 differences; 0 where a prefix fits and all do not
 VU1: at the map's scratch registers, 16 variant orders keep a key there: the solver places them
+VU1: any set at the least price (SPILL-CHOOSE): 0 checks dearer, 261 cheaper (2563500 units saved), 0 fit where SPILL-SELECT's does not; at the map's, 16 cheaper, 0 fit
 [exit 0]

@@ -63,22 +63,27 @@
   "the x86-64 128-bit move forms, best first: EVEX (reaches xmm16..xmm31),
    VEX, legacy SSE; a build takes the first tier whose forms its CPU runs")
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun rec-vmove-form-name (kind)
+    "the name of the x86-64 128-bit move form for KIND (:load, :store, or :mov) on the build's host: of the
+     first tier of *REC-VMOVE-FORMS* whose forms the build loaded (a build without avx512vl.lisp has no EVEX
+     moves) and its CPU runs, each form's own :cpuid features (X86-FORM-HOST-P)"
+    (let* ((tier (find-if (lambda (row)
+                            (every (lambda (k) (let ((f (isa.x86::x86-form-named (cdr k))))
+                                                 (and f (isa.x86::x86-form-host-p f))))
+                                   (cdr row)))
+                          *rec-vmove-forms*))
+           (name (cdr (assoc kind (cdr tier)))))
+      (unless tier (error "rec-vmove-form: the build CPU runs none of *REC-VMOVE-FORMS*' tiers"))
+      (unless name (error "rec-vmove-form: ~S is not :load, :store or :mov" kind))
+      name)))
+
 (defmacro rec-vmove-form (kind)
   "the index of the x86-64 128-bit move form for KIND (:load, :store, or :mov)
-   on the build's host (*REC-VMOVE-FORMS*; 0 on IA-32)"
+   on the build's host (*REC-VMOVE-FORMS*, REC-VMOVE-FORM-NAME; 0 on IA-32)"
   (if (rec-i386-p)
       (progn kind 0)
-      ;; the first tier whose forms the build loaded (a build without avx512vl.lisp has no EVEX moves) and its
-      ;; CPU runs, each form's own :cpuid features (X86-FORM-HOST-P)
-      (let* ((tier (find-if (lambda (row)
-                              (every (lambda (k) (let ((f (isa.x86::x86-form-named (cdr k))))
-                                                   (and f (isa.x86::x86-form-host-p f))))
-                                     (cdr row)))
-                            *rec-vmove-forms*))
-             (name (cdr (assoc kind (cdr tier)))))
-        (unless tier (error "rec-vmove-form: the build CPU runs none of *REC-VMOVE-FORMS*' tiers"))
-        (unless name (error "rec-vmove-form: ~S is not :load, :store or :mov" kind))
-        `(x86-form-index ',name))))
+      `(x86-form-index ',(rec-vmove-form-name kind))))
 
 ;; an instruction's share of the pool: a block of +rec-max-insns+ never fills it
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -205,6 +210,7 @@
     (loop (when (or (logbitp i *rec-vfree*) (>= i +rec-nvscratch+)) (return)) (setq i (+ i 1)))
     (when (>= i +rec-nvscratch+) (rec-scratch-exhausted 1))
     (setq *rec-vfree* (logand *rec-vfree* (lognot (ash 1 i))))
+    (when (>= i *rec-nvtemp*) (setq *rec-nvtemp* (+ i 1)))
     (aref *rec-vscratch* i)))
 
 (defun rec-vtemp-free (r keep)

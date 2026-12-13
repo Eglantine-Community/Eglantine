@@ -15,8 +15,10 @@
 ;;;;     each two homes of its operands (the AND of their variables).
 ;;;;
 ;;;; The sums are adders in satcore's and-inverter graph, and a bound is a comparator with a constant.
-;;;; The solver answers a model; the next question asks for a cost below that model's, until there is
-;;;; none: the last model is a least cost. Each question starts satcore's solver again on the same graph.
+;;;; Each home's price counts above the value's cheapest, over the prices' greatest common divisor. The
+;;;; solver answers a model; then the questions bisect the cost between the least proved impossible and the
+;;;; best model's, until they meet: the last model is a least cost. Each question starts satcore's solver
+;;;; again on the same graph.
 
 (in-package :isel)
 
@@ -182,10 +184,15 @@
             (let ((ls (mapcar #'cdr (svref vars i))))
               (need (reduce #'aig-or ls :initial-value 0))
               (loop for x on ls do (dolist (b (cdr x)) (need (psat-not (aig-and (car x) b))))))
-            (dolist (fn (svref homes i))
-              (multiple-value-bind (c mv) (profile-unary-cost model p fn)
-                (declare (ignore mv))
-                (push (cons (var i fn) c) cost)))))
+            ;; each home's price above the value's cheapest: one home is taken, so the sum differs by a
+            ;; constant, and the adder is narrower
+            (let* ((cs (mapcar (lambda (fn) (multiple-value-bind (c mv) (profile-unary-cost model p fn)
+                                             (declare (ignore mv))
+                                             c))
+                               (svref homes i)))
+                   (least (if cs (reduce #'min cs) 0)))
+              (loop for fn in (svref homes i) for c in cs
+                    do (push (cons (var i fn) (- c least)) cost)))))
         (dolist (pt (or points (psat-interval-points model profiles reserve-temps)))
           (need (psat-at-most (mapcar (lambda (e) (cons (var (named (first e)) (second e)) (cddr e)))
                                       (getf pt :terms))
@@ -200,23 +207,27 @@
                 (dolist (fa (svref homes i1))
                   (dolist (fb (svref homes i2))
                     (push (cons (aig-and (var i1 fa) (var i2 fb)) (* w (host-pair-cost model role fa fb))) cost)))))))
-        (let ((bits (psat-sum (remove-if (lambda (e) (<= (cdr e) 0)) cost)))
-              (goal conj)
-              (best nil))
+        ;; the prices over their greatest common divisor: the same order of costs, fewer bits
+        (let* ((g (reduce #'gcd (mapcar #'cdr cost) :initial-value 0))
+               (cost (if (> g 1) (mapcar (lambda (e) (cons (car e) (floor (cdr e) g))) cost) cost))
+               (bits (psat-sum (remove-if (lambda (e) (<= (cdr e) 0)) cost)))
+               (best nil) (lo 0) (hi nil))
           ;; no value: the constraints are constants
           (when (= n 0)
             (return-from solve-placement-sat
               (and (= conj 1) (build-placement-result model profiles (make-array 0) pair-ops reserve-temps :sat 0))))
+          ;; a model, then a bisection of the cost between LO (no model below it) and HI (the best model's)
           (loop
             (incf questions)
-            (let ((r (aig-solve goal budget)))
+            (let* ((mid (and hi (floor (+ lo hi -1) 2)))
+                   (r (aig-solve (if mid (aig-and conj (psat-le bits mid)) conj) budget)))
               (cond ((= r +sat-sat+)
                      (setq best (make-array n))
                      (dotimes (i n)
                        (setf (svref best i) (car (find-if (lambda (e) (= (aig-value (cdr e)) 1)) (svref vars i)))))
-                     (let ((c (reduce #'+ (mapcar (lambda (e) (if (= (aig-value (car e)) 1) (cdr e) 0)) cost))))
-                       (when (= c 0) (return))
-                       (setq goal (aig-and conj (psat-le bits (1- c))))))
-                    ((= r +sat-unsat+) (return))
-                    (t (error "solve-placement-sat: satcore answered ~D (cause ~D)" r (aig-failed))))))
+                     (setq hi (reduce #'+ (mapcar (lambda (e) (if (= (aig-value (car e)) 1) (cdr e) 0)) cost))))
+                    ((= r +sat-unsat+)
+                     (if mid (setq lo (1+ mid)) (return)))
+                    (t (error "solve-placement-sat: satcore answered ~D (cause ~D)" r (aig-failed))))
+              (when (and hi (>= lo hi)) (return))))
           (and best (build-placement-result model profiles best pair-ops reserve-temps :sat questions)))))))

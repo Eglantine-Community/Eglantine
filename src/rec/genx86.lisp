@@ -9,6 +9,15 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
+  (defun spill-key-price (kind reads)
+    "the cost-model units of a value of KIND (:i64, :v128) kept in the spill area and read READS times: its
+     first reader stores it (rec-spill-out) and each other reader loads it (rec-spill-in), with the forms
+     those emit on the build's host"
+    (flet ((units (name) (let ((f (and name (isa.x86::x86-form-named name)))) (or (and f (isa.x86::x86-form-cost-units f)) 1))))
+      (let ((store (units (if (eq kind :v128) (rec-vmove-form-name :store) (rec-glue-form-name :store 64))))
+            (load (units (if (eq kind :v128) (rec-vmove-form-name :load) (rec-glue-form-name :load 64)))))
+        (+ store (* (max 0 (1- reads)) load)))))
+
   (defun host-tile-traps-p (op)
     "does the host's form OP (x86-64's or IA-32's: the register map's :host) trap itself where the
      instruction's conditions hold (DIV: isel's :traps)?"
@@ -335,8 +344,11 @@
                             v))
                          (spilled
                           ;; its first reader stores it, unless an earlier occurrence on another path
-                          ;; has its slot: this one, which that does not always precede, is computed again
-                          (let ((r (node-1 p kind want)))
+                          ;; has its slot: this one, which that does not always precede, is computed again.
+                          ;; Its operands are read in a frame of its own, as any form computed here is: a
+                          ;; value held for them is freed by its last reader inside it (SHARED-TEMPS's count)
+                          (let ((r (progn (push (list nil) frames)
+                                          (prog1 (node-1 p kind want) (pop frames)))))
                             (unless (find key (getf (cdr share) :defs) :key #'first :test #'equal)
                               (let ((slot (getf (cdr share) :next)))
                                 (setf (getf (cdr share) :next) (1+ slot))
