@@ -798,6 +798,11 @@ xspe_eval_test(isel_plancost ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_I
 # the float exact cases (src/isel/fexact.lisp): facts, conditions, sampled checks in every mode,
 # and the prover's float questions
 xspe_eval_test(isel_fexact ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/fexact.lisp)
+# A64's scalar FP on x86-64 through the NaN rule its float mode declares (src/isel/fnan.lisp), in an hle build
+xspe_eval_test(isel_fnan ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/spu/hlebuild.lisp ${XSPE_A64_EL0} ${XSPE_X86}
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${CMAKE_CURRENT_LIST_DIR}/fnan.lisp)
+set_tests_properties(isel_fnan PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+xspe_ctil_opts(TESTS isel_fnan OPTS --workers ${XSPE_CTIL_WORKERS})
 # IEEE 754 binary32 primitives lowered to pure integer tile plans on hosts without IEEE float tiles
 # (src/isel/softf.lisp): integer-only RV64I (64-bit) and CDC 6600 (60-bit ones'-complement), SAT-proved
 # host integer bases, bit-for-bit exact against core/float.lisp across edge cases and rounding modes

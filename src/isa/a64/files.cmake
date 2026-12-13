@@ -38,6 +38,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/pauth.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sys.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fp.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/fpmode.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fpu.lisp
     ${CMAKE_CURRENT_LIST_DIR}/vldst.lisp
     ${CMAKE_CURRENT_LIST_DIR}/simd.lisp

@@ -1312,6 +1312,8 @@
     "host-neutral scalar exact-FP alternatives for EXPR (NaN rules, round-to-odd single, round to
      single, and float exception flag tests), driven by the host's exact tiles in *TILE-SOURCE*"
     (append (fp-nan-rule-alternatives expr)
+            ;; a guest's own NaN rule, from its float mode (fnan.lisp)
+            (fp-mode-nan-alternatives expr)
             (fp-single-rule-alternatives expr)
             (fp-round-single-alternatives expr)
             (fp-flag-alternatives expr)))

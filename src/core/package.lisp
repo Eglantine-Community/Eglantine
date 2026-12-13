@@ -156,6 +156,8 @@
     #:fdaz #:fftz #:+fflag-invalid+ #:+fflag-divzero+ #:+fflag-overflow+ #:+fflag-underflow+
     #:+fflag-inexact+ #:*float-formats* #:*rounding-modes* #:float-format
     #:float-sign-bit #:float-desc #:fround-parts #:fsig #:funit-exp #:fcanon #:finfinity
+    ;; float modes: where an ISA leaves IEEE 754, as data (fmode.lisp)
+    #:deffloat-mode #:float-mode #:float-mode-key #:float-mode-default-nan #:*float-modes*
     ;; DEC's floating formats F, D, G, H (decflt.lisp, docs/float.md)
     #:*dec-float-formats* #:dec-canon #:dec-sign #:dec-exp #:dec-frac #:dec-zero-p #:dec-reserved-p
     #:dec-sig #:dec-uexp #:dec-pack #:dec-negate #:dec-mag #:dec-key #:dec-result #:with-dec-arith
