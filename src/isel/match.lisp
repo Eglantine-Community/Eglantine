@@ -414,6 +414,9 @@
            (let ((ws (remove nil (mapcar #'uwidth (cdr x))))) (and ws (reduce #'min ws))))
           ((member (car x) '(logior logxor))
            (let ((ws (mapcar #'uwidth (cdr x)))) (and (every #'identity ws) (reduce #'max ws))))
+          ;; a product of unsigned values: no wider than their widths added (MULX's high half)
+          ((and (eq (car x) '*) (cdr x))
+           (let ((ws (mapcar #'uwidth (cdr x)))) (and (every #'identity ws) (reduce #'+ ws))))
           ((and (eq (car x) 'ash) (integerp (third x)))
            (let ((w (uwidth (second x)))) (and w (max 1 (+ w (third x))))))
           ;; a shift down by a count that is never negative: no wider than the value shifted

@@ -3068,6 +3068,13 @@
   (add-overflow w b (wrap w (lognot a)) 1)
   (bit-at (logand (logxor (wrap w a) (wrap w b)) (logxor (wrap w b) (wrap w (- b a)))) (- w 1)))
 
+;; the and of two w-bit values is the w-bit and of the values (x86's ANDN of
+;; 32 bits: the and of the 32-bit complement and the 32-bit operand is one
+;; and-with-complement, then the clear of the high half)
+(defrewrite logand-wrapped-operands (w a b)
+  (logand (wrap w a) (wrap w b))
+  (wrap w (logand a b)))
+
 ;; a bit's complement: 1 - bit k of x is 1 when the bit is 0 (AArch32's
 ;; conditions negate a flag so, state.lisp's CONDITION-HOLDS)
 (defrewrite bit-complement (x k)
@@ -3097,6 +3104,13 @@
 (defrewrite bit-field-is-shift-and-mask (x k m)
   (bit-field x k m)
   (logand (ash x (- k)) (- (ash 1 m) 1)))
+
+;; the same, with the mask as a wrap: where the value shifted down is no
+;; wider than the field (x86's MULX, the high half of a product), SIMP drops
+;; the wrap, and a host's high-half multiply covers what is left
+(defrewrite bit-field-is-wrapped-shift (x k m)
+  (bit-field x k m)
+  (wrap m (ash x (- k))))
 
 ;; unordered: a comparison is unordered when an operand is a NaN, and a value
 ;; is unequal to itself exactly when it is a NaN (IEEE 754-2019, 5.11): so
