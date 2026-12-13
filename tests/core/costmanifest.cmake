@@ -80,8 +80,8 @@ if(n_models LESS 4 OR n_bufplan LESS 1 OR n_passplan LESS 4 OR n_hostisas LESS 5
     message(FATAL_ERROR "cost_manifest: missing registries models=${n_models} bufplan=${n_bufplan} passplan=${n_passplan} hostisas=${n_hostisas} contend=${n_contend}")
 endif()
 
-# Verify every core + peripheral domain has at least one probe
-foreach(dom cpu gpu npu_dsp coproc memory_bus storage_io media network window_display input timer_wait)
+# Verify every structurally-derived domain from the loaded registries has at least one probe
+foreach(dom cpu gpu spu fastrpc passplan transfer contend media wait input window platform network storage)
     string(JSON cnt ERROR_VARIABLE derr GET "${json_1}" "summary" "by_domain" "${dom}")
     if(derr OR cnt LESS 1)
         message(FATAL_ERROR "cost_manifest: domain '${dom}' has no probes (${derr}, cnt='${cnt}')")
@@ -99,4 +99,4 @@ if(p_net EQUAL -1 OR p_sto EQUAL -1 OR p_buf EQUAL -1 OR p_bus EQUAL -1 OR p_npu
     message(FATAL_ERROR "cost_manifest: missing expected probe IDs (net=${p_net} sto=${p_sto} buf=${p_buf} bus=${p_bus} npu=${p_npu})")
 endif()
 
-message(STATUS "cost_manifest OK: ${total} total probes (${measured} measured, ${unmeasured} unmeasured) across 11 domains")
+message(STATUS "cost_manifest OK: ${total} total probes (${measured} measured, ${unmeasured} unmeasured) across 14 live domains")

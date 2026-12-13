@@ -43,7 +43,8 @@ rules that sessions get wrong, and it points to the skills that hold the procedu
   example, `a64vec.lisp` and `x86vec.lisp`).
 - **Put new benchmarks in Amberlith when possible.** Add hardware cost probes and performance tests to
   `scarletnx/amberlith`, not as separate harnesses. That keeps measurements repeatable across consoles, Android
-  and PC, and exports clean cost data back to xspe.
+  and PC, and exports clean cost data back to xspe. Use `tools/cost-manifest.lisp` (test `cost_manifest`) to
+  export live cost registries to `scarletnx/amberlith`.
 - **Write each ISA in the normalized vocabulary** (`docs/norm.md`). Use the forms of core: `defregs`, `reg`,
   `set-reg`, `branch-to`, `raise`, `defmodel`, `defmem`, the IEEE primitives of `float.lisp`. Do not shadow a symbol
   of core in an ISA package. Bit numbers in core are LSB-0. An MSB-0 ISA converts in its own helpers.
