@@ -2,10 +2,11 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Under an hle build (the kit's: FPSR's flags left out, tests/isa/spu/hlebuild.lisp) and FPCR's fields at
-;;;; their reset value (the seeds: RN, no FZ, no DN, no AHP), the binary64 FADD, FSUB, FMUL, FNMUL, FDIV and
-;;;; FSQRT are x86's exact SSE forms repaired by A64's declared rule (src/isa/a64/fpmode.lisp, :nan-rule
-;;;; :snan-first, :default-nan :core; src/isel/fnan.lisp): each variant checked on samples, with the NaN
-;;;; operands among them, and proved by SAT against the A64 semantics. The modes as declared come first.
+;;;; their reset value (the seeds: RN, no FZ, no DN, no AHP), FADD, FSUB, FMUL, FNMUL, FDIV and FSQRT, single
+;;;; and double precision, are x86's exact SSE forms (ADDSS ... SQRTSS, ADDSD ... SQRTSD) repaired by A64's
+;;;; declared rule (src/isa/a64/fpmode.lisp, :nan-rule :snan-first, :default-nan :core; src/isel/fnan.lisp):
+;;;; each variant checked on samples, with the NaN operands among them, and proved by SAT against the A64
+;;;; semantics. The modes as declared come first.
 
 (in-package :isel)
 
@@ -27,5 +28,7 @@
           (multiple-value-bind (ok n)
               (let ((*seed* (guest-sample-seed (first e)))) (verify-guest-variant 'isa.a64::a64 host (first e) v 64))
             (format t "~(~A~) ~A: ~D of ~D samples hold, ~(~A~)~%" (first e)
-                    (if (member '(not (eql isa.a64::ftype '0)) (second v) :test #'equal) "double" "single")
+                    (cond ((member '(not (eql isa.a64::ftype '0)) (second v) :test #'equal) "double")
+                          ((member '(not (eql isa.a64::ftype '1)) (second v) :test #'equal) "single")
+                          (t "single and double"))
                     ok n (first (prove-guest-variant 'isa.a64::a64 host (first e) v))))))))
