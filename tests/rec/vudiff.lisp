@@ -39,7 +39,7 @@
     (let ((i (isa.vu::vu-decode-lower w)))
       (and (>= i 0)
            (let* ((insn (nth i (isa-insn-list 'isa.vu::vu-lower))) (name (symbol-name (insn-name insn))))
-             (and (not (vu-rec-lower-branch-p insn))
+             (and (not (rec-branches-p insn 'isa.vu::vu))
                   (not (member name '("XGKICK" "XTOP" "XITOP") :test #'string=))
                   ;; the VI fields it writes or steps: it, id, and is of LQI LQD
                   (every (lambda (f)

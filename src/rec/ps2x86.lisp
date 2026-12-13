@@ -67,11 +67,6 @@
 
 ;;; ---- its emitters' context -----------------------------------------------------------------
 
-(defun vu-rec-decode-upper (w)
-  "the upper instruction of the pair W (lower | upper << 32)"
-  (declare (type u64 w))
-  (isa.vu::vu-decode-upper (ldb (byte 32 32) w)))
-
 (define-rec-emitters :vu1 :isa isa.vu::vu-upper :prefix vu-rec :decode isa.vu::vu-decode-upper
   :plans (isel::vu-x86-tilings) :native-p t)
 
@@ -109,10 +104,6 @@
                             (t (or (has (car x)) (has (cdr x)))))))
       (has (insn-body insn))))
 
-  (defun vu-rec-lower-branch-p (insn)
-    "does the lower INSN branch (BRANCH-TO in its semantics: it sets nnpc)?"
-    (vu-rec-lower-names-p insn (lambda (n) (string= n "BRANCH-TO"))))
-
   (defun vu-rec-lower-timing (insn)
     "the timing state the lower INSN reads or writes (micro.lisp): bit 3 the branch rule's window (an integer
      op's write, SET-VIB; a branch's read, VIB), bit 4 the flags of 4 cycles before (*-SEEN), bit 5 Q's way
@@ -146,7 +137,7 @@
        (defparameter *vu-rec-lower-facts*
          (make-array ,(length insns) :element-type '(unsigned-byte 8)
                      :initial-contents ',(mapcar (lambda (i) (logior (vu-rec-lower-vf i)
-                                                                     (if (vu-rec-lower-branch-p i) 4 0)
+                                                                     (if (rec-branches-p i 'isa.vu::vu) 4 0)
                                                                      (vu-rec-lower-timing i)))
                                                  insns))
          "each lower instruction's facts by its decoder's index: bit 0 a VF field fs, bit 1 a VF field ft,
@@ -220,95 +211,57 @@
      (let ((end (isa.vu::vu-pair-retire s upper)))
        (or (= end 1) (/= (isa.vu:vu-tpc cpu) (logand (+ pc 8) (isa.vu:vu-micro-mask cpu)))))))
 
-(defmacro define-vu-rec-entries ()
-  (flet ((up (i) (intern (format nil "VU-REC-UP/~A" (symbol-name (insn-name i))) :rec))
-         (lo (i) (intern (format nil "VU-REC-LO/~A" (symbol-name (insn-name i))) :rec)))
-    (let ((ups (isa-insn-list 'isa.vu::vu-upper)) (los (isa-insn-list 'isa.vu::vu-lower)))
-      `(progn
-         ,@(loop for i in ups
-                 collect `(define-entry ,(up i) ,(format nil "vu_rec_up_~D" (insn-index i)) (cpu w s)
-                            (declare (type isa.vu:vu cpu) (type u64 w s))
-                            (vu-rec-upper-body ,(insn-fn i))))
-         (define-entry vu-rec-up-illegal "vu_rec_up_x" (cpu w s)
-           (declare (type isa.vu:vu cpu) (type u64 w s))
-           (vu-rec-upper-body isa.vu::vu-upper-illegal))
-         ,@(loop for i in los
-                 collect `(define-entry ,(lo i) ,(format nil "vu_rec_lo_~D" (insn-index i)) (cpu w s)
-                            (declare (type isa.vu:vu cpu) (type u64 w s))
-                            (vu-rec-lower-body (,(insn-fn i) cpu lower))))
-         ;; an I bit: the lower word is I's value
-         (define-entry vu-rec-lo-i "vu_rec_lo_i" (cpu w s)
-           (declare (type isa.vu:vu cpu) (type u64 w s))
-           (vu-rec-lower-body (setf (isa.vu:vu-i cpu) lower)))
-         (define-entry vu-rec-lo-illegal "vu_rec_lo_x" (cpu w s)
-           (declare (type isa.vu:vu cpu) (type u64 w s))
-           (vu-rec-lower-body nil))
-         (defun vu-rec-up-address (w)
-           "the entry of pair W's upper"
-           (declare (type u64 w))
-           (case (vu-rec-decode-upper w)
-             ,@(loop for i in ups collect `(,(insn-index i) (entry-address ,(up i))))
-             (t (entry-address vu-rec-up-illegal))))
-         (defun vu-rec-lo-address (w)
-           "the entry of pair W's lower"
-           (declare (type u64 w))
-           (if (logbitp 63 w)
-               (entry-address vu-rec-lo-i)
-               (case (vu-rec-lower-index w)
-                 ,@(loop for i in los collect `(,(insn-index i) (entry-address ,(lo i))))
-                 (t (entry-address vu-rec-lo-illegal)))))
-         (defun vu-rec-pair (cpu w s)
-           "pair W run by its two entries, as its block runs it -> true to leave (the reference's)"
-           (declare (type isa.vu:vu cpu) (type u64 w s))
-           (case (vu-rec-decode-upper w)
-             ,@(loop for i in ups collect `(,(insn-index i) (,(up i) cpu w s)))
-             (t (vu-rec-up-illegal cpu w s)))
-           (if (logbitp 63 w)
-               (vu-rec-lo-i cpu w s)
-               (case (vu-rec-lower-index w)
-                 ,@(loop for i in los collect `(,(insn-index i) (,(lo i) cpu w s)))
-                 (t (vu-rec-lo-illegal cpu w s)))))))))
+;; each instruction's entry with the pair's timing around it (the header's slow way), and the reference's run
+;; of a pair through them
+(define-rec-insn-entries isa.vu::vu-upper :prefix vu-rec-up :cname "vu_rec_up" :lambda-list (cpu w s)
+  :declare ((type isa.vu:vu cpu) (type u64 w s)) :body vu-rec-upper-body :illegal isa.vu::vu-upper-illegal
+  :address vu-rec-up-index-address :call vu-rec-up-call)
 
-(define-vu-rec-entries)
+(defmacro vu-rec-lower-entry-body (fn)
+  `(vu-rec-lower-body (,fn cpu lower)))
+
+(define-rec-insn-entries isa.vu::vu-lower :prefix vu-rec-lo :cname "vu_rec_lo" :lambda-list (cpu w s)
+  :declare ((type isa.vu:vu cpu) (type u64 w s)) :body vu-rec-lower-entry-body :illegal isa.vu::vu-lower-illegal
+  :address vu-rec-lo-index-address :call vu-rec-lo-call)
+
+;; an I bit: the lower word is I's value
+(define-entry vu-rec-lo-i "vu_rec_lo_i" (cpu w s)
+  (declare (type isa.vu:vu cpu) (type u64 w s))
+  (vu-rec-lower-body (setf (isa.vu:vu-i cpu) lower)))
+
+(defun vu-rec-up-address (w)
+  "the entry of pair W's upper"
+  (declare (type u64 w))
+  (vu-rec-up-index-address (isa.vu::vu-decode-upper (ldb (byte 32 32) w))))
+
+(defun vu-rec-lo-address (w)
+  "the entry of pair W's lower"
+  (declare (type u64 w))
+  (if (logbitp 63 w) (entry-address vu-rec-lo-i) (vu-rec-lo-index-address (vu-rec-lower-index w))))
+
+(defun vu-rec-pair (cpu w s)
+  "pair W run by its two entries, as its block runs it -> true to leave (the reference's)"
+  (declare (type isa.vu:vu cpu) (type u64 w s))
+  (vu-rec-up-call (isa.vu::vu-decode-upper (ldb (byte 32 32) w)) cpu w s)
+  (if (logbitp 63 w) (vu-rec-lo-i cpu w s) (vu-rec-lo-call (vu-rec-lower-index w) cpu w s)))
 
 ;;; ---- the instructions' bare entries --------------------------------------------------------
 ;;; A block's fast way (below) runs the timing itself and calls the instruction alone: (cpu word) -> nothing.
+;;; An instruction with no semantics has none (its address 0): the block calls nothing for it.
 
-(defmacro define-vu-rec-bare-entries ()
-  (flet ((u (i) (intern (format nil "VU-REC-U/~A" (symbol-name (insn-name i))) :rec))
-         (l (i) (intern (format nil "VU-REC-L/~A" (symbol-name (insn-name i))) :rec)))
-    (let ((ups (isa-insn-list 'isa.vu::vu-upper)) (los (isa-insn-list 'isa.vu::vu-lower)))
-      `(progn
-         ,@(loop for i in ups
-                 collect `(define-entry ,(u i) ,(format nil "vu_rec_u_~D" (insn-index i)) (cpu insn)
-                            (declare (type isa.vu:vu cpu) (type u32 insn))
-                            (,(insn-fn i) cpu insn)
-                            nil))
-         ,@(loop for i in los
-                 collect `(define-entry ,(l i) ,(format nil "vu_rec_l_~D" (insn-index i)) (cpu insn)
-                            (declare (type isa.vu:vu cpu) (type u32 insn))
-                            (,(insn-fn i) cpu insn)
-                            nil))
-         (defun vu-rec-u-address (i)
-           "the bare entry of the upper instruction of index I (none: 0)"
-           (declare (type (signed-byte 32) i))
-           (case i
-             ,@(loop for i in ups collect `(,(insn-index i) (entry-address ,(u i))))
-             (t 0)))
-         (defun vu-rec-l-address (i)
-           "the bare entry of the lower instruction of index I (none: 0)"
-           (declare (type (signed-byte 32) i))
-           (case i
-             ,@(loop for i in los collect `(,(insn-index i) (entry-address ,(l i))))
-             (t 0)))))))
+(defmacro vu-rec-bare-body (fn)
+  `(progn (,fn cpu insn) nil))
 
-(define-vu-rec-bare-entries)
+(define-rec-insn-entries isa.vu::vu-upper :prefix vu-rec-u :cname "vu_rec_u" :lambda-list (cpu insn)
+  :declare ((type isa.vu:vu cpu) (type u32 insn)) :body vu-rec-bare-body :skip-empty t :address vu-rec-u-address)
+
+(define-rec-insn-entries isa.vu::vu-lower :prefix vu-rec-l :cname "vu_rec_l" :lambda-list (cpu insn)
+  :declare ((type isa.vu:vu cpu) (type u32 insn)) :body vu-rec-bare-body :skip-empty t :address vu-rec-l-address)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun vu-rec-index-of (isa name)
     (insn-index (find-insn isa name))))
 
-(defmacro vu-rec-upper-nop-index () (vu-rec-index-of 'isa.vu::vu-upper 'isa.vu::nop))
 (defmacro vu-rec-fdiv-latency-form (li)
   "the cycles to Q of the lower instruction LI when it issues an FDIV result (micro.lisp: DIV SQRT 7, RSQRT
    13), else 0"
@@ -578,7 +531,9 @@
         (vu-rec-native upper t)
         (rec-mov +rbx+ (rec-reg :context))
         (setq *vu-rec-native-made* (wrap 64 (+ *vu-rec-native-made* 1))))
-      (vu-rec-call (vu-rec-u-address ui) upper 0))
+      (let ((a (vu-rec-u-address ui)))
+        (declare (type u64 a))
+        (unless (= a 0) (vu-rec-call a upper 0))))
   nil)
 
 (defun vu-rec-emit-fast-pair (j n w s pc)
@@ -639,10 +594,10 @@
       (rec-x86-at (rec-form mov.r/m32.r32) 0 +rbx+ (vu-off nnpc) 0))
     ;; ---- the upper, its destination kept for the lower where S says so (the header), the lower
     (when keep (vu-rec-copy16 +rbx+ vfd 4 0))
-    (unless (or (< ui 0) (= ui (vu-rec-upper-nop-index))) (vu-rec-emit-upper ui upper pc))
+    (unless (< ui 0) (vu-rec-emit-upper ui upper pc))
     (when keep (vu-rec-copy16 +rbx+ vfd 4 16) (vu-rec-copy16 4 0 +rbx+ vfd))
     (cond ((logbitp 63 w) (rec-x86-at (rec-form mov.r/m32.imm32) 0 +rbx+ (vu-off i) lower))
-          ((>= li 0) (vu-rec-call (vu-rec-l-address li) lower 0)))
+          ((and (>= li 0) (/= (vu-rec-l-address li) 0)) (vu-rec-call (vu-rec-l-address li) lower 0)))
     (when keep (vu-rec-copy16 4 16 +rbx+ vfd))
     ;; ---- VU-PAIR-RETIRE
     (when (vu-rec-hist-live-p j now n) (vu-rec-flags-to-hist now))

@@ -412,15 +412,24 @@
 ;;; run time anyway. A guest's :ends-block-p takes these and adds only what its glue knows besides.
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun rec-names-npc-p (insn state)
-    "does INSN's semantics name STATE's next-pc place (DEFCONTROL :npc)?"
-    (let ((name (symbol-name (car (getf (find-control state) :npc)))))
-      (labels ((npc-p (x)
+  (defun rec-names-control-p (insn state key)
+    "does INSN's semantics name STATE's control place KEY (DEFCONTROL :npc, :nnpc ...)?"
+    (let ((name (symbol-name (car (getf (find-control state) key)))))
+      (labels ((names-p (x)
                  (cond ((symbolp x) (and x (string= (symbol-name x) name)))
                        ((atom x) nil)
                        ((eq (car x) 'quote) nil)
-                       (t (or (npc-p (car x)) (npc-p (cdr x)))))))
-        (npc-p (isel::insn-canon insn)))))
+                       (t (or (names-p (car x)) (names-p (cdr x)))))))
+        (names-p (isel::insn-canon insn)))))
+
+  (defun rec-names-npc-p (insn state)
+    "does INSN's semantics name STATE's next-pc place (DEFCONTROL :npc)?"
+    (rec-names-control-p insn state :npc))
+
+  (defun rec-branches-p (insn state)
+    "does INSN branch: does its semantics name the place BRANCH-TO writes (core's flow.lisp: DEFCONTROL :npc,
+     or :nnpc in an ISA with a delay slot)?"
+    (rec-names-control-p insn state (if (eql (getf (find-control state) :delay 0) 0) :npc :nnpc)))
 
   (defun rec-always-raises-p (insn)
     "does INSN raise whatever its fields: a RAISE among its body's top-level forms?"
@@ -583,3 +592,42 @@
        (let ((pc ,pc))
          (,step cpu)
          (or (/= ,exc 0) (/= ,pc (wrap 64 (+ pc ,ib))))))))
+
+;;; ---- an entry for each instruction of an ISA ----------------------------------------------------------------
+;;; (define-rec-insn-entries ISA :prefix P :cname C :lambda-list L :declare D :body B ...): for each instruction
+;;; of ISA an entry P/NAME, C name C_<index>, of the lambda list L (declarations D), its body (B fn) with B a
+;;; macro of the instruction's function: a block calls it with the word decoded when the block was made, so the
+;;; run has no fetch and no decoding switch. With :illegal FN, the entry P-ILLEGAL (C_x), (B FN), stands for an
+;;; index no instruction has. With :skip-empty t an instruction with no semantics (an empty body: NOP) has no
+;;; entry, as a block has nothing to call for it. :address A defines (A index): the entry's address (0: none);
+;;; :call K defines (K index . L): the entry run, for a Lisp that runs no machine code.
+
+(defmacro define-rec-insn-entries (isa &key prefix cname lambda-list declare body illegal skip-empty address call)
+  (let* ((insns (remove-if (lambda (i) (and skip-empty (null (insn-body i)))) (isa-insn-list isa)))
+         (name (lambda (i) (intern (format nil "~A/~A" (symbol-name prefix) (symbol-name (insn-name i)))
+                                   (symbol-package prefix))))
+         (bad (and illegal (intern (format nil "~A-ILLEGAL" (symbol-name prefix)) (symbol-package prefix)))))
+    `(progn
+       ,@(loop for i in insns
+               collect `(define-entry ,(funcall name i) ,(format nil "~A_~D" cname (insn-index i)) ,lambda-list
+                          (declare ,@declare)
+                          (,body ,(insn-fn i))))
+       ,@(when bad
+           `((define-entry ,bad ,(format nil "~A_x" cname) ,lambda-list
+               (declare ,@declare)
+               (,body ,illegal))))
+       ,@(when address
+           `((defun ,address (i)
+               ,(format nil "the entry of ~(~A~)'s instruction of index I (~A: 0)" isa
+                        (if bad "none: the illegal one's" "none"))
+               (declare (type (signed-byte 32) i))
+               (case i
+                 ,@(loop for x in insns collect `(,(insn-index x) (entry-address ,(funcall name x))))
+                 (t ,(if bad `(entry-address ,bad) 0))))))
+       ,@(when call
+           `((defun ,call (i ,@lambda-list)
+               ,(format nil "the entry of ~(~A~)'s instruction of index I run" isa)
+               (declare (type (signed-byte 32) i) ,@declare)
+               (case i
+                 ,@(loop for x in insns collect `(,(insn-index x) (,(funcall name x) ,@lambda-list)))
+                 (t ,(if bad `(,bad ,@lambda-list) nil)))))))))
