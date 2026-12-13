@@ -960,8 +960,15 @@ a conversion between the formats as a function of its operand's bits
 (`float-directed-facts`): a result toward zero is an infinity only where the
 exact result is one, and then every mode gives it. Without it a model makes
 the sum toward zero an infinity and inexact, its odd bit a NaN, and the
-conversion's two sides differ. These plans need AVX-512F's embedded
-rounding: a build CPU without it keeps the interpreter for the singles.
+conversion's two sides differ. A build CPU without AVX-512F's embedded
+rounding takes the directed results from its tiles to nearest
+(`host-directed-inst`, fpflags.lisp; `fexact-directed-from-nearest`,
+fexact.lisp): the result to nearest, stepped one unit where the residuals
+of a fused multiply-add (Fast2Sum's error for a sum) say the exact result
+lies past it, and an overflow's directed value where it is infinite. fadds,
+fsubs, fmuls, fdivs and fsqrts are so native on x86-64-v3; the fused
+singles keep the interpreter there, since a fused multiply-add has no
+residual from one more operation.
 
 The lanes take the same rule (`x86-exact-lane-body`): a lane-map float
 form's `:v128` tile has each lane's exact value as its body, which the

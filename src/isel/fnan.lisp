@@ -85,10 +85,15 @@
     (if (eq (second form) :f64)
         (multiple-value-bind (x ind) (host-exact-fp-inst form (third form)) (values x ind))
         (let ((e (gethash (list (car form) :f32 (third form)) (host-exact-single-table))))
-          (when e
-            ;; the tile's operands are its parameters' low 32 bits: the guest's operands there
-            (values (simp (sublis (mapcar #'cons (getf e :params) (cdddr form)) (getf e :body)))
-                    (getf e :ind))))))
+          (if e
+              ;; the tile's operands are its parameters' low 32 bits: the guest's operands there
+              (values (simp (sublis (mapcar #'cons (getf e :params) (cdddr form)) (getf e :body)))
+                      (getf e :ind))
+              ;; no tile in a directed mode: the value from the tiles to nearest (fpflags.lisp's
+              ;; HOST-DIRECTED-INST), its indefinite NaN the tile's to nearest
+              (let* ((near (gethash (list (car form) :f32 :rne) (host-exact-single-table)))
+                     (d (and near (member (third form) '(:rtz :rup :rdn)) (host-directed-inst form))))
+                (when d (values d (getf near :ind))))))))
 
   (defun fp-snan-first-arm-p (fmt test nan ops)
     "are TEST and NAN the :snan-first rule of OPS (one or two operands of FMT)?"

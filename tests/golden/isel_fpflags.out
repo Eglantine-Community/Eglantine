@@ -19,14 +19,24 @@ fadd f32 tiny after: the tile's five flags, proved
 fadd f32 tiny before: the tile's four flags and the guest's underflow test, proved
 fsqrt f32 tiny after: the tile's five flags, proved
 fsqrt f32 tiny before: the tile's four flags and the guest's underflow test, proved
-fadd f64 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
-fsub f64 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
-fmul f64 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
-fdiv f64 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
-fsqrt f64 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
-fadd f32 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
-fmul f32 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
-fdiv f32 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
-fsqrt f32 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
+fadd f64 underflow, no EVEX rounding: a choice from directed results, from the result: proved, the word proved
+fsub f64 underflow, no EVEX rounding: a choice from directed results, from the result: proved, the word proved
+fmul f64 underflow, no EVEX rounding: a choice from directed results, from the result and a residual: proved, the word proved
+fdiv f64 underflow, no EVEX rounding: a choice from directed results, from the result and a residual: proved, the word proved
+fsqrt f64 underflow, no EVEX rounding: a choice from directed results, from the result: proved, the word proved
+fadd f32 underflow, no EVEX rounding: a choice from directed results, from the result: proved, the word proved
+fmul f32 underflow, no EVEX rounding: a choice from directed results, from the result and a residual: proved, the word proved
+fdiv f32 underflow, no EVEX rounding: a choice from directed results, from the result and a residual: proved, the word proved
+fsqrt f32 underflow, no EVEX rounding: a choice from directed results, from the result: proved, the word proved
 fmul f64 underflow without the clause at the least normal: not proved, unknown
+fadd f64 from the tiles to nearest: rtz proved rup proved rdn proved
+fsub f64 from the tiles to nearest: rtz proved rup proved rdn proved
+fmul f64 from the tiles to nearest: rtz proved rup proved rdn proved
+fdiv f64 from the tiles to nearest: rtz proved rup proved rdn proved
+fsqrt f64 from the tiles to nearest: rtz proved rup proved rdn proved
+fadd f32 from the tiles to nearest: rtz proved rup proved rdn proved
+fsub f32 from the tiles to nearest: rtz proved rup proved rdn proved
+fmul f32 from the tiles to nearest: rtz proved rup proved rdn proved
+fdiv f32 from the tiles to nearest: rtz proved rup proved rdn proved
+fsqrt f32 from the tiles to nearest: rtz proved rup proved rdn proved
 [exit 0]

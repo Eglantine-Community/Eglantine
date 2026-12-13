@@ -162,6 +162,8 @@ underflow before rounding as an inexact directed result under the least normal, 
 a quotient's underflow flag from its result and residual: (if (logbitp 4 (fflags fdiv :f64 :rne d e :tiny :after)) (if (< (logand (fdiv :f64 :rne d e) 9223372036854775807) 4503599627370496) t (if (= (logand (fdiv :f64 :rne d e) 9223372036854775807) 4503599627370496) (if (/= (logand (logxor (ffma :f64 :rne (logxor (fdiv :f64 :rne d e) 9223372036854775808) e d) e (fdiv :f64 :rne d e)) 9223372036854775808) 0) t nil) nil)) nil)
 underflow before rounding from the inexact result and its residual's sign, sampled by the run: 0 of 10400 differ
   without the clause at the least normal: 71 of 10400 differ
+a directed result from the result to nearest and its residual's sign, sampled by the run: 0 of 13200 differ
+  the result to nearest instead: 2593 of 13200 differ
   overflow as an infinite result alone: 196 of 3600 differ
   underflow without the zero clause, on x + -x: 400 of 400 differ
   invalid with no test of a NaN addend, on 0 * inf + a quiet NaN: 400 of 400 differ

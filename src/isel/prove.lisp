@@ -1355,6 +1355,10 @@
                             ((member op '(flt fle feq)) result)
                             (t (bv-mux other (bv-input rw) result nil)))))
              (push (list key operands result *prove-host* out other) *prove-floats*)
+             ;; a guest's directed result, tied to its spelling from the result to nearest once the plan
+             ;; is blasted (fpflags.lisp's FFLAGS-RESIDUAL-FACTS)
+             (when (and (not *prove-host*) (fexact-directed-op-p x))
+               (push (list key x env result w) *prove-directed*))
              out)))))))
 
   (defun blast-int-to-f (x env w)
@@ -1800,7 +1804,7 @@
   (defmacro with-prover ((fields reg-width slots isa) &body body)
     `(let ((*prove-fields* ,fields) (*prove-reg-width* ,reg-width) (*prove-slots* ,slots)
            (*prove-isa* ,isa) (*prove-inputs* nil) (*prove-bytes* nil) (*prove-space-bytes* nil)
-           (*prove-floats* nil) (*prove-fflags* nil) (*prove-uf-before* nil) (*fexact-bindings* nil) (*prove-exact* nil) (*prove-float-facts* nil)
+           (*prove-floats* nil) (*prove-fflags* nil) (*prove-uf-before* nil) (*prove-directed* nil) (*fexact-bindings* nil) (*prove-exact* nil) (*prove-float-facts* nil)
            (*prove-fround-nans* nil) (*prove-host* nil) (*prove-node-memo* (make-hash-table :test 'equal)))
        (aig-reset)
        (catch 'unprovable ,@body)))

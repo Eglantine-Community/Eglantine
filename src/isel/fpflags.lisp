@@ -41,6 +41,10 @@
     "((key operands . bits) ...): the flags words the prover read in this question (BLAST-FFLAGS), KEY
      (OP FMT RM) or (fcvt TO FROM RM) with the tininess for the underflow bit's own application")
 
+  (defvar *prove-directed* nil
+    "((KEY FORM ENV RESULT W) ...): the guest's results in a directed mode this question read (prove.lisp's
+     BLAST-FLOAT), not yet tied to their spelling from the result to nearest (FFLAGS-RESIDUAL-FACTS)")
+
   (defvar *prove-uf-before* nil
     "((KEY FORM UF ENV HOST) ...): the underflow flags with tininess before rounding this question read
      (BLAST-FFLAGS), not yet tied to their residual spelling (FFLAGS-RESIDUAL-FACTS)")
@@ -141,7 +145,10 @@
             (push (list (subseq op 0 3) op (if negated (logxor 1 lit) lit) env *prove-host*) *prove-uf-before*))))))
 
   (defun fflags-residual-facts ()
-    "each underflow flag with tininess before rounding that this question read, equal to its spelling from
+    "each guest result in a directed mode that this question read, equal to its spelling from the result to
+     nearest (fexact.lisp's FEXACT-DIRECTED-FROM-NEAREST), where the plan has no result of that operation
+     and mode: such a plan takes it from the tiles to nearest (HOST-DIRECTED-INST). And
+     each underflow flag with tininess before rounding that this question read, equal to its spelling from
      the result, inexact and a residual (fexact.lisp's FEXACT-RESIDUAL-UNDERFLOW), an IEEE fact sampled in
      the run, where the plan has no result of its operation in both directed modes: such a plan (from a
      host's round-to-nearest tiles, FP-FLAG-RESIDUAL-ALTERNATIVES) reads the flag that way. A plan with
@@ -158,7 +165,21 @@
                  (unless (and (planned :rup) (planned :rdn))
                    (pushnew *fexact-underflow-residual-case* *prove-exact* :test #'string=)
                    (let ((v (let ((*prove-host* host)) (blast-bool (fexact-residual-underflow form) env))))
-                     (push (logxor 1 (aig-xor uf v)) *prove-float-facts*)))))))
+                     (push (logxor 1 (aig-xor uf v)) *prove-float-facts*))))))
+    ;; a guest's directed result where the plan has no directed result of that operation: its spelling from the
+    ;; result to nearest (fexact.lisp's FEXACT-DIRECTED-FROM-NEAREST), sampled in the run
+    (loop while *prove-directed*
+          do (destructuring-bind (key form env result w) (pop *prove-directed*)
+               ;; a plan from the tiles to nearest has the host's result to nearest of the operation and no
+               ;; directed one (a plan with a directed result has the host's directed tiles)
+               (when (flet ((host-in (modes)
+                              (find-if (lambda (a) (and (fourth a) (eq (car (first a)) (car key))
+                                                        (eq (second (first a)) (second key)) (member (third (first a)) modes)))
+                                       *prove-floats*)))
+                       (and (host-in '(:rne)) (not (host-in '(:rtz :rup :rdn)))))
+                 (pushnew *fexact-directed-case* *prove-exact* :test #'string=)
+                 (let ((v (let ((*prove-host* nil)) (bv-low (blast (fexact-directed-from-nearest form) env w) w))))
+                   (push (bv-eq (bv-low result w) v) *prove-float-facts*))))))
 
   ;; ---- the cover: a guest's NaN case of its flags, the operation's own ------------------------------------
 
@@ -234,6 +255,22 @@
                 (list (if same
                           moved
                           `(logior ,moved (if (/= (logand ,expr 8) 0) 8 0)))))))))))
+
+  ;; ---- the cover: a directed result from a host's round-to-nearest tiles ------------------------------
+
+  (defun host-directed-inst (form)
+    "FORM, (fadd|fsub|fmul|fdiv|fsqrt FMT RM . ARGS) with RM :rtz, :rup or :rdn, from the host's tiles of
+     round-to-nearest (fexact.lisp's FEXACT-DIRECTED-FROM-NEAREST): its exact tile to nearest, two
+     residuals from the binary64 fused multiply-add to nearest (a sum's from its difference tile), the
+     conversion tile widening a single. Nil without them. fexact.lisp's HOST-EXACT-FP-INST and fnan.lisp's
+     HOST-EXACT-FMT-INST give it where the host has no tile in RM"
+    (when (fexact-directed-op-p form)
+      (let ((fmt (second form)))
+        (fexact-directed-from-nearest
+         form
+         :nearest (lambda (op x y) (values (host-exact-fmt-inst (if y (list op fmt :rne x y) (list op fmt :rne x)))))
+         :widen (if (eq fmt :f32) (lambda (x) (host-exact-fcvt-inst :f64 :f32 :rne x)) #'identity)
+         :fma (lambda (x y z) (values (host-exact-fp-inst (list 'ffma :f64 :rne x y z) :rne)))))))
 
   ;; ---- the cover: underflow before rounding from a host's round-to-nearest tiles -----------------------
 

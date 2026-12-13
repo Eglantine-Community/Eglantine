@@ -44,7 +44,8 @@
                                                   (prove-same `(logand ,g 23) `(logand ,alt 23)))))))))))))))
 
 ;; A host with no directed rounding (x86's scalar float tiles and flag tiles without the forms of {rd-sae},
-;; {ru-sae} and {rz-sae}, as x86-64-v3 has them): no choice from the directed results, and the guest's
+;; {ru-sae} and {rz-sae}, as x86-64-v3 has them): a choice from directed results derived from the tiles to
+;; nearest (HOST-DIRECTED-INST, below), and the guest's
 ;; underflow test before rounding from the result, its flag tile's inexact and, for a product or a quotient,
 ;; a residual (src/isel/fpflags.lisp's FP-FLAG-RESIDUAL-ALTERNATIVES), proved; then the whole flags word with
 ;; it, against the guest's
@@ -65,7 +66,7 @@
            (test `(if (/= (logand ,g 8) 0) 8 0))
            (alt (first (fp-flag-residual-alternatives test)))
            (word (first (fp-flag-word-alternatives g))))
-      (format t "~(~A ~A~) underflow, no directed tiles: ~:[a~;no~] directed choice, ~A~%" (first op) (second op)
+      (format t "~(~A ~A~) underflow, no EVEX rounding: ~:[a~;no~] choice from directed results, ~A~%" (first op) (second op)
               (null (fp-flag-alternatives test))
               (if (null alt)
                   "no choice"
@@ -79,3 +80,28 @@
          (r (first (prove-same test wrong))))
     (format t "fmul f64 underflow without the clause at the least normal: ~:[not proved~;proved~], ~(~A~)~%"
             (eq r :proved) r)))
+
+;; A directed result on a host with no directed rounding (fpflags.lisp's HOST-DIRECTED-INST): from the tiles to
+;; nearest left when the {rz-sae}, {ru-sae} and {rd-sae} forms are taken away, proved equal to that EVEX form's
+;; own tile body (its NaN rule and indefinite NaN included), each operation, format and mode
+(let* ((directed '(:rup :rdn :rtz :rna))
+       (all (append (x86-scalar-gpr-tiles) (x86-flag-tiles)))
+       (near (remove-if (lambda (tl)
+                          (labels ((has (x) (cond ((member x directed) t)
+                                                  ((consp x) (or (has (car x)) (has (cdr x))))
+                                                  (t nil))))
+                            (has (getf tl :body))))
+                        all))
+       (*print-pretty* nil))
+  (dolist (fmt '(:f64 :f32))
+    (dolist (o '(fadd fsub fmul fdiv fsqrt))
+      (format t "~(~A ~A~) from the tiles to nearest:" o fmt)
+      (dolist (rm '(:rtz :rup :rdn))
+        (let* ((args (if (eq fmt :f32) '((wrap 32 (:reg a)) (wrap 32 (:reg b))) '((:reg a) (:reg b))))
+               (form (list* o fmt rm (if (eq o 'fsqrt) (list (first args)) args)))
+               (evex (let ((*tile-source* (lambda () all))) (values (host-exact-fmt-inst form))))
+               (derived (let ((*tile-source* (lambda () near))) (values (host-exact-fmt-inst form)))))
+          (format t " ~(~A~) ~(~A~)" rm
+                  (cond ((null evex) "no EVEX tile") ((null derived) "none")
+                        (t (first (prove-same evex derived)))))))
+      (terpri))))
