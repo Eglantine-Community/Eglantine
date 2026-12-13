@@ -105,6 +105,29 @@
     (rsx-method r (rmi-base (rsx-find-method 'NV308A_SET_CONTEXT_SURFACE)) #x31337A73)
     (rsx-method r (rmi-base (rsx-find-method 'NV308A_POINT)) (logior 1 (ash 1 16)))
     (rsx-method r (rmi-base (rsx-find-method 'NV308A_COLOR)) #xDEADBEEF)
+    ;; ZPASS occlusion query disabled before GET_REPORT (standard begin/draw/end/report sequence):
+    ;; a draw while counting is enabled must still report non-zero after counting is turned off,
+    ;; whereas clearing without any draw reports 0.
+    (let ((draws-before (rsx-draws r)))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_SURFACE_CLIP_HORIZONTAL)) (ash 1280 16))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_SURFACE_CLIP_VERTICAL)) (ash 720 16))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_CONTEXT_DMA_REPORT)) #x66626660)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_CLEAR_REPORT_VALUE)) 1)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE)) 1)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 5)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_DRAW_ARRAYS)) (ash 2 24))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 0)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE)) 0)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_GET_REPORT)) (logior (ash 1 24) #x70))
+      (unless (= (mem-read 32 (+ +labels+ #x1400 #x78)) (* 1280 720))
+        (error "ZPASS GET_REPORT after draw + disable returned ~D, expected ~D"
+               (mem-read 32 (+ +labels+ #x1400 #x78)) (* 1280 720)))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_CLEAR_REPORT_VALUE)) 1)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_GET_REPORT)) (logior (ash 1 24) #x80))
+      (unless (= (mem-read 32 (+ +labels+ #x1400 #x88)) 0)
+        (error "ZPASS GET_REPORT after clear without draw returned ~D, expected 0"
+               (mem-read 32 (+ +labels+ #x1400 #x88))))
+      (setf (rsx-draws r) draws-before))
     (let ((g (rsx-gfx r)))
       (format t "extra: cond-draws=(~D,~D) bias=~D blend16=(~A,~A,~A,~A) wclip=(~D,~D) stip=(~D,~D) stride=(~X,~X,~X) swz=~8,'0X~%"
               d0 (rsx-draws r) (gfx-ref g depth-bias enable)

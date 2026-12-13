@@ -543,6 +543,15 @@
 ;; Contiguous ranges are one primitive stream (a long strip is sent as
 ;; several ranges), so they make one draw; a gap starts another.
 
+(defun rsx-note-zpass (rsx)
+  "record a draw toward the ZPASS pixel count when occlusion counting is enabled"
+  (declare (type rsx rsx))
+  (when (/= (mreg NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE) 0)
+    (let ((area (wrap 32 (* (ldb (byte 16 16) (mreg NV4097_SET_SURFACE_CLIP_HORIZONTAL))
+                            (ldb (byte 16 16) (mreg NV4097_SET_SURFACE_CLIP_VERTICAL))))))
+      (setf (rsx-report-zpass rsx) (wrap 32 (+ (rsx-report-zpass rsx) (if (= area 0) 1 area))))))
+  nil)
+
 (defun rsx-flush-draw (rsx)
   "the collected range, if any, as a draw (gated by conditional rendering)"
   (declare (type rsx rsx))
@@ -554,6 +563,7 @@
                       (ldb (byte 20 0) (mreg NV4097_SET_VERTEX_DATA_BASE_INDEX))
                       0)
                   0)
+        (rsx-note-zpass rsx)
         (setf (rsx-draws rsx) (wrap 32 (+ (rsx-draws rsx) 1)))
         (when (= (rsx-first-draw rsx) 0) (setf (rsx-first-draw rsx) (wrap 32 (+ (rsx-flips rsx) 1))))
         (rsx-event rsx +rsx-event-draw+)))
@@ -573,6 +583,7 @@
         (host-write-string " are drawn, the store holds no more")
         (host-newline))
       (gfx-draw (rsx-gfx rsx) (gfx-code draw-kind direct) (rsx-immediate-count rsx) 1 0 0 0)
+      (rsx-note-zpass rsx)
       (setf (rsx-draws rsx) (wrap 32 (+ (rsx-draws rsx) 1)))
       (when (= (rsx-first-draw rsx) 0) (setf (rsx-first-draw rsx) (wrap 32 (+ (rsx-flips rsx) 1))))
       (rsx-event rsx +rsx-event-draw+))
@@ -951,10 +962,12 @@
       (mem-write 64 a (rsx-commands rsx))
       (mem-write 32 (+ a 8)
                  (cond ((= kind rsx-report-zpass)
-                        (if (/= (mreg NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE) 0)
-                            (* (ldb (byte 16 16) (mreg NV4097_SET_SURFACE_CLIP_HORIZONTAL))
-                               (ldb (byte 16 16) (mreg NV4097_SET_SURFACE_CLIP_VERTICAL)))
-                            (rsx-report-zpass rsx)))
+                        (if (/= (rsx-report-zpass rsx) 0)
+                            (rsx-report-zpass rsx)
+                            (if (/= (mreg NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE) 0)
+                                (* (ldb (byte 16 16) (mreg NV4097_SET_SURFACE_CLIP_HORIZONTAL))
+                                   (ldb (byte 16 16) (mreg NV4097_SET_SURFACE_CLIP_VERTICAL)))
+                                0)))
                        ((/= (mreg NV4097_SET_ZCULL_STATS_ENABLE) 0) (rsx-report-zcull rsx))
                        (t 0)))
       (mem-write 32 (+ a 12) 0))))
