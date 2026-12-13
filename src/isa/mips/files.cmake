@@ -60,7 +60,7 @@ function(xspe_mips_files var models bus)
     # the R5900's (the EE's own, COP0, MMI, FPU, VU0 macro mode)
     if(r5900 IN_LIST models)
         list(APPEND l ${d}/ee.lisp ${d}/cop0.lisp ${d}/mmi.lisp ${d}/eefloat.lisp
-            ${d}/fpu.lisp ${d}/vu0.lisp)
+            ${d}/eefpmode.lisp ${d}/fpu.lisp ${d}/vu0.lisp)
     endif()
     # the N64 RSP's own (its scalar unit, COP0, the vector unit)
     if(rsp IN_LIST models)

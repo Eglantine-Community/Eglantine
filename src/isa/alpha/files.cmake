@@ -13,7 +13,7 @@ function(xspe_alpha_files var models)
     xspe_isa_model_files(model_files alpha ${d} "${models}")
     set(l ${d}/package.lisp ${d}/model.lisp ${model_files})
     list(APPEND l ${d}/state.lisp ${d}/defalpha.lisp ${d}/gen/opcodes.lisp ${d}/lat.lisp ${d}/int.lisp
-        ${d}/byte.lisp ${d}/ieee.lisp ${d}/vax.lisp ${d}/pal.lisp ${d}/exec.lisp ${d}/asm.lisp ${d}/enc.lisp
+        ${d}/byte.lisp ${d}/ieee.lisp ${d}/fpmode.lisp ${d}/vax.lisp ${d}/pal.lisp ${d}/exec.lisp ${d}/asm.lisp ${d}/enc.lisp
         ${d}/cost.lisp)
     set(${var} ${l} PARENT_SCOPE)
 endfunction()

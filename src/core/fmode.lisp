@@ -34,6 +34,20 @@
 ;;;;   :denormals    :ieee or :none
 ;;;;   :fused        t where the mode has a fused multiply-add
 ;;;;
+;;;; Keys a mode of one family needs and others do not:
+;;;;
+;;;;   :rounding-except   ((primitive . mode) ...): the operations that round otherwise (the EE FPU's quotient
+;;;;                      and root, to nearest)
+;;;;   :invalid-result    what an invalid operation gives where the mode has no NaN: :magnitude (the
+;;;;                      operation on the operands' magnitudes, the EE's root of a negative number)
+;;;;   :nan-rule          also :last-operand (the last NaN operand's: the Alpha's Fb before Fa)
+;;;;   :snan              also :trap (an invalid operation trap, the Alpha without /S)
+;;;;   :daz-otherwise     what a denormal operand is where :daz does not hold (:trap: the Alpha)
+;;;;   :ftz-sign          :positive where a flushed result is +0 whatever its sign (the Alpha's true zero)
+;;;;   :underflow, :inexact   :trap or :zero / nil: what those exceptions do in the mode (Alpha's /U, /I)
+;;;;   :exceptions        also :last (the flags of the last operation, beside the sticky ones: FCR31) and
+;;;;                      :per-lane (a vector unit's per-lane flags: the VUs' MAC)
+;;;;
 ;;;; FLOAT-MODE gives a mode's keys; FLOAT-MODE-KEY one of them. Nothing in the kit reads a mode at run
 ;;;; time: isel reads them when it searches (src/isel/fnan.lisp: a guest's NaN rule on a host's).
 
