@@ -29,14 +29,15 @@
   (defvar *guest-address-maps* nil
     "((isa function address-arg size-arg ranges) ...): DEFINE-GUEST-ADDRESS-MAP's declarations")
 
-  (defmacro define-guest-address-map (isa function &key (address 1) size ranges)
+  (defmacro define-guest-address-map (isa function &key (address 1) size ranges (when t))
     "declare that a call (FUNCTION cpu ...) of ISA's, its argument ADDRESS (0 the CPU) a virtual address
      VA and its argument SIZE the access's bytes (a constant at each call), is in each of RANGES ((low
      high physical) ...: LOW <= VA <= HIGH) the expression PHYSICAL of VA (the symbol VA), with no effect,
-     where VA is a multiple of the size (header)"
+     where VA is a multiple of the size and WHEN holds: a test of the state, in the description's terms
+     (the VR4300's kernel mode, which its Status gives), part of the guard (header)"
     `(eval-when (:compile-toplevel :load-toplevel :execute)
        (setq *guest-address-maps*
-             (cons (list ',isa ',function ,address ,size ',ranges)
+             (cons (list ',isa ',function ,address ,size ',ranges ',when)
                    (remove-if (lambda (m) (and (eq (first m) ',isa) (eq (second m) ',function)))
                               *guest-address-maps*)))
        ',function))
@@ -49,7 +50,7 @@
     "FORM, a call of MAP's function, as the header's guarded expression, or nil when its size is not a
      constant or its address is the translator's (below). ENV: ((variable . form) ...), the LET
      bindings in scope, for what a variable address reads"
-    (destructuring-bind (isa fn address size ranges) map
+    (destructuring-bind (isa fn address size ranges &optional (when t)) map
       (declare (ignore fn))
       (let* ((args (cdr form))
              (va (nth address args))
@@ -67,7 +68,8 @@
                                       `(if (and (<= ,(first r) ,v) (<= ,v ,(second r))) ,(subst v 'va (third r)) ,x)))))))
             (if guard
                 `(let ((,v ,va))
-                   (if (not (and ,in ,@(and bytes (> bytes 1) (list `(= (logand ,v ,(1- bytes)) 0)))))
+                   (if (not (and ,@(and (not (eq when t)) (list when)) ,in
+                                 ,@(and bytes (> bytes 1) (list `(= (logand ,v ,(1- bytes)) 0)))))
                        (core::raise :address-map)
                        ,phys))
                 `(let ((,v ,va)) ,phys)))))))
