@@ -84,3 +84,15 @@
   `(progn ,@(loop for m in (cdc48-models) append (cdc48-cpu-forms m))))
 
 (define-cdc48-cpus)
+
+(defun cdc48-init-cpu (cpu keys)
+  "clear A, Q, B0..B7, fault, refused and clock registers and set console KEYS"
+  (declare (type cdc48 cpu) (type (unsigned-byte 8) keys))
+  (setf (aref (cdc48-r cpu) 0) 0
+        (aref (cdc48-r cpu) 1) 0)
+  (dotimes (i 8) (setf (aref (cdc48-b cpu) i) 0))
+  (setf (cdc48-fault cpu) 0
+        (cdc48-keys cpu) keys
+        (cdc48-refused cpu) 0
+        (cdc48-clock cpu) 0)
+  nil)

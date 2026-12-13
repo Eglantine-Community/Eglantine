@@ -204,6 +204,23 @@ def main():
             '',
         ),
         expect_case(
+            'hand-rolled *slice-done* loop in loop.lisp',
+            {'src/sys/foo/loop.lisp': '(defun foo-run ()\n  (loop (when (/= *slice-done* 0) (return))))\n'},
+            'src/sys/foo/loop.lisp:2: hand-rolls a *frame-done* loop',
+            cli_no_stale=True,
+        ),
+        expect_case(
+            'loop.lisp using run-slice passes',
+            {
+                'src/sys/foo/loop.lisp': (
+                    '(defun foo-run (n)\n'
+                    '  (run-slice (*stop* *slice-done* *insns* *insn-limit* *slices* *slice-limit* n)\n'
+                    '    nil nil (foo-step)))\n'
+                )
+            },
+            '',
+        ),
+        expect_case(
             'stale LEGACY_FRAME_LOOP_FILES entry (migrated loop.lisp)',
             {
                 'src/sys/foo/loop.lisp': (

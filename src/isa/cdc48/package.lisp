@@ -8,7 +8,7 @@
     #:cdc48 #:make-cdc48 #:copy-cdc48 #:cdc48-a #:cdc48-q #:cdc48-b #:cdc48-pc #:cdc48-npc
     #:cdc48-ob #:cdc48-ib #:cdc48-protect #:cdc48-bounds-lo #:cdc48-bounds-hi
     #:cdc48-reloc #:cdc48-pif #:cdc48-translate24 #:cdc48-pif-check
-    #:cdc48-fault #:cdc48-keys #:cdc48-stop #:cdc48-exc #:cdc48-refused #:cdc48-clock
+    #:cdc48-fault #:cdc48-keys #:cdc48-stop #:cdc48-exc #:cdc48-refused #:cdc48-clock #:cdc48-init-cpu
     #:+stop-run+ #:+stop-fault+ #:+stop-sls+ #:+fault-overflow+ #:+fault-divide+ #:+fault-shift+
     #:+fault-exponent+ #:+fault-bounds+ #:+refused-float+ #:+refused-io+
     #:cdc48-encodings #:cdc48-encoding #:cdc48-cycles

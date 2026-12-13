@@ -19,7 +19,7 @@
     ;; the encodings (defsh.lisp, gen/opcodes.lisp)
     #:defshenc #:defsh #:sh-encoding #:sh-encodings
     ;; the guest role (exec.lisp, exc.lisp, asm.lisp), per model: sh2-step, sh4-run ...
-    #:sh-reset #:sh-assemble
+    #:sh-reset #:sh-assemble #:sh-report-stop #:sh-step-or-fault
     ;; a machine's bus (bus.lisp, XSPE_SH_BUS), defined again by the machine
     #:sh-bus-read8 #:sh-bus-read16 #:sh-bus-read32 #:sh-bus-write8 #:sh-bus-write16 #:sh-bus-write32
     ;; the host role (enc.lisp, cost.lisp)

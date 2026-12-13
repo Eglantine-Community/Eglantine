@@ -574,3 +574,31 @@
       (m6809-step cpu)
       (setq i (+ i 1)))
     i))
+
+(defun m6809-step-dt (cpu)
+  "execute one MC6809 step and return elapsed cycles (u32)"
+  (declare (type m6809 cpu))
+  (let ((before (m6809-cycles cpu)))
+    (declare (type u64 before))
+    (m6809-step cpu)
+    (wrap 32 (- (m6809-cycles cpu) before))))
+
+(defun m6809-report-stop (cpu)
+  "log why CPU stopped on a non-zero M6809-EXC"
+  (declare (type m6809 cpu))
+  (host-write-string "run: the 6809 stopped at $")
+  (host-write-hex (m6809-pc cpu) 4)
+  (host-write-string ": opcode $")
+  (host-write-hex (m6809-refused cpu) 2)
+  (host-newline)
+  nil)
+
+(defmacro m6809-step-or-fault (cpu step-form stop-var &key (report t))
+  "execute STEP-FORM on CPU; if M6809-EXC is non-zero, optionally log why,
+   set STOP-VAR to 2, and (return) from the enclosing loop."
+  `(progn
+     ,step-form
+     (when (/= (m6809-exc ,cpu) 0)
+       ,@(when report `((m6809-report-stop ,cpu)))
+       (setq ,stop-var 2)
+       (return))))

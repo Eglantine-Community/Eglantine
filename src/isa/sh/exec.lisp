@@ -102,3 +102,24 @@
   (set-reg r 15 sp)
   (jump-to pc)
   0)
+
+(defun sh-report-stop (cpu)
+  "log why CPU stopped (stop >= 2: refused step)"
+  (declare (type sh cpu))
+  (host-write-string "run: the SH stopped at ")
+  (host-write-hex (sh-pc cpu) 8)
+  (host-write-string " (refusal ")
+  (host-write-udec (sh-refused cpu))
+  (host-write-string ")")
+  (host-newline)
+  nil)
+
+(defmacro sh-step-or-fault (cpu step-form stop-var &key (report t))
+  "execute STEP-FORM on CPU; if the SH halted or refused (stop >= 2), optionally log why,
+   set STOP-VAR to 2, and (return) from the enclosing loop."
+  `(progn
+     ,step-form
+     (when (>= (sh-stop ,cpu) 2)
+       ,@(when report `((sh-report-stop ,cpu)))
+       (setq ,stop-var 2)
+       (return))))

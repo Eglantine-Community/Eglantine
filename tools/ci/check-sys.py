@@ -11,10 +11,10 @@ Rules enforced across src/sys/ and src/os/:
      packages (isa.vk, isa.spirv, isa.dx12, isa.dxil, isa.mtl, isa.air, isa.i915,
      isa.amdgpu, isa.adreno, isa.cuda, isa.voodoo, hostisa.d3dkmt*, hostisa.gpu)
      outside LEGACY_BACKEND_FILES and LEGACY_HOST_API_FILES.
-  4. No new hand-rolled *frame-done* frame loops or multi-frame *stop* loops in
-     src/sys/**/loop.lisp outside LEGACY_FRAME_LOOP_FILES; use
-     lib:run-until-frame-end and lib:run-frames (src/lib/sched.lisp) and
-     declarative hooks (define-hook, src/core/hook.lisp).
+  4. No new hand-rolled *frame-done*/*slice-done* loops or multi-frame *stop* loops
+     in src/sys/**/loop.lisp outside LEGACY_FRAME_LOOP_FILES; use
+     lib:run-until-frame-end, lib:run-frames and lib:run-slice (src/lib/sched.lisp)
+     and declarative hooks (define-hook, src/core/hook.lisp).
   5. Monotonic shrinking: every entry in the legacy allowlists must still exist
      and still trigger the rule that exempted it; stale entries fail with a
      removal prompt.
@@ -85,10 +85,10 @@ MACHINE_QUALIFIED_RE = re.compile(
     re.IGNORECASE,
 )
 
-FRAME_DONE_RE = re.compile(r'(?<![A-Za-z0-9_.*+-])\*frame-done\*(?![A-Za-z0-9_.*+-])', re.IGNORECASE)
+FRAME_DONE_RE = re.compile(r'(?<![A-Za-z0-9_.*+-])\*(?:frame|slice)-done\*(?![A-Za-z0-9_.*+-])', re.IGNORECASE)
 LISP_LOOP_RE = re.compile(r'\(\s*loop(?:\s|$|\()', re.IGNORECASE)
 RUN_UNTIL_FRAME_END_RE = re.compile(
-    r'(?<![A-Za-z0-9_.*+-])(?:lib:+)?run-until-frame-end(?![A-Za-z0-9_.*+-])',
+    r'(?<![A-Za-z0-9_.*+-])(?:lib:+)?run-(?:until-frame-end|slice)(?![A-Za-z0-9_.*+-])',
     re.IGNORECASE,
 )
 STOP_WHILE_LOOP_RE = re.compile(

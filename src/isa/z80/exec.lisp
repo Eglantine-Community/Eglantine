@@ -503,3 +503,33 @@
         (z80-halt cpu) 0 (z80-irq cpu) 0 (z80-nmi cpu) 0 (z80-nmilast cpu) 0
         (z80-ivec cpu) #xFF (z80-cycles cpu) 0 (z80-exc cpu) 0 (z80-refused cpu) 0)
   nil)
+
+(defun z80-step-dt (cpu &optional (min-cycles 0))
+  "execute one Z80 step and return elapsed T-states (clamped below at MIN-CYCLES)"
+  (declare (type z80 cpu) (type u32 min-cycles))
+  (let ((before (z80-cycles cpu)))
+    (declare (type u64 before))
+    (z80-step cpu)
+    (let ((dt (wrap 32 (- (z80-cycles cpu) before))))
+      (declare (type u32 dt))
+      (if (< dt min-cycles) min-cycles dt))))
+
+(defun z80-report-stop (cpu)
+  "log why CPU stopped on a non-zero Z80-EXC"
+  (declare (type z80 cpu))
+  (host-write-string "run: the Z80 stopped at $")
+  (host-write-hex (z80-pc cpu) 4)
+  (host-write-string ": opcode $")
+  (host-write-hex (z80-refused cpu) 2)
+  (host-newline)
+  nil)
+
+(defmacro z80-step-or-fault (cpu step-form stop-var &key (report t))
+  "execute STEP-FORM on CPU; if Z80-EXC is non-zero, optionally log why,
+   set STOP-VAR to 2, and (return) from the enclosing loop."
+  `(progn
+     ,step-form
+     (when (/= (z80-exc ,cpu) 0)
+       ,@(when report `((z80-report-stop ,cpu)))
+       (setq ,stop-var 2)
+       (return))))

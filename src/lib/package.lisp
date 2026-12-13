@@ -21,7 +21,7 @@
     #:*cfi-max-off* #:*cfi-odd* #:*cfi-caf* #:*cfi-daf* #:*cfi-ra* #:*cfi-signal* #:*cfi-next*
     #:*lsda-cs* #:*lsda-cs-end* #:*lsda-start* #:*lsda-end* #:*lsda-pad* #:*lsda-action* #:*lsda-lp*
     ;; a machine's event slots (sched.lisp), its picture's hash and show (picture.lisp)
-    #:define-event-slots #:run-until-frame-end #:run-frames #:define-picture-hash #:define-picture-show #:picture-frame-end
+    #:define-event-slots #:run-until-frame-end #:run-frames #:run-slice #:define-picture-hash #:define-picture-show #:picture-frame-end
     ;; structs in guest memory (gstruct.lisp)
     #:define-guest-struct #:guest-sizeof #:guest-offset #:guest-ref #:guest-set
     ;; host files, the console, the command line (hosts.lisp)

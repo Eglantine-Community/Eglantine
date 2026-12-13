@@ -13,4 +13,4 @@
     ;; the bus interface (bus.lisp), defined again by the machine
     #:z80-bus-read8 #:z80-bus-write8 #:z80-io-read8 #:z80-io-write8
     ;; the guest role (exec.lisp)
-    #:z80-reset #:z80-step #:z80-run))
+    #:z80-reset #:z80-step #:z80-run #:z80-step-dt #:z80-report-stop #:z80-step-or-fault))

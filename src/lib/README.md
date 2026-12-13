@@ -8,7 +8,7 @@ uses it and adds what is its own.
 | File | Contents |
 |---|---|
 | `util.lisp` | `FMT-E-` status codes, `say` (the log, `*fmt-verbose*`), the staging area (a bump allocator in guest memory), guest byte helpers (`guest-move`, `le32`, `bytes=`, `cstr-len`, ...) |
-| `sched.lisp` | `define-event-slots`: a machine's event slots (each device's next event at a cycle of its clock), `sched-in`, `sched-cancel`, the earliest in `*next-event*`, and the events due run in deadline order; `run-until-frame-end` and `run-frames`, a machine's single- and multi-frame run loops |
+| `sched.lisp` | `define-event-slots`: a machine's event slots (each device's next event at a cycle of its clock), `sched-in`, `sched-cancel`, the earliest in `*next-event*`, and the events due run in deadline order; `run-until-frame-end`, `run-frames` and `run-slice`, a machine's single-frame, multi-frame and step-slice run loops |
 | `picture.lisp` | `define-picture-hash` (a picture's FNV-1a hash from its size and pixels: what `--frame-hash` prints) `define-picture-show` (the picture through the presenter) and `picture-frame-end` (at a frame's end: shown one in N, its hash said every N) |
 | `gstruct.lisp` | `define-guest-struct`, `guest-ref`, `guest-set`, `guest-offset`, `guest-sizeof`: layouts in guest memory, by name, expanded to plain accesses |
 | `hosts.lisp` | the `defhost`s of host files read into guest memory, the command line, text output; in-memory references (`ref-host-file-put`); `arg-file-load`, a file a command-line argument names, its size held to limits and read whole |

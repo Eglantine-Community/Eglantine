@@ -108,3 +108,27 @@
        (setq ,stop 1)
        (return))
      ,run-frame))
+
+;; (run-slice (STOP SLICE-DONE INSNS INSN-LIMIT SLICES SLICE-LIMIT MAX-STEPS)
+;;            HALT-P FAULT-P STEP):
+;; run up to MAX-STEPS instructions via RUN-UNTIL-FRAME-END, setting STOP to 3 on FAULT-P,
+;; 2 on HALT-P, or SLICE-DONE to 1 at MAX-STEPS -> steps executed (u32).
+(defmacro run-slice ((stop slice-done insns insn-limit slices slice-limit max-steps)
+                     halt-p fault-p step)
+  (let ((n (gensym "N")))
+    `(let ((,n 0))
+       (declare (type u32 ,n))
+       (setq ,stop 0 ,slice-done 0)
+       (run-until-frame-end (,stop ,slice-done ,insns ,insn-limit ,slices ,slice-limit)
+           (cond (,fault-p
+                  (setq ,stop 3)
+                  (return))
+                 (,halt-p
+                  (setq ,stop 2)
+                  (return))
+                 ((>= ,n ,max-steps)
+                  (setq ,slice-done 1))
+                 (t
+                  ,step
+                  (setq ,n (+ ,n 1)))))
+       ,n)))
