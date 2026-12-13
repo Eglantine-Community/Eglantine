@@ -164,12 +164,14 @@
   ;; ---- N-limb expression splitter --------------------------------------------------
 
   (defun wide-split (x &key (limb-width 32) (limbs 2) (reg-stride 32)
-                         reg-limb slot-limbs slots addr-slots (drop-add-zero t))
+                         reg-limb slot-limbs rf-limbs slots addr-slots (drop-add-zero t))
     "-> list of LIMBS expressions (LSB-0, each representing a LIMB-WIDTH-bit
      value) for the (* LIMBS LIMB-WIDTH)-bit expression X, or nil when X
      contains a form this splitter does not decompose. An unrepresented upper
      limb is marked (:none) (or (:slot-hi s) / (:slot-limb s k) for wide
-     slots)."
+     slots). RF-LIMBS, when given, splits a register of a file, (:rf F n),
+     as (funcall RF-LIMBS x limb-width limbs); without it such a leaf does
+     not split."
     (let* ((l limb-width)
            (n limbs)
            (w-total (* n l))
@@ -384,6 +386,8 @@
                                                (list :slot-hi (second e))
                                                (list :slot-limb (second e) k))))))
                   (t nil)))
+               ((and (consp e) (eq (car e) :rf))
+                (and rf-limbs (funcall rf-limbs e l n)))
                ((static-p e)
                 (multiple-value-bind (lo hi) (const-range e)
                   (let ((lo-limb (w e)))
@@ -431,11 +435,13 @@
                   (when a
                     (let ((sf (w `(ash (sext ,l ,(w (nth (1- m) a))) ,(- l)))))
                       (append (subseq a 0 m) (make-list (- n m) :initial-element sf))))))
+               ;; each limb folded at once (ZERO): a limb masked by 0 is 0, whatever its other operands'
+               ;; limbs are, so a value's unrepresented upper limbs under a mask of low bits drop here
                ((member (car e) '(logand logior logxor))
                 (let ((parts (mapcar #'split (cdr e))))
                   (when (every #'identity parts)
                     (loop for k below n
-                          collect (cons (car e) (mapcar (lambda (p) (nth k p)) parts))))))
+                          collect (zero (cons (car e) (mapcar (lambda (p) (nth k p)) parts)))))))
                ((eq (car e) 'lognot)
                 (let ((a (split (second e))))
                   (and a (mapcar (lambda (limb) (w `(lognot ,limb))) a))))
@@ -652,7 +658,7 @@
   ;; ---- write splitting -------------------------------------------------------------
 
   (defun wide-gpr-writes (insn dest e &key (limb-width 32) (limbs 2) (reg-stride 32)
-                                        reg-limb slot-limbs slots addr-slots
+                                        reg-limb slot-limbs rf-limbs slots addr-slots
                                         fields isa normalizer (allow-sext-then t)
                                         (drop-add-zero t))
     "split a guest GPR write DEST <- E into LIMBS host-width writes; returns
@@ -660,7 +666,7 @@
      WIDE-SEXT-P proves the upper limbs equal the sign of limb 0, upper limbs
      are emitted as (:gpr-then ...) reading the committed low limb."
     (let ((parts (wide-split e :limb-width limb-width :limbs limbs :reg-stride reg-stride
-                               :reg-limb reg-limb :slot-limbs slot-limbs
+                               :reg-limb reg-limb :slot-limbs slot-limbs :rf-limbs rf-limbs
                                :slots slots :addr-slots addr-slots
                                :drop-add-zero drop-add-zero)))
       (when (and parts (not (wide-split-none-p parts)))

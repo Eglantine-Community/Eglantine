@@ -329,7 +329,8 @@
 
   (defun i386-leaf-p (expr kind leaves)
     "a register operand: a guest register or a word of the guest's state (a
-     slot, its 32 bits the pair's view: ppci386.lisp), or a constant (loaded:
+     slot, its 32 bits the pair's view: ppci386.lisp; a file's register at a
+     fixed index of 32 bits or less), or a constant (loaded:
      MOV r32, imm32); an immediate: a constant that fits it"
     (declare (ignore leaves))
     (cond ((eq kind :space) (or (eq expr :wide) (integerp expr)))
@@ -338,6 +339,10 @@
            (and (consp expr) (eq (car expr) :slot) (let ((w (uwidth expr))) (and w (<= w 64)))))
           ((eq kind :i64)
            (or (and (consp expr) (member (car expr) '(:reg :slot)))
+               ;; a register of a file at a fixed index, no wider than a host register (the VR4300's COP0
+               ;; Status in a guard): a word of the state as a slot is (the recompiler's REC-FILE-OFF)
+               (and (consp expr) (eq (car expr) :rf) (cddr expr) (integerp (third expr))
+                    (let ((w (uwidth expr))) (and w (<= w 32))))
                (and (static-p expr)
                     (multiple-value-bind (lo hi) (const-range expr)
                       (and lo (>= lo (- (ash 1 31))) (< hi (ash 1 32)))))))

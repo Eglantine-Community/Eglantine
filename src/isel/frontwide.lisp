@@ -66,6 +66,19 @@
             (cons `(wrap ,l (:slot ,s))
                   (loop for k from 1 below n collect (list :slot (wide-hi-name s k))))))))
 
+  (defun guest-wide-rf-limbs (isa)
+    "WIDE-SPLIT's :rf-limbs for ISA: a register of a file at a static index, (:rf F n), as its limbs. A file
+     no wider than a limb (the VR4300's COP0) is limb 0 alone; a wider one has its limb 0 and no upper limbs
+     ((:none)): no plan reads them, and a write that needs them does not split. The proof
+     (PROVE-GUEST-WIDE-VARIANT) and the samples (GUEST-WIDE-VIEW) both read such a leaf whole, at its file's
+     width, so limb 0 is the same value in both"
+    (lambda (x l n)
+      (let* ((f (and (static-p (third x)) (core::regs-file isa (second x) nil)))
+             (w (and f (let ((core::*isa-context* isa)) (core::static-value (core::rf-width f) nil)))))
+        (cond ((not (integerp w)) nil)
+              ((<= w l) (cons x (make-list (1- n) :initial-element 0)))
+              (t (cons `(wrap ,l ,x) (make-list (1- n) :initial-element '(:none))))))))
+
   (defun guest-wide-uwidth (base limb-width slots)
     "*UWIDTH-LEAF* of a split guest: a register's limb and a wide slot's LIMB-WIDTH bits, a narrower slot
      its own width, the rest as BASE (GUEST-UWIDTH-LEAF-FOR) says"
@@ -81,12 +94,13 @@
      (header), or :fail when one does not split"
     (let* ((fields (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn)))
            (slot-limbs (guest-wide-slot-limbs slots))
+           (rf-limbs (guest-wide-rf-limbs isa))
            (proof-slots (guest-wide-slots slots limb-width limbs))
            (norm (lambda (x) (wide-normal x insn :limb-width limb-width
                                                  :uwidth (guest-wide-uwidth (wide-uwidth insn limb-width)
                                                                             limb-width slots))))
            (split (lambda (x) (wide-split x :limb-width limb-width :limbs limbs :reg-stride stride
-                                            :slot-limbs slot-limbs)))
+                                            :slot-limbs slot-limbs :rf-limbs rf-limbs)))
            (out nil))
       (dolist (ef effects (nreverse out))
         (let ((target (car ef)) (v (cdr ef)))
@@ -94,7 +108,7 @@
             (:gpr
              (let ((ws (wide-gpr-writes insn (second target) v
                                         :limb-width limb-width :limbs limbs :reg-stride stride
-                                        :slot-limbs slot-limbs :slots proof-slots
+                                        :slot-limbs slot-limbs :rf-limbs rf-limbs :slots proof-slots
                                         :fields fields :isa isa :normalizer norm :allow-sext-then t)))
                (unless ws (return :fail))
                (dolist (w ws) (push w out))))
