@@ -1,0 +1,9 @@
+host-cpu-untouched: T
+A64-A53: soc=SM6115 mhz=1805 alu<mul<div=T smulh=T rev=T zip=T tbl-lt-div=T
+A64-A73: soc=SM6115 mhz=2016 alu<mul<div=T smulh=T rev=T zip=T tbl-lt-div=T
+A64-ORYON-PERF: soc=SM8750 mhz=3533 alu<mul<div=T smulh=T rev=T zip=T tbl-lt-div=T
+A64-ORYON-PRIME: soc=SM8750 mhz=4320 alu<mul<div=T smulh=T rev=T zip=T tbl-lt-div=T
+oryon-vperm-cheaper-than-a73: T
+oryon-ram-faster-than-a73: T
+oryon-bounce-faster-than-a73: T
+[exit 0]

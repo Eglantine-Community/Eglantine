@@ -21,6 +21,11 @@ foreach(m a610 a830)
     xspe_eval_test(adreno_formats_${m} ${XSPE_CORE} ${XSPE_ADRENO_${M}} ${adreno_t}/formats.lisp)
     # the UBWC layout against Mesa's fd6 cases and gralloc's buffers on the POCO F8 Pro
     xspe_eval_test(adreno_ubwc_${m} ${XSPE_CORE} ${XSPE_ADRENO_${M}} ${adreno_t}/ubwc.lisp)
+endforeach()
+# hardware-calibrated Adreno GPU cost models (SM6115 a610 and SM8750 a830, Amberlith soccost)
+xspe_eval_test(adreno_cost ${XSPE_CORE} ${XSPE_ADRENO_A610} ${adreno_t}/cost.lisp)
+foreach(m a610 a830)
+    string(TOUPPER ${m} M)
     # the present's frame on the command-ISA solver (docs/hostisa.md): the model's measured KGSL calls, android_sc's show,
     # the threads and waits of Android's platform table (measured on the F8)
     xspe_eval_test(adreno_hostisa_${m} ${XSPE_CORE} ${XSPE_ADRENO_${M}} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp

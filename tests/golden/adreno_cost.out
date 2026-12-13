@@ -1,0 +1,7 @@
+host-gpu-untouched: T
+pass-host-ok: T
+a610: soc=SM6115 kgsl-submit=12240 vk-submit=74525 rb1m=47 copy1m=2884 fill1m=1098
+a830: soc=SM8750 kgsl-submit=573 vk-submit=114375 rb1m=772 copy1m=17482 fill1m=19417
+a830-kgsl-faster-than-vk: T
+a830-faster-than-a610: T
+[exit 0]

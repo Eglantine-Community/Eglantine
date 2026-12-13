@@ -137,3 +137,5 @@ else()
 endif()
 # its prices: core's generic CPU model, by what each instruction's semantics do
 xspe_eval_test(a64_cost ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/cost.lisp)
+# hardware-calibrated A64 silicon cost models (SM6115 A53/A73 and SM8750 Oryon Perf/Prime, Amberlith soccost)
+xspe_eval_test(a64_cost_silicon ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/cost_silicon.lisp)

@@ -43,3 +43,69 @@
              (:adreno-ccu-flush-depth  :cost 22  :domains (:depth))
              (:adreno-host-sync        :cost 34  :domains (:host))
              (:adreno-wait-for-idle    :cost 180 :domains (:all))))
+
+;;;; Hardware-calibrated Adreno GPU cost models captured directly on real Android
+;;;; silicon via Amberlith's universal soccost suite (scarletnx/amberlith#272).
+;;;; Registering these preserves the build's *COST-GPU* so desktop GPU builds keep
+;;;; their own host GPU model while Adreno planners and tests query ADRENO-A610 /
+;;;; ADRENO-A830 directly via CORE:FIND-COST-MODEL.
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+
+  (defvar *adreno-cost-models* nil
+    "registered hardware-calibrated Adreno GPU cost model symbols")
+
+  (defun register-adreno-cost (name unit doc props rows)
+    "Register an Adreno GPU cost model in core without clobbering *COST-GPU*."
+    (let ((gpu *cost-gpu*))
+      (core::register-cost-model name :adreno :gpu unit doc props rows)
+      (setq *cost-gpu* gpu)
+      (pushnew name *adreno-cost-models*)
+      name))
+
+  (register-adreno-cost
+   'adreno-a610 :ns
+   "Qualcomm Adreno 610 (SM6115 a6xx gen 1 low tier, KGSL + Vulkan + NNAPI Amberlith real-silicon calibrated)"
+   '(:soc "SM6115" :platform "bengal" :gpu-id 610 :chip 6 :isa-gen 600
+     :gmem-bytes 135168 :num-ccu 1 :scanout-ubwc t
+     :kgsl-submit-ns 12240 :kgsl-submit-p99-ns 217187
+     :kgsl-wait-ns 12813 :kgsl-wait-p99-ns 647135
+     :vk-submit-wait-ns 74525 :vk-submit-wait-p99-ns 225176
+     :vk-compute-dispatch-ns 158958 :vk-compute-dispatch-p99-ns 264531
+     :vk-upload-64k-mbps 67 :vk-upload-1m-mbps 732
+     :vk-readback-64k-mbps 24 :vk-readback-1m-mbps 47
+     :vk-copy-1m-mbps 2884 :vk-fill-1m-mbps 1098
+     :nnapi-device-count 4 :nnapi-accel-count 2
+     :nnapi-add-ns 5115104 :nnapi-gemm-ns 19449844
+     :refresh-hz 60 :audio-sample-rate-hz 48000 :audio-frames-per-burst 1922
+     :rates (((:submit :handle) 12240000000) ((:gpu :wait) 12813000000)
+             ((:gpu :submit) 74525000000) ((:gpu :compute-dispatch) 158958000000)
+             ((:cpu :upload :gpu) 1366635) ((:gpu :readback :cpu) 21175742)
+             ((:gpu :copy :vram) 346731) ((:gpu :fill :vram) 910759)))
+   '((:kgsl-submit (:x 12240  12240  1 "KGSL" :amberlith))
+     (:kgsl-wait   (:x 12813  12813  1 "KGSL" :amberlith))
+     (:vk-submit   (:x 74525  74525  1 "VK"   :amberlith))
+     (:vk-dispatch (:x 158958 158958 1 "VK"   :amberlith))))
+
+  (register-adreno-cost
+   'adreno-a830 :ns
+   "Qualcomm Adreno 830 (SM8750 a8xx gen 1, KGSL + Vulkan Amberlith real-silicon calibrated)"
+   '(:soc "SM8750" :platform "sun" :gpu-id 830 :chip 8 :isa-gen 800
+     :num-ccu 6 :num-slices 3 :scanout-ubwc t
+     :kgsl-submit-ns 573 :kgsl-submit-p99-ns 8907
+     :kgsl-wait-ns 108594 :kgsl-wait-p99-ns 166042
+     :vk-submit-wait-ns 114375 :vk-submit-wait-p99-ns 124909
+     :vk-compute-dispatch-ns 106094 :vk-compute-dispatch-p99-ns 151562
+     :vk-upload-64k-mbps 552 :vk-upload-1m-mbps 2210
+     :vk-readback-64k-mbps 351 :vk-readback-1m-mbps 772
+     :vk-copy-1m-mbps 17482 :vk-fill-1m-mbps 19417
+     :nnapi-device-count 1
+     :refresh-hz 60 :audio-sample-rate-hz 48000 :audio-frames-per-burst 3844
+     :rates (((:submit :handle) 573000000) ((:gpu :wait) 108594000000)
+             ((:gpu :submit) 114375000000) ((:gpu :compute-dispatch) 106094000000)
+             ((:cpu :upload :gpu) 452489) ((:gpu :readback :cpu) 1295337)
+             ((:gpu :copy :vram) 57202) ((:gpu :fill :vram) 51501)))
+   '((:kgsl-submit (:x 573    573    1 "KGSL" :amberlith))
+     (:kgsl-wait   (:x 108594 108594 1 "KGSL" :amberlith))
+     (:vk-submit   (:x 114375 114375 1 "VK"   :amberlith))
+     (:vk-dispatch (:x 106094 106094 1 "VK"   :amberlith)))))
