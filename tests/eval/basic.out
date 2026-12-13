@@ -97,4 +97,7 @@ recursive at <Foo 5> 7
 recursive rest 1 3
 plural 1 thread, 2 threads, 1 puppy, 3 puppies, x files
 copy-list dotted (1 2 . 3)
+loop-finish (1 2 3)
+loop-finish finally (3 3)
+loop-finish nested ((0) (0 1) (0 1 2))
 [exit 0]

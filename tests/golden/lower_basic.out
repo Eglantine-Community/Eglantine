@@ -29,4 +29,5 @@ mem8 173
 ffloor 69
 ftrunc -43
 fceil 70
+loop-finish 173
 found 42

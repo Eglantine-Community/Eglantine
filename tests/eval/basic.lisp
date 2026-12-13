@@ -129,3 +129,8 @@
 (format t "recursive rest ~? ~D~%" "~A" '(1 2) 3)
 (format t "plural ~D thread~:P, ~D thread~:P, ~D pupp~:@P, ~D pupp~:@P, ~A file~P~%" 1 2 1 3 "x" 0)
 (format t "copy-list dotted ~A~%" (copy-list (quote (1 2 . 3))))
+;; LOOP-FINISH: to the epilogue, with the values collected so far and FINALLY run; the inner loop's own
+(format t "loop-finish ~A~%" (loop for x in '(1 2 3 -1 4) when (< x 0) do (loop-finish) collect x))
+(format t "loop-finish finally ~A~%" (loop with n = 0 for i from 0 do (when (= i 3) (loop-finish)) (incf n) finally (return (list n i))))
+(format t "loop-finish nested ~A~%"
+        (loop for i below 3 collect (loop for j from 0 do (when (> j i) (loop-finish)) collect j)))

@@ -744,13 +744,16 @@
               (tagbody f2 (when (consp (peek)) (setq fin (append fin (list (next)))) (go f2)))
               (go again))
              (t (setq body (append body (list (parse-action)))) (go again)))))
+      ;; (loop-finish) in a clause: to the epilogue, as the end of an iteration clause goes (CLHS 6.2.1.1).
+      ;; It is put in as (go END) where the clause writes it (%LOOP-FINISH-IN); a clause with none, and a
+      ;; LOOP with none, expand as before
       `(block ,name
          (let* ,binds
            (tagbody
               ,@init
             next
               ,@pre
-              ,@body
+              ,@(mapcar (lambda (f) (%loop-finish-in f end)) body)
               ,@steps
               (go next)
             ,end
@@ -758,6 +761,28 @@
               (return-from ,name ,(cond ((eq result-kind :always) t)
                                         (result-var result-var)
                                         (t nil)))))))))
+
+(%defun %loop-finish-in (x end)
+  "X with each (loop-finish) of its own (not quoted, not in a LOOP inside it, which has its own) as
+   (go END); X itself when it has none"
+  (cond ((atom x) x)
+        ((eq (car x) 'quote) x)
+        ((and (%loop-kw-p (car x) "LOOP-FINISH") (null (cdr x))) `(go ,end))
+        ((%loop-kw-p (car x) "LOOP") x)
+        (t (let ((new (%loop-finish-list x end)))
+             (if (eq new x) x new)))))
+
+(%defun %loop-finish-list (l end)
+  "the forms of list L, each through %LOOP-FINISH-IN; L itself when none changed"
+  (if (atom l)
+      l
+      (let ((a (%loop-finish-in (car l) end)) (d (%loop-finish-list (cdr l) end)))
+        (if (and (eq a (car l)) (eq d (cdr l))) l (cons a d)))))
+
+(defmacro loop-finish ()
+  "the epilogue of the LOOP around it (an extended LOOP puts its own in, %LOOP-FINISH-IN); here no LOOP
+   is around, or a macro of the clause made it, which the LOOP did not see"
+  (error "LOOP-FINISH outside an extended LOOP"))
 
 (%defun %loop-bind-var (var init bind)
   (cond ((null var))

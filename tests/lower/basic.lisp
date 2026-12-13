@@ -80,6 +80,13 @@
   (say "ffloor " (floor (float (mem-read 8 #x1001) 1d0) 2.5d0))
   (say "ftrunc " (truncate (- (float (mem-read 8 #x1001) 1.0)) 4.0))
   (say "fceil " (ceiling (mem-read 8 #x1001) 2.5d0))
+  ;; LOOP-FINISH: out of the loop at once, the iterations before it counted
+  (say "loop-finish " (let ((n 0))
+                        (declare (type (unsigned-byte 32) n))
+                        (loop for i of-type (unsigned-byte 32) from 0 below 200
+                              do (when (= i (mem-read 8 #x1001)) (loop-finish))
+                                 (setq n (+ n 1)))
+                        n))
   (block out
     (dotimes (i 100) (when (= i 42) (say "found " i) (return-from out)))))
 

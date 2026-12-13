@@ -51,7 +51,7 @@ Use `#+ctil` / `#-ctil` only inside `src/core`.
   `deftype`s of `src/core/types.lisp`.
 * Control: `let`, `let*`, `setq`/`setf`, `if`/`when`/`unless`/`cond`/`case`,
   `block`/`return-from`, `tagbody`/`go`, `dotimes`, `loop` without
-  accumulation, calls to other runtime functions, `defhost` calls.
+  accumulation (`loop-finish` in a clause goes to its epilogue), calls to other runtime functions, `defhost` calls.
 * `defvar`/`defparameter` globals hold static state. Their initial value
   is computed at compile time and emitted as C data; declare their type with
   `(declaim (type ...))`.
