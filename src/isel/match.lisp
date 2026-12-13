@@ -843,9 +843,31 @@
            (list 'if (mask-and-not (second x)) (mask-and-not (third x) w) (mask-and-not (fourth x) w)))
           (t (mapcar #'mask-and-not x))))
 
+  (defvar *mentions-memo* nil
+    "while a search runs (SEARCH-VARIANTS), an EQ table: a form -> ((syms . place) ...), MENTIONS-P's
+     answers for the lists SYMS (EQUAL) it was asked with, the place of the tail it gave (nil: none); at
+     most 4 lists a form; nil: none kept. SIMP asks it of each form it
+     builds, and the cover of each subform, so the same forms are asked again and again")
+
   (defun mentions-p (form syms)
     "does FORM name one of SYMS (outside a quote)? -> its tail of SYMS. A form met again in a DAG is
-     not walked again (a table past a few dozen conses)"
+     not walked again (a table past a few dozen conses); a form asked again while a search runs is not
+     walked again (*MENTIONS-MEMO*)"
+    (if (and *mentions-memo* (consp form) (not (eq (car form) 'quote)))
+        (let* ((kept (gethash form *mentions-memo*))
+               (hit (assoc syms kept :test #'equal)))
+          (if hit
+              ;; the answer is a tail of SYMS: kept as its place, for a list EQUAL to the one asked first
+              (and (cdr hit) (nthcdr (cdr hit) syms))
+              (let ((answer (mentions-p-1 form syms)))
+                (memo-keep *mentions-memo* form
+                           (cons (cons syms (and answer (- (length syms) (length answer))))
+                                 (if (cdr (cdr (cdr kept))) (list (first kept) (second kept) (third kept)) kept)))
+                answer)))
+        (mentions-p-1 form syms)))
+
+  (defun mentions-p-1 (form syms)
+    "MENTIONS-P, without the memo"
     (let ((seen nil) (n 0))
       (labels ((walk (form)
                  (cond ((symbolp form) (member form syms))
