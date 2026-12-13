@@ -709,3 +709,36 @@ bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Mess
 > item Show fewer machines
     about: Only those whose games the library lists.
 said: My XPS removed.
+== home_end
+bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Messages Settings
+  item Alpha = .CUE
+  item Beta = .ISO
+> item Games folders = 1 folder
+    about: Add, remove and order the folders that xspe lists games from.
+== home_rows
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Memory = Its own
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Choose a disk
+  row Save as my own machine
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+> info Build folder = xpsh266.lle
+    about: WORK/tree/build-kit/xpsh266.lle
+== last_cat
+bar: Games Home consoles Handhelds Arcade Computers Other machines [Making] Messages Settings
+> item Nothing is being made
+    about: Open a console in Consoles, then select Make it.

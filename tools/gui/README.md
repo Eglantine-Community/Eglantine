@@ -815,8 +815,10 @@ machine: 1.4 to 1.5 ms at 1280x720, 0.7 to 0.8 ms at 640x480 (0.16 to
 ### The input
 
 - Keys: Left and Right move along the bar, Up and Down along the column,
-  Page Up and Page Down by 8. Enter or Space opens; Escape or Backspace
-  goes back (at the top: the Quit dialog).
+  Page Up and Page Down by 8, Home and End to the first and the last item,
+  row, button or line of Messages. Enter or Space opens; Escape or
+  Backspace goes back (at the top: the Quit dialog). The category of the
+  bar at the end is the first one at the next start (`ui.cat`).
 - A setting with a value (Jobs at once, Graphics limits, an on-off option
   of a console) does not change while you move through the list. Enter
   starts the change: the value shows between `<` and `>`, and Left and

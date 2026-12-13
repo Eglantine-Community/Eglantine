@@ -119,3 +119,8 @@ mine mine_list; run mine_list $D --key esc
 mine mine_open; run mine_open $D --key esc --key down --key enter --key down --key down --key down --key down
 mine mine_run; run mine_run $D --key esc --key down --key enter --key down --key down --key down --key down --key down --key down --key down --key enter --key right --key right --key right --key enter
 mine mine_del; run mine_del $D --key esc --key down --key enter --key down --key down --key down --key down --key down --key down --key down --key down --key down --key enter
+
+# Home and End: the first and the last item, row or button; the category of the last time (ui.cat)
+printf 'games.0=%s\n' "$work/g1" > "$work/home_end.cfg"; run home_end --key end --key up --key home --key down --key end
+printf 'games.0=%s\n' "$work/g1" > "$work/home_rows.cfg"; run home_rows $D --key end
+printf 'games.0=%s\nui.cat=making\n' "$work/g1" > "$work/last_cat.cfg"; run last_cat

@@ -3038,12 +3038,14 @@ static void row_step(App *a, int d)
 	}
 }
 
-enum { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_OK, K_BACK, K_PGUP, K_PGDN };
+enum { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_OK, K_BACK, K_PGUP, K_PGDN, K_HOME, K_END };
 
 static void nav(App *a, int k)
 {
 	if (a->dlg) {
-		if (k == K_LEFT || k == K_UP)
+		if (k == K_HOME || k == K_END)
+			a->dsel = k == K_HOME ? 0 : a->ndbtn - 1;
+		else if (k == K_LEFT || k == K_UP)
 			a->dsel = a->dsel > 0 ? a->dsel - 1 : 0;
 		else if (k == K_RIGHT || k == K_DOWN)
 			a->dsel = a->dsel + 1 < a->ndbtn ? a->dsel + 1 : a->dsel;
@@ -3072,6 +3074,8 @@ static void nav(App *a, int k)
 			a->logback += k == K_UP ? 1 : 20;
 		else if (k == K_DOWN || k == K_PGDN)
 			a->logback -= k == K_DOWN ? 1 : 20;
+		else if (k == K_HOME || k == K_END)
+			a->logback = k == K_HOME ? a->f.nlog : 0; /* the first line, or the last one (and it follows) */
 		else if (k == K_BACK || k == K_LEFT || k == K_OK)
 			close_panel(a);
 		return;
@@ -3082,6 +3086,9 @@ static void nav(App *a, int k)
 		else if (k == K_PGUP || k == K_PGDN)
 			for (int i = 0; i < 6; i++)
 				row_step(a, k == K_PGUP ? -1 : 1);
+		else if (k == K_HOME || k == K_END)
+			for (int i = 0; i < a->nrows; i++)
+				row_step(a, k == K_HOME ? -1 : 1);
 		else if (k == K_OK && a->psel >= 0) {
 			make_rows(a);
 			if (a->psel >= 0 && a->psel < a->nrows)
@@ -3102,6 +3109,12 @@ static void nav(App *a, int k)
 	case K_PGUP:
 	case K_PGDN:
 		*s += (k == K_UP ? -1 : k == K_DOWN ? 1 : k == K_PGUP ? -8 : 8);
+		clamp_sel(a);
+		a->focus_t = a->t;
+		break;
+	case K_HOME:
+	case K_END:
+		*s = k == K_HOME ? 0 : a->nitems - 1;
 		clamp_sel(a);
 		a->focus_t = a->t;
 		break;
@@ -3210,6 +3223,8 @@ static void on_event(App *a, const SDL_Event *e)
 		case SDLK_DOWN: nav(a, K_DOWN); break;
 		case SDLK_PAGEUP: nav(a, K_PGUP); break;
 		case SDLK_PAGEDOWN: nav(a, K_PGDN); break;
+		case SDLK_HOME: nav(a, K_HOME); break;
+		case SDLK_END: nav(a, K_END); break;
 		case SDLK_RETURN:
 		case SDLK_KP_ENTER:
 		case SDLK_SPACE: nav(a, K_OK); break;
@@ -3327,7 +3342,7 @@ static void say(void *ui, const char *s, int kind)
 /* --key NAME: the key that nav takes, or -1 */
 static int key_named(const char *s)
 {
-	static const char *const names[] = {"left", "right", "up", "down", "enter", "esc", "pgup", "pgdn"};
+	static const char *const names[] = {"left", "right", "up", "down", "enter", "esc", "pgup", "pgdn", "home", "end"};
 	for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
 		if (!strcmp(s, names[i]))
 			return i;
@@ -3447,6 +3462,9 @@ static int run(App *a, const char *shot, int wait_ms)
 		if (SDL_WaitEventTimeout(&e, busy ? 16 : 33))
 			on_event(a, &e);
 	}
+	/* the category of the bar, for the next start (ui.cat) */
+	if (a->cat >= 0 && a->cat < a->ncat)
+		fe_conf_put(&a->f, "ui.cat", a->cats[a->cat].kind == C_GAMES ? NULL : a->cats[a->cat].id);
 	fe_quit(&a->f);
 	return 0;
 }
@@ -3489,6 +3507,11 @@ int main(int argc, char **argv)
 	a->all = o.more;
 	make_cats(a);
 	a->cat = cat_of(a, C_GAMES, -1);
+	/* the category of the last time (ui.cat), when it is still on the bar */
+	const char *last = fe_conf_get(&a->f, "ui.cat");
+	for (int i = 0; last && i < a->ncat; i++)
+		if (!strcmp(a->cats[i].id, last))
+			a->cat = i, a->catpos = i;
 	if (o.screen) {
 		static const char *const names[] = {"games", "consoles", "console", "build", "log", "settings"};
 		static const int cats[] = {C_GAMES, C_CONSOLES, C_CONSOLES, C_MAKE, C_MESSAGES, C_SETTINGS};
