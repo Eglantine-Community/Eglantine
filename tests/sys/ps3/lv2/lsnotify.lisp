@@ -30,3 +30,29 @@
   (format t "slice ran ~D, r3 ~D, status ~X~%" (spu-exec-slice a (spu-cpu a) 100) (spu-reg-word a 3)
           (isa.spu:spu-status (spu-cpu a)))
   (show-changed "the slice"))
+
+;; A reservation store is observable even when it writes back the
+;; value already there. Only the line containing the store loses its
+;; reservation [CBEPH].
+(spu-reset)
+(let* ((slot (spu-alloc spu-owner-thread 0)) (cpu (spu-cpu slot)) (line #x400000))
+  (setf (aref *spu-state* slot) spu-running
+        (isa.spu:spu-status cpu) isa.spu:+spu-waiting+
+        (isa.spu:spu-wait-ch cpu) 0
+        (isa.spu:spu-event-mask cpu) isa.spu:+spu-event-lr+
+        (isa.spu:spu-llr-ea cpu) line
+        (isa.spu:spu-llr-valid cpu) 1)
+  (dotimes (i 128)
+    (setf (aref (isa.spu:spu-llr-data cpu) i) (mem-read 8 (+ line i))))
+  (spu-line-watch slot)
+  (line-stored (+ line 128))
+  (when (spu-runnable-p slot) (error "store in a different line woke the SPU"))
+  (spu-line-notify line 0)
+  (spu-line-woken slot (+ line 128) 1)
+  (unless (and (= *spu-line-watching* 1) (not (spu-runnable-p slot)))
+    (error "an unchanged HLE read or a stale wake removed the watch"))
+  (line-stored (+ line 124))
+  (unless (and (spu-runnable-p slot) (= (isa.spu:spu-llr-valid cpu) 0)
+               (logtest (isa.spu:spu-event-stat cpu) isa.spu:+spu-event-lr+)
+               (= *spu-line-watching* 0))
+    (error "same-value store did not raise SPU_EVENT_LR")))
