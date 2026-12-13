@@ -1,0 +1,7 @@
+A's parts (REGS-SLOTS): ((isa.u1219::al 0 18) (isa.u1219::au 18 18))
+view tiles: (((:join isa.u1219::a) (logior (ash p1 18) p0)))
+(:reg r) as A, without the view: no cover
+(:reg r) as A, with the view: cost 2 (:op (:join isa.u1219::a) (:rf isa.u1219::a 36) ((:rf isa.u1219::al 18) (:rf isa.u1219::au 18)) (:op ldal (:rf isa.u1219::al 18) (:i64) (:leaf (:reg r))) (:op ldau (:rf isa.u1219::au 18) (:i64) (:leaf (:reg r)))), proved
+(wrap 36 (+ (:reg r) (:reg s))) as A, without the view: no cover
+(wrap 36 (+ (:reg r) (:reg s))) as A, with the view: cost 3 (:op adda (:rf isa.u1219::a 36) ((:rf isa.u1219::a 36) :i64) (:op (:join isa.u1219::a) (:rf isa.u1219::a 36) ((:rf isa.u1219::al 18) (:rf isa.u1219::au 18)) (:op ldal (:rf isa.u1219::al 18) (:i64) (:leaf (:reg r))) (:op ldau (:rf isa.u1219::au 18) (:i64) (:leaf (:reg r)))) (:leaf (:reg s))), proved
+[exit 0]
