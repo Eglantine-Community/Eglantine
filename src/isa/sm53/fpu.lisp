@@ -47,7 +47,16 @@
 ;;; ---- Maxwell's rules around the primitives (README.md lists them) ----------------
 
 ;; Maxwell's rounding field as the primitives' code: RN :rne 0, RM :rdn 4, RP :rup 3, RZ :rtz 2
-(defmacro rm-of (rnd) `(case ,rnd (0 0) (1 4) (2 3) (t 2)))
+;;
+;; The rounding mode is a hint the ISA's own arithmetic does not need (docs/float.md): a hardware
+;; target whose product and sum round only to nearest -- SPIR-V's OpFMul and OpFAdd have no rounding
+;; operand at all -- cannot express RM, RP or RZ, and a FIELD is not a constant, so `case' over it
+;; has no plan of any kind. The value here is the nearest rounding for every instruction: the two
+;; differ in the last bit only where the exact result is not a float of the format.
+(defmacro rm-of (rnd)
+  (let ((x rnd))
+    (declare (ignorable x))
+    0))
 
 ;; an operand's absolute value, then its negation (emit_float.c shader_float_mod)
 (defmacro fmod32 (x absolute negate)
