@@ -59,6 +59,7 @@
   (control 0 :type u32)
   (label-base 0 :type u32)
   (driver-info 0 :type u32)             ; the driver's info area (per-head flip flags), 0 none
+  (device-base 0 :type u32)             ; LV2 device area (sys_rsx_device_map), 0 none
   ;; the command processor
   (status 0 :type u8)
   (call-return 3 :type u32)             ; 3: no call in progress
@@ -172,7 +173,7 @@
      (rsx-fill (rsx-immediate rsx) 65536 0)
      (rsx-fill (rsx-inline-bytes rsx) 260 0)
      (setf (rsx-io-base rsx) 0 (rsx-io-size rsx) 0 (rsx-local-base rsx) #xC0000000
-           (rsx-control rsx) 0 (rsx-label-base rsx) 0 (rsx-driver-info rsx) 0 (rsx-status rsx) 0 (rsx-call-return rsx) 3
+           (rsx-control rsx) 0 (rsx-label-base rsx) 0 (rsx-driver-info rsx) 0 (rsx-device-base rsx) 0 (rsx-status rsx) 0 (rsx-call-return rsx) 3
            (rsx-commands rsx) 0 (rsx-runs rsx) 0 (rsx-draw-open rsx) 0 (rsx-draw-kind rsx) 0 (rsx-draw-first rsx) 0
            (rsx-draw-count rsx) 0 (rsx-immediate-count rsx) 0 (rsx-immediate-lost rsx) 0
            (rsx-immediate-gaps rsx) 0 (rsx-inline-fill rsx) 0 (rsx-program-uploads rsx) 0 (rsx-io-mapped rsx) 0
@@ -245,6 +246,7 @@
     ((0 #xFEED0000) (wrap 32 (+ (rsx-local-base rsx) offset)))
     ((1 #xFEED0001) (rsx-io rsx offset))
     ((#x66606660 #x66616661) (wrap 32 (+ (rsx-label-base rsx) offset)))
+    ((#x56616660 #x56616661) (if (= (rsx-device-base rsx) 0) 0 (wrap 32 (+ (rsx-device-base rsx) offset))))
     (#x66626660 (wrap 32 (+ (rsx-label-base rsx) #x1400 offset)))
     ;; the reports in main memory: IO offset 0x0E000000 (RPCS3's CELL_GCM_CONTEXT_DMA_REPORT_LOCATION_MAIN, facts only)
     (#xBAD68000 (rsx-io rsx (wrap 32 (+ #x0E000000 offset))))

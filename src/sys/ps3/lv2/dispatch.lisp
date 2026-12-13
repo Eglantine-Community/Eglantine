@@ -22,13 +22,13 @@
   (setf (aref (ppu-gpr cpu) 3) (wrap 64 (sext 32 *hle-unimplemented-result*)))
   (hle-return cpu))
 
-(defconstant hle-unbound-max 1024)
+(defconstant hle-unbound-max 16384)
 
-(declaim (type (simple-array (unsigned-byte 16) (1024)) *hle-unbound-module*)
-         (type (simple-array (unsigned-byte 32) (1024)) *hle-unbound-nid*)
+(declaim (type (simple-array (unsigned-byte 16) (16384)) *hle-unbound-module*)
+         (type (simple-array (unsigned-byte 32) (16384)) *hle-unbound-nid*)
          (type (unsigned-byte 32) *hle-unbound-count*))
-(defparameter *hle-unbound-module* (make-array 1024 :element-type '(unsigned-byte 16) :initial-element 0))
-(defparameter *hle-unbound-nid* (make-array 1024 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *hle-unbound-module* (make-array 16384 :element-type '(unsigned-byte 16) :initial-element 0))
+(defparameter *hle-unbound-nid* (make-array 16384 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *hle-unbound-count* 0)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -301,7 +301,9 @@
         *pad-max-connect* 0
         *process-sdk-version* #xFFFFFFFF
         *process-authid* 0
+        *process-ctrl-flags* 0
         *gcm-system-mode* 0)
+  (setf (arena-count *user-arena*) (ash #x0D500000 -16))
   (arena-reset *user-arena*)
   (dotimes (i 4096) (setf (aref *user-page-1m* i) 0))
   (arena-reset *sys-arena*)
@@ -338,7 +340,8 @@
   (fsdir-reset) (game-reset) (audio-reset) (avconf-reset) (savedata-reset) (trophy-reset)
   (temperature-reset)
   (pngdec-reset)
-  (jpgdec-reset))
+  (jpgdec-reset)
+  (vsh-reset))
 
 ;; the PPU's opcode-1 trap (isa.ppc:hle-trap) lands here
 (defun hle-trap (cpu index)

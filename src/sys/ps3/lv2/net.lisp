@@ -90,7 +90,8 @@
          (type (simple-array (unsigned-byte 64) (64)) *net-rcvtimeo* *net-sndtimeo*)
          (type (simple-array (unsigned-byte 32) (64)) *net-wait-pc*)
          (type (simple-array (unsigned-byte 64) (64)) *net-until*)
-         (type (unsigned-byte 32) *net-changes*))
+         (type (unsigned-byte 32) *net-changes* *net-last-err*))
+(defparameter *net-last-err* 0)
 (defparameter *net-nbio* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *net-sock-type* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *net-rcvtimeo* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))   ; us, 0 none
@@ -143,8 +144,16 @@
 (defun net-fail-with (cpu e)
   "-1, with sys_net's error E in libnet's errno"
   (declare (type ppu cpu) (type (unsigned-byte 32) e))
-  (mem-write 32 (wrap 32 (+ (- (hle-gpr cpu 13) tls-system-area tls-r13-bias) #x2C)) e)
+  (setq *net-last-err* e)
+  (let ((tls (hle-gpr cpu 13)))
+    (when (/= tls 0)
+      (mem-write 32 (wrap 32 (+ (- tls tls-system-area tls-r13-bias) #x2C)) e)))
   net-fail)
+
+(defun net-lv2-answer (r)
+  "convert an HLE sys_net return value (-1 on error) into an LV2 sys_net_bnet_* return (-errno)"
+  (declare (type (unsigned-byte 32) r))
+  (if (= r net-fail) (wrap 32 (- 0 *net-last-err*)) r))
 
 (defun net-tick-woken ()
   "the host's sockets polled (NET-TICK, on --net lan and host): when one's events changed, the waiting calls
@@ -683,3 +692,74 @@
          (mem-write 8 (+ info 5) 1)
          cell_ok)
         (t cell_net_ctl_error_not_connected)))
+
+;;; ---- LV2 sys_net_bnet_* & control syscalls (700..726) ----------------------------
+
+(deflv2 700 "sys_net_bnet_accept" ((fd s32) (addr u32) (plen u32))
+  (net-lv2-answer (call-hle "sys_net" "accept" cpu fd addr plen)))
+
+(deflv2 701 "sys_net_bnet_bind" ((fd s32) (addr u32) (len u32))
+  (net-lv2-answer (call-hle "sys_net" "bind" cpu fd addr len)))
+
+(deflv2 702 "sys_net_bnet_connect" ((fd s32) (addr u32) (len u32))
+  (net-lv2-answer (call-hle "sys_net" "connect" cpu fd addr len)))
+
+(deflv2 703 "sys_net_bnet_getpeername" ((fd s32) (addr u32) (plen u32))
+  (net-lv2-answer (call-hle "sys_net" "getpeername" cpu fd addr plen)))
+
+(deflv2 704 "sys_net_bnet_getsockname" ((fd s32) (addr u32) (plen u32))
+  (net-lv2-answer (call-hle "sys_net" "getsockname" cpu fd addr plen)))
+
+(deflv2 705 "sys_net_bnet_getsockopt" ((fd s32) (level s32) (name s32) (val u32) (plen u32))
+  (net-lv2-answer (call-hle "sys_net" "getsockopt" cpu fd level name val plen)))
+
+(deflv2 706 "sys_net_bnet_listen" ((fd s32) (backlog s32))
+  (net-lv2-answer (call-hle "sys_net" "listen" cpu fd backlog)))
+
+(deflv2 707 "sys_net_bnet_recvfrom" ((fd s32) (buf u32) (len u32) (flags s32) (addr u32) (plen u32))
+  (net-lv2-answer (call-hle "sys_net" "recvfrom" cpu fd buf len flags addr plen)))
+
+(deflv2 708 "sys_net_bnet_recvmsg" ((fd s32) (msg u32) (flags s32))
+  (wrap 32 (- 0 net-ewouldblock)))
+
+(deflv2 709 "sys_net_bnet_sendmsg" ((fd s32) (msg u32) (flags s32))
+  (wrap 32 (- 0 net-einval)))
+
+(deflv2 710 "sys_net_bnet_sendto" ((fd s32) (buf u32) (len u32) (flags s32) (addr u32) (alen u32))
+  (net-lv2-answer (call-hle "sys_net" "sendto" cpu fd buf len flags addr alen)))
+
+(deflv2 711 "sys_net_bnet_setsockopt" ((fd s32) (level s32) (name s32) (val u32) (len u32))
+  (net-lv2-answer (call-hle "sys_net" "setsockopt" cpu fd level name val len)))
+
+(deflv2 712 "sys_net_bnet_shutdown" ((fd s32) (how s32))
+  (net-lv2-answer (call-hle "sys_net" "shutdown" cpu fd how)))
+
+(deflv2 713 "sys_net_bnet_socket" ((family s32) (type s32) (protocol s32))
+  (net-lv2-answer (call-hle "sys_net" "socket" cpu family type protocol)))
+
+(deflv2 714 "sys_net_bnet_close" ((fd s32))
+  (net-lv2-answer (call-hle "sys_net" "socketclose" cpu fd)))
+
+(deflv2 715 "sys_net_bnet_poll" ((fds u32) (n s32) (ms s32))
+  (net-lv2-answer (call-hle "sys_net" "socketpoll" cpu fds n ms)))
+
+(deflv2 716 "sys_net_bnet_select" ((nfds s32) (rd u32) (wr u32) (ex u32) (timeout u32))
+  (net-lv2-answer (call-hle "sys_net" "socketselect" cpu nfds rd wr ex timeout)))
+
+(deflv2 721 "sys_net_abort" ((type s32) (arg u64) (flags s32))
+  (if (or (< type 0) (> type 4)) (wrap 32 (- 0 net-einval)) cell_ok))
+
+(deflv2 722 "sys_net_infoctl" ((cmd s32) (arg u32))
+  (if (and (= cmd 6) (= arg 0)) (wrap 32 (- 0 net-einval)) cell_ok))
+
+(deflv2 723 "sys_net_control" ((a1 u32) (a2 s32) (a3 u32) (a4 s32))
+  cell_ok)
+
+(deflv2 724 "sys_net_bnet_ioctl" ((a1 s32) (a2 u32) (a3 u32))
+  cell_ok)
+
+(deflv2 725 "sys_net_bnet_sysctl" ((a1 u32) (a2 u32) (a3 u32) (a4 u32) (a5 u32) (a6 u32))
+  cell_ok)
+
+(deflv2 726 "sys_net_eurus_post_command" ((a1 s32) (a2 u32) (a3 u32))
+  cell_ok)

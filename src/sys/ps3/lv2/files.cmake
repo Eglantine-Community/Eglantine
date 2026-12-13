@@ -54,4 +54,5 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/font.lisp
     ${CMAKE_CURRENT_LIST_DIR}/resc.lisp
     ${CMAKE_CURRENT_LIST_DIR}/rec.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/vsh.lisp
     ${CMAKE_CURRENT_LIST_DIR}/dispatch.lisp)

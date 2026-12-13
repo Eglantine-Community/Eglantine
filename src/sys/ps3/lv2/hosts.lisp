@@ -72,7 +72,7 @@
 (defun ref-fs-reset ()
   (clrhash *ref-fs-files*)
   (clrhash *ref-fs-dirs*)
-  (dolist (d '("/dev_hdd0" "/dev_hdd1" "/dev_bdvd" "/app_home" "/dev_usb000"))
+  (dolist (d '("/dev_hdd0" "/dev_hdd1" "/dev_bdvd" "/app_home" "/dev_usb000" "/dev_flash2" "/dev_flash3"))
     (setf (gethash d *ref-fs-dirs*) t))
   (dotimes (i 32) (setf (aref *ref-fs-handles* i) nil)))
 (ref-fs-reset)

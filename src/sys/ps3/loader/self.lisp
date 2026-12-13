@@ -122,6 +122,20 @@
         (if (= size 0) (setq p end) (setq p (+ p size)))))
     found))
 
+;; the first word of the SELF's supplemental control flags (type 1), or 0
+(defun self-ctrl-flags ()
+  (let* ((ext (+ *self-src* #x20))
+         (p (+ *self-src* (guest-ref self-ext-header supplemental ext)))
+         (end (+ p (guest-ref self-ext-header supplemental-size ext)))
+         (flags 0))
+    (declare (type u64 p end) (type u32 flags))
+    (loop while (and (= flags 0) (< p end) (self-in-image (- p *self-src*) 20)) do
+      (let ((size (guest-ref self-supplemental size p)))
+        (when (and (= (guest-ref self-supplemental type p) 1) (>= size 20))
+          (setq flags (mem-read 32 (+ p 16))))
+        (if (= size 0) (setq p end) (setq p (+ p size)))))
+    flags))
+
 (defun rap-to-klicensee (ea)
   "turn the 16 bytes of a .rap license at EA into the klicensee, in place:
    AES-128 with the RAP key, then five rounds of the RAP mixing (a mask,

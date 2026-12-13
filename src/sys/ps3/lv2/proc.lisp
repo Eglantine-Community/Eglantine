@@ -114,11 +114,17 @@
 (defconstant ss-error-package #x8001051D)
 
 (deflv2 871 "sys_ss_access_control_engine" ((pkg u64) (a2 u64) (a3 u64))
-  (cond ((= pkg 2)
+  (cond ((= pkg 1)
+         (cond ((not (process-debug-or-root-p)) cell_enosys)
+               ((/= a2 process-pid) cell_esrch)
+               ((= a3 0) cell_efault)
+               (t (mem-write 64 (wrap 32 a3) *process-authid*) cell_ok)))
+        ((= pkg 2)
          (if (= a2 0)
              cell_efault
              (progn (mem-write 64 (wrap 32 a2) *process-authid*) cell_ok)))
-        ((or (= pkg 1) (= pkg 3)) cell_enosys)
+        ((= pkg 3)
+         (if (process-debug-or-root-p) cell_ok cell_enosys))
         (t (lib:say 1 "lv2: sys_ss_access_control_engine of package " (hex pkg 16)
                     ", none of 1, 2 and 3: 8001051D")
            ss-error-package)))
@@ -140,9 +146,82 @@
                 ss-rng-error-enomem)
                ((and (= buf 0) (> size 0)) ss-rng-error-efault)
                (t (random-fill buf size 1) cell_ok)))
-        ((= pkg 1) cell_enosys)
+        ((= pkg 1)
+         (cond ((not (process-root-p)) cell_enosys)
+               ((= buf 0) ss-rng-error-efault)
+               (t (guest-fill buf #x18 0) cell_ok)))
         (t (lib:say 1 "lv2: sys_ss_random_number_generator of package " (hex pkg 16) ", none of 1 and 2: 80010500")
            ss-rng-error-invalid-pkg)))
+
+;; sys_ss_secure_rtc (866): secure RTC command dispatch ([RPCS3] lv2/sys_ss.cpp, facts only).
+(deflv2 866 "sys_ss_secure_rtc" ((cmd u64) (a2 u64) (a3 u64) (a4 u64))
+  (cond ((= cmd #x3001)
+         (if (/= a3 #x20) ss-rng-error-invalid-pkg cell_ok))
+        ((= cmd #x3002)
+         (if (> a2 1)
+             ss-rng-error-invalid-pkg
+             (progn
+               (when (/= a3 0)
+                 (mem-write 64 (wrap 32 a3) (floor (* (clock-now) 798) 10)))
+               (when (/= a4 0)
+                 (mem-write 64 (wrap 32 a4) 0))
+               cell_ok)))
+        ((= cmd #x3003) cell_ok)
+        (t ss-rng-error-invalid-pkg)))
+
+;; Synthetic placeholder IDs for sys_ss_appliance_info_manager / sys_ss_get_open_psid (no real hardware keys).
+(defun ss-write-open-psid (buf)
+  (declare (type (unsigned-byte 32) buf))
+  (mem-write 64 buf #x0000000000000001)
+  (mem-write 64 (+ buf 8) #x0000000000000001)
+  nil)
+
+(defun ss-appliance-info (code buf)
+  "sys_ss_appliance_info_manager (867) and sys_ss_get_console_id (870) ([RPCS3] lv2/sys_ss.cpp, facts only)"
+  (declare (type (unsigned-byte 32) code buf))
+  (cond ((not (process-root-p)) cell_enosys)
+        ((= buf 0) cell_efault)
+        ((= code #x19002)
+         (guest-fill buf 16 0)
+         (mem-write 8 (+ buf 15) #x89)
+         cell_ok)
+        ((= code #x19003)
+         (mem-write 64 buf #x000000010089000B)
+         (mem-write 64 (+ buf 8) #x1400000000000001)
+         cell_ok)
+        ((= code #x19004)
+         (mem-write 64 buf #x0001008500070004)
+         cell_ok)
+        ((= code #x19005)
+         (ss-write-open-psid buf)
+         cell_ok)
+        (t cell_ok)))
+
+(deflv2 867 "sys_ss_appliance_info_manager" ((code u32) (buf u32))
+  (ss-appliance-info code buf))
+
+(deflv2 870 "sys_ss_get_console_id" ((buf u32))
+  (ss-appliance-info #x19003 buf))
+
+(deflv2 872 "sys_ss_get_open_psid" ((psid u32))
+  (if (= psid 0)
+      cell_efault
+      (progn (ss-write-open-psid psid) cell_ok)))
+
+(deflv2 873 "sys_ss_get_cache_of_product_mode" ((ptr u32))
+  (if (= ptr 0)
+      cell_einval
+      (progn (mem-write 8 ptr #xFF) cell_ok)))
+
+(deflv2 874 "sys_ss_get_cache_of_flash_ext_flag" ((flag u32))
+  (if (= flag 0)
+      cell_efault
+      (progn (mem-write 64 flag #xFE) cell_ok)))
+
+(deflv2 875 "sys_ss_get_boot_device" ((dev u32))
+  (if (= dev 0)
+      cell_einval
+      (progn (mem-write 64 dev #x190) cell_ok)))
 
 ;; 64 bytes: 0, then the TITLE_ID of the game's PARAM.SFO; a process
 ;; started without one (from /app_home) has none to give

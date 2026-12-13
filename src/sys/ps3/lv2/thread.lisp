@@ -41,7 +41,11 @@
 (defconstant ppu-thread-max 64)           ; lv2's threads: the first slots of the machinery's THREAD-MAX
 (defconstant ppu-thread-id-base #x01000000)
 (defconstant ppu-prio-min 0)              ; highest priority a user thread may have
+(defconstant ppu-prio-root-min -512)      ; highest priority a root process thread may have
 (defconstant ppu-prio-max 3071)           ; lowest
+
+(defun ppu-prio-min-for-process ()
+  (if (process-root-p) ppu-prio-root-min ppu-prio-min))
 
 ;; the states (src/sched/table.lisp): THREAD-ZOMBIE is a joinable thread
 ;; that exited and was not joined yet
@@ -297,7 +301,7 @@
   (let ((slot (ppu-thread-free-slot))
         (size (max #x4000 (logand (+ (min stacksize #x10000000) #xFFF) (lognot #xFFF)))))
     (cond ((or (= param 0) (= thread-id 0) (= (guest-ref ppu-thread-param entry param) 0)) cell_efault)
-          ((or (< prio ppu-prio-min) (> prio ppu-prio-max)) cell_einval)
+          ((or (< prio (ppu-prio-min-for-process)) (> prio ppu-prio-max)) cell_einval)
           ((= (logand flags 3) 3) cell_eperm)
           ((= slot ppu-thread-max) cell_eagain)
           (t
@@ -377,7 +381,7 @@
 
 (deflv2 47 "sys_ppu_thread_set_priority" ((thread-id u32) (prio s32))
   (let ((slot (ppu-thread-slot thread-id)))
-    (cond ((or (< prio ppu-prio-min) (> prio ppu-prio-max)) cell_einval)
+    (cond ((or (< prio (ppu-prio-min-for-process)) (> prio ppu-prio-max)) cell_einval)
           ((= slot ppu-thread-max) cell_esrch)
           (t (setf (aref *thr-prio* slot) prio)
              (setq *sched-switch* 1)       ; the order of the ready threads may change

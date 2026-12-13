@@ -140,6 +140,11 @@
 (declaim (type u32 *ldr-lv2-start*))
 (defparameter *ldr-lv2-start* 0)     ; mle: liblv2.sprx's start OPD, where the process enters; 0 in hle
 
+(defun ldr-self-managed-p ()
+  "T when the executable is a root system process with no PT_PRX_PARAM imports (e.g. VSH), which
+   statically links liblv2/sysPrxForUser and initializes its own TLS and module tables"
+  (and (logtest *process-ctrl-flags* #xC0000000) (= *prx-main-imports* *prx-main-imports-end*)))
+
 (defun ldr-setup-main-thread (cpu)
   "the main thread's stack, TLS and registers -> 0 or an error"
   (declare (type ppu cpu))
@@ -164,8 +169,8 @@
       (setf (aref (ppu-gpr cpu) 1) (- args #x70))
       ;; sys_initialize_tls through its thunk's dispatch (CALL-HLE interns the
       ;; body's name in the caller's package, so it only works inside SYS.PS3.LV2);
-      ;; liblv2 sets the TLS up itself
-      (when (= *ldr-lv2-start* 0)
+      ;; liblv2 and self-managed root executables (VSH) set TLS up themselves
+      (when (and (= *ldr-lv2-start* 0) (not (ldr-self-managed-p)))
         (setf (aref (ppu-gpr cpu) 3) tid
               (aref (ppu-gpr cpu) 4) *elf-tls-addr*
               (aref (ppu-gpr cpu) 5) *elf-tls-filesz*
@@ -209,14 +214,18 @@
           (say 1 "boot: the SELF did not decrypt (" (dec n) ")")
           (return-from ldr-boot n))
         (say 1 "self: plain ELF of " (udec n) " bytes")
-        ;; the process's program authority ID (sys_ss_access_control_engine)
+        ;; the process's program authority ID (sys_ss_access_control_engine) and control flags;
+        ;; root system processes (VSH) receive 240 MiB of user memory so they can partition containers
         (setq *process-authid*
-              (guest-ref self-prog-id auth-id (+ elf (wrap 32 (guest-ref self-ext-header prog-id (+ elf #x20))))))
+              (guest-ref self-prog-id auth-id (+ elf (wrap 32 (guest-ref self-ext-header prog-id (+ elf #x20)))))
+              *process-ctrl-flags* (self-ctrl-flags))
+        (when (logtest *process-ctrl-flags* #xC0000000)
+          (user-arena-set-size #x0F000000))
         (setq elf *self-elf* size n)))
     (let ((r (ldr-load-elf elf size)))
       (when (< r 0) (return-from ldr-boot r))))
   (setq *ldr-lv2-start* 0)
-  (when (prx-mle-p)
+  (when (and (prx-mle-p) (not (ldr-self-managed-p)))
     (setq *ldr-lv2-start* (prx-boot-liblv2 cpu))
     (when (= *ldr-lv2-start* 0) (return-from ldr-boot ldr-e-notfound)))
   (ldr-setup-main-thread cpu))

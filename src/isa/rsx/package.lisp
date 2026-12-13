@@ -15,7 +15,7 @@
     #:rsx-space-of-location
     ;; the machine (state.lisp)
     #:rsx #:make-rsx #:rsx-gfx #:rsx-program #:rsx-program-uploads #:rsx-regs #:rsx-io-base #:rsx-io-size #:rsx-local-base #:rsx-control
-    #:rsx-label-base #:rsx-driver-info #:rsx-status #:rsx-commands #:rsx-runs #:rsx-flips #:rsx-flip-buffer
+    #:rsx-label-base #:rsx-driver-info #:rsx-device-base #:rsx-status #:rsx-commands #:rsx-runs #:rsx-flips #:rsx-flip-buffer
     #:rsx-immediate #:rsx-immediate-count
     #:rsx-transfers #:rsx-blits #:rsx-draws #:rsx-clears #:rsx-first-draw #:rsx-first-content #:rsx-cpu-frames #:rsx-display-wrote #:rsx-call-return #:rsx-address #:rsx-io #:rsx-ea-to-io #:rsx-address-space
     #:rsx-program #:rsx-constants #:rsx-program-words #:rsx-constant-words #:rsx-program-uploads

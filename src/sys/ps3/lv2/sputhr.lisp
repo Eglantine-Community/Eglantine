@@ -66,6 +66,7 @@
 (defconstant spt-max 96)                   ; SPUG-MAX * SPUG-THR-MAX
 (defconstant spug-id-base #x04000100)      ; LV2's: base + 0x100 per group
 (defconstant spu-port-max 64)
+(defconstant spu-bind-max 8)               ; bound SPU event queues (spuq) per thread
 
 ;; a group's state
 (defconstant spug-cooperate #x20)         ; SYS_SPU_THREAD_GROUP_TYPE_COOPERATE_WITH_SYSTEM [RPCS3]
@@ -125,7 +126,9 @@
          (type (simple-array (unsigned-byte 8) (96)) *spt-state* *spt-slot* *spt-spunum* *spt-exited*)
          (type (simple-array (unsigned-byte 32) (96)) *spt-entry* *spt-segs* *spt-nsegs* *spt-exit*)
          (type (simple-array (unsigned-byte 64) (384)) *spt-args*)
-         (type (simple-array (unsigned-byte 32) (6144)) *spt-port*))
+         (type (simple-array (unsigned-byte 32) (6144)) *spt-port*)
+         (type (simple-array (unsigned-byte 32) (768)) *spt-spuq-num* *spt-spuq-eq*)
+         (type (simple-array (unsigned-byte 32) (96)) *spt-wait-eq*))
 (defparameter *spug-state* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *spug-num* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *spug-init* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
@@ -151,6 +154,11 @@
 (defparameter *spt-args* (make-array 384 :element-type '(unsigned-byte 64) :initial-element 0))
 ;; the event queue of SPU port P of thread T at (+ (* T SPU-PORT-MAX) P), 0 for none
 (defparameter *spt-port* (make-array 6144 :element-type '(unsigned-byte 32) :initial-element 0))
+;; bound SPU queues (sys_spu_thread_bind_queue): 8 per thread; *spt-spuq-eq* 0 = unbound
+(defparameter *spt-spuq-num* (make-array 768 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *spt-spuq-eq* (make-array 768 :element-type '(unsigned-byte 32) :initial-element 0))
+;; queue slot + 1 an SPU thread waits on in stop 0x110 (receive_event), 0 when not waiting
+(defparameter *spt-wait-eq* (make-array 96 :element-type '(unsigned-byte 32) :initial-element 0))
 
 (defun sputhr-reset ()
   (dotimes (g spug-max)
@@ -161,10 +169,11 @@
   (dotimes (t1 spt-max)
     (setf (aref *spt-state* t1) spt-none (aref *spt-slot* t1) spu-max (aref *spt-spunum* t1) 0
           (aref *spt-entry* t1) 0 (aref *spt-segs* t1) 0 (aref *spt-nsegs* t1) 0 (aref *spt-exit* t1) 0
-          (aref *spt-exited* t1) 0)
+          (aref *spt-exited* t1) 0 (aref *spt-wait-eq* t1) 0)
     (spt-sent-clear t1))
   (dotimes (i 384) (setf (aref *spt-args* i) 0))
-  (dotimes (i 6144) (setf (aref *spt-port* i) 0)))
+  (dotimes (i 6144) (setf (aref *spt-port* i) 0))
+  (dotimes (i 768) (setf (aref *spt-spuq-num* i) 0 (aref *spt-spuq-eq* i) 0)))
 
 (defun spug-id (g)
   (declare (type (unsigned-byte 32) g))
@@ -442,12 +451,46 @@
             (spu-go slot (aref *spt-entry* t1))))))
     t))
 
+(defun spt-spuq-find (t1 spuq-num)
+  "the event queue id bound to SPUQ-NUM on thread T1, or 0"
+  (declare (type (unsigned-byte 32) t1 spuq-num))
+  (dotimes (k spu-bind-max 0)
+    (let ((idx (+ (* t1 spu-bind-max) k)))
+      (when (and (/= (aref *spt-spuq-eq* idx) 0) (= (aref *spt-spuq-num* idx) spuq-num))
+        (return (aref *spt-spuq-eq* idx))))))
+
+(defun spt-spuq-deliver (t1 slot q)
+  "pop one event from queue slot Q into SPU thread T1's In_Mbox and resume SLOT"
+  (declare (type (unsigned-byte 32) t1 slot q))
+  (let* ((cpu (spu-cpu slot))
+         (e (eq-entry q 0))
+         (d1 (ldb (byte 32 0) (guest-ref sys-event data1 e)))
+         (d2 (ldb (byte 32 0) (guest-ref sys-event data2 e)))
+         (d3 (ldb (byte 32 0) (guest-ref sys-event data3 e))))
+    (eq-pop q)
+    (isa.spu:spu-write-in-mbox cpu cell_ok)
+    (isa.spu:spu-write-in-mbox cpu d1)
+    (isa.spu:spu-write-in-mbox cpu d2)
+    (isa.spu:spu-write-in-mbox cpu d3)
+    (setf (aref *spt-wait-eq* t1) 0)
+    (spu-go slot (isa.spu:spu-pc cpu)))
+  nil)
+
 (defun sputhr-dispatch ()
-  "end the threads whose SPU was in a turn when they ended, now that it is not, then start the
-   groups waiting for SPUs; after every unit's turn in the host mode, before the SPUs' turns otherwise"
+  "end the threads whose SPU was in a turn when they ended, now that it is not, wake SPU threads
+   whose bound event queue received an event, then start the groups waiting for SPUs"
   (dotimes (t1 spt-max)
     (when (and (= (aref *spt-state* t1) spt-stopping) (= (aref *unit-running* (aref *spt-slot* t1)) 0))
-      (spt-release t1)))
+      (spt-release t1))
+    (let ((wq (aref *spt-wait-eq* t1)) (slot (aref *spt-slot* t1)))
+      (when (and (> wq 0) (= (aref *spt-state* t1) spt-running) (< slot spu-max) (= (aref *unit-running* slot) 0))
+        (let ((q (- wq 1)))
+          (cond ((/= (aref *obj-kind* q) obj-equeue)
+                 (isa.spu:spu-write-in-mbox (spu-cpu slot) cell_ecanceled)
+                 (setf (aref *spt-wait-eq* t1) 0)
+                 (spu-go slot (isa.spu:spu-pc (spu-cpu slot))))
+                ((> (eq-count q) 0)
+                 (spt-spuq-deliver t1 slot q)))))))
   (dotimes (g spug-max)
     (when (= (aref *spug-state* g) spug-running) (spug-launch g))))
 
@@ -474,7 +517,7 @@
   (declare (type (unsigned-byte 32) t1))
   (let ((g (floor t1 spug-thr-max)) (slot (aref *spt-slot* t1)))
     (when (< slot spu-max) (spu-release slot))
-    (setf (aref *spt-state* t1) spt-ended (aref *spt-slot* t1) spu-max
+    (setf (aref *spt-state* t1) spt-ended (aref *spt-slot* t1) spu-max (aref *spt-wait-eq* t1) 0
           (aref *spug-running* g) (- (aref *spug-running* g) 1))
     (when (= (aref *spug-running* g) 0) (spug-ended g))))
 
@@ -546,8 +589,19 @@
            (lib:say 2 "spu: thread " (hex (spt-id t1) 8) " exits with " (hex (aref *spt-exit* t1) 8))
            (spt-end t1))
           ((or (= code #x110) (= code #x111))
-           (lib:say 1 "spu: thread " (hex (spt-id t1) 8) " stopped with " (hex code 4) " at " (hex (isa.spu:spu-pc cpu) 5)
-                    ", a receive event, not modelled; it stays stopped"))
+           (let* ((spuq-num (spt-out-word cpu))
+                  (qid (spt-spuq-find t1 spuq-num))
+                  (q (if (= qid 0) obj-max (obj-find qid obj-equeue))))
+             (cond ((= q obj-max)
+                    (isa.spu:spu-write-in-mbox cpu cell_einval)
+                    (spu-go slot (isa.spu:spu-pc cpu)))
+                   ((> (eq-count q) 0)
+                    (spt-spuq-deliver t1 slot q))
+                   ((= code #x111)
+                    (isa.spu:spu-write-in-mbox cpu cell_ebusy)
+                    (spu-go slot (isa.spu:spu-pc cpu)))
+                   (t
+                    (setf (aref *spt-wait-eq* t1) (+ q 1))))))
           (t (spt-exception t1 g cpu spt-exception-signal code)))))
 
 (defun sputhr-spu-events (slot)
@@ -585,26 +639,43 @@
 
 (defun spug-cooperative-p (type)
   (declare (type u32 type))
-  (or (= type spug-cooperate) (= type (logior spug-cooperate 4))))
+  (or (= type spug-cooperate) (= type (logior spug-cooperate 4))
+      (= type (logior spug-cooperate 2)) (= type (logior spug-cooperate 6))))
+
+(defun spug-system-type-p (type)
+  (declare (type u32 type))
+  (case type
+    ((#x02 #x06 #x0A #x102 #x106 #x10A #x202 #x206 #x20A #x902 #x906 #xA02 #xA06 #xC02 #xC06) t)
+    (otherwise nil)))
 
 ;; [RPCS3] lv2/sys_spu.cpp. One cooperative group can share one of its SPUs
 ;; with the system. It needs at least one other thread and has fixed priority 15.
+;; Root processes may also create system SPU thread group types (0x02..0xC06) and
+;; use priorities 0..15.
 ;; attr: nsize, name, type and, when bit 2 is set, a memory container's id.
 (deflv2 170 "sys_spu_thread_group_create" ((id u32) (num u32) (prio s32) (attr u32))
-  (let ((type (mem-read 32 (+ attr 8))) (g spug-max))
-    (declare (type (unsigned-byte 32) g))
+  (let ((type (mem-read 32 (+ attr 8))) (g spug-max)
+        (min-prio (if (process-root-p) 0 16)))
+    (declare (type (unsigned-byte 32) g) (type (signed-byte 32) min-prio))
     (cond ((or (= id 0) (= attr 0)) (return-from hle cell_efault))
           ((or (> (mem-read 32 attr) #x80) (= num 0) (> num spug-thr-max)) (return-from hle cell_einval))
           ((spug-cooperative-p type)
+           (when (and (or (= type #x22) (= type #x26)) (not (process-root-p)))
+             (return-from hle cell_eperm))
            (when (< num 2) (return-from hle cell_einval))
            (dotimes (i spug-max)
              (when (and (/= (aref *spug-state* i) spug-free) (spug-cooperative-p (aref *spug-type* i)))
                (return-from hle cell_ebusy))))
+          ((spug-system-type-p type)
+           (when (not (process-root-p)) (return-from hle cell_eperm))
+           (when (and (logtest type #x700) (> num 1)) (return-from hle cell_einval))
+           (when (and (not (logtest type #x08)) (or (< prio min-prio) (> prio 255)))
+             (return-from hle cell_einval)))
           ((not (or (= type 0) (= type 4) (= type #x18)))
            (lib:say 1 "spu: sys_spu_thread_group_create of type " (hex type 8)
-                    ": only types 0, 4, 0x18, 0x20 and 0x24 are modelled, refused")
+                    ": only types 0, 4, 0x18, 0x20, 0x24 and root system types are modelled, refused")
            (return-from hle cell_einval))
-          ((and (/= type #x18) (or (< prio 16) (> prio 255))) (return-from hle cell_einval)))
+          ((and (/= type #x18) (or (< prio min-prio) (> prio 255))) (return-from hle cell_einval)))
     (dotimes (i spug-max)
       (when (and (= g spug-max) (= (aref *spug-state* i) spug-free)) (setq g i)))
     (when (= g spug-max) (return-from hle cell_eagain))
@@ -614,9 +685,11 @@
           (aref *spug-join* g) 0 (aref *spug-status* g) 0 (aref *spug-eq-run* g) 0 (aref *spug-eq-exception* g) 0)
     (dotimes (i spug-thr-max)
       (let ((t1 (+ (* g spug-thr-max) i)))
-        (setf (aref *spt-state* t1) spt-none (aref *spt-slot* t1) spu-max)
+        (setf (aref *spt-state* t1) spt-none (aref *spt-slot* t1) spu-max (aref *spt-wait-eq* t1) 0)
         (spt-sent-clear t1)
-        (dotimes (p spu-port-max) (setf (aref *spt-port* (+ (* t1 spu-port-max) p)) 0))))
+        (dotimes (p spu-port-max) (setf (aref *spt-port* (+ (* t1 spu-port-max) p)) 0))
+        (dotimes (k spu-bind-max) (setf (aref *spt-spuq-num* (+ (* t1 spu-bind-max) k)) 0
+                                        (aref *spt-spuq-eq* (+ (* t1 spu-bind-max) k)) 0))))
     (mem-write 32 id (spug-id g))
     cell_ok))
 
@@ -846,11 +919,88 @@
           (t (mem-write 64 value (ldb (byte 64 0) (isa.spu:spu-ls-load (spu-cpu (aref *spt-slot* (spt-find id))) lsa type)))
              cell_ok))))
 
+(deflv2 166 "sys_spu_thread_set_argument" ((id u32) (arg u32))
+  (let ((t1 (spt-find id)))
+    (cond ((= t1 spt-max) cell_esrch)
+          ((= arg 0) cell_efault)
+          (t (dotimes (r 4) (setf (aref *spt-args* (+ (* t1 4) r)) (mem-read 64 (+ arg (* 8 r)))))
+             cell_ok))))
+
+(deflv2 174 "sys_spu_thread_group_suspend" ((id u32))
+  (if (= (spug-find id) spug-max) cell_esrch cell_ok))
+
+(deflv2 175 "sys_spu_thread_group_resume" ((id u32))
+  (if (= (spug-find id) spug-max) cell_esrch cell_ok))
+
+(deflv2 176 "sys_spu_thread_group_yield" ((id u32))
+  (if (= (spug-find id) spug-max) cell_esrch cell_ok))
+
+(deflv2 179 "sys_spu_thread_group_set_priority" ((id u32) (prio s32))
+  (let ((g (spug-find id))
+        (min-prio (if (process-root-p) 0 16)))
+    (declare (type (unsigned-byte 32) g) (type (signed-byte 32) min-prio))
+    (cond ((= g spug-max) cell_esrch)
+          ((or (< prio min-prio) (> prio 255) (spug-cooperative-p (aref *spug-type* g))) cell_einval)
+          (t (setf (aref *spug-prio* g) (wrap 32 prio)) cell_ok))))
+
+(deflv2 180 "sys_spu_thread_group_get_priority" ((id u32) (prio u32))
+  (let ((g (spug-find id)))
+    (cond ((= g spug-max) cell_esrch)
+          ((= prio 0) cell_efault)
+          (t (mem-write 32 prio (aref *spug-prio* g)) cell_ok))))
+
+(deflv2 193 "sys_spu_thread_bind_queue" ((id u32) (spuq u32) (spuq-num u32))
+  (let ((t1 (spt-find id)) (q (obj-find spuq obj-equeue)))
+    (cond ((or (= t1 spt-max) (= q obj-max)) cell_esrch)
+          ((/= (aref *obj-attr* q) sys_spu_queue) cell_einval)
+          (t (let ((free spu-bind-max))
+               (declare (type (unsigned-byte 32) free))
+               (dotimes (k spu-bind-max)
+                 (let* ((idx (+ (* t1 spu-bind-max) k))
+                        (eq-id (aref *spt-spuq-eq* idx)))
+                   (cond ((= eq-id 0) (when (= free spu-bind-max) (setq free k)))
+                         ((or (= (aref *spt-spuq-num* idx) spuq-num) (= eq-id spuq))
+                          (return-from hle cell_ebusy)))))
+               (if (= free spu-bind-max)
+                   cell_eagain
+                   (let ((idx (+ (* t1 spu-bind-max) free)))
+                     (setf (aref *spt-spuq-num* idx) spuq-num
+                           (aref *spt-spuq-eq* idx) spuq)
+                     cell_ok)))))))
+
+(deflv2 194 "sys_spu_thread_unbind_queue" ((id u32) (spuq-num u32))
+  (let ((t1 (spt-find id)))
+    (cond ((= t1 spt-max) cell_esrch)
+          (t (dotimes (k spu-bind-max cell_esrch)
+               (let ((idx (+ (* t1 spu-bind-max) k)))
+                 (when (and (/= (aref *spt-spuq-eq* idx) 0) (= (aref *spt-spuq-num* idx) spuq-num))
+                   (setf (aref *spt-spuq-eq* idx) 0 (aref *spt-spuq-num* idx) 0)
+                   (return cell_ok))))))))
+
+(deflv2 244 "sys_spu_thread_group_system_set_next_group" () cell_ok)
+(deflv2 245 "sys_spu_thread_group_system_unset_next_group" () cell_ok)
+(deflv2 246 "sys_spu_thread_group_system_set_switch_group" () cell_ok)
+(deflv2 247 "sys_spu_thread_group_system_unset_switch_group" () cell_ok)
+(deflv2 248 "sys_spu_thread_group_248" ((id u32) (a2 u64) (a3 u64)) cell_ok)
+(deflv2 249 "sys_spu_thread_group_249" ((id u32) (a2 u64) (a3 u64)) cell_ok)
+
+(deflv2 253 "sys_spu_thread_group_syscall_253" ((id u32) (info u32))
+  (let ((g (spug-find id)))
+    (cond ((= g spug-max) cell_esrch)
+          ((not (spug-cooperative-p (aref *spug-type* g))) cell_einval)
+          ((= info 0) cell_efault)
+          (t (mem-write 64 info 0)
+             (mem-write 64 (+ info 8) 0)
+             (mem-write 64 (+ info 16) (ppu-timebase))
+             cell_ok))))
+
+(deflv2 254 "sys_spu_thread_group_log" ((command s32) (stat u32))
+  (cond ((= command 0) (if (= stat 0) cell_efault (progn (mem-write 32 stat 1) cell_ok)))
+        ((or (= command 1) (= command 2)) cell_ok)
+        (t cell_einval)))
+
 (deflv2-todo
-  (156 "sys_spu_image_open") (166 "sys_spu_thread_set_argument")
-  (174 "sys_spu_thread_group_suspend") (175 "sys_spu_thread_group_resume") (176 "sys_spu_thread_group_yield")
-  (179 "sys_spu_thread_group_set_priority") (180 "sys_spu_thread_group_get_priority")
-  (193 "sys_spu_thread_bind_queue") (194 "sys_spu_thread_unbind_queue"))
+  (156 "sys_spu_image_open"))
 
 ;; One SPU port of every thread of a group at once ([RPCS3] lv2/sys_spu.cpp, facts only): 251 connects
 ;; event queue EQ to the first port of the mask REQ that no thread of the group has connected, and

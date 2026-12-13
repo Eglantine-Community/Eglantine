@@ -81,6 +81,10 @@
 (defmacro fs-under-a-mount (ea len)
   `(or ,@(mapcar (lambda (m) `(fs-under-mount ,ea ,len ,m)) *fs-mounts*)))
 
+;; writable system flash partitions mounted by VSH (/dev_flash2, /dev_flash3)
+(defmacro fs-under-vsh-mount (ea len)
+  `(or (fs-under-mount ,ea ,len "/dev_flash2") (fs-under-mount ,ea ,len "/dev_flash3")))
+
 ;; T when the LEN-byte path at EA is the firmware's flash or lies below it: a mount only with a
 ;; dump (FLASH-MOUNTED, flash.lisp), and then read-only
 (defmacro fs-on-flash (ea len) `(fs-under-mount ,ea ,len "/dev_flash"))
@@ -147,7 +151,7 @@
   (cond ((= len 0) cell_enoent)
         ((>= len cell_fs_max_fs_path_length) cell_enametoolong)
         ((/= (mem-read 8 ea) ascii-slash) cell_enoent)
-        ((not (or (fs-under-a-mount ea len) (and (fs-on-flash ea len) (flash-mounted ea)))) cell_enotmounted)
+        ((not (or (fs-under-a-mount ea len) (fs-under-vsh-mount ea len) (and (fs-on-flash ea len) (flash-mounted ea)))) cell_enotmounted)
         (t
          ;; no ".." component: the sandbox must not be left
          (let ((bad 0))
@@ -658,6 +662,127 @@
       cell_ebadf
       cell_ok))
 
+(deflv2 815 "sys_fs_utime" ((path u32) (timep u32))
+  (when (or (= path 0) (= timep 0)) (return-from hle cell_efault))
+  (fs-with-path (path len err) path 0
+    (when (/= err cell_ok) (return-from hle (fs-refusal err path len)))
+    (when (fs-on-flash path len) (return-from hle cell_erofs))
+    (let ((st (host-fs-stat path len)))
+      (if (and (< st 0) (/= st host-fs-eisdir)) (fs-host-error st) cell_ok))))
+
+(deflv2 816 "sys_fs_access" ((path u32) (mode s32))
+  (when (= path 0) (return-from hle cell_efault))
+  cell_ok)
+
+;; sys_fs_fcntl (817): extended file/filesystem operations ([RPCS3] lv2/sys_fs.cpp, facts only).
+(deflv2 817 "sys_fs_fcntl" ((fd u32) (op u32) (arg u32) (size u32))
+  (cond
+    ((= op #x80000004)
+     (cond ((> size 4) cell_einval)
+           ((= arg 0) cell_efault)
+           (t (mem-write 32 arg 0) cell_ok)))
+    ((or (= op #x80000006) (= op #x80000007) (= op #x80000008))
+     cell_ok)
+    ((or (= op #x8000000A) (= op #x8000000B))
+     (when (< size #x38) (return-from hle cell_einval))
+     (when (= arg 0) (return-from hle cell_efault))
+     (if (< (fs-host fd) 0)
+         cell_ebadf
+         (let ((acc (logand (aref *fs-fd-flags* (- fd fs-fd-base)) cell_fs_o_accmode))
+               (w (+ (fs-scratch) #xBE0)))
+           (declare (type (unsigned-byte 32) acc w))
+           (cond ((and (= op #x8000000A) (= acc cell_fs_o_wronly)) cell_ebadf)
+                 ((and (= op #x8000000B) (= acc cell_fs_o_rdonly)) cell_ebadf)
+                 ((and (= op #x8000000B) (fs-read-only-fd-p fd)) cell_erofs)
+                 (t
+                  (mem-write 64 w 0)
+                  (call-lv2 "sys_fs_lseek" cpu fd 0 cell_fs_seek_cur w)
+                  (let ((old (mem-read 64 w))
+                        (buf (mem-read 32 (+ arg #x14)))
+                        (off (mem-read 64 (+ arg #x18)))
+                        (nbytes (mem-read 64 (+ arg #x20)))
+                        (r cell_ok))
+                    (declare (type (unsigned-byte 64) old off nbytes) (type (unsigned-byte 32) buf r))
+                    (call-lv2 "sys_fs_lseek" cpu fd off cell_fs_seek_set (+ w 8))
+                    (mem-write 64 w 0)
+                    (setq r (if (= op #x8000000A)
+                                (call-lv2 "sys_fs_read" cpu fd buf nbytes w)
+                                (call-lv2 "sys_fs_write" cpu fd buf nbytes w)))
+                    (mem-write 32 (+ arg #x28) r)
+                    (mem-write 64 (+ arg #x30) (mem-read 64 w))
+                    (call-lv2 "sys_fs_lseek" cpu fd old cell_fs_seek_set (+ w 8))
+                    cell_ok))))))
+    ((= op #xC0000002)
+     (when (= arg 0) (return-from hle cell_efault))
+     (mem-write 32 (+ arg #x18) cell_ok)
+     (mem-write 32 (+ arg #x1C) 4096)
+     (mem-write 64 (+ arg #x20) (floor (- (* 40 1024 1024 1024) 1) 4096))
+     cell_ok)
+    ((= op #xC0000006)
+     (when (= arg 0) (return-from hle cell_efault))
+     (mem-write 32 (+ arg #x18) cell_enotsup)
+     (mem-write 32 (+ arg #x1C) 0)
+     cell_ok)
+    ((= op #xC0000008)
+     (when (and (/= arg 0) (>= size #x24)) (mem-write 32 (+ arg #x20) cell_ok))
+     cell_ok)
+    ((= op #xE0000017)
+     (when (and (/= arg 0) (>= size #x24)) (mem-write 32 (+ arg #x20) cell_ok))
+     cell_ok)
+    (t
+     (lib:say 2 "fs: sys_fs_fcntl fd=" (hex fd 8) " op=" (hex op 8) " size=" (hex size 8))
+     cell_ok)))
+
+(deflv2 819 "sys_fs_fdatasync" ((fd u32))
+  (call-lv2 "sys_fs_fsync" cpu fd))
+
+(deflv2 821 "sys_fs_fget_block_size" ((fd u32) (sector-size u32) (block-size u32) (arg4 u32) (out-flags u32))
+  (if (< (fs-host fd) 0)
+      cell_ebadf
+      (progn
+        (when (/= sector-size 0) (mem-write 64 sector-size 512))
+        (when (/= block-size 0) (mem-write 64 block-size 4096))
+        (when (/= arg4 0) (mem-write 64 arg4 512))
+        (when (/= out-flags 0) (mem-write 32 out-flags (aref *fs-fd-flags* (- fd fs-fd-base))))
+        cell_ok)))
+
+(deflv2 822 "sys_fs_get_block_size" ((path u32) (sector-size u32) (block-size u32) (arg4 u32))
+  (when (= path 0) (return-from hle cell_efault))
+  (fs-with-path (path len err) path 0
+    (when (/= err cell_ok) (return-from hle (fs-refusal err path len)))
+    (when (/= sector-size 0) (mem-write 64 sector-size 512))
+    (when (/= block-size 0) (mem-write 64 block-size (if (fs-under-mount path len "/dev_hdd1") 32768 4096)))
+    (when (/= arg4 0) (mem-write 64 arg4 512))
+    cell_ok))
+
+(deflv2 835 "sys_fs_chown" ((path u32) (uid s32) (gid s32))
+  (when (= path 0) (return-from hle cell_efault))
+  cell_ok)
+
+(deflv2 837 "sys_fs_mount" ((dev-name u32) (fs-type u32) (path u32) (unk1 s32) (prot s32) (unk2 s32) (str1 u32) (str-len u32))
+  (when (or (= dev-name 0) (= fs-type 0) (= path 0)) (return-from hle cell_efault))
+  (unless (process-root-p) (return-from hle cell_eperm))
+  (let ((plen (guest-strnlen path 64)))
+    (lib:say 1 "fs: sys_fs_mount " (text dev-name (guest-strnlen dev-name 64))
+             " (" (text fs-type (guest-strnlen fs-type 32)) ") -> "
+             (text path plen))
+    ;; ensure the writable backing directory exists under the sandbox root
+    (when (and (> plen 1) (or (fs-under-a-mount path plen) (fs-under-vsh-mount path plen)) (not (fs-under-mount path plen "/dev_flash")))
+      (host-fs-mkdir path plen)))
+  cell_ok)
+
+(deflv2 838 "sys_fs_unmount" ((path u32) (unk1 s32) (force s32))
+  (when (= path 0) (return-from hle cell_efault))
+  (unless (process-root-p) (return-from hle cell_eperm))
+  (lib:say 1 "fs: sys_fs_unmount " (text path (guest-strnlen path 64)))
+  cell_ok)
+
+(deflv2 839 "sys_fs_sync" ((dir u32))
+  cell_ok)
+
+(deflv2 847 "sys_fs_truncate2" ((path u32) (size u64))
+  (if (= path 0) cell_efault cell_ok))
+
 (defhle "sys_fs" "cellFsFsync" ((fd u32)) (call-lv2 "sys_fs_fsync" cpu fd))
 
 (defconstant cell_fs_max_mp_length 31)
@@ -673,6 +798,59 @@
 ;; T when the LEN-byte device name at EA is exactly the string literal S
 (defmacro fs-device= (ea len s)
   `(and (= ,len ,(length s)) (guest-bytes= ,ea ,s)))
+
+(deflv2 840 "sys_fs_disk_free" ((path u32) (total-free u32) (avail-free u32))
+  (when (= path 0) (return-from hle cell_efault))
+  (let ((len (guest-strnlen path cell_fs_max_fs_path_length)))
+    (cond ((= len 0) cell_einval)
+          ((and (= len 1) (= (mem-read 8 path) ascii-slash)) cell_enotsup)
+          ((> len cell_fs_max_mp_length) cell_enametoolong)
+          ((or (/= (mem-read 8 path) ascii-slash) (= (mem-read 8 (+ path 1)) ascii-slash)) cell_einval)
+          (t
+           (let ((n (fs-device-len path len)) (free 0))
+             (declare (type (unsigned-byte 32) n) (type (unsigned-byte 64) free))
+             (cond ((fs-device= path n "/dev_hdd0") (setq free (- (* 40 1024 1024 1024) 4096)))
+                   ((fs-device= path n "/dev_hdd1") (setq free (- #x80000000 32768)))
+                   ((fs-device= path n "/dev_usb000") (setq free (- (* 40 1024 1024 1024) 4096)))
+                   ((or (fs-device= path n "/dev_flash2") (fs-device= path n "/dev_flash3"))
+                    (setq free (* 16 1024 1024)))
+                   ((fs-device= path n "/dev_flash") (setq free 0))
+                   ((fs-device= path n "/dev_bdvd") (return-from hle cell_enotdir))
+                   ((fs-device= path n "/app_home") (return-from hle cell_enotsup))
+                   (t (return-from hle cell_einval)))
+             (when (/= total-free 0) (mem-write 64 total-free free))
+             (when (/= avail-free 0) (mem-write 64 avail-free free))
+             cell_ok)))))
+
+;; CellFsMountInfo (0x94 bytes): mount_path[0x20], filesystem[0x20], dev_name[0x40], unk[5] (u32 each)
+(defconstant cell-fs-mount-info-size #x94)
+(defconstant fs-mount-info-count 6)
+
+(defmacro fs-write-mount-entry (dst idx mp fs dev ro)
+  `(let ((e (+ ,dst (* ,idx cell-fs-mount-info-size))))
+     (guest-fill e cell-fs-mount-info-size 0)
+     (guest-write-literal e ,mp)
+     (guest-write-literal (+ e #x20) ,fs)
+     (guest-write-literal (+ e #x40) ,dev)
+     ,@(when ro `((mem-write 32 (+ e #x90) #x10000000)))))
+
+(deflv2 841 "sys_fs_get_mount_info_size" ((len u32))
+  (if (= len 0)
+      cell_efault
+      (progn (mem-write 64 len fs-mount-info-count) cell_ok)))
+
+(deflv2 842 "sys_fs_get_mount_info" ((info u32) (len u64) (out-len u32))
+  (when (or (= info 0) (= out-len 0)) (return-from hle cell_efault))
+  (let ((n (min len fs-mount-info-count)))
+    (declare (type (unsigned-byte 64) n))
+    (when (> n 0) (fs-write-mount-entry info 0 "/dev_hdd0" "CELL_FS_UFS" "CELL_FS_UTILITY:HDD0" nil))
+    (when (> n 1) (fs-write-mount-entry info 1 "/dev_hdd1" "CELL_FS_FAT" "CELL_FS_UTILITY:HDD1" nil))
+    (when (> n 2) (fs-write-mount-entry info 2 "/dev_flash" "CELL_FS_FAT" "CELL_FS_IOS:BUILTIN_FLSH1" t))
+    (when (> n 3) (fs-write-mount-entry info 3 "/dev_flash2" "CELL_FS_FAT" "CELL_FS_IOS:BUILTIN_FLSH2" nil))
+    (when (> n 4) (fs-write-mount-entry info 4 "/dev_flash3" "CELL_FS_FAT" "CELL_FS_IOS:BUILTIN_FLSH3" nil))
+    (when (> n 5) (fs-write-mount-entry info 5 "/app_home" "CELL_FS_SIMPLEFS" "CELL_FS_DUMMY" nil))
+    (mem-write 64 out-len n)
+    cell_ok))
 
 (defhle "sys_fs" "cellFsGetFreeSize" ((path u32) (block-size u32) (block-count u32))
   (when (or (= path 0) (= block-size 0) (= block-count 0)) (return-from hle cell_efault))

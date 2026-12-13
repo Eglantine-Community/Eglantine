@@ -63,7 +63,7 @@
 
 (defun plat-next-deadline ()
   "the next moment the platform has something for the game, or NO-DEADLINE"
-  (if (and (= *gcm-vblank-handler* 0) (= *gcm-second-v-handler* 0) (not (gcm-flip-waits-p)))
+  (if (not (gcm-vblank-needed-p))
       no-deadline
       (vblank-time (+ *plat-vblanks* 1))))
 

@@ -110,10 +110,17 @@
 ;; A process can register libent entries before their first importer exists. Keep their addresses in
 ;; registration order so a later load sees the same bindings as a module present at registration.
 (defconstant prx-registration-limit 256)
+(defconstant prx-reg-import-limit 16)
+(defconstant prx-libent-default-size #x1C)
 (declaim (type (simple-array (unsigned-byte 32) (256)) *prx-registered*)
-         (type (unsigned-byte 32) *prx-registrations*))
+         (type (simple-array (unsigned-byte 32) (16)) *prx-reg-imports* *prx-reg-imports-end*)
+         (type (unsigned-byte 32) *prx-registrations* *prx-reg-import-count*))
 (defparameter *prx-registered* (make-array 256 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *prx-registrations* 0)
+;; Additional import stub tables registered manually by root processes via _sys_prx_register_module (type bit 0).
+(defparameter *prx-reg-imports* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *prx-reg-imports-end* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *prx-reg-import-count* 0)
 
 ;; the executable's import table, which the loader gives (src/sys/ps3/loader/elf.lisp)
 (defparameter *prx-main-imports* 0)
@@ -128,7 +135,9 @@
 
 (defun prx-reset ()
   (arena-reset *prx-arena*)
-  (setq *prx-registrations* 0 *prx-main-imports* 0 *prx-main-imports-end* 0)
+  (setq *prx-registrations* 0 *prx-reg-import-count* 0 *prx-main-imports* 0 *prx-main-imports-end* 0)
+  (dotimes (i prx-reg-import-limit)
+    (setf (aref *prx-reg-imports* i) 0 (aref *prx-reg-imports-end* i) 0))
   (dotimes (i prx-max)
     (setf (aref *prx-state* i) prx-free (aref *prx-seg-count* i) 0 (aref *prx-is-liblv2* i) 0
           (aref *prx-toc* i) 0 (aref *prx-exports* i) 0 (aref *prx-exports-end* i) 0
@@ -208,6 +217,11 @@
   (declare (type (unsigned-byte 32) p))
   (let ((size (guest-ref prx-lib size p)))
     (+ p (if (= size 0) prx-lib-default-size size))))
+
+(defun prx-libent-next (p)
+  (declare (type (unsigned-byte 32) p))
+  (let ((size (guest-ref prx-lib size p)))
+    (+ p (if (= size 0) prx-libent-default-size size))))
 
 (defun prx-ref-end (ref)
   "bound a reference list by its loaded segment, or the main image below the PRX arena"
@@ -390,14 +404,16 @@
     n))
 
 (defun prx-unlink-exports (slot)
-  "give back every stub slot module SLOT's exports took, in the executable's import table and every
-   other module's -> the slots given back"
+  "give back every stub slot module SLOT's exports took, in the executable's import table,
+   any manually registered import tables, and every other module's -> the slots given back"
   (declare (type (unsigned-byte 32) slot))
   (let ((p (aref *prx-exports* slot)) (n 0))
     (declare (type (unsigned-byte 32) p n))
     (loop while (< p (aref *prx-exports-end* slot)) do
       (when (logbitp 0 (guest-ref prx-lib attributes p))
         (setq n (+ n (prx-unlink-library slot p *prx-main-imports* *prx-main-imports-end*)))
+        (dotimes (k *prx-reg-import-count*)
+          (setq n (+ n (prx-unlink-library slot p (aref *prx-reg-imports* k) (aref *prx-reg-imports-end* k)))))
         (dotimes (i prx-max)
           (when (and (/= i slot) (/= (aref *prx-state* i) prx-free))
             (setq n (+ n (prx-unlink-library slot p (aref *prx-imports* i) (aref *prx-imports-end* i)))))))
@@ -416,6 +432,8 @@
          (setf (aref *prx-state* slot) prx-starting)
          (let ((n (prx-link-exports slot *prx-main-imports* *prx-main-imports-end*)))
            (declare (type (unsigned-byte 32) n))
+           (dotimes (k *prx-reg-import-count*)
+             (setq n (+ n (prx-link-exports slot (aref *prx-reg-imports* k) (aref *prx-reg-imports-end* k)))))
            (dotimes (i prx-max)
              (when (and (/= i slot) (/= (aref *prx-state* i) prx-free))
                (setq n (+ n (prx-link-exports slot (aref *prx-imports* i) (aref *prx-imports-end* i))))))
@@ -658,20 +676,111 @@
 ;; the HLE's unknown NID. Layouts and codes: RPCS3's lv2/sys_prx.h (facts only).
 (defconstant cell_prx_error_elf_is_registered #x80011910)
 
+(defun prx-bind-stub-table (start end)
+  "bind every libstub entry in [START, END) to HLE / unknown thunks, then link already-registered
+   process libraries and started PRX modules into it -> total stub slots bound"
+  (declare (type (unsigned-byte 32) start end))
+  (let ((p start) (n 0))
+    (declare (type (unsigned-byte 32) p n))
+    (loop while (< p end) do
+      (let* ((name (guest-ref prx-lib name p))
+             (len (if (= name 0) 0 (lib:cstr-len name 128)))
+             (module (if (= len 0) -1 (hle-find-module name len)))
+             (nfunc (guest-ref prx-lib num-func p))
+             (fnids (guest-ref prx-lib nids p))
+             (fstubs (guest-ref prx-lib addrs p))
+             (has-frefs (logtest (guest-ref prx-lib attributes p) prx-attr-frefs)))
+        (dotimes (j nfunc)
+          (let* ((fnid (mem-read 32 (+ fnids (* 4 j))))
+                 (k (if (< module 0) -1 (hle-resolve module fnid))))
+            (when (< k 0)
+              (setq k (hle-bind-unknown (if (< module 0) prx-unknown-library module) fnid)))
+            (when (>= k 0)
+              (let ((opd (hle-opd-address k)))
+                (mem-write 32 (+ fstubs (* 4 j)) opd)
+                (when has-frefs
+                  (let ((fref (mem-read 32 (+ fnids (* 4 (+ nfunc j))))))
+                    (when (/= fref 0) (prx-patch-refs fref opd))))
+                (setq n (+ n 1)))))))
+      (setq p (prx-lib-next p)))
+    (dotimes (i *prx-registrations*)
+      (prx-link-library (aref *prx-registered* i) start end))
+    (dotimes (i prx-max)
+      (when (or (= (aref *prx-state* i) prx-started) (= (aref *prx-state* i) prx-starting))
+        (prx-link-exports i start end)))
+    n))
+
+(defun prx-register-libent (library)
+  "register the libent at LIBRARY and link it into every import table -> CELL_OK or CELL_ENOMEM"
+  (declare (type (unsigned-byte 32) library))
+  (unless (dotimes (i *prx-registrations* nil)
+            (when (= (aref *prx-registered* i) library) (return t)))
+    (when (= *prx-registrations* prx-registration-limit)
+      (lib:say 1 "prx: process library table full")
+      (return-from prx-register-libent cell_enomem))
+    (setf (aref *prx-registered* *prx-registrations*) library)
+    (setq *prx-registrations* (+ *prx-registrations* 1)))
+  (let ((n (prx-link-library library *prx-main-imports* *prx-main-imports-end*)))
+    (declare (type (unsigned-byte 32) n))
+    (dotimes (k *prx-reg-import-count*)
+      (setq n (+ n (prx-link-library library (aref *prx-reg-imports* k) (aref *prx-reg-imports-end* k)))))
+    (dotimes (i prx-max)
+      (when (/= (aref *prx-state* i) prx-free)
+        (setq n (+ n (prx-link-library library (aref *prx-imports* i) (aref *prx-imports-end* i))))))
+    (let ((name (guest-ref prx-lib name library)))
+      (lib:say 1 "prx: _sys_prx_register_library of " (text name (lib:cstr-len name 128)) ": "
+               (udec n) " import slots linked to it"))
+    cell_ok))
+
+(defun prx-record-import-table (start end)
+  "remember manually registered import stub table [START, END) so future modules link into it"
+  (declare (type (unsigned-byte 32) start end))
+  (unless (or (and (= start *prx-main-imports*) (= end *prx-main-imports-end*))
+              (dotimes (k *prx-reg-import-count* nil)
+                (when (and (= (aref *prx-reg-imports* k) start) (= (aref *prx-reg-imports-end* k) end))
+                  (return t))))
+    (if (< *prx-reg-import-count* prx-reg-import-limit)
+        (progn
+          (setf (aref *prx-reg-imports* *prx-reg-import-count*) start
+                (aref *prx-reg-imports-end* *prx-reg-import-count*) end)
+          (setq *prx-reg-import-count* (+ *prx-reg-import-count* 1)))
+        (lib:say 1 "prx: manually registered import table list full"))))
+
 (deflv2 484 "_sys_prx_register_module" ((name u32) (opt u32))
   (when (= opt 0) (return-from hle cell_einval))
   (let* ((size (mem-read 64 opt))
          (old (or (= size #x1C) (= size #x20)))
-         (stubs (cond (old (mem-read 32 (+ opt 16))) ((= size #x30) (mem-read 32 (+ opt 32))) (t 0)))
-         (stubs-size (cond (old (mem-read 32 (+ opt 20))) ((= size #x30) (mem-read 32 (+ opt 36))) (t 0)))
+         (type (if (= size #x30) (mem-read 64 (+ opt 8)) 0))
+         (entries (if (= size #x30) (mem-read 32 (+ opt 24)) 0))
+         (entries-size (if (= size #x30) (mem-read 32 (+ opt 28)) 0))
+         (stubs (cond (old (mem-read 32 (+ opt 16))) ((and (= size #x30) (or (= type 0) (= type 1))) (mem-read 32 (+ opt 32))) (t 0)))
+         (stubs-size (cond (old (mem-read 32 (+ opt 20))) ((and (= size #x30) (or (= type 0) (= type 1))) (mem-read 32 (+ opt 36))) (t 0)))
          (handler (cond (old (mem-read 32 (+ opt 24))) ((= size #x30) (mem-read 32 (+ opt 40))) (t 0))))
-    (declare (type (unsigned-byte 64) size) (type (unsigned-byte 32) stubs stubs-size handler))
+    (declare (type (unsigned-byte 64) size type)
+             (type (unsigned-byte 32) entries entries-size stubs stubs-size handler))
     (cond ((not (or old (= size #x30)))
            (lib:say 1 "prx: _sys_prx_register_module's option is " (hex size 16)
                     " bytes, none of 0x1C, 0x20 and 0x30: CELL_EINVAL")
            cell_einval)
-          ((and (= size #x30) (logbitp 0 (mem-read 64 (+ opt 8))))
-           cell_prx_error_elf_is_registered)
+          ((and (= size #x30) (= type 1))
+           (if (not (process-root-p))
+               cell_prx_error_elf_is_registered
+               (progn
+                 (when (and (/= entries 0) (/= entries-size 0))
+                   (let ((p entries) (end (wrap 32 (+ entries entries-size))))
+                     (declare (type (unsigned-byte 32) p end))
+                     (loop while (< p end) do
+                       (when (logbitp 0 (guest-ref prx-lib attributes p))
+                         (let ((r (prx-register-libent p)))
+                           (when (/= r cell_ok) (return-from hle r))))
+                       (setq p (prx-libent-next p)))))
+                 (when (and (/= stubs 0) (/= stubs-size 0))
+                   (let* ((end (wrap 32 (+ stubs stubs-size)))
+                          (n (prx-bind-stub-table stubs end)))
+                     (prx-record-import-table stubs end)
+                     (lib:say 1 "prx: _sys_prx_register_module bound " (udec n) " import slots in "
+                              (hex stubs 8) ".." (hex end 8))))
+                 cell_ok)))
           (t
            (unless (or (= stubs-size 0)
                        (and (= stubs *prx-main-imports*) (= (+ stubs stubs-size) *prx-main-imports-end*)))
@@ -692,22 +801,7 @@
 ;; started module's are ([RPCS3] sys_prx.cpp, _sys_prx_register_library; facts only).
 (deflv2 486 "_sys_prx_register_library" ((library u32))
   (when (= library 0) (return-from hle cell_efault))
-  (unless (dotimes (i *prx-registrations* nil)
-            (when (= (aref *prx-registered* i) library) (return t)))
-    (when (= *prx-registrations* prx-registration-limit)
-      (lib:say 1 "prx: process library table full")
-      (return-from hle cell_enomem))
-    (setf (aref *prx-registered* *prx-registrations*) library)
-    (setq *prx-registrations* (+ *prx-registrations* 1)))
-  (let ((n (prx-link-library library *prx-main-imports* *prx-main-imports-end*)))
-    (declare (type (unsigned-byte 32) n))
-    (dotimes (i prx-max)
-      (when (/= (aref *prx-state* i) prx-free)
-        (setq n (+ n (prx-link-library library (aref *prx-imports* i) (aref *prx-imports-end* i))))))
-    (let ((name (guest-ref prx-lib name library)))
-      (lib:say 1 "prx: _sys_prx_register_library of " (text name (lib:cstr-len name 128)) ": "
-               (udec n) " import slots linked to it"))
-    cell_ok))
+  (prx-register-libent library))
 
 ;; Unregister a process-owned library registered by 486: unlink its exports from every import table.
 (deflv2 487 "_sys_prx_unregister_library" ((library u32))
@@ -721,6 +815,8 @@
       (return)))
   (let ((n (prx-unlink-library prx-max library *prx-main-imports* *prx-main-imports-end*)))
     (declare (type (unsigned-byte 32) n))
+    (dotimes (k *prx-reg-import-count*)
+      (setq n (+ n (prx-unlink-library prx-max library (aref *prx-reg-imports* k) (aref *prx-reg-imports-end* k)))))
     (dotimes (i prx-max)
       (when (/= (aref *prx-state* i) prx-free)
         (setq n (+ n (prx-unlink-library prx-max library (aref *prx-imports* i) (aref *prx-imports-end* i))))))

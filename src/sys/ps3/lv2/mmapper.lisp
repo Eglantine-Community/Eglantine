@@ -37,10 +37,20 @@
 (defconstant mm-search-end #xC0000000)
 
 ;; the areas: base 0 is a free slot
-(declaim (type (simple-array (unsigned-byte 32) (16)) *mm-area-base* *mm-area-size* *mm-area-flags*))
+(defconstant vm-max 8)
+(defconstant sys_vm_policy_auto_recommended 1)
+
+(declaim (type (simple-array (unsigned-byte 32) (16)) *mm-area-base* *mm-area-size* *mm-area-flags*)
+         (type (simple-array (unsigned-byte 32) (8)) *vm-addr* *vm-vsize* *vm-psize* *vm-cid*)
+         (type (unsigned-byte 64) *vm-total-vsize*))
 (defparameter *mm-area-base* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *mm-area-size* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *mm-area-flags* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *vm-addr* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *vm-vsize* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *vm-psize* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *vm-cid* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *vm-total-vsize* 0)
 
 ;; a memory object (OBJ-MEM): its size, page alignment, the address it is
 ;; mapped at (0: none) and the one it was last mapped at (0: never)
@@ -48,11 +58,16 @@
 (defmacro mem-align (s) `(aref *obj-b* ,s))
 (defmacro mem-mapped (s) `(aref *obj-c* ,s))
 (defmacro mem-last (s) `(aref *obj-d* ,s))
+;; container words (OBJ-MCONT): A = its size, B = the bytes allocated from it
+(defmacro mc-size (s) `(aref *obj-a* ,s))
+(defmacro mc-used (s) `(aref *obj-b* ,s))
 
 (defun mm-reset ()
-  (setq *mm-used* 0)
+  (setq *mm-used* 0 *vm-total-vsize* 0)
   (dotimes (i mm-area-max)
-    (setf (aref *mm-area-base* i) 0 (aref *mm-area-size* i) 0 (aref *mm-area-flags* i) 0)))
+    (setf (aref *mm-area-base* i) 0 (aref *mm-area-size* i) 0 (aref *mm-area-flags* i) 0))
+  (dotimes (i vm-max)
+    (setf (aref *vm-addr* i) 0 (aref *vm-vsize* i) 0 (aref *vm-psize* i) 0 (aref *vm-cid* i) 0)))
 
 (defun mm-overlap-p (a asize b bsize)
   (declare (type (unsigned-byte 64) a asize b bsize))
@@ -85,6 +100,14 @@
                      (mm-overlap-p addr size (aref *mm-area-base* i) (aref *mm-area-size* i)))
             (setq hit 1)))
         (= hit 1))))
+
+(defun vm-slot-of (addr)
+  "the VM slot containing ADDR, or VM-MAX"
+  (declare (type (unsigned-byte 32) addr))
+  (dotimes (i vm-max vm-max)
+    (let ((b (aref *vm-addr* i)))
+      (when (and (/= b 0) (>= addr b) (< (- addr b) (aref *vm-vsize* i)))
+        (return i)))))
 
 (defun mm-area-of (addr)
   "the area slot holding ADDR, or MM-AREA-MAX"
@@ -162,9 +185,34 @@
           (t (setf (aref *mm-area-base* a) 0 (aref *mm-area-size* a) 0 (aref *mm-area-flags* a) 0)
              cell_ok))))
 
+(deflv2 326 "sys_mmapper_allocate_fixed_address" ()
+  (let ((slot mm-area-max))
+    (declare (type (unsigned-byte 32) slot))
+    (dotimes (i mm-area-max)
+      (cond ((= (aref *mm-area-base* i) #xB0000000) (return-from hle cell_eexist))
+            ((and (= slot mm-area-max) (= (aref *mm-area-base* i) 0)) (setq slot i))))
+    (cond ((or (= slot mm-area-max) (mm-reserved-p #xB0000000 mm-area-unit)) cell_eexist)
+          (t (setf (aref *mm-area-base* slot) #xB0000000
+                   (aref *mm-area-size* slot) mm-area-unit
+                   (aref *mm-area-flags* slot) sys_memory_page_size_1m)
+             cell_ok))))
+
+(deflv2 327 "sys_mmapper_enable_page_fault_notification" ((start-addr u32) (event-queue-id u32))
+  (cond ((= (mm-area-of start-addr) mm-area-max) cell_einval)
+        ((= (obj-find event-queue-id obj-equeue) obj-max) cell_esrch)
+        (t cell_ok)))
+
+(deflv2 336 "sys_mmapper_change_address_access_right" ((addr u32) (flags u64))
+  (if (= (mm-area-of addr) mm-area-max) cell_einval cell_ok))
+
 ;;; ---- memory objects --------------------------------------------------------------
 
-(deflv2 332 "sys_mmapper_allocate_shared_memory" ((ipc-key u64) (size u64) (flags u64) (mem-id u32))
+;; *obj-attr* holds 0 for default user memory, or container slot + 1 for a container
+(defun mm-alloc-shm (ipc-key size flags cont exclusive mem-id)
+  "allocate a shared memory object from default user memory (CONT 0) or container slot CONT-1"
+  (declare (type (unsigned-byte 64) ipc-key size flags)
+           (type (unsigned-byte 32) cont mem-id)
+           (type (unsigned-byte 8) exclusive))
   (let ((page (logand flags sys_memory_page_size_mask)))
     (cond ((= size 0) cell_ealign)
           ((not (or (= page 0) (= page sys_memory_page_size_64k) (= page sys_memory_page_size_1m)))
@@ -174,30 +222,90 @@
           (t
            (let ((align (if (= page sys_memory_page_size_64k) #x10000 #x100000)))
              (when (/= ipc-key sys_mmapper_no_shm_key)
-               ;; a key names memory shared between processes; this process
-               ;; already holding it is EEXIST, or EPERM for another shape
                (let ((found obj-max))
                  (dotimes (i obj-max)
                    (when (and (= found obj-max) (= (aref *obj-kind* i) obj-mem)
                               (= (aref *obj-key* i) ipc-key))
                      (setq found i)))
                  (cond ((/= found obj-max)
-                        (return-from hle (if (and (= (mem-size found) size) (= (mem-align found) align))
-                                             cell_eexist
-                                             cell_eperm)))
-                       ;; neither SYS_SYNC_NEWLY_CREATED (0xC000) nor NOT_CARE (0x8000): find only
-                       ((= (logand flags #x8000) 0) (return-from hle cell_esrch)))))
-             (when (> size (user-memory-free)) (return-from hle cell_enomem))
+                        (return-from mm-alloc-shm
+                          (if (or (/= exclusive 0)
+                                  (= (logand flags #xC000) #xC000)
+                                  (and (= (mem-size found) size) (= (mem-align found) align)))
+                              cell_eexist
+                              cell_eperm)))
+                       ((and (= exclusive 0) (= (logand flags #x8000) 0))
+                        (return-from mm-alloc-shm cell_esrch)))))
+             (if (= cont 0)
+                 (when (> size (user-memory-free)) (return-from mm-alloc-shm cell_enomem))
+                 (let ((cs (- cont 1)))
+                   (when (> size (- (mc-size cs) (mc-used cs))) (return-from mm-alloc-shm cell_enomem))))
              (obj-create obj-mem 0 mem-id
                (setf (mem-size slot) size (mem-align slot) align
+                     (aref *obj-attr* slot) cont
                      (aref *obj-key* slot) (if (= ipc-key sys_mmapper_no_shm_key) 0 ipc-key))
-               (setq *mm-used* (+ *mm-used* size))))))))
+               (if (= cont 0)
+                   (setq *mm-used* (+ *mm-used* size))
+                   (let ((cs (- cont 1)))
+                     (setf (mc-used cs) (+ (mc-used cs) size))
+                     (setq *mc-alloc* (+ *mc-alloc* size))))))))))
+
+(defun mm-ext-entries-check (entries entry-count flags)
+  "validate sys_mmapper_allocate_shared_memory*_ext entries -> CELL_OK or an error"
+  (declare (type (unsigned-byte 32) entries) (type (signed-byte 32) entry-count) (type (unsigned-byte 64) flags))
+  (cond ((or (<= entry-count 0) (> entry-count 16)) cell_einval)
+        ((= entries 0) cell_efault)
+        (t
+         (let ((need-perm 0))
+           (declare (type (unsigned-byte 8) need-perm))
+           (dotimes (i entry-count)
+             (let ((et (mem-read 64 (+ entries (* i 24) 16))))
+               (cond ((or (= et 0) (= et 1) (= et 3)) nil)
+                     ((= et 5) (setq need-perm 1))
+                     (t (return-from mm-ext-entries-check cell_eperm)))))
+           (if (and (/= need-perm 0)
+                    (or (/= flags sys_memory_page_size_64k) (not (process-debug-or-root-p))))
+               cell_eperm
+               cell_ok)))))
+
+(deflv2 332 "sys_mmapper_allocate_shared_memory" ((ipc-key u64) (size u64) (flags u64) (mem-id u32))
+  (mm-alloc-shm ipc-key size flags 0 0 mem-id))
+
+(deflv2 339 "sys_mmapper_allocate_shared_memory_ext"
+    ((ipc-key u64) (size u64) (flags u32) (entries u32) (entry-count s32) (mem-id u32))
+  (cond ((/= (logand flags (lognot sys_memory_page_size_mask)) 0) cell_einval)
+        (t (let ((ec (mm-ext-entries-check entries entry-count flags)))
+             (if (/= ec cell_ok)
+                 ec
+                 (mm-alloc-shm ipc-key size flags 0 1 mem-id))))))
+
+(deflv2 362 "sys_mmapper_allocate_shared_memory_from_container"
+    ((ipc-key u64) (size u64) (cid u32) (flags u64) (mem-id u32))
+  (let ((s (obj-find cid obj-mcont)))
+    (cond ((/= (logand flags #xC000) 0) cell_einval)
+          ((= s obj-max) cell_esrch)
+          (t (mm-alloc-shm ipc-key size flags (+ s 1) 1 mem-id)))))
+
+(deflv2 328 "sys_mmapper_allocate_shared_memory_from_container_ext"
+    ((ipc-key u64) (size u64) (flags u64) (cid u32) (entries u32) (entry-count s32) (mem-id u32))
+  (let ((s (obj-find cid obj-mcont)))
+    (cond ((/= (logand flags (lognot sys_memory_page_size_mask)) 0) cell_einval)
+          ((= s obj-max) cell_esrch)
+          (t (let ((ec (mm-ext-entries-check entries entry-count flags)))
+               (if (/= ec cell_ok)
+                   ec
+                   (mm-alloc-shm ipc-key size flags (+ s 1) 1 mem-id)))))))
 
 (deflv2 329 "sys_mmapper_free_shared_memory" ((mem-id u32))
   (let ((s (obj-find mem-id obj-mem)))
     (cond ((= s obj-max) cell_esrch)
           ((/= (mem-mapped s) 0) cell_ebusy)
-          (t (setq *mm-used* (- *mm-used* (mem-size s)))
+          (t (let ((cont (aref *obj-attr* s)))
+               (if (= cont 0)
+                   (setq *mm-used* (- *mm-used* (mem-size s)))
+                   (let ((cs (- cont 1)))
+                     (setf (mc-used cs) (- (mc-used cs) (mem-size s)))
+                     (setq *mc-alloc* (- *mc-alloc* (mem-size s))))))
              (obj-delete s)
              cell_ok))))
 
@@ -279,10 +387,6 @@
 ;;;; under the numbers the table marks DBG.
 
 (defconstant mc-max 16)
-
-;; container words: A = its size, B = the bytes allocated from it
-(defmacro mc-size (s) `(aref *obj-a* ,s))
-(defmacro mc-used (s) `(aref *obj-b* ,s))
 
 (defun mc-count ()
   (let ((n 0))
@@ -375,7 +479,8 @@
           ((= region #xC) #x10000)
           ((arena-holds *user-arena* addr)
            (if (/= (aref *user-page-1m* (ash (- addr (arena-base *user-arena*)) -16)) 0) #x100000 #x10000))
-          ((/= a mm-area-max) (if (mm-range-free-p addr 1) 0 (mm-area-page a)))
+          ((/= a mm-area-max)
+           (if (or (not (mm-range-free-p addr 1)) (< (vm-slot-of addr) vm-max)) (mm-area-page a) 0))
           ((or (and (>= addr #x10000) (< addr (arena-base *prx-arena*)))      ; the executable, below the PRX arena
                (arena-holds *prx-arena* addr) (arena-holds *sys-arena* addr))
            #x10000)
@@ -392,5 +497,145 @@
              (mem-write 64 (+ attr 8) (if (= page #x1000) sys_memory_access_right_ppu_thr sys_memory_access_right_any))
              (mem-write 32 (+ attr 16) page)
              (mem-write 32 (+ attr 20) 0)
+             cell_ok))))
+
+;;; ---- virtual memory (sys_vm_*, 300..313) -----------------------------------------
+;;;; Virtual memory areas (256 MiB address slot, 32 MiB..256 MiB virtual size).
+;;;; Follows [RPCS3] lv2/sys_vm.cpp (facts only).
+
+(defun vm-map-area (vsize psize cid flags policy addr-out min-psize)
+  (declare (type (unsigned-byte 64) vsize psize flags policy min-psize)
+           (type (unsigned-byte 32) cid addr-out))
+  (let ((page (logand flags sys_memory_page_size_mask))
+        (max-total (if (process-root-p) #x1E000000 #x10000000)))
+    (declare (type (unsigned-byte 64) page max-total))
+    (cond ((= addr-out 0) cell_efault)
+          ((or (= vsize 0) (= psize 0) (/= (mod vsize #x2000000) 0) (> vsize #x10000000)
+               (/= (mod psize #x10000) 0) (< psize min-psize)
+               (/= policy sys_vm_policy_auto_recommended)
+               (/= (logand flags #xF4) 0)
+               (not (or (= page 0) (= page sys_memory_page_size_64k) (= page sys_memory_page_size_1m))))
+           cell_einval)
+          ((> (+ *vm-total-vsize* vsize) max-total) cell_ebusy)
+          (t
+           (let ((cs obj-max))
+             (declare (type (unsigned-byte 32) cs))
+             (when (/= cid #xFFFFFFFF)
+               (setq cs (obj-find cid obj-mcont))
+               (when (= cs obj-max) (return-from vm-map-area cell_esrch))
+               (when (> (+ (mc-used cs) psize) (mc-size cs))
+                 (return-from vm-map-area cell_enomem)))
+             (let ((vs vm-max) (as mm-area-max))
+               (declare (type (unsigned-byte 32) vs as))
+               (dotimes (i vm-max)
+                 (when (and (= vs vm-max) (= (aref *vm-addr* i) 0)) (setq vs i)))
+               (dotimes (i mm-area-max)
+                 (when (and (= as mm-area-max) (= (aref *mm-area-base* i) 0)) (setq as i)))
+               (when (or (= vs vm-max) (= as mm-area-max))
+                 (return-from vm-map-area cell_enomem))
+               (let ((a mm-search-start))
+                 (declare (type (unsigned-byte 64) a))
+                 (loop while (<= (+ a mm-area-unit) mm-search-end) do
+                   (unless (mm-reserved-p a mm-area-unit)
+                     (setf (aref *mm-area-base* as) (wrap 32 a)
+                           (aref *mm-area-size* as) mm-area-unit
+                           (aref *mm-area-flags* as) (wrap 32 flags)
+                           (aref *vm-addr* vs) (wrap 32 a)
+                           (aref *vm-vsize* vs) (wrap 32 vsize)
+                           (aref *vm-psize* vs) (wrap 32 psize)
+                           (aref *vm-cid* vs) cid)
+                     (setq *vm-total-vsize* (+ *vm-total-vsize* vsize))
+                     (when (< cs obj-max)
+                       (setf (mc-used cs) (+ (mc-used cs) psize))
+                       (setq *mc-alloc* (+ *mc-alloc* psize)))
+                     (mem-write 32 addr-out (wrap 32 a))
+                     (return-from vm-map-area cell_ok))
+                   (setq a (+ a mm-area-unit))))
+               cell_enomem))))))
+
+(deflv2 300 "sys_vm_memory_map" ((vsize u64) (psize u64) (cid u32) (flags u64) (policy u64) (addr u32))
+  (vm-map-area vsize psize cid flags policy addr #x100000))
+
+(deflv2 313 "sys_vm_memory_map_different" ((vsize u64) (psize u64) (cid u32) (flags u64) (policy u64) (addr u32))
+  (vm-map-area vsize psize cid flags policy addr #x10000))
+
+(deflv2 301 "sys_vm_unmap" ((addr u32))
+  (if (/= (mod addr mm-area-unit) 0)
+      cell_einval
+      (let ((vs (vm-slot-of addr)))
+        (declare (type (unsigned-byte 32) vs))
+        (if (or (= vs vm-max) (/= (aref *vm-addr* vs) addr))
+            cell_einval
+            (let ((cid (aref *vm-cid* vs))
+                  (ps (aref *vm-psize* vs))
+                  (vsz (aref *vm-vsize* vs))
+                  (as (mm-area-of addr)))
+              (declare (type (unsigned-byte 32) cid ps vsz as))
+              (when (/= cid #xFFFFFFFF)
+                (let ((cs (obj-find cid obj-mcont)))
+                  (when (< cs obj-max)
+                    (setf (mc-used cs) (if (>= (mc-used cs) ps) (- (mc-used cs) ps) 0))
+                    (setq *mc-alloc* (if (>= *mc-alloc* ps) (- *mc-alloc* ps) 0)))))
+              (when (< as mm-area-max)
+                (setf (aref *mm-area-base* as) 0 (aref *mm-area-size* as) 0 (aref *mm-area-flags* as) 0))
+              (setq *vm-total-vsize* (if (>= *vm-total-vsize* vsz) (- *vm-total-vsize* vsz) 0))
+              (setf (aref *vm-addr* vs) 0 (aref *vm-vsize* vs) 0 (aref *vm-psize* vs) 0 (aref *vm-cid* vs) 0)
+              cell_ok)))))
+
+(deflv2 302 "sys_vm_append_memory" ((addr u32) (size u64))
+  (let ((vs (vm-slot-of addr)))
+    (cond ((or (= size 0) (/= (mod size #x100000) 0) (= vs vm-max) (/= (aref *vm-addr* vs) addr)) cell_einval)
+          (t (let ((cid (aref *vm-cid* vs)))
+               (when (/= cid #xFFFFFFFF)
+                 (let ((cs (obj-find cid obj-mcont)))
+                   (when (= cs obj-max) (return-from hle cell_esrch))
+                   (when (> (+ (mc-used cs) size) (mc-size cs)) (return-from hle cell_enomem))
+                   (setf (mc-used cs) (+ (mc-used cs) size))
+                   (setq *mc-alloc* (+ *mc-alloc* size))))
+               (setf (aref *vm-psize* vs) (wrap 32 (+ (aref *vm-psize* vs) size)))
+               cell_ok)))))
+
+(deflv2 303 "sys_vm_return_memory" ((addr u32) (size u64))
+  (let ((vs (vm-slot-of addr)))
+    (cond ((or (= size 0) (/= (mod size #x100000) 0) (= vs vm-max) (/= (aref *vm-addr* vs) addr)) cell_einval)
+          ((or (<= (aref *vm-psize* vs) size) (< (- (aref *vm-psize* vs) size) #x100000)) cell_ebusy)
+          (t (let ((cid (aref *vm-cid* vs)))
+               (when (/= cid #xFFFFFFFF)
+                 (let ((cs (obj-find cid obj-mcont)))
+                   (when (< cs obj-max)
+                     (setf (mc-used cs) (if (>= (mc-used cs) size) (- (mc-used cs) size) 0))
+                     (setq *mc-alloc* (if (>= *mc-alloc* size) (- *mc-alloc* size) 0)))))
+               (setf (aref *vm-psize* vs) (wrap 32 (- (aref *vm-psize* vs) size)))
+               cell_ok)))))
+
+(defun vm-check-range (addr size)
+  (declare (type (unsigned-byte 32) addr size))
+  (if (= size 0)
+      cell_einval
+      (let ((vs (vm-slot-of addr)))
+        (if (or (= vs vm-max) (> (+ addr size) (+ (aref *vm-addr* vs) (aref *vm-vsize* vs))))
+            cell_einval
+            cell_ok))))
+
+(deflv2 304 "sys_vm_lock" ((addr u32) (size u32)) (vm-check-range addr size))
+(deflv2 305 "sys_vm_unlock" ((addr u32) (size u32)) (vm-check-range addr size))
+(deflv2 306 "sys_vm_touch" ((addr u32) (size u32)) (vm-check-range addr size))
+(deflv2 307 "sys_vm_flush" ((addr u32) (size u32)) (vm-check-range addr size))
+(deflv2 308 "sys_vm_invalidate" ((addr u32) (size u32)) (vm-check-range addr size))
+(deflv2 309 "sys_vm_store" ((addr u32) (size u32)) (vm-check-range addr size))
+(deflv2 310 "sys_vm_sync" ((addr u32) (size u32)) (vm-check-range addr size))
+
+(deflv2 311 "sys_vm_test" ((addr u32) (size u32) (result u32))
+  (cond ((= result 0) cell_efault)
+        ((/= (vm-check-range addr size) cell_ok) cell_einval)
+        (t (mem-write 64 result 2) cell_ok)))
+
+(deflv2 312 "sys_vm_get_statistics" ((addr u32) (stat u32))
+  (let ((vs (vm-slot-of addr)))
+    (cond ((= stat 0) cell_efault)
+          ((or (= vs vm-max) (/= (aref *vm-addr* vs) addr)) cell_einval)
+          (t (guest-fill stat 48 0)
+             (mem-write 32 (+ stat 32) (aref *vm-psize* vs))
+             (mem-write 32 (+ stat 36) (aref *vm-psize* vs))
              cell_ok))))
 

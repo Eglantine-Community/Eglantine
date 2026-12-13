@@ -1,0 +1,149 @@
+ok default non-root
+ok root flag
+ok user memory size 240 MiB
+ok user memory stat
+ok sys_sm_set_shop_mode
+ok sys_sm_get_ext_event2
+ok sys_sm_get_params
+ok sys_sm_initialize
+ok sys_sm_control_led
+ok sys_sm_ring_buzzer2
+ok sys_sm_ring_buzzer
+ok sys_console_write2
+ok sys_console_write
+ok sys_btsetting_if
+ok sys_ss_rng pkg 1 non-root
+ok sys_ss_ace pkg 1 non-root
+ok sys_ss_rng pkg 1 root
+ok sys_ss_secure_rtc
+ok sys_ss_appliance_info_manager
+ok sys_ss_get_console_id
+ok sys_ss_ace pkg 1 root
+ok sys_ss_ace pkg 3 root
+ok sys_ss_get_open_psid
+ok sys_ss_get_cache_of_product_mode
+ok sys_ss_get_cache_of_flash_ext_flag
+ok sys_ss_get_boot_device
+ok prx_register_module type 1 non-root
+ok prx_register_module type 1 root
+ok prx_register_module type 2
+ok prx_register_module type 3
+ok sys_config_open
+ok sys_config_add_service_listener seeded
+ok config event source=1
+ok sys_config_get_service_event
+ok sys_config_register_service
+ok custom service payload
+ok sys_config_unregister_service
+ok sys_config_close
+ok sys_storage_get_device_config
+ok sys_storage_report_devices
+ok sys_storage_get_device_info hdd
+ok sys_storage_open
+ok sys_storage_execute_device_command
+ok sys_storage_async_send_device_command
+ok sys_storage_close
+ok sys_usbd_initialize
+ok sys_usbd_get_device_list
+ok sys_usbd_register_ldd
+ok sys_usbd_finalize
+fs: sys_fs_mount CELL_FS_IOS:BUILTIN_FLASH (CELL_FS_FAT) -> /dev_flash2
+ok sys_fs_mount dev_flash2
+ok sys_fs_get_mount_info_size
+ok sys_fs_disk_free
+ok sys_fs_get_block_size
+ok sys_fs_sync
+fs: sys_fs_unmount /dev_flash2
+ok sys_fs_unmount
+ok sys_mmapper_allocate_fixed_address
+ok fixed address twice -> EEXIST
+ok sys_mmapper_change_address_access_right
+ok shm 64K
+ok shm_ext existing key different size -> EEXIST
+ok shm_ext next key -> OK
+ok shm from container
+ok container avail reduced
+ok container avail restored
+ok uart_init non-root -> ENOSYS
+ok uart_init root -> OK
+ok uart_init twice -> EPERM
+ok uart_get_params
+ok uart_send hw_conf
+ok uart_recv hw_conf
+ok uart_recv hdmi_0 monitor info
+ok hid_open
+ok hid_ioctl pkg 2
+ok hid_check_focus
+ok hid_is_root
+ok rsxaudio_init
+ok rsxaudio_import
+ok rsxaudio_create_connection
+ok rsxaudio dma silence addr
+ok rsxaudio dma io base
+ok rsxaudio prepare
+ok rsxaudio start
+ok rsxaudio finalize
+ok rsx_device_open
+ok rsx_device_map
+ok rsx_memory_allocate
+ok rsx_context_allocate
+ok RsxDriverInfo version
+ok RsxDriverInfo handler_queue
+ok rsx device DMA address
+ok rsx_context_iomap
+ok rsx_context_attr display buffer
+ok GCM_FLIP_HEAD resolves display offset -> buffer 1
+ok rsx_context_iounmap
+ok rsx_context_free
+ok rsx_device_close
+ok spu group 0x20A non-root -> EPERM
+ok ppu thread prio -200 non-root -> EINVAL
+ok ppu thread prio -200 root -> OK
+ok ppu thread get_priority -200
+ok spu group 0x20A root prio 6 -> OK
+ok spu group 248
+ok spu group log status
+ok spu group set_priority 10
+ok spu group get_priority 10
+ok spu group destroy
+ok sys_time_get_rtc non-root -> ENOSYS
+ok sys_time_set_timezone non-root -> ENOSYS
+ok set_sw_version non-root -> ENOSYS
+ok update_manager non-root -> ENOSYS
+ok sys_time_get_rtc root -> OK
+ok sys_time_set/get_timezone
+ok sys_time_set_current_time
+ok sw_version set/get
+ok update_manager 0x6003
+ok update_manager eeprom default lang
+ok update_manager eeprom write/read
+ok sys_55 root
+ok sys_561 root
+ok sys_bdemu_send_command
+ok sys_bluetooth_579
+ok sys_net_abort
+ok sys_net_infoctl
+ok sys_net_eurus_post_command
+ok sys_net_control
+ok sys_net_bnet_sysctl
+ok sys_net_bnet_socket
+ok sys_net_bnet_close
+ok sys_vm_memory_map
+ok sys_vm_lock
+ok sys_vm_unlock
+ok sys_vm_test
+ok sys_vm_append_memory
+ok sys_vm_return_memory
+ok sys_vm_unmap
+ok sys_io_buffer_create
+ok sys_io_buffer_allocate
+ok sys_io_buffer_free
+ok sys_io_buffer_destroy
+ok sys_crypto_engine_random_generate
+ok sys_bt_complete_wake_on_host
+ok sys_bt_clear_registered_contoller
+ok sys_598
+ok sys_638
+ok sys_dbg_init_exc
+ok sys_dbg_fin_exc
+[exit 0]

@@ -89,7 +89,7 @@
 
 (defhle "cellRtc" "cellRtcGetCurrentClockLocalTime" ((clock u32))
   (cond ((= clock 0) cell_rtc_error_invalid_pointer)
-        (t (rtc-set-tick clock (+ (rtc-now) (* (+ lv2-timezone lv2-summertime) 60000000))) cell_ok)))
+        (t (rtc-set-tick clock (+ (rtc-now) (* (+ *lv2-timezone* *lv2-summertime*) 60000000))) cell_ok)))
 
 (defhle "cellRtc" "cellRtcGetTick" ((time u32) (tick u32))
   (cond ((or (= time 0) (= tick 0)) cell_rtc_error_invalid_pointer)

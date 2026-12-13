@@ -148,9 +148,23 @@
       (progn (setf (rsx-flip-wait rsx) 2) 1)
       0))
 
+(defun rsx-resolve-flip-buffer (rsx head value)
+  "resolve GCM_FLIP_HEAD VALUE (queued flag 0x80000000 | id, display buffer offset, or id 0..7) -> buffer id 0..7"
+  (declare (type rsx rsx) (type u32 head value))
+  (cond ((logbitp 31 value)
+         (let ((idx (logand value #xF)))
+           (if (and (> idx 7) (/= (rsx-driver-info rsx) 0) (< head 2))
+               (ldb (byte 3 0) (mem-read 32 (+ (rsx-driver-info rsx) #x10B8 (* head #x40) #x14)))
+               (ldb (byte 3 0) idx))))
+        ((< value 8) value)
+        (t (let ((cnt (rsx-display-count rsx)))
+             (dotimes (b cnt 0)
+               (when (= (aref (rsx-display-offset rsx) b) value)
+                 (return b)))))))
+
 (defmethod-rsx GCM_FLIP_HEAD (#xE920 2 4) (value i)
-  "flip head I to display buffer VALUE (bits 0..2)"
-  (rsx-flip-synced rsx value))
+  "flip head I to display buffer VALUE (offset, queued 0x80000000|id, or id 0..7)"
+  (rsx-flip-synced rsx (rsx-resolve-flip-buffer rsx i value)))
 
 (defmethod-rsx GCM_FLIP_COMMAND #xFEAC (value)
   "the flip that cellGcmSetFlipCommand writes: display buffer VALUE"

@@ -20,12 +20,30 @@
         cell_ok)))
 
 ;; the console's time zone and summer time, minutes east of UTC
-(defconstant lv2-timezone 0)
-(defconstant lv2-summertime 0)
+(declaim (type (signed-byte 32) *lv2-timezone* *lv2-summertime*))
+(defparameter *lv2-timezone* 0)
+(defparameter *lv2-summertime* 0)
+
+(deflv2 119 "sys_time_get_rtc" ((rtc u32))
+  (cond ((not (process-root-p)) cell_enosys)
+        ((= rtc 0) cell_efault)
+        (t (mem-write 64 rtc (floor (+ *clock-epoch* (clock-now)) 1000000))
+           cell_ok)))
+
+(deflv2 143 "sys_time_set_timezone" ((timezone s32) (summertime s32))
+  (if (not (process-root-p))
+      cell_enosys
+      (progn (setq *lv2-timezone* timezone *lv2-summertime* summertime)
+             cell_ok)))
 
 (deflv2 144 "sys_time_get_timezone" ((timezone u32) (summertime u32))
   (cond ((or (= timezone 0) (= summertime 0)) cell_efault)
-        (t (mem-write 32 timezone lv2-timezone) (mem-write 32 summertime lv2-summertime) cell_ok)))
+        (t (mem-write 32 timezone (wrap 32 *lv2-timezone*))
+           (mem-write 32 summertime (wrap 32 *lv2-summertime*))
+           cell_ok)))
+
+(deflv2 146 "sys_time_set_current_time" ((sec s64) (nsec s64))
+  (if (not (process-root-p)) cell_enosys cell_ok))
 
 ;;; ---- sleeping -------------------------------------------------------------------------------
 

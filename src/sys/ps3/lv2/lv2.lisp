@@ -29,6 +29,22 @@
 (defconstant process-pid #x01000500)
 (defconstant process-ppid #x01000300)
 
+;; first word of the executable's SELF supplemental control flags (type 1), 0 for a plain ELF
+(declaim (type (unsigned-byte 32) *process-ctrl-flags*))
+(defparameter *process-ctrl-flags* 0)
+
+(defun process-root-p ()
+  "T when the executable's SELF control flags grant root permission (bits 30..31)"
+  (logtest *process-ctrl-flags* #xC0000000))
+
+(defun process-debug-p ()
+  "T when the executable's SELF control flags grant debug permission (bits 29, 31)"
+  (logtest *process-ctrl-flags* #xA0000000))
+
+(defun process-debug-or-root-p ()
+  "T when the executable's SELF control flags grant root or debug permission (bits 29..31)"
+  (logtest *process-ctrl-flags* #xE0000000))
+
 (deflv2 22 "_sys_process_exit" ((status s32) (arg2 u32) (arg3 u32))
   (:returns void)
   (hle-process-exit status))
@@ -65,11 +81,40 @@
 
 (deflv2-todo (402 "sys_tty_read"))
 
-;;; ---- the console's temperature ---------------------------------------------------
-;;; sys_game_get_temperature (383) answers the temperature of the CPU (SEL 0)
-;;; or the RSX (SEL 1) in whole degrees Celsius in the word's top byte (what
-;;; PKGi PS3 reads: temp >> 24, and 70 or more is high). There is no console
-;;; here: the answer is a made-up 50, said once.
+;;; ---- system manager (sys_sm) and console temperature -----------------------------
+;;; sys_sm_* syscalls govern system-manager parameters, external power/thermal
+;;; events, LEDs, buzzer, shop mode and shutdown/reboot ([RPCS3] lv2/sys_sm.cpp,
+;;; facts only). sys_game_get_temperature (383) answers the temperature of the
+;;; CPU (SEL 0) or the RSX (SEL 1) in whole degrees Celsius in the word's top
+;;; byte (what PKGi PS3 reads: temp >> 24, and 70 or more is high). There is no
+;;; console here: the answer is a made-up 50, said once.
+
+(deflv2 377 "sys_sm_set_shop_mode" ((mode s32))
+  cell_ok)
+
+(deflv2 378 "sys_sm_get_ext_event2" ((a1 u32) (a2 u32) (a3 u32) (a4 u64))
+  (cond ((and (/= a4 0) (/= a4 1)) cell_einval)
+        ((or (= a1 0) (= a2 0) (= a3 0)) cell_efault)
+        (t (mem-write 64 a1 0)
+           (mem-write 64 a2 0)
+           (mem-write 64 a3 0)
+           cell_eagain)))
+
+(deflv2 379 "sys_sm_shutdown" ((op u16) (param u32) (size u64))
+  (cond ((not (process-root-p)) cell_enosys)
+        ((or (= op #x100) (= op #x1100) (= op #x200) (= op #x1200))
+         (hle-process-exit 0)
+         cell_ok)
+        ((or (= op #x8201) (= op #x8202) (= op #x8204)) cell_enotsup)
+        (t cell_einval)))
+
+(deflv2 380 "sys_sm_get_params" ((a u32) (b u32) (c u32) (d u32))
+  (cond ((or (= a 0) (= b 0) (= c 0) (= d 0)) cell_efault)
+        (t (mem-write 8 a 0)
+           (mem-write 8 b 0)
+           (mem-write 32 c #x200)
+           (mem-write 64 d 7)
+           cell_ok)))
 
 (defconstant game-temperature-celsius 50)
 (declaim (type (unsigned-byte 1) *temperature-said*))
@@ -90,6 +135,15 @@
              (host-write-string " C for the CPU and the RSX (no console to read)") (host-newline))
            (mem-write 32 temperature (ash game-temperature-celsius 24))
            cell_ok)))
+
+(deflv2 386 "sys_sm_control_led" ((led u8) (action u8))
+  cell_ok)
+
+(deflv2 388 "sys_sm_ring_buzzer2" ((packet u64) (a1 u64) (a2 u64))
+  cell_ok)
+
+(deflv2 392 "sys_sm_ring_buzzer" ((packet u64) (a1 u64) (a2 u64))
+  cell_ok)
 
 ;;; ---- time ----------------------------------------------------------------------
 
@@ -124,6 +178,12 @@
 (defun user-memory-free ()
   "the bytes of user memory neither sys_memory_allocate nor the mmapper nor a container holds"
   (- (arena-size *user-arena*) (- (arena-used-bytes *user-arena*) *mc-alloc*) *mm-used*))
+
+(defun user-arena-set-size (size)
+  "set the user arena's capacity in bytes (64 KiB granules, up to 256 MiB) and reset it"
+  (declare (type (unsigned-byte 32) size))
+  (setf (arena-count *user-arena*) (min arena-max-granules (ash size -16)))
+  (arena-reset *user-arena*))
 
 ;; each granule of user memory: 1 when the allocation holding it asked for 1 MiB pages (sys_memory_get_page_attribute)
 (declaim (type (simple-array (unsigned-byte 8) (4096)) *user-page-1m*))
@@ -177,5 +237,6 @@
         (guest-set sys-memory-info available-user-memory mem-info (user-memory-free))
         cell_ok)))
 
-(deflv2-todo
-  (353 "sys_memory_get_user_memory_stat"))
+;; sys_memory_get_user_memory_stat (353): returns CELL_OK ([RPCS3] lv2/sys_memory.cpp, facts only).
+(deflv2 353 "sys_memory_get_user_memory_stat" ((mem-stat u32))
+  (if (= mem-stat 0) cell_efault cell_ok))
