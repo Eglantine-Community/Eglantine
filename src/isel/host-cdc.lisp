@@ -83,3 +83,63 @@
 (defrewrite sub-is-add-complement (w a b)
   (wrap w (- a b))
   (wrap w (+ (+ a (logxor b (- (ash 1 w) 1))) 1)))
+
+;;; ---- a flag from arithmetic: the 6600 has no instruction that sets a register from a compare -------
+;;
+;; Only a branch reads a compare on the 6600 (ZR, NZ, PL, NG ...). A guest's
+;; flag write (the 6502's Z, C, V) is a value of 0 or 1: the core forms
+;; CARRY-OUT, ADD-OVERFLOW, BORROW-OUT, SUB-OVERFLOW, b2i of = and >= (the
+;; forms flagfuse.lisp's lazy formulas give too). Here they become adds,
+;; shifts and booleans. All but OC-GE-60 are identities of the core
+;; vocabulary, true on every host where their :widths hold
+;; (tests/isel/ocflags.lisp proves each at 8 and 16 bits and refutes those
+;; with :widths for wider operands). They stay with the CDC hosts: loaded
+;; for every host, they changed one of rec_bytes_ppu's x86 blocks (863 ->
+;; 910 bytes). tile.lisp's CARRY-OUT-COMPARE and ADD-OVERFLOW-SIGNS cover a
+;; carry in of 0 only, and with a compare.
+
+;; Z: x mod 2^w is 0 exactly when x mod 2^w + 2^w - 1 has no bit w
+(defrewrite zero-test-is-carry (w x)
+  (b2i (= (wrap w x) 0))
+  (logxor (ash (+ (wrap w x) (- (ash 1 w) 1)) (- w)) 1))
+
+;; the carry out of a + b + c: bit w of the sum, for a and b of w bits and c
+;; of 1 (the 6502's ADC's C)
+(defrewrite carry-out-is-sum-bit (w a b c)
+  (carry-out w a b c)
+  (ash (+ (+ a b) c) (- w))
+  :widths ((a w) (b w) (c 1)))
+
+;; no borrow out of a - b - (1 - c): bit w of a + (2^w - 1 - b) + c (the
+;; 6502's SBC's C)
+(defrewrite not-borrow-is-sum-bit (w a b c)
+  (- 1 (borrow-out w a b (- 1 c)))
+  (ash (+ (+ a (logxor b (- (ash 1 w) 1))) c) (- w))
+  :widths ((a w) (b w) (c 1)))
+
+;; the signed overflow of a + b + c: the operands' signs agree and the
+;; sum's differs [HD13, 2-13], for c of 1 bit (the 6502's ADC's V)
+(defrewrite add-overflow-cin-signs (w a b c)
+  (add-overflow w a b c)
+  (bit-at (logand (logxor (wrap w a) (wrap w (+ a b c))) (logxor (wrap w b) (wrap w (+ a b c)))) (- w 1))
+  :widths ((c 1)))
+
+;; the signed overflow of a - b - (1 - c): the operands' signs differ and
+;; the difference's differs from a's [HD13, 2-13] (the 6502's SBC's V)
+(defrewrite sub-overflow-borrow-signs (w a b c)
+  (sub-overflow w a b (- 1 c))
+  (bit-at (logand (logxor (wrap w a) (wrap w b)) (logxor (wrap w a) (wrap w (- a b (- 1 c))))) (- w 1))
+  :widths ((c 1)))
+
+;; equality as two orders (the 6502's CMP's Z)
+(defrewrite equal-is-both-ge (a b)
+  (b2i (= a b))
+  (logand (b2i (>= a b)) (b2i (>= b a))))
+
+;; a >= b on the long adder: IXi Xj-Xk is a - b, or one's complement
+;; negative (bit 59 set) when a < b, for a and b below 2^58; bit 59 of its
+;; complement, rotated to bit 0 (LX 1), masked (the 6502's CMP's C)
+(defrewrite oc-ge-60 (a b)
+  (b2i (>= a b))
+  (logand (rotl 60 (wrap 60 (logxor (wrap 60 (- a b (b2i (< a b)))) (- (ash 1 60) 1))) 1) 1)
+  :widths ((a 58) (b 58)))

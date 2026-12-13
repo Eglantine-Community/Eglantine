@@ -1,0 +1,29 @@
+zero-test-is-carry: (b2i (= (wrap w x) 0)) = (logxor (ash (+ (wrap w x) (- (ash 1 w) 1)) (- w)) 1), :widths nil
+  at 8 bits, every operand: proved
+  at 16 bits, every operand: proved
+carry-out-is-sum-bit: (carry-out w a b c) = (ash (+ (+ a b) c) (- w)), :widths ((a w) (b w) (c 1))
+  at 8 bits, operands of its :widths: proved
+  at 8 bits, operands of 72 bits: refuted
+  at 16 bits, operands of its :widths: proved
+  at 16 bits, operands of 72 bits: refuted
+not-borrow-is-sum-bit: (- 1 (borrow-out w a b (- 1 c))) = (ash (+ (+ a (logxor b (- (ash 1 w) 1))) c) (- w)), :widths ((a w) (b w) (c 1))
+  at 8 bits, operands of its :widths: proved
+  at 8 bits, operands of 72 bits: refuted
+  at 16 bits, operands of its :widths: proved
+  at 16 bits, operands of 72 bits: refuted
+add-overflow-cin-signs: (add-overflow w a b c) = (bit-at (logand (logxor (wrap w a) (wrap w (+ a b c))) (logxor (wrap w b) (wrap w (+ a b c)))) (- w 1)), :widths ((c 1))
+  at 8 bits, operands of its :widths: proved
+  at 8 bits, operands of 72 bits: refuted
+  at 16 bits, operands of its :widths: proved
+  at 16 bits, operands of 72 bits: refuted
+sub-overflow-borrow-signs: (sub-overflow w a b (- 1 c)) = (bit-at (logand (logxor (wrap w a) (wrap w b)) (logxor (wrap w a) (wrap w (- a b (- 1 c))))) (- w 1)), :widths ((c 1))
+  at 8 bits, operands of its :widths: proved
+  at 8 bits, operands of 72 bits: refuted
+  at 16 bits, operands of its :widths: proved
+  at 16 bits, operands of 72 bits: refuted
+equal-is-both-ge: (b2i (= a b)) = (logand (b2i (>= a b)) (b2i (>= b a))), :widths nil
+  every operand: proved
+oc-ge-60: (b2i (>= a b)) = (logand (rotl 60 (wrap 60 (logxor (wrap 60 (- a b (b2i (< a b)))) (- (ash 1 60) 1))) 1) 1), :widths ((a 58) (b 58))
+  operands of its :widths: proved
+  operands of 60 bits: refuted
+[exit 0]
