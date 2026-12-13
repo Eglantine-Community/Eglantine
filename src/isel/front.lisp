@@ -358,6 +358,8 @@
            (npc-place (and ctrl (getf ctrl :npc)))
            (def-npc (guest-default-npc isa))
            (mmodel (if mp memory-model (lambda (e) (if host (host-memory-model e host isa) e))))
+           ;; a call of the ISA's with an expansion read as it (match.lisp): A64's FP rules
+           (*canon-expand-calls* t)
            (*assume* assume)
            (*pure-fns* (guest-readers isa :extra extra-readers))
            (*static-test-p* #'static-p)

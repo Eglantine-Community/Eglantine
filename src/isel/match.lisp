@@ -213,17 +213,31 @@
      code reads them without changing them (alphaalpha.lisp): each call gives the same body, with the
      names a macro's expansion made (GENSYM) the same each time")
 
+  (defvar *canon-expand-calls* nil
+    "true: CANON reads a call of a function that has an expansion (its symbol's :EXPANSION, a macro of
+     the call's arguments after the state: A64's FP functions, src/isa/a64/fp.lisp) as that expansion,
+     so that a guest's front sees the forms of core the function computes with and the state it
+     writes, where the interpreter calls it. A pair's front binds it (GUEST-EFFECTS); a host's tiles
+     read the calls (src/isel/a64vec.lisp inlines them itself)")
+
+  (defvar *insn-canon-expanded-memo* nil
+    "INSN-CANON's bodies by instruction under *CANON-EXPAND-CALLS*, as *INSN-CANON-MEMO* keeps the others")
+
   (defmacro with-insn-canon-memo (&body body)
     "BODY with INSN-CANON's bodies kept (*INSN-CANON-MEMO*), in the table of a WITH-INSN-CANON-MEMO
      around it if there is one"
-    `(let ((*insn-canon-memo* (or *insn-canon-memo* (make-hash-table :test 'eq)))) ,@body))
+    `(let ((*insn-canon-memo* (or *insn-canon-memo* (make-hash-table :test 'eq)))
+           (*insn-canon-expanded-memo* (or *insn-canon-expanded-memo* (make-hash-table :test 'eq))))
+       ,@body))
 
   (defun insn-canon (insn)
-    "INSN's semantics as isel reads them: CANON with its ISA in scope (kept in *INSN-CANON-MEMO*)"
-    (if *insn-canon-memo*
-        (multiple-value-bind (body kept) (gethash insn *insn-canon-memo*)
-          (if kept body (setf (gethash insn *insn-canon-memo*) (insn-canon-1 insn))))
-        (insn-canon-1 insn)))
+    "INSN's semantics as isel reads them: CANON with its ISA in scope (kept in *INSN-CANON-MEMO*, or
+     under *CANON-EXPAND-CALLS* in *INSN-CANON-EXPANDED-MEMO*)"
+    (let ((memo (if *canon-expand-calls* *insn-canon-expanded-memo* *insn-canon-memo*)))
+      (if memo
+          (multiple-value-bind (body kept) (gethash insn memo)
+            (if kept body (setf (gethash insn memo) (insn-canon-1 insn))))
+          (insn-canon-1 insn))))
 
   (defun insn-canon-1 (insn)
     "INSN-CANON, without the memo"
@@ -310,6 +324,9 @@
           ((or (area-macro-p (car form)) (local-macro-p (car form)))
            (canon (macroexpand-1 form *canon-env*)))
           ((sign-bit-primitive-p (car form)) (canon (sign-bit-form form)))
+          ;; a call of a function with an expansion, its state argument left out (*CANON-EXPAND-CALLS*)
+          ((and *canon-expand-calls* (symbolp (car form)) (get (car form) :expansion))
+           (canon (macroexpand-1 (cons (get (car form) :expansion) (cddr form)) *canon-env*)))
           ((eq (car form) 'lambda)
            (list* 'lambda (second form)
                   (mapcar #'canon (remove-if #'declare-form-p (cddr form)))))

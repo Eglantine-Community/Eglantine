@@ -36,7 +36,13 @@
 ;;;; "standard FPSCR value"). Each function takes the state (for the flags)
 ;;;; and C; DEFFP defines NAME-32 and NAME-64, FMT, W and SIGN in the body
 ;;;; bound to the format; (FP NAME FMT args...) calls the one of a constant
-;;;; format.
+;;;; format. Each function is an expansion too (DEFFP-1): a macro of its
+;;;; arguments after the state, the function's :EXPANSION. The interpreter
+;;;; calls the function; a pair's front reads the call as its expansion
+;;;; (src/isel/match.lisp, *CANON-EXPAND-CALLS*), so that it sees the core's
+;;;; IEEE primitives, FPSR's flags as a write of that slot and FPCR's
+;;;; fields as reads of it, which the pair plans at one value each (FPCR's
+;;;; seeds: src/isel/a64x86.lisp, *A64-SEEDS*).
 
 (in-package :isa.a64)
 
@@ -54,29 +60,46 @@
 (defmacro fp-flush-p (fmt c) (if (eq fmt :f16) `(fz16-p ,c) `(fz-p ,c)))
 (defmacro dn-p (c) `(= (bit-at ,c 25) 1))
 (defmacro ahp-p (c) `(= (bit-at ,c 26) 1))
-;; FPRoundingMode(C) as a primitive's code: RN 0 (:rne), RP 3 (:rup), RM 4 (:rdn), RZ 2 (:rtz)
-(defmacro fp-rm (c) `(case (bit-field ,c 22 2) (0 0) (1 3) (2 4) (t 2)))
+;; FPRoundingMode(C) as a primitive's code: RN 0 (:rne), RP 3 (:rup), RM 4 (:rdn), RZ 2 (:rtz);
+;; tests of =, which isel folds where RMode is a seed's value (a CASE's EQL of a quoted key it does not)
+(defmacro fp-rm (c)
+  (let ((m (gensym "RMODE")))
+    `(let ((,m (bit-field ,c 22 2))) (if (= ,m 0) 0 (if (= ,m 1) 3 (if (= ,m 2) 4 2))))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun fp-suffix-name (name w) (intern (format nil "~A-~D" (symbol-name name) w) :isa.a64)))
 
+;; (deffp-1 fn form (params) types body...): FORM, a macro of (c params...)
+;; that binds them around BODY, and FN, the function of (cpu c params...)
+;; that runs it; FORM is FN's :EXPANSION (the header)
+(defmacro deffp-1 (fn form (&rest params) types &body body)
+  `(progn
+     (defmacro ,form (&rest xs) (list* 'let (mapcar #'list '(c ,@params) xs) ',body))
+     (defun ,fn (cpu c ,@params)
+       (declare (type a64 cpu) (type (unsigned-byte 32) c) ,@types)
+       (with-isa (a64) (,form c ,@params)))
+     (setf (get ',fn :expansion) ',form)))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun fp-form-name (name w) (intern (format nil "~A-~D-FORM" (symbol-name name) w) :isa.a64))
+  (defun fp-arg-name (a) (if (consp a) (first a) a)))
+
 ;; (deffp name (args) body...): NAME-16 (under :fp16), NAME-32 and NAME-64 of (cpu c args...),
 ;; each argument a value of the format's width, or (name type); FMT, W, SIGN,
-;; EBITS (the exponent's width) and FBITS (the fraction's) in BODY are the format's
+;; EBITS (the exponent's width) and FBITS (the fraction's) in BODY are the format's;
+;; each with its expansion NAME-W-FORM (DEFFP-1)
 (defmacro deffp (name (&rest args) &body body)
   `(progn
      ,@(loop for (fmt w eb fb) in (append (when (a64-has :fp16) '((:f16 16 5 10)))
                                           '((:f32 32 8 23) (:f64 64 11 52)))
-             collect `(defun ,(fp-suffix-name name w) (cpu c ,@(mapcar (lambda (a) (if (consp a) (first a) a)) args))
-                        (declare (type a64 cpu) (type (unsigned-byte 32) c)
-                                 ,@(mapcar (lambda (a) (if (consp a)
-                                                           `(type ,(second a) ,(first a))
-                                                           `(type (unsigned-byte ,w) ,a)))
-                                           args))
-                        (with-isa (a64)
-                          ,@(sublis (list (cons 'fmt fmt) (cons 'w w) (cons 'sign (ash 1 (- w 1)))
-                                          (cons 'ebits eb) (cons 'fbits-of fb))
-                                    body))))))
+             collect `(deffp-1 ,(fp-suffix-name name w) ,(fp-form-name name w) ,(mapcar #'fp-arg-name args)
+                        ,(mapcar (lambda (a) (if (consp a)
+                                                 `(type ,(second a) ,(first a))
+                                                 `(type (unsigned-byte ,w) ,a)))
+                                 args)
+                        ,@(sublis (list (cons 'fmt fmt) (cons 'w w) (cons 'sign (ash 1 (- w 1)))
+                                        (cons 'ebits eb) (cons 'fbits-of fb))
+                                  body)))))
 
 ;; (fp name fmt args...): NAME-16, NAME-32 or NAME-64
 (defmacro fp (name fmt &rest args)
@@ -392,26 +415,21 @@
 ;; and the output rounded under C. ODD 1: round to odd (FCVTXN): the
 ;; result toward zero, its last bit set where inexact ([SAILARM]
 ;; FPRoundBase's FPRounding_ODD)
-(defun fp-s2d (cpu c a)
-  (declare (type a64 cpu) (type (unsigned-byte 32) c a))
-  (with-isa (a64)
-    (let ((x (fp-in :f32 c a)))
-      (if (fnan-p :f32 x)
-          (progn (when (fsnan-p :f32 x) (fp-raise 1))
-                 (if (dn-p c) (fdefault-nan :f64) (fp-convert-nan :f64 :f32 x)))
-          (fcvt :f64 :f32 :rne x)))))
-(defun fp-d2s (cpu c a rm odd)
-  (declare (type a64 cpu) (type (unsigned-byte 32) c) (type (unsigned-byte 64) a)
-           (type (unsigned-byte 3) rm) (type bit odd))
-  (with-isa (a64)
-    (let ((x (fp-in :f64 c a)))
-      (cond ((fnan-p :f64 x)
-             (when (fsnan-p :f64 x) (fp-raise 1))
-             (if (dn-p c) (fdefault-nan :f32) (fp-convert-nan :f32 :f64 x)))
-            ((= odd 1)
-             (let ((fl (fflags fcvt :f32 :f64 :rtz x :tiny :before)) (r (fcvt :f32 :f64 :rtz x)))
-               (fp-out :f32 c (if (and (/= (logand fl 16) 0) (not (finf-p :f32 r))) (logior r 1) r) fl)))
-            (t (fp-out :f32 c (fcvt :f32 :f64 rm x) (fflags fcvt :f32 :f64 rm x :tiny :before)))))))
+(deffp-1 fp-s2d fp-s2d-form (a) ((type (unsigned-byte 32) a))
+  (let ((x (fp-in :f32 c a)))
+    (if (fnan-p :f32 x)
+        (progn (when (fsnan-p :f32 x) (fp-raise 1))
+               (if (dn-p c) (fdefault-nan :f64) (fp-convert-nan :f64 :f32 x)))
+        (fcvt :f64 :f32 :rne x))))
+(deffp-1 fp-d2s fp-d2s-form (a rm odd) ((type (unsigned-byte 64) a) (type (unsigned-byte 3) rm) (type bit odd))
+  (let ((x (fp-in :f64 c a)))
+    (cond ((fnan-p :f64 x)
+           (when (fsnan-p :f64 x) (fp-raise 1))
+           (if (dn-p c) (fdefault-nan :f32) (fp-convert-nan :f32 :f64 x)))
+          ((= odd 1)
+           (let ((fl (fflags fcvt :f32 :f64 :rtz x :tiny :before)) (r (fcvt :f32 :f64 :rtz x)))
+             (fp-out :f32 c (if (and (/= (logand fl 16) 0) (not (finf-p :f32 r))) (logior r 1) r) fl)))
+          (t (fp-out :f32 c (fcvt :f32 :f64 rm x) (fflags fcvt :f32 :f64 rm x :tiny :before))))))
 
 ;; FPConvert from f16: never flushed; with C.AHP (the alternative half
 ;; precision) the exponent 31 is a number's, 2^16 to 131008, and there is no
@@ -426,12 +444,8 @@
               (when (fsnan-p :f16 ,v) (fp-raise 1))
               (if (dn-p ,c) (fdefault-nan ,to) (fp-convert-nan ,to :f16 ,v)))
              (t (fcvt ,to :f16 :rne ,v))))))
-(defun fp-h2s (cpu c a)
-  (declare (type a64 cpu) (type (unsigned-byte 32) c) (type (unsigned-byte 16) a))
-  (with-isa (a64) (fp-h2x :f32 c a)))
-(defun fp-h2d (cpu c a)
-  (declare (type a64 cpu) (type (unsigned-byte 32) c) (type (unsigned-byte 16) a))
-  (with-isa (a64) (fp-h2x :f64 c a)))
+(deffp-1 fp-h2s fp-h2s-form (a) ((type (unsigned-byte 16) a)) (fp-h2x :f32 c a))
+(deffp-1 fp-h2d fp-h2d-form (a) ((type (unsigned-byte 16) a)) (fp-h2x :f64 c a))
 
 ;; FPConvert to f16 in RM: the input flushed under C.FZ, the result not.
 ;; With C.AHP a NaN gives a zero of its sign and an infinity or an
@@ -454,12 +468,8 @@
                     (progn (fp-raise (fflags fcvt :f16 ,from ,rm half :tiny :before)) (+ ,h #x400)))))
              (t (fp-raise (fflags fcvt :f16 ,from ,rm ,v :tiny :before))
                 (fcvt :f16 ,from ,rm ,v))))))
-(defun fp-s2h (cpu c a rm)
-  (declare (type a64 cpu) (type (unsigned-byte 32) c a) (type (unsigned-byte 3) rm))
-  (with-isa (a64) (fp-x2h :f32 c a rm)))
-(defun fp-d2h (cpu c a rm)
-  (declare (type a64 cpu) (type (unsigned-byte 32) c) (type (unsigned-byte 64) a) (type (unsigned-byte 3) rm))
-  (with-isa (a64) (fp-x2h :f64 c a rm)))
+(deffp-1 fp-s2h fp-s2h-form (a rm) ((type (unsigned-byte 32) a) (type (unsigned-byte 3) rm)) (fp-x2h :f32 c a rm))
+(deffp-1 fp-d2h fp-d2h-form (a rm) ((type (unsigned-byte 64) a) (type (unsigned-byte 3) rm)) (fp-x2h :f64 c a rm))
 
 ;;; ---- the estimates and their Newton-Raphson steps -----------------------------------
 
