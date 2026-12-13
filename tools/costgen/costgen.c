@@ -308,31 +308,188 @@ desc_stems(FILE *f, const char *desc)
 	}
 }
 
+/*
+ * xspe's own classes: forms ucas has no class for, priced from the same
+ * tables ucas's rows come from.  Its classes are its own code generator's;
+ * xspe's x86 host also emits LDMXCSR and STMXCSR (the float flag tiles,
+ * src/isel/x86flags.lisp), which ucas does not.  A class here is scalar
+ * (the models list it after ucas's scalar classes, before :valu), and has
+ * a row on each of ucas's cores; the x86-64-vN levels take the worst
+ * latency and the worst reciprocal throughput of their members, with the
+ * first member's uops and ports, as x86data.c's x86_init() does.
+ *
+ * The rows, per core: the uops, the reciprocal throughput (TP_unrolled)
+ * and the ports are uops.info's [UOPSINFO] for the M32 form; uops.info
+ * has no latency for LDMXCSR (no register result) and a store's address
+ * latency for STMXCSR, so the latency is [AGNER]'s for the core.
+ * Source U: as said; E: a column of another core, as the row's comment
+ * says.  uops.info measures RPL's core as ADL-P (Golden Cove), and gives
+ * Zen 1 and Zen 2 (ZEN+, ZEN2) no ports for STMXCSR.  [AGNER]'s reciprocal
+ * throughput of LDMXCSR on Zen 3 and Zen 4 (20, 21; 6 and 7 ops) is not
+ * uops.info's (1.5, 2; 1 uop): the rows take uops.info's.
+ */
+#define NOWN 2
+struct own_row {
+	int ua;
+	float lat, rtp;
+	int uops;
+	const char *ports;	/* the µarch's port names, space-separated */
+	char src;
+};
+static const struct {
+	const char *key, *name, *desc;
+	struct own_row row[UA_V2];
+} own_classes[NOWN] = {
+	{"LDMXCSR", "ldmxcsr", "ldmxcsr m32: MXCSR loaded (and vldmxcsr)", {
+		{UA_SKL, 5, 3, 4, "p0 p2 p3 p5 p6", 'U'},
+		{UA_SKX, 5, 3, 4, "p0 p2 p3 p5 p6", 'U'},
+		/* the latency Ice Lake's ([AGNER] has no Golden Cove) */
+		{UA_GLC, 6, 4.13f, 4, "p0 p1 p2 p3 p5 p6 p11", 'E'},
+		{UA_RPL, 6, 4.13f, 4, "p0 p1 p2 p3 p5 p6 p11", 'E'},
+		/* the latency Zen 3's and Zen 4's ([AGNER] gives none on Zen 1, 2);
+		 * ucas's zen1 has one vector pipe, FP0 (its uarchs[] port count) */
+		{UA_ZEN2, 13, 2, 1, "FP3", 'E'},
+		{UA_ZEN1, 13, 2, 1, "FP0", 'E'},
+		{UA_ZEN3, 13, 1.5f, 1, "FP0 FP1", 'U'},
+		{UA_ZEN4, 13, 2, 1, "FP0 FP1", 'U'},
+	}},
+	{"STMXCSR", "stmxcsr", "stmxcsr m32: MXCSR stored (and vstmxcsr)", {
+		{UA_SKL, 5, 1, 4, "p0 p2 p3 p4 p6 p7", 'U'},
+		{UA_SKX, 4, 1, 4, "p0 p2 p3 p4 p6 p7", 'U'},
+		/* the latency Ice Lake's */
+		{UA_GLC, 5, 1, 4, "p0 p4 p6 p7 p8 p9", 'E'},
+		{UA_RPL, 5, 1, 4, "p0 p4 p6 p7 p8 p9", 'E'},
+		/* the latency and the ports Zen 3's (zen1: FP0, as above) */
+		{UA_ZEN2, 13, 16, 2, "FP0 FP1 FP45", 'E'},
+		{UA_ZEN1, 13, 15, 2, "FP0", 'E'},
+		{UA_ZEN3, 13, 15.1f, 2, "FP0 FP1 FP45", 'U'},
+		{UA_ZEN4, 13, 15.09f, 2, "FP0 FP1 FP45", 'U'},
+	}},
+};
+static struct xcost own_x[NOWN][UA_N];
+
+static void
+own_init(void)
+{
+	static int ready;
+	static const int members[3][3] = {
+		{UA_SKL, UA_GLC, UA_ZEN4},	/* v2 */
+		{UA_SKL, UA_GLC, UA_ZEN4},	/* v3 */
+		{UA_SKX, UA_GLC, UA_ZEN4},	/* v4 */
+	};
+	int i, j, k, p;
+
+	if (ready)
+		return;
+	ready = 1;
+	for (i = 0; i < NOWN; i++) {
+		for (j = 0; j < UA_V2; j++) {
+			const struct own_row *r = &own_classes[i].row[j];
+			const struct uarch *u = &uarchs[r->ua];
+			struct xcost *x = &own_x[i][r->ua];
+			char names[128], *t;
+
+			if (x->have)
+				die("own class %s: two rows of %s", own_classes[i].key, u->name);
+			x->lat = r->lat;
+			x->rtp = r->rtp;
+			x->uops = (uint8_t)r->uops;
+			x->src = r->src;
+			x->have = 1;
+			snprintf(names, sizeof names, "%s", r->ports);
+			for (t = strtok(names, " "); t; t = strtok(NULL, " ")) {
+				for (p = 0; p < u->nport && strcmp(u->port[p], t); p++)
+					;
+				if (p == u->nport)
+					die("own class %s: %s has no port %s", own_classes[i].key, u->name, t);
+				x->ports |= (uint16_t)(1u << p);
+			}
+		}
+		for (j = 0; j < UA_V2; j++)
+			if (!own_x[i][j].have)
+				die("own class %s: no row of %s", own_classes[i].key, uarchs[j].name);
+		for (j = UA_V2; j <= UA_V4; j++) {
+			struct xcost *x = &own_x[i][j];
+			*x = own_x[i][members[j - UA_V2][0]];
+			x->src = 'G';
+			for (k = 1; k < 3; k++) {
+				const struct xcost *o = &own_x[i][members[j - UA_V2][k]];
+				if (o->lat > x->lat)
+					x->lat = o->lat;
+				if (o->rtp > x->rtp)
+					x->rtp = o->rtp;
+			}
+		}
+	}
+}
+
+/* a class, ucas's (1 .. XC_N-1) or xspe's own (XC_N .. XC_N+NOWN-1) */
+static const char *
+cls_key(int c)
+{
+	return c < XC_N ? xc_enum[c] : own_classes[c - XC_N].key;
+}
+
+static const char *
+cls_name(int c)
+{
+	return c < XC_N ? xc_name[c] : own_classes[c - XC_N].name;
+}
+
+static const char *
+cls_desc(int c)
+{
+	return c < XC_N ? xc_desc[c] : own_classes[c - XC_N].desc;
+}
+
+static const struct xcost *
+cls_cost(int ua, int c, int vw)
+{
+	if (c < XC_N)
+		return xcost_get(ua, c, vw);
+	own_init();
+	return vw == VW_X && own_x[c - XC_N][ua].have ? &own_x[c - XC_N][ua] : NULL;
+}
+
+/* the I-th class in the models' order: ucas's scalar ones, xspe's own, ucas's vector ones */
+#define NCLS (XC_N - 1 + NOWN)
+static int
+cls_at(int i)
+{
+	if (i < XC_VALU - 1)
+		return i + 1;
+	if (i < XC_VALU - 1 + NOWN)
+		return XC_N + (i - (XC_VALU - 1));
+	return i + 1 - NOWN;
+}
+
 static void
 write_xclass(const char *dir)
 {
 	FILE *f = open_out(dir, "xclass.lisp");
-	int c;
+	int c, i;
 
 	header(f, "xclass.lisp", "ucas's x86-64 instruction classes");
 	fprintf(f, ";;;; Generated by tools/costgen/costgen.c from ucas %s: src/x86.h (the XC_*\n"
 	    ";;;; enum) and src/x86data.c (xc_name, xc_desc). A class groups the forms that\n"
-	    ";;;; cost the same; the per-µarch numbers are in <model>.lisp.\n", commit);
+	    ";;;; cost the same; the per-µarch numbers are in <model>.lisp. :ldmxcsr and\n"
+	    ";;;; :stmxcsr are costgen's own (own_classes[]): ucas has no class for them.\n", commit);
 	footer_regen(f);
 	fprintf(f, "\n(in-package :isa.x86)\n\n");
 	fprintf(f, ";; (class ucas-name \"the forms ucas puts in it\" (mnemonic stems of that text))\n");
 	fprintf(f, "(defparameter *x86-cost-classes*\n  '(");
-	for (c = 1; c < XC_N; c++) {
-		if (!xc_enum[c])
+	for (i = 0; i < NCLS; i++) {
+		c = cls_at(i);
+		if (!cls_key(c))
 			die("x86.h has a class costgen does not name (%d)", c);
-		fprintf(f, "%s(", c > 1 ? "\n    " : "");
-		lkey(f, xc_enum[c]);
+		fprintf(f, "%s(", i ? "\n    " : "");
+		lkey(f, cls_key(c));
 		fputc(' ', f);
-		lstr(f, xc_name[c]);
+		lstr(f, cls_name(c));
 		fputc(' ', f);
-		lstr(f, xc_desc[c]);
+		lstr(f, cls_desc(c));
 		fprintf(f, "\n     (");
-		desc_stems(f, xc_desc[c]);
+		desc_stems(f, cls_desc(c));
 		fprintf(f, "))");
 	}
 	fprintf(f, "))\n");
@@ -346,7 +503,7 @@ write_uarch(const char *dir, int ua)
 	const char *name = model_name(ua);
 	char file[64], what[160];
 	FILE *f;
-	int c, w, i, first;
+	int c, w, i, j, first;
 	const char *colon = strchr(u->desc, ':');
 
 	snprintf(file, sizeof file, "%s.lisp", name);
@@ -356,7 +513,8 @@ write_uarch(const char *dir, int ua)
 	header(f, file, what);
 	fprintf(f, ";;;; Generated by tools/costgen/costgen.c from ucas %s, src/x86data.c (compiled\n"
 	    ";;;; in: uarchs[] and xcost_get(), whose table x86_init() derives from the\n"
-	    ";;;; transcribed rows; see that file's header for the method).\n", commit);
+	    ";;;; transcribed rows; see that file's header for the method); :ldmxcsr and\n"
+	    ";;;; :stmxcsr from costgen's own rows (own_classes[], uops.info and Agner Fog's).\n", commit);
 	footer_regen(f);
 	fprintf(f, ";;;;\n;;;; A row: (class (width latency reciprocal-throughput uops \"ports\" source) ...),\n"
 	    ";;;; cycles; width :x scalar or xmm, :y ymm, :z zmm. Sources:\n");
@@ -383,17 +541,18 @@ write_uarch(const char *dir, int ua)
 		lstr(f, u->port[i]);
 	}
 	fprintf(f, "))\n  :rows\n  (");
-	for (c = 1, first = 1; c < XC_N; c++) {
+	for (j = 0, first = 1; j < NCLS; j++) {
 		int any = 0;
+		c = cls_at(j);
 		for (w = 0; w < 3; w++) {
-			const struct xcost *x = xcost_get(ua, c, w);
+			const struct xcost *x = cls_cost(ua, c, w);
 			char ports[128] = "";
 			size_t at = 0;
 			if (!x || (w > VW_X && c < XC_VALU))
 				continue;
 			if (!any) {
 				fprintf(f, "%s(", first ? "" : "\n   ");
-				lkey(f, xc_enum[c]);
+				lkey(f, cls_key(c));
 				first = 0;
 				any = 1;
 			}
@@ -461,6 +620,8 @@ static const struct {
 	{"timestamp", {XC_RDTSC, XC_RDTSCP}},		/* the time-stamp counter */
 	{"fence", {XC_LFENCE}},				/* what orders a read of it */
 	{"timedwait", {XC_MWAITX}},			/* the shortest timed wait */
+	{"fpenv-load", {XC_N + 0}},			/* the float control and status register loaded (LDMXCSR) */
+	{"fpenv-store", {XC_N + 1}},			/* and stored (STMXCSR) */
 	{"fadd", {XC_VFADD}},
 	{"fmul", {XC_VFMUL}},
 	{"fma", {XC_VFMA}},
@@ -553,7 +714,8 @@ write_generic_cpu(const char *dir)
 	    ";;;; scalar or 128-bit form, :y a 256-bit one (vector kinds only); no :z (no\n"
 	    ";;;; xspe form is 512 bits wide). A host maps its forms onto kinds: x86 by\n"
 	    ";;;; class through :kinds (src/isa/x86/cost.lisp), RV64 and later hosts by\n"
-	    ";;;; the operations their semantics perform (COST-SEM-KIND, src/core/cost.lisp).\n");
+	    ";;;; the operations their semantics perform (COST-SEM-KIND, src/core/cost.lisp).\n"
+	    ";;;; :fpenv-load and :fpenv-store are costgen's own classes (own_classes[]).\n");
 	fprintf(f, "\n(in-package :core)\n\n(defcostmodel generic-cpu :isa :generic :role :cpu :unit :cycle\n  :doc ");
 	lstr(f, "a CPU whose core the build has no model of: per kind of operation, the median "
 	    "of ucas's x86-64 cores (Skylake, Skylake-X, Golden Cove, Raptor Lake, Zen 1 to 4) "
@@ -569,25 +731,25 @@ write_generic_cpu(const char *dir)
 		lkey(f, cpu_kinds[k].kind);
 		for (j = 0; j < 3 && cpu_kinds[k].cls[j]; j++) {
 			fputc(' ', f);
-			lkey(f, xc_enum[cpu_kinds[k].cls[j]]);
+			lkey(f, cls_key(cpu_kinds[k].cls[j]));
 		}
 		for (j = 0; j < (int)(sizeof cpu_kinds_also / sizeof cpu_kinds_also[0]); j++)
 			if (!strcmp(cpu_kinds_also[j].kind, cpu_kinds[k].kind)) {
 				fputc(' ', f);
-				lkey(f, xc_enum[cpu_kinds_also[j].cls]);
+				lkey(f, cls_key(cpu_kinds_also[j].cls));
 			}
 		fputc(')', f);
 	}
 	fprintf(f, "))\n  :rows\n  (");
 	for (k = 0; k < (int)(sizeof cpu_kinds / sizeof cpu_kinds[0]); k++) {
-		int vector = cpu_kinds[k].cls[0] >= XC_VALU;
+		int vector = cpu_kinds[k].cls[0] >= XC_VALU && cpu_kinds[k].cls[0] < XC_N;
 		fprintf(f, "%s(", first ? "" : "\n   ");
 		first = 0;
 		lkey(f, cpu_kinds[k].kind);
 		for (w = 0; w < (vector ? 2 : 1); w++) {
 			for (i = n = 0; i < NGENERIC_CORE; i++)
 				for (j = 0; j < 3 && cpu_kinds[k].cls[j]; j++) {
-					const struct xcost *x = xcost_get(generic_cores[i], cpu_kinds[k].cls[j], w);
+					const struct xcost *x = cls_cost(generic_cores[i], cpu_kinds[k].cls[j], w);
 					if (!x)
 						continue;
 					lat[n] = x->lat;

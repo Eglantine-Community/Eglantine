@@ -74,6 +74,10 @@
     (:rdtsc rdtsc)
     (:rdtscp rdtscp)
     (:lfence lfence)
+    ;; MXCSR loaded and stored, the float flag tiles' (src/isel/x86flags.lisp; VLDMXCSR and VSTMXCSR
+    ;; too): tools/costgen's own classes, as ucas has none
+    (:ldmxcsr ldmxcsr)
+    (:stmxcsr stmxcsr)
     ;; vector integer
     (:valu paddb paddw paddd paddq psubb psubw psubd psubq pand pandn por pxor
      vpandd vpandq vpandnd vpandnq vpord vporq vpxord vpxorq

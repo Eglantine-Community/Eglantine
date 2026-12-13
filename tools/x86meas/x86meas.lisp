@@ -34,7 +34,7 @@
 (in-package :isa.x86)
 
 (defparameter *xm-unmeasured*
-  '(:br :load :store :lock :pause :rdtsc :rdtscp :lfence :mwaitx :libm :div32 :div64 :shiftcl
+  '(:br :load :store :lock :pause :rdtsc :rdtscp :lfence :mwaitx :ldmxcsr :stmxcsr :libm :div32 :div64 :shiftcl
     :vmaskld :vmaskst :vload :vstore :vgatherd :vgatherq :vbcastg)
   "the classes that need memory, a branch target, a wait or a fixed register: BASE's rows")
 

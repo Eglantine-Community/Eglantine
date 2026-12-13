@@ -240,7 +240,11 @@ they belong to.
   ("Intel Pentium 4 w. EM64T (Prescott)", pages 392-400) and merom.lisp
   ("Intel Core 2 (Merom, 65nm)", pages 199-207). The x86-64 cost models
   src/isa/x86/cost/core2.lisp (Merom, pages 199-209) and nocona.lisp
-  (Prescott, pages 392-402), written by hand from the same tables.
+  (Prescott, pages 392-402), written by hand from the same tables. The
+  latencies of LDMXCSR and STMXCSR in tools/costgen's own rows (Zen 3
+  page 124, Zen 4 page 140, Skylake page 309, Skylake-X page 328, Ice
+  Lake page 380) and their rows in core2.lisp (Merom, page 209) and
+  nocona.lisp (Prescott, page 402).
 - **[AGNERMA]** Agner Fog. *The microarchitecture of Intel, AMD and VIA
   CPUs: An optimization guide for assembly programmers and compiler makers*,
   last updated 2026-05-23, https://www.agner.org/optimize/microarchitecture.pdf,
@@ -250,6 +254,14 @@ they belong to.
   models' simulated blocks: the P5's U and V pipes and their pairing (4.1,
   4.5) in src/isa/i386/cost/p5.lisp, the P6's register alias table, reorder
   buffer and reservation station (6.4, 6.6) in p6.lisp.
+- **[UOPSINFO]** Andreas Abel and Jan Reineke. uops.info: the measured
+  latency, throughput and port usage of x86 instructions,
+  https://uops.info/instructions.xml, Last-Modified 2026-03-29, SHA-256
+  `e5e702caaf04c4fc1f75192a9bbe4d8554b3e174f7933a14d124cc33ca677ab3`
+  (142716664 bytes, read 2026-12-13). Read for numbers only; the file states
+  no licence. The uops, the reciprocal throughput (TP_unrolled) and the
+  ports of LDMXCSR (M32) and STMXCSR (M32) on SKL, SKX, ADL-P, ZEN+, ZEN2,
+  ZEN3 and ZEN4: tools/costgen's own rows (own_classes[]).
 - **[I486PRM]** Intel Corporation. *Intel486 Microprocessor Family
   Programmer's Reference Manual*, 1992, as scanned by bitsavers
   (`components/intel/80486/1992_Intel_486_Programmers_Reference_Manual.pdf`),

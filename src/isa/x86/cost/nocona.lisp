@@ -60,6 +60,8 @@
    (:pause (:x nil 50 3 "" :a))                ; PAUSE: 1 + 2 uops, throughput 50
    (:rdtsc (:x nil 100 13 "" :a))              ; RDTSC: 1 + 12 uops, throughput 100
    (:lfence (:x nil 50 3 "" :a))               ; LFENCE: 1 + 2 uops, throughput 50
+   (:ldmxcsr (:x nil 13 13 "p1" :a))           ; LDMXCSR m: 2 + 11 uops, port 1, throughput 13
+   (:stmxcsr (:x nil 3 3 "p1" :a))             ; STMXCSR m: 3 + 0 uops, port 1, throughput 3
    (:valu (:x 2 2 1 "p1" :a))                  ; PADD PSUB PAND POR PXOR xmm: 1 uop, 2, 2 (mmx, alu); MOVDQA
                                                ; MOVAPS xmm: 1 uop, 7, 1, port 0 (mov)
    (:valu01 (:x 2 2 1 "p1" :a))                ; PCMPEQ PCMPGT PMIN PMAX PAVG xmm: 1 uop, 2, 2 (mmx, alu)

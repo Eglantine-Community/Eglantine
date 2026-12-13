@@ -351,7 +351,13 @@ file's header names its ucas sources and commit.
   ports and a source letter (uops.info, Agner Fog, AMD/Intel guides,
   measured, estimated, derived). `cost/xclass.lisp` lists the classes:
   ucas's name for each, ucas's description of the forms it holds, and the
-  mnemonic stems of that description.
+  mnemonic stems of that description. Two classes are costgen's own, as
+  ucas has no class for them: `:ldmxcsr` and `:stmxcsr` (MXCSR loaded and
+  stored, the float flag tiles of `src/isel/x86flags.lisp`). Their rows
+  (`own_classes[]` in costgen.c) take the uops, the reciprocal throughput and
+  the ports from uops.info [UOPSINFO] and the latency from [AGNER], and the
+  levels and the generic model derive from them as from ucas's rows.
+  `core2` and `nocona` have their [AGNER] rows by hand.
 * **GPUs**: these models exist only as ucas-language text, `model NAME
   [: PARENT] { ... }`. `gp108` (the prelude's `gt1030`), `ga104` (`: sm86`)
   and `vangogh` (`: rdna2`) are the prelude's (a C string in ucas's

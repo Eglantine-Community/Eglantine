@@ -61,6 +61,8 @@
    (:pause (:x nil 8 3 "p0 p1 p5" :a))         ; PAUSE: 3 uops (x x x), throughput 8
    (:rdtsc (:x nil 64 29 "" :a))               ; RDTSC: 29 uops, throughput 64
    (:lfence (:x nil 8 2 "p3 p4" :a))           ; LFENCE: 1 p3 + 1 p4, throughput 8
+   (:ldmxcsr (:x nil 42 14 "p0 p1 p5 p2" :a))  ; LDMXCSR m32: 14 fused uops (13 p015 + 1 p2), throughput 42
+   (:stmxcsr (:x nil 19 6 "p0 p1 p5 p3 p4" :a)) ; STMXCSR m32: 6 fused uops (4 p015 + 1 p3 + 1 p4), throughput 19
    (:valu (:x 1 0.5 1 "p0 p5" :a))             ; PADD PSUB mm/x: 1 uop (x . x), 1, 0.5; PAND POR PXOR,
                                                ; MOVDQA MOVAPS xmm: (x x x), 1, 0.33
    (:valu01 (:x 1 0.5 1 "p0 p5" :a))           ; PCMPEQ PCMPGT PMIN PMAX PAVG PABS PSIGN: 1 uop (x . x), 1, 0.5
