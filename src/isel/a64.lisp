@@ -713,7 +713,8 @@
           ;; then STRH, which stores only the low half REV16 swapped (rec-a64-rev16)
           when (= w 16)
             collect (list :op (list :mem :store-swap w) :rkind :effect :params '(v addr) :okinds '(:i64 :i64)
-                          :body `(le-store ,w addr (bswap ,w v)) :insn store :mem-width w)))
+                          :body `(le-store ,w addr (bswap ,w v)) :insn store :mem-width w
+                          :forms (list 'isa.a64::rev16-int-32 store))))
 
   ;; ---- shifts by a 7-bit amount: LSLV or LSRV, zero past 63 -------------------------------------------------
   ;; A 64-bit guest shift by a register's low 7 bits (the PowerPC's sld, srd) is 0 for an amount of 64 or more,
@@ -722,9 +723,11 @@
 
   (defun a64-shift7-tiles ()
     (list (list :op '(:shift7 :left) :rkind :i64 :params '(s0 s1) :okinds '(:i64 :i64)
-                :body '(wrap 64 (ash s0 (bit-field s1 0 7))) :insn 'isa.a64::lslv-64 :consumer 'isa.a64::and-log-shift-64)
+                :body '(wrap 64 (ash s0 (bit-field s1 0 7))) :insn 'isa.a64::lslv-64 :consumer 'isa.a64::and-log-shift-64
+                :forms '(isa.a64::lslv-64 isa.a64::ubfm-64 isa.a64::sub-addsub-imm-64 isa.a64::and-log-shift-64))
           (list :op '(:shift7 :right) :rkind :i64 :params '(s0 s1) :okinds '(:i64 :i64)
-                :body '(ash s0 (- (bit-field s1 0 7))) :insn 'isa.a64::lsrv-64 :consumer 'isa.a64::and-log-shift-64)))
+                :body '(ash s0 (- (bit-field s1 0 7))) :insn 'isa.a64::lsrv-64 :consumer 'isa.a64::and-log-shift-64
+                :forms '(isa.a64::lsrv-64 isa.a64::ubfm-64 isa.a64::sub-addsub-imm-64 isa.a64::and-log-shift-64))))
 
   (defvar *a64-scalar-tiles* nil)
   (defvar *a64-tiles* nil)
@@ -1088,10 +1091,44 @@
     *a64-control-forms*)
 
   (defun a64-abi-host () :a64)
-  (defun a64-form-bytes (name) (declare (ignore name)) 4)
+
+  ;; ---- the length of A64 code: the fixed instruction length that src/isa/a64's DEFCONTROL declares ----------
+
+  (defun a64-insn-bytes ()
+    "the bytes of each A64 instruction: :insn-bytes of src/isa/a64's DEFCONTROL (FIXED-INSN-BYTES)"
+    (or (fixed-insn-bytes 'isa.a64::a64) (error "a64.lisp: A64's DEFCONTROL declares no fixed :insn-bytes")))
+
+  (defun a64-tile-form-count (op)
+    "-> how many A64 forms the recompiler writes for tile operation OP (src/rec/gena64.lisp's GEN-PLAN), or nil
+     where that depends on more than OP: the forms the tile names (:forms, else :insn and :consumer: a form, a
+     comparison and its CSET or CSEL, a load or a store); a GPR-hosted FP tile (:xmm inner) its inner tile's and an
+     FMOV for each float operand and for a float result. A call and a store or load of a secondary space
+     (:smem: its address from the space's offset in the state, spacea64.lisp) are of no known count"
+    (cond ((and (consp op) (member (car op) '(:call :smem))) nil)
+          ((and (consp op) (eq (car op) :xmm))
+           (let ((tl (a64-tile-of op)) (inner (a64-tile-form-count (second op))))
+             (and inner (+ inner (count-if #'identity (getf tl :widths)) (if (getf tl :rwidth) 1 0)))))
+          (t (let ((tl (a64-tile-of op)))
+               (cond ((getf tl :forms) (length (getf tl :forms)))
+                     ((getf tl :insn) (if (getf tl :consumer) 2 1))
+                     (t nil))))))
+
+  (defvar *a64-tile-bytes* (make-hash-table :test 'equal) "op -> A64-TILE-BYTES's answer")
+
+  (defun a64-tile-bytes (op)
+    "the bytes of tile operation OP's A64 code (tile.lisp's :tile-bytes): its forms, each of A64's fixed length"
+    (multiple-value-bind (v hit) (gethash op *a64-tile-bytes*)
+      (if hit
+          v
+          (setf (gethash op *a64-tile-bytes*)
+                (let ((n (a64-tile-form-count op)))
+                  (and n (* n (a64-insn-bytes))))))))
+
+  (defun a64-form-bytes (name) (declare (ignore name)) (a64-insn-bytes))
   (define-isel-host-entry :a64 :control-forms 'a64-control-forms)
   (define-isel-host-entry :a64 :abi-host 'a64-abi-host)
   (define-isel-host-entry :a64 :form-bytes 'a64-form-bytes)
+  (define-isel-host-entry :a64 :tile-bytes 'a64-tile-bytes)
 
   ;; the host table (tile.lisp): what a pair onto A64 binds with
   (define-isel-host :a64

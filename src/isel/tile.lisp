@@ -255,7 +255,9 @@
   ;;   :fenv :policy  a SPIR-V host's float environment and policy (spv.lisp),
   ;;                  read by the run-time translator
   ;;   :tile-bytes    (op) -> the bytes of tile operation OP's host code, from
-  ;;                  the host's encoder, nil when it does not know them
+  ;;                  the host's encoder (x86, i386) or its forms times the
+  ;;                  fixed length its DEFCONTROL declares (A64,
+  ;;                  FIXED-INSN-BYTES), nil when it does not know them
   ;;                  (PLAN-BYTES, the last rule of a tie: COVER-BETTER-P);
   ;;                  absent: no tie is decided by length
   ;;
@@ -703,35 +705,57 @@
                             (and *length-ties* (not rewrite) (plan-shorter-p plan best-plan kind)
                                  (incf *length-tie-count*)))))))))
 
+  (defun fixed-insn-bytes (isa)
+    "-> the bytes of each instruction of ISA, the :insn-bytes of its DEFCONTROL (src/core/flow.lisp), or nil for
+     an ISA of variable-length instructions (:variable) or of no declared control flow"
+    (let ((b (getf (find-control isa nil) :insn-bytes)))
+      (and (integerp b) b)))
+
+  (defun plan-bytes-1 (plan kind)
+    "PLAN-BYTES's walk: -> the bytes, the operations of no known length, and the leaves (:leaf x kind)
+     that the plan loads, not yet sorted by *LEAF-COST* (the price of a leaf is asked only where two
+     lengths differ: most of a cover's ties are of leaves, and on a host with no :plan-cost, A64, the
+     prices took about 70% more time in isel_spua64's search); nil when the host gives no length. A plan that
+     is a leaf alone is not walked"
+    (let ((f (and *isel-host* (host-entry *isel-host* :tile-bytes nil))) (unknown nil) (leaves nil))
+      (cond
+        ((null f) nil)
+        ((eq (car plan) :leaf) (values 0 nil (list (list :leaf (second plan) kind))))
+        (t
+         (values (reduce #'+ (walk-shared (list (cons nil plan)) (lambda (target) (declare (ignore target)) kind)
+                                          (lambda (p k first args)
+                                            (cond ((eq first :static) (max (or (first args) 0) (or (second args) 0)))
+                                                  ((null first) 0)
+                                                  ((eq (car p) :leaf) (push (list :leaf (second p) k) leaves) 0)
+                                                  ((eq (car p) :call) (push p unknown) 0)
+                                                  (t (let ((n (funcall f (second p))))
+                                                       (unless n (push (second p) unknown))
+                                                       (+ (or n 0) (reduce #'+ args :initial-value 0)))))))
+                         :initial-value 0)
+                 unknown leaves)))))
+
+  (defun priced-leaves (leaves)
+    "the leaves (:leaf x kind) of LEAVES that the host prices (*LEAF-COST* > 0: a constant loaded into a
+     register), whose length is not known"
+    (and *leaf-cost* (remove-if-not (lambda (l) (> (funcall *leaf-cost* (second l) (third l)) 0)) leaves)))
+
   (defun plan-bytes (plan kind)
     "-> the bytes of PLAN's host code (a value of KIND) by the host's :tile-bytes, and the operations
      of no known length, or nil when the host gives no length: a subplan computed again counted once
      (WALK-SHARED), a static choice its longer branch, a free leaf none (a register, an immediate), a
      leaf the host prices (*LEAF-COST*: a constant loaded into a register) of no known length"
-    (let ((f (and *isel-host* (host-entry *isel-host* :tile-bytes nil))) (unknown nil))
-      (when f
-        (values (reduce #'+ (walk-shared (list (cons nil plan)) (lambda (target) (declare (ignore target)) kind)
-                                         (lambda (p k first args)
-                                           (cond ((eq first :static) (max (or (first args) 0) (or (second args) 0)))
-                                                 ((null first) 0)
-                                                 ((eq (car p) :leaf)
-                                                  (when (and *leaf-cost* (> (funcall *leaf-cost* (second p) k) 0))
-                                                    (push (list :leaf (second p) k) unknown))
-                                                  0)
-                                                 ((eq (car p) :call) (push p unknown) 0)
-                                                 (t (let ((n (funcall f (second p))))
-                                                      (unless n (push (second p) unknown))
-                                                      (+ (or n 0) (reduce #'+ args :initial-value 0)))))))
-                        :initial-value 0)
-                unknown))))
+    (multiple-value-bind (n unknown leaves) (plan-bytes-1 plan kind)
+      (and n (values n (append (priced-leaves leaves) unknown)))))
 
   (defun plan-shorter-p (plan other kind)
     "is PLAN's host code shorter than OTHER's (PLAN-BYTES), where the host knows the length of each
      operation of both, or both have the same operations of no known length"
-    (multiple-value-bind (a ua) (plan-bytes plan kind)
-      (multiple-value-bind (b ub) (plan-bytes other kind)
-        (and a b (< a b) (= (length ua) (length ub))
-             (every (lambda (u) (= (count u ua :test #'equal) (count u ub :test #'equal))) ua)))))
+    (multiple-value-bind (a ua la) (plan-bytes-1 plan kind)
+      (multiple-value-bind (b ub lb) (plan-bytes-1 other kind)
+        (and a b (< a b)
+             (let ((ua (append (priced-leaves la) ua)) (ub (append (priced-leaves lb) ub)))
+               (and (= (length ua) (length ub))
+                    (every (lambda (u) (= (count u ua :test #'equal) (count u ub :test #'equal))) ua)))))))
 
   (defun cover (expr kind leaves memo)
     "-> cost and plan of the cheapest cover of EXPR as a lane of KIND; LEAVES

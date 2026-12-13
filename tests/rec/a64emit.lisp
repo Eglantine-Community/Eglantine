@@ -69,6 +69,29 @@
   (a64emit-compare :eq 64)
   (a64emit-check p '(#x6b0a013f #x9a9fa7eb #xeb0a013f #x9a9f27eb #xeb0a013f #x9a9f17eb)))
 
+;; The length of a tile as the cover sees it (isel::a64-tile-bytes, the last rule of a tie: its forms times
+;; A64's fixed length, the :insn-bytes of src/isa/a64's DEFCONTROL) is the length gen-plan writes for it: a form,
+;; a comparison and its CSET, a load, a byte-swapped store (REV16, STRH) and a shift by 7 bits (4 forms).
+(defmacro a64emit-tile-bytes ()
+  `(progn
+     ,@(loop for (op kind okinds) in `(("add-addsub-shift-64" :i64 (:i64 :i64))
+                                       (,(getf (a64-comparison :ltu 64) :op) :i64 (:i64 :i64))
+                                       ((:mem :load 32) :i64 (:i64))
+                                       ((:mem :store-swap 16) :effect (:i64 :i64))
+                                       ((:shift7 :left) :i64 (:i64 :i64)))
+             collect (let ((plan `(:op ,op ,kind ,okinds ,@(loop for i below (length okinds) collect `(:leaf (:reg ,i)))))
+                           (n (isel::a64-tile-bytes op)))
+                       (multiple-value-bind (forms result vars) (gen-plan plan kind (if (eq kind :effect) 255 11))
+                         (declare (ignore result))
+                         `(let ((p *rec-pos*))
+                            (rec-begin-insn)
+                            (let ,(loop for b in vars collect (list (car b) 0)) ,@forms)
+                            (unless (= (- *rec-pos* p) ,n)
+                              (error ,(format nil "A64 tile ~S: gen-plan wrote ~~D bytes, its :tile-bytes ~D" op n)
+                                     (- *rec-pos* p)))))))))
+(setf (aref *rec-alias* 0) 9 (aref *rec-alias* 1) 10)
+(a64emit-tile-bytes)
+
 ;; Vector and scalar-FP A64 glue & derived NEON/FP forms: verify exact encoding words and decode round-trip.
 (let ((p *rec-pos*))
   (rec-vmov 3 3)                             ; no-op
