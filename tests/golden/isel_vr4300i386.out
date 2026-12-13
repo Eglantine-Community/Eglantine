@@ -59,8 +59,11 @@ slt [22022] when (/= rd 0)
 sltu [22022] when (/= rd 0)
   (gpr rd): (%1 (cc cmp.r/m32.r32 setb.r/m8) (reg (+ 32 rs)) (reg (+ 32 rt))) (%2 (cc cmp.r/m32.r32 sete.r/m8) (reg (+ 32 rs)) (reg (+ 32 rt))) (%3 (cc cmp.r/m32.r32 setb.r/m8) (reg rs) (reg rt)) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
   (gpr-then (+ 32 rd)): (%1 sar.r/m32.imm8 (reg rd) 31)
-sltiu [23023] when (/= rt 0)
-  (gpr rt): (%1 (cc cmp.r/m32.r32 setb.r/m8) (reg (+ 32 rs)) (wrap 32 (ash (wrap 64 (sext 16 imm)) -32))) (%2 (cc cmp.r/m32.r32 sete.r/m8) (reg (+ 32 rs)) (wrap 32 (ash (wrap 64 (sext 16 imm)) -32))) (%3 (cc cmp.r/m32.imm32 setb.r/m8) (reg rs) (wrap 32 (sext 16 imm))) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
+slti [22022] when (/= rt 0)
+  (gpr rt): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) (wrap 32 (ash (sext 16 imm) -31))) (%2 (cc cmp.r/m32.imm32 sete.r/m8) (reg (+ 32 rs)) (wrap 32 (ash (sext 16 imm) -31))) (%3 (cc cmp.r/m32.imm32 setb.r/m8) (reg rs) (wrap 32 (sext 16 imm))) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
+  (gpr-then (+ 32 rt)): (%1 sar.r/m32.imm8 (reg rt) 31)
+sltiu [22022] when (/= rt 0)
+  (gpr rt): (%1 (cc cmp.r/m32.imm32 setb.r/m8) (reg (+ 32 rs)) (ash (wrap 64 (sext 16 imm)) -32)) (%2 (cc cmp.r/m32.imm32 sete.r/m8) (reg (+ 32 rs)) (ash (wrap 64 (sext 16 imm)) -32)) (%3 (cc cmp.r/m32.imm32 setb.r/m8) (reg rs) (wrap 32 (sext 16 imm))) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
   (gpr-then (+ 32 rt)): (%1 sar.r/m32.imm8 (reg rt) 31)
 dsll32 [3003] when (/= rd 0)
   (gpr rd):
@@ -68,8 +71,8 @@ dsll32 [3003] when (/= rd 0)
 dsra32 [4004] when (/= rd 0)
   (gpr rd): (%1 sar.r/m32.imm8 (reg (+ 32 rt)) (- (+ 32 (- (+ sa 32)))))
   (gpr-then (+ 32 rd)): (%1 sar.r/m32.imm8 (reg rd) 31)
-vr4300: 35 instructions with one GPR result, 23 covered
-not covered: sra slti dadd daddu daddi daddiu dsub dsubu dsll dsrl dsra dsrl32
+vr4300: 35 instructions with one GPR result, 24 covered
+not covered: sra dadd daddu daddi daddiu dsub dsubu dsll dsrl dsra dsrl32
 to r0, nothing written (no code): addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv slt sltu slti sltiu daddu daddiu dsubu dsll dsrl dsra dsll32 dsrl32 dsra32
 add: proved
 addi: proved
@@ -91,10 +94,11 @@ sllv: proved
 srlv: proved
 slt: proved
 sltu: proved
+slti: proved
 sltiu: proved
 dsll32: proved
 dsra32: proved
-vr4300 -> i386 (i486): 23 coverings, 23 proved, 0 refuted, 0 unknown, 0 unsupported
+vr4300 -> i386 (i486): 24 coverings, 24 proved, 0 refuted, 0 unknown, 0 unsupported
 beq: when (= (:reg isa.mips::rs) (:reg isa.mips::rt)), target (wrap 64 (+ (wrap 64 (sext 32 (isa.mips:mips-npc cpu))) (sext 18 (ash isa.mips::offset 2))))
 bne: when (/= (:reg isa.mips::rs) (:reg isa.mips::rt)), target (wrap 64 (+ (wrap 64 (sext 32 (isa.mips:mips-npc cpu))) (sext 18 (ash isa.mips::offset 2))))
 blez: when (<= (sext 64 (:reg isa.mips::rs)) 0), target (wrap 64 (+ (wrap 64 (sext 32 (isa.mips:mips-npc cpu))) (sext 18 (ash isa.mips::offset 2))))
