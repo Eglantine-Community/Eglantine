@@ -497,10 +497,31 @@ int front_machine_options(const char *src, const char *machine, const char *feat
 	int r = mopts_read(src, machine, feat, &mo, err, sizeof err);
 	if (r < 0)
 		fprintf(stderr, "%s\n", err);
-	for (int i = 0; r == 0 && i < mo.n; i++)
-		printf("%s\t%s\t%s\t%s%s\n", mo.v[i].name,
-		       mo.v[i].kind == MO_PATH ? "path" : mo.v[i].kind == MO_FLAG ? "flag" : "other", mo.v[i].meta,
-		       mo.v[i].needs & MO_NEEDS_MLE ? "mle " : "", mo.v[i].needs & MO_NEEDS_LLE ? "lle" : "");
+	for (int i = 0; r == 0 && i < mo.n; i++) {
+		const MOpt *o = &mo.v[i];
+		printf("%s\t%s\t%s\t%s%s\n", o->name, o->kind == MO_PATH ? "path" : o->kind == MO_FLAG ? "flag" : "other",
+		       o->meta, o->needs & MO_NEEDS_MLE ? "mle " : "", o->needs & MO_NEEDS_LLE ? "lle" : "");
+		/* what an option of another kind is (xmb shows it): a line under it */
+		if (o->shape == MO_SHAPE_DISKS)
+			printf("\tdisks through %s%s\n", o->through, o->rw ? ", each -rw too, --commit" : "");
+		if (o->shape == MO_SHAPE_MEM) {
+			printf("\tmemory %ld..%ld MiB", o->mib_lo, o->mib_hi);
+			if (o->nbank_rows)
+				printf(", %d banks of %d SIMMs of %d bits:", o->nbanks, o->bank_simms, o->bank_bits);
+			for (int k = 0; k < o->nbank_rows; k++) {
+				printf(" %d=", o->bank_mib[k]);
+				for (int b = 0; b < o->nbanks; b++)
+					printf("%s%d", b ? "+" : "", o->bank_depth[k][b]);
+			}
+			printf("\n");
+		}
+		if (o->shape == MO_SHAPE_DEVICE) {
+			printf("\tdevices");
+			for (int k = 0; k < o->ndrv; k++)
+				printf(" %s", o->drv[k].name);
+			printf("\n");
+		}
+	}
 	mopts_free(&mo);
 	free(fs), free(feat);
 	return r < 0;
@@ -1238,9 +1259,47 @@ int fe_need_open_console(Fe *a)
 	return fe_choose_name(a, a->need_mach, a->need_mode[0] ? a->need_mode : NULL);
 }
 
+int fe_overlay(const char *image, long long *blocks)
+{
+	char p[PATH_MAX + 8];
+	unsigned char h[40];
+	*blocks = 0;
+	snprintf(p, sizeof p, "%s.xov", image);
+	FILE *f = fopen(p, "rb");
+	if (!f)
+		return -1;
+	size_t n = fread(h, 1, sizeof h, f);
+	fclose(f);
+	if (n < sizeof h || memcmp(h, "XSPEXOV1", 8))
+		return 0;
+	unsigned long long v = 0;
+	for (int i = 7; i >= 0; i--)
+		v = v << 8 | h[32 + i];
+	*blocks = (long long)v;
+	return 1;
+}
+
+/* the disks to commit for MACH in MODE (commit.<machine>.<mode>.hdX, Disks in xmb): the first one's name into
+   OUT, its key taken out -> 1, or 0 when none. One at a time: --commit NAME names one disk, and --commit alone
+   would commit the disks that the user keeps too */
+static int fe_commit_next(Fe *a, const char *mach, const char *mode, char *out, size_t size)
+{
+	char pre[96];
+	snprintf(pre, sizeof pre, "commit.%s.%s.", mach, mode);
+	for (int i = 0; i < a->nconf; i++)
+		if (!strncmp(a->ckey[i], pre, strlen(pre))) {
+			snprintf(out, size, "%s", a->ckey[i] + strlen(pre));
+			char k[160];
+			snprintf(k, sizeof k, "%s", a->ckey[i]);
+			fe_conf_put(a, k, NULL);
+			return 1;
+		}
+	return 0;
+}
+
 void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 {
-	if (a->r.pid || g < 0 || g >= a->ng)
+	if (a->r.pid || g < -1 || g >= a->ng)
 		return;
 	if (fe_kit_needs(a, kit)) {
 		a->need_game = g;
@@ -1254,7 +1313,7 @@ void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 	kit_machine(kit, km, sizeof km);
 	sscanf(km, "%31s %7s", mach, mode);
 	snprintf(pre, sizeof pre, "opt.%s.%s.", mach, mode);
-	char **argv = xmalloc((size_t)(2 * a->nconf + 3) * sizeof *argv);
+	char **argv = xmalloc((size_t)(2 * a->nconf + 6) * sizeof *argv);
 	int na = 0;
 	argv[na++] = (char *)kit;
 	for (int i = 0; i < a->nconf; i++)
@@ -1263,7 +1322,12 @@ void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 			if (strcmp(a->cval[i], "1"))
 				argv[na++] = a->cval[i];
 		}
-	argv[na++] = a->gv[g].path;
+	/* the game (none: the machine starts with its own media), then --commit NAME, whose NAME must follow it */
+	char commit[32];
+	if (g >= 0)
+		argv[na++] = a->gv[g].path;
+	if (fe_commit_next(a, mach, mode, commit, sizeof commit))
+		argv[na++] = "--commit", argv[na++] = commit;
 	argv[na] = NULL;
 	char cmd[PATH_MAX * 3];
 	size_t k = 0;
@@ -1275,7 +1339,7 @@ void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 	a->r.fd = spawn_piped(argv, &a->r.pid, err, sizeof err);
 	free(argv);
 	a->r.npart = 0;
-	snprintf(a->rgame, sizeof a->rgame, "%s", a->gv[g].name);
+	snprintf(a->rgame, sizeof a->rgame, "%s", g >= 0 ? a->gv[g].name : console);
 	snprintf(a->rcons, sizeof a->rcons, "%s", console);
 	char s[512];
 	if (a->r.fd < 0) {
@@ -1283,7 +1347,7 @@ void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 		fe_log_add(a, err);
 		snprintf(s, sizeof s, "The game did not start. Messages has the reason.");
 	} else {
-		snprintf(s, sizeof s, "Starting %s on the %s.", a->rgame, a->rcons);
+		snprintf(s, sizeof s, g >= 0 ? "Starting %s on the %s." : "Starting the %.0s%s.", a->rgame, a->rcons);
 	}
 	a->say(a->ui, s, FE_SAY);
 }

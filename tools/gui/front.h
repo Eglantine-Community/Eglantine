@@ -261,7 +261,12 @@ const char *fe_conf_get(const Fe *a, const char *key);
 void fe_conf_put(Fe *a, const char *key, const char *value);
 void fe_build_start(Fe *a);
 void fe_build_stop(Fe *a);
+/* a run of KIT with the game G (-1: none, the machine boots its own disks), the options of the configuration, and
+   --commit NAME for one disk that Disks marked (commit.<machine>.<mode>.hdX, taken out as it is used) */
 void fe_game_start(Fe *a, int g, const char *kit, const char *console);
+/* the overlay IMAGE.xov of a disk: 1 with BLOCKS its blocks written (its header), 0 a file that is not an
+   overlay, -1 none */
+int fe_overlay(const char *image, long long *blocks);
 void fe_child_stop(Child *c);
 void fe_opts_request(Fe *a);
 void fe_mo_refresh(Fe *a, const MachInfo *m, const char *mode, const char *kit);

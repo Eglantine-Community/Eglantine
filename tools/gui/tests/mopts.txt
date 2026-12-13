@@ -8,6 +8,7 @@
 --sd	path	FILE	mle lle
 --flash	path	FILE|DIR	mle 
 --hda	other	FILE	
+	disks through --hdc
 --video-aspect	other		
 == devices voodoo
 --cards	flag		

@@ -20,6 +20,7 @@ list: PlayStation of the tests (Ready)
   row Balanced (MLE)
   row Accurate (LLE)
 > row Make it again = Rebuild
+    about: Ready to play. Rebuild after updating xspe.
   row Play a game = Games
   info Graphics driver = Unavailable
   row start the game with no logo = Off
@@ -69,6 +70,7 @@ list: PlayStation of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
 > row start the game with no logo = On
+    about: --fast-boot
   row a log of each call = Off
   info Accuracy = Fast (HLE)
   info Short name = ps1 (hle mode)
@@ -110,6 +112,7 @@ bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Mess
 > item Games folders = 2 folders
 list: Games folders (4 games)
 > row g1 = 2 games
+    about: WORK/g1
   row g2 = 2 games
   row Add a folder
 == folders_move
@@ -121,6 +124,7 @@ bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Mess
 > item Games folders = 2 folders
 list: Games folders (4 games)
 > row g2 = 2 games
+    about: WORK/g2
   row g1 = 2 games
   row Add a folder
 == folders_remove
@@ -130,6 +134,7 @@ bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Mess
 > item Games folders = 1 folder
 list: Games folders (2 games)
 > row g2 = 2 games
+    about: WORK/g2
   row Add a folder
 == look_preview
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
@@ -139,6 +144,7 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
   item Quit
 list: Look
 > row Colours = < Midnight >
+    about: The colours of the background.
   row Background = Gradient and wave
   info Categories of the bar
   row Games = Shown
@@ -158,6 +164,7 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
   item Quit
 list: Look
 > row Colours = Midnight
+    about: The colours of the background.
   row Background = Gradient and wave
   info Categories of the bar
   row Games = Shown
@@ -178,6 +185,7 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
 list: Look
   row Colours = Electric Blue
 > row Background = One colour
+    about: The wave is drawn each picture: One colour costs the least on a slow computer.
   info Categories of the bar
   row Games = Shown
   row Home consoles = Shown
@@ -200,6 +208,7 @@ list: Look
   info Categories of the bar
   row Games = Shown
 > row Arcade = Shown
+    about: Its place on the bar, and whether it is there.
   row Home consoles = Shown
   row Handhelds = Shown
   row Computers = Shown
@@ -220,6 +229,7 @@ list: Look
   row Games = Shown
   row Home consoles = Shown
 > row Handhelds = Hidden
+    about: Its place on the bar, and whether it is there.
   row Arcade = Shown
   row Computers = Shown
   row Other machines = Shown
@@ -239,6 +249,7 @@ list: Look
   row Games = Shown
   row Home consoles = Shown
 > row Handhelds = Shown
+    about: Its place on the bar, and whether it is there.
   row Arcade = Shown
   row Computers = Shown
   row Other machines = Shown
@@ -264,3 +275,198 @@ list: Look
   row Making = Shown
   row Messages = Shown
 > row Settings = Always shown
+    about: Settings cannot be hidden: this list is in it.
+== disks
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+> row Make it again = Rebuild
+    about: Ready to play. Rebuild after updating xspe.
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+  row Disk hda = win.img
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== disk_each
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+  row Disk hda = win.img
+  row Disk hdb = data.img
+> row Disk hdc = raw.img
+    about: hdc · Written in place (--hdc-rw).
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== disk_boot
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making [Messages] Settings
+> item All messages = 3 lines
+  item Clear messages
+list: Messages (3 lines)
+  log 
+  log $ WORK/tree/build-kit/xpsh266.lle/kit.xpsh266.pentium2.lle --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img
+  log kit: --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img
+said: XPS H266 of the tests has stopped.
+== disk_dialog
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+> row Disk hda = win.img
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+dialog: [Choose another image] Commit at the next run Write in place Remove Cancel
+== disk_commit
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making [Messages] Settings
+> item All messages = 3 lines
+  item Clear messages
+list: Messages (3 lines)
+  log 
+  log $ WORK/tree/build-kit/xpsh266.lle/kit.xpsh266.pentium2.lle --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img --commit hda
+  log kit: --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img --commit hda
+said: XPS H266 of the tests has stopped.
+== disk_rw
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+  row Disk hda = win.img
+> row Disk hdb = data.img
+    about: hdb · Written in place (--hdb-rw).
+  row Disk hdc = raw.img
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== disk_remove
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+  row Disk hda = win.img
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+> row Add a disk
+    about: --hdd: a hard disk's image, its writes in IMAGE.xov
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== disk_hda
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+> row Disk hda = win.img
+    about: hda · 12 blocks changed, in win.img.xov, not committed.
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== disk_marked
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+> row Disk hda = win.img
+    about: hda · 12 blocks changed, in win.img.xov, not committed. The next run commits them.
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== disk_bad
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+  row Start it = Its disks
+  row Disk hda = win.img
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+> row Disk hdd = bad.img
+    about: hdd · bad.img.xov is not its overlay: the run leaves it, and the writes last the run only.
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle

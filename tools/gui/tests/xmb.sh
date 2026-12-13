@@ -77,3 +77,27 @@ run look_move $L --key down --key down --key down --key down --key down --key do
 run look_hide $L --key down --key down --key down --key down --key down --key enter --key right --key enter
 run look_nohide $L --key down --key down --key down --key down --key down --key enter --key right --key esc
 run look_settings $L --key pgdn --key pgdn --key enter --key right --key enter
+
+# the disks of a computer: an overlay with changes, one with none, an image written in place, a file that is no
+# overlay; a disk marked to commit, then the run with --commit NAME after IMAGE
+mkdir -p "$work/d"
+for i in win data raw bad; do : > "$work/d/$i.img"; done
+xov() { printf 'XSPEXOV1'; head -c 24 /dev/zero; printf "$1"; head -c 31 /dev/zero; } # BLOCKS (one byte) at 32
+xov '\014' > "$work/d/win.img.xov"
+xov '\000' > "$work/d/data.img.xov"
+printf 'not an overlay' > "$work/d/bad.img.xov"
+disks() {
+	printf 'opt.xpsh266.lle.--hda=%s\nopt.xpsh266.lle.--hdb=%s\nopt.xpsh266.lle.--hdc-rw=%s\nopt.xpsh266.lle.--hdd=%s\n' \
+		"$work/d/win.img" "$work/d/data.img" "$work/d/raw.img" "$work/d/bad.img" > "$work/$1.cfg"
+}
+D="--screen console --machine xpsh266 --mode lle"
+disks disks; run disks $D
+disks disk_each; run disk_each $D --key down --key down --key down --key down --key down --key down --key down
+disks disk_boot; run disk_boot $D --key down --key down --key down --key down --key enter --key right --key right --key right --key enter
+disks disk_dialog; run disk_dialog $D --key down --key down --key down --key down --key down --key enter
+disks disk_commit; run disk_commit $D --key down --key down --key down --key down --key down --key enter --key right --key enter --key up --key enter --key right --key right --key right --key enter
+disks disk_rw; run disk_rw $D --key down --key down --key down --key down --key down --key down --key enter --key right --key enter
+disks disk_remove; run disk_remove $D --key down --key down --key down --key down --key down --key down --key down --key down --key enter --key right --key right --key enter
+disks disk_hda; run disk_hda $D --key down --key down --key down --key down --key down
+disks disk_marked; run disk_marked $D --key down --key down --key down --key down --key down --key enter --key right --key enter
+disks disk_bad; run disk_bad $D --key down --key down --key down --key down --key down --key down --key down --key down

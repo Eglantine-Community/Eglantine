@@ -459,8 +459,12 @@ $ build-xpsh/kit.xpsh266.pentium2.lle --bios upd.bin win98.img --commit hda
 blk: win98.img: its overlay committed, N blocks
 ```
 
-The GUI lists the disks and their overlays, to commit or keep (not yet:
-the command line only).
+xmb (`tools/gui`) lists the disks of a machine in its console's panel.
+Each disk shows its image and its overlay: the blocks changed and not
+committed, no changes, or a file that is not its overlay. A disk can be
+marked to commit at the next run (`--commit hdX` after IMAGE, one disk
+for each run), set to write in place (`--hdX-rw`), changed or removed.
+A machine with disks also starts with no game, from its own disks.
 
 ## ACPI tables
 

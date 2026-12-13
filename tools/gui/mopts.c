@@ -2,6 +2,7 @@
    mopts.c: a console's own options from its description (mopts.h). */
 #include "port.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,6 +93,7 @@ typedef struct {
 	char *err;
 	size_t errsz;
 	const char *file;
+	const char *src, *machine; /* for a constant that an option names (constant_list) */
 } Ctx;
 
 static int is_sym(const Sx *x, const char *s) { return x && x->kind == SX_SYM && !strcasecmp(x->text, s); }
@@ -136,6 +138,113 @@ static void unescape(char *out, size_t size, const char *s)
 
 static const char *str_of(const Sx *x) { return x && x->kind == SX_STR ? x->text : NULL; }
 
+static long num_of(const Sx *x, long none)
+{
+	if (!x || x->kind != SX_NUM)
+		return none;
+	const char *t = x->text;
+	return t[0] == '#' && (t[1] == 'x' || t[1] == 'X') ? strtol(t + 2, NULL, 16) : strtol(t, NULL, 10);
+}
+
+/* the quoted list of a DEFPARAMETER, DEFCONSTANT or DEFVAR of NAME in F (at its top or in an EVAL-WHEN), or NULL */
+static const Sx *constant_in(const Sx *f, const char *name)
+{
+	if (!f || f->kind != SX_LIST || f->n < 1)
+		return NULL;
+	if (head(f, "eval-when"))
+		for (int i = 2; i < f->n; i++) {
+			const Sx *r = constant_in(f->kids[i], name);
+			if (r)
+				return r;
+		}
+	if ((head(f, "defparameter") || head(f, "defconstant") || head(f, "defvar")) && f->n > 2 &&
+	    is_sym(f->kids[1], name)) {
+		const Sx *v = f->kids[2];
+		if (v->kind == SX_PREFIX && !strcmp(v->text, "'") && v->n > 0 && v->kids[0]->kind == SX_LIST)
+			return v->kids[0];
+	}
+	return NULL;
+}
+
+/* the list that X is: a list as it is, or the quoted list of the constant that the symbol X names in one of the
+   machine's own Lisp files (the .lisp files of src/sys/<machine>): data only, nothing is evaluated. FN gets it while the file
+   is read -> 1 when found */
+static int constant_list(Ctx *c, const Sx *x, void (*fn)(MOpt *, const Sx *), MOpt *m)
+{
+	if (x && x->kind == SX_LIST) {
+		fn(m, x);
+		return 1;
+	}
+	if (!x || x->kind != SX_SYM || !c->src)
+		return 0;
+	const char *name = strrchr(x->text, ':') ? strrchr(x->text, ':') + 1 : x->text;
+	char dir[4096];
+	snprintf(dir, sizeof dir, "%s/src/sys/%s", c->src, c->machine);
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	int found = 0;
+	while (d && !found && (e = readdir(d)) != NULL) {
+		size_t l = strlen(e->d_name);
+		if (l < 6 || strcmp(e->d_name + l - 5, ".lisp"))
+			continue;
+		char p[4096 + 256];
+		snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+		SxFile *f = sx_read_file(p);
+		for (int i = 0; f && i < sx_count(f) && !found; i++) {
+			const Sx *v = constant_in(sx_form(f, i), name);
+			if (v)
+				fn(m, v), found = 1;
+		}
+		if (f)
+			sx_free(f);
+	}
+	if (d)
+		closedir(d);
+	return found;
+}
+
+/* :banks's :table: ((MIB D0 D1 ...) ...) */
+static void bank_table(MOpt *m, const Sx *t)
+{
+	for (int i = 0; i < t->n && m->nbank_rows < MO_MAXBANKS; i++) {
+		const Sx *r = t->kids[i];
+		if (r->kind != SX_LIST || r->n < 2)
+			continue;
+		int k = m->nbank_rows++;
+		m->bank_mib[k] = (int)num_of(r->kids[0], 0);
+		for (int b = 1; b < r->n && b <= 8; b++)
+			m->bank_depth[k][b - 1] = (int)num_of(r->kids[b], 0);
+		if (r->n - 1 > m->nbanks)
+			m->nbanks = r->n - 1 > 8 ? 8 : r->n - 1;
+	}
+}
+
+/* the keys of a :shorthand after its words: :through, :rw, :mib, :banks */
+static void shorthand_keys(Ctx *c, const Sx *o, MOpt *m)
+{
+	for (int i = 5; i + 1 < o->n; i += 2) {
+		const Sx *k = o->kids[i], *v = o->kids[i + 1];
+		if (is_key(k, ":through") && str_of(v)) {
+			m->shape = MO_SHAPE_DISKS;
+			unescape(m->through, sizeof m->through, str_of(v));
+		} else if (is_key(k, ":rw")) {
+			m->rw = 1;
+		} else if (is_key(k, ":mib") && v->kind == SX_LIST && v->n == 2) {
+			m->shape = MO_SHAPE_MEM;
+			m->mib_lo = num_of(v->kids[0], 0), m->mib_hi = num_of(v->kids[1], 0);
+		} else if (is_key(k, ":banks") && v->kind == SX_LIST) {
+			for (int j = 0; j + 1 < v->n; j += 2) {
+				if (is_key(v->kids[j], ":simms"))
+					m->bank_simms = (int)num_of(v->kids[j + 1], 0);
+				else if (is_key(v->kids[j], ":bits"))
+					m->bank_bits = (int)num_of(v->kids[j + 1], 0);
+				else if (is_key(v->kids[j], ":table") && !constant_list(c, v->kids[j + 1], bank_table, m))
+					fail(c, v->kids[j + 1], ":banks's :table is neither a list nor a constant of the machine");
+			}
+		}
+	}
+}
+
 /* one option, cli.lisp's form or a machine.lisp form that becomes one */
 static void option(Ctx *c, const Sx *o)
 {
@@ -160,6 +269,23 @@ static void option(Ctx *c, const Sx *o)
 		for (int i = 5; i + 1 < o->n; i += 2)
 			if (is_key(o->kids[i], ":through") || is_key(o->kids[i], ":mib"))
 				m.kind = MO_OTHER;
+		shorthand_keys(c, o, &m);
+	} else if (!strcasecmp(k, ":device")) {
+		/* (:device NAME META WHAT ((DRIVER VAR WHAT PROPS) ...)) */
+		m.kind = MO_OTHER, m.shape = MO_SHAPE_DEVICE;
+		if (o->n > 2 && str_of(o->kids[2]))
+			unescape(m.meta, sizeof m.meta, str_of(o->kids[2]));
+		what_at = 3;
+		const Sx *dl = o->n > 4 ? o->kids[4] : NULL;
+		for (int i = 0; dl && dl->kind == SX_LIST && i < dl->n && m.ndrv < MO_MAXDRV; i++) {
+			const Sx *d = dl->kids[i];
+			if (d->kind != SX_LIST || d->n < 1 || !str_of(d->kids[0]))
+				continue;
+			MODriver *v = &m.drv[m.ndrv++];
+			unescape(v->name, sizeof v->name, str_of(d->kids[0]));
+			if (d->n > 2 && str_of(d->kids[2]))
+				unescape(v->what, sizeof v->what, str_of(d->kids[2]));
+		}
 	} else if (!strcasecmp(k, ":flag")) {
 		m.kind = MO_FLAG;
 		what_at = 3;
@@ -177,7 +303,7 @@ static void option(Ctx *c, const Sx *o)
 		name = "--video-aspect";
 		what_at = 2;
 	} else {
-		return; /* :acpi, :device, :path-range: groups that the GUI does not show */
+		return; /* :acpi, :path-range: groups that the GUI does not show */
 	}
 	if (!name) {
 		fail(c, o, "an option with no name");
@@ -275,6 +401,7 @@ int mopts_read(const char *src, const char *machine, char *const *feat, MOpts *o
 	Ctx c;
 	memset(&c, 0, sizeof c);
 	c.feat = feat, c.out = out, c.err = err, c.errsz = errsz;
+	c.src = src, c.machine = machine;
 	char rel[256];
 	snprintf(rel, sizeof rel, "src/sys/%s/main.lisp", machine);
 	c.file = rel;

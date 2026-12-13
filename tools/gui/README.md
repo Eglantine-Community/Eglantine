@@ -687,6 +687,28 @@ gives the first folder, and the next change writes `games.0`. `--games
 DIR` gives the one folder of this run and does not change the file.
 `dumb`'s **Choose folder** makes the list that one folder.
 
+### Disks
+
+A machine whose description declares a run of disks (`:shorthand "--hda"
+... :through "--hdd"`, docs/run.md "Disks") gets these rows in its
+console's panel:
+
+- **Start it**: the machine starts with no game, from its own disks.
+- **Disk hdX**, for each disk chosen: its image, and in the row's words
+  its overlay `IMAGE.xov` (read from the overlay's header): the blocks
+  changed and not committed, no changes, or a file that is not its
+  overlay. Enter opens its choices: choose another image, commit at the
+  next run (or keep the changes apart), write in place (`--hdX-rw`) or to
+  its overlay, and remove.
+- **Add a disk**: an image for the first free letter.
+
+The disks are kept as the options of the run
+(`opt.<machine>.<mode>.--hdX` or `.--hdX-rw`). A mark to commit is
+`commit.<machine>.<mode>.hdX`. The next run gives `--commit hdX` after
+IMAGE, and the mark goes. The kit takes one NAME after `--commit`, so
+two marked disks take two runs. A commit cannot be undone: the dialog
+says so.
+
 ### Look
 
 Settings, **Look** opens the choices of the look. Each row changes as a

@@ -57,13 +57,16 @@ enum {
 	A_NONE, A_PICK_GAMES, A_GAME, A_STOP_GAME, A_CONSOLE, A_ALLCONS, A_TO_CONSOLES, A_LOG, A_BUILD_STOP,
 	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS, A_LOOK,
 	/* the rows of a panel */
-	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD, P_THEME, P_BG, P_CAT
+	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD, P_THEME, P_BG, P_CAT,
+	P_DISK, P_DISK_ADD, P_BOOT
 };
 /* the panels */
 enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS, PN_LOOK };
 /* what is being changed (App.ed) */
 enum { ED_NONE, ED_ITEM, ED_ROW };
-enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC, DL_GDIR };
+enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC, DL_GDIR, DL_DISK };
+/* the buttons of DL_DISK */
+enum { DB_CHOOSE, DB_COMMIT, DB_RW, DB_REMOVE, DB_CANCEL };
 /* the glyphs of the items that are not a game or a console */
 enum { G_GAMES, G_CONSOLES, G_MAKE, G_MESSAGES, G_SETTINGS, G_FOLDER, G_STOP, G_AGAIN, G_PAGE, G_TRASH, G_JOBS,
        G_LIMITS, G_QUIT, G_MORE, G_DISC, G_BOX, G_CART, G_WINDOW, G_MODE_HLE, G_MODE_MLE, G_MODE_LLE, G_BUILD,
@@ -144,7 +147,8 @@ typedef struct {
 	Row rows[MAXROW];
 	int logback;
 
-	int dlg, dsel, ndbtn, dlg_arg; /* dlg_arg: the folder of DL_GDIR */
+	int dlg, dsel, ndbtn, dlg_arg; /* dlg_arg: the folder of DL_GDIR, the disk of DL_DISK (DISK_ARG) */
+	int dbtn[6];                   /* DL_DISK: the DB_ of each button */
 	double dlgv;
 
 	SvHot hot[MAXHOT];
@@ -1172,6 +1176,169 @@ static Row *add_row(App *a, int kind, int act, int arg, int glyph_id, const char
 	return r;
 }
 
+static void make_rows(App *a);
+static const char *cur_mode(const App *a);
+
+/* ---- the disks (docs/run.md, "Disks"): a run of options --hda..--hdX (MO_SHAPE_DISKS), each an image whose
+   writes go to its overlay IMAGE.xov, or in place with --hdX-rw; Disks marks one to commit at the next run ---- */
+
+#define DISK_ARG(opt, k) ((opt) * 32 + (k))
+#define DISK_OPT(arg) ((arg) / 32)
+#define DISK_K(arg) ((arg) % 32)
+
+/* the disks of the option O: from its own letter to its :through's */
+static int disk_count(const MOpt *o)
+{
+	size_t n = strlen(o->name), t = strlen(o->through);
+	if (o->shape != MO_SHAPE_DISKS || !n || !t)
+		return 0;
+	int c = o->through[t - 1] - o->name[n - 1] + 1;
+	return c < 1 ? 1 : c > 26 ? 26 : c;
+}
+
+/* disk K of O: its option's name (--hdb), its short name (hdb) */
+static void disk_name(const MOpt *o, int k, char *opt, size_t size, char *s, size_t ssize)
+{
+	snprintf(opt, size, "%.*s%c", (int)strlen(o->name) - 1, o->name, o->name[strlen(o->name) - 1] + k);
+	const char *b = opt;
+	while (*b == '-')
+		b++;
+	snprintf(s, ssize, "%s", b);
+}
+
+/* the key of disk K in the configuration: opt.<machine>.<mode>.--hdX, or .--hdX-rw when it is written in place */
+static void disk_key(const App *a, const MOpt *o, int k, int rw, char *key, size_t size)
+{
+	char opt[40], s[40];
+	disk_name(o, k, opt, sizeof opt, s, sizeof s);
+	snprintf(key, size, "opt.%s.%s.%s%s", a->f.machs[a->f.cur].name, cur_mode(a), opt, rw ? "-rw" : "");
+}
+
+/* disk K's image (NULL: none), RW 1 when it is written in place */
+static const char *disk_image(const App *a, const MOpt *o, int k, int *rw)
+{
+	char key[200];
+	for (*rw = 1; *rw >= 0; (*rw)--) {
+		disk_key(a, o, k, *rw, key, sizeof key);
+		const char *v = fe_conf_get(&a->f, key);
+		if (v)
+			return v;
+	}
+	*rw = 0;
+	return NULL;
+}
+
+/* the key that marks disk K to commit at the next run: commit.<machine>.<mode>.hdX (fe_game_start) */
+static void commit_key(const App *a, const MOpt *o, int k, char *key, size_t size)
+{
+	char opt[40], s[40];
+	disk_name(o, k, opt, sizeof opt, s, sizeof s);
+	snprintf(key, size, "commit.%s.%s.%s", a->f.machs[a->f.cur].name, cur_mode(a), s);
+}
+
+/* the rows of the disks of option I: each disk chosen, with its overlay's state, then "Add a disk" while a
+   letter is free */
+static void disk_rows(App *a, int i)
+{
+	const MOpt *o = &a->f.mo.v[i];
+	int n = disk_count(o), shown = 0, free_k = -1;
+	for (int k = 0; k < n; k++) {
+		int rw;
+		const char *img = disk_image(a, o, k, &rw);
+		if (!img) {
+			free_k = free_k < 0 ? k : free_k;
+			continue;
+		}
+		char opt[40], s[40], key[200], sub[320], val[160];
+		disk_name(o, k, opt, sizeof opt, s, sizeof s);
+		commit_key(a, o, k, key, sizeof key);
+		int mark = fe_conf_get(&a->f, key) != NULL;
+		long long blocks;
+		int ov = fe_overlay(img, &blocks);
+		const char *base = strrchr(img, '/') ? strrchr(img, '/') + 1 : img;
+		snprintf(val, sizeof val, "%s", base);
+		if (rw)
+			snprintf(sub, sizeof sub, "%s · Written in place (%s-rw).%s%s", s, opt,
+				 ov == 1 && blocks ? " Its old overlay has changes: the run writes nothing until they are committed." : "",
+				 mark ? " The next run commits them." : "");
+		else if (ov == 1 && blocks)
+			snprintf(sub, sizeof sub, "%s · %lld blocks changed, in %s.xov, not committed.%s", s, blocks, base,
+				 mark ? " The next run commits them." : "");
+		else if (ov == 1)
+			snprintf(sub, sizeof sub, "%s · Its overlay %s.xov has no changes.", s, base);
+		else if (ov == 0)
+			snprintf(sub, sizeof sub, "%s · %s.xov is not its overlay: the run leaves it, and the writes last the run only.", s, base);
+		else
+			snprintf(sub, sizeof sub, "%s · No changes: the image is never written, only %s.xov.", s, base);
+		char lab[64];
+		snprintf(lab, sizeof lab, "Disk %s", s);
+		Row *r = add_row(a, R_ITEM, P_DISK, DISK_ARG(i, k), G_DISC, lab, val, sub);
+		r->on = 1;
+		r->tag = ov == 1 && blocks && !rw ? 1 : 0;
+		shown++;
+	}
+	if (free_k >= 0) {
+		char sub[200];
+		char opt[40], s[40];
+		disk_name(o, free_k, opt, sizeof opt, s, sizeof s);
+		snprintf(sub, sizeof sub, "%s: %.120s", opt, o->what);
+		add_row(a, R_ITEM, P_DISK_ADD, DISK_ARG(i, free_k), G_FILE, shown ? "Add a disk" : "Choose a disk", "", sub);
+	}
+}
+
+/* DL_DISK's buttons for the disk of dlg_arg: the DB_ of each into dbtn */
+static int disk_buttons(App *a, const char **b)
+{
+	const MOpt *o = &a->f.mo.v[DISK_OPT(a->dlg_arg)];
+	int k = DISK_K(a->dlg_arg), rw, n = 0;
+	const char *img = disk_image(a, o, k, &rw);
+	char key[200];
+	commit_key(a, o, k, key, sizeof key);
+	long long blocks = 0;
+	int ov = img ? fe_overlay(img, &blocks) : -1;
+	a->dbtn[n] = DB_CHOOSE, b[n++] = "Choose another image";
+	if (ov == 1 && blocks && o->rw)
+		a->dbtn[n] = DB_COMMIT,
+		b[n++] = fe_conf_get(&a->f, key) ? "Keep the changes apart" : "Commit at the next run";
+	if (o->rw)
+		a->dbtn[n] = DB_RW, b[n++] = rw ? "Write to its overlay" : "Write in place";
+	a->dbtn[n] = DB_REMOVE, b[n++] = "Remove";
+	a->dbtn[n] = DB_CANCEL, b[n++] = "Cancel";
+	return n;
+}
+
+static void disk_press(App *a, int db)
+{
+	Fe *f = &a->f;
+	const MOpt *o = &f->mo.v[DISK_OPT(a->dlg_arg)];
+	int k = DISK_K(a->dlg_arg), rw;
+	const char *img = disk_image(a, o, k, &rw);
+	char key[200], other[200], ck[200], keep[PATH_MAX];
+	disk_key(a, o, k, rw, key, sizeof key);
+	disk_key(a, o, k, !rw, other, sizeof other);
+	commit_key(a, o, k, ck, sizeof ck);
+	snprintf(keep, sizeof keep, "%s", img ? img : "");
+	switch (db) {
+	case DB_CHOOSE:
+		snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
+		f->need_go = 0;
+		sv_pick(f, a->v.win, 0);
+		break;
+	case DB_COMMIT:
+		fe_conf_put(f, ck, fe_conf_get(f, ck) ? NULL : "1");
+		break;
+	case DB_RW:
+		fe_conf_put(f, key, NULL);
+		fe_conf_put(f, other, keep);
+		break;
+	case DB_REMOVE:
+		fe_conf_put(f, key, NULL);
+		fe_conf_put(f, ck, NULL);
+		break;
+	}
+	make_rows(a);
+	clamp_sel(a);
+}
 static const char *cur_mode(const App *a) { return fe_cur_mode(&a->f); }
 
 static void sync_psel(App *a)
@@ -1408,6 +1575,19 @@ static void make_rows(App *a)
 					add_row(a, R_ITEM, P_CLEAR, i, G_TRASH, "Clear chosen path", "", o->name);
 			}
 		}
+
+	/* the disks: each chosen image with its overlay; a machine with disks also starts with no game */
+	int disks = 0;
+	for (int i = 0; f->mostate == 1 && i < f->mo.n; i++) {
+		const MOpt *o = &f->mo.v[i];
+		if (o->shape != MO_SHAPE_DISKS || (o->needs && !(o->needs & mbit)))
+			continue;
+		if (!disks++ && kit && !mine)
+			add_row(a, R_ITEM, P_BOOT, 0, G_GAMES, "Start it", "Its disks",
+				"Start the machine with no game: it boots from its own disks.")
+				->en = !f->r.pid;
+		disk_rows(a, i);
+	}
 
 	/* console details */
 	add_row(a, R_INFO, 0, 0, mode_glyph(mode), "Accuracy", fe_mode_title(mode), fe_mode_relaxations(mode));
@@ -1680,6 +1860,24 @@ static void act_row(App *a, const Row *r)
 		a->dlg_arg = r->arg;
 		open_dialog(a, DL_GDIR);
 		break;
+	case P_DISK:
+		a->dlg_arg = r->arg;
+		open_dialog(a, DL_DISK);
+		break;
+	case P_DISK_ADD: {
+		disk_key(a, &f->mo.v[DISK_OPT(r->arg)], DISK_K(r->arg), 0, key, sizeof key);
+		snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
+		f->need_go = 0;
+		sv_pick(f, a->v.win, 0);
+		break;
+	}
+	case P_BOOT: {
+		char t[128];
+		fe_title(m, t, sizeof t);
+		close_panel(a);
+		fe_game_start(f, -1, fe_kit_for(f, m->name, cur_mode(a)), t);
+		break;
+	}
 	case P_THEME:
 		ed_start(a, ED_ROW, P_THEME, 0, a->theme);
 		break;
@@ -1766,6 +1964,8 @@ static int dlg_buttons(const App *a, const char **b)
 	case DL_GDIR:
 		b[0] = "Move up", b[1] = "Move down", b[2] = "Remove", b[3] = "Cancel";
 		return 4;
+	case DL_DISK:
+		return disk_buttons((App *)a, b);
 	}
 	return 0;
 }
@@ -1796,6 +1996,14 @@ static void dlg_press(App *a, int i)
 	}
 	if (a->dlg == DL_SYNC && i == 0)
 		fe_sync_start(f, "ensure");
+	if (a->dlg == DL_DISK && i >= 0 && i < 6) {
+		const char *b[8];
+		disk_buttons(a, b);
+		int db = a->dbtn[i];
+		a->dlg = DL_NONE;
+		disk_press(a, db);
+		return;
+	}
 	if (a->dlg == DL_GDIR && i < 3) {
 		int k = a->dlg_arg;
 		if (i == 2)
@@ -2290,7 +2498,7 @@ static void draw_dialog(App *a, const Lay *l)
 		return;
 	a->nhot = 0; /* modal takes all presses */
 	char title[128], body[1200], small[700] = "";
-	const char *b[4];
+	const char *b[8];
 	int nb = dlg_buttons(a, b);
 	if (a->dlg == DL_QUIT) {
 		snprintf(title, sizeof title, "Quit xspe?");
@@ -2317,6 +2525,17 @@ static void draw_dialog(App *a, const Lay *l)
 		snprintf(title, sizeof title, "This games folder");
 		snprintf(body, sizeof body, "%.1000s", f->gdirs[a->dlg_arg]);
 		snprintf(small, sizeof small, "Remove takes it out of the list only: its files stay.");
+	} else if (a->dlg == DL_DISK) {
+		const MOpt *o = &f->mo.v[DISK_OPT(a->dlg_arg)];
+		int rw;
+		char opt[40], s[40];
+		disk_name(o, DISK_K(a->dlg_arg), opt, sizeof opt, s, sizeof s);
+		const char *img = disk_image(a, o, DISK_K(a->dlg_arg), &rw);
+		snprintf(title, sizeof title, "Disk %s", s);
+		snprintf(body, sizeof body, "%.1000s", img ? img : "");
+		snprintf(small, sizeof small,
+			 "A commit writes the overlay's changes into the image, then removes the overlay: it cannot be "
+			 "undone. Remove takes the disk out of the machine only: its files stay.");
 	} else {
 		snprintf(title, sizeof title, "xspe");
 		snprintf(body, sizeof body, "%s", f->msg);
@@ -2887,7 +3106,12 @@ static int dump(App *a, const char *path)
 			if (r->value[0])
 				fprintf(f, " = %s", r->value);
 			fprintf(f, "\n");
+			if (i == a->psel && r->sub[0] && !a->dlg)
+				fprintf(f, "    about: %s\n", r->sub);
 		}
+		/* Messages: its lines */
+		for (int i = 0; a->panel == PN_LOG && i < a->f.nlog; i++)
+			fprintf(f, "  log %s\n", a->f.log[i].s);
 	}
 	if (a->dlg) {
 		const char *b[8];
