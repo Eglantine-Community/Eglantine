@@ -1238,6 +1238,15 @@
         (setq live (nthcdr (- (length live) 3) live)))
       (values (or (first live) -1) (or (second live) -1) (or (third live) -1))))
 
+  (defun x86-pool-constant-p (x kind)
+    "is leaf value X of KIND a constant lane of a lane cover (an integer of a lane kind), which
+     LANE-PLAN-V128 makes a splat of the block's 128-bit pool (src/rec/gen.lisp's POOL-LEAF-P)? A lane
+     cover chooses a lane body's spelling by its price alone (VEC-LANE-COVER-BODY), so there a constant
+     must cost what the emitter pays for it. A :v128 leaf stays free as before: the tree cover's
+     choices between whole vector plans read it, and pricing it there moved them (the SPU's SHLQBI
+     and ROTQBI to a dearer scalar path, ANDHI to VPTERNLOGD)"
+    (and (lane-kind-width kind) (integerp x)))
+
   (defun x86-plan-lower-mca (plan &optional (kind :i64) (model *cost-cpu*))
     "Lower PLAN to (values insns-list fallback-extra-units) for MCA under MODEL, as the recompiler
      emits it: a subplan it repeats computed once (gen.lisp's WALK-SHARED)"
@@ -1278,7 +1287,17 @@
              (forms (x86-mca-form-table model)))
         (labels
             ((lower (p k)
-               (cond ((or (null p) (eq (car p) :leaf))
+               (cond ((and seen (consp p) (eq (car p) :leaf) (x86-pool-constant-p (second p) k))
+                      ;; a lane cover's constant is one value of the block's pool (gen.lisp's POOL-LEAF-P),
+                      ;; priced once however many forms read it, as the emitter shares it
+                      (let ((key (cons k p)))
+                        (multiple-value-bind (hit found) (gethash key seen)
+                          (if found
+                              hit
+                              (let ((idx (lower-1 p k)))
+                                (push key added)
+                                (setf (gethash key seen) idx))))))
+                     ((or (null p) (eq (car p) :leaf))
                       (lower-1 p k))
                      ((null seen)
                       (if (and reach (eq (gethash p reach) :shared)) (lower-seg p k) (lower-1 p k)))
@@ -1361,6 +1380,15 @@
                  ((eq (car p) :leaf)
                   (let ((x (second p)))
                     (cond
+                      ;; a lane cover's constant: a value of the block's constant pool, which the emitter
+                      ;; reads where it lies or loads (a load either way, and 16 bytes of the block), priced
+                      ;; as that load's cost beside the simulated block: the form that reads it folds it in,
+                      ;; so it adds no instruction of its own to the schedule. Free before, so a lane body
+                      ;; with one more constant could price below one with fewer (the SPU's SFX, once
+                      ;; subadd.lisp's SUB-BORROW-IS-ADD gave it a + not b + c)
+                      ((x86-pool-constant-p x k)
+                       (incf extra (x86-cost-1 'isa.x86::movdqa.xmm.xmm/m128))
+                       -1)
                       ((not (eq k :i64)) -1)
                       ((and (consp x) (member (car x) '(:reg :call-result))) -1)
                       ((and (consp x) (member (car x) '(:slot :fpr)))

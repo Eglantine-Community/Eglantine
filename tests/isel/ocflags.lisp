@@ -1,4 +1,4 @@
-;;;; ocflags.lisp - the flag identities (host-cdc.lisp): each proved where its :widths hold, refuted beyond.
+;;;; ocflags.lisp - the flag identities (flagarith.lisp, host-cdc.lisp's OC-GE-60): each proved where its :widths hold, refuted beyond.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Each identity gives a flag (Z, a carry, an overflow, a compare) as arithmetic, for a host with no

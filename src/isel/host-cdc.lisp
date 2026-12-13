@@ -57,84 +57,26 @@
   (+ a b c)
   (+ (+ a b) c))
 
-;;; ---- a subtraction as an addition: the value never goes negative ------------------------------
+;;; ---- a w-bit complement as an exclusive or -------------------------------------------------------
 ;;
-;; Identities of two's complement arithmetic modulo 2^w, true for every
-;; operand (tests/isel/ocadd.lisp proves each at 8, 16 and 60 bits). On an
-;; add-only host they matter: with the sums above, a guest's subtract is the
-;; adder's sum of the complement, and no value goes negative, where one's
-;; complement 0 - 1 is -1 (777...776B), whose low byte is 376B, not 377B.
-;; They stay with the CDC hosts: on x86 they gave the SPU's plans other,
-;; longer code (rec_bytes_spu), where the host subtracts directly.
+;; The 6600 complements a whole 60-bit word (BXi -Xk). A guest's w-bit
+;; complement (subadd.lisp's SUB-BORROW-IS-ADD: the 6502's SBC) is its low w
+;; bits xor w ones: an immediate's stays an immediate below 2^w (255 - imm),
+;; a loaded byte's is one BXi Xj-Xk with 377B. True on every host
+;; (tests/isel/ocadd.lisp); loaded for every host it gave the SPU's SPIR-V
+;; plans an OpBitwiseXor with a constant where OpNot costs the same
+;; (isel_tile), so it stays with the CDC hosts.
+(defrewrite wrapped-not-is-xor (w x)
+  (wrap w (lognot x))
+  (logxor (wrap w x) (- (ash 1 w) 1)))
 
-;; a decrement is the add of 2^w - 1 (the 6502's DEX, DEY, DEC)
-(defrewrite wrap-dec-is-add (w x)
-  (wrap w (- x 1))
-  (wrap w (+ x (- (ash 1 w) 1))))
-
-;; a subtraction with a borrow in is the add of the complement and the
-;; carry in: a - b - (1 - c) = a + (2^w - 1 - b) + c (the 6502's SBC; its
-;; own ALU adds so, [MCS6500])
-(defrewrite sub-borrow-is-add (w a b c)
-  (wrap w (- a b (- 1 c)))
-  (wrap w (+ a (logxor b (- (ash 1 w) 1)) c)))
-
-;; a subtraction is the add of the complement and 1 (the 6502's CMP's N)
-(defrewrite sub-is-add-complement (w a b)
-  (wrap w (- a b))
-  (wrap w (+ (+ a (logxor b (- (ash 1 w) 1))) 1)))
-
-;;; ---- a flag from arithmetic: the 6600 has no instruction that sets a register from a compare -------
+;;; ---- a compare's flag on the long adder -------------------------------------------------------
 ;;
-;; Only a branch reads a compare on the 6600 (ZR, NZ, PL, NG ...). A guest's
-;; flag write (the 6502's Z, C, V) is a value of 0 or 1: the core forms
-;; CARRY-OUT, ADD-OVERFLOW, BORROW-OUT, SUB-OVERFLOW, b2i of = and >= (the
-;; forms flagfuse.lisp's lazy formulas give too). Here they become adds,
-;; shifts and booleans. All but OC-GE-60 are identities of the core
-;; vocabulary, true on every host where their :widths hold
-;; (tests/isel/ocflags.lisp proves each at 8 and 16 bits and refutes those
-;; with :widths for wider operands). They stay with the CDC hosts: loaded
-;; for every host, they changed one of rec_bytes_ppu's x86 blocks (863 ->
-;; 910 bytes). tile.lisp's CARRY-OUT-COMPARE and ADD-OVERFLOW-SIGNS cover a
-;; carry in of 0 only, and with a compare.
-
-;; Z: x mod 2^w is 0 exactly when x mod 2^w + 2^w - 1 has no bit w
-(defrewrite zero-test-is-carry (w x)
-  (b2i (= (wrap w x) 0))
-  (logxor (ash (+ (wrap w x) (- (ash 1 w) 1)) (- w)) 1))
-
-;; the carry out of a + b + c: bit w of the sum, for a and b of w bits and c
-;; of 1 (the 6502's ADC's C)
-(defrewrite carry-out-is-sum-bit (w a b c)
-  (carry-out w a b c)
-  (ash (+ (+ a b) c) (- w))
-  :widths ((a w) (b w) (c 1)))
-
-;; no borrow out of a - b - (1 - c): bit w of a + (2^w - 1 - b) + c (the
-;; 6502's SBC's C)
-(defrewrite not-borrow-is-sum-bit (w a b c)
-  (- 1 (borrow-out w a b (- 1 c)))
-  (ash (+ (+ a (logxor b (- (ash 1 w) 1))) c) (- w))
-  :widths ((a w) (b w) (c 1)))
-
-;; the signed overflow of a + b + c: the operands' signs agree and the
-;; sum's differs [HD13, 2-13], for c of 1 bit (the 6502's ADC's V)
-(defrewrite add-overflow-cin-signs (w a b c)
-  (add-overflow w a b c)
-  (bit-at (logand (logxor (wrap w a) (wrap w (+ a b c))) (logxor (wrap w b) (wrap w (+ a b c)))) (- w 1))
-  :widths ((c 1)))
-
-;; the signed overflow of a - b - (1 - c): the operands' signs differ and
-;; the difference's differs from a's [HD13, 2-13] (the 6502's SBC's V)
-(defrewrite sub-overflow-borrow-signs (w a b c)
-  (sub-overflow w a b (- 1 c))
-  (bit-at (logand (logxor (wrap w a) (wrap w b)) (logxor (wrap w a) (wrap w (- a b (- 1 c))))) (- w 1))
-  :widths ((c 1)))
-
-;; equality as two orders (the 6502's CMP's Z)
-(defrewrite equal-is-both-ge (a b)
-  (b2i (= a b))
-  (logand (b2i (>= a b)) (b2i (>= b a))))
+;; The 6600 has no instruction that sets a register from a compare; only a
+;; branch reads one. subadd.lisp and flagarith.lisp give any host a
+;; subtraction as an add and a flag as arithmetic; this is the 6600's own,
+;; a range rewrite of its subtractive adder (tests/isel/ocflags.lisp proves
+;; it at its :widths and refutes it at 60 bits).
 
 ;; a >= b on the long adder: IXi Xj-Xk is a - b, or one's complement
 ;; negative (bit 59 set) when a < b, for a and b below 2^58; bit 59 of its

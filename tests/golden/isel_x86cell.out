@@ -206,7 +206,7 @@ crc32.r32.r/m16: form x
 crc32.r32.r/m32: form x
 crc32.r64.r/m8: form x
 crc32.r64.r/m64: form x
-dec.r/m8: dest 7, sf -, zf 6, pf -, of -, af -
+dec.r/m8: dest 6, sf -, zf 5, pf -, of -, af -
 dec.r/m16: dest 8, sf -, zf 6, pf -, of -, af -
 dec.r/m32: dest 3, sf -, zf 5, pf -, of -, af -
 dec.r/m64: dest 2, sf -, zf 5, pf -, of -, af -

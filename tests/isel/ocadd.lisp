@@ -1,4 +1,4 @@
-;;;; ocadd.lisp - the CDC hosts' rewrites (host-cdc.lisp): the adders' ranges proved where their :widths hold, refuted beyond.
+;;;; ocadd.lisp - the CDC adders' range rewrites (host-cdc.lisp) and the subtractions as adds (subadd.lisp): proved, refuted beyond.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; OC-ADD-60 and OC-ADD-18 read the 6600's subtractive one's complement adders as two's complement sums,
@@ -22,7 +22,7 @@
                 (prove vars pattern replacement (lambda (v) `(wrap ,(second (assoc v widths)) ,v))))
         (format t "  operands of ~D bits, the adder's: ~(~A~)~%" (second c)
                 (prove vars pattern replacement (lambda (v) `(wrap ,(second c) ,v))))))
-    (dolist (name '(add-three-as-two wrap-dec-is-add sub-borrow-is-add sub-is-add-complement))
+    (dolist (name '(add-three-as-two wrap-dec-is-add sub-borrow-is-add sub-is-add-complement wrapped-not-is-xor))
       (destructuring-bind (name vars pattern replacement &optional widths) (find name *rewrites* :key #'first)
         (declare (ignore widths))
         (format t "~(~A~): ~(~S~) = ~(~S~)~%" name pattern replacement)

@@ -10,11 +10,15 @@ wrap-dec-is-add: (wrap w (- x 1)) = (wrap w (+ x (- (ash 1 w) 1)))
   at 8 bits, every operand: proved
   at 16 bits, every operand: proved
   at 60 bits, every operand: proved
-sub-borrow-is-add: (wrap w (- a b (- 1 c))) = (wrap w (+ a (logxor b (- (ash 1 w) 1)) c))
+sub-borrow-is-add: (wrap w (- a b (- 1 c))) = (wrap w (+ (+ a (wrap w (lognot b))) c))
   at 8 bits, every operand: proved
   at 16 bits, every operand: proved
   at 60 bits, every operand: proved
 sub-is-add-complement: (wrap w (- a b)) = (wrap w (+ (+ a (logxor b (- (ash 1 w) 1))) 1))
+  at 8 bits, every operand: proved
+  at 16 bits, every operand: proved
+  at 60 bits, every operand: proved
+wrapped-not-is-xor: (wrap w (lognot x)) = (logxor (wrap w x) (- (ash 1 w) 1))
   at 8 bits, every operand: proved
   at 16 bits, every operand: proved
   at 60 bits, every operand: proved
