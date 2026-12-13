@@ -9,7 +9,7 @@
 ;;;;   1. First-class :cell heterogeneous pass-host (registered via CELL-REGISTER-PASS-HOST from
 ;;;;      CELL-PPU, CELL-SPU, and RSX-NV47 facts): :ppu (:xdr), :spu (:ls, strict 256 KiB Local Store),
 ;;;;      :rsx (:gddr3, 256 MiB VRAM, IMR pass-capable), MFC DMA + asymmetric FlexIO transfers
-;;;;      (including the ~16 MB/s PPU/SPU GDDR3 readback penalty), and surgical cache/semaphore barriers.
+;;;;      (including the ~8 MB/s silicon-measured PPU/SPU GDDR3 readback penalty), and surgical barriers.
 ;;;;   2. Data-Oriented static-subset C99-lowerable runtime dispatcher (CELL-INIT-RT-TABLE,
 ;;;;      CELL-RT-PICK-DOMAIN, CELL-RT-SOLVE-DAG, CELL-RT-TILE-COUNT, CELL-RT-MFC-CHUNKS): zero
 ;;;;      allocation, compile-time baked from :cell with no hardcoded magic constants.
@@ -805,7 +805,8 @@
            (ppu-progs (getf bundle :ppu-programs))
            (spu-progs (getf bundle :spu-programs))
            (rsx-items (getf bundle :rsx-items))
-           ;; PPU compute ns (dual-issue in-order ~1.35 IPC + CELL-PPU L1/L2/XDR cache miss & streaming floor)
+           ;; PPU compute ns (in-order PPE IPC + CELL-PPU L1/L2/XDR cache miss & streaming floor)
+           (ppu-ipc (/ (float (or (getf pp :in-order-ipc-milli) 330) 1d0) 1000.0d0))
            (ppu-insns (or ppu-dyn-insns (getf (getf bundle :stats) :ppu-static-insns) 0))
            (ppu-bytes (reduce #'+ ppu-progs :key (lambda (x) (or (getf x :bytes) 0)) :initial-value 0))
            (ppu-ws (* 2 ppu-bytes))
@@ -814,7 +815,7 @@
            (ppu-miss-cyc (if (> ppu-ws (getf pp :l1d-bytes))
                              (* ppu-lines (max 0 (- ppu-mem-lat (getf pp :l1-hit-cycles))))
                              0))
-           (ppu-cycles (+ (ceiling ppu-insns 1.35d0) ppu-miss-cyc))
+           (ppu-cycles (+ (ceiling ppu-insns ppu-ipc) ppu-miss-cyc))
            (ppu-comp-ns (if (> ppu-insns 0)
                             (+ (getf pp :dispatch-overhead-ns)
                                (max (if (> ppu-ws (getf pp :l2-bytes))
@@ -823,6 +824,7 @@
                                     (ceiling (* ppu-cycles 1000) ppu-mhz)))
                             0))
            ;; SPU parallel wall-clock ns across active SPUs (max per-SPU compute + MFC DMA, bounded by shared XDR)
+           (spu-ipc (/ (float (or (getf sp :in-order-ipc-milli) 550) 1d0) 1000.0d0))
            (spu-ns 0)
            (spu-total-dma-b 0))
       (when spu-progs
@@ -832,8 +834,8 @@
             (let* ((w-insns (if spu-dyn-insns
                                 (ceiling spu-dyn-insns nworkers)
                                 (getf prog :insn-count)))
-                   ;; Dual-pipe even/odd balance gives ~1.65 IPC on unrolled SAXPY loops
-                   (w-cycles (ceiling w-insns 1.65d0))
+                   ;; Effective in-order SPU loop IPC from CELL-SPU (:in-order-ipc-milli)
+                   (w-cycles (ceiling w-insns spu-ipc))
                    (w-comp-ns (ceiling (* w-cycles 1000) spu-mhz))
                    (tot-b (or (getf prog :total-bytes) (floor (getf prog :dma-bytes) 2)))
                    (dma-in (spu-dma-time-ns tot-b :space :xdr :direction :get :wait-p t :model spu-m))

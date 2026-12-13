@@ -18,7 +18,7 @@ STVX     class VSTORE   lat    2 rtp    1.0 units 1002
 SC       class SYSCALL  lat 1600 rtp 1600.0 units 1601600
 kind units: :fma 0.250 :div64 68.0
 working-set latency (cycles): L1=2 L2=24 XDR=280
-PPU 64 KiB GDDR3: read 4096350 ns vs write 16464 ns (248x slower)
+PPU 64 KiB GDDR3: read 8192350 ns vs write 16464 ns (497x slower)
 work (ns): L1=989 XDR=3769 br-miss=1708 vmx=10280 scalar=30381
 ppu_cost: ok
 [exit 0]

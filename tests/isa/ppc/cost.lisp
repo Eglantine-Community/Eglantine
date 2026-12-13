@@ -52,7 +52,7 @@
   (check "L1 < L2 < XDR" (< l1 l2 xdr))
   (format t "working-set latency (cycles): L1=~D L2=~D XDR=~D~%" l1 l2 xdr))
 
-;; 5. Asymmetric PPU GDDR3 access penalty (read ~16 MB/s vs write ~4000 MB/s)
+;; 5. Asymmetric PPU GDDR3 access penalty (read ~8 MB/s [7.63 MB/s silicon-measured] vs write ~4000 MB/s)
 (let ((rd64k (ppc-gddr3-transfer-ns 65536 :direction :read))
       (wr64k (ppc-gddr3-transfer-ns 65536 :direction :write)))
   (check "PPU GDDR3 readback > 200x slower than write" (> rd64k (* 200 wr64k)))

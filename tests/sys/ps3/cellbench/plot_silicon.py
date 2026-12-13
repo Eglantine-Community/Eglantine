@@ -32,7 +32,7 @@ def main():
     w4 = data["w4_mixed_ppu_spu_rsx"]
     w5 = data["w5_rt_dispatcher_ppe"]
 
-    fig = plt.figure(figsize=(14, 9), dpi=150, facecolor="#111318")
+    fig = plt.figure(figsize=(14, 9), dpi=240, facecolor="#111318")
     gs = fig.add_gridspec(2, 2, height_ratios=[1.25, 1.0], hspace=0.38, wspace=0.26)
 
     c_sol = "#38bdf8"
@@ -87,14 +87,18 @@ def main():
             ax1.scatter(np.full(len(arr), x[idx] + off) + jitter, arr, color="#ffffff", s=16, zorder=5, alpha=0.9)
         ratio = sol_med[idx] / max(hw_med[idx], 1e-9)
         speedup = naive_med[idx] / max(sol_med[idx], 1e-9)
-        ax1.text(x[idx] - width, sol_med[idx] * 1.18, f"{sol_med[idx]:.2f}µs\n({ratio:.2f}x hw)",
+        y_sol = max(sol_med[idx], float(np.max(sol_runs[idx]))) * 1.25
+        y_hw = max(hw_med[idx], float(np.max(hw_runs[idx]))) * 1.25
+        y_naive = max(naive_med[idx], float(np.max(naive_runs[idx]))) * 1.25
+        ax1.text(x[idx] - width, y_sol, f"{sol_med[idx]:.2f}µs\n({ratio:.2f}x hw)",
                  ha="center", va="bottom", color=c_sol, fontsize=7.5, fontweight="bold")
-        ax1.text(x[idx], hw_med[idx] * 1.18, f"{hw_med[idx]:.2f}µs",
+        ax1.text(x[idx], y_hw, f"{hw_med[idx]:.2f}µs",
                  ha="center", va="bottom", color=c_hw, fontsize=7.5)
-        ax1.text(x[idx] + width, naive_med[idx] * 1.18, f"{naive_med[idx]:.1f}µs\n({speedup:.1f}x slower)",
+        ax1.text(x[idx] + width, y_naive, f"{naive_med[idx]:.1f}µs\n({speedup:.1f}x slower)",
                  ha="center", va="bottom", color=c_naive, fontsize=7.5)
 
     ax1.set_yscale("log")
+    ax1.set_ylim(0.18, 45000)
     ax1.set_xticks(x)
     ax1.set_xticklabels(labels)
     ax1.legend(facecolor="#181b22", edgecolor="#374151", labelcolor=fg, fontsize=8.5, loc="upper left")
@@ -113,7 +117,13 @@ def main():
     w_m = 0.34
     ax2.bar(xm - w_m / 2, pred_us, w_m, label="Cell Cost Model Predicted", color=c_pred, alpha=0.85)
     ax2.bar(xm + w_m / 2, meas_us, w_m, label="Measured (mftb 79.8 MHz)", color=c_sol, alpha=0.85)
+    for i in range(len(m_labels)):
+        err_pct = 100.0 * (pred_us[i] - meas_us[i]) / max(meas_us[i], 1e-9)
+        y_top = max(pred_us[i], meas_us[i]) * 1.25
+        ax2.text(xm[i], y_top, f"{err_pct:+.1f}%", ha="center", va="bottom",
+                 color=fg, fontsize=7.5, fontweight="bold")
     ax2.set_yscale("log")
+    ax2.set_ylim(0.08, 45000)
     ax2.set_xticks(xm)
     ax2.set_xticklabels(m_labels)
     ax2.legend(facecolor="#181b22", edgecolor="#374151", labelcolor=fg, fontsize=8)
@@ -149,7 +159,7 @@ def main():
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=150, facecolor=fig.get_facecolor())
+    fig.savefig(out_path, dpi=240, facecolor=fig.get_facecolor())
     print(f"Saved chart to {out_path}")
 
 

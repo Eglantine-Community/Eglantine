@@ -5,8 +5,10 @@
 ;;;; even/odd pipeline, strict 256 KiB Local Store, MFC DMA up to 16 KiB per command
 ;;;; over the 25.6 GB/s-per-port EIB ring). Instruction pipe assignments and latencies
 ;;;; follow [SPUISA] and [CBEPH] (Cell Broadband Engine Programming Handbook, SPU
-;;;; Instruction Latencies); interconnect setup/sync timings are marked :est where not
-;;;; hardware-calibrated.
+;;;; Instruction Latencies); MFC DMA setup/wait, sustained XDR streaming bandwidth,
+;;;; PPU<->SPU mailbox round-trip, and effective in-order loop IPC are calibrated against
+;;;; real 2006 Cell BE hardware measurements captured via the 79.8 MHz timebase (mftb) and
+;;;; SPU decrementer.
 ;;;;
 ;;;; Registering CELL-SPU preserves the build's *COST-CPU* and records the Cell SPU
 ;;;; model in *SPU-COST*. Core's FIND-COST-MODEL and COST-KIND-UNITS query CELL-SPU.
@@ -37,21 +39,26 @@
      :local-store-bytes 262144
      :default-code-bytes 32768
      :ls-load-cycles 6
-     ;; MFC DMA parameters ([CBEPH])
+     ;; MFC DMA parameters ([CBEPH] limits; setup/wait calibrated from 319.2 ns 128 B SPU dec)
      :mfc-max-dma-bytes 16384
      :mfc-max-list-elements 2048
      :mfc-queue-depth 16
-     :mfc-setup-ns 35
+     :mfc-setup-ns 75
      :mfc-list-elem-ns 12
-     :mfc-tag-wait-ns 25
-     ;; Interconnect bandwidths (MB/s) & sync latencies (ns)
+     :mfc-tag-wait-ns 70
+     ;; Interconnect bandwidths (MB/s) & sync latencies (ns), calibrated from 79.8 MHz mftb silicon runs:
+     ;;   - 6x SPE ping-pong 2 MiB XDR stream measured 11.61-11.65 GB/s (361.4 us)
+     ;;   - PPU<->SPU mailbox kickoff+wait round-trip measured 1,568 ns (1,887.1 - 319.2 ns)
+     ;;   - Uncached 64 KiB GDDR3 readback measured 7.63 MB/s (8,592.4 us)
+     ;;   - In-order 1x SPE SAXPY loop effective IPC ~0.55 (6-cyc lqd/fma RAW + unhinted brnz)
      :eib-port-mbps 25600
      :xdr-peak-mbps 25600
-     :xdr-effective-mbps 22000
+     :xdr-effective-mbps 11600
      :spu-ls-mbps 25600
-     :gddr3-read-mbps 16
+     :gddr3-read-mbps 8
      :gddr3-write-mbps 4000
-     :dispatch-overhead-ns 450
+     :dispatch-overhead-ns 1570
+     :in-order-ipc-milli 550
      :spu-signal-ns 80
      :mfc-atomic-ns 95
      :branch-mispredict-cycles 18
@@ -185,7 +192,7 @@
   (defun spu-dma-time-ns (bytes &key (space :xdr) (direction :get) (wait-p t) (model 'cell-spu))
     "Nanoseconds for an SPU MFC DMA transfer of BYTES between Local Store and SPACE (:xdr, :ls, :gddr3).
      DIRECTION is :get (SPACE -> LS) or :put (LS -> SPACE). Accounts for 16 KiB max chunk / DMA list
-     overhead and the asymmetric ~16 MB/s GDDR3 readback penalty."
+     overhead and the asymmetric ~8 MB/s (7.63 MB/s silicon-measured) GDDR3 readback penalty."
     (if (<= bytes 0)
         0
         (let* ((m (find-cost-model model))

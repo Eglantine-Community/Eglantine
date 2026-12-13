@@ -50,7 +50,7 @@
   (pp-rt-dag-add-op *cell-dag* +cell-op-dispatch+ 4096 65536 0 2 +cell-mem-xdr+ #xFFFFFFFF 1 0)
   ;; op 4: RSX draw consuming res 2, writing RT 10 -> :rsx (2) with xfer-in=1
   (pp-rt-dag-add-op *cell-dag* +cell-op-draw+ 65536 65536 2 10 #xFFFFFFFF +cell-mem-gddr3+ 0 0)
-  ;; op 5: GDDR3 copy consuming RT 10 -> :rsx (2) (avoids 16 MB/s PPU GDDR3 readback!)
+  ;; op 5: GDDR3 copy consuming RT 10 -> :rsx (2) (avoids ~8 MB/s PPU GDDR3 readback!)
   (pp-rt-dag-add-op *cell-dag* +cell-op-copy+ 16384 65536 10 11 #xFFFFFFFF +cell-mem-gddr3+ 1 0)
   (let ((cost (cell-rt-solve-dag *cell-dag* *cell-tbl*)))
     (declare (type u64 cost))

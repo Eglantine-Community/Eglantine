@@ -12,7 +12,7 @@
 ;;;;        (c) >256 KiB SIMD working set -> :spu Local Store tiling/streaming accounted accurately
 ;;;;        (d) high-fill 1280x720 raster pass -> :rsx
 ;;;;        (e) 2D scaled blit in GDDR3 -> :rsx
-;;;;        (f) PPU direct GDDR3 readback (~16 MB/s) heavily penalised vs RSX NV0039 push to XDR.
+;;;;        (f) PPU direct GDDR3 readback (~8 MB/s, 7.63 MB/s silicon-measured) heavily penalised vs RSX NV0039 push to XDR.
 
 (in-package :isa.rsx)
 

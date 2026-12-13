@@ -35,10 +35,11 @@
      :mem-clock-mhz 650
      :gddr3-bytes 268435456
      :gddr3-bw-mbps 22400
-     ;; Asymmetric FlexIO / host-to-VRAM bandwidths (MB/s; :est where not console-calibrated)
+     ;; Asymmetric FlexIO / host-to-VRAM bandwidths (MB/s; GDDR3 readback calibrated from
+     ;; real 79.8 MHz mftb silicon measurement: 64 KiB uncached readback = 8,592.4 us / 7.63 MB/s)
      :xdr-read-mbps 20000
      :xdr-write-mbps 15000
-     :ppu-gddr3-read-mbps 16
+     :ppu-gddr3-read-mbps 8
      :ppu-gddr3-write-mbps 4000
      ;; Pipeline widths
      :vertex-units 8
@@ -46,11 +47,12 @@
      :rops 8
      :pixels-per-clock 8
      :clear-pixels-per-clock 16
-     ;; Submission and synchronization latencies (ns, :est)
-     :fifo-submit-ns 2500
-     :fence-sync-ns 4000
-     :wait-idle-ns 12000
-     :dma-setup-ns 1800
+     ;; Submission and synchronization latencies (ns, calibrated from 79.8 MHz mftb W4 silicon
+     ;; mixed-frame clear + NV0039 copy + backend label round-trip: 54.6-57.5 us wall-clock)
+     :fifo-submit-ns 25000
+     :fence-sync-ns 12000
+     :wait-idle-ns 35000
+     :dma-setup-ns 4000
      ;; Domain descriptor for heterogeneous DAG solvers
      :domain :rsx
      :capabilities (:raster :fragment :vertex :blit :clear :dma-copy :texture :rop :fp16-vec)
@@ -229,7 +231,8 @@
     "Nanoseconds to transfer BYTES from SRC-SPACE to DST-SPACE (:gddr3, :xdr, :ls) driven by INITIATOR
      (:rsx, :ppu, :spu, :mfc-dma). Captures the asymmetric FlexIO rates:
        RSX read XDR ~20 GB/s, RSX write XDR ~15 GB/s, RSX local GDDR3 ~22.4 GB/s,
-       PPU/SPU direct read GDDR3 ~16 MB/s (severe uncached penalty!), PPU/SPU write GDDR3 ~4 GB/s."
+       PPU/SPU direct read GDDR3 ~8 MB/s (7.63 MB/s silicon-measured uncached cliff!),
+       PPU/SPU write GDDR3 ~4 GB/s."
     (if (<= bytes 0)
         0
         (let* ((props (costm-props (find-cost-model model)))
@@ -349,20 +352,20 @@
        :transfers
        (list
         ;; Symmetric / high-speed XDR <-> SPU LS via MFC DMA on EIB (16 KiB max chunk)
-        (list :from :xdr   :to :ls    :initiator :mfc-dma :setup-ns (or (getf sp :mfc-setup-ns) 35)
-              :mbps (or (getf sp :xdr-effective-mbps) 22000) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
+        (list :from :xdr   :to :ls    :initiator :mfc-dma :setup-ns (or (getf sp :mfc-setup-ns) 75)
+              :mbps (or (getf sp :xdr-effective-mbps) 11600) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
               :bus '(:xdr :eib))
-        (list :from :ls    :to :xdr   :initiator :mfc-dma :setup-ns (or (getf sp :mfc-setup-ns) 35)
-              :mbps (or (getf sp :xdr-effective-mbps) 22000) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
+        (list :from :ls    :to :xdr   :initiator :mfc-dma :setup-ns (or (getf sp :mfc-setup-ns) 75)
+              :mbps (or (getf sp :xdr-effective-mbps) 11600) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
               :bus '(:eib :xdr))
-        (list :from :ls    :to :ls    :initiator :mfc-dma :setup-ns (or (getf sp :mfc-setup-ns) 35)
+        (list :from :ls    :to :ls    :initiator :mfc-dma :setup-ns (or (getf sp :mfc-setup-ns) 75)
               :mbps (or (getf sp :spu-ls-mbps) 25600) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
               :bus '(:eib))
         ;; PPU coherent XDR access (L2-backed)
         (list :from :xdr   :to :l2    :initiator :ppu :setup-ns 88
-              :mbps (or (getf pp :xdr-stream-mbps) 10000) :max-chunk-bytes nil :bus '(:xdr))
+              :mbps (or (getf pp :xdr-stream-mbps) 1200) :max-chunk-bytes nil :bus '(:xdr))
         (list :from :l2    :to :xdr   :initiator :ppu :setup-ns 88
-              :mbps (or (getf pp :xdr-stream-mbps) 10000) :max-chunk-bytes nil :bus '(:xdr))
+              :mbps (or (getf pp :xdr-stream-mbps) 1200) :max-chunk-bytes nil :bus '(:xdr))
         ;; RSX asymmetric FlexIO transfers (RSX-driven NV0039 / texture fetch / render write)
         (list :from :xdr   :to :gddr3 :initiator :rsx :setup-ns (getf rp :dma-setup-ns)
               :mbps (getf rp :xdr-read-mbps) :max-chunk-bytes nil :bus '(:xdr :flexio :gddr3))
@@ -370,21 +373,21 @@
               :mbps (getf rp :xdr-write-mbps) :max-chunk-bytes nil :bus '(:gddr3 :flexio :xdr))
         (list :from :gddr3 :to :gddr3 :initiator :rsx :setup-ns (getf rp :dma-setup-ns)
               :mbps (getf rp :gddr3-bw-mbps) :max-chunk-bytes nil :bus '(:gddr3))
-        ;; PPU/SPU direct access to RSX GDDR3: fast write-combining (~4 GB/s) vs ~16 MB/s readback cliff!
+        ;; PPU/SPU direct access to RSX GDDR3: fast write-combining (~4 GB/s) vs ~8 MB/s (7.63 MB/s measured) readback cliff!
         (list :from :xdr   :to :gddr3 :initiator :ppu :setup-ns 80
               :mbps (or (getf pp :gddr3-write-mbps) 4000) :max-chunk-bytes nil :bus '(:flexio :gddr3))
         (list :from :gddr3 :to :xdr   :initiator :ppu :setup-ns (or (getf pp :gddr3-read-setup-ns) 350)
-              :mbps (or (getf pp :gddr3-read-mbps) 16) :max-chunk-bytes nil :bus '(:gddr3 :flexio))
+              :mbps (or (getf pp :gddr3-read-mbps) 8) :max-chunk-bytes nil :bus '(:gddr3 :flexio))
         (list :from :ls    :to :gddr3 :initiator :mfc-dma :setup-ns 80
               :mbps (or (getf sp :gddr3-write-mbps) 4000) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
               :bus '(:eib :flexio :gddr3))
         (list :from :gddr3 :to :ls    :initiator :mfc-dma :setup-ns 350
-              :mbps (or (getf sp :gddr3-read-mbps) 16) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
+              :mbps (or (getf sp :gddr3-read-mbps) 8) :max-chunk-bytes (or (getf sp :mfc-max-dma-bytes) 16384)
               :bus '(:gddr3 :flexio :eib)))
        :syncs
        (list
-        (list :ppu->spu-mbox  :ns (or (getf pp :spu-mbox-kick-ns) 120) :mechanism :mmio-mbox)
-        (list :spu->ppu-mbox  :ns (or (getf pp :spu-mbox-kick-ns) 120) :mechanism :intr-mbox)
+        (list :ppu->spu-mbox  :ns (or (getf pp :spu-mbox-kick-ns) 785) :mechanism :mmio-mbox)
+        (list :spu->ppu-mbox  :ns (or (getf pp :spu-mbox-kick-ns) 785) :mechanism :intr-mbox)
         (list :spu->spu-sig   :ns (or (getf sp :spu-signal-ns) 80)     :mechanism :mfc-sndsig)
         (list :mfc-atomic     :ns (or (getf sp :mfc-atomic-ns) 95)     :mechanism :getllar-putllc)
         (list :ppu->rsx-fifo  :ns (or (getf pp :rsx-fifo-write-ns) 80) :mechanism :fifo-put)
@@ -612,8 +615,8 @@
   ;; ---- First-class heterogeneous :cell pass-host (src/core/passplan.lisp) ---------------------------
   ;;
   ;; Derives every execution-domain parameter, memory capacity (strict 256 KiB SPU Local Store),
-  ;; asymmetric MFC DMA / FlexIO transfer cost (including the ~16 MB/s PPU/SPU GDDR3 readback cliff),
-  ;; and surgical barrier cost directly from the registered CELL-PPU, CELL-SPU, and RSX-NV47 models.
+  ;; asymmetric MFC DMA / FlexIO transfer cost (including the ~8 MB/s silicon-measured PPU/SPU
+  ;; GDDR3 readback cliff), and surgical barrier cost directly from CELL-PPU, CELL-SPU, and RSX-NV47.
 
   (defun cell-register-pass-host (&optional (host :cell))
     "Register (or refresh) the declarative heterogeneous :cell passplan host from CELL-PPU, CELL-SPU,
@@ -626,14 +629,14 @@
            (rp (costm-props rsx-m))
            (rsx-mhz (getf rp :clock-mhz))
            (ppu-launch (or (getf pp :dispatch-overhead-ns) 40))
-           (spu-launch (or (getf sp :dispatch-overhead-ns) 450))
+           (spu-launch (or (getf sp :dispatch-overhead-ns) 1570))
            (rsx-launch (getf rp :fifo-submit-ns))
            (spu-ls-cap (or (getf sp :local-store-bytes) 262144))
            (rsx-vram-cap (getf rp :gddr3-bytes))
-           (mfc-setup (or (getf sp :mfc-setup-ns) 35))
-           (mfc-wait (or (getf sp :mfc-tag-wait-ns) 25))
-           (mbox-ns (or (getf pp :spu-mbox-kick-ns) 120))
-           (xdr-eff-mbps (or (getf sp :xdr-effective-mbps) 22000))
+           (mfc-setup (or (getf sp :mfc-setup-ns) 75))
+           (mfc-wait (or (getf sp :mfc-tag-wait-ns) 70))
+           (mbox-ns (or (getf pp :spu-mbox-kick-ns) 785))
+           (xdr-eff-mbps (or (getf sp :xdr-effective-mbps) 11600))
            (rsx-xdr-read-mbps (getf rp :xdr-read-mbps))
            (rsx-dma-setup (getf rp :dma-setup-ns))
            (rsx-fence-ns (getf rp :fence-sync-ns))
@@ -702,7 +705,7 @@
                 ;; SPU MFC DMA write-combining put to GDDR3 (~4 GB/s)
                 (list :ls :gddr3 :launch (+ 80 mfc-wait)
                       :per-kib (mbps->ns/kib spu-gddr3-write-mbps) :domains '(:copy :vertex))
-                ;; Severe asymmetric PPU/SPU uncached GDDR3 readback penalty (~16 MB/s!)
+                ;; Severe asymmetric PPU/SPU uncached GDDR3 readback penalty (7.63 MB/s silicon-measured!)
                 (list :gddr3 :xdr :launch (+ ppu-gddr3-read-setup rsx-fence-ns)
                       :per-kib (mbps->ns/kib ppu-gddr3-read-mbps) :domains '(:color :host))
                 (list :gddr3 :ls :launch (+ ppu-gddr3-read-setup rsx-fence-ns)

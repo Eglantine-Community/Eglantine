@@ -13,12 +13,12 @@ RDCH     pipe ODD  class CHAN  lat  6 rtp  1.0 units 1006
 WRCH     pipe ODD  class CHAN  lat  6 rtp  1.0 units 1006
 kind units: :fma 0.250 :fdiv64 3.500
 usable LS (32 KiB code): 229376 B; fits 64K=T 224K=T 256K=NIL
-DMA   4096 B ->  1 chunk(s), list=NIL, XDR get 247 ns
-DMA  16384 B ->  1 chunk(s), list=NIL, XDR get 805 ns
-DMA  65536 B ->  4 chunk(s), list=T, XDR get 3087 ns
-DMA 262144 B -> 16 chunk(s), list=T, XDR get 12168 ns
-64 KiB MFC DMA (ns): LS=2668 XDR=3087 GDDR3-put=16492 GDDR3-get=4096108
-64 KiB SIMD batch: 1 SPU=27104 ns (tiles 1), 6 SPUs=6408 ns (tiles 1)
-2 MiB streaming (1 SPU): double-buf=334454 ns (37 tiles) vs single-buf=524774 ns (19 tiles)
+DMA   4096 B ->  1 chunk(s), list=NIL, XDR get 499 ns
+DMA  16384 B ->  1 chunk(s), list=NIL, XDR get 1558 ns
+DMA  65536 B ->  4 chunk(s), list=T, XDR get 5843 ns
+DMA 262144 B -> 16 chunk(s), list=T, XDR get 22936 ns
+64 KiB MFC DMA (ns): LS=2753 XDR=5843 GDDR3-put=16577 GDDR3-get=8192193
+64 KiB SIMD batch: 1 SPU=33736 ns (tiles 1), 6 SPUs=12870 ns (tiles 1)
+2 MiB streaming (1 SPU): double-buf=390240 ns (37 tiles) vs single-buf=700903 ns (19 tiles)
 spu_cost: ok
 [exit 0]

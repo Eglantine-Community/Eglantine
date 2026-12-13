@@ -1,11 +1,11 @@
 rsx shader units: vp-mad=129 fp32-mad=46 fp16-mad=25 fp-tex=157
 cell-bus schedule: 1 phase(s), total 5000000000 fs (SPU-STREAM RSX-RASTER PPU-LOGIC)
-64 KiB transfers (ns): LS->LS=2643 XDR->LS=3062 RSX:XDR->GDDR3=5077 RSX:GDDR3->XDR=6170 PPU:GDDR3->XDR=4096350
+64 KiB transfers (ns): LS->LS=2683 XDR->LS=5773 RSX:XDR->GDDR3=7277 RSX:GDDR3->XDR=8370 PPU:GDDR3->XDR=8192350
 scenario A (tiny scalar+syscall): best=:PPU (629 ns), refused=(:SPU :RSX)
-scenario B (tiny pure scalar): best=:PPU (ppu=70 ns vs spu=574 ns)
-scenario C (64 KiB SIMD): best=:SPU (spu=6408 ns [fits=T tiles=1] vs ppu=31400 ns)
-scenario D (2 MiB on 1 SPU): 661526 ns, ls-fits=NIL, tiles=19
-scenario E (1280x720 raster): best=:RSX (467020 ns)
-scenario F (64 KiB GDDR3 output): stay-RSX=24530 ns, NV0039->XDR=34700 ns, PPU-read=4124880 ns
+scenario B (tiny pure scalar): best=:PPU (ppu=70 ns vs spu=1866 ns)
+scenario C (64 KiB SIMD): best=:SPU (spu=12870 ns [fits=T tiles=1] vs ppu=31400 ns)
+scenario D (2 MiB on 1 SPU): 668169 ns, ls-fits=NIL, tiles=19
+scenario E (1280x720 raster): best=:RSX (489520 ns)
+scenario F (64 KiB GDDR3 output): stay-RSX=47030 ns, NV0039->XDR=67400 ns, PPU-read=8251380 ns
 rsx_cost: ok
 [exit 0]

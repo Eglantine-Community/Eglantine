@@ -4,8 +4,9 @@
 ;;;; Models the Cell PPE (64-bit PowerISA 2.02 + VMX at 3.2 GHz, dual-issue in-order,
 ;;;; two SMT threads, 32 KiB L1I + 32 KiB L1D + 512 KiB L2 + 256 MiB XDR main RAM).
 ;;;; Pipeline latencies and issue ports follow [CBEPH] (Cell Broadband Engine Programming
-;;;; Handbook, PPE Execution Pipeline); interconnect latencies and effective bandwidths
-;;;; reflect the Cell EIB/XDR/FlexIO topology (marked :est where not hardware-calibrated).
+;;;; Handbook, PPE Execution Pipeline); interconnect latencies, streaming bandwidths, and
+;;;; in-order effective IPC are calibrated against real 2006 Cell BE hardware measurements
+;;;; captured via the 79.8 MHz PowerPC timebase (mftb).
 ;;;;
 ;;;; Registering CELL-PPU preserves the build's *COST-CPU* (so host-CPU builds targeting
 ;;;; x86-64/AArch64 keep their own host cost model) and records the Cell PPU model in
@@ -43,16 +44,22 @@
      :l2-hit-cycles 24
      :xdr-miss-cycles 280
      :xdr-peak-mbps 25600
-     :xdr-stream-mbps 10000
+     ;; Real 79.8 MHz mftb silicon calibration: single-PPE VMX 2 MiB XDR stream = 1.18 GB/s
+     :xdr-stream-mbps 1200
+     ;; 23-stage in-order PPE effective IPC (milli-IPC) calibrated from W1 scalar (374.8 ns / 356 insns)
+     ;; and W2 VMX (30,965 ns / 24,584 insns + L2 misses): ~0.30-0.33 IPC
+     :in-order-ipc-milli 330
      ;; Control-flow and OS penalties (23-stage in-order pipeline)
      :branch-mispredict-cycles 23
      :syscall-cycles 1600
      :dispatch-overhead-ns 40
-     ;; Cross-domain transfer & sync parameters (Cell topology)
-     :spu-mbox-kick-ns 120
+     ;; Cross-domain transfer & sync parameters (79.8 MHz mftb real-silicon calibrated)
+     ;; PPU<->SPU mailbox kickoff+wait round-trip measured 1,568 ns (1,887.1 - 319.2 ns) -> 785 ns one-way
+     :spu-mbox-kick-ns 785
      :spu-signal-ns 110
      :rsx-fifo-write-ns 80
-     :gddr3-read-mbps 16
+     ;; Real-silicon 64 KiB uncached PPE GDDR3 readback measured 8,592.4 us (7.63 MB/s)
+     :gddr3-read-mbps 8
      :gddr3-write-mbps 4000
      :gddr3-read-setup-ns 350
      ;; Domain descriptor for heterogeneous DAG solvers
@@ -213,7 +220,7 @@
             (t (getf props :xdr-miss-cycles)))))
 
   (defun ppc-gddr3-transfer-ns (bytes &key (direction :read) (model 'cell-ppu))
-    "Nanoseconds for PPU direct access to RSX GDDR3 VRAM (readback is ~16 MB/s uncached!)."
+    "Nanoseconds for PPU direct access to RSX GDDR3 VRAM (readback measured 7.63 MB/s uncached on silicon)."
     (if (<= bytes 0)
         0
         (let* ((props (costm-props (find-cost-model model)))
