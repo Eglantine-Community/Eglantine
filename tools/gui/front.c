@@ -860,7 +860,7 @@ static int fe_cmp_game(const void *x, const void *y)
 	return strcasecmp(g->name, h->name);
 }
 
-static void fe_games_in(Fe *a, const char *dir, int depth)
+static void fe_games_in(Fe *a, const char *dir, int depth, int di)
 {
 	DIR *d = opendir(dir);
 	struct dirent *e;
@@ -874,9 +874,15 @@ static void fe_games_in(Fe *a, const char *dir, int depth)
 			continue;
 		if (S_ISDIR(st.st_mode)) {
 			if (depth < 2)
-				fe_games_in(a, p, depth + 1);
+				fe_games_in(a, p, depth + 1, di);
 			continue;
 		}
+		/* a folder inside another folder of games: its games once, in the first */
+		int seen = 0;
+		for (int i = 0; i < a->ng && !seen; i++)
+			seen = !strcmp(a->gv[i].path, p);
+		if (seen)
+			continue;
 		const GameExt *x = game_ext(e->d_name);
 		if (!x)
 			continue;
@@ -898,20 +904,94 @@ static void fe_games_in(Fe *a, const char *dir, int depth)
 			if (*c == '_')
 				*c = ' ';
 		g->ext = x;
+		g->dir = di;
 	}
 	if (d)
 		closedir(d);
 }
 
+/* the games of each folder in the user's order, each folder's by name */
 void fe_find_games(Fe *a)
 {
 	for (int i = 0; i < a->ng; i++)
 		free(a->gv[i].path), free(a->gv[i].name);
 	a->ng = 0;
-	if (a->games[0])
-		fe_games_in(a, a->games, 0);
-	if (a->ng > 1)
-		qsort(a->gv, (size_t)a->ng, sizeof *a->gv, fe_cmp_game);
+	a->gdir_n = xrealloc(a->gdir_n, (size_t)(a->ngdir + 1) * sizeof *a->gdir_n);
+	for (int k = 0; k < a->ngdir; k++) {
+		int from = a->ng;
+		fe_games_in(a, a->gdirs[k], 0, k);
+		if (a->ng - from > 1)
+			qsort(a->gv + from, (size_t)(a->ng - from), sizeof *a->gv, fe_cmp_game);
+		a->gdir_n[k] = a->ng - from;
+	}
+	snprintf(a->games, sizeof a->games, "%s", a->ngdir ? a->gdirs[0] : "");
+}
+
+static void fe_conf_save(Fe *a);
+
+/* the folders into the configuration: games.0, games.1 ... (the older games= taken out), written once */
+static void fe_gdir_save(Fe *a)
+{
+	char k[32];
+	int save = a->saveconf;
+	a->saveconf = 0;
+	fe_conf_put(a, "games", NULL);
+	for (int i = 0; i < a->ngdir + 64; i++) {
+		snprintf(k, sizeof k, "games.%d", i);
+		fe_conf_put(a, k, i < a->ngdir ? a->gdirs[i] : NULL);
+	}
+	a->saveconf = save;
+	fe_conf_save(a);
+}
+
+static void fe_gdir_clear(Fe *a)
+{
+	for (int i = 0; i < a->ngdir; i++)
+		free(a->gdirs[i]);
+	a->ngdir = 0;
+}
+
+static void fe_gdir_push(Fe *a, const char *dir)
+{
+	a->gdirs = xrealloc(a->gdirs, (size_t)(a->ngdir + 1) * sizeof *a->gdirs);
+	a->gdirs[a->ngdir++] = xstrdup(dir);
+}
+
+int fe_gdir_add(Fe *a, const char *dir)
+{
+	for (int i = 0; i < a->ngdir; i++)
+		if (!strcmp(a->gdirs[i], dir))
+			return -1;
+	fe_gdir_push(a, dir);
+	fe_gdir_save(a);
+	fe_find_games(a);
+	return 0;
+}
+
+void fe_gdir_remove(Fe *a, int i)
+{
+	if (i < 0 || i >= a->ngdir)
+		return;
+	free(a->gdirs[i]);
+	memmove(a->gdirs + i, a->gdirs + i + 1, (size_t)(a->ngdir - i - 1) * sizeof *a->gdirs);
+	a->ngdir--;
+	fe_gdir_save(a);
+	fe_find_games(a);
+}
+
+void fe_gdir_move(Fe *a, int i, int d)
+{
+	int j = i + d;
+	if (i < 0 || i >= a->ngdir || j < 0 || j >= a->ngdir || !d)
+		return;
+	char *s = a->gdirs[i];
+	if (d > 0)
+		memmove(a->gdirs + i, a->gdirs + i + 1, (size_t)d * sizeof *a->gdirs);
+	else
+		memmove(a->gdirs + j + 1, a->gdirs + j, (size_t)-d * sizeof *a->gdirs);
+	a->gdirs[j] = s;
+	fe_gdir_save(a);
+	fe_find_games(a);
 }
 
 /* the games folder is kept in $XDG_CONFIG_HOME/xspe/dumb.cfg (else ~/.config/xspe/dumb.cfg) as "games=PATH" */
@@ -1000,9 +1080,19 @@ static void fe_conf_load(Fe *a)
 	if (f)
 		fclose(f);
 	a->saveconf = save;
+	/* the folders of games: games.0, games.1 ... in their order; else the one games= of an older file */
+	fe_gdir_clear(a);
+	char k[32];
+	for (int i = 0;; i++) {
+		snprintf(k, sizeof k, "games.%d", i);
+		const char *g = fe_conf_get(a, k);
+		if (!g)
+			break;
+		fe_gdir_push(a, g);
+	}
 	const char *g = fe_conf_get(a, "games");
-	if (g)
-		snprintf(a->games, sizeof a->games, "%s", g);
+	if (!a->ngdir && g)
+		fe_gdir_push(a, g);
 	/* the build's settings that a front end keeps: jobs=N, vk=device */
 	const char *j = fe_conf_get(a, "jobs"), *vk = fe_conf_get(a, "vk");
 	if (j && atoi(j) >= 1 && atoi(j) <= 256)
@@ -1655,8 +1745,14 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 	a->saveconf = saveconf;
 	if (readconf)
 		fe_conf_load(a);
-	if (games && !realpath(games, a->games))
-		snprintf(a->games, sizeof a->games, "%s", games);
+	/* --games DIR: the one folder of this run (the configuration keeps its own) */
+	if (games) {
+		char p[PATH_MAX];
+		if (!realpath(games, p))
+			snprintf(p, sizeof p, "%s", games);
+		fe_gdir_clear(a);
+		fe_gdir_push(a, p);
+	}
 	fe_find_games(a);
 	if (!a->nmach) {
 		if (xspe_sync_supported()) {
@@ -1747,9 +1843,11 @@ int fe_picked(Fe *a, int st, const char *path)
 			return FE_PICK_STARTED;
 		}
 	} else if (st == 1) {
-		snprintf(a->games, sizeof a->games, "%s", path);
-		fe_conf_put(a, "games", a->games);
-		fe_find_games(a);
+		/* a folder added to the others (xmb's Add a folder), or the one folder (dumb's Choose folder) */
+		if (!a->pick_add)
+			fe_gdir_clear(a);
+		if (fe_gdir_add(a, path) < 0)
+			a->say(a->ui, "That folder is in the list already.", FE_SAY);
 		r = FE_PICK_GAMES;
 	} else if (st == 3) {
 		snprintf(a->msg, sizeof a->msg,

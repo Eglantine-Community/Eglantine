@@ -133,6 +133,7 @@ typedef struct {
 typedef struct {
 	char *path, *name;
 	const GameExt *ext;
+	int dir; /* its folder: an index of Fe.gdirs */
 } Game;
 
 /* a child's output, a line at a time */
@@ -172,7 +173,10 @@ typedef struct Fe {
 	LogLine *log;
 	int nlog, logtop, follow;
 
-	char games[PATH_MAX];
+	char games[PATH_MAX]; /* the first folder of games, or "" */
+	char **gdirs;         /* the folders of games, in the user's order: games.0, games.1 ... of the configuration */
+	int ngdir, *gdir_n;   /* their count, and the games of each */
+	int pick_add;         /* the folder that the dialog gives is added to them (else it replaces them) */
 	Game *gv;
 	int ng, gsel, saveconf;
 	char msg[1024];
@@ -248,6 +252,11 @@ const char *fe_cur_mode(const Fe *a);
 int fe_default_mode(const MachInfo *m);
 void fe_choose(Fe *a, int i);
 void fe_find_games(Fe *a);
+/* the folders of games: DIR added at the end (-> 0, or -1 when it is there already), folder I taken out, or
+   moved by D places; each kept in the configuration, and the games found again */
+int fe_gdir_add(Fe *a, const char *dir);
+void fe_gdir_remove(Fe *a, int i);
+void fe_gdir_move(Fe *a, int i, int d);
 const char *fe_conf_get(const Fe *a, const char *key);
 void fe_conf_put(Fe *a, const char *key, const char *value);
 void fe_build_start(Fe *a);

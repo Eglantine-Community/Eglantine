@@ -60,3 +60,9 @@ R=
 for n in 2 3 4 5; do R="$R --key right"; printf 'games=%s\n' "$work/g1" > "$work/group$n.cfg"; run group$n --more $R; done
 printf 'games=%s\n' "$work/g1" > "$work/group_kind.cfg"
 run group_kind --more $R --key right --key down
+
+# more than one folder of games: their games in the folders' order, a folder moved, a folder removed
+for c in folders folders_move folders_remove; do printf 'games.0=%s\ngames.1=%s\n' "$work/g1" "$work/g2" > "$work/$c.cfg"; done
+run folders --key pgdn --key enter
+run folders_move --key pgdn --key enter --key down --key enter --key enter
+run folders_remove --key pgdn --key enter --key enter --key right --key right --key enter

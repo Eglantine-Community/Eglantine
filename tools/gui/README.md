@@ -670,6 +670,23 @@ file dialogs, `--shot`'s presses, the command line) are the ones that
 `dumb` uses. Only the drawing and the input are in `xmb.c`. Its choices go
 in `xmb.cfg`, beside `dumb.cfg`, with the same keys.
 
+### Games folders
+
+The games come from one or more folders. The last item of Games, **Games
+folders**, opens their list: each folder with the number of its games, and
+**Add a folder**, which opens the folder dialog. Enter on a folder opens a
+dialog with **Move up**, **Move down**, **Remove** and **Cancel**. Remove
+takes the folder out of the list only. The games of the first folder come
+first, each folder's in the order of their names, and a game of a folder
+inside another folder of the list is shown once. With more than one
+folder, the words under a game name its folder.
+
+The folders are kept in the configuration as `games.0=DIR`,
+`games.1=DIR` and so on, in their order. A file with the older `games=DIR`
+gives the first folder, and the next change writes `games.0`. `--games
+DIR` gives the one folder of this run and does not change the file.
+`dumb`'s **Choose folder** makes the list that one folder.
+
 ### The legacy look
 
 The values come from RetroArch's `menu/drivers/xmb.c` and

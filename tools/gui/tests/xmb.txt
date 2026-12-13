@@ -3,7 +3,7 @@ bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Mess
 > item Alpha = .CUE
     about: Disc image (.cue)
   item Beta = .ISO
-  item Change the games folder
+  item Games folders = 1 folder
 == consoles
 bar: Games [Home consoles] Handhelds Arcade Computers Other machines Making Messages Settings
 > item Nintendo 64 of the tests = Unfinished
@@ -97,3 +97,33 @@ bar: Games Home consoles Handhelds Arcade Computers [Other machines] Making Mess
 > item Test toaster of the tests = Not made
     about: Its kind "toaster" is not in cmake/kinds.cmake: it is here for that reason.
   item Show fewer machines
+== folders
+bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Messages Settings
+  item Alpha = .CUE
+  item Beta = .ISO
+  item Delta = .Z64
+  item Gamma = .GBA
+> item Games folders = 2 folders
+list: Games folders (4 games)
+> row g1 = 2 games
+  row g2 = 2 games
+  row Add a folder
+== folders_move
+bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Messages Settings
+  item Delta = .Z64
+  item Gamma = .GBA
+  item Alpha = .CUE
+  item Beta = .ISO
+> item Games folders = 2 folders
+list: Games folders (4 games)
+> row g2 = 2 games
+  row g1 = 2 games
+  row Add a folder
+== folders_remove
+bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Messages Settings
+  item Delta = .Z64
+  item Gamma = .GBA
+> item Games folders = 1 folder
+list: Games folders (2 games)
+> row g2 = 2 games
+  row Add a folder

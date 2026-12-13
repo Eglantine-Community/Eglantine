@@ -53,15 +53,15 @@ typedef struct {
 /* what an item or a row does */
 enum {
 	A_NONE, A_PICK_GAMES, A_GAME, A_STOP_GAME, A_CONSOLE, A_ALLCONS, A_TO_CONSOLES, A_LOG, A_BUILD_STOP,
-	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT,
+	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS,
 	/* the rows of a panel */
-	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY
+	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD
 };
 /* the panels */
-enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG };
+enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS };
 /* what is being changed (App.ed) */
 enum { ED_NONE, ED_ITEM, ED_ROW };
-enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC };
+enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC, DL_GDIR };
 /* the glyphs of the items that are not a game or a console */
 enum { G_GAMES, G_CONSOLES, G_MAKE, G_MESSAGES, G_SETTINGS, G_FOLDER, G_STOP, G_AGAIN, G_PAGE, G_TRASH, G_JOBS,
        G_LIMITS, G_QUIT, G_MORE, G_DISC, G_BOX, G_CART, G_WINDOW, G_MODE_HLE, G_MODE_MLE, G_MODE_LLE, G_BUILD,
@@ -136,7 +136,7 @@ typedef struct {
 	Row rows[MAXROW];
 	int logback;
 
-	int dlg, dsel, ndbtn;
+	int dlg, dsel, ndbtn, dlg_arg; /* dlg_arg: the folder of DL_GDIR */
 	double dlgv;
 
 	SvHot hot[MAXHOT];
@@ -810,6 +810,8 @@ static int editing(const App *a, int ed, int act, int arg)
 	return a->ed == ed && a->ed_act == act && a->ed_arg == arg;
 }
 
+static void clamp_sel(App *a);
+
 static void make_items(App *a, int cat)
 {
 	Fe *f = &a->f;
@@ -835,14 +837,23 @@ static void make_items(App *a, int cat)
 				it->val[k++] = (char)toupper((unsigned char)*p);
 			it->val[k] = 0;
 			it->val_col = X_ICE;
-			snprintf(it->sub, sizeof it->sub, "%s (.%s)", icon_words(it->kind), it->ext);
+			const char *gd = f->gdirs[f->gv[i].dir], *gb = strrchr(gd, '/');
+			if (f->ngdir > 1)
+				snprintf(it->sub, sizeof it->sub, "%s (.%s), in %.150s", icon_words(it->kind), it->ext,
+					 gb && gb[1] ? gb + 1 : gd);
+			else
+				snprintf(it->sub, sizeof it->sub, "%s (.%s)", icon_words(it->kind), it->ext);
 		}
-		{
+		if (f->ngdir) {
+			Item *it = add(a, A_FOLDERS, 0, IK_GLYPH, G_FOLDER);
+			snprintf(it->title, sizeof it->title, "Games folders");
+			snprintf(it->val, sizeof it->val, "%d folder%s", f->ngdir, f->ngdir == 1 ? "" : "s");
+			it->val_col = X_ICE;
+			snprintf(it->sub, sizeof it->sub, "Add, remove and order the folders that xspe lists games from.");
+		} else {
 			Item *it = add(a, A_PICK_GAMES, 0, IK_GLYPH, G_FOLDER);
-			snprintf(it->title, sizeof it->title, "%s",
-				 f->games[0] ? "Change the games folder" : "Choose the games folder");
-			snprintf(it->sub, sizeof it->sub, "%.230s",
-				 f->games[0] ? f->games : "xspe lists the games in a folder. It never changes them.");
+			snprintf(it->title, sizeof it->title, "Choose a games folder");
+			snprintf(it->sub, sizeof it->sub, "xspe lists the games in folders. It never changes them.");
 		}
 		break;
 	case C_CONSOLES: {
@@ -1087,6 +1098,20 @@ static void make_rows(App *a)
 		snprintf(a->psub, sizeof a->psub, "%s",
 			 a->logback > 0 ? "Scrolled up. Down or Page Down returns to the end."
 					: "Live output from builds and games.");
+		return;
+	}
+	if (a->panel == PN_FOLDERS) {
+		snprintf(a->ptitle, sizeof a->ptitle, "Games folders");
+		snprintf(a->pstatus, sizeof a->pstatus, "%d game%s", f->ng, f->ng == 1 ? "" : "s");
+		snprintf(a->psub, sizeof a->psub, "The games of the first folder come first.");
+		for (int i = 0; i < f->ngdir; i++) {
+			const char *b = strrchr(f->gdirs[i], '/');
+			char n[32];
+			snprintf(n, sizeof n, "%d game%s", f->gdir_n[i], f->gdir_n[i] == 1 ? "" : "s");
+			add_row(a, R_ITEM, P_GDIR, i, G_FOLDER, b && b[1] ? b + 1 : f->gdirs[i], n, f->gdirs[i]);
+		}
+		add_row(a, R_ITEM, P_GDIR_ADD, 0, G_MORE, "Add a folder", "", "Its games come after the others.");
+		sync_psel(a);
 		return;
 	}
 	if (a->panel == PN_PLAY) {
@@ -1342,7 +1367,11 @@ static void act_item(App *a, const Item *it)
 	switch (it->act) {
 	case A_PICK_GAMES:
 		f->pick_key[0] = 0;
+		f->pick_add = 1;
 		sv_pick(f, a->v.win, 1);
+		break;
+	case A_FOLDERS:
+		open_panel(a, PN_FOLDERS, 0);
 		break;
 	case A_GAME:
 		f->gsel = it->arg;
@@ -1423,6 +1452,15 @@ static void act_row(App *a, const Row *r)
 	case P_TOGAMES:
 		go_kind(a, C_GAMES);
 		break;
+	case P_GDIR:
+		a->dlg_arg = r->arg;
+		open_dialog(a, DL_GDIR);
+		break;
+	case P_GDIR_ADD:
+		f->pick_key[0] = 0;
+		f->pick_add = 1;
+		sv_pick(f, a->v.win, 1);
+		break;
 	case P_MODE:
 		f->modei = r->arg;
 		f->kitname[0] = 0;
@@ -1481,6 +1519,9 @@ static int dlg_buttons(const App *a, const char **b)
 	case DL_MSG:
 		b[0] = "OK";
 		return 1;
+	case DL_GDIR:
+		b[0] = "Move up", b[1] = "Move down", b[2] = "Remove", b[3] = "Cancel";
+		return 4;
 	}
 	return 0;
 }
@@ -1511,6 +1552,19 @@ static void dlg_press(App *a, int i)
 	}
 	if (a->dlg == DL_SYNC && i == 0)
 		fe_sync_start(f, "ensure");
+	if (a->dlg == DL_GDIR && i < 3) {
+		int k = a->dlg_arg;
+		if (i == 2)
+			fe_gdir_remove(f, k);
+		else
+			fe_gdir_move(f, k, i == 0 ? -1 : 1);
+		/* the choice follows the folder that moved */
+		a->psel_act = i == 2 ? 0 : P_GDIR;
+		a->psel_arg = i == 0 ? (k > 0 ? k - 1 : k) : i == 1 ? (k + 1 < f->ngdir ? k + 1 : k) : 0;
+		a->psel = i == 2 ? (k < f->ngdir ? k : f->ngdir) : -1;
+		make_rows(a);
+		clamp_sel(a);
+	}
 	a->dlg = DL_NONE;
 }
 
@@ -2015,6 +2069,10 @@ static void draw_dialog(App *a, const Lay *l)
 	} else if (a->dlg == DL_SYNC) {
 		snprintf(title, sizeof title, "Download xspe sources?");
 		snprintf(body, sizeof body, "%s", f->msg);
+	} else if (a->dlg == DL_GDIR && a->dlg_arg < f->ngdir) {
+		snprintf(title, sizeof title, "This games folder");
+		snprintf(body, sizeof body, "%.1000s", f->gdirs[a->dlg_arg]);
+		snprintf(small, sizeof small, "Remove takes it out of the list only: its files stay.");
 	} else {
 		snprintf(title, sizeof title, "xspe");
 		snprintf(body, sizeof body, "%s", f->msg);
