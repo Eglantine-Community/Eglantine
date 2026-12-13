@@ -2528,7 +2528,17 @@ uint32_t CTIL_N(host_synth_pending)(void) { return 0; }
  *   "KITSTAT4" | pad digital u32, axes u32 | guest clock u64 | files u32, each:
  *   handle u32, flags u32, position s64, kind u32, path length u32, path |
  *   globals u32, each: name length u32, name, size u64, bytes | pages: index
- *   u32 and 4096 bytes each, then index 0xFFFFFFFF
+ *   u32 and 4096 bytes each, then index 0xFFFFFFFF | "WIDE" | the wide
+ *   space's size u64 | its pages: offset u64 and 4096 bytes each, then
+ *   offset 0xFFFFFFFFFFFFFFFF
+ *
+ * The wide section (src/core/mem.lisp's wide space: a machine's RAM there,
+ * xpsh266's and q35's) is the same: its resident pages that are not all zero,
+ * found by mincore a GiB at a time. A state is refused, said, while the wide
+ * space has aliases or is the host's own (CTIL_WMEM_NATIVE): its pages could
+ * not be told from their views. A state with no wide section (saved before
+ * it was added) loads the same; a kit that reserved a wide space then says
+ * that its wide space is not the state's.
  *
  * The guest clock is the nanoseconds the timebase and the counters read at
  * the save; loading shifts the host's monotonic clock so they go on from it,
@@ -2631,6 +2641,11 @@ void CTIL_N(host_mem_outside)(uint32_t ea)
 
 uint8_t CTIL_N(host_state_given)(void) { return state_path() ? 1 : 0; }
 
+/* the wide space in a state (above): defined with it, below */
+static int state_wide_refused(void);
+static int state_wide_save(FILE *f);
+static void state_wide_load(FILE *f, const char *path);
+
 int32_t CTIL_N(host_state_save)(void)
 {
 	const char *path = state_path();
@@ -2643,6 +2658,8 @@ int32_t CTIL_N(host_state_save)(void)
 	int err = 0;
 	if (!path || !CTIL_N(state)[0].name)
 		return -1;
+	if (state_wide_refused())
+		return -4;
 	f = fopen(path, "wb");
 	if (!f)
 		return -2;
@@ -2723,6 +2740,8 @@ int32_t CTIL_N(host_state_save)(void)
 	}
 	free(resident);
 	err |= state_put(f, &end, 4);
+	err |= state_put(f, "WIDE", 4);
+	err |= state_wide_save(f);
 	if (fclose(f) != 0 || err)
 		return -2;
 	return 0;
@@ -2869,6 +2888,7 @@ int32_t CTIL_N(host_state_load)(void)
 		    state_get(f, CTIL_N(mem) + (size_t)page * STATE_PAGE, STATE_PAGE))
 			CTIL_N(trap)("the state file ends early", "CTIL_N(host_state_load)");
 	}
+	state_wide_load(f, path);
 	fclose(f);
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	guest_clock_shift_ns = (int64_t)(clock_ns - ((uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec));
@@ -3665,6 +3685,7 @@ int main(int argc, char **argv)
 
 uint8_t *CTIL_N(wmem);
 static uint64_t wmem_size;
+static int wmem_native_used; /* CTIL_WMEM_NATIVE: host_wmem_reserve was called */
 
 /* FreeBSD has no MAP_NORESERVE (it removed the flag; its anonymous mappings take memory when touched anyway) */
 #ifndef MAP_NORESERVE
@@ -3676,8 +3697,10 @@ void CTIL_N(host_wmem_reserve)(uint8_t bits)
 	void *m;
 #if CTIL_WMEM_NATIVE
 	/* the host's own memory whole: nothing to reserve */
-	if (bits == 64)
+	if (bits == 64) {
+		wmem_native_used = 1;
 		return;
+	}
 	CTIL_N(trap)("a wide space narrower than 64 bits in the native memory mode, whose space is the host's whole",
 		     "CTIL_N(host_wmem_reserve)");
 #endif
@@ -4118,6 +4141,111 @@ void CTIL_N(host_wmem_zero)(uint64_t to, uint64_t size)
 		CTIL_N(trap)(why, "CTIL_N(host_wmem_zero)");
 	}
 	memset(CTIL_N(wmem) + end, 0, to + size - end);
+}
+
+/* ---- the wide space in a state (host_state_save, host_state_load) ---- */
+
+/* 1 after saying why a state cannot hold the wide space as it is now */
+static int state_wide_refused(void)
+{
+	if (CTIL_WMEM_NATIVE && wmem_native_used) {
+		fprintf(stderr, "state: the wide space is the host's own memory (CTIL_WMEM_NATIVE): a state cannot hold it, "
+				"not saved\n");
+		return 1;
+	}
+#if CTIL_SOFT_ALIAS
+	if (CTIL_N(wmem) && CTIL_N(wmem_soft)) {
+		fprintf(stderr, "state: the wide space has aliases, whose pages a state cannot tell from their views: "
+				"not saved\n");
+		return 1;
+	}
+#endif
+	if (CTIL_N(wmem) && wmem_nshared) {
+		fprintf(stderr, "state: the wide space has aliases, whose pages a state cannot tell from their views: "
+				"not saved\n");
+		return 1;
+	}
+	return 0;
+}
+
+static int state_wide_save(FILE *f)
+{
+	const uint64_t chunk = (uint64_t)1 << 30, end = ~(uint64_t)0;
+	size_t host_page = (size_t)sysconf(_SC_PAGESIZE);
+	uint64_t size = CTIL_N(wmem) ? wmem_size : 0, at, off;
+	unsigned char *res;
+	int err = state_put(f, &size, 8);
+	if (size) {
+		res = malloc((size_t)(chunk / host_page));
+		if (!res)
+			return -1;
+		for (at = 0; at < size; at += chunk) {
+			uint64_t n = size - at < chunk ? size - at : chunk;
+			size_t i;
+			if (mincore(CTIL_N(wmem) + at, (size_t)n, (void *)res) != 0) {
+				free(res);
+				return -1;
+			}
+			for (i = 0; i < (size_t)(n / host_page); i++) {
+				if (!(res[i] & 1))
+					continue;
+				for (off = at + (uint64_t)i * host_page; off < at + (uint64_t)(i + 1) * host_page;
+				     off += STATE_PAGE) {
+					const uint64_t *w = (const uint64_t *)(const void *)(CTIL_N(wmem) + off);
+					size_t k;
+					for (k = 0; k < STATE_PAGE / 8 && !w[k]; k++)
+						;
+					if (k == STATE_PAGE / 8)
+						continue;
+					err |= state_put(f, &off, 8);
+					err |= state_put(f, w, STATE_PAGE);
+				}
+			}
+		}
+		free(res);
+	}
+	err |= state_put(f, &end, 8);
+	return err;
+}
+
+static void state_wide_load(FILE *f, const char *path)
+{
+	char tag[4];
+	uint64_t size, off;
+	if (state_get(f, tag, 4)) {
+		if (CTIL_N(wmem) || wmem_native_used)
+			fprintf(stderr, "state: %s holds no wide space (saved before states held it): the wide space keeps "
+					"this run's pages, not the state's\n", path);
+		return;
+	}
+	if (memcmp(tag, "WIDE", 4) || state_get(f, &size, 8))
+		CTIL_N(trap)("the state file's wide section is not one", "CTIL_N(host_state_load)");
+	if (size) {
+		uint8_t bits = 0;
+		while (bits < 63 && ((uint64_t)1 << bits) < size)
+			bits++;
+		if (CTIL_WMEM_NATIVE || ((uint64_t)1 << bits) != size)
+			CTIL_N(trap)("the state's wide space cannot be reserved in this kit", "CTIL_N(host_state_load)");
+		if (!CTIL_N(wmem))
+			CTIL_N(host_wmem_reserve)(bits);
+		if (size > wmem_size)
+			CTIL_N(trap)("the state's wide space is larger than this run's", "CTIL_N(host_state_load)");
+		/* a fresh zero space, then the saved pages */
+		if (mmap(CTIL_N(wmem), (size_t)wmem_size, PROT_READ | PROT_WRITE,
+			 MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0) == MAP_FAILED)
+			CTIL_N(trap)("mmap of the wide guest space failed", "CTIL_N(host_state_load)");
+	} else if (CTIL_N(wmem)) {
+		fprintf(stderr, "state: %s holds no wide space, and this run has one: it keeps this run's pages\n", path);
+	}
+	for (;;) {
+		if (state_get(f, &off, 8))
+			CTIL_N(trap)("the state file ends early", "CTIL_N(host_state_load)");
+		if (off == ~(uint64_t)0)
+			break;
+		if (!size || (off & (STATE_PAGE - 1)) || off >= wmem_size ||
+		    state_get(f, CTIL_N(wmem) + off, STATE_PAGE))
+			CTIL_N(trap)("the state file ends early", "CTIL_N(host_state_load)");
+	}
 }
 
 /* the flat memory's: the window or the regions bound each range (unix.h), and so does the host's page */

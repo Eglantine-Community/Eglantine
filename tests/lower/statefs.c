@@ -162,4 +162,18 @@ void CTIL_N(host_test_statefs)(void)
 	fflush(stdout);
 	printf("loaded under statefs/b with its file gone: %d\n", statefs_load("statefs/s4.st", "statefs/b"));
 	statefs_read(h, "the handle");
+	/* the wide space (a machine's RAM there: xpsh266's, q35's): a page written before the save comes back, a page
+	   written after it is zero again */
+	{
+		const uint64_t at = UINT64_C(0x2C0001000), later = UINT64_C(0x100000000);
+		CTIL_N(host_wmem_reserve)(34);
+		memset(CTIL_N(wmem) + at, 0x5A, 4096);
+		statefs_setenv(CTIL_ENV("LOAD_STATE"), "statefs/w.st");
+		printf("wide: saved: %d\n", CTIL_N(host_state_save)());
+		memset(CTIL_N(wmem) + at, 0x11, 4096);
+		memset(CTIL_N(wmem) + later, 0x22, 4096);
+		printf("wide: loaded: %d\n", statefs_load("statefs/w.st", "statefs/b"));
+		printf("wide: the page saved %02X..%02X, the page written after the save %02X\n", CTIL_N(wmem)[at],
+		       CTIL_N(wmem)[at + 4095], CTIL_N(wmem)[later]);
+	}
 }

@@ -141,11 +141,12 @@
 ;;; The file is the last save or load command's (codes 6 and 7 of
 ;;; host-control-read), else the setting LOAD_STATE. A state holds the globals
 ;;; of the description's DEFINE-STATE, the platform's share of the machine
-;;; (pad 0, the guest's open host files) and guest memory. The references
+;;; (pad 0, the guest's open host files) and guest memory, the wide space's too. The references
 ;;; have no files: nothing to save or load.
 
 ;; save the machine's state -> 0, or negative: no file or state (-1), the file
-;; cannot be written (-2), guest memory cannot be read (-3)
+;; cannot be written (-2), guest memory cannot be read (-3), the wide space has aliases or is the host's own
+;; (-4, said)
 (defhost host-state-save () s32
   -1)
 

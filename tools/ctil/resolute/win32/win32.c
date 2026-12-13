@@ -3182,6 +3182,11 @@ int32_t CTIL_N(host_state_save)(void)
 	int err = 0;
 	if (!path || !CTIL_N(state)[0].name)
 		return -1;
+	if (CTIL_N(wmem)) {
+		/* the unix resolute saves the wide space's pages (its "WIDE" section); this one does not yet */
+		fprintf(stderr, "state: this run has a wide space, which a state on Windows does not hold yet: not saved\n");
+		return -4;
+	}
 	f = win32_fopen(path, "wb");
 	if (!f)
 		return -2;
