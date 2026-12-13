@@ -193,6 +193,8 @@
   (defun sx (form env w)
     "-> value expression and writes, symbolically executing FORM in ENV
      (alist var -> (expr)); the cells of ENV are updated"
+    ;; a step an effort budget counts (core's EFFORT-CHECK): a search's own work, as the cover's nodes
+    (effort-check)
     (cond
       ((symbolp form)
        (let ((c (cell env form))) (values (if c (car c) form) w)))

@@ -673,6 +673,8 @@
             (setq *cover-cycle* t)
             (return-from cover-1 (values nil nil)))
           (return-from cover-1 (values (car hit) (cdr hit)))))
+      ;; a node the cover computes: work an effort budget counts (core's EFFORT-CHECK, worker.lisp)
+      (effort-check)
       (let ((scratch (cdr (assoc memo *cover-scratch* :test #'eq))))
         (when scratch
           (multiple-value-bind (hit found) (gethash key scratch)
@@ -2936,6 +2938,7 @@
   (defun static-split (x &optional (depth 0))
     "X as a tree of (if static-test a b) whose leaves test no static thing; with *STATIC-ROWS*, a branch
      no row on the path reaches is dropped (its test is then no choice)"
+    (effort-check)                      ; a step an effort budget counts (core's EFFORT-CHECK)
     (let* ((x (static-fold x)) (test (and (< depth *static-split-depth*) (static-test-of x)))
            (vals (and test *static-rows* (static-row-values test))))
       (cond ((null test) x)

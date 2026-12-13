@@ -1,0 +1,32 @@
+a64 -> x86-64, part 1 of 4: 95 of 835 instructions with a proved plan (196 variants), 1 of them partial; 114 refused
+  33 no covering: the host's tiles cover none of its cases: sqadd-advsimd sqsub-advsimd suqadd-advsimd sqrdmulh-advsimd-vec sminp-advsimd sminv-advsimd sqabs-advsimd-sat-simd ursqrte-advsimd usubl-advsimd usubw-advsimd uabal-advsimd umlal-advsimd-vec sqdmull-advsimd-vec-double-simd sqdmlsl-advsimd-vec-dmacc-simd mls-advsimd-elt umlal-advsimd-elt sqdmull-advsimd-elt-double-simd sqdmlsl-advsimd-elt-double-simd sqrdmulh-advsimd-elt-high-simd urshr-advsimd-right-simd ursra-advsimd-right-simd sqshl-advsimd-imm-sat-simd sqshlu-advsimd-sat-simd ushll-advsimd ushl-advsimd-shift-simd urshl-advsimd-shift-simd uqshl-advsimd-reg-shift-simd uqrshl-advsimd-shift-simd ins-advsimd-elt zip1-advsimd tbx-advsimd aesimc-advsimd sha1h-advsimd
+  23 no case: a value symexec cannot follow: :UNSUPPORTED: sys ld1-mult2 ld1-mult4 ld3-advsimd-mult st1-mult1 st1-mult3 st2-advsimd-mult st4-advsimd-mult ld1-sngl-h ld2-sngl-b ld2-sngl-s ld3-sngl-h ld4-sngl-b ld4-sngl-s st1-sngl-h st2-sngl-b st2-sngl-s st3-sngl-h st4-sngl-b st4-sngl-s ld2r-advsimd ld4r-advsimd sha256h2-advsimd
+  13 no case: a write it cannot take: (:EFFECT RAISE): brk fmul-advsimd-vec fmaxnm-advsimd frinta-advsimd frintx-advsimd fcvtns-advsimd-bulk-simd fcvtms-advsimd-bulk-simd fcvtps-advsimd-bulk-simd fcvtzs-advsimd-int-bulk-simd fcvtas-advsimd-tieaway-simd scvtf-advsimd-int-int-simd fmaxp-advsimd-vec fminnmv-advsimd
+  5 no case: a write it cannot take: (:EFFECT ISA.A64::FP-CMP-64): fcmeq-advsimd-reg fcmgt-advsimd-reg facgt-advsimd fcmge-advsimd-zero fcmle-advsimd
+  5 no case: a value symexec cannot follow: (:EFFECT RAISE): stnp-fpsimd subhn-advsimd sqxtn-advsimd-sat-simd sqxtun-advsimd-sqxtun-simd bic-advsimd-imm
+  3 no case: a value symexec cannot follow: (:EFFECT ISA.A64::E): sqshrn-advsimd-uniform-simd sqrshrn-advsimd-uniform-simd sqshrun-advsimd-nonuniform-simd
+  3 no case: a write it cannot take: (:PLACE (ISA.A64:A64-EXCL-ON CPU)): stxrb stlxrb stlxp-32
+  3 no case: a write it cannot take: (:PLACE (ISA.A64:A64-EXCL-HI CPU)): ldxrb ldaxrb ldaxp-32
+  2 no case: a value symexec cannot follow: (:EFFECT WMEM-WRITE): str-v-q-post str-v-q-reg
+  2 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-FROM-SFIXED-64): scvtf-float-int-64 scvtf-float-fix-64
+  2 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-ROUND-INT-64): frintn-float frintz-float
+  2 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-COMPARE-64): fcmp-float-zero fccmpe-float
+  2 no case: two or more stores (STP: the front takes one): stp-64-post stnp-32
+  2 not proved: unsupported (a left shift by a count of more than 8 bits, in an exact context): and-log-imm-32 orr-log-imm-32
+  1 past the effort budget of 40000000 search steps: crc32c-64
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-MULADD-32): fmls-advsimd-elt-fp-simd
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-MULX-32): fmulx-advsimd-elt-fp-simd
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-MAXMINNUM-64): fminnmp-advsimd-pair
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-ADD-64): faddp-advsimd-pair
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-D2S): fcvtn-advsimd
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-FROM-SFIXED-32): scvtf-advsimd-fix-int-simd
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-TO-FIXED-32): fcvtzs-advsimd-fix-float-simd
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-RSQRT-EST-64): frsqrte-advsimd
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-RECIP-STEP-64): frecps-advsimd
+  1 no case: a write it cannot take: (:EFFECT ISA.A64::FP-MULX-64): fmulx-advsimd-vec
+  1 partial: not proved: unknown: saba-advsimd
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-MULADD-64): fmsub-float
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-MAXMIN-64): fmin-float
+  1 no case: a value symexec cannot follow: (:EFFECT ISA.A64::FP-MUL-64): fmul-float
+with a plan: add-addsub-imm-32 sub-addsub-imm-32 add-addsub-shift-32 sub-addsub-shift-32 add-addsub-ext-32 sub-addsub-ext-32 and-log-shift-32 orr-log-shift-32 bic-log-shift-32 eon-32 lslv-32 asrv-32 adc-32 sbc-32 cls-int-32 rbit-int-32 rev16-int-32 movz-32 movk-32 bfm-32 extr-32 csinc-32 csneg-32 ccmn-reg-32 ccmn-imm-32 msub-32 smsubl sdiv-32 b-uncond ret cbnz-32 adr ldr-32-uimm ldr-64-post ldr-64-unpriv str-32-uimm str-64-post str-64-unpriv ldrb-uimm ldrh-post ldrh-unpriv strb-uimm strh-post strh-unpriv ldrsb-64-uimm ldrsb-32-post ldrsb-32-unpriv ldrsh-64-uimm ldrsh-32-post ldrsh-32-unpriv ldrsw-uimm prfm-imm ldr-lit-32 ldp-32-pre ldp-64-off ldpsw-pre ldarb stlrb dsb fneg-float fcvtns-float-64 fcvtas-float-64 fcvtps-float-64 fcvtms-float-64 fcvtzs-float-int-64 fcvtzs-float-fix-64 fmov-float-gen-s2w fmov-float-gen-top2x ldr-v-bhsd-unscaled ldr-v-q-uimm str-v-bhsd-pre ldnp-fpsimd sub-advsimd srhadd-advsimd cmgt-advsimd-reg cmhi-advsimd cmeq-advsimd-reg cmgt-advsimd-zero cmeq-advsimd-zero cmlt-advsimd umax-advsimd saba-advsimd mul-advsimd-vec saddlp-advsimd addv-advsimd abs-advsimd-int-simd clz-advsimd rev16-advsimd orn-advsimd bif-advsimd ushr-advsimd-right-simd usra-advsimd-right-simd sli-advsimd-insert-simd trn1-advsimd fabs-advsimd
+[exit 0]

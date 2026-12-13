@@ -332,6 +332,15 @@
     (let ((c (simp (subst 0 *guest-trap-place* v :test #'equal))))
       (if (and (consp c) (eq (car c) 'logior) (= (length c) 3) (eql (second c) 0)) (third c) c)))
 
+  (defvar *guest-effects-why* nil
+    "why GUEST-EFFECTS last gave :fail (a string), for a refusal's reason (GUEST-SEARCH :why)")
+
+  (defun guest-effects-fail (why)
+    "GUEST-EFFECTS's :fail, WHY kept in *GUEST-EFFECTS-WHY*"
+    (setq *guest-effects-why* (let ((*print-pretty* nil) (*print-length* 4) (*print-level* 3))
+                                (if (> (length why) 100) (subseq why 0 100) why)))
+    (values :fail nil))
+
   (defun guest-effects (isa insn assume &key host (memory-model nil mp) slots files extra-readers drop-flags fpr-compat)
     "-> ((target . expr) ...) and static guards for INSN of ISA under ASSUME,
      or (values :fail nil). Targets: (:gpr f), (:rf F idx) (or (:fpr idx)),
@@ -370,18 +379,18 @@
            (call-form (and call-entry (cdr call-entry)))
            (seen nil) (out nil) (trap nil) (guards (reverse *static-guards*)))
       (when (> (length call-entries) 1)
-        (return-from guest-effects (values :fail nil)))
+        (return-from guest-effects (guest-effects-fail "two or more calls of the ISA's functions in one instruction")))
       (when (and call-entry
                  (not (and (consp call-form) (eq (car call-form) (core:call-name call-info))
                            (= (length (cdr call-form)) (1+ (length (core:call-params call-info)))))))
-        (return-from guest-effects (values :fail nil)))
+        (return-from guest-effects (guest-effects-fail "a call whose form is not its declaration's")))
       ;; two stores (A64's STP): their places are one, so the first would be dropped as a place seen, and
       ;; the plans proved against the second alone; no variant stores twice (src/rec/gen.lisp)
       (when (> (count-if (lambda (p) (and (consp (car p)) (eq (car (car p)) :effect)
                                           (member (second (car p)) '(mem-write wmem-write smem-write))))
                          w)
                1)
-        (return-from guest-effects (values :fail nil)))
+        (return-from guest-effects (guest-effects-fail "two or more stores (STP: the front takes one)")))
       (dolist (p w)
         (let ((place (car p)) (v (cdr p)))
           (unless (member place seen :test #'equal)
@@ -425,19 +434,19 @@
                           (t :fail))))
               (cond ((eq target :drop))
                     ((eq target :call))
-                    ((or (eq v :unknown) (mentions-p v '(:unknown))) (return-from guest-effects (values :fail nil)))
+                    ((or (eq v :unknown) (mentions-p v '(:unknown))) (return-from guest-effects (guest-effects-fail (format nil "a value symexec cannot follow: ~S" place))))
                     ;; the trap conditions: none left (0), or a write of the state they read
                     ((equal target *guest-trap-place*)
                      (let* ((c (guest-trap-value v))
                             (view (guest-state-view isa c :slots sl :files fl :fpr-compat fpr-compat)))
                        (unless (eql c 0)
-                         (when (guest-unnamed-state-p view sl fl) (return-from guest-effects (values :fail nil)))
+                         (when (guest-unnamed-state-p view sl fl) (return-from guest-effects (guest-effects-fail "trap conditions that read state the pair does not name")))
                          (setq trap (cons target (funcall mmodel view))))))
                     ((and (eq target :fail) (eq (car place) :place)
                           (static-unchanged (second place) v))
                      (let ((g (static-unchanged (second place) v)))
                        (unless (eq g t) (push g guards))))
-                    ((eq target :fail) (return-from guest-effects (values :fail nil)))
+                    ((eq target :fail) (return-from guest-effects (guest-effects-fail (format nil "a write it cannot take: ~S" place))))
                     (t
                      (let* ((v1 (if call-info
                                     (let* ((rb (core:call-result-bits call-info))
@@ -445,7 +454,7 @@
                                                   (subst-call-expr v call-form (list :call-result (core:call-name call-info) rb))
                                                   v)))
                                       (when (and (null rb) (not (equal (subst-call-expr v call-form :__hit__) v)))
-                                        (return-from guest-effects (values :fail nil)))
+                                        (return-from guest-effects (guest-effects-fail "a call whose value has no result bits")))
                                       (strip-call-exit-guard s target (second place) call-info isa))
                                     v))
                             (view (guest-state-view isa v1 :slots sl :files fl :fpr-compat fpr-compat))
@@ -457,7 +466,7 @@
                                       view)))
                        ;; state the pair names no leaf for (a register it left
                        ;; out of its slots): not native
-                       (when (guest-unnamed-state-p view sl fl) (return-from guest-effects (values :fail nil)))
+                       (when (guest-unnamed-state-p view sl fl) (return-from guest-effects (guest-effects-fail "a value of state the pair does not name")))
                        (push (cons target (funcall mmodel view)) out))))))))
       (when call-info
         (let ((fn (core:call-name call-info))
@@ -469,7 +478,7 @@
                 do (let ((view (funcall mmodel
                                         (guest-state-view isa `(wrap ,bits ,arg) :slots sl :files fl :fpr-compat fpr-compat))))
                      (when (guest-unnamed-state-p view sl fl)
-                       (return-from guest-effects (values :fail nil)))
+                       (return-from guest-effects (guest-effects-fail "a call argument of state the pair does not name")))
                      (push (cons (list :call-arg fn k bits) view) arg-writes)))
           (setq out (append (nreverse arg-writes)
                             (list (cons (list :call fn)
@@ -978,14 +987,35 @@
       (error "isel: the ~A plans' search ran past its limit of ~D s, ~D of ~D instructions searched"
              (first *pair-search*) *pair-search-limit* done total)))
 
+  (defvar *guest-search-effort-log* nil
+    "true: GUEST-SEARCH prints each instruction's work (the steps its search took, EFFORT-CHECK's count),
+     to choose a budget or to see that two runs did the same work")
+
+  (defun guest-search-entry (name why items variants)
+    "GUEST-SEARCH's entry of instruction NAME: (name variant ...), or with WHY and no variant (name :refused
+     reason), ITEMS the front's cases"
+    (if (or variants (not why))
+        (cons name variants)
+        (list name :refused (if items
+                                "no covering: the host's tiles cover none of its cases"
+                                (format nil "no case: ~A" (or *guest-effects-why* "the front takes none of its effects"))))))
+
   (defun guest-search (isa host &key names (strategy :cover) no-stores slots files extra-readers drop-flags fpr-compat
-                                    seeds narrow-scalar (combine 1))
+                                    seeds narrow-scalar (combine 1) limit failed why budget fresh)
     "for each instruction of ISA (of NAMES, or all), (name variant ...);
      STRATEGY: :best, :cover, :egraph or :synth (SEARCH-VARIANTS). The
      instructions are searched in WORKER-COUNT workers at once (WORKER-MAP).
      NARROW-SCALAR: an instruction that touches none of the pair's state
      wider than 64 bits is covered with the tiles the pair would have without
-     that state (GUEST-WIDE-STATE-P). COMBINE: GUEST-FRONT's"
+     that state (GUEST-WIDE-STATE-P). COMBINE: GUEST-FRONT's. LIMIT and
+     FAILED: WORKER-MAP's, each instruction's search alone (FAILED gets the
+     instruction's name and the reason, and gives its entry). WHY: an
+     instruction with no plan is (name :refused reason), the reason that the
+     front takes none of its effects or that the host's tiles cover none.
+     BUDGET: the steps (EFFORT-CHECK's) an instruction's search may take
+     (core's WITH-EFFORT): past it, it is refused so (with WHY), the same
+     on every machine. FRESH (and BUDGET): memo tables of each instruction's own, so
+     that its work does not depend on what its worker searched before"
     (let* ((sl (or slots (guest-slots isa)))
            (fl (if files files (guest-files isa)))
            (front (guest-front isa host :no-stores (or no-stores (eq strategy :synth))
@@ -1044,7 +1074,17 @@
             (worker-map (lambda (x)
                           (destructuring-bind (done . insn) x
                             (pair-search-check done total)
+                            (let* ((own (or fresh budget))
+                                   (memos (if own (make-hash-table :test 'equal) memos))
+                                   (narrow-memos (if own (make-hash-table :test 'equal) narrow-memos))
+                                   (narrow-port-memo (if own (make-hash-table :test 'equal) narrow-port-memo))
+                                   (trap-memos (if own (make-hash-table :test 'equal) trap-memos))
+                                   (trap-port-memo (if own (make-hash-table :test 'equal) trap-port-memo))
+                                   (*port-cover-memo* (if own (make-hash-table :test 'equal) *port-cover-memo*))
+                                   (start *effort-used*)
+                                   (r (with-effort (budget)
                             (let* ((*field-widths* (guest-field-widths isa insn))
+                                   (*guest-effects-why* nil)
                                    (*uwidth-memo* (make-hash-table :test 'equal))
                                    (*const-range-memo* (make-hash-table :test 'equal))
                                    (*synth-cache* (make-hash-table :test 'equal))
@@ -1066,7 +1106,8 @@
                                                                 (:cover (cover-strategy (guest-memo isa insn memo-table) sl))
                                                                 (:egraph (egraph-strategy))
                                                                 (:synth (synth-strategy :slots sl :isa isa))))))))
-                                (cons (insn-name insn)
+                                (guest-search-entry
+                                 (insn-name insn) why items
                                       ;; each set with memos of its own: one holds what that set's cover found
                                       (cond ((and trap-source
                                                   (some (lambda (it) (assoc *guest-trap-place* (second it) :test #'equal))
@@ -1074,10 +1115,18 @@
                                              (search-with trap-source trap-memos trap-port-memo))
                                             ((or (null narrow-source) (guest-wide-state-p isa items sl fl))
                                              (search-with pair-source memos port-memo))
-                                            (t (search-with narrow-source narrow-memos narrow-port-memo))))))))
+                                            (t (search-with narrow-source narrow-memos narrow-port-memo)))))))))
+                              (when *guest-search-effort-log*
+                                (format t "effort ~(~A~) ~D~%" (insn-name insn) (- *effort-used* start)))
+                              (cond ((not (eq r :past-budget)) r)
+                                    (why (list (insn-name insn) :refused
+                                               (format nil "past the effort budget of ~D search steps" budget)))
+                                    (t (list (insn-name insn)))))))
                         (loop for insn in todo for done from 0 collect (cons done insn))
                         :what (format nil "the ~(~A~) plan search" (core::isa-key isa))
-                        :name (lambda (x) (insn-name (cdr x)))))))))))
+                        :name (lambda (x) (insn-name (cdr x)))
+                        :limit limit
+                        :failed (and failed (lambda (x message) (funcall failed (insn-name (cdr x)) message)))))))))))
 
   (defun verify-guest-variant (isa host name variant samples &key slots files extra-readers)
     "VERIFY-PLANS of VARIANT of ISA instruction NAME on HOST; a (:trap) plan's value its trap conditions"

@@ -126,4 +126,4 @@ prog 38 budget 4: 38 steps to word 48 exception 3, state 21296A18CEA3E936 same
 prog 39 budget 10000: 38 steps to word 48 exception 3, state 60EF7EAE301E3781 same
 prog 39 budget 10000: 38 steps to word 48 exception 3, state 60EF7EAE301E3781 same
 prog 39 budget 5: 38 steps to word 48 exception 3, state 60EF7EAE301E3781 same
-blocks 795, run 673, went on through a link 71; translated native 3431, interpreted 593; run in blocks 3760, native 3203
+blocks 795, run 673, went on through a link 71; translated native 3472, interpreted 552; run in blocks 3760, native 3248

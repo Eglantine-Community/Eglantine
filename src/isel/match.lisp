@@ -697,6 +697,8 @@
             (if found hit (memo-keep tab x (simp-1 x)))))))
 
   (defun simp-1 (x)
+    ;; a step an effort budget counts (core's EFFORT-CHECK)
+    (effort-check)
     (cond ((atom x) x)
           ((eq (car x) 'quote) x)
           ;; canonicalize VMAP lane lambdas (alpha-renamed in first-use order,

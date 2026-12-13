@@ -526,7 +526,7 @@ set(xspe_x86_zen3 ${XSPE_X86})
 list(TRANSFORM xspe_x86_zen3 REPLACE "src/isa/x86/hostall\\.lisp$" "tests/isel/hostzen3.lisp")
 xspe_eval_test(isel_spux86_avx2 ${XSPE_CORE} ${XSPE_SPU} ${xspe_x86_zen3} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
     ${XSPE_ISEL_SPUX86} ${CMAKE_CURRENT_LIST_DIR}/spux86q.lisp)
-# the A64 plans the recompiler takes (*a64-x86-groups*): searched in XSPE_CTIL_WORKERS workers, each test taking as
+# the A64 plans of a fixed sample (*a64-x86-sample*, tests/isel/a64x86.lisp): searched in XSPE_CTIL_WORKERS workers, each test taking as
 # many of ctest's jobs, then each checked on samples and proved
 # A64 host tiles derived from src/isa/a64 DEFINSNs (src/isel/a64.lisp, a64vec.lisp):
 # semantic soundness and encode/decode round-trip across integer, scalar FP, and 128-bit NEON tiles
@@ -561,6 +561,14 @@ xspe_eval_test(isel_a64x86 ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_ISEL_
     ${CMAKE_CURRENT_LIST_DIR}/a64x86.lisp)
 set_tests_properties(isel_a64x86 PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 xspe_ctil_opts(TESTS isel_a64x86 OPTS --workers ${XSPE_CTIL_WORKERS})
+# every A64 instruction on the x86-64 table with no list (src/isel/autopair.lisp, the recompiler's plans): which have a
+# proved plan, and each refusal's reason; a fourth of the instructions per test (ctil --set part=K)
+foreach(k 0 1 2 3)
+    xspe_eval_test(isel_a64x86auto_${k} ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
+        ${XSPE_ISEL_A64X86} ${CMAKE_CURRENT_LIST_DIR}/a64x86au.lisp)
+    set_tests_properties(isel_a64x86auto_${k} PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+    xspe_ctil_opts(TESTS isel_a64x86auto_${k} OPTS --workers ${XSPE_CTIL_WORKERS} --set part=${k})
+endforeach()
 # the C bitcode's plans on x86-64 (src/isel/cbcx86.lisp): what tools/xcc's programs run as, each proved
 xspe_eval_test(isel_cbcx86 ${XSPE_CORE} ${XSPE_CBC} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_CBCX86}
     ${CMAKE_CURRENT_LIST_DIR}/cbcx86.lisp)

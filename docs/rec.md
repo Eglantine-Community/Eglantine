@@ -1522,44 +1522,35 @@ of every block, not of the range: the exits' cells link blocks by address,
 so a cell into the range would run the old code. A JIT's code memory
 (CreateCodeMemory) does not call it yet.
 
-**Coverage** (`isel_a64x86`, every plan proved by SAT): the instructions of
-the groups of `*a64-x86-groups*` (src/isel/a64x86.lisp). The search of
-every A64 instruction does not end: `adds-addsub-ext-32`'s fills ctil's
-cons container (`CTIL_MAX_CONS`, 2^25), so the recompiler takes plans for
-the groups whose search ends and proves.
+**Coverage** (`isel_a64x86auto_0` to `_3`): the recompiler takes a plan
+of every A64 instruction that has one, with no list of the pair
+(`define-auto-pair`, src/isel/autopair.lisp). Each instruction is searched
+alone in a worker (`worker-map :failed`, src/core/worker.lisp), with an
+effort budget: a count of its search's steps (`with-effort`,
+`*auto-pair-budget*`), so what the budget cuts is the same on every machine
+and at every load. One whose search fills a ctil container, fails, or
+passes the budget is refused with that reason, and the others go on. The
+clock only stops a search that would not end (`*auto-pair-limit*`): such
+an instruction is timed out, not refused, and the result is not kept in
+the search cache.
+Each variant of a plan is then checked on 8 samples and proved by SAT;
+only those that hold on every sample and are proved are kept. The build
+searches the plans ahead in 8 parts at once (cmake/pairplans.cmake). On
+the x86-64 table: 364 of the 835 instructions have a proved plan (764
+variants, 4 instructions partial: a variant not proved runs in the
+interpreter); the 471 others, by their reason:
 
-| Group | Instructions |
+| Reason | Instructions |
 |---|---|
-| sample (isel_a64x86's before the recompiler) | LDR (64, unsigned offset and post-indexed), LDRB, LDRSW, STR (64 and 32), STRB, ADD (immediate, 64), ORR (shifted register, 64), MOVZ and MOVK (64), ANDS (shifted register, 64), CBZ (64), TBZ, B, B.cond, CSEL (64): 17 instructions, 37 variants |
-| integer | ADD, ADDS, SUB, SUBS (immediate; shifted register; extended register, but ADDS-32 and SUBS), AND, ANDS-32, ORR-32, EOR, BIC, BICS, ORN, EON (shifted register), MOVZ-32, MOVN, MOVK-32, BFM-32, EXTR, SDIV, UDIV, LSLV, LSRV, ASRV, RORV, ADC, ADCS, SBC, SBCS, CLS, CLZ, RBIT, REV-64, REV16, REV32, CSEL-32, CSINC, CSINV, CSNEG, CCMP, CCMN (register and immediate), ADR, ADRP: 88 instructions; the 64-bit sums of a shifted register proved at 20 times the prover's budget |
-| loads and stores | LDR, LDRB, LDRH, LDRSB, LDRSH, LDRSW in every addressing form (unsigned, unscaled and register offsets, pre and post-indexed, the literal), STR, STRB, STRH but of a register's offset, LDP, LDPSW, LDNP, PRFM: 71 instructions |
-| branches | BR, BLR, RET, BL, CBZ-32, CBNZ, TBNZ: 8 instructions |
-| Advanced SIMD (`src/isa/a64/vint.lisp`, `vshift.lisp`, `vperm.lisp`, `vfp.lisp`: the maps of whole registers' elements, `a64-vmap`) | ADD and SUB (scalar and vector), MUL, MLA and MLS (halfwords and words), URHADD, SMAX, SMIN, UMAX, UMIN, SABD, UABD, SABA, UABA, ADDP (scalar), SADDLP, UADDLP, SADALP, UADALP, ADDV, UADDLV, ABS (vector), NEG, CLZ, CNT, NOT, REV16, REV32, REV64, AND, BIC, ORR, ORN, EOR, BSL, BIT, BIF, CMGT, CMGE, CMHI, CMHS, CMEQ, CMTST (register) and CMGT, CMGE, CMEQ, CMLE, CMLT (zero), each scalar and vector; the halving sums and differences UHADD and UHSUB (halfwords and words), SHADD, SRHADD and SHSUB (words); the vector shifts by an immediate SHL, SLI, SRI, SSHR, USHR, SSRA, USRA (halfwords, words and doublewords); DUP of a general register; TRN1 and TRN2 (bytes); FABS and FNEG (singles): 79 instructions (SABA and UABA proved at 20 times the prover's budget), both arrangements where the instruction has them: a lane map the x86 lane tiles take, the 64-bit arrangement the whole register's map cut to its low half |
+| no case: the front takes none of the effects (`guest-effects`) | the scalar floats (their semantics call FP-MUL-32 or FP-MUL-64 ... by `ftype`, and raise), the loads and stores of several registers (LD1 ... ST4: symexec gives `:unsupported`), the exclusives (the monitor's state), STP and STNP (two stores), SHA1 and SHA256, SYS, BRK, SVC |
+| no covering on the host's tiles | the saturating, pairwise, across-lanes, rounding, widening and narrowing forms of Advanced SIMD, and others |
+| not proved | the logical immediates (DecodeBitMasks: a left shift the prover does not support) |
+| an error in the search | the Advanced SIMD shifts by an immediate (`:IMM-PLAN`, #833) |
+| past the effort budget (40000000 steps) | CRC32 and CRC32C (32 and 64) |
 
-Not yet, each searched alone: the products (MADD, MSUB, SMADDL ...
-UMULH: their general variant is unknown to the prover at its budget, and
-MADD-64's and SMULH's proofs at 20 times it run out of memory), the
-logical immediates and UBFM-32, SBFM-32 (a variant the prover does not
-support), UBFM-64, SBFM-64, BFM-64 and REV-32 (no covering), ADDS-32 and SUBS of an extended register (their
-search fills ctil's cons container), the stores of a register's offset
-(no covering), STP and STNP (two stores: the front refuses an instruction
-whose second store would hide the first). A plan proved against an effect
-that is not the instruction's fails its samples, which run the semantics:
-`isel_a64x86` names every variant that fails one.
-
-Of Advanced SIMD, not yet, each searched alone and with no covering: PMUL,
-CLS, RBIT, URECPE, URSQRTE, the scalar ABS, the pairwise forms of a vector
-(ADDP, SMAXP ... UMINP), the across-lanes forms but ADDV and UADDLV (SADDLV,
-SMAXV ... UMINV), the saturating forms (SQADD ... SQRDMULH, SQABS, SQNEG:
-FPSR.QC is set inside the lane), the rounding shifts (SRSHR ... URSRA), the
-shifts by a register (SSHL ... UQRSHL), the widening and narrowing forms, the
-other permutes, the loads and stores and the other floats; and of the group's
-instructions, the arrangements of bytes for the shifts and the halving forms
-(x86 has no byte shift), of halfwords for SHADD, SRHADD and SHSUB, of wider
-elements for TRN1 and TRN2, of doubles for FABS and FNEG. Those arrangements
-run in the interpreter. SMOV and UMOV have a plan only where they write
-nothing (Rd 31), and stay out of the group. The search of the scalar shifts
-by an immediate ends in an error (:IMM-PLAN, #833).
+The golden files list each refused instruction with its reason. A plan
+proved against an effect that is not the instruction's fails its samples,
+which run the semantics.
 
 **Tests.** `rec_a64_x86`: 40 random programs of 48 instructions with
 forward branches, each run whole, again through the cells its first run
