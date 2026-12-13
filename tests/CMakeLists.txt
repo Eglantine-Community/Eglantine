@@ -508,6 +508,34 @@ add_test(NAME cost_auto COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
 # ... and refuses a GPU table it cannot hold to (src/isa/vk/gpus.lisp), the line named
 add_test(NAME cost_auto_table COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/cost_auto_table -P ${xspe_tests}/core/costtable.cmake)
+# universal peripheral-generic hardware cost-probe manifest (tools/cost-manifest.lisp): deterministic JSON across
+# CPU, GPU, NPU/DSP, coprocessor, buffer/memory, pass-planner, media, storage/io_uring, window/display, input,
+# timer/wait, network, and shared-bus contention registries
+set(xspe_cost_manifest_in ${XSPE_CORE}
+    ${PROJECT_SOURCE_DIR}/src/core/bufplan.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/contend.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/x86/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/x86/cost/znver4.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/spirv/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/spirv/cost/amd/rdna2/navi22.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/ppc/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/ppc/cost.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/spu/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/spu/cost.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rsx/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rsx/cost.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/adreno/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/adreno/cost.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/hexagon/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/hexagon/cost.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/hostisa.lisp
+    ${PROJECT_SOURCE_DIR}/src/hostisa/media/ffmpeg.lisp
+    ${PROJECT_SOURCE_DIR}/src/hostisa/wait/io_uring.lisp
+    ${PROJECT_SOURCE_DIR}/src/hostisa/input/evdev.lisp
+    ${PROJECT_SOURCE_DIR}/src/hostisa/window/wayland_raw.lisp
+    ${PROJECT_SOURCE_DIR}/src/hostisa/platform/unix.lisp
+    ${PROJECT_SOURCE_DIR}/tools/cost-manifest.lisp
+    ${xspe_tests}/core/costmanifest.lisp)
+list(REMOVE_DUPLICATES xspe_cost_manifest_in)
+add_test(NAME cost_manifest
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/cost_manifest.rsp
+        -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/cost_manifest
+        "-DINPUT=${xspe_cost_manifest_in}" -P ${xspe_tests}/core/costmanifest.cmake)
+set_property(GLOBAL PROPERTY xspe_input_cost_manifest "${xspe_cost_manifest_in}")
 # the compilers the configure refuses, and the text it says (cmake/compilercheck.cmake)
 add_test(NAME cmake_compiler_check COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
     -P ${xspe_tests}/core/compilercheck.cmake)
