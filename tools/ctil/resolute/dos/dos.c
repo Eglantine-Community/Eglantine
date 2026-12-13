@@ -551,16 +551,33 @@ int64_t CTIL_N(host_file_write)(uint32_t h, uint64_t off, uint32_t ea, uint32_t 
 	return (int64_t)done;
 }
 
-int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len)
+/* the existing file named by the LEN bytes at PATH opened for reading and writing (int 21h 3Dh, mode 2), its bytes
+ * kept -> a handle, -1 when there is none or it cannot be written, -6 with every handle taken */
+int32_t CTIL_N(host_file_open_rw)(uint32_t path, uint32_t len)
 {
 	char name[128];
-	int32_t attr;
+	int h;
+	int32_t fd;
 	if (!guest_string(path, len, name, sizeof name))
 		return -1;
-	if (dos_call(0x3900, 0, 0, name, NULL) >= 0)
-		return 0;
-	attr = dos_call(0x4300, 0, 0, name, NULL);
-	return (attr >= 0 && (attr & 0x10)) ? 0 : -1;
+	for (h = 0; h < HOST_FILE_MAX && host_fd[h] >= 0; h++)
+		;
+	if (h == HOST_FILE_MAX)
+		return -6;
+	fd = dos_sys(DOS_SYS_OPEN, (uint32_t)(uintptr_t)name, 2, 0, 0);
+	if (fd < 0)
+		return -1;
+	host_fd[h] = fd;
+	return h;
+}
+
+/* the file named by the LEN bytes at PATH removed (int 21h 41h) -> 0, -1 when there is none or it cannot be */
+int32_t CTIL_N(host_file_remove)(uint32_t path, uint32_t len)
+{
+	char name[128];
+	if (!guest_string(path, len, name, sizeof name) || dos_call(0x4100, 0, 0, name, NULL) < 0)
+		return -1;
+	return 0;
 }
 
 int32_t CTIL_N(host_file_dirent)(uint32_t path, uint32_t len, uint32_t index, uint32_t name, uint32_t max)

@@ -125,6 +125,25 @@
           (dotimes (i n) (setf (aref data (+ off i)) (mem-read 8 (+ ea i))))
           n))))
 
+;; open the existing host file named by the LEN bytes at PATH for reading and writing (HOST-FILE-WRITE), its bytes
+;; kept -> a handle, HOST-FILE-ENOENT when there is none or it cannot be written. A medium written in place
+;; (src/dev/storage/blk: --hda-rw, an overlay's file, a commit) opens its file so
+(defhost host-file-open-rw ((path u32) (len u32)) s32
+  (let* ((name (ref-host-string path len))
+         (data (gethash name *ref-host-files*))
+         (h (position nil *ref-host-handles*)))
+    (cond ((null data) host-file-enoent)
+          ((null h) host-file-emfile)
+          (t (setf (aref *ref-host-handles* h) data (aref *ref-host-handle-paths* h) name) h))))
+
+;; remove the host file named by the LEN bytes at PATH -> 0, HOST-FILE-ENOENT when there is none or it cannot be
+;; removed (an overlay after its commit, src/dev/storage/blk)
+(defhost host-file-remove ((path u32) (len u32)) s32
+  (let ((name (ref-host-string path len)))
+    (if (gethash name *ref-host-files*)
+        (progn (remhash name *ref-host-files*) (setq *ref-host-dir-cache* nil) 0)
+        host-file-enoent)))
+
 ;; make the host directory named by the LEN bytes at PATH (0 when made or already a directory, HOST-FILE-ENOENT
 ;; when it cannot be made or names an existing file)
 (defhost host-file-mkdir ((path u32) (len u32)) s32

@@ -12,6 +12,16 @@ size: 16
 read 5 at 4: 5
   [o XYr]
 write, read only: -4
+open read-write: 0
+size, kept: 16
+write 2 at 0: 2
+size: 16
+read 16 at 0: 16
+  [XYllo XYrld...!!]
+remove: 0
+open, removed: -1
+open read-write, removed: -1
+remove, removed: -1
 write, never opened: -4
 create a folder's path: -1
 create again, size: 0

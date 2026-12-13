@@ -272,6 +272,35 @@ int64_t CTIL_N(host_file_write)(uint32_t h, uint64_t off, uint32_t ea, uint32_t 
 	return (int64_t)done;
 }
 
+/* the existing file named by the LEN bytes at PATH opened for reading and writing, its bytes kept -> a handle, -1
+ * when there is none or it cannot be written, -6 with every handle taken */
+int32_t CTIL_N(host_file_open_rw)(uint32_t path, uint32_t len)
+{
+	char name[4096];
+	int h, fd;
+	if (!guest_string(path, len, name, sizeof name))
+		return -1;
+	for (h = 0; h < HOST_FILE_MAX && host_fd[h] != 0; h++)
+		;
+	if (h == HOST_FILE_MAX)
+		return -6;
+	fd = open(name, O_RDWR);
+	if (fd < 0)
+		return -1;
+	host_fd[h] = fd + 1;
+	return h;
+}
+
+/* the file named by the LEN bytes at PATH removed -> 0, -1 when there is none or it cannot be */
+int32_t CTIL_N(host_file_remove)(uint32_t path, uint32_t len)
+{
+	char name[4096];
+	if (!guest_string(path, len, name, sizeof name) || unlink(name) != 0)
+		return -1;
+	dir_cache_bump();
+	return 0;
+}
+
 int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len)
 {
 	char name[4096];

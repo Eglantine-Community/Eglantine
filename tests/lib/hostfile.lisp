@@ -4,8 +4,9 @@
 ;;;; Evaluated (lib_hostfile: the reference store of src/lib/hosts.lisp) and lowered (lower_lib_hostfile: the
 ;;;; unix resolute, a real file hostfile-t.bin in the test's folder); both print the same. A file made, written at
 ;;;; offsets (over its bytes, past its end with a gap that reads as zeros), read back through the same handle and
-;;;; through HOST-FILE-OPEN, made again (emptied); a write through a read-only handle, a closed one, one never
-;;;; opened, and a path that names a folder, each refused.
+;;;; through HOST-FILE-OPEN, opened again by HOST-FILE-OPEN-RW (its bytes kept) and written, removed
+;;;; (HOST-FILE-REMOVE), made again (emptied); a write through a read-only handle, a closed one, one never
+;;;; opened, a path that names a folder, and an open or a remove of a removed file, each refused.
 
 (in-package :lib)
 
@@ -49,6 +50,19 @@
       (hf-dump back 5)
       (hf-say "write, read only" (host-file-write (wrap 32 h) 0 text 1))
       (host-file-close (wrap 32 h)))
+    (let ((h (host-file-open-rw name 14)))
+      (declare (type (signed-byte 32) h))
+      (hf-say "open read-write" (if (>= h 0) 0 h))
+      (hf-say "size, kept" (host-file-size (wrap 32 h)))
+      (hf-say "write 2 at 0" (host-file-write (wrap 32 h) 0 (+ text 11) 2))
+      (hf-say "size" (host-file-size (wrap 32 h)))
+      (hf-say "read 16 at 0" (host-file-read (wrap 32 h) 0 back 16))
+      (hf-dump back 16)
+      (host-file-close (wrap 32 h)))
+    (hf-say "remove" (host-file-remove name 14))
+    (hf-say "open, removed" (host-file-open name 14))
+    (hf-say "open read-write, removed" (host-file-open-rw name 14))
+    (hf-say "remove, removed" (host-file-remove name 14))
     (hf-say "write, never opened" (host-file-write 15 0 text 1))
     (hf-say "create a folder's path" (host-file-create dir 12))
     (let ((h (host-file-create name 14)))

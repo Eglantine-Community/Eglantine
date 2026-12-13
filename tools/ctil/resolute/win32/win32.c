@@ -1686,6 +1686,37 @@ int64_t CTIL_N(host_file_write)(uint32_t h, uint64_t off, uint32_t ea, uint32_t 
 	return (int64_t)done;
 }
 
+/* the existing file named by the LEN bytes at PATH opened for reading and writing, its bytes kept -> a handle, -1
+ * when there is none or it cannot be written, -6 with every handle taken; read as a made file is (filerd.h) */
+int32_t CTIL_N(host_file_open_rw)(uint32_t path, uint32_t len)
+{
+	char name[4096];
+	int h;
+	HANDLE fh;
+	if (!guest_string(path, len, name, sizeof name))
+		return -1;
+	for (h = 0; h < HOST_FILE_MAX && host_handles[h] != INVALID_HANDLE_VALUE; h++)
+		;
+	if (h == HOST_FILE_MAX)
+		return -6;
+	fh = win32_create_file(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+			       FILE_ATTRIBUTE_NORMAL, NULL);
+	if (fh == INVALID_HANDLE_VALUE)
+		return -1;
+	host_handles[h] = fh;
+	return h;
+}
+
+/* the file named by the LEN bytes at PATH removed -> 0, -1 when there is none or it cannot be */
+int32_t CTIL_N(host_file_remove)(uint32_t path, uint32_t len)
+{
+	char name[4096];
+	if (!guest_string(path, len, name, sizeof name) || !win32_delete_file(name))
+		return -1;
+	dir_cache_bump();
+	return 0;
+}
+
 int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len)
 {
 	char name[4096];
