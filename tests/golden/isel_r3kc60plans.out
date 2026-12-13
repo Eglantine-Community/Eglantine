@@ -1,11 +1,11 @@
-r3000a -> cdc6600, instruction by instruction: 12 of 115 instructions with a proved plan (22 variants), 0 of them partial; 13 with only plans that write nothing (13 variants); 90 refused
+r3000a -> cdc6600, instruction by instruction: 13 of 115 instructions with a proved plan (24 variants), 0 of them partial; 12 with only plans that write nothing (12 variants); 90 refused
   56 no case: a value symexec cannot follow: (:EFFECT RAISE): add addi sub mfc0 mtc0 rfe c0 lwc0 swc0 mfc1 mtc1 cfc1 ctc1 bc1f bc1t lwc1 swc1 c1 mfc3 mtc3 cfc3 ctc3 bc3f bc3t lwc3 swc3 c3 mfc2 cfc2 mtc2 ctc2 bc2f bc2t rtps rtpt nclip avsz3 avsz4 mvmva sqr op gpf gpl dpcs dpct intpl dcpl ncs nct nccs ncct ncds ncdt cc cdp c2
   9 trivial: no covering of one of its cases: a write to (:GPR ISA.MIPS::RD): addu subu nor sll sra sllv srav slt sltu
   8 no case: a write it cannot take: (:PLACE (ISA.MIPS:MIPS-NNPC CPU)): beq bne blez bgtz bltz bgez bltzal bgezal
   4 no case: a write it cannot take: (:EFFECT RAISE): syscall break bc0f bc0t
   4 no case: a write it cannot take: (:PLACE (ISA.MIPS:MIPS-JMP CPU)): j jal jr jalr
   4 no covering: the host's tiles cover none of its cases: mult multu div divu
-  4 trivial: no covering of one of its cases: a write to (:GPR ISA.MIPS::RT): addiu andi slti sltiu
+  3 trivial: no covering of one of its cases: a write to (:GPR ISA.MIPS::RT): addiu slti sltiu
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE32): swl swr
   2 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE32): sw swc2
   2 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-LFV): lwl lwr
@@ -25,6 +25,7 @@ r3000a -> cdc6600, instruction by instruction: 12 of 115 instructions with a pro
   xor (3 ((/= ISA.MIPS::RD 0)) (((:GPR ISA.MIPS::RD) :OP ISA.CDC60::BXXOR :I64 (:I64 :I64) (:LEAF (:REG ISA.MIPS::RS)) (:LEAF (:REG ISA.MIPS::RT)))) ((ISA.MIPS::RS . 2) (ISA.MIPS::RT . 3) (ISA.MIPS::RD . 1)))
   xor (0 ((= ISA.MIPS::RD 0)) NIL ((ISA.MIPS::RD . 0) (ISA.MIPS::RS . 2) (ISA.MIPS::RT . 3)))
   nor (0 ((= ISA.MIPS::RD 0)) NIL ((ISA.MIPS::RD . 0) (ISA.MIPS::RS . 2) (ISA.MIPS::RT . 3)))
+  andi (6 ((/= ISA.MIPS::RT 0)) (((:GPR ISA.MIPS::RT) :OP ISA.CDC60::BXAND :I64 (:I64 :I64) (:LEAF (:REG ISA.MIPS::RS)) (:OP (:ZERO ISA.CDC60::SX-BK ISA.CDC60::J 0) :I64 ((:FIELD 18)) (:LEAF ISA.MIPS::IMM)))) ((ISA.MIPS::RS . 2) (ISA.MIPS::RT . 3)))
   andi (0 ((= ISA.MIPS::RT 0)) NIL ((ISA.MIPS::RT . 0) (ISA.MIPS::RS . 2)))
   ori (6 ((/= ISA.MIPS::RT 0)) (((:GPR ISA.MIPS::RT) :OP ISA.CDC60::BXOR :I64 (:I64 :I64) (:LEAF (:REG ISA.MIPS::RS)) (:OP (:ZERO ISA.CDC60::SX-BK ISA.CDC60::J 0) :I64 ((:FIELD 18)) (:LEAF ISA.MIPS::IMM)))) ((ISA.MIPS::RS . 2) (ISA.MIPS::RT . 3)))
   ori (0 ((= ISA.MIPS::RT 0)) NIL ((ISA.MIPS::RT . 0) (ISA.MIPS::RS . 2)))

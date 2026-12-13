@@ -118,6 +118,12 @@
                      (top (wrap w (ash (1- (ash 1 (- w n))) n))))
                 (when (< n w)
                   (push `(wrap ,w (logxor ,top ,all-ones)) out)))))
+          ;; a value known to fit W bits is its own W-bit wrap, the form of the host's tiles' bodies
+          ;; (VOCABULARY-ALTERNATIVES' (wrap 64 x), at the host's width): an operand that SIMP left
+          ;; unwrapped, a logic form of small values, then matches the 6600's BX forms
+          (when (and (eq kind :i64) (consp expr) (not (member (car expr) '(wrap :reg :rf :slot :fpr)))
+                     (let ((u (uwidth expr))) (and u (<= u w))))
+            (push `(wrap ,w ,expr) out))
           (when (consp expr)
             (case (car expr)
               ;; one bit as 0 or 1 (bit-at x n): shifted down and masked; shifted down alone when it is
