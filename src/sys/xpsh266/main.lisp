@@ -28,7 +28,8 @@
   (:shorthand "--hda" sys.xpsh266:*opt-hd* "FILE" "a hard disk's image, read-only, its writes in its overlay IMAGE.xov that later runs load (docs/run.md, \"Disks\"): --hda, --hdb the primary IDE channel's master and slave, --hdc, --hdd the secondary's" :through "--hdd" :rw sys.xpsh266:*opt-hd-rw*)
   (:shorthand "--cdrom" sys.xpsh266:*opt-cdrom* "FILE" "the CD-ROM's image (an ISO): an ATAPI drive, the secondary channel's master")
   (:shorthand "--vgabios" sys.xpsh266:*opt-vgabios* "FILE" "the VGA card's option ROM (default: QEMU's vgabios-stdvga.bin in /usr/local/share/qemu, else /usr/share/qemu)")
-  (:shorthand "-m" sys.xpsh266:*opt-mem* "SIZE" "the DRAM (default 64 MiB), one of the board's: 8, 16, 24, 32, 40, 48, 64, 72, 80, 96, 128 MiB" :mib (8 128)))
+  (:shorthand "-m" sys.xpsh266:*opt-mem* "SIZE" "the DRAM (default 64 MiB), one of the board's: 8, 16, 24, 32, 40, 48, 64, 72, 80, 96, 128 MiB" :mib (8 128)
+   :banks (:simms 2 :bits 32 :table sys.xpsh266::+simm-table+)))
 
 (defun machine-image-optional-p () t)
 

@@ -709,6 +709,25 @@ IMAGE, and the mark goes. The kit takes one NAME after `--commit`, so
 two marked disks take two runs. A commit cannot be undone: the dialog
 says so.
 
+### Memory and cards
+
+A machine whose description declares `-m` (`:shorthand "-m" ... :mib (LO
+HI)`) gets a **Memory** row. Enter, then Left and Right step through the
+sizes, and Enter keeps one (`opt.<machine>.<mode>.-m=MIB`). The first
+size is "Its own": the run gives no `-m`. When the description also gives
+the board's banks (`:banks (:simms 2 :bits 32 :table +simm-table+)`, the
+table a list or a constant in the machine's own Lisp files, read as
+data), the sizes are the rows of that table. The focused row then shows
+a picture of the banks: each bank's SIMMs with their size, and an empty
+socket as an outline. The row's words say the same ("Bank 0: 2 SIMMs of
+16 MiB (4M x 32)"). Without a table, the sizes are the powers of two from
+LO to HI.
+
+Each card that a `-device` declares gets a row, On or Off, changed as a
+setting is (`opt.<machine>.<mode>.-device#DRIVER=DRIVER`). The run gives
+`-device DRIVER` for each card that is on. The cards' properties
+(`irq=`, `iobase=`) are not shown yet: each card has its defaults.
+
 ### Look
 
 Settings, **Look** opens the choices of the look. Each row changes as a

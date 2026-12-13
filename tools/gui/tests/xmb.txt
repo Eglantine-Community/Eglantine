@@ -289,6 +289,9 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
+  row Memory = Its own
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
   row Start it = Its disks
   row Disk hda = win.img
   row Disk hdb = data.img
@@ -310,25 +313,44 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
-  row Start it = Its disks
+  row Memory = Its own
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+> row Start it = Its disks
+    about: Start the machine with no game: it boots from its own disks.
   row Disk hda = win.img
   row Disk hdb = data.img
-> row Disk hdc = raw.img
-    about: hdc · Written in place (--hdc-rw).
+  row Disk hdc = raw.img
   row Disk hdd = bad.img
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
   info Build folder = xpsh266.lle
 == disk_boot
-bar: Games Home consoles Handhelds Arcade Computers Other machines Making [Messages] Settings
-> item All messages = 3 lines
-  item Clear messages
-list: Messages (3 lines)
-  log 
-  log $ WORK/tree/build-kit/xpsh266.lle/kit.xpsh266.pentium2.lle --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img
-  log kit: --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img
-said: XPS H266 of the tests has stopped.
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+> row Memory = 24 MiB
+    about: Bank 0: 2 SIMMs of 8 MiB (2M x 32) · Bank 1: 2 SIMMs of 4 MiB (1M x 32)
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Disk hda = win.img
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
 == disk_dialog
 bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
 > item XPS H266 of the tests = Ready
@@ -341,8 +363,12 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
+  row Memory = Its own
+> row a Sound Blaster 16 = < Off >
+    about: -device sb16: a card on the ISA bus
+  row an NE2000 network card = Off
   row Start it = Its disks
-> row Disk hda = win.img
+  row Disk hda = win.img
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
@@ -350,16 +376,31 @@ list: XPS H266 of the tests (Ready)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
   info Build folder = xpsh266.lle
-dialog: [Choose another image] Commit at the next run Write in place Remove Cancel
 == disk_commit
-bar: Games Home consoles Handhelds Arcade Computers Other machines Making [Messages] Settings
-> item All messages = 3 lines
-  item Clear messages
-list: Messages (3 lines)
-  log 
-  log $ WORK/tree/build-kit/xpsh266.lle/kit.xpsh266.pentium2.lle --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img --commit hda
-  log kit: --hda WORK/d/win.img --hdb WORK/d/data.img --hdc-rw WORK/d/raw.img --hdd WORK/d/bad.img --commit hda
-said: XPS H266 of the tests has stopped.
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+> row Memory = 24 MiB
+    about: Bank 0: 2 SIMMs of 8 MiB (2M x 32) · Bank 1: 2 SIMMs of 4 MiB (1M x 32)
+  row a Sound Blaster 16 = On
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Disk hda = win.img
+  row Disk hdb = data.img
+  row Disk hdc = raw.img
+  row Disk hdd = bad.img
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
 == disk_rw
 bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
 > item XPS H266 of the tests = Ready
@@ -372,10 +413,13 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
+  row Memory = Its own
+  row a Sound Blaster 16 = Off
+> row an NE2000 network card = On
+    about: -device ne2k: a card on the ISA bus
   row Start it = Its disks
   row Disk hda = win.img
-> row Disk hdb = data.img
-    about: hdb · Written in place (--hdb-rw).
+  row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
   info Accuracy = Accurate (LLE)
@@ -394,12 +438,15 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
+  row Memory = Its own
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
   row Start it = Its disks
-  row Disk hda = win.img
+> row Disk hda = win.img
+    about: hda · Written in place (--hda-rw). Its old overlay has changes: the run writes nothing until they are committed.
   row Disk hdb = data.img
   row Disk hdc = raw.img
-> row Add a disk
-    about: --hdd: a hard disk's image, its writes in IMAGE.xov
+  row Disk hdd = bad.img
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
@@ -416,9 +463,12 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
+  row Memory = Its own
+> row a Sound Blaster 16 = Off
+    about: -device sb16: a card on the ISA bus
+  row an NE2000 network card = Off
   row Start it = Its disks
-> row Disk hda = win.img
-    about: hda · 12 blocks changed, in win.img.xov, not committed.
+  row Disk hda = win.img
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
@@ -438,9 +488,12 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
+  row Memory = Its own
+> row a Sound Blaster 16 = On
+    about: -device sb16: a card on the ISA bus
+  row an NE2000 network card = Off
   row Start it = Its disks
-> row Disk hda = win.img
-    about: hda · 12 blocks changed, in win.img.xov, not committed. The next run commits them.
+  row Disk hda = win.img
   row Disk hdb = data.img
   row Disk hdc = raw.img
   row Disk hdd = bad.img
@@ -460,13 +513,113 @@ list: XPS H266 of the tests (Ready)
   row Play a game = Games
   info Graphics driver = Unavailable
   row the flash's contents = Not chosen
+  row Memory = Its own
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
   row Start it = Its disks
-  row Disk hda = win.img
+> row Disk hda = win.img
+    about: hda · 12 blocks changed, in win.img.xov, not committed.
   row Disk hdb = data.img
   row Disk hdc = raw.img
-> row Disk hdd = bad.img
-    about: hdd · bad.img.xov is not its overlay: the run leaves it, and the writes last the run only.
+  row Disk hdd = bad.img
   info Accuracy = Accurate (LLE)
   info Short name = xpsh266 (lle mode)
   info Emulator file = (not known)
   info Build folder = xpsh266.lle
+== mem_banks
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+> row Memory = 24 MiB
+    about: Bank 0: 2 SIMMs of 8 MiB (2M x 32) · Bank 1: 2 SIMMs of 4 MiB (1M x 32)
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Choose a disk
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== mem_preview
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+> row Memory = < 32 MiB >
+    about: Bank 0: 2 SIMMs of 16 MiB (4M x 32) · Bank 1: empty
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Choose a disk
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== mem_drop
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+> row Memory = 24 MiB
+    about: Bank 0: 2 SIMMs of 8 MiB (2M x 32) · Bank 1: 2 SIMMs of 4 MiB (1M x 32)
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Choose a disk
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== mem_own
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+  item Show fewer machines
+list: XPS H266 of the tests (Ready)
+  row Fast (HLE)
+  row Balanced (MLE)
+  row Accurate (LLE) = Selected
+  row Make it again = Rebuild
+  row Play a game = Games
+  info Graphics driver = Unavailable
+  row the flash's contents = Not chosen
+> row Memory = Its own
+    about: -m (not given): the RAM
+  row a Sound Blaster 16 = Off
+  row an NE2000 network card = Off
+  row Start it = Its disks
+  row Choose a disk
+  info Accuracy = Accurate (LLE)
+  info Short name = xpsh266 (lle mode)
+  info Emulator file = (not known)
+  info Build folder = xpsh266.lle
+== mem_run
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making [Messages] Settings
+> item All messages = 3 lines
+  item Clear messages
+list: Messages (3 lines)
+  log 
+  log $ WORK/tree/build-kit/xpsh266.lle/kit.xpsh266.pentium2.lle -m 32 -device sb16
+  log kit: -m 32 -device sb16
+said: XPS H266 of the tests has stopped.

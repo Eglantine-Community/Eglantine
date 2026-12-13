@@ -101,3 +101,13 @@ disks disk_remove; run disk_remove $D --key down --key down --key down --key dow
 disks disk_hda; run disk_hda $D --key down --key down --key down --key down --key down
 disks disk_marked; run disk_marked $D --key down --key down --key down --key down --key down --key enter --key right --key enter
 disks disk_bad; run disk_bad $D --key down --key down --key down --key down --key down --key down --key down --key down
+
+# the RAM from the board's table (its banks in the row's words) and the cards: changed after ENTER, given to the run
+mem() { printf 'opt.xpsh266.lle.-m=24\n' > "$work/$1.cfg"; }
+M4="$D --key down --key down --key down --key down"
+mem mem_banks; run mem_banks $M4
+mem mem_preview; run mem_preview $M4 --key enter --key right
+mem mem_drop; run mem_drop $M4 --key enter --key right --key right --key esc
+mem mem_own; run mem_own $M4 --key enter --key pgdn --key enter
+mem mem_run; run mem_run $M4 --key enter --key right --key enter --key down --key enter --key right --key enter \
+	--key down --key down --key enter --key right --key right --key right --key enter

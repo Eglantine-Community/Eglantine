@@ -152,6 +152,10 @@
 ;;;                                                                 (src/dev/storage/blk, docs/run.md "Disks")
 ;;;   (:shorthand "-m" VAR "SIZE" "what" :mib (LO HI))              QEMU's -m: VAR the size in MiB (a M, G or T
 ;;;                                                                 suffix as QEMU's), LO to HI (HI nil: no top)
+;;;   (... :mib (LO HI) :banks (:simms N :bits B :table TABLE))      and the board's banks, for the GUI's picture of
+;;;                                                                 them (tools/gui, mopts.c): TABLE a list or a
+;;;                                                                 constant of the machine, ((MIB D0 D1 ...) ...),
+;;;                                                                 each bank's N SIMMs of D M words of B bits
 ;;;   (:device "-device" "DRIVER[,PROP=VALUE]..." "what" (DRIVER...))
 ;;;                                                                 QEMU's -device: the cards the machine's bus
 ;;;                                                                 takes, each with its properties (cli.lisp)
@@ -181,7 +185,8 @@
   (defun shorthand-of (o)
     "a machine's (:shorthand ...) as cli.lisp's form, or O"
     (if (eq (first o) :shorthand)
-        (destructuring-bind (name var meta what &key through mib needs rw) (rest o)
+        (destructuring-bind (name var meta what &key through mib needs rw banks) (rest o)
+          (declare (ignore banks))      ; the GUI's (the picture of the banks), not the run's
           (cond ((and through rw) (list :path-range name through var meta what :rw rw))
                 (through (list :path-range name through var meta what))
                 (mib (list :number name var meta what :range mib :unit :mib))

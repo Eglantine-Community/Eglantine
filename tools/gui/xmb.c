@@ -58,7 +58,7 @@ enum {
 	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS, A_LOOK,
 	/* the rows of a panel */
 	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD, P_THEME, P_BG, P_CAT,
-	P_DISK, P_DISK_ADD, P_BOOT
+	P_DISK, P_DISK_ADD, P_BOOT, P_MEM, P_DEV
 };
 /* the panels */
 enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS, PN_LOOK };
@@ -149,6 +149,7 @@ typedef struct {
 
 	int dlg, dsel, ndbtn, dlg_arg; /* dlg_arg: the folder of DL_GDIR, the disk of DL_DISK (DISK_ARG) */
 	int dbtn[6];                   /* DL_DISK: the DB_ of each button */
+	int mem_opt, mem_mib;          /* the panel's Memory row: its option (-1 none), the size that it shows */
 	double dlgv;
 
 	SvHot hot[MAXHOT];
@@ -1178,6 +1179,9 @@ static Row *add_row(App *a, int kind, int act, int arg, int glyph_id, const char
 
 static void make_rows(App *a);
 static const char *cur_mode(const App *a);
+enum { MAXMEM = 40 };
+static int mem_sizes(const MOpt *o, int *v);
+static void mem_dev_rows(App *a);
 
 /* ---- the disks (docs/run.md, "Disks"): a run of options --hda..--hdX (MO_SHAPE_DISKS), each an image whose
    writes go to its overlay IMAGE.xov, or in place with --hdX-rw; Disks marks one to commit at the next run ---- */
@@ -1576,7 +1580,9 @@ static void make_rows(App *a)
 			}
 		}
 
-	/* the disks: each chosen image with its overlay; a machine with disks also starts with no game */
+	/* the RAM and the cards, then the disks: each chosen image with its overlay; a machine with disks also starts
+	   with no game */
+	mem_dev_rows(a);
 	int disks = 0;
 	for (int i = 0; f->mostate == 1 && i < f->mo.n; i++) {
 		const MOpt *o = &f->mo.v[i];
@@ -1683,6 +1689,10 @@ static void ed_step(App *a, int d)
 	if (a->ed_act == A_JOBS) {
 		int v = a->ed_val + d;
 		a->ed_val = v < 1 ? 1 : v > 256 ? 256 : v;
+	} else if (a->ed_act == P_MEM) {
+		/* the sizes in order, from the machine's own (0): no wrap, as Jobs */
+		int sz[MAXMEM], ns = mem_sizes(&a->f.mo.v[a->ed_arg], sz), v = a->ed_val + d;
+		a->ed_val = v < 0 ? 0 : v >= ns ? ns - 1 : v;
 	} else if (a->ed_act == P_CAT) {
 		if (a->ed_arg < a->nall && a->allcats[a->ed_arg].kind != C_SETTINGS && d % 2) {
 			a->ed_val = !a->ed_val;
@@ -1724,6 +1734,18 @@ static void ed_keep(App *a)
 		char key[160];
 		snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, cur_mode(a), f->mo.v[a->ed_arg].name);
 		fe_conf_put(f, key, a->ed_val ? "1" : NULL);
+	} else if (a->ed == ED_ROW && a->ed_act == P_MEM && f->cur >= 0 && a->ed_arg < f->mo.n) {
+		char key[160], n[16];
+		int sz[MAXMEM], ns = mem_sizes(&f->mo.v[a->ed_arg], sz);
+		snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, cur_mode(a), f->mo.v[a->ed_arg].name);
+		snprintf(n, sizeof n, "%d", sz[a->ed_val < ns ? a->ed_val : 0]);
+		fe_conf_put(f, key, a->ed_val ? n : NULL);
+	} else if (a->ed == ED_ROW && a->ed_act == P_DEV && f->cur >= 0 && a->ed_arg / 32 < f->mo.n) {
+		const MOpt *o = &f->mo.v[a->ed_arg / 32];
+		char key[200];
+		snprintf(key, sizeof key, "opt.%s.%s.%s#%s", f->machs[f->cur].name, cur_mode(a), o->name,
+			 o->drv[a->ed_arg % 32].name);
+		fe_conf_put(f, key, a->ed_val ? o->drv[a->ed_arg % 32].name : NULL);
 	} else if (a->ed == ED_ROW && a->ed_act == P_THEME) {
 		a->theme = a->ed_val;
 		fe_conf_put(f, "ui.theme", a->theme ? themes[a->theme].name : NULL);
@@ -1880,6 +1902,18 @@ static void act_row(App *a, const Row *r)
 	}
 	case P_THEME:
 		ed_start(a, ED_ROW, P_THEME, 0, a->theme);
+		break;
+	case P_MEM: {
+		/* the edit starts at the size chosen (its place in the list) */
+		int sz[MAXMEM], ns = mem_sizes(&f->mo.v[r->arg], sz), at = 0;
+		for (int k = 1; k < ns; k++)
+			if (sz[k] == a->mem_mib)
+				at = k;
+		ed_start(a, ED_ROW, P_MEM, r->arg, at);
+		break;
+	}
+	case P_DEV:
+		ed_start(a, ED_ROW, P_DEV, r->arg, r->on);
 		break;
 	case P_BG:
 		ed_start(a, ED_ROW, P_BG, 0, a->bg);
@@ -2347,6 +2381,158 @@ static void draw_log_view(App *a, const Lay *l, Rect body, int al)
 	}
 }
 
+
+/* ---- the RAM (-m, MO_SHAPE_MEM) and the cards (-device, MO_SHAPE_DEVICE) of a machine ---- */
+
+
+/* the sizes that -m takes, in MiB, into V from V[1] (V[0] = 0: the machine's own size): the board's table when
+   the description gives one, else the powers of two from LO to HI -> their count with V[0] */
+static int mem_sizes(const MOpt *o, int *v)
+{
+	int n = 0;
+	v[n++] = 0;
+	if (o->nbank_rows) {
+		for (int k = 0; k < o->nbank_rows && n < MAXMEM; k++)
+			v[n++] = o->bank_mib[k];
+		return n;
+	}
+	long hi = o->mib_hi > 0 ? o->mib_hi : o->mib_lo * 1024;
+	for (long s = 1; s <= hi && n < MAXMEM; s *= 2)
+		if (s >= o->mib_lo)
+			v[n++] = (int)s;
+	return n;
+}
+
+/* the row of the table of MIB, or -1 */
+static int mem_row(const MOpt *o, int mib)
+{
+	for (int k = 0; k < o->nbank_rows; k++)
+		if (o->bank_mib[k] == mib)
+			return k;
+	return -1;
+}
+
+/* a SIMM of depth D (M words of BITS bits) in MiB */
+static int simm_mib(const MOpt *o, int d) { return d * o->bank_bits / 8; }
+
+/* the words of the banks for MIB: "Bank 0: 2 SIMMs of 16 MiB (4M x 32) · Bank 1: empty" */
+static void mem_words(const MOpt *o, int mib, char *out, size_t size)
+{
+	int k = mem_row(o, mib);
+	size_t n = 0;
+	out[0] = 0;
+	for (int b = 0; k >= 0 && b < o->nbanks; b++) {
+		int d = o->bank_depth[k][b];
+		if (d)
+			n += (size_t)snprintf(out + n, n < size ? size - n : 0, "%sBank %d: %d SIMMs of %d MiB (%dM x %d)",
+					      b ? " · " : "", b, o->bank_simms, simm_mib(o, d), d, o->bank_bits);
+		else
+			n += (size_t)snprintf(out + n, n < size ? size - n : 0, "%sBank %d: empty", b ? " · " : "", b);
+	}
+}
+
+/* the size that the row of option I shows: the value being changed, else the configuration's (0: its own) */
+static int mem_shown(const App *a, int i, const char *val)
+{
+	int v[MAXMEM], n = mem_sizes(&a->f.mo.v[i], v);
+	if (a->ed == ED_ROW && a->ed_act == P_MEM && a->ed_arg == i)
+		return v[a->ed_val < n ? a->ed_val : 0];
+	return val ? atoi(val) : 0;
+}
+
+/* the picture of the banks for the size MIB: each bank a line of its SIMMs, a SIMM a stick with its size, an
+   empty socket only its outline; in R */
+static void draw_banks(App *a, const Lay *l, const MOpt *o, int mib, Rect r, int al)
+{
+	Canvas *c = &a->v.cv;
+	int k = mem_row(o, mib);
+	if (k < 0 || !o->nbanks || !o->bank_simms)
+		return;
+	int per = o->nbanks * o->bank_simms, gap = (int)fmax(6, 10 * l->sf), bgap = gap * 3;
+	int lblw = ft_width("Bank 0", -1, FT_REG, l->font3) + gap;
+	int sw = (r.w - lblw * o->nbanks - gap * (per - o->nbanks) - bgap * (o->nbanks - 1)) / per;
+	int sh = (int)fmax(14, r.h * 0.5);
+	if (sw < 24)
+		return;
+	int x = r.x, y = r.y + (r.h - sh) / 2;
+	for (int b = 0; b < o->nbanks; b++) {
+		char t[32];
+		snprintf(t, sizeof t, "Bank %d", b);
+		text_col(a, l, x, y + (sh - ft_line(FT_REG, l->font3)) / 2, lblw, t, FT_REG, l->font3, X_ICE, al * 200 / 255);
+		x += lblw;
+		int d = o->bank_depth[k][b];
+		for (int s = 0; s < o->bank_simms; s++) {
+			Rect st = {x, y, sw, sh};
+			if (d) {
+				rrect(c, st, 3, X_MINT, al * 200 / 255);
+				/* the chips of the stick: the DRAMs on its face */
+				int nchip = 4, cw = sw / (nchip * 2 + 1);
+				for (int q = 0; q < nchip && cw > 2; q++)
+					mt_fill(c, (Rect){x + cw + q * cw * 2, y + sh / 4, cw, sh / 2}, X_INK, al * 120 / 255);
+				snprintf(t, sizeof t, "%d MiB", simm_mib(o, d));
+				int tw = ft_width(t, -1, FT_BOLD, l->font3);
+				if (tw < sw - 4)
+					text_col(a, l, x + (sw - tw) / 2, y + sh + 2, tw + 2, t, FT_BOLD, l->font3, 0xffffff, al);
+			} else {
+				rrect(c, st, 3, 0xffffff, al * 40 / 255);
+				rrect(c, (Rect){x + 2, y + 2, sw - 4, sh - 4}, 2, X_INK, al * 60 / 255);
+			}
+			x += sw + gap;
+		}
+		x += bgap - gap;
+	}
+}
+
+/* the key of card DRV of option I: opt.<machine>.<mode>.-device#DRIVER (the run gives -device DRIVER) */
+static void dev_key(const App *a, int i, int drv, char *key, size_t size)
+{
+	snprintf(key, size, "opt.%s.%s.%s#%s", a->f.machs[a->f.cur].name, cur_mode(a), a->f.mo.v[i].name,
+		 a->f.mo.v[i].drv[drv].name);
+}
+
+/* the rows of the RAM and of the cards */
+static void mem_dev_rows(App *a)
+{
+	Fe *f = &a->f;
+	const char *mode = cur_mode(a);
+	int mbit = mopts_mode_bit(mode);
+	a->mem_opt = -1;
+	for (int i = 0; f->mostate == 1 && i < f->mo.n; i++) {
+		const MOpt *o = &f->mo.v[i];
+		if (o->needs && !(o->needs & mbit))
+			continue;
+		char key[200], v[64], sub[400];
+		if (o->shape == MO_SHAPE_MEM) {
+			snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, mode, o->name);
+			const char *val = fe_conf_get(f, key);
+			int mib = mem_shown(a, i, val), e = editing(a, ED_ROW, P_MEM, i);
+			char s[32];
+			if (mib)
+				snprintf(s, sizeof s, "%d MiB", mib);
+			else
+				snprintf(s, sizeof s, "Its own");
+			snprintf(v, sizeof v, e ? "< %s >" : "%s", s);
+			if (mib && o->nbank_rows)
+				mem_words(o, mib, sub, sizeof sub);
+			else
+				snprintf(sub, sizeof sub, "%s (%s): %.300s", o->name, mib ? "given" : "not given", o->what);
+			Row *r = add_row(a, R_ITEM, P_MEM, i, G_CHIP, "Memory", v, sub);
+			r->on = val != NULL;
+			a->mem_opt = i, a->mem_mib = mib;
+		}
+		if (o->shape == MO_SHAPE_DEVICE)
+			for (int d = 0; d < o->ndrv; d++) {
+				dev_key(a, i, d, key, sizeof key);
+				int on = fe_conf_get(f, key) != NULL, e = editing(a, ED_ROW, P_DEV, i * 32 + d);
+				if (e)
+					on = a->ed_val;
+				snprintf(v, sizeof v, e ? (on ? "< On >" : "< Off >") : on ? "On" : "Off");
+				snprintf(sub, sizeof sub, "%s %s: %.300s", o->name, o->drv[d].name, o->what);
+				Row *r = add_row(a, R_ITEM, P_DEV, i * 32 + d, G_WRENCH, o->drv[d].what, v, sub);
+				r->on = fe_conf_get(f, key) != NULL;
+			}
+	}
+}
 static void draw_panel(App *a, const Lay *l)
 {
 	double p = a->panelv;
@@ -2428,7 +2614,9 @@ static void draw_panel(App *a, const Lay *l)
 		/* details and delayed descriptions appear only on the focused or hovered item */
 		double df = near > 0.5 ? focus_df : (hov ? desc_fade(a->t - a->hover_t) : 0);
 		int active = near > 0.5 || hov;
-		int show_desc = r->sub[0] && df > 0.01 && active;
+		/* the Memory row with the board's table: the picture of its banks in place of its words */
+		int banks = r->act == P_MEM && a->mem_opt >= 0 && a->f.mo.v[a->mem_opt].nbank_rows && a->mem_mib;
+		int show_desc = r->sub[0] && df > 0.01 && active && !(banks && near > 0.5);
 		int ty = (int)(y - lh / 2.0);
 		int vw = 0;
 		if (r->value[0] && active) {
@@ -2469,6 +2657,10 @@ static void draw_panel(App *a, const Lay *l)
 			mt_line(c, (int)(bx - cr * 0.1), (int)(by + cr * 0.38), (int)(bx + cr * 0.46), (int)(by - cr * 0.34),
 				ct, X_INK, ba);
 		}
+		if (banks && near > 0.5 && df > 0.01)
+			draw_banks(a, l, &a->f.mo.v[a->mem_opt], a->mem_mib,
+				   (Rect){tx, ty + lh + (int)fmax(3, 5 * l->sf), right_x - tx, (int)(lh * 1.6)},
+				   (int)(ra * df * (near - 0.5) * 2));
 		if (show_desc) {
 			int sa = (int)(ra * df * (near > 0.5 ? (near - 0.5) * 2 : 1.0) * 0.9);
 			wrap_col(a, l, tx, ty + lh + (int)fmax(3, 5 * l->sf), right_x - tx, r->sub, FT_REG, l->font2, X_ICE,

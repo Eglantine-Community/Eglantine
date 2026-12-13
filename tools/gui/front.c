@@ -1314,11 +1314,20 @@ void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 	sscanf(km, "%31s %7s", mach, mode);
 	snprintf(pre, sizeof pre, "opt.%s.%s.", mach, mode);
 	char **argv = xmalloc((size_t)(2 * a->nconf + 6) * sizeof *argv);
-	int na = 0;
+	char **made = xmalloc((size_t)(a->nconf + 1) * sizeof *made); /* the option names cut at '#' */
+	int na = 0, nmade = 0;
 	argv[na++] = (char *)kit;
 	for (int i = 0; i < a->nconf; i++)
 		if (!strncmp(a->ckey[i], pre, strlen(pre))) {
-			argv[na++] = a->ckey[i] + strlen(pre);
+			/* an option given more than once (-device#sb16, -device#ne2k): its name before '#' */
+			char *o = a->ckey[i] + strlen(pre), *h = strchr(o, '#');
+			if (h) {
+				made[nmade] = xmalloc((size_t)(h - o) + 1);
+				memcpy(made[nmade], o, (size_t)(h - o));
+				made[nmade][h - o] = 0;
+				o = made[nmade++];
+			}
+			argv[na++] = o;
 			if (strcmp(a->cval[i], "1"))
 				argv[na++] = a->cval[i];
 		}
@@ -1338,6 +1347,9 @@ void fe_game_start(Fe *a, int g, const char *kit, const char *console)
 	char err[256] = "";
 	a->r.fd = spawn_piped(argv, &a->r.pid, err, sizeof err);
 	free(argv);
+	while (nmade)
+		free(made[--nmade]);
+	free(made);
 	a->r.npart = 0;
 	snprintf(a->rgame, sizeof a->rgame, "%s", g >= 0 ? a->gv[g].name : console);
 	snprintf(a->rcons, sizeof a->rcons, "%s", console);
