@@ -597,7 +597,8 @@
                        (= (aref (pr-pass-cfmt p) i) (gfx-ref g color-target i format)))
             (setq ok 0)))
         (when (= ok 1)
-          (setf (pr-pass-hits p) (+ (pr-pass-hits p) 1))
+          (setf (gfx-ref pg color-target count) n
+                (pr-pass-hits p) (+ (pr-pass-hits p) 1))
           (return-from present-pass 1))))
     (dotimes (i 4)
       (setf (aref want i) 0)
@@ -662,6 +663,7 @@
         (setf (pr-pass-open p) 1 (pr-pass-count p) n (pr-pass-depth p) depth
               (pr-pass-width p) w (pr-pass-height p) h (pr-pass-layers p) layers
               (pr-pass-serial p) (+ (pr-pass-serial p) 1))))
+    (setf (gfx-ref pg color-target count) n)
     (dotimes (i 4)
       (setf (aref (pr-pass-caddr p) i) (if (< i n) (gfx-ref g attachment i address) 0)
             (aref (pr-pass-cfmt p) i) (if (< i n) (gfx-ref g color-target i format) 0)))
@@ -714,7 +716,7 @@
     (when (or (= w 0) (= h 0) (/= layers 1) (/= layer 0) (= aspects 0))
       (return-from present-try-defer-clear 0))
     ;; full pass area only
-    (when (or (> (gfx-ref g clear x) 0) (> (gfx-ref g clear y) 0)
+    (when (or (/= (gfx-ref g clear x) 0) (/= (gfx-ref g clear y) 0)
               (< (gfx-ref g clear width) w) (< (gfx-ref g clear height) h))
       (return-from present-try-defer-clear 0))
     ;; full write / stencil masks only
@@ -760,14 +762,23 @@
         (setq depth (present-target-layers p (gfx-ref g depth-attachment address) w h (gfx-ref g depth-target format) layers))
         (unless (= depth 0) (setq any 1)))
       (when (= any 0)
+        (when (= (pr-pclear-valid p) 0)
+          (dotimes (i 4) (setf (aref (pr-pass-color p) i) 0))
+          (setf (pr-pass-count p) 0 (pr-pass-depth p) 0))
         (setf (pr-skipped p) (+ (pr-skipped p) 1))
         (return-from present-try-defer-clear 1))
       ;; validate target being cleared exists
       (if (logbitp 0 aspects)
           (when (= (aref want att) 0)
+            (when (= (pr-pclear-valid p) 0)
+              (dotimes (i 4) (setf (aref (pr-pass-color p) i) 0))
+              (setf (pr-pass-count p) 0 (pr-pass-depth p) 0))
             (setf (pr-skipped p) (+ (pr-skipped p) 1))
             (return-from present-try-defer-clear 1))
           (when (= depth 0)
+            (when (= (pr-pclear-valid p) 0)
+              (dotimes (i 4) (setf (aref (pr-pass-color p) i) 0))
+              (setf (pr-pass-count p) 0 (pr-pass-depth p) 0))
             (setf (pr-skipped p) (+ (pr-skipped p) 1))
             (return-from present-try-defer-clear 1)))
       ;; if another target set has a pending clear, materialize it first
@@ -808,6 +819,22 @@
             (when (logbitp 2 aspects)
               (setf (pr-pclear-dmask p) (logior (pr-pclear-dmask p) 4)
                     (pr-pclear-sval p) (gfx-ref g clear stencil)))))
+      ;; expose the staged targets through pr-pass-* (keeping pr-pass-open = 0 so the next
+      ;; present-pass still folds LOAD_OP_CLEAR) and clear pr-sampled so any later texture read
+      ;; materializes the deferred clear and transitions the image back to SHADER_READ_ONLY
+      (dotimes (i 4)
+        (let ((img (aref want i)))
+          (declare (type u32 img))
+          (setf (aref (pr-pass-color p) i) img)
+          (when (and (/= img 0) (< img (present-max-images)))
+            (setf (aref (pr-sampled p) img) 0))))
+      (setf (pr-pass-count p) n
+            (pr-pass-depth p) depth
+            (pr-pass-width p) w
+            (pr-pass-height p) h
+            (pr-pass-layers p) layers)
+      (when (and (/= depth 0) (< depth (present-max-images)))
+        (setf (aref (pr-sampled p) depth) 0))
       (setf (pr-clears p) (+ (pr-clears p) 1))
       1)))
 
@@ -880,7 +907,7 @@
   (when (= mask 0)                                      ; no channel: nothing to write
     (setf (pr-skipped p) (+ (pr-skipped p) 1))
     (return-from present-clear-masked nil))
-  (let* ((n (max 1 (min 4 (gfx-ref *present-gfx* color-target count))))   ; the rendering's attachments
+  (let* ((n (max 1 (min 4 (pr-pass-count p))))   ; the rendering's attachments
          (nk (vk-format-numeric-kind (present-surface-vk-format (gfx-ref g color-target att format))))
          (vs (if (= nk 0) (pr-vs p) (aref (pr-cvs p) nk)))
          (cidx (if (= nk 0) 0 (+ (* (- nk 1) 4) att)))
@@ -950,8 +977,8 @@
             (gfx-ref cg blend i enable) 0
             (gfx-ref cg blend i write-enable) 1
             (gfx-ref cg blend i write-mask) (if (and (= i att) (/= mask 0)) mask 0)))
-    (setf (gfx-ref cg color-target count) (gfx-ref *present-gfx* color-target count)
-          (gfx-ref cg blend count) (gfx-ref *present-gfx* color-target count)
+    (setf (gfx-ref cg color-target count) (pr-pass-count p)
+          (gfx-ref cg blend count) (pr-pass-count p)
           (gfx-ref cg depth-target format)
           (if (= (pr-pass-depth p) 0) 0 (present-surface-vk-format (gfx-ref g depth-target format)))
           (gfx-ref cg depth-target stencil-format)

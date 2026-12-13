@@ -1,0 +1,33 @@
+ok present-open
+ok defer color keeps pass closed
+ok defer color sets pclear-valid
+ok defer color exposes pr-pass-color[0]
+ok defer color matches pclear-color[0]
+ok defer color exposes pr-pass-depth
+ok defer color matches pclear-depth
+ok defer color sets pr-pass-count
+ok defer color sets pr-pass-width
+ok defer color sets pr-pass-height
+ok merge depth keeps pass closed
+ok merge depth keeps pclear-valid
+ok merge depth keeps pr-pass-color[0]
+ok merge depth keeps pr-pass-depth
+ok end-pass clears pclear-valid
+ok end-pass folded one pass
+ok defer clear resets color pr-sampled
+ok defer clear resets depth pr-sampled
+ok second target materializes first
+ok second target exposes new color img
+ok second target clears pr-pass-depth
+ok skipped clear increments pr-skipped
+ok skipped clear zeroes pr-pass-color[0]
+ok skipped clear zeroes pr-pass-depth
+ok skipped clear zeroes pr-pass-count
+ok present-pass opens folded pass
+ok folded pass is open
+ok folded pass clears pclear-valid
+ok folded pass increments folded count
+ok present-pass fast-path succeeds
+ok present-pass fast-path increments hits
+ok present-pass fast-path syncs *present-gfx* ct count
+[exit 0]
