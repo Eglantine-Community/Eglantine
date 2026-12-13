@@ -707,8 +707,28 @@
              (funcall (find-symbol "X86-EMIT-MEM" :isa.x86) buf 0 (isa.x86::x86f-index f) 0 0 16 1 0 0 0))
             (t (funcall (find-symbol "X86-EMIT" :isa.x86) buf 0 (isa.x86::x86f-index f) 0 0 0 0)))))
 
+  (defvar *x86-tile-bytes* (make-hash-table :test 'equal) "(key . op) -> X86-TILE-BYTES's answer")
+
+  (defun x86-tile-bytes (key op)
+    "the bytes of tile operation OP of x86 description KEY (:x86, :i386) by its encoder (X86-SAMPLE-BYTES):
+     of the form OP names, or of each form a compound operation names ((:mem f), (:cc producer
+     consumer)); nil when OP names no form"
+    (multiple-value-bind (v hit) (gethash (cons key op) *x86-tile-bytes*)
+      (if hit
+          v
+          (setf (gethash (cons key op) *x86-tile-bytes*)
+                (let ((forms (isa.x86::x86-mode-forms (isa.x86::x86-mode key))) (n nil))
+                  (labels ((walk (x)
+                             (cond ((consp x) (walk (car x)) (walk (cdr x)))
+                                   ((and x (symbolp x) (not (keywordp x)) (gethash x forms))
+                                    (setq n (+ (or n 0) (x86-sample-bytes key x)))))))
+                    (walk op))
+                  n)))))
+
   (defun x86-64-control-forms () (x86-control-forms :x86))
   (defun x86-64-form-bytes (name) (x86-sample-bytes :x86 name))
+  (defun x86-64-tile-bytes (op) (x86-tile-bytes :x86 op))
+  (defun i386-tile-bytes (op) (x86-tile-bytes :i386 op))
   (defun x86-64-abi-host () :x86-64)
   (defun i386-control-forms () (x86-control-forms :i386))
   (defun i386-form-bytes (name) (x86-sample-bytes :i386 name))
@@ -716,6 +736,8 @@
   (define-isel-host-entry :x86 :control-forms 'x86-64-control-forms)
   (define-isel-host-entry :x86 :form-bytes 'x86-64-form-bytes)
   (define-isel-host-entry :x86 :abi-host 'x86-64-abi-host)
+  (define-isel-host-entry :x86 :tile-bytes 'x86-64-tile-bytes)
   (define-isel-host-entry :i386 :control-forms 'i386-control-forms)
   (define-isel-host-entry :i386 :form-bytes 'i386-form-bytes)
-  (define-isel-host-entry :i386 :abi-host 'i386-abi-host))
+  (define-isel-host-entry :i386 :abi-host 'i386-abi-host)
+  (define-isel-host-entry :i386 :tile-bytes 'i386-tile-bytes))

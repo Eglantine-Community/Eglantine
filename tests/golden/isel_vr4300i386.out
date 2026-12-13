@@ -60,7 +60,7 @@ sltu [22022] when (/= rd 0)
   (gpr rd): (%1 (cc cmp.r/m32.r32 setb.r/m8) (reg (+ 32 rs)) (reg (+ 32 rt))) (%2 (cc cmp.r/m32.r32 sete.r/m8) (reg (+ 32 rs)) (reg (+ 32 rt))) (%3 (cc cmp.r/m32.r32 setb.r/m8) (reg rs) (reg rt)) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
   (gpr-then (+ 32 rd)): (%1 sar.r/m32.imm8 (reg rd) 31)
 slti [22022] when (/= rt 0)
-  (gpr rt): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) (wrap 32 (ash (sext 16 imm) -31))) (%2 (cc cmp.r/m32.imm32 sete.r/m8) (reg (+ 32 rs)) (wrap 32 (ash (sext 16 imm) -31))) (%3 (cc cmp.r/m32.imm32 setb.r/m8) (reg rs) (wrap 32 (sext 16 imm))) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
+  (gpr rt): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) (ash (sext 16 imm) -31)) (%2 (cc cmp.r/m32.imm32 sete.r/m8) (reg (+ 32 rs)) (wrap 32 (ash (sext 16 imm) -31))) (%3 (cc cmp.r/m32.imm32 setb.r/m8) (reg rs) (wrap 32 (sext 16 imm))) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
   (gpr-then (+ 32 rt)): (%1 sar.r/m32.imm8 (reg rt) 31)
 sltiu [22022] when (/= rt 0)
   (gpr rt): (%1 (cc cmp.r/m32.imm32 setb.r/m8) (reg (+ 32 rs)) (ash (wrap 64 (sext 16 imm)) -32)) (%2 (cc cmp.r/m32.imm32 sete.r/m8) (reg (+ 32 rs)) (ash (wrap 64 (sext 16 imm)) -32)) (%3 (cc cmp.r/m32.imm32 setb.r/m8) (reg rs) (wrap 32 (sext 16 imm))) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
@@ -126,13 +126,13 @@ blez [23023]
 bgtz [21021]
   (slot nnpc 32): (%1 (cc cmp.r/m32.r32 setl.r/m8) 0 (reg (+ 32 rs))) (%2 (cc cmp.r/m32.r32 sete.r/m8) 0 (reg (+ 32 rs))) (%3 (cc cmp.r/m32.r32 setb.r/m8) 0 (reg rs)) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
 bltz [6006]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0)
 bgez [8008]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
 bltzal [6006]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0)
 bgezal [8008]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
 beql [13013]
   (slot nnpc 32): (%1 (cc cmp.r/m32.r32 sete.r/m8) (reg rs) (reg rt)) (%2 (cc cmp.r/m32.r32 sete.r/m8) (reg (+ 32 rs)) (reg (+ 32 rt))) (%3 and.r/m32.r32 %1 %2)
 bnel [13013]
@@ -142,13 +142,13 @@ blezl [23023]
 bgtzl [21021]
   (slot nnpc 32): (%1 (cc cmp.r/m32.r32 setl.r/m8) 0 (reg (+ 32 rs))) (%2 (cc cmp.r/m32.r32 sete.r/m8) 0 (reg (+ 32 rs))) (%3 (cc cmp.r/m32.r32 setb.r/m8) 0 (reg rs)) (%4 and.r/m32.r32 %2 %3) (%5 or.r/m32.r32 %1 %4)
 bltzl [6006]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0)
 bgezl [8008]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
 bltzall [6006]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0)
 bgezall [8008]
-  (slot nnpc 32): (%1 (cc cmp.r/m32.imm32 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
+  (slot nnpc 32): (%1 (cc cmp.r/m32.imm8 setl.r/m8) (reg (+ 32 rs)) 0) (%2 xor.r/m32.r32 %1 1)
 not covered:
 beq: proved
 bne: proved
@@ -175,7 +175,7 @@ lb (8 bits)
 lbu (8 bits)
   (keep 0): (%1 add.r/m32.imm32 (reg rs) (wrap 32 (sext 16 imm)))
   (keep 1): (%1 sar.r/m32.imm8 (reg rs) 31) (%2 and.r/m32.r32 (reg (+ 32 rs)) %1) (%3 (cc cmp.r/m32.imm32 sete.r/m8) %2 4294967295)
-  (gpr rt): (%1 and.r/m32.imm32 (reg 1024) 255)
+  (gpr rt): (%1 movzx.r32.r/m8 (reg 1024))
   (gpr-then (+ 32 rt)): (%1 sar.r/m32.imm8 (reg rt) 31)
 lh (16 bits)
   (keep 0): (%1 add.r/m32.imm32 (reg rs) (wrap 32 (sext 16 imm)))
@@ -185,7 +185,7 @@ lh (16 bits)
 lhu (16 bits)
   (keep 0): (%1 add.r/m32.imm32 (reg rs) (wrap 32 (sext 16 imm)))
   (keep 1): (%1 sar.r/m32.imm8 (reg rs) 31) (%2 and.r/m32.r32 (reg (+ 32 rs)) %1) (%3 (cc cmp.r/m32.imm32 sete.r/m8) %2 4294967295)
-  (gpr rt): (%1 and.r/m32.imm32 (reg 1024) 65535)
+  (gpr rt): (%1 movzx.r32.r/m16 (reg 1024))
   (gpr-then (+ 32 rt)): (%1 sar.r/m32.imm8 (reg rt) 31)
 lw (32 bits)
   (keep 0): (%1 add.r/m32.imm32 (reg rs) (wrap 32 (sext 16 imm)))

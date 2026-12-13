@@ -254,6 +254,10 @@
   ;;                  GEN-EMITTER; SPIR-V: one SSA step's instruction)
   ;;   :fenv :policy  a SPIR-V host's float environment and policy (spv.lisp),
   ;;                  read by the run-time translator
+  ;;   :tile-bytes    (op) -> the bytes of tile operation OP's host code, from
+  ;;                  the host's encoder, nil when it does not know them
+  ;;                  (PLAN-BYTES, the last rule of a tie: COVER-BETTER-P);
+  ;;                  absent: no tie is decided by length
   ;;
   ;; A function loaded after isel (the recompiler's) is named (package name).
 
@@ -672,14 +676,21 @@
                     (and (not (eq (cdr k) :any)) (gethash (cons (car k) :any) table))
                     (third *tile-index*))))))
 
-  (defun cover-better-p (cost plan best best-plan kind &optional over-rewrite)
+  (defvar *length-ties* t "may COVER-BETTER-P decide a tie by length (PLAN-SHORTER-P)")
+  (defvar *length-tie-count* 0 "how many ties COVER-BETTER-P decided by length")
+  (defvar *cover-top* t "is the next COVER one from the top, not a subtree's of a cover under way")
+
+  (defun cover-better-p (cost plan best best-plan kind &optional over-rewrite rewrite)
     "is a cover of COST by PLAN better than BEST's, BEST-PLAN's: cheaper, or at the same cost:
      cheaper as a tree (WRITES-TREE-COST) where the host prices a plan as a block
      (*PLAN-COST*), as the block can hide what one more form costs where the rest of the write's forms
      pay for it (the SPU's CBX: its mask as VPAND with a vector constant and as AND r64, imm32 before its
      VMOVQ price 3016 both, the write then 4363 and 4030); and at the same cost and tree cost, a tile's
      cover over a rewritten spelling's (OVER-REWRITE: BEST came from REWRITES-OF), which a tie must not
-     choose"
+     choose (REWRITE: PLAN came from REWRITES-OF); last, of two plans that tie on all these, the shorter
+     host code (PLAN-SHORTER-P: the PPU's VSRO, its AND 15 as AND r/m64, imm8 and as AND r/m64, imm32,
+     the same price, the first three bytes shorter; COVER keeps such a tie only where the whole costs
+     no more)"
     (or (null best) (< cost best)
         (and (= cost best) best-plan
              (let ((tree (and *plan-cost*
@@ -687,11 +698,62 @@
                                                                  (lambda (target) (declare (ignore target)) kind))))
                                 (- (tree plan) (tree best-plan))))))
                (or (and tree (< tree 0))
-                   (and over-rewrite (or (null tree) (= tree 0))))))))
+                   (and (or (null tree) (= tree 0))
+                        (or over-rewrite
+                            (and *length-ties* (not rewrite) (plan-shorter-p plan best-plan kind)
+                                 (incf *length-tie-count*)))))))))
+
+  (defun plan-bytes (plan kind)
+    "-> the bytes of PLAN's host code (a value of KIND) by the host's :tile-bytes, and the operations
+     of no known length, or nil when the host gives no length: a subplan computed again counted once
+     (WALK-SHARED), a static choice its longer branch, a free leaf none (a register, an immediate), a
+     leaf the host prices (*LEAF-COST*: a constant loaded into a register) of no known length"
+    (let ((f (and *isel-host* (host-entry *isel-host* :tile-bytes nil))) (unknown nil))
+      (when f
+        (values (reduce #'+ (walk-shared (list (cons nil plan)) (lambda (target) (declare (ignore target)) kind)
+                                         (lambda (p k first args)
+                                           (cond ((eq first :static) (max (or (first args) 0) (or (second args) 0)))
+                                                 ((null first) 0)
+                                                 ((eq (car p) :leaf)
+                                                  (when (and *leaf-cost* (> (funcall *leaf-cost* (second p) k) 0))
+                                                    (push (list :leaf (second p) k) unknown))
+                                                  0)
+                                                 ((eq (car p) :call) (push p unknown) 0)
+                                                 (t (let ((n (funcall f (second p))))
+                                                      (unless n (push (second p) unknown))
+                                                      (+ (or n 0) (reduce #'+ args :initial-value 0)))))))
+                        :initial-value 0)
+                unknown))))
+
+  (defun plan-shorter-p (plan other kind)
+    "is PLAN's host code shorter than OTHER's (PLAN-BYTES), where the host knows the length of each
+     operation of both, or both have the same operations of no known length"
+    (multiple-value-bind (a ua) (plan-bytes plan kind)
+      (multiple-value-bind (b ub) (plan-bytes other kind)
+        (and a b (< a b) (= (length ua) (length ub))
+             (every (lambda (u) (= (count u ua :test #'equal) (count u ub :test #'equal))) ua)))))
 
   (defun cover (expr kind leaves memo)
     "-> cost and plan of the cheapest cover of EXPR as a lane of KIND; LEAVES
-     are the free operands. A plan is (:leaf x) or (:op name kind plan...)."
+     are the free operands. A plan is (:leaf x) or (:op name kind plan...).
+     From the top, where a tie was decided by length (in MEMO's covers, its key :LENGTH-TIE): the
+     cover again without those ties, kept when it is cheaper. A tie decides a subtree alone, and the
+     host's price of the whole (*PLAN-COST*) can count a subplan two forms share once: the shorter
+     subtree can share less (an M68K NOT.B's Z and N flags: MOVZX then XOR, and NOT then AND, tie,
+     but only NOT is the Z test's operand too)"
+    (if (not *cover-top*)
+        (cover-0 expr kind leaves memo)
+        (let ((*cover-top* nil) (n *length-tie-count*))
+          (multiple-value-bind (c p) (cover-0 expr kind leaves memo)
+            (when (> *length-tie-count* n) (setf (gethash :length-tie memo) t))
+            (if (and c (gethash :length-tie memo))
+                (multiple-value-bind (c0 p0)
+                    (let ((*length-ties* nil)) (cover-0 expr kind leaves (make-hash-table :test 'equal)))
+                  (if (and c0 (< c0 c)) (values c0 p0) (values c p)))
+                (values c p))))))
+
+  (defun cover-0 (expr kind leaves memo)
+    "COVER's cover of EXPR, with MEMO's table of the covers that meet a cycle (*COVER-SCRATCH*)"
     (if (assoc memo *cover-scratch* :test #'eq)
         (cover-1 expr kind leaves memo)
         (let ((*cover-scratch* (cons (cons memo nil) *cover-scratch*)))
@@ -707,7 +769,8 @@
      (plan kind) -> ((kind . leaf-plan) ...)), the cover again with those leaves held (*HELD-LEAVES*):
      the cover chooses one subtree at a time, so a subtree priced with a constant that the rest of the
      plan loads anyway pays for it again, and can lose to a path that shares nothing. The cheaper of the
-     two plans by the host's whole-plan price, which loads each constant once"
+     two plans by the host's whole-plan price, which loads each constant once, at the same price the
+     shorter (PLAN-SHORTER-P)"
     (multiple-value-bind (c p) (cover expr kind leaves memo)
       (let* ((f (and c *plan-cost* *isel-host* (host-entry *isel-host* :held-leaves nil)))
              (held (and f (funcall f p kind))))
@@ -717,7 +780,9 @@
                 (let ((*held-leaves* held)) (cover expr kind leaves (make-hash-table :test 'equal)))
               (if (and c2 (not (equal p2 p)))
                   (let ((whole (funcall *plan-cost* p kind)) (whole2 (funcall *plan-cost* p2 kind)))
-                    (if (< whole2 whole) (values (+ c (- whole2 whole)) p2) (values c p)))
+                    (if (or (< whole2 whole) (and (= whole2 whole) (plan-shorter-p p2 p kind)))
+                        (values (+ c (- whole2 whole)) p2)
+                        (values c p)))
                   (values c p)))))))
 
   (defun cover-branch (x test truth kind leaves memo)
@@ -795,7 +860,7 @@
                 (setq best c best-plan plan)))))
         (dolist (r (rewrites-of expr))
           (multiple-value-bind (c plan) (cover (simp (explicit-conditions r)) kind leaves memo)
-            (when (and c (cover-better-p c plan best best-plan kind))
+            (when (and c (cover-better-p c plan best best-plan kind nil t))
               (setq best c best-plan plan rewritten t))))
         (unless (eql best 0)
           (dolist (tile (tiles-for expr))

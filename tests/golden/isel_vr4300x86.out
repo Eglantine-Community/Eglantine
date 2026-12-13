@@ -34,11 +34,11 @@ srl [504] when (/= rd 0)
 sra [504] when (/= rd 0)
   (gpr rd): (%1 sar.r/m64.imm8 (reg rt) sa) (%2 movsxd.r64.r/m32 %1)
 sllv [756] when (/= rd 0)
-  (gpr rd): (%1 and.r/m64.imm32 (reg rs) 31) (%2 shlx.r64a.r/m64.r64b (reg rt) %1) (%3 movsxd.r64.r/m32 %2)
+  (gpr rd): (%1 and.r/m64.imm8 (reg rs) 31) (%2 shlx.r64a.r/m64.r64b (reg rt) %1) (%3 movsxd.r64.r/m32 %2)
 srlv [1007] when (/= rd 0)
-  (gpr rd): (%1 mov.r/m32.r32 (reg rt)) (%2 and.r/m64.imm32 (reg rs) 31) (%3 shrx.r64a.r/m64.r64b %1 %2) (%4 movsxd.r64.r/m32 %3)
+  (gpr rd): (%1 mov.r/m32.r32 (reg rt)) (%2 and.r/m64.imm8 (reg rs) 31) (%3 shrx.r64a.r/m64.r64b %1 %2) (%4 movsxd.r64.r/m32 %3)
 srav [756] when (/= rd 0)
-  (gpr rd): (%1 and.r/m64.imm32 (reg rs) 31) (%2 sarx.r64a.r/m64.r64b (reg rt) %1) (%3 movsxd.r64.r/m32 %2)
+  (gpr rd): (%1 and.r/m64.imm8 (reg rs) 31) (%2 sarx.r64a.r/m64.r64b (reg rt) %1) (%3 movsxd.r64.r/m32 %2)
 slt [756] when (/= rd 0)
   (gpr rd): (%1 (cc cmp.r/m64.r64 setl.r/m8) (reg rs) (reg rt))
 sltu [756] when (/= rd 0)
@@ -143,33 +143,33 @@ beq [756]
 bne [756]
   (slot nnpc 32): (%1 (cc cmp.r/m64.r64 setne.r/m8) (reg rs) (reg rt))
 blez [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setle.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setle.r/m8) (reg rs) 0)
 bgtz [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setg.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setg.r/m8) (reg rs) 0)
 bltz [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setl.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setl.r/m8) (reg rs) 0)
 bgez [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setge.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setge.r/m8) (reg rs) 0)
 bltzal [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setl.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setl.r/m8) (reg rs) 0)
 bgezal [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setge.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setge.r/m8) (reg rs) 0)
 beql [756]
   (slot nnpc 32): (%1 (cc cmp.r/m64.r64 sete.r/m8) (reg rs) (reg rt))
 bnel [756]
   (slot nnpc 32): (%1 (cc cmp.r/m64.r64 setne.r/m8) (reg rs) (reg rt))
 blezl [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setle.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setle.r/m8) (reg rs) 0)
 bgtzl [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setg.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setg.r/m8) (reg rs) 0)
 bltzl [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setl.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setl.r/m8) (reg rs) 0)
 bgezl [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setge.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setge.r/m8) (reg rs) 0)
 bltzall [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setl.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setl.r/m8) (reg rs) 0)
 bgezall [756]
-  (slot nnpc 32): (%1 (cc cmp.r/m64.imm32 setge.r/m8) (reg rs) 0)
+  (slot nnpc 32): (%1 (cc cmp.r/m64.imm8 setge.r/m8) (reg rs) 0)
 not covered:
 beq: proved
 bne: proved
@@ -193,13 +193,13 @@ lb (8 bits)
   (gpr rt): (%1 movsx.r64.r/m8 (reg 1024))
 lbu (8 bits)
   (keep 0): (%1 add.r/m64.imm32 (reg rs) (sext 16 imm))
-  (gpr rt): (%1 and.r/m64.imm32 (reg 1024) 255)
+  (gpr rt): (%1 movzx.r32.r/m8 (reg 1024))
 lh (16 bits)
   (keep 0): (%1 add.r/m64.imm32 (reg rs) (sext 16 imm))
   (gpr rt): (%1 movsx.r64.r/m16 (reg 1024))
 lhu (16 bits)
   (keep 0): (%1 add.r/m64.imm32 (reg rs) (sext 16 imm))
-  (gpr rt): (%1 and.r/m64.imm32 (reg 1024) 65535)
+  (gpr rt): (%1 movzx.r32.r/m16 (reg 1024))
 lw (32 bits)
   (keep 0): (%1 add.r/m64.imm32 (reg rs) (sext 16 imm))
   (gpr rt): (%1 movsxd.r64.r/m32 (reg 1024))
