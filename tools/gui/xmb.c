@@ -36,6 +36,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* the smaller and the larger of two values: C99's fmin and fmax, which DJGPP's libm does not have */
+static double xmin(double x, double y) { return x < y ? x : y; }
+static double xmax(double x, double y) { return x > y ? x : y; }
+
 
 /* the flat look (README.md, "On MS-DOS"), for a screen of 256 colours and a slow CPU: 1 in the MS-DOS build
    (-DXMB_FLAT=1) and in make xmbflat. It is a constant of the build, so the other builds pay nothing. It removes
@@ -233,7 +237,7 @@ static void ring(Canvas *c, double cx, double cy, double r, double t, uint32_t c
 	for (int y = y0; y <= y1; y++)
 		for (int x = x0; x <= x1; x++) {
 			double dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = sqrt(dx * dx + dy * dy);
-			double k = fmin(r + 0.5 - d, d - (r - t) + 0.5);
+			double k = xmin(r + 0.5 - d, d - (r - t) + 0.5);
 			if (k > 0)
 				mt_dot(c, x, y, col, k >= 1 ? a : (int)(a * k));
 		}
@@ -271,7 +275,7 @@ static void tri(Canvas *c, const double *p, uint32_t col, int a)
 {
 	if (a <= 0)
 		return;
-	double y0 = fmin(p[1], fmin(p[3], p[5])), y1 = fmax(p[1], fmax(p[3], p[5]));
+	double y0 = xmin(p[1], xmin(p[3], p[5])), y1 = xmax(p[1], xmax(p[3], p[5]));
 	int iy0 = (int)floor(y0), iy1 = (int)ceil(y1);
 	if (iy0 < c->clip.y)
 		iy0 = c->clip.y;
@@ -283,7 +287,7 @@ static void tri(Canvas *c, const double *p, uint32_t col, int a)
 			const double *u = p + 2 * e, *v = p + 2 * ((e + 1) % 3);
 			if ((u[1] <= yc && v[1] > yc) || (v[1] <= yc && u[1] > yc)) {
 				double x = u[0] + (yc - u[1]) * (v[0] - u[0]) / (v[1] - u[1]);
-				lo = fmin(lo, x), hi = fmax(hi, x);
+				lo = xmin(lo, x), hi = xmax(hi, x);
 			}
 		}
 		if (lo > hi)
@@ -294,7 +298,7 @@ static void tri(Canvas *c, const double *p, uint32_t col, int a)
 		if (ix1 > c->clip.x + c->clip.w)
 			ix1 = c->clip.x + c->clip.w;
 		for (int x = ix0; x < ix1; x++) {
-			double cov = fmin(1, fmin(x + 1 - lo, hi - x));
+			double cov = xmin(1, xmin(x + 1 - lo, hi - x));
 			if (cov > 0)
 				mt_dot(c, x, y, col, (int)(a * cov));
 		}
@@ -491,7 +495,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	Canvas *c = a->cv;
 	if (al <= 0 || sz < 2)
 		return;
-	double r = sz / 2, t = fmax(1.5, sz / 16);
+	double r = sz / 2, t = xmax(1.5, sz / 16);
 	switch (g) {
 	case G_GAMES: {
 		ring(c, cx, cy, r, t, col, al);
@@ -502,7 +506,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	case G_CONSOLES: {
 		Rect b = {(int)(cx - r), (int)(cy - r * 0.46), (int)(2 * r), (int)(r * 0.92)};
 		rrect(c, b, (int)(r * 0.18), col, al);
-		Rect s = {(int)(cx - r * 0.72), (int)(cy - r * 0.1), (int)(r * 0.85), (int)fmax(2, r * 0.14)};
+		Rect s = {(int)(cx - r * 0.72), (int)(cy - r * 0.1), (int)(r * 0.85), (int)xmax(2, r * 0.14)};
 		mt_fill(c, s, X_INK, al);
 		disc(c, cx + r * 0.55, cy, r * 0.12, X_INK, al);
 		break;
@@ -512,7 +516,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		for (int i = 0; i < 8; i++) {
 			double an = i * M_PI / 4;
 			mt_line(c, (int)(cx + cos(an) * r * 0.6), (int)(cy + sin(an) * r * 0.6), (int)(cx + cos(an) * r * 0.92),
-				(int)(cy + sin(an) * r * 0.92), (int)fmax(2, r * 0.22), col, al);
+				(int)(cy + sin(an) * r * 0.92), (int)xmax(2, r * 0.22), col, al);
 		}
 		break;
 	}
@@ -522,9 +526,9 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		rrect(c, b, (int)(r * 0.22), col, al);
 		double tail[6] = {cx - r * 0.42, cy + r * 0.44, cx - r * 0.04, cy + r * 0.44, cx - r * 0.56, cy + r * 0.84};
 		tri(c, tail, col, al);
-		mt_fill(c, (Rect){(int)(cx - r * 0.56), (int)(cy - r * 0.3), (int)(r * 1.12), (int)fmax(2, r * 0.12)},
+		mt_fill(c, (Rect){(int)(cx - r * 0.56), (int)(cy - r * 0.3), (int)(r * 1.12), (int)xmax(2, r * 0.12)},
 			X_INK, al);
-		mt_fill(c, (Rect){(int)(cx - r * 0.56), (int)(cy + r * 0.04), (int)(r * 0.76), (int)fmax(2, r * 0.12)},
+		mt_fill(c, (Rect){(int)(cx - r * 0.56), (int)(cy + r * 0.04), (int)(r * 0.76), (int)xmax(2, r * 0.12)},
 			X_INK, al);
 		break;
 	}
@@ -533,20 +537,20 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		rrect(c, b, (int)(r * 0.14), col, al);
 		for (int i = 0; i < 4; i++)
 			mt_fill(c, (Rect){(int)(cx - r * 0.46), (int)(cy - r * 0.48 + i * r * 0.3),
-					  (int)(r * (i == 3 ? 0.56 : 0.92)), (int)fmax(2, r * 0.1)},
+					  (int)(r * (i == 3 ? 0.56 : 0.92)), (int)xmax(2, r * 0.1)},
 				X_INK, al);
 		break;
 	}
 	case G_SETTINGS:
 		for (int i = 0; i < 3; i++) {
 			double y = cy - r * 0.58 + i * r * 0.58, kx = cx + r * (i == 1 ? 0.35 : i ? -0.1 : -0.45);
-			mt_fill(c, (Rect){(int)(cx - r), (int)(y - t / 2), (int)(2 * r), (int)fmax(1, t)}, col, al);
+			mt_fill(c, (Rect){(int)(cx - r), (int)(y - t / 2), (int)(2 * r), (int)xmax(1, t)}, col, al);
 			disc(c, kx, y, r * 0.2, col, al);
 		}
 		break;
 	case G_JOBS: {
 		/* 2x2 parallel core grid, distinct from Settings */
-		int gap = (int)fmax(2, r * 0.22), sq = (int)fmax(3, r * 0.66), rad = (int)fmax(1, sq * 0.2);
+		int gap = (int)xmax(2, r * 0.22), sq = (int)xmax(3, r * 0.66), rad = (int)xmax(1, sq * 0.2);
 		int x0 = (int)(cx - sq - gap / 2.0), y0 = (int)(cy - sq - gap / 2.0);
 		for (int gy = 0; gy < 2; gy++)
 			for (int gx = 0; gx < 2; gx++)
@@ -555,7 +559,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_LIMITS: {
 		/* graphics frame / GPU display bounds, distinct from Settings */
-		int fw = (int)(r * 1.76), fh = (int)(r * 1.24), th = (int)fmax(2, t * 1.2);
+		int fw = (int)(r * 1.76), fh = (int)(r * 1.24), th = (int)xmax(2, t * 1.2);
 		int fx = (int)(cx - fw / 2.0), fy = (int)(cy - fh / 2.0 - r * 0.14);
 		mt_frame(c, (Rect){fx, fy, fw, fh}, th, col, al);
 		mt_fill(c, (Rect){(int)(cx - r * 0.42), fy + fh + th, (int)(r * 0.84), th}, col, al);
@@ -580,13 +584,13 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_TRASH: {
 		/* monochrome trash bin: lid, handle, body with vertical slots */
-		int th = (int)fmax(2, t * 1.1);
-		rrect(c, (Rect){(int)(cx - r * 0.34), (int)(cy - r * 0.9), (int)(r * 0.68), (int)fmax(2, r * 0.16)},
+		int th = (int)xmax(2, t * 1.1);
+		rrect(c, (Rect){(int)(cx - r * 0.34), (int)(cy - r * 0.9), (int)(r * 0.68), (int)xmax(2, r * 0.16)},
 		      th / 2, col, al);
-		rrect(c, (Rect){(int)(cx - r * 0.8), (int)(cy - r * 0.68), (int)(r * 1.6), (int)fmax(2, r * 0.18)},
+		rrect(c, (Rect){(int)(cx - r * 0.8), (int)(cy - r * 0.68), (int)(r * 1.6), (int)xmax(2, r * 0.18)},
 		      th / 2, col, al);
 		rrect(c, (Rect){(int)(cx - r * 0.62), (int)(cy - r * 0.42), (int)(r * 1.24), (int)(r * 1.24)},
-		      (int)fmax(2, r * 0.14), col, al);
+		      (int)xmax(2, r * 0.14), col, al);
 		for (int i = -1; i <= 1; i++)
 			mt_fill(c, (Rect){(int)(cx + i * r * 0.28 - th / 2.0), (int)(cy - r * 0.22), th, (int)(r * 0.84)},
 				X_INK, al);
@@ -594,7 +598,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_QUIT: {
 		/* power symbol: open top arc + vertical stem */
-		double ro = r * 0.8, rt = fmax(2, t * 1.35);
+		double ro = r * 0.8, rt = xmax(2, t * 1.35);
 		int x0 = (int)floor(cx - ro - 1), x1 = (int)ceil(cx + ro + 1);
 		int y0 = (int)floor(cy - ro - 1), y1 = (int)ceil(cy + ro + 1);
 		for (int y = y0; y <= y1; y++)
@@ -603,11 +607,11 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 				if (dy < 0 && fabs(dx) < -dy * 0.52)
 					continue;
 				double d = sqrt(dx * dx + dy * dy);
-				double k = fmin(ro + 0.5 - d, d - (ro - rt) + 0.5);
+				double k = xmin(ro + 0.5 - d, d - (ro - rt) + 0.5);
 				if (k > 0)
 					mt_dot(c, x, y, col, k >= 1 ? al : (int)(al * k));
 			}
-		int sw = (int)fmax(2, rt);
+		int sw = (int)xmax(2, rt);
 		rrect(c, (Rect){(int)(cx - sw / 2.0), (int)(cy - r * 0.95), sw, (int)(r * 0.85)}, sw / 2, col, al);
 		break;
 	}
@@ -624,20 +628,20 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		break;
 	case G_CART:
 		mt_frame(c, (Rect){(int)(cx - r * 0.68), (int)(cy - r * 0.82), (int)(r * 1.36), (int)(r * 1.42)},
-			 (int)fmax(1, t * 1.3), col, al);
+			 (int)xmax(1, t * 1.3), col, al);
 		mt_fill(c, (Rect){(int)(cx - r * 0.42), (int)(cy - r * 0.56), (int)(r * 0.84), (int)(r * 0.56)}, col, al);
 		mt_fill(c, (Rect){(int)(cx - r * 0.48), (int)(cy + r * 0.6), (int)(r * 0.96), (int)(r * 0.24)}, col, al);
 		break;
 	case G_WINDOW:
 		mt_frame(c, (Rect){(int)(cx - r * 0.88), (int)(cy - r * 0.68), (int)(r * 1.76), (int)(r * 1.36)},
-			 (int)fmax(1, t), col, al);
+			 (int)xmax(1, t), col, al);
 		mt_fill(c, (Rect){(int)(cx - r * 0.88), (int)(cy - r * 0.68), (int)(r * 1.76), (int)(r * 0.28)}, col, al);
 		break;
 	case G_MODE_HLE: {
 		/* gamepad silhouette for Games (HLE) mode */
 		rrect(c, (Rect){(int)(cx - r * 0.92), (int)(cy - r * 0.46), (int)(r * 1.84), (int)(r * 0.92)},
 		      (int)(r * 0.42), col, al);
-		int dw = (int)fmax(2, r * 0.16), dl = (int)fmax(4, r * 0.46);
+		int dw = (int)xmax(2, r * 0.16), dl = (int)xmax(4, r * 0.46);
 		mt_fill(c, (Rect){(int)(cx - r * 0.44 - dl / 2.0), (int)(cy - dw / 2.0), dl, dw}, X_INK, al);
 		mt_fill(c, (Rect){(int)(cx - r * 0.44 - dw / 2.0), (int)(cy - dl / 2.0), dw, dl}, X_INK, al);
 		disc(c, cx + r * 0.34, cy - r * 0.12, r * 0.11, X_INK, al);
@@ -648,7 +652,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		/* code/homebrew terminal box for Homebrew (MLE) mode */
 		rrect(c, (Rect){(int)(cx - r * 0.86), (int)(cy - r * 0.68), (int)(r * 1.72), (int)(r * 1.36)},
 		      (int)(r * 0.18), col, al);
-		int th = (int)fmax(2, t * 1.25);
+		int th = (int)xmax(2, t * 1.25);
 		mt_line(c, (int)(cx - r * 0.48), (int)(cy - r * 0.26), (int)(cx - r * 0.16), (int)cy, th, X_INK, al);
 		mt_line(c, (int)(cx - r * 0.16), (int)cy, (int)(cx - r * 0.48), (int)(cy + r * 0.26), th, X_INK, al);
 		mt_fill(c, (Rect){(int)(cx + r * 0.02), (int)(cy + r * 0.16), (int)(r * 0.46), th}, X_INK, al);
@@ -659,8 +663,8 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		/* a body held across, its screen in the middle, a pad at the left and two buttons at the right */
 		rrect(c, (Rect){(int)(cx - r), (int)(cy - r * 0.52), (int)(2 * r), (int)(r * 1.04)}, (int)(r * 0.4), col, al);
 		rrect(c, (Rect){(int)(cx - r * 0.44), (int)(cy - r * 0.34), (int)(r * 0.88), (int)(r * 0.68)},
-		      (int)fmax(1, r * 0.06), X_INK, al);
-		int pw = (int)fmax(2, r * 0.1);
+		      (int)xmax(1, r * 0.06), X_INK, al);
+		int pw = (int)xmax(2, r * 0.1);
 		mt_fill(c, (Rect){(int)(cx - r * 0.8), (int)(cy - pw / 2.0), (int)(r * 0.26), pw}, X_INK, al);
 		mt_fill(c, (Rect){(int)(cx - r * 0.67 - pw / 2.0), (int)(cy - r * 0.13), pw, (int)(r * 0.26)}, X_INK, al);
 		disc(c, cx + r * 0.62, cy - r * 0.1, r * 0.08, X_INK, al);
@@ -670,7 +674,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	case G_ARCADE: {
 		/* a stick: a ball on a shaft over a base */
 		disc(c, cx, cy - r * 0.48, r * 0.3, col, al);
-		mt_fill(c, (Rect){(int)(cx - r * 0.07), (int)(cy - r * 0.3), (int)fmax(2, r * 0.14), (int)(r * 0.6)}, col,
+		mt_fill(c, (Rect){(int)(cx - r * 0.07), (int)(cy - r * 0.3), (int)xmax(2, r * 0.14), (int)(r * 0.6)}, col,
 			al);
 		rrect(c, (Rect){(int)(cx - r * 0.8), (int)(cy + r * 0.28), (int)(r * 1.6), (int)(r * 0.44)},
 		      (int)(r * 0.12), col, al);
@@ -678,7 +682,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_COMPUTER: {
 		/* a screen on a foot, a keyboard under it */
-		int th = (int)fmax(2, t * 1.2);
+		int th = (int)xmax(2, t * 1.2);
 		mt_frame(c, (Rect){(int)(cx - r * 0.78), (int)(cy - r * 0.86), (int)(r * 1.56), (int)(r * 1.08)}, th, col,
 			 al);
 		mt_fill(c, (Rect){(int)(cx - r * 0.12), (int)(cy + r * 0.22), (int)(r * 0.24), (int)(r * 0.2)}, col, al);
@@ -696,10 +700,10 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	case G_CHIP: {
 		/* IC microchip with perimeter pins for Whole console (LLE) / CPU/SPU options */
 		int bw = (int)(r * 1.12), bh = (int)(r * 1.12);
-		rrect(c, (Rect){(int)(cx - bw / 2.0), (int)(cy - bh / 2.0), bw, bh}, (int)fmax(2, r * 0.14), col, al);
+		rrect(c, (Rect){(int)(cx - bw / 2.0), (int)(cy - bh / 2.0), bw, bh}, (int)xmax(2, r * 0.14), col, al);
 		rrect(c, (Rect){(int)(cx - r * 0.28), (int)(cy - r * 0.28), (int)(r * 0.56), (int)(r * 0.56)},
-		      (int)fmax(1, r * 0.08), X_INK, al);
-		int pw = (int)fmax(2, r * 0.14), pl = (int)fmax(3, r * 0.26);
+		      (int)xmax(1, r * 0.08), X_INK, al);
+		int pw = (int)xmax(2, r * 0.14), pl = (int)xmax(3, r * 0.26);
 		for (int i = -1; i <= 1; i++) {
 			int off = (int)(i * r * 0.32);
 			mt_fill(c, (Rect){(int)(cx + off - pw / 2.0), (int)(cy - bh / 2.0 - pl), pw, pl}, col, al);
@@ -718,8 +722,8 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_CLOCK: {
 		/* clock face for timing / frame-flip options */
-		ring(c, cx, cy, r * 0.84, fmax(2, t * 1.3), col, al);
-		int th = (int)fmax(2, t * 1.2);
+		ring(c, cx, cy, r * 0.84, xmax(2, t * 1.3), col, al);
+		int th = (int)xmax(2, t * 1.2);
 		mt_line(c, (int)cx, (int)cy, (int)cx, (int)(cy - r * 0.48), th, col, al);
 		mt_line(c, (int)cx, (int)cy, (int)(cx + r * 0.38), (int)(cy + r * 0.16), th, col, al);
 		disc(c, cx, cy, r * 0.1, col, al);
@@ -727,8 +731,8 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_CHECK: {
 		/* circled check for verification / check options */
-		ring(c, cx, cy, r * 0.84, fmax(2, t * 1.3), col, al);
-		int th = (int)fmax(2, t * 1.35);
+		ring(c, cx, cy, r * 0.84, xmax(2, t * 1.3), col, al);
+		int th = (int)xmax(2, t * 1.35);
 		mt_line(c, (int)(cx - r * 0.36), (int)(cy + r * 0.04), (int)(cx - r * 0.08), (int)(cy + r * 0.32), th,
 			col, al);
 		mt_line(c, (int)(cx - r * 0.08), (int)(cy + r * 0.32), (int)(cx + r * 0.42), (int)(cy - r * 0.26), th,
@@ -737,7 +741,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_WRENCH: {
 		/* diagonal spanner / tool icon for general console options */
-		int th = (int)fmax(3, r * 0.24);
+		int th = (int)xmax(3, r * 0.24);
 		mt_line(c, (int)(cx - r * 0.56), (int)(cy + r * 0.56), (int)(cx + r * 0.26), (int)(cy - r * 0.26), th,
 			col, al);
 		disc(c, cx + r * 0.36, cy - r * 0.36, r * 0.38, col, al);
@@ -747,9 +751,9 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 	}
 	case G_INFO: {
 		/* circled 'i' information icon */
-		ring(c, cx, cy, r * 0.84, fmax(2, t * 1.25), col, al);
+		ring(c, cx, cy, r * 0.84, xmax(2, t * 1.25), col, al);
 		disc(c, cx, cy - r * 0.34, r * 0.12, col, al);
-		int sw = (int)fmax(2, r * 0.18);
+		int sw = (int)xmax(2, r * 0.18);
 		rrect(c, (Rect){(int)(cx - sw / 2.0), (int)(cy - r * 0.08), sw, (int)(r * 0.56)}, sw / 2, col, al);
 		break;
 	}
@@ -760,14 +764,14 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		mt_fill(c, (Rect){(int)(cx + r * 0.18), (int)(cy - r * 0.84), (int)(r * 0.52), (int)(r * 0.52)}, X_INK, al);
 		double fold[6] = {cx + r * 0.18, cy - r * 0.84, cx + r * 0.18, cy - r * 0.32, cx + r * 0.68, cy - r * 0.32};
 		tri(c, fold, col, al * 2 / 3);
-		mt_fill(c, (Rect){(int)(cx - r * 0.42), (int)(cy + r * 0.04), (int)(r * 0.84), (int)fmax(2, r * 0.12)},
+		mt_fill(c, (Rect){(int)(cx - r * 0.42), (int)(cy + r * 0.04), (int)(r * 0.84), (int)xmax(2, r * 0.12)},
 			X_INK, al);
-		mt_fill(c, (Rect){(int)(cx - r * 0.42), (int)(cy + r * 0.34), (int)(r * 0.56), (int)fmax(2, r * 0.12)},
+		mt_fill(c, (Rect){(int)(cx - r * 0.42), (int)(cy + r * 0.34), (int)(r * 0.56), (int)xmax(2, r * 0.12)},
 			X_INK, al);
 		break;
 	}
 	case G_BACK: {
-		int th = (int)fmax(2, t * 1.4);
+		int th = (int)xmax(2, t * 1.4);
 		mt_line(c, (int)(cx + r * 0.28), (int)(cy - r * 0.52), (int)(cx - r * 0.3), (int)cy, th, col, al);
 		mt_line(c, (int)(cx - r * 0.3), (int)cy, (int)(cx + r * 0.28), (int)(cy + r * 0.52), th, col, al);
 		break;
@@ -787,9 +791,9 @@ static void console_icon(App *a, const char *name, int badge, double cx, double 
 	for (; name[n] && n < 6; n++)
 		up[n] = (char)toupper((unsigned char)name[n]);
 	up[n] = 0;
-	int px = (int)fmax(8, sz * (n > 4 ? 0.2 : 0.27));
+	int px = (int)xmax(8, sz * (n > 4 ? 0.2 : 0.27));
 	int tw = ft_width(up, -1, FT_BOLD, px);
-	int maxw = b.w - (int)fmax(6, sz * 0.14);
+	int maxw = b.w - (int)xmax(6, sz * 0.14);
 	while (px > 7 && tw > maxw) {
 		px--;
 		tw = ft_width(up, -1, FT_BOLD, px);
@@ -801,7 +805,7 @@ static void console_icon(App *a, const char *name, int badge, double cx, double 
 	}
 	ft_draw(c, (int)(cx - tw / 2.0), (int)(cy - ft_line(FT_BOLD, px) / 2.0), up, -1, FT_BOLD, px, X_INK, eff);
 	if (badge == 1 || badge == 3) {
-		double dr = fmax(3.5, sz * 0.11);
+		double dr = xmax(3.5, sz * 0.11);
 		double dx = b.x + b.w - dr * 0.7, dy = b.y + b.h - dr * 0.7;
 		disc(c, dx, dy, dr + 1.5, X_GLASS, al);
 		disc(c, dx, dy, dr, badge == 1 ? X_MINT : X_AMBER, al);
@@ -2173,8 +2177,8 @@ static Lay layout(const App *a)
 	int ps3 = l.safe.w >= l.safe.h;
 	/* l.safe is already in canvas pixels (physical pixels on Android/iOS): scale from the
 	   bounding 16:9 / 9:16 reference box rather than multiplying again by display scale. */
-	l.sf = ps3 ? fmin(l.safe.w / 1920.0, l.safe.h / 1080.0)
-		   : fmin(l.safe.w / 1080.0, l.safe.h / 1920.0);
+	l.sf = ps3 ? xmin(l.safe.w / 1920.0, l.safe.h / 1080.0)
+		   : xmin(l.safe.w / 1080.0, l.safe.h / 1920.0);
 	if (l.sf < 0.42)
 		l.sf = 0.42;
 	if (a->scale_override > 0)
@@ -2187,30 +2191,30 @@ static Lay layout(const App *a)
 	l.label_left = (ps3 ? 85 : 76) * l.sf;
 	l.setting_left = (ps3 ? 670 : 540) * l.sf;
 	l.above = -1, l.active = ps3 ? 3 : 2, l.under = ps3 ? 5 : 3;
-	l.font = (int)fmax((ps3 ? 32 : 30) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 14) : 13) : S(a, 15));
-	l.font2 = (int)fmax((ps3 ? 21 : 22) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 11) : 11) : S(a, 12));
-	l.font3 = (int)fmax((ps3 ? 17 : 18) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 9) : 10) : S(a, 11));
+	l.font = (int)xmax((ps3 ? 32 : 30) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 14) : 13) : S(a, 15));
+	l.font2 = (int)xmax((ps3 ? 21 : 22) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 11) : 11) : S(a, 12));
+	l.font3 = (int)xmax((ps3 ? 17 : 18) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 9) : 10) : S(a, 11));
 	if (l.sv < l.font * 1.9)
 		l.sv = l.font * 1.9;
 	l.shadow = clampd(3 * l.sf, 1, 2);
 	if (FLAT) {
 		/* the flat look's small screen (MS-DOS's 320x200) with 8x8 letters (bfont.c): the PSP's layout, at the
 		   scale where a line of words is 8 dots, and the items above the bar just under the title */
-		l.sf = fmin(l.safe.w / 1280.0, l.safe.h / 800.0);
+		l.sf = xmin(l.safe.w / 1280.0, l.safe.h / 800.0);
 		l.font = l.font2 = l.font3 = 8;
 		l.icon = 112 * l.sf;
 		l.sh = 185 * l.sf;
 		l.left = l.safe.x + 56 * l.sf;
 		l.label_left = 76 * l.sf;
 		l.setting_left = 540 * l.sf;
-		l.sv = fmax(82 * l.sf, ft_line(FT_REG, l.font) * 1.9);
+		l.sv = xmax(82 * l.sf, ft_line(FT_REG, l.font) * 1.9);
 		l.above = -1, l.active = 2, l.under = 3;
 		l.shadow = 0;
 	}
 	l.cx = l.left + l.sh;
 	l.cy = l.top;
-	l.hdr_h = ft_line(FT_REG, l.font) + (int)fmax(18, 26 * l.sf);
-	l.ftr_h = ft_line(FT_REG, l.font3) + (int)fmax(14, 18 * l.sf);
+	l.hdr_h = ft_line(FT_REG, l.font) + (int)xmax(18, 26 * l.sf);
+	l.ftr_h = ft_line(FT_REG, l.font3) + (int)xmax(14, 18 * l.sf);
 	if (FLAT) {
 		l.hdr_h = ft_line(FT_REG, l.font) + 8;
 		l.ftr_h = ft_line(FT_REG, l.font3) + 6;
@@ -2321,7 +2325,7 @@ static int wrap_col(App *a, const Lay *l, int x, int y, int w, const char *s, in
 /* horizontal shift of the parent column when a submenu opens: slides cleanly one XMB step left */
 static double panel_shift_x(const Lay *l, double p)
 {
-	double shift = -fmin(l->sh * 1.15, l->cx - l->safe.x - l->icon * 1.15);
+	double shift = -xmin(l->sh * 1.15, l->cx - l->safe.x - l->icon * 1.15);
 	return shift * out_quad(p);
 }
 
@@ -2337,7 +2341,7 @@ static void draw_cats(App *a, const Lay *l, int al)
 		double d = k - a->catpos, x = l->cx + d * l->sh + a->dragx + shx;
 		if (x < -l->sh || x > c->w + l->sh)
 			continue;
-		double near = 1 - fmin(1, fabs(d));
+		double near = 1 - xmin(1, fabs(d));
 		double sz = l->icon * (0.5 + 0.5 * near);
 		int ca = (int)(ca0 * (0.72 + 0.28 * near));
 		/* on landscape keep the open category as a floating breadcrumb; on portrait fade it cleanly */
@@ -2377,14 +2381,14 @@ static void draw_items(App *a, const Lay *l, int al)
 		double d = i - pos, y = item_y(l, d);
 		if (y < clip.y - l->icon || y > clip.y + clip.h + l->icon)
 			continue;
-		double near = 1 - fmin(1, fabs(d));
+		double near = 1 - xmin(1, fabs(d));
 		int a1 = (i == a->isel[k] && !a->narrow) ? ia : (int)(ia * (1 - out_circ(p)));
 		if (a1 <= 0)
 			continue;
 		const Item *it = &a->items[i];
 		int hid = HID(H_ITEM, i);
 		int lx = (int)(x + l->label_left);
-		int rpad = (int)fmax(24, 48 * l->sf);
+		int rpad = (int)xmax(24, 48 * l->sf);
 		int rx = l->safe.x + l->safe.w - rpad;
 		int hov = !a->panel && lal > 0 && a->hover_id == hid;
 		int has_prog = k == a->cat && catk(a, a->cat) == C_MAKE && i == 0 && near > 0.5 &&
@@ -2408,12 +2412,12 @@ static void draw_items(App *a, const Lay *l, int al)
 				int vpx = l->font2;
 				vw = ft_width(it->val, -1, vface, vpx);
 				int vx = rx - vw;
-				if (vx > lx + (int)fmax(140 * l->sf, l->font * 5)) {
+				if (vx > lx + (int)xmax(140 * l->sf, l->font * 5)) {
 					uint32_t vcol = it->val_col ? it->val_col : 0xffffff;
 					int va = hov ? la : (int)(la * (near - 0.5) * 2);
 					text_col(a, l, vx, ty + (lh - ft_line(vface, vpx)) / 2, vw + 4, it->val, vface, vpx,
 						 vcol, va);
-					vw += (int)fmax(18, 28 * l->sf);
+					vw += (int)xmax(18, 28 * l->sf);
 				} else {
 					vw = 0;
 				}
@@ -2422,12 +2426,12 @@ static void draw_items(App *a, const Lay *l, int al)
 			text(a, l, lx, ty, lw, it->title, near > 0.5 ? FT_BOLD : FT_REG, l->font, la);
 			if (has_sub) {
 				int sa = (int)(la * (near - 0.5) * 2 * df * 0.88);
-				text_col(a, l, lx, ty + lh + (int)fmax(2, 3 * l->sf), lw, it->sub, FT_REG, l->font2, X_ICE, sa);
+				text_col(a, l, lx, ty + lh + (int)xmax(2, 3 * l->sf), lw, it->sub, FT_REG, l->font2, X_ICE, sa);
 			}
 			if (has_prog) {
-				int bw = (int)fmin(rx - lx, 420 * l->sf);
-				int by = ty + lh + ft_line(FT_REG, l->font2) + (int)fmax(8, 11 * l->sf);
-				int bh = (int)fmax(4, 5 * l->sf);
+				int bw = (int)xmin(rx - lx, 420 * l->sf);
+				int by = ty + lh + ft_line(FT_REG, l->font2) + (int)xmax(8, 11 * l->sf);
+				int bh = (int)xmax(4, 5 * l->sf);
 				rrect(c, (Rect){lx, by, bw, bh}, bh / 2, 0xffffff, lal * 45 / 255);
 				if (a->f.phase == B_STEPS && a->f.total > 0) {
 					double frac = clampd((double)a->f.step / a->f.total, 0, 1);
@@ -2459,11 +2463,11 @@ static void draw_items(App *a, const Lay *l, int al)
 static void draw_log_view(App *a, const Lay *l, Rect body, int al)
 {
 	Canvas *c = a->cv;
-	int px = (int)fmax(12, S(a, a->narrow ? 11 : 13));
+	int px = (int)xmax(12, S(a, a->narrow ? 11 : 13));
 	int lh = ft_line(FT_MONO, px);
 	if (lh < 1)
 		lh = 1;
-	int sbw = (int)fmax(2, 3 * l->sf);
+	int sbw = (int)xmax(2, 3 * l->sf);
 	Rect inner = {body.x, body.y, body.w - sbw - 10, body.h};
 	int rows = inner.h / lh;
 	if (rows < 1)
@@ -2494,7 +2498,7 @@ static void draw_log_view(App *a, const Lay *l, Rect body, int al)
 	if (a->f.nlog > rows) {
 		int trk_x = body.x + body.w - sbw;
 		int th = inner.h * rows / a->f.nlog;
-		int minth = (int)fmax(20, 26 * l->sf);
+		int minth = (int)xmax(20, 26 * l->sf);
 		if (th < minth)
 			th = minth;
 		if (th > inner.h)
@@ -2572,10 +2576,10 @@ static void draw_banks(App *a, const Lay *l, const MOpt *o, int mib, Rect r, int
 	int k = mem_row(o, mib);
 	if (k < 0 || !o->nbanks || !o->bank_simms)
 		return;
-	int per = o->nbanks * o->bank_simms, gap = (int)fmax(6, 10 * l->sf), bgap = gap * 3;
+	int per = o->nbanks * o->bank_simms, gap = (int)xmax(6, 10 * l->sf), bgap = gap * 3;
 	int lblw = ft_width("Bank 0", -1, FT_REG, l->font3) + gap;
 	int sw = (r.w - lblw * o->nbanks - gap * (per - o->nbanks) - bgap * (o->nbanks - 1)) / per;
-	int sh = (int)fmax(14, r.h * 0.5);
+	int sh = (int)xmax(14, r.h * 0.5);
 	if (sw < 24)
 		return;
 	int x = r.x, y = r.y + (r.h - sh) / 2;
@@ -2673,7 +2677,7 @@ static void draw_panel(App *a, const Lay *l)
 		double bx = parent_x - l->icon * 0.78;
 		if (bx < l->safe.x + 18)
 			bx = l->safe.x + 18;
-		int bsz = (int)fmax(18, l->icon * 0.28);
+		int bsz = (int)xmax(18, l->icon * 0.28);
 		int hov = a->hover_id == HID(H_BACK, 0) || a->hover_id == HID(H_SHADE, 0);
 		glyph(a, G_BACK, bx, by, bsz, 0xffffff, al * (hov ? 255 : 185) / 255);
 		if (a->panel) {
@@ -2687,17 +2691,17 @@ static void draw_panel(App *a, const Lay *l)
 
 	/* submenu column glides directly into XMB's native column position l->cx over the open wave */
 	double col_x = (a->narrow ? l->safe.x + l->icon * 0.7 : l->cx) + l->icon * 2.0 * (1 - ease);
-	int rpad = (int)fmax(20, 48 * l->sf);
+	int rpad = (int)xmax(20, 48 * l->sf);
 	int top_y = l->safe.y + l->hdr_h;
 	int bot_y = l->safe.y + l->safe.h - l->ftr_h;
 	int right_x = l->safe.x + l->safe.w - rpad;
 
 	if (a->panel == PN_LOG) {
-		int y = top_y + (int)fmax(8, 12 * l->sf);
-		int lx = a->narrow ? l->safe.x + (int)fmax(16, 20 * l->sf) : (int)(col_x - l->icon * 0.3);
+		int y = top_y + (int)xmax(8, 12 * l->sf);
+		int lx = a->narrow ? l->safe.x + (int)xmax(16, 20 * l->sf) : (int)(col_x - l->icon * 0.3);
 		if (a->psub[0])
 			y += wrap_col(a, l, lx, y, right_x - lx, a->psub, FT_REG, l->font2, X_ICE, al * 215 / 255, 2) +
-			     (int)fmax(12, 16 * l->sf);
+			     (int)xmax(12, 16 * l->sf);
 		draw_log_view(a, l, (Rect){lx, y, right_x - lx + 12, bot_y - y - 6}, al);
 		return;
 	}
@@ -2716,11 +2720,11 @@ static void draw_panel(App *a, const Lay *l)
 		double d = i - pos, y = sub_item_y(l, d);
 		if (y < clip.y - l->icon || y > clip.y + clip.h + l->icon)
 			continue;
-		double near = 1 - fmin(1, fabs(d));
+		double near = 1 - xmin(1, fabs(d));
 		int hid = HID(H_ROW, i);
 		int hov = a->panel && a->hover_id == hid;
 		double hov_boost = hov && near < 0.5 ? 0.35 : 0;
-		double eff_near = fmin(1, near + hov_boost);
+		double eff_near = xmin(1, near + hov_boost);
 
 		/* full 1.0x focal icon down to 0.5x passive icon — identical to main XMB cross-bar */
 		double sz = l->icon * (0.5 + 0.5 * eff_near);
@@ -2757,11 +2761,11 @@ static void draw_panel(App *a, const Lay *l)
 			int va = hov ? ra : (int)(ra * (near - 0.5) * 2);
 			text_col(a, l, right_x - tw2, ty + (lh - ft_line(vface, vpx)) / 2, tw2 + 2, r->value, vface, vpx,
 				 vcol, va);
-			vw = tw2 + (int)fmax(16, 24 * l->sf);
+			vw = tw2 + (int)xmax(16, 24 * l->sf);
 		}
 		int lface = (near > 0.5 || r->on) ? FT_BOLD : FT_REG;
-		double cr = fmax(6.5, lh * 0.34);
-		int badge_pad = (int)fmax(10, 14 * l->sf);
+		double cr = xmax(6.5, lh * 0.34);
+		int badge_pad = (int)xmax(10, 14 * l->sf);
 		int badge_space = r->on ? (int)(cr * 2 + badge_pad + 6) : 0;
 		int lw = right_x - tx - vw - badge_space;
 		text(a, l, tx, ty, lw, r->label, lface, item_px, ra);
@@ -2776,7 +2780,7 @@ static void draw_panel(App *a, const Lay *l)
 			if (!FLAT)
 				disc(c, bx, by, cr * 1.35, X_MINT, ba * 55 / 255);
 			disc(c, bx, by, cr, X_MINT, ba);
-			int ct = (int)fmax(2, cr * 0.28);
+			int ct = (int)xmax(2, cr * 0.28);
 			mt_line(c, (int)(bx - cr * 0.42), (int)(by + cr * 0.04), (int)(bx - cr * 0.1), (int)(by + cr * 0.38),
 				ct, X_INK, ba);
 			mt_line(c, (int)(bx - cr * 0.1), (int)(by + cr * 0.38), (int)(bx + cr * 0.46), (int)(by - cr * 0.34),
@@ -2784,11 +2788,11 @@ static void draw_panel(App *a, const Lay *l)
 		}
 		if (banks && near > 0.5 && df > 0.01)
 			draw_banks(a, l, &a->f.mo.v[a->mem_opt], a->mem_mib,
-				   (Rect){tx, ty + lh + (int)fmax(3, 5 * l->sf), right_x - tx, (int)(lh * 1.6)},
+				   (Rect){tx, ty + lh + (int)xmax(3, 5 * l->sf), right_x - tx, (int)(lh * 1.6)},
 				   (int)(ra * df * (near - 0.5) * 2));
 		if (show_desc) {
 			int sa = (int)(ra * df * (near > 0.5 ? (near - 0.5) * 2 : 1.0) * 0.9);
-			wrap_col(a, l, tx, ty + lh + (int)fmax(3, 5 * l->sf), right_x - tx, r->sub, FT_REG, l->font2, X_ICE,
+			wrap_col(a, l, tx, ty + lh + (int)xmax(3, 5 * l->sf), right_x - tx, r->sub, FT_REG, l->font2, X_ICE,
 				 sa, near > 0.5 ? 2 : 1);
 		}
 		if (a->panel) {
@@ -2858,15 +2862,15 @@ static void draw_dialog(App *a, const Lay *l)
 		snprintf(body, sizeof body, "%s", f->msg);
 	}
 
-	int w = (int)fmin(l->safe.w - 4 * l->font, l->font * 26);
+	int w = (int)xmin(l->safe.w - 4 * l->font, l->font * 26);
 	if (w < 240)
 		w = l->safe.w - 24;
 	int x = l->safe.x + (l->safe.w - w) / 2;
 	int title_h = ft_line(FT_BOLD, l->font);
 	int body_h = ft_draw_wrap_centre(NULL, 0, 0, w, body, FT_REG, l->font2, 0, 0, 6);
 	int small_h = small[0] ? ft_draw_wrap_centre(NULL, 0, 0, w, small, FT_REG, l->font3, 0, 0, 3) + l->font3 / 2 : 0;
-	int btn_h = ft_line(FT_BOLD, l->font) + (int)fmax(16, 20 * l->sf);
-	int total_h = title_h + l->font2 / 2 + body_h + small_h + (int)fmax(24, 34 * l->sf) + btn_h;
+	int btn_h = ft_line(FT_BOLD, l->font) + (int)xmax(16, 20 * l->sf);
+	int total_h = title_h + l->font2 / 2 + body_h + small_h + (int)xmax(24, 34 * l->sf) + btn_h;
 	int y = l->safe.y + (l->safe.h - total_h) / 2;
 
 	int tw = ft_width(title, -1, FT_BOLD, l->font);
@@ -2877,11 +2881,11 @@ static void draw_dialog(App *a, const Lay *l)
 		y += l->font3 / 2;
 		y += ft_draw_wrap_centre(c, x, y, w, small, FT_REG, l->font3, X_ICE, al * 200 / 255, 3);
 	}
-	y += (int)fmax(24, 34 * l->sf);
+	y += (int)xmax(24, 34 * l->sf);
 
 	a->ndbtn = nb;
-	int gap = (int)fmax(24, 44 * l->sf);
-	int want_bw = (int)fmax(120, 180 * l->sf);
+	int gap = (int)xmax(24, 44 * l->sf);
+	int want_bw = (int)xmax(120, 180 * l->sf);
 	for (int i = 0; i < nb; i++) {
 		int lbl_w = ft_width(b[i], -1, FT_BOLD, l->font) + l->font * 2;
 		if (lbl_w > want_bw)
@@ -2900,7 +2904,7 @@ static void draw_dialog(App *a, const Lay *l)
 		int tx = br.x + (br.w - lw) / 2;
 		int ty = br.y + (br.h - ft_line(face, l->font)) / 2;
 		if (on || hov)
-			rrect(c, br, (int)fmax(4, 8 * l->sf), 0xffffff, al * (on ? 24 : 12) / 255);
+			rrect(c, br, (int)xmax(4, 8 * l->sf), 0xffffff, al * (on ? 24 : 12) / 255);
 		text(a, l, tx, ty, br.w - 8, b[i], face, l->font, on ? al : hov ? al * 230 / 255 : al * 175 / 255);
 		hot(a, HID(H_DBTN, i), br);
 	}
@@ -2912,14 +2916,14 @@ static void draw_chrome(App *a, const Lay *l)
 {
 	Canvas *c = a->cv;
 	Fe *f = &a->f;
-	int px = (int)fmax(16, 28 * l->sf);
+	int px = (int)xmax(16, 28 * l->sf);
 	int top_y = l->safe.y;
 	int hy = top_y + (l->hdr_h - ft_line(FT_REG, l->font)) / 2;
 	int x = l->safe.x + px;
 
 	/* on portrait, a clean borderless '<' chevron floats directly left of the breadcrumb */
 	if (a->panel && a->narrow) {
-		int bs = (int)fmax(20, ft_line(FT_REG, l->font));
+		int bs = (int)xmax(20, ft_line(FT_REG, l->font));
 		int hov = a->hover_id == HID(H_BACK, 0);
 		glyph(a, G_BACK, x + bs * 0.35, hy + bs / 2.0, bs * 0.62, 0xffffff, hov ? 255 : 210);
 		hot(a, HID(H_BACK, 0), (Rect){x - 8, top_y, bs + 24, l->hdr_h});
@@ -2945,8 +2949,8 @@ static void draw_chrome(App *a, const Lay *l)
 		text_col(a, l, rx - cw, cy, cw + 4, "Clear", hov ? FT_BOLD : FT_REG, l->font2,
 			 hov ? 0xffffff : X_ICE, hov ? 255 : 215);
 		hot(a, HID(H_LOG_CLEAR, 0), (Rect){rx - cw - 12, top_y, cw + 24, l->hdr_h});
-		rx -= cw + (int)fmax(16, 22 * l->sf);
-		sw += cw + (int)fmax(16, 22 * l->sf);
+		rx -= cw + (int)xmax(16, 22 * l->sf);
+		sw += cw + (int)xmax(16, 22 * l->sf);
 	}
 
 	char status[300], buf[96];
@@ -2972,7 +2976,7 @@ static void draw_chrome(App *a, const Lay *l)
 	}
 	int live_status = f->b.pid || f->s.pid || f->r.pid;
 	if (status[0] && (!a->narrow || live_status)) {
-		int tw = (int)fmin(ft_width(status, -1, FT_REG, l->font2), l->safe.w * (a->narrow ? 0.55 : 0.4));
+		int tw = (int)xmin(ft_width(status, -1, FT_REG, l->font2), l->safe.w * (a->narrow ? 0.55 : 0.4));
 		text_col(a, l, rx - tw, top_y + (l->hdr_h - ft_line(FT_REG, l->font2)) / 2, tw + 2, status, FT_REG,
 			 l->font2, scol, 225);
 		sw += tw + px;
@@ -2987,10 +2991,10 @@ static void draw_chrome(App *a, const Lay *l)
 			a->toast[0] = 0;
 			return;
 		}
-		int ta = FLAT ? 255 : (int)(255 * fmin(1, fmin(k / XMB_DELAY, (4 - k) * 2)));
-		int tw = (int)fmin(ft_width(a->toast, -1, FT_REG, l->font2) + l->font2 * 2, l->safe.w - 2 * px);
-		int th = ft_line(FT_REG, l->font2) + (int)fmax(12, 16 * l->sf);
-		Rect r = {l->safe.x + (l->safe.w - tw) / 2, fy - th - (int)fmax(8, 12 * l->sf), tw, th};
+		int ta = FLAT ? 255 : (int)(255 * xmin(1, xmin(k / XMB_DELAY, (4 - k) * 2)));
+		int tw = (int)xmin(ft_width(a->toast, -1, FT_REG, l->font2) + l->font2 * 2, l->safe.w - 2 * px);
+		int th = ft_line(FT_REG, l->font2) + (int)xmax(12, 16 * l->sf);
+		Rect r = {l->safe.x + (l->safe.w - tw) / 2, fy - th - (int)xmax(8, 12 * l->sf), tw, th};
 		rrect(c, r, th / 2, 0x000000, ta * 135 / 255);
 		ft_draw_fit(c, r.x + l->font2, r.y + (r.h - ft_line(FT_REG, l->font2)) / 2, tw - l->font2 * 2, a->toast,
 			    FT_REG, l->font2, 0xffffff, ta);
@@ -3013,7 +3017,7 @@ static void draw_hints(App *a, const Lay *l)
 		hints = "Enter: Change";
 	if (!hints)
 		return;
-	int px = (int)fmax(16, 28 * l->sf);
+	int px = (int)xmax(16, 28 * l->sf);
 	int fy = l->safe.y + l->safe.h - l->ftr_h;
 	int fty = fy + (l->ftr_h - ft_line(FT_REG, l->font3)) / 2;
 	text_col(a, l, l->safe.x + px, fty, l->safe.w - 2 * px, hints, FT_REG, l->font3, X_ICE, 195);
@@ -3232,7 +3236,7 @@ static void drag_end(App *a)
 {
 	Lay l = layout(a);
 	if (a->panel == PN_LOG) {
-		int lh = ft_line(FT_MONO, (int)fmax(11, S(a, a->narrow ? 11 : 13)));
+		int lh = ft_line(FT_MONO, (int)xmax(11, S(a, a->narrow ? 11 : 13)));
 		a->logback += (int)(a->dragy / (lh ? lh : 1));
 	} else if (a->panel) {
 		int n = (int)floor(-a->dragy / l.sv + 0.5);
@@ -3410,7 +3414,7 @@ static int run(App *a, const char *shot, int wait_ms)
 			on_event(a, &e);
 		fe_read_children(&a->f);
 		take_ask(a);
-		double n = xp_now(), dt = shot ? 1 / 60.0 : fmin(0.1, n - a->last);
+		double n = xp_now(), dt = shot ? 1 / 60.0 : xmin(0.1, n - a->last);
 		a->last = n;
 		a->t += dt;
 		int moving = step(a);
