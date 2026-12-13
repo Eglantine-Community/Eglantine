@@ -97,6 +97,9 @@ int xp_poll(XpView *v, XpEv *e);
 int xp_wait(XpView *v, XpEv *e, int ms);
 /* wait MS milliseconds */
 void xp_delay(int ms);
+/* the colours that xmb draws with most (N of COL), which a screen of few colours (dosfe.c) keeps exact; the
+   others are near. Called once, after xp_open */
+void xp_colours(XpView *v, const uint32_t *col, int n);
 /* a press of the main button at (X, Y), as --click makes it: the events come from xp_poll */
 void xp_click(XpView *v, int x, int y);
 /* a file dialog for a file or a FOLDER: its answer comes later as XE_PICKED, then xp_pick_take gives it to

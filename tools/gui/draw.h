@@ -50,6 +50,8 @@ int draw_sb(void);
 
 /* the 256 colours of a VGA picture: the GUI's own colours exactly, a 6x6x6 cube and a grey ramp */
 const uint32_t *pal_vga(void);
+/* the colours that pal_vga keeps exact, at most 32, in place of the GUI's own: before the first pal_vga */
+void pal_exact(const uint32_t *col, int n);
 unsigned char pal_index(uint32_t rgb);
 /* a colour's cell, 5 bits a channel, in pal_lut(): the table of the palette's index for each */
 #define PAL_CELL(v) (((v) >> 9 & 0x7c00) | ((v) >> 6 & 0x3e0) | ((v) >> 3 & 31))

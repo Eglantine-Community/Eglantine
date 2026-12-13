@@ -33,6 +33,7 @@ const char xp_name[] = "SDL 3";
 double xp_now(void) { return (double)SDL_GetTicks() / 1000.0; }
 void xp_delay(int ms) { SDL_Delay((Uint32)ms); }
 Canvas *xp_canvas(XpView *v) { return &v->cv; }
+void xp_colours(XpView *v, const uint32_t *col, int n) { (void)v, (void)col, (void)n; } /* true colour */
 
 double xp_scale(XpView *v, double override_scale)
 {

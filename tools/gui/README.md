@@ -373,56 +373,72 @@ sources and the ctil command. You can compare that output with a real
 
 ## On MS-DOS
 
-The window has one back end behind `plat.h`: it only shows the picture
-that `draw.c` draws and reads the input.
+`xmb` runs on MS-DOS with its own back end, `dosfe.c` (`xplat.h`), for a
+DJGPP program under a DPMI host (CWSDPMI or HDPMI32). The maintainer chose
+this on 2026-12-13, in place of the old MS-DOS GUI. The logic is the same
+as on the other systems: `xmb.c` and the Lisp of `ui/`, lowered by ctil.
+The back end uses these:
 
-- `vga.c` is MS-DOS's, for a DJGPP program under a DPMI host (CWSDPMI or
-  HDPMI32). It uses these:
-  - The screen: VGA mode 13h, 320x200 in 256 colours.
-  - The letters: the font the VGA BIOS already has, found with int 10h
-    AX=1130h. BH=03h gives the 8x8 one; 8x16 (BH=06h) would leave only
-    12 rows on a 200-line screen.
-  - The input: the mouse through the int 33h driver, the keys through
-    int 16h.
+- The screen: VGA mode 13h, 320x200 in 256 colours.
+- The letters: the 8x8 font that the VGA BIOS already has, found with
+  int 10h AX=1130h BH=03h, drawn by `bfont.c` in place of FreeType. The
+  bold face has each dot also one to the right. The words outside ASCII
+  that xmb has (the middle dot, the em dash, the angle of a path) become
+  `-`, `-` and `>`.
+- The input: the keys through int 16h (the arrows, Page Up and Page Down,
+  Home, End, Enter and Space for OK, Esc and Backspace for Back, Tab and
+  Shift+Tab), and the mouse through the int 33h driver (the left button
+  presses, the right button is Back).
+- The time: `uclock()`.
 
-  The facts are in [DOSVGA] and are not checked yet.
+The facts are in [DOSVGA] and are not checked yet.
 
-A screen smaller than 760x520 gets the small UI. That is DOS's 320x200:
-the choice follows the size. The small UI has the same tabs and the same layout as the large
-one, with smaller metrics:
+The palette holds xmb's own colours exactly (white, black, the accents
+and the one colour of each theme), then a 6x6x6 cube and greys. Each
+other colour goes to the nearest entry, through `draw.c`'s table of 32768
+cells, 5 bits a channel.
 
-- There is one font, 8x8, with no bold: the BIOS font as it is.
-- Shadows are 1 dot wide and scroll bars 9 dots; margins are a few dots.
-- The words beside the mode and Vulkan radio buttons are left to their
-  tooltips.
-- The Compiler Explorer's kit is an option menu, as the console is. The
-  guest's assembly and the host's run the page's full width, one above
-  the other.
-- The Welcome tab puts the spacecraft beside the words, and the two
-  folders under them.
+The MS-DOS build has the flat look (`XMB_FLAT`, a constant of the build).
+These effects are removed, because a VGA in 256 colours or a slow CPU
+cannot show them well:
 
-The look is still Motif's. The palette holds these colours:
+- The background's gradient and its wave: the background is the theme's
+  one colour. Look has no Background row.
+- The motions: the bar, the column, the lists, the dialogs and the start
+  come at once, with no glide.
+- The fades: a description shows at once after its wait, and a short
+  message shows at full strength for its 4 seconds.
+- The shadow under the words, and under the lines of Messages.
+- The halo around the chosen option's check.
+- The grey dots at the edges of the letters (FreeType's anti-aliasing):
+  the 8x8 letters have none.
 
-- The GUI's own colours, exactly.
-- A 6x6x6 cube.
-- Greys.
+The layout on 320x200 is the PSP's, at the scale where a line of words is
+8 dots, with the items above the bar just under the title. A console's
+badge that is too narrow for its name shows fewer letters.
 
-Any other colour (the spacecraft's shading) goes to the nearest entry,
-through a table of 32768 cells, 5 bits a channel.
+What MS-DOS does not have in xmb:
+
+- No file dialog. A row that wants a file or a folder says that the window
+  to choose one did not open. Give the games with `--games FOLDER`.
+- No mouse wheel and no gamepad.
+- DOS has no `fork()`, so each command runs to its end with
+  `spawnvp(P_WAIT)` (`spawn.c`). Its output goes to a file, and the log
+  reads it when the command ends. A build runs one job at a time. Stop
+  has nothing to stop, because xmb waits while a command runs.
 
 ```sh
-make dos        # gui.exe, with i586-pc-msdosdjgpp-gcc (`make dos DJGPP=...` for another)
+make dos        # xmb.exe, with i586-pc-msdosdjgpp-gcc (`make dos DJGPP=...` for another)
+make xmbflat    # xmb on SDL 3 with the flat look and the 8x8 letters, to see that look without DOS
+./xmbflat --size 320x200
 ```
 
-`make dos` builds `gui.exe`, but it is not tested:
-
-- There is no DJGPP compiler on the machine this was written on.
-  `vga.c` was only checked for syntax, against stand-in headers.
-- DOS has no `fork()`, so on DOS each command runs to its end with
-  `spawnvp(P_WAIT)` (`spawn.c`). Its output goes to a file, and the log
-  reads it when the command ends. A build runs one job at a time.
-  Translate runs the same way. Stop has nothing to stop, because the
-  window waits while a command runs.
+`make dos` builds `xmb.exe`, but it is not tested. There is no DJGPP
+compiler on the machine this was written on: `dosfe.c` and the other
+sources of `xmb.exe` were only checked for syntax with the system's cc,
+against stand-in headers. `make xmbflat` draws the same flat look with
+SDL. Its letters are `font.h`'s 5x8 font, the stand-in of the BIOS
+font, in cells of 8x8.
 
 ## On Windows
 
@@ -482,7 +498,8 @@ Most of its logic is the shell in `front.c` (the consoles, the
 kits, the games, the configuration, the build, a game, the options child,
 a file that a mode needs). The screen, the events, the time and the file
 dialogs are a back end's (`xplat.h`), one in each build, chosen when it is
-built: `sdlfe.c` (SDL 3) or `nofe.c` (no screen). The command line and
+built: `sdlfe.c` (SDL 3), `dosfe.c` (MS-DOS, see [On MS-DOS](#on-ms-dos))
+or `nofe.c` (no screen). The command line and
 `--shot`'s presses are in `xargs.c`. The drawing and the input are in
 `xmb.c`, and a part of its logic is in Lisp (see
 [The Lisp UI](#the-lisp-ui)). Its choices go in `xmb.cfg`.
@@ -826,13 +843,14 @@ libraries, and custom commands and targets.
 | `sync.c`, `sync.h` | Source-tree auto-clone into `src/` and fast-forward pull of `origin/main` via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
 | `xplat.h` | What xmb needs of a system: the screen, the events, the time and the file dialogs. One back end is in each build |
 | `sdlfe.c` | xmb's back end on SDL 3: the window and its canvas, the keys, the mouse, the gamepads and the file dialogs |
+| `dosfe.c` | xmb's back end on MS-DOS: DJGPP, DPMI, VGA mode 13h, the BIOS's 8x8 font, int 33h, int 16h |
 | `nofe.c` | xmb's back end with no screen, for `make xmbtools`: the tools of the command line only |
 | `xargs.c` | What xmb's back ends share: the command line, the picture of `--shot`, the places that a press hits |
 | `mopts.c`, `mopts.h` | A console's own options, read from its `define-machine-options` with the build's switches (`--machine-options MACHINE FEATURES` prints them) |
 | `xmb.c` | The cross-bar GUI: its bar, column and panels, its pictures and background, its input |
 | `metro.c`, `metro.h` | xmb's flat drawing with alpha, and its palette |
 | `ftext.c`, `ftext.h` | xmb's letters: the system's FreeType, and the system's fonts through fontconfig or a list of paths |
-| `bfont.c` | xmb's letters from an 8x8 bitmap font, with no FreeType (`xmbtools`) |
+| `bfont.c` | xmb's letters from an 8x8 bitmap font, with no FreeType: the BIOS's on MS-DOS, `font.h`'s stand-in in `xmbtools` and `xmbflat` |
 | `ftlay.c` | The lines of xmb's text for each source of letters: UTF-8, the widths, a line cut with "...", the wraps |
 | `icons.c`, `icons.h` | A game's icon from its kind (front.c has the kind of each file name extension), drawn with rectangles and letters |
 | `plat.h` | What a back end gives the window: the screen, the events, the time |
@@ -854,4 +872,4 @@ libraries, and custom commands and targets.
 | `build.c`, `build.h` | The configure, the build graph and its jobs |
 | `modules/` | The CMake modules the build includes (`CheckCCompilerFlag`, `CheckIncludeFile`), written for the reader |
 | `fontgen.c` | Makes `font.h` from the misc-fixed PCF files |
-| `Makefile` | POSIX make: `xmb`, `xmbtools`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |
+| `Makefile` | POSIX make: `xmb`, `xmbtools`, `xmbflat`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |

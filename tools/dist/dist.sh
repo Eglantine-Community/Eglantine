@@ -558,7 +558,7 @@ windows)
 dos)
 	echo "dist.sh: tools/gui: make dos"
 	make -C "$gui" DJGPP="$cc" dos
-	cp "$gui/gui.exe" "$stage/XSPE.EXE"
+	cp "$gui/xmb.exe" "$stage/XSPE.EXE"
 	echo "dist.sh: tools/dosload: XSPE.COM"
 	"$dosload_cc" --target=i386-unknown-none-elf -c "$tree/tools/dosload/dosload.S" -o "$work/dosload.o"
 	"$dosload_lld" -m elf_i386 -T "$tree/tools/dosload/dosload.ld" "$work/dosload.o" -o "$stage/XSPE.COM"

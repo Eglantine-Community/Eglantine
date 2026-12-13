@@ -224,6 +224,15 @@ void cv_arrow(Canvas *c, Rect r, int dir, int pressed)
 
 static uint32_t pal[256];
 static int nexact;
+static uint32_t user[32];
+static int nuser = -1;
+
+void pal_exact(const uint32_t *col, int n)
+{
+	nuser = n < 0 ? 0 : n > 32 ? 32 : n;
+	for (int i = 0; i < nuser; i++)
+		user[i] = col[i] & 0xffffff;
+}
 
 /* 0 to NEXACT-1: the colours the GUI draws with, exactly (draw.h's, the tabs', the editor's, the sky's,
    asmhl.c's); then greys up to 31; 32 to 247 a 6x6x6 cube; 248 to 255 more greys */
@@ -235,9 +244,9 @@ const uint32_t *pal_vga(void)
 					 C_SELECT, C_SELTEXT, C_CMD,   C_STATUS, C_ERROR,  C_WARN,   C_RADIO,
 					 0xb4b4b4, 0x303030,  0xe6e6e6, 0x05070e, 0x5a7a5a, 0x8a1a1a, 0x6a6a6a,
 					 0x10307a, 0x1a6a6a,  0x6a2a8a, 0xa05000, 0x2a7a2a, 0x8a8a8a};
-	nexact = (int)(sizeof exact / sizeof *exact);
+	nexact = nuser >= 0 ? nuser : (int)(sizeof exact / sizeof *exact);
 	for (int i = 0; i < nexact; i++)
-		pal[i] = exact[i];
+		pal[i] = nuser >= 0 ? user[i] : exact[i];
 	for (int r = 0; r < 6; r++)
 		for (int g = 0; g < 6; g++)
 			for (int b = 0; b < 6; b++)

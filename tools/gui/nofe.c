@@ -35,6 +35,7 @@ Rect xp_safe_area(XpView *v) { return (Rect){0, 0, v->cv.w, v->cv.h}; }
 double xp_scale(XpView *v, double override_scale) { return (void)v, override_scale > 0 ? override_scale : 1; }
 int xp_poll(XpView *v, XpEv *e) { return (void)v, (void)e, 0; }
 int xp_wait(XpView *v, XpEv *e, int ms) { return (void)v, (void)e, (void)ms, 0; }
+void xp_colours(XpView *v, const uint32_t *col, int n) { (void)v, (void)col, (void)n; }
 void xp_click(XpView *v, int x, int y) { (void)v, (void)x, (void)y; }
 void xp_pick(Fe *f, XpView *v, int folder) { (void)f, (void)v, (void)folder; }
 int xp_pick_take(Fe *f) { return (void)f, FE_PICK_NONE; }

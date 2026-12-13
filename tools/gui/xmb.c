@@ -37,6 +37,16 @@
 #include <string.h>
 
 
+/* the flat look (README.md, "On MS-DOS"), for a screen of 256 colours and a slow CPU: 1 in the MS-DOS build
+   (-DXMB_FLAT=1) and in make xmbflat. It is a constant of the build, so the other builds pay nothing. It removes
+   the effects that a VGA cannot show well: the gradients and the wave of the background, the motions (the bar,
+   the column, the lists, the dialogs and the start come at once), the fades of the descriptions and of the short
+   messages, the shadow under the words and the halo of a chosen option. */
+#ifndef XMB_FLAT
+#define XMB_FLAT 0
+#endif
+enum { FLAT = XMB_FLAT };
+
 /* ---- the state ---- */
 
 /* the kinds of category on the bar: the games, a group of machines (cmake/kinds.cmake), the build, the log and the
@@ -308,6 +318,16 @@ static const Theme themes[] = {
 };
 enum { NTHEME = sizeof themes / sizeof themes[0] };
 
+/* theme T's one colour: the mean of its corners */
+static uint32_t theme_flat(int t)
+{
+	const int(*q)[3] = themes[t].corner;
+	uint32_t m = 0;
+	for (int ch = 0; ch < 3; ch++)
+		m |= (uint32_t)((q[0][ch] + q[1][ch] + q[2][ch] + q[3][ch]) / 4) << (16 - 8 * ch);
+	return m;
+}
+
 /* the background: the gradient with the ribbon over it, the gradient alone, or one colour (the corners' mean) */
 enum { BG_WAVE, BG_GRADIENT, BG_FLAT, NBG };
 static const char *const bg_name[NBG] = {"Gradient and wave", "Gradient", "One colour"};
@@ -406,11 +426,9 @@ static void background(App *a)
 	}
 	short *diff = a->rb_diff, *acc = a->rb_acc;
 	const int(*q)[3] = themes[look_theme(a)].corner;
-	int bg = look_bg(a), ymin = h, ymax = -1;
+	int bg = FLAT ? BG_FLAT : look_bg(a), ymin = h, ymax = -1;
 	if (bg == BG_FLAT) {
-		uint32_t m = 0;
-		for (int ch = 0; ch < 3; ch++)
-			m |= (uint32_t)((q[0][ch] + q[1][ch] + q[2][ch] + q[3][ch]) / 4) << (16 - 8 * ch);
+		uint32_t m = theme_flat(look_theme(a));
 		for (size_t i = 0; i < (size_t)w * (size_t)h; i++)
 			c->px[i] = m;
 		return;
@@ -774,6 +792,11 @@ static void console_icon(App *a, const char *name, int badge, double cx, double 
 	int maxw = b.w - (int)fmax(6, sz * 0.14);
 	while (px > 7 && tw > maxw) {
 		px--;
+		tw = ft_width(up, -1, FT_BOLD, px);
+	}
+	/* letters of one size (bfont.c) that still do not fit: fewer letters */
+	while (tw > maxw && n > 1) {
+		up[--n] = 0;
 		tw = ft_width(up, -1, FT_BOLD, px);
 	}
 	ft_draw(c, (int)(cx - tw / 2.0), (int)(cy - ft_line(FT_BOLD, px) / 2.0), up, -1, FT_BOLD, px, X_INK, eff);
@@ -1424,8 +1447,9 @@ static void make_rows(App *a)
 		add_row(a, R_ITEM, P_THEME, 0, G_LIMITS, "Colours", v, "The colours of the background.");
 		e = editing(a, ED_ROW, P_BG, 0);
 		snprintf(v, sizeof v, e ? "< %s >" : "%s", bg_name[look_bg(a)]);
-		add_row(a, R_ITEM, P_BG, 0, G_PAGE, "Background", v,
-			"The wave is drawn each picture: One colour costs the least on a slow computer.");
+		if (!FLAT) /* the flat look has one colour only */
+			add_row(a, R_ITEM, P_BG, 0, G_PAGE, "Background", v,
+				"The wave is drawn each picture: One colour costs the least on a slow computer.");
 		add_row(a, R_INFO, 0, 0, G_INFO, "Categories of the bar", "",
 			"Enter, then Up and Down move one, Left and Right show or hide it.");
 		for (int i = 0; i < a->nall; i++) {
@@ -2169,10 +2193,29 @@ static Lay layout(const App *a)
 	if (l.sv < l.font * 1.9)
 		l.sv = l.font * 1.9;
 	l.shadow = clampd(3 * l.sf, 1, 2);
+	if (FLAT) {
+		/* the flat look's small screen (MS-DOS's 320x200) with 8x8 letters (bfont.c): the PSP's layout, at the
+		   scale where a line of words is 8 dots, and the items above the bar just under the title */
+		l.sf = fmin(l.safe.w / 1280.0, l.safe.h / 800.0);
+		l.font = l.font2 = l.font3 = 8;
+		l.icon = 112 * l.sf;
+		l.sh = 185 * l.sf;
+		l.left = l.safe.x + 56 * l.sf;
+		l.label_left = 76 * l.sf;
+		l.setting_left = 540 * l.sf;
+		l.sv = fmax(82 * l.sf, ft_line(FT_REG, l.font) * 1.9);
+		l.above = -1, l.active = 2, l.under = 3;
+		l.shadow = 0;
+	}
 	l.cx = l.left + l.sh;
 	l.cy = l.top;
 	l.hdr_h = ft_line(FT_REG, l.font) + (int)fmax(18, 26 * l.sf);
 	l.ftr_h = ft_line(FT_REG, l.font3) + (int)fmax(14, 18 * l.sf);
+	if (FLAT) {
+		l.hdr_h = ft_line(FT_REG, l.font) + 8;
+		l.ftr_h = ft_line(FT_REG, l.font3) + 6;
+		l.top = l.cy = l.safe.y + l.hdr_h + l.sv * 2;
+	}
 	return l;
 }
 
@@ -2224,11 +2267,15 @@ static double desc_fade(double hold)
 {
 	if (hold <= XMB_DESC_DELAY)
 		return 0;
+	if (FLAT)
+		return 1;
 	return out_circ((hold - XMB_DESC_DELAY) / XMB_DESC_FADE);
 }
 
 static double follow(Tw *w, double cur, double target, double t, double dur, int quad, int *moving)
 {
+	if (FLAT)
+		return (void)w, (void)cur, (void)t, (void)dur, (void)quad, (void)moving, target;
 	if (!w->on || target != w->to || cur != w->last)
 		w->from = cur, w->to = target, w->t0 = t, w->on = 1;
 	double k = (t - w->t0) / dur;
@@ -2249,7 +2296,8 @@ static int text_col(App *a, const Lay *l, int x, int y, int w, const char *s, in
 	if (al <= 0 || w <= 0 || !s || !s[0])
 		return 0;
 	int o = (int)(l->shadow + 0.5);
-	ft_draw_fit(c, x + o, y + o, w, s, face, px, 0x000000, al * 125 / 255);
+	if (!FLAT)
+		ft_draw_fit(c, x + o, y + o, w, s, face, px, 0x000000, al * 125 / 255);
 	return ft_draw_fit(c, x, y, w, s, face, px, col, al);
 }
 
@@ -2265,7 +2313,8 @@ static int wrap_col(App *a, const Lay *l, int x, int y, int w, const char *s, in
 	if (al <= 0 || w <= 0 || !s || !s[0])
 		return 0;
 	int o = (int)(l->shadow + 0.5);
-	ft_draw_wrap(c, x + o, y + o, w, s, face, px, 0x000000, al * 125 / 255, maxlines);
+	if (!FLAT)
+		ft_draw_wrap(c, x + o, y + o, w, s, face, px, 0x000000, al * 125 / 255, maxlines);
 	return ft_draw_wrap(c, x, y, w, s, face, px, col, al, maxlines);
 }
 
@@ -2436,7 +2485,8 @@ static void draw_log_view(App *a, const Lay *l, Rect body, int al)
 			const LogLine *ln = &a->f.log[first + i];
 			uint32_t col = ln->kind < 6 ? kcol[ln->kind] : 0xf4f8ff;
 			int ly = inner.y + i * lh;
-			ft_draw(c, inner.x + o, ly + o, ln->s, -1, FT_MONO, px, 0x000000, al * 135 / 255);
+			if (!FLAT)
+				ft_draw(c, inner.x + o, ly + o, ln->s, -1, FT_MONO, px, 0x000000, al * 135 / 255);
 			ft_draw(c, inner.x, ly, ln->s, -1, FT_MONO, px, col, al * 245 / 255);
 		}
 	}
@@ -2723,7 +2773,8 @@ static void draw_panel(App *a, const Lay *l)
 			double by = ty + lh * 0.52;
 			int ba = r->en ? al : al * 120 / 255;
 			/* soft luminous halo + crisp mint check-disc so the active choice reads at a glance */
-			disc(c, bx, by, cr * 1.35, X_MINT, ba * 55 / 255);
+			if (!FLAT)
+				disc(c, bx, by, cr * 1.35, X_MINT, ba * 55 / 255);
 			disc(c, bx, by, cr, X_MINT, ba);
 			int ct = (int)fmax(2, cr * 0.28);
 			mt_line(c, (int)(bx - cr * 0.42), (int)(by + cr * 0.04), (int)(bx - cr * 0.1), (int)(by + cr * 0.38),
@@ -2936,7 +2987,7 @@ static void draw_chrome(App *a, const Lay *l)
 			a->toast[0] = 0;
 			return;
 		}
-		int ta = (int)(255 * fmin(1, fmin(k / XMB_DELAY, (4 - k) * 2)));
+		int ta = FLAT ? 255 : (int)(255 * fmin(1, fmin(k / XMB_DELAY, (4 - k) * 2)));
 		int tw = (int)fmin(ft_width(a->toast, -1, FT_REG, l->font2) + l->font2 * 2, l->safe.w - 2 * px);
 		int th = ft_line(FT_REG, l->font2) + (int)fmax(12, 16 * l->sf);
 		Rect r = {l->safe.x + (l->safe.w - tw) / 2, fy - th - (int)fmax(8, 12 * l->sf), tw, th};
@@ -3441,6 +3492,15 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	a->cv = xp_canvas(a->v);
+	/* the colours that a screen of few colours keeps exact: the words', the accents', the themes' */
+	uint32_t cols[32];
+	int ncol = 0;
+	static const uint32_t own[] = {0xffffff, 0x000000, X_GLASS, X_INK, X_ICE, X_MINT, X_AMBER, X_CORAL, X_SKY};
+	for (int i = 0; i < (int)(sizeof own / sizeof own[0]); i++)
+		cols[ncol++] = own[i];
+	for (int i = 0; i < NTHEME; i++)
+		cols[ncol++] = theme_flat(i);
+	xp_colours(a->v, cols, ncol);
 	a->shot = o.shot != NULL;
 	a->f.say = say, a->f.ui = a;
 	fe_init(&a->f, "xmb", o.self, o.srcbuf, o.conf, !o.shot || o.conf, !o.shot, o.games);

@@ -5,7 +5,8 @@
 #   make check      the tests through xmbtools (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
 #                   a machine's options read from its description)
 #   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
-#   make dos        gui.exe, the GUI of MS-DOS under a DPMI host, with DJGPP's cross compiler (gui.c, vga.c)
+#   make dos        xmb.exe, xmb on MS-DOS under a DPMI host (dosfe.c, the flat look), with DJGPP's cross compiler
+#   make xmbflat    xmb on SDL 3 with the flat look of MS-DOS and its 8x8 letters, to see that look without DOS
 #   make check-xmb  the cross-bar GUI's tests (tests/xmb.sh), with SDL's offscreen driver
 #   make check-ui   xmb's Lisp logic (ui/*.lisp, lowered by ctil) against tests/ui.txt
 #   make xmb        the cross-bar GUI, ./xmb: SDL 3 and FreeType through pkg-config, fontconfig when it is there
@@ -19,6 +20,10 @@ CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o sync.o
 CLIOBJS = cli.o isa.o
 SRCS = gui.c front.c build.c cmk.c proc.c sync.c draw.c mach.c rx.c voyager.c asmhl.c board.c sexp.c mopts.c lgraph.c isa.c cli.c
 DOSSRCS = $(SRCS) vga.c spawn.c
+# xmb on MS-DOS: the back end dosfe.c, the 8x8 letters of bfont.c, the flat look (XMB_FLAT); ui.c (ctil0 on this
+# machine) is compiled on its own, as ui.o is
+XMBDOSSRCS = xmb.c uihost.c xargs.c dosfe.c bfont.c ftlay.c draw.c metro.c icons.c front.c build.c cmk.c mach.c \
+	rx.c sexp.c mopts.c proc.c sync.c cli.c isa.c spawn.c
 DJGPP = i586-pc-msdosdjgpp-gcc
 FONTDIR = /usr/local/share/fonts/misc
 PKG_CONFIG = pkg-config
@@ -29,6 +34,8 @@ XMBCORE = xmb.o ui.o uihost.o xargs.o $(CORE) $(CLIOBJS) draw.o metro.o ftlay.o 
 XMBOBJS = $(XMBCORE) sdlfe.o ftext.o
 # the same xmb with no screen (nofe.c) and the 8x8 letters (bfont.c): only the tools, for make check
 XMBTOBJS = $(XMBCORE) nofe.o bfont.o
+# xmb on SDL 3 with the look of MS-DOS (XMB_FLAT, bfont.c), to see that look without DOS
+XMBFOBJS = xmbflat.o ui.o uihost.o xargs.o $(CORE) $(CLIOBJS) draw.o metro.o ftlay.o icons.o sdlfe.o bfont.o
 # xmb's logic in Lisp (ui/, the static subset, README.md "The Lisp UI"): ctil0, the C99 ctil of tools/btil built
 # with this cc, lowers it to ui.c with the prefix gui; its host calls are in ui/xmbhost.h, its trap in uihost.c
 BTIL = ../btil/src
@@ -72,6 +79,12 @@ xmb: $(XMBOBJS)
 xmbtools: $(XMBTOBJS)
 	$(CC) $(CFLAGS) -o xmbtools $(XMBTOBJS) \
 		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
+
+xmbflat: $(XMBFOBJS)
+	$(CC) $(CFLAGS) -o xmbflat $(XMBFOBJS) `$(PKG_CONFIG) --libs sdl3` \
+		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
+xmbflat.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h xplat.h ui/xmbhost.h
+	$(CC) $(CFLAGS) -DXMB_FLAT=1 -o xmbflat.o -c xmb.c
 
 xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h xplat.h ui/xmbhost.h
 	$(CC) $(CFLAGS) -c xmb.c
@@ -117,7 +130,11 @@ ftext.o: ftext.c port.h ftext.h metro.h draw.h
 icons.o: icons.c port.h icons.h front.h ftext.h metro.h draw.h
 	$(CC) $(CFLAGS) -c icons.c
 
-dos: gui.exe
+dos: xmb.exe
+
+xmb.exe: $(XMBDOSSRCS) ui.c *.h ui/xmbhost.h
+	$(DJGPP) -std=c99 -O2 -w -march=i486 -I$(CTILRT) -o uidos.o -c ui.c
+	$(DJGPP) $(CFLAGS) -U__STRICT_ANSI__ -march=i486 -DXMB_FLAT=1 -o xmb.exe $(XMBDOSSRCS) uidos.o -lm
 
 # Windows: one code path for each system, chosen when it is compiled (proc.c, wwin.c, win/winport.c); win/ holds
 # the POSIX headers that Windows' C library has not
@@ -170,5 +187,5 @@ check-ui: uitest
 	./uitest | diff -u tests/ui.txt - && echo 'ui: each entry gives what tests/ui.txt says'
 
 clean:
-	rm -f gui.exe xmb xmbtools fontgen xspe_icon.h *.o ui.c ctil0 uitest
+	rm -f gui.exe xmb.exe xmb xmbtools xmbflat fontgen xspe_icon.h *.o ui.c ctil0 uitest
 	rm -rf w64
