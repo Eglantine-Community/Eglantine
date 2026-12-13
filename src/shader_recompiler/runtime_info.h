@@ -150,6 +150,11 @@ struct RuntimeInfo {
     u32 mesh_task_offsets_binding{~0U};
     u32 mesh_task_args_binding{~0U};
     u32 mesh_task_payload_stride{}; ///< payload buffer words per task workgroup
+    /// The pipeline this mesh stage is compiled into also has a task stage. Only then may the mesh
+    /// program declare a TaskPayloadWorkgroupEXT variable: SPIR-V requires a matching one in the
+    /// task stage (VUID-RuntimeSpirv-MeshEXT-10883), and a mesh-only pipeline declaring one is
+    /// invalid, which Intel's driver does not tolerate.
+    bool mesh_has_task{};
 };
 
 } // namespace Shader

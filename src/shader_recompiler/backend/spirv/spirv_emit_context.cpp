@@ -2811,8 +2811,15 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     mesh_threads = program.workgroup_size[0];
     // The task's output region, which its mesh workgroups read as their input region. In the
     // emulation it is plain workgroup memory, copied through the task payload buffer.
-    const spv::StorageClass payload_class{as_compute ? spv::StorageClass::Workgroup
-                                                     : spv::StorageClass::TaskPayloadWorkgroupEXT};
+    // A mesh program that no task program feeds must not declare a task payload at all: SPIR-V
+    // requires a matching TaskPayloadWorkgroupEXT variable in the task stage, so declaring one in a
+    // mesh-only pipeline is invalid (VUID-RuntimeSpirv-MeshEXT-10883). Workgroup memory is the
+    // correct class there, and the emitter only reads the payload the guest actually writes.
+    const bool uses_task_payload{!as_compute &&
+                                 (stage == Stage::Task || runtime_info.mesh_has_task)};
+    const spv::StorageClass payload_class{uses_task_payload
+                                              ? spv::StorageClass::TaskPayloadWorkgroupEXT
+                                              : spv::StorageClass::Workgroup};
     const Id payload_type{TypeArray(U32[1], Const((std::max)(mesh_info.payload_words, 1U)))};
     mesh_payload = DefineVariable(*this, payload_type, std::nullopt, payload_class);
     Name(mesh_payload, "task_payload");
