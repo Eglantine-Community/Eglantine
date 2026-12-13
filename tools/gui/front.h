@@ -187,7 +187,7 @@ typedef struct Fe {
 	/* a game waits for a file that its kit's mode needs (FE_ASK_NEED) */
 	MOpt need;
 	int need_game, need_go;
-	char need_kit[PATH_MAX], need_cons[128], need_key[256];
+	char need_kit[PATH_MAX], need_cons[128], need_key[256], need_mach[64], need_mode[16];
 
 	/* source tree synchronisation child (--sync ensure|update) */
 	Child s;
@@ -203,6 +203,10 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 	     int saveconf, const char *games);
 /* the console of that name, in MODE when it has it (NULL: its default) -> 1, or 0 when there is none */
 int fe_choose_name(Fe *a, const char *machine, const char *mode);
+/* whether A->need expects a directory rather than a single file */
+int fe_need_is_dir(const Fe *a);
+/* select the console and mode that A->need belongs to (so the UI can open its settings menu) -> 1 ok, 0 none */
+int fe_need_open_console(Fe *a);
 /* the log in a file, read as a build's output (--log): its progress too -> 0, or -1 */
 int fe_load_log(Fe *a, const char *path);
 /* the output that the children have now -> 1 when there was some */

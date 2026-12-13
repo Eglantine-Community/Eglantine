@@ -1267,8 +1267,10 @@ static int dlg_buttons(const App *a, const char **b)
 		b[0] = "Quit", b[1] = "Stay";
 		return 2;
 	case DL_NEED:
-		b[0] = "Choose file", b[1] = "Cancel";
-		return 2;
+		b[0] = fe_need_is_dir(&a->f) ? "Choose folder" : "Choose file";
+		b[1] = "Console settings";
+		b[2] = "Cancel";
+		return 3;
 	case DL_SYNC:
 		b[0] = "Download", b[1] = "Later";
 		return 2;
@@ -1287,7 +1289,19 @@ static void dlg_press(App *a, int i)
 	if (a->dlg == DL_NEED && i == 0) {
 		snprintf(f->pick_key, sizeof f->pick_key, "%s", f->need_key);
 		f->need_go = 1;
-		sv_pick(f, a->v.win, 0);
+		sv_pick(f, a->v.win, fe_need_is_dir(f));
+	} else if (a->dlg == DL_NEED && i == 1) {
+		f->need_go = 0;
+		if (fe_need_open_console(f) && f->cur >= 0) {
+			go_cat(a, C_CONSOLES);
+			make_items(a, C_CONSOLES);
+			for (int k = 0; k < a->nitems; k++)
+				if (a->items[k].act == A_CONSOLE && a->items[k].arg == f->cur)
+					a->isel[C_CONSOLES] = k;
+			open_panel(a, PN_CONSOLE, f->cur);
+		}
+	} else if (a->dlg == DL_NEED) {
+		f->need_go = 0;
 	}
 	if (a->dlg == DL_SYNC && i == 0)
 		fe_sync_start(f, "ensure");
@@ -1764,7 +1778,7 @@ static void draw_dialog(App *a, const Lay *l)
 		return;
 	a->nhot = 0; /* modal takes all presses */
 	char title[128], body[1200], small[700] = "";
-	const char *b[2];
+	const char *b[3];
 	int nb = dlg_buttons(a, b);
 	if (a->dlg == DL_QUIT) {
 		snprintf(title, sizeof title, "Quit xspe?");
@@ -1774,10 +1788,11 @@ static void draw_dialog(App *a, const Lay *l)
 			 : f->r.pid	      ? "A game is running now. Quitting stops it."
 					      : "Your choices are kept for the next time.");
 	} else if (a->dlg == DL_NEED) {
-		snprintf(title, sizeof title, "One file needed first");
+		int is_dir = fe_need_is_dir(f);
+		snprintf(title, sizeof title, is_dir ? "One folder needed first" : "One file needed first");
 		snprintf(body, sizeof body,
-			 "%s needs a file from your own console before a game can start. Choose it once: xspe keeps it.",
-			 f->need_cons);
+			 "%s needs a %s from your own console before a game can start. Choose it once or open Console settings.",
+			 f->need_cons, is_dir ? "folder" : "file");
 		snprintf(small, sizeof small, "%s (%s)", f->need.what, f->need.name);
 	} else if (a->dlg == DL_SYNC) {
 		snprintf(title, sizeof title, "Download xspe sources?");

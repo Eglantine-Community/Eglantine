@@ -1097,11 +1097,25 @@ static int fe_kit_needs(Fe *a, const char *kit)
 		snprintf(a->need_key, sizeof a->need_key, "opt.%s.%s.%s", mach, mode, mo.v[i].name);
 		if ((mo.v[i].needs & bit) && mo.v[i].kind == MO_PATH && !fe_conf_get(a, a->need_key)) {
 			a->need = mo.v[i];
+			snprintf(a->need_mach, sizeof a->need_mach, "%s", mach);
+			snprintf(a->need_mode, sizeof a->need_mode, "%s", mode);
 			found = 1;
 		}
 	}
 	mopts_free(&mo);
 	return found;
+}
+
+int fe_need_is_dir(const Fe *a)
+{
+	return strstr(a->need.meta, "DIR") != NULL && strstr(a->need.meta, "FILE") == NULL;
+}
+
+int fe_need_open_console(Fe *a)
+{
+	if (!a->need_mach[0])
+		return 0;
+	return fe_choose_name(a, a->need_mach, a->need_mode[0] ? a->need_mode : NULL);
 }
 
 void fe_game_start(Fe *a, int g, const char *kit, const char *console)
