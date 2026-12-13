@@ -3,7 +3,9 @@
 ;
 ; The sector reads its next 8 sectors (INT 13h) and enters protected mode ([SDM3] 10.9.1) with a flat
 ; GDT. Debugcon (port 402h) says each step:
-;   P  CPL 0, a 32-bit TSS loaded (ESP0 6000h, an I/O bit map that allows port 402h alone)
+;   P  CPL 0, a 32-bit TSS loaded (ESP0 6000h, an I/O bit map that allows port 402h alone). The switch
+;      runs with CS 0003h: CS's low bits are not the CPL until a load of CS in protected mode, so the
+;      far jump to the DPL 0 code segment is taken ([SDM3] 10.9.1, real-address mode runs at CPL 0)
 ;   G  CPL 3 called a 32-bit call gate of DPL 3 with one parameter; at CPL 0 the parameter, the caller's
 ;      CS, SS and ESP are on the TSS's stack ([SDM3] 6.8.5); RETF 4 releases it from both stacks
 ;   g  CPL 3 (IOPL 0) writes port 402h through the bit map ([SDM3], Vol. 1, 19.5.2)
@@ -59,6 +61,8 @@ setup:
   mov word [0x2000 + 0x31*8], int31
   mov word [0x2000 + 0x31*8 + 2], 0x08
   mov word [0x2000 + 0x31*8 + 4], 0xee00
+  jmp 0x0003:(rpl3 - 0x30)     ; a real-address CS whose low bits are 3: still CPL 0 after PE is set
+rpl3:
   lgdt [gdtr]
   lidt [idtr]
   mov eax, cr0

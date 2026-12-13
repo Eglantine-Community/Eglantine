@@ -183,12 +183,13 @@
 (defmacro vm-p (cpu) `(logbitp 17 (i386-eflags ,cpu)))
 
 (defun i386-cpl (cpu)
-  "the current privilege level: 0 in real-address mode, 3 in virtual-8086 mode (Vol. 3B, 22.2.1), CS's RPL
-   in protected mode (Vol. 3A, 6.5)"
+  "the current privilege level: 0 in real-address mode, 3 in virtual-8086 mode (Vol. 3B, 22.2.1), in
+   protected mode the one the last load of CS set (state.lisp, PL): CS's selector is not yet a protected
+   mode's between MOV CR0 and the far jump"
   (declare (type i386 cpu))
   (cond ((not (pe-p cpu)) 0)
         ((vm-p cpu) 3)
-        (t (logand (aref (i386-sel cpu) +cs+) 3))))
+        (t (i386-pl cpu))))
 
 (defun i386-vm86-seg (cpu n sel)
   "segment register N in virtual-8086 mode: the base SEL times 16, the limit FFFFh, a 16-bit segment of
@@ -264,7 +265,7 @@
           ;; present, read/write, accessed (CS: execute/read, accessed), 16-bit
           (aref (i386-sattr cpu) n) #x93))
   (setf (aref (i386-sel cpu) +cs+) #xF000 (aref (i386-sbase cpu) +cs+) #xFFFF0000
-        (aref (i386-sattr cpu) +cs+) #x9B)
+        (aref (i386-sattr cpu) +cs+) #x9B (i386-pl cpu) 0)
   (setf (i386-eip cpu) #xFFF0 (i386-neip cpu) #xFFF0 (i386-eflags cpu) 2
         (i386-cr0 cpu) #x60000010 (i386-cr2 cpu) 0 (i386-cr3 cpu) 0 (i386-cr4 cpu) 0
         (i386-gdtb cpu) 0 (i386-gdtl cpu) #xFFFF (i386-idtb cpu) 0 (i386-idtl cpu) #xFFFF
@@ -342,6 +343,8 @@
   ;; the flat view of FS's and GS's bases (state.lisp)
   (when (= n +fs+) (setf (i386-fsbase cpu) base (i386-fsb64 cpu) base))
   (when (= n +gs+) (setf (i386-gsbase cpu) base (i386-gsb64 cpu) base))
+  ;; a load of CS in protected mode sets the CPL (state.lisp, PL)
+  (when (and (= n +cs+) (pe-p cpu) (not (vm-p cpu))) (setf (i386-pl cpu) (logand sel 3)))
   nil)
 
 (defun i386-load-seg (cpu n sel)
@@ -1426,6 +1429,7 @@
           (i386-eflags cpu) 2 (i386-eip cpu) #x8000 (aref (i386-dr cpu) 7) #x400)
     (i386-seg-set cpu +cs+ (logand (ash (i386-smbase cpu) -4) #xFFFF) (i386-smbase cpu) #xFFFFFFFF #x9B)
     (dotimes (n 6) (unless (= n +cs+) (i386-seg-set cpu n 0 0 #xFFFFFFFF #x93)))
+    (setf (i386-pl cpu) 0)
     (i386-tlb-flush cpu)
     (i386-cache-flush))
   nil)
@@ -1448,6 +1452,8 @@
             (declare (type u32 at))
             (i386-seg-set cpu n (logand (smm-get cpu (+ #x7FA8 (* 4 n))) #xFFFF) (smm-get cpu (+ at 8))
                           (smm-get cpu (+ at 4)) (logand (smm-get cpu at) #xF0FF))))
+        ;; the CPL back from SS's DPL (Vol. 3C, 25.4.1): CS's selector may not be a protected mode's yet
+        (setf (i386-pl cpu) (ldb (byte 2 5) (aref (i386-sattr cpu) +ss+)))
         (setf (i386-ldts cpu) (logand (smm-get cpu #x7FC0) #xFFFF) (i386-ldtb cpu) (smm-get cpu #x7F80)
               (i386-ldtl cpu) (smm-get cpu #x7F7C)
               (i386-trs cpu) (logand (smm-get cpu #x7FC4) #xFFFF) (i386-trb cpu) (smm-get cpu #x7F64)

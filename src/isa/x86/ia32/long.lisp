@@ -109,7 +109,7 @@
         (i386-eflags *cpu*) (logior 2 (logand (wrap 32 v) #x3F7FD7)))
   nil)
 
-(defun lm-cpl () (logand (aref (i386-sel *cpu*) +cs+) 3))
+(defun lm-cpl () (i386-pl *cpu*))
 
 (defun lm-gp (code)
   (declare (type u32 code))

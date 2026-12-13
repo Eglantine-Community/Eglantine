@@ -32,6 +32,11 @@
   (st (make-array 8 :element-type '(unsigned-byte 128) :initial-element 0)
    :type (simple-array (unsigned-byte 128) (8)))
   (fault 0 :type u8)
+  ;; the current privilege level as the processor holds it: CS's RPL when a load of CS in protected mode
+  ;; sets it; real-address mode leaves it as it is, so that it is still 0 after MOV CR0 sets PE and before
+  ;; the far jump loads CS (Vol. 3A, 10.9.1: real-address mode runs at CPL 0; Vol. 3C, 25.4.1: the DPL of
+  ;; SS is always the CPL, not CS's selector)
+  (pl 0 :type u8)
   (mval 0 :type (unsigned-byte 128))              ; a memory-only operand of the register function
   ;; the guest role: the instruction's address, the next one's (a branch writes it), the FS and GS
   ;; segment bases
