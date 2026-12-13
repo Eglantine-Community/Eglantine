@@ -1172,9 +1172,18 @@
   (dotimes (k 64) (setf (aref *i386-p6msr* k) 0))
   nil)
 
-(defun i386-rdmsr (cpu idx)
-  "MSR IDX -> its value, or #GP(0) raised for an index this description does not keep"
-  (declare (type i386 cpu) (type u32 idx))
+(defmacro msr-decoded (idx)
+  "the MSR number that ECX's IDX names: with :msr16, its low 16 bits. [P2SPEC] erratum A61 (all steppings,
+   no fix): some invalid MSR numbers do not raise #GP(0). Which ones it does not say; that the P6 drops ECX's
+   bits 31:16 is *unverified*, from Intel's own BIOS for the Pentium II, which writes MTRRdefType with
+   ECX 001002FFh"
+  (if (member :msr16 (i386-model-features)) `(logand ,idx #xFFFF) idx))
+
+(defun i386-rdmsr (cpu idx0)
+  "MSR IDX0 -> its value, or #GP(0) raised for an index this description does not keep"
+  (declare (type i386 cpu) (type u32 idx0))
+  (let ((idx (msr-decoded idx0)))
+  (declare (type u32 idx))
   (case idx
     (#x10 (i386-tsc cpu))                         ; IA32_TIME_STAMP_COUNTER
     (#xFE (if (p6msr-model-p :mtrr) #x508 (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))
@@ -1202,10 +1211,12 @@
            (#xC0000101 (i386-gsb64 cpu))          ; IA32_GS_BASE
            (#xC0000102 (i386-kgsbase cpu))        ; IA32_KERNEL_GS_BASE
            (otherwise (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0))
-         (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0))))))
+         (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0) 0)))))))
 
-(defun i386-wrmsr (cpu idx v)
-  (declare (type i386 cpu) (type u32 idx) (type u64 v))
+(defun i386-wrmsr (cpu idx0 v)
+  (declare (type i386 cpu) (type u32 idx0) (type u64 v))
+  (let ((idx (msr-decoded idx0)))
+  (declare (type u32 idx))
   (case idx
     (#x10 (setf (i386-tscoff cpu) (wrap 64 (- v (x86-tsc cpu)))))
     ;; BSP (8) is read only; the base (35:12) and the global enable (11) written
@@ -1255,7 +1266,7 @@
            (#xC0000084 (setf (i386-fmask cpu) (wrap 32 v)))
            (otherwise (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0)))
          (progn (setq *i386-msr-unknown* (+ idx 1)) (i386-raise cpu +v-gp+ 0))))))
-  nil)
+  nil))
 
 ;; the machine's hook: IA32_APIC_BASE written (the local APIC's window moved, or the APIC turned off)
 (declaim (notinline i386-apic-moved))
