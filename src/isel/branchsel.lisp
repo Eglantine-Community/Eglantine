@@ -11,18 +11,21 @@
 ;;;;
 ;;;; the flag's negation all ones or 0, the exclusive or of two known addresses a constant. The recompiler
 ;;;; then jumps to the address in a register (glue.lisp's :jump-reg). SELECT-AS-MASK gives that spelling to
-;;;; the search as a fallback (*COVER-FALLBACKS*, COVER-FALLBACK): the strategies of search.lisp try it on
-;;;; a write of the next pc only, and only where nothing else covers it, so no write that a host covers
-;;;; now changes. Each plan is proved as every plan is.
+;;;; the search (*NEXT-PC-SPELLINGS*, COVER-NEXT-PC): the strategies of search.lisp cover it on each write of
+;;;; the next pc, beside the write as it is, and keep the cheaper by the build's cost model. A host with a
+;;;; select keeps it where the select is cheaper (CMOV on the x86-64 models, CSEL); a model that prices the
+;;;; select high gets the flag and the mask where they cost less; a host with none has the mask alone. Only
+;;;; the next pc: on every write, A64's CRC32 on x86-64 ran past its search budget. Each plan is proved as
+;;;; every plan is.
 
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(select-as-mask))
 
-  (defvar *cover-fallbacks* nil
-    "functions (expr kind) -> other spellings of a write's whole expression that the search's strategies
-     (search.lisp) cover only where nothing else covers it: SELECT-AS-MASK")
+  (defvar *next-pc-spellings* nil
+    "functions (expr kind) -> other spellings of a next pc's whole expression that the search's strategies
+     (search.lisp) cover beside the expression itself, the cheaper kept (COVER-NEXT-PC): SELECT-AS-MASK")
 
   (defun select-as-mask (expr kind)
     "-> (the mask spelling) of EXPR, a choice (if TEST a b) of two values of known widths (or such a choice
@@ -42,19 +45,20 @@
          (let ((n (symbol-name (second target))))
            (or (string= n "NPC") (string= n "NPC-HI") (eql 0 (search "NPC-L" n))))))
 
-  (defun cover-fallback (c p expr kind memo target &optional leaves)
-    "C and P, a write's cover, when it has one; else, for a write of the next pc (NEXT-PC-TARGET-P: a
-     branch), the cheapest cover of a spelling of EXPR from *COVER-FALLBACKS* (KIND, LEAVES and MEMO as
-     COVER's), or nil. Other writes keep what they had: a choice in a data value (a CRC's loop, a
-     conditional move) has its own search"
-    (if (or c (not (next-pc-target-p target)))
+  (defun cover-next-pc (c p expr kind memo target &optional leaves)
+    "C and P, a write's cover (nil when it has none); for a write of the next pc (NEXT-PC-TARGET-P: a
+     branch), the cheapest of them and the covers of EXPR's spellings from *NEXT-PC-SPELLINGS* (KIND,
+     LEAVES and MEMO as COVER's), a tie to C and P. Other writes keep what they had: a choice in a data
+     value (a CRC's loop, a conditional move) has its own search"
+    (if (not (next-pc-target-p target))
         (values c p)
-        (let ((best nil) (best-plan nil))
-          (dolist (f *cover-fallbacks*)
-            (dolist (r (funcall f expr kind))
-              (multiple-value-bind (rc rp) (cover r kind leaves memo)
-                (when (and rc (or (null best) (< rc best)))
-                  (setq best rc best-plan rp)))))
+        (let ((best c) (best-plan p))
+          (flet ((try (rc rp)
+                   (when (and rc (or (null best) (< rc best)))
+                     (setq best rc best-plan rp))))
+            (dolist (f *next-pc-spellings*)
+              (dolist (r (funcall f expr kind))
+                (multiple-value-bind (rc rp) (cover r kind leaves memo) (try rc rp)))))
           (values best best-plan))))
 
-  (pushnew 'select-as-mask *cover-fallbacks*))
+  (pushnew 'select-as-mask *next-pc-spellings*))
