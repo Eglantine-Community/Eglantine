@@ -45,7 +45,8 @@ sext-wrap: proved, 10 instances
 sext-sext: proved, 10 instances
 wrap-and: proved, 4 instances
 wrap-or: proved, 4 instances
-carry-out-compare: proved, 4 instances
+carry-out-compare: proved for operands of its :widths ((a w)), 4 instances (wider operands: refuted)
+carry-out-compare-wide: proved, 4 instances
 carry-out-zero-cin: proved, 4 instances
 add-overflow-zero-cin: proved, 4 instances
 carry-out-sub: proved, 4 instances
@@ -67,10 +68,11 @@ bit-field-is-shift-and-mask: proved, 64 instances
 unordered-is-self-unequal: proved, 1 instances
 unordered-zero-is-self-unequal: proved, 1 instances
 srem-as-sdiv-mul-sub: proved, 4 instances
-axioms: 69, 0 not proved
+axioms: 70, 0 not proved
 a false axiom, (a | b) & m = a | (b & m): refuted
 a false axiom on a test, b2i (b2i t = 1) = b2i (not t): refuted
 ~a + b + 1 and b - a: apart before saturation, one class after 5 rounds
+carry-out-compare in the e-graph: a register apart, a 4-bit value joined
 rlwinm's write: 4 rounds, 51 classes, 158 nodes
 rlwinm tiled over its classes: cost 755, forms rol.r/m32.imm8 and.r/m64.r64
 cheaper: andc 6286 < 6539, proved

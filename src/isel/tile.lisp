@@ -23,7 +23,8 @@
 ;;;;
 ;;;; Rewrites (DEFREWRITE) are identities of the core vocabulary that let a
 ;;;; guest form be covered by operations of a different shape, such as
-;;;; (carry-out w a b) = (b2i (< (wrap w (+ a b)) (wrap w a))). Each is
+;;;; (carry-out w a b) = (b2i (< (wrap w (+ a b)) a)) where a fits in w bits
+;;;; (DEFREWRITE's :widths). Each is
 ;;;; checked on sample values by tests/isel (ECL and ctil), so a wrong rule
 ;;;; cannot hide: COVER tries a node as written, then each rewrite of it.
 ;;;;
@@ -48,19 +49,44 @@
      a new one for each instruction, so those memos keep every candidate of one instruction's search, priced
      many times over, and let them go at the next; nil outside a search")
 
-  (defvar *rewrites* nil "((name pattern-vars pattern replacement) ...)")
+  (defvar *rewrites* nil
+    "((name pattern-vars pattern replacement [widths]) ...): WIDTHS, a DEFREWRITE's :widths, when it has one")
 
-  (defmacro defrewrite (name vars pattern replacement)
-    "PATTERN (over VARS) may be replaced by REPLACEMENT: an identity"
+  (defmacro defrewrite (name vars pattern replacement &key widths)
+    "PATTERN (over VARS) may be replaced by REPLACEMENT: an identity. WIDTHS
+     ((var w) ...): the identity holds only where each VAR's value fits in W
+     bits (W an integer or a variable of VARS), and the cover and the
+     e-graph apply it only where the value's unsigned width (UWIDTH, the
+     class's in the e-graph) proves that; tests/isel/egraph.lisp proves it
+     for operands of those widths"
     `(eval-when (:compile-toplevel :load-toplevel :execute)
        (setq *rewrites* (append (remove ',name *rewrites* :key #'first)
-                                (list (list ',name ',vars ',pattern ',replacement))))
+                                (list (list ',name ',vars ',pattern ',replacement ,@(and widths `(',widths))))))
        ',name))
+
+  (defun rewrite-widths-hold-p (widths value-of width-of)
+    "do WIDTHS ((var w) ...) hold: VALUE-OF (var) -> the variable's integer, or nil; WIDTH-OF (var) -> its
+     value's unsigned width, or nil (not known)"
+    (every (lambda (g)
+             (let ((w (if (integerp (second g)) (second g) (funcall value-of (second g))))
+                   (u (funcall width-of (first g))))
+               (and (integerp w) u (<= u w))))
+           widths))
+
+  (defun rewrite-applies (vars pattern widths expr)
+    "the binding of PATTERN (over VARS) to EXPR where the rewrite's WIDTHS hold (UWIDTH), else :fail"
+    (let ((b (unify pattern expr vars nil)))
+      (if (or (eq b :fail) (null widths)
+              (rewrite-widths-hold-p widths
+                                     (lambda (v) (let ((x (cdr (assoc v b)))) (and (integerp x) x)))
+                                     (lambda (v) (uwidth (cdr (assoc v b))))))
+          b
+          :fail)))
 
   (defun rewrites-of (expr)
     "the forms EXPR rewrites to"
-    (loop for (name vars pattern replacement) in *rewrites*
-          for b = (unify pattern expr vars nil)
+    (loop for (name vars pattern replacement widths) in *rewrites*
+          for b = (rewrite-applies vars pattern widths expr)
           unless (eq b :fail)
             collect (sublis b replacement)))
 
@@ -71,9 +97,9 @@
     (if (or (atom expr) (eq (car expr) 'quote))
         expr
         (let ((x (cons (car expr) (mapcar (lambda (y) (rewrite-normal y names)) (cdr expr)))))
-          (loop for (name vars pattern replacement) in *rewrites*
+          (loop for (name vars pattern replacement widths) in *rewrites*
                 when (member name names)
-                  do (let ((b (unify pattern x vars nil)))
+                  do (let ((b (rewrite-applies vars pattern widths x)))
                        (unless (eq b :fail) (return-from rewrite-normal (rewrite-normal (sublis b replacement) names)))))
           x)))
 
@@ -2960,13 +2986,19 @@
 
 ;;; ---- the rewrites --------------------------------------------------------------
 
-;; the carry out of a w-bit addition: the wrapped sum is below an operand's
-;; low w bits. CARRY-OUT adds the low w bits of each operand (core's bits.lisp),
-;; so the compare is with (wrap w a), not with a: an operand wider than w (x86's
-;; AF, (carry-out 4 dest src) of 8- to 64-bit operands) has bits above w that
-;; the carry does not see. Where a fits in w bits, SIMP drops the wrap, and the
-;; compare is with a itself
+;; the carry out of a w-bit addition: the wrapped sum is below an operand.
+;; CARRY-OUT adds the low w bits of each operand (core's bits.lisp), so this
+;; holds only where a fits in w bits (b may be wider: its bits above w leave
+;; the wrapped sum as it is)
 (defrewrite carry-out-compare (w a b)
+  (carry-out w a b)
+  (b2i (< (wrap w (+ a b)) a))
+  :widths ((a w)))
+
+;; the same for an a of any width, compared at its low w bits: x86's AF,
+;; (carry-out 4 dest src) of 8- to 64-bit operands. Where a fits in w bits,
+;; SIMP drops the wrap, and this is carry-out-compare
+(defrewrite carry-out-compare-wide (w a b)
   (carry-out w a b)
   (b2i (< (wrap w (+ a b)) (wrap w a))))
 

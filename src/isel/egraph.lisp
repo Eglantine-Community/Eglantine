@@ -51,9 +51,10 @@
 ;;;; search extracts is proved by prove.lisp before it is used. Axioms only
 ;;;; steer, so a wrong axiom costs search time, never correctness.
 ;;;; tests/isel/egraph.lisp proves each axiom by SAT for any 72-bit signed
-;;;; operands, its widths at 8, 16, 32 and 64, and fails an axiom that holds
-;;;; only for operands of its width: the saturation applies each axiom with no
-;;;; check of its operands' widths, so each must hold for any operands.
+;;;; operands, its widths at 8, 16, 32 and 64. A DEFREWRITE with :widths
+;;;; holds only for operands of those widths: it is proved for them, and the
+;;;; saturation applies it only where the classes' widths prove them. An axiom
+;;;; that holds only for narrow operands without saying so fails the test.
 
 (in-package :isel)
 
@@ -496,9 +497,30 @@
           ((eq (car rhs) 'quote) rhs)
           (t (cons (car rhs) (mapcar (lambda (x) (instantiate x b)) (cdr rhs))))))
 
+  (defvar *eg-match-uwidths* nil
+    "while EG-MATCH-AXIOM tests a match: each variable's unsigned width (its constant's, or its class's
+     bound), nil where not known")
+
+  (defun rewrite-axiom-when (vars widths)
+    "the WHEN of a DEFREWRITE with WIDTHS ((var w) ...), as an axiom: in a match, the widths of the
+     classes bound (*EG-MATCH-UWIDTHS*) prove them; outside a match (tests/isel/egraph.lisp's
+     instances: constants only), t, the prover reading WIDTHS itself (REWRITE-AXIOM-WIDTHS)"
+    (lambda (&rest consts)
+      (or (null *eg-match-uwidths*)
+          (rewrite-widths-hold-p widths
+                                 (lambda (v) (nth (position v vars) consts))
+                                 (lambda (v) (nth (position v vars) *eg-match-uwidths*))))))
+
   (defun rewrite-axioms ()
-    "the DEFREWRITE identities of tile.lisp, as axioms (left to right)"
-    (mapcar (lambda (r) (list (first r) (second r) (third r) (fourth r) nil)) *rewrites*))
+    "the DEFREWRITE identities of tile.lisp, as axioms (left to right); one with :widths applied where
+     the classes' widths prove them"
+    (mapcar (lambda (r) (list (first r) (second r) (third r) (fourth r)
+                              (and (fifth r) (rewrite-axiom-when (second r) (fifth r)))))
+            *rewrites*))
+
+  (defun rewrite-axiom-widths (ax)
+    "the :widths ((var w) ...) of axiom AX when it is a DEFREWRITE's"
+    (fifth (find (first ax) *rewrites* :key #'first)))
 
   (defvar *eg-matches* 300 "matches of one axiom applied per round (ucas egraph.c's EG_MATCHES)")
 
@@ -542,6 +564,18 @@
                         (progn (eg-emit-rhs rhs vars bound) (eg-ok) (list p from (egc-program) t))
                         (progn (eg-ok) (list p from from nil)))))))))
 
+  (defun eg-bound-uwidths (g b vars)
+    "the unsigned width of each of VARS in binding B: a constant's length, a class's bound, else nil
+     (a term the unify hook bound, a negative constant)"
+    (let ((alist (eg-binding-alist b vars)))
+      (loop for v in vars
+            for x = (cdr (assoc v alist))
+            collect (and (integerp x)
+                         (let ((k (eg-const g x)))
+                           (cond ((and (integerp k) (>= k 0)) (integer-length k))
+                                 ((integerp k) nil)
+                                 (t (eg-uwidth g x))))))))
+
   (defun eg-bound-const (slot b)
     (let ((k (egc-bound-konst slot b))) (if (= k 0) nil (eg-leaf-value (1- k)))))
 
@@ -561,7 +595,8 @@
                           until (or (= l 0) (>= n *eg-matches*))
                           do (let ((b (egc-list-binding l)))
                                (when (or (null when)
-                                         (apply when (loop for i below (length vars) collect (eg-bound-const i b))))
+                                         (let ((*eg-match-uwidths* (eg-bound-uwidths g b vars)))
+                                           (apply when (loop for i below (length vars) collect (eg-bound-const i b)))))
                                  (incf n)
                                  (if program-p
                                      (egc-todo-match c from to (length vars) l)

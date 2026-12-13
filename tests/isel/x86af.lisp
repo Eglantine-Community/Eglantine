@@ -8,8 +8,9 @@
 ;;;; it is 1, and AF is 0. Here each AF write of the ADD forms is covered on
 ;;;; the PPU (the ppc host table) and proved by SAT against the form's
 ;;;; semantics, with x86 as the ISA of the guest (src/isa/x86/state.lisp's
-;;;; DEFISA). The old identity is refuted, and the rewrite as it is now proved,
-;;;; on 64-bit operands.
+;;;; DEFISA). The old identity is refuted on 64-bit operands, the guard of
+;;;; carry-out-compare (its :widths) keeps it off them, and
+;;;; carry-out-compare-wide is proved for them.
 
 (in-package :isel)
 
@@ -18,9 +19,16 @@
   (format t "old carry-out-compare on 64-bit operands: ~(~A~)~%"
           (car (prove-same '(carry-out 4 a b) '(b2i (< (wrap 4 (+ a b)) a))
                            :fields '((a . 64) (b . 64)) :isa 'isa.x86::x86)))
-  ;; the rewrite now: the compare with a's low 4 bits, proved for 64-bit operands
-  (format t "carry-out-compare on 64-bit operands: ~(~A~)~%"
-          (car (prove-same '(carry-out 4 a b) (sublis '((w . 4)) (fourth (find 'carry-out-compare *rewrites* :key #'first)))
+  ;; carry-out-compare says the width it needs (:widths ((a w))): the cover does not apply it to a
+  ;; 64-bit register, and applies it to a 4-bit value
+  (let ((*uwidth-leaf* (lambda (x) (and (consp x) (eq (car x) :reg) 64))))
+    (format t "carry-out-compare applies to 64-bit operands: ~:[no~;yes~], to 4-bit ones: ~:[no~;yes~]~%"
+            (member '(b2i (< (wrap 4 (+ (:reg a) (:reg b))) (:reg a))) (rewrites-of '(carry-out 4 (:reg a) (:reg b))) :test #'equal)
+            (member '(b2i (< (wrap 4 (+ (wrap 4 (:reg a)) (:reg b))) (wrap 4 (:reg a))))
+                    (rewrites-of '(carry-out 4 (wrap 4 (:reg a)) (:reg b))) :test #'equal)))
+  ;; carry-out-compare-wide: the compare with a's low 4 bits, proved for 64-bit operands
+  (format t "carry-out-compare-wide on 64-bit operands: ~(~A~)~%"
+          (car (prove-same '(carry-out 4 a b) (sublis '((w . 4)) (fourth (find 'carry-out-compare-wide *rewrites* :key #'first)))
                            :fields '((a . 64) (b . 64)) :isa 'isa.x86::x86)))
   (dolist (name '(isa.x86::add.r/m8.r8 isa.x86::add.r/m16.r16 isa.x86::add.r/m32.r32 isa.x86::add.r/m64.r64))
     (let* ((f (isa.x86::find-x86-form name))

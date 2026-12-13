@@ -1,5 +1,6 @@
 old carry-out-compare on 64-bit operands: refuted
-carry-out-compare on 64-bit operands: proved
+carry-out-compare applies to 64-bit operands: no, to 4-bit ones: yes
+carry-out-compare-wide on 64-bit operands: proved
 add.r/m8.r8: af (CARRY-OUT 4 (WRAP 8 (:REG ISA.X86::DEST)) (WRAP 8 (:REG ISA.X86::SRC)))
   plan (:OP (:CC ISA.PPC::CMPL 64 :LT) :I64 (:I64 :I64) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:OP ISA.PPC::ADD :I64 (:I64 :I64) (:LEAF (:REG ISA.X86::DEST)) (:LEAF (:REG ISA.X86::SRC))) (:LEAF 15)) (:OP ISA.PPC::ANDI. :I64 (:I64 (:FIELD 16)) (:LEAF (:REG ISA.X86::DEST)) (:LEAF 15)))
   proved

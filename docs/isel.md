@@ -342,7 +342,8 @@ modular context, an unsigned field, or `(sext 32 (wrap 32 imm))`). Operand
 order and signedness come out of the unification. A test is read as an
 explicit boolean lane for `OpSelect`. Vocabulary identities that change a
 form's shape are `defrewrite` rules, such as `carry-out` as a wrapped sum
-compared with an operand.
+compared with an operand. A rule that holds only for operands of some
+widths says so (`:widths`), and is applied only where they are known.
 
 A covering is **proved** by SAT (`src/isel/prove.lisp`, the pair files
 `*p.lisp`; [meta.md](meta.md), "Proofs"), and the tests print each pair's

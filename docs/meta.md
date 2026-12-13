@@ -233,8 +233,11 @@ they need not be trusted.
   proved), 1 dearer (rldicl), 8 lost (mulld., extsb., extsh., extsw., slw
   and srw twice) and none new, in 210 s. rlwinm's write saturates in about
   0.3 s. Every axiom is proved by SAT (`isel_egraph`) for operands of any
-  width: the cover and the saturation do not check an operand's width, so
-  an axiom that holds only for operands of its width fails the test
+  width, or for those of the widths it declares: a `defrewrite` with
+  `:widths ((var w) ...)` holds only where each var fits in w bits, and the
+  cover and the saturation apply it only where the operand's `uwidth` (a
+  class's width bound in the e-graph) proves that. An axiom that holds only
+  for narrow operands and does not say so fails the test
   (`carry-out-compare` did, and gave wrong plans for x86's AF:
   `isel_x86af`).
 * **CEGIS** (`synth.lisp`, `ppcx86s.lisp`): of the 255 PPU instructions

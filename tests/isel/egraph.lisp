@@ -14,7 +14,9 @@
 ;;    holds only for operands of its own width (unsigned, as a rewrite of
 ;;    carry-out reads them) is proved there, says so, and counts as not
 ;;    proved: the cover and the saturation apply it to wider operands too
-;;    (x86's AF, (carry-out 4 dest src) of 64 bits). An operand that
+;;    (x86's AF, (carry-out 4 dest src) of 64 bits). A DEFREWRITE that says
+;;    so (:widths) is proved for operands of those widths, which the cover
+;;    and the saturation check before they apply it. An operand that
 ;;    the axiom uses as a test (b2i's, not's) is a test of a 72-bit operand.
 (defparameter *axiom-widths* '(8 16 32 64))
 (defparameter *axiom-shifts* '(0 1 7 63))
@@ -58,31 +60,40 @@
       (mapc #'walk forms))
     out))
 
-(defun prove-axiom-instance (vars lhs rhs inst own)
+(defun prove-axiom-instance (vars lhs rhs inst own &optional widths)
   "the status of LHS = RHS under INST, every other var an operand: a 72-bit
-   signed integer, or (OWN) an unsigned value of the instance's first width;
-   a var used as a test, a test of such an operand (that it is not 0)"
+   signed integer, or (OWN) an unsigned value of the instance's first width,
+   or (WIDTHS, a DEFREWRITE's :widths ((var w) ...)) an unsigned value of its
+   w bits; a var used as a test, a test of such an operand (that it is not 0)"
   (let* ((ops (remove-if (lambda (v) (assoc v inst)) vars))
          (tests (axiom-tests vars (list lhs rhs)))
          (w (cdr (first inst)))
          (alist (append inst (mapcar (lambda (v)
-                                       (let ((x (if own `(wrap ,w ,v) `(sext 72 ,v))))
+                                       (let* ((g (assoc v widths))
+                                              (gw (and g (if (integerp (second g)) (second g) (cdr (assoc (second g) inst)))))
+                                              (x (cond (own `(wrap ,w ,v)) (gw `(wrap ,gw ,v)) (t `(sext 72 ,v)))))
                                          (cons v (if (member v tests) `(/= ,x 0) x))))
                                      ops))))
     (prove-same (sublis alist lhs) (sublis alist rhs) :fields (mapcar (lambda (v) (cons v 72)) ops))))
 
 (defun prove-axiom (ax)
-  "-> (:proved n), (:proved-own n status) (STATUS: what the wide operands
-   gave), or (status instance) for axiom AX, (name vars lhs rhs when)"
+  "-> (:proved n), (:proved-widths n status) (a DEFREWRITE with :widths, proved
+   for operands of them; STATUS: what wider operands gave), (:proved-own n
+   status) (STATUS: what the wide operands gave), or (status instance) for
+   axiom AX, (name vars lhs rhs when)"
   (destructuring-bind (name vars lhs rhs when) ax
     (declare (ignore name))
-    (let ((insts (axiom-instances vars (axiom-params vars (list lhs rhs)) when)))
-      (flet ((all (own)
+    (let ((insts (axiom-instances vars (axiom-params vars (list lhs rhs)) when))
+          (widths (rewrite-axiom-widths ax)))
+      (flet ((all (own &optional widths)
                (dolist (i insts nil)
-                 (let ((r (prove-axiom-instance vars lhs rhs i own)))
+                 (let ((r (prove-axiom-instance vars lhs rhs i own widths)))
                    (unless (eq (car r) :proved) (return (list (car r) i)))))))
-        (let ((bad (all nil)))
+        (let ((bad (all nil widths)))
           (cond ((null insts) (list :no-instance nil))
+                ((and widths (null bad))
+                 (let ((wide (all nil))) (if wide (list :proved-widths (length insts) (car wide)) (list :proved (length insts)))))
+                (widths bad)
                 ((null bad) (list :proved (length insts)))
                 ((and (axiom-params vars (list lhs rhs)) (null (all t))) (list :proved-own (length insts) (car bad)))
                 (t bad)))))))
@@ -95,6 +106,10 @@
       (incf n)
       (case (car r)
         (:proved (format t "~(~A~): proved, ~D instances~%" (first ax) (second r)))
+        ;; a rewrite that says the widths its identity needs: the cover and the saturation apply it
+        ;; only where the operands' widths prove them
+        (:proved-widths (format t "~(~A~): proved for operands of its :widths ~(~S~), ~D instances (wider operands: ~(~A~))~%"
+                                (first ax) (rewrite-axiom-widths ax) (second r) (third r)))
         ;; the cover and the saturation apply an axiom to operands of any width: one that holds only
         ;; for operands of its width makes wrong plans (tile.lisp's carry-out-compare did, x86's AF)
         (:proved-own (incf bad)
@@ -128,6 +143,16 @@
   (let ((rounds (eg-saturate g)))
     (format t "~:[apart~;one class~] after ~D rounds~%" (= (eg-find g x) (eg-find g y)) rounds)))
 
+;; 3. A rewrite's :widths in the saturation: carry-out-compare joins (carry-out 4 a b) with the compare
+;;    against a where a is known to fit 4 bits, and not where a is a 64-bit register of unknown value
+(flet ((joined (a)
+         (let* ((g (eg-new)) (x (eg-add g `(carry-out 4 ,a (:reg b))))
+                (y (eg-add g `(b2i (< (wrap 4 (+ ,a (:reg b))) ,a)))))
+           (eg-saturate g :rounds 2)
+           (= (eg-find g x) (eg-find g y)))))
+  (format t "carry-out-compare in the e-graph: a register ~:[apart~;joined~], a 4-bit value ~:[apart~;joined~]~%"
+          (joined '(:reg a)) (joined '(wrap 4 (:reg a)))))
+
 (x86-tiles)
 (let* ((insn (find-insn 'isa.ppc::ppu 'isa.ppc::rlwinm)) (*field-widths* (ppu-field-widths insn)))
   (with-ppu-x86
@@ -143,7 +168,7 @@
           (format t "rlwinm tiled over its classes: cost ~D, forms~{ ~(~A~)~}~%"
                   cost (remove-duplicates (plan-ops plan) :test #'equal)))))))
 
-;; 3. The PPU search with every write tiled over its e-graph, against the
+;; 4. The PPU search with every write tiled over its e-graph, against the
 ;;    tree cover's plans (ppcx86e.lisp): the same plans at equal cost, the
 ;;    cheaper ones (each proved against the PPU semantics), the dearer and
 ;;    the lost (what the axioms and the seeding do not reach yet)
