@@ -2031,12 +2031,27 @@ uint32_t CTIL_N(host_vkp_image_layers)(uint32_t width, uint32_t height, uint32_t
 		destroy_image(t);
 		return 0;
 	}
-	if (P.recording) {
-		barrier(P.cb[P.slot], t->image, format, VK_IMAGE_LAYOUT_UNDEFINED, attachment_layout(format));
-	} else {
-		cb = one_shot_begin();
-		barrier(cb, t->image, format, VK_IMAGE_LAYOUT_UNDEFINED, attachment_layout(format));
-		one_shot_end(cb);
+	{
+		VkImageSubresourceRange range;
+		memset(&range, 0, sizeof range);
+		range.aspectMask = aspects(format);
+		range.levelCount = 1;
+		range.layerCount = layers;
+		cb = P.recording ? P.cb[P.slot] : one_shot_begin();
+		barrier(cb, t->image, format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+		if (is_depth(format)) {
+			VkClearDepthStencilValue dz;
+			dz.depth = 1.0f;
+			dz.stencil = 0;
+			vkCmdClearDepthStencilImage(cb, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &dz, 1, &range);
+		} else {
+			VkClearColorValue zero;
+			memset(&zero, 0, sizeof zero);
+			vkCmdClearColorImage(cb, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+		}
+		barrier(cb, t->image, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, attachment_layout(format));
+		if (!P.recording)
+			one_shot_end(cb);
 	}
 	t->layout = attachment_layout(format);
 	t->levels = t->extent = 1;
