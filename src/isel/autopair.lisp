@@ -43,6 +43,12 @@
 
   (defvar *auto-pair-samples* 8 "the samples each variant is checked on in GUEST-PLANS")
 
+  (defvar *guest-seeds* nil
+    "((isa . seeds) ...): a guest's mode fields planned at one value each (GUEST-FRONT's seeds, front.lisp),
+     as its pair file declares them (A64's FPCR: a64x86.lisp); GUEST-PLANS's default")
+
+  (defun guest-seeds (isa) (cdr (assoc isa *guest-seeds*)))
+
   (defun auto-pair-reason (message)
     "a worker's failure MESSAGE as a short reason: the container or the limit named, else the error's
      text without its file, line and form"
@@ -88,9 +94,10 @@
             (if r (push r why) (push v kept))))
         (list name (nreverse kept) (nreverse why)))))
 
-  (defun guest-plans (isa host &key names (part 0) (parts 1))
+  (defun guest-plans (isa host &key names (part 0) (parts 1) (seeds (guest-seeds isa)))
     "the plans of ISA's instructions on HOST (an isel table), every one of them (or of NAMES), the PART-th of
-     PARTS (each instruction whose index is PART modulo PARTS): -> (values plans refusals), PLANS
+     PARTS (each instruction whose index is PART modulo PARTS), SEEDS GUEST-FRONT's (the fields of a mode
+     slot planned at one value each, front.lisp; the guest's, *GUEST-SEEDS*): -> (values plans refusals), PLANS
      ((name variant ...) ...) in the ISA's order, the instructions with a proved variant; REFUSALS
      ((name reason) ...) the others, and the instructions some of whose variants were dropped, with the
      first reason (a partial plan: the dropped guards run in the interpreter)"
@@ -98,7 +105,7 @@
                        when (and (= (mod (insn-index i) parts) part)
                                  (or (null names) (member (insn-name i) names)))
                          collect (insn-name i)))
-           (found (guest-search isa host :names todo :why t :limit *auto-pair-limit* :budget *auto-pair-budget*
+           (found (guest-search isa host :names todo :why t :seeds seeds :limit *auto-pair-limit* :budget *auto-pair-budget*
                                          :failed (lambda (name message)
                                                    (list name :refused (auto-pair-reason message)))))
            (refused (loop for e in found when (eq (second e) :refused) collect (list (first e) (third e))))
@@ -118,7 +125,7 @@
         (values (sort plans #'< :key #'at)
                 (sort refused #'< :key #'at)))))
 
-  (defun auto-pair-plans (what isa host &key (part 0) (parts 1) names)
+  (defun auto-pair-plans (what isa host &key (part 0) (parts 1) names (seeds (guest-seeds isa)))
     "GUEST-PLANS of ISA on HOST (of NAMES, or every instruction), from the build's search cache under WHAT
      (and the part) when it has them (PAIR-SEARCH): (plans . refusals). Each instruction has its own
      limit, not the pair's"
@@ -127,7 +134,7 @@
            (kept (and file (%cache-read file))))
       (if kept
           (search-cache-plans kept)
-          (let ((r (multiple-value-bind (plans refusals) (guest-plans isa host :part part :parts parts :names names)
+          (let ((r (multiple-value-bind (plans refusals) (guest-plans isa host :part part :parts parts :names names :seeds seeds)
                      (cons plans refusals))))
             ;; a result the clock stopped depends on the machine: not kept
             (when (and file (notany #'auto-pair-timed-out-p (cdr r)))
@@ -158,7 +165,8 @@
           (format t "  ~D ~A:~{ ~(~A~)~}~%" (length (cdr e)) (car e) (reverse (cdr e)))))))
 
   (defmacro define-auto-pair (name &key guest host var (parts 1))
-    "pair NAME (the build's name, \"a64x86\"): GUEST (an ISA) on HOST (an ISEL-HOST key) with no list. VAR
+    "pair NAME (the build's name, \"a64x86\"): GUEST (an ISA) on HOST (an ISEL-HOST key) with no list, its
+     mode fields planned at one value each where *GUEST-SEEDS* names them. VAR
      holds (plans . refusals) once known: the build's plans files (PARTS of them, searched at once,
      DEFINE-PAIR-PLANS) append to it, else the first call of (NAME-PLANS) searches. Defines NAME-PLANS (the
      recompiler's plans), NAME-REFUSALS and DUMP-NAME-PLANS"

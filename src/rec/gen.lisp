@@ -1367,26 +1367,32 @@
              ,(plan-temps plan :i64)))))
 
   (defun seeded-emit (seeds emit)
-    "EMIT, a seeded variant's forms, behind the test of its seed (emit.lisp,
+    "EMIT, a seeded variant's forms, behind the test of its seeds (emit.lisp,
      REC-SEED-CHECK and REC-SEED-JOIN): one seed, of value 0 (FPSCR[RN]'s, the
      SPU's FPSCR rounding modes) or, of one bit, 1 (VSCR[NJ]'s), its field
      within one dword of its slot (the slot's bits 32k to 32k + 31 at its
-     offset + 4k: a little-endian host)"
-    (unless (= (length seeds) 1)
-      (error "a variant of ~D seeds (~S): the emitter tests one" (length seeds) seeds))
-    (destructuring-bind (slot pos width value) (cdr (first seeds))
-      (unless (or (eql value 0) (and (= width 1) (eql value 1)))
-        (error "the seed ~S: the emitter tests a field for 0, or a bit for 1; this one is ~S of ~D bits"
-               (first seeds) value width))
-      (unless (<= (+ (mod pos 32) width) 32)
-        (error "the seed ~S: its bits ~D to ~D cross a dword, which one TEST does not read"
-               (first seeds) pos (+ pos width -1)))
-      (let ((slow (gensym "SLOW")) (dword (floor pos 32)))
-        `((let ((,slow (rec-seed-check (+ (rec-state-off ,slot) ,(* 4 dword))
-                                       ,(ash (- (ash 1 width) 1) (mod pos 32)) ,(if (eql value 0) 0 1))))
-            (declare (type u32 ,slow))
-            ,@emit
-            (rec-seed-join ,slow insn))))))
+     offset + 4k: a little-endian host); or seeds of value 0 all in one dword
+     of one slot (A64's FPCR fields), tested as one field, their bits'"
+    (let ((sds (mapcar #'cdr seeds)))
+      (dolist (sd sds)
+        (destructuring-bind (slot pos width value) sd
+          (declare (ignore slot))
+          (unless (or (eql value 0) (and (= width 1) (eql value 1) (= (length sds) 1)))
+            (error "the seed ~S: the emitter tests fields for 0, or one bit for 1; this one is ~S of ~D bits"
+                   sd value width))
+          (unless (<= (+ (mod pos 32) width) 32)
+            (error "the seed ~S: its bits ~D to ~D cross a dword, which one TEST does not read"
+                   sd pos (+ pos width -1)))))
+      (let ((slot (first (first sds))) (dword (floor (second (first sds)) 32)))
+        (unless (every (lambda (sd) (and (eq (first sd) slot) (= (floor (second sd) 32) dword))) sds)
+          (error "the seeds ~S: the emitter tests one dword of one slot" sds))
+        (let ((slow (gensym "SLOW"))
+              (mask (reduce #'logior (mapcar (lambda (sd) (ash (- (ash 1 (third sd)) 1) (mod (second sd) 32))) sds))))
+          `((let ((,slow (rec-seed-check (+ (rec-state-off ,slot) ,(* 4 dword))
+                                         ,mask ,(if (eql (fourth (first sds)) 0) 0 1))))
+              (declare (type u32 ,slow))
+              ,@emit
+              (rec-seed-join ,slow insn)))))))
 
   (defun gen-guard (g)
     "a variant's guard G as the translator tests it: a field test as it is;
