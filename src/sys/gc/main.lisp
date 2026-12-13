@@ -35,8 +35,8 @@
 
 (defun apply-options ()
   "the options that set the machine's globals (again after a state is loaded)"
-  (setq *fmt-verbose* (min *opt-log* 3) *hash-every* *opt-hash* *cpi* *opt-cpi*
-        gxvk:*gv-check-every* *opt-raster-check*))
+  (setq *fmt-verbose* (min *opt-log* 3) *hash-every* *opt-hash* *cpi* *opt-cpi*)
+  (gc-gpu-set-raster-check *opt-raster-check*))
 
 (defun machine-options-check ()
   "the options that would be given for nothing -> 0, or -1 after saying which"
@@ -60,8 +60,8 @@
   (declare (type u32 address))
   (gc-read32 (logand address (if (= +gc-wii+ 1) #x3FFFFFFC #x01FFFFFC))))
 ;; GX's copies kept on the GPU: into memory before a state is saved, forgotten before one loads over it
-(defun machine-before-save () (gxvk:present-gx-write-back-all *gx*) nil)
-(defun machine-before-load () (gxvk:present-gx-forget-all *gx*) nil)
+(defun machine-before-save () (gc-gpu-write-back-all))
+(defun machine-before-load () (gc-gpu-forget-all))
 
 (defun machine-boot ()
   (apply-options)
@@ -96,7 +96,7 @@
     (let ((g *gx*))
       (say 0 "run: gx vertices " (udec (isa.gx:fl-vertices g)) ", transformed in " (udec (isa.gx:fl-xform-usec g))
            " us of the host's time, " (udec (floor (* 1000 (isa.gx:fl-xform-usec g)) (max 1 *frames*))) " ns a frame"))
-    (unless (= (present:pr-open present:*present*) 0) (gxvk:gx-vk-say-status))
+    (unless (= (present:pr-open present:*present*) 0) (gc-gpu-say-status))
     (say 2 "run: msr " (hex (ppu-msr *cpu*) 8) " lr " (hex (wrap 32 (ppu-lr *cpu*)) 8) " pi "
          (hex *pi-cause* 8) "/" (hex *pi-mask* 8) " srr0 " (hex (aref (ppu-spr *cpu*) 26) 8))))
 

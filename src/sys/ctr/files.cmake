@@ -20,5 +20,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/loader/boot.lisp
     ${CMAKE_CURRENT_LIST_DIR}/gpu.lisp
     ${CMAKE_CURRENT_LIST_DIR}/gpulcd.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/gpuvk.lisp
     ${CMAKE_CURRENT_LIST_DIR}/y2r.lisp)
+if(XSPE_GPU_HAS_VK)
+    list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/gpuvk.lisp)
+endif()

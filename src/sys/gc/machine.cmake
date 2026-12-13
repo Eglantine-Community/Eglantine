@@ -24,8 +24,13 @@ set(XSPE_MACHINE_CPU ${XSPE_PPC_MODEL})
 set(XSPE_PPC_BUS ON)
 # the GPU host it is described for: Vulkan, through the presenter (the VI's picture)
 set(XSPE_MACHINE_GPUS vk)
-# the binary only: GX drawn through the presenter (gpuvk.lisp, the pair src/isel/gxvk.lisp), the picture shown
-# through it, the entry
-set(XSPE_MACHINE_MAIN ${CMAKE_CURRENT_LIST_DIR}/gpuvk.lisp ${CMAKE_CURRENT_LIST_DIR}/show.lisp ${CMAKE_CURRENT_LIST_DIR}/main.lisp)
+# the binary only: GX drawn through the presenter (gpuvk.lisp with src/isel/gxvk.lisp on Vulkan hosts,
+# else gpugen.lisp with the reference rasterizer), the picture shown through it, the entry
+if(XSPE_GPU_HAS_VK)
+    set(xspe_gc_gpu ${CMAKE_CURRENT_LIST_DIR}/gpuvk.lisp)
+else()
+    set(xspe_gc_gpu ${CMAKE_CURRENT_LIST_DIR}/gpugen.lisp)
+endif()
+set(XSPE_MACHINE_MAIN ${CMAKE_CURRENT_LIST_DIR}/show.lisp ${xspe_gc_gpu} ${CMAKE_CURRENT_LIST_DIR}/main.lisp)
 # PowerPC 32-bit EABI calling convention (src/core/abi.lisp)
 set(XSPE_MACHINE_ABI ppc32-eabi)

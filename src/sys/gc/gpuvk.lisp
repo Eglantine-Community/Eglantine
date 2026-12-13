@@ -57,3 +57,30 @@
 
 (defun isa.gx:gx-host-clock ()
   (run:host-real-usec))
+
+(defun gc-gpu-set-raster-check (n)
+  (declare (type u64 n))
+  (setq gxvk:*gv-check-every* n)
+  nil)
+
+(defun gc-gpu-write-back-all ()
+  (gxvk:present-gx-write-back-all *gx*)
+  nil)
+
+(defun gc-gpu-forget-all ()
+  (gxvk:present-gx-forget-all *gx*)
+  nil)
+
+(defun gc-gpu-say-status ()
+  (gxvk:gx-vk-say-status)
+  nil)
+
+(defun gc-show ()
+  (let* ((s (xfb-picture-size))
+         (image (if (= s 0)
+                    0
+                    (gxvk:present-gx-xfb-image (wrap 32 (vi-xfb-address 0)) (wrap 32 (vi-xfb-address 1)) (vi-stride-bytes)
+                                               (logand s #xFFFF) (ash s -16) (if (vi-interlaced-p) 1 0)))))
+    (declare (type u32 s image))
+    (if (= image 0) (gc-show-memory) (present:present-show-image image)))
+  nil)
