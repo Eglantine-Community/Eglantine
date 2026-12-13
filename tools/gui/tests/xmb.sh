@@ -44,13 +44,19 @@ run start
 printf 'games=%s\n' "$work/g1" > "$work/consoles.cfg"
 run consoles --key right --more
 printf 'games=%s\n' "$work/g1" > "$work/console.cfg"
-run console --more --key right --key down --key down --key down --key down --key enter
+run console --more --key right --key down --key enter
 
 # a setting changes only after ENTER: Left and Right move, ENTER edits, ESC drops, ENTER keeps
-S="--key right --key right --key right --key right"
+S="--key right --key right --key right --key right --key right --key right --key right --key right --key right --key right"
 for c in set_move set_editing set_drop set_keep flag_keep; do printf 'games=%s\njobs=4\n' "$work/g1" > "$work/$c.cfg"; done
 run set_move $S --key right --key left --key right
 run set_editing $S --key enter --key right --key right --key up
 run set_drop $S --key enter --key right --key right --key esc
 run set_keep $S --key enter --key right --key right --key enter --key down --key enter --key right --key enter
-run flag_keep --more --key right --key down --key down --key down --key down --key enter --key down --key down --key down --key right --key enter --key right --key enter
+run flag_keep --more --key right --key down --key enter --key down --key down --key down --key right --key enter --key right --key enter
+
+# the machines in the groups of their kinds (tests/tree/cmake/kinds.cmake), zz of a kind that it does not declare
+R=
+for n in 2 3 4 5; do R="$R --key right"; printf 'games=%s\n' "$work/g1" > "$work/group$n.cfg"; run group$n --more $R; done
+printf 'games=%s\n' "$work/g1" > "$work/group_kind.cfg"
+run group_kind --more $R --key right --key down

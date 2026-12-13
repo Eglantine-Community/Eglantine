@@ -1,28 +1,20 @@
 == start
-bar: [Games] Consoles Making Messages Settings
+bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Messages Settings
 > item Alpha = .CUE
+    about: Disc image (.cue)
   item Beta = .ISO
   item Change the games folder
 == consoles
-bar: Games [Consoles] Making Messages Settings
-> item Snapdragon aDSP of the tests = Not made
-  item CPS-1 of the tests = Not made
-  item Game Boy Advance of the tests = Not made
-  item Nintendo 64 of the tests = Unfinished
+bar: Games [Home consoles] Handhelds Arcade Computers Other machines Making Messages Settings
+> item Nintendo 64 of the tests = Unfinished
+    about: Not finished in xspe yet.
   item PlayStation of the tests = Ready
-  item XPS H266 of the tests = Ready
-  item Test toaster of the tests = Not made
-  item Show fewer consoles
+  item Show fewer machines
 == console
-bar: Games [Consoles] Making Messages Settings
-  item Snapdragon aDSP of the tests = Not made
-  item CPS-1 of the tests = Not made
-  item Game Boy Advance of the tests = Not made
+bar: Games [Home consoles] Handhelds Arcade Computers Other machines Making Messages Settings
   item Nintendo 64 of the tests = Unfinished
 > item PlayStation of the tests = Ready
-  item XPS H266 of the tests = Ready
-  item Test toaster of the tests = Not made
-  item Show fewer consoles
+  item Show fewer machines
 list: PlayStation of the tests (Ready)
   row Fast (HLE) = Selected
   row Balanced (MLE)
@@ -37,35 +29,34 @@ list: PlayStation of the tests (Ready)
   info Emulator file = (not known)
   info Build folder = ps1.hle
 == set_move
-bar: Games Consoles Making Messages [Settings]
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
 > item Jobs at once = 4
+    about: How many parts the build makes at once. Enter changes it.
   item Graphics limits = Standard
   item Quit
 == set_editing
-bar: Games Consoles Making Messages [Settings]
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
 > item Jobs at once = < 6 >
+    about: Left and right change it. Enter keeps it, Esc does not.
   item Graphics limits = Standard
   item Quit
 == set_drop
-bar: Games Consoles Making Messages [Settings]
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
 > item Jobs at once = 4
+    about: How many parts the build makes at once. Enter changes it.
   item Graphics limits = Standard
   item Quit
 == set_keep
-bar: Games Consoles Making Messages [Settings]
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 6
 > item Graphics limits = This computer's
+    about: Standard limits make an emulator that runs on any computer.
   item Quit
 == flag_keep
-bar: Games [Consoles] Making Messages Settings
-  item Snapdragon aDSP of the tests = Not made
-  item CPS-1 of the tests = Not made
-  item Game Boy Advance of the tests = Not made
+bar: Games [Home consoles] Handhelds Arcade Computers Other machines Making Messages Settings
   item Nintendo 64 of the tests = Unfinished
 > item PlayStation of the tests = Ready
-  item XPS H266 of the tests = Ready
-  item Test toaster of the tests = Not made
-  item Show fewer consoles
+  item Show fewer machines
 list: PlayStation of the tests (Ready)
   row Fast (HLE) = Selected
   row Balanced (MLE)
@@ -79,3 +70,30 @@ list: PlayStation of the tests (Ready)
   info Short name = ps1 (hle mode)
   info Emulator file = (not known)
   info Build folder = ps1.hle
+== group2
+bar: Games [Home consoles] Handhelds Arcade Computers Other machines Making Messages Settings
+> item Nintendo 64 of the tests = Unfinished
+    about: Not finished in xspe yet.
+  item PlayStation of the tests = Ready
+  item Show fewer machines
+== group3
+bar: Games Home consoles [Handhelds] Arcade Computers Other machines Making Messages Settings
+> item Game Boy Advance of the tests = Not made
+    about: Not made yet. Open it to make it.
+  item Show fewer machines
+== group4
+bar: Games Home consoles Handhelds [Arcade] Computers Other machines Making Messages Settings
+> item CPS-1 of the tests = Not made
+    about: Not made yet. Open it to make it.
+  item Show fewer machines
+== group5
+bar: Games Home consoles Handhelds Arcade [Computers] Other machines Making Messages Settings
+> item XPS H266 of the tests = Ready
+    about: Ready to play. Open to configure or rebuild.
+  item Show fewer machines
+== group_kind
+bar: Games Home consoles Handhelds Arcade Computers [Other machines] Making Messages Settings
+  item Snapdragon aDSP of the tests = Not made
+> item Test toaster of the tests = Not made
+    about: Its kind "toaster" is not in cmake/kinds.cmake: it is here for that reason.
+  item Show fewer machines

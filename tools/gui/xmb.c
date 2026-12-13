@@ -39,8 +39,16 @@
 
 /* ---- the state ---- */
 
-enum { C_GAMES, C_CONSOLES, C_MAKE, C_MESSAGES, C_SETTINGS, NCAT };
-static const char *const cat_name[NCAT] = {"Games", "Consoles", "Making", "Messages", "Settings"};
+/* the kinds of category on the bar: the games, a group of machines (cmake/kinds.cmake), the build, the log and the
+   settings. The bar has one category of each kind but C_CONSOLES, which has one for each group. */
+enum { C_GAMES, C_CONSOLES, C_MAKE, C_MESSAGES, C_SETTINGS };
+enum { MAXCAT = 24 };
+
+typedef struct {
+	int kind, group; /* group: the machines' group (Fe.groups), -1 all the machines */
+	int glyph;
+	char name[48];
+} Cat;
 
 /* what an item or a row does */
 enum {
@@ -57,7 +65,7 @@ enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC };
 /* the glyphs of the items that are not a game or a console */
 enum { G_GAMES, G_CONSOLES, G_MAKE, G_MESSAGES, G_SETTINGS, G_FOLDER, G_STOP, G_AGAIN, G_PAGE, G_TRASH, G_JOBS,
        G_LIMITS, G_QUIT, G_MORE, G_DISC, G_BOX, G_CART, G_WINDOW, G_MODE_HLE, G_MODE_MLE, G_MODE_LLE, G_BUILD,
-       G_CHIP, G_CLOCK, G_CHECK, G_WRENCH, G_INFO, G_FILE, G_BACK };
+       G_CHIP, G_CLOCK, G_CHECK, G_WRENCH, G_INFO, G_FILE, G_BACK, G_HANDHELD, G_ARCADE, G_COMPUTER, G_PHONE };
 /* an icon: a glyph, a game's kind, or a console's name */
 enum { IK_GLYPH, IK_GAME, IK_CONSOLE };
 /* the rows of a panel */
@@ -111,9 +119,11 @@ typedef struct {
 	short *rb_diff, *rb_acc;
 	int rb_w, rb_h;
 
-	int cat, isel[NCAT], all;
-	double catpos, itempos[NCAT], intro;
-	Tw tw_cat, tw_item[NCAT], tw_row, tw_panel, tw_dlg, tw_intro;
+	Cat cats[MAXCAT]; /* the bar, from the left */
+	int ncat;
+	int cat, isel[MAXCAT], all; /* cat: the place on the bar of the category chosen */
+	double catpos, itempos[MAXCAT], intro;
+	Tw tw_cat, tw_item[MAXCAT], tw_row, tw_panel, tw_dlg, tw_intro;
 	Item *items;
 	int nitems;
 
@@ -573,6 +583,44 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 		break;
 	}
 	case G_MODE_LLE:
+	case G_HANDHELD: {
+		/* a body held across, its screen in the middle, a pad at the left and two buttons at the right */
+		rrect(c, (Rect){(int)(cx - r), (int)(cy - r * 0.52), (int)(2 * r), (int)(r * 1.04)}, (int)(r * 0.4), col, al);
+		rrect(c, (Rect){(int)(cx - r * 0.44), (int)(cy - r * 0.34), (int)(r * 0.88), (int)(r * 0.68)},
+		      (int)fmax(1, r * 0.06), X_INK, al);
+		int pw = (int)fmax(2, r * 0.1);
+		mt_fill(c, (Rect){(int)(cx - r * 0.8), (int)(cy - pw / 2.0), (int)(r * 0.26), pw}, X_INK, al);
+		mt_fill(c, (Rect){(int)(cx - r * 0.67 - pw / 2.0), (int)(cy - r * 0.13), pw, (int)(r * 0.26)}, X_INK, al);
+		disc(c, cx + r * 0.62, cy - r * 0.1, r * 0.08, X_INK, al);
+		disc(c, cx + r * 0.78, cy + r * 0.08, r * 0.08, X_INK, al);
+		break;
+	}
+	case G_ARCADE: {
+		/* a stick: a ball on a shaft over a base */
+		disc(c, cx, cy - r * 0.48, r * 0.3, col, al);
+		mt_fill(c, (Rect){(int)(cx - r * 0.07), (int)(cy - r * 0.3), (int)fmax(2, r * 0.14), (int)(r * 0.6)}, col,
+			al);
+		rrect(c, (Rect){(int)(cx - r * 0.8), (int)(cy + r * 0.28), (int)(r * 1.6), (int)(r * 0.44)},
+		      (int)(r * 0.12), col, al);
+		break;
+	}
+	case G_COMPUTER: {
+		/* a screen on a foot, a keyboard under it */
+		int th = (int)fmax(2, t * 1.2);
+		mt_frame(c, (Rect){(int)(cx - r * 0.78), (int)(cy - r * 0.86), (int)(r * 1.56), (int)(r * 1.08)}, th, col,
+			 al);
+		mt_fill(c, (Rect){(int)(cx - r * 0.12), (int)(cy + r * 0.22), (int)(r * 0.24), (int)(r * 0.2)}, col, al);
+		rrect(c, (Rect){(int)(cx - r), (int)(cy + r * 0.5), (int)(2 * r), (int)(r * 0.36)}, (int)(r * 0.08), col,
+		      al);
+		break;
+	}
+	case G_PHONE: {
+		/* a body held upright, its screen and its button */
+		rrect(c, (Rect){(int)(cx - r * 0.5), (int)(cy - r), (int)(r * 1.0), (int)(2 * r)}, (int)(r * 0.16), col, al);
+		mt_fill(c, (Rect){(int)(cx - r * 0.38), (int)(cy - r * 0.78), (int)(r * 0.76), (int)(r * 1.34)}, X_INK, al);
+		disc(c, cx, cy + r * 0.78, r * 0.1, X_INK, al);
+		break;
+	}
 	case G_CHIP: {
 		/* IC microchip with perimeter pins for Whole console (LLE) / CPU/SPU options */
 		int bw = (int)(r * 1.12), bh = (int)(r * 1.12);
@@ -709,6 +757,53 @@ static Item *add(App *a, int act, int arg, int icon, int g)
 
 static int building(const App *a) { return a->f.b.pid != 0; }
 
+/* the kind of the category at place P of the bar */
+static int catk(const App *a, int p) { return p >= 0 && p < a->ncat ? a->cats[p].kind : -1; }
+
+/* the place of the first category of KIND (C_CONSOLES: of GROUP, or the first group when GROUP is -1), or -1 */
+static int cat_of(const App *a, int kind, int group)
+{
+	for (int p = 0; p < a->ncat; p++)
+		if (a->cats[p].kind == kind && (group < 0 || a->cats[p].group == group))
+			return p;
+	return -1;
+}
+
+static int group_glyph(const char *icon)
+{
+	static const char *const n[] = {"console", "handheld", "arcade", "computer", "phone", "chip"};
+	static const int g[] = {G_CONSOLES, G_HANDHELD, G_ARCADE, G_COMPUTER, G_PHONE, G_CHIP};
+	for (int i = 0; i < 6; i++)
+		if (!strcmp(icon, n[i]))
+			return g[i];
+	return G_CONSOLES;
+}
+
+static void add_cat(App *a, int kind, int group, int glyph_id, const char *name)
+{
+	if (a->ncat == MAXCAT)
+		return;
+	Cat *c = &a->cats[a->ncat++];
+	c->kind = kind, c->group = group, c->glyph = glyph_id;
+	snprintf(c->name, sizeof c->name, "%s", name);
+}
+
+/* the bar: Games, a category for each group of machines (one for all of them when the tree declares no group),
+   Making, Messages and Settings */
+static void make_cats(App *a)
+{
+	const Fe *f = &a->f;
+	a->ncat = 0;
+	add_cat(a, C_GAMES, -1, G_GAMES, "Games");
+	for (int g = 0; g < f->ngroups; g++)
+		add_cat(a, C_CONSOLES, g, group_glyph(f->groups[g].icon), f->groups[g].title);
+	if (!f->ngroups)
+		add_cat(a, C_CONSOLES, -1, G_CONSOLES, "Consoles");
+	add_cat(a, C_MAKE, -1, G_MAKE, "Making");
+	add_cat(a, C_MESSAGES, -1, G_MESSAGES, "Messages");
+	add_cat(a, C_SETTINGS, -1, G_SETTINGS, "Settings");
+}
+
 /* 1 when the item or row of ACT and ARG is the setting being changed */
 static int editing(const App *a, int ed, int act, int arg)
 {
@@ -720,7 +815,8 @@ static void make_items(App *a, int cat)
 	Fe *f = &a->f;
 	a->nitems = 0;
 	char t[128];
-	switch (cat) {
+	int grp = cat >= 0 && cat < a->ncat ? a->cats[cat].group : -1;
+	switch (catk(a, cat)) {
 	case C_GAMES:
 		if (f->r.pid) {
 			Item *it = add(a, A_STOP_GAME, 0, IK_GLYPH, G_STOP);
@@ -764,6 +860,8 @@ static void make_items(App *a, int cat)
 		}
 		int hidden = 0;
 		for (int i = 0; i < f->nmach; i++) {
+			if (grp >= 0 && f->machs[i].group != grp)
+				continue;
 			if (!fe_listed(f, i, a->all)) {
 				hidden++;
 				continue;
@@ -794,9 +892,12 @@ static void make_items(App *a, int cat)
 				it->val_col = X_ICE;
 				snprintf(it->sub, sizeof it->sub, "Not made yet. Open it to make it.");
 			}
+			if (!m->kind_known && f->ngroups)
+				snprintf(it->sub, sizeof it->sub, "Its kind \"%.40s\" is not in cmake/kinds.cmake: it is here "
+					 "for that reason.", m->kind);
 		}
 		Item *it = add(a, A_ALLCONS, 0, IK_GLYPH, G_MORE);
-		snprintf(it->title, sizeof it->title, "%s", a->all ? "Show fewer consoles" : "Show all consoles");
+		snprintf(it->title, sizeof it->title, "%s", a->all ? "Show fewer machines" : "Show all machines");
 		snprintf(it->sub, sizeof it->sub,
 			 a->all ? "Only those whose games the library lists." : "%d more, some not finished.", hidden);
 		break;
@@ -1167,8 +1268,32 @@ static void open_dialog(App *a, int d) { a->dlg = d, a->dsel = 0; }
 
 static void go_cat(App *a, int c)
 {
-	a->cat = c < 0 ? 0 : c >= NCAT ? NCAT - 1 : c;
+	a->cat = c < 0 ? 0 : c >= a->ncat ? a->ncat - 1 : c;
 	close_panel(a);
+}
+
+/* to the first category of KIND (C_CONSOLES: the first group) */
+static void go_kind(App *a, int kind)
+{
+	int p = cat_of(a, kind, -1);
+	if (p >= 0)
+		go_cat(a, p);
+}
+
+/* the category of machine I's group, its item chosen (all shown, when it is not listed now), its list open */
+static void open_console(App *a, int i)
+{
+	int p = cat_of(a, C_CONSOLES, a->f.ngroups ? a->f.machs[i].group : -1);
+	if (p < 0)
+		return;
+	go_cat(a, p);
+	if (!fe_listed(&a->f, i, a->all))
+		a->all = 1;
+	make_items(a, p);
+	for (int k = 0; k < a->nitems; k++)
+		if (a->items[k].act == A_CONSOLE && a->items[k].arg == i)
+			a->isel[p] = k;
+	open_panel(a, PN_CONSOLE, i);
 }
 
 /* ---- a setting changed: ENTER starts it, Left and Right change the value, ENTER keeps it, ESC drops it ---- */
@@ -1235,7 +1360,7 @@ static void act_item(App *a, const Item *it)
 		a->all = !a->all;
 		break;
 	case A_TO_CONSOLES:
-		go_cat(a, C_CONSOLES);
+		go_kind(a, C_CONSOLES);
 		break;
 	case A_LOG:
 		open_panel(a, PN_LOG, 0);
@@ -1279,7 +1404,7 @@ static void act_row(App *a, const Row *r)
 	char key[160];
 	switch (r->act) {
 	case A_TO_CONSOLES:
-		go_cat(a, C_CONSOLES);
+		go_kind(a, C_CONSOLES);
 		break;
 	case P_PLAY: {
 		char t[128];
@@ -1290,13 +1415,13 @@ static void act_row(App *a, const Row *r)
 	}
 	case P_MAKE:
 		fe_build_start(f);
-		go_cat(a, C_MAKE);
+		go_kind(a, C_MAKE);
 		break;
 	case P_PROGRESS:
-		go_cat(a, C_MAKE);
+		go_kind(a, C_MAKE);
 		break;
 	case P_TOGAMES:
-		go_cat(a, C_GAMES);
+		go_kind(a, C_GAMES);
 		break;
 	case P_MODE:
 		f->modei = r->arg;
@@ -1378,14 +1503,8 @@ static void dlg_press(App *a, int i)
 			sv_pick(f, a->v.win, 1);
 		} else if (i == settings_i) {
 			f->need_go = 0;
-			if (fe_need_open_console(f) && f->cur >= 0) {
-				go_cat(a, C_CONSOLES);
-				make_items(a, C_CONSOLES);
-				for (int k = 0; k < a->nitems; k++)
-					if (a->items[k].act == A_CONSOLE && a->items[k].arg == f->cur)
-						a->isel[C_CONSOLES] = k;
-				open_panel(a, PN_CONSOLE, f->cur);
-			}
+			if (fe_need_open_console(f) && f->cur >= 0)
+				open_console(a, f->cur);
 		} else {
 			f->need_go = 0;
 		}
@@ -1551,7 +1670,7 @@ static void draw_cats(App *a, const Lay *l, int al)
 	double p = a->panelv;
 	int ca0 = (int)(al * (1 - out_circ(p)));
 	double shx = panel_shift_x(l, p);
-	for (int k = 0; k < NCAT; k++) {
+	for (int k = 0; k < a->ncat; k++) {
 		double d = k - a->catpos, x = l->cx + d * l->sh + a->dragx + shx;
 		if (x < -l->sh || x > c->w + l->sh)
 			continue;
@@ -1567,7 +1686,7 @@ static void draw_cats(App *a, const Lay *l, int al)
 		Rect hr = {(int)(x - l->sh * 0.42), (int)(l->cy - l->icon * 0.52), (int)(l->sh * 0.84), (int)(l->icon * 1.04)};
 		if (!a->panel && a->hover_id == hid && k != a->cat)
 			ca = al;
-		glyph(a, k, x, l->cy, sz * 0.78, 0xffffff, ca);
+		glyph(a, a->cats[k].glyph, x, l->cy, sz * 0.78, 0xffffff, ca);
 		if (!a->panel)
 			hot(a, hid, hr);
 	}
@@ -1588,7 +1707,7 @@ static void draw_items(App *a, const Lay *l, int al)
 	int lal = (int)(ia * (1 - out_circ(p)));
 	/* clip cleanly below floating header and above bottom margin */
 	int top_clip = l->safe.y + l->hdr_h;
-	int bot_clip = l->safe.y + l->safe.h - (a->ed || (a->cat == C_SETTINGS && a->isel[C_SETTINGS] <= 1) ? l->ftr_h : 12);
+	int bot_clip = l->safe.y + l->safe.h - (a->ed || (catk(a, a->cat) == C_SETTINGS && a->isel[a->cat] <= 1) ? l->ftr_h : 12);
 	Rect clip = {l->safe.x, top_clip, l->safe.w, bot_clip - top_clip};
 	cv_clip(c, clip);
 	for (int i = 0; i < a->nitems; i++) {
@@ -1605,7 +1724,7 @@ static void draw_items(App *a, const Lay *l, int al)
 		int rpad = (int)fmax(24, 48 * l->sf);
 		int rx = l->safe.x + l->safe.w - rpad;
 		int hov = !a->panel && lal > 0 && a->hover_id == hid;
-		int has_prog = k == a->cat && a->cat == C_MAKE && i == 0 && near > 0.5 &&
+		int has_prog = k == a->cat && catk(a, a->cat) == C_MAKE && i == 0 && near > 0.5 &&
 			       (a->f.phase == B_STEPS || a->f.phase == B_CONFIG || a->f.phase == B_DONE ||
 				a->f.phase == B_FAILED);
 
@@ -1617,9 +1736,9 @@ static void draw_items(App *a, const Lay *l, int al)
 		if (lal > 0) {
 			int la = hov ? lal : lal * (int)(0.72 * 255 + 0.28 * 255 * near) / 255;
 			int lh = ft_line(FT_REG, l->font);
-			double df = (k == C_SETTINGS) ? desc_fade(a->t - a->focus_t) : 1.0;
+			double df = (catk(a, k) == C_SETTINGS) ? desc_fade(a->t - a->focus_t) : 1.0;
 			int has_sub = it->sub[0] && near > 0.5 && df > 0.01;
-			int ty = (int)(y - lh / 2.0 - (has_prog ? l->font2 * 0.55 : (it->sub[0] && near > 0.5 && k != C_SETTINGS) ? l->font2 * 0.3 : 0));
+			int ty = (int)(y - lh / 2.0 - (has_prog ? l->font2 * 0.55 : (it->sub[0] && near > 0.5 && catk(a, k) != C_SETTINGS) ? l->font2 * 0.3 : 0));
 			int vw = 0;
 			if (it->val[0] && !a->narrow && (near > 0.5 || hov)) {
 				int vface = near > 0.5 ? FT_BOLD : FT_REG;
@@ -1971,12 +2090,12 @@ static void draw_chrome(App *a, const Lay *l)
 
 	/* floating breadcrumb title directly over the wave */
 	char title[260];
-	if (a->panel == PN_LOG && a->cat == C_MESSAGES)
+	if (a->panel == PN_LOG && catk(a, a->cat) == C_MESSAGES)
 		snprintf(title, sizeof title, "Messages  ›  Log");
-	else if (a->panel && a->ptitle[0] && strcmp(cat_name[a->cat], a->ptitle))
-		snprintf(title, sizeof title, "%s  ›  %.180s", cat_name[a->cat], a->ptitle);
+	else if (a->panel && a->ptitle[0] && strcmp(a->cats[a->cat].name, a->ptitle))
+		snprintf(title, sizeof title, "%s  ›  %.180s", a->cats[a->cat].name, a->ptitle);
 	else
-		snprintf(title, sizeof title, "%s", cat_name[a->cat]);
+		snprintf(title, sizeof title, "%s", a->cats[a->cat].name);
 
 	/* floating top-right status (and borderless 'Clear' action when viewing a non-empty log) */
 	int rx = l->safe.x + l->safe.w - px;
@@ -2052,7 +2171,7 @@ static void draw_hints(App *a, const Lay *l)
 		hints = "Up/Down, PgUp/PgDn: Scroll   ·   Left / Esc: Back";
 	else if (a->panel)
 		hints = "Up/Down: Select   ·   Enter: Choose   ·   Left / Esc: Back";
-	else if (a->cat == C_SETTINGS && a->isel[C_SETTINGS] <= 1)
+	else if (catk(a, a->cat) == C_SETTINGS && a->isel[a->cat] <= 1)
 		hints = "Enter: Change";
 	if (!hints)
 		return;
@@ -2095,7 +2214,7 @@ static int step(App *a)
 {
 	int m = 0;
 	a->catpos = follow(&a->tw_cat, a->catpos, a->cat, a->t, XMB_DELAY, 1, &m);
-	for (int i = 0; i < NCAT; i++)
+	for (int i = 0; i < a->ncat; i++)
 		a->itempos[i] = follow(&a->tw_item[i], a->itempos[i], a->isel[i], a->t, XMB_DELAY, 1, &m);
 	a->ppos = follow(&a->tw_row, a->ppos, a->psel < 0 ? 0 : a->psel, a->t, XMB_DELAY, 1, &m);
 	a->panelv = follow(&a->tw_panel, a->panelv, a->panel ? 1 : 0, a->t, XMB_DELAY, 0, &m);
@@ -2437,8 +2556,8 @@ static int dump(App *a, const char *path)
 		return 1;
 	}
 	fprintf(f, "bar:");
-	for (int c = 0; c < NCAT; c++)
-		fprintf(f, " %s%s%s", c == a->cat ? "[" : "", cat_name[c], c == a->cat ? "]" : "");
+	for (int c = 0; c < a->ncat; c++)
+		fprintf(f, " %s%s%s", c == a->cat ? "[" : "", a->cats[c].name, c == a->cat ? "]" : "");
 	fprintf(f, "\n");
 	make_items(a, a->cat);
 	for (int i = 0; i < a->nitems; i++) {
@@ -2447,6 +2566,8 @@ static int dump(App *a, const char *path)
 		if (it->val[0])
 			fprintf(f, " = %s", it->val);
 		fprintf(f, "\n");
+		if (i == a->isel[a->cat] && it->sub[0] && !a->panel)
+			fprintf(f, "    about: %s\n", it->sub);
 	}
 	if (a->panel) {
 		make_rows(a);
@@ -2572,22 +2693,18 @@ int main(int argc, char **argv)
 	take_ask(a);
 	fe_choose_name(&a->f, o.machine, o.mode);
 	a->all = o.more;
-	a->cat = C_GAMES;
+	make_cats(a);
+	a->cat = cat_of(a, C_GAMES, -1);
 	if (o.screen) {
 		static const char *const names[] = {"games", "consoles", "console", "build", "log", "settings"};
 		static const int cats[] = {C_GAMES, C_CONSOLES, C_CONSOLES, C_MAKE, C_MESSAGES, C_SETTINGS};
 		for (int i = 0; i < 6; i++)
-			if (!strcmp(o.screen, names[i]))
-				a->cat = cats[i];
+			if (!strcmp(o.screen, names[i]) && cat_of(a, cats[i], -1) >= 0)
+				a->cat = cat_of(a, cats[i], -1);
 		if (!strcmp(o.screen, "console")) {
 			sv_choose_default(&a->f);
-			if (a->f.cur >= 0) {
-				make_items(a, C_CONSOLES);
-				for (int i = 0; i < a->nitems; i++)
-					if (a->items[i].act == A_CONSOLE && a->items[i].arg == a->f.cur)
-						a->isel[C_CONSOLES] = i;
-				open_panel(a, PN_CONSOLE, a->f.cur);
-			}
+			if (a->f.cur >= 0)
+				open_console(a, a->f.cur);
 		}
 		if (!strcmp(o.screen, "log"))
 			open_panel(a, PN_LOG, 0);
@@ -2598,18 +2715,18 @@ int main(int argc, char **argv)
 		if (!strcmp(o.dialog, "quit"))
 			open_dialog(a, DL_QUIT);
 		else if (!strcmp(o.dialog, "play") && o.game >= 0 && o.game < a->f.ng) {
-			a->cat = C_GAMES;
-			make_items(a, C_GAMES);
+			a->cat = cat_of(a, C_GAMES, -1);
+			make_items(a, a->cat);
 			for (int i = 0; i < a->nitems; i++)
 				if (a->items[i].act == A_GAME && a->items[i].arg == o.game)
-					a->isel[C_GAMES] = i;
+					a->isel[a->cat] = i;
 			a->f.gsel = o.game;
 			open_panel(a, PN_PLAY, o.game);
 		}
 	}
 	a->catpos = a->cat;
 	clamp_sel(a);
-	for (int i = 0; i < NCAT; i++)
+	for (int i = 0; i < a->ncat; i++)
 		a->itempos[i] = a->isel[i];
 	if (a->panel)
 		a->panelv = 1;

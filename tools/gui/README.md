@@ -619,10 +619,21 @@ file:
 `xmb` is a third front end. It does what `dumb` does, with the same
 functions, defaults and options, and with the look of RetroArch's legacy
 XMB menu ([RETROARCH] in `docs/refs.md`, v1.22.2): the categories (Games,
-Consoles, Making, Messages, Settings) are on one horizontal line, and the
-items of the chosen category are in a column under it. The items before
-the chosen one go above the line. A choice opens a list of its own, which
-comes in from the right while the column moves to the left.
+a category for each group of machines, Making, Messages, Settings) are on
+one horizontal line, and the items of the chosen category are in a column
+under it. The items before the chosen one go above the line. A choice opens
+a list of its own, which comes in from the right while the column moves to
+the left.
+
+The groups of machines come from the tree, not from the GUI: each
+`machine.cmake` gives its kind (`XSPE_MACHINE_KIND`), and
+`cmake/kinds.cmake` gives the order of the kinds, the words of each kind's
+group and its icon (docs/machines.md, "The names"). The groups now are Home
+consoles, Handhelds, Arcade, Computers, Phones and Miscellaneous (programs
+and chips). A group with no machine is not shown. A machine of a kind that
+the file does not declare is in the last group, and its item says so. A
+tree with no `cmake/kinds.cmake` has one category, Consoles, for all the
+machines.
 
 ```sh
 cd tools/gui && make xmb    # needs pkg-config, SDL 3 and FreeType; fontconfig if it is there

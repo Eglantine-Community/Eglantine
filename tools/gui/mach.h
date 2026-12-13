@@ -17,7 +17,22 @@ typedef struct {
 	char modes[3][4];  /* XSPE_MACHINE_MODES: hle, mle, lle; the first is the default */
 	int nmodes;
 	char refused[512]; /* machine.cmake's FATAL_ERROR (a skeleton), or "" */
+	int group;         /* its group of machines (mach_groups), -1 before they are read */
+	int kind_known;    /* 0 when cmake/kinds.cmake does not declare its kind: it is in the last group */
 } MachInfo;
+
+/* a group of machines for a front end: the kinds of cmake/kinds.cmake with the same words */
+typedef struct {
+	char title[48]; /* XSPE_MACHINE_KIND_GROUP_<kind> */
+	char icon[16];  /* XSPE_MACHINE_KIND_ICON_<kind>: console, handheld, arcade, computer, phone, chip */
+	char kinds[96]; /* its kinds, apart by spaces */
+	int n;          /* its machines */
+} MachGroup;
+
+/* the groups of SRC's cmake/kinds.cmake that have machines of M (N of them), in the order of
+   XSPE_MACHINE_KINDS; each machine's group into its group -> their count into *OUT (malloc'd), or 0 when the file
+   declares none (then each machine's group is -1) */
+int mach_groups(const char *src, MachInfo *m, int n, MachGroup **out);
 
 /* the parts of a machine's board for the Kit manager's picture of it (board.c), all of them read from the tree:
    PART_CPU the main CPU's model (XSPE_MACHINE_CPU); PART_COPRO the guests' other models (XSPE_<ISA>_MODELS, or the

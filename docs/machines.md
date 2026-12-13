@@ -140,6 +140,11 @@ that can stop a build, so that a skeleton has its names too:
 The long name stays the README's first heading. A front end shows the short name in its lists, and the long
 name in the details. The build does not read these variables.
 
+`cmake/kinds.cmake` declares the kinds: their order, the words of each kind's group, and the group's icon
+(`program` and `chip` are one group, "Miscellaneous"). `xmb` shows each group that has a machine as a category
+of its bar. A new kind goes in that file, not in a front end. A machine of a kind that the file does not declare
+is in the last group, and `xmb` says so.
+
 ## Shared work across the skeletons
 
 Work that more than one skeleton waits on, so it is worth doing once:

@@ -153,6 +153,8 @@ typedef struct Fe {
 
 	char self[PATH_MAX], src[PATH_MAX];
 	MachInfo *machs;
+	MachGroup *groups; /* the groups of the machines (cmake/kinds.cmake), each machine's in its group */
+	int ngroups;
 	int nmach, cur, modei, vkdev, jobs;
 	char **kits;
 	char (*kitmach)[48];

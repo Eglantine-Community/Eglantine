@@ -1394,6 +1394,8 @@ void fe_reload_tree(Fe *a)
 	free(a->machs);
 	a->machs = NULL;
 	a->nmach = mach_list(a->src, &a->machs);
+	free(a->groups);
+	a->ngroups = mach_groups(a->src, a->machs, a->nmach, &a->groups);
 	a->cur = -1;
 	a->kitname[0] = a->kitfor[0] = a->optkey[0] = a->mokey[0] = 0;
 	fe_find_kits(a);
@@ -1647,6 +1649,7 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 	a->jobs = ncpu();
 	a->follow = 1;
 	a->nmach = mach_list(a->src, &a->machs);
+	a->ngroups = mach_groups(a->src, a->machs, a->nmach, &a->groups);
 	fe_find_kits(a);
 	xspe_sync_head(a->src, a->sync_head, sizeof a->sync_head);
 	a->saveconf = saveconf;

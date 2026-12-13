@@ -280,6 +280,71 @@ int mach_list(const char *src, MachInfo **out)
 	return n;
 }
 
+int mach_groups(const char *src, MachInfo *m, int n, MachGroup **out)
+{
+	char path[4096], var[160];
+	snprintf(path, sizeof path, "%s/cmake/kinds.cmake", src);
+	*out = NULL;
+	for (int i = 0; i < n; i++)
+		m[i].group = -1, m[i].kind_known = 0;
+	Cmk *c = cmk_new(capture, NULL);
+	if (access(path, R_OK) || cmk_include(c, path)) {
+		cmk_free(c);
+		return 0;
+	}
+	Strs kinds = {0};
+	list_split(cmk_get(c, "XSPE_MACHINE_KINDS"), &kinds);
+	MachGroup *g = NULL;
+	int ng = 0;
+	/* each kind's group: the first group of its words, else a new one */
+	int *kg = xmalloc((kinds.n + 1) * sizeof *kg);
+	for (size_t k = 0; k < kinds.n; k++) {
+		snprintf(var, sizeof var, "XSPE_MACHINE_KIND_GROUP_%s", kinds.v[k]);
+		const char *t = cmk_get(c, var);
+		t = t && *t ? t : kinds.v[k];
+		int j = 0;
+		while (j < ng && strcmp(g[j].title, t))
+			j++;
+		if (j == ng) {
+			g = xrealloc(g, (size_t)(ng + 1) * sizeof *g);
+			memset(&g[ng], 0, sizeof *g);
+			snprintf(g[ng].title, sizeof g[ng].title, "%s", t);
+			snprintf(var, sizeof var, "XSPE_MACHINE_KIND_ICON_%s", kinds.v[k]);
+			const char *ic = cmk_get(c, var);
+			snprintf(g[ng].icon, sizeof g[ng].icon, "%s", ic ? ic : "");
+			ng++;
+		}
+		size_t l = strlen(g[j].kinds);
+		snprintf(g[j].kinds + l, sizeof g[j].kinds - l, "%s%s", l ? " " : "", kinds.v[k]);
+		kg[k] = j;
+	}
+	for (int i = 0; i < n && ng; i++) {
+		m[i].group = ng - 1;
+		for (size_t k = 0; k < kinds.n; k++)
+			if (!strcmp(m[i].kind, kinds.v[k])) {
+				m[i].group = kg[k], m[i].kind_known = 1;
+				break;
+			}
+		g[m[i].group].n++;
+	}
+	free(kg);
+	strs_free(&kinds);
+	cmk_free(c);
+	/* the groups with no machine are left out, and the machines' numbers follow */
+	int k = 0, *map = xmalloc((size_t)(ng + 1) * sizeof *map);
+	for (int j = 0; j < ng; j++) {
+		map[j] = g[j].n ? k : -1;
+		if (g[j].n)
+			g[k++] = g[j];
+	}
+	for (int i = 0; i < n; i++)
+		if (m[i].group >= 0)
+			m[i].group = map[m[i].group];
+	free(map);
+	*out = g;
+	return k;
+}
+
 /* the model of the kit's name, as cmake/kit.cmake names the binary: XSPE_MACHINE_CPU, else the first model of
    the first guest's XSPE_<ISA>_MODELS, else that guest's name */
 static void kit_model(Cmk *m, char *model, size_t size)
