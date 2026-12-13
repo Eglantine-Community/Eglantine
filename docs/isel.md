@@ -718,17 +718,17 @@ bodies for a whole-register match, their lane bodies for a `vmap`.
 lane of its result is the same function of its operands' same lane. That
 function is read off the form's SDM semantics, not written: `x86-dag-run`
 runs the body on symbols as a shared DAG (a form the SDM writes byte by byte,
-PCMPEQB, would make SYMEXEC's trees 3^16 nodes), and `x86-lane-field` reads
+PCMPEQB, would make SYMEXEC's trees 3^16 nodes), and `lane-field` (tile.lisp) reads
 lane k's bits out of it through dpb chains, vmaps, the logic operations,
 choices and the low bits of arithmetic. PADDD (a vmap), PCMPGTD and PMULLD
 (written lane by lane) and PMADDWD (two halfword products per lane) are lane
 maps; PSHUFD, PSRLDQ and PMOVSXWD (a lane reading another) are not.
 
-**The cover** (`x86-vec-lane-cover`, the `:x86` table's `:lane-cover`,
-tile.lisp's hook for a `vmap`): each operand of the vmap is covered whole, the
+**The cover** (`vec-lane-cover-body` in tile.lisp, shared by both
+`x86-vec-lane-cover` and `a64-vec-lane-cover`): each operand of the vmap is covered whole, the
 lane body with the tiles' lane bodies of its width and the core identities of
 `lane-alternatives` (tile.lisp: host-neutral; `x86-lane-alternatives` adds x86's
-comparison masks, and the float lanes' NaN rules are read from the exact lane tiles,
+comparison masks, `a64-lane-alternatives` adds NEON spellings, and the float lanes' NaN rules are read from the exact lane tiles,
 fexact.lisp's `fp-lane-*`), and the lane plan is the `:v128` plan doing it on
 whole registers: the same forms, a lane known at translation a splatted
 constant, an immediate itself. The identities, true on any host: a lane holds

@@ -51,29 +51,51 @@
           (*verify-space-write* (funcall *verify-space-write* w a v space))
           (t (error "a64vec: no writer for secondary memory space ~S" space))))
 
+  (defun a64-derive-v128-memory-forms (&optional (isa 'isa.a64::a64))
+    "Derive (values load128-insn store128-insn) for 128-bit register-offset SIMD load/store from ISA."
+    (let ((load128 nil) (store128 nil))
+      (dolist (i (isa-insn-list isa) (values load128 store128))
+        (let ((fnames (mapcar #'first (insn-fields i))))
+          (when (and (insn-body i)
+                     (a64-has-fields-p fnames '(isa.a64::rt isa.a64::rn isa.a64::rm isa.a64::option isa.a64::s isa.a64::size)))
+            (let* ((fixed '((isa.a64::option . 2) (isa.a64::s . 0) (isa.a64::size . 0)))
+                   (base (remove-if (lambda (a) (assoc (car a) fixed)) (guest-assumptions i)))
+                   (writes (latest-writes (guest-writes i (append fixed base)))))
+              (when (= (length writes) 1)
+                (let ((place (caar writes)) (rhs (cdar writes)))
+                  (cond
+                    ((and (null load128)
+                          (equal place '(:place (:rf isa.a64::vreg isa.a64::rt)))
+                          (eql (a64-find-mem-op rhs '(mem-read wmem-read smem-read)) 128))
+                     (setq load128 (insn-name i)))
+                    ((and (null store128)
+                          (consp place) (member (car place) '(:effect :store))
+                          (eql (a64-find-mem-op rhs '(mem-write wmem-write smem-write)) 128))
+                     (setq store128 (insn-name i))))))))))))
+
   (defun a64-smem-tiles ()
-    "secondary-space load/store tiles backed by A64 register-offset GPR and 128-bit Q LDR/STR encodings"
-    (append
-     (loop for (w load store) in *a64-memory-forms*
-           collect (list :op (list :smem :load w) :rkind :i64 :params '(addr space) :okinds '(:i64 :space)
-                         :body `(a64-smem ,w addr space) :insn load :mem-width w)
-           collect (list :op (list :smem :store w) :rkind :effect :params '(v addr space) :okinds '(:i64 :i64 :space)
-                         :body (let ((*uwidth-leaf* (lambda (x) (and (member x '(v addr)) 64))))
-                                 (simp (strip-operand-wraps `(a64-sstore ,w addr (wrap ,w v) space) '(v addr))))
-                         :insn store :mem-width w)
-           when (> w 8)
-             collect (list :op (list :smem :store-whole w) :rkind :effect :params '(v addr space)
-                           :okinds '(:i64 :i64 :space) :body `(a64-sstore ,w addr v space) :insn store :mem-width w))
-     ;; 128-bit Q load/store in secondary spaces (LDR Qt, [Xbase, Xaddr]; STR Qt, [Xbase, Xaddr])
-     (list (list :op '(:smem :load 128) :rkind :v128 :params '(addr space) :okinds '(:i64 :space)
-                 :body '(a64-smem 128 addr space) :insn 'isa.a64::ldr-v-q-reg :mem-width 128)
-           (list :op '(:smem :store 128) :rkind :effect :params '(v addr space) :okinds '(:v128 :i64 :space)
-                 :body '(a64-sstore 128 addr v space) :insn 'isa.a64::str-v-q-reg :mem-width 128)
-           ;; 128-bit flat-memory load/store for guests with flat 128-bit memory (e.g. PPU VMX)
-           (list :op '(:mem :load 128) :rkind :v128 :params '(addr) :okinds '(:i64)
-                 :body '(le-mem 128 addr) :insn 'isa.a64::ldr-v-q-reg :mem-width 128)
-           (list :op '(:mem :store 128) :rkind :effect :params '(v addr) :okinds '(:v128 :i64)
-                 :body '(le-store 128 addr v) :insn 'isa.a64::str-v-q-reg :mem-width 128))))
+    "secondary-space and 128-bit flat load/store tiles backed by DEFINSN-derived A64 register-offset forms"
+    (multiple-value-bind (ldr128 str128) (a64-derive-v128-memory-forms)
+      (append
+       (loop for (w load store) in *a64-memory-forms*
+             collect (list :op (list :smem :load w) :rkind :i64 :params '(addr space) :okinds '(:i64 :space)
+                           :body `(a64-smem ,w addr space) :insn load :mem-width w)
+             collect (list :op (list :smem :store w) :rkind :effect :params '(v addr space) :okinds '(:i64 :i64 :space)
+                           :body (let ((*uwidth-leaf* (lambda (x) (and (member x '(v addr)) 64))))
+                                   (simp (strip-operand-wraps `(a64-sstore ,w addr (wrap ,w v) space) '(v addr))))
+                           :insn store :mem-width w)
+             when (> w 8)
+               collect (list :op (list :smem :store-whole w) :rkind :effect :params '(v addr space)
+                             :okinds '(:i64 :i64 :space) :body `(a64-sstore ,w addr v space) :insn store :mem-width w))
+       (when (and ldr128 str128)
+         (list (list :op '(:smem :load 128) :rkind :v128 :params '(addr space) :okinds '(:i64 :space)
+                     :body '(a64-smem 128 addr space) :insn ldr128 :mem-width 128)
+               (list :op '(:smem :store 128) :rkind :effect :params '(v addr space) :okinds '(:v128 :i64 :space)
+                     :body '(a64-sstore 128 addr v space) :insn str128 :mem-width 128)
+               (list :op '(:mem :load 128) :rkind :v128 :params '(addr) :okinds '(:i64)
+                     :body '(le-mem 128 addr) :insn ldr128 :mem-width 128)
+               (list :op '(:mem :store 128) :rkind :effect :params '(v addr) :okinds '(:v128 :i64)
+                     :body '(le-store 128 addr v) :insn str128 :mem-width 128))))))
 
   ;; ---- generic inliner for src/isa/a64/fp.lisp helpers under reset FPCR = 0 ------------------------------
 
@@ -587,52 +609,101 @@
                                                      `((ftype . ,ft) (opc . ,opc)) :bits bits))))))))
           (nreverse out)))))
 
-  ;; ---- scalar FP comparisons: FCMP + CSET / CSEL / FCSEL -------------------------------------------------
+  ;; ---- scalar FP comparisons: derived from FCMP + CSINC / FCSEL DEFINSNs ---------------------------------
 
-  (defun a64-fcmp-tiles ()
-    "Derive scalar FP comparison tiles by composing FCMP-FLOAT-REG's NZCV semantics with CSINC/CSEL/FCSEL."
-    (let ((fcmp (find-insn 'isa.a64::a64 'isa.a64::fcmp-float-reg))
-          (out nil))
-      (when fcmp
-        (dolist (ft '(0 1))
-          (let* ((fmt (if (= ft 0) :f32 :f64))
-                 (fw (if (= ft 0) 32 64))
-                 (assume (append (list (cons 'isa.a64::ftype ft))
-                                 (remove-if (lambda (a) (eq (car a) 'isa.a64::ftype)) (guest-assumptions fcmp))))
-                 (writes (a64-filter-fp-writes (latest-writes (guest-writes fcmp assume))))
-                 (w (and (= (length writes) 1) (equal (caar writes) '(:place (:rf isa.a64::nzcv))) (first writes))))
-            (when w
-              (let* ((sub (list (cons `(wrap ,fw (:rf isa.a64::vreg isa.a64::rn)) 'pa)
-                                (cons `(wrap ,fw (:rf isa.a64::vreg isa.a64::rm)) 'pb)
-                                (cons '(:rf isa.a64::vreg isa.a64::rn) 'pa)
-                                (cons '(:rf isa.a64::vreg isa.a64::rm) 'pb)))
-                     (nzcv (a64-fp-inline (sublis sub (cdr w) :test #'equal))))
-                ;; For each A64 condition code: EQ (Z=1), MI (N=1 -> LT), LS (C=0 or Z=1 -> LE),
-                ;; GT (Z=0 and N=V -> GT), GE (N=V -> GE), VS (V=1 -> unordered)
-                (dolist (spec `((eq 0 (= (bit-at nzcv 2) 1) (= (feq ,fmt pa pb) 1))
-                                (mi 4 (= (bit-at nzcv 3) 1) (= (flt ,fmt pa pb) 1))
-                                (ls 9 (or (= (bit-at nzcv 1) 0) (= (bit-at nzcv 2) 1)) (= (fle ,fmt pa pb) 1))
-                                (gt 12 (and (= (bit-at nzcv 2) 0) (= (bit-at nzcv 3) (bit-at nzcv 0))) (= (flt ,fmt pb pa) 1))
-                                (ge 10 (= (bit-at nzcv 3) (bit-at nzcv 0)) (= (fle ,fmt pb pa) 1))
-                                (vs 6 (= (bit-at nzcv 0) 1) (= (funord ,fmt pa pb) 1))))
-                  (destructuring-bind (cname code nzcv-pred core-pred) spec
-                    (let ((derived (a64-fp-cmp-clean (a64-fp-inline (subst nzcv 'nzcv nzcv-pred)))))
-                      (declare (ignore derived))
-                      (push (list :op (list :fcc fmt cname :cset) :rkind :i64
-                                  :params '(pa pb) :okinds (list fmt fmt)
-                                  :body (simp `(b2i ,core-pred))
-                                  :raw (simp `(b2i ,(subst nzcv 'nzcv nzcv-pred)))
-                                  :exact t :insn 'isa.a64::fcmp-float-reg :consumer 'isa.a64::csinc-64
-                                  :cond code :ftype ft)
-                            out)
-                      (push (list :op (list :fcc fmt cname :fcsel) :rkind fmt
-                                  :params '(pa pb src dest) :okinds (list fmt fmt fmt fmt)
-                                  :body (simp `(if ,core-pred src dest))
-                                  :raw (simp `(if ,(subst nzcv 'nzcv nzcv-pred) src dest))
-                                  :exact t :insn 'isa.a64::fcmp-float-reg :consumer 'isa.a64::fcsel-float
-                                  :cond code :ftype ft)
-                            out)))))))))
-      (nreverse out)))
+  (defun a64-derive-fcmp-forms (&optional (isa 'isa.a64::a64))
+    "Derive (values fcmp-insn fcsel-insn) from ISA's scalar FP compare & select DEFINSNs."
+    (let ((fcmp nil) (fcsel nil))
+      (dolist (i (isa-insn-list isa) (values fcmp fcsel))
+        (let ((fnames (mapcar #'first (insn-fields i))))
+          (when (insn-body i)
+            ;; 2-reg scalar FP compare writing NZCV (non-signaling FCMP preferred)
+            (when (and (null fcmp)
+                       (a64-has-fields-p fnames '(isa.a64::rn isa.a64::rm isa.a64::ftype)))
+              (let* ((assume (cons '(isa.a64::ftype . 0)
+                                   (remove-if (lambda (a) (eq (car a) 'isa.a64::ftype)) (guest-assumptions i))))
+                     (writes (a64-filter-fp-writes (latest-writes (guest-writes i assume))))
+                     (nzcv (a64-extract-nzcv-write writes)))
+                (when (and nzcv
+                           (tree-has '(:rf isa.a64::vreg isa.a64::rn) nzcv)
+                           (tree-has '(:rf isa.a64::vreg isa.a64::rm) nzcv))
+                  (setq fcmp i))))
+            ;; Scalar FP conditional select reading NZCV and writing Vreg Rd
+            (when (and (null fcsel)
+                       (a64-has-fields-p fnames '(isa.a64::rd isa.a64::rn isa.a64::rm isa.a64::ftype cond)))
+              (let* ((assume (append '((isa.a64::ftype . 0) (cond . 0))
+                                     (remove-if (lambda (a) (member (car a) '(isa.a64::ftype cond)))
+                                                (guest-assumptions i))))
+                     (writes (a64-filter-fp-writes (latest-writes (guest-writes i assume)))))
+                (when (and (= (length writes) 1)
+                           (equal (caar writes) '(:place (:rf isa.a64::vreg isa.a64::rd)))
+                           (tree-has 'isa.a64::nzcv (cdar writes)))
+                  (setq fcsel i)))))))))
+
+  (defun a64-fcmp-tiles (&optional (isa 'isa.a64::a64))
+    "Derive scalar FP comparison tiles by composing FCMP's NZCV semantics with CSINC/FCSEL's
+     derived CONDITION-HOLDS predicates and matching against IEEE FEQ/FLT/FLE/FUNORD on edge values."
+    (multiple-value-bind (fcmp fcsel) (a64-derive-fcmp-forms isa)
+      (multiple-value-bind (cset-name csel-name cond-preds) (a64-derive-cc-consumers isa)
+        (declare (ignore csel-name))
+        (when (and fcmp fcsel cset-name cond-preds)
+          (let ((pred-fns (mapcar (lambda (cp)
+                                    (cons (car cp)
+                                          (eval `(function (lambda (nzcv) (if ,(cdr cp) 1 0))))))
+                                  cond-preds))
+                (out nil))
+            (dolist (ft '(0 1) (nreverse out))
+              (let* ((fmt (if (= ft 0) :f32 :f64))
+                     (fw (if (= ft 0) 32 64))
+                     (pool (if (= ft 0)
+                               '(#x00000000 #x80000000 #x3F800000 #xBF800000 #x40000000
+                                 #x7F800000 #xFF800000 #x7FC00001 #x7F800001)
+                               '(#x0000000000000000 #x8000000000000000 #x3FF0000000000000
+                                 #xBFF0000000000000 #x4000000000000000 #x7FF0000000000000
+                                 #xFFF0000000000000 #x7FF8000000000001 #x7FF0000000000001)))
+                     (pairs (loop for a in pool append (loop for b in pool collect (cons a b))))
+                     (assume (cons (cons 'isa.a64::ftype ft)
+                                   (remove-if (lambda (a) (eq (car a) 'isa.a64::ftype)) (guest-assumptions fcmp))))
+                     (writes (a64-filter-fp-writes (latest-writes (guest-writes fcmp assume))))
+                     (nzcv-raw (a64-extract-nzcv-write writes)))
+                (when nzcv-raw
+                  (let* ((sub (list (cons `(wrap ,fw (:rf isa.a64::vreg isa.a64::rn)) 'pa)
+                                    (cons `(wrap ,fw (:rf isa.a64::vreg isa.a64::rm)) 'pb)
+                                    (cons '(:rf isa.a64::vreg isa.a64::rn) 'pa)
+                                    (cons '(:rf isa.a64::vreg isa.a64::rm) 'pb)))
+                         (nzcv (a64-fp-inline (sublis sub nzcv-raw :test #'equal)))
+                         (nzcv-fn (eval `(function (lambda (pa pb) ,nzcv))))
+                         (nzcv-vals (mapcar (lambda (ab) (funcall nzcv-fn (car ab) (cdr ab))) pairs))
+                         (cands (list `(= (feq ,fmt pa pb) 1)
+                                      `(= (flt ,fmt pa pb) 1)
+                                      `(= (fle ,fmt pa pb) 1)
+                                      `(= (flt ,fmt pb pa) 1)
+                                      `(= (fle ,fmt pb pa) 1)
+                                      `(= (funord ,fmt pa pb) 1))))
+                    (dolist (core-pred cands)
+                      (let* ((cfn (eval `(function (lambda (pa pb) (if ,core-pred 1 0)))))
+                             (cvals (mapcar (lambda (ab) (funcall cfn (car ab) (cdr ab))) pairs))
+                             (hit (find-if (lambda (pf)
+                                             (every #'= cvals (mapcar (cdr pf) nzcv-vals)))
+                                           pred-fns)))
+                        (when hit
+                          (let* ((code (car hit))
+                                 (cname (aref *a64-cond-names* code))
+                                 (raw-pred (subst nzcv 'nzcv (cdr (assoc code cond-preds)))))
+                            (push (list :op (list :fcc fmt cname :cset) :rkind :i64
+                                        :params '(pa pb) :okinds (list fmt fmt)
+                                        :body (simp `(b2i ,core-pred))
+                                        :raw (simp `(b2i ,raw-pred))
+                                        :exact t :insn (insn-name fcmp) :consumer cset-name
+                                        :cond code :ftype ft)
+                                  out)
+                            (push (list :op (list :fcc fmt cname :fcsel) :rkind fmt
+                                        :params '(pa pb src dest) :okinds (list fmt fmt fmt fmt)
+                                        :body (simp `(if ,core-pred src dest))
+                                        :raw (simp `(if ,raw-pred src dest))
+                                        :exact t :insn (insn-name fcmp) :consumer (insn-name fcsel)
+                                        :cond code :ftype ft)
+                                  out))))))))))))))
 
   (defvar *a64-fp-tiles* nil)
 
@@ -773,7 +844,7 @@
            (multiple-value-bind (core fin) (a64-fp-strip-nan-guard lbody1)
              ;; Determine whole-register params BEFORE simp/a64-lane-clean rewrites (lane-le w P const)!
              (let* ((whole-params (loop for p in params for k in src-kinds
-                                        when (and (eq k :v128) (a64-whole-only-p p core))
+                                        when (and (eq k :v128) (whole-only-p p core))
                                           collect p))
                     (lane-params (remove-if (lambda (p) (member p whole-params)) params))
                     (lbody (a64-lane-clean core w lane-params whole-params))
@@ -784,19 +855,19 @@
                                   (cond ((consp k) k)
                                         ((eq k :i64) :i64)
                                         ((member p whole-params) :v128)
-                                        (t (a64-lane-kind w)))))
+                                        (t (lane-kind w)))))
                               used-params))
                     ;; Check if lane-width-independent pure bitwise op (AND, ORR, EOR, BIC, ORN, NOT, BSL, BIT, BIF)
                     (pure-bit (and (not fin)
-                                   (every (lambda (k) (eq k (a64-lane-kind w))) lane-okinds)
+                                   (every (lambda (k) (eq k (lane-kind w))) lane-okinds)
                                    (a64-pure-bitwise-p lbody used-params w))))
                (cond
                  (pure-bit
                   (let ((whole (simp (a64-rewrap-bitwise lbody w 128)))
-                        (all-lanes (loop for lw in '(8 16 32 64)
+                        (all-lanes (loop for lw in *lane-widths*
                                          collect (list lw used-params
                                                        (simp (a64-rewrap-bitwise lbody w lw))
-                                                       (loop repeat (length used-params) collect (a64-lane-kind lw))))))
+                                                       (loop repeat (length used-params) collect (lane-kind lw))))))
                     (values whole all-lanes nil)))
                  ;; Constant splat from GPR (DUP Vd.T, Rn) or from a vector element (DUP Vd.T, Vn.T[idx])
                  ((and (= (length used-params) 1) (member (first lane-okinds) '(:i64 :v128)))
@@ -804,7 +875,7 @@
                  ;; Whole-vector lane map (standard NEON ALU, compare, shift, FP, TBL)
                  ((every (lambda (k) (not (eq k :i64))) lane-okinds)
                   (let* ((vparams (loop for p in used-params for k in lane-okinds
-                                        when (eq k (a64-lane-kind w)) collect p))
+                                        when (eq k (lane-kind w)) collect p))
                          (whole (if vparams
                                     `(vmap ,w (lambda ,vparams ,lbody) ,@vparams)
                                     raw)))
@@ -828,37 +899,17 @@
                ((and (= w 8) (member c '(16 32 64)))
                 (let ((lb `(bswap ,c ,p)))
                   (values `(vmap ,c (lambda (,p) ,lb) ,p)
-                          (list (list c (list p) lb (list (a64-lane-kind c))))
+                          (list (list c (list p) lb (list (lane-kind c))))
                           nil)))
                ;; Halfword swap in 32-bit word or word swap in 64-bit doubleword -> (rotl c p (/ c 2))
                ((and (= mask 1) (member c '(32 64)))
                 (let ((lb `(rotl ,c ,p ,(floor c 2))))
                   (values `(vmap ,c (lambda (,p) ,lb) ,p)
-                          (list (list c (list p) lb (list (a64-lane-kind c))))
+                          (list (list c (list p) lb (list (lane-kind c))))
                           nil)))
                (t (values raw nil nil)))))
 
-          ;; Case 3: Element broadcast (DUP Vd.T, Vn.T[idx]): (wrap w (lane-le w s0 const-idx))
-          ;; (Already handled by Case 1 if evar not in lbody1 — handled above!)
-
-          ;; Case 4: EXT with Rn = Rm: (if (< (+ e k) 16) (lane-le 8 s0 (+ e k)) (lane-le 8 s0 (- (+ e k) 16)))
-          ;; -> 128-bit byte rotate right by 8*k: (rotr 128 s0 (* 8 k)) or (rotl 128 s0 (* 8 (- 16 k)))
           (t (values raw nil nil))))))
-
-  (defun a64-whole-only-p (p body)
-    "T when P appears in BODY only as the vector argument of (lane-le w P idx)"
-    (labels ((walk (x)
-               (cond ((eq x p) nil)
-                     ((atom x) t)
-                     ((and (eq (car x) 'lane-le) (eq (third x) p)) (walk (fourth x)))
-                     (t (every #'walk (cdr x))))))
-      (and (tree-has p body) (walk body))))
-
-  (defun a64-lane-kind (w)
-    (ecase w (8 :lane8) (16 :lane16) (32 :lane32) (64 :lane64)))
-
-  (defun a64-lane-kind-width (kind)
-    (case kind (:lane8 8) (:lane16 16) (:lane32 32) (:lane64 64) (t nil)))
 
   (defun a64-simplify-tbl-len0 (x rn-pat)
     "In TBL/TBX with LEN=0, inside (if (< idx 16) then else), (ash idx -4) is 0, so
@@ -1205,359 +1256,29 @@
               (cons tiles
                     (loop for tl in tiles
                           append (loop for (w params body okinds) in (getf tl :lanes)
-                                       collect (list :op (getf tl :op) :rkind (a64-lane-kind w)
+                                       collect (list :op (getf tl :op) :rkind (lane-kind w)
                                                      :params params :okinds okinds :body body
                                                      :finite (getf tl :finite) :exact (getf tl :exact)
                                                      :insn (getf tl :insn)))))))
       (cdr *a64-vec-tiles*)))
 
   (defun a64-vec-width-tiles (w)
-    (remove-if-not (lambda (tl) (eq (getf tl :rkind) (a64-lane-kind w))) (a64-vec-tiles)))
+    (remove-if-not (lambda (tl) (eq (getf tl :rkind) (lane-kind w))) (a64-vec-tiles)))
 
   ;; ---- A64 NEON lane cover (A64-VEC-LANE-COVER) ----------------------------------------------------------
-  ;; Covers :v128 VMAPs, bitwise ops, 128-bit byte swaps, and constant/static byte gathers (TBL) over
-  ;; A64's derived NEON lane tiles.
-
-  (defvar *a64-lane-leaves* nil "lane variable symbols bound in the current lane cover")
-  (defvar *a64-whole-leaves* nil "whole-register :v128 variable symbols in the current lane cover")
-  (defvar *a64-constant-lanes* nil "((param . constant-v128) ...)")
-
-  (defun a64-vec-leaf-p (expr kind leaves)
-    (declare (ignore leaves))
-    (cond
-      ((eq kind :v128) (and (member expr *a64-whole-leaves*) t))
-      ((a64-lane-kind-width kind)
-       (or (member expr *a64-lane-leaves*)
-           (static-p expr)))
-      ((consp kind)
-       (and (static-p expr)
-            (multiple-value-bind (lo hi) (const-range expr)
-              (and lo
-                   (if (eq (third kind) :sext)
-                       (and (>= lo (- (ash 1 (1- (second kind))))) (< hi (ash 1 (1- (second kind)))))
-                       (and (>= lo 0) (< hi (ash 1 (second kind)))))))))
-      (t nil)))
-
-  (defun a64-vec-leaf-cost (expr kind)
-    (cond
-      ((eq kind :v128) 0)
-      ((a64-lane-kind-width kind)
-       (if (member expr *a64-lane-leaves*) 0 (a64-form-units 'isa.a64::ldr-v-q-reg)))
-      (t 0)))
-
-  (defun a64-finite-p (x)
-    (multiple-value-bind (z lo hi) (double-facts x)
-      (declare (ignore lo))
-      (and z (or (null hi) (< hi 2047)))))
-
-  (defun a64-finite-bind (inner)
-    "Bind target wrapper enforcing finite binary64 operands for :finite NEON FP tiles."
-    (lambda (tile var kind sub)
-      (cond
-        ((and (getf tile :finite) (eq kind :lane64))
-         (if (a64-finite-p sub) sub :reject))
-        ((and (getf tile :finite) (eq kind :lane32))
-         :reject)
-        ((a64-lane-kind-width kind) sub)
-        ((eq kind :v128) sub)
-        (inner (funcall inner tile var kind sub))
-        (t sub))))
-
-  (defun a64-shift-range-p (n max-hi)
-    "T when N has known non-negative range [0, MAX-HI]"
-    (multiple-value-bind (lo hi) (const-range n)
-      (if (and lo hi)
-          (and (>= lo 0) (<= hi max-hi))
-          (let ((u (uwidth n)))
-            (and u (<= (1- (ash 1 u)) max-hi))))))
-
-  (defun a64-ushl-shape (w x cnt signed)
-    "Build the exact derived lane body of A64 USHL/SSHL (width W, source X, signed 8-bit count CNT)."
-    (let* ((s8 (if (= w 8) `(sext 8 ,cnt) `(sext 8 (logand ,cnt 255))))
-           (s `(max ,(- (1+ w)) (min ,s8 ,w)))
-           (xv (if signed `(sext ,w ,x) x)))
-      `(if (< ,s 0)
-           (wrap ,w (ash ,xv (- (- ,s))))
-           (wrap ,w (ash ,xv ,s)))))
-
-  (defun a64-lane-alternatives (expr kind)
-    "Core algebraic identities translating guest lane expressions into A64 NEON lane tile shapes."
-    (let ((w (a64-lane-kind-width kind))
-          (out nil))
-      (unless w (return-from a64-lane-alternatives nil))
-      (let ((ones (1- (ash 1 w))))
-        ;; Wrap non-wrapped arithmetic/shift forms ONLY when already proven to fit in W bits (sound!)
-        (when (and (consp expr) (member (car expr) '(+ - * ash max min abs)))
-          (let ((u (uwidth expr)))
-            (when (and u (<= u w))
-              (push `(wrap ,w ,expr) out))))
-        (when (consp expr)
-          (case (car expr)
-            ;; Narrow sign extension without outer wrap (e.g. inside MPYI/MPYS): two shifts or 1 sshr
-            (sext
-             (let ((k (second expr)) (x (third expr)))
-               (when (and (integerp k) (> k 0) (< k w))
-                 (let ((sh (- w k)))
-                   (if (and (consp x) (eq (car x) 'bit-field) (eql (third x) sh) (eql (fourth x) k))
-                       (push `(wrap ,w (ash (sext ,w ,(second x)) ,(- sh))) out)
-                       (push `(wrap ,w (ash (sext ,w (wrap ,w (ash ,x ,sh))) ,(- sh))) out))))))
-            (wrap
-             ;; Narrow wrap (wrap k x) with k < w -> (logand wx (ones k))
-             (when (and (integerp (second expr)) (> (second expr) 0) (< (second expr) w) (= (length expr) 3))
-               (let* ((k (second expr)) (x (third expr))
-                      (ux (uwidth x))
-                      (wx (if (or (and ux (<= ux w))
-                                  (and (consp x) (eq (car x) 'wrap) (eql (second x) w)))
-                              x
-                              `(wrap ,w ,x))))
-                 (push `(logand ,wx ,(1- (ash 1 k))) out)))
-             (when (and (eql (second expr) w) (= (length expr) 3) (consp (third expr)))
-               (let ((e (third expr)))
-                 (case (car e)
-                   ;; (wrap w (lognot x)) -> (logxor x ones)
-                   (lognot
-                    (push `(logxor ,(second e) ,ones) out))
-                   ;; (wrap w (- x)) -> (wrap w (- (sext w x))) (NEG) and (wrap w (- 0 x)) (SUB)
-                   (-
-                    (cond ((= (length e) 2)
-                           (unless (and (consp (second e)) (eq (car (second e)) 'sext))
-                             (push `(wrap ,w (- (sext ,w ,(second e)))) out))
-                           (push `(wrap ,w (- 0 ,(second e))) out))
-                          ((> (length (cdr e)) 2)
-                           (push `(wrap ,w (- (wrap ,w (- ,(second e) ,(third e))) ,@(cdddr e))) out))))
-                   ;; (wrap w (sext k x)) for k < w -> two shifts (shl then sshr), or 1 sshr from top k bits
-                   (sext
-                    (let ((k (second e)) (x (third e)))
-                      (when (and (integerp k) (> k 0) (< k w))
-                        (let ((sh (- w k)))
-                          (if (and (consp x) (eq (car x) 'bit-field) (eql (third x) sh) (eql (fourth x) k))
-                              (push `(wrap ,w (ash (sext ,w ,(second x)) ,(- sh))) out)
-                              (push `(wrap ,w (ash (sext ,w (wrap ,w (ash ,x ,sh))) ,(- sh))) out))))))
-                   ;; (wrap w (abs (- a b))) -> (abs (- a b)) when a, b fit in w bits (matches UABD)
-                   (abs
-                    (when (and (= (length e) 2) (consp (second e)) (eq (car (second e)) '-) (= (length (second e)) 3))
-                      (let ((u1 (uwidth (second (second e)))) (u2 (uwidth (third (second e)))))
-                        (when (and u1 u2 (<= u1 w) (<= u2 w))
-                          (push e out)))))
-                   ;; (wrap w (ash x n)): variable/static left shift -> USHL, arithmetic right shift -> SSHL
-                   (ash
-                    (when (and (= (length e) 3) (not (tree-has 'max e)))
-                      (let ((x (second e)) (n (third e)))
-                        ;; Left shift by positive constant: wrap inner product/sum to W bits
-                        (when (and (integerp n) (> n 0) (< n w) (consp x)
-                                   (not (and (eq (car x) 'wrap) (eql (second x) w))))
-                          (push `(wrap ,w (ash (wrap ,w ,x) ,n)) out))
-                        ;; Arithmetic right shift of signed narrow product (* (sext p a) (sext q b)), p+q <= w:
-                        ;; product fits strictly in signed W bits, so wrap+sext is exact (matches SSHR of MUL)
-                        (when (and (integerp n) (< n 0) (> (- n) 0) (< (- n) w)
-                                   (consp x) (eq (car x) '*) (= (length x) 3)
-                                   (consp (second x)) (eq (car (second x)) 'sext)
-                                   (consp (third x)) (eq (car (third x)) 'sext)
-                                   (integerp (second (second x))) (integerp (second (third x)))
-                                   (<= (+ (second (second x)) (second (third x))) w))
-                          (push `(wrap ,w (ash (sext ,w (wrap ,w ,x)) ,n)) out))
-                        (when (and (not (and (consp x) (eq (car x) 'sext)))
-                                   (a64-shift-range-p n 127))
-                          (push (a64-ushl-shape w x n nil) out))
-                        (when (and (consp x) (eq (car x) 'sext) (eql (second x) w) (= (length x) 3))
-                          (let ((v (third x))
-                                (k (cond ((and (integerp n) (< n 0)) (- n))
-                                         ((and (consp n) (eq (car n) '-) (= (length n) 2)) (second n))
-                                         (t nil))))
-                            (when (and k (a64-shift-range-p k 127))
-                              (let ((neg-k (if (integerp k) (ldb (byte w 0) (- k)) `(wrap ,w (- ,k)))))
-                                (push (a64-ushl-shape w v neg-k t) out))))))))
-                   ;; (wrap w (+ a b c ...)) -> nested binary adds & wrapped/reordered operands (matches ADD/MLA)
-                   (+
-                    (cond ((> (length (cdr e)) 2)
-                           (push `(wrap ,w (+ (wrap ,w (+ ,(second e) ,(third e))) ,@(cdddr e))) out))
-                          ((= (length (cdr e)) 2)
-                           (let ((a (second e)) (b (third e)))
-                             ;; Reorder (* ...) to second operand so MLA's (+ s0 (* s1 s2)) matches directly
-                             (when (and (consp a) (eq (car a) '*))
-                               (push `(wrap ,w (+ ,b ,a)) out)
-                               (when (and (= (length a) 3)
-                                          (not (and (consp (second a)) (eq (car (second a)) 'wrap) (eql (second (second a)) w)
-                                                    (consp (third a)) (eq (car (third a)) 'wrap) (eql (second (third a)) w))))
-                                 (let ((wa (if (and (consp (second a)) (eq (car (second a)) 'wrap) (eql (second (second a)) w))
-                                               (second a) `(wrap ,w ,(second a))))
-                                       (wb (if (and (consp (third a)) (eq (car (third a)) 'wrap) (eql (second (third a)) w))
-                                               (third a) `(wrap ,w ,(third a)))))
-                                   (push `(wrap ,w (+ ,b (* ,wa ,wb))) out))))
-                             (unless (and (or (atom a) (and (eq (car a) 'wrap) (eql (second a) w)))
-                                          (or (atom b) (and (eq (car b) 'wrap) (eql (second b) w))))
-                               (let ((wa (if (or (atom a) (and (eq (car a) 'wrap) (eql (second a) w))) a `(wrap ,w ,a)))
-                                     (wb (if (or (atom b) (and (eq (car b) 'wrap) (eql (second b) w))) b `(wrap ,w ,b))))
-                                 (push `(wrap ,w (+ ,wa ,wb)) out)))))))
-                   ;; (wrap w (* a b)): wrap narrow factors when not already wrapped
-                   (*
-                    (when (= (length e) 3)
-                      (let ((a (second e)) (b (third e)))
-                        (unless (and (consp a) (eq (car a) 'wrap) (eql (second a) w)
-                                     (consp b) (eq (car b) 'wrap) (eql (second b) w))
-                          (let ((wa (if (and (consp a) (eq (car a) 'wrap) (eql (second a) w)) a `(wrap ,w ,a)))
-                                (wb (if (and (consp b) (eq (car b) 'wrap) (eql (second b) w)) b `(wrap ,w ,b))))
-                            (push `(wrap ,w (* ,wa ,wb)) out))))))))))
-            ;; Logical right shift (ash x (- k)) -> USHL with negative count (wrap w (- k))
-            (ash
-             (when (and (= (length expr) 3) (not (tree-has 'max expr)))
-               (let* ((x (second expr)) (n (third expr))
-                      (k (cond ((and (integerp n) (< n 0)) (- n))
-                               ((and (consp n) (eq (car n) '-) (= (length n) 2)) (second n))
-                               (t nil))))
-                 (when (and k (a64-shift-range-p k 127))
-                   (let ((neg-k (if (integerp k) (ldb (byte w 0) (- k)) `(wrap ,w (- ,k)))))
-                     (push (a64-ushl-shape w x neg-k nil) out))))))
-            ;; Bitwise BIC / ORN matching: (logand a (wrap w (lognot b))) -> (logand a (lognot b))
-            (logand
-             (when (= (length expr) 3)
-               (let ((a (second expr)) (b (third expr)))
-                 (when (and (consp b) (eq (car b) 'wrap) (eql (second b) w)
-                            (consp (third b)) (eq (car (third b)) 'lognot) (= (length (third b)) 2))
-                   (push `(logand ,a (lognot ,(second (third b)))) out))
-                 (when (and (consp a) (eq (car a) 'wrap) (eql (second a) w)
-                            (consp (third a)) (eq (car (third a)) 'lognot) (= (length (third a)) 2))
-                   (push `(logand ,b (lognot ,(second (third a)))) out)))))
-            ;; Bit-field extraction -> shift right + mask
-            (bit-field
-             (when (= (length expr) 4)
-               (let ((x (second expr)) (pos (third expr)) (len (fourth expr)))
-                 (when (and (integerp pos) (integerp len))
-                   (let ((shifted (if (= pos 0) x `(ash ,x ,(- pos)))))
-                     (if (= (+ pos len) w)
-                         (push shifted out)
-                         (push `(logand ,shifted ,(1- (ash 1 len))) out)))))))
-            ;; Bit-at -> (bit-field x pos 1)
-            (bit-at
-             (when (and (= (length expr) 3) (integerp (third expr)))
-               (push `(bit-field ,(second expr) ,(third expr) 1) out)))
-            ;; Rotate left -> (shl x k) | (ushr x (w - k))
-            (rotl
-             (when (and (= (length expr) 4) (eql (second expr) w))
-               (let* ((x (third expr)) (k (fourth expr))
-                      (rk (if (integerp k) (- w k) `(wrap ,(integer-length w) (- ,w ,k)))))
-                 (push `(logior (wrap ,w (ash ,x ,k)) (ash ,x (- ,rk))) out))))
-            ;; Carry-out -> (b2i (> a (wrap w (+ a b))))
-            (carry-out
-             (when (and (= (length expr) 4) (eql (second expr) w))
-               (push `(b2i (> ,(third expr) (wrap ,w (+ ,(third expr) ,(fourth expr))))) out))
-             (when (and (= (length expr) 5) (eql (second expr) w))
-               (let ((a (third expr)) (b (fourth expr)) (c (fifth expr)))
-                 (push `(logior (b2i (> ,a (wrap ,w (+ ,a ,b))))
-                                (b2i (> (wrap ,w (+ ,a ,b)) (wrap ,w (+ (wrap ,w (+ ,a ,b)) ,c)))))
-                       out))))
-            ;; (b2i cmp) -> (ash (if cmp ones 0) -(w-1)), plus borrow-generate-extended exact identity
-            (b2i
-             (when (= (length expr) 2)
-               (let ((c (second expr)))
-                 ;; Exact borrow-extended: (>= y (+ x (- 1 b))) <-> (y > x) | ((y == x) & b) for 1-bit b
-                 (when (and (consp c) (eq (car c) '>=) (= (length c) 3)
-                            (consp (third c)) (eq (car (third c)) '+) (= (length (third c)) 3)
-                            (consp (third (third c))) (eq (car (third (third c))) '-)
-                            (eql (second (third (third c))) 1) (= (length (third (third c))) 3))
-                   (let ((y (second c)) (x (second (third c))) (b (third (third (third c)))))
-                     (push `(logior (b2i (> ,y ,x)) (logand (b2i (= ,y ,x)) ,b)) out)))
-                 (push `(ash (if ,c ,ones 0) ,(- (1- w))) out))))
-            ;; Comparisons & selects
-            (if
-             (when (= (length expr) 4)
-               (let ((c (second expr)) (tb (third expr)) (fb (fourth expr)))
-                 (when (and (eql tb ones) (eql fb 0) (consp c))
-                   (case (car c)
-                     (< (push `(if (> ,(third c) ,(second c)) ,ones 0) out))
-                     (<= (push `(if (>= ,(third c) ,(second c)) ,ones 0) out))
-                     (/= (push `(wrap ,w (lognot (if (= ,(second c) ,(third c)) ,ones 0))) out))))
-                 (when (and (not (and (eql tb ones) (eql fb 0))) (consp c)
-                            (member (car c) '(= /= < <= > >=))
-                            (not (tree-has 'max c)))
-                   (let ((m `(if ,c ,ones 0)))
-                     (push `(logxor ,fb (logand (logxor ,fb ,tb) ,m)) out))))))
-            ;; Bitwise ORN & BSL
-            (logior
-             (when (= (length expr) 3)
-               (let ((x (second expr)) (y (third expr)))
-                 (when (and (consp y) (eq (car y) 'wrap) (eql (second y) w)
-                            (consp (third y)) (eq (car (third y)) 'lognot) (= (length (third y)) 2))
-                   (push `(logior ,x (lognot ,(second (third y)))) out))
-                 (when (and (consp x) (eq (car x) 'wrap) (eql (second x) w)
-                            (consp (third x)) (eq (car (third x)) 'lognot) (= (length (third x)) 2))
-                   (push `(logior ,y (lognot ,(second (third x)))) out))
-                 (flet ((try-bsl (p1 p2)
-                          (when (and (consp p1) (eq (car p1) 'logand) (= (length p1) 3)
-                                     (consp p2) (eq (car p2) 'logand) (= (length p2) 3))
-                            (dolist (c (list (second p1) (third p1)))
-                              (let ((b (if (eq c (second p1)) (third p1) (second p1))))
-                                (dolist (nc (list (second p2) (third p2)))
-                                  (let ((a (if (eq nc (second p2)) (third p2) (second p2))))
-                                    (when (or (equal nc `(lognot ,c))
-                                              (equal nc `(wrap ,w (lognot ,c))))
-                                      (push `(logxor ,a (logand (logxor ,a ,b) ,c)) out)))))))))
-                   (try-bsl x y)
-                   (try-bsl y x)))))
-            ;; (abs (- y x)) -> (abs (- x y)) (symmetric for UABD/SABD)
-            (abs
-             (when (and (= (length expr) 2) (consp (second expr)) (eq (car (second expr)) '-)
-                        (= (length (second expr)) 3))
-               (push `(abs (- ,(third (second expr)) ,(second (second expr)))) out)))
-            ;; (fadd :f64 :rtz ...) exact cases from fexact.lisp
-            ((fadd fmul ffma fdiv)
-             (dolist (alt (fexact-alternatives expr))
-               (push alt out))))))
-      (nreverse out)))
-
-  (defun a64-lane-plan-v128 (plan kind w arg-plans)
-    "Lift a lane plan of KIND (:lane8..:lane64) to a :v128 plan, substituting ARG-PLANS for lane leaves
-     and replicating constant lanes into 128-bit constant leaves."
-    (labels ((lift (p k)
-               (cond
-                 ((eq (car p) :leaf)
-                  (let ((x (second p)))
-                    (cond ((and (or (eq k kind) (eq k :v128)) (assoc x arg-plans))
-                           (cdr (assoc x arg-plans)))
-                          ((eq k kind)
-                           (list :leaf (if (integerp x)
-                                           (let ((v (ldb (byte w 0) x)))
-                                             (loop for j below (floor 128 w) sum (ash v (* j w))))
-                                           `(vsplat ,w ,x))))
-                          (t p))))
-                 ((eq (car p) :static)
-                  (list :static (second p) (lift (third p) k) (lift (fourth p) k)))
-                 (t
-                  (let* ((op (second p))
-                         (okinds (fourth p))
-                         (vokinds (mapcar (lambda (ok) (if (a64-lane-kind-width ok) :v128 ok)) okinds)))
-                    (list* :op op :v128 vokinds
-                           (mapcar (lambda (c ok) (lift c ok)) (cddddr p) okinds)))))))
-      (lift plan kind)))
-
-  (defun a64-find-neon-tile (pred)
-    (find-if pred (a64-neon-tiles)))
-
-  (defun a64-vec-bswap128-cover (expr kind leaves memo)
-    "Cover (bswap 128 x) via REV64 (byte-reverse each 64-bit half) + EXT #8 (swap halves),
-     both derived from src/isa/a64 DEFINSNs."
-    (when (and (eq kind :v128) (consp expr) (eq (car expr) 'bswap) (eql (second expr) 128) (= (length expr) 3))
-      (let ((rev64 (a64-find-neon-tile (lambda (tl)
-                                         (and (equal (getf tl :body) '(vmap 64 (lambda (s0) (bswap 64 s0)) s0))
-                                              (equal (getf tl :okinds) '(:v128))))))
-            (swap64 (a64-find-neon-tile (lambda (tl)
-                                          (and (equal (getf tl :body) '(rotl 128 s0 64))
-                                               (equal (getf tl :okinds) '(:v128)))))))
-        (when (and rev64 swap64)
-          (multiple-value-bind (xc xplan) (cover (third expr) :v128 leaves memo)
-            (when xc
-              (let* ((p1 (list :op (getf rev64 :op) :v128 '(:v128) xplan))
-                     (p2 (list :op (getf swap64 :op) :v128 '(:v128) p1)))
-                (values (+ xc (a64-cost (getf rev64 :op) :v128) (a64-cost (getf swap64 :op) :v128))
-                        p2))))))))
+  ;; Shares the host-neutral lane-cover core (tile.lisp): LANE-ALTERNATIVES, LANE-REGISTERS,
+  ;; NARROW-BIT-TESTS, LIFT-SCALARS, LANE-PLAN-V128, VEC-LANE-COVER-BODY. Only A64-specific
+  ;; NEON spellings (USHL/SSHL signed shift counts, NEG/MLA/UABD/BIC/ORN/BSL shapes) and
+  ;; static byte-shift TBL cover live here.
 
   (defun a64-vec-shiftby-tbl-cover (expr kind leaves memo)
     "Cover 128-bit static byte shifts (ash x (- (* 8 n))) and (wrap 128 (ash x (* 8 n))) via derived
      TBL (len=0) with a static 128-bit byte-index control vector (SPU rotqmbyi, shlqbyi)."
     (when (and (eq kind :v128) (consp expr))
-      (let ((tbl (a64-find-neon-tile (lambda (tl)
-                                       (and (eq (getf tl :insn) 'isa.a64::tbl-advsimd)
-                                            (equal (getf tl :okinds) '(:v128 :v128))))))
+      (let ((tbl (find-if (lambda (tl)
+                            (and (eq (getf tl :insn) 'isa.a64::tbl-advsimd)
+                                 (equal (getf tl :okinds) '(:v128 :v128))))
+                          (a64-neon-tiles)))
             (dir nil) (src nil) (cnt nil))
         (cond
           ;; Right shift by 8*n bytes: (ash x (- (* 8 n))) or (ash x (* -8 n))
@@ -1588,122 +1309,189 @@
                 (values (+ sc (a64-cost (getf tbl :op) :v128) (a64-leaf-cost ctrl :v128))
                         plan))))))))
 
-  (defun a64-vec-pref32-cover (expr kind leaves memo)
-    "Cover SPU preferred-slot insertion (ash (wrap 32 v) 96) or (dpb v (byte 32 96) 0) when V is static."
-    (declare (ignore expr kind leaves memo))
-    nil)
+  (defun a64-vec-leaf-cost (expr kind)
+    (cond
+      ((eq kind :v128) 0)
+      ((lane-kind-width kind)
+       (if (and (static-p expr) (not (member expr *lane-leaves*)))
+           (a64-leaf-cost 0 :v128)
+           0))
+      (t 0)))
 
-  (defun a64-lift-static-scalars (w params body args)
-    "Lift static scalar subexpressions inside lane BODY (such as (sext 10 i10) in SPU AI/CEQI/CGTI/MPYI)
-     into extra constant-splat lane parameters, keeping shift/immediate counts untouched if already small."
-    (let ((extra-params nil) (extra-args nil) (idx 0))
-      (labels ((walk (e)
-                 (cond
-                   ((or (atom e) (eq (car e) 'quote)) e)
-                   ;; Do not lift immediate arguments of bit-field/bit-at/wrap/sext/ash-neg-const
-                   ((member (car e) '(wrap sext))
-                    (if (and (static-p e) (not (integerp e)))
-                        (lift e)
-                        (list (car e) (second e) (walk (third e)))))
-                   ((eq (car e) 'bit-field)
-                    (if (and (static-p e) (not (integerp e)))
-                        (lift e)
-                        (list 'bit-field (walk (second e)) (third e) (fourth e))))
-                   ((eq (car e) 'bit-at)
-                    (list 'bit-at (walk (second e)) (third e)))
-                   ((and (static-p e) (not (integerp e)))
-                    (lift e))
-                   (t (cons (car e) (mapcar #'walk (cdr e))))))
-               (lift (e)
-                 (let ((hit (assoc e extra-args :test #'equal)))
-                   (if hit
-                       (cdr hit)
-                       (let ((p (intern (format nil "C~D" (incf idx)) :isel)))
-                         (push (cons e p) extra-args)
-                         (push p extra-params)
-                         p)))))
-        (let ((new-body (walk body)))
-          (values w
-                  (append params (nreverse extra-params))
-                  new-body
-                  (append args (mapcar (lambda (ea) `(vsplat ,w ,(car ea))) (nreverse extra-args))))))))
+  (defun a64-shift-range-p (n max-hi)
+    "T when N has known non-negative range [0, MAX-HI]"
+    (multiple-value-bind (lo hi) (const-range n)
+      (if (and lo hi)
+          (and (>= lo 0) (<= hi max-hi))
+          (let ((u (uwidth n)))
+            (and u (<= (1- (ash 1 u)) max-hi))))))
 
-  (defun a64-extract-whole-lanes (w params body args)
-    "Recognize whole-register byte gathers (lane-le 8 r idx) or (lane-be 8 r idx) inside lane BODY
-     (SPU shufb), turning each whole-referenced register into a *A64-WHOLE-LEAVES* entry."
-    (let ((whole nil) (idx 0))
-      (labels ((get-whole (r)
-                 (let ((hit (assoc r whole :test #'equal)))
-                   (if hit
-                       (cdr hit)
-                       (let ((v (intern (format nil "W~D" (incf idx)) :isel)))
-                         (push (cons r v) whole)
-                         v))))
-               (walk (e)
-                 (cond
-                   ((or (atom e) (eq (car e) 'quote)) e)
-                   ((and (eq (car e) 'lane-le) (eql (second e) w) (not (member (third e) params))
-                         (consp (third e)) (member (car (third e)) '(:reg :rf :slot)))
-                    `(lane-le ,w ,(get-whole (third e)) ,(walk (fourth e))))
-                   ((and (eq (car e) 'lane-be) (eql (second e) w) (not (member (third e) params))
-                         (consp (third e)) (member (car (third e)) '(:reg :rf :slot)))
-                    (let ((n (1- (floor 128 w))))
-                      `(lane-le ,w ,(get-whole (third e)) (- ,n ,(walk (fourth e))))))
-                   (t (cons (car e) (mapcar #'walk (cdr e)))))))
-        (let ((new-body (walk body)))
-          (values (list w params new-body args)
-                  (mapcar (lambda (x) (cons (cdr x) (car x))) (nreverse whole)))))))
+  (defun a64-ushl-shape (w x cnt signed)
+    "Build the exact derived lane body of A64 USHL/SSHL (width W, source X, signed 8-bit count CNT)."
+    (let* ((s8 (if (= w 8) `(sext 8 ,cnt) `(sext 8 (logand ,cnt 255))))
+           (s `(max ,(- (1+ w)) (min ,s8 ,w)))
+           (xv (if signed `(sext ,w ,x) x)))
+      `(if (< ,s 0)
+           (wrap ,w (ash ,xv (- (- ,s))))
+           (wrap ,w (ash ,xv ,s)))))
+
+  (defun a64-lane-host-alternatives (expr w)
+    "A64 NEON-specific lane spellings (USHL/SSHL signed shift counts, NEG/MLA/UABD/BIC/ORN/BSL/carry
+     shapes) passed as HOST to tile.lisp's host-neutral LANE-ALTERNATIVES."
+    (let ((out nil))
+      (case (car expr)
+        (wrap
+         (when (and (eql (second expr) w) (= (length expr) 3) (consp (third expr)))
+           (let ((e (third expr)))
+             (case (car e)
+               ;; (wrap w (- x)) -> (wrap w (- (sext w x))) (matches NEON NEG)
+               (-
+                (when (and (= (length e) 2) (not (and (consp (second e)) (eq (car (second e)) 'sext))))
+                  (push `(wrap ,w (- (sext ,w ,(second e)))) out)))
+               ;; (wrap w (abs (- a b))) -> (abs (- a b)) when a, b fit in w bits (matches NEON UABD)
+               (abs
+                (when (and (= (length e) 2) (consp (second e)) (eq (car (second e)) '-) (= (length (second e)) 3))
+                  (let ((u1 (uwidth (second (second e)))) (u2 (uwidth (third (second e)))))
+                    (when (and u1 u2 (<= u1 w) (<= u2 w))
+                      (push e out)))))
+               ;; (wrap w (ash x n)): left shift -> USHL, arithmetic right shift -> SSHL
+               (ash
+                (when (and (= (length e) 3) (not (tree-has 'max e)))
+                  (let ((x (second e)) (n (third e)))
+                    (when (and (integerp n) (> n 0) (< n w) (consp x)
+                               (not (and (eq (car x) 'wrap) (eql (second x) w))))
+                      (push `(wrap ,w (ash (wrap ,w ,x) ,n)) out))
+                    (when (and (not (and (consp x) (eq (car x) 'sext)))
+                               (a64-shift-range-p n 127))
+                      (push (a64-ushl-shape w x n nil) out))
+                    (when (and (consp x) (eq (car x) 'sext) (eql (second x) w) (= (length x) 3))
+                      (let ((v (third x))
+                            (k (cond ((and (integerp n) (< n 0)) (- n))
+                                     ((and (consp n) (eq (car n) '-) (= (length n) 2)) (second n))
+                                     (t nil))))
+                        (when (and k (a64-shift-range-p k 127))
+                          (let ((neg-k (if (integerp k) (ldb (byte w 0) (- k)) `(wrap ,w (- ,k)))))
+                            (push (a64-ushl-shape w v neg-k t) out))))))))
+               ;; MLA operand order and wrapped factors: (+ (* a b) c) -> (+ c (* (wrap w a) (wrap w b)))
+               (+
+                (when (= (length (cdr e)) 2)
+                  (let ((a (second e)) (b (third e)))
+                    (when (and (consp a) (eq (car a) '*) (= (length a) 3)
+                               (not (and (consp (second a)) (eq (car (second a)) 'wrap) (eql (second (second a)) w)
+                                         (consp (third a)) (eq (car (third a)) 'wrap) (eql (second (third a)) w))))
+                      (let ((wa (if (and (consp (second a)) (eq (car (second a)) 'wrap) (eql (second (second a)) w))
+                                    (second a) `(wrap ,w ,(second a))))
+                            (wb (if (and (consp (third a)) (eq (car (third a)) 'wrap) (eql (second (third a)) w))
+                                    (third a) `(wrap ,w ,(third a)))))
+                        (push `(wrap ,w (+ ,b (* ,wa ,wb))) out)))
+                    (unless (and (or (atom a) (and (eq (car a) 'wrap) (eql (second a) w)))
+                                 (or (atom b) (and (eq (car b) 'wrap) (eql (second b) w))))
+                      (let ((wa (if (or (atom a) (and (eq (car a) 'wrap) (eql (second a) w))) a `(wrap ,w ,a)))
+                            (wb (if (or (atom b) (and (eq (car b) 'wrap) (eql (second b) w))) b `(wrap ,w ,b))))
+                        (push `(wrap ,w (+ ,wa ,wb)) out))))))
+               (*
+                (when (= (length e) 3)
+                  (let ((a (second e)) (b (third e)))
+                    (unless (and (consp a) (eq (car a) 'wrap) (eql (second a) w)
+                                 (consp b) (eq (car b) 'wrap) (eql (second b) w))
+                      (let ((wa (if (and (consp a) (eq (car a) 'wrap) (eql (second a) w)) a `(wrap ,w ,a)))
+                            (wb (if (and (consp b) (eq (car b) 'wrap) (eql (second b) w)) b `(wrap ,w ,b))))
+                        (push `(wrap ,w (* ,wa ,wb)) out))))))))))
+        ;; Logical right shift (ash x (- k)) -> USHL with negative count
+        (ash
+         (when (and (= (length expr) 3) (not (tree-has 'max expr)))
+           (let* ((x (second expr)) (n (third expr))
+                  (k (cond ((and (integerp n) (< n 0)) (- n))
+                           ((and (consp n) (eq (car n) '-) (= (length n) 2)) (second n))
+                           (t nil))))
+             (when (and k (a64-shift-range-p k 127))
+               (let ((neg-k (if (integerp k) (ldb (byte w 0) (- k)) `(wrap ,w (- ,k)))))
+                 (push (a64-ushl-shape w x neg-k nil) out))))))
+        ;; Bitwise BIC: (logand a (wrap w (lognot b))) -> (logand a (lognot b))
+        (logand
+         (when (= (length expr) 3)
+           (let ((a (second expr)) (b (third expr)))
+             (when (and (consp b) (eq (car b) 'wrap) (eql (second b) w)
+                        (consp (third b)) (eq (car (third b)) 'lognot) (= (length (third b)) 2))
+               (push `(logand ,a (lognot ,(second (third b)))) out))
+             (when (and (consp a) (eq (car a) 'wrap) (eql (second a) w)
+                        (consp (third a)) (eq (car (third a)) 'lognot) (= (length (third a)) 2))
+               (push `(logand ,b (lognot ,(second (third a)))) out)))))
+        ;; Bitwise ORN & BSL
+        (logior
+         (when (= (length expr) 3)
+           (let ((x (second expr)) (y (third expr)))
+             (when (and (consp y) (eq (car y) 'wrap) (eql (second y) w)
+                        (consp (third y)) (eq (car (third y)) 'lognot) (= (length (third y)) 2))
+               (push `(logior ,x (lognot ,(second (third y)))) out))
+             (when (and (consp x) (eq (car x) 'wrap) (eql (second x) w)
+                        (consp (third x)) (eq (car (third x)) 'lognot) (= (length (third x)) 2))
+               (push `(logior ,y (lognot ,(second (third x)))) out))
+             (flet ((try-bsl (p1 p2)
+                      (when (and (consp p1) (eq (car p1) 'logand) (= (length p1) 3)
+                                 (consp p2) (eq (car p2) 'logand) (= (length p2) 3))
+                        (dolist (c (list (second p1) (third p1)))
+                          (let ((b (if (eq c (second p1)) (third p1) (second p1))))
+                            (dolist (nc (list (second p2) (third p2)))
+                              (let ((a (if (eq nc (second p2)) (third p2) (second p2))))
+                                (when (or (equal nc `(lognot ,c))
+                                          (equal nc `(wrap ,w (lognot ,c))))
+                                  (push `(logxor ,a (logand (logxor ,a ,b) ,c)) out)))))))))
+               (try-bsl x y)
+               (try-bsl y x)))))
+        ;; Carry-out as unsigned compare / OR of compares (cheaper with CMHI + USHL + ORR)
+        (carry-out
+         (when (and (= (length expr) 4) (eql (second expr) w))
+           (push `(b2i (> ,(third expr) (wrap ,w (+ ,(third expr) ,(fourth expr))))) out))
+         (when (and (= (length expr) 5) (eql (second expr) w))
+           (let ((a (third expr)) (b (fourth expr)) (c (fifth expr)))
+             (push `(logior (b2i (> ,a (wrap ,w (+ ,a ,b))))
+                            (b2i (> (wrap ,w (+ ,a ,b)) (wrap ,w (+ (wrap ,w (+ ,a ,b)) ,c)))))
+                   out))))
+        ;; Borrow-extended exact identity: (>= y (+ x (- 1 b))) <-> (y > x) | ((y == x) & b)
+        (b2i
+         (when (= (length expr) 2)
+           (let ((c (second expr)))
+             (when (and (consp c) (eq (car c) '>=) (= (length c) 3)
+                        (consp (third c)) (eq (car (third c)) '+) (= (length (third c)) 3)
+                        (consp (third (third c))) (eq (car (third (third c))) '-)
+                        (eql (second (third (third c))) 1) (= (length (third (third c))) 3))
+               (let ((y (second c)) (x (second (third c))) (b (third (third (third c)))))
+                 (push `(logior (b2i (> ,y ,x)) (logand (b2i (= ,y ,x)) ,b)) out))))))
+        ;; Symmetric unsigned abs-diff for UABD/SABD
+        (abs
+         (when (and (= (length expr) 2) (consp (second expr)) (eq (car (second expr)) '-)
+                    (= (length (second expr)) 3))
+           (push `(abs (- ,(third (second expr)) ,(second (second expr)))) out)))
+        ;; NEON TBL lane body shape: (lane-le 8 r idx) with idx in 0..15 -> (if (< idx 16) (wrap 8 (lane-le 8 r (logand idx 15))) 0)
+        (lane-le
+         (when (and (= w 8) (eql (second expr) 8) (= (length expr) 4)
+                    (not (and (consp (fourth expr)) (eq (car (fourth expr)) 'logand) (eql (third (fourth expr)) 15))))
+           (multiple-value-bind (lo hi) (lane-range (fourth expr) 8)
+             (when (and lo (>= lo 0) (<= hi 15))
+               (push `(if (< ,(fourth expr) 16) (wrap 8 (lane-le 8 ,(third expr) (logand ,(fourth expr) 15))) 0) out))))))
+      (nreverse out)))
+
+  (defun a64-lane-alternatives (expr kind)
+    "Other spellings of EXPR as a lane of KIND: tile.lisp's host-neutral LANE-ALTERNATIVES with
+     A64 NEON-specific spellings (A64-LANE-HOST-ALTERNATIVES)."
+    (let ((w (lane-kind-width kind)))
+      (when (and w (consp expr))
+        (lane-alternatives expr w (a64-lane-host-alternatives expr w)))))
 
   (defun a64-vec-lane-cover (expr kind leaves memo)
-    "A64 :lane-cover hook: covers :v128 VMAPs, whole-register bitwise expressions over splats,
-     128-bit byte swaps (REV64+EXT), and static byte shifts (TBL) using derived A64 NEON tiles."
+    "A64 :lane-cover hook: delegates VMAP lane-body covering to the host-neutral core in tile.lisp
+     using A64's derived NEON tiles."
     (when (eq kind :v128)
-      (multiple-value-bind (bc bplan) (a64-vec-bswap128-cover expr kind leaves memo)
-        (when bc (return-from a64-vec-lane-cover (values bc bplan))))
       (multiple-value-bind (tc tplan) (a64-vec-shiftby-tbl-cover expr kind leaves memo)
         (when tc (return-from a64-vec-lane-cover (values tc tplan))))
       (let ((parts (vmap-parts (if (eq (car expr) 'vmap) expr (bitwise-as-lanes expr)))))
-        (when (and parts (member (first parts) '(8 16 32 64)))
+        (when (and parts (member (first parts) *lane-widths*))
           (destructuring-bind (w0 p0 b0 a0) parts
             ;; A VMAP whose every argument is static and whose body reads only params and static fields
             ;; (e.g. SPU FSMBI) is a static 128-bit constant vector leaf
             (when (and (every #'static-p a0)
                        (static-p (sublis (mapcar (lambda (p) (cons p 0)) p0) b0)))
-              (return-from a64-vec-lane-cover (values (a64-leaf-cost expr :v128) (list :leaf expr))))
-            (multiple-value-bind (w1 p1 b1 a1) (a64-lift-static-scalars w0 p0 b0 a0)
-              (multiple-value-bind (parts2 whole) (a64-extract-whole-lanes w1 p1 b1 a1)
-                (destructuring-bind (w params body args) parts2
-                  (let ((total 0) (arg-plans nil))
-                    (dolist (wv whole)
-                      (multiple-value-bind (c plan) (cover (cdr wv) :v128 leaves memo)
-                        (unless c (return-from a64-vec-lane-cover (values nil nil)))
-                        (incf total c)
-                        (push (cons (car wv) plan) arg-plans)))
-                    (loop for p in params for a in args
-                          do (multiple-value-bind (c plan) (cover a :v128 leaves memo)
-                               (unless c (return-from a64-vec-lane-cover (values nil nil)))
-                               (incf total c)
-                               (push (cons p plan) arg-plans)))
-                    (let* ((tiles (a64-vec-width-tiles w))
-                           (outer-uwidth *uwidth-leaf*)
-                           (lane-uwidth (lambda (x)
-                                          (cond ((member x params) w)
-                                                ((member x (mapcar #'car whole)) 128)
-                                                (t (and outer-uwidth (funcall outer-uwidth x))))))
-                           (lane-res
-                             (let ((*tile-source* (lambda () tiles))
-                                   (*leaf-p* #'a64-vec-leaf-p)
-                                   (*leaf-cost* #'a64-vec-leaf-cost)
-                                   (*alternatives* #'a64-lane-alternatives)
-                                   (*lane-cover* nil)
-                                   (*static-p* nil)
-                                   (*a64-lane-leaves* params)
-                                   (*a64-whole-leaves* (mapcar #'car whole))
-                                   (*bind-target* (a64-finite-bind *bind-target*))
-                                   (*uwidth-leaf* lane-uwidth)
-                                   (*range-leaf* lane-uwidth))
-                               (multiple-value-list
-                                (cover body (a64-lane-kind w) params (make-hash-table :test 'equal))))))
-                      (when (first lane-res)
-                        (values (+ total (first lane-res))
-                                (a64-lane-plan-v128 (second lane-res) (a64-lane-kind w) w arg-plans))))))))))))))
+              (return-from a64-vec-lane-cover (values (a64-leaf-cost expr :v128) (list :leaf expr)))))
+          (vec-lane-cover-body parts leaves memo #'a64-vec-width-tiles #'a64-vec-leaf-cost
+                               #'a64-lane-alternatives))))))

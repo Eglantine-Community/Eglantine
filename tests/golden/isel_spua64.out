@@ -8,53 +8,54 @@ an aligned quadword store: proved
 a halfword store at any address (false): refuted
 a store into another space (false): refuted
 x86 tiles: 1495 (cost model generic-cpu)
-a [377] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-ah [377] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-ai [1380] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))) verified 8/8
-ahi [1380] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s1" (:REG ISA.SPU::RA) (VSPLAT 16 (SEXT 10 ISA.SPU::I10))) verified 8/8
+a [377] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
+ah [377] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
+ai [1380] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (VSPLAT 32 (WRAP 32 (SEXT 10 ISA.SPU::I10))) (:REG ISA.SPU::RA)) verified 8/8
+ahi [1380] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s1" (VSPLAT 16 (WRAP 16 (SEXT 10 ISA.SPU::I10))) (:REG ISA.SPU::RA)) verified 8/8
 sf [377] (:GPR ISA.SPU::RT): (%1 "sub-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
 sfh [377] (:GPR ISA.SPU::RT): (%1 "sub-advsimd-single-simd/q1-s1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
 sfi [1380] (:GPR ISA.SPU::RT): (%1 "sub-advsimd-single-simd/q1-s2" (VSPLAT 32 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
 sfhi [1380] (:GPR ISA.SPU::RT): (%1 "sub-advsimd-single-simd/q1-s1" (VSPLAT 16 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
-cg [2258] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) (%2 "cmhi-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RA) %1) (%3 "ushl-advsimd-shift-simd/q1-s2" %2 340282364544093587482042157285314133985) verified 8/8
-bg [1881] (:GPR ISA.SPU::RT): (%1 "cmhs-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "ushl-advsimd-shift-simd/q1-s2" %1 340282364544093587482042157285314133985) verified 8/8
-addx [2134] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" (:REG ISA.SPU::RT) 79228162532711081671548469249) (%3 "add-advsimd-single-simd/q1-s2" %1 %2) verified 8/8
-sfx [2511] (:GPR ISA.SPU::RT): (%1 "sub-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "and-advsimd/q1" (:REG ISA.SPU::RT) 79228162532711081671548469249) (%3 "sub-advsimd-single-simd/q1-s2" 79228162532711081671548469249 %2) (%4 "sub-advsimd-single-simd/q1-s2" %1 %3) verified 8/8
-cgx [5270] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) (%2 "cmhi-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RA) %1) (%3 "ushl-advsimd-shift-simd/q1-s2" %2 340282364544093587482042157285314133985) (%4 "and-advsimd/q1" (:REG ISA.SPU::RT) 79228162532711081671548469249) (%5 "add-advsimd-single-simd/q1-s2" %1 %4) (%6 "cmhi-advsimd-int-simd/q1-s2" %1 %5) (%7 "ushl-advsimd-shift-simd/q1-s2" %6 340282364544093587482042157285314133985) (%8 "orr-advsimd-reg/q1" %3 %7) verified 8/8
-bgx [4893] (:GPR ISA.SPU::RT): (%1 "cmhi-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "ushl-advsimd-shift-simd/q1-s2" %1 340282364544093587482042157285314133985) (%3 "cmeq-advsimd-reg-bitwise-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%4 "ushl-advsimd-shift-simd/q1-s2" %3 340282364544093587482042157285314133985) (%5 "and-advsimd/q1" (:REG ISA.SPU::RT) 79228162532711081671548469249) (%6 "and-advsimd/q1" %4 %5) (%7 "orr-advsimd-reg/q1" %2 %6) verified 8/8
-mpy [5013] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 1267650600523377306744775507984) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 340282365732516025472708382358541172720) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) 1267650600523377306744775507984) (%4 "sshl-advsimd-shift-simd/q1-s2" %3 340282365732516025472708382358541172720) (%5 "mul-advsimd-vec/q1-s2" %2 %4) verified 8/8
-mpyu [2760] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RA) 5192217631581220737344928932233215) (%2 "and-advsimd/q1" (:REG ISA.SPU::RB) 5192217631581220737344928932233215) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
-mpyi [5014] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 1267650600523377306744775507984) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 340282365732516025472708382358541172720) (%3 "mul-advsimd-vec/q1-s2" %2 (VSPLAT 32 (SEXT 10 ISA.SPU::I10))) verified 8/8
-mpyui [3385] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RA) 5192217631581220737344928932233215) (%2 "dup-advsimd-gen/q1-i4" (WRAP 16 (SEXT 10 ISA.SPU::I10))) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
-mpya [5013] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 1267650600523377306744775507984) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 340282365732516025472708382358541172720) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) 1267650600523377306744775507984) (%4 "sshl-advsimd-shift-simd/q1-s2" %3 340282365732516025472708382358541172720) (%5 "mla-advsimd-vec/q1-s2" (:REG ISA.SPU::RC) %2 %4) verified 8/8
-mpyh [5391] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 340282365732516025472708382358541172720) (%2 "and-advsimd/q1" (:REG ISA.SPU::RB) 5192217631581220737344928932233215) (%3 "mul-advsimd-vec/q1-s2" %1 %2) (%4 "ushl-advsimd-shift-simd/q1-s2" %3 1267650600523377306744775507984) verified 8/8
-mpys [5514] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 1267650600523377306744775507984) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 340282365732516025472708382358541172720) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) 1267650600523377306744775507984) (%4 "sshl-advsimd-shift-simd/q1-s2" %3 340282365732516025472708382358541172720) (%5 "mul-advsimd-vec/q1-s2" %2 %4) (%6 "sshl-advsimd-shift-simd/q1-s2" %5 340282365732516025472708382358541172720) verified 8/8
-mpyhh [3008] (:GPR ISA.SPU::RT): (%1 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 340282365732516025472708382358541172720) (%2 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) 340282365732516025472708382358541172720) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
-mpyhha [3008] (:GPR ISA.SPU::RT): (%1 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 340282365732516025472708382358541172720) (%2 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) 340282365732516025472708382358541172720) (%3 "mla-advsimd-vec/q1-s2" (:REG ISA.SPU::RT) %1 %2) verified 8/8
-mpyhhu [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 340282365732516025472708382358541172720) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) 340282365732516025472708382358541172720) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
-mpyhhau [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 340282365732516025472708382358541172720) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) 340282365732516025472708382358541172720) (%3 "mla-advsimd-vec/q1-s2" (:REG ISA.SPU::RT) %1 %2) verified 8/8
+cg [2258] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "cmhi-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RA) %1) (%3 "ushl-advsimd-shift-simd/q1-s2" %2 (VSPLAT 32 4294967265)) verified 8/8
+bg [1881] (:GPR ISA.SPU::RT): (%1 "cmhs-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "ushl-advsimd-shift-simd/q1-s2" %1 (VSPLAT 32 4294967265)) verified 8/8
+addx [3638] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RT) (VSPLAT 32 (- 0))) (%3 "and-advsimd/q1" (VSPLAT 32 1) %2) (%4 "add-advsimd-single-simd/q1-s2" %1 %3) verified 8/8
+sfx [4015] (:GPR ISA.SPU::RT): (%1 "sub-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RT) (VSPLAT 32 (- 0))) (%3 "and-advsimd/q1" (VSPLAT 32 1) %2) (%4 "sub-advsimd-single-simd/q1-s2" (VSPLAT 32 1) %3) (%5 "sub-advsimd-single-simd/q1-s2" %1 %4) verified 8/8
+cgx [7276] (:GPR ISA.SPU::RT): (%1 "add-advsimd-single-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "cmhi-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RA) %1) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RT) (VSPLAT 32 (- 0))) (%4 "and-advsimd/q1" (VSPLAT 32 1) %3) (%5 "add-advsimd-single-simd/q1-s2" %4 %1) (%6 "cmhi-advsimd-int-simd/q1-s2" %1 %5) (%7 "bsl-advsimd/q1" %2 (VSPLAT 32 4294967295) %6) (%8 "ushl-advsimd-shift-simd/q1-s2" %7 (VSPLAT 32 4294967265)) verified 8/8
+bgx [5146] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RT) (VSPLAT 32 (- 0))) (%2 "and-advsimd/q1" (VSPLAT 32 1) %1) (%3 "cmeq-advsimd-zero-bulk-simd/q1-s2" %2) (%4 "cmhi-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%5 "and-advsimd/q1" (VSPLAT 32 1) %4) (%6 "cmhi-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) (%7 "bic-advsimd-reg/q1" (VSPLAT 32 1) %6) (%8 "bsl-advsimd/q1" %3 %5 %7) verified 8/8
+mpy [5013] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 16)) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 (VSPLAT 32 4294967280)) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 16)) (%4 "sshl-advsimd-shift-simd/q1-s2" %3 (VSPLAT 32 4294967280)) (%5 "mul-advsimd-vec/q1-s2" %2 %4) verified 8/8
+mpyu [2760] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 32 65535) (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" (VSPLAT 32 65535) (:REG ISA.SPU::RA)) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
+mpyi [5014] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 16)) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 (VSPLAT 32 4294967280)) (%3 "mul-advsimd-vec/q1-s2" (VSPLAT 32 (WRAP 32 (SEXT 10 ISA.SPU::I10))) %2) verified 8/8
+mpyui [3385] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" (WRAP 16 (SEXT 10 ISA.SPU::I10))) (%2 "and-advsimd/q1" (VSPLAT 32 65535) (:REG ISA.SPU::RA)) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
+mpya [5013] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 16)) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 (VSPLAT 32 4294967280)) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 16)) (%4 "sshl-advsimd-shift-simd/q1-s2" %3 (VSPLAT 32 4294967280)) (%5 "mla-advsimd-vec/q1-s2" (:REG ISA.SPU::RC) %2 %4) verified 8/8
+mpyh [5391] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967280)) (%2 "and-advsimd/q1" (VSPLAT 32 65535) (:REG ISA.SPU::RB)) (%3 "mul-advsimd-vec/q1-s2" %1 %2) (%4 "ushl-advsimd-shift-simd/q1-s2" %3 (VSPLAT 32 16)) verified 8/8
+mpys [5514] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 16)) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 (VSPLAT 32 4294967280)) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 16)) (%4 "sshl-advsimd-shift-simd/q1-s2" %3 (VSPLAT 32 4294967280)) (%5 "mul-advsimd-vec/q1-s2" %2 %4) (%6 "sshl-advsimd-shift-simd/q1-s2" %5 (VSPLAT 32 4294967280)) verified 8/8
+mpyhh [3008] (:GPR ISA.SPU::RT): (%1 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 4294967280)) (%2 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967280)) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
+mpyhha [3008] (:GPR ISA.SPU::RT): (%1 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967280)) (%2 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 4294967280)) (%3 "mla-advsimd-vec/q1-s2" (:REG ISA.SPU::RT) %1 %2) verified 8/8
+mpyhhu [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 4294967280)) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967280)) (%3 "mul-advsimd-vec/q1-s2" %1 %2) verified 8/8
+mpyhhau [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967280)) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 4294967280)) (%3 "mla-advsimd-vec/q1-s2" (:REG ISA.SPU::RT) %1 %2) verified 8/8
 clz [627] (:GPR ISA.SPU::RT): (%1 "clz-advsimd/q1-s2" (:REG ISA.SPU::RA)) verified 8/8
 cntb [627] (:GPR ISA.SPU::RT): (%1 "cnt-advsimd/q1-s0" (:REG ISA.SPU::RA)) verified 8/8
-xsbh [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) 41539008703250289276066176233373704) (%2 "sshl-advsimd-shift-simd/q1-s1" %1 340246020288323119460258049527564009464) verified 8/8
-xshw [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) 1267650600523377306744775507984) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 340282365732516025472708382358541172720) verified 8/8
-xswd [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s3" (:REG ISA.SPU::RA) 590295810358705651744) (%2 "sshl-advsimd-shift-simd/q1-s3" %1 340282366920938462891525541146772111328) verified 8/8
+xsbh [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) (VSPLAT 16 8)) (%2 "sshl-advsimd-shift-simd/q1-s1" %1 (VSPLAT 16 65528)) verified 8/8
+xshw [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 16)) (%2 "sshl-advsimd-shift-simd/q1-s2" %1 (VSPLAT 32 4294967280)) verified 8/8
+xswd [3008] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s3" (:REG ISA.SPU::RA) (VSPLAT 64 32)) (%2 "sshl-advsimd-shift-simd/q1-s3" %1 (VSPLAT 64 18446744073709551584)) verified 8/8
 absdb [377] (:GPR ISA.SPU::RT): (%1 "uabd-advsimd/q1-s0" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
 avgb [501] (:GPR ISA.SPU::RT): (%1 "urhadd-advsimd/q1-s0" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-and [377] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-or [377] (:GPR ISA.SPU::RT): (%1 "orr-advsimd-reg/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-xor [377] (:GPR ISA.SPU::RT): (%1 "eor-advsimd/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
+sumb [14426] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967288)) (%2 "and-advsimd/q1" (VSPLAT 32 255) %1) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967280)) (%4 "and-advsimd/q1" (VSPLAT 32 255) %3) (%5 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 4294967272)) (%6 "add-advsimd-single-simd/q1-s2" %4 %5) (%7 "add-advsimd-single-simd/q1-s2" %2 %6) (%8 "and-advsimd/q1" (VSPLAT 32 255) (:REG ISA.SPU::RA)) (%9 "add-advsimd-single-simd/q1-s2" %7 %8) (%10 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 4294967288)) (%11 "and-advsimd/q1" (VSPLAT 32 255) %10) (%12 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 4294967280)) (%13 "and-advsimd/q1" (VSPLAT 32 255) %12) (%14 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RB) (VSPLAT 32 4294967272)) (%15 "add-advsimd-single-simd/q1-s2" %13 %14) (%16 "add-advsimd-single-simd/q1-s2" %11 %15) (%17 "and-advsimd/q1" (VSPLAT 32 255) (:REG ISA.SPU::RB)) (%18 "add-advsimd-single-simd/q1-s2" %16 %17) (%19 "ushl-advsimd-shift-simd/q1-s2" %18 (VSPLAT 32 16)) (%20 "orr-advsimd-reg/q1" %9 %19) verified 8/8
+and [377] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
+or [377] (:GPR ISA.SPU::RT): (%1 "orr-advsimd-reg/q1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
+xor [377] (:GPR ISA.SPU::RT): (%1 "eor-advsimd/q1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
 andc [377] (:GPR ISA.SPU::RT): (%1 "bic-advsimd-reg/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
 orc [377] (:GPR ISA.SPU::RT): (%1 "orn-advsimd/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-nand [754] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) (%2 "not-advsimd/q1" %1) verified 8/8
-nor [754] (:GPR ISA.SPU::RT): (%1 "orr-advsimd-reg/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) (%2 "not-advsimd/q1" %1) verified 8/8
-eqv [754] (:GPR ISA.SPU::RT): (%1 "eor-advsimd/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) (%2 "not-advsimd/q1" %1) verified 8/8
-andi [1380] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))) verified 8/8
+nand [754] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "not-advsimd/q1" %1) verified 8/8
+nor [754] (:GPR ISA.SPU::RT): (%1 "orr-advsimd-reg/q1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "not-advsimd/q1" %1) verified 8/8
+eqv [754] (:GPR ISA.SPU::RT): (%1 "eor-advsimd/q1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) (%2 "not-advsimd/q1" %1) verified 8/8
+andi [1380] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 32 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
 andhi [1380] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 16 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
 andbi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i1" ISA.SPU::I10) (%2 "and-advsimd/q1" %1 (:REG ISA.SPU::RA)) verified 8/8
-ori [1380] (:GPR ISA.SPU::RT): (%1 "orr-advsimd-reg/q1" (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))) verified 8/8
+ori [1380] (:GPR ISA.SPU::RT): (%1 "orr-advsimd-reg/q1" (VSPLAT 32 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
 orhi [1380] (:GPR ISA.SPU::RT): (%1 "orr-advsimd-reg/q1" (VSPLAT 16 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
 orbi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i1" ISA.SPU::I10) (%2 "orr-advsimd-reg/q1" %1 (:REG ISA.SPU::RA)) verified 8/8
-xori [1380] (:GPR ISA.SPU::RT): (%1 "eor-advsimd/q1" (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))) verified 8/8
+xori [1380] (:GPR ISA.SPU::RT): (%1 "eor-advsimd/q1" (VSPLAT 32 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
 xorhi [1380] (:GPR ISA.SPU::RT): (%1 "eor-advsimd/q1" (VSPLAT 16 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)) verified 8/8
 xorbi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i1" ISA.SPU::I10) (%2 "eor-advsimd/q1" %1 (:REG ISA.SPU::RA)) verified 8/8
 orx [4886] (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-x2d/v128" 0) (%2 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%3 "umov-advsimd/q0-i20" (:REG ISA.SPU::RA)) (%4 "orr-log-shift-64" %2 %3) (%5 "umov-advsimd/q0-i12" (:REG ISA.SPU::RA)) (%6 "orr-log-shift-64" %4 %5) (%7 "umov-advsimd/q0-i4" (:REG ISA.SPU::RA)) (%8 "orr-log-shift-64" %6 %7) (%9 "ins-advsimd-gen/i28" %1 %8) verified 8/8
@@ -62,39 +63,52 @@ il [1003] (:GPR ISA.SPU::RT): (:LEAF (VSPLAT 32 (SEXT 16 ISA.SPU::I16))) verifie
 ilh [1002] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i2" ISA.SPU::I16) verified 8/8
 ilhu [1002] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" (ASH ISA.SPU::I16 16)) verified 8/8
 ila [1002] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" ISA.SPU::I18) verified 8/8
-iohl [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" ISA.SPU::I16) (%2 "orr-advsimd-reg/q1" (:REG ISA.SPU::RT) %1) verified 8/8
+iohl [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" ISA.SPU::I16) (%2 "orr-advsimd-reg/q1" %1 (:REG ISA.SPU::RT)) verified 8/8
 fsmbi [1003] (:GPR ISA.SPU::RT): (:LEAF (VMAP 8 (LAMBDA (%L0) (IF (LOGBITP (- 15 %L0) ISA.SPU::I16) 255 0)) 5233100606242806050955395731361295)) verified 8/8
 gb [8894] (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-x2d/v128" 0) (%2 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%3 "and-log-shift-64" %2 1) (%4 "sbfm-64/shl3" %3) (%5 "fmov-float-gen-top2x/ft2" (:REG ISA.SPU::RA)) (%6 "and-log-shift-32" %5 1) (%7 "sbfm-64/shl2" %6) (%8 "orr-log-shift-64" %4 %7) (%9 "umov-advsimd/q0-i12" (:REG ISA.SPU::RA)) (%10 "and-log-shift-64" %9 1) (%11 "sbfm-64/shl1" %10) (%12 "orr-log-shift-64" %8 %11) (%13 "umov-advsimd/q1-i8" (:REG ISA.SPU::RA)) (%14 "and-log-shift-32" %13 1) (%15 "orr-log-shift-64" %12 %14) (%16 "ins-advsimd-gen/i28" %1 %15) verified 8/8
 gbh [16910] (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-x2d/v128" 0) (%2 "umov-advsimd/q0-i30" (:REG ISA.SPU::RA)) (%3 "and-log-shift-64" %2 1) (%4 "sbfm-64/shl7" %3) (%5 "umov-advsimd/q0-i26" (:REG ISA.SPU::RA)) (%6 "and-log-shift-64" %5 1) (%7 "sbfm-64/shl6" %6) (%8 "orr-log-shift-64" %4 %7) (%9 "umov-advsimd/q0-i22" (:REG ISA.SPU::RA)) (%10 "and-log-shift-64" %9 1) (%11 "sbfm-64/shl5" %10) (%12 "orr-log-shift-64" %8 %11) (%13 "umov-advsimd/q0-i18" (:REG ISA.SPU::RA)) (%14 "and-log-shift-64" %13 1) (%15 "sbfm-64/shl4" %14) (%16 "orr-log-shift-64" %12 %15) (%17 "umov-advsimd/q0-i14" (:REG ISA.SPU::RA)) (%18 "and-log-shift-64" %17 1) (%19 "sbfm-64/shl3" %18) (%20 "orr-log-shift-64" %16 %19) (%21 "umov-advsimd/q0-i10" (:REG ISA.SPU::RA)) (%22 "and-log-shift-64" %21 1) (%23 "sbfm-64/shl2" %22) (%24 "orr-log-shift-64" %20 %23) (%25 "umov-advsimd/q0-i6" (:REG ISA.SPU::RA)) (%26 "and-log-shift-64" %25 1) (%27 "sbfm-64/shl1" %26) (%28 "orr-log-shift-64" %24 %27) (%29 "umov-advsimd/q0-i2" (:REG ISA.SPU::RA)) (%30 "and-log-shift-64" %29 1) (%31 "orr-log-shift-64" %28 %30) (%32 "ins-advsimd-gen/i28" %1 %31) verified 8/8
 gbb [32942] (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-x2d/v128" 0) (%2 "umov-advsimd/q0-i31" (:REG ISA.SPU::RA)) (%3 "and-log-shift-64" %2 1) (%4 "sbfm-64/shl15" %3) (%5 "umov-advsimd/q0-i29" (:REG ISA.SPU::RA)) (%6 "and-log-shift-64" %5 1) (%7 "sbfm-64/shl14" %6) (%8 "orr-log-shift-64" %4 %7) (%9 "umov-advsimd/q0-i27" (:REG ISA.SPU::RA)) (%10 "and-log-shift-64" %9 1) (%11 "sbfm-64/shl13" %10) (%12 "orr-log-shift-64" %8 %11) (%13 "umov-advsimd/q0-i25" (:REG ISA.SPU::RA)) (%14 "and-log-shift-64" %13 1) (%15 "sbfm-64/shl12" %14) (%16 "orr-log-shift-64" %12 %15) (%17 "umov-advsimd/q0-i23" (:REG ISA.SPU::RA)) (%18 "and-log-shift-64" %17 1) (%19 "sbfm-64/shl11" %18) (%20 "orr-log-shift-64" %16 %19) (%21 "umov-advsimd/q0-i21" (:REG ISA.SPU::RA)) (%22 "and-log-shift-64" %21 1) (%23 "sbfm-64/shl10" %22) (%24 "orr-log-shift-64" %20 %23) (%25 "umov-advsimd/q0-i19" (:REG ISA.SPU::RA)) (%26 "and-log-shift-64" %25 1) (%27 "sbfm-64/shl9" %26) (%28 "orr-log-shift-64" %24 %27) (%29 "umov-advsimd/q0-i17" (:REG ISA.SPU::RA)) (%30 "and-log-shift-64" %29 1) (%31 "sbfm-64/shl8" %30) (%32 "orr-log-shift-64" %28 %31) (%33 "umov-advsimd/q0-i15" (:REG ISA.SPU::RA)) (%34 "and-log-shift-64" %33 1) (%35 "sbfm-64/shl7" %34) (%36 "orr-log-shift-64" %32 %35) (%37 "umov-advsimd/q0-i13" (:REG ISA.SPU::RA)) (%38 "and-log-shift-64" %37 1) (%39 "sbfm-64/shl6" %38) (%40 "orr-log-shift-64" %36 %39) (%41 "umov-advsimd/q0-i11" (:REG ISA.SPU::RA)) (%42 "and-log-shift-64" %41 1) (%43 "sbfm-64/shl5" %42) (%44 "orr-log-shift-64" %40 %43) (%45 "umov-advsimd/q0-i9" (:REG ISA.SPU::RA)) (%46 "and-log-shift-64" %45 1) (%47 "sbfm-64/shl4" %46) (%48 "orr-log-shift-64" %44 %47) (%49 "umov-advsimd/q0-i7" (:REG ISA.SPU::RA)) (%50 "and-log-shift-64" %49 1) (%51 "sbfm-64/shl3" %50) (%52 "orr-log-shift-64" %48 %51) (%53 "umov-advsimd/q0-i5" (:REG ISA.SPU::RA)) (%54 "and-log-shift-64" %53 1) (%55 "sbfm-64/shl2" %54) (%56 "orr-log-shift-64" %52 %55) (%57 "umov-advsimd/q0-i3" (:REG ISA.SPU::RA)) (%58 "and-log-shift-64" %57 1) (%59 "sbfm-64/shl1" %58) (%60 "orr-log-shift-64" %56 %59) (%61 "umov-advsimd/q0-i1" (:REG ISA.SPU::RA)) (%62 "and-log-shift-64" %61 1) (%63 "orr-log-shift-64" %60 %62) (%64 "ins-advsimd-gen/i28" %1 %63) verified 8/8
-selb [1131] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RC) (:REG ISA.SPU::RB)) (%2 "bic-advsimd-reg/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RC)) (%3 "orr-advsimd-reg/q1" %1 %2) verified 8/8
-shl [1881] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RB) 4991374239560798145307553562687) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %1) verified 8/8
-shlh [1881] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RB) 160963658725094870944756432904323103) (%2 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %1) verified 8/8
-shli [2883] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" ISA.SPU::I7) (%2 "and-advsimd/q1" %1 4991374239560798145307553562687) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %2) verified 8/8
-shlhi [2883] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i2" ISA.SPU::I7) (%2 "and-advsimd/q1" %1 160963658725094870944756432904323103) (%3 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %2) verified 8/8
-rot [5896] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RB) 2456073038514043531818002546719) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %1) (%3 "sub-advsimd-single-simd/q1-s2" 2535301201046754613489551015968 %1) (%4 "and-advsimd/q1" %3 4991374239560798145307553562687) (%5 "neg-advsimd-int-simd/q1-s2" %4) (%6 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %5) (%7 "orr-advsimd-reg/q1" %2 %6) verified 8/8
-roth [5896] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (:REG ISA.SPU::RB) 77885641318594292392624080437575695) (%2 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %1) (%3 "sub-advsimd-single-simd/q1-s1" 83078017406500578552132352466747408 %1) (%4 "and-advsimd/q1" %3 160963658725094870944756432904323103) (%5 "neg-advsimd-int-simd/q1-s1" %4) (%6 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %5) (%7 "orr-advsimd-reg/q1" %2 %6) verified 8/8
-roti [5896] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" ISA.SPU::I7) (%2 "and-advsimd/q1" %1 2456073038514043531818002546719) (%3 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %2) (%4 "sub-advsimd-single-simd/q1-s2" 2535301201046754613489551015968 %2) (%5 "and-advsimd/q1" %4 4991374239560798145307553562687) (%6 "neg-advsimd-int-simd/q1-s2" %5) (%7 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %6) (%8 "orr-advsimd-reg/q1" %3 %7) verified 8/8
-rothi [5896] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i2" ISA.SPU::I7) (%2 "and-advsimd/q1" %1 77885641318594292392624080437575695) (%3 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %2) (%4 "sub-advsimd-single-simd/q1-s1" 83078017406500578552132352466747408 %2) (%5 "and-advsimd/q1" %4 160963658725094870944756432904323103) (%6 "neg-advsimd-int-simd/q1-s1" %5) (%7 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %6) (%8 "orr-advsimd-reg/q1" %3 %7) verified 8/8
-rotm [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" %1 4991374239560798145307553562687) (%3 "neg-advsimd-int-simd/q1-s2" %2) (%4 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %3) verified 8/8
-rothm [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s1" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" %1 160963658725094870944756432904323103) (%3 "neg-advsimd-int-simd/q1-s1" %2) (%4 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %3) verified 8/8
-rotmi [3637] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" ISA.SPU::I7) (%2 "neg-advsimd-int-simd/q1-s2" %1) (%3 "and-advsimd/q1" %2 4991374239560798145307553562687) (%4 "neg-advsimd-int-simd/q1-s2" %3) (%5 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %4) verified 8/8
-rothmi [3637] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i2" ISA.SPU::I7) (%2 "neg-advsimd-int-simd/q1-s1" %1) (%3 "and-advsimd/q1" %2 160963658725094870944756432904323103) (%4 "neg-advsimd-int-simd/q1-s1" %3) (%5 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %4) verified 8/8
-rotma [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" %1 4991374239560798145307553562687) (%3 "neg-advsimd-int-simd/q1-s2" %2) (%4 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %3) verified 8/8
-rotmah [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s1" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" %1 160963658725094870944756432904323103) (%3 "neg-advsimd-int-simd/q1-s1" %2) (%4 "sshl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %3) verified 8/8
-rotmai [3637] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" ISA.SPU::I7) (%2 "neg-advsimd-int-simd/q1-s2" %1) (%3 "and-advsimd/q1" %2 4991374239560798145307553562687) (%4 "neg-advsimd-int-simd/q1-s2" %3) (%5 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %4) verified 8/8
-rotmahi [3637] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i2" ISA.SPU::I7) (%2 "neg-advsimd-int-simd/q1-s1" %1) (%3 "and-advsimd/q1" %2 160963658725094870944756432904323103) (%4 "neg-advsimd-int-simd/q1-s1" %3) (%5 "sshl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %4) verified 8/8
+fsm [3638] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-elt-dup-simd/q1-i28" (:REG ISA.SPU::RA)) (%2 "and-advsimd/q1" 633825300187901677051779743745 %1) (%3 "cmeq-advsimd-zero-bulk-simd/q1-s2" %2) (%4 "eor-advsimd/q1" (VSPLAT 32 4294967295) %3) verified 8/8
+fsmh [3638] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-elt-dup-simd/q1-i26" (:REG ISA.SPU::RA)) (%2 "and-advsimd/q1" 664619068533544770747334646890102785 %1) (%3 "cmeq-advsimd-zero-bulk-simd/q1-s1" %2) (%4 "eor-advsimd/q1" (VSPLAT 16 65535) %3) verified 8/8
+fsmb [5018] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "fmov-float-gen-x2d/v128" %1) (%3 "tbl-advsimd/q1-len0" %2 1334440654591915542921285738659053568) (%4 "and-advsimd/q1" 170474140766654103035866573857785905665 %3) (%5 "cmeq-advsimd-zero-bulk-simd/q1-s0" %4) (%6 "eor-advsimd/q1" (VSPLAT 8 255) %5) verified 8/8
+selb [1131] (:GPR ISA.SPU::RT): (%1 "bic-advsimd-reg/q1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RC)) (%2 "and-advsimd/q1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RC)) (%3 "orr-advsimd-reg/q1" %1 %2) verified 8/8
+shufb [13928] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 8 224) (:REG ISA.SPU::RC)) (%2 "cmeq-advsimd-reg-bitwise-simd/q1-s0" (VSPLAT 8 192) %1) (%3 "cmeq-advsimd-reg-bitwise-simd/q1-s0" (VSPLAT 8 224) %1) (%4 "eor-advsimd/q1" (VSPLAT 8 15) (:REG ISA.SPU::RC)) (%5 "and-advsimd/q1" (VSPLAT 8 16) %4) (%6 "cmeq-advsimd-zero-bulk-simd/q1-s0" %5) (%7 "and-advsimd/q1" (VSPLAT 8 15) %4) (%8 "tbl-advsimd/q1-len0" (:REG ISA.SPU::RA) %7) (%9 "tbl-advsimd/q1-len0" (:REG ISA.SPU::RB) %7) (%10 "bsl-advsimd/q1" %6 %8 %9) (%11 "bsl-advsimd/q1" %3 (VSPLAT 8 128) %10) (%12 "bsl-advsimd/q1" %2 (VSPLAT 8 255) %11) (%13 "and-advsimd/q1" (VSPLAT 8 192) (:REG ISA.SPU::RC)) (%14 "cmeq-advsimd-reg-bitwise-simd/q1-s0" (VSPLAT 8 128) %13) (%15 "bic-advsimd-reg/q1" %12 %14) verified 8/8
+cbd [2511] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "add-addsub-shift-64" %1 (WRAP 64 (SEXT 7 ISA.SPU::I7))) (%3 "and-log-shift-64" %2 15) (%4 "dup-advsimd-gen/q1-i1" %3) (%5 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 5233100606242806050955395731361295 %4) (%6 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %4) (%7 "add-advsimd-single-simd/q1-s0" (VSPLAT 8 3) %6) (%8 "bsl-advsimd/q1" %5 %7 21356283574076891493948969979685445151) verified 8/8
+chd [3514] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "add-addsub-shift-64" %1 (WRAP 64 (SEXT 7 ISA.SPU::I7))) (%3 "and-log-shift-64" %2 14) (%4 "dup-advsimd-gen/q1-i1" %3) (%5 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 40724518336519891447123702189582 %4) (%6 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %4) (%7 "add-advsimd-single-simd/q1-s0" (VSPLAT 8 2) %6) (%8 "bsl-advsimd/q1" %5 %7 21356283574076891493948969979685445151) verified 8/8
+cwd [2134] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "add-addsub-shift-64" %1 (WRAP 64 (SEXT 7 ISA.SPU::I7))) (%3 "and-log-shift-64" %2 12) (%4 "dup-advsimd-gen/q1-i1" %3) (%5 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 1242794706395467947788995596 %4) (%6 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %4) (%7 "bsl-advsimd/q1" %5 %6 21356283574076891493948969979685445151) verified 8/8
+cdd [2134] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "add-addsub-shift-64" %1 (WRAP 64 (SEXT 7 ISA.SPU::I7))) (%3 "and-log-shift-64" %2 8) (%4 "dup-advsimd-gen/q1-i1" %3) (%5 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 578721382704613384 %4) (%6 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %4) (%7 "bsl-advsimd/q1" %5 %6 21356283574076891493948969979685445151) verified 8/8
+cbx [2511] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "umov-advsimd/q0-i28" (:REG ISA.SPU::RB)) (%3 "add-addsub-shift-64" %1 %2) (%4 "and-log-shift-64" %3 15) (%5 "dup-advsimd-gen/q1-i1" %4) (%6 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 5233100606242806050955395731361295 %5) (%7 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %5) (%8 "add-advsimd-single-simd/q1-s0" (VSPLAT 8 3) %7) (%9 "bsl-advsimd/q1" %6 %8 21356283574076891493948969979685445151) verified 8/8
+chx [3514] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "umov-advsimd/q0-i28" (:REG ISA.SPU::RB)) (%3 "add-addsub-shift-64" %1 %2) (%4 "and-log-shift-64" %3 14) (%5 "dup-advsimd-gen/q1-i1" %4) (%6 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 40724518336519891447123702189582 %5) (%7 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %5) (%8 "add-advsimd-single-simd/q1-s0" (VSPLAT 8 2) %7) (%9 "bsl-advsimd/q1" %6 %8 21356283574076891493948969979685445151) verified 8/8
+cwx [2134] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "umov-advsimd/q0-i28" (:REG ISA.SPU::RB)) (%3 "add-addsub-shift-64" %1 %2) (%4 "and-log-shift-64" %3 12) (%5 "dup-advsimd-gen/q1-i1" %4) (%6 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 1242794706395467947788995596 %5) (%7 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %5) (%8 "bsl-advsimd/q1" %6 %7 21356283574076891493948969979685445151) verified 8/8
+cdx [2134] (:GPR ISA.SPU::RT): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RA)) (%2 "umov-advsimd/q0-i28" (:REG ISA.SPU::RB)) (%3 "add-addsub-shift-64" %1 %2) (%4 "and-log-shift-64" %3 8) (%5 "dup-advsimd-gen/q1-i1" %4) (%6 "cmeq-advsimd-reg-bitwise-simd/q1-s0" 578721382704613384 %5) (%7 "sub-advsimd-single-simd/q1-s0" 5233100606242806050955395731361295 %5) (%8 "bsl-advsimd/q1" %6 %7 21356283574076891493948969979685445151) verified 8/8
+shl [1881] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 32 63) (:REG ISA.SPU::RB)) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %1) verified 8/8
+shlh [1881] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 16 31) (:REG ISA.SPU::RB)) (%2 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %1) verified 8/8
+shli [1504] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 (BIT-FIELD ISA.SPU::I7 0 6))) verified 8/8
+shlhi [1504] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) (VSPLAT 16 (BIT-FIELD ISA.SPU::I7 0 5))) verified 8/8
+rot [4516] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 32 31) (:REG ISA.SPU::RB)) (%2 "sub-advsimd-single-simd/q1-s2" (VSPLAT 32 32) %1) (%3 "neg-advsimd-int-simd/q1-s2" %2) (%4 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %3) (%5 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %1) (%6 "orr-advsimd-reg/q1" %4 %5) verified 8/8
+roth [4516] (:GPR ISA.SPU::RT): (%1 "and-advsimd/q1" (VSPLAT 16 15) (:REG ISA.SPU::RB)) (%2 "sub-advsimd-single-simd/q1-s1" (VSPLAT 16 16) %1) (%3 "neg-advsimd-int-simd/q1-s1" %2) (%4 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %3) (%5 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %1) (%6 "orr-advsimd-reg/q1" %4 %5) verified 8/8
+roti [3385] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 (WRAP 32 (- (- 32 (LOGAND ISA.SPU::I7 31)))))) (%2 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 (LOGAND ISA.SPU::I7 31))) (%3 "orr-advsimd-reg/q1" %1 %2) verified 8/8
+rothi [3385] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) (VSPLAT 16 (WRAP 16 (- (- 16 (LOGAND ISA.SPU::I7 15)))))) (%2 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) (VSPLAT 16 (LOGAND ISA.SPU::I7 15))) (%3 "orr-advsimd-reg/q1" %1 %2) verified 8/8
+rotm [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" (VSPLAT 32 63) %1) (%3 "neg-advsimd-int-simd/q1-s2" %2) (%4 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %3) verified 8/8
+rothm [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s1" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" (VSPLAT 16 31) %1) (%3 "neg-advsimd-int-simd/q1-s1" %2) (%4 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %3) verified 8/8
+rotmi [1504] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 (WRAP 32 (- (WRAP 6 (- ISA.SPU::I7)))))) verified 8/8
+rothmi [1504] (:GPR ISA.SPU::RT): (%1 "ushl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) (VSPLAT 16 (WRAP 16 (- (WRAP 5 (- ISA.SPU::I7)))))) verified 8/8
+rotma [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s2" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" (VSPLAT 32 63) %1) (%3 "neg-advsimd-int-simd/q1-s2" %2) (%4 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) %3) verified 8/8
+rotmah [2635] (:GPR ISA.SPU::RT): (%1 "neg-advsimd-int-simd/q1-s1" (:REG ISA.SPU::RB)) (%2 "and-advsimd/q1" (VSPLAT 16 31) %1) (%3 "neg-advsimd-int-simd/q1-s1" %2) (%4 "sshl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) %3) verified 8/8
+rotmai [1504] (:GPR ISA.SPU::RT): (%1 "sshl-advsimd-shift-simd/q1-s2" (:REG ISA.SPU::RA) (VSPLAT 32 (WRAP 32 (- (WRAP 6 (- ISA.SPU::I7)))))) verified 8/8
+rotmahi [1504] (:GPR ISA.SPU::RT): (%1 "sshl-advsimd-shift-simd/q1-s1" (:REG ISA.SPU::RA) (VSPLAT 16 (WRAP 16 (- (WRAP 5 (- ISA.SPU::I7)))))) verified 8/8
 rotqbyi [1003] (:GPR ISA.SPU::RT): (%1 "ext-advsimd/q1-rol" (:REG ISA.SPU::RA) (BIT-FIELD ISA.SPU::I7 0 4)) verified 8/8
-rotqbii [6521] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i8" ISA.SPU::I7) (%2 "and-advsimd/q1" %1 129127208515966861319) (%3 "ushl-advsimd-shift-simd/q1-s3" (:REG ISA.SPU::RA) %2) (%4 "ext-advsimd/q1-swap64" (:REG ISA.SPU::RA)) (%5 "sub-advsimd-single-simd/q1-s3" 1180591620717411303488 %2) (%6 "neg-advsimd-int-simd/q1-s3" %5) (%7 "ushl-advsimd-shift-simd/q1-s3" %4 %6) (%8 "orr-advsimd-reg/q1" %3 %7) verified 8/8
+rotqbii [4388] (:GPR ISA.SPU::RT): (%1 "ext-advsimd/q1-swap64" (:REG ISA.SPU::RA)) (%2 "ushl-advsimd-shift-simd/q1-s3" %1 (VSPLAT 64 (WRAP 64 (- (- 64 (BIT-FIELD ISA.SPU::I7 0 3)))))) (%3 "ushl-advsimd-shift-simd/q1-s3" (:REG ISA.SPU::RA) (VSPLAT 64 (BIT-FIELD ISA.SPU::I7 0 3))) (%4 "orr-advsimd-reg/q1" %2 %3) verified 8/8
 rotqmbyi [2006] (:GPR ISA.SPU::RT): (%1 "tbl-advsimd/q1-len0" (:REG ISA.SPU::RA) (VLANES-LE 8 16 (K) (LET ((IDX (+ K (WRAP 5 (- ISA.SPU::I7))))) (IF (< IDX 16) IDX 16)))) verified 8/8
-rotqmbii [6773] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i8" ISA.SPU::I7) (%2 "neg-advsimd-int-simd/q1-s3" %1) (%3 "and-advsimd/q1" %2 129127208515966861319) (%4 "neg-advsimd-int-simd/q1-s3" %3) (%5 "ushl-advsimd-shift-simd/q1-s3" (:REG ISA.SPU::RA) %4) (%6 "fmov-float-gen-top2x/ft2" (:REG ISA.SPU::RA)) (%7 "fmov-float-gen-x2d/v128" %6) (%8 "sub-advsimd-single-simd/q1-s3" 1180591620717411303488 %3) (%9 "ushl-advsimd-shift-simd/q1-s3" %7 %8) (%10 "orr-advsimd-reg/q1" %5 %9) verified 8/8
+rotqmbi [4014] (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-top2x/ft2" (:REG ISA.SPU::RA)) (%2 "fmov-float-gen-x2d/v128" %1) (%3 "umov-advsimd/q0-i28" (:REG ISA.SPU::RB)) (%4 "sub-addsub-shift-64/rn31" %3) (%5 "and-log-shift-64" %4 7) (%6 "dup-advsimd-gen/q1-i8" %5) (%7 "sub-advsimd-single-simd/q1-s3" (VSPLAT 64 64) %6) (%8 "ushl-advsimd-shift-simd/q1-s3" %2 %7) (%9 "neg-advsimd-int-simd/q1-s3" %6) (%10 "ushl-advsimd-shift-simd/q1-s3" (:REG ISA.SPU::RA) %9) (%11 "orr-advsimd-reg/q1" %8 %10) verified 8/8
+rotqmbii [4263] (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-top2x/ft2" (:REG ISA.SPU::RA)) (%2 "fmov-float-gen-x2d/v128" %1) (%3 "ushl-advsimd-shift-simd/q1-s3" %2 (VSPLAT 64 (- 64 (WRAP 3 (- ISA.SPU::I7))))) (%4 "ushl-advsimd-shift-simd/q1-s3" (:REG ISA.SPU::RA) (VSPLAT 64 (WRAP 64 (- (WRAP 3 (- ISA.SPU::I7)))))) (%5 "orr-advsimd-reg/q1" %3 %4) verified 8/8
 shlqbyi [2006] (:GPR ISA.SPU::RT): (%1 "tbl-advsimd/q1-len0" (:REG ISA.SPU::RA) (VLANES-LE 8 16 (K) (IF (< K (BIT-FIELD ISA.SPU::I7 0 5)) 16 (- K (BIT-FIELD ISA.SPU::I7 0 5))))) verified 8/8
-ceq [377] (:GPR ISA.SPU::RT): (%1 "cmeq-advsimd-reg-bitwise-simd/q1-s2" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-ceqh [377] (:GPR ISA.SPU::RT): (%1 "cmeq-advsimd-reg-bitwise-simd/q1-s1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-ceqb [377] (:GPR ISA.SPU::RT): (%1 "cmeq-advsimd-reg-bitwise-simd/q1-s0" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
-ceqi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" (WRAP 32 (SEXT 10 ISA.SPU::I10))) (%2 "cmeq-advsimd-reg-bitwise-simd/q1-s2" (:REG ISA.SPU::RA) %1) verified 8/8
-ceqhi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i2" (WRAP 16 (SEXT 10 ISA.SPU::I10))) (%2 "cmeq-advsimd-reg-bitwise-simd/q1-s1" (:REG ISA.SPU::RA) %1) verified 8/8
-ceqbi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i1" (WRAP 8 ISA.SPU::I10)) (%2 "cmeq-advsimd-reg-bitwise-simd/q1-s0" (:REG ISA.SPU::RA) %1) verified 8/8
+ceq [377] (:GPR ISA.SPU::RT): (%1 "cmeq-advsimd-reg-bitwise-simd/q1-s2" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
+ceqh [377] (:GPR ISA.SPU::RT): (%1 "cmeq-advsimd-reg-bitwise-simd/q1-s1" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
+ceqb [377] (:GPR ISA.SPU::RT): (%1 "cmeq-advsimd-reg-bitwise-simd/q1-s0" (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)) verified 8/8
+ceqi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i4" (WRAP 32 (SEXT 10 ISA.SPU::I10))) (%2 "cmeq-advsimd-reg-bitwise-simd/q1-s2" %1 (:REG ISA.SPU::RA)) verified 8/8
+ceqhi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i2" (WRAP 16 (SEXT 10 ISA.SPU::I10))) (%2 "cmeq-advsimd-reg-bitwise-simd/q1-s1" %1 (:REG ISA.SPU::RA)) verified 8/8
+ceqbi [1379] (:GPR ISA.SPU::RT): (%1 "dup-advsimd-gen/q1-i1" (WRAP 8 ISA.SPU::I10)) (%2 "cmeq-advsimd-reg-bitwise-simd/q1-s0" %1 (:REG ISA.SPU::RA)) verified 8/8
 cgt [377] (:GPR ISA.SPU::RT): (%1 "cmgt-advsimd-reg-int-simd/q1-s2" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
 cgth [377] (:GPR ISA.SPU::RT): (%1 "cmgt-advsimd-reg-int-simd/q1-s1" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
 cgtb [377] (:GPR ISA.SPU::RT): (%1 "cmgt-advsimd-reg-int-simd/q1-s0" (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)) verified 8/8
@@ -154,8 +168,8 @@ mtspr [0] verified 8/8
 rdch [2880] (:CALL-ARG ISA.SPU:SPU-CHAN-READ 0 7): (:LEAF ISA.SPU::RA) (:CALL ISA.SPU:SPU-CHAN-READ): (:CALL ISA.SPU:SPU-CHAN-READ) (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-x2d/v128" 0) (%2 "ins-advsimd-gen/i28" %1 (:CALL-RESULT ISA.SPU:SPU-CHAN-READ 32)) verified 8/8
 wrch [2002] (:CALL-ARG ISA.SPU:SPU-CHAN-WRITE 0 7): (:LEAF ISA.SPU::RA) (:CALL-ARG ISA.SPU:SPU-CHAN-WRITE 1 32): (%1 "umov-advsimd/q0-i28" (:REG ISA.SPU::RT)) (:CALL ISA.SPU:SPU-CHAN-WRITE): (:CALL ISA.SPU:SPU-CHAN-WRITE) verified 8/8
 rchcnt [2880] (:CALL-ARG ISA.SPU:SPU-CHAN-COUNT 0 7): (:LEAF ISA.SPU::RA) (:CALL ISA.SPU:SPU-CHAN-COUNT): (:CALL ISA.SPU:SPU-CHAN-COUNT) (:GPR ISA.SPU::RT): (%1 "fmov-float-gen-x2d/v128" 0) (%2 "ins-advsimd-gen/i28" %1 (:CALL-RESULT ISA.SPU:SPU-CHAN-COUNT 32)) verified 8/8
-spu: 194 instructions, 146 with native code
-not native: sumb fsm fsmh fsmb shufb cbd chd cwd cdd cbx chx cwx cdx rotqby rotqbybi rotqbi rotqmby rotqmbybi rotqmbi shlqby shlqbybi shlqbi shlqbii fa fs fm fma fms fnms frest frsqest fceq fcgt fcmeq fcmgt cflts cfltu csflt cuflt dfa dfs dfm dfma dfms dfnms dfnma fesd frds
+spu: 194 instructions, 160 with native code
+not native: rotqby rotqbybi rotqbi rotqmby rotqmbybi shlqby shlqbybi shlqbi shlqbii fa fs fm fma fms fnms frest frsqest fceq fcgt fcmeq fcmgt cflts cfltu csflt cuflt dfa dfs dfm dfma dfms dfnms dfnma fesd frds
 a: proved
 ah: proved
 ai: proved
@@ -188,6 +202,7 @@ xshw: proved
 xswd: proved
 absdb: proved
 avgb: proved
+sumb: proved
 and: proved
 or: proved
 xor: proved
@@ -215,7 +230,19 @@ fsmbi: proved
 gb: proved
 gbh: proved
 gbb: proved
+fsm: proved
+fsmh: proved
+fsmb: proved
 selb: proved
+shufb: proved
+cbd: proved
+chd: proved
+cwd: proved
+cdd: proved
+cbx: proved
+chx: proved
+cwx: proved
+cdx: proved
 shl: proved
 shlh: proved
 shli: proved
@@ -235,6 +262,7 @@ rotmahi: proved
 rotqbyi: proved
 rotqbii: proved
 rotqmbyi: proved
+rotqmbi: proved
 rotqmbii: proved
 shlqbyi: proved
 ceq: proved
@@ -302,10 +330,10 @@ mtspr: proved
 rdch: proved
 wrch: proved
 rchcnt: proved
-spu -> a64: 146 coverings, 146 proved, 0 refuted, 0 unknown, 0 unsupported
+spu -> a64: 160 coverings, 160 proved, 0 refuted, 0 unknown, 0 unsupported
 spu -> a64: 0 proved only under the variant's register numbers
-spu -> a64 with no build model (the FPSCR's flags kept, as in an lle build): 146 of 194 instructions covered
-emitted A64 derived tiles: 98 unique, 0 encode/decode mismatches
+spu -> a64 with no build model (the FPSCR's flags kept, as in an lle build): 160 of 194 instructions covered
+emitted A64 derived tiles: 107 unique, 0 encode/decode mismatches
 a's plan as sf: refuted
 ah's plan as a: refuted
 and's plan as or: refuted
