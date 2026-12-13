@@ -177,6 +177,33 @@ def main():
             '',
         ),
         expect_case(
+            'hand-rolled multi-frame *stop* loop in loop.lisp',
+            {
+                'src/sys/foo/loop.lisp': (
+                    '(defun foo-run-frame ()\n'
+                    '  (run-until-frame-end (*foo-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)\n'
+                    '    (foo-step)))\n'
+                    '(defun foo-run ()\n'
+                    '  (loop while (= *foo-stop* 0) do (foo-run-frame)))\n'
+                )
+            },
+            'src/sys/foo/loop.lisp:5: hand-rolls a multi-frame *stop* loop',
+            cli_no_stale=True,
+        ),
+        expect_case(
+            'loop.lisp using run-frames passes',
+            {
+                'src/sys/foo/loop.lisp': (
+                    '(defun foo-run-frame ()\n'
+                    '  (run-until-frame-end (*foo-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)\n'
+                    '    (foo-step)))\n'
+                    '(defun foo-run ()\n'
+                    '  (run-frames (*foo-stop* *frames* *frame-limit*) (foo-run-frame)))\n'
+                )
+            },
+            '',
+        ),
+        expect_case(
             'stale LEGACY_FRAME_LOOP_FILES entry (migrated loop.lisp)',
             {
                 'src/sys/foo/loop.lisp': (

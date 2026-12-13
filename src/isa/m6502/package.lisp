@@ -18,7 +18,7 @@
     #:m6502-op-models #:m6502-op-mnemonic #:m6502-mode-length #:m6502-op-cycles
     #:m6502-model-opcodes
     ;; the guest role (exec.lisp, asm.lisp)
-    #:m6502-reset #:m6502-assemble #:m6502-load-program
+    #:m6502-reset #:m6502-init-cpu #:m6502-report-stop #:m6502-step-or-fault #:m6502-assemble #:m6502-load-program
     ;; a machine's bus (bus.lisp, XSPE_M6502_BUS), defined again by the machine
     #:m6502-bus-read8 #:m6502-bus-write8 #:m6502-bus-peek8 #:m6502-bus-idle
     ;; the host role (enc.lisp, cost.lisp)

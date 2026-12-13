@@ -11,9 +11,10 @@ Rules enforced across src/sys/ and src/os/:
      packages (isa.vk, isa.spirv, isa.dx12, isa.dxil, isa.mtl, isa.air, isa.i915,
      isa.amdgpu, isa.adreno, isa.cuda, isa.voodoo, hostisa.d3dkmt*, hostisa.gpu)
      outside LEGACY_BACKEND_FILES and LEGACY_HOST_API_FILES.
-  4. No new hand-rolled *frame-done* frame loops in src/sys/**/loop.lisp outside
-     LEGACY_FRAME_LOOP_FILES; use lib:run-until-frame-end (src/lib/sched.lisp)
-     and declarative hooks (define-hook, src/core/hook.lisp).
+  4. No new hand-rolled *frame-done* frame loops or multi-frame *stop* loops in
+     src/sys/**/loop.lisp outside LEGACY_FRAME_LOOP_FILES; use
+     lib:run-until-frame-end and lib:run-frames (src/lib/sched.lisp) and
+     declarative hooks (define-hook, src/core/hook.lisp).
   5. Monotonic shrinking: every entry in the legacy allowlists must still exist
      and still trigger the rule that exempted it; stale entries fail with a
      removal prompt.
@@ -88,6 +89,10 @@ FRAME_DONE_RE = re.compile(r'(?<![A-Za-z0-9_.*+-])\*frame-done\*(?![A-Za-z0-9_.*
 LISP_LOOP_RE = re.compile(r'\(\s*loop(?:\s|$|\()', re.IGNORECASE)
 RUN_UNTIL_FRAME_END_RE = re.compile(
     r'(?<![A-Za-z0-9_.*+-])(?:lib:+)?run-until-frame-end(?![A-Za-z0-9_.*+-])',
+    re.IGNORECASE,
+)
+STOP_WHILE_LOOP_RE = re.compile(
+    r'\(\s*loop\s+while\s+\(\s*=\s+\*[A-Za-z0-9_-]*stop\*\s+0\s*\)',
     re.IGNORECASE,
 )
 
@@ -206,6 +211,16 @@ def find_handrolled_frame_loop(text):
     if not FRAME_DONE_RE.search(stripped):
         return 0
     m = LISP_LOOP_RE.search(stripped)
+    if not m:
+        return 0
+    starts = _line_starts(stripped)
+    return _line_of(starts, m.start())
+
+
+def find_handrolled_multi_frame_loop(text):
+    """Return line_no of the first (loop while (= *...stop* 0) ...) hand-rolling lib:run-frames."""
+    stripped = strip_lisp_comments_and_strings(text)
+    m = STOP_WHILE_LOOP_RE.search(stripped)
     if not m:
         return 0
     starts = _line_starts(stripped)
@@ -438,6 +453,14 @@ def _check_area_boundary(
                     rel,
                     loop_line,
                     'hand-rolls a *frame-done* loop in src/sys/; use lib:run-until-frame-end '
+                    '(src/lib/sched.lisp)',
+                )
+            mf_line = find_handrolled_multi_frame_loop(text)
+            if mf_line:
+                failures.add(
+                    rel,
+                    mf_line,
+                    'hand-rolls a multi-frame *stop* loop in src/sys/; use lib:run-frames '
                     '(src/lib/sched.lisp)',
                 )
 

@@ -221,3 +221,32 @@
   `(progn ,@(loop for m in (m6502-models) append (m6502-cpu-forms m))))
 
 (define-m6502-cpus)
+
+(defun m6502-init-cpu (cpu)
+  "clear CPU registers, flags and control lines to cold-boot defaults (S=#xFD, P=#x34, RDY=1)"
+  (declare (type m6502 cpu))
+  (setf (aref (m6502-r cpu) +ra+) 0 (aref (m6502-r cpu) +rx+) 0 (aref (m6502-r cpu) +ry+) 0
+        (m6502-s cpu) #xFD (m6502-p cpu) #x34
+        (m6502-cyc cpu) 0 (m6502-irq cpu) 0 (m6502-nmi cpu) 0
+        (m6502-rst cpu) 0 (m6502-rdy cpu) 1 (m6502-held cpu) 0
+        (m6502-ipoll cpu) 0 (m6502-halt cpu) +halt-run+ (m6502-exc cpu) 0)
+  nil)
+
+(defun m6502-report-stop (cpu)
+  "log why CPU stopped on a non-zero M6502-EXC"
+  (declare (type m6502 cpu))
+  (host-write-string "run: the 6502 stopped at $")
+  (host-write-hex (m6502-pc cpu) 4)
+  (host-write-string ": illegal opcode")
+  (host-newline)
+  nil)
+
+(defmacro m6502-step-or-fault (cpu step-form stop-var &key (report t))
+  "execute STEP-FORM on CPU; if M6502-EXC is non-zero, optionally log why, set STOP-VAR to 2,
+   and (return) from the enclosing loop."
+  `(progn
+     ,step-form
+     (when (/= (m6502-exc ,cpu) 0)
+       ,@(when report `((m6502-report-stop ,cpu)))
+       (setq ,stop-var 2)
+       (return))))

@@ -51,7 +51,11 @@
 ;;;;   :mips-o32      (:r N) the Nth word register (a0-a3), (:rr N) an even
 ;;;;                  pair, (:stack OFFSET) the word at OFFSET above the stack
 ;;;;                  pointer (home area included); integers only ([SYSVMIPS];
-;;;;                  the PS1 BIOS, the N64's libultra)
+;;;;                  the PS1 BIOS, the N64's libultra, the PS2 EE kernel)
+;;;;   :mips-eabi32   (:r N) the Nth of a0-a3, t0-t3 (R4-R11), (:rr N) an even
+;;;;                  pair, (:s N) the Nth of F12-F19, (:stack OFFSET) 4-byte
+;;;;                  aligned stack offset; result in R2 (:r 0), R2:R3 (:rr 0),
+;;;;                  or F0 (:s 0) ([PSPSDK]; PSP)
 ;;;;   :win64         (:gpr N) the Nth of RCX RDX R8 R9, (:xmm N) XMM0-XMM3, (:stack
 ;;;;                  N) the Nth eightbyte above the return address: one slot for
 ;;;;                  each position, whichever its class, so argument I (from 0) is
@@ -544,6 +548,31 @@
                       (prog1 (if (< w n) (list :r w) (list :stack (* 4 w))) (incf w)))))
               args)))
 
+  (defun hook-layout-mips-eabi32 (args)
+    ;; MIPS EABI32 (PSP Allegrex): R4-R11 (:r 0..7) for ints, even pairs (:rr 0/2/4/6) for u64/i64,
+    ;; F12-F19 (:s 0..7) for floats, overflow to stack (4-byte aligned, 8-byte for 64-bit)
+    (let ((ni 0) (nf 0) (nsaa 0)
+          (maxi (hook-abi-count 'mips-eabi32 :int))
+          (maxf (hook-abi-count 'mips-eabi32 :float)))
+      (flet ((on-stack (ty)
+               (let ((wide (member ty '(:u64 :i64 :f64))))
+                 (when wide (setq nsaa (logand (+ nsaa 7) (lognot 7))))
+                 (prog1 (list :stack nsaa) (incf nsaa (if wide 8 4))))))
+        (mapcar (lambda (a)
+                  (let ((ty (second a)))
+                    (cond ((hook-float-p ty)
+                           (if (< nf maxf)
+                               (prog1 (list :s nf) (incf nf))
+                               (on-stack ty)))
+                          ((member ty '(:u64 :i64))
+                           (setq ni (logand (+ ni 1) (lognot 1)))
+                           (if (<= (+ ni 2) maxi)
+                               (prog1 (list :rr ni) (incf ni 2))
+                               (progn (setq ni maxi) (on-stack ty))))
+                          ((< ni maxi) (prog1 (list :r ni) (incf ni)))
+                          (t (on-stack ty)))))
+                args))))
+
   (defun hook-layout-sysv32 (args)
     ;; cdecl / System V i386: all arguments on the stack above the return address (ESP+4), 4-byte aligned
     ;; (u64/i64/f64 occupy 8 bytes, all other types including pointers occupy 4 bytes) ([I386PSABI])
@@ -635,6 +664,7 @@
       (:win64 (hook-layout-win64 args))
       (:aapcs32 (hook-layout-aapcs32 args variadic))
       (:mips-o32 (hook-layout-o32 args))
+      (:mips-eabi32 (hook-layout-mips-eabi32 args))
       (:ppc32-eabi (hook-layout-ppc32-eabi args))
       (:ppc64-elf (hook-layout-ppc64-elf args))
       (:sh-elf (hook-layout-sh-elf args))))
@@ -651,6 +681,9 @@
                                    ((member ret '(:u64 :i64)) '(:rr 0))
                                    (t '(:r 0))))
           ((eq abi :mips-o32) (if (member ret '(:u64 :i64)) '(:rr 0) '(:r 0)))
+          ((eq abi :mips-eabi32) (cond ((hook-float-p ret) '(:s 0))
+                                       ((member ret '(:u64 :i64)) '(:rr 0))
+                                       (t '(:r 0))))
           ((eq abi :ppc32-eabi) (cond ((hook-float-p ret) '(:f 0))
                                       ((member ret '(:u64 :i64)) '(:rr 0))
                                       (t '(:r 0))))
@@ -666,6 +699,12 @@
   (defun hook-eval-const (x)
     "Resolve a constant symbol X to its value at macroexpand time, or return X unchanged."
     (if (and (symbolp x) (not (keywordp x)) (boundp x)) (symbol-value x) x))
+
+  (defun hook-resolve-abi (abi)
+    "Resolve :BUILD to the build's machine ABI keyword (ABI-OF-BUILD), or return ABI unchanged."
+    (if (eq abi :build)
+        (intern (symbol-name (abi-of-build)) :keyword)
+        abi))
 
   (defun hook-declare-syscall (where name abi at selector handler plist
                                &key (selector-mask #xFF) (outcomes '(:go)) bases)
@@ -697,40 +736,46 @@
 (defmacro define-swi-hook-macro (macro-name &key abi at (selector :imm) (selector-mask #xFF)
                                             prefix package (outcomes '(:go))
                                             (cpu-sym 'cpu) (cpu-type t)
+                                            extra-params
                                             (arg-type 'u32) (return-value nil)
                                             arg-form reg-form stack-form ret-form)
   "Define a declarative SWI/SVC hook macro MACRO-NAME backed by HOOK-DECLARE-SYSCALL, HOOK-LAYOUT
    and HOOK-RET-PLACE. Each invocation (MACRO-NAME SWI-NUMS NAME :ret ... :args ... body...)
-   registers the hook in *HOOK-DECLS* and emits a handler DEFUN taking CPU-SYM (or 0 args when
-   CPU-SYM is NIL). Constant symbols in SWI-NUMS and AT are resolved at macroexpand time."
-  (let ((swi-nums (gensym "SWI-NUMS"))
-        (name (gensym "NAME"))
-        (proto-and-body (gensym "PROTO-AND-BODY"))
-        (plist (gensym "PLIST"))
-        (body (gensym "BODY"))
-        (nums (gensym "NUMS"))
-        (where (gensym "WHERE"))
-        (h (gensym "HANDLER"))
-        (args (gensym "ARGS"))
-        (ret (gensym "RET"))
-        (ret-place (gensym "RET-PLACE"))
-        (a (gensym "ARG"))
-        (place (gensym "PLACE")))
+   registers the hook in *HOOK-DECLS* and emits a handler DEFUN taking CPU-SYM (omitted when NIL)
+   followed by any EXTRA-PARAMS ((SYM TYPE)...). :ABI :BUILD resolves to the build's machine ABI.
+   Constant symbols in SWI-NUMS and AT are resolved at macroexpand time."
+  (let* ((swi-nums (gensym "SWI-NUMS"))
+         (name (gensym "NAME"))
+         (proto-and-body (gensym "PROTO-AND-BODY"))
+         (plist (gensym "PLIST"))
+         (body (gensym "BODY"))
+         (nums (gensym "NUMS"))
+         (where (gensym "WHERE"))
+         (h (gensym "HANDLER"))
+         (args (gensym "ARGS"))
+         (ret (gensym "RET"))
+         (ret-place (gensym "RET-PLACE"))
+         (a (gensym "ARG"))
+         (place (gensym "PLACE"))
+         (rabi (gensym "ABI"))
+         (hparams (append (when cpu-sym (list cpu-sym)) (mapcar #'first extra-params)))
+         (hdecls (append (when (and cpu-sym (not (eq cpu-type t))) `((type ,cpu-type ,cpu-sym)))
+                         (loop for (p ty) in extra-params when (not (eq ty t)) collect `(type ,ty ,p))
+                         (when hparams `((ignorable ,@hparams))))))
     `(defmacro ,macro-name (,swi-nums ,name &rest ,proto-and-body)
        (multiple-value-bind (,plist ,body) (hook-split ,proto-and-body)
-         (let* ((,nums (mapcar #'hook-eval-const (if (listp ,swi-nums) ,swi-nums (list ,swi-nums))))
+         (let* ((,rabi (hook-resolve-abi ,abi))
+                (,nums (mapcar #'hook-eval-const (if (listp ,swi-nums) ,swi-nums (list ,swi-nums))))
                 (,where (format nil "~A (SWI ~{~2,'0X~^ ~})" ,name ,nums))
                 (,h (intern (format nil "~A~2,'0X" ,prefix (first ,nums)) ,package))
                 (,args (getf ,plist :args))
                 (,ret (getf ,plist :ret)))
-           (hook-declare-syscall ,where ,name ,abi (hook-eval-const ,at) (cons ,selector ,nums) ,h ,plist
+           (hook-declare-syscall ,where ,name ,rabi (hook-eval-const ,at) (cons ,selector ,nums) ,h ,plist
                                  :selector-mask ,selector-mask :outcomes ',outcomes)
-           (let ((,ret-place (hook-ret-place ,abi ,ret)))
-             `(defun ,,h ,',(when cpu-sym (list cpu-sym))
-                ,@',(cond ((null cpu-sym) nil)
-                          ((not (eq cpu-type t)) `((declare (type ,cpu-type ,cpu-sym) (ignorable ,cpu-sym))))
-                          (t `((declare (ignorable ,cpu-sym)))))
-                (let ,(loop for ,a in ,args for ,place in (hook-layout ,abi ,args)
+           (let ((,ret-place (hook-ret-place ,rabi ,ret)))
+             `(defun ,,h ,',hparams
+                ,@',(when hdecls `((declare ,@hdecls)))
+                (let ,(loop for ,a in ,args for ,place in (hook-layout ,rabi ,args)
                             collect (list (first ,a)
                                           (hook-swi-arg-form ,place ,reg-form ,stack-form ,arg-form)))
                   ,@(when ,args
@@ -744,23 +789,30 @@
 (defmacro define-swi-dispatch (fn-name &key abi at (mask #xFF)
                                        (cpu-sym 'cpu) (cpu-type t)
                                        (num-sym 'num) (num-type 'u32) num-expr
+                                       extra-params
                                        (return-value nil)
                                        doc prologue otherwise)
   "Generate a SWI/SVC dispatcher DEFUN FN-NAME from core's hook table (HOOK-SYSCALLS ABI AT).
-   When CPU-SYM is NIL, handlers take 0 arguments; when NUM-SYM is NIL, NUM-EXPR computes the
-   selector; when RETURN-VALUE is non-nil, the dispatcher returns the matched case value."
-  (let* ((entry (hook-eval-const at))
-         (params (append (when cpu-sym (list cpu-sym)) (when num-sym (list num-sym))))
+   When CPU-SYM is NIL, handlers take no CPU argument; EXTRA-PARAMS ((SYM TYPE)...) are forwarded
+   from the dispatcher to each handler; when NUM-SYM is NIL, NUM-EXPR computes the selector;
+   :ABI :BUILD resolves to the build's machine ABI; when RETURN-VALUE is non-nil, the dispatcher
+   returns the matched case value."
+  (let* ((rabi (hook-resolve-abi abi))
+         (entry (hook-eval-const at))
+         (ep-names (mapcar #'first extra-params))
+         (params (append (when cpu-sym (list cpu-sym)) (when num-sym (list num-sym)) ep-names))
          (decls (append (when (and cpu-sym (not (eq cpu-type t))) `((type ,cpu-type ,cpu-sym)))
-                        (when num-sym `((type ,num-type ,num-sym)))))
+                        (when num-sym `((type ,num-type ,num-sym)))
+                        (loop for (p ty) in extra-params when (not (eq ty t)) collect `(type ,ty ,p))
+                        (when ep-names `((ignorable ,@ep-names)))))
          (sel-expr (or num-expr (if mask `(logand ,num-sym ,mask) num-sym)))
-         (call-args (when cpu-sym (list cpu-sym))))
+         (call-args (append (when cpu-sym (list cpu-sym)) ep-names)))
     `(defun ,fn-name ,params
        ,@(when doc (list doc))
        ,@(when decls `((declare ,@decls)))
        ,@prologue
        (case ,sel-expr
-         ,@(loop for (v nil p) in (hook-syscalls abi entry)
+         ,@(loop for (v nil p) in (hook-syscalls rabi entry)
                  collect `((,v) (,(getf p :handler) ,@call-args)))
          (otherwise ,@otherwise))
        ,@(unless return-value '(nil)))))

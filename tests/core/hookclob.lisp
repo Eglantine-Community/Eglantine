@@ -9,7 +9,7 @@
 
 (defmacro hookclob-print ()
   `(progn
-     ,@(loop for abi in '(:sysv-x86-64 :win64 :aapcs64 :mips-o32 :aapcs32 :sysv-i386 :ppc32-eabi :ppc64-elf :sh-elf)
+     ,@(loop for abi in '(:sysv-x86-64 :win64 :aapcs64 :mips-o32 :mips-eabi32 :aapcs32 :sysv-i386 :ppc32-eabi :ppc64-elf :sh-elf)
              collect `(format t "~(~A~): void ~S, u32 ~S, u64 ~S, f64 ~S~%" ,abi
                               ',(hook-clobbers "t" abi '(:ret :void)) ',(hook-clobbers "t" abi '(:ret :u32))
                               ',(hook-clobbers "t" abi '(:ret :u64)) ',(hook-clobbers "t" abi '(:ret :f64))))
@@ -31,6 +31,11 @@
                                          (f :u64) (g :u64) (h :u64) (i :u64) (j :u64) (k :u64))))
      (format t "ret ppc64-elf: ~S~%"
              ',(mapcar (lambda (r) (hook-ret-place :ppc64-elf r)) '(:void :u32 :u64 :f32 :f64)))
+     (format t "layout mips-eabi32: ~S~%"
+             ',(hook-layout :mips-eabi32 '((a :u32) (b :u64) (c :u32) (d :u32) (e :u32) (f :u32) (g :u32) (h :u32)
+                                           (f0 :f32) (i :u64))))
+     (format t "ret mips-eabi32: ~S~%"
+             ',(mapcar (lambda (r) (hook-ret-place :mips-eabi32 r)) '(:void :u32 :u64 :f32 :f64)))
      (format t "layout sh-elf: ~S~%"
              ',(hook-layout :sh-elf '((a :u32) (b :u64) (c :u32) (d :u32)
                                       (f0 :f32) (d0 :f64) (f1 :f32) (x :u64))))
@@ -127,3 +132,37 @@
         (test-ppc64-dispatch +test-ord-a+)
         (test-ppc64-dispatch +test-ord-b+)
         (test-ppc64-dispatch 777))
+
+;; End-to-end test of :extra-params (ISA-parametric OS dispatchers like src/os/android/svc.lisp)
+(defconstant +test-ep-base+ #x00010000)
+(define-swi-hook-macro def-test-ep
+  :abi :aapcs64
+  :at +test-ep-base+
+  :selector :imm
+  :selector-mask nil
+  :prefix "TEST/EP-"
+  :package :core
+  :cpu-sym nil
+  :extra-params ((a0 u64) (a1 u64))
+  :arg-type u64
+  :return-value t
+  :reg-form (lambda (idx) (nth idx '(a0 a1)))
+  :stack-form (lambda (off) (declare (ignore off)) 0))
+
+(def-test-ep 10 "Test::EpSum" :ret :u64 :args ((x :u64) (y :u64))
+  (wrap 64 (+ x (* y 3))))
+
+(define-swi-dispatch test-ep-dispatch
+  :abi :aapcs64
+  :at +test-ep-base+
+  :mask nil
+  :cpu-sym nil
+  :num-sym nr
+  :num-type u64
+  :extra-params ((a0 u64) (a1 u64))
+  :return-value t
+  :otherwise (404))
+
+(format t "ep-dispatch: hit=~D miss=~D~%"
+        (test-ep-dispatch 10 5 7)
+        (test-ep-dispatch 99 5 7))
