@@ -604,6 +604,7 @@ static int make_layered_image(struct target *t, uint32_t width, uint32_t height,
 	memset(t, 0, sizeof *t);
 	memset(&ii, 0, sizeof ii);
 	ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+	ii.flags = is_depth(format) ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
 	ii.imageType = VK_IMAGE_TYPE_2D;
 	ii.format = (VkFormat)format;
 	ii.extent.width = width;

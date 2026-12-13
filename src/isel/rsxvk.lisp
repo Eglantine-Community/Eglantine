@@ -25,7 +25,7 @@
   (:export
     #:present-draw #:present-flip #:present-sync
     ;; textures (rsxvktx.lisp): the shader translation's interface
-    #:present-texture-kind #:present-texture-control #:present-prepare-textures #:present-bind-textures
+    #:present-texture-kind #:present-texture-control #:present-texture-remap #:present-prepare-textures #:present-bind-textures
     #:present-texture-view #:present-texture-sampler #:*texcache* #:tc-uploads #:tc-hits #:tc-rtt #:tc-full #:tc-no-format #:tc-decoded
     ;; surfaces (rsxvksf.lisp)
     #:*present-write-back*
@@ -41,6 +41,7 @@
   (declare (type present p) (ignorable p))
   (present-shaders-reset *present-shaders* 0)
   (texcache-reset *texcache*)
+  (setf *present-main-count* 0)
   nil)
 
 (defun present-gpu-close (p)
@@ -215,6 +216,7 @@
             (vk-emit-draw-indexed a cb index-count 1 0 (if indexed vertex-offset 0) 0))
           (vk-emit-draw a cb count 1 (- first first-base) 0))
       (vka-reset a)
+      (present-note-main-targets p rsx)
       (setf (pr-draws p) (+ (pr-draws p) 1))))
   nil)
 
@@ -232,6 +234,7 @@
 (defun present-flip (p rsx)
   (declare (type present p) (type rsx rsx))
   (present-frame p)
+  (present-flush-main-targets p rsx)
   (let* ((slot (present-display-target p rsx))
          (sync (present-write-back-sync-p)))
     (declare (type u32 slot) (type u1 sync))

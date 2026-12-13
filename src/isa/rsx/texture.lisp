@@ -142,7 +142,7 @@
          (kill (ldb (byte 1 2) control0))
          (shadow (and (<= #x90 (logand f #x9F) #x93) (/= zfunc 0) (/= zfunc 7) (= kill 0)))
          (lo (rsx-remap-low (logand f #x9F) control1))
-         (hi (ldb (byte 8 8) control1))
+         (hi (case (logand f #x9F) ((#x9A #x9B #x9C) #xAA) (otherwise (ldb (byte 8 8) control1))))
          (signed (rsx-remap-mask lo hi (ldb (byte 4 28) filter)))         ; over outputs A R G B
          (gamma (logand (ldb (byte 4 20) address) (lognot (rsx-argb-to-rgba signed))))
          (bx2 (if (= (ldb (byte 4 12) address) 1)

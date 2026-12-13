@@ -102,7 +102,8 @@
     ;; textures: each unit's kind and the shader's share of its format (texture.lisp)
     (dotimes (i 16)
       (setf (aref (isel:rsk-tex-kind key) i) (present-texture-kind rsx i)
-            (aref (isel:rsk-tex-control key) i) (present-texture-control rsx i)))
+            (aref (isel:rsk-tex-control key) i) (present-texture-control rsx i)
+            (aref (isel:rsk-tex-remap key) i) (present-texture-remap rsx i)))
     (dotimes (i 4) (setf (aref (isel:rsk-vtex-kind key) i) (present-texture-kind rsx (+ 16 i))))
     nil))
 

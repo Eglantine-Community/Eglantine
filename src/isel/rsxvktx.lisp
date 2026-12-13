@@ -156,12 +156,32 @@
 
 (defun present-texture-control (rsx u)
   "the work the shader does for unit U: bits 0..3 BX2, 4..7 signed, 8..11 sRGB (what no view
-   format does), 12 unnormalised coordinates, 13 alpha kill"
+   format does), 12 unnormalised coordinates, 13 alpha kill, 14 Z24S8 depth RTT sampled as
+   A8R8G8B8 (14+15: D8R8G8B8)"
   (declare (type rsx rsx) (type u8 u))
   (let* ((g (rsx-gfx rsx))
+         (code (gfx-ref g texture u format))
          (srgb (gfx-ref g texture u srgb))
-         (by-view (present-srgb-by-view (gfx-ref g texture u format) srgb)))
-    (logior (gfx-ref g texture u control) (ash (logand srgb (lognot by-view)) 8))))
+         (by-view (present-srgb-by-view code srgb))
+         (depth-color 0))
+    (declare (type u32 code) (type u16 depth-color))
+    (when (and (= (gfx-ref g texture u enable) 1)
+               (or (= code #x10085) (= code #x1009E)))
+      (let ((slot (present-target-at-for *present* (gfx-ref g texture u address) 0
+                                         (gfx-ref g texture u width) (gfx-ref g texture u height))))
+        (when (and (/= slot 0)
+                   (vk-depth-format-p (present-surface-vk-format (aref (pr-target-format *present*) (- slot 1)))))
+          (setq depth-color (if (= code #x1009E) #xC000 #x4000)))))
+    (logior (gfx-ref g texture u control) (ash (logand srgb (lognot by-view)) 8) depth-color)))
+
+(defun present-texture-remap (rsx u)
+  "unit U's four canonical swizzle codes packed 3 bits each (r + g<<3 + b<<6 + a<<9)"
+  (declare (type rsx rsx) (type u8 u))
+  (let ((g (rsx-gfx rsx)))
+    (logior (ldb (byte 3 0) (gfx-ref g texture u swizzle-r))
+            (ash (ldb (byte 3 0) (gfx-ref g texture u swizzle-g)) 3)
+            (ash (ldb (byte 3 0) (gfx-ref g texture u swizzle-b)) 6)
+            (ash (ldb (byte 3 0) (gfx-ref g texture u swizzle-a)) 9))))
 
 ;;; ---- images ----------------------------------------------------------------------------------------
 
@@ -561,10 +581,41 @@
 
 ;;; ---- a draw's units --------------------------------------------------------------------------------
 
+(defun present-rtt-channel (code ch)
+  "the logical Vulkan component swizzle for channel CH (0..3: R G B A) when sampling a colour
+   render target as RSX texture format CODE (channel expansion on single/two-channel and
+   no-alpha formats)"
+  (declare (type u32 code) (type u8 ch))
+  (case code
+    (#x1009C (gfx-code component-swizzle r))                                   ; X32_FLOAT: (x x x x)
+    ((#x1009F #x10095 #x1008B #x10098 #x10099)                                 ; Y16_X16[_FLOAT], G8B8, HILO8: (r g r g)
+     (if (= (logand ch 1) 0) (gfx-code component-swizzle r) (gfx-code component-swizzle g)))
+    (#x10081                                                                   ; B8: (b b b 1)
+     (if (= ch 3) (gfx-code component-swizzle one) (gfx-code component-swizzle r)))
+    (#x10094                                                                   ; X16: (1 x 1 x)
+     (if (= (logand ch 1) 0) (gfx-code component-swizzle one) (gfx-code component-swizzle r)))
+    ((#x1009E #x10084 #x1008F #x1009D)                                         ; D8R8G8B8, R5G6B5, R6G5B5, D1R5G5B5: (r g b 1)
+     (if (= ch 3) (gfx-code component-swizzle one) (+ (gfx-code component-swizzle r) ch)))
+    (otherwise (+ (gfx-code component-swizzle r) ch))))
+
+(defun present-rtt-view-format (surf-vk tex-code)
+  "the compatible VkFormat view when sampling a colour render target of SURF-VK as RSX texture
+   format TEX-CODE (same-size bitcast across 32-bit colour formats via MUTABLE_FORMAT_BIT)"
+  (declare (type u32 surf-vk tex-code))
+  (if (or (= surf-vk (vk-value VK_FORMAT_B8G8R8A8_UNORM))
+          (= surf-vk (vk-value VK_FORMAT_R32_SFLOAT)))
+      (case tex-code
+        (#x1009F (vk-value VK_FORMAT_R16G16_SFLOAT))
+        (#x10095 (vk-value VK_FORMAT_R16G16_UNORM))
+        (#x1009C (vk-value VK_FORMAT_R32_SFLOAT))
+        ((#x10085 #x1009E) (vk-value VK_FORMAT_B8G8R8A8_UNORM))
+        (otherwise surf-vk))
+      surf-vk))
+
 (defun present-swizzle-word (code g u rtt)
   "the view's component mapping for unit U (four canonical codes, R in the low byte): the unit's
-   remap over the format's channels, through the plan's mapping (or as they are for a render
-   target, whose channels are the format's own)"
+   remap over the format's channels, through the plan's mapping (or through PRESENT-RTT-CHANNEL
+   for a colour render target)"
   (declare (type u32 code) (type gfx g) (type u8 u) (type u1 rtt))
   (let ((w 0))
     (declare (type u32 w))
@@ -574,7 +625,7 @@
              (v (if (< s (gfx-code component-swizzle r))
                     s
                     (let ((ch (- s (gfx-code component-swizzle r))))
-                      (if (= rtt 1) s (vk-texture-channel code ch))))))
+                      (if (= rtt 1) (present-rtt-channel code ch) (vk-texture-channel code ch))))))
         (setq w (logior w (ash v (* 8 o))))))
     w))
 
@@ -614,18 +665,39 @@
                   #x06050403 (if depth (vk-value VK_IMAGE_ASPECT_DEPTH_BIT) (vk-value VK_IMAGE_ASPECT_COLOR_BIT))
                   1 layers)))
 
+(defun present-target-at-for (p address want-depth &optional (want-w 0) (want-h 0))
+  "the render target image at guest ADDRESS -> its slot + 1 in the target cache, 0 for none;
+   prefers matching WANT-W x WANT-H and WANT-DEPTH (1 depth, 0 colour), breaking ties by most
+   recently rendered (PR-TARGET-USE)"
+  (declare (type present p) (type u64 address) (type u1 want-depth) (type u32 want-w want-h))
+  (let ((best 0) (best-score 0) (best-use 0))
+    (declare (type u32 best best-score best-use))
+    (dotimes (i (pr-target-count p) best)
+      (when (= (aref (pr-target-address p) i) address)
+        (let* ((is-d (if (vk-depth-format-p (present-surface-vk-format (aref (pr-target-format p) i))) 1 0))
+               (size-ok (and (> want-w 0)
+                             (= (aref (pr-target-width p) i) want-w)
+                             (= (aref (pr-target-height p) i) want-h)))
+               (score (+ 1 (if (= is-d want-depth) 2 0) (if size-ok 4 0)))
+               (use (aref (pr-target-use p) i)))
+          (when (or (> score best-score) (and (= score best-score) (>= use best-use)))
+            (setq best (+ i 1) best-score score best-use use)))))))
+
 (defun present-target-at (p address)
   "the render target image at guest ADDRESS -> its slot + 1 in the target cache, 0 for none"
   (declare (type present p) (type u64 address))
-  (dotimes (i (pr-target-count p) 0)
-    (when (= (aref (pr-target-address p) i) address)
-      (return (+ i 1)))))
+  (present-target-at-for p address 0))
 
 (defun present-prepare-unit (p g u)
   "unit U's view, sampler and layout for this draw (uploads and layout changes end the rendering)"
   (declare (type present p) (type gfx g) (type u8 u))
   (let* ((c *texcache*) (kind (gfx-ref g texture u kind)) (shadow (present-texture-shadow-p g u))
-         (target (if (= (gfx-ref g texture u enable) 1) (present-target-at p (gfx-ref g texture u address)) 0)))
+         (tex-code (gfx-ref g texture u format))
+         (want-depth (if (or shadow (<= #x10090 tex-code #x10093)) 1 0))
+         (target (if (= (gfx-ref g texture u enable) 1)
+                     (present-target-at-for p (gfx-ref g texture u address) want-depth
+                                            (gfx-ref g texture u width) (gfx-ref g texture u height))
+                     0)))
     (setf (aref (tc-controls c) u) 0)
     (cond ((or (= (gfx-ref g texture u enable) 0) (= kind (gfx-code texture-kind none)))
            (setf (aref (tc-views c) u) (present-dummy p kind)
@@ -635,6 +707,10 @@
            (let* ((image (aref (pr-target-image p) (- target 1)))
                   (vk (present-surface-vk-format (aref (pr-target-format p) (- target 1))))
                   (depth (vk-depth-format-p vk))
+                  (by-view (if (or depth shadow) 0 (present-srgb-by-view tex-code (gfx-ref g texture u srgb))))
+                  (view-vk0 (if depth vk (present-rtt-view-format vk tex-code)))
+                  (view-vk (if (and (/= by-view 0) (/= (vk-srgb-format view-vk0) 0))
+                               (vk-srgb-format view-vk0) view-vk0))
                   (self (and (not depth) (= (gfx-ref g texture u address) (gfx-ref g attachment 0 address)))))
              (if self
                  (setf (pr-want-read p) 1)
@@ -644,8 +720,8 @@
                    (setf (aref (pr-sampled p) image) 1)))
              (setf (tc-rtt c) (+ (tc-rtt c) 1)
                    (aref (tc-views c) u)
-                   (present-view p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
-                                 (if depth #x03030303 (present-swizzle-word 0 g u 1))
+                   (present-view p image view-vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
+                                 (if depth #x03030303 (present-swizzle-word tex-code g u 1))
                                  (if depth (vk-value VK_IMAGE_ASPECT_DEPTH_BIT) (vk-value VK_IMAGE_ASPECT_COLOR_BIT))
                                  1 1)
                    (aref (tc-layouts c) u) (cond (self (vk-value VK_IMAGE_LAYOUT_GENERAL))

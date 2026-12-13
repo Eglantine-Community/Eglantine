@@ -53,8 +53,8 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(rsx-shade-key make-rsx-shade-key rsk-output-mask rsk-clip-control rsk-vtex-kind rsk-shader-control
-            rsk-texcoord-control rsk-tex-kind rsk-tex-control rsk-two-side rsk-flat rsk-targets rsk-alpha-test
-            rsk-alpha-func rsk-window-origin rsk-debug rsx-shade-key-hash rsx-fp-units rsx-vp-units
+            rsk-texcoord-control rsk-tex-kind rsk-tex-control rsk-tex-remap rsk-two-side rsk-flat rsk-targets
+            rsk-alpha-test rsk-alpha-func rsk-window-origin rsk-debug rsx-shade-key-hash rsx-fp-units rsx-vp-units
             rsx-shade make-rsx-shade rss-sh rss-words rss-key rss-count rss-const-slot rss-const-count
             rss-sampler-mask rss-failures rss-length rss-harness
             rsx-vp-translate rsx-fp-translate rsx-vp-hash rsx-fp-hash +rsx-vp-params+ +rsx-fp-params+)))
@@ -90,6 +90,9 @@
    :type (simple-array (unsigned-byte 8) (16)))
   (tex-control (make-array 16 :element-type '(unsigned-byte 16) :initial-element 0)
    :type (simple-array (unsigned-byte 16) (16)))
+  ;; packed 3-bit canonical swizzles (r + g<<3 + b<<6 + a<<9), used when tex-control bit 14 unpacks depth as color
+  (tex-remap (make-array 16 :element-type '(unsigned-byte 16) :initial-element #x0D63)
+   :type (simple-array (unsigned-byte 16) (16)))
   (two-side 0 :type u1)
   (flat 0 :type u1)
   (targets 1 :type u8)
@@ -117,7 +120,10 @@
           (dotimes (i 10) (setq h (rsx-mix h (aref (rsk-texcoord-control k) i))))
           (dotimes (i 16)
             (when (logbitp i units)
-              (setq h (rsx-mix h (logior (ash i 32) (aref (rsk-tex-kind k) i) (ash (aref (rsk-tex-control k) i) 8))))))
+              (let ((tc (aref (rsk-tex-control k) i)))
+                (setq h (rsx-mix h (logior (ash i 32) (aref (rsk-tex-kind k) i) (ash tc 8))))
+                (when (logbitp 14 tc)
+                  (setq h (rsx-mix h (aref (rsk-tex-remap k) i)))))))
           (setq h (rsx-mix h (logior (rsk-two-side k) (ash (rsk-flat k) 1) (ash (rsk-targets k) 2)
                                      (ash (rsk-alpha-test k) 8) (ash (rsk-alpha-func k) 9)
                                      (ash (rsk-window-origin k) 12) (ash (rsk-debug k) 13))))))
@@ -926,6 +932,37 @@
       (isa.spirv::sps-sampler sh unit dim (if (logtest flags +shade-sample-shadow+) 1 0))
       (setq coords (rsxspv-op2 rs 3 coords (isa.spirv::sps-texture-size sh unit))))
     (let ((v (isa.spirv::sps-sample sh unit dim coords lod-kind lod dx dy flags)))
+      ;; Z24S8 depth render target reinterpreted as 32-bit colour (A8R8G8B8 bit 14, D8R8G8B8 bits 14..15):
+      ;; unpack 24-bit unorm depth d into big-endian bytes (A=Z[23:16], R=Z[15:8], G=Z[7:0], B=0) and apply remap
+      (when (logbitp 14 control)
+        (let* ((f32 (isa.spirv::sps-t-f32 sh)) (u32 (isa.spirv::sps-t-u32 sh))
+               (d0 (isa.spirv::sps-component sh v 0))
+               (d1 (isa.spirv::sps-glsl sh FMax f32 d0 (isa.spirv::sps-f32 sh 0.0)))
+               (d2 (isa.spirv::sps-glsl sh FMin f32 d1 (isa.spirv::sps-f32 sh 1.0)))
+               (sc (rsxspv-fop rs 0 (rsxspv-fop rs 2 d2 (isa.spirv::sps-f32 sh 16777215.0))
+                               (isa.spirv::sps-f32 sh 0.5)))
+               (z24 (isa.spirv:spv-op m OpConvertFToU u32 :new sc))
+               (inv255 (isa.spirv::sps-f32 sh (/ 1.0 255.0)))
+               (ff (isa.spirv::sps-u32 sh 255))
+               (b-hi (isa.spirv:spv-op m OpBitwiseAnd u32 :new
+                                       (isa.spirv:spv-op m OpShiftRightLogical u32 :new z24 (isa.spirv::sps-u32 sh 16)) ff))
+               (b-md (isa.spirv:spv-op m OpBitwiseAnd u32 :new
+                                       (isa.spirv:spv-op m OpShiftRightLogical u32 :new z24 (isa.spirv::sps-u32 sh 8)) ff))
+               (b-lo (isa.spirv:spv-op m OpBitwiseAnd u32 :new z24 ff))
+               (c0 (isa.spirv::sps-f32 sh 0.0))
+               (c1 (isa.spirv::sps-f32 sh 1.0))
+               (rf (rsxspv-fop rs 2 (isa.spirv:spv-op m OpConvertUToF f32 :new b-md) inv255))
+               (gf (rsxspv-fop rs 2 (isa.spirv:spv-op m OpConvertUToF f32 :new b-lo) inv255))
+               (bf c0)
+               (af (if (logbitp 15 control)
+                       c1
+                       (rsxspv-fop rs 2 (isa.spirv:spv-op m OpConvertUToF f32 :new b-hi) inv255)))
+               (rm (aref (rsk-tex-remap key) unit))
+               (o0 (case (ldb (byte 3 0) rm) (2 c1) (3 rf) (4 gf) (5 bf) (6 af) (otherwise c0)))
+               (o1 (case (ldb (byte 3 3) rm) (2 c1) (3 rf) (4 gf) (5 bf) (6 af) (otherwise c0)))
+               (o2 (case (ldb (byte 3 6) rm) (2 c1) (3 rf) (4 gf) (5 bf) (6 af) (otherwise c0)))
+               (o3 (case (ldb (byte 3 9) rm) (2 c1) (3 rf) (4 gf) (5 bf) (6 af) (otherwise c0))))
+          (setq v (isa.spirv::sps-vec4-of sh o0 o1 o2 o3))))
       ;; signed: an unsigned byte read as a signed one
       (unless (= (ldb (byte 4 4) control) 0)
         (let* ((b (rsxspv-op2 rs 2 v (isa.spirv::sps-splat sh 255.0)))

@@ -68,7 +68,7 @@
   (declare (type present p))
   (setf (pr-open p) 0 (pr-quit p) 0 (pr-cb p) 0 (pr-upload p) 0 (pr-pass-open p) 0 (pr-pass-count p) 0
         (pr-pass-depth p) 0 (pr-pass-width p) 0 (pr-pass-height p) 0 (pr-target-count p) 0
-        (pr-target-next p) 0 (pr-pipe-count p) 0 (pr-pipe-next p) 0 (pr-pipeline p) 0 (pr-frames p) 0 (pr-uploads p) 0
+        (pr-target-next p) 0 (pr-target-stamp p) 0 (pr-pipe-count p) 0 (pr-pipe-next p) 0 (pr-pipeline p) 0 (pr-frames p) 0 (pr-uploads p) 0
         (pr-draws p) 0 (pr-clears p) 0 (pr-skipped p) 0 (pr-pic-image p) 0 (pr-pic-width p) 0
         (pr-pic-height p) 0 (pr-no-format p) 0 (pr-no-format-said p) 0 (pr-aspect-w p) 0 (pr-aspect-h p) 0
         (pr-place p) 0 (pr-in-flight p) 1 (pr-slot p) 0 (pr-upload-limit p) 0
@@ -76,7 +76,8 @@
         (pr-mod-retired-count p) 0 (pr-mod-retired-prev-count p) 0)
   (dotimes (i 8) (setf (aref (pr-skip-why p) i) 0 (aref (pr-no-format-codes p) i) 0))
   (dotimes (i 4) (setf (aref (pr-pass-color p) i) 0))
-  (dotimes (i (present-targets)) (setf (aref (pr-target-layers p) i) 1))
+  (dotimes (i (present-targets))
+    (setf (aref (pr-target-layers p) i) 1 (aref (pr-target-use p) i) 0))
   (dotimes (i (present-max-images)) (setf (aref (pr-sampled p) i) 0))
   nil)
 
@@ -169,12 +170,15 @@
                      (setf (pr-target-next p) (mod (+ (pr-target-next p) 1) (present-targets))))))
          (evicted (aref (pr-target-image p) slot)))
     (declare (type u32 slot evicted))
-    (setf (aref (pr-target-address p) slot) address
-          (aref (pr-target-format p) slot) format
-          (aref (pr-target-width p) slot) width
-          (aref (pr-target-height p) slot) height
-          (aref (pr-target-image p) slot) image
-          (aref (pr-target-layers p) slot) layers)
+    (let ((stamp (wrap 32 (+ (pr-target-stamp p) 1))))
+      (setf (pr-target-stamp p) stamp
+            (aref (pr-target-address p) slot) address
+            (aref (pr-target-format p) slot) format
+            (aref (pr-target-width p) slot) width
+            (aref (pr-target-height p) slot) height
+            (aref (pr-target-image p) slot) image
+            (aref (pr-target-layers p) slot) layers
+            (aref (pr-target-use p) slot) stamp))
     evicted))
 
 (defun present-align (p)
