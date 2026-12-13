@@ -1,0 +1,8 @@
+range of (ash (ash imm20 12) -18): (0 16383)
+range of (ash (sext 32 x) -4): (-134217728 134217727)
+range of (ash k 3): (0 248)
+simp (ones 36): 68719476735
+simp (ones 4 8): 3840
+simp (logxor y (ones 18)): (LOGXOR Y 262143)
+addalk: 1 write, no (ones n) left
+[exit 0]
