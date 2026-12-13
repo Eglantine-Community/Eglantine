@@ -4214,6 +4214,38 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   user's copy). "Identification Information": the 266/66 parts SL2HC and
   SL2QB are the C1 stepping, signature 0634h (SL265, C0, is 0633h).
   src/isa/x86/ia32/model/pentium2.lisp's signature.
+- **[440FX]** Intel Corporation. *82440FX PCIset Datasheet: 82441FX PCI
+  and Memory Controller (PMC) and 82442FX Data Bus Accelerator (DBX)*,
+  order number 290549-001, May 1996. PDF SHA-256
+  `971a78051507725db9156bdd06772bdd955137eb113c04ca61d52ba45f9c6378` (the
+  user's copy). The PMC's configuration registers (3.2, Table 1), PAM
+  (Table 3), SMRAM (Table 4), the DRAM address translation (Table 6), the
+  sizing algorithm (4.3.4, Table 8), TRC (3.2.26). src/sys/xpsh266/mem.lisp
+  and pmc.lisp.
+- **[PIIX3]** Intel Corporation. *82371FB (PIIX) and 82371SB (PIIX3) PCI
+  ISA IDE Xcelerator*, order number 290550-002, April 1997. PDF SHA-256
+  `263d63d0759294e71973981ac8eaff39e8f51866e0c363fbf2fc4fec54f0c3f9` (the
+  user's copy). The functions' configuration registers (Tables 2-4, 2.2-2.4),
+  XBCS and the BIOS decode (2.2.9, 3.1.3), PIRQRC, the I/O map (Table 5),
+  Reset Control at CF9h (2.5.4.3), the IDE decode (3.5.1). src/sys/xpsh266
+  piix3.lisp, legacy.lisp, ide.lisp.
+- **[PIIX3UPD]** Intel Corporation. *PIIX/PIIX3 Specification Update*, order
+  number 297658-004, March 1998. PDF SHA-256
+  `afa7c2701256ecef504c4bbf96fd8495b805ccf1a682f7a5de801ac741cf968a` (the
+  user's copy). Documentation change 1: the revision IDs of the PIIX3's
+  functions (B-0: 01h, 00h, 01h). src/sys/xpsh266/piix3.lisp.
+- **[PC87307]** National Semiconductor. *PC87307/PC97307 Plug and Play
+  Compatible and PC97 Compliant SuperI/O*, preliminary, March 1998
+  (datasheetarchive.com, DSAH00374729.pdf). PDF SHA-256
+  `f5fb1dad0760e3e7aaba59aa4e670209b75263ca08223ad350afb66e4e211492`. The
+  straps (Table 2-2), the configuration registers and their resets (Tables
+  2-11 to 2-20), the SID (2.4.1), the RTC's banks (4.0, Tables 4-3, 4-6 to
+  4-10). src/sys/xpsh266/sio.lisp.
+- **[XPSHJMP]** Dell Computer Corporation. *Dimension XPS Hxxx* jumper
+  sheet, board 34399 (PDF of 2020-05-09, SHA-256
+  `c32dbd42669e5893bfba2825402e9cea77c04e275873cce25420a5d122ecde89`, the
+  user's copy). The board's I/O, the DRAM configuration table, the CPU
+  speed jumpers. src/sys/xpsh266 params.lisp and mem.lisp.
 
 ### ACPI tables and AML (src/lib/acpi, tools/acpi)
 

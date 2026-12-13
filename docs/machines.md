@@ -100,6 +100,7 @@ checks that it does). Replace both when the machine's first area is written.
 | CDC 3300 (24-bit central processor, 262K 24-bit core, 16x2K Page Index File relocation and write-protect, six 18-bit data channels, typewriter, paper tape and card reader) | `cdc3300` | `src/sys/cdc3300` |
 | CDC Cyber 200 model 205 (64-bit STAR-100 lineage scalar and memory-to-memory vector processor, 256 registers, bit-addressed 64-bit word memory with 4 KiB page tables, control-vector masking, gather/scatter/compress, station processor channel MMIO and monitor `EXJ`) | `cy205` | `src/sys/cy205` |
 | Generic Q35 machine (x86-64, SeaBIOS and OVMF boot to the UEFI shell) | `q35` | `src/sys/q35` |
+| Dell Dimension XPS H266 (Pentium II, 440FX and PIIX3, PC87307; lle: Dell's BIOS runs its POST, which does not finish yet) | `xpsh266` | `src/sys/xpsh266` |
 | C bitcode (`src/isa/cbc` runner for `tools/xcc` programs) | `cbc` | `src/sys/cbc` |
 
 ## Directory layout and OS layers
