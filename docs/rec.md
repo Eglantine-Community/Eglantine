@@ -1536,17 +1536,29 @@ the search cache.
 Each variant of a plan is then checked on 8 samples and proved by SAT;
 only those that hold on every sample and are proved are kept. The build
 searches the plans ahead in 8 parts at once (cmake/pairplans.cmake). On
-the x86-64 table: 364 of the 835 instructions have a proved plan (764
+the x86-64 table: 385 of the 835 instructions have a proved plan (784
 variants, 4 instructions partial: a variant not proved runs in the
-interpreter); the 471 others, by their reason:
+interpreter); the 450 others, by their reason:
 
 | Reason | Instructions |
 |---|---|
-| no case: the front takes none of the effects (`guest-effects`) | the scalar floats (their semantics call FP-MUL-32 or FP-MUL-64 ... by `ftype`, and raise), the loads and stores of several registers (LD1 ... ST4: symexec gives `:unsupported`), the exclusives (the monitor's state), STP and STNP (two stores), SHA1 and SHA256, SYS, BRK, SVC |
-| no covering on the host's tiles | the saturating, pairwise, across-lanes, rounding, widening and narrowing forms of Advanced SIMD, and others |
+| no case: the front takes none of the effects (`guest-effects`) | the loads and stores of several registers (LD1 ... ST4: symexec gives `:unsupported`), the exclusives (the monitor's state), STP and STNP (two stores), SHA1 and SHA256, SYS, BRK, SVC |
+| no covering on the host's tiles | the scalar and vector float arithmetic (below), the saturating, pairwise, across-lanes, rounding, widening and narrowing forms of Advanced SIMD, and others |
 | not proved | the logical immediates (DecodeBitMasks: a left shift the prover does not support) |
-| an error in the search | the Advanced SIMD shifts by an immediate (`:IMM-PLAN`, #833) |
-| past the effort budget (40000000 steps) | CRC32 and CRC32C (32 and 64) |
+
+The floats: the front reads A64's FP functions as their expansions
+(src/isa/a64/fp.lisp, DEFFP-1; `*canon-expand-calls*`), and FPCR's RMode,
+FZ, DN, AHP and FZ16 are seeds, each planned at 0 (`*a64-seeds*`): the
+recompiled code tests those bits and runs the interpreter in another
+mode (`seeded-emit`). FCMP, FCMPE, FCCMP, FCCMPE (double precision) and
+the element compares FCMEQ, FCMGE, FCMGT, FCMLE, FCMLT, FACGE, FACGT are
+proved so. FADD, FSUB, FMUL, FDIV, FSQRT and the rest have a case but no
+covering: x86's NaN rule (the first operand's NaN, the indefinite NaN
+negative) is not A64's (a signalling NaN first, the default NaN
+positive), the exact tiles' rules (src/isel/fexact.lisp) take a
+binary64 operation whose invalid cases are written out before it (A64's
+are the primitive's own), and FPSR's cumulative flags have no tile but
+the overflow, underflow and inexact tests of `fp-flag-alternatives`.
 
 The golden files list each refused instruction with its reason. A plan
 proved against an effect that is not the instruction's fails its samples,
