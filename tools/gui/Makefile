@@ -11,6 +11,8 @@
 #   make xmb        the cross-bar GUI, ./xmb: SDL 3 and FreeType through pkg-config, fontconfig when it is there
 #   make win-xmb    w64/xmb.exe for Windows with MinGW-w64 (WINCC; WINPKG a pkg-config that finds SDL 3 and FreeType)
 CC = cc
+# the compiler of the programs that run during the build (ctil0): this machine's, also when CC is a cross compiler
+HOSTCC = cc
 CFLAGS = -std=c99 -O2 -g -Wall -Wextra -Wno-unused-parameter
 CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o sync.o
 # the tools of the command line (cli.c): in kitcli and in xmb
@@ -66,7 +68,7 @@ xmb: $(XMBOBJS)
 xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h sdlfe.h ui/xmbhost.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags sdl3` -c xmb.c
 ctil0: $(BTILSRCS)
-	$(CC) -std=c99 -O1 -w -I$(CTILRT) -DCTIL_PRELUDE=\"$$PWD/../ctil/lisp/prelude.lisp\" \
+	$(HOSTCC) -std=c99 -O1 -w -I$(CTILRT) -DCTIL_PRELUDE=\"$$PWD/../ctil/lisp/prelude.lisp\" \
 		-DCTIL_CLSYMS=\"$$PWD/../ctil/lisp/clsyms.lisp\" -o ctil0 $(BTILSRCS) -lm -lpthread
 ui.c: ctil0 $(UILISP) ui/xmbhost.h
 	./ctil0 --emit ui.c --prefix gui -R ui/xmbhost $(UILISP)
@@ -115,11 +117,11 @@ WINFLAGS = $(CFLAGS) -Iwin -DGUI_SRC=\"\"
 
 win-xmb: w64/xmb.exe
 
-w64/xmb.exe: xmb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
+w64/xmb.exe: xmb.c ui.c uihost.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
 	mkdir -p w64
 	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(WINPKG) --cflags libgit2` \
-		-o w64/xmb.exe xmb.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) \
+		-I$(CTILRT) -o w64/xmb.exe xmb.c ui.c uihost.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) \
 		`$(WINPKG) --libs sdl3 freetype2` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && $(WINPKG) --libs libgit2` -lm
 
