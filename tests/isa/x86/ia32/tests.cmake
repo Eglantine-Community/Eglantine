@@ -62,7 +62,8 @@ xspe_lower_test(i386 ${XSPE_CORE} ${files_i686} ${i386_src}/guest.lisp ${i386_t}
 # the cost models of the host role (cost.lisp, cost/<model>.lisp)
 if(NOT XSPE_I386_SYSTEM)
 xspe_eval_test(i386_cost ${XSPE_CORE} ${files_i686} ${i386_src}/cost/i486.lisp ${i386_src}/cost/p5.lisp
-    ${i386_src}/cost/p6.lisp ${i386_src}/cost.lisp ${i386_t}/cost.lisp)
+    ${i386_src}/cost/p6.lisp ${i386_src}/cost/pentm.lisp ${i386_src}/cost/netburst.lisp ${i386_src}/cost/prescott.lisp
+    ${i386_src}/cost/merom.lisp ${i386_src}/cost.lisp ${i386_t}/cost.lisp)
 endif()
 
 # the x87 forms (src/isa/x86/x87forms.lisp) against this machine's own x87 (an x86 host only): x87diff.c

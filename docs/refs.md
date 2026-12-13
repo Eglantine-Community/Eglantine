@@ -235,7 +235,12 @@ they belong to.
   178-180: clocks and U/V pairability, MMX's on page 180) and p6.lisp
   ("Intel Pentium II and Pentium III", pages 182-185: uops per port,
   latency, reciprocal throughput, the integer MMX instructions on page
-  185).
+  185); pentm.lisp ("Intel Pentium M, Core Solo and Core Duo", pages
+  189-196), netburst.lisp ("Intel Pentium 4", pages 382-389), prescott.lisp
+  ("Intel Pentium 4 w. EM64T (Prescott)", pages 392-400) and merom.lisp
+  ("Intel Core 2 (Merom, 65nm)", pages 199-207). The x86-64 cost models
+  src/isa/x86/cost/core2.lisp (Merom, pages 199-209) and nocona.lisp
+  (Prescott, pages 392-402), written by hand from the same tables.
 - **[AGNERMA]** Agner Fog. *The microarchitecture of Intel, AMD and VIA
   CPUs: An optimization guide for assembly programmers and compiler makers*,
   last updated 2026-05-23, https://www.agner.org/optimize/microarchitecture.pdf,

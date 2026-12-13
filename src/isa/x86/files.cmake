@@ -104,6 +104,17 @@ endif()
 set(xspe_i386_cost_i486 i486)
 set(xspe_i386_cost_i586 p5)
 set(xspe_i386_cost_i686 p6)
+# XSPE_I386_COST: the IA-32 host's cost model, a file of ia32/cost/ (i486, p5, p6, pentm, netburst, prescott,
+# merom); empty: the build model's, above
+set(XSPE_I386_COST "" CACHE STRING "IA-32 host cost model: ia32/cost/<name>.lisp, or empty for the build model's")
+if(XSPE_I386_COST)
+    if(NOT EXISTS ${CMAKE_CURRENT_LIST_DIR}/ia32/cost/${XSPE_I386_COST}.lisp)
+        file(GLOB xspe_i386_costs RELATIVE ${CMAKE_CURRENT_LIST_DIR}/ia32/cost ${CMAKE_CURRENT_LIST_DIR}/ia32/cost/*.lisp)
+        list(TRANSFORM xspe_i386_costs REPLACE "\\.lisp$" "")
+        message(FATAL_ERROR "XSPE_I386_COST=${XSPE_I386_COST}: no such model (${xspe_i386_costs})")
+    endif()
+    set(xspe_i386_cost_${xspe_i386_model} ${XSPE_I386_COST})
+endif()
 if(XSPE_HOST STREQUAL "i386")
     list(APPEND XSPE_I386
         ${CMAKE_CURRENT_LIST_DIR}/ia32/cost/${xspe_i386_cost_${xspe_i386_model}}.lisp

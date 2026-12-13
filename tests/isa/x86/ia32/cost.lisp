@@ -1,5 +1,5 @@
 ;;;; cost.lisp - the IA-32 cost models (src/isa/i386/cost): every form of the model priced, and some
-;;;; prices against their tables ([AGNER], [I486PRM]).
+;;;; prices against their tables ([AGNER], [I486PRM]). A price with a latency of NIL: the table gives none.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :isa.i386)
@@ -9,7 +9,7 @@
     (format t "  ~(~A~) on ~(~A~): ~(~A~), latency ~A, reciprocal throughput ~A, ~D units~%" name model class
             (cost-lat e) (cost-rtp e) (cost-units e))))
 
-(dolist (model '(intel486 p5 p6))
+(dolist (model '(intel486 p5 p6 pentm netburst prescott merom))
   (format t "~(~A~):~%" model)
   (dolist (n '(add.r/m32.r32 lea.r32.m shl.r/m32.imm8 shl.r/m32.cl imul.r32.r/m32 div.r/m32 adc.r/m32.r32
                mov.r32.r/m32 bswap.r32 fldcw.m2byte))

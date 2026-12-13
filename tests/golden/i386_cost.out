@@ -34,5 +34,53 @@ p6:
   bswap.r32 on p6: alu, latency 1, reciprocal throughput 0.5, 501 units
   fldcw.m2byte on p6: fldcw, latency 10, reciprocal throughput 10, 10010 units
   753 forms of the model priced, 178 of them as :libm (no class)
+pentm:
+  add.r/m32.r32 on pentm: alu, latency 1, reciprocal throughput 0.5, 501 units
+  lea.r32.m on pentm: lea, latency 1, reciprocal throughput 1, 1001 units
+  shl.r/m32.imm8 on pentm: shift, latency 1, reciprocal throughput 1, 1001 units
+  shl.r/m32.cl on pentm: shiftcl, latency 1, reciprocal throughput 1, 1001 units
+  imul.r32.r/m32 on pentm: imul, latency 4, reciprocal throughput 1, 1004 units
+  div.r/m32 on pentm: div32, latency 39, reciprocal throughput 20, 20039 units
+  adc.r/m32.r32 on pentm: adc, latency 2, reciprocal throughput 2, 2002 units
+  mov.r32.r/m32 on pentm: load, latency NIL, reciprocal throughput 1, 1000 units
+  bswap.r32 on pentm: alu, latency 1, reciprocal throughput 0.5, 501 units
+  fldcw.m2byte on pentm: fldcw, latency NIL, reciprocal throughput 19, 19000 units
+  753 forms of the model priced, 178 of them as :libm (no class)
+netburst:
+  add.r/m32.r32 on netburst: alu, latency 0.5, reciprocal throughput 0.25, 250 units
+  lea.r32.m on netburst: lea, latency 0.5, reciprocal throughput 0.25, 250 units
+  shl.r/m32.imm8 on netburst: shift, latency 4, reciprocal throughput 1, 1004 units
+  shl.r/m32.cl on netburst: shiftcl, latency 6, reciprocal throughput 1, 1006 units
+  imul.r32.r/m32 on netburst: imul, latency 14, reciprocal throughput 4.5, 4514 units
+  div.r/m32 on netburst: div32, latency 50, reciprocal throughput 23, 23050 units
+  adc.r/m32.r32 on netburst: adc, latency 6, reciprocal throughput 6, 6006 units
+  mov.r32.r/m32 on netburst: load, latency 2, reciprocal throughput 1, 1002 units
+  bswap.r32 on netburst: alu, latency 0.5, reciprocal throughput 0.25, 250 units
+  fldcw.m2byte on netburst: fldcw, latency 3, reciprocal throughput 8, 8003 units
+  753 forms of the model priced, 178 of them as :libm (no class)
+prescott:
+  add.r/m32.r32 on prescott: alu, latency 1, reciprocal throughput 0.25, 251 units
+  lea.r32.m on prescott: lea, latency 2.5, reciprocal throughput 0.25, 252 units
+  shl.r/m32.imm8 on prescott: shift, latency 1, reciprocal throughput 0.5, 501 units
+  shl.r/m32.cl on prescott: shiftcl, latency 2, reciprocal throughput 2, 2002 units
+  imul.r32.r/m32 on prescott: imul, latency 10, reciprocal throughput 2.5, 2510 units
+  div.r/m32 on prescott: div32, latency 76, reciprocal throughput 34, 34076 units
+  adc.r/m32.r32 on prescott: adc, latency 10, reciprocal throughput 10, 10010 units
+  mov.r32.r/m32 on prescott: load, latency 2, reciprocal throughput 1, 1002 units
+  bswap.r32 on prescott: alu, latency 1, reciprocal throughput 0.25, 251 units
+  fldcw.m2byte on prescott: fldcw, latency NIL, reciprocal throughput 10, 10000 units
+  753 forms of the model priced, 178 of them as :libm (no class)
+merom:
+  add.r/m32.r32 on merom: alu, latency 1, reciprocal throughput 0.33, 331 units
+  lea.r32.m on merom: lea, latency 1, reciprocal throughput 1, 1001 units
+  shl.r/m32.imm8 on merom: shift, latency 1, reciprocal throughput 0.5, 501 units
+  shl.r/m32.cl on merom: shiftcl, latency 1, reciprocal throughput 0.5, 501 units
+  imul.r32.r/m32 on merom: imul, latency 3, reciprocal throughput 1, 1003 units
+  div.r/m32 on merom: div32, latency 30, reciprocal throughput 24, 24030 units
+  adc.r/m32.r32 on merom: adc, latency 2, reciprocal throughput 2, 2002 units
+  mov.r32.r/m32 on merom: load, latency 2, reciprocal throughput 1, 1002 units
+  bswap.r32 on merom: alu, latency 1, reciprocal throughput 0.33, 331 units
+  fldcw.m2byte on merom: fldcw, latency NIL, reciprocal throughput 10, 10000 units
+  753 forms of the model priced, 178 of them as :libm (no class)
 p5: add 501 units, setcc 1001 units
 [exit 0]
