@@ -121,7 +121,7 @@ jobs:
 
       - name: Build tools (Android)
         if: startsWith(matrix.target, 'android-')
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build bzip2
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build bzip2 librsvg2-bin
 
       - name: pkg-config (macOS and iOS)
         if: startsWith(matrix.target, 'macos-') || startsWith(matrix.target, 'ios-')

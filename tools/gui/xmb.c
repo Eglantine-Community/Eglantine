@@ -1351,19 +1351,27 @@ static Lay layout(const App *a)
 	Lay l;
 	l.safe = sv_safe_area(&a->v);
 	int ps3 = l.safe.w >= l.safe.h;
-	l.sf = ps3 ? l.safe.w / 1920.0 : fmax(l.safe.w / 1920.0 * 1.5, 0.42);
-	l.sf *= a->scale;
-	l.icon = 128 * l.sf;
-	l.sh = (ps3 ? 192 : 250) * l.sf;
+	/* l.safe is already in canvas pixels (physical pixels on Android/iOS): scale from the
+	   bounding 16:9 / 9:16 reference box rather than multiplying again by display scale. */
+	l.sf = ps3 ? fmin(l.safe.w / 1920.0, l.safe.h / 1080.0)
+		   : fmin(l.safe.w / 1080.0, l.safe.h / 1920.0);
+	if (l.sf < 0.42)
+		l.sf = 0.42;
+	if (a->scale_override > 0)
+		l.sf *= a->scale_override;
+	l.icon = (ps3 ? 128 : 112) * l.sf;
+	l.sh = (ps3 ? 192 : 185) * l.sf;
 	l.sv = (ps3 ? 64 : 82) * l.sf;
 	l.top = l.safe.y + (256 + 16) * l.sf;
-	l.left = l.safe.x + (ps3 ? 336 : 136) * l.sf;
-	l.label_left = 85 * l.sf;
+	l.left = l.safe.x + (ps3 ? 336 : 56) * l.sf;
+	l.label_left = (ps3 ? 85 : 76) * l.sf;
 	l.setting_left = (ps3 ? 670 : 540) * l.sf;
 	l.above = -1, l.active = ps3 ? 3 : 2, l.under = ps3 ? 5 : 3;
-	l.font = (int)fmax((ps3 ? 32 : 26) * l.sf, ps3 ? 13 : S(a, 15));
-	l.font2 = (int)fmax((ps3 ? 21 : 18) * l.sf, ps3 ? 11 : S(a, 12));
-	l.font3 = (int)fmax((ps3 ? 17 : 15) * l.sf, ps3 ? 10 : S(a, 11));
+	l.font = (int)fmax((ps3 ? 32 : 30) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 14) : 13) : S(a, 15));
+	l.font2 = (int)fmax((ps3 ? 21 : 22) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 11) : 11) : S(a, 12));
+	l.font3 = (int)fmax((ps3 ? 17 : 18) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 9) : 10) : S(a, 11));
+	if (l.sv < l.font * 1.9)
+		l.sv = l.font * 1.9;
 	l.shadow = clampd(3 * l.sf, 1, 2);
 	l.cx = l.left + l.sh;
 	l.cy = l.top;
@@ -1555,7 +1563,7 @@ static void draw_items(App *a, const Lay *l, int al)
 				int vpx = l->font2;
 				vw = ft_width(it->val, -1, vface, vpx);
 				int vx = rx - vw;
-				if (vx > lx + S(a, 140)) {
+				if (vx > lx + (int)fmax(140 * l->sf, l->font * 5)) {
 					uint32_t vcol = it->val_col ? it->val_col : 0xffffff;
 					int va = hov ? la : (int)(la * (near - 0.5) * 2);
 					text_col(a, l, vx, ty + (lh - ft_line(vface, vpx)) / 2, vw + 4, it->val, vface, vpx,
@@ -1852,8 +1860,15 @@ static void draw_dialog(App *a, const Lay *l)
 	y += (int)fmax(24, 34 * l->sf);
 
 	a->ndbtn = nb;
-	int gap = (int)fmax(28, 44 * l->sf);
-	int bw = (int)fmin((w - (nb - 1) * gap) / nb, fmax(120, 180 * l->sf));
+	int gap = (int)fmax(24, 44 * l->sf);
+	int want_bw = (int)fmax(120, 180 * l->sf);
+	for (int i = 0; i < nb; i++) {
+		int lbl_w = ft_width(b[i], -1, FT_BOLD, l->font) + l->font * 2;
+		if (lbl_w > want_bw)
+			want_bw = lbl_w;
+	}
+	int max_bw = nb > 0 ? (w - (nb - 1) * gap) / nb : w;
+	int bw = want_bw < max_bw ? want_bw : max_bw;
 	int total_bw = nb * bw + (nb - 1) * gap;
 	int bx0 = l->safe.x + (l->safe.w - total_bw) / 2;
 	for (int i = 0; i < nb; i++) {
@@ -1935,8 +1950,9 @@ static void draw_chrome(App *a, const Lay *l)
 		int ready = fe_count_ready(f);
 		snprintf(status, sizeof status, "%d game%s  ·  %d ready", f->ng, f->ng == 1 ? "" : "s", ready);
 	}
-	if (status[0] && !a->narrow) {
-		int tw = (int)fmin(ft_width(status, -1, FT_REG, l->font2), l->safe.w * 0.4);
+	int live_status = f->b.pid || f->s.pid || f->r.pid;
+	if (status[0] && (!a->narrow || live_status)) {
+		int tw = (int)fmin(ft_width(status, -1, FT_REG, l->font2), l->safe.w * (a->narrow ? 0.55 : 0.4));
 		text_col(a, l, rx - tw, top_y + (l->hdr_h - ft_line(FT_REG, l->font2)) / 2, tw + 2, status, FT_REG,
 			 l->font2, scol, 225);
 		sw += tw + px;

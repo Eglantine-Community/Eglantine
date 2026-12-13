@@ -600,18 +600,58 @@ android)
 	# shellcheck disable=SC2046
 	"$ANDROID_BUILD_TOOLS/d8" --release --min-api $api --lib "$ANDROID_JAR" --output "$a" \
 		$(find "$a/classes" -name '*.class')
+	icon_attr=''
+	res_zip=''
+	if [ -f "$tree/dist/mascot.svg" ] && command -v rsvg-convert >/dev/null 2>&1; then
+		mkdir -p "$a/res/drawable" "$a/res/mipmap-anydpi-v26" \
+			"$a/res/mipmap-mdpi" "$a/res/mipmap-hdpi" "$a/res/mipmap-xhdpi" \
+			"$a/res/mipmap-xxhdpi" "$a/res/mipmap-xxxhdpi"
+		for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+			dpi=${pair%:*}
+			sz=${pair#*:}
+			pad=$((sz * 14 / 100))
+			inner=$((sz - 2 * pad))
+			rsvg-convert --page-width "$sz" --page-height "$sz" \
+				--left "$pad" --top "$pad" -w "$inner" -h "$inner" \
+				-b '#0149b7' -f png -o "$a/res/mipmap-$dpi/ic_launcher.png" \
+				"$tree/dist/mascot.svg"
+		done
+		rsvg-convert --page-width 432 --page-height 432 --left 104 --top 104 -w 224 -h 224 \
+			-f png -o "$a/res/mipmap-xxxhdpi/ic_launcher_foreground.png" \
+			"$tree/dist/mascot.svg"
+		cat >"$a/res/drawable/ic_launcher_background.xml" <<'EOB'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+  <gradient android:angle="135" android:startColor="#01247A" android:endColor="#03A2FE"/>
+</shape>
+EOB
+		cat >"$a/res/mipmap-anydpi-v26/ic_launcher.xml" <<'EOI'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@drawable/ic_launcher_background"/>
+  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+EOI
+		"$ANDROID_BUILD_TOOLS/aapt2" compile --dir "$a/res" -o "$a/res.zip"
+		res_zip="$a/res.zip"
+		icon_attr=' android:icon="@mipmap/ic_launcher"'
+	fi
 	cat >"$a/AndroidManifest.xml" <<EOM
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.xspe.gui"
     android:versionCode="1" android:versionName="$ver">
   <uses-sdk android:minSdkVersion="$api" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-feature android:glEsVersion="0x00020000"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-  <application android:label="xspe" android:extractNativeLibs="true" android:hardwareAccelerated="true">
+  <application android:label="xspe"$icon_attr android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+      android:extractNativeLibs="true" android:hardwareAccelerated="true">
     <activity android:name="org.libsdl.app.SDLActivity" android:exported="true" android:launchMode="singleInstance"
         android:alwaysRetainTaskState="true"
-        android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+        android:screenOrientation="sensorLandscape"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+        android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|fontScale">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
@@ -620,7 +660,11 @@ android)
   </application>
 </manifest>
 EOM
-	"$ANDROID_BUILD_TOOLS/aapt2" link --manifest "$a/AndroidManifest.xml" -I "$ANDROID_JAR" -o "$a/base.apk"
+	if [ -n "$res_zip" ]; then
+		"$ANDROID_BUILD_TOOLS/aapt2" link --manifest "$a/AndroidManifest.xml" -I "$ANDROID_JAR" "$res_zip" -o "$a/base.apk"
+	else
+		"$ANDROID_BUILD_TOOLS/aapt2" link --manifest "$a/AndroidManifest.xml" -I "$ANDROID_JAR" -o "$a/base.apk"
+	fi
 	(cd "$a" && zip -q -r base.apk classes.dex lib)
 	"$ANDROID_BUILD_TOOLS/zipalign" -P 16 -f 4 "$a/base.apk" "$a/aligned.apk"
 	if [ -n "${DIST_KEYSTORE:-}" ]; then

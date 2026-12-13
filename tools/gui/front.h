@@ -16,6 +16,14 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <sys/types.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#define XSPE_SYNC_THREADED 1
+#include <pthread.h>
+#include <signal.h>
+#endif
 
 /* the three modes, in the order of the radio buttons */
 extern const char *const mode_name[3];
@@ -189,8 +197,12 @@ typedef struct Fe {
 	int need_game, need_go;
 	char need_kit[PATH_MAX], need_cons[128], need_key[256], need_mach[64], need_mode[16];
 
-	/* source tree synchronisation child (--sync ensure|update) */
+	/* source tree synchronisation child (--sync ensure|update) or background thread (Android/iOS) */
 	Child s;
+#ifdef XSPE_SYNC_THREADED
+	pthread_t sync_thr;
+	volatile sig_atomic_t sync_cancel;
+#endif
 	int sync_state;
 	unsigned int sync_done, sync_total;
 	size_t sync_bytes;

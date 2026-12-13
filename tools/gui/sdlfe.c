@@ -85,7 +85,11 @@ int sv_open(SdlView *v, const SvArgs *o, const char *prog, int gamepad, double *
 	if (gamepad && !o->shot && !SDL_InitSubSystem(SDL_INIT_GAMEPAD))
 		fprintf(stderr, "%s: no gamepads: %s\n", prog, SDL_GetError());
 	sv_pick_init();
-	v->win = SDL_CreateWindow("xspe", o->w, o->h, SDL_WINDOW_RESIZABLE);
+	Uint32 wflags = SDL_WINDOW_RESIZABLE;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+	wflags |= SDL_WINDOW_FULLSCREEN;
+#endif
+	v->win = SDL_CreateWindow("xspe", o->w, o->h, wflags);
 	if (!v->win) {
 		fprintf(stderr, "%s: SDL could not open a window: %s\n", prog, SDL_GetError());
 		sv_pick_done();

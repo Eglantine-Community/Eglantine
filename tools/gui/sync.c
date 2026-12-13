@@ -82,7 +82,8 @@ static int sync_lib_init(void)
 	};
 	static const char *const ca_dirs[] = {
 		"/etc/ssl/certs",
-		"/system/etc/security/cacerts",       /* Android */
+		"/apex/com.android.conscrypt/cacerts", /* Android 14+ (APEX Conscrypt) */
+		"/system/etc/security/cacerts",        /* Android (legacy / pre-14) */
 	};
 	const char *file = NULL, *dir = NULL;
 	struct stat st;
@@ -93,7 +94,7 @@ static int sync_lib_init(void)
 		}
 	}
 	for (size_t i = 0; i < sizeof ca_dirs / sizeof *ca_dirs; i++) {
-		if (!stat(ca_dirs[i], &st) && S_ISDIR(st.st_mode)) {
+		if (!stat(ca_dirs[i], &st) && S_ISDIR(st.st_mode) && !dir_missing_or_empty(ca_dirs[i])) {
 			dir = ca_dirs[i];
 			break;
 		}

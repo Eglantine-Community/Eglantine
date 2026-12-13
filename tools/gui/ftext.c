@@ -40,6 +40,13 @@ static const char *const try_reg[] = {
 	"/usr/X11R6/lib/X11/fonts/TTF/DejaVuSans.ttf",
 	"/System/Library/Fonts/Supplemental/Arial.ttf",
 	"/Library/Fonts/Arial.ttf",
+	"/System/Library/Fonts/Core/Helvetica.ttc",
+	"/System/Library/Fonts/CoreUI/SFUI.ttf",
+	"/System/Library/Fonts/Cache/Helvetica.ttc",
+	"/system/fonts/Roboto-Regular.ttf",
+	"/system/fonts/RobotoStatic-Regular.ttf",
+	"/system/fonts/NotoSans-Regular.ttf",
+	"/system/fonts/DroidSans.ttf",
 	"C:/Windows/Fonts/segoeui.ttf",
 	NULL};
 static const char *const try_bold[] = {
@@ -55,6 +62,9 @@ static const char *const try_bold[] = {
 	"/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
 	"/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
 	"/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+	"/system/fonts/Roboto-Bold.ttf",
+	"/system/fonts/NotoSans-Bold.ttf",
+	"/system/fonts/DroidSans-Bold.ttf",
 	"C:/Windows/Fonts/segoeuib.ttf",
 	NULL};
 static const char *const try_light[] = {
@@ -64,6 +74,8 @@ static const char *const try_light[] = {
 	"/usr/share/fonts/TTF/DejaVuSans-ExtraLight.ttf",
 	"/usr/share/fonts/truetype/dejavu/DejaVuSans-ExtraLight.ttf",
 	"/usr/local/share/fonts/noto/NotoSans-Light.ttf",
+	"/system/fonts/Roboto-Light.ttf",
+	"/system/fonts/NotoSans-Light.ttf",
 	"C:/Windows/Fonts/segoeuil.ttf",
 	NULL};
 static const char *const try_mono[] = {
@@ -76,6 +88,9 @@ static const char *const try_mono[] = {
 	"/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
 	"/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
 	"/System/Library/Fonts/Menlo.ttc",
+	"/System/Library/Fonts/Core/Menlo.ttc",
+	"/system/fonts/DroidSansMono.ttf",
+	"/system/fonts/CutiveMono.ttf",
 	"C:/Windows/Fonts/consola.ttf",
 	NULL};
 

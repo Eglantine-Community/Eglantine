@@ -267,6 +267,8 @@ void default_src_for(const char *self, char *out, size_t size)
 		}
 	}
 	char exesrc[PATH_MAX] = "";
+#ifndef __ANDROID__
+	/* On Android /proc/self/exe is /system/bin/app_process*, never an xspe directory. */
 	if (self && self[0]) {
 		const char *sl = strrchr(self, '/');
 		if (sl && sl > self) {
@@ -277,6 +279,9 @@ void default_src_for(const char *self, char *out, size_t size)
 			}
 		}
 	}
+#else
+	(void)self;
+#endif
 	if (GUI_SRC[0] && is_tree(GUI_SRC)) {
 		snprintf(out, size, "%s", GUI_SRC);
 		return;
@@ -285,7 +290,12 @@ void default_src_for(const char *self, char *out, size_t size)
 		snprintf(out, size, "%s", exesrc);
 		return;
 	}
-	if (getcwd(d, sizeof d))
+	const char *home = getenv("HOME");
+	if (home && home[0] && strcmp(home, "/")) {
+		snprintf(out, size, "%s/src", home);
+		return;
+	}
+	if (getcwd(d, sizeof d) && strcmp(d, "/"))
 		snprintf(out, size, "%s/src", d);
 	else
 		snprintf(out, size, "src");
@@ -1001,6 +1011,16 @@ void fe_build_start(Fe *a)
 {
 	if (a->b.pid || a->cur < 0 || a->machs[a->cur].refused[0])
 		return;
+#ifdef __ANDROID__
+	a->bmach = a->cur;
+	snprintf(a->bmode, sizeof a->bmode, "%s", fe_cur_mode(a));
+	a->phase = B_FAILED;
+	snprintf(a->lastline, sizeof a->lastline,
+		 "Building kits is not available inside the Android app; build a kit on a computer.");
+	fe_log_add(a, a->lastline);
+	a->say(a->ui, "Building kits requires a desktop C compiler.", FE_SAY_BUILD);
+	return;
+#endif
 	MachInfo *m = &a->machs[a->cur];
 	snprintf(a->bmode, sizeof a->bmode, "%s", fe_cur_mode(a));
 	default_out(a->src, m->name, a->bmode, a->bout, sizeof a->bout);
@@ -1220,6 +1240,11 @@ void fe_opts_request(Fe *a)
 	a->ngpu = 0, a->gpudef[0] = 0, a->oerr[0] = 0;
 	mopts_features_free(a->ofeat);
 	a->ofeat = NULL;
+#ifdef __ANDROID__
+	a->ostate = 3;
+	snprintf(a->oerr, sizeof a->oerr, "Build options require a desktop host toolchain.");
+	return;
+#endif
 	char out[PATH_MAX];
 	snprintf(out, sizeof out, "%s/xspe-%s-%ld-options", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", a->prog,
 		 (long)getpid());
@@ -1372,12 +1397,122 @@ void fe_reload_tree(Fe *a)
 		fe_choose_name(a, prev_name, NULL);
 }
 
+#ifdef XSPE_SYNC_THREADED
+typedef struct {
+	char action[16];
+	char src[PATH_MAX];
+	int wfd;
+	volatile sig_atomic_t *cancel;
+} SyncThreadArg;
+
+typedef struct {
+	SyncPrintState ps;
+	int wfd;
+	volatile sig_atomic_t *cancel;
+} SyncPipeCtx;
+
+static void sync_write_all(int fd, const char *s, size_t n)
+{
+	while (n > 0) {
+		ssize_t w = write(fd, s, n);
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		s += w;
+		n -= (size_t)w;
+	}
+}
+
+static int sync_pipe_cb(void *ctx, const SyncProgress *p)
+{
+	SyncPipeCtx *sc = ctx;
+	if (sc->cancel && *sc->cancel)
+		return 1;
+	int stage_changed = !sc->ps.last_stage || strcmp(sc->ps.last_stage, p->stage);
+	if (!stage_changed && p->total > 0 && p->done < p->total && p->done - sc->ps.last_done < 32 &&
+	    p->total == sc->ps.last_total)
+		return 0;
+	sc->ps.last_stage = p->stage;
+	sc->ps.last_done = p->done;
+	sc->ps.last_total = p->total;
+	char line[256];
+	int len = snprintf(line, sizeof line, "@sync\t%s\t%u\t%u\t%lu\n", p->stage, p->done, p->total,
+			   (unsigned long)p->bytes);
+	if (len > 0)
+		sync_write_all(sc->wfd, line, (size_t)len < sizeof line ? (size_t)len : sizeof line - 1);
+	return 0;
+}
+
+static void *sync_thread_fn(void *vp)
+{
+	SyncThreadArg *arg = vp;
+	SyncPipeCtx sc = {{NULL, 0, 0}, arg->wfd, arg->cancel};
+	SyncStatus st;
+	SyncResult r;
+	if (!strcmp(arg->action, "clone"))
+		r = xspe_sync_clone(NULL, arg->src, NULL, sync_pipe_cb, &sc, &st);
+	else if (!strcmp(arg->action, "update"))
+		r = xspe_sync_update(arg->src, NULL, sync_pipe_cb, &sc, &st);
+	else
+		r = xspe_sync_ensure(NULL, arg->src, NULL, sync_pipe_cb, &sc, &st);
+	char line[768];
+	int len = snprintf(line, sizeof line, "@sync-done\t%d\t%s\t%s\n", (int)r, st.head, st.msg);
+	if (len > 0)
+		sync_write_all(arg->wfd, line, (size_t)len < sizeof line ? (size_t)len : sizeof line - 1);
+	close(arg->wfd);
+	free(arg);
+	return NULL;
+}
+#endif
+
 void fe_sync_start(Fe *a, const char *action)
 {
 	if (a->s.pid || a->b.pid)
 		return;
 	if (!action || !action[0])
 		action = "ensure";
+	a->s.npart = 0;
+	a->sync_done = a->sync_total = 0;
+	a->sync_bytes = 0;
+	snprintf(a->sync_stage, sizeof a->sync_stage, "Connecting");
+	a->sync_msg[0] = 0;
+#ifdef XSPE_SYNC_THREADED
+	/* Android apps (app_process) and iOS cannot re-exec self; run libgit2 directly in a worker thread. */
+	char cmd[PATH_MAX + 64];
+	snprintf(cmd, sizeof cmd, "$ sync %s --src %s", action, a->src);
+	fe_log_add(a, "");
+	fe_log_add(a, cmd);
+	int pfd[2];
+	if (pipe(pfd) != 0) {
+		a->sync_state = S_FAILED;
+		snprintf(a->sync_msg, sizeof a->sync_msg, "pipe: %s", strerror(errno));
+		fe_log_add(a, a->sync_msg);
+		a->say(a->ui, "Could not start source update.", FE_SAY_SYNC);
+		return;
+	}
+	SyncThreadArg *arg = xmalloc(sizeof *arg);
+	snprintf(arg->action, sizeof arg->action, "%s", action);
+	snprintf(arg->src, sizeof arg->src, "%s", a->src);
+	arg->wfd = pfd[1];
+	a->sync_cancel = 0;
+	arg->cancel = &a->sync_cancel;
+	int err = pthread_create(&a->sync_thr, NULL, sync_thread_fn, arg);
+	if (err != 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		free(arg);
+		a->sync_state = S_FAILED;
+		snprintf(a->sync_msg, sizeof a->sync_msg, "pthread_create: %s", strerror(err));
+		fe_log_add(a, a->sync_msg);
+		a->say(a->ui, "Could not start source update.", FE_SAY_SYNC);
+		return;
+	}
+	a->s.fd = pfd[0];
+	a->s.pid = 1;
+	a->sync_state = S_RUNNING;
+#else
 	char *argv[] = {a->self, "--sync", (char *)action, "--src", a->src, NULL};
 	char cmd[PATH_MAX * 2];
 	snprintf(cmd, sizeof cmd, "$ %s --sync %s --src %s", a->self, action, a->src);
@@ -1385,11 +1520,6 @@ void fe_sync_start(Fe *a, const char *action)
 	fe_log_add(a, cmd);
 	char err[256] = "";
 	a->s.fd = spawn_piped(argv, &a->s.pid, err, sizeof err);
-	a->s.npart = 0;
-	a->sync_done = a->sync_total = 0;
-	a->sync_bytes = 0;
-	snprintf(a->sync_stage, sizeof a->sync_stage, "Connecting");
-	a->sync_msg[0] = 0;
 	if (a->s.fd < 0) {
 		a->s.pid = 0;
 		a->sync_state = S_FAILED;
@@ -1399,23 +1529,39 @@ void fe_sync_start(Fe *a, const char *action)
 		return;
 	}
 	a->sync_state = S_RUNNING;
+#endif
 }
 
 void fe_sync_stop(Fe *a)
 {
-	if (a->s.pid) {
-		fe_child_stop(&a->s);
-		a->sync_state = S_FAILED;
-		snprintf(a->sync_msg, sizeof a->sync_msg, "Source sync stopped.");
-		fe_log_add(a, "== source sync stopped");
-	}
+	if (!a->s.pid)
+		return;
+#ifdef XSPE_SYNC_THREADED
+	a->sync_cancel = 1;
+	snprintf(a->sync_stage, sizeof a->sync_stage, "Stopping");
+	fe_log_add(a, "== stopping source sync");
+#else
+	fe_child_stop(&a->s);
+	a->sync_state = S_FAILED;
+	snprintf(a->sync_msg, sizeof a->sync_msg, "Source sync stopped.");
+	fe_log_add(a, "== source sync stopped");
+#endif
 }
 
 static void fe_sync_end(Fe *a)
 {
 	int st = 0;
+#ifdef XSPE_SYNC_THREADED
+	pthread_join(a->sync_thr, NULL);
+	a->s.pid = 0;
+	if (a->sync_cancel && a->sync_state == S_RUNNING) {
+		a->sync_state = S_FAILED;
+		snprintf(a->sync_msg, sizeof a->sync_msg, "Source sync stopped.");
+	}
+#else
 	child_wait(a->s.pid, &st);
 	a->s.pid = 0;
+#endif
 	if (a->sync_state == S_RUNNING) {
 		a->sync_state = st == 0 ? S_DONE : S_FAILED;
 		if (!a->sync_msg[0])
@@ -1568,7 +1714,17 @@ void fe_quit(Fe *a)
 		a->r.pid = 0;
 	}
 	fe_child_stop(&a->o);
+#ifdef XSPE_SYNC_THREADED
+	if (a->s.pid) {
+		a->sync_cancel = 1;
+		if (a->s.fd >= 0)
+			close(a->s.fd), a->s.fd = -1;
+		pthread_join(a->sync_thr, NULL);
+		a->s.pid = 0;
+	}
+#else
 	fe_child_stop(&a->s);
+#endif
 }
 
 int fe_picked(Fe *a, int st, const char *path)
