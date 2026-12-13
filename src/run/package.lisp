@@ -6,7 +6,7 @@
   (:export
     ;; the host interfaces (hosts.lisp)
     #:host-arg-byte #:host-arg-setting #:host-write-char #:host-real-usec #:host-sleep-usec #:host-frame-on #:host-frame-wait #:host-exit-status
-    #:host-stop-requested #:host-setting-given #:host-setting-fresh-dir #:host-setting-byte #:host-console-error #:*ref-console-error* #:*ref-host-settings* #:*ref-exit-status* #:*ref-stop-signal*
+    #:host-stop-requested #:host-setting-given #:host-setting-fresh-dir #:host-setting-byte #:host-setting-set #:host-console-error #:*ref-console-error* #:*ref-host-settings* #:*ref-exit-status* #:*ref-stop-signal*
     #:host-pad-script-step #:host-control-read #:host-control-arg #:host-control-wait #:host-hand-close
     #:host-fresh-line #:host-state-save #:host-state-load
     ;; the command line (cli.lisp)

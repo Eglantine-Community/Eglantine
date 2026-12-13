@@ -59,7 +59,7 @@
   (:setting "--dkey" "DISC_KEY" "KEY" "the disc key: 32 hex digits, or a .dkey file (default: looked for, --keys)")
   (:setting "--keys" "KEYS_DIR" "DIR" "where <image name>.dkey is looked for (default: keys/ beside the image)")
   (:setting "--app-home" "APP_HOME" "DIR" "the guest's /app_home (default FS-ROOT/app_home)")
-  (:setting "--flash" "FLASH" "DIR" "the guest's /dev_flash, read-only: a firmware dump's (default FS-ROOT/dev_flash, when there is one)")
+  (:setting "--flash" "FLASH" "FILE|DIR" "the guest's /dev_flash, read-only: a PS3UPDAT.PUP file or an extracted firmware dump directory (default FS-ROOT/dev_flash, when there is one)" :needs (:mle))
   (:setting "--tty" "TTY_OUT" "FILE" "append the guest's TTY to FILE (default: to stdout)")
   (:flag "--profile" *opt-profile* "at the end: HLE calls and where threads spend their slices")
   (:flag "--flip-log" *opt-flip-log* "a line per flip: wall and virtual time, the RSX's counts, PPU, SPU and platform time")
@@ -244,6 +244,48 @@
   "RSX local memory is the display memory: the display buffers a flip shows are in it (gcmsys.lisp)"
   (host-fmem-display sys.ps3.lv2::rsx-local-base sys.ps3.lv2::rsx-local-size))
 
+(defmacro copy-setting-bytes (name ea max)
+  "copy platform setting NAME (a string literal) into guest EA (cap MAX) -> length, or -1 when unset/empty"
+  (let ((c0 (gensym "C0")) (n (gensym "N")) (c (gensym "C")) (dst (gensym "EA")) (cap (gensym "MAX")))
+    `(let ((,dst ,ea) (,cap ,max) (,c0 (host-setting-byte ,name 0)))
+       (declare (type u32 ,dst ,cap) (type s32 ,c0))
+       (if (< ,c0 0)
+           -1
+           (let ((,n 0))
+             (declare (type u32 ,n))
+             (loop while (< ,n ,cap) do
+               (let ((,c (host-setting-byte ,name ,n)))
+                 (declare (type s32 ,c))
+                 (when (< ,c 0) (return))
+                 (mem-write 8 (+ ,dst ,n) ,c)
+                 (setq ,n (+ ,n 1))))
+             ,n)))))
+
+(defun prepare-flash-pup ()
+  "when FLASH (--flash / KIT_FLASH) names a PS3UPDAT.PUP file, unpack its dev_flash into
+   <FS_ROOT>/.pup-cache/<sha256>/dev_flash (reusing an existing cache) and point FLASH there -> 0 or < 0"
+  (stage-reset)
+  (let* ((flash-ea (stage-alloc 4096))
+         (root-ea (stage-alloc 4096))
+         (out-ea (stage-alloc 4096)))
+    (declare (type u32 flash-ea root-ea out-ea))
+    (when (= out-ea 0) (return-from prepare-flash-pup fmt-e-space))
+    (let ((flen (copy-setting-bytes "FLASH" flash-ea 4095)))
+      (declare (type s32 flen))
+      (when (<= flen 0) (return-from prepare-flash-pup 0))
+      (when (= (pup-probe flash-ea flen) 0)
+        (return-from prepare-flash-pup 0))
+      (let* ((rlen0 (copy-setting-bytes "FS_ROOT" root-ea 4095))
+             (rlen (if (> rlen0 0) rlen0 (put-literal root-ea "./kit-fs")))
+             (olen (pup-extract-to-cache flash-ea flen root-ea rlen out-ea 4095)))
+        (declare (type s32 rlen0 olen) (type u32 rlen))
+        (when (< olen 0) (return-from prepare-flash-pup olen))
+        (when (/= (host-setting-set "FLASH" out-ea olen) 0)
+          (say 0 "pup: cannot redirect FLASH setting to extracted cache")
+          (return-from prepare-flash-pup fmt-e-io))
+        (stage-reset)
+        0))))
+
 (defun machine-boot ()
   (apply-options)
   (display-memory)
@@ -256,6 +298,8 @@
     (sys.ps3.lv2::video-system-set
       id (if (= *opt-video-scan* 1) 0 1) (if (= *opt-video-aspect* 1) 1 2)
       (cond ((= *opt-video-refresh* 1) 2) ((= *opt-video-refresh* 0) 1) ((= id 5) 2) (t 1))))
+  (let ((pr (prepare-flash-pup)))
+    (when (< pr 0) (return-from machine-boot pr)))
   (let ((r (ldr-boot-arg *cpu* *opt-image*)))
     (when (= r 0)
       (watch-begin)

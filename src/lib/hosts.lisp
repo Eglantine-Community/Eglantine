@@ -125,6 +125,14 @@
           (dotimes (i n) (setf (aref data (+ off i)) (mem-read 8 (+ ea i))))
           n))))
 
+;; make the host directory named by the LEN bytes at PATH (0 when made or already a directory, HOST-FILE-ENOENT
+;; when it cannot be made or names an existing file)
+(defhost host-file-mkdir ((path u32) (len u32)) s32
+  (let ((name (ref-host-string path len)))
+    (if (or (= len 0) (gethash name *ref-host-files*))
+        host-file-enoent
+        0)))
+
 (defun ref-host-dir-entries (dir)
   "Reference only: the names directly in the host directory DIR that the
    registered files make, in byte order, each (name . directory-p); the

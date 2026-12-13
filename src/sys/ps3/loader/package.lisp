@@ -7,4 +7,5 @@
   ;; (src/sys/ps3/lv2/README.md, "Binding imports"); not exported by SYS.PS3.LV2 yet
   (:export
     #:ldr-boot #:ldr-boot-arg #:ldr-run #:ldr-load-file #:ldr-load-elf
-    #:self-to-elf #:iso-open #:psf-find))
+    #:self-to-elf #:iso-open #:psf-find
+    #:pup-probe #:pup-unpack-file #:pup-extract-to-cache))

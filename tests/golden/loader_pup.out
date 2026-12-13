@@ -1,0 +1,40 @@
+ok probe missing
+ok probe non-pup
+ok probe corrupt .PUP suffix
+ok probe valid SCEUF magic
+ok unpack full PUP returns 4 files
+ok extracted encrypted+zlib liblv2.sprx
+ok extracted USTAR prefix font.ttf
+ok extracted debug uncompressed vsh.self
+ok extracted plain tar GNU longname
+ok unrelated CORE_OS_PACKAGE.pkg skipped
+pup: unpacking firmware 4.91 from /test/PS3UPDAT.PUP
+pup: unpacked 4 files from 3 archives to /cache-root/.pup-cache/fbc03ffbbbbcbad2613b107b75a4e9ec0ae1eee69b4c5057fd9b8f95f33b59bc/dev_flash
+ok cache extract ok
+ok cached liblv2 exists
+pup: using cached /dev_flash at /cache-root/.pup-cache/fbc03ffbbbbcbad2613b107b75a4e9ec0ae1eee69b4c5057fd9b8f95f33b59bc/dev_flash
+ok cache hit reuses exact dir
+pup: unpacking firmware 4.92 from /test/PS3UPDAT_492.PUP
+pup: unpacked 4 files from 3 archives to /cache-root/.pup-cache/c95b44705e53a7daa782a7a6c038c7883bbb345277818a4c1f9cf81d7fcd71c1/dev_flash
+ok distinct PUP gets distinct cache dir
+pup: file too small to hold SCEUF header (8 bytes)
+ok err truncated header
+pup: missing SCEUF magic
+ok err bad magic
+pup: HMAC-SHA1 verification failed for entry 0300
+ok err hmac mismatch
+pup: update_files.tar (entry 0x300) not found
+ok err missing 0x300
+pup: no dev_flash_* archives found in update_files.tar
+ok err no dev_flash archives
+pup: SCE package metadata decryption failed (bad key or corrupt package)
+pup: failed to decrypt dev_flash_000.tar
+ok err corrupt sce pkg metadata
+pup: SCE package section 2 zlib inflate failed (-5)
+pup: failed to decrypt dev_flash_000.tar
+ok err corrupt zlib stream
+pup: unsafe path in dev_flash tar: dev_flash/../../etc/passwd
+ok err path traversal rejected
+pup: corrupt inner dev_flash tar header at offset 0
+ok err corrupt tar checksum
+[exit 0]

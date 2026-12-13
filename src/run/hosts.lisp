@@ -51,6 +51,10 @@
           ((>= k (length a)) -1)
           (t (char-code (char a k))))))
 
+;; the platform setting NAME becomes the LEN bytes at guest EA -> 0, or -1 when it cannot be set
+(defhost host-setting-set ((name string) (ea u32) (len u32)) s32
+  (progn (setf (gethash name *ref-host-settings*) (lib:ref-host-string ea len)) 0))
+
 ;; the console text that follows is an error's (ON 1) or the run's again (ON
 ;; 0): unix writes an error's to stderr, after what stdout holds
 (defvar *ref-console-error* 0 "Reference only: 1 while the console text is an error's")

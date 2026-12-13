@@ -48,6 +48,7 @@ int64_t CTIL_N(host_file_read)(uint32_t h, uint64_t off, uint32_t ea, uint32_t n
 int32_t CTIL_N(host_file_close)(uint32_t h);
 int32_t CTIL_N(host_file_create)(uint32_t path, uint32_t len);
 int64_t CTIL_N(host_file_write)(uint32_t h, uint64_t off, uint32_t ea, uint32_t n);
+int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len);
 /* the C bitcode's system calls (src/isa/cbc/sys.lisp): its numbering, its error numbers */
 int64_t CTIL_N(host_cbc_sys)(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                              uint64_t a5);
@@ -316,6 +317,7 @@ void CTIL_N(host_console_error)(uint8_t on);
 uint8_t CTIL_N(host_setting_given)(const char *name);
 int32_t CTIL_N(host_setting_fresh_dir)(const char *name);
 int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k);
+int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len);
 uint64_t CTIL_N(host_real_usec)(void);
 void CTIL_N(host_sleep_usec)(uint64_t us);
 void CTIL_N(host_exit_status)(int32_t status);

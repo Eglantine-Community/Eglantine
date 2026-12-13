@@ -6,6 +6,7 @@
 --cpi	other	N	
 --bios	path	FILE	lle
 --sd	path	FILE	mle lle
+--flash	path	FILE|DIR	mle 
 --hda	other	FILE	
 --video-aspect	other		
 == devices voodoo

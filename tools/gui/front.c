@@ -1108,7 +1108,12 @@ static int fe_kit_needs(Fe *a, const char *kit)
 
 int fe_need_is_dir(const Fe *a)
 {
-	return strstr(a->need.meta, "DIR") != NULL && strstr(a->need.meta, "FILE") == NULL;
+	return mopts_path_pick(&a->need) == MO_PICK_DIR;
+}
+
+int fe_need_pick_mode(const Fe *a)
+{
+	return mopts_path_pick(&a->need);
 }
 
 int fe_need_open_console(Fe *a)

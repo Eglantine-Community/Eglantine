@@ -272,6 +272,21 @@ int64_t CTIL_N(host_file_write)(uint32_t h, uint64_t off, uint32_t ea, uint32_t 
 	return (int64_t)done;
 }
 
+int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len)
+{
+	char name[4096];
+	struct stat st;
+	if (!guest_string(path, len, name, sizeof name))
+		return -1;
+	if (mkdir(name, 0777) == 0) {
+		dir_cache_bump();
+		return 0;
+	}
+	if (errno == EEXIST && stat(name, &st) == 0 && S_ISDIR(st.st_mode))
+		return 0;
+	return -1;
+}
+
 /* ---- the C bitcode's system calls (src/isa/cbc/sys.lisp) ----
  * Its own numbers, the same on every host; a result is a value, or minus one of the error numbers of
  * tools/xcc's <errno.h>, which are Linux's. A pointer is a guest address in the flat memory. */
@@ -3466,6 +3481,15 @@ int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k)
 	if (v == NULL || *v == 0)
 		return -2;
 	return k < strlen(v) ? (int32_t)(unsigned char)v[k] : -1;
+}
+
+int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
+{
+	char var[256], val[4096];
+	if (!guest_string(ea, len, val, sizeof val))
+		return -1;
+	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
+	return setenv(var, val, 1) == 0 ? 0 : -1;
 }
 
 uint64_t CTIL_N(host_real_usec)(void)

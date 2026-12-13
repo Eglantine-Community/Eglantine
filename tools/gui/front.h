@@ -205,6 +205,8 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 int fe_choose_name(Fe *a, const char *machine, const char *mode);
 /* whether A->need expects a directory rather than a single file */
 int fe_need_is_dir(const Fe *a);
+/* picker mode for A->need: MO_PICK_FILE, MO_PICK_DIR, or MO_PICK_EITHER */
+int fe_need_pick_mode(const Fe *a);
 /* select the console and mode that A->need belongs to (so the UI can open its settings menu) -> 1 ok, 0 none */
 int fe_need_open_console(Fe *a);
 /* the log in a file, read as a build's output (--log): its progress too -> 0, or -1 */

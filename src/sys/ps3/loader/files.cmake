@@ -6,6 +6,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/util.lisp
     ${CMAKE_CURRENT_LIST_DIR}/keys.lisp
     ${CMAKE_CURRENT_LIST_DIR}/self.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/pup.lisp
     ${CMAKE_CURRENT_LIST_DIR}/edat.lisp
     ${CMAKE_CURRENT_LIST_DIR}/elf.lisp
     ${CMAKE_CURRENT_LIST_DIR}/prx.lisp

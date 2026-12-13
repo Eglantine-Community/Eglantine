@@ -11,6 +11,7 @@
 
 enum { MO_PATH, MO_FLAG, MO_OTHER }; /* a file or a folder; on or off; a number, a word, a run of paths ... */
 enum { MO_NEEDS_MLE = 1, MO_NEEDS_LLE = 2 };
+enum { MO_PICK_FILE = 0, MO_PICK_DIR = 1, MO_PICK_EITHER = 2 };
 
 typedef struct {
 	char name[32], meta[32], what[512];
@@ -31,5 +32,7 @@ int mopts_read(const char *src, const char *machine, char *const *feat, MOpts *o
 void mopts_free(MOpts *o);
 /* the MO_NEEDS_ bit of a mode's name (hle: 0) */
 int mopts_mode_bit(const char *mode);
+/* whether a path option picks a file, a folder, or either (MO_PICK_*) */
+int mopts_path_pick(const MOpt *o);
 
 #endif

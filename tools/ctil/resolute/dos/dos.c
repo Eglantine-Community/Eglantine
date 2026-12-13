@@ -280,6 +280,7 @@ static void args_split(void)
 static struct {
 	char name[40];
 	const char *value;
+	char own[256];
 } settings[SET_MAX];
 static unsigned settings_n;
 
@@ -356,6 +357,30 @@ int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k)
 	if (v == NULL || *v == 0)
 		return -2;
 	return k < strlen(v) ? (int32_t)(unsigned char)v[k] : -1;
+}
+
+int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
+{
+	char var[sizeof settings[0].name];
+	size_t p = strlen(CTIL_ENV_PREFIX), n = strlen(name);
+	unsigned i;
+	if (p + n >= sizeof var || len >= sizeof settings[0].own)
+		return -1;
+	memcpy(var, CTIL_ENV_PREFIX, p);
+	memcpy(var + p, name, n + 1);
+	for (i = 0; i < settings_n; i++)
+		if (!strcmp(settings[i].name, var))
+			break;
+	if (i == settings_n) {
+		if (settings_n == SET_MAX)
+			return -1;
+		memcpy(settings[i].name, var, p + n + 1);
+		settings_n++;
+	}
+	if (!guest_string(ea, len, settings[i].own, sizeof settings[i].own))
+		return -1;
+	settings[i].value = settings[i].own;
+	return 0;
 }
 
 int32_t CTIL_N(host_arg)(uint32_t i, uint32_t ea, uint32_t max)
@@ -456,6 +481,18 @@ int64_t CTIL_N(host_file_read)(uint32_t h, uint64_t off, uint32_t ea, uint32_t n
 	return (int64_t)done;
 }
 
+int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len)
+{
+	char name[128];
+	int32_t attr;
+	if (!guest_string(path, len, name, sizeof name))
+		return -1;
+	if (dos_call(0x3900, 0, 0, name, NULL) >= 0)
+		return 0;
+	attr = dos_call(0x4300, 0, 0, name, NULL);
+	return (attr >= 0 && (attr & 0x10)) ? 0 : -1;
+}
+
 int32_t CTIL_N(host_file_close)(uint32_t h)
 {
 	int32_t fd = host_file_fd(h);
@@ -512,6 +549,18 @@ int64_t CTIL_N(host_file_write)(uint32_t h, uint64_t off, uint32_t ea, uint32_t 
 		done += (uint32_t)k;
 	}
 	return (int64_t)done;
+}
+
+int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len)
+{
+	char name[128];
+	int32_t attr;
+	if (!guest_string(path, len, name, sizeof name))
+		return -1;
+	if (dos_call(0x3900, 0, 0, name, NULL) >= 0)
+		return 0;
+	attr = dos_call(0x4300, 0, 0, name, NULL);
+	return (attr >= 0 && (attr & 0x10)) ? 0 : -1;
 }
 
 int32_t CTIL_N(host_file_dirent)(uint32_t path, uint32_t len, uint32_t index, uint32_t name, uint32_t max)

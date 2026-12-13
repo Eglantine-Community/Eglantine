@@ -47,7 +47,7 @@ enum {
 	A_NONE, A_PICK_GAMES, A_GAME, A_STOP_GAME, A_CONSOLE, A_ALLCONS, A_TO_CONSOLES, A_LOG, A_BUILD_STOP,
 	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT,
 	/* the rows of a panel */
-	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_CLEAR, P_PLAY
+	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY
 };
 /* the panels */
 enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG };
@@ -1095,13 +1095,17 @@ static void make_rows(App *a)
 				Row *r = add_row(a, R_ITEM, P_FLAG, i, opt_glyph(o), o->what, val ? "On" : "Off", o->name);
 				r->on = val != NULL;
 			} else {
+				int pick = mopts_path_pick(o);
 				const char *base = val ? strrchr(val, '/') : NULL;
 				const char *disp = val ? (base ? base + 1 : val) : (need ? "Needed" : "Not chosen");
-				Row *r = add_row(a, R_ITEM, P_PATH, i, G_FOLDER, o->what, disp, o->name);
+				Row *r = add_row(a, R_ITEM, P_PATH, i, pick == MO_PICK_DIR ? G_FOLDER : G_FILE, o->what,
+						 disp, o->name);
 				r->tag = need ? 1 : 0;
 				r->on = val != NULL;
+				if (pick == MO_PICK_EITHER)
+					add_row(a, R_ITEM, P_PATH_DIR, i, G_FOLDER, "Choose folder instead", "", o->name);
 				if (val)
-					add_row(a, R_ITEM, P_CLEAR, i, G_TRASH, "Clear chosen file", "", o->name);
+					add_row(a, R_ITEM, P_CLEAR, i, G_TRASH, "Clear chosen path", "", o->name);
 			}
 		}
 
@@ -1243,6 +1247,7 @@ static void act_row(App *a, const Row *r)
 	}
 	case P_FLAG:
 	case P_PATH:
+	case P_PATH_DIR:
 	case P_CLEAR: {
 		const MOpt *o = &f->mo.v[r->arg];
 		snprintf(key, sizeof key, "opt.%s.%s.%s", m->name, cur_mode(a), o->name);
@@ -1250,10 +1255,14 @@ static void act_row(App *a, const Row *r)
 			fe_conf_put(f, key, r->on ? NULL : "1");
 		else if (r->act == P_CLEAR)
 			fe_conf_put(f, key, NULL);
-		else {
+		else if (r->act == P_PATH_DIR) {
 			snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
 			f->need_go = 0;
-			sv_pick(f, a->v.win, strstr(o->meta, "DIR") && !strstr(o->meta, "FILE"));
+			sv_pick(f, a->v.win, 1);
+		} else {
+			snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
+			f->need_go = 0;
+			sv_pick(f, a->v.win, mopts_path_pick(o) == MO_PICK_DIR);
 		}
 		break;
 	}
@@ -1267,6 +1276,13 @@ static int dlg_buttons(const App *a, const char **b)
 		b[0] = "Quit", b[1] = "Stay";
 		return 2;
 	case DL_NEED:
+		if (fe_need_pick_mode(&a->f) == MO_PICK_EITHER) {
+			b[0] = "Choose file";
+			b[1] = "Choose folder";
+			b[2] = "Console settings";
+			b[3] = "Cancel";
+			return 4;
+		}
 		b[0] = fe_need_is_dir(&a->f) ? "Choose folder" : "Choose file";
 		b[1] = "Console settings";
 		b[2] = "Cancel";
@@ -1286,22 +1302,30 @@ static void dlg_press(App *a, int i)
 	Fe *f = &a->f;
 	if (a->dlg == DL_QUIT && i == 0)
 		a->quit = 1;
-	if (a->dlg == DL_NEED && i == 0) {
-		snprintf(f->pick_key, sizeof f->pick_key, "%s", f->need_key);
-		f->need_go = 1;
-		sv_pick(f, a->v.win, fe_need_is_dir(f));
-	} else if (a->dlg == DL_NEED && i == 1) {
-		f->need_go = 0;
-		if (fe_need_open_console(f) && f->cur >= 0) {
-			go_cat(a, C_CONSOLES);
-			make_items(a, C_CONSOLES);
-			for (int k = 0; k < a->nitems; k++)
-				if (a->items[k].act == A_CONSOLE && a->items[k].arg == f->cur)
-					a->isel[C_CONSOLES] = k;
-			open_panel(a, PN_CONSOLE, f->cur);
+	if (a->dlg == DL_NEED) {
+		int pick = fe_need_pick_mode(f);
+		int settings_i = pick == MO_PICK_EITHER ? 2 : 1;
+		if (i == 0) {
+			snprintf(f->pick_key, sizeof f->pick_key, "%s", f->need_key);
+			f->need_go = 1;
+			sv_pick(f, a->v.win, pick == MO_PICK_DIR);
+		} else if (pick == MO_PICK_EITHER && i == 1) {
+			snprintf(f->pick_key, sizeof f->pick_key, "%s", f->need_key);
+			f->need_go = 1;
+			sv_pick(f, a->v.win, 1);
+		} else if (i == settings_i) {
+			f->need_go = 0;
+			if (fe_need_open_console(f) && f->cur >= 0) {
+				go_cat(a, C_CONSOLES);
+				make_items(a, C_CONSOLES);
+				for (int k = 0; k < a->nitems; k++)
+					if (a->items[k].act == A_CONSOLE && a->items[k].arg == f->cur)
+						a->isel[C_CONSOLES] = k;
+				open_panel(a, PN_CONSOLE, f->cur);
+			}
+		} else {
+			f->need_go = 0;
 		}
-	} else if (a->dlg == DL_NEED) {
-		f->need_go = 0;
 	}
 	if (a->dlg == DL_SYNC && i == 0)
 		fe_sync_start(f, "ensure");
@@ -1778,7 +1802,7 @@ static void draw_dialog(App *a, const Lay *l)
 		return;
 	a->nhot = 0; /* modal takes all presses */
 	char title[128], body[1200], small[700] = "";
-	const char *b[3];
+	const char *b[4];
 	int nb = dlg_buttons(a, b);
 	if (a->dlg == DL_QUIT) {
 		snprintf(title, sizeof title, "Quit xspe?");
@@ -1788,11 +1812,15 @@ static void draw_dialog(App *a, const Lay *l)
 			 : f->r.pid	      ? "A game is running now. Quitting stops it."
 					      : "Your choices are kept for the next time.");
 	} else if (a->dlg == DL_NEED) {
-		int is_dir = fe_need_is_dir(f);
-		snprintf(title, sizeof title, is_dir ? "One folder needed first" : "One file needed first");
+		int pick = fe_need_pick_mode(f);
+		snprintf(title, sizeof title,
+			 pick == MO_PICK_EITHER ? "One file or folder needed first"
+			 : pick == MO_PICK_DIR  ? "One folder needed first"
+						: "One file needed first");
 		snprintf(body, sizeof body,
 			 "%s needs a %s from your own console before a game can start. Choose it once or open Console settings.",
-			 f->need_cons, is_dir ? "folder" : "file");
+			 f->need_cons,
+			 pick == MO_PICK_EITHER ? "file or folder" : pick == MO_PICK_DIR ? "folder" : "file");
 		snprintf(small, sizeof small, "%s (%s)", f->need.what, f->need.name);
 	} else if (a->dlg == DL_SYNC) {
 		snprintf(title, sizeof title, "Download xspe sources?");

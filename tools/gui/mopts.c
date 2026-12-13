@@ -16,6 +16,17 @@ int mopts_mode_bit(const char *mode)
 	return !strcmp(mode, "mle") ? MO_NEEDS_MLE : !strcmp(mode, "lle") ? MO_NEEDS_LLE : 0;
 }
 
+int mopts_path_pick(const MOpt *o)
+{
+	if (!o)
+		return MO_PICK_FILE;
+	int has_dir = strstr(o->meta, "DIR") != NULL;
+	int has_file = strstr(o->meta, "FILE") != NULL;
+	if (has_dir && has_file)
+		return MO_PICK_EITHER;
+	return has_dir ? MO_PICK_DIR : MO_PICK_FILE;
+}
+
 int mopts_features(const char *build_lisp, char ***feat)
 {
 	*feat = NULL;
@@ -152,8 +163,13 @@ static void option(Ctx *c, const Sx *o)
 	} else if (!strcasecmp(k, ":flag")) {
 		m.kind = MO_FLAG;
 		what_at = 3;
-	} else if (!strcasecmp(k, ":number") || !strcasecmp(k, ":word") || !strcasecmp(k, ":setting") ||
-		   !strcasecmp(k, ":paths")) {
+	} else if (!strcasecmp(k, ":setting")) {
+		if (o->n > 3 && str_of(o->kids[3]))
+			unescape(m.meta, sizeof m.meta, str_of(o->kids[3]));
+		what_at = 4, keys_at = 5;
+		if (strstr(m.meta, "FILE") || strstr(m.meta, "DIR"))
+			m.kind = MO_PATH;
+	} else if (!strcasecmp(k, ":number") || !strcasecmp(k, ":word") || !strcasecmp(k, ":paths")) {
 		if (o->n > 3 && str_of(o->kids[3]))
 			unescape(m.meta, sizeof m.meta, str_of(o->kids[3]));
 		what_at = 4;

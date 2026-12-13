@@ -13,8 +13,9 @@ and key values only; no code is translated from it.
 |---|---|
 | `hosts.lisp` | the `defhost`s of the user's keys: the disc key, NPDRM licenses; in-memory references (host files, the command line and text output are `src/lib/hosts.lisp`'s) |
 | `util.lisp` | the `LDR-E-` status codes (`src/lib`'s `FMT-E-` codes) |
-| `keys.lisp` | the APP and NPDRM SELF key tables, the klicensee and `.rap` constants (data from RPCS3's key_vault) |
+| `keys.lisp` | the APP and NPDRM SELF key tables, the klicensee and `.rap` constants, and the PUP / SCE PKG keys (data from RPCS3's key_vault) |
 | `self.lisp` | SCE/SELF: headers, NPDRM layer, metadata (AES-256-CBC, AES-128-CTR), sections, zlib, the plain ELF |
+| `pup.lisp` | `PS3UPDAT.PUP`: `SCEUF` container validation (HMAC-SHA1), `update_files.tar` streaming, SCE PKG decryption + zlib inflate, cached `/dev_flash` extraction |
 | `elf.lisp` | ELF64 PPU executables (headers and PT_LOAD by `src/lib/elf.lisp`): PT_TLS, `sys_process_param`, the libstub import table bound to HLE thunks |
 | `psf.lisp` | PARAM.SFO |
 | `disc.lisp` | the PS3 disc over `src/lib/iso.lisp`: the region table, disc sector decryption (`iso-read` defined again), `iso-open`, `/dev_bdvd` |

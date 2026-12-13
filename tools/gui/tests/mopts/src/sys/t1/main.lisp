@@ -17,5 +17,6 @@
   ((:hle :mle) (t1-options))
   (t (t1-options (:path "--bios" *opt-bios* "FILE" "a BIOS image" :needs (:lle))
                  (:shorthand "--sd" *opt-sd* "FILE" "an SD card" :needs (:mle :lle))
+                 (:setting "--flash" "FLASH" "FILE|DIR" "a firmware package or dump" :needs (:mle))
                  (:shorthand "--hda" *opt-hd* "FILE" "the disks" :through "--hdc")
                  (:video-aspect ("4:3" "16:9") "the window's shape"))))

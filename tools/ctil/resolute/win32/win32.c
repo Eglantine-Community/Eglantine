@@ -1686,6 +1686,21 @@ int64_t CTIL_N(host_file_write)(uint32_t h, uint64_t off, uint32_t ea, uint32_t 
 	return (int64_t)done;
 }
 
+int32_t CTIL_N(host_file_mkdir)(uint32_t path, uint32_t len)
+{
+	char name[4096];
+	struct _stat64 st;
+	if (!guest_string(path, len, name, sizeof name))
+		return -1;
+	if (win32_create_directory(name, NULL)) {
+		dir_cache_bump();
+		return 0;
+	}
+	if (GetLastError() == ERROR_ALREADY_EXISTS && win32_stat(name, &st) == 0 && (st.st_mode & _S_IFMT) == _S_IFDIR)
+		return 0;
+	return -1;
+}
+
 /* ---- the C bitcode's system calls (src/isa/cbc/sys.lisp), as unix.c answers them ----
  * Through the C runtime's descriptors (fds 0 to 2 its standard streams). Guest pages are committed when the
  * resolute touches them (the VEH), which a kernel read or write into them does not do: the bytes go through a
@@ -4043,6 +4058,15 @@ int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k)
 	if (v == NULL || *v == 0)
 		return -2;
 	return k < strlen(v) ? (int32_t)(unsigned char)v[k] : -1;
+}
+
+int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
+{
+	char var[256], val[4096];
+	if (!guest_string(ea, len, val, sizeof val))
+		return -1;
+	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
+	return _putenv_s(var, val) == 0 ? 0 : -1;
 }
 
 void CTIL_N(host_exit_status)(int32_t status)

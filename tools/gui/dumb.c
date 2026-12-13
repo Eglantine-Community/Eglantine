@@ -683,34 +683,67 @@ static void draw_console(App *a)
 			y += ft_draw_wrap(c, x0, y, w, o->what, FT_REG, S(a, 15), M_TEXT, 255, 3) + S(a, 4);
 			int bx2 = x0, bw2 = S(a, 120);
 			if (o->kind == MO_FLAG) {
-				if (button(a, ID(I_KOPT, 2 * i), (Rect){bx2, y, bw2, bh2}, "Off", v ? 0 : M_VIOLET, 1))
+				if (button(a, ID(I_KOPT, 3 * i), (Rect){bx2, y, bw2, bh2}, "Off", v ? 0 : M_VIOLET, 1))
 					fe_conf_put(&a->f, key, NULL);
-				if (button(a, ID(I_KOPT, 2 * i + 1), (Rect){bx2 + bw2 + S(a, 8), y, bw2, bh2}, "On",
+				if (button(a, ID(I_KOPT, 3 * i + 1), (Rect){bx2 + bw2 + S(a, 8), y, bw2, bh2}, "On",
 					   v ? M_VIOLET : 0, 1))
 					fe_conf_put(&a->f, key, "1");
 			} else {
-				/* a file or a folder: chosen in SDL's dialog, or taken out */
-				int dir = strstr(o->meta, "DIR") && !strstr(o->meta, "FILE");
-				if (button(a, ID(I_KOPT, 2 * i), (Rect){bx2, y, bw2, bh2}, "Choose", needed && !v ? M_VIOLET : 0,
-					   1)) {
-					snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", key);
-					a->f.need_go = 0;
-					sv_pick(&a->f, a->v.win, dir);
-				}
-				if (v && button(a, ID(I_KOPT, 2 * i + 1), (Rect){bx2 + bw2 + S(a, 8), y, bw2, bh2}, "Clear",
-						0, 1))
-					fe_conf_put(&a->f, key, NULL);
-				int tx = bx2 + (v ? 2 : 1) * (bw2 + S(a, 8));
-				const char *base = v ? strrchr(v, '/') : NULL;
-				const char *shown_v = v ? (base ? base + 1 : v) : "Not chosen";
-				if (x0 + w - tx < S(a, 80)) {
-					y += bh2 + S(a, 6);
-					ft_draw_fit(c, x0, y, w, shown_v, FT_REG, S(a, 15), v ? M_TEXT : M_DIM, 255);
-					y += ft_line(FT_REG, S(a, 15));
-					bh2 = 0; /* already advanced past the button row */
+				/* a file, a folder, or either: chosen in SDL's dialog, or taken out */
+				int pick = mopts_path_pick(o), nbtn = 0;
+				if (pick == MO_PICK_EITHER) {
+					int bw_pick = S(a, 136);
+					if (button(a, ID(I_KOPT, 3 * i), (Rect){bx2, y, bw_pick, bh2}, "Choose file",
+						   needed && !v ? M_VIOLET : 0, 1)) {
+						snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", key);
+						a->f.need_go = 0;
+						sv_pick(&a->f, a->v.win, 0);
+					}
+					if (button(a, ID(I_KOPT, 3 * i + 1),
+						   (Rect){bx2 + bw_pick + S(a, 8), y, bw_pick, bh2}, "Choose folder", 0, 1)) {
+						snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", key);
+						a->f.need_go = 0;
+						sv_pick(&a->f, a->v.win, 1);
+					}
+					nbtn = 2;
+					if (v && button(a, ID(I_KOPT, 3 * i + 2),
+							(Rect){bx2 + 2 * (bw_pick + S(a, 8)), y, bw2, bh2}, "Clear", 0, 1))
+						fe_conf_put(&a->f, key, NULL);
+					int tx = bx2 + 2 * (bw_pick + S(a, 8)) + (v ? bw2 + S(a, 8) : 0);
+					const char *base = v ? strrchr(v, '/') : NULL;
+					const char *shown_v = v ? (base ? base + 1 : v) : "Not chosen";
+					if (x0 + w - tx < S(a, 80)) {
+						y += bh2 + S(a, 6);
+						ft_draw_fit(c, x0, y, w, shown_v, FT_REG, S(a, 15), v ? M_TEXT : M_DIM, 255);
+						y += ft_line(FT_REG, S(a, 15));
+						bh2 = 0;
+					} else {
+						ft_draw_fit(c, tx, y + (bh2 - ft_line(FT_REG, S(a, 15))) / 2, x0 + w - tx, shown_v,
+							    FT_REG, S(a, 15), v ? M_TEXT : M_DIM, 255);
+					}
 				} else {
-					ft_draw_fit(c, tx, y + (bh2 - ft_line(FT_REG, S(a, 15))) / 2, x0 + w - tx, shown_v,
-						    FT_REG, S(a, 15), v ? M_TEXT : M_DIM, 255);
+					if (button(a, ID(I_KOPT, 3 * i), (Rect){bx2, y, bw2, bh2}, "Choose",
+						   needed && !v ? M_VIOLET : 0, 1)) {
+						snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", key);
+						a->f.need_go = 0;
+						sv_pick(&a->f, a->v.win, pick == MO_PICK_DIR);
+					}
+					nbtn = 1;
+					if (v && button(a, ID(I_KOPT, 3 * i + 1), (Rect){bx2 + bw2 + S(a, 8), y, bw2, bh2},
+							"Clear", 0, 1))
+						fe_conf_put(&a->f, key, NULL);
+					int tx = bx2 + (v ? nbtn + 1 : nbtn) * (bw2 + S(a, 8));
+					const char *base = v ? strrchr(v, '/') : NULL;
+					const char *shown_v = v ? (base ? base + 1 : v) : "Not chosen";
+					if (x0 + w - tx < S(a, 80)) {
+						y += bh2 + S(a, 6);
+						ft_draw_fit(c, x0, y, w, shown_v, FT_REG, S(a, 15), v ? M_TEXT : M_DIM, 255);
+						y += ft_line(FT_REG, S(a, 15));
+						bh2 = 0; /* already advanced past the button row */
+					} else {
+						ft_draw_fit(c, tx, y + (bh2 - ft_line(FT_REG, S(a, 15))) / 2, x0 + w - tx, shown_v,
+							    FT_REG, S(a, 15), v ? M_TEXT : M_DIM, 255);
+					}
 				}
 			}
 			y += (bh2 ? bh2 : 0) + S(a, 6);
@@ -951,33 +984,66 @@ static void draw_dialog(App *a)
 		if (button(a, ID(I_CANCEL, 0), (Rect){p.x + p.w - pad - bw, by, bw, bh}, "Cancel", 0, a->dlg_open))
 			a->dlg_open = 0;
 	} else if (a->dlg == DL_NEED) {
-		/* a file or folder that the kit's mode needs (its :needs): asked for before the game starts */
-		int is_dir = fe_need_is_dir(&a->f);
-		ft_draw(c, x, y, is_dir ? "One folder first" : "One file first", -1, FT_LIGHT, S(a, 30), M_TEXT, 255);
+		/* a file, folder, or either that the kit's mode needs (its :needs): asked for before the game starts */
+		int pick = fe_need_pick_mode(&a->f);
+		const char *heading = pick == MO_PICK_EITHER ? "One file or folder first"
+				      : pick == MO_PICK_DIR  ? "One folder first"
+							     : "One file first";
+		const char *what_noun = pick == MO_PICK_EITHER ? "file or folder"
+					: pick == MO_PICK_DIR  ? "folder"
+							       : "file";
+		ft_draw(c, x, y, heading, -1, FT_LIGHT, S(a, 30), M_TEXT, 255);
 		y += ft_line(FT_LIGHT, S(a, 30)) + S(a, 8);
 		char t[512];
 		snprintf(t, sizeof t,
 			 "%s needs a %s from your own console before a game can start. Choose it once or open Console settings.",
-			 a->f.need_cons, is_dir ? "folder" : "file");
+			 a->f.need_cons, what_noun);
 		y += ft_draw_wrap(c, x, y, w, t, FT_REG, S(a, 17), M_TEXT, 255, 4) + S(a, 8);
 		y += ft_draw_wrap(c, x, y, w, a->f.need.what, FT_REG, S(a, 15), M_DIM, 255, 3) + S(a, 4);
 		ft_draw_fit(c, x, y, w, a->f.need.name, FT_MONO, S(a, 12), M_OFF, 255);
-		int gap = S(a, 10), bw3 = (w - 2 * gap) / 3;
-		if (button(a, ID(I_OK, 1), (Rect){x, by, bw3, bh}, is_dir ? "Choose folder" : "Choose file", M_VIOLET,
-			   a->dlg_open)) {
-			snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", a->f.need_key);
-			a->f.need_go = 1;
-			a->dlg_open = 0;
-			sv_pick(&a->f, a->v.win, is_dir);
+		int gap = S(a, 10);
+		if (pick == MO_PICK_EITHER) {
+			int bw4 = (w - 3 * gap) / 4;
+			if (button(a, ID(I_OK, 1), (Rect){x, by, bw4, bh}, "Choose file", M_VIOLET, a->dlg_open)) {
+				snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", a->f.need_key);
+				a->f.need_go = 1;
+				a->dlg_open = 0;
+				sv_pick(&a->f, a->v.win, 0);
+			}
+			if (button(a, ID(I_OK, 3), (Rect){x + bw4 + gap, by, bw4, bh}, "Choose folder", 0, a->dlg_open)) {
+				snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", a->f.need_key);
+				a->f.need_go = 1;
+				a->dlg_open = 0;
+				sv_pick(&a->f, a->v.win, 1);
+			}
+			if (button(a, ID(I_CONSOLES, 2), (Rect){x + 2 * (bw4 + gap), by, bw4, bh}, "Settings", 0,
+				   a->dlg_open)) {
+				a->dlg_open = 0;
+				a->f.need_go = 0;
+				if (fe_need_open_console(&a->f))
+					go(a, SC_CONSOLE);
+			}
+			if (button(a, ID(I_CANCEL, 0), (Rect){x + 3 * (bw4 + gap), by, bw4, bh}, "Cancel", 0, a->dlg_open))
+				a->dlg_open = 0, a->f.need_go = 0;
+		} else {
+			int bw3 = (w - 2 * gap) / 3;
+			if (button(a, ID(I_OK, 1), (Rect){x, by, bw3, bh},
+				   pick == MO_PICK_DIR ? "Choose folder" : "Choose file", M_VIOLET, a->dlg_open)) {
+				snprintf(a->f.pick_key, sizeof a->f.pick_key, "%s", a->f.need_key);
+				a->f.need_go = 1;
+				a->dlg_open = 0;
+				sv_pick(&a->f, a->v.win, pick == MO_PICK_DIR);
+			}
+			if (button(a, ID(I_CONSOLES, 2), (Rect){x + bw3 + gap, by, bw3, bh}, "Console settings", 0,
+				   a->dlg_open)) {
+				a->dlg_open = 0;
+				a->f.need_go = 0;
+				if (fe_need_open_console(&a->f))
+					go(a, SC_CONSOLE);
+			}
+			if (button(a, ID(I_CANCEL, 0), (Rect){x + 2 * (bw3 + gap), by, bw3, bh}, "Cancel", 0, a->dlg_open))
+				a->dlg_open = 0, a->f.need_go = 0;
 		}
-		if (button(a, ID(I_CONSOLES, 2), (Rect){x + bw3 + gap, by, bw3, bh}, "Console settings", 0, a->dlg_open)) {
-			a->dlg_open = 0;
-			a->f.need_go = 0;
-			if (fe_need_open_console(&a->f))
-				go(a, SC_CONSOLE);
-		}
-		if (button(a, ID(I_CANCEL, 0), (Rect){x + 2 * (bw3 + gap), by, bw3, bh}, "Cancel", 0, a->dlg_open))
-			a->dlg_open = 0, a->f.need_go = 0;
 	} else if (a->dlg == DL_QUIT) {
 		ft_draw(c, x, y, "Quit xspe?", -1, FT_LIGHT, S(a, 30), M_TEXT, 255);
 		y += ft_line(FT_LIGHT, S(a, 30)) + S(a, 8);

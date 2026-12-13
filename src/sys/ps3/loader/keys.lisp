@@ -287,6 +287,18 @@
 (defparameter *rap-e1* (octet-array "A93E1FD67C55A329B75FDDA62A95C7A5"))
 (defparameter *rap-e2* (octet-array "67D45DA3296D006A4E7C537BF5538C74"))
 
+;;; ---- PUP and firmware SCE package keys -----------------------------------------------
+
+(declaim (type (simple-array (unsigned-byte 8) (32)) *scepkg-erk*)
+         (type (simple-array (unsigned-byte 8) (16)) *scepkg-riv*)
+         (type (simple-array (unsigned-byte 8) (64)) *pup-hmac-key*))
+;; AES-256-CBC metadata ERK/RIV for SCE PKG archives inside update_files.tar (dev_flash_*.tar.*)
+(defparameter *scepkg-erk* (octet-array "A97818BD193A67A16FE83A855E1BE9FB5640938D4DBCB2CB52C5A2F8B02B1031"))
+(defparameter *scepkg-riv* (octet-array "4ACEF01224FBEEDF8245F8FF10211E6E"))
+;; 64-byte HMAC-SHA1 key checking each entry of a PS3UPDAT.PUP archive
+(defparameter *pup-hmac-key*
+  (octet-array "F491AD94C6811096915FD5D24481AEDCEDEDBE6BE513724DD8F7B691E88A38F4B5162BFBECBE3A62185DD7C94DA2225ADA3FBFCE555B9EA9649829EB30CE8366"))
+
 ;;; ---- lookup ---------------------------------------------------------------------------
 
 ;; program types (the program identification header)
