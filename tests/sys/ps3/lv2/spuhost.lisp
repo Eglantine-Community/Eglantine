@@ -32,6 +32,14 @@
 ;;      sleeps half a millisecond, stores the next count in the line with a
 ;;      plain store, and waits for the SPU to put that count back by DMA, K
 ;;      times. The SPU's count must be K: each store ends the SPU's wait.
+;;   N  a PPU thread and an SPU share a 128-byte reservation line on distinct
+;;      words (word 0: event, word 1: waiter), K rounds: the SPU publishes
+;;      event = round via getllar/putllc and writes ack = round if waiter
+;;      already held round; the PPU reserves word 1 (lwarx), checks word 0,
+;;      and commits waiter = round (stwcx.) only if word 0 was still old,
+;;      then waits for ack = round. An SPU putllc to word 0 between lwarx
+;;      and stwcx. must break the PPU's reservation on word 1 so stwcx.
+;;      retries and sees event = round instead of deadlocking on ack.
 (in-package :sys.ps3.lv2)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -147,6 +155,46 @@
       (cmpw 27 28) (bne l-loop)
       (li 3 0) ,@(syscall 41)))
 
+  ;; r3 LS buffer (0x1000), r4 line EA (0x40600), r5 K, r20 start EA (0x40680), r21 ack EA (0x40700)
+  (defparameter *spun-asm*
+    '((il 6 1)
+      n-poll
+      (ila 22 #x1100) (wrch 16 22) (il 23 0) (wrch 17 23) (wrch 18 20)
+      (il 23 16) (wrch 19 23) (il 23 0) (wrch 20 23) (il 23 #x40) (wrch 21 23)
+      (il 23 1) (wrch 22 23) (il 23 2) (wrch 23 23) (rdch 24 24)
+      (lqd 14 0 22) (ceq 15 14 6) (brz 15 n-poll)
+      n-ll
+      (wrch 16 3) (il 10 0) (wrch 17 10) (wrch 18 4) (il 11 #xD0) (wrch 21 11) (rdch 12 27)   ; getllar
+      (lqd 7 0 3) (rotqbyi 8 7 4)                                                            ; r8.w0 = word 1 (waiter)
+      (fsmbi 10 #xF000) (selb 7 7 6 10) (stqd 7 0 3)                                          ; word 0 = round
+      (il 10 0) (wrch 16 3) (wrch 17 10) (wrch 18 4) (il 11 #xB4) (wrch 21 11) (rdch 12 27)   ; putllc
+      (brnz 12 n-ll)
+      (ceq 9 8 6) (brz 9 n-next)
+      (ila 22 #x2000) (stqd 6 0 22) (wrch 16 22) (il 23 0) (wrch 17 23) (wrch 18 21)
+      (il 23 16) (wrch 19 23) (il 23 0) (wrch 20 23) (il 23 #x20) (wrch 21 23)
+      (il 23 1) (wrch 22 23) (il 23 2) (wrch 23 23) (rdch 24 24)
+      n-next
+      (ai 6 6 1) (ai 5 5 -1) (brnz 5 n-poll)
+      (stop #x2003)))
+
+  ;; the PPU side of N: r30 prog-data, r28 remaining rounds, r27 current round, r29 waiter EA, r26 ack EA
+  (defparameter *ppun-asm*
+    `(main-n
+      (lis 30 4) (lwz 28 #x684 30) (addi 29 30 #x604) (addi 26 30 #x700) (li 27 1)
+      n-round
+      (stw 27 #x680 30)
+      n-retry
+      (lwarx 5 0 29)
+      (lwz 6 #x600 30)
+      (cmpw 6 27) (beq n-got)
+      (stwcx. 27 0 29) (bne n-retry)
+      n-wait
+      (lwz 7 0 26) (cmpw 7 27) (beq n-got)
+      ,@(syscall 43) (b n-wait)
+      n-got
+      (addi 27 27 1) (addi 28 28 -1) (cmpwi 28 0) (bne n-round)
+      (li 3 0) ,@(syscall 41)))
+
   ;; what LS 0xA70 holds: the stop the HLE answers as the task's system call
   (defparameter *spuh-call-asm* '((stop 0))))
 
@@ -159,6 +207,7 @@
 (define-spu-words *spui-prog* *spui-asm*)
 (define-spu-words *spuh-call* *spuh-call-asm*)
 (define-spu-words *spul-prog* *spul-asm*)
+(define-spu-words *spun-prog* *spun-asm*)
 
 (defconstant ppuh-org #x28000)
 (defmacro define-ppuh-program (name)
@@ -177,6 +226,35 @@
   `(define-words ,name ,(ppu-assemble *ppul-asm* ppul-org)))
 (define-ppul-program *ppul-prog*)
 (defmacro ppul-label (label) (asm-label *ppul-asm* label ppul-org))
+
+(defconstant ppun-org #x2C000)
+(defmacro define-ppun-program (name)
+  `(define-words ,name ,(ppu-assemble *ppun-asm* ppun-org)))
+(define-ppun-program *ppun-prog*)
+(defmacro ppun-label (label) (asm-label *ppun-asm* label ppun-org))
+
+(defun run-program-n (cpu k max)
+  "program N with K rounds across distinct words of one 128-byte line -> final event word"
+  (declare (type ppu cpu) (type (unsigned-byte 32) k) (type (unsigned-byte 64) max))
+  (sched-program cpu (ppun-label main-n))
+  (dotimes (i (length *ppun-prog*))
+    (mem-write 32 (+ ppun-org (* 4 i)) (aref *ppun-prog* i)))
+  (mem-write 32 (+ prog-data #x600) 0)
+  (mem-write 32 (+ prog-data #x604) 0)
+  (mem-write 32 (+ prog-data #x680) 0)
+  (mem-write 32 (+ prog-data #x684) k)
+  (mem-write 32 (+ prog-data #x700) 0)
+  (let ((slot (spu-alloc spu-owner-none 0)))
+    (dotimes (i (length *spun-prog*))
+      (spu-ls-put32 slot (* 4 i) (aref *spun-prog* i)))
+    (spu-set-reg-word slot 3 #x1000)
+    (spu-set-reg-word slot 4 (+ prog-data #x600))
+    (spu-set-reg-word slot 5 k)
+    (spu-set-reg-word slot 20 (+ prog-data #x680))
+    (spu-set-reg-word slot 21 (+ prog-data #x700))
+    (spu-go slot 0))
+  (sched-run cpu max)
+  (mem-read 32 (+ prog-data #x600)))
 
 (defun run-program-l (cpu k max)
   "program L with K stores, run for at most MAX instructions -> the SPU's count"

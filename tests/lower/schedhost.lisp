@@ -74,6 +74,11 @@
   ;; and waits for the SPU's count each time: every store ends the wait
   (show-word "the waiting SPU's count" (run-program-l *cpu* 50 100000000))
   (show-stop)
+  ;; N (spuhost.lisp): a PPU thread and an SPU on distinct words of one
+  ;; 128-byte reservation line, 2000 rounds: SPU putllc to word 0 breaks
+  ;; the PPU's reservation on word 1 so no waiter misses its wakeup
+  (show-word "shared-line reservation rounds" (run-program-n *cpu* 2000 100000000))
+  (show-stop)
   ;; S (sputhrprg.lisp): an SPU thread group of two threads, each on its
   ;; host thread, sending 2000 events each to a PPU thread at once:
   ;; 2000 x 1000 + 2000 x 2000 + 2 x 1999000

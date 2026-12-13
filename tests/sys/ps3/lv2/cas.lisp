@@ -51,6 +51,12 @@
 ;; line (spuhost.lisp, L): 20 stores, each ends the wait
 (let ((n (run-program-l *cpu* 20 10000000)))
   (format t "the waiting SPU's count ~D, stop ~D~%" n *sched-stop*))
+;; a PPU thread and an SPU on distinct words of one 128-byte reservation line
+;; (spuhost.lisp, N): small slices split lwarx and stwcx. around SPU putllc
+(setq *sched-quantum* 3)
+(let ((n (run-program-n *cpu* 40 10000000)))
+  (format t "shared-line reservation rounds ~D, stop ~D~%" n *sched-stop*))
+(setq *sched-quantum* 10000)
 ;; an SPU thread group of two threads sending events to a PPU thread
 ;; (sputhrprg.lisp, S): 2 x 50 events, 50 x 1000 + 50 x 2000 + 2 x 1225
 (let ((n (run-program-s *cpu* 50 10000000)))

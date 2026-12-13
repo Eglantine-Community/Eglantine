@@ -37,6 +37,8 @@ mark 5C000011
 mark 5C000021
 the waiting SPU's count 00000032
 stop 6 threads 1
+shared-line reservation rounds 000007D0
+stop 6 threads 1
 the group's events 00000FA0
 stop 6 threads 1
 import 00000000
