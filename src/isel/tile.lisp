@@ -672,6 +672,23 @@
                     (and (not (eq (cdr k) :any)) (gethash (cons (car k) :any) table))
                     (third *tile-index*))))))
 
+  (defun cover-better-p (cost plan best best-plan kind &optional over-rewrite)
+    "is a cover of COST by PLAN better than BEST's, BEST-PLAN's: cheaper, or at the same cost:
+     cheaper as a tree (WRITES-TREE-COST) where the host prices a plan as a block
+     (*PLAN-COST*), as the block can hide what one more form costs where the rest of the write's forms
+     pay for it (the SPU's CBX: its mask as VPAND with a vector constant and as AND r64, imm32 before its
+     VMOVQ price 3016 both, the write then 4363 and 4030); and at the same cost and tree cost, a tile's
+     cover over a rewritten spelling's (OVER-REWRITE: BEST came from REWRITES-OF), which a tie must not
+     choose"
+    (or (null best) (< cost best)
+        (and (= cost best) best-plan
+             (let ((tree (and *plan-cost*
+                              (flet ((tree (p) (writes-tree-cost (list (cons nil p))
+                                                                 (lambda (target) (declare (ignore target)) kind))))
+                                (- (tree plan) (tree best-plan))))))
+               (or (and tree (< tree 0))
+                   (and over-rewrite (or (null tree) (= tree 0))))))))
+
   (defun cover (expr kind leaves memo)
     "-> cost and plan of the cheapest cover of EXPR as a lane of KIND; LEAVES
      are the free operands. A plan is (:leaf x) or (:op name kind plan...)."
@@ -731,7 +748,7 @@
               (setq *cover-cycle* t)    ; true only under the cover under way
               (return-from cover-1 (values (car hit) (cdr hit)))))))
       (setf (gethash key memo) :pending) ; cycle guard
-      (let ((best nil) (best-plan nil) (outer *cover-cycle*))
+      (let ((best nil) (best-plan nil) (outer *cover-cycle*) (rewritten nil))
         (setq *cover-cycle* nil)
         (when (if *leaf-p*
                   (funcall *leaf-p* expr kind leaves)
@@ -761,7 +778,7 @@
         ;; a 0/1 flag as a lane: select 1 or 0 on the condition
         (when (and (eq kind :u32) (consp expr) (eq (car expr) 'b2i))
           (multiple-value-bind (c plan) (cover `(if (= ,expr 1) 1 0) kind leaves memo)
-            (when (and c (or (null best) (< c best)))
+            (when (and c (cover-better-p c plan best best-plan kind))
               (setq best c best-plan plan))))
         ;; a lane map (or a whole-register logic form), lane by lane with the
         ;; tiles' lane bodies
@@ -769,17 +786,17 @@
           (multiple-value-bind (c plan) (funcall *lane-cover* expr kind leaves memo)
             ;; priced as the tiles' plans below are, by the host's plan cost when it has one
             (let ((c (if (and c *plan-cost*) (funcall *plan-cost* plan kind) c)))
-              (when (and c (or (null best) (< c best)))
+              (when (and c (cover-better-p c plan best best-plan kind))
                 (setq best c best-plan plan)))))
         (when *alternatives*
           (dolist (r (funcall *alternatives* expr kind))
             (multiple-value-bind (c plan) (cover r kind leaves memo)
-              (when (and c (or (null best) (< c best)))
+              (when (and c (cover-better-p c plan best best-plan kind))
                 (setq best c best-plan plan)))))
         (dolist (r (rewrites-of expr))
           (multiple-value-bind (c plan) (cover (simp (explicit-conditions r)) kind leaves memo)
-            (when (and c (or (null best) (< c best)))
-              (setq best c best-plan plan))))
+            (when (and c (cover-better-p c plan best best-plan kind))
+              (setq best c best-plan plan rewritten t))))
         (unless (eql best 0)
           (dolist (tile (tiles-for expr))
             (when (equal (getf tile :rkind) kind)
@@ -801,8 +818,8 @@
                     (when ok
                       (let* ((cand (list* :op (getf tile :op) kind (getf tile :okinds) (nreverse plans)))
                              (cost (if *plan-cost* (funcall *plan-cost* cand kind) total)))
-                        (when (or (null best) (< cost best))
-                          (setq best cost best-plan cand))))))))))
+                        (when (cover-better-p cost cand best best-plan kind rewritten)
+                          (setq best cost best-plan cand rewritten nil))))))))))
         (cover-keep memo key best best-plan)
         (setq *cover-cycle* (or outer *cover-cycle*))
         (values best best-plan))))
