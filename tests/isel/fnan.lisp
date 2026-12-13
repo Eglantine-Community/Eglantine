@@ -19,7 +19,8 @@
 
 (let ((seeds '((fpcr 22 2 0) (fpcr 24 1 0) (fpcr 25 1 0) (fpcr 26 1 0)))
       (names '(isa.a64::fadd-float isa.a64::fsub-float isa.a64::fmul-float isa.a64::fnmul-float
-               isa.a64::fdiv-float isa.a64::fsqrt-float isa.a64::fmadd-float))
+               isa.a64::fdiv-float isa.a64::fsqrt-float isa.a64::fmadd-float
+               isa.a64::fmsub-float isa.a64::fnmadd-float isa.a64::fnmsub-float))
       (host (isel-host :x86)))
   (dolist (e (guest-search 'isa.a64::a64 host :names names :why t :seeds seeds))
     (if (eq (second e) :refused)
@@ -32,3 +33,19 @@
                           ((member '(not (eql isa.a64::ftype '1)) (second v) :test #'equal) "single")
                           (t "single and double"))
                     ok n (first (prove-guest-variant 'isa.a64::a64 host (first e) v))))))))
+
+;; the rule must be the declared one: with A64's quiet-NaN-addend case left out of its mode, FMADD's plan
+;; (the addend quieted where infinity times zero gives the default NaN) is refuted, not proved
+(let ((core::*float-modes*
+        (mapcar (lambda (m)
+                  (if (eq (first m) 'isa.a64::a64)
+                      (list* (first m) (second m)
+                             (let ((keys (copy-list (cddr m)))) (setf (getf keys :fma-qnan-addend-invalid) nil) keys))
+                      m))
+                core::*float-modes*))
+      (host (isel-host :x86)))
+  (let ((e (first (guest-search 'isa.a64::a64 host :names '(isa.a64::fmadd-float) :why t
+                                :seeds '((fpcr 22 2 0) (fpcr 24 1 0) (fpcr 25 1 0) (fpcr 26 1 0))))))
+    (format t "fmadd-float without the addend case: ~(~A~)~%"
+            (if (eq (second e) :refused) (third e)
+                (first (prove-guest-variant 'isa.a64::a64 host (first e) (second e)))))))

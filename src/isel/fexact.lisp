@@ -1314,6 +1314,8 @@
     (append (fp-nan-rule-alternatives expr)
             ;; a guest's own NaN rule, from its float mode (fnan.lisp)
             (fp-mode-nan-alternatives expr)
+            ;; a guest's fused multiply-add NaN rule, from its float mode (ffnan.lisp)
+            (fp-mode-fma-alternatives expr)
             (fp-single-rule-alternatives expr)
             (fp-round-single-alternatives expr)
             (fp-flag-alternatives expr)))

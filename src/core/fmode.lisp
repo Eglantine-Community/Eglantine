@@ -33,6 +33,9 @@
 ;;;;   :inf-nan      :ieee, or :clamp-max (no infinity or NaN: the largest finite value instead)
 ;;;;   :denormals    :ieee or :none
 ;;;;   :fused        t where the mode has a fused multiply-add
+;;;;   :fma-nan-order the NaN rule's operand order in a fused multiply-add A*B + C: a list of :addend,
+;;;;                 :first, :second (A64: (:addend :first :second)); without it, :first :second :addend
+;;;;   :fma-qnan-addend-invalid   t where a quiet NaN addend with infinity times zero gives the default NaN
 ;;;;
 ;;;; Keys a mode of one family needs and others do not:
 ;;;;

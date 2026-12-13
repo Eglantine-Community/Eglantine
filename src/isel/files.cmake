@@ -69,6 +69,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/poly.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fexact.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fnan.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/ffnan.lisp
     ${CMAKE_CURRENT_LIST_DIR}/prove.lisp
     ${CMAKE_CURRENT_LIST_DIR}/opmatch.lisp
     ${CMAKE_CURRENT_LIST_DIR}/feg.lisp

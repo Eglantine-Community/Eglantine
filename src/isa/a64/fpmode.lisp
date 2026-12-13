@@ -30,4 +30,8 @@
                :traps nil)
   :inf-nan :ieee
   :denormals :ieee
-  :fused t)
+  :fused t
+  ;; FPMulAdd's NaNs (FPProcessNaNs3): the addend's first, then the factors'; and a quiet NaN addend with
+  ;; infinity times zero is the default NaN (IOC), not that addend
+  :fma-nan-order (:addend :first :second)
+  :fma-qnan-addend-invalid t)
