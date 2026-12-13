@@ -30,7 +30,8 @@
   (format t "coverage: ~d of ~d forms priced, ~d of ~d with semantics; ~d priced but lacking in ~(~a~)~%"
           priced total sem-priced sem lacking *cost-cpu*))
 
-;; per class: the forms and their mnemonics, named by ucas's description or added here
+;; per class: the forms and their mnemonics, named by ucas's description or added here (a class
+;; of costgen's own, *X86-OWN-COST-CLASSES*, has all its mnemonics added)
 (let ((forms (make-hash-table)) (mnemonics (make-hash-table)) (ucas 0) (added 0))
   (dolist (f (x86-form-list))
     (let ((class (x86-form-class f)))

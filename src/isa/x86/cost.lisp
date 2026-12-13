@@ -301,7 +301,15 @@
 (defun x86-mnemonic-source (m class)
   "-> :ucas if ucas's description of CLASS names mnemonic M (a stem equal to it,
    with or without its v, one of 4 letters or more it begins with, or a stem
-   ending in cc that it is with a condition code: cmovcc, setcc, jcc), else :added"
+   ending in cc that it is with a condition code: cmovcc, setcc, jcc); :own for
+   a class of costgen's own (*X86-OWN-COST-CLASSES*: its description is not
+   ucas's); else :added"
+  (if (member class *x86-own-cost-classes*)
+      :own
+      (x86-ucas-mnemonic-source m class)))
+
+(defun x86-ucas-mnemonic-source (m class)
+  "X86-MNEMONIC-SOURCE of a class of ucas's"
   (let ((stems (fourth (assoc class *x86-cost-classes*)))
         (bare (if (and (> (length m) 1) (char= (char m 0) #\v)) (subseq m 1) m)))
     (flet ((names (s x)

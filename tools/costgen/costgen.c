@@ -493,6 +493,13 @@ write_xclass(const char *dir)
 		fprintf(f, "))");
 	}
 	fprintf(f, "))\n");
+	fprintf(f, "\n;; the classes of *x86-cost-classes* that are costgen's own (own_classes[]), not ucas's\n");
+	fprintf(f, "(defparameter *x86-own-cost-classes* '(");
+	for (i = 0; i < NOWN; i++) {
+		fputs(i ? " " : "", f);
+		lkey(f, own_classes[i].key);
+	}
+	fprintf(f, "))\n");
 	fclose(f);
 }
 

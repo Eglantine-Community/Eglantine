@@ -178,3 +178,6 @@
      ("vpmaskmovd" "vmaskmovps" "store"))
     (:vbcastg "vpbroadcastd r" "vpbroadcastd from a general register (or movd + broadcast)"
      ("vpbroadcastd" "from" "general" "register" "or" "movd" "broadcast"))))
+
+;; the classes of *x86-cost-classes* that are costgen's own (own_classes[]), not ucas's
+(defparameter *x86-own-cost-classes* '(:ldmxcsr :stmxcsr))
