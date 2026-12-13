@@ -49,7 +49,9 @@
          -1)
         (t 0)))
 
-(define-state :packages (:sys.xpsh266))
+;; the frame clock is the run loop's (this package): in the state, or a loaded state waits until the frame it was
+;; saved at, its clock still the run's
+(define-state :packages (:sys.xpsh266) :variables (*frames* *next-frame*))
 
 (defun apply-options () (setq *fmt-verbose* (min *opt-log* 3)))
 

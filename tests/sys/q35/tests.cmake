@@ -2,7 +2,7 @@
 # The Q35 machine's tests (src/sys/q35). The firmware is the user's, never in git: XSPE_Q35_BIOS names
 # SeaBIOS's bios-256k.bin (QEMU installs one in share/qemu) and registers q35_seabios_post.
 xspe_test_input(XSPE_Q35_BIOS FILEPATH "SeaBIOS's bios-256k.bin, as QEMU 11.1.2 installs it ([SEABIOS], docs/refs.md)"
-    q35_seabios_post q35_long64 q35_pm86)
+    q35_seabios_post q35_state q35_long64 q35_pm86)
 if(NOT XSPE_MACHINE STREQUAL "q35" OR NOT TARGET ${XSPE_PREFIX})
     return()
 endif()
@@ -14,6 +14,11 @@ if(XSPE_Q35_BIOS_GIVEN)
         COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}> -DBIOS=${XSPE_Q35_BIOS}
             -P ${CMAKE_CURRENT_LIST_DIR}/post.cmake)
     set_tests_properties(q35_seabios_post PROPERTIES TIMEOUT 300)
+    # - q35_state: a save state loaded in the same run runs on from its own frame (state.cmake)
+    add_test(NAME q35_state
+        COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}> -DBIOS=${XSPE_Q35_BIOS}
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/q35_state -P ${CMAKE_CURRENT_LIST_DIR}/state.cmake)
+    set_tests_properties(q35_state PROPERTIES TIMEOUT 300)
 endif()
 # Boot sectors of the tests' own (assembled with nasm when the build finds it; boot.cmake), each with the
 # debugcon text QEMU 11.1.2 -machine q35 gives for it:
