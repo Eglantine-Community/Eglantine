@@ -492,70 +492,99 @@
     (say 0 "ctr: SVC " (hex n 2) " is not described yet: answered " (hex +r-not-implemented+ 8) " (once)"))
   +r-not-implemented+)
 
-;;; ---- the dispatch ---------------------------------------------------------------------------------
+;;; ---- declarative :aapcs32 SVC hooks and dispatch (src/core/hook.lisp) -----------------------------
 
-(defun svc-call (n)
-  "SVC N -> the result for R0, or #xFFFFFFFF when R0 is the SVC's own (or the thread is gone)"
-  (declare (type u32 n))
-  (case n
-    (#x01 (svc-control-memory))
-    (#x02 (svc-query-memory))
-    (#x03 (say 1 "ctr: the program exited") (cpu-stop 0) +ok+)
-    (#x08 (svc-create-thread))
-    (#x09 (thread-exit *cur*) #xFFFFFFFF)
-    (#x0A (svc-sleep-thread))
-    (#x0B (svc-get-thread-priority))
-    (#x0C (svc-set-thread-priority))
-    (#x13 (svc-create-mutex))
-    (#x14 (svc-release-mutex))
-    (#x15 (svc-create-semaphore))
-    (#x16 (svc-release-semaphore))
-    (#x17 (svc-create-event +o-event+))
-    (#x18 (svc-signal-event))
-    (#x19 (svc-clear +o-event+))
-    (#x1A (svc-create-event +o-timer+))
-    (#x1B (svc-set-timer))
-    (#x1C (svc-cancel-timer))
-    (#x1D (svc-clear +o-timer+))
-    (#x1E (svc-create-memory-block))
-    (#x1F (svc-map-memory-block))
-    (#x20 (svc-unmap-memory-block))
-    (#x21 (made (obj-new +o-arbiter+)))
-    (#x22 (svc-arbitrate-address))
-    (#x23 (handle-close (r 0)))
-    (#x24 (svc-wait1))
-    (#x25 (svc-wait-n))
-    (#x27 (svc-duplicate-handle))
-    (#x28 (put-u64 0 *ticks*) #xFFFFFFFF)
-    (#x2A (svc-get-system-info))
-    (#x2B (svc-get-process-info))
-    (#x2D (svc-connect-to-port))                ; ipc.lisp
-    (#x32 (ipc-request (r 0)))                  ; ipc.lisp
-    (#x29 (svc-get-handle-info))
-    (#x2C (svc-get-thread-info))
-    ;; GetProcessId of a process, GetProcessIdOfThread of a thread: the application's id, 0 with a refusal
-    ;; [AZAHAR]
-    (#x35 (let ((ok (/= (handle-of-kind (r 1) +o-process+) 0)))
-            (setf (r 1) (if ok #x10 0)) (if ok +ok+ +r-invalid-handle+)))
-    (#x36 (let ((ok (/= (thread-of-handle (r 1)) 32)))
-            (setf (r 1) (if ok #x10 0)) (if ok +ok+ +r-invalid-handle+)))
-    (#x37 (let ((i (thread-of-handle (r 1))))
-            (if (= i 32) +r-invalid-handle+ (progn (setf (r 1) (aref *t-id* i)) +ok+))))
-    ;; GetResourceLimit(R1 process) -> R1 a handle of its limit
-    (#x38 (if (= (handle-of-kind (r 1) +o-process+) 0)
-              (progn (setf (r 1) 0) +r-invalid-handle+)
-              (let ((h (handle-new *limit-obj*))) (setf (r 1) h) (if (= h 0) +r-out-of-handles+ +ok+))))
-    (#x39 (svc-limit-values 0))
-    (#x3A (svc-limit-values 1))
-    (#x3C (svc-break))
-    (#x3D (svc-output-debug-string))
-    ;; a process's data caches (InvalidateProcessDataCache, StoreProcessDataCache, FlushProcessDataCache:
-    ;; process R0, address R1, size R2): the host's memory is coherent, the process is checked [AZAHAR]
-    ((#x52 #x53 #x54) (if (= (handle-of-kind (r 0) +o-process+) 0) +r-invalid-handle+ +ok+))
-    ;; Luma3DS's InvalidateInstructionCacheRange and InvalidateEntireInstructionCache: code written since its
-    ;; translation must run as written, so a build that keeps translated code drops it
-    ((#x93 #x94) (cpu-code-changed) +ok+)
-    (t (svc-unknown n))))
+(defconstant +ctr-svc-entry+ #x00000008)
+
+(define-swi-hook-macro defctr-svc
+  :abi :aapcs32
+  :at +ctr-svc-entry+
+  :selector :imm
+  :selector-mask #xFF
+  :prefix "CTR/SVC-"
+  :package :sys.ctr.hle
+  :outcomes (:go :blocked :ended)
+  :cpu-sym nil
+  :arg-type u32
+  :return-value t
+  :reg-form (lambda (idx) `(r ,idx))
+  :stack-form (lambda (off) `(mem-read 32 (wrap 32 (+ (r 13) ,off)) :le)))
+
+(defctr-svc #x01 "svc::ControlMemory" :ret :u32 :args () :clobbers ("R0" "R1") (svc-control-memory))
+(defctr-svc #x02 "svc::QueryMemory" :ret :u32 :args () :clobbers ("R0" "R1" "R2" "R3" "R4" "R5") (svc-query-memory))
+(defctr-svc #x03 "svc::ExitProcess" :ret :u32 :args () :outcomes (:ended)
+  (say 1 "ctr: the program exited") (cpu-stop 0) +ok+)
+(defctr-svc #x08 "svc::CreateThread" :ret :u32 :args () :clobbers ("R0" "R1") (svc-create-thread))
+(defctr-svc #x09 "svc::ExitThread" :ret :void :args () :outcomes (:ended)
+  (thread-exit *cur*) #xFFFFFFFF)
+(defctr-svc #x0A "svc::SleepThread" :ret :u32 :args () :outcomes (:blocked) (svc-sleep-thread))
+(defctr-svc #x0B "svc::GetThreadPriority" :ret :u32 :args () :clobbers ("R0" "R1") (svc-get-thread-priority))
+(defctr-svc #x0C "svc::SetThreadPriority" :ret :u32 :args () (svc-set-thread-priority))
+(defctr-svc #x13 "svc::CreateMutex" :ret :u32 :args () :clobbers ("R0" "R1") (svc-create-mutex))
+(defctr-svc #x14 "svc::ReleaseMutex" :ret :u32 :args () (svc-release-mutex))
+(defctr-svc #x15 "svc::CreateSemaphore" :ret :u32 :args () :clobbers ("R0" "R1") (svc-create-semaphore))
+(defctr-svc #x16 "svc::ReleaseSemaphore" :ret :u32 :args () :clobbers ("R0" "R1") (svc-release-semaphore))
+(defctr-svc #x17 "svc::CreateEvent" :ret :u32 :args () :clobbers ("R0" "R1") (svc-create-event +o-event+))
+(defctr-svc #x18 "svc::SignalEvent" :ret :u32 :args () (svc-signal-event))
+(defctr-svc #x19 "svc::ClearEvent" :ret :u32 :args () (svc-clear +o-event+))
+(defctr-svc #x1A "svc::CreateTimer" :ret :u32 :args () :clobbers ("R0" "R1") (svc-create-event +o-timer+))
+(defctr-svc #x1B "svc::SetTimer" :ret :u32 :args () (svc-set-timer))
+(defctr-svc #x1C "svc::CancelTimer" :ret :u32 :args () (svc-cancel-timer))
+(defctr-svc #x1D "svc::ClearTimer" :ret :u32 :args () (svc-clear +o-timer+))
+(defctr-svc #x1E "svc::CreateMemoryBlock" :ret :u32 :args () :clobbers ("R0" "R1") (svc-create-memory-block))
+(defctr-svc #x1F "svc::MapMemoryBlock" :ret :u32 :args () (svc-map-memory-block))
+(defctr-svc #x20 "svc::UnmapMemoryBlock" :ret :u32 :args () (svc-unmap-memory-block))
+(defctr-svc #x21 "svc::CreateAddressArbiter" :ret :u32 :args () :clobbers ("R0" "R1") (made (obj-new +o-arbiter+)))
+(defctr-svc #x22 "svc::ArbitrateAddress" :ret :u32 :args () :outcomes (:blocked) (svc-arbitrate-address))
+(defctr-svc #x23 "svc::CloseHandle" :ret :u32 :args ((hdl :u32)) (handle-close hdl))
+(defctr-svc #x24 "svc::WaitSynchronization1" :ret :u32 :args () :outcomes (:blocked) (svc-wait1))
+(defctr-svc #x25 "svc::WaitSynchronizationN" :ret :u32 :args () :clobbers ("R0" "R1") :outcomes (:blocked) (svc-wait-n))
+(defctr-svc #x27 "svc::DuplicateHandle" :ret :u32 :args () :clobbers ("R0" "R1") (svc-duplicate-handle))
+(defctr-svc #x28 "svc::GetSystemTick" :ret :u64 :args () (put-u64 0 *ticks*) #xFFFFFFFF)
+(defctr-svc #x29 "svc::GetHandleInfo" :ret :u32 :args () :clobbers ("R0" "R1" "R2") (svc-get-handle-info))
+(defctr-svc #x2A "svc::GetSystemInfo" :ret :u32 :args () :clobbers ("R0" "R1" "R2") (svc-get-system-info))
+(defctr-svc #x2B "svc::GetProcessInfo" :ret :u32 :args () :clobbers ("R0" "R1" "R2") (svc-get-process-info))
+(defctr-svc #x2C "svc::GetThreadInfo" :ret :u32 :args () :clobbers ("R0" "R1" "R2") (svc-get-thread-info))
+(defctr-svc #x2D "svc::ConnectToPort" :ret :u32 :args () :clobbers ("R0" "R1") (svc-connect-to-port))
+(defctr-svc #x32 "svc::SendSyncRequest" :ret :u32 :args ((hdl :u32)) (ipc-request hdl))
+;; GetProcessId of a process, GetProcessIdOfThread of a thread: the application's id, 0 with a refusal [AZAHAR]
+(defctr-svc #x35 "svc::GetProcessId" :ret :u32 :args ((out :u32) (proc :u32)) :clobbers ("R0" "R1")
+  (let ((ok (/= (handle-of-kind proc +o-process+) 0)))
+    (setf (r 1) (if ok #x10 0)) (if ok +ok+ +r-invalid-handle+)))
+(defctr-svc #x36 "svc::GetProcessIdOfThread" :ret :u32 :args ((out :u32) (thr :u32)) :clobbers ("R0" "R1")
+  (let ((ok (/= (thread-of-handle thr) 32)))
+    (setf (r 1) (if ok #x10 0)) (if ok +ok+ +r-invalid-handle+)))
+(defctr-svc #x37 "svc::GetThreadId" :ret :u32 :args ((out :u32) (thr :u32)) :clobbers ("R0" "R1")
+  (let ((i (thread-of-handle thr)))
+    (if (= i 32) +r-invalid-handle+ (progn (setf (r 1) (aref *t-id* i)) +ok+))))
+;; GetResourceLimit(R1 process) -> R1 a handle of its limit
+(defctr-svc #x38 "svc::GetResourceLimit" :ret :u32 :args ((out :u32) (proc :u32)) :clobbers ("R0" "R1")
+  (if (= (handle-of-kind proc +o-process+) 0)
+      (progn (setf (r 1) 0) +r-invalid-handle+)
+      (let ((h (handle-new *limit-obj*))) (setf (r 1) h) (if (= h 0) +r-out-of-handles+ +ok+))))
+(defctr-svc #x39 "svc::GetResourceLimitLimitValues" :ret :u32 :args () (svc-limit-values 0))
+(defctr-svc #x3A "svc::GetResourceLimitCurrentValues" :ret :u32 :args () (svc-limit-values 1))
+(defctr-svc #x3C "svc::Break" :ret :u32 :args () :outcomes (:ended) (svc-break))
+(defctr-svc #x3D "svc::OutputDebugString" :ret :u32 :args () (svc-output-debug-string))
+;; a process's data caches (InvalidateProcessDataCache, StoreProcessDataCache, FlushProcessDataCache:
+;; process R0, address R1, size R2): the host's memory is coherent, the process is checked [AZAHAR]
+(defctr-svc (#x52 #x53 #x54) "svc::FlushProcessDataCache" :ret :u32
+  :args ((proc :u32) (addr :addr) (size :u32))
+  (if (= (handle-of-kind proc +o-process+) 0) +r-invalid-handle+ +ok+))
+;; Luma3DS's InvalidateInstructionCacheRange and InvalidateEntireInstructionCache: code written since its
+;; translation must run as written, so a build that keeps translated code drops it
+(defctr-svc (#x93 #x94) "svc::InvalidateInstructionCache" :ret :u32 :args ()
+  (cpu-code-changed) +ok+)
+
+(define-swi-dispatch svc-call
+  :abi :aapcs32
+  :at +ctr-svc-entry+
+  :mask #xFF
+  :cpu-sym nil
+  :num-sym n
+  :return-value t
+  :doc "SVC N -> the result for R0, or #xFFFFFFFF when R0 is the SVC's own (or the thread is gone)"
+  :otherwise ((svc-unknown n)))
 
 (defun ctr-svc (cpu n)
   (declare (type arm cpu) (type u32 n) (ignorable cpu))

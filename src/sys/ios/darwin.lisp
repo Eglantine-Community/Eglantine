@@ -239,7 +239,10 @@
         (a64-nzcv cpu) (logior (a64-nzcv cpu) #x2))
   nil)
 
-;;; ---- Darwin/XNU svc #0x80 syscall dispatch -------------------------------------------------
+;;; ---- Darwin/XNU svc #0x80 & libSystem declarative :aapcs64 hooks (src/core/hook.lisp) ------
+
+(defconstant +darwin-bsd-entry+  +exit-thunk+)
+(defconstant +darwin-mach-entry+ (+ +exit-thunk+ #x100))
 
 (defun darwin-write-guest (fd buf count)
   "Write COUNT bytes from guest VA BUF to console if FD is 1 or 2 -> bytes written, or -1."
@@ -254,97 +257,137 @@
         (wrap 64 count))
       #xFFFFFFFFFFFFFFFF))
 
-(defun darwin-bsd-syscall (cpu num)
-  (declare (type a64 cpu) (type u32 num))
-  (setq *bsd-calls* (+ *bsd-calls* 1))
-  (let ((a0 (aref (a64-x cpu) 0))
-        (a1 (aref (a64-x cpu) 1))
-        (a2 (aref (a64-x cpu) 2))
-        (a3 (aref (a64-x cpu) 3))
-        (a4 (aref (a64-x cpu) 4))
-        (a5 (aref (a64-x cpu) 5)))
-    (declare (type u64 a0 a1 a2 a3 a4 a5) (ignore a4 a5))
-    (case num
-      (#.+sys-exit+
-       (setq *exit-code* (logand a0 #xFF)
-             *ios-stop* 2)
-       (bsd-ok cpu 0))
-      (#.+sys-read+
-       (if (= (logand a0 #xFFFFFFFF) 0)
-           (bsd-ok cpu 0)               ; stdin EOF
-           (bsd-err cpu +ebadf+)))
-      (#.+sys-write+
-       (let ((fd (logand a0 #xFFFFFFFF)))
-         (declare (type u32 fd))
-         (if (or (= fd 1) (= fd 2))
-             (bsd-ok cpu (darwin-write-guest fd a1 a2))
-             (bsd-err cpu +ebadf+))))
-      (#.+sys-getpid+
-       (bsd-ok cpu *ios-pid*))
-      (#.+sys-munmap+
-       (ios-munmap a0 a1)
-       (bsd-ok cpu 0))
-      (#.+sys-gettimeofday+
-       (let* ((us (ios-clock-usec))
-              (sec (+ 1700000000 (floor us 1000000)))
-              (usec (mod us 1000000)))
-         (declare (type u64 us sec usec))
-         (when (/= a0 0)
-           (ios-w64 a0 sec)
-           (ios-w32 (wrap 64 (+ a0 8)) (logand usec #xFFFFFFFF))
-           (ios-w32 (wrap 64 (+ a0 12)) 0))
-         (when (/= a1 0)
-           (ios-w64 a1 0))
-         (bsd-ok cpu 0)))
-      (#.+sys-mmap+
-       (let ((va (ios-mmap-alloc a0 a1 (logand a3 #xFFFFFFFF))))
-         (declare (type u64 va))
-         (if (= va 0)
-             (bsd-err cpu +enomem+)
-             (bsd-ok cpu va))))
-      (#.+sys-bsdthread-reg+
-       (setq *bsdthread-start* a0
-             *bsdthread-wq* a1
-             *bsdthread-tsd-off* a5
-             *bsdthread-registered* 1)
-       (bsd-ok cpu 0))
-      (#.+sys-thread-selfid+
-       (bsd-ok cpu 1))
-      (t
-       (setq *unhandled-syscalls* (+ *unhandled-syscalls* 1))
-       (say 1 "ios: unhandled BSD syscall " (udec num))
-       (bsd-err cpu +enosys+))))
-  nil)
+(define-swi-hook-macro defdarwin-bsd
+  :abi :aapcs64
+  :at +darwin-bsd-entry+
+  :selector "X16"
+  :selector-mask nil
+  :prefix "IOS/BSD-"
+  :package :sys.ios
+  :outcomes (:go :error :ended)
+  :cpu-sym cpu
+  :cpu-type a64
+  :arg-type u64
+  :reg-form (lambda (idx) `(aref (a64-x cpu) ,idx))
+  :stack-form (lambda (off) `(ios-r64 (wrap 64 (+ (aref (a64-x cpu) 31) ,off)))))
 
-(defun darwin-mach-trap (cpu trap)
-  (declare (type a64 cpu) (type u32 trap))
-  (setq *mach-calls* (+ *mach-calls* 1))
-  (let ((a0 (aref (a64-x cpu) 0)))
-    (declare (type u64 a0))
-    (case trap
-      (#.+trap-mach-abstime+
-       (setf (aref (a64-x cpu) 0) *now*))
-      (#.+trap-mach-conttime+
-       (setf (aref (a64-x cpu) 0) *now*))
-      (#.+trap-mach-reply-port+
-       (setf (aref (a64-x cpu) 0) +mach-reply-port+))
-      (#.+trap-mach-thread-self+
-       (setf (aref (a64-x cpu) 0) +mach-thread-self+))
-      (#.+trap-mach-task-self+
-       (setf (aref (a64-x cpu) 0) +mach-task-self+))
-      (#.+trap-mach-host-self+
-       (setf (aref (a64-x cpu) 0) +mach-host-self+))
-      (#.+trap-mach-timebase+
-       ;; 24 MHz -> 125/3 ns per tick
-       (when (/= a0 0)
-         (ios-w32 a0 125)
-         (ios-w32 (wrap 64 (+ a0 4)) 3))
-       (setf (aref (a64-x cpu) 0) 0))
-      (t
-       (setq *unhandled-syscalls* (+ *unhandled-syscalls* 1))
-       (say 1 "ios: unhandled Mach trap -" (udec trap))
-       (setf (aref (a64-x cpu) 0) #xFFFFFFFFFFFFFFFD)))) ; KERN_FAILURE / -3
-  nil)
+(defdarwin-bsd +sys-exit+ "bsd::exit" :ret :void :args ((code :u32)) :outcomes (:ended)
+  (setq *exit-code* (logand code #xFF)
+        *ios-stop* 2)
+  (bsd-ok cpu 0))
+
+(defdarwin-bsd +sys-read+ "bsd::read" :ret :isize :args ((fd :u32)) :outcomes (:error)
+  (if (= (logand fd #xFFFFFFFF) 0)
+      (bsd-ok cpu 0)                    ; stdin EOF
+      (bsd-err cpu +ebadf+)))
+
+(defdarwin-bsd +sys-write+ "bsd::write" :ret :isize :args ((fd :u32) (buf :addr) (count :usize)) :outcomes (:error)
+  (let ((fd32 (logand fd #xFFFFFFFF)))
+    (declare (type u32 fd32))
+    (if (or (= fd32 1) (= fd32 2))
+        (bsd-ok cpu (darwin-write-guest fd32 buf count))
+        (bsd-err cpu +ebadf+))))
+
+(defdarwin-bsd +sys-getpid+ "bsd::getpid" :ret :u32 :args ()
+  (bsd-ok cpu *ios-pid*))
+
+(defdarwin-bsd +sys-munmap+ "bsd::munmap" :ret :i32 :args ((va :addr) (len :usize))
+  (ios-munmap va len)
+  (bsd-ok cpu 0))
+
+(defdarwin-bsd +sys-gettimeofday+ "bsd::gettimeofday" :ret :i32 :args ((tv :addr) (tz :addr))
+  (let* ((us (ios-clock-usec))
+         (sec (+ 1700000000 (floor us 1000000)))
+         (usec (mod us 1000000)))
+    (declare (type u64 us sec usec))
+    (when (/= tv 0)
+      (ios-w64 tv sec)
+      (ios-w32 (wrap 64 (+ tv 8)) (logand usec #xFFFFFFFF))
+      (ios-w32 (wrap 64 (+ tv 12)) 0))
+    (when (/= tz 0)
+      (ios-w64 tz 0))
+    (bsd-ok cpu 0)))
+
+(defdarwin-bsd +sys-mmap+ "bsd::mmap" :ret :addr
+  :args ((hint :addr) (len :usize) (prot :u32) (flags :u32)) :outcomes (:error)
+  (let ((va (ios-mmap-alloc hint len (logand flags #xFFFFFFFF))))
+    (declare (type u64 va))
+    (if (= va 0)
+        (bsd-err cpu +enomem+)
+        (bsd-ok cpu va))))
+
+(defdarwin-bsd +sys-bsdthread-reg+ "bsd::bsdthread_register" :ret :i32
+  :args ((start :addr) (wq :addr) (p-size :u32) (data :addr) (data-size :u32) (tsd-off :u64))
+  (setq *bsdthread-start* start
+        *bsdthread-wq* wq
+        *bsdthread-tsd-off* tsd-off
+        *bsdthread-registered* 1)
+  (bsd-ok cpu 0))
+
+(defdarwin-bsd +sys-thread-selfid+ "bsd::thread_selfid" :ret :u64 :args ()
+  (bsd-ok cpu 1))
+
+(define-swi-dispatch darwin-bsd-syscall
+  :abi :aapcs64
+  :at +darwin-bsd-entry+
+  :mask nil
+  :cpu-sym cpu
+  :cpu-type a64
+  :num-sym num
+  :doc "Dispatch a Darwin/XNU BSD syscall NUM on CPU."
+  :prologue ((setq *bsd-calls* (+ *bsd-calls* 1)))
+  :otherwise ((setq *unhandled-syscalls* (+ *unhandled-syscalls* 1))
+              (say 1 "ios: unhandled BSD syscall " (udec num))
+              (bsd-err cpu +enosys+)))
+
+(define-swi-hook-macro defdarwin-mach
+  :abi :aapcs64
+  :at +darwin-mach-entry+
+  :selector "X16"
+  :selector-mask nil
+  :prefix "IOS/MACH-"
+  :package :sys.ios
+  :cpu-sym cpu
+  :cpu-type a64
+  :arg-type u64
+  :reg-form (lambda (idx) `(aref (a64-x cpu) ,idx))
+  :stack-form (lambda (off) `(ios-r64 (wrap 64 (+ (aref (a64-x cpu) 31) ,off))))
+  :ret-form (lambda (place val) (declare (ignore place)) `(setf (aref (a64-x cpu) 0) (wrap 64 ,val))))
+
+(defdarwin-mach (+trap-mach-abstime+ +trap-mach-conttime+) "mach::absolute_time" :ret :u64 :args ()
+  *now*)
+
+(defdarwin-mach +trap-mach-reply-port+ "mach::reply_port" :ret :u32 :args ()
+  +mach-reply-port+)
+
+(defdarwin-mach +trap-mach-thread-self+ "mach::thread_self_trap" :ret :u32 :args ()
+  +mach-thread-self+)
+
+(defdarwin-mach +trap-mach-task-self+ "mach::task_self_trap" :ret :u32 :args ()
+  +mach-task-self+)
+
+(defdarwin-mach +trap-mach-host-self+ "mach::host_self_trap" :ret :u32 :args ()
+  +mach-host-self+)
+
+(defdarwin-mach +trap-mach-timebase+ "mach::timebase_info_trap" :ret :u32 :args ((info :addr))
+  ;; 24 MHz -> 125/3 ns per tick
+  (when (/= info 0)
+    (ios-w32 info 125)
+    (ios-w32 (wrap 64 (+ info 4)) 3))
+  0)
+
+(define-swi-dispatch darwin-mach-trap
+  :abi :aapcs64
+  :at +darwin-mach-entry+
+  :mask nil
+  :cpu-sym cpu
+  :cpu-type a64
+  :num-sym trap
+  :doc "Dispatch a Darwin/XNU Mach trap TRAP on CPU."
+  :prologue ((setq *mach-calls* (+ *mach-calls* 1)))
+  :otherwise ((setq *unhandled-syscalls* (+ *unhandled-syscalls* 1))
+              (say 1 "ios: unhandled Mach trap -" (udec trap))
+              (setf (aref (a64-x cpu) 0) #xFFFFFFFFFFFFFFFD))) ; KERN_FAILURE / -3
 
 (defun darwin-syscall (cpu)
   "Dispatch Darwin/XNU ARM64 svc #0x80 via signed 32-bit X16 (positive: BSD, negative: Mach)."
@@ -358,65 +401,91 @@
 
 ;;; ---- Minimal libSystem HLE stub handlers ---------------------------------------------------
 
-(defun libsystem-call (cpu id)
-  "Handle a bound libSystem HLE stub call ID (from SVC #(#x1000 + ID)). Never clobbers x18."
-  (declare (type a64 cpu) (type u32 id))
-  (setq *libsys-calls* (+ *libsys-calls* 1))
-  (let ((a0 (aref (a64-x cpu) 0))
-        (a1 (aref (a64-x cpu) 1))
-        (a2 (aref (a64-x cpu) 2)))
-    (declare (type u64 a0 a1 a2))
-    (case id
-      (#.+stub-puts+
-       (let ((p a0) (n 0))
-         (declare (type u64 p) (type u32 n))
-         (loop
-           (let ((b (ios-r8 p)))
-             (declare (type u8 b))
-             (when (or (= b 0) (>= n 512)) (return))
-             (console-push-byte b)
-             (setq p (wrap 64 (+ p 1)) n (+ n 1))))
-         (console-push-byte 10)
-         (setf (aref (a64-x cpu) 0) (+ n 1))))
-      (#.+stub-write+
-       (let ((r (darwin-write-guest (logand a0 #xFFFFFFFF) a1 a2)))
-         (declare (type u64 r))
-         (setf (aref (a64-x cpu) 0) r)))
-      (#.+stub-malloc+
-       (setf (aref (a64-x cpu) 0) (ios-heap-alloc a0 0)))
-      (#.+stub-calloc+
-       (setf (aref (a64-x cpu) 0) (ios-heap-alloc (wrap 64 (* a0 a1)) 1)))
-      (#.+stub-free+
-       (when (and (>= a0 +heap-base+) (< a0 +heap-limit+))
-         (setq *free-count* (+ *free-count* 1))))
-      (#.+stub-memcpy+
-       (let ((i 0))
-         (declare (type u64 i))
-         (loop while (< i a2) do
-           (ios-w8 (wrap 64 (+ a0 i)) (ios-r8 (wrap 64 (+ a1 i))))
-           (setq i (+ i 1))))
-       (setf (aref (a64-x cpu) 0) a0))
-      (#.+stub-memset+
-       (let ((b (logand a1 #xFF))
-             (i 0))
-         (declare (type u8 b) (type u64 i))
-         (loop while (< i a2) do
-           (ios-w8 (wrap 64 (+ a0 i)) b)
-           (setq i (+ i 1))))
-       (setf (aref (a64-x cpu) 0) a0))
-      (#.+stub-exit+
-       (setq *exit-code* (logand a0 #xFF)
-             *ios-stop* 2))
-      (#.+stub-mach-abstime+
-       (setf (aref (a64-x cpu) 0) *now*))
-      (#.+stub-getpid+
-       (setf (aref (a64-x cpu) 0) *ios-pid*))
-      (#.+stub-pthread-self+
-       (setf (aref (a64-x cpu) 0) +tls-base+))
-      (t
-       (say 0 "ios: call to unresolved libSystem symbol (stub " (udec id) ")")
-       (setq *ios-stop* 3))))
-  nil)
+(define-swi-hook-macro deflibsystem
+  :abi :aapcs64
+  :at +stub-base+
+  :selector :imm
+  :selector-mask nil
+  :prefix "IOS/LIBSYS-"
+  :package :sys.ios
+  :outcomes (:go :ended)
+  :cpu-sym cpu
+  :cpu-type a64
+  :arg-type u64
+  :reg-form (lambda (idx) `(aref (a64-x cpu) ,idx))
+  :stack-form (lambda (off) `(ios-r64 (wrap 64 (+ (aref (a64-x cpu) 31) ,off))))
+  :ret-form (lambda (place val) (declare (ignore place)) `(setf (aref (a64-x cpu) 0) (wrap 64 ,val))))
+
+(deflibsystem +stub-puts+ "libSystem::puts" :ret :i32 :args ((s :addr))
+  (let ((p s) (n 0))
+    (declare (type u64 p) (type u32 n))
+    (loop
+      (let ((b (ios-r8 p)))
+        (declare (type u8 b))
+        (when (or (= b 0) (>= n 512)) (return))
+        (console-push-byte b)
+        (setq p (wrap 64 (+ p 1)) n (+ n 1))))
+    (console-push-byte 10)
+    (+ n 1)))
+
+(deflibsystem +stub-write+ "libSystem::write" :ret :isize :args ((fd :u32) (buf :addr) (count :usize))
+  (darwin-write-guest (logand fd #xFFFFFFFF) buf count))
+
+(deflibsystem +stub-malloc+ "libSystem::malloc" :ret :addr :args ((sz :usize))
+  (ios-heap-alloc sz 0))
+
+(deflibsystem +stub-calloc+ "libSystem::calloc" :ret :addr :args ((nmemb :usize) (sz :usize))
+  (ios-heap-alloc (wrap 64 (* nmemb sz)) 1))
+
+(deflibsystem +stub-free+ "libSystem::free" :ret :void :args ((ptr :addr))
+  (when (and (>= ptr +heap-base+) (< ptr +heap-limit+))
+    (setq *free-count* (+ *free-count* 1))))
+
+(deflibsystem +stub-memcpy+ "libSystem::memcpy" :ret :addr
+  :args ((dst :addr) (src :addr) (n :usize))
+  :effects ((:writes dst n) (:reads src n))
+  (let ((i 0))
+    (declare (type u64 i))
+    (loop while (< i n) do
+      (ios-w8 (wrap 64 (+ dst i)) (ios-r8 (wrap 64 (+ src i))))
+      (setq i (+ i 1))))
+  dst)
+
+(deflibsystem +stub-memset+ "libSystem::memset" :ret :addr
+  :args ((dst :addr) (ch :u32) (n :usize))
+  :effects ((:writes dst n))
+  (let ((b (logand ch #xFF))
+        (i 0))
+    (declare (type u8 b) (type u64 i))
+    (loop while (< i n) do
+      (ios-w8 (wrap 64 (+ dst i)) b)
+      (setq i (+ i 1))))
+  dst)
+
+(deflibsystem +stub-exit+ "libSystem::exit" :ret :void :args ((code :u32)) :outcomes (:ended)
+  (setq *exit-code* (logand code #xFF)
+        *ios-stop* 2))
+
+(deflibsystem +stub-mach-abstime+ "libSystem::mach_absolute_time" :ret :u64 :args ()
+  *now*)
+
+(deflibsystem +stub-getpid+ "libSystem::getpid" :ret :u32 :args ()
+  *ios-pid*)
+
+(deflibsystem +stub-pthread-self+ "libSystem::pthread_self" :ret :addr :args ()
+  +tls-base+)
+
+(define-swi-dispatch libsystem-call
+  :abi :aapcs64
+  :at +stub-base+
+  :mask nil
+  :cpu-sym cpu
+  :cpu-type a64
+  :num-sym id
+  :doc "Handle a bound libSystem HLE stub call ID (from SVC #(#x1000 + ID)). Never clobbers x18."
+  :prologue ((setq *libsys-calls* (+ *libsys-calls* 1)))
+  :otherwise ((say 0 "ios: call to unresolved libSystem symbol (stub " (udec id) ")")
+              (setq *ios-stop* 3)))
 
 ;;; ---- Symbol name lookup in 32-bit staging memory (for Mach-O bind / symtab) ----------------
 

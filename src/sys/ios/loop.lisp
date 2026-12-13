@@ -103,9 +103,5 @@
   nil)
 
 (defun ios-run ()
-  (loop while (= *ios-stop* 0) do
-    (when (and (> *frame-limit* 0) (>= *frames* *frame-limit*))
-      (setq *ios-stop* 1)
-      (return))
-    (ios-run-frame))
+  (run-frames (*ios-stop* *frames* *frame-limit*) (ios-run-frame))
   nil)

@@ -23,6 +23,7 @@
 
 (in-package :sys.nds)
 
+(defconstant +bios7-swi-entry+ #x0008)
 (defconstant +bios7-irq-return+ #x0138)
 (defconstant +bios7-swi-return+ #x0170)
 (defconstant +bios7-intr-wait+ #x0348)
@@ -37,40 +38,98 @@
       (dotimes (b 8) (setq c (if (logbitp 0 c) (logxor (ash c -1) #xA001) (ash c -1)))))
     c))
 
-(defun bios7-swi (number)
-  "the ARM7's call NUMBER, on its registers -> 1 when it waits (its frames made), else 0"
-  (declare (type u32 number))
-  (setq *bios-calls* (+ *bios-calls* 1))
-  (case number
-    (#x03 (setq *arm7-cycles* (+ *arm7-cycles* (* 4 (gr 0)))) 0)
-    ((#x04 #x05)
-     (when (= number 5) (setf (gr 0) 1 (gr 1) 1))
-     (let ((discard (/= (gr 0) 0)))
-       (bios-wait-enter)
-       (setf (arm-pc *arm7*) +bios7-intr-wait+)
-       (setq *arm7-halted* 1)
-       (when discard (intr-check))
-       (setq *ime* 1))
-     1)
-    (#x06 (setq *arm7-halted* 1) 0)
-    (#x08 (spu-write 16 #x04000504 (if (= (gr 0) 0) 0 #x200)) 0)
-    (#x09 (bios-div (sext 32 (gr 0)) (sext 32 (gr 1))) 0)
-    (#x0B (bios-cpu-set (gr 0) (gr 1) (gr 2) 0) 0)
-    (#x0C (bios-cpu-set (gr 0) (gr 1) (gr 2) 1) 0)
-    (#x0D (setf (gr 0) (bios-sqrt (gr 0))) 0)
-    (#x0E (setf (gr 0) (bios-crc16 (gr 0) (gr 1) (gr 2))) 0)
-    (#x0F (setf (gr 0) 0) 0)
-    (#x10 (bios-bit-unpack (gr 0) (gr 1) (gr 2)) 0)
-    (#x11 (bios-lz77 (gr 0) (gr 1) 0) 0)
-    (#x12 (bios-lz77 (gr 0) (gr 1) 1) (setf (gr 0) (ash (cr32 (gr 0)) -8)) 0)
-    (#x13 (bios-huffman (gr 0) (gr 1)) (setf (gr 0) (ash (cr32 (gr 0)) -8)) 0)
-    (#x14 (bios-run-length (gr 0) (gr 1) 0) 0)
-    (#x15 (bios-run-length (gr 0) (gr 1) 1) (setf (gr 0) (ash (cr32 (gr 0)) -8)) 0)
-    (#x1F (when (= (ldb (byte 2 6) (gr 2)) 2) (setq *arm7-halted* 1)) 0)
-    (t (setq *bios-unknown* (+ *bios-unknown* 1) *bios-unknown-last* number)
-       (when (once (+ 24 (logand number 15)))
-         (say 0 "bios7: SWI " (hex number 2) " is not described: it returns at once, the registers as they were"))
-       0)))
+(define-swi-hook-macro defnds7-swi
+  :abi :aapcs32
+  :at +bios7-swi-entry+
+  :selector :imm
+  :selector-mask #xFF
+  :prefix "NDS7/SWI-"
+  :package :sys.nds
+  :outcomes (:go :wait)
+  :cpu-sym nil
+  :arg-type u32
+  :return-value t
+  :reg-form (lambda (idx) `(gr ,idx))
+  :stack-form (lambda (off) `(cr32 (wrap 32 (+ (gr 13) ,off)))))
+
+(defnds7-swi #x03 "BIOS7::WaitByLoop" :ret :void :args ((count :u32))
+  (setq *arm7-cycles* (+ *arm7-cycles* (* 4 count))) 0)
+
+(defnds7-swi #x04 "BIOS7::IntrWait" :ret :void :args ((discard :u32) (flags :u32)) :outcomes (:wait)
+  (bios-wait-enter)
+  (setf (arm-pc *arm7*) +bios7-intr-wait+)
+  (setq *arm7-halted* 1)
+  (when (/= discard 0) (intr-check))
+  (setq *ime* 1)
+  1)
+
+(defnds7-swi #x05 "BIOS7::VBlankIntrWait" :ret :void :args () :outcomes (:wait)
+  (setf (gr 0) 1 (gr 1) 1)
+  (bios-wait-enter)
+  (setf (arm-pc *arm7*) +bios7-intr-wait+)
+  (setq *arm7-halted* 1)
+  (intr-check)
+  (setq *ime* 1)
+  1)
+
+(defnds7-swi #x06 "BIOS7::Halt" :ret :void :args ()
+  (setq *arm7-halted* 1) 0)
+
+(defnds7-swi #x08 "BIOS7::SoundBias" :ret :void :args ((level :u32))
+  (spu-write 16 #x04000504 (if (= level 0) 0 #x200)) 0)
+
+(defnds7-swi #x09 "BIOS7::Div" :ret :i32 :args ((num :i32) (den :i32)) :clobbers ("R0" "R1" "R3")
+  (bios-div (sext 32 num) (sext 32 den)) 0)
+
+(defnds7-swi #x0B "BIOS7::CpuSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32))
+  (bios-cpu-set src dst cnt 0) 0)
+
+(defnds7-swi #x0C "BIOS7::CpuFastSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32))
+  (bios-cpu-set src dst cnt 1) 0)
+
+(defnds7-swi #x0D "BIOS7::Sqrt" :ret :u32 :args ((x :u32))
+  (setf (gr 0) (bios-sqrt x)) 0)
+
+(defnds7-swi #x0E "BIOS7::GetCRC16" :ret :u32 :args ((crc :u32) (at :addr) (n :u32))
+  (setf (gr 0) (bios-crc16 crc at n)) 0)
+
+(defnds7-swi #x0F "BIOS7::IsDebugger" :ret :u32 :args ()
+  (setf (gr 0) 0) 0)
+
+(defnds7-swi #x10 "BIOS7::BitUnPack" :ret :void :args ((src :addr) (dst :addr) (info :addr))
+  (bios-bit-unpack src dst info) 0)
+
+(defnds7-swi #x11 "BIOS7::LZ77UnCompWram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-lz77 src dst 0) 0)
+
+(defnds7-swi #x12 "BIOS7::LZ77UnCompVram" :ret :u32 :args ((src :addr) (dst :addr))
+  (bios-lz77 src dst 1) (setf (gr 0) (ash (cr32 src) -8)) 0)
+
+(defnds7-swi #x13 "BIOS7::HuffUnComp" :ret :u32 :args ((src :addr) (dst :addr))
+  (bios-huffman src dst) (setf (gr 0) (ash (cr32 src) -8)) 0)
+
+(defnds7-swi #x14 "BIOS7::RLUnCompWram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-run-length src dst 0) 0)
+
+(defnds7-swi #x15 "BIOS7::RLUnCompVram" :ret :u32 :args ((src :addr) (dst :addr))
+  (bios-run-length src dst 1) (setf (gr 0) (ash (cr32 src) -8)) 0)
+
+(defnds7-swi #x1F "BIOS7::CustomHalt" :ret :void :args ((r0 :u32) (r1 :u32) (haltcnt :u32))
+  (when (= (ldb (byte 2 6) haltcnt) 2) (setq *arm7-halted* 1)) 0)
+
+(define-swi-dispatch bios7-swi
+  :abi :aapcs32
+  :at +bios7-swi-entry+
+  :mask #xFF
+  :cpu-sym nil
+  :num-sym number
+  :return-value t
+  :doc "the ARM7's call NUMBER, on its registers -> 1 when it waits (its frames made), else 0"
+  :prologue ((setq *bios-calls* (+ *bios-calls* 1)))
+  :otherwise ((setq *bios-unknown* (+ *bios-unknown* 1) *bios-unknown-last* number)
+              (when (once (+ 24 (logand number 15)))
+                (say 0 "bios7: SWI " (hex number 2) " is not described: it returns at once, the registers as they were"))
+              0))
 
 (defun bios7-call (pc)
   (declare (type u32 pc))

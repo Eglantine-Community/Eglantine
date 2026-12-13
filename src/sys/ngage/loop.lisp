@@ -87,9 +87,5 @@
   nil)
 
 (defun ngage-run ()
-  (loop while (= *ngage-stop* 0) do
-    (when (and (> *frame-limit* 0) (>= *frames* *frame-limit*))
-      (setq *ngage-stop* 1)
-      (return))
-    (ngage-run-frame))
+  (run-frames (*ngage-stop* *frames* *frame-limit*) (ngage-run-frame))
   nil)

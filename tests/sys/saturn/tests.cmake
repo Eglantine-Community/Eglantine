@@ -6,7 +6,7 @@
 # - saturn_kit_bin / saturn_kit_elf: runs generated .bin and big-endian SH-2 ELF32 through kit.saturn.sh2.hle.
 if(XSPE_MACHINE STREQUAL "saturn")
     set(sat_t ${CMAKE_CURRENT_LIST_DIR})
-    set(sat_lisp ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_SH_MACHINE} ${XSPE_SATURN})
+    set(sat_lisp ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_SH_MACHINE} ${XSPE_SYS_SATURN})
     xspe_eval_test(saturn_dev ${sat_lisp} ${sat_t}/dev.lisp)
     xspe_eval_test(saturn_low ${sat_lisp} ${sat_t}/low.lisp ${sat_t}/run.lisp)
     xspe_lower_test(saturn_low ${sat_lisp} ${sat_t}/low.lisp)

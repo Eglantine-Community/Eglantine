@@ -42,6 +42,7 @@
 
 (in-package :sys.nds)
 
+(defconstant +bios-swi-entry+ #xFFFF0008)
 (defconstant +bios-irq-return+ #xFFFF0290)
 (defconstant +bios-intr-wait+ #xFFFF02D0)
 (defconstant +bios-halt+ #xFFFF02F0)
@@ -78,39 +79,97 @@
     (say 1 "bios: the game decompresses through the BIOS with its own reader: taken as one that reads memory"))
   nil)
 
-(defun bios-swi (number)
-  "the call NUMBER, on the registers -> 1 when it waits (its frames made), else 0"
-  (declare (type u32 number))
-  (setq *bios-calls* (+ *bios-calls* 1))
-  (case number
-    (#x03 (setq *cycles* (+ *cycles* (* 2 (gr 0)))) 0)
-    ((#x04 #x05)
-     (when (= number 5) (setf (gr 0) 1 (gr 1) 1))
-     (let ((discard (/= (gr 0) 0)))
-       (bios-wait-at +bios-intr-wait+)
-       (when discard (intr-check))
-       (setq *ime* 1))
-     1)
-    (#x06 (bios-wait-at +bios-halt+) 1)
-    (#x09 (bios-div (sext 32 (gr 0)) (sext 32 (gr 1))) 0)
-    (#x0B (bios-cpu-set (gr 0) (gr 1) (gr 2) 0) 0)
-    (#x0C (bios-cpu-set (gr 0) (gr 1) (gr 2) 1) 0)
-    (#x0D (setf (gr 0) (bios-sqrt (gr 0))) 0)
-    (#x0E (unless (= (ash (gr 1) -24) 4) (setf (gr 0) (bios-crc16 (gr 0) (gr 1) (gr 2)))) 0)
-    (#x0F (setf (gr 0) 0) 0)
-    (#x10 (bios-bit-unpack (gr 0) (gr 1) (gr 2)) 0)
-    (#x11 (bios-lz77 (gr 0) (gr 1) 0) 0)
-    (#x12 (bios-say-callback) (bios-lz77 (gr 0) (gr 1) 1) (setf (gr 0) (ash (cr32 (gr 0)) -8)) 0)
-    (#x13 (bios-say-callback) (bios-huffman (gr 0) (gr 1)) (setf (gr 0) (ash (cr32 (gr 0)) -8)) 0)
-    (#x14 (bios-run-length (gr 0) (gr 1) 0) 0)
-    (#x15 (bios-say-callback) (bios-run-length (gr 0) (gr 1) 1) (setf (gr 0) (ash (cr32 (gr 0)) -8)) 0)
-    (#x16 (bios-unfilter (gr 0) (gr 1) 1 1) 0)
-    (#x18 (bios-unfilter (gr 0) (gr 1) 2 2) 0)
-    (#x1F (setq *postflg* (logior (logand (gr 0) 3) (logand *postflg* 1))) 0)
-    (t (setq *bios-unknown* (+ *bios-unknown* 1) *bios-unknown-last* number)
-       (when (once (+ 42 (logand number 15)))
-         (say 0 "bios: SWI " (hex number 2) " is not described (SoftReset, or no such call): it returns at once"))
-       0)))
+(define-swi-hook-macro defnds9-swi
+  :abi :aapcs32
+  :at +bios-swi-entry+
+  :selector :imm
+  :selector-mask #xFF
+  :prefix "NDS9/SWI-"
+  :package :sys.nds
+  :outcomes (:go :wait)
+  :cpu-sym nil
+  :arg-type u32
+  :return-value t
+  :reg-form (lambda (idx) `(gr ,idx))
+  :stack-form (lambda (off) `(cr32 (wrap 32 (+ (gr 13) ,off)))))
+
+(defnds9-swi #x03 "BIOS9::WaitByLoop" :ret :void :args ((count :u32))
+  (setq *cycles* (+ *cycles* (* 2 count))) 0)
+
+(defnds9-swi #x04 "BIOS9::IntrWait" :ret :void :args ((discard :u32) (flags :u32)) :outcomes (:wait)
+  (bios-wait-at +bios-intr-wait+)
+  (when (/= discard 0) (intr-check))
+  (setq *ime* 1)
+  1)
+
+(defnds9-swi #x05 "BIOS9::VBlankIntrWait" :ret :void :args () :outcomes (:wait)
+  (setf (gr 0) 1 (gr 1) 1)
+  (bios-wait-at +bios-intr-wait+)
+  (intr-check)
+  (setq *ime* 1)
+  1)
+
+(defnds9-swi #x06 "BIOS9::Halt" :ret :void :args () :outcomes (:wait)
+  (bios-wait-at +bios-halt+) 1)
+
+(defnds9-swi #x09 "BIOS9::Div" :ret :i32 :args ((num :i32) (den :i32)) :clobbers ("R0" "R1" "R3")
+  (bios-div (sext 32 num) (sext 32 den)) 0)
+
+(defnds9-swi #x0B "BIOS9::CpuSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32))
+  (bios-cpu-set src dst cnt 0) 0)
+
+(defnds9-swi #x0C "BIOS9::CpuFastSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32))
+  (bios-cpu-set src dst cnt 1) 0)
+
+(defnds9-swi #x0D "BIOS9::Sqrt" :ret :u32 :args ((x :u32))
+  (setf (gr 0) (bios-sqrt x)) 0)
+
+(defnds9-swi #x0E "BIOS9::GetCRC16" :ret :u32 :args ((crc :u32) (at :addr) (n :u32))
+  (unless (= (ash at -24) 4) (setf (gr 0) (bios-crc16 crc at n))) 0)
+
+(defnds9-swi #x0F "BIOS9::IsDebugger" :ret :u32 :args ()
+  (setf (gr 0) 0) 0)
+
+(defnds9-swi #x10 "BIOS9::BitUnPack" :ret :void :args ((src :addr) (dst :addr) (info :addr))
+  (bios-bit-unpack src dst info) 0)
+
+(defnds9-swi #x11 "BIOS9::LZ77UnCompWram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-lz77 src dst 0) 0)
+
+(defnds9-swi #x12 "BIOS9::LZ77UnCompReadByCallback" :ret :u32 :args ((src :addr) (dst :addr))
+  (bios-say-callback) (bios-lz77 src dst 1) (setf (gr 0) (ash (cr32 src) -8)) 0)
+
+(defnds9-swi #x13 "BIOS9::HuffUnCompReadByCallback" :ret :u32 :args ((src :addr) (dst :addr))
+  (bios-say-callback) (bios-huffman src dst) (setf (gr 0) (ash (cr32 src) -8)) 0)
+
+(defnds9-swi #x14 "BIOS9::RLUnCompWram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-run-length src dst 0) 0)
+
+(defnds9-swi #x15 "BIOS9::RLUnCompReadByCallback" :ret :u32 :args ((src :addr) (dst :addr))
+  (bios-say-callback) (bios-run-length src dst 1) (setf (gr 0) (ash (cr32 src) -8)) 0)
+
+(defnds9-swi #x16 "BIOS9::Diff8bitUnFilterWram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-unfilter src dst 1 1) 0)
+
+(defnds9-swi #x18 "BIOS9::Diff16bitUnFilter" :ret :void :args ((src :addr) (dst :addr))
+  (bios-unfilter src dst 2 2) 0)
+
+(defnds9-swi #x1F "BIOS9::CustomPost" :ret :void :args ((val :u32))
+  (setq *postflg* (logior (logand val 3) (logand *postflg* 1))) 0)
+
+(define-swi-dispatch bios-swi
+  :abi :aapcs32
+  :at +bios-swi-entry+
+  :mask #xFF
+  :cpu-sym nil
+  :num-sym number
+  :return-value t
+  :doc "the call NUMBER, on the registers -> 1 when it waits (its frames made), else 0"
+  :prologue ((setq *bios-calls* (+ *bios-calls* 1)))
+  :otherwise ((setq *bios-unknown* (+ *bios-unknown* 1) *bios-unknown-last* number)
+              (when (once (+ 42 (logand number 15)))
+                (say 0 "bios: SWI " (hex number 2) " is not described (SoftReset, or no such call): it returns at once"))
+              0))
 
 ;;; ---- the hooks ------------------------------------------------------------------------------------------------
 

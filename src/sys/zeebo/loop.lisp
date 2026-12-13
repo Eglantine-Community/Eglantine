@@ -87,9 +87,5 @@
   *zeebo-stop*)
 
 (defun zeebo-run ()
-  (loop while (= *zeebo-stop* 0) do
-    (when (and (> *frame-limit* 0) (>= *frames* *frame-limit*))
-      (setq *zeebo-stop* 1)
-      (return))
-    (zeebo-run-frame))
+  (run-frames (*zeebo-stop* *frames* *frame-limit*) (zeebo-run-frame))
   *zeebo-stop*)

@@ -69,5 +69,5 @@
 
 (defun saturn-run ()
   "run dual SH-2 until a limit (*FRAME-LIMIT*, *INSN-LIMIT*) or Master SH-2 fault stops it"
-  (loop while (= *saturn-stop* 0) do (saturn-run-frame))
+  (run-frames (*saturn-stop* *frames* *frame-limit*) (saturn-run-frame))
   nil)

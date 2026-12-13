@@ -108,71 +108,160 @@
   (setf (gr 0) *bios-src-end* (gr 1) *bios-dst-end*)
   nil)
 
+(defun bios-intr-wait (discard)
+  (declare (type u32 discard))
+  (bios-wait-enter)
+  (let ((sp (wrap 32 (- (gr 13) 8))))
+    (declare (type u32 sp))
+    (cw32 sp (gr 4)) (cw32 (+ sp 4) (gr 14))
+    (setf (gr 13) sp))
+  (setf (gr 3) 0 (gr 4) 1 (gr 12) #x04000000 (arm-pc *cpu*) +bios-intr-wait+)
+  (when (/= discard 0)
+    (intr-check)
+    (setf (gr 14) (- +bios-intr-wait+ 4))
+    (setq *halted* 1))
+  1)
+
+(define-swi-hook-macro defgba-swi
+  :abi :aapcs32
+  :at +bios-swi-entry+
+  :selector :imm
+  :selector-mask #xFF
+  :prefix "GBA/SWI-"
+  :package :sys.gba
+  :outcomes (:go :wait)
+  :cpu-sym nil
+  :arg-type u32
+  :return-value t
+  :reg-form (lambda (idx) `(gr ,idx))
+  :stack-form (lambda (off) `(cr32 (wrap 32 (+ (gr 13) ,off)))))
+
+(defgba-swi #x00 "BIOS::SoftReset" :ret :void :args () :outcomes (:wait)
+  (bios-soft-reset) 1)
+
+(defgba-swi #x01 "BIOS::RegisterRamReset" :ret :void :args ((flags :u32))
+  (bios-register-ram-reset flags) 0)
+
+(defgba-swi (#x02 #x03) "BIOS::Halt" :ret :void :args () :outcomes (:wait)
+  (bios-wait-enter)
+  (setf (gr 2) 0 (gr 12) #x04000000 (arm-pc *cpu*) +bios-halt+)
+  (setq *halted* 1)
+  1)
+
+(defgba-swi #x04 "BIOS::IntrWait" :ret :void :args ((discard :u32) (flags :u32)) :outcomes (:wait)
+  (bios-intr-wait discard))
+
+(defgba-swi #x05 "BIOS::VBlankIntrWait" :ret :void :args () :outcomes (:wait)
+  (setf (gr 0) 1 (gr 1) 1)
+  (bios-intr-wait 1))
+
+(defgba-swi #x06 "BIOS::Div" :ret :i32 :args ((num :i32) (den :i32)) :clobbers ("R0" "R1" "R3")
+  (bios-div (sext 32 num) (sext 32 den)) 0)
+
+(defgba-swi #x07 "BIOS::DivArm" :ret :i32 :args ((den :i32) (num :i32)) :clobbers ("R0" "R1" "R3")
+  (bios-div (sext 32 num) (sext 32 den)) 0)
+
+(defgba-swi #x08 "BIOS::Sqrt" :ret :u32 :args ((x :u32))
+  (setf (gr 0) (bios-sqrt x)) 0)
+
+(defgba-swi #x09 "BIOS::ArcTan" :ret :i32 :args ((tan :i32)) :clobbers ("R0" "R1" "R3")
+  (setf (gr 0) (wrap 32 (bios-arctan (sext 32 tan))) (gr 1) (wrap 32 *atan-a*) (gr 3) (wrap 32 *atan-b*)) 0)
+
+(defgba-swi #x0A "BIOS::ArcTan2" :ret :u32 :args ((x :i32) (y :i32)) :clobbers ("R0" "R1" "R3")
+  (setq *atan-a* (sext 32 y))
+  (setf (gr 0) (bios-arctan2 (sext 32 x) (sext 32 y)) (gr 1) (wrap 32 *atan-a*) (gr 3) #x170) 0)
+
+(defgba-swi #x0B "BIOS::CpuSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32))
+  (bios-cpu-set src dst cnt 0) 0)
+
+(defgba-swi #x0C "BIOS::CpuFastSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32))
+  (bios-cpu-set src dst cnt 1) 0)
+
+(defgba-swi #x0D "BIOS::GetBiosChecksum" :ret :u32 :args ()
+  (setf (gr 0) #xBAAE187F) 0)
+
+(defgba-swi #x0E "BIOS::BgAffineSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32))
+  (bios-bg-affine-set src dst cnt) 0)
+
+(defgba-swi #x0F "BIOS::ObjAffineSet" :ret :void :args ((src :addr) (dst :addr) (cnt :u32) (off :u32))
+  (bios-obj-affine-set src dst cnt off) 0)
+
+(defgba-swi #x10 "BIOS::BitUnPack" :ret :void :args ((src :addr) (dst :addr) (info :addr))
+  (bios-bit-unpack src dst info) 0)
+
+(defgba-swi #x11 "BIOS::LZ77UnCompWram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-lz77 src dst 0) 0)
+
+(defgba-swi #x12 "BIOS::LZ77UnCompVram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-lz77 src dst 1) 0)
+
+(defgba-swi #x13 "BIOS::HuffUnComp" :ret :void :args ((src :addr) (dst :addr)) :clobbers ("R0" "R1")
+  (bios-huffman src dst) (bios-stream-ends) 0)
+
+(defgba-swi #x14 "BIOS::RLUnCompWram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-run-length src dst 0) 0)
+
+(defgba-swi #x15 "BIOS::RLUnCompVram" :ret :void :args ((src :addr) (dst :addr))
+  (bios-run-length src dst 1) 0)
+
+(defgba-swi #x16 "BIOS::Diff8bitUnFilterWram" :ret :void :args ((src :addr) (dst :addr)) :clobbers ("R0" "R1")
+  (bios-unfilter src dst 1 1) (bios-stream-ends) 0)
+
+(defgba-swi #x17 "BIOS::Diff8bitUnFilterVram" :ret :void :args ((src :addr) (dst :addr)) :clobbers ("R0" "R1")
+  (bios-unfilter src dst 1 2) (bios-stream-ends) 0)
+
+(defgba-swi #x18 "BIOS::Diff16bitUnFilter" :ret :void :args ((src :addr) (dst :addr)) :clobbers ("R0" "R1")
+  (bios-unfilter src dst 2 2) (bios-stream-ends) 0)
+
+;; SoundBias: the level at once (the BIOS steps it there)
+(defgba-swi #x19 "BIOS::SoundBias" :ret :void :args ((level :u32))
+  (cw16 #x04000088 (logior (logand (cr16 #x04000088) #xFC00) (if (= level 0) 0 #x200))) 0)
+
+(defgba-swi #x1F "BIOS::MidiKey2Freq" :ret :u32 :args ((wd :addr) (mk :u32) (fp :u32))
+  (setf (gr 0) (bios-midi-key-2-freq wd mk fp)) 0)
+
+(defgba-swi #x1A "BIOS::SoundDriverInit" :ret :void :args () (bios-sound-driver #x1A) 0)
+(defgba-swi #x1B "BIOS::SoundDriverMode" :ret :void :args () (bios-sound-driver #x1B) 0)
+(defgba-swi #x1C "BIOS::SoundDriverMain" :ret :void :args () (bios-sound-driver #x1C) 0)
+(defgba-swi #x1D "BIOS::SoundDriverVSync" :ret :void :args () (bios-sound-driver #x1D) 0)
+(defgba-swi #x1E "BIOS::SoundChannelClear" :ret :void :args () (bios-sound-driver #x1E) 0)
+(defgba-swi #x20 "BIOS::SoundDriver20" :ret :void :args () (bios-sound-driver #x20) 0)
+(defgba-swi #x21 "BIOS::SoundDriver21" :ret :void :args () (bios-sound-driver #x21) 0)
+(defgba-swi #x22 "BIOS::SoundDriver22" :ret :void :args () (bios-sound-driver #x22) 0)
+(defgba-swi #x23 "BIOS::SoundDriver23" :ret :void :args () (bios-sound-driver #x23) 0)
+(defgba-swi #x24 "BIOS::SoundDriver24" :ret :void :args () (bios-sound-driver #x24) 0)
+(defgba-swi #x28 "BIOS::SoundDriverVSyncOff" :ret :void :args () (bios-sound-driver #x28) 0)
+(defgba-swi #x29 "BIOS::SoundDriverVSyncOn" :ret :void :args () (bios-sound-driver #x29) 0)
+(defgba-swi #x2F "BIOS::SoundDriver2F" :ret :void :args () (bios-sound-driver #x2F) 0)
+
+;; MultiBoot: no cable, the transfer fails
+(defgba-swi #x25 "BIOS::MultiBoot" :ret :u32 :args ()
+  (setf (gr 0) 1) 0)
+
+;; SoundDriverGetJumpList: 36 pointers to a call that returns at once
+(defgba-swi #x2A "BIOS::SoundDriverGetJumpList" :ret :addr :args ((dst :addr)) :clobbers ("R0" "R1")
+  (dotimes (i 36) (cw32 (wrap 32 (+ dst (* 4 i))) +bios-nop+))
+  (setf (gr 0) (wrap 32 (+ dst (* 36 4))) (gr 1) 0)
+  0)
+
+(define-swi-dispatch bios-swi-dispatch
+  :abi :aapcs32
+  :at +bios-swi-entry+
+  :mask #xFF
+  :cpu-sym nil
+  :num-sym number
+  :return-value t
+  :otherwise ((setq *bios-unknown* (+ *bios-unknown* 1) *bios-unknown-last* number)
+              (when (once (+ 16 (logand number 31)))
+                (say 0 "bios: SWI " (hex number 2) " is not described: it returns at once, the registers as they were"))
+              0))
+
 (defun bios-swi (number)
   "the call NUMBER, on the registers -> 1 when it does not return to its caller (it waits, its frames made, or it
    reset the machine), else 0"
   (declare (type u32 number))
   (setq *bios-calls* (+ *bios-calls* 1))
-  (if (bios-refused-p number (gr 0))
-      0
-      (case number
-        (#x00 (bios-soft-reset) 1)
-        (#x01 (bios-register-ram-reset (gr 0)) 0)
-        ((#x02 #x03)
-         (bios-wait-enter)
-         (setf (gr 2) 0 (gr 12) #x04000000 (arm-pc *cpu*) +bios-halt+)
-         (setq *halted* 1)
-         1)
-        ((#x04 #x05)
-         (when (= number 5) (setf (gr 0) 1 (gr 1) 1))
-         (let ((discard (/= (gr 0) 0)))
-           (bios-wait-enter)
-           (let ((sp (wrap 32 (- (gr 13) 8))))
-             (declare (type u32 sp))
-             (cw32 sp (gr 4)) (cw32 (+ sp 4) (gr 14))
-             (setf (gr 13) sp))
-           (setf (gr 3) 0 (gr 4) 1 (gr 12) #x04000000 (arm-pc *cpu*) +bios-intr-wait+)
-           (when discard
-             (intr-check)
-             (setf (gr 14) (- +bios-intr-wait+ 4))
-             (setq *halted* 1)))
-         1)
-        (#x06 (bios-div (sext 32 (gr 0)) (sext 32 (gr 1))) 0)
-        (#x07 (bios-div (sext 32 (gr 1)) (sext 32 (gr 0))) 0)
-        (#x08 (setf (gr 0) (bios-sqrt (gr 0))) 0)
-        (#x09 (setf (gr 0) (wrap 32 (bios-arctan (sext 32 (gr 0)))) (gr 1) (wrap 32 *atan-a*) (gr 3) (wrap 32 *atan-b*))
-         0)
-        (#x0A (setq *atan-a* (sext 32 (gr 1)))
-         (setf (gr 0) (bios-arctan2 (sext 32 (gr 0)) (sext 32 (gr 1))) (gr 1) (wrap 32 *atan-a*) (gr 3) #x170)
-         0)
-        (#x0B (bios-cpu-set (gr 0) (gr 1) (gr 2) 0) 0)
-        (#x0C (bios-cpu-set (gr 0) (gr 1) (gr 2) 1) 0)
-        (#x0D (setf (gr 0) #xBAAE187F) 0)
-        (#x0E (bios-bg-affine-set (gr 0) (gr 1) (gr 2)) 0)
-        (#x0F (bios-obj-affine-set (gr 0) (gr 1) (gr 2) (gr 3)) 0)
-        (#x10 (bios-bit-unpack (gr 0) (gr 1) (gr 2)) 0)
-        (#x11 (bios-lz77 (gr 0) (gr 1) 0) 0)
-        (#x12 (bios-lz77 (gr 0) (gr 1) 1) 0)
-        (#x13 (bios-huffman (gr 0) (gr 1)) (bios-stream-ends) 0)
-        (#x14 (bios-run-length (gr 0) (gr 1) 0) 0)
-        (#x15 (bios-run-length (gr 0) (gr 1) 1) 0)
-        (#x16 (bios-unfilter (gr 0) (gr 1) 1 1) (bios-stream-ends) 0)
-        (#x17 (bios-unfilter (gr 0) (gr 1) 1 2) (bios-stream-ends) 0)
-        (#x18 (bios-unfilter (gr 0) (gr 1) 2 2) (bios-stream-ends) 0)
-        ;; SoundBias: the level at once (the BIOS steps it there)
-        (#x19 (cw16 #x04000088 (logior (logand (cr16 #x04000088) #xFC00) (if (= (gr 0) 0) 0 #x200))) 0)
-        (#x1F (setf (gr 0) (bios-midi-key-2-freq (gr 0) (gr 1) (gr 2))) 0)
-        ((#x1A #x1B #x1C #x1D #x1E #x20 #x21 #x22 #x23 #x24 #x28 #x29 #x2F) (bios-sound-driver number) 0)
-        ;; MultiBoot: no cable, the transfer fails
-        (#x25 (setf (gr 0) 1) 0)
-        ;; SoundDriverGetJumpList: 36 pointers to a call that returns at once
-        (#x2A (dotimes (i 36) (cw32 (wrap 32 (+ (gr 0) (* 4 i))) +bios-nop+))
-         (setf (gr 0) (wrap 32 (+ (gr 0) (* 36 4))) (gr 1) 0)
-         0)
-        (t (setq *bios-unknown* (+ *bios-unknown* 1) *bios-unknown-last* number)
-           (when (once (+ 16 (logand number 31)))
-             (say 0 "bios: SWI " (hex number 2) " is not described: it returns at once, the registers as they were"))
-           0))))
+  (if (bios-refused-p number (gr 0)) 0 (bios-swi-dispatch number)))
 
 ;;; ---- the hooks ------------------------------------------------------------------------------------------------
 

@@ -240,256 +240,331 @@
   (setf (aref (ppu-gpr cpu) 3) val)
   nil)
 
-(defun krnl-dispatch-xboxkrnl (cpu ord)
-  "Dispatch an xboxkrnl.exe ordinal call on CPU."
-  (declare (type ppu cpu) (type u16 ord))
-  (let ((a0 (wrap 32 (aref (ppu-gpr cpu) 3)))
-        (a1 (wrap 32 (aref (ppu-gpr cpu) 4)))
-        (a2 (wrap 32 (aref (ppu-gpr cpu) 5)))
-        (a3 (wrap 32 (aref (ppu-gpr cpu) 6)))
-        (a4 (wrap 32 (aref (ppu-gpr cpu) 7)))
-        (a5 (wrap 32 (aref (ppu-gpr cpu) 8))))
-    (declare (type u32 a0 a1 a2 a3 a4 a5) (ignorable a3 a4 a5))
-    (cond
-      ((or (= ord +ord-dbg-breakpoint+) (= ord +ord-dbg-breakpoint-status+))
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-dbg-print+)
-       (dbg-capture-cstr a0)
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-ex-create-thread+)
-       (let ((tid *next-thread-id*)
-             (hdl *next-handle*))
-         (declare (type u32 tid hdl))
-         (setq *next-thread-id* (+ *next-thread-id* 1)
-               *next-handle* (+ *next-handle* 4))
-         (when (/= a0 0) (mem-write 32 a0 hdl))
-         (when (/= a2 0) (mem-write 32 a2 tid))
-         (krnl-set-r3 cpu +status-success+)))
-      ((= ord +ord-ex-terminate-thread+)
-       (setq *exit-code* a0
-             *x360-stop* 2)
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-ex-get-xconfig-setting+)
-       ;; r3=category, r4=setting, r5=buf, r6=buf_size, r7=req_size_out
-       (when (and (/= a2 0) (>= a3 4))
-         (mem-write 32 a2 1))
-       (when (/= a4 0)
-         (mem-write 32 a4 4))
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-ke-delay-exec-thread+)
-       (setq *now* (+ *now* 1000))
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-ke-get-cur-proc-type+)
-       (krnl-set-r3 cpu 1)) ; title/user process
-      ((= ord +ord-ke-query-perf-freq+)
-       (krnl-set-r3 cpu +tb-hz+))
-      ((= ord +ord-ke-query-sys-time+)
-       (when (/= a0 0)
-         ;; 100-ns ticks since 1601-01-01 base + virtual microseconds * 10
-         (let ((ft (+ #x01D0000000000000 (* (x360-clock-usec) 10))))
-           (declare (type u64 ft))
-           (mem-write 64 a0 ft)
-           (mem-write 64 (+ +kdata-base+ +kdata-ts-bundle+) ft)))
-       (krnl-set-r3 cpu +status-success+))
-      ((or (= ord +ord-ke-set-base-prio-thread+) (= ord +ord-ke-set-affinity-thread+))
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-ke-tls-alloc+)
-       (let ((found #xFFFFFFFF))
-         (declare (type u32 found))
-         (dotimes (i +max-tls+)
-           (when (= (aref *tls-used* i) 0)
-             (setf (aref *tls-used* i) 1
-                   (aref *tls-val* i) 0)
-             (setq found i)
-             (return)))
-         (krnl-set-r3 cpu found)))
-      ((= ord +ord-ke-tls-free+)
-       (if (< a0 +max-tls+)
-           (progn
-             (setf (aref *tls-used* a0) 0
-                   (aref *tls-val* a0) 0)
-             (krnl-set-r3 cpu 1))
-           (krnl-set-r3 cpu 0)))
-      ((= ord +ord-ke-tls-get-value+)
-       (if (and (< a0 +max-tls+) (= (aref *tls-used* a0) 1))
-           (krnl-set-r3 cpu (aref *tls-val* a0))
-           (krnl-set-r3 cpu 0)))
-      ((= ord +ord-ke-tls-set-value+)
-       (if (and (< a0 +max-tls+) (= (aref *tls-used* a0) 1))
-           (progn
-             (setf (aref *tls-val* a0) a1)
-             (krnl-set-r3 cpu 1))
-           (krnl-set-r3 cpu 0)))
-      ((= ord +ord-mm-alloc-phys+)
-       ;; r3=access, r4=size
-       (krnl-set-r3 cpu (x360-phys-alloc a1 #x1000)))
-      ((= ord +ord-mm-alloc-phys-ex+)
-       ;; r3=flags, r4=size, r5=protect, r6=min, r7=max, r8=alignment
-       (let ((al (if (= a5 0) #x1000 a5)))
-         (declare (type u32 al))
-         (krnl-set-r3 cpu (x360-phys-alloc a1 al))))
-      ((= ord +ord-mm-free-phys+)
-       ;; r3=type, r4=base
-       (x360-phys-free a1)
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-mm-get-phys-addr+)
-       (krnl-set-r3 cpu (x360-phys-translate a0)))
-      ((= ord +ord-mm-query-alloc-size+)
-       (krnl-set-r3 cpu (x360-alloc-size a0)))
-      ((= ord +ord-mm-query-statistics+)
-       ;; MM_STATISTICS: +0 length, +4 total_phys_pages (512 MiB / 4 KiB = 131072), +8 kernel_pages, +12 avail_pages
-       (when (/= a0 0)
-         (let* ((total (ash +phys-size+ -12))
-                (used (ash *phys-used* -12))
-                (avail (if (> total used) (- total used) 0)))
-           (declare (type u32 total used avail))
-           (mem-write 32 (+ a0 4) total)
-           (mem-write 32 (+ a0 8) 4096)
-           (mem-write 32 (+ a0 12) avail)))
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-nt-alloc-virt+)
-       ;; r3=base_addr_ptr, r4=region_size_ptr
-       (if (or (= a0 0) (= a1 0))
-           (krnl-set-r3 cpu +status-invalid-parameter+)
-           (let* ((req (mem-read 32 a1))
-                  (va (x360-virt-alloc req #x10000)))
-             (declare (type u32 req va))
-             (if (= va 0)
-                 (krnl-set-r3 cpu +status-no-memory+)
-                 (progn
-                   (mem-write 32 a0 va)
-                   (mem-write 32 a1 (x360-alloc-size va))
-                   (krnl-set-r3 cpu +status-success+))))))
-      ((= ord +ord-nt-free-virt+)
-       (when (/= a0 0)
-         (x360-virt-free (mem-read 32 a0)))
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-nt-yield-execution+)
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-rtl-init-ansi-string+)
-       ;; r3=ANSI_STRING*, r4=cstr
-       (when (/= a0 0)
-         (let ((len (x360-cstr-len a1)))
-           (declare (type u32 len))
-           (mem-write 16 a0 (wrap 16 len))
-           (mem-write 16 (+ a0 2) (wrap 16 (if (= a1 0) 0 (+ len 1))))
-           (mem-write 32 (+ a0 4) a1)))
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-rtl-init-unicode-string+)
-       ;; r3=UNICODE_STRING*, r4=wstr
-       (when (/= a0 0)
-         (let ((bytes (* (x360-wstr-len a1) 2)))
-           (declare (type u32 bytes))
-           (mem-write 16 a0 (wrap 16 bytes))
-           (mem-write 16 (+ a0 2) (wrap 16 (if (= a1 0) 0 (+ bytes 2))))
-           (mem-write 32 (+ a0 4) a1)))
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-xex-check-priv+)
-       (krnl-set-r3 cpu 1))
-      ((= ord +ord-xex-get-module-handle+)
-       (when (/= a1 0) (mem-write 32 a1 +lib-xboxkrnl+))
-       (krnl-set-r3 cpu +status-success+))
-      ((= ord +ord-xex-get-proc-addr+)
-       ;; r3=module_handle, r4=ordinal, r5=out_addr_ptr
-       (let ((lib (if (= a0 +lib-xam+) +lib-xam+ +lib-xboxkrnl+)))
-         (declare (type u8 lib))
-         (when (/= a2 0)
-           (mem-write 32 a2 (krnl-thunk-addr lib (wrap 16 a1))))
-         (krnl-set-r3 cpu +status-success+)))
-      ((= ord +ord-vd-get-cur-display-info+)
-       (when (/= a0 0)
-         (mem-write 32 (+ a0 0) *fb-w*)
-         (mem-write 32 (+ a0 4) *fb-h*)
-         (mem-write 32 (+ a0 8) *fb-fmt*))
-       (krnl-set-r3 cpu 0))
-      ((or (= ord +ord-vd-init-engines+)
-           (= ord +ord-vd-init-ring-buffer+)
-           (= ord +ord-vd-init-scaler-cmd-buf+)
-           (= ord +ord-vd-persist-display+)
-           (= ord +ord-vd-enable-clock-gating+)
-           (= ord +ord-vd-set-gfx-irq-cb+))
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-vd-query-video-flags+)
-       (krnl-set-r3 cpu #x00000003)) ; widescreen + HD
-      ((= ord +ord-vd-query-video-mode+)
-       ;; XVIDEO_MODE: +0 width, +4 height, +8 interlaced, +12 widescreen, +16 hidef, +20 refresh(f32=60.0), +24 std
-       (when (/= a0 0)
-         (mem-write 32 (+ a0 0) *fb-w*)
-         (mem-write 32 (+ a0 4) *fb-h*)
-         (mem-write 32 (+ a0 8) 0)
-         (mem-write 32 (+ a0 12) 1)
-         (mem-write 32 (+ a0 16) 1)
-         (mem-write 32 (+ a0 20) #x42700000) ; IEEE float 60.0
-         (mem-write 32 (+ a0 24) 1))         ; NTSC_M
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-vd-set-display-mode+)
-       ;; r3=width, r4=height, r5=stride (or 0 -> width), r6=fmt
-       (when (and (> a0 0) (<= a0 1920) (> a1 0) (<= a1 1080))
-         (setq *fb-w* a0
-               *fb-h* a1
-               *fb-stride* (if (> a2 0) a2 a0)
-               *fb-fmt* (if (<= a3 1) a3 +fb-fmt-xrgb8888+)))
-       (krnl-set-r3 cpu 0))
-      ((= ord +ord-vd-swap+)
-       ;; r3=front_buffer_va (optional: if non-zero, set active display buffer)
-       (when (/= a0 0)
-         (setq *fb-addr* a0
-               *fb-enabled* 1))
-       (setq *vd-swap-count* (+ *vd-swap-count* 1)
-             *frames* (+ *frames* 1)
-             *frame-done* 1)
-       (x360-frame)
-       (krnl-set-r3 cpu 0))
-      (t
-       (setq *krnl-unknown-calls* (+ *krnl-unknown-calls* 1))
-       (when (>= *fmt-verbose* 1)
-         (say 0 "x360: unimplemented xboxkrnl ordinal " (udec ord)))
-       (krnl-set-r3 cpu +status-not-implemented+))))
-  nil)
+;;; ---- Declarative :ppc64-elf ordinal HLE hooks (src/core/hook.lisp) -------------------------
 
-(defun krnl-dispatch-xam (cpu ord)
-  "Dispatch an xam.xex ordinal call on CPU."
-  (declare (type ppu cpu) (type u16 ord))
-  (let ((a0 (wrap 32 (aref (ppu-gpr cpu) 3)))
-        (a1 (wrap 32 (aref (ppu-gpr cpu) 4)))
-        (a2 (wrap 32 (aref (ppu-gpr cpu) 5))))
-    (declare (type u32 a0 a1 a2) (ignorable a1))
-    (cond
-      ((= ord +xam-input-get-caps+)
-       (if (= a0 0)
-           (krnl-set-r3 cpu 0)
-           (krnl-set-r3 cpu +error-device-not-conn+)))
-      ((= ord +xam-input-get-state+)
-       ;; r3=user_index, r4=flags, r5=XINPUT_STATE* (+0 packet, +4 buttons u16)
-       (if (/= a0 0)
-           (krnl-set-r3 cpu +error-device-not-conn+)
-           (progn
-             (when (/= a2 0)
-               (mem-write 32 a2 *xinput-packet*)
-               (mem-write 16 (+ a2 4) (wrap 16 *pad-buttons*))
-               (mem-write 16 (+ a2 6) 0)
-               (mem-write 64 (+ a2 8) 0))
-             (setq *xinput-packet* (+ *xinput-packet* 1))
-             (krnl-set-r3 cpu 0))))
-      ((= ord +xam-input-set-state+)
-       (krnl-set-r3 cpu (if (= a0 0) 0 +error-device-not-conn+)))
-      ((= ord +xam-get-system-version+)
-       (krnl-set-r3 cpu 0))
-      ((= ord +xam-loader-terminate-title+)
-       (setq *exit-code* 0
-             *x360-stop* 2)
-       (krnl-set-r3 cpu 0))
-      ((= ord +xam-notify-create-listener+)
-       (let ((hdl *next-handle*))
-         (declare (type u32 hdl))
-         (setq *next-handle* (+ *next-handle* 4))
-         (krnl-set-r3 cpu hdl)))
-      (t
-       (setq *krnl-unknown-calls* (+ *krnl-unknown-calls* 1))
-       (when (>= *fmt-verbose* 1)
-         (say 0 "x360: unimplemented xam ordinal " (udec ord)))
-       (krnl-set-r3 cpu +status-not-implemented+))))
-  nil)
+(defconstant +xam-thunk-base+ (+ +hle-thunk-base+ #x10000))
+
+(define-swi-hook-macro defx360-krnl
+  :abi :ppc64-elf
+  :at +hle-thunk-base+
+  :selector "R11"
+  :selector-mask #xFFFF
+  :prefix "X360/KRNL-"
+  :package :sys.x360
+  :outcomes (:go :ended)
+  :cpu-sym cpu
+  :cpu-type ppu
+  :arg-type u32
+  :reg-form (lambda (idx) `(wrap 32 (aref (ppu-gpr cpu) ,(+ 3 idx))))
+  :stack-form (lambda (off) `(mem-read 32 (wrap 32 (+ (wrap 32 (aref (ppu-gpr cpu) 1)) 48 ,off))))
+  :ret-form (lambda (place val) (declare (ignore place)) `(krnl-set-r3 cpu ,val)))
+
+(define-swi-hook-macro defx360-xam
+  :abi :ppc64-elf
+  :at +xam-thunk-base+
+  :selector "R11"
+  :selector-mask #xFFFF
+  :prefix "X360/XAM-"
+  :package :sys.x360
+  :outcomes (:go :ended)
+  :cpu-sym cpu
+  :cpu-type ppu
+  :arg-type u32
+  :reg-form (lambda (idx) `(wrap 32 (aref (ppu-gpr cpu) ,(+ 3 idx))))
+  :stack-form (lambda (off) `(mem-read 32 (wrap 32 (+ (wrap 32 (aref (ppu-gpr cpu) 1)) 48 ,off))))
+  :ret-form (lambda (place val) (declare (ignore place)) `(krnl-set-r3 cpu ,val)))
+
+;;; ---- xboxkrnl.exe ordinals -----------------------------------------------------------------
+
+(defx360-krnl (+ord-dbg-breakpoint+ +ord-dbg-breakpoint-status+) "xboxkrnl::DbgBreakPoint" :ret :u32 :args ()
+  0)
+
+(defx360-krnl +ord-dbg-print+ "xboxkrnl::DbgPrint" :ret :u32 :args ((fmt :addr))
+  (dbg-capture-cstr fmt)
+  +status-success+)
+
+(defx360-krnl +ord-ex-create-thread+ "xboxkrnl::ExCreateThread" :ret :u32
+  :args ((p-hdl :addr) (stack-sz :u32) (p-tid :addr))
+  (let ((tid *next-thread-id*)
+        (hdl *next-handle*))
+    (declare (type u32 tid hdl))
+    (setq *next-thread-id* (+ *next-thread-id* 1)
+          *next-handle* (+ *next-handle* 4))
+    (when (/= p-hdl 0) (mem-write 32 p-hdl hdl))
+    (when (/= p-tid 0) (mem-write 32 p-tid tid))
+    +status-success+))
+
+(defx360-krnl +ord-ex-terminate-thread+ "xboxkrnl::ExTerminateThread" :ret :u32
+  :args ((code :u32)) :outcomes (:ended)
+  (setq *exit-code* code
+        *x360-stop* 2)
+  +status-success+)
+
+(defx360-krnl +ord-ex-get-xconfig-setting+ "xboxkrnl::ExGetXConfigSetting" :ret :u32
+  :args ((category :u32) (setting :u32) (buf :addr) (buf-size :u32) (req-size :addr))
+  (when (and (/= buf 0) (>= buf-size 4))
+    (mem-write 32 buf 1))
+  (when (/= req-size 0)
+    (mem-write 32 req-size 4))
+  +status-success+)
+
+(defx360-krnl +ord-ke-delay-exec-thread+ "xboxkrnl::KeDelayExecutionThread" :ret :u32 :args ()
+  (setq *now* (+ *now* 1000))
+  +status-success+)
+
+(defx360-krnl +ord-ke-get-cur-proc-type+ "xboxkrnl::KeGetCurrentProcessType" :ret :u32 :args ()
+  1) ; title/user process
+
+(defx360-krnl +ord-ke-query-perf-freq+ "xboxkrnl::KeQueryPerformanceFrequency" :ret :u64 :args ()
+  +tb-hz+)
+
+(defx360-krnl +ord-ke-query-sys-time+ "xboxkrnl::KeQuerySystemTime" :ret :u32 :args ((p-ft :addr))
+  (when (/= p-ft 0)
+    ;; 100-ns ticks since 1601-01-01 base + virtual microseconds * 10
+    (let ((ft (+ #x01D0000000000000 (* (x360-clock-usec) 10))))
+      (declare (type u64 ft))
+      (mem-write 64 p-ft ft)
+      (mem-write 64 (+ +kdata-base+ +kdata-ts-bundle+) ft)))
+  +status-success+)
+
+(defx360-krnl (+ord-ke-set-base-prio-thread+ +ord-ke-set-affinity-thread+)
+  "xboxkrnl::KeSetThreadSched" :ret :u32 :args ()
+  0)
+
+(defx360-krnl +ord-ke-tls-alloc+ "xboxkrnl::KeTlsAlloc" :ret :u32 :args ()
+  (let ((found #xFFFFFFFF))
+    (declare (type u32 found))
+    (dotimes (i +max-tls+)
+      (when (= (aref *tls-used* i) 0)
+        (setf (aref *tls-used* i) 1
+              (aref *tls-val* i) 0)
+        (setq found i)
+        (return)))
+    found))
+
+(defx360-krnl +ord-ke-tls-free+ "xboxkrnl::KeTlsFree" :ret :u32 :args ((idx :u32))
+  (if (< idx +max-tls+)
+      (progn
+        (setf (aref *tls-used* idx) 0
+              (aref *tls-val* idx) 0)
+        1)
+      0))
+
+(defx360-krnl +ord-ke-tls-get-value+ "xboxkrnl::KeTlsGetValue" :ret :u32 :args ((idx :u32))
+  (if (and (< idx +max-tls+) (= (aref *tls-used* idx) 1))
+      (aref *tls-val* idx)
+      0))
+
+(defx360-krnl +ord-ke-tls-set-value+ "xboxkrnl::KeTlsSetValue" :ret :u32 :args ((idx :u32) (val :u32))
+  (if (and (< idx +max-tls+) (= (aref *tls-used* idx) 1))
+      (progn
+        (setf (aref *tls-val* idx) val)
+        1)
+      0))
+
+(defx360-krnl +ord-mm-alloc-phys+ "xboxkrnl::MmAllocatePhysicalMemory" :ret :addr
+  :args ((access :u32) (size :u32))
+  (x360-phys-alloc size #x1000))
+
+(defx360-krnl +ord-mm-alloc-phys-ex+ "xboxkrnl::MmAllocatePhysicalMemoryEx" :ret :addr
+  :args ((flags :u32) (size :u32) (protect :u32) (min-addr :u32) (max-addr :u32) (align :u32))
+  (let ((al (if (= align 0) #x1000 align)))
+    (declare (type u32 al))
+    (x360-phys-alloc size al)))
+
+(defx360-krnl +ord-mm-free-phys+ "xboxkrnl::MmFreePhysicalMemory" :ret :u32
+  :args ((kind :u32) (base :addr))
+  (x360-phys-free base)
+  0)
+
+(defx360-krnl +ord-mm-get-phys-addr+ "xboxkrnl::MmGetPhysicalAddress" :ret :u32 :args ((va :addr))
+  (x360-phys-translate va))
+
+(defx360-krnl +ord-mm-query-alloc-size+ "xboxkrnl::MmQueryAllocationSize" :ret :u32 :args ((va :addr))
+  (x360-alloc-size va))
+
+(defx360-krnl +ord-mm-query-statistics+ "xboxkrnl::MmQueryStatistics" :ret :u32 :args ((p-stat :addr))
+  ;; MM_STATISTICS: +0 length, +4 total_phys_pages (512 MiB / 4 KiB = 131072), +8 kernel_pages, +12 avail_pages
+  (when (/= p-stat 0)
+    (let* ((total (ash +phys-size+ -12))
+           (used (ash *phys-used* -12))
+           (avail (if (> total used) (- total used) 0)))
+      (declare (type u32 total used avail))
+      (mem-write 32 (+ p-stat 4) total)
+      (mem-write 32 (+ p-stat 8) 4096)
+      (mem-write 32 (+ p-stat 12) avail)))
+  +status-success+)
+
+(defx360-krnl +ord-nt-alloc-virt+ "xboxkrnl::NtAllocateVirtualMemory" :ret :u32
+  :args ((p-base :addr) (p-size :addr))
+  (if (or (= p-base 0) (= p-size 0))
+      +status-invalid-parameter+
+      (let* ((req (mem-read 32 p-size))
+             (va (x360-virt-alloc req #x10000)))
+        (declare (type u32 req va))
+        (if (= va 0)
+            +status-no-memory+
+            (progn
+              (mem-write 32 p-base va)
+              (mem-write 32 p-size (x360-alloc-size va))
+              +status-success+)))))
+
+(defx360-krnl +ord-nt-free-virt+ "xboxkrnl::NtFreeVirtualMemory" :ret :u32 :args ((p-base :addr))
+  (when (/= p-base 0)
+    (x360-virt-free (mem-read 32 p-base)))
+  +status-success+)
+
+(defx360-krnl +ord-nt-yield-execution+ "xboxkrnl::NtYieldExecution" :ret :u32 :args ()
+  +status-success+)
+
+(defx360-krnl +ord-rtl-init-ansi-string+ "xboxkrnl::RtlInitAnsiString" :ret :u32
+  :args ((p-str :addr) (cstr :addr))
+  (when (/= p-str 0)
+    (let ((len (x360-cstr-len cstr)))
+      (declare (type u32 len))
+      (mem-write 16 p-str (wrap 16 len))
+      (mem-write 16 (+ p-str 2) (wrap 16 (if (= cstr 0) 0 (+ len 1))))
+      (mem-write 32 (+ p-str 4) cstr)))
+  0)
+
+(defx360-krnl +ord-rtl-init-unicode-string+ "xboxkrnl::RtlInitUnicodeString" :ret :u32
+  :args ((p-str :addr) (wstr :addr))
+  (when (/= p-str 0)
+    (let ((bytes (* (x360-wstr-len wstr) 2)))
+      (declare (type u32 bytes))
+      (mem-write 16 p-str (wrap 16 bytes))
+      (mem-write 16 (+ p-str 2) (wrap 16 (if (= wstr 0) 0 (+ bytes 2))))
+      (mem-write 32 (+ p-str 4) wstr)))
+  0)
+
+(defx360-krnl +ord-xex-check-priv+ "xboxkrnl::XexCheckExecutablePrivilege" :ret :u32 :args ()
+  1)
+
+(defx360-krnl +ord-xex-get-module-handle+ "xboxkrnl::XexGetModuleHandle" :ret :u32
+  :args ((name :addr) (p-hdl :addr))
+  (when (/= p-hdl 0) (mem-write 32 p-hdl +lib-xboxkrnl+))
+  +status-success+)
+
+(defx360-krnl +ord-xex-get-proc-addr+ "xboxkrnl::XexGetProcedureAddress" :ret :u32
+  :args ((hdl :u32) (ordinal :u32) (p-out :addr))
+  (let ((lib (if (= hdl +lib-xam+) +lib-xam+ +lib-xboxkrnl+)))
+    (declare (type u8 lib))
+    (when (/= p-out 0)
+      (mem-write 32 p-out (krnl-thunk-addr lib (wrap 16 ordinal))))
+    +status-success+))
+
+(defx360-krnl +ord-vd-get-cur-display-info+ "xboxkrnl::VdGetCurrentDisplayInformation" :ret :u32
+  :args ((p-info :addr))
+  (when (/= p-info 0)
+    (mem-write 32 (+ p-info 0) *fb-w*)
+    (mem-write 32 (+ p-info 4) *fb-h*)
+    (mem-write 32 (+ p-info 8) *fb-fmt*))
+  0)
+
+(defx360-krnl (+ord-vd-init-engines+ +ord-vd-init-ring-buffer+ +ord-vd-init-scaler-cmd-buf+
+               +ord-vd-persist-display+ +ord-vd-enable-clock-gating+ +ord-vd-set-gfx-irq-cb+)
+  "xboxkrnl::VdInitNoop" :ret :u32 :args ()
+  0)
+
+(defx360-krnl +ord-vd-query-video-flags+ "xboxkrnl::VdQueryVideoFlags" :ret :u32 :args ()
+  #x00000003) ; widescreen + HD
+
+(defx360-krnl +ord-vd-query-video-mode+ "xboxkrnl::VdQueryVideoMode" :ret :u32 :args ((p-mode :addr))
+  ;; XVIDEO_MODE: +0 width, +4 height, +8 interlaced, +12 widescreen, +16 hidef, +20 refresh(f32=60.0), +24 std
+  (when (/= p-mode 0)
+    (mem-write 32 (+ p-mode 0) *fb-w*)
+    (mem-write 32 (+ p-mode 4) *fb-h*)
+    (mem-write 32 (+ p-mode 8) 0)
+    (mem-write 32 (+ p-mode 12) 1)
+    (mem-write 32 (+ p-mode 16) 1)
+    (mem-write 32 (+ p-mode 20) #x42700000) ; IEEE float 60.0
+    (mem-write 32 (+ p-mode 24) 1))         ; NTSC_M
+  0)
+
+(defx360-krnl +ord-vd-set-display-mode+ "xboxkrnl::VdSetDisplayMode" :ret :u32
+  :args ((w :u32) (h :u32) (stride :u32) (fmt :u32))
+  (when (and (> w 0) (<= w 1920) (> h 0) (<= h 1080))
+    (setq *fb-w* w
+          *fb-h* h
+          *fb-stride* (if (> stride 0) stride w)
+          *fb-fmt* (if (<= fmt 1) fmt +fb-fmt-xrgb8888+)))
+  0)
+
+(defx360-krnl +ord-vd-swap+ "xboxkrnl::VdSwap" :ret :u32 :args ((fb-va :addr))
+  (when (/= fb-va 0)
+    (setq *fb-addr* fb-va
+          *fb-enabled* 1))
+  (setq *vd-swap-count* (+ *vd-swap-count* 1)
+        *frames* (+ *frames* 1)
+        *frame-done* 1)
+  (x360-frame)
+  0)
+
+;;; ---- xam.xex ordinals ----------------------------------------------------------------------
+
+(defx360-xam +xam-input-get-caps+ "xam::XamInputGetCapabilities" :ret :u32 :args ((user :u32))
+  (if (= user 0) 0 +error-device-not-conn+))
+
+(defx360-xam +xam-input-get-state+ "xam::XamInputGetState" :ret :u32
+  :args ((user :u32) (flags :u32) (p-state :addr))
+  (if (/= user 0)
+      +error-device-not-conn+
+      (progn
+        (when (/= p-state 0)
+          (mem-write 32 p-state *xinput-packet*)
+          (mem-write 16 (+ p-state 4) (wrap 16 *pad-buttons*))
+          (mem-write 16 (+ p-state 6) 0)
+          (mem-write 64 (+ p-state 8) 0))
+        (setq *xinput-packet* (+ *xinput-packet* 1))
+        0)))
+
+(defx360-xam +xam-input-set-state+ "xam::XamInputSetState" :ret :u32 :args ((user :u32))
+  (if (= user 0) 0 +error-device-not-conn+))
+
+(defx360-xam +xam-get-system-version+ "xam::XamGetSystemVersion" :ret :u32 :args ()
+  0)
+
+(defx360-xam +xam-loader-terminate-title+ "xam::XamLoaderTerminateTitle" :ret :u32
+  :args () :outcomes (:ended)
+  (setq *exit-code* 0
+        *x360-stop* 2)
+  0)
+
+(defx360-xam +xam-notify-create-listener+ "xam::XamNotifyCreateListener" :ret :u32 :args ()
+  (let ((hdl *next-handle*))
+    (declare (type u32 hdl))
+    (setq *next-handle* (+ *next-handle* 4))
+    hdl))
+
+;;; ---- Generated dispatchers (DEFINE-SWI-DISPATCH) -------------------------------------------
+
+(define-swi-dispatch krnl-dispatch-xboxkrnl
+  :abi :ppc64-elf
+  :at +hle-thunk-base+
+  :mask #xFFFF
+  :cpu-sym cpu
+  :cpu-type ppu
+  :num-sym ord
+  :num-type u16
+  :doc "Dispatch an xboxkrnl.exe ordinal call on CPU."
+  :otherwise ((setq *krnl-unknown-calls* (+ *krnl-unknown-calls* 1))
+              (when (>= *fmt-verbose* 1)
+                (say 0 "x360: unimplemented xboxkrnl ordinal " (udec ord)))
+              (krnl-set-r3 cpu +status-not-implemented+)))
+
+(define-swi-dispatch krnl-dispatch-xam
+  :abi :ppc64-elf
+  :at +xam-thunk-base+
+  :mask #xFFFF
+  :cpu-sym cpu
+  :cpu-type ppu
+  :num-sym ord
+  :num-type u16
+  :doc "Dispatch an xam.xex ordinal call on CPU."
+  :otherwise ((setq *krnl-unknown-calls* (+ *krnl-unknown-calls* 1))
+              (when (>= *fmt-verbose* 1)
+                (say 0 "x360: unimplemented xam ordinal " (udec ord)))
+              (krnl-set-r3 cpu +status-not-implemented+)))
 
 (defun krnl-dispatch (cpu lib-id ord)
   "Dispatch an ordinal HLE call for LIB-ID (+lib-xboxkrnl+ or +lib-xam+)."

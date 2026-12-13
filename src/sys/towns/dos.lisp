@@ -112,10 +112,13 @@
 ;;; :selector ("EAX" (ash ah 8)) with :selector-mask #xFF00). DEFINE-TOWNS-INT-DISPATCH generates
 ;;; DOS-INT21 and DOS-INT90 from HOOK-SYSCALLS.
 
+(defconstant +dos-int21-entry+ (+ +trap-base+ (* #x21 4)))
+(defconstant +dos-int90-entry+ (+ +trap-base+ (* #x90 4)))
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *towns-int-entries*
-    `((:dos   ,(+ +trap-base+ (* #x21 4)) #x21)
-      (:tbios ,(+ +trap-base+ (* #x90 4)) #x90))
+    `((:dos   ,+dos-int21-entry+ #x21)
+      (:tbios ,+dos-int90-entry+ #x90))
     "(TABLE ENTRY VECTOR): each HLE interrupt table's IDT trap gate address and vector number")
   (defparameter *towns-int-outcomes* '(:go :error :exit)
     "outcomes of an HLE interrupt body: :go (CF=0), :error (CF=1), :exit (process terminated)")
@@ -133,17 +136,9 @@
            (vec (third spec))
            (where (format nil "~A (INT ~2,'0Xh AH=~2,'0Xh)" name vec ah))
            (h (towns-int-handler table ah))
-           (full (list* :abi :sysv-i386 :via :address :at entry
-                        :selector (list "EAX" (ash ah 8)) :selector-mask #xFF00
-                        :handler h :ret (or (getf plist :ret) :void) :args (getf plist :args)
-                        :effects (or (getf plist :effects) :any)
-                        :install (hook-check-install where plist '(:thunk) :thunk)
-                        :outcomes (hook-check-outcomes where plist *towns-int-outcomes*)
-                        (hook-clobbers-given plist))))
-      (hook-check-proto where full)
-      (hook-check-via where (list :via :address) '(:address) :address)
-      (hook-check-at where full :sysv-i386 nil)
-      (hook-declare name full)
+           (p (if (getf plist :ret) plist (list* :ret :void plist))))
+      (hook-declare-syscall where name :sysv-i386 entry (list "EAX" (ash ah 8)) h p
+                            :selector-mask #xFF00 :outcomes *towns-int-outcomes*)
       `(defun ,h (cpu)
          (declare (type i386 cpu) (ignorable cpu))
          (let ((eax (aref (i386-gprs cpu) 0))
@@ -238,39 +233,41 @@
   ;; Read joypads -> AL=pad1, AH=pad2.
   (setf (aref (i386-gprs cpu) 0) (logior *pad1* (ash *pad2* 8))))
 
-;;; ---- Generated dispatch tables from HOOK-SYSCALLS ---------------------------------------------
+;;; ---- Generated dispatch tables via DEFINE-SWI-DISPATCH ----------------------------------------
 
-(defmacro define-towns-int-dispatch ()
-  "Generate DOS-INT21 and DOS-INT90 from the declared :sysv-i386 hooks (HOOK-SYSCALLS)."
-  (let ((dos-entry (second (assoc :dos *towns-int-entries*)))
-        (tbios-entry (second (assoc :tbios *towns-int-entries*))))
-    `(progn
-       (defun dos-int21 (cpu)
-         "Handle Towns OS / Phar Lap DOS-Extender INT 21h service calls."
-         (declare (type i386 cpu))
-         (let* ((sel (logand (aref (i386-gprs cpu) 0) #xFF00))
-                (cf (the u8
-                         (case sel
-                           ,@(loop for (v nil p) in (hook-syscalls :sysv-i386 dos-entry)
-                                   collect `((,v) (,(getf p :handler) cpu)))
-                           (t (setf (aref (i386-gprs cpu) 0) 1) 1)))))
-           (declare (type u32 sel) (type u8 cf))
-           (dos-iretd cpu cf))
-         nil)
-       (defun dos-int90 (cpu)
-         "Handle FM Towns TBIOS INT 90h minimal HLE services."
-         (declare (type i386 cpu))
-         (let* ((sel (logand (aref (i386-gprs cpu) 0) #xFF00))
-                (cf (the u8
-                         (case sel
-                           ,@(loop for (v nil p) in (hook-syscalls :sysv-i386 tbios-entry)
-                                   collect `((,v) (,(getf p :handler) cpu)))
-                           (t (setf (aref (i386-gprs cpu) 0) 0) 0)))))
-           (declare (type u32 sel) (type u8 cf))
-           (dos-iretd cpu cf))
-         nil))))
+(define-swi-dispatch dos-int21-dispatch
+  :abi :sysv-i386
+  :at +dos-int21-entry+
+  :mask nil
+  :cpu-sym cpu
+  :cpu-type i386
+  :num-sym nil
+  :num-expr (logand (aref (i386-gprs cpu) 0) #xFF00)
+  :return-value t
+  :otherwise ((setf (aref (i386-gprs cpu) 0) 1) 1))
 
-(define-towns-int-dispatch)
+(define-swi-dispatch dos-int90-dispatch
+  :abi :sysv-i386
+  :at +dos-int90-entry+
+  :mask nil
+  :cpu-sym cpu
+  :cpu-type i386
+  :num-sym nil
+  :num-expr (logand (aref (i386-gprs cpu) 0) #xFF00)
+  :return-value t
+  :otherwise ((setf (aref (i386-gprs cpu) 0) 0) 0))
+
+(defun dos-int21 (cpu)
+  "Handle Towns OS / Phar Lap DOS-Extender INT 21h service calls."
+  (declare (type i386 cpu))
+  (dos-iretd cpu (the u8 (dos-int21-dispatch cpu)))
+  nil)
+
+(defun dos-int90 (cpu)
+  "Handle FM Towns TBIOS INT 90h minimal HLE services."
+  (declare (type i386 cpu))
+  (dos-iretd cpu (the u8 (dos-int90-dispatch cpu)))
+  nil)
 
 (defun dos-handle-int (cpu vec)
   "Dispatch IDT trap gate for interrupt vector VEC."
