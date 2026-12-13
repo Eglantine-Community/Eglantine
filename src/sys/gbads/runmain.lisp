@@ -37,10 +37,12 @@
 
 (defun machine-run (until)
   (declare (type u64 until) (ignorable until))
-  (board-keys-update)
-  (board-run-frame)
-  (when (and (= *opt-hashes* 1) (= *frame-done* 1))
-    (say 0 "frame " (udec *frames*) " hash " (hex (board-frame-hash) 16)))
+  (let ((before *frames*))
+    (declare (type u64 before))
+    (board-keys-update)
+    (board-run-frame)
+    (when (and (= *opt-hashes* 1) (/= *frames* before))
+      (say 0 "frame " (udec *frames*) " hash " (hex (board-frame-hash) 16))))
   (case *board-stop*
     (0 +run-go+)
     ((1 2) +run-exit+)

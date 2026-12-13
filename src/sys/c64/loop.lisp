@@ -18,12 +18,8 @@
   ;; Clear CPU state and configure 6510 I/O port ($00/$01 -> $2F / $37: BASIC+KERNAL+I/O)
   (let ((cpu *cpu*))
     (declare (type m6502 cpu))
-    (setf (aref (m6502-r cpu) +ra+) 0 (aref (m6502-r cpu) +rx+) 0 (aref (m6502-r cpu) +ry+) 0
-          (m6502-s cpu) #xFD (m6502-p cpu) #x34
-          (m6502-ddr cpu) #x2F (m6502-por cpu) #x37 (m6502-pin cpu) #x17
-          (m6502-cyc cpu) 0 (m6502-irq cpu) 0 (m6502-nmi cpu) 0
-          (m6502-rst cpu) 0 (m6502-rdy cpu) 1 (m6502-held cpu) 0
-          (m6502-ipoll cpu) 0 (m6502-halt cpu) +halt-run+ (m6502-exc cpu) 0)
+    (m6502-init-cpu cpu)
+    (setf (m6502-ddr cpu) #x2F (m6502-por cpu) #x37 (m6502-pin cpu) #x17)
     (if (> *kernal-size* 0)
         ;; Boot through KERNAL RESET vector at $FFFC/$FFFD
         (let ((vec (logior (c64-peek8 #xFFFC) (ash (c64-peek8 #xFFFD) 8))))
@@ -52,10 +48,5 @@
     (c64-joy-set 0 (logand (host-pad-state 0) #xFFFF))
     (c64-joy-set 1 (logand (host-pad-state 1) #xFFFF))
     (run-until-frame-end (*c64-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-        (progn
-          (c64-step cpu)
-          (when (/= (m6502-exc cpu) 0)
-            (say 0 "run: the 6510 stopped at $" (hex (m6502-pc cpu) 4) ": illegal opcode")
-            (setq *c64-stop* 2)
-            (return)))))
+      (m6502-step-or-fault cpu (c64-step cpu) *c64-stop*)))
   nil)

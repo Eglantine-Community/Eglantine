@@ -32,8 +32,4 @@
   (let ((cpu *cpu*))
     (declare (type m6502 cpu))
     (run-until-frame-end (*pce-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-        (progn
-          (pce-step cpu)
-          (when (/= (m6502-exc cpu) 0)
-            (setq *pce-stop* 2)
-            (return))))))
+      (m6502-step-or-fault cpu (pce-step cpu) *pce-stop* :report nil))))

@@ -28,5 +28,6 @@ set(XSPE_MACHINE_MODES mle)
 set(XSPE_MACHINE_CPU p3)
 set(XSPE_MACHINE_AREAS sys/xbox/kernel)
 set(XSPE_MACHINE_SERVICE_AREAS sys/xbox/kernel)
+set(XSPE_MACHINE_ABI sysv-i386)
 # the binary only: the entry
 set(XSPE_MACHINE_MAIN ${CMAKE_CURRENT_LIST_DIR}/main.lisp)

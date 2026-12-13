@@ -200,111 +200,127 @@
   (write-cstr-literal dst "generic")
   nil)
 
-(defun android-linux-syscall (nr a0 a1 a2 a3)
-  "Dispatch a Linux asm-generic/unistd.h syscall and return its 64-bit result."
-  (declare (type u64 nr a0 a1 a2 a3) (ignorable a3))
-  (setq *svc-calls* (+ *svc-calls* 1))
-  (cond
-    ((= nr +sys-openat+)
-     +neg-enoent+)
-    ((= nr +sys-close+)
-     0)
-    ((= nr +sys-read+)
-     0)
-    ((= nr +sys-write+)
-     ;; a0=fd, a1=buf, a2=count
-     (let ((cnt (min a2 4096)))
-       (declare (type u64 cnt))
-       (when (or (= a0 1) (= a0 2))
-         (dotimes (i (wrap 32 cnt))
-           (stdout-push-byte (wmem-read 8 (+ a1 i)))))
-       a2))
-    ((= nr +sys-writev+)
-     ;; a0=fd, a1=iov*, a2=iovcnt
-     (let ((total 0)
-           (n (min a2 32)))
-       (declare (type u64 total n))
-       (dotimes (i (wrap 32 n))
-         (let* ((base (wmem-read 64 (+ a1 (* i 16))))
-                (len (wmem-read 64 (+ a1 (* i 16) 8)))
-                (c (min len 1024)))
-           (declare (type u64 base len c))
-           (when (or (= a0 1) (= a0 2))
-             (dotimes (k (wrap 32 c))
-               (stdout-push-byte (wmem-read 8 (+ base k)))))
-           (setq total (+ total len))))
-       total))
-    ((or (= nr +sys-exit+) (= nr +sys-exit-group+))
-     (setq *exit-code* (wrap 32 a0)
-           *android-stop* 2)
-     0)
-    ((= nr +sys-set-tid-addr+)
-     (setq *clear-tid-addr* a0)
-     *cur-tid*)
-    ((= nr +sys-futex+)
-     ;; a0=uaddr, a1=op, a2=val
-     (let ((cmd (logand a1 #x7F)))
-       (declare (type u64 cmd))
-       (cond ((or (= cmd 0) (= cmd 9)) ; FUTEX_WAIT / FUTEX_WAIT_BITSET
-              (if (and (/= a0 0) (/= (wmem-read 32 a0) (wrap 32 a2)))
-                  +neg-eagain+
-                  0))
-             (t 0))))
-    ((= nr +sys-nanosleep+)
-     (android-sleep-cycles 1000)
-     0)
-    ((= nr +sys-clock-gettime+)
-     ;; a0=clk_id, a1=struct timespec* {i64 tv_sec, i64 tv_nsec}
-     (when (/= a1 0)
-       (let* ((us (android-clock-usec))
-              (sec (+ 1700000000 (floor us 1000000)))
-              (nsec (* (mod us 1000000) 1000)))
-         (declare (type u64 us sec nsec))
-         (wmem-write 64 a1 sec)
-         (wmem-write 64 (+ a1 8) nsec)))
-     0)
-    ((= nr +sys-sched-yield+)
-     0)
-    ((= nr +sys-uname+)
-     ;; struct utsname: 5 fields of 65 bytes each (sysname, nodename, release, version, machine)
-     (when (/= a0 0)
-       (dotimes (i 390) (wmem-write 8 (+ a0 i) 0))
-       (write-cstr-literal (+ a0 0)   "Linux")
-       (write-cstr-literal (+ a0 65)  "android")
-       (write-cstr-literal (+ a0 130) "6.1.0")
-       (write-cstr-literal (+ a0 195) "#1 SMP")
-       (android-write-uname-machine (+ a0 260)))
-     0)
-    ((= nr +sys-getpid+)
-     *cur-pid*)
-    ((= nr +sys-getppid+)
-     1)
-    ((or (= nr +sys-getuid+) (= nr +sys-geteuid+) (= nr +sys-getgid+) (= nr +sys-getegid+))
-     10000) ; Android AID_APP_START
-    ((= nr +sys-gettid+)
-     *cur-tid*)
-    ((= nr +sys-brk+)
-     (android-brk a0))
-    ((= nr +sys-munmap+)
-     (android-munmap a0 a1))
-    ((= nr +sys-mmap+)
-     (let ((va (android-mmap a0 a1)))
-       (declare (type u64 va))
-       (if (= va 0) +neg-enomem+ va)))
-    ((= nr +sys-mprotect+)
-     0)
-    ((= nr +sys-getrandom+)
-     (let ((cnt (min a1 256)))
-       (declare (type u64 cnt))
-       (dotimes (i (wrap 32 cnt))
-         (setq *prng-state* (wrap 32 (+ (* *prng-state* 1664525) 1013904223)))
-         (wmem-write 8 (+ a0 i) (ldb (byte 8 16) *prng-state*)))
-       cnt))
-    (t
-     (setq *svc-unknown-calls* (+ *svc-unknown-calls* 1))
-     (when (>= *fmt-verbose* 1)
-       (say 0 "android: unimplemented Linux syscall " (udec nr)))
-     +neg-enosys+)))
+;; Declarative Linux asm-generic/unistd.h syscall hooks (src/core/hook.lisp, ABI from build)
+(define-swi-hook-macro defandroid-svc
+  :abi :build
+  :at 0
+  :selector :imm
+  :selector-mask nil
+  :prefix "ANDROID/SVC-"
+  :package :os.android
+  :outcomes (:go :ended)
+  :cpu-sym nil
+  :extra-params ((a0 u64) (a1 u64) (a2 u64) (a3 u64))
+  :arg-type u64
+  :return-value t
+  :reg-form (lambda (idx) (nth idx '(a0 a1 a2 a3)))
+  :stack-form (lambda (off) (declare (ignore off)) 0))
+
+(defandroid-svc +sys-openat+ "linux::openat" :ret :u64 :args () +neg-enoent+)
+(defandroid-svc (+sys-close+ +sys-read+ +sys-sched-yield+ +sys-mprotect+) "linux::noop0" :ret :u64 :args () 0)
+
+(defandroid-svc +sys-write+ "linux::write" :ret :u64 :args ((fd :u64) (buf :addr) (count :usize))
+  (let ((cnt (min count 4096)))
+    (declare (type u64 cnt))
+    (when (or (= fd 1) (= fd 2))
+      (dotimes (i (wrap 32 cnt))
+        (stdout-push-byte (wmem-read 8 (+ buf i)))))
+    count))
+
+(defandroid-svc +sys-writev+ "linux::writev" :ret :u64 :args ((fd :u64) (iov :addr) (iovcnt :usize))
+  (let ((total 0)
+        (n (min iovcnt 32)))
+    (declare (type u64 total n))
+    (dotimes (i (wrap 32 n))
+      (let* ((base (wmem-read 64 (+ iov (* i 16))))
+             (len (wmem-read 64 (+ iov (* i 16) 8)))
+             (c (min len 1024)))
+        (declare (type u64 base len c))
+        (when (or (= fd 1) (= fd 2))
+          (dotimes (k (wrap 32 c))
+            (stdout-push-byte (wmem-read 8 (+ base k)))))
+        (setq total (+ total len))))
+    total))
+
+(defandroid-svc (+sys-exit+ +sys-exit-group+) "linux::exit" :ret :u64 :args ((code :u64))
+  :outcomes (:go :ended)
+  (setq *exit-code* (wrap 32 code)
+        *android-stop* 2)
+  0)
+
+(defandroid-svc +sys-set-tid-addr+ "linux::set_tid_address" :ret :u64 :args ((tidptr :addr))
+  (setq *clear-tid-addr* tidptr)
+  *cur-tid*)
+
+(defandroid-svc +sys-futex+ "linux::futex" :ret :u64 :args ((uaddr :addr) (op :u64) (val :u64))
+  (let ((cmd (logand op #x7F)))
+    (declare (type u64 cmd))
+    (cond ((or (= cmd 0) (= cmd 9)) ; FUTEX_WAIT / FUTEX_WAIT_BITSET
+           (if (and (/= uaddr 0) (/= (wmem-read 32 uaddr) (wrap 32 val)))
+               +neg-eagain+
+               0))
+          (t 0))))
+
+(defandroid-svc +sys-nanosleep+ "linux::nanosleep" :ret :u64 :args ()
+  (android-sleep-cycles 1000)
+  0)
+
+(defandroid-svc +sys-clock-gettime+ "linux::clock_gettime" :ret :u64 :args ((clk-id :u64) (tp :addr))
+  (when (/= tp 0)
+    (let* ((us (android-clock-usec))
+           (sec (+ 1700000000 (floor us 1000000)))
+           (nsec (* (mod us 1000000) 1000)))
+      (declare (type u64 us sec nsec))
+      (wmem-write 64 tp sec)
+      (wmem-write 64 (+ tp 8) nsec)))
+  0)
+
+(defandroid-svc +sys-uname+ "linux::uname" :ret :u64 :args ((buf :addr))
+  ;; struct utsname: 5 fields of 65 bytes each (sysname, nodename, release, version, machine)
+  (when (/= buf 0)
+    (dotimes (i 390) (wmem-write 8 (+ buf i) 0))
+    (write-cstr-literal (+ buf 0)   "Linux")
+    (write-cstr-literal (+ buf 65)  "android")
+    (write-cstr-literal (+ buf 130) "6.1.0")
+    (write-cstr-literal (+ buf 195) "#1 SMP")
+    (android-write-uname-machine (+ buf 260)))
+  0)
+
+(defandroid-svc +sys-getpid+ "linux::getpid" :ret :u64 :args () *cur-pid*)
+(defandroid-svc +sys-getppid+ "linux::getppid" :ret :u64 :args () 1)
+(defandroid-svc (+sys-getuid+ +sys-geteuid+ +sys-getgid+ +sys-getegid+) "linux::getid" :ret :u64 :args () 10000)
+(defandroid-svc +sys-gettid+ "linux::gettid" :ret :u64 :args () *cur-tid*)
+(defandroid-svc +sys-brk+ "linux::brk" :ret :u64 :args ((addr :addr)) (android-brk addr))
+(defandroid-svc +sys-munmap+ "linux::munmap" :ret :u64 :args ((addr :addr) (len :usize)) (android-munmap addr len))
+
+(defandroid-svc +sys-mmap+ "linux::mmap" :ret :u64 :args ((addr :addr) (len :usize))
+  (let ((va (android-mmap addr len)))
+    (declare (type u64 va))
+    (if (= va 0) +neg-enomem+ va)))
+
+(defandroid-svc +sys-getrandom+ "linux::getrandom" :ret :u64 :args ((buf :addr) (buflen :usize))
+  (let ((cnt (min buflen 256)))
+    (declare (type u64 cnt))
+    (dotimes (i (wrap 32 cnt))
+      (setq *prng-state* (wrap 32 (+ (* *prng-state* 1664525) 1013904223)))
+      (wmem-write 8 (+ buf i) (ldb (byte 8 16) *prng-state*)))
+    cnt))
+
+(define-swi-dispatch android-linux-syscall
+  :abi :build
+  :at 0
+  :mask nil
+  :cpu-sym nil
+  :num-sym nr
+  :num-type u64
+  :extra-params ((a0 u64) (a1 u64) (a2 u64) (a3 u64))
+  :return-value t
+  :doc "Dispatch a Linux asm-generic/unistd.h syscall and return its 64-bit result."
+  :prologue ((setq *svc-calls* (+ *svc-calls* 1)))
+  :otherwise ((setq *svc-unknown-calls* (+ *svc-unknown-calls* 1))
+              (when (>= *fmt-verbose* 1)
+                (say 0 "android: unimplemented Linux syscall " (udec nr)))
+              +neg-enosys+))
 
 (defun log-capture-cstr (va)
   (declare (type u64 va))
@@ -319,96 +335,139 @@
         (log-push-byte b)
         (setq i (+ i 1))))))
 
-(defun android-bionic-call (hook-id a0 a1 a2)
-  "Dispatch a bionic HLE hook call and return its 64-bit result."
-  (declare (type u32 hook-id) (type u64 a0 a1 a2))
-  (setq *bionic-calls* (+ *bionic-calls* 1))
-  (cond
-    ((or (= hook-id +hook-log-print+) (= hook-id +hook-log-write+))
-     ;; a0=prio, a1=tag, a2=fmt/text
-     (setq *log-count* (+ *log-count* 1))
-     (let ((n1 (log-capture-cstr a1)))
-       (declare (type u32 n1))
-       (log-push-byte 58) ; ':'
-       (let ((n2 (log-capture-cstr a2)))
-         (declare (type u32 n2))
-         (log-push-byte 10) ; '\n'
-         (+ n1 n2 2))))
-    ((= hook-id +hook-malloc+)
-     (android-malloc a0))
-    ((= hook-id +hook-calloc+)
-     (let* ((tot (wrap 64 (* a0 a1)))
-            (p (android-malloc tot)))
-       (declare (type u64 tot p))
-       (when (and (/= p 0) (<= tot #x01000000))
-         (dotimes (i (wrap 32 tot))
-           (wmem-write 8 (+ p i) 0)))
-       p))
-    ((= hook-id +hook-free+)
-     (android-free a0)
-     0)
-    ((= hook-id +hook-memcpy+)
-     (let ((n (min a2 #x01000000)))
-       (declare (type u64 n))
-       (dotimes (i (wrap 32 n))
-         (wmem-write 8 (+ a0 i) (wmem-read 8 (+ a1 i)))))
-     a0)
-    ((= hook-id +hook-memmove+)
-     (let ((n (min a2 #x01000000)))
-       (declare (type u64 n))
-       (if (or (<= a0 a1) (>= a0 (+ a1 n)))
-           (dotimes (i (wrap 32 n))
-             (wmem-write 8 (+ a0 i) (wmem-read 8 (+ a1 i))))
-           (let ((i (wrap 32 n)))
-             (declare (type u32 i))
-             (loop
-               (when (= i 0) (return))
-               (setq i (- i 1))
-               (wmem-write 8 (+ a0 i) (wmem-read 8 (+ a1 i)))))))
-     a0)
-    ((= hook-id +hook-memset+)
-     (let ((n (min a2 #x01000000))
-           (b (wrap 8 a1)))
-       (declare (type u64 n) (type u8 b))
-       (dotimes (i (wrap 32 n))
-         (wmem-write 8 (+ a0 i) b)))
-     a0)
-    ((= hook-id +hook-strlen+)
-     (wmem-cstr-len a0))
-    ((= hook-id +hook-puts+)
-     (let ((n (wmem-cstr-len a0)))
-       (declare (type u64 n))
-       (dotimes (i (wrap 32 n))
-         (stdout-push-byte (wmem-read 8 (+ a0 i))))
-       (stdout-push-byte 10)
-       (+ n 1)))
-    ((= hook-id +hook-exit+)
-     (setq *exit-code* (wrap 32 a0)
-           *android-stop* 2)
-     0)
-    ((= hook-id +hook-abort+)
-     (setq *exit-code* 134
-           *android-stop* 2)
-     0)
-    ((= hook-id +hook-errno+)
-     (+ +tls-base+ +tls-errno-off+))
-    ((= hook-id +hook-cxa-atexit+)
-     0)
-    ((= hook-id +hook-present+)
-     ;; a0=fb_va, a1=width, a2=height
-     (when (and (/= a0 0) (> a1 0) (<= a1 2160) (> a2 0) (<= a2 3840))
-       (setq *fb-addr* a0
-             *fb-w* (wrap 32 a1)
-             *fb-h* (wrap 32 a2)
-             *fb-stride* (wrap 32 a1)
-             *fb-fmt* +fb-fmt-rgba8888+
-             *fb-enabled* 1))
-     (setq *present-count* (+ *present-count* 1)
-           *frames* (+ *frames* 1)
-           *frame-done* 1)
-     (android-frame)
-     0)
-    (t
-     (when (>= *fmt-verbose* 1)
-       (say 0 "android: unimplemented bionic hook " (udec hook-id)))
-     0)))
+;; Declarative bionic HLE hooks at +HLE-THUNK-BASE+ (src/core/hook.lisp, ABI from build)
+(define-swi-hook-macro defandroid-bionic
+  :abi :build
+  :at +hle-thunk-base+
+  :selector :imm
+  :selector-mask #xFFFF
+  :prefix "ANDROID/BIONIC-"
+  :package :os.android
+  :outcomes (:go :ended)
+  :cpu-sym nil
+  :extra-params ((a0 u64) (a1 u64) (a2 u64))
+  :arg-type u64
+  :return-value t
+  :reg-form (lambda (idx) (nth idx '(a0 a1 a2)))
+  :stack-form (lambda (off) (declare (ignore off)) 0))
+
+(defandroid-bionic (+hook-log-print+ +hook-log-write+) "bionic::__android_log_write"
+  :ret :u64 :args ((prio :u64) (tag :addr) (text :addr))
+  (setq *log-count* (+ *log-count* 1))
+  (let ((n1 (log-capture-cstr tag)))
+    (declare (type u32 n1))
+    (log-push-byte 58) ; ':'
+    (let ((n2 (log-capture-cstr text)))
+      (declare (type u32 n2))
+      (log-push-byte 10) ; '\n'
+      (+ n1 n2 2))))
+
+(defandroid-bionic +hook-malloc+ "bionic::malloc" :ret :addr :args ((size :usize))
+  (android-malloc size))
+
+(defandroid-bionic +hook-calloc+ "bionic::calloc" :ret :addr :args ((nmemb :usize) (size :usize))
+  (let* ((tot (wrap 64 (* nmemb size)))
+         (p (android-malloc tot)))
+    (declare (type u64 tot p))
+    (when (and (/= p 0) (<= tot #x01000000))
+      (dotimes (i (wrap 32 tot))
+        (wmem-write 8 (+ p i) 0)))
+    p))
+
+(defandroid-bionic +hook-free+ "bionic::free" :ret :u64 :args ((ptr :addr))
+  (android-free ptr)
+  0)
+
+(defandroid-bionic +hook-memcpy+ "bionic::memcpy"
+  :ret :addr :args ((dst :addr) (src :addr) (n :usize))
+  :effects ((:writes dst n) (:reads src n))
+  (let ((cnt (min n #x01000000)))
+    (declare (type u64 cnt))
+    (dotimes (i (wrap 32 cnt))
+      (wmem-write 8 (+ dst i) (wmem-read 8 (+ src i)))))
+  dst)
+
+(defandroid-bionic +hook-memmove+ "bionic::memmove"
+  :ret :addr :args ((dst :addr) (src :addr) (n :usize))
+  :effects ((:writes dst n) (:reads src n))
+  (let ((cnt (min n #x01000000)))
+    (declare (type u64 cnt))
+    (if (or (<= dst src) (>= dst (+ src cnt)))
+        (dotimes (i (wrap 32 cnt))
+          (wmem-write 8 (+ dst i) (wmem-read 8 (+ src i))))
+        (let ((i (wrap 32 cnt)))
+          (declare (type u32 i))
+          (loop
+            (when (= i 0) (return))
+            (setq i (- i 1))
+            (wmem-write 8 (+ dst i) (wmem-read 8 (+ src i)))))))
+  dst)
+
+(defandroid-bionic +hook-memset+ "bionic::memset"
+  :ret :addr :args ((dst :addr) (c :u64) (n :usize))
+  :effects ((:writes dst n))
+  (let ((cnt (min n #x01000000))
+        (b (wrap 8 c)))
+    (declare (type u64 cnt) (type u8 b))
+    (dotimes (i (wrap 32 cnt))
+      (wmem-write 8 (+ dst i) b)))
+  dst)
+
+(defandroid-bionic +hook-strlen+ "bionic::strlen" :ret :usize :args ((s :addr))
+  (wmem-cstr-len s))
+
+(defandroid-bionic +hook-puts+ "bionic::puts" :ret :u64 :args ((s :addr))
+  (let ((n (wmem-cstr-len s)))
+    (declare (type u64 n))
+    (dotimes (i (wrap 32 n))
+      (stdout-push-byte (wmem-read 8 (+ s i))))
+    (stdout-push-byte 10)
+    (+ n 1)))
+
+(defandroid-bionic +hook-exit+ "bionic::exit" :ret :u64 :args ((code :u64))
+  :outcomes (:go :ended)
+  (setq *exit-code* (wrap 32 code)
+        *android-stop* 2)
+  0)
+
+(defandroid-bionic +hook-abort+ "bionic::abort" :ret :u64 :args ()
+  :outcomes (:go :ended)
+  (setq *exit-code* 134
+        *android-stop* 2)
+  0)
+
+(defandroid-bionic +hook-errno+ "bionic::__errno" :ret :addr :args ()
+  (+ +tls-base+ +tls-errno-off+))
+
+(defandroid-bionic +hook-cxa-atexit+ "bionic::__cxa_atexit" :ret :u64 :args ()
+  0)
+
+(defandroid-bionic +hook-present+ "bionic::android_present_frame"
+  :ret :u64 :args ((fb :addr) (w :u64) (h :u64))
+  (when (and (/= fb 0) (> w 0) (<= w 2160) (> h 0) (<= h 3840))
+    (setq *fb-addr* fb
+          *fb-w* (wrap 32 w)
+          *fb-h* (wrap 32 h)
+          *fb-stride* (wrap 32 w)
+          *fb-fmt* +fb-fmt-rgba8888+
+          *fb-enabled* 1))
+  (setq *present-count* (+ *present-count* 1)
+        *frames* (+ *frames* 1)
+        *frame-done* 1)
+  (android-frame)
+  0)
+
+(define-swi-dispatch android-bionic-call
+  :abi :build
+  :at +hle-thunk-base+
+  :mask #xFFFF
+  :cpu-sym nil
+  :num-sym hook-id
+  :num-type u32
+  :extra-params ((a0 u64) (a1 u64) (a2 u64))
+  :return-value t
+  :doc "Dispatch a bionic HLE hook call and return its 64-bit result."
+  :prologue ((setq *bionic-calls* (+ *bionic-calls* 1)))
+  :otherwise ((when (>= *fmt-verbose* 1)
+                (say 0 "android: unimplemented bionic hook " (udec hook-id)))
+              0))

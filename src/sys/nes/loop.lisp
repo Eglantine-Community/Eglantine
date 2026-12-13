@@ -23,10 +23,5 @@
     (when (= *nes-stop* 0)
       (pad-feed))
     (run-until-frame-end (*nes-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-        (progn
-          (nes-step cpu)
-          (when (/= (m6502-exc cpu) 0)
-            (say 0 "run: the 2A03 stopped at " (hex (m6502-pc cpu) 4) ": an opcode the description refuses")
-            (setq *nes-stop* 2)
-            (return)))
+        (m6502-step-or-fault cpu (nes-step cpu) *nes-stop*)
       (cart-save))))

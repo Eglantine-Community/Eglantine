@@ -37,6 +37,7 @@ set(XSPE_MACHINE_MODES hle)
 list(GET XSPE_A32_MODELS 0 XSPE_MACHINE_CPU)
 set(XSPE_MACHINE_AREAS sys/nds/bios sys/nds/arm7)
 set(XSPE_MACHINE_HLE_AREAS sys/nds/bios sys/nds/arm7)
+set(XSPE_MACHINE_ABI aapcs32)
 # the binary only: the entry
 # the GPU hosts it is described for: Vulkan, and the Voodoo (its pictures and draws through
 # the presenter's planner, src/present/vd*.lisp)

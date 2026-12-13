@@ -17,11 +17,11 @@
   0)
 
 (defmacro define-psp-dispatch ()
-  (let ((defs (reverse *phle-defs*)) (regs '(4 5 6 7 8 9 10 11)))
+  (let ((decls (remove-if-not (lambda (d) (getf (second d) :nid)) (hook-decls-of :mips-eabi32))))
     `(progn
        (defun hle-known (nid)
          (declare (type u32 nid))
-         (case nid (,(mapcar #'first defs) 1) (t 0)))
+         (case nid (,(mapcar (lambda (d) (getf (second d) :nid)) decls) 1) (t 0)))
        (defun hle-call (index)
          (declare (type u32 index))
          (cond
@@ -34,9 +34,12 @@
             (setq *hle-switched* 0 *hle-hi* 0)
             (let* ((c *cpu*)
                    (r (case (aref *imp-nid* index)
-                        ,@(loop for (nid name sym n) in defs
-                                collect `(,nid (,sym ,@(loop for k below n
-                                                              collect `(wrap 32 (aref (mips-gpr c) ,(nth k regs)))))))
+                        ,@(loop for d in decls
+                                for p = (second d)
+                                collect `(,(getf p :nid)
+                                          (,(getf p :handler)
+                                           ,@(loop for place in (hook-layout :mips-eabi32 (getf p :args))
+                                                   collect `(wrap 32 (aref (mips-gpr c) ,(+ 4 (second place))))))))
                         (t (hle-unknown index)))))
               (when (= *hle-switched* 0)
                 (setf (aref (mips-gpr *cpu*) 2) (wrap 32 r) (aref (mips-gpr *cpu*) 3) (wrap 32 *hle-hi*))

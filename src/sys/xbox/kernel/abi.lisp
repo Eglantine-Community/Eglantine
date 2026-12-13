@@ -65,7 +65,6 @@
 (defparameter *k-said* (make-array 512 :element-type 'u8 :initial-element 0))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defvar *kernel-bodies* (make-hash-table) "ordinal -> the body's function")
   (defvar *kernel-data* (make-hash-table) "ordinal -> T: a datum with contents (data.lisp)")
   (defun kernel-export (name)
     (or (find name *kernel-exports* :key #'second :test #'string=)
@@ -78,8 +77,12 @@
     (when (eq kind :data) (error "DEFKERNEL ~A: a datum, not a function (DEFKDATA)" name))
     (when (and (member kind '(:stdcall :fastcall)) (/= (length args) (floor bytes 4)))
       (error "DEFKERNEL ~A: ~D argument words, the export has ~D bytes" name (length args) bytes))
-    (let ((fn (intern (format nil "K-~A" (string-upcase name)))))
-      (setf (gethash ord *kernel-bodies*) fn)
+    (let ((fn (intern (format nil "K-~A" (string-upcase name))))
+          (typed (mapcar (lambda (a) (list a :u32)) args)))
+      (hook-declare-syscall (format nil "xboxkrnl::~A (ordinal ~D)" name ord)
+                            name :sysv-i386 +trap-base+ (list :imm ord) fn
+                            (list :ret :u32 :args typed)
+                            :selector-mask #x1FF :outcomes '(:go :blocked :ended))
       `(defun ,fn (c ,@args)
          ,(format nil "xboxkrnl.exe's ~A (ordinal ~D)" name ord)
          (declare (type i386 c) (type u32 ,@args) (ignorable c ,@args))
@@ -87,12 +90,16 @@
            (declare (type u32 r))
            r)))))
 
-;; the argument word I of a call of KIND, at the trap (ESP at the return address)
+;; the argument forms of a call of KIND, at the trap (ESP at the return address), using HOOK-LAYOUT :sysv-i386
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun kernel-arg-form (kind i)
-    (if (and (eq kind :fastcall) (< i 2))
-        `(gr c ,(if (= i 0) 1 2))
-        `(rd32 (+ sp ,(+ 4 (* 4 (if (eq kind :fastcall) (- i 2) i)))))))
+  (defun kernel-arg-forms (kind args)
+    (if (eq kind :fastcall)
+        (append (loop for i below (min 2 (length args))
+                      collect `(gr c ,(if (= i 0) 1 2)))
+                (loop for place in (hook-layout :sysv-i386 (nthcdr 2 args))
+                      collect `(rd32 (+ sp ,(+ 4 (second place))))))
+        (loop for place in (hook-layout :sysv-i386 args)
+              collect `(rd32 (+ sp ,(+ 4 (second place)))))))
   (defun kernel-pops (kind bytes)
     (case kind (:stdcall bytes) (:fastcall (max 0 (- bytes 8))) (t 0))))
 
@@ -139,14 +146,11 @@
          (say 3 " from " (hex ret 8) " args " (hex (rd32 (+ sp 4)) 8) " " (hex (rd32 (+ sp 8)) 8) " "
               (hex (rd32 (+ sp 12)) 8) " " (hex (rd32 (+ sp 16)) 8) ", thread " (udec *cur*)))
        (case n
-         ,@(loop for e in *kernel-exports*
-                 for fn = (gethash (first e) *kernel-bodies*)
-                 when fn
-                   collect (destructuring-bind (ord name kind bytes) e
-                             (declare (ignore name))
-                             `(,ord (kernel-return c (,fn c ,@(loop for i below (if (eq kind :cdecl) 4 (floor bytes 4))
-                                                                    collect (kernel-arg-form kind i)))
-                                                   ret ,(kernel-pops kind bytes)))))
+         ,@(loop for (ord nil plist) in (hook-syscalls :sysv-i386 +trap-base+)
+                 collect (destructuring-bind (o name kind bytes) (kernel-export-of ord)
+                           (declare (ignore o name))
+                           `(,ord (kernel-return c (,(getf plist :handler) c ,@(kernel-arg-forms kind (getf plist :args)))
+                                                 ret ,(kernel-pops kind bytes)))))
          (otherwise (kernel-own-trap c n)))
        (when (= *k-resched* 1) (schedule))
        nil)))

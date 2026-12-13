@@ -52,11 +52,7 @@
   (bbc-audio-power-on)
   (let ((cpu *cpu*))
     (declare (type m6502 cpu))
-    (setf (aref (m6502-r cpu) +ra+) 0 (aref (m6502-r cpu) +rx+) 0 (aref (m6502-r cpu) +ry+) 0
-          (m6502-s cpu) #xFD (m6502-p cpu) #x34
-          (m6502-cyc cpu) 0 (m6502-irq cpu) 0 (m6502-nmi cpu) 0
-          (m6502-rst cpu) 0 (m6502-rdy cpu) 1 (m6502-held cpu) 0
-          (m6502-ipoll cpu) 0 (m6502-halt cpu) +halt-run+ (m6502-exc cpu) 0)
+    (m6502-init-cpu cpu)
     (if (> *os-size* 0)
         (let ((vec (logior (bbc-peek8 #xFFFC) (ash (bbc-peek8 #xFFFD) 8))))
           (declare (type u16 vec))
@@ -81,10 +77,5 @@
   (let ((cpu *cpu*))
     (declare (type m6502 cpu))
     (run-until-frame-end (*bbc-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-        (progn
-          (bbc-step cpu)
-          (when (/= (m6502-exc cpu) 0)
-            (say 0 "run: the 6502 stopped at $" (hex (m6502-pc cpu) 4) ": illegal opcode")
-            (setq *bbc-stop* 2)
-            (return)))))
+      (m6502-step-or-fault cpu (bbc-step cpu) *bbc-stop*)))
   nil)

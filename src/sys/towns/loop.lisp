@@ -61,7 +61,7 @@
   (let ((before-frames *frames*)
         (exited 0))
     (declare (type u64 before-frames) (type u8 exited))
-    (run-until-frame-end (*towns-stop* *frame-done* *insns* *insn-limit* *frames* 0)
+    (run-until-frame-end (*towns-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
         (let ((r (towns-step)))
           (declare (type u8 r))
           (cond
@@ -79,14 +79,11 @@
       (when (and (= *frames* before-frames) (/= *towns-stop* 3))
         (setq *frames* (+ *frames* 1) *vblanks* (+ *vblanks* 1))
         (towns-present-frame)))
-    (when (and (= *towns-stop* 0) (/= *frame-limit* 0) (>= *frames* *frame-limit*))
-      (setq *towns-stop* 1))
     (when (/= exited 0)
       (setq *towns-stop* exited)))
   *towns-stop*)
 
 (defun towns-run ()
   "Run until *FRAME-LIMIT* is reached, *INSN-LIMIT* is hit, the program exits, or a fault occurs."
-  (loop while (= *towns-stop* 0) do
-    (towns-run-frame))
+  (run-frames (*towns-stop* *frames* *frame-limit*) (towns-run-frame))
   *towns-stop*)

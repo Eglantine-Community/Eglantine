@@ -209,12 +209,306 @@
             (setf (aref *sema-count* id) (+ (aref *sema-count* id) 1)))
         id)))
 
+;;; ---- declarative EE syscall hooks (:mips-o32, src/core/hook.lisp) ---------------------------
+
+(define-swi-hook-macro defps2-sc
+  :abi :mips-o32
+  :at #x80000180
+  :selector :imm
+  :selector-mask nil
+  :prefix "PS2/SC-"
+  :package :sys.ps2
+  :outcomes (:go :blocked :ended)
+  :cpu-sym nil
+  :extra-params ((n (signed-byte 32)))
+  :arg-type (unsigned-byte 32)
+  :reg-form (lambda (idx) `(gpr32 ,(+ 4 idx)))
+  :stack-form (lambda (off) `(peek32 (+ (gpr32 29) ,off)))
+  :ret-form (lambda (place expr) (declare (ignore place)) `(set-v0 ,expr)))
+
+;; Zero-returning stubs and unimplemented syscall families
+(defps2-sc (1 5 8 9 #x0B #x0D #x0E #x0F #x27 #x28 #x4A #x4C #x4D #x4E #x4F
+            #x60 #x61 #x62 #x64 #x66 #x68 #x6A #x6B #x6C #x6D #x6E #x72 #x75 #x7B #x7D #x7E)
+  "ps2::Stub0" :ret :i32 :args () 0)
+
+(defps2-sc (6 #x0A #x50 #x51 #x52 #x53) "ps2::TodoSyscall" :ret :i32 :args ()
+  (kern-todo n)
+  0)
+
+(defps2-sc 2 "ps2::SetGsCrt" :ret :i32 :args ((interlace :u32) (mode :u32) (field :u32))
+  (gs-priv-write *gsm* #x20 (logior (if (= interlace 0) 0 1) (if (= field 0) 0 2)) 64)
+  (video-mode-set (logand mode #xFF))
+  0)
+
+(defps2-sc 4 "ps2::Exit" :ret :void :args () :outcomes (:go :ended)
+  (setq *kern-exit* 1))
+
+(defps2-sc 7 "ps2::ExecPS2" :ret :void :args ((entry :u32) (gp :u32) (argc :u32) (argv :addr))
+  (sc-exec-ps2 entry gp argc argv))
+
+(defps2-sc #x10 "ps2::AddIntcHandler" :ret :i32 :args ((cause :u32) (handler :addr) (next :u32) (arg :u32))
+  (handler-add 1 cause handler next arg))
+
+(defps2-sc #x12 "ps2::AddDmacHandler" :ret :i32 :args ((cause :u32) (handler :addr) (next :u32) (arg :u32))
+  (handler-add 2 cause handler next arg))
+
+(defps2-sc (#x11 #x13) "ps2::RemoveHandler" :ret :i32 :args ((cause :u32) (h :u32))
+  (when (and (> h 0) (< h +max-handlers+)) (setf (aref *h-kind* h) 0))
+  0)
+
+(defps2-sc (#x14 #x1A) "ps2::EnableIntc" :ret :i32 :args ((cause :u32))
+  (let* ((m (ash 1 (logand cause 15)))
+         (prev (if (= (logand *intc-mask* m) 0) 1 0)))
+    (setq *intc-mask* (logior *intc-mask* m))
+    prev))
+
+(defps2-sc (#x15 #x1B) "ps2::DisableIntc" :ret :i32 :args ((cause :u32))
+  (let* ((m (ash 1 (logand cause 15)))
+         (prev (if (= (logand *intc-mask* m) 0) 0 1)))
+    (setq *intc-mask* (logand *intc-mask* (lognot m)))
+    prev))
+
+(defps2-sc (#x16 #x1C) "ps2::EnableDmac" :ret :i32 :args ((cause :u32))
+  (let* ((m (ash 1 (+ 16 (logand cause 15))))
+         (prev (if (= (logand (d-stat) m) 0) 1 0)))
+    (setf (d-stat) (logior (d-stat) m))
+    prev))
+
+(defps2-sc (#x17 #x1D) "ps2::DisableDmac" :ret :i32 :args ((cause :u32))
+  (let* ((m (ash 1 (+ 16 (logand cause 15))))
+         (prev (if (= (logand (d-stat) m) 0) 0 1)))
+    (setf (d-stat) (logand (d-stat) (lognot m)))
+    prev))
+
+(defps2-sc (#x18 #x1E #xFC #xFD) "ps2::SetAlarm" :ret :i32 :args ((hsyncs :u32) (handler :addr) (arg :u32))
+  (let ((i 0) (found nil))
+    (dotimes (k 64) (when (and (not found) (= (aref *alarm-used* k) 0)) (setq i k found t)))
+    (if (not found)
+        -1
+        (progn
+          (setf (aref *alarm-used* i) 1 (aref *alarm-due* i) (+ *ee-cycles* (* (logand hsyncs #xFFFF) *hsync-cycles*))
+                (aref *alarm-addr* i) handler (aref *alarm-arg* i) arg (aref *alarm-gp* i) (gpr32 28)
+                (aref *alarm-time* i) hsyncs)
+          (+ i 1)))))
+
+(defps2-sc (#x19 #x1F #xFE #xFF) "ps2::ReleaseAlarm" :ret :i32 :args ((id :u32))
+  (let ((i (- id 1)))
+    (if (and (< i 64) (= (aref *alarm-used* i) 1))
+        (progn (setf (aref *alarm-used* i) 0) 0)
+        -1)))
+
+(defps2-sc #x20 "ps2::CreateThread" :ret :i32 :args ((p :addr)) (sc-create-thread p))
+
+(defps2-sc #x21 "ps2::DeleteThread" :ret :i32 :args ((id :u32))
+  (if (and (thr-valid id) (/= id *cur*) (= (aref *thr-status* id) 16))
+      (progn (setf (aref *thr-status* id) 0) id)
+      -1))
+
+(defps2-sc #x22 "ps2::StartThread" :ret :i32 :args ((id :u32) (arg :u32))
+  (if (and (thr-valid id) (= (aref *thr-status* id) 16))
+      (progn (ctx-fresh id (aref *thr-entry* id) arg)
+             (setf (aref *thr-prio* id) (aref *thr-init-prio* id))
+             (thr-ready id)
+             id)
+      -1))
+
+(defps2-sc #x23 "ps2::ExitThread" :ret :void :args () :outcomes (:go :ended)
+  (let ((c *cur*))
+    (unless (= c 0)
+      (setf (aref *thr-status* c) 16 (aref *thr-wait* c) 0))))
+
+(defps2-sc #x24 "ps2::ExitDeleteThread" :ret :void :args () :outcomes (:go :ended)
+  (let ((c *cur*))
+    (unless (= c 0)
+      (setf (aref *thr-status* c) 0 (aref *thr-wait* c) 0))))
+
+(defps2-sc (#x25 #x26) "ps2::TerminateThread" :ret :i32 :args ((id :u32))
+  (if (and (thr-valid id) (/= id *cur*))
+      (progn (setf (aref *thr-status* id) 16 (aref *thr-wait* id) 0) id)
+      -1))
+
+(defps2-sc (#x29 #x2A) "ps2::ChangeThreadPriority" :ret :i32 :args ((id :u32) (prio :u32))
+  (let ((tid (if (= id 0) *cur* id)))
+    (if (thr-valid tid)
+        (let ((old (aref *thr-prio* tid)))
+          (setf (aref *thr-prio* tid) (logand prio 127))
+          (when (= (aref *thr-status* tid) 1) (thr-ready tid))
+          old)
+        -1)))
+
+(defps2-sc (#x2B #x2C) "ps2::RotateThreadReadyQueue" :ret :i32 :args ((prio :u32))
+  (let ((p (logand prio 127)) (first1 0))
+    (declare (type (unsigned-byte 32) first1))
+    (loop for id from 1 below +max-thr+ do
+      (when (and (= (aref *thr-status* id) 1) (= (aref *thr-prio* id) p)
+                 (or (= first1 0) (< (aref *thr-seq* id) (aref *thr-seq* first1))))
+        (setq first1 id)))
+    (unless (= first1 0) (thr-ready first1))
+    p))
+
+(defps2-sc (#x2D #x2E) "ps2::ReleaseWaitThread" :ret :i32 :args ((id :u32))
+  (if (and (thr-valid id) (or (= (aref *thr-status* id) 4) (= (aref *thr-status* id) 12)))
+      (progn (thr-wake id #xFFFFFFFE) id)
+      -1))
+
+(defps2-sc #x2F "ps2::GetThreadId" :ret :i32 :args () *cur*)
+(defps2-sc (#x30 #x31) "ps2::ReferThreadStatus" :ret :i32 :args ((id :u32) (p :addr)) (sc-refer-thread id p))
+
+(defps2-sc #x32 "ps2::SleepThread" :ret :void :args () :outcomes (:go :blocked)
+  (let ((c *cur*))
+    (if (> (aref *thr-wakeups* c) 0)
+        (progn (setf (aref *thr-wakeups* c) (- (aref *thr-wakeups* c) 1)) (set-v0 c))
+        (progn (set-v0 c) (thr-block 1 0)))))
+
+(defps2-sc (#x33 #x34) "ps2::WakeupThread" :ret :i32 :args ((id :u32))
+  (cond ((not (thr-valid id)) -1)
+        ((and (= (aref *thr-wait* id) 1)
+              (or (= (aref *thr-status* id) 4) (= (aref *thr-status* id) 12)))
+         (thr-wake id id) id)
+        (t (setf (aref *thr-wakeups* id) (+ (aref *thr-wakeups* id) 1)) id)))
+
+(defps2-sc (#x35 #x36) "ps2::CancelWakeupThread" :ret :i32 :args ((id :u32))
+  (let ((tid (if (= id 0) *cur* id)))
+    (if (thr-valid tid)
+        (let ((old (aref *thr-wakeups* tid)))
+          (setf (aref *thr-wakeups* tid) 0)
+          old)
+        -1)))
+
+(defps2-sc (#x37 #x38) "ps2::SuspendThread" :ret :i32 :args ((id :u32))
+  (cond ((not (thr-valid id)) -1)
+        ((= (aref *thr-status* id) 1) (setf (aref *thr-status* id) 8) id)
+        ((= (aref *thr-status* id) 4) (setf (aref *thr-status* id) 12) id)
+        (t -1)))
+
+(defps2-sc (#x39 #x3A) "ps2::ResumeThread" :ret :i32 :args ((id :u32))
+  (cond ((not (thr-valid id)) -1)
+        ((= (aref *thr-status* id) 8) (thr-ready id) id)
+        ((= (aref *thr-status* id) 12) (setf (aref *thr-status* id) 4) id)
+        (t -1)))
+
+(defps2-sc #x3C "ps2::SetupThread" :ret :i32 :args ((gp :u32) (stack :u32) (size :u32) (args :addr))
+  (sc-setup-thread gp stack size args))
+
+(defps2-sc #x3D "ps2::SetupHeap" :ret :i32 :args ((base :u32) (size :u32))
+  (let ((c (max 1 *cur*)))
+    (setf (aref *thr-heap* c) (if (= size #xFFFFFFFF) (aref *thr-stack* c) (wrap 32 (+ base size))))
+    (aref *thr-heap* c)))
+
+(defps2-sc #x3E "ps2::EndOfHeap" :ret :i32 :args () (aref *thr-heap* (max 1 *cur*)))
+
+(defps2-sc #x40 "ps2::CreateSema" :ret :i32 :args ((p :addr))
+  (let ((id 0))
+    (loop for s from 1 below +max-sema+ do
+      (when (= (aref *sema-used* s) 0) (setq id s) (return)))
+    (if (= id 0)
+        -1
+        (progn (setf (aref *sema-used* id) 1
+                     (aref *sema-max* id) (sext 32 (peek32 (+ p 4)))
+                     (aref *sema-init* id) (sext 32 (peek32 (+ p 8)))
+                     (aref *sema-count* id) (sext 32 (peek32 (+ p 8)))
+                     (aref *sema-attr* id) (peek32 (+ p 16)) (aref *sema-option* id) (peek32 (+ p 20)))
+               id))))
+
+(defps2-sc (#x41 #x49) "ps2::DeleteSema" :ret :i32 :args ((id :u32))
+  (if (sema-ok id)
+      (progn (loop (let ((w (sema-waiter id))) (when (= w 0) (return)) (thr-wake w #xFFFFFFFF)))
+             (setf (aref *sema-used* id) 0) id)
+      -1))
+
+(defps2-sc (#x42 #x43) "ps2::SignalSema" :ret :i32 :args ((id :u32)) (sc-signal-sema id))
+
+(defps2-sc #x44 "ps2::WaitSema" :ret :void :args ((id :u32)) :outcomes (:go :blocked)
+  (cond ((not (sema-ok id)) (set-v0 -1))
+        ((> (aref *sema-count* id) 0)
+         (setf (aref *sema-count* id) (- (aref *sema-count* id) 1))
+         (set-v0 id))
+        ((= *in-irq* 1) (set-v0 -1))
+        (t (set-v0 id) (thr-block 2 id))))
+
+(defps2-sc (#x45 #x46) "ps2::PollSema" :ret :i32 :args ((id :u32))
+  (if (and (sema-ok id) (> (aref *sema-count* id) 0))
+      (progn (setf (aref *sema-count* id) (- (aref *sema-count* id) 1)) id)
+      -1))
+
+(defps2-sc (#x47 #x48) "ps2::ReferSemaStatus" :ret :i32 :args ((id :u32) (p :addr))
+  (if (sema-ok id)
+      (progn (unless (= p 0)
+               (poke32 p (aref *sema-count* id)) (poke32 (+ p 4) (aref *sema-max* id))
+               (poke32 (+ p 8) (aref *sema-init* id)) (poke32 (+ p 12) (sema-waiters id))
+               (poke32 (+ p 16) (aref *sema-attr* id)) (poke32 (+ p 20) (aref *sema-option* id)))
+             id)
+      -1))
+
+(defps2-sc #x4B "ps2::GetOsdConfigParam" :ret :i32 :args ((p :addr))
+  (unless (= p 0) (poke32 p (osd-config-word)))
+  0)
+
+(defps2-sc #x6F "ps2::GetOsdConfigParam2" :ret :i32 :args ((p :addr) (len :u32))
+  (unless (= p 0) (dotimes (i len) (ram-write8 (ee-addr (+ p i)) 0)))
+  0)
+
+(defps2-sc (#x5C #x5E) "ps2::EnableHandler" :ret :i32 :args ((cause :u32) (h :u32))
+  (when (and (> h 0) (< h +max-handlers+)) (setf (aref *h-on* h) 1))
+  0)
+
+(defps2-sc (#x5D #x5F) "ps2::DisableHandler" :ret :i32 :args ((cause :u32) (h :u32))
+  (when (and (> h 0) (< h +max-handlers+)) (setf (aref *h-on* h) 0))
+  0)
+
+(defps2-sc (#x63 #x67) "ps2::GetCop0" :ret :i32 :args ((reg :u32))
+  (sext 32 (aref (mips-cop0 *ee*) (logand reg 31))))
+
+(defps2-sc #x70 "ps2::GsGetIMR" :ret :u32 :args () (wrap 32 (gsm-imr *gsm*)))
+
+(defps2-sc #x71 "ps2::GsPutIMR" :ret :u32 :args ((imr :u32))
+  (let ((old (gsm-imr *gsm*)))
+    (gs-priv-write *gsm* #x1010 imr 32)
+    (wrap 32 old)))
+
+(defps2-sc #x73 "ps2::SetVSyncFlag" :ret :i32 :args ((flag :addr) (csr :addr))
+  (setq *vsync-flag* flag *vsync-csr* csr)
+  0)
+
+(defps2-sc #x74 "ps2::SetSyscall" :ret :i32 :args ((k :u32) (fn :addr))
+  (cond ((< k 256) (ram-write32 (+ +custom-table+ (* 4 k)) fn))
+        ((= k #x12C)                ; Timer 3's INTC handler (Play!: a libcdvd's trick)
+         (handler-add 1 12 fn 0 0)
+         (setq *intc-mask* (logior *intc-mask* (ash 1 12)))))
+  0)
+
+(defps2-sc #x76 "ps2::SifDmaStat" :ret :i32 :args () -1)
+
+(defps2-sc #x77 "ps2::SifSetDma" :ret :i32 :args ((p :addr) (cnt :u32))
+  (let ((count (max 1 cnt)))
+    (dotimes (i count)
+      (let ((x (+ p (* 16 i))))
+        (sif-dma (peek32 x) (peek32 (+ x 4)) (peek32 (+ x 8)) (peek32 (+ x 12))))))
+  1)
+
+(defps2-sc #x78 "ps2::SifSetDChain" :ret :i32 :args () (sif-packet-processed) 0)
+(defps2-sc #x79 "ps2::SifSetReg" :ret :i32 :args ((reg :u32) (val :u32)) (sif-set-reg reg val) 0)
+(defps2-sc #x7A "ps2::SifGetReg" :ret :u32 :args ((reg :u32)) (sif-get-reg reg))
+(defps2-sc #x7C "ps2::Deci2Call" :ret :i32 :args ((fn :u32) (args :addr)) (deci2-call fn args))
+(defps2-sc #x7F "ps2::GetMemorySize" :ret :u32 :args () +ram-size+)
+
+(define-swi-dispatch ps2-syscall-dispatch
+  :abi :mips-o32
+  :at #x80000180
+  :mask nil
+  :cpu-sym nil
+  :num-sym an
+  :num-type (signed-byte 32)
+  :extra-params ((n (signed-byte 32)))
+  :otherwise ((setq *kern-unknown* (+ *kern-unknown* 1))
+              (say 0 "kern: unknown syscall " (dec n) " at " (hex (wrap 32 (- (mips-pc *ee*) 4)) 8))
+              (set-v0 0)))
+
 ;;; ---- the dispatcher -------------------------------------------------------------------------
 
 (defun kern-syscall ()
   "the EE stopped on `syscall`: do it, then continue after it (or switch threads)"
-  (let* ((n (sext 32 (gpr32 3))) (pc (mips-pc *ee*)) (an (abs n)) (r 0) (set 1))
-    (declare (type (signed-byte 64) r) (type (unsigned-byte 1) set))
+  (let* ((n (sext 32 (gpr32 3))) (pc (mips-pc *ee*)) (an (abs n)))
     (setf (mips-exc *ee*) 0)
     (setq *kern-syscalls* (wrap 32 (+ *kern-syscalls* 1)))
     (when (and (/= *cur* 0) (= *in-irq* 0) (/= n -4096) (/= n -4097)) (setf (aref *thr-last-sc* *cur*) (wrap 32 n)))
@@ -239,192 +533,7 @@
       (isa.mips:mips-reset *ee* (ram-read32 (+ +custom-table+ (* 4 an))))
       (return-from kern-syscall nil))
     (isa.mips:mips-reset *ee* (wrap 32 (+ pc 4)))
-    (case an
-      (1 nil)                                              ; ResetEE
-      (2 (let ((smode2 (logior (if (= (arg 0) 0) 0 1) (if (= (arg 2) 0) 0 2))))   ; SetGsCrt(interlace, mode, field)
-           (gs-priv-write *gsm* #x20 smode2 64)
-           (video-mode-set (logand (arg 1) #xFF))))
-      (4 (setq *kern-exit* 1) (setq set 0))                ; Exit
-      ((5 8 9) nil)
-      (6 (kern-todo n))                                    ; LoadExecPS2
-      (7 (sc-exec-ps2 (arg 0) (arg 1) (arg 2) (arg 3)) (setq set 0))   ; ExecPS2(entry, gp, argc, argv)
-      (#x0A (kern-todo n))                                 ; AddSbusIntcHandler: no SBUS interrupt here yet
-      (#x0B (setq r 0))                                    ; RemoveSbusIntcHandler: none was added (0: unverified)
-      ((#x0D #x0E #x0F) (setq r 0))                        ; Set*Handler: the kernel's vectors
-      (#x10 (setq r (handler-add 1 (arg 0) (arg 1) (arg 2) (arg 3))))          ; AddIntcHandler
-      (#x12 (setq r (handler-add 2 (arg 0) (arg 1) (arg 2) (arg 3))))          ; AddDmacHandler
-      ((#x11 #x13) (let ((h (arg 1)))                                            ; Remove*Handler(cause, id)
-                     (when (and (> h 0) (< h +max-handlers+)) (setf (aref *h-kind* h) 0))
-                     (setq r 0)))
-      ((#x14 #x1A) (let ((m (ash 1 (logand (arg 0) 15))))                       ; EnableIntc
-                     (setq r (if (= (logand *intc-mask* m) 0) 1 0))
-                     (setq *intc-mask* (logior *intc-mask* m))))
-      ((#x15 #x1B) (let ((m (ash 1 (logand (arg 0) 15))))                       ; DisableIntc
-                     (setq r (if (= (logand *intc-mask* m) 0) 0 1))
-                     (setq *intc-mask* (logand *intc-mask* (lognot m)))))
-      ((#x16 #x1C) (let ((m (ash 1 (+ 16 (logand (arg 0) 15)))))                ; EnableDmac
-                     (setq r (if (= (logand (d-stat) m) 0) 1 0))
-                     (setf (d-stat) (logior (d-stat) m))))
-      ((#x17 #x1D) (let ((m (ash 1 (+ 16 (logand (arg 0) 15)))))                ; DisableDmac
-                     (setq r (if (= (logand (d-stat) m) 0) 0 1))
-                     (setf (d-stat) (logand (d-stat) (lognot m)))))
-      ((#x18 #x1E #xFC #xFD)                                ; SetAlarm(hsyncs, handler, arg)
-       (let ((i 0) (found nil))
-         (dotimes (k 64) (when (and (not found) (= (aref *alarm-used* k) 0)) (setq i k found t)))
-         (if (not found)
-             (setq r -1)
-             (progn
-               (setf (aref *alarm-used* i) 1 (aref *alarm-due* i) (+ *ee-cycles* (* (logand (arg 0) #xFFFF) *hsync-cycles*))
-                     (aref *alarm-addr* i) (arg 1) (aref *alarm-arg* i) (arg 2) (aref *alarm-gp* i) (gpr32 28)
-                     (aref *alarm-time* i) (arg 0))
-               (setq r (+ i 1))))))
-      ((#x19 #x1F #xFE #xFF) (let ((i (- (arg 0) 1)))        ; ReleaseAlarm
-                               (setq r (if (and (< i 64) (= (aref *alarm-used* i) 1))
-                                           (progn (setf (aref *alarm-used* i) 0) 0) -1))))
-      (#x20 (setq r (sc-create-thread (arg 0))))                                 ; CreateThread
-      (#x21 (let ((id (arg 0)))                                                  ; DeleteThread
-              (setq r (if (and (thr-valid id) (/= id *cur*) (= (aref *thr-status* id) 16))
-                          (progn (setf (aref *thr-status* id) 0) id) -1))))
-      (#x22 (let ((id (arg 0)))                                                  ; StartThread(id, arg)
-              (if (and (thr-valid id) (= (aref *thr-status* id) 16))
-                  (progn (ctx-fresh id (aref *thr-entry* id) (arg 1))
-                         (setf (aref *thr-prio* id) (aref *thr-init-prio* id))
-                         (thr-ready id) (setq r id))
-                  (setq r -1))))
-      ((#x23 #x24) (let ((c *cur*))                                              ; ExitThread, ExitDeleteThread
-                     (unless (= c 0)
-                       (setf (aref *thr-status* c) (if (= an #x24) 0 16) (aref *thr-wait* c) 0))
-                     (setq set 0)))
-      ((#x25 #x26) (let ((id (arg 0)))                                           ; TerminateThread
-                     (setq r (if (and (thr-valid id) (/= id *cur*))
-                                 (progn (setf (aref *thr-status* id) 16 (aref *thr-wait* id) 0) id) -1))))
-      ((#x27 #x28) (setq r 0))                                                   ; Disable/EnableDispatchThread
-      ((#x29 #x2A) (let ((id (if (= (arg 0) 0) *cur* (arg 0))))                  ; ChangeThreadPriority
-                     (if (thr-valid id)
-                         (progn (setq r (aref *thr-prio* id))
-                                (setf (aref *thr-prio* id) (logand (arg 1) 127))
-                                (when (= (aref *thr-status* id) 1) (thr-ready id)))
-                         (setq r -1))))
-      ((#x2B #x2C) (let ((p (logand (arg 0) 127)))                               ; RotateThreadReadyQueue(prio)
-                     (let ((first1 0))
-                       (declare (type (unsigned-byte 32) first1))
-                       (loop for id from 1 below +max-thr+ do
-                         (when (and (= (aref *thr-status* id) 1) (= (aref *thr-prio* id) p)
-                                    (or (= first1 0) (< (aref *thr-seq* id) (aref *thr-seq* first1))))
-                           (setq first1 id)))
-                       (unless (= first1 0) (thr-ready first1)))
-                     (setq r p)))
-      ((#x2D #x2E) (let ((id (arg 0)))                                           ; ReleaseWaitThread
-                     (if (and (thr-valid id) (or (= (aref *thr-status* id) 4) (= (aref *thr-status* id) 12)))
-                         (progn (thr-wake id #xFFFFFFFE) (setq r id))   ; the wait ends with an error
-                         (setq r -1))))
-      (#x2F (setq r *cur*))                                                      ; GetThreadId
-      ((#x30 #x31) (setq r (sc-refer-thread (arg 0) (arg 1))))                   ; ReferThreadStatus
-      (#x32 (let ((c *cur*))                                                     ; SleepThread
-              (if (> (aref *thr-wakeups* c) 0)
-                  (progn (setf (aref *thr-wakeups* c) (- (aref *thr-wakeups* c) 1)) (setq r c))
-                  (progn (set-v0 c) (setq set 0) (thr-block 1 0)))))
-      ((#x33 #x34) (let ((id (arg 0)))                                           ; WakeupThread
-                     (cond ((not (thr-valid id)) (setq r -1))
-                           ((and (= (aref *thr-wait* id) 1)
-                                 (or (= (aref *thr-status* id) 4) (= (aref *thr-status* id) 12)))
-                            (thr-wake id id) (setq r id))
-                           (t (setf (aref *thr-wakeups* id) (+ (aref *thr-wakeups* id) 1)) (setq r id)))))
-      ((#x35 #x36) (let ((id (if (= (arg 0) 0) *cur* (arg 0))))                  ; CancelWakeupThread
-                     (if (thr-valid id)
-                         (progn (setq r (aref *thr-wakeups* id)) (setf (aref *thr-wakeups* id) 0))
-                         (setq r -1))))
-      ((#x37 #x38) (let ((id (arg 0)))                                           ; SuspendThread
-                     (cond ((not (thr-valid id)) (setq r -1))
-                           ((= (aref *thr-status* id) 1) (setf (aref *thr-status* id) 8) (setq r id))
-                           ((= (aref *thr-status* id) 4) (setf (aref *thr-status* id) 12) (setq r id))
-                           (t (setq r -1)))))
-      ((#x39 #x3A) (let ((id (arg 0)))                                           ; ResumeThread
-                     (cond ((not (thr-valid id)) (setq r -1))
-                           ((= (aref *thr-status* id) 8) (thr-ready id) (setq r id))
-                           ((= (aref *thr-status* id) 12) (setf (aref *thr-status* id) 4) (setq r id))
-                           (t (setq r -1)))))
-      (#x3C (setq r (sc-setup-thread (arg 0) (arg 1) (arg 2) (arg 3))))         ; SetupThread
-      (#x3D (let ((c (max 1 *cur*)))                                             ; SetupHeap(base, size)
-              (setf (aref *thr-heap* c) (if (= (arg 1) #xFFFFFFFF) (aref *thr-stack* c) (wrap 32 (+ (arg 0) (arg 1)))))
-              (setq r (aref *thr-heap* c))))
-      (#x3E (setq r (aref *thr-heap* (max 1 *cur*))))                            ; EndOfHeap
-      (#x40 (let ((id 0) (p (arg 0)))                                            ; CreateSema(ee_sema_t *)
-              (loop for s from 1 below +max-sema+ do
-                (when (= (aref *sema-used* s) 0) (setq id s) (return)))
-              (if (= id 0)
-                  (setq r -1)
-                  (progn (setf (aref *sema-used* id) 1
-                               (aref *sema-max* id) (sext 32 (peek32 (+ p 4)))
-                               (aref *sema-init* id) (sext 32 (peek32 (+ p 8)))
-                               (aref *sema-count* id) (sext 32 (peek32 (+ p 8)))
-                               (aref *sema-attr* id) (peek32 (+ p 16)) (aref *sema-option* id) (peek32 (+ p 20)))
-                         (setq r id)))))
-      ((#x41 #x49) (let ((id (arg 0)))                                           ; DeleteSema
-                     (if (sema-ok id)
-                         (progn (loop (let ((w (sema-waiter id))) (when (= w 0) (return)) (thr-wake w #xFFFFFFFF)))
-                                (setf (aref *sema-used* id) 0) (setq r id))
-                         (setq r -1))))
-      ((#x42 #x43) (setq r (sc-signal-sema (arg 0))))                            ; SignalSema
-      (#x44 (let ((id (arg 0)))                                                  ; WaitSema
-              (cond ((not (sema-ok id)) (setq r -1))
-                    ((> (aref *sema-count* id) 0)
-                     (setf (aref *sema-count* id) (- (aref *sema-count* id) 1)) (setq r id))
-                    ((= *in-irq* 1) (setq r -1))
-                    (t (set-v0 id) (setq set 0) (thr-block 2 id)))))
-      ((#x45 #x46) (let ((id (arg 0)))                                           ; PollSema
-                     (setq r (if (and (sema-ok id) (> (aref *sema-count* id) 0))
-                                 (progn (setf (aref *sema-count* id) (- (aref *sema-count* id) 1)) id)
-                                 -1))))
-      ((#x47 #x48) (let ((id (arg 0)) (p (arg 1)))                               ; ReferSemaStatus
-                     (if (sema-ok id)
-                         (progn (unless (= p 0)
-                                  (poke32 p (aref *sema-count* id)) (poke32 (+ p 4) (aref *sema-max* id))
-                                  (poke32 (+ p 8) (aref *sema-init* id)) (poke32 (+ p 12) (sema-waiters id))
-                                  (poke32 (+ p 16) (aref *sema-attr* id)) (poke32 (+ p 20) (aref *sema-option* id)))
-                                (setq r id))
-                         (setq r -1))))
-      ((#x4A #x6E) (setq r 0))                                                   ; SetOsdConfigParam(2)
-      (#x4B (unless (= (arg 0) 0) (poke32 (arg 0) (osd-config-word))) (setq r 0))   ; GetOsdConfigParam
-      (#x6F (unless (= (arg 0) 0) (dotimes (i (arg 1)) (ram-write8 (ee-addr (+ (arg 0) i)) 0))) (setq r 0))
-      ((#x4C #x4D #x4E #x4F) (setq r 0))                                         ; Get/SetGsH/VParam
-      ((#x50 #x51 #x52 #x53) (kern-todo n))                                      ; event flags
-      ((#x5C #x5D #x5E #x5F) (let ((h (arg 1)))                                  ; Enable/DisableIntc/DmacHandler
-                               (when (and (> h 0) (< h +max-handlers+))
-                                 (setf (aref *h-on* h) (if (or (= an #x5C) (= an #x5E)) 1 0)))
-                               (setq r 0)))
-      ((#x60 #x61 #x62 #x64 #x68 #x66 #x6A #x6B) (setq r 0))                     ; caches, KSeg0, CpuConfig
-      ((#x63 #x67) (setq r (sext 32 (aref (mips-cop0 *ee*) (logand (arg 0) 31))))) ; GetCop0
-      ((#x6C #x6D) (setq r 0))
-      (#x70 (setq r (wrap 32 (gsm-imr *gsm*))))                                  ; GsGetIMR
-      (#x71 (let ((old (gsm-imr *gsm*)))                                         ; GsPutIMR
-              (gs-priv-write *gsm* #x1010 (arg 0) 32) (setq r (wrap 32 old))))
-      (#x72 (setq r 0))
-      (#x73 (setq *vsync-flag* (arg 0) *vsync-csr* (arg 1) r 0))                 ; SetVSyncFlag
-      (#x74 (let ((k (arg 0)))                                                   ; SetSyscall(number, function)
-              (cond ((< k 256) (ram-write32 (+ +custom-table+ (* 4 k)) (arg 1)))
-                    ((= k #x12C)                ; Timer 3's INTC handler (Play!: a libcdvd's trick)
-                     (handler-add 1 12 (arg 1) 0 0)
-                     (setq *intc-mask* (logior *intc-mask* (ash 1 12)))))
-              (setq r 0)))
-      (#x75 (setq r 0))                                                          ; _print
-      (#x76 (setq r -1))                                                         ; SifDmaStat: done
-      (#x77 (let ((p (arg 0)) (count (max 1 (arg 1))))                           ; SifSetDma(transfers, count)
-              (dotimes (i count)
-                (let ((x (+ p (* 16 i))))
-                  (sif-dma (peek32 x) (peek32 (+ x 4)) (peek32 (+ x 8)) (peek32 (+ x 12)))))
-              (setq r 1)))
-      (#x78 (sif-packet-processed) (setq r 0))                                  ; SifSetDChain, iSifSetDChain
-      (#x79 (sif-set-reg (arg 0) (arg 1)) (setq r 0))                            ; SifSetReg
-      (#x7A (setq r (sif-get-reg (arg 0))))                                      ; SifGetReg
-      ((#x7B #x7D) (setq r 0))                                                   ; ExecOSD, PSMode
-      (#x7C (setq r (deci2-call (arg 0) (arg 1))))                               ; Deci2Call
-      (#x7E (setq r 0))                                                          ; MachineType
-      (#x7F (setq r +ram-size+))                                                 ; GetMemorySize
-      (otherwise
-       (setq *kern-unknown* (+ *kern-unknown* 1))
-       (say 0 "kern: unknown syscall " (dec n) " at " (hex pc 8))))
-    (when (= set 1) (set-v0 r))
+    (ps2-syscall-dispatch an n)
     ;; an i-variant (libkernel's negative numbers: iSignalSema, iWakeupThread ...) switches no thread, as Play!'s
     ;; (isInt): a thread calls one with interrupts disabled, in the middle of what another thread must not see;
     ;; the thread it readied runs at the next switch (a handler's end, a syscall that may switch)
