@@ -119,7 +119,9 @@
     (if (= r +cpu-go+) +run-go+ +run-fault+)))
 
 (defun machine-status ()
-  (say 0 "ok frame " (udec *frames*) " insns " (udec *insns*) " eip " (hex (i386-eip *cpu*) 8)))
+  "the control mode's status: its line, then the CPU's registers, CS:EIP with its base among them (cpu.lisp's)"
+  (say 0 "ok frame " (udec *frames*) " insns " (udec *insns*) " eip " (hex (i386-eip *cpu*) 8))
+  (sys.xpsh266::say-cpu))
 
 (defun machine-summary (real-us)
   (declare (type u64 real-us))

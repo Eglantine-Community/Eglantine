@@ -184,7 +184,7 @@
          " eflags " (hex (i386-eflags c) 8) " cr0 " (hex (i386-cr0 c) 8))
     (say 0 "xpsh266: ss " (hex (aref (i386-sel c) 2) 4) " base " (hex (aref (i386-sbase c) 2) 8)
          " ds " (hex (aref (i386-sel c) 3) 4) " base " (hex (aref (i386-sbase c) 3) 8)
-         " cs base " (hex (aref (i386-sbase c) 1) 8)))
+         " cs base " (hex (aref (i386-sbase c) 1) 8) " a20 mask " (hex *a20-mask* 8)))
   nil)
 
 (defun say-stop (r)
