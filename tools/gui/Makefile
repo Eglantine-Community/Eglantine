@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tools/gui: xspe's kit builder (README.md). POSIX make and the system's cc.
-#   make            xmb, the GUI, and kitcli, the tools without a window
-#   make kitcli     the tools of the command line without a window (cli.c): --build, --options, --list, ...
+#   make            xmb, the GUI, which also has the tools of the command line (cli.c): --build, --options, ...
 #   make check      the tests (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
 #                   a machine's options read from its description)
 #   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
@@ -15,7 +14,7 @@ CC = cc
 HOSTCC = cc
 CFLAGS = -std=c99 -O2 -g -Wall -Wextra -Wno-unused-parameter
 CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o sync.o
-# the tools of the command line (cli.c): in kitcli and in xmb
+# the tools of the command line (cli.c): xmb runs them before it opens its window
 CLIOBJS = cli.o isa.o
 SRCS = gui.c front.c build.c cmk.c proc.c sync.c draw.c mach.c rx.c voyager.c asmhl.c board.c sexp.c mopts.c lgraph.c isa.c cli.c
 DOSSRCS = $(SRCS) vga.c spawn.c
@@ -35,7 +34,7 @@ CTILRT = ../ctil/resolute/common
 UILISP = ../../src/core/package.lisp ../../src/core/types.lisp ../../src/core/bits.lisp ../../src/core/host.lisp \
 	ui/package.lisp ui/edit.lisp
 
-all: xmb kitcli
+all: xmb
 
 front.o: front.c port.h front.h sync.h build.h cmk.h mach.h spawn.h mopts.h proc.h
 	$(CC) $(CFLAGS) -DGUI_SRC=\"`cd ../.. && pwd`\" -c front.c
@@ -78,11 +77,6 @@ uihost.o: uihost.c ui/xmbhost.h
 	$(CC) $(CFLAGS) -c uihost.c
 uitest: tests/uitest.c ui.o uihost.o
 	$(CC) $(CFLAGS) -I. -o uitest tests/uitest.c ui.o uihost.o -lm
-kitcli: kitcli.o $(CORE) $(CLIOBJS)
-	$(CC) $(CFLAGS) -o kitcli kitcli.o $(CORE) $(CLIOBJS) \
-		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
-kitcli.o: kitcli.c port.h cli.h front.h
-	$(CC) $(CFLAGS) -c kitcli.c
 cli.o: cli.c port.h cli.h cmk.h front.h isa.h mach.h
 	$(CC) $(CFLAGS) -c cli.c
 metro.o: metro.c port.h metro.h draw.h
@@ -138,15 +132,15 @@ fonts: fontgen
 	./fontgen bold fontgen.b.pcf regular fontgen.r.pcf small fontgen.s.pcf > font.h
 	rm -f fontgen.b.pcf fontgen.r.pcf fontgen.s.pcf
 
-check: kitcli
-	./kitcli -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
-	./kitcli -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
-	./kitcli -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
-	sh tests/mopts.sh ./kitcli 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
-	sh tests/accuracy.sh ./kitcli 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
-	sh tests/sync.sh ./kitcli && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
+check: xmb
+	./xmb -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
+	./xmb -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
+	./xmb -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
+	sh tests/mopts.sh ./xmb 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
+	sh tests/accuracy.sh ./xmb 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
+	sh tests/sync.sh ./xmb && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
 	@for m in nx ps3 n64; do \
-		./kitcli --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
+		./xmb --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
 			diff tests/options/$$m.lh - || exit 1; \
 	done; echo 'options: the same as cmake -LH for nx, ps3 and n64'
 
@@ -159,5 +153,5 @@ check-ui: uitest
 	./uitest | diff -u tests/ui.txt - && echo 'ui: each entry gives what tests/ui.txt says'
 
 clean:
-	rm -f gui.exe xmb kitcli fontgen xspe_icon.h *.o ui.c ctil0 uitest
+	rm -f gui.exe xmb fontgen xspe_icon.h *.o ui.c ctil0 uitest
 	rm -rf w64

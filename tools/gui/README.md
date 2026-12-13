@@ -9,9 +9,8 @@ shows each command that it runs and that command's output.
 It has these programs:
 
 - `xmb` is the GUI: SDL 3 and FreeType, with the cross bar of RetroArch's
-  legacy XMB menu (see [The cross-bar GUI](#the-cross-bar-gui)).
-- `kitcli` has the tools of the command line only (see
-  [Without a window](#without-a-window)). `xmb` takes the same tools.
+  legacy XMB menu (see [The cross-bar GUI](#the-cross-bar-gui)). It also
+  has the tools of the command line (see [Without a window](#without-a-window)).
 - `gui.exe` is the GUI of MS-DOS, where SDL 3 does not run (see
   [The MS-DOS GUI](#the-ms-dos-gui)).
 
@@ -19,9 +18,9 @@ The window in Motif's style on X11 and Windows, and the dumb GUI, were
 removed on 2026-12-13 (the user's choice): `xmb` replaces them.
 
 ```sh
-cd tools/gui && make        # xmb and kitcli: POSIX make, pkg-config, SDL 3 and FreeType
+cd tools/gui && make        # xmb: POSIX make, pkg-config, SDL 3 and FreeType
 ./xmb                       # the GUI
-./kitcli --build ps3 hle    # the same build with no window
+./xmb --build ps3 hle       # the same build with no window
 ```
 
 The program finds the source tree in this order:
@@ -310,24 +309,23 @@ not need any font of the system (DOS has none).
 
 ## Without a window
 
-The tools of the command line are in `cli.c`. `make kitcli` builds
-`kitcli`, a program with only these tools. It needs the system's cc, and
-libgit2 when it is there. It needs no X11 and no SDL. `xmb` takes the same
-tools before it opens its window (`xmb --build ps1` is `kitcli --build
-ps1`), and `make check` runs them through `kitcli`.
+The tools of the command line are in `cli.c`. `xmb` runs them before it
+opens its window: when the command line names a tool, `xmb` opens no
+window. There is no separate program for the tools (the maintainer chose
+this on 2026-12-13). `make check` runs them through `xmb`.
 
 ```
-kitcli --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]
-       [--configure-only] [-D NAME=VALUE]...
-kitcli --list [--src DIR]                      the consoles and their modes
-kitcli --describe MACHINE [MODE] [--src DIR]   a console, its kit and its parts, as text
-kitcli --options MACHINE [MODE] [--format lh|gui|panel] [-D NAME=VALUE]...
-                                               the CMake files' cache entries (lh: as cmake -LH)
-kitcli --machine-options MACHINE FEATURES      the console's own options, read from its description
-kitcli --accuracy MACHINE [MODE]               the accuracy preset and its CMake options
-kitcli --isa-list ISA|all                      the reading of src/isa
-kitcli --sync [ensure|clone|update|status] [--url URL] [--branch NAME]
-kitcli -P SCRIPT | -E COMMAND...               the build's own `cmake -P` and `cmake -E`
+xmb --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]
+    [--configure-only] [-D NAME=VALUE]...
+xmb --list [--src DIR]                      the consoles and their modes
+xmb --describe MACHINE [MODE] [--src DIR]   a console, its kit and its parts, as text
+xmb --options MACHINE [MODE] [--format lh|gui|panel] [-D NAME=VALUE]...
+                                            the CMake files' cache entries (lh: as cmake -LH)
+xmb --machine-options MACHINE FEATURES      the console's own options, read from its description
+xmb --accuracy MACHINE [MODE]               the accuracy preset and its CMake options
+xmb --isa-list ISA|all                      the reading of src/isa
+xmb --sync [ensure|clone|update|status] [--url URL] [--branch NAME]
+xmb -P SCRIPT | -E COMMAND...               the build's own `cmake -P` and `cmake -E`
 ```
 
 The MS-DOS GUI (`gui.exe`) also takes `--shot`:
@@ -819,7 +817,6 @@ libraries, and custom commands and targets.
 |---|---|
 | `gui.c` | The MS-DOS GUI: the window and its tabs, the editor, the input, its options, and the children (the build, the explorer's kit) |
 | `cli.c`, `cli.h` | The tools of the command line: `--build`, `--options`, `--list`, `--describe`, `--machine-options`, `--accuracy`, `--isa-list`, `--sync`, `-P`, `-E` |
-| `kitcli.c` | `kitcli`: the tools with no window |
 | `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build`, `--accuracy`, `--sync` and `--machine-options`; friendly accuracy presets (`Fast (HLE)` / `Balanced (MLE)` / `Accurate (LLE)`); and the shell of xmb: the consoles and kits, the games and their file extensions, the configuration, the build, source sync, a game and the options child, a file that a mode needs |
 | `sync.c`, `sync.h` | Source-tree auto-clone into `src/` and fast-forward pull of `origin/main` via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
 | `sdlfe.c`, `sdlfe.h` | The SDL parts of xmb: the canvas on the window, the file dialogs, the presses of `--shot`, the command line |
@@ -843,8 +840,8 @@ libraries, and custom commands and targets.
 | `sexp.c`, `sexp.h` | Lisp read as data, for the Viewer and the ISA tab; the index of the tree's `def...` lines |
 | `lgraph.c`, `lgraph.h` | The graph of a Lisp form: coalescing, kinds, layout, drawing, the legend ([CLHS]) |
 | `isa.c`, `isa.h` | The ISA tab's reading of `src/isa/<isa>`: the definers, the encodings, the contents |
-| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `kitcli --options`. `make check-ui`: `uitest.c` against `ui.txt`, the Lisp logic lowered. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
+| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `xmb --options`. `make check-ui`: `uitest.c` against `ui.txt`, the Lisp logic lowered. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
 | `build.c`, `build.h` | The configure, the build graph and its jobs |
 | `modules/` | The CMake modules the build includes (`CheckCCompilerFlag`, `CheckIncludeFile`), written for the reader |
 | `fontgen.c` | Makes `font.h` from the misc-fixed PCF files |
-| `Makefile` | POSIX make: `xmb`, `kitcli`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |
+| `Makefile` | POSIX make: `xmb`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |

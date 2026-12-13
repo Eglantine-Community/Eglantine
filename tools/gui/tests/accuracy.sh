@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # make check: accuracy preset -> CMake option mapping across single-mode and multi-mode machines,
 # read declaratively from src/sys/<machine>/machine.cmake.
-# sh tests/accuracy.sh ./kitcli (from tools/gui)
+# sh tests/accuracy.sh ./xmb (from tools/gui)
 for args in \
 	"nx" \
 	"nx hle" \
