@@ -3,18 +3,26 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "lisp.h"
+#include "value.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 /* ---- special operators ---------------------------------------------------- */
 
+uint32_t g_eval_epoch = 1;
+
 static L S_IF, S_PROGN, S_LET, S_LETX, S_SETQ, S_FLET, S_LABELS, S_MACROLET,
     S_BLOCK, S_RETURN_FROM, S_TAGBODY, S_GO, S_CATCH, S_THROW, S_UNWIND_PROTECT,
     S_THE, S_LOCALLY, S_EVAL_WHEN, S_MVB, S_MVL, S_MVPROG1, S_MVCALL,
     S_LOAD_TIME_VALUE, S_DEFUN_, S_DEFMACRO_, S_SYMBOL_MACROLET, S_SETF,
-    S_BLOCK_MARK, S_TAG_MARK, S_MACRO_MARK, S_SPECIAL, S_FRAME_MARK, S_FRAME_FWD, S_MACRO_SITE, S_FN_SITE,
-    S_VAR_SITE, S_TYPE_SITE, S_TYPE, S_DEFTYPE, S_STRUCT_SLOTS, S_STRUCT_INCLUDE, S_STAR;
+    S_BLOCK_MARK, S_TAG_MARK, S_MACRO_MARK, S_FRAME_MARK, S_FRAME_FWD, S_MACRO_SITE, S_FN_SITE,
+    S_VAR_SITE, S_TYPE_SITE, S_TYPE, S_DEFTYPE, S_STRUCT_SLOTS, S_STRUCT_INCLUDE, S_STAR,
+    S_K_ALLOW_OTHER_KEYS, S_STAR_PACKAGE, S_PCT_INLINE;
+
+static uint32_t vm_vsp, vm_csp;
+static int bc_apply_lisp(L fn, L args, L call_form, L *out_r);
+static void bc_init(void);
 
 int mv_set;
 L mv_list;
@@ -49,7 +57,7 @@ static void site_set(L name, L key, unsigned file, unsigned line)
 /* NAME declaimed notinline: its %INLINE property there and NIL (prelude.lisp, %DECLAIM-SPECS) */
 static int notinline_p(L name)
 {
-	L k = intern("%INLINE"), p;
+	L k = S_PCT_INLINE, p;
 	for (p = SYM_PLIST(name); CONSP(p) && CONSP(CDR(p)); p = CDR(CDR(p)))
 		if (CAR(p) == k)
 			return CAR(CDR(p)) == NIL;
@@ -203,6 +211,8 @@ typedef struct frame {
 	L stk;          /* the evaluator's stack as a non-local exit to this frame leaves it */
 	L *err_restore; /* unused */
 	int pn;         /* the depth of prof_stack (prof.c) at the frame */
+	uint32_t vsp, csp;
+	L pkg, cur_form;
 } frame;
 
 static frame *top_frame;
@@ -733,9 +743,24 @@ static L find_key(L args, L kw, int *found)
 
 static L keyword_of(L sym)
 {
-	char buf[512];
-	snprintf(buf, sizeof buf, ":%s", SYM_NAME(sym));
-	return intern(buf);
+	L kw = SYM_KW(sym);
+	if (kw != ABSENT)
+		return kw;
+	{
+		const char *nm = SYM_NAME(sym);
+		size_t n = strlen(nm);
+		char buf[512];
+		if (n + 2 <= sizeof buf) {
+			buf[0] = ':';
+			memcpy(buf + 1, nm, n + 1);
+			kw = intern_n(buf, n + 1);
+		} else {
+			snprintf(buf, sizeof buf, ":%s", nm);
+			kw = intern(buf);
+		}
+		SYM_KW(sym) = kw;
+		return kw;
+	}
 }
 
 /* the slots an ordinary lambda list's frame needs: one per variable, and one per supplied-p */
@@ -846,20 +871,26 @@ static L bind_ll(L ll, L args, L env, L fenv, int macro, L whole, L form)
 			ctil_error(form, "variable after &rest");
 		case KEY: {
 			L var = x, kw, init = NIL, svar = ABSENT, v;
-			int found;
+			int found = 0;
 			if (CONSP(x)) {
 				var = CAR(x);
 				init = car(CDR(x));
 				if (CONSP(CDR(x)) && CONSP(CDR(CDR(x))))
 					svar = CAR(CDR(CDR(x)));
 			}
-			if (CONSP(var)) {
-				kw = CAR(var);
-				var = car(CDR(var));
-			} else
-				kw = keyword_of(var);
-			keys_seen = estk_cons(kw, keys_seen);
-			v = find_key(rest_args, kw, &found);
+			if (rest_args != NIL) {
+				if (CONSP(var)) {
+					kw = CAR(var);
+					var = car(CDR(var));
+				} else
+					kw = keyword_of(var);
+				keys_seen = estk_cons(kw, keys_seen);
+				v = find_key(rest_args, kw, &found);
+			} else {
+				if (CONSP(var))
+					var = car(CDR(var));
+				v = NIL;
+			}
 			BIND_PATTERN(var, found ? v : eval(init, env, fenv));
 			if (svar != ABSENT)
 				BIND(svar, BOOL(found));
@@ -881,27 +912,27 @@ static L bind_ll(L ll, L args, L env, L fenv, int macro, L whole, L form)
 		have_rest = 1;
 	}
 	if (have_key) {
-		L a;
-		int found;
-		if (!allow_other) {
-			find_key(rest_args, intern(":ALLOW-OTHER-KEYS"), &found);
-			if (!found)
-				for (a = rest_args; CONSP(a); a = CDR(cdr(a))) {
-					L k = CAR(a), s;
-					int ok = 0;
-					for (s = keys_seen; CONSP(s); s = CDR(s))
-						if (CAR(s) == k)
-							ok = 1;
-					if (!ok)
-						ctil_error(form, "unknown keyword argument %s",
-							  SYMBOLP(k) ? SYM_NAME(k) : "?");
-				}
+		if (rest_args != NIL) {
+			L a;
+			int found;
+			if (!allow_other) {
+				find_key(rest_args, S_K_ALLOW_OTHER_KEYS, &found);
+				if (!found)
+					for (a = rest_args; CONSP(a); a = CDR(cdr(a))) {
+						L k = CAR(a), s;
+						int ok = 0;
+						for (s = keys_seen; CONSP(s); s = CDR(s))
+							if (CAR(s) == k)
+								ok = 1;
+						if (!ok)
+							ctil_error(form, "unknown keyword argument %s",
+								   SYMBOLP(k) ? SYM_NAME(k) : "?");
+					}
+			}
+			if (list_length(rest_args) % 2)
+				ctil_error(form, "odd number of keyword arguments");
 		}
-		if (list_length(rest_args) % 2)
-			ctil_error(form, "odd number of keyword arguments");
-	} else if (!have_rest && args != NIL && state != AUX)
-		ctil_error(form, "too many arguments");
-	else if (!have_rest && args != NIL)
+	} else if (!have_rest && args != NIL)
 		ctil_error(form, "too many arguments");
 	return env;
 #undef BIND
@@ -1276,24 +1307,29 @@ L apply_lisp(L fn, L args)
 		return phase_end(PRIM_FN(fn)(args, cur_call_form));
 	}
 	if (KIND(fn) == K_FN) {
-		size_t save_sp = sp;
-		L save_pkg = code_pkg, stk = estk_top;
 		L call_form = cur_call_form != ABSENT ? cur_call_form : fn;
-		L env, body, r;
-		int ms;
-		L ml;
-		code_pkg = FN_PKG(fn);
-		env = bind_ll(FN_PARAMS(fn), args, FN_ENV(fn), FN_FENV(fn), 0, NIL, call_form);
-		body = check_fn_param_types(fn, env, save_sp, call_form);
-		r = eval_body(body, env, FN_FENV(fn));
-		ms = mv_set;
-		ml = mv_list;
-		unbind_to(save_sp);
-		estk_release(stk);
-		code_pkg = save_pkg;
-		mv_set = ms;
-		mv_list = ml;
-		return phase_end(r);
+		L r;
+		if (bc_apply_lisp(fn, args, call_form, &r))
+			return r;
+		{
+			size_t save_sp = sp;
+			L save_pkg = code_pkg, stk = estk_top;
+			L env, body;
+			int ms;
+			L ml;
+			code_pkg = FN_PKG(fn);
+			env = bind_ll(FN_PARAMS(fn), args, FN_ENV(fn), FN_FENV(fn), 0, NIL, call_form);
+			body = check_fn_param_types(fn, env, save_sp, call_form);
+			r = eval_body(body, env, FN_FENV(fn));
+			ms = mv_set;
+			ml = mv_list;
+			unbind_to(save_sp);
+			estk_release(stk);
+			code_pkg = save_pkg;
+			mv_set = ms;
+			mv_list = ml;
+			return phase_end(r);
+		}
 	}
 	ctil_error(fn, "not a function");
 }
@@ -1380,7 +1416,7 @@ L macroexpand_1(L form, L fenv, int *expanded)
 	{
 		L save = ctil_cur_form;
 		L r;
-		L pk = intern("*PACKAGE*"), save_pk = SYM_VALUE(pk);
+		L pk = S_STAR_PACKAGE, save_pk = SYM_VALUE(pk);
 		if (OBJ_LINE(form))
 			ctil_cur_form = form;
 		/* expand in the package of the code the form belongs to */
@@ -1602,6 +1638,10 @@ static L eval_block(L form, L env, L fenv)
 	fr.sp = sp;
 	fr.pn = prof_n;
 	fr.stk = estk_top;
+	fr.vsp = vm_vsp;
+	fr.csp = vm_csp;
+	fr.pkg = code_pkg;
+	fr.cur_form = ctil_cur_form;
 	fr.tag = NIL;
 	fr.ents_end = env;
 	fr.ents = estk_cons(estk_cons(estk_cons(S_BLOCK_MARK, name), T), env);
@@ -1612,6 +1652,10 @@ static L eval_block(L form, L env, L fenv)
 		prof_n = fr.pn;
 		exits_end(&fr);
 		estk_release(fr.stk);
+		vm_vsp = fr.vsp;
+		vm_csp = fr.csp;
+		code_pkg = fr.pkg;
+		ctil_cur_form = fr.cur_form;
 		if (pending_target != &fr)
 			continue_unwind();
 		return pending_val;
@@ -1641,6 +1685,10 @@ static L eval_tagbody(L form, L env, L fenv)
 	fr.ents = newenv;
 	fr.ents_end = env;
 	fr.stk = estk_top;
+	fr.vsp = vm_vsp;
+	fr.csp = vm_csp;
+	fr.pkg = code_pkg;
+	fr.cur_form = ctil_cur_form;
 	start = body;
 	top_frame = &fr;
 	if (CTIL_SETJMP(fr.jb)) {
@@ -1648,6 +1696,10 @@ static L eval_tagbody(L form, L env, L fenv)
 		unbind_to(fr.sp);
 		prof_n = fr.pn;
 		estk_release(fr.stk);
+		vm_vsp = fr.vsp;
+		vm_csp = fr.csp;
+		code_pkg = fr.pkg;
+		ctil_cur_form = fr.cur_form;
 		if (pending_target != &fr) {
 			exits_end(&fr);
 			continue_unwind();
@@ -1677,12 +1729,20 @@ static L eval_catch(L form, L env, L fenv)
 	fr.ents = fr.ents_end = NIL;
 	fr.tag = eval(car(CDR(form)), env, fenv);
 	fr.stk = estk_top;
+	fr.vsp = vm_vsp;
+	fr.csp = vm_csp;
+	fr.pkg = code_pkg;
+	fr.cur_form = ctil_cur_form;
 	top_frame = &fr;
 	if (CTIL_SETJMP(fr.jb)) {
 		top_frame = fr.prev;
 		unbind_to(fr.sp);
 		prof_n = fr.pn;
 		estk_release(fr.stk);
+		vm_vsp = fr.vsp;
+		vm_csp = fr.csp;
+		code_pkg = fr.pkg;
+		ctil_cur_form = fr.cur_form;
 		if (pending_target != &fr)
 			continue_unwind();
 		return pending_val;
@@ -1712,6 +1772,10 @@ static L eval_unwind_protect(L form, L env, L fenv)
 	fr.sp = sp;
 	fr.pn = prof_n;
 	fr.stk = estk_top;
+	fr.vsp = vm_vsp;
+	fr.csp = vm_csp;
+	fr.pkg = code_pkg;
+	fr.cur_form = ctil_cur_form;
 	fr.tag = NIL;
 	fr.ents = fr.ents_end = NIL;
 	top_frame = &fr;
@@ -1724,6 +1788,10 @@ static L eval_unwind_protect(L form, L env, L fenv)
 		unbind_to(fr.sp);
 		prof_n = fr.pn;
 		estk_release(fr.stk);
+		vm_vsp = fr.vsp;
+		vm_csp = fr.csp;
+		code_pkg = fr.pkg;
+		ctil_cur_form = fr.cur_form;
 		eval_body(CDR(CDR(form)), env, fenv);
 		pending_target = target;
 		pending_val = val;
@@ -1823,7 +1891,9 @@ L eval(L form, L env, L fenv)
 	if (KIND(form) == K_SYM) {
 		L c;
 		mv_set = 0;
-		if (SYM_NAME(form)[0] == ':' || form == NIL || form == T)
+		if (form == NIL)
+			return NIL;
+		if (SYM_FLAGS(form) & SF_CONST)
 			return SYM_VALUE(form);
 		c = env_lookup_cell(env, form);
 		if (c != ABSENT)
@@ -1837,7 +1907,7 @@ L eval(L form, L env, L fenv)
 		return form;
 	}
 	save = ctil_cur_form;
-	if (OBJ_LINE(form))
+	if (g_objs.cons.line[H_IDX(form)])
 		ctil_cur_form = form;
 	op = CAR(form);
 	mv_set = 0;
@@ -1846,10 +1916,12 @@ L eval(L form, L env, L fenv)
 		if (op == S_QUOTE)
 			r = car(CDR(form));
 		else if (op == S_IF) {
-			L test;
-			ctil_check_if(form);
-			test = eval(car(CDR(form)), env, fenv);
-			r = eval(test != NIL ? car(CDR(CDR(form))) : car(CDR(CDR(CDR(form)))), env, fenv);
+			L test, a1 = CDR(form), a2, a3;
+			if (!CONSP(a1) || !CONSP(a2 = CDR(a1)) ||
+			    ((a3 = CDR(a2)) != NIL && (!CONSP(a3) || CDR(a3) != NIL)))
+				ctil_check_if(form);
+			test = eval(CAR(a1), env, fenv);
+			r = eval(test != NIL ? CAR(a2) : (a3 != NIL ? CAR(a3) : NIL), env, fenv);
 		} else if (op == S_PROGN)
 			r = eval_body(CDR(form), env, fenv);
 		else if (op == S_LET)
@@ -1948,8 +2020,10 @@ L eval(L form, L env, L fenv)
 			define_once(name, S_FN_SITE, where, file, "function");
 			clo = mk_closure(name, car(CDR(CDR(form))), fbody,
 					   closure_env(env, form, car(CDR(CDR(form))), fbody, fenv, NIL), fenv);
+			if (SYM_FLAGS(name) & SF_BUILTIN)
+				g_eval_epoch++;
 			SYM_FN(name) = clo;
-			SYM_FLAGS(name) = (SYM_FLAGS(name) | SF_FBOUND) & ~SF_MACRO;
+			SYM_FLAGS(name) = (SYM_FLAGS(name) | SF_FBOUND) & ~(SF_MACRO | SF_BUILTIN);
 			r = name;
 		} else if (op == S_DEFMACRO_) {
 			L name = car(CDR(form));
@@ -1964,8 +2038,10 @@ L eval(L form, L env, L fenv)
 			clo = mk_closure(name, car(CDR(CDR(form))), CDR(CDR(CDR(form))),
 					 closure_env(env, form, car(CDR(CDR(form))), CDR(CDR(CDR(form))), fenv, NIL),
 					 fenv);
+			if (SYM_FLAGS(name) & (SF_CALLED_FN | SF_MACRO | SF_BUILTIN))
+				g_eval_epoch++;
 			SYM_FN(name) = clo;
-			SYM_FLAGS(name) |= SF_FBOUND | SF_MACRO;
+			SYM_FLAGS(name) = (SYM_FLAGS(name) | SF_FBOUND | SF_MACRO) & ~SF_BUILTIN;
 			if (file)
 				site_set(name, S_MACRO_SITE, file, line);
 			r = name;
@@ -1975,32 +2051,40 @@ L eval(L form, L env, L fenv)
 		return r;
 	}
 	{
-		L m = macro_fn_of(op, fenv);
-		L r;
-		if (m != ABSENT) {
-			L outer = macro_call_form;
-			macro_call_form = form;
-			r = eval(expand_form(form, fenv), env, fenv);
-			macro_call_form = outer;
-			ctil_cur_form = save;
-			return r;
-		}
-	}
-	{
-		L fn, args, r, stk = estk_top;
+		L fn, args, r, stk;
 		if (SYMBOLP(op)) {
-			L local = fenv_lookup(fenv, op);
-			if (local != ABSENT)
+			L local = fenv != NIL ? fenv_lookup(fenv, op) : ABSENT;
+			if (local != ABSENT) {
+				if (CONSP(local) && CAR(local) == S_MACRO_MARK) {
+					L outer = macro_call_form;
+					macro_call_form = form;
+					r = eval(expand_form(form, fenv), env, fenv);
+					macro_call_form = outer;
+					ctil_cur_form = save;
+					return r;
+				}
 				fn = local;
-			else if (SYM_FLAGS(op) & SF_FBOUND)
-				fn = SYM_FN(op);
-			else
-				ctil_error(form, "undefined function %s", SYM_NAME(op));
+			} else {
+				unsigned fl = SYM_FLAGS(op);
+				if (fl & SF_MACRO) {
+					L outer = macro_call_form;
+					macro_call_form = form;
+					r = eval(expand_form(form, fenv), env, fenv);
+					macro_call_form = outer;
+					ctil_cur_form = save;
+					return r;
+				}
+				if (fl & SF_FBOUND)
+					fn = SYM_FN(op);
+				else
+					ctil_error(form, "undefined function %s", SYM_NAME(op));
+			}
 		} else if (CONSP(op) && CAR(op) == S_LAMBDA)
 			fn = mk_closure(NIL, car(CDR(op)), CDR(CDR(op)),
 					closure_env(env, op, car(CDR(op)), CDR(CDR(op)), fenv, NIL), fenv);
 		else
 			ctil_error(form, "illegal function call");
+		stk = estk_top;
 		args = eval_args(CDR(form), env, fenv);
 		cur_call_form = form;
 		r = apply_fn(fn, args);
@@ -2121,7 +2205,9 @@ void eval_init(void)
 	S_DEFMACRO_ = specop("%DEFMACRO");
 	S_SYMBOL_MACROLET = specop("SYMBOL-MACROLET");
 	S_SETF = intern("SETF");
-	S_SPECIAL = intern("SPECIAL");
+	S_K_ALLOW_OTHER_KEYS = intern(":ALLOW-OTHER-KEYS");
+	S_STAR_PACKAGE = intern("*PACKAGE*");
+	S_PCT_INLINE = intern("%INLINE");
 	S_BLOCK_MARK = make_symbol("BLOCK-MARK");
 	S_TAG_MARK = make_symbol("TAG-MARK");
 	S_MACRO_MARK = make_symbol("MACRO-MARK");
@@ -2141,7 +2227,12 @@ void eval_init(void)
 
 /* used by builtins: mark a symbol special (defvar) */
 void mark_special(L sym);
-void mark_special(L sym) { SYM_FLAGS(sym) |= SF_SPECIAL; }
+void mark_special(L sym)
+{
+	if (!(SYM_FLAGS(sym) & SF_SPECIAL) && (SYM_FLAGS(sym) & SF_LEX_BOUND))
+		g_eval_epoch++;
+	SYM_FLAGS(sym) |= SF_SPECIAL;
+}
 
 /* (%destructure-values lambda-list value vars) -> list of the vars' values
  * after binding value against a macro lambda list */
@@ -2254,9 +2345,12 @@ static L p_estack_depth(L args, L form)
 	return mk_int64((int64_t)(estk_top - estk));
 }
 
+#include "bc.inc"
+
 void eval_prims_init(void);
 void eval_prims_init(void)
 {
+	bc_init();
 	defprim("%DESTRUCTURE-VALUES", p_destructure_values, 3, 3);
 	defprim("%ESTACK-DEPTH", p_estack_depth, 0, 0);
 	defprim("%FN-NAME-SYM", p_fn_name_sym, 1, 1);

@@ -20,8 +20,8 @@ file(WRITE "${OUT}/spin.lisp" "(in-package :core)
 (defun spin-a (n) (let ((s 0)) (dotimes (i n) (setq s (logand (+ s i) 65535))) s))
 (defun spin-main (n) (spin-a n))
 (defun spin-worker (n) (spin-a n))
-(format t \"~D~%\" (spin-main 200000))
-(format t \"~A~%\" (worker-map #'spin-worker '(200000 200000)))
+(format t \"~D~%\" (spin-main 2000000))
+(format t \"~A~%\" (worker-map #'spin-worker '(2000000 2000000)))
 ")
 # US: the interval asked (--profile-us). 10000 is what FreeBSD gives at kern.hz=100, where a sample is a tick:
 # each must weigh its CPU time, not the 1 ms of the default

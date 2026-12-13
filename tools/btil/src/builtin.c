@@ -35,12 +35,20 @@ static iv int_arg(L x, L form)
 	return INT_IV(x);
 }
 
-static int small_int(L x, L form)
+static L S_KW_KEY, S_KW_TEST, S_KW_TEST_NOT, S_KW_START, S_KW_END, S_KW_FROM_END;
+static L S_PCT_STRUCT_INCLUDE, S_STAR_STDOUT, S_ENDP_SYM, S_CHAR_SYM;
+static L S_KW_INTERNAL, S_KW_EXTERNAL, S_KW_INHERITED;
+
+static inline int small_int(L x, L form)
 {
-	iv v = int_arg(x, form);
-	if (!iv_fits_i64(v) || iv_to_i64(v) < -2147483647 || iv_to_i64(v) > 2147483647)
-		ctil_error(form, "integer out of range");
-	return (int)iv_to_i64(v);
+	if (IMMP(x))
+		return (int)ctil_imm_decode(x);
+	{
+		iv v = int_arg(x, form);
+		if (!iv_fits_i64(v) || iv_to_i64(v) < -2147483647 || iv_to_i64(v) > 2147483647)
+			ctil_error(form, "integer out of range");
+		return (int)iv_to_i64(v);
+	}
 }
 
 static L chk_ovf(iv v, int ovf, L form)
@@ -82,6 +90,11 @@ enum { OP_ADD, OP_SUB, OP_MUL };
 
 static L arith2(int op, L a, L b, L form)
 {
+	if (IMMP(a) && IMMP(b)) {
+		int64_t x = ctil_imm_decode(a), y = ctil_imm_decode(b);
+		int64_t r = op == OP_ADD ? x + y : op == OP_SUB ? x - y : x * y;
+		return ctil_imm_fits(r) ? ctil_imm_encode(r) : mk_int64(r);
+	}
 	if (INTP(a) && INTP(b)) {
 		int ovf = 0;
 		iv r = op == OP_ADD ? iv_add(INT_IV(a), INT_IV(b), &ovf)
@@ -99,9 +112,17 @@ static L arith2(int op, L a, L b, L form)
 	}
 }
 
+L btil_arith2(int op, L a, L b, L form) { return arith2(op, a, b, form); }
+
 DEF(p_add)
 {
-	L r = mk_int64(0);
+	L r;
+	if (!CONSP(args))
+		return ctil_imm_encode(0);
+	r = CAR(args);
+	args = CDR(args);
+	if (!CONSP(args))
+		return numberp(r) ? r : arith2(OP_ADD, ctil_imm_encode(0), r, form);
 	for (; CONSP(args); args = CDR(args))
 		r = arith2(OP_ADD, r, CAR(args), form);
 	return r;
@@ -109,7 +130,13 @@ DEF(p_add)
 
 DEF(p_mul)
 {
-	L r = mk_int64(1);
+	L r;
+	if (!CONSP(args))
+		return ctil_imm_encode(1);
+	r = CAR(args);
+	args = CDR(args);
+	if (!CONSP(args))
+		return numberp(r) ? r : arith2(OP_MUL, ctil_imm_encode(1), r, form);
 	for (; CONSP(args); args = CDR(args))
 		r = arith2(OP_MUL, r, CAR(args), form);
 	return r;
@@ -119,9 +146,13 @@ DEF(p_sub)
 {
 	L r = A0;
 	if (CDR(args) == NIL) {
+		if (IMMP(r)) {
+			int64_t v = -ctil_imm_decode(r);
+			return v == 0 ? r : mk_int64(v);
+		}
 		if (KIND(r) == K_FLT) /* negation, not 0 - x: (- 0.0) is -0.0 */
 			return mk_flt(-FLT_V(r), FLT_DBL(r));
-		return arith2(OP_SUB, mk_int64(0), r, form);
+		return arith2(OP_SUB, ctil_imm_encode(0), r, form);
 	}
 	for (args = CDR(args); CONSP(args); args = CDR(args))
 		r = arith2(OP_SUB, r, CAR(args), form);
@@ -155,6 +186,8 @@ DEF(p_div)
 
 static int num_cmp(L a, L b, L form)
 {
+	if (IMMP(a) && IMMP(b))
+		return a < b ? -1 : a > b ? 1 : 0;
 	if (INTP(a) && INTP(b))
 		return iv_cmp(INT_IV(a), INT_IV(b));
 	{
@@ -162,6 +195,8 @@ static int num_cmp(L a, L b, L form)
 		return x < y ? -1 : x > y ? 1 : x == y ? 0 : 2; /* 2: unordered (a NaN) */
 	}
 }
+
+int btil_num_cmp(L a, L b, L form) { return num_cmp(a, b, form); }
 
 #define CMPDEF(name, test)                                                     \
 	DEF(name)                                                              \
@@ -212,7 +247,13 @@ DEF(p_min)
 /* floor/ceiling/truncate/round with optional divisor; two values */
 static L divide(L args, L form, int mode)
 {
-	L a = A0, b = CDR(args) != NIL ? A1 : mk_int64(1);
+	L a = A0, b = CDR(args) != NIL ? A1 : ctil_imm_encode(1);
+	if (IMMP(a) && IMMP(b) && (mode == 0 || mode == 1)) {
+		uint32_t x = a & CTIL_HANDLE_MASK, y = b & CTIL_HANDLE_MASK;
+		if (y == 0)
+			ctil_error(form, "division by zero");
+		return call_values(list2(ctil_imm_encode((int64_t)(x / y)), ctil_imm_encode((int64_t)(x % y))));
+	}
 	if (INTP(a) && INTP(b)) {
 		int ovf = 0;
 		iv rem, q = iv_div(INT_IV(a), INT_IV(b), mode == 0, &rem, &ovf);
@@ -260,18 +301,36 @@ DEF(p_round) { return divide(args, form, 3); }
 
 DEF(p_mod)
 {
+	L a = A0, b = A1;
+	if (IMMP(a) && IMMP(b)) {
+		uint32_t y = b & CTIL_HANDLE_MASK;
+		if (y == 0)
+			ctil_error(form, "division by zero");
+		return ctil_imm_encode((int64_t)((a & CTIL_HANDLE_MASK) % y));
+	}
 	divide(args, form, 0);
+	mv_set = 0;
 	return car(cdr(mv_list));
 }
 
 DEF(p_rem)
 {
+	L a = A0, b = A1;
+	if (IMMP(a) && IMMP(b)) {
+		uint32_t y = b & CTIL_HANDLE_MASK;
+		if (y == 0)
+			ctil_error(form, "division by zero");
+		return ctil_imm_encode((int64_t)((a & CTIL_HANDLE_MASK) % y));
+	}
 	divide(args, form, 1);
+	mv_set = 0;
 	return car(cdr(mv_list));
 }
 
 DEF(p_abs)
 {
+	if (IMMP(A0))
+		return A0;
 	if (INTP(A0)) {
 		int ovf = 0;
 		iv r;
@@ -390,49 +449,212 @@ DEF(p_bits_float)
 	}
 }
 
-DEF(p_zerop) { return BOOL(num_cmp(A0, mk_int64(0), form) == 0); }
-DEF(p_plusp) { return BOOL(num_cmp(A0, mk_int64(0), form) > 0); }
-DEF(p_minusp) { return BOOL(num_cmp(A0, mk_int64(0), form) < 0); }
-DEF(p_oddp) { return BOOL(iv_lo(int_arg(A0, form)) & 1); }
-DEF(p_evenp) { return BOOL(!(iv_lo(int_arg(A0, form)) & 1)); }
-DEF(p_1p) { return arith2(OP_ADD, A0, mk_int64(1), form); }
-DEF(p_1m) { return arith2(OP_SUB, A0, mk_int64(1), form); }
+DEF(p_zerop)
+{
+	L a = A0;
+	if (IMMP(a))
+		return BOOL(a == ctil_imm_encode(0));
+	return BOOL(num_cmp(a, ctil_imm_encode(0), form) == 0);
+}
+DEF(p_plusp)
+{
+	L a = A0;
+	if (IMMP(a))
+		return BOOL(a != ctil_imm_encode(0));
+	return BOOL(num_cmp(a, ctil_imm_encode(0), form) > 0);
+}
+DEF(p_minusp)
+{
+	L a = A0;
+	if (IMMP(a))
+		return NIL;
+	return BOOL(num_cmp(a, ctil_imm_encode(0), form) < 0);
+}
+DEF(p_oddp)
+{
+	L a = A0;
+	if (IMMP(a))
+		return BOOL(a & 1u);
+	return BOOL(iv_lo(int_arg(a, form)) & 1);
+}
+DEF(p_evenp)
+{
+	L a = A0;
+	if (IMMP(a))
+		return BOOL(!(a & 1u));
+	return BOOL(!(iv_lo(int_arg(a, form)) & 1));
+}
+DEF(p_1p) { return arith2(OP_ADD, A0, ctil_imm_encode(1), form); }
+DEF(p_1m) { return arith2(OP_SUB, A0, ctil_imm_encode(1), form); }
 
 /* ---- bits ------------------------------------------------------------------ */
 
-#define LOGDEF(name, fn, init)                                                 \
-	DEF(name)                                                              \
-	{                                                                      \
-		iv r = init;                                                 \
-		for (; CONSP(args); args = CDR(args))                          \
-			r = fn(r, int_arg(CAR(args), form));                   \
-		return mk_int(r);                                              \
-	}
-LOGDEF(p_logand, iv_and, iv_from_i64(-1))
-LOGDEF(p_logior, iv_or, iv_from_i64(0))
-LOGDEF(p_logxor, iv_xor, iv_from_i64(0))
-
-DEF(p_lognot) { return mk_int(iv_not(int_arg(A0, form))); }
-
-DEF(p_ash)
+L btil_logand2(L a, L b, L form)
 {
-	iv v = int_arg(A0, form);
-	int n = small_int(A1, form), ovf = 0;
-	if (n >= 0) {
-		iv r = iv_shl(v, n, &ovf); /* before chk_ovf reads ovf */
-		return chk_ovf(r, ovf, form);
-	}
-	return mk_int(iv_sar(v, -n));
+	if (IMMP(a) && IMMP(b))
+		return a & b;
+	return mk_int(iv_and(int_arg(a, form), int_arg(b, form)));
 }
+
+L btil_logior2(L a, L b, L form)
+{
+	if (IMMP(a) && IMMP(b))
+		return a | b;
+	return mk_int(iv_or(int_arg(a, form), int_arg(b, form)));
+}
+
+L btil_logxor2(L a, L b, L form)
+{
+	if (IMMP(a) && IMMP(b))
+		return CTIL_IMM_BIT | (a ^ b);
+	return mk_int(iv_xor(int_arg(a, form), int_arg(b, form)));
+}
+
+L btil_ash2(L a, L b, L form)
+{
+	int n = small_int(b, form), ovf = 0;
+	if (IMMP(a)) {
+		uint64_t v = (uint64_t)(a & CTIL_HANDLE_MASK);
+		if (n <= 0)
+			return n <= -31 ? ctil_imm_encode(0) : ctil_imm_encode((int64_t)(v >> (-n)));
+		if (n <= 31) {
+			uint64_t r = v << n;
+			return r <= (uint64_t)CTIL_IMM_MAX ? ctil_imm_encode((int64_t)r) : mk_int64((int64_t)r);
+		}
+	}
+	{
+		iv v = int_arg(a, form);
+		if (n >= 0) {
+			iv r = iv_shl(v, n, &ovf); /* before chk_ovf reads ovf */
+			return chk_ovf(r, ovf, form);
+		}
+		return mk_int(iv_sar(v, -n));
+	}
+}
+
+DEF(p_logand)
+{
+	iv r;
+	if (!CONSP(args))
+		return mk_int64(-1);
+	if (IMMP(CAR(args))) {
+		L acc = CAR(args);
+		for (args = CDR(args); CONSP(args) && IMMP(CAR(args)); args = CDR(args))
+			acc &= CAR(args);
+		if (!CONSP(args))
+			return acc;
+		r = iv_from_u64((uint64_t)(acc & CTIL_HANDLE_MASK));
+	} else {
+		r = int_arg(CAR(args), form);
+		args = CDR(args);
+	}
+	for (; CONSP(args); args = CDR(args))
+		r = iv_and(r, int_arg(CAR(args), form));
+	return mk_int(r);
+}
+
+DEF(p_logior)
+{
+	iv r;
+	if (!CONSP(args))
+		return ctil_imm_encode(0);
+	if (IMMP(CAR(args))) {
+		L acc = CAR(args);
+		for (args = CDR(args); CONSP(args) && IMMP(CAR(args)); args = CDR(args))
+			acc |= CAR(args);
+		if (!CONSP(args))
+			return acc;
+		r = iv_from_u64((uint64_t)(acc & CTIL_HANDLE_MASK));
+	} else {
+		r = int_arg(CAR(args), form);
+		args = CDR(args);
+	}
+	for (; CONSP(args); args = CDR(args))
+		r = iv_or(r, int_arg(CAR(args), form));
+	return mk_int(r);
+}
+
+DEF(p_logxor)
+{
+	iv r;
+	if (!CONSP(args))
+		return ctil_imm_encode(0);
+	if (IMMP(CAR(args))) {
+		uint32_t acc = CAR(args) & CTIL_HANDLE_MASK;
+		for (args = CDR(args); CONSP(args) && IMMP(CAR(args)); args = CDR(args))
+			acc ^= (CAR(args) & CTIL_HANDLE_MASK);
+		if (!CONSP(args))
+			return CTIL_IMM_BIT | acc;
+		r = iv_from_u64((uint64_t)acc);
+	} else {
+		r = int_arg(CAR(args), form);
+		args = CDR(args);
+	}
+	for (; CONSP(args); args = CDR(args))
+		r = iv_xor(r, int_arg(CAR(args), form));
+	return mk_int(r);
+}
+
+DEF(p_lognot)
+{
+	L a = A0;
+	if (IMMP(a))
+		return mk_int64(~ctil_imm_decode(a));
+	return mk_int(iv_not(int_arg(a, form)));
+}
+
+DEF(p_ash) { return btil_ash2(A0, A1, form); }
 
 DEF(p_logbitp)
 {
 	int n = small_int(A0, form);
-	return BOOL(iv_bit(int_arg(A1, form), n < 0 ? 0 : n));
+	L x = A1;
+	if (n < 0)
+		n = 0;
+	if (IMMP(x))
+		return BOOL(n < 31 && (((x & CTIL_HANDLE_MASK) >> n) & 1u));
+	return BOOL(iv_bit(int_arg(x, form), n));
 }
 
-DEF(p_logcount) { return mk_int64(iv_logcount(int_arg(A0, form))); }
-DEF(p_integer_length) { return mk_int64(iv_length(int_arg(A0, form))); }
+DEF(p_logcount)
+{
+	L x = A0;
+	if (IMMP(x)) {
+#if defined(__GNUC__)
+		return ctil_imm_encode(__builtin_popcount(x & CTIL_HANDLE_MASK));
+#else
+		uint32_t v = x & CTIL_HANDLE_MASK;
+		int c = 0;
+		for (; v; v &= v - 1)
+			c++;
+		return ctil_imm_encode(c);
+#endif
+	}
+	return mk_int64(iv_logcount(int_arg(x, form)));
+}
+
+DEF(p_integer_length)
+{
+	L x = A0;
+	if (IMMP(x)) {
+		uint32_t v = x & CTIL_HANDLE_MASK;
+		if (!v)
+			return ctil_imm_encode(0);
+#if defined(__GNUC__)
+		return ctil_imm_encode(32 - __builtin_clz(v));
+#else
+		{
+			int c = 0;
+			while (v) {
+				v >>= 1;
+				c++;
+			}
+			return ctil_imm_encode(c);
+		}
+#endif
+	}
+	return mk_int64(iv_length(int_arg(x, form)));
+}
 
 static iv low_mask(int size, L form)
 {
@@ -449,18 +671,31 @@ DEF(p_byte_position) { return cdr(A0); }
 
 DEF(p_ldb)
 {
-	L bs = A0;
+	L bs = A0, x = A1;
 	int size = small_int(car(bs), form), pos = small_int(cdr(bs), form);
-	return mk_int(iv_and(iv_sar(int_arg(A1, form), pos), low_mask(size, form)));
+	if (IMMP(x) && size >= 0 && size <= 31 && pos >= 0) {
+		uint32_t v = pos >= 31 ? 0u : ((x & CTIL_HANDLE_MASK) >> pos);
+		uint32_t m = size == 31 ? 0x7FFFFFFFu : ((1u << size) - 1u);
+		return CTIL_IMM_BIT | (v & m);
+	}
+	return mk_int(iv_and(iv_sar(int_arg(x, form), pos), low_mask(size, form)));
 }
 
 DEF(p_dpb)
 {
-	L bs = A1;
+	L bs = A1, nv_o = A0, x = A2;
 	int size = small_int(car(bs), form), pos = small_int(cdr(bs), form), ovf = 0;
-	iv m = iv_shl(low_mask(size, form), pos, &ovf);
-	iv nv = iv_shl(int_arg(A0, form), pos, &ovf);
-	return mk_int(iv_or(iv_and(int_arg(A2, form), iv_not(m)), iv_and(nv, m)));
+	if (IMMP(nv_o) && IMMP(x) && size >= 0 && pos >= 0 && size + pos <= 31) {
+		uint32_t m = size == 31 ? 0x7FFFFFFFu : ((1u << size) - 1u);
+		uint32_t ins = ((nv_o & CTIL_HANDLE_MASK) & m) << pos;
+		uint32_t res = ((x & CTIL_HANDLE_MASK) & ~(m << pos)) | ins;
+		return CTIL_IMM_BIT | res;
+	}
+	{
+		iv m = iv_shl(low_mask(size, form), pos, &ovf);
+		iv nv = iv_shl(int_arg(nv_o, form), pos, &ovf);
+		return mk_int(iv_or(iv_and(int_arg(x, form), iv_not(m)), iv_and(nv, m)));
+	}
 }
 
 /* ---- equality ----------------------------------------------------------- */
@@ -527,8 +762,16 @@ static int equalp(L a, L b)
 	return eql(a, b);
 }
 
-DEF(p_eq) { return BOOL(A0 == A1 || (INTP(A0) && INTP(A1) && iv_eq(INT_IV(A0), INT_IV(A1))) ||
-		       (KIND(A0) == K_CHR && KIND(A1) == K_CHR && CHR_CODE(A0) == CHR_CODE(A1))); }
+DEF(p_eq)
+{
+	L a = A0, b = A1;
+	if (a == b)
+		return T;
+	if (IMMP(a) || IMMP(b))
+		return NIL;
+	return BOOL((H_KIND(a) == K_INT && H_KIND(b) == K_INT && iv_eq(g_objs.i.v[H_IDX(a)], g_objs.i.v[H_IDX(b)])) ||
+		    (H_KIND(a) == K_CHR && H_KIND(b) == K_CHR && CHR_CODE(a) == CHR_CODE(b)));
+}
 DEF(p_eql) { return BOOL(eql(A0, A1)); }
 DEF(p_equal) { return BOOL(equal(A0, A1)); }
 DEF(p_equalp) { return BOOL(equalp(A0, A1)); }
@@ -760,7 +1003,7 @@ DEF(p_identity) { return A0; }
 
 /* (key . value) pairs of the keyword arguments ARGS, each of NAMES or else not taken: 0 when
  * the list is odd or names another keyword; the first of a repeated keyword counts */
-static int native_keys(L args, const char *const *names, L *vals, int n)
+static int native_keys_syms(L args, const L *kws, L *vals, int n)
 {
 	int i;
 	char seen[8] = {0};
@@ -768,10 +1011,10 @@ static int native_keys(L args, const char *const *names, L *vals, int n)
 		vals[i] = NIL;
 	for (; CONSP(args); args = CDR(CDR(args))) {
 		L k = CAR(args);
-		if (!CONSP(CDR(args)) || !SYMBOLP(k) || !is_keyword(k))
+		if (!CONSP(CDR(args)))
 			return 0;
 		for (i = 0; i < n; i++)
-			if (!strcmp(SYM_NAME(k) + 1, names[i]))
+			if (k == kws[i])
 				break;
 		if (i == n)
 			return 0;
@@ -827,8 +1070,7 @@ static L native_key(L key, L x)
 /* X, the atom a list ended in: the error the prelude's ENDP gives for it */
 static L native_not_list(L x)
 {
-	L e = intern("ENDP");
-	return apply_lisp(SYM_FN(e), list1(x));
+	return apply_lisp(SYM_FN(S_ENDP_SYM), list1(x));
 }
 
 static L native_endp(L fn, L args, L form)
@@ -842,10 +1084,19 @@ static L native_endp(L fn, L args, L form)
 
 static L native_member(L fn, L args, L form)
 {
-	static const char *const names[] = {"KEY", "TEST", "TEST-NOT"};
+	L kws[3] = {S_KW_KEY, S_KW_TEST, S_KW_TEST_NOT};
 	L kv[3], item, l;
 	(void)form;
-	if (!CONSP(args) || !CONSP(CDR(args)) || !native_keys(CDR(CDR(args)), names, kv, 3))
+	if (!CONSP(args) || !CONSP(CDR(args)))
+		return apply_lisp(fn, args);
+	if (CDR(CDR(args)) == NIL) {
+		item = CAR(args);
+		for (l = CAR(CDR(args)); CONSP(l); l = CDR(l))
+			if (eql(item, CAR(l)))
+				return l;
+		return l == NIL ? NIL : native_not_list(l);
+	}
+	if (!native_keys_syms(CDR(CDR(args)), kws, kv, 3))
 		return apply_lisp(fn, args);
 	item = CAR(args);
 	for (l = CAR(CDR(args)); CONSP(l); l = CDR(l))
@@ -856,10 +1107,23 @@ static L native_member(L fn, L args, L form)
 
 static L native_assoc(L fn, L args, L form)
 {
-	static const char *const names[] = {"KEY", "TEST", "TEST-NOT"};
+	L kws[3] = {S_KW_KEY, S_KW_TEST, S_KW_TEST_NOT};
 	L kv[3], item, l;
 	(void)form;
-	if (!CONSP(args) || !CONSP(CDR(args)) || !native_keys(CDR(CDR(args)), names, kv, 3))
+	if (!CONSP(args) || !CONSP(CDR(args)))
+		return apply_lisp(fn, args);
+	if (CDR(CDR(args)) == NIL) {
+		item = CAR(args);
+		for (l = CAR(CDR(args)); CONSP(l); l = CDR(l)) {
+			L p = CAR(l);
+			if (p == NIL)
+				continue;
+			if (eql(item, car(p)))
+				return p;
+		}
+		return l == NIL ? NIL : native_not_list(l);
+	}
+	if (!native_keys_syms(CDR(CDR(args)), kws, kv, 3))
 		return apply_lisp(fn, args);
 	item = CAR(args);
 	for (l = CAR(CDR(args)); CONSP(l); l = CDR(l)) {
@@ -890,11 +1154,13 @@ static L native_getf(L fn, L args, L form)
 
 static L native_find_if(L fn, L args, L form)
 {
-	static const char *const names[] = {"KEY", "START", "END", "FROM-END"};
+	L kws[4] = {S_KW_KEY, S_KW_START, S_KW_END, S_KW_FROM_END};
 	L kv[4], pred, l;
 	(void)form;
-	if (!CONSP(args) || !CONSP(CDR(args)) || !LISTP(CAR(CDR(args))) || !native_keys(CDR(CDR(args)), names, kv, 4) ||
-	    (kv[1] != NIL && !(INTP(kv[1]) && iv_sign(INT_IV(kv[1])) == 0)) || kv[2] != NIL || kv[3] != NIL)
+	if (!CONSP(args) || !CONSP(CDR(args)) || !LISTP(CAR(CDR(args))) ||
+	    !native_keys_syms(CDR(CDR(args)), kws, kv, 4) ||
+	    (kv[1] != NIL && !(INTP(kv[1]) && (IMMP(kv[1]) ? kv[1] == ctil_imm_encode(0) : iv_sign(INT_IV(kv[1])) == 0))) ||
+	    kv[2] != NIL || kv[3] != NIL)
 		return apply_lisp(fn, args);
 	pred = CAR(args);
 	for (l = CAR(CDR(args)); CONSP(l); l = CDR(l))
@@ -984,8 +1250,10 @@ DEF(p_set_fdefinition)
 {
 	/* (%set-fdefinition name fn) */
 	L s = fn_name_sym(A0);
+	if (SYM_FLAGS(s) & SF_BUILTIN)
+		g_eval_epoch++;
 	SYM_FN(s) = A1;
-	SYM_FLAGS(s) = (SYM_FLAGS(s) | SF_FBOUND) & ~SF_MACRO;
+	SYM_FLAGS(s) = (SYM_FLAGS(s) | SF_FBOUND) & ~(SF_MACRO | SF_BUILTIN);
 	return A1;
 }
 
@@ -1064,7 +1332,7 @@ DEF(p_makunbound)
 
 static L status_kw(int st)
 {
-	return st == 0 ? NIL : st == 1 ? intern(":INTERNAL") : st == 2 ? intern(":EXTERNAL") : intern(":INHERITED");
+	return st == 0 ? NIL : st == 1 ? S_KW_INTERNAL : st == 2 ? S_KW_EXTERNAL : S_KW_INHERITED;
 }
 
 DEF(p_intern)
@@ -1252,6 +1520,8 @@ DEF(p_mark_special)
 
 DEF(p_mark_constant)
 {
+	if (!(SYM_FLAGS(A0) & SF_CONST) && (SYM_FLAGS(A0) & SF_LEX_BOUND))
+		g_eval_epoch++;
 	SYM_FLAGS(A0) |= SF_CONST | SF_BOUND;
 	return A0;
 }
@@ -1342,11 +1612,17 @@ static L str_case(L args, L form, int up)
 DEF(p_string_upcase) { return str_case(args, form, 1); }
 DEF(p_string_downcase) { return str_case(args, form, 0); }
 
-DEF(p_string_eq)
+L btil_string_eq(L a, L b, L form)
 {
-	const char *a = str_arg(A0, form), *b = str_arg(A1, form);
-	return BOOL(!strcmp(a, b));
+	if (STRP(a) && STRP(b))
+		return BOOL(STR_N(a) == STR_N(b) && !memcmp(STR_P(a), STR_P(b), STR_N(a)));
+	{
+		const char *sa = str_arg(a, form), *sb = str_arg(b, form);
+		return BOOL(!strcmp(sa, sb));
+	}
 }
+
+DEF(p_string_eq) { return btil_string_eq(A0, A1, form); }
 
 DEF(p_string_equal)
 {
@@ -1508,67 +1784,99 @@ DEF(p_make_vector)
 	return mk_vec((size_t)small_int(A0, form), A1);
 }
 
-DEF(p_svref)
+L btil_svref(L v, L idx, L form)
 {
-	L v = A0;
-	int i = small_int(A1, form);
-	if (KIND(v) == K_STR)
-		return p_char(args, form);
+	int i = small_int(idx, form);
+	if (KIND(v) == K_VEC) {
+		if (i < 0 || (size_t)i >= VEC_N(v))
+			ctil_error(form, "index %d out of range for vector of length %zu", i, VEC_N(v));
+		return VEC_P(v)[i];
+	}
+	if (KIND(v) == K_STR) {
+		if (i < 0 || (size_t)i >= STR_N(v))
+			ctil_error(form, "CHAR index out of range");
+		return mk_chr((unsigned char)STR_P(v)[i]);
+	}
 	if (KIND(v) == K_PVEC)
 		type_err(v, "a simple-vector (SVREF takes no array of a specialized element type: AREF does)", form);
-	if (KIND(v) != K_VEC)
-		type_err(v, "a vector", form);
-	if (i < 0 || (size_t)i >= VEC_N(v))
-		ctil_error(form, "index %d out of range for vector of length %zu", i, VEC_N(v));
-	return VEC_P(v)[i];
+	type_err(v, "a vector", form);
 }
 
-DEF(p_set_svref)
+L btil_set_svref(L v, L idx, L val, L form)
 {
-	/* (%set-svref v i x) */
-	L v = A0;
-	int i = small_int(A1, form);
-	if (KIND(v) == K_STR)
-		return p_set_char(args, form);
+	int i = small_int(idx, form);
+	if (KIND(v) == K_VEC) {
+		if (i < 0 || (size_t)i >= VEC_N(v))
+			ctil_error(form, "index %d out of range", i);
+		VEC_P(v)[i] = val;
+		return val;
+	}
+	if (KIND(v) == K_STR) {
+		if (i < 0 || (size_t)i >= STR_N(v))
+			ctil_error(form, "CHAR index out of range");
+		STR_P(v)[i] = (char)CHR_CODE(val);
+		return val;
+	}
 	if (KIND(v) == K_PVEC)
 		type_err(v, "a simple-vector (SVREF takes no array of a specialized element type: AREF does)", form);
-	if (KIND(v) != K_VEC)
-		type_err(v, "a vector", form);
-	if (i < 0 || (size_t)i >= VEC_N(v))
-		ctil_error(form, "index %d out of range", i);
-	VEC_P(v)[i] = A2;
-	return A2;
+	type_err(v, "a vector", form);
 }
+
+L btil_aref(L v, L idx, L form)
+{
+	int i = small_int(idx, form);
+	if (KIND(v) == K_VEC) {
+		if (i < 0 || (size_t)i >= VEC_N(v))
+			ctil_error(form, "index %d out of range for vector of length %zu", i, VEC_N(v));
+		return VEC_P(v)[i];
+	}
+	if (KIND(v) == K_PVEC) {
+		if (i < 0 || (size_t)i >= PVEC_N(v))
+			ctil_error(form, "index %d out of range for vector of length %zu", i, PVEC_N(v));
+		return pv_ref(v, (size_t)i);
+	}
+	if (KIND(v) == K_STR) {
+		if (i < 0 || (size_t)i >= STR_N(v))
+			ctil_error(form, "CHAR index out of range");
+		return mk_chr((unsigned char)STR_P(v)[i]);
+	}
+	type_err(v, "an array", form);
+}
+
+L btil_set_aref(L v, L idx, L val, L form)
+{
+	int i = small_int(idx, form);
+	if (KIND(v) == K_VEC) {
+		if (i < 0 || (size_t)i >= VEC_N(v))
+			ctil_error(form, "index %d out of range for vector of length %zu", i, VEC_N(v));
+		VEC_P(v)[i] = val;
+		return val;
+	}
+	if (KIND(v) == K_PVEC) {
+		if (i < 0 || (size_t)i >= PVEC_N(v))
+			ctil_error(form, "index %d out of range for vector of length %zu", i, PVEC_N(v));
+		arr_set(v, (size_t)i, val, form);
+		return val;
+	}
+	if (KIND(v) == K_STR) {
+		if (i < 0 || (size_t)i >= STR_N(v))
+			ctil_error(form, "CHAR index out of range");
+		STR_P(v)[i] = (char)CHR_CODE(val);
+		return val;
+	}
+	type_err(v, "an array", form);
+}
+
+DEF(p_svref) { return btil_svref(A0, A1, form); }
+
+DEF(p_set_svref) { return btil_set_svref(A0, A1, A2, form); }
 
 /* (%aref v i): AREF and ROW-MAJOR-AREF of a vector of any element type: a string, a simple-vector, a packed
  * vector */
-DEF(p_aref)
-{
-	L v = A0;
-	int i = small_int(A1, form);
-	if (KIND(v) == K_STR)
-		return p_char(args, form);
-	if (!arrp(v))
-		type_err(v, "an array", form);
-	if (i < 0 || (size_t)i >= arr_n(v))
-		ctil_error(form, "index %d out of range for vector of length %zu", i, arr_n(v));
-	return arr_ref(v, (size_t)i);
-}
+DEF(p_aref) { return btil_aref(A0, A1, form); }
 
 /* (%set-aref v i x): (SETF AREF) and (SETF ELT); X must be of a packed vector's element type */
-DEF(p_set_aref)
-{
-	L v = A0;
-	int i = small_int(A1, form);
-	if (KIND(v) == K_STR)
-		return p_set_char(args, form);
-	if (!arrp(v))
-		type_err(v, "an array", form);
-	if (i < 0 || (size_t)i >= arr_n(v))
-		ctil_error(form, "index %d out of range for vector of length %zu", i, arr_n(v));
-	arr_set(v, (size_t)i, A2, form);
-	return A2;
-}
+DEF(p_set_aref) { return btil_set_aref(A0, A1, A2, form); }
 
 /* (%make-packed n type init-p init): a packed vector of N elements of TYPE ((unsigned-byte k) or (signed-byte
  * k), k from 1 to 64, single-float or double-float; lisp.h), each INIT when INIT-P. No INIT, or one whose bytes
@@ -1603,7 +1911,7 @@ DEF(p_array_element_type)
 	if (KIND(v) == K_PVEC)
 		return pv_type_spec(PVEC_TYPE(v));
 	if (STRP(v))
-		return intern("CHARACTER");
+		return S_CHAR_SYM;
 	if (KIND(v) != K_VEC)
 		type_err(v, "an array", form);
 	return T;
@@ -1798,21 +2106,49 @@ static L TOMB;
 
 static size_t hash_slot(L h, L key, int *found)
 {
-	size_t mask = HASH_CAP(h) - 1, i = hash_obj(key, HASH_TEST(h)) & mask, tomb = (size_t)-1;
-	for (;;) {
-		L k = HASH_KEYS(h)[i];
-		if (k == ABSENT) {
-			*found = 0;
-			return tomb != (size_t)-1 ? tomb : i;
+	int test = HASH_TEST(h);
+	size_t mask = HASH_CAP(h) - 1, tomb = (size_t)-1;
+	L *keys = HASH_KEYS(h);
+	if (test <= 1) {
+		int knd = KIND(key);
+		if (IMMP(key) || (knd != K_INT && knd != K_FLT && knd != K_CHR)) {
+			size_t i = (IMMP(key)
+					? (unsigned long)((uint64_t)ctil_imm_decode(key) * 0x9E3779B97F4A7C15ull)
+					: (unsigned long)key * 2654435761u) &
+				   mask;
+			for (;;) {
+				L k = keys[i];
+				if (k == key) {
+					*found = 1;
+					return i;
+				}
+				if (k == ABSENT) {
+					*found = 0;
+					return tomb != (size_t)-1 ? tomb : i;
+				}
+				if (k == TOMB && tomb == (size_t)-1)
+					tomb = i;
+				i = (i + 1) & mask;
+			}
 		}
-		if (k == TOMB) {
-			if (tomb == (size_t)-1)
-				tomb = i;
-		} else if (hash_test(k, key, HASH_TEST(h))) {
-			*found = 1;
-			return i;
+	}
+	{
+		size_t i = hash_obj(key, test) & mask;
+		for (;;) {
+			L k = keys[i];
+			if (k == ABSENT) {
+				*found = 0;
+				return tomb != (size_t)-1 ? tomb : i;
+			}
+			if (k == TOMB) {
+				if (tomb == (size_t)-1)
+					tomb = i;
+			} else if (hash_test(k, key, test)) {
+				*found = 1;
+				return i;
+			}
+			i = (i + 1) & mask;
 		}
-		i = (i + 1) & mask;
 	}
 }
 
@@ -1875,26 +2211,29 @@ DEF(p_make_hash_table)
 	return mk_hash(test);
 }
 
-DEF(p_gethash)
+L btil_gethash(L key, L h, L def, L form)
 {
 	int found;
 	L v;
-	if (KIND(A1) != K_HASH)
-		type_err(A1, "a hash table", form);
-	v = hash_get(A1, A0, &found);
-	if (!found && CDR(CDR(args)) != NIL)
-		v = A2;
+	if (KIND(h) != K_HASH)
+		type_err(h, "a hash table", form);
+	v = hash_get(h, key, &found);
+	if (!found)
+		v = def;
 	return call_values(list2(v, BOOL(found)));
 }
 
-DEF(p_puthash)
+L btil_puthash(L key, L h, L val, L form)
 {
-	/* (%puthash key table value) */
-	if (KIND(A1) != K_HASH)
-		type_err(A1, "a hash table", form);
-	hash_put(A1, A0, A2);
-	return A2;
+	if (KIND(h) != K_HASH)
+		type_err(h, "a hash table", form);
+	hash_put(h, key, val);
+	return val;
 }
+
+DEF(p_gethash) { return btil_gethash(A0, A1, CDR(CDR(args)) != NIL ? A2 : NIL, form); }
+
+DEF(p_puthash) { return btil_puthash(A0, A1, A2, form); }
 
 DEF(p_remhash) { return BOOL(hash_rem(A1, A0)); }
 
@@ -1941,10 +2280,10 @@ static L struct_check(L o, L type, L form)
 {
 	if (KIND(o) != K_STRUCT)
 		type_err(o, "a structure", form);
-	if (type != NIL) {
+	if (type != NIL && STRUCT_TYPE(o) != type) {
 		/* include: a struct is of its type or any type it includes */
 		L t = STRUCT_TYPE(o);
-		L incl = intern("%STRUCT-INCLUDE");
+		L incl = S_PCT_STRUCT_INCLUDE;
 		while (t != NIL && t != type) {
 			L pl = SYM_PLIST(t);
 			L next = NIL;
@@ -1959,22 +2298,41 @@ static L struct_check(L o, L type, L form)
 	return o;
 }
 
-DEF(p_struct_ref)
+L btil_struct_ref(L o, L type, L idx, L form)
 {
-	/* (%struct-ref obj type index) */
-	L o = struct_check(A0, A1, form);
-	int i = small_int(A2, form);
-	return STRUCT_SLOTS(o)[i];
+	o = struct_check(o, type, form);
+	return STRUCT_SLOTS(o)[small_int(idx, form)];
 }
 
-DEF(p_struct_set)
+L btil_struct_set(L o, L type, L idx, L val, L form)
 {
-	/* (%struct-set obj type index value) */
-	L o = struct_check(A0, A1, form);
-	int i = small_int(A2, form);
-	STRUCT_SLOTS(o)[i] = A3;
-	return A3;
+	o = struct_check(o, type, form);
+	STRUCT_SLOTS(o)[small_int(idx, form)] = val;
+	return val;
 }
+
+L btil_struct_typep(L o, L type)
+{
+	L t;
+	if (KIND(o) != K_STRUCT)
+		return NIL;
+	if (STRUCT_TYPE(o) == type)
+		return T;
+	for (t = STRUCT_TYPE(o); t != NIL;) {
+		L pl = SYM_PLIST(t), next = NIL;
+		if (t == type)
+			return T;
+		for (; CONSP(pl) && CONSP(CDR(pl)); pl = CDR(CDR(pl)))
+			if (CAR(pl) == S_PCT_STRUCT_INCLUDE)
+				next = CAR(CDR(pl));
+		t = next;
+	}
+	return NIL;
+}
+
+DEF(p_struct_ref) { return btil_struct_ref(A0, A1, A2, form); }
+
+DEF(p_struct_set) { return btil_struct_set(A0, A1, A2, A3, form); }
 
 /* (%slot-offset 'type 'slot) / (%entry-address 'name): host facts only the
  * lowered C knows (a slot's byte offset, an entry's address); the evaluator,
@@ -1983,26 +2341,10 @@ DEF(p_host_fact)
 {
 	(void)args;
 	(void)form;
-	return mk_int64(0);
+	return ctil_imm_encode(0);
 }
 
-DEF(p_struct_typep)
-{
-	/* (%struct-typep obj type) */
-	L o = A0, t, incl = intern("%STRUCT-INCLUDE");
-	if (KIND(o) != K_STRUCT)
-		return NIL;
-	for (t = STRUCT_TYPE(o); t != NIL;) {
-		L pl = SYM_PLIST(t), next = NIL;
-		if (t == A1)
-			return T;
-		for (; CONSP(pl) && CONSP(CDR(pl)); pl = CDR(CDR(pl)))
-			if (CAR(pl) == incl)
-				next = CAR(CDR(pl));
-		t = next;
-	}
-	return NIL;
-}
+DEF(p_struct_typep) { return btil_struct_typep(A0, A1); }
 
 DEF(p_struct_type) { return KIND(A0) == K_STRUCT ? STRUCT_TYPE(A0) : NIL; }
 
@@ -2082,7 +2424,7 @@ static int stdout_col;
 static L out_stream(L x, L form)
 {
 	if (x == NIL || x == T) {
-		L s = intern("*STANDARD-OUTPUT*");
+		L s = S_STAR_STDOUT;
 		if (SYM_FLAGS(s) & SF_BOUND)
 			return SYM_VALUE(s);
 		return std_output();
@@ -3097,7 +3439,20 @@ void builtins_init(void)
 		L so = intern("*STANDARD-OUTPUT*");
 		SYM_VALUE(so) = std_output();
 		SYM_FLAGS(so) |= SF_BOUND | SF_SPECIAL;
+		S_STAR_STDOUT = so;
 	}
+	S_KW_KEY = intern(":KEY");
+	S_KW_TEST = intern(":TEST");
+	S_KW_TEST_NOT = intern(":TEST-NOT");
+	S_KW_START = intern(":START");
+	S_KW_END = intern(":END");
+	S_KW_FROM_END = intern(":FROM-END");
+	S_PCT_STRUCT_INCLUDE = intern("%STRUCT-INCLUDE");
+	S_ENDP_SYM = intern("ENDP");
+	S_CHAR_SYM = intern("CHARACTER");
+	S_KW_INTERNAL = intern(":INTERNAL");
+	S_KW_EXTERNAL = intern(":EXTERNAL");
+	S_KW_INHERITED = intern(":INHERITED");
 	{
 		/* print.c: labels for what the printed object holds more than once */
 		L pc = intern("*PRINT-CIRCLE*");

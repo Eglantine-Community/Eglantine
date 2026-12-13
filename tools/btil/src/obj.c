@@ -196,6 +196,7 @@ static void objs_init(void)
 	FIELDS(K_SYM, g_objs.sym.value);
 	FIELDS(K_SYM, g_objs.sym.fn);
 	FIELDS(K_SYM, g_objs.sym.plist);
+	FIELDS(K_SYM, g_objs.sym.kw);
 	FIELDS(K_SYM, g_objs.sym.flags);
 	FIELDS(K_SYM, g_objs.sym.id);
 	FIELDS(K_SYM, g_objs.sym.home);
@@ -224,6 +225,7 @@ static void objs_init(void)
 	FIELDS(K_FN, g_objs.fn.env);
 	FIELDS(K_FN, g_objs.fn.fenv);
 	FIELDS(K_FN, g_objs.fn.pkg);
+	FIELDS(K_FN, g_objs.fn.bc);
 	box_init(K_VEC, "vector", "CTIL_MAX_VECTORS", CTIL_MAX_VECTORS);
 	FIELDS(K_VEC, g_objs.vec.p);
 	FIELDS(K_VEC, g_objs.vec.n);
@@ -381,6 +383,7 @@ static void trace(L o)
 		gc_mark(SYM_VALUE(o));
 		gc_mark(SYM_FN(o));
 		gc_mark(SYM_PLIST(o));
+		gc_mark(SYM_KW(o));
 		break;
 	case K_FN:
 		gc_mark(FN_NAME(o));
@@ -389,6 +392,8 @@ static void trace(L o)
 		gc_mark(FN_ENV(o));
 		gc_mark(FN_FENV(o));
 		gc_mark(FN_PKG(o));
+		if (FN_BC(o) != 0)
+			bc_mark_proto(FN_BC(o));
 		break;
 	case K_VEC:
 		for (i = 0; i < VEC_N(o); i++)
@@ -552,6 +557,7 @@ static void gc_collect_inner(void)
 		b->cur = b->first;
 		b->due = b->used + (b->max - b->used) / 2;
 	}
+	bc_post_gc();
 	live_after_gc = live_count();
 	gc_count++;
 	if (ctil_opt.gc_stats) {
@@ -643,7 +649,7 @@ L obj_new(int kind)
 	switch (kind) {
 	case K_SYM:
 		SYM_NV(o) = NV_NONE;
-		SYM_VALUE(o) = SYM_FN(o) = SYM_PLIST(o) = ABSENT;
+		SYM_VALUE(o) = SYM_FN(o) = SYM_PLIST(o) = SYM_KW(o) = ABSENT;
 		SYM_FLAGS(o) = SYM_ID(o) = 0;
 		SYM_HOME(o) = NULL;
 		break;
@@ -671,6 +677,7 @@ L obj_new(int kind)
 		break;
 	case K_FN:
 		FN_NAME(o) = FN_PARAMS(o) = FN_BODY(o) = FN_ENV(o) = FN_FENV(o) = FN_PKG(o) = ABSENT;
+		FN_BC(o) = 0;
 		break;
 	case K_VEC:
 		VEC_P(o) = NULL;
@@ -718,6 +725,7 @@ L obj_clone(L o)
 		FN_ENV(c) = FN_ENV(o);
 		FN_FENV(c) = FN_FENV(o);
 		FN_PKG(c) = FN_PKG(o);
+		FN_BC(c) = 0;
 		break;
 	case K_STRUCT:
 		STRUCT_TYPE(c) = STRUCT_TYPE(o);
@@ -787,10 +795,12 @@ iv int_iv(L o)
 L mk_int(iv v)
 {
 	L o;
-	if (iv_fits_i64(v) && ctil_imm_fits(iv_to_i64(v)))
-		return ctil_imm_encode(iv_to_i64(v));
-	if (iv_fits_i64(v) && iv_to_i64(v) >= SMALL_MIN && iv_to_i64(v) < 0) {
-		int k = (int)iv_to_i64(v) - SMALL_MIN;
+	if (v.w[0] <= (uint64_t)CTIL_IMM_MAX &&
+	    (v.w[1] | v.w[2] | v.w[3] | v.w[4] | v.w[5] | v.w[6] | v.w[7]) == 0)
+		return ctil_imm_encode((int64_t)v.w[0]);
+	if ((int64_t)v.w[0] >= SMALL_MIN && (int64_t)v.w[0] < 0 &&
+	    (v.w[1] & v.w[2] & v.w[3] & v.w[4] & v.w[5] & v.w[6] & v.w[7]) == ~(uint64_t)0) {
+		int k = (int)(int64_t)v.w[0] - SMALL_MIN;
 		if (small_negs[k] == NIL) {
 			static int rooted;
 			if (!rooted) {
@@ -807,7 +817,29 @@ L mk_int(iv v)
 	return o;
 }
 
-L mk_int64(int64_t v) { return mk_int(iv_from_i64(v)); }
+L mk_int64(int64_t v)
+{
+	if (ctil_imm_fits(v))
+		return ctil_imm_encode(v);
+	if (v >= SMALL_MIN && v < 0) {
+		int k = (int)v - SMALL_MIN;
+		if (small_negs[k] == NIL) {
+			static int rooted;
+			if (!rooted) {
+				rooted = 1;
+				gc_root_fn(mark_small_negs);
+			}
+			small_negs[k] = new_obj(K_INT);
+			g_objs.i.v[H_IDX(small_negs[k])] = iv_from_i64(v);
+		}
+		return small_negs[k];
+	}
+	{
+		L o = new_obj(K_INT);
+		g_objs.i.v[H_IDX(o)] = iv_from_i64(v);
+		return o;
+	}
+}
 
 L mk_flt(double v, int dbl)
 {
@@ -1322,7 +1354,7 @@ void defprim(const char *name, prim_fn fn, int min, int max)
 {
 	L s = intern(name);
 	SYM_FN(s) = mk_prim(SYM_NAME(s), fn, min, max);
-	SYM_FLAGS(s) |= SF_FBOUND;
+	SYM_FLAGS(s) |= SF_FBOUND | SF_BUILTIN;
 }
 
 /* ---- lists ---------------------------------------------------------------- */

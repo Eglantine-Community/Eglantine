@@ -98,6 +98,9 @@ typedef struct pkg pkg;
 #define SF_UNINTERNED 64u /* made by MAKE-SYMBOL or GENSYM: in no package */
 #define SF_EXTERNAL 128u  /* external in its home package */
 #define SF_NATIVE 256u    /* the evaluator calls a C version of the Lisp function it names (%NATIVE-EVAL) */
+#define SF_BUILTIN 512u   /* SYM_FN is a pristine C primitive from defprim (not redefined) */
+#define SF_LEX_BOUND 1024u /* symbol was ever bound lexically by the bytecode compiler */
+#define SF_CALLED_FN 2048u /* symbol was ever compiled as a global call or macro by the bytecode compiler */
 
 /* the objects' fields, by kind: index H_IDX(x) of each array of x's kind. Every array is static, sized at
  * its kind's bound (config.h): its address is fixed when ctil is linked, so an access loads no base, and the
@@ -112,6 +115,7 @@ struct ctil_objs {
 	struct {
 		nview nv[CTIL_MAX_SYMBOLS];   /* the name: a view into the pool of names (names.h) */
 		L value[CTIL_MAX_SYMBOLS], fn[CTIL_MAX_SYMBOLS], plist[CTIL_MAX_SYMBOLS];
+		L kw[CTIL_MAX_SYMBOLS];        /* cached keyword symbol :NAME for &key binding, ABSENT until built */
 		unsigned flags[CTIL_MAX_SYMBOLS];
 		unsigned id[CTIL_MAX_SYMBOLS]; /* stable order for emission */
 		pkg *home[CTIL_MAX_SYMBOLS];   /* NULL: uninterned */
@@ -155,6 +159,7 @@ struct ctil_objs {
 		L fenv[CTIL_MAX_CLOSURES]; /* lexical function environment */
 		L pkg[CTIL_MAX_CLOSURES];  /* *PACKAGE* where it was defined: macros in the body expand there, as
 					    * if compiled with its file */
+		uint32_t bc[CTIL_MAX_CLOSURES]; /* bytecode proto id (0: uncompiled, UINT32_MAX: use tree-walk eval) */
 		unsigned short file[CTIL_MAX_CLOSURES];
 		unsigned line[CTIL_MAX_CLOSURES];
 	} fn;
@@ -240,6 +245,7 @@ static inline unsigned *obj_line_p(L o)
 #define SYM_VALUE(o) (g_objs.sym.value[H_IDX(o)])
 #define SYM_FN(o) (g_objs.sym.fn[H_IDX(o)])
 #define SYM_PLIST(o) (g_objs.sym.plist[H_IDX(o)])
+#define SYM_KW(o) (g_objs.sym.kw[H_IDX(o)])
 #define SYM_FLAGS(o) (g_objs.sym.flags[H_IDX(o)])
 #define SYM_ID(o) (g_objs.sym.id[H_IDX(o)])
 #define SYM_HOME(o) (g_objs.sym.home[H_IDX(o)])
@@ -258,6 +264,7 @@ static inline unsigned *obj_line_p(L o)
 #define FN_ENV(o) (g_objs.fn.env[H_IDX(o)])
 #define FN_FENV(o) (g_objs.fn.fenv[H_IDX(o)])
 #define FN_PKG(o) (g_objs.fn.pkg[H_IDX(o)])
+#define FN_BC(o) (g_objs.fn.bc[H_IDX(o)])
 #define VEC_P(o) (g_objs.vec.p[H_IDX(o)])
 #define VEC_N(o) (g_objs.vec.n[H_IDX(o)])
 #define PVEC_P(o) (g_objs.pv.p[H_IDX(o)])
@@ -520,6 +527,22 @@ void hash_put(L h, L key, L val);
 int hash_rem(L h, L key);
 int eql(L a, L b);
 int equal(L a, L b);
+L btil_arith2(int op, L a, L b, L form); /* op: 0 add, 1 sub, 2 mul */
+int btil_num_cmp(L a, L b, L form);
+L btil_logand2(L a, L b, L form);
+L btil_logior2(L a, L b, L form);
+L btil_logxor2(L a, L b, L form);
+L btil_ash2(L a, L b, L form);
+L btil_svref(L v, L idx, L form);
+L btil_set_svref(L v, L idx, L val, L form);
+L btil_aref(L v, L idx, L form);
+L btil_set_aref(L v, L idx, L val, L form);
+L btil_struct_ref(L o, L type, L idx, L form);
+L btil_struct_set(L o, L type, L idx, L val, L form);
+L btil_struct_typep(L o, L type);
+L btil_string_eq(L a, L b, L form);
+L btil_gethash(L key, L h, L def, L form);
+L btil_puthash(L key, L h, L val, L form);
 L mk_string_stream(int input, const char *s, size_t n);
 void stream_write(L s, const char *p, size_t n);
 L stream_string(L s); /* string output stream contents */
@@ -585,6 +608,9 @@ L std_output(void);
 /* ---- evaluator ----------------------------------------------------------- */
 
 void eval_init(void);
+extern uint32_t g_eval_epoch; /* bumped on defmacro / mark_special / mark_constant / builtin redef */
+void bc_mark_proto(uint32_t id);
+void bc_post_gc(void);
 L eval(L form, L env, L fenv);
 L eval_toplevel(L form);
 L eval_null_env(L form);

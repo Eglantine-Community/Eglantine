@@ -9195,6 +9195,47 @@ static long gzero_stores(sbuf *b, const char *lhs, L v, lt *t, L sname, long cou
 		if (!arrp(v) || (long)arr_n(v) != t->n)
 			return -1;
 		n = t->n;
+		if (KIND(v) == K_PVEC && (t->elem->k == LT_INT || t->elem->k == LT_F32 || t->elem->k == LT_F64) &&
+		    !is_wide_t(t->elem)) {
+			size_t w = pv_size(PVEC_TYPE(v));
+			const unsigned char *base = (const unsigned char *)PVEC_P(v);
+			for (i = 0; i < n; i = j) {
+				const unsigned char *pi = base + (size_t)i * w;
+				/* fast-skip contiguous all-zero bytes (common for large zeroed packed arrays) */
+				if (pv_zero_at(v, (size_t)i)) {
+					size_t off = (size_t)(i + 1) * w, end = (size_t)n * w;
+					while (off + 8 <= end) {
+						uint64_t u;
+						memcpy(&u, base + off, 8);
+						if (u != 0)
+							break;
+						off += 8;
+					}
+					j = (long)(off / w);
+					while (j < n && pv_zero_at(v, (size_t)j))
+						j++;
+					continue;
+				}
+				for (j = i + 1; j < n && memcmp(pi, base + (size_t)j * w, w) == 0; j++)
+					;
+				if (j - i >= GZERO_RUN) {
+					if (count >= GZERO_MAX)
+						return -1;
+					sb_printf(b, "\tfor (size_t i = %ld; i < %ld; i++)\n\t\t%s[i] = ", i, j, lhs);
+					emit_init(b, arr_ref(v, (size_t)i), t->elem, form);
+					sb_add(b, ";\n");
+					count++;
+					continue;
+				}
+				for (; i < j; i++) {
+					count = gzero_stores(b, fmt("%s[%ld]", lhs, i), arr_ref(v, (size_t)i), t->elem,
+							     ABSENT, count, form);
+					if (count < 0)
+						return -1;
+				}
+			}
+			return count;
+		}
 		for (i = 0; i < n; i = j) {
 			for (j = i + 1; j < n && elt_same(v, (size_t)i, (size_t)j, t->elem); j++)
 				;
