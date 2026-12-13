@@ -687,6 +687,26 @@ gives the first folder, and the next change writes `games.0`. `--games
 DIR` gives the one folder of this run and does not change the file.
 `dumb`'s **Choose folder** makes the list that one folder.
 
+### Look
+
+Settings, **Look** opens the choices of the look. Each row changes as a
+setting does (Enter, Left and Right, Enter or Escape), and the screen shows
+the new value before Enter keeps it:
+
+- **Colours**: the four corners of the background. Electric Blue is
+  RetroArch's default (below); Midnight, Forest, Sunset and Graphite are
+  xspe's own. Kept as `ui.theme=NAME`.
+- **Background**: the gradient and the wave, the gradient alone, or one
+  colour (the mean of the corners). The wave is drawn for each picture, so
+  one colour costs the least. Kept as `ui.bg=wave|gradient|flat`.
+- **Categories of the bar**: each category, in the order of the bar. Enter,
+  then Up and Down move it, and Left and Right show or hide it. Settings
+  cannot be hidden, because this list is in it. Kept as
+  `ui.order=games,home,...` (a category by its name: `games`, `making`,
+  `messages`, `settings`, or the first kind of a group of machines) and
+  `ui.hide=...`. A category that `ui.order` does not name (a new group of
+  machines) keeps its own place.
+
 ### The legacy look
 
 The values come from RetroArch's `menu/drivers/xmb.c` and

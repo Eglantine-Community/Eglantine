@@ -48,17 +48,19 @@ typedef struct {
 	int kind, group; /* group: the machines' group (Fe.groups), -1 all the machines */
 	int glyph;
 	char name[48];
+	char id[16]; /* its name in ui.order and ui.hide: games, making, messages, settings, a group's first kind */
+	int hidden;
 } Cat;
 
 /* what an item or a row does */
 enum {
 	A_NONE, A_PICK_GAMES, A_GAME, A_STOP_GAME, A_CONSOLE, A_ALLCONS, A_TO_CONSOLES, A_LOG, A_BUILD_STOP,
-	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS,
+	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS, A_LOOK,
 	/* the rows of a panel */
-	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD
+	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD, P_THEME, P_BG, P_CAT
 };
 /* the panels */
-enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS };
+enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS, PN_LOOK };
 /* what is being changed (App.ed) */
 enum { ED_NONE, ED_ITEM, ED_ROW };
 enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC, DL_GDIR };
@@ -121,6 +123,12 @@ typedef struct {
 
 	Cat cats[MAXCAT]; /* the bar, from the left */
 	int ncat;
+	Cat allcats[MAXCAT]; /* the categories in the user's order, the hidden ones too (Settings, Look) */
+	int nall;
+	/* the look (Settings, Look): the colours (themes), the background (BG_*); ui.order and ui.hide while a
+	   category is moved or hidden in Look, before ENTER keeps them */
+	int theme, bg;
+	char ord_draft[512], hide_draft[512];
 	int cat, isel[MAXCAT], all; /* cat: the place on the bar of the category chosen */
 	double catpos, itempos[MAXCAT], intro;
 	Tw tw_cat, tw_item[MAXCAT], tw_row, tw_panel, tw_dlg, tw_intro;
@@ -278,8 +286,27 @@ static void tri(Canvas *c, const double *p, uint32_t col, int a)
 	}
 }
 
-/* the Electric Blue colour theme, RetroArch's default ([RETROARCH] menu/drivers/xmb.c, gradient_electric_blue) */
-static const int theme_corner[4][3] = {{1, 2, 67}, {1, 73, 183}, {1, 93, 194}, {3, 162, 254}};
+/* the colours of the background: a colour at each corner (lower left, lower right, upper left, upper right).
+   Electric Blue is RetroArch's default ([RETROARCH] menu/drivers/xmb.c, gradient_electric_blue); the others are
+   xspe's own. The user chooses one in Settings, Look (ui.theme). */
+typedef struct {
+	const char *name;
+	int corner[4][3];
+} Theme;
+
+static const Theme themes[] = {
+	{"Electric Blue", {{1, 2, 67}, {1, 73, 183}, {1, 93, 194}, {3, 162, 254}}},
+	{"Midnight", {{4, 4, 20}, {22, 18, 64}, {30, 24, 82}, {72, 52, 142}}},
+	{"Forest", {{2, 28, 12}, {12, 92, 52}, {14, 100, 60}, {62, 168, 110}}},
+	{"Sunset", {{40, 6, 30}, {168, 52, 42}, {118, 30, 72}, {248, 140, 62}}},
+	{"Graphite", {{14, 14, 16}, {60, 62, 66}, {56, 58, 62}, {120, 124, 130}}},
+};
+enum { NTHEME = sizeof themes / sizeof themes[0] };
+
+/* the background: the gradient with the ribbon over it, the gradient alone, or one colour (the corners' mean) */
+enum { BG_WAVE, BG_GRADIENT, BG_FLAT, NBG };
+static const char *const bg_name[NBG] = {"Gradient and wave", "Gradient", "One colour"};
+static const char *const bg_key[NBG] = {"wave", "gradient", "flat"};
 
 /* ---- the simple ribbon ([RETROARCH] legacy_pipeline_xmb_ribbon_simple) ----
 
@@ -292,18 +319,15 @@ enum { RB_ROWS = 64, RB_COLS = 64 };
 static double fract(double v) { return v - floor(v); }
 static double iqhash(double n) { return fract(sin(n) * 43758.5453); }
 
-static void background(App *a)
+/* the colours and the background on the screen: the user's, or the value being changed in Look (a preview) */
+static int look_theme(const App *a);
+static int look_bg(const App *a);
+
+/* the ribbon's bands into DIFF: each column of pixels gets the span of rows that each band covers (README.md,
+   "The legacy look"); the rows that any band covers are YMIN to YMAX */
+static void ribbon(const App *a, int w, int h, short *diff, int *ymin_out, int *ymax_out)
 {
-	Canvas *c = &a->v.cv;
-	int w = c->w, h = c->h;
-	if (w != a->rb_w || h != a->rb_h) {
-		free(a->rb_diff);
-		free(a->rb_acc);
-		a->rb_diff = calloc((size_t)w * (size_t)(h + 2), sizeof *a->rb_diff);
-		a->rb_acc = calloc((size_t)w, sizeof *a->rb_acc);
-		a->rb_w = w, a->rb_h = h;
-	}
-	short *diff = a->rb_diff, *acc = a->rb_acc;
+	int ymin = h, ymax = -1;
 	static float vy[RB_ROWS][RB_COLS];
 	double time = a->t * 0.6; /* 0.01 a picture at 60 pictures a second */
 	double half_t = time * 0.5;
@@ -340,7 +364,6 @@ static void background(App *a)
 			vy[r][k] = (float)((1 - ry) * 0.5 * h);
 		}
 	}
-	int ymin = h, ymax = -1;
 	for (int x = 0; x < w; x++) {
 		double fc = (x + 0.5) / w * (RB_COLS - 1);
 		int c0 = (int)fc;
@@ -362,11 +385,37 @@ static void background(App *a)
 			prev = y;
 		}
 	}
+	*ymin_out = ymin, *ymax_out = ymax;
+}
+
+static void background(App *a)
+{
+	Canvas *c = &a->v.cv;
+	int w = c->w, h = c->h;
+	if (w != a->rb_w || h != a->rb_h) {
+		free(a->rb_diff);
+		free(a->rb_acc);
+		a->rb_diff = calloc((size_t)w * (size_t)(h + 2), sizeof *a->rb_diff);
+		a->rb_acc = calloc((size_t)w, sizeof *a->rb_acc);
+		a->rb_w = w, a->rb_h = h;
+	}
+	short *diff = a->rb_diff, *acc = a->rb_acc;
+	const int(*q)[3] = themes[look_theme(a)].corner;
+	int bg = look_bg(a), ymin = h, ymax = -1;
+	if (bg == BG_FLAT) {
+		uint32_t m = 0;
+		for (int ch = 0; ch < 3; ch++)
+			m |= (uint32_t)((q[0][ch] + q[1][ch] + q[2][ch] + q[3][ch]) / 4) << (16 - 8 * ch);
+		for (size_t i = 0; i < (size_t)w * (size_t)h; i++)
+			c->px[i] = m;
+		return;
+	}
+	if (bg == BG_WAVE)
+		ribbon(a, w, h, diff, &ymin, &ymax);
 	static int32_t pw[RB_ROWS];
 	if (!pw[0])
 		for (int i = 0; i < RB_ROWS; i++)
 			pw[i] = (int32_t)(256 * pow(1.05, i) + 0.5);
-	const int(*q)[3] = theme_corner;
 	for (int y = 0; y < h; y++) {
 		uint32_t *p = c->px + (size_t)y * (size_t)w;
 		short *d = diff + (size_t)y * w;
@@ -779,29 +828,101 @@ static int group_glyph(const char *icon)
 	return G_CONSOLES;
 }
 
-static void add_cat(App *a, int kind, int group, int glyph_id, const char *name)
+static void add_cat(Cat *v, int *n, int kind, int group, int glyph_id, const char *name, const char *id)
 {
-	if (a->ncat == MAXCAT)
+	if (*n == MAXCAT)
 		return;
-	Cat *c = &a->cats[a->ncat++];
+	Cat *c = &v[(*n)++];
+	memset(c, 0, sizeof *c);
 	c->kind = kind, c->group = group, c->glyph = glyph_id;
 	snprintf(c->name, sizeof c->name, "%s", name);
+	snprintf(c->id, sizeof c->id, "%.*s", (int)strcspn(id, " "), id);
+}
+
+/* 1 when ID is a word of the list L (words apart by commas) */
+static int in_list(const char *l, const char *id)
+{
+	size_t n = strlen(id);
+	for (const char *p = l; p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL)
+		if (!strncmp(p, id, n) && (p[n] == ',' || !p[n]))
+			return 1;
+	return 0;
+}
+
+/* the order and the hidden categories: the drafts while Look changes them, else the configuration's */
+static const char *ui_order(const App *a)
+{
+	const char *s = fe_conf_get(&a->f, "ui.order");
+	return a->ord_draft[0] ? a->ord_draft : s ? s : "";
+}
+static const char *ui_hide(const App *a)
+{
+	const char *s = fe_conf_get(&a->f, "ui.hide");
+	return a->ord_draft[0] ? a->hide_draft : s ? s : "";
 }
 
 /* the bar: Games, a category for each group of machines (one for all of them when the tree declares no group),
-   Making, Messages and Settings */
+   Making, Messages and Settings; then in the order of ui.order (a category that it does not name keeps its
+   place), less those of ui.hide (never Settings). The chosen category and each one's chosen item stay. */
 static void make_cats(App *a)
 {
 	const Fe *f = &a->f;
-	a->ncat = 0;
-	add_cat(a, C_GAMES, -1, G_GAMES, "Games");
+	Cat def[MAXCAT];
+	int nd = 0;
+	add_cat(def, &nd, C_GAMES, -1, G_GAMES, "Games", "games");
 	for (int g = 0; g < f->ngroups; g++)
-		add_cat(a, C_CONSOLES, g, group_glyph(f->groups[g].icon), f->groups[g].title);
+		add_cat(def, &nd, C_CONSOLES, g, group_glyph(f->groups[g].icon), f->groups[g].title, f->groups[g].kinds);
 	if (!f->ngroups)
-		add_cat(a, C_CONSOLES, -1, G_CONSOLES, "Consoles");
-	add_cat(a, C_MAKE, -1, G_MAKE, "Making");
-	add_cat(a, C_MESSAGES, -1, G_MESSAGES, "Messages");
-	add_cat(a, C_SETTINGS, -1, G_SETTINGS, "Settings");
+		add_cat(def, &nd, C_CONSOLES, -1, G_CONSOLES, "Consoles", "consoles");
+	add_cat(def, &nd, C_MAKE, -1, G_MAKE, "Making", "making");
+	add_cat(def, &nd, C_MESSAGES, -1, G_MESSAGES, "Messages", "messages");
+	add_cat(def, &nd, C_SETTINGS, -1, G_SETTINGS, "Settings", "settings");
+	/* those that ui.order names, in its order; then each other one at its own place */
+	const char *ord = ui_order(a), *hide = ui_hide(a);
+	int used[MAXCAT] = {0}, n = 0;
+	Cat all[MAXCAT];
+	for (const char *p = ord; *p;) {
+		size_t l = strcspn(p, ",");
+		for (int i = 0; i < nd; i++)
+			if (!used[i] && strlen(def[i].id) == l && !strncmp(def[i].id, p, l))
+				all[n++] = def[i], used[i] = 1;
+		p += l + (p[l] == ',');
+	}
+	for (int i = 0; i < nd; i++)
+		if (!used[i]) {
+			int at = i < n ? i : n;
+			memmove(all + at + 1, all + at, (size_t)(n - at) * sizeof *all);
+			all[at] = def[i], n++;
+		}
+	/* the bar, with the chosen category and items kept by their names */
+	char cur[16] = "";
+	int oldsel[MAXCAT];
+	double oldpos[MAXCAT];
+	char oldid[MAXCAT][16];
+	int nold = a->ncat;
+	if (a->cat >= 0 && a->cat < a->ncat)
+		snprintf(cur, sizeof cur, "%s", a->cats[a->cat].id);
+	for (int i = 0; i < nold; i++) {
+		oldsel[i] = a->isel[i], oldpos[i] = a->itempos[i];
+		snprintf(oldid[i], sizeof oldid[i], "%s", a->cats[i].id);
+	}
+	a->nall = n, a->ncat = 0;
+	for (int i = 0; i < n; i++) {
+		all[i].hidden = all[i].kind != C_SETTINGS && in_list(hide, all[i].id);
+		a->allcats[i] = all[i];
+		if (all[i].hidden)
+			continue;
+		int p = a->ncat;
+		a->cats[a->ncat++] = all[i];
+		a->isel[p] = 0, a->itempos[p] = 0;
+		for (int k = 0; k < nold; k++)
+			if (!strcmp(oldid[k], all[i].id))
+				a->isel[p] = oldsel[k], a->itempos[p] = oldpos[k];
+		if (cur[0] && !strcmp(cur, all[i].id) && a->cat != p)
+			a->catpos += p - a->cat, a->cat = p;
+	}
+	if (a->cat >= a->ncat)
+		a->cat = a->ncat - 1;
 }
 
 /* 1 when the item or row of ACT and ARG is the setting being changed */
@@ -1000,6 +1121,11 @@ static void make_items(App *a, int cat)
 					 ? fe_sync_phase_words(f, sbuf, sizeof sbuf)
 					 : "Clone or fast-forward pull origin/main into src/ via libgit2.");
 		}
+		it = add(a, A_LOOK, 0, IK_GLYPH, G_SETTINGS);
+		snprintf(it->title, sizeof it->title, "Look");
+		snprintf(it->val, sizeof it->val, "%s", themes[a->theme].name);
+		it->val_col = X_SKY;
+		snprintf(it->sub, sizeof it->sub, "The colours, the background, and the categories of the bar.");
 		it = add(a, A_QUIT, 0, IK_GLYPH, G_QUIT);
 		snprintf(it->title, sizeof it->title, "Quit");
 		snprintf(it->sub, sizeof it->sub, "Close xspe.");
@@ -1098,6 +1224,32 @@ static void make_rows(App *a)
 		snprintf(a->psub, sizeof a->psub, "%s",
 			 a->logback > 0 ? "Scrolled up. Down or Page Down returns to the end."
 					: "Live output from builds and games.");
+		return;
+	}
+	if (a->panel == PN_LOOK) {
+		char v[64];
+		snprintf(a->ptitle, sizeof a->ptitle, "Look");
+		snprintf(a->psub, sizeof a->psub, "Enter changes a row. The screen shows the change before Enter keeps it.");
+		int e = editing(a, ED_ROW, P_THEME, 0);
+		snprintf(v, sizeof v, e ? "< %s >" : "%s", themes[look_theme(a)].name);
+		add_row(a, R_ITEM, P_THEME, 0, G_LIMITS, "Colours", v, "The colours of the background.");
+		e = editing(a, ED_ROW, P_BG, 0);
+		snprintf(v, sizeof v, e ? "< %s >" : "%s", bg_name[look_bg(a)]);
+		add_row(a, R_ITEM, P_BG, 0, G_PAGE, "Background", v,
+			"The wave is drawn each picture: One colour costs the least on a slow computer.");
+		add_row(a, R_INFO, 0, 0, G_INFO, "Categories of the bar", "",
+			"Enter, then Up and Down move one, Left and Right show or hide it.");
+		for (int i = 0; i < a->nall; i++) {
+			const Cat *c = &a->allcats[i];
+			e = a->ed == ED_ROW && a->ed_act == P_CAT && a->ed_arg == i;
+			const char *s = c->kind == C_SETTINGS ? "Always shown" : c->hidden ? "Hidden" : "Shown";
+			snprintf(v, sizeof v, e ? "< %s >" : "%s", s);
+			Row *r = add_row(a, R_ITEM, P_CAT, i, c->glyph, c->name, v,
+					 c->kind == C_SETTINGS ? "Settings cannot be hidden: this list is in it."
+							       : "Its place on the bar, and whether it is there.");
+			r->on = !c->hidden;
+		}
+		sync_psel(a);
 		return;
 	}
 	if (a->panel == PN_FOLDERS) {
@@ -1329,15 +1481,52 @@ static void ed_start(App *a, int ed, int act, int arg, int val)
 	a->focus_t = a->t;
 }
 
-/* the value D steps on: Jobs at once from 1 to 256, an on-off setting round */
+/* the hidden categories of the draft (Look): ID put in (ON 0) or taken out of hide_draft */
+static void hide_set(App *a, const char *id, int shown)
+{
+	char out[sizeof a->hide_draft] = "";
+	size_t n = 0;
+	for (int i = 0; i < a->nall; i++) {
+		const char *c = a->allcats[i].id;
+		int h = !strcmp(c, id) ? !shown : in_list(a->hide_draft, c);
+		if (h)
+			n += (size_t)snprintf(out + n, n < sizeof out ? sizeof out - n : 0, "%s%s", n ? "," : "", c);
+	}
+	snprintf(a->hide_draft, sizeof a->hide_draft, "%s", out);
+}
+
+/* the value D steps on: Jobs at once from 1 to 256, the colours and the background round, an on-off setting
+   round; a category shown or hidden in the draft (never Settings) */
 static void ed_step(App *a, int d)
 {
+	int n = a->ed_act == P_THEME ? NTHEME : a->ed_act == P_BG ? NBG : 2;
 	if (a->ed_act == A_JOBS) {
 		int v = a->ed_val + d;
 		a->ed_val = v < 1 ? 1 : v > 256 ? 256 : v;
-	} else if (d % 2) {
-		a->ed_val = !a->ed_val;
+	} else if (a->ed_act == P_CAT) {
+		if (a->ed_arg < a->nall && a->allcats[a->ed_arg].kind != C_SETTINGS && d % 2) {
+			a->ed_val = !a->ed_val;
+			hide_set(a, a->allcats[a->ed_arg].id, a->ed_val);
+		}
+	} else if (d % 2 || n > 2) {
+		a->ed_val = ((a->ed_val + (d > 0 ? 1 : -1)) % n + n) % n;
 	}
+}
+
+/* Look: the category being changed moved D places in the draft of ui.order */
+static void ed_move(App *a, int d)
+{
+	int i = a->ed_arg, j = i + d;
+	if (a->ed_act != P_CAT || j < 0 || j >= a->nall)
+		return;
+	Cat t = a->allcats[i];
+	a->allcats[i] = a->allcats[j], a->allcats[j] = t;
+	size_t n = 0;
+	a->ord_draft[0] = 0;
+	for (int k = 0; k < a->nall; k++)
+		n += (size_t)snprintf(a->ord_draft + n, n < sizeof a->ord_draft ? sizeof a->ord_draft - n : 0, "%s%s",
+				      k ? "," : "", a->allcats[k].id);
+	a->ed_arg = j, a->psel_act = P_CAT, a->psel_arg = j, a->psel = -1;
 }
 
 static void ed_keep(App *a)
@@ -1355,11 +1544,43 @@ static void ed_keep(App *a)
 		char key[160];
 		snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, cur_mode(a), f->mo.v[a->ed_arg].name);
 		fe_conf_put(f, key, a->ed_val ? "1" : NULL);
+	} else if (a->ed == ED_ROW && a->ed_act == P_THEME) {
+		a->theme = a->ed_val;
+		fe_conf_put(f, "ui.theme", a->theme ? themes[a->theme].name : NULL);
+	} else if (a->ed == ED_ROW && a->ed_act == P_BG) {
+		a->bg = a->ed_val;
+		fe_conf_put(f, "ui.bg", a->bg ? bg_key[a->bg] : NULL);
+	} else if (a->ed == ED_ROW && a->ed_act == P_CAT) {
+		fe_conf_put(f, "ui.order", a->ord_draft);
+		fe_conf_put(f, "ui.hide", a->hide_draft);
 	}
 	a->ed = ED_NONE;
+	a->ord_draft[0] = a->hide_draft[0] = 0;
+	make_cats(a);
 }
 
-static void ed_drop(App *a) { a->ed = ED_NONE; }
+static void ed_drop(App *a)
+{
+	a->ed = ED_NONE;
+	a->ord_draft[0] = a->hide_draft[0] = 0;
+	make_cats(a);
+}
+
+static int look_theme(const App *a) { return a->ed == ED_ROW && a->ed_act == P_THEME ? a->ed_val : a->theme; }
+static int look_bg(const App *a) { return a->ed == ED_ROW && a->ed_act == P_BG ? a->ed_val : a->bg; }
+
+/* the look of the configuration: ui.theme (a theme's name), ui.bg (wave, gradient or flat) */
+static void look_load(App *a)
+{
+	const char *t = fe_conf_get(&a->f, "ui.theme"), *b = fe_conf_get(&a->f, "ui.bg");
+	a->theme = a->bg = 0;
+	for (int i = 0; t && i < NTHEME; i++)
+		if (!strcmp(t, themes[i].name))
+			a->theme = i;
+	for (int i = 0; b && i < NBG; i++)
+		if (!strcmp(b, bg_key[i]))
+			a->bg = i;
+}
 
 static void act_item(App *a, const Item *it)
 {
@@ -1372,6 +1593,9 @@ static void act_item(App *a, const Item *it)
 		break;
 	case A_FOLDERS:
 		open_panel(a, PN_FOLDERS, 0);
+		break;
+	case A_LOOK:
+		open_panel(a, PN_LOOK, 0);
 		break;
 	case A_GAME:
 		f->gsel = it->arg;
@@ -1456,6 +1680,26 @@ static void act_row(App *a, const Row *r)
 		a->dlg_arg = r->arg;
 		open_dialog(a, DL_GDIR);
 		break;
+	case P_THEME:
+		ed_start(a, ED_ROW, P_THEME, 0, a->theme);
+		break;
+	case P_BG:
+		ed_start(a, ED_ROW, P_BG, 0, a->bg);
+		break;
+	case P_CAT: {
+		/* the drafts start as the bar is now */
+		size_t n = 0, m = 0;
+		a->ord_draft[0] = a->hide_draft[0] = 0;
+		for (int k = 0; k < a->nall; k++) {
+			n += (size_t)snprintf(a->ord_draft + n, n < sizeof a->ord_draft ? sizeof a->ord_draft - n : 0,
+					      "%s%s", k ? "," : "", a->allcats[k].id);
+			if (a->allcats[k].hidden)
+				m += (size_t)snprintf(a->hide_draft + m, m < sizeof a->hide_draft ? sizeof a->hide_draft - m : 0,
+						      "%s%s", m ? "," : "", a->allcats[k].id);
+		}
+		ed_start(a, ED_ROW, P_CAT, r->arg, !a->allcats[r->arg].hidden);
+		break;
+	}
 	case P_GDIR_ADD:
 		f->pick_key[0] = 0;
 		f->pick_add = 1;
@@ -2245,6 +2489,7 @@ static void frame(App *a)
 	Lay l = layout(a);
 	a->narrow = l.safe.w < l.safe.h;
 	a->nhot = 0;
+	make_cats(a); /* the tree (a source update) or Look may have changed them */
 	mt_layer = 255;
 	cv_noclip(c);
 	background(a);
@@ -2329,6 +2574,8 @@ static void nav(App *a, int k)
 		/* the keys that move through the list do nothing now: only Left, Right and the pages change it */
 		if (k == K_LEFT || k == K_RIGHT)
 			ed_step(a, k == K_LEFT ? -1 : 1);
+		else if ((k == K_UP || k == K_DOWN) && a->ed_act == P_CAT)
+			ed_move(a, k == K_UP ? -1 : 1); /* Look: Up and Down move the category on the bar */
 		else if (k == K_PGUP || k == K_PGDN)
 			ed_step(a, k == K_PGUP ? 8 : -8);
 		else if (k == K_OK)
@@ -2750,6 +2997,7 @@ int main(int argc, char **argv)
 	fe_init(&a->f, "xmb", o.self, o.srcbuf, o.conf, !o.shot || o.conf, !o.shot, o.games);
 	take_ask(a);
 	fe_choose_name(&a->f, o.machine, o.mode);
+	look_load(a);
 	a->all = o.more;
 	make_cats(a);
 	a->cat = cat_of(a, C_GAMES, -1);

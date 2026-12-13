@@ -33,24 +33,28 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
 > item Jobs at once = 4
     about: How many parts the build makes at once. Enter changes it.
   item Graphics limits = Standard
+  item Look = Electric Blue
   item Quit
 == set_editing
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
 > item Jobs at once = < 6 >
     about: Left and right change it. Enter keeps it, Esc does not.
   item Graphics limits = Standard
+  item Look = Electric Blue
   item Quit
 == set_drop
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
 > item Jobs at once = 4
     about: How many parts the build makes at once. Enter changes it.
   item Graphics limits = Standard
+  item Look = Electric Blue
   item Quit
 == set_keep
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 6
 > item Graphics limits = This computer's
     about: Standard limits make an emulator that runs on any computer.
+  item Look = Electric Blue
   item Quit
 == flag_keep
 bar: Games [Home consoles] Handhelds Arcade Computers Other machines Making Messages Settings
@@ -127,3 +131,136 @@ bar: [Games] Home consoles Handhelds Arcade Computers Other machines Making Mess
 list: Games folders (2 games)
 > row g2 = 2 games
   row Add a folder
+== look_preview
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
+  item Jobs at once = 32
+  item Graphics limits = Standard
+> item Look = Electric Blue
+  item Quit
+list: Look
+> row Colours = < Midnight >
+  row Background = Gradient and wave
+  info Categories of the bar
+  row Games = Shown
+  row Home consoles = Shown
+  row Handhelds = Shown
+  row Arcade = Shown
+  row Computers = Shown
+  row Other machines = Shown
+  row Making = Shown
+  row Messages = Shown
+  row Settings = Always shown
+== look_theme
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
+  item Jobs at once = 32
+  item Graphics limits = Standard
+> item Look = Midnight
+  item Quit
+list: Look
+> row Colours = Midnight
+  row Background = Gradient and wave
+  info Categories of the bar
+  row Games = Shown
+  row Home consoles = Shown
+  row Handhelds = Shown
+  row Arcade = Shown
+  row Computers = Shown
+  row Other machines = Shown
+  row Making = Shown
+  row Messages = Shown
+  row Settings = Always shown
+== look_bg
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
+  item Jobs at once = 32
+  item Graphics limits = Standard
+> item Look = Electric Blue
+  item Quit
+list: Look
+  row Colours = Electric Blue
+> row Background = One colour
+  info Categories of the bar
+  row Games = Shown
+  row Home consoles = Shown
+  row Handhelds = Shown
+  row Arcade = Shown
+  row Computers = Shown
+  row Other machines = Shown
+  row Making = Shown
+  row Messages = Shown
+  row Settings = Always shown
+== look_move
+bar: Games Arcade Home consoles Handhelds Computers Other machines Making Messages [Settings]
+  item Jobs at once = 32
+  item Graphics limits = Standard
+> item Look = Electric Blue
+  item Quit
+list: Look
+  row Colours = Electric Blue
+  row Background = Gradient and wave
+  info Categories of the bar
+  row Games = Shown
+> row Arcade = Shown
+  row Home consoles = Shown
+  row Handhelds = Shown
+  row Computers = Shown
+  row Other machines = Shown
+  row Making = Shown
+  row Messages = Shown
+  row Settings = Always shown
+== look_hide
+bar: Games Home consoles Arcade Computers Other machines Making Messages [Settings]
+  item Jobs at once = 32
+  item Graphics limits = Standard
+> item Look = Electric Blue
+  item Quit
+list: Look
+  row Colours = Electric Blue
+  row Background = Gradient and wave
+  info Categories of the bar
+  row Games = Shown
+  row Home consoles = Shown
+> row Handhelds = Hidden
+  row Arcade = Shown
+  row Computers = Shown
+  row Other machines = Shown
+  row Making = Shown
+  row Messages = Shown
+  row Settings = Always shown
+== look_nohide
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
+  item Jobs at once = 32
+  item Graphics limits = Standard
+> item Look = Electric Blue
+  item Quit
+list: Look
+  row Colours = Electric Blue
+  row Background = Gradient and wave
+  info Categories of the bar
+  row Games = Shown
+  row Home consoles = Shown
+> row Handhelds = Shown
+  row Arcade = Shown
+  row Computers = Shown
+  row Other machines = Shown
+  row Making = Shown
+  row Messages = Shown
+  row Settings = Always shown
+== look_settings
+bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
+  item Jobs at once = 32
+  item Graphics limits = Standard
+> item Look = Electric Blue
+  item Quit
+list: Look
+  row Colours = Electric Blue
+  row Background = Gradient and wave
+  info Categories of the bar
+  row Games = Shown
+  row Home consoles = Shown
+  row Handhelds = Shown
+  row Arcade = Shown
+  row Computers = Shown
+  row Other machines = Shown
+  row Making = Shown
+  row Messages = Shown
+> row Settings = Always shown

@@ -66,3 +66,14 @@ for c in folders folders_move folders_remove; do printf 'games.0=%s\ngames.1=%s\
 run folders --key pgdn --key enter
 run folders_move --key pgdn --key enter --key down --key enter --key enter
 run folders_remove --key pgdn --key enter --key enter --key right --key right --key enter
+
+# the look: the colours shown before ENTER keeps them, the background, a category moved, hidden, or not hidden
+L="$S --key pgdn --key up --key enter"
+for c in look_preview look_theme look_bg look_move look_hide look_nohide look_settings; do printf 'games.0=%s\n' "$work/g1" > "$work/$c.cfg"; done
+run look_preview $L --key enter --key right
+run look_theme $L --key enter --key right --key enter
+run look_bg $L --key down --key enter --key right --key right --key enter
+run look_move $L --key down --key down --key down --key down --key down --key down --key enter --key up --key up --key enter
+run look_hide $L --key down --key down --key down --key down --key down --key enter --key right --key enter
+run look_nohide $L --key down --key down --key down --key down --key down --key enter --key right --key esc
+run look_settings $L --key pgdn --key pgdn --key enter --key right --key enter
