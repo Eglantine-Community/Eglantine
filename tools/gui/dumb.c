@@ -1422,6 +1422,10 @@ int main(int argc, char **argv)
 	a->nclick = o.nclick;
 	memcpy(a->click_xy, o.click_xy, sizeof a->click_xy);
 	a->scale_override = o.scale;
+	/* deprecated (README.md, "Deprecated front ends"): the tools of the command line stay */
+	if (!shot)
+		fprintf(stderr, "dumb: this window is deprecated: xmb replaces it (tools/gui/README.md, \"Deprecated "
+				"front ends\")\n");
 	if (sv_open(&a->v, &o, "dumb", 0, &a->scale) < 0) {
 		free(a);
 		return 1;

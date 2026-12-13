@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tools/gui: xspe's kit builder (README.md). POSIX make and the system's cc; X11 from its usual places.
-#   make            the program, ./gui
+#   make            the program, ./gui (its window is deprecated: xmb replaces it; its tools stay)
 #   make check      the tests (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
 #                   a machine's options read from its description)
 #   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
 #   make dos        gui.exe, the program for MS-DOS under a DPMI host, with DJGPP's cross compiler (vga.c)
 #   make check-xmb  the cross-bar GUI's tests (tests/xmb.sh), with SDL's offscreen driver
-#   make dumb       the dumb GUI, ./dumb: SDL 3 and FreeType through pkg-config, fontconfig when it is there
+#   make dumb       the dumb GUI, ./dumb (deprecated: xmb replaces it): SDL 3 and FreeType through pkg-config, fontconfig when it is there
 #   make xmb        the cross-bar GUI, ./xmb: as dumb, the same shell (front.c, sdlfe.c), its own look
 #   make win        w64/gui.exe for Windows with MinGW-w64 (WINCC): the Win32 window (wwin.c), CreateProcess
 #   make win-dumb   w64/dumb.exe for Windows: WINPKG names a pkg-config that finds SDL 3 and FreeType for MinGW

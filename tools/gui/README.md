@@ -14,6 +14,24 @@ SDL 3 and plain words for people who know little about computers (see
 [The dumb GUI](#the-dumb-gui)). A third, `xmb`, does the same as `dumb`
 with the cross bar of RetroArch's legacy XMB menu (see [The cross-bar GUI](#the-cross-bar-gui)).
 
+## Deprecated front ends
+
+`xmb` is the GUI of xspe. The window in Motif's style (`gui`, with its
+Board, Viewer, ISA and Compiler Explorer tabs) and the dumb GUI (`dumb`)
+are deprecated (the user chose this on 2026-12-13):
+
+- They get no new features. The features of this session (more than one
+  games folder, the look, the groups of machines, a machine of the user's
+  own, the disks and their overlays) are only in `xmb`.
+- They still build and run. When one opens its window, it says on stderr
+  that it is deprecated and that `xmb` replaces it.
+- Their tools of the command line are not deprecated: `--build`,
+  `--options`, `--machine-options`, `--accuracy`, `--sync`, `-P` and `-E`
+  are the same in the three programs, and `make check` runs them with
+  `gui`.
+- MS-DOS has only `gui.exe` (`make dos`), because SDL 3 does not run
+  there. It stays until `xmb` has a way to draw on the VGA.
+
 ```sh
 cd tools/gui && make        # POSIX make; X11 from /usr/local, /usr/X11R6 or /opt/X11
 ./gui                       # the window
@@ -35,6 +53,8 @@ xspe does not compile itself yet, so the builder needs the sources: it reads
 the tree when it runs, and it builds from that tree.
 
 ## The window
+
+Deprecated: `xmb` replaces it (see [Deprecated front ends](#deprecated-front-ends)).
 
 The window is a notebook with five tabs: Home (Welcome), Kits (the Kit
 manager), Board, Explore (the Compiler Explorer) and Viewer. Tabs and
@@ -435,6 +455,8 @@ side can run (`cc` on the `PATH`, or `CC`), and the tree's CMake files and
 ctil have not been run on Windows.
 
 ## The dumb GUI
+
+Deprecated: `xmb` replaces it (see [Deprecated front ends](#deprecated-front-ends)).
 
 `dumb` is a second front end of the kit builder. It is for people who know
 little about computers. It does what the window does: choose a console and

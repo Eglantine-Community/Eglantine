@@ -3773,6 +3773,9 @@ static int on_event(App *a, const Ev *e)
 static int run_window(App *a)
 {
 	int w = 1100, h = 760;
+	/* deprecated (README.md, "Deprecated front ends"): the tools of the command line stay */
+	fprintf(stderr, "gui: this window is deprecated: xmb replaces it (tools/gui/README.md, \"Deprecated front "
+			"ends\")\n");
 	Plat *p = plat_open(&w, &h, "xspe kit builder");
 	if (!p)
 		return 1;
