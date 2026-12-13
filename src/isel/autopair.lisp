@@ -25,7 +25,7 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(guest-plans auto-pair-plans auto-pair-refusals define-auto-pair print-auto-pair))
+  (export '(guest-plans auto-pair-plans auto-pair-refusals define-auto-pair print-auto-pair auto-pair-trivial-p))
 
   (defvar *auto-pair-budget* 40000000
     "the steps (core's EFFORT-CHECK) one instruction's search may take in GUEST-PLANS (WITH-EFFORT): past
@@ -94,13 +94,22 @@
             (if r (push r why) (push v kept))))
         (list name (nreverse kept) (nreverse why)))))
 
+  (defun auto-pair-trivial-p (variant)
+    "does VARIANT (cost guards writes assume) write nothing? The variant of a case whose destination is a
+     zero register (RISC-V's x0, A64's XZR, MIPS's r0) is so: correct, of cost 0, but no plan of the
+     instruction's work. An instruction with only such variants left, and a case dropped, has no plan:
+     GUEST-PLANS gives it a refusal \"trivial: \" (an instruction with no write in any case, a fence,
+     has none dropped)"
+    (null (third variant)))
+
   (defun guest-plans (isa host &key names (part 0) (parts 1) (seeds (guest-seeds isa)))
     "the plans of ISA's instructions on HOST (an isel table), every one of them (or of NAMES), the PART-th of
      PARTS (each instruction whose index is PART modulo PARTS), SEEDS GUEST-FRONT's (the fields of a mode
      slot planned at one value each, front.lisp; the guest's, *GUEST-SEEDS*): -> (values plans refusals), PLANS
      ((name variant ...) ...) in the ISA's order, the instructions with a proved variant; REFUSALS
-     ((name reason) ...) the others, and the instructions some of whose variants were dropped, with the
-     first reason (a partial plan: the dropped guards run in the interpreter)"
+     ((name reason) ...) the others, and the instructions some of whose variants (or cases the cover has
+     no plan for) were dropped, with the first reason (a partial plan: the dropped guards run in the
+     interpreter; \"trivial: \" when each variant kept writes nothing, AUTO-PAIR-TRIVIAL-P)"
     (let* ((todo (loop for i in (sort (copy-list (isa-insn-list isa)) #'< :key #'insn-index)
                        when (and (= (mod (insn-index i) parts) part)
                                  (or (null names) (member (insn-name i) names)))
@@ -109,7 +118,10 @@
                                          :failed (lambda (name message)
                                                    (list name :refused (auto-pair-reason message)))))
            (refused (loop for e in found when (eq (second e) :refused) collect (list (first e) (third e))))
-           (planned (remove-if (lambda (e) (eq (second e) :refused)) found))
+           ;; a case the cover has no plan for is a dropped variant, with its reason (GUEST-SEARCH-ENTRY)
+           (uncovered (loop for e in found when (eq (second e) :uncovered) collect (list (first e) (third e))))
+           (planned (loop for e in found unless (eq (second e) :refused)
+                            collect (if (eq (second e) :uncovered) (cons (first e) (cdddr e)) e)))
            (checked (worker-map (lambda (e) (auto-pair-check isa host e)) planned
                                 :what (format nil "the ~(~A~) plans' checks" (core::isa-key isa))
                                 :name #'first :limit *auto-pair-limit*
@@ -118,9 +130,13 @@
            (plans nil))
       (dolist (c checked)
         (destructuring-bind (name kept why) c
-          (when kept (push (cons name kept) plans))
-          (when why
-            (push (list name (if kept (format nil "partial: ~A" (first why)) (first why))) refused))))
+          (let ((why (append why (cdr (assoc name uncovered)))))
+            (when kept (push (cons name kept) plans))
+            (when why
+              (push (list name (cond ((not kept) (first why))
+                                     ((every #'auto-pair-trivial-p kept) (format nil "trivial: ~A" (first why)))
+                                     (t (format nil "partial: ~A" (first why)))))
+                    refused)))))
       (flet ((at (e) (position (first e) todo)))
         (values (sort plans #'< :key #'at)
                 (sort refused #'< :key #'at)))))
@@ -151,12 +167,18 @@
   (defun print-auto-pair (title isa plans refusals)
     "the coverage of PLANS and REFUSALS (AUTO-PAIR-PLANS's) of ISA: the counts, then each refusal by its reason"
     (let* ((total (length (isa-insn-list isa)))
-           (partial (count-if (lambda (r) (search "partial: " (second r))) refusals))
+           (partial (count-if (lambda (r) (eql 0 (search "partial: " (second r)))) refusals))
+           (trivial (loop for r in refusals when (eql 0 (search "trivial: " (second r))) collect (first r)))
+           (real (remove-if (lambda (p) (member (first p) trivial)) plans))
            (timed (count-if #'auto-pair-timed-out-p refusals)))
-      (format t "~A: ~D of ~D instructions with a proved plan (~D variants), ~D of them partial; ~D refused~
+      ;; an instruction whose only plans write nothing (AUTO-PAIR-TRIVIAL-P) is counted apart, not as planned
+      (format t "~A: ~D of ~D instructions with a proved plan (~D variants), ~D of them partial; ~
+                 ~D with only plans that write nothing (~D variants); ~D refused~
                  ~:[~;, ~:*~D timed out (the clock's stop, not a refusal: this machine's)~]~%"
-              title (length plans) total (reduce #'+ plans :key (lambda (p) (length (cdr p))))
-              partial (- (length refusals) partial timed) (and (> timed 0) timed))
+              title (length real) total (reduce #'+ real :key (lambda (p) (length (cdr p))))
+              partial (length trivial) (- (reduce #'+ plans :key (lambda (p) (length (cdr p))))
+                                          (reduce #'+ real :key (lambda (p) (length (cdr p)))))
+              (- (length refusals) partial (length trivial) timed) (and (> timed 0) timed))
       (let ((reasons nil))
         (dolist (r refusals)
           (let ((e (assoc (second r) reasons :test #'string=)))

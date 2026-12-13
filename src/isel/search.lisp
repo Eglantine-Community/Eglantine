@@ -37,7 +37,13 @@
   (export '(search-variants cover-strategy normal-cover-strategy egraph-strategy synth-strategy one-write-result
             eg-tile *eg-rounds* *eg-limit* *p2-egraph-fuse-enabled* p2-feg-candidates
             *write-contract* contract-guard-p contract-dropped-p contract-dead-masks strip-contract-guards
-            dead-fields))
+            dead-fields *search-uncovered*))
+
+  (defvar *search-uncovered* nil
+    "nil, or a cell (a cons) whose car SEARCH-VARIANTS adds to: the target of
+     the first write of each case it drops because STRATEGY has no plan for
+     that write. A caller that binds it (GUEST-SEARCH :why) can say that an
+     instruction lost a case, not only which variants it kept")
 
   (defvar *write-contract* nil
     "nil, or the pair's (target) -> the contract under which a block may
@@ -79,7 +85,8 @@
      the search engines replaced them) plans, or leaves out under its
      contract (*WRITE-CONTRACT*), which joins the variant's guards. A case
      with writes under a contract is first a variant without any of them,
-     under all their contracts (CASE-VARIANTS)"
+     under all their contracts (CASE-VARIANTS). A case with a write
+     STRATEGY has no plan for gives no variant (*SEARCH-UNCOVERED* names it)"
     (let ((variants nil) (*static-memo* (make-hash-table :test 'eq)) (*uwidth-memo* (make-hash-table :test 'eq))
           (*const-range-memo* (make-hash-table :test 'equal))
           (*simp-memo* (list nil)) (*simp-lane-leaves* (list nil)) (*mentions-memo* (make-hash-table :test 'eq))
@@ -97,7 +104,9 @@
                   (let ((contract (and *write-contract* (funcall *write-contract* (car e)))))
                     (cond (c (push (list (car e) c plan (or c0 c) (if c0 plan0 plan) contract) planned))
                           (contract (push (list (car e) nil nil nil nil contract) planned))
-                          (t (setq ok nil)))))))
+                          (t (setq ok nil)
+                             (when *search-uncovered*
+                               (push (car e) (car *search-uncovered*)))))))))
             (when ok
               (dolist (v (case-variants (nreverse planned)))
                 (destructuring-bind (kept contracts) v

@@ -1032,14 +1032,21 @@
     "true: GUEST-SEARCH prints each instruction's work (the steps its search took, EFFORT-CHECK's count),
      to choose a budget or to see that two runs did the same work")
 
-  (defun guest-search-entry (name why items variants)
+  (defun guest-search-entry (name why items variants &optional uncovered)
     "GUEST-SEARCH's entry of instruction NAME: (name variant ...), or with WHY and no variant (name :refused
-     reason), ITEMS the front's cases"
-    (if (or variants (not why))
-        (cons name variants)
-        (list name :refused (if items
-                                "no covering: the host's tiles cover none of its cases"
-                                (format nil "no case: ~A" (or *guest-effects-why* "the front takes none of its effects"))))))
+     reason), ITEMS the front's cases. With WHY and UNCOVERED, the targets of the writes the search had no
+     plan for (*SEARCH-UNCOVERED*), an instruction that lost a case that way is (name :uncovered reason
+     variant ...): its variants cover only some of its cases"
+    (cond ((and variants why uncovered)
+           (list* name :uncovered
+                  (format nil "no covering of one of its cases: a write to ~S" (car (last uncovered)))
+                  variants))
+          ((or variants (not why))
+           (cons name variants))
+          (t
+           (list name :refused (if items
+                                   "no covering: the host's tiles cover none of its cases"
+                                   (format nil "no case: ~A" (or *guest-effects-why* "the front takes none of its effects")))))))
 
   (defun guest-search (isa host &key names (strategy :cover) no-stores slots files extra-readers drop-flags fpr-compat
                                     seeds narrow-scalar (combine 1) limit failed why budget fresh)
@@ -1130,11 +1137,15 @@
                                    (*const-range-memo* (make-hash-table :test 'equal))
                                    (*synth-cache* (make-hash-table :test 'equal))
                                    (items (funcall front insn))
-                                   (port-memo *port-cover-memo*))
+                                   (port-memo *port-cover-memo*)
+                                   ;; WHY: the cases SEARCH-VARIANTS drops for a write it has no plan for
+                                   ;; (:best's runs drop a case one engine misses, and keep another's)
+                                   (uncovered (and why (not (eq strategy :best)) (list nil))))
                               (flet ((search-with (source memo-table port)
                                        ;; a cover's memos hold what one tile set found
                                        (let ((*tile-source* source) (*port-cover-memo* port)
-                                             (*synth-cache* (make-hash-table :test 'equal)))
+                                             (*synth-cache* (make-hash-table :test 'equal))
+                                             (*search-uncovered* uncovered))
                                          (if (eq strategy :best)
                                              (best-search-variants
                                               insn items (cover-strategy (guest-memo isa insn memo-table) sl) sl isa
@@ -1156,7 +1167,8 @@
                                              (search-with trap-source trap-memos trap-port-memo))
                                             ((or (null narrow-source) (guest-wide-state-p isa items sl fl))
                                              (search-with pair-source memos port-memo))
-                                            (t (search-with narrow-source narrow-memos narrow-port-memo)))))))))
+                                            (t (search-with narrow-source narrow-memos narrow-port-memo)))
+                                      (car uncovered)))))))
                               (when *guest-search-effort-log*
                                 (format t "effort ~(~A~) ~D~%" (insn-name insn) (- *effort-used* start)))
                               (cond ((not (eq r :past-budget)) r)
