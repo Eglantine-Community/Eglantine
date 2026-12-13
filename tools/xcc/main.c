@@ -407,10 +407,6 @@ static const struct {
 	{"-Wno-error=", 1, "warnings: xcc does not know this warning name"},
 	{"-W", 1, "warnings: xcc does not know this warning flag"},
 	{"-pedantic", 1, "warnings: xcc does not take -pedantic"},
-	{"-march=", 1, "the CPU of the machine code: xcc makes C bitcode, and cbcaot makes the code for the CPU "
-	    "of its own build"},
-	{"-mtune=", 1, "the CPU of the machine code: xcc makes C bitcode, and cbcaot makes the code for the CPU "
-	    "of its own build"},
 	{"-m", 1, "a machine option: xcc makes C bitcode, and -t chooses its target"},
 	{"-f", 1, "an option of the code: xcc has none of them but -ffp-contract=off"},
 	{"-pthread", 0, "POSIX threads, a macro of the preprocessor and a library of the link: not there yet"},
@@ -1042,6 +1038,13 @@ main(int argc, char **argv)
 			path[npath++] = argv[a];
 		} else if (cc_refuse(argv[a])) {
 			return 2;
+		/* TODO: march and mtune and mcpu */
+		} else if (strcmp(argv[a], "-march") == 0 && a + 1 < argc) {
+			++a;
+		} else if (strcmp(argv[a], "-mtune") == 0 && a + 1 < argc) {
+			++a;
+		} else if (strcmp(argv[a], "-mcpu") == 0 && a + 1 < argc) {
+			++a;
 		} else {
 			fprintf(stderr, "xcc: no option %s\n", argv[a]);
 			return usage();
