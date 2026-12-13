@@ -23,10 +23,11 @@
 ;;;; A command's DMA writes RAM directly, so the CPU's decode cache is told
 ;;;; (MAP-CHANGED) after each write to a controller that ran commands.
 ;;;;
-;;;; A disk's image is never written: its writes go to a write overlay
-;;;; (src/dev/storage/blk) in the wide space, disk N's at (N + 1) x 256 GiB, and last
-;;;; the run. The media are opened once, at the first reset; a reset keeps
-;;;; them.
+;;;; A disk's image is read-only: its writes go to its overlay's file
+;;;; IMAGE.xov, which later runs load, its map in the wide space, disk N's at
+;;;; (N + 1) x 256 GiB; --hdX-rw writes the image in place, --commit applies
+;;;; the overlays first (src/dev/storage/blk, docs/run.md "Disks"). The media
+;;;; are opened once, at the first reset; a reset keeps them.
 
 (in-package :sys.q35)
 
@@ -39,6 +40,8 @@
 ;; (:shorthand "--cdrom" *opt-cdrom* ...))
 (declaim (type (simple-array u32 (26)) *opt-hd*) (type u32 *opt-cdrom* *sata-opened*))
 (defparameter *opt-hd* (make-array 26 :element-type 'u32 :initial-element #xFFFFFFFF))
+(declaim (type (simple-array u32 (26)) *opt-hd-rw*))
+(defparameter *opt-hd-rw* (make-array 26 :element-type 'u32 :initial-element 0))  ; 1: --hdX-rw, written in place
 (defparameter *opt-cdrom* #xFFFFFFFF)
 (defparameter *sata-opened* 0)
 
@@ -119,8 +122,8 @@
         (say 0 "q35: --hd" (text letter 1) "'s image " (text p (max n 0)) " cannot be opened: no disk there")
         (progn
           (dev.storage.ahci:ahci-set-overlay h port (ash (+ k 1) +overlay-span-bits+))
-          (say 1 "q35: --hd" (text letter 1) " on AHCI " (udec (floor k 6)) " port " (udec port)
-               ", its writes in an overlay for the run"))))
+          (dev.storage.ahci:ahci-store h port k p (wrap 32 n) (aref *opt-hd-rw* k))
+          (say 1 "q35: --hd" (text letter 1) " on AHCI " (udec (floor k 6)) " port " (udec port)))))
   nil)
 
 (defun wide-reserve ()
@@ -144,6 +147,7 @@
       ;; last disk's end before RAM was touched: WIDE-RESERVE)
       (dotimes (k +sata-disks+)
         (unless (= (aref *opt-hd* k) +no-arg+) (sata-open-disk k)))))
+  (dev.storage.blk:blk-commit-check)
   (let ((arg *opt-cdrom*))
     (declare (type u32 arg))
     (unless (= arg +no-arg+)

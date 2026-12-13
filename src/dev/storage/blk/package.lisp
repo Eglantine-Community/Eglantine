@@ -7,4 +7,5 @@
     #:blk #:make-blk #:blk-open #:blk-close #:blk-present-p #:blk-bytes #:blk-sparse #:blk-chunks #:blk-written
     #:blk-overlay #:blk-set-overlay #:blk-share #:blk-read #:blk-write #:+blk-overlay-max+
     #:blk-writable-p #:blk-store #:blk-commit #:blk-rw #:blk-ovf
+    #:*opt-commit* #:*opt-commit-given* #:blk-commit-wanted #:blk-commit-check #:blk-disk-store
     #:+blk-store-run+ #:+blk-store-new+ #:+blk-store-loaded+ #:+blk-store-rw+ #:+blk-store-refused+))

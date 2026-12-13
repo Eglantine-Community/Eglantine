@@ -670,6 +670,11 @@
   (declare (type ahci h) (type u32 p) (type u64 base))
   (ata-set-overlay (ahci-port h p) 0 base))
 
+(defun ahci-store (h p k path len rw)
+  "where the writes of the disk on port P go, after AHCI-SET-OVERLAY (ATA-STORE)"
+  (declare (type ahci h) (type u32 p k path len rw))
+  (ata-store (ahci-port h p) 0 k path len rw))
+
 ;;; ---- the registers ------------------------------------------------------------------------------
 
 (defun port-read (h p r)

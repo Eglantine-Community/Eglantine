@@ -25,7 +25,7 @@
 
 (define-machine-options "IMAGE: a hard disk's image, as --hda; or none: the firmware runs with no medium"
   (:path "--bios" sys.xpsh266:*opt-bios* "FILE" "the flash's contents (Dell's BIOS: the whole 256 KiB, or the update's 232 KiB)")
-  (:shorthand "--hda" sys.xpsh266:*opt-hd* "FILE" "a hard disk's image, its writes in an overlay for the run: --hda, --hdb the primary IDE channel's master and slave, --hdc, --hdd the secondary's" :through "--hdd")
+  (:shorthand "--hda" sys.xpsh266:*opt-hd* "FILE" "a hard disk's image, read-only, its writes in its overlay IMAGE.xov that later runs load (docs/run.md, \"Disks\"): --hda, --hdb the primary IDE channel's master and slave, --hdc, --hdd the secondary's" :through "--hdd" :rw sys.xpsh266:*opt-hd-rw*)
   (:shorthand "--cdrom" sys.xpsh266:*opt-cdrom* "FILE" "the CD-ROM's image (an ISO): an ATAPI drive, the secondary channel's master")
   (:shorthand "--vgabios" sys.xpsh266:*opt-vgabios* "FILE" "the VGA card's option ROM (default: QEMU's vgabios-stdvga.bin in /usr/local/share/qemu, else /usr/share/qemu)")
   (:shorthand "-m" sys.xpsh266:*opt-mem* "SIZE" "the DRAM (default 64 MiB), one of the board's: 8, 16, 24, 32, 40, 48, 64, 72, 80, 96, 128 MiB" :mib (8 128)))

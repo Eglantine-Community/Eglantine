@@ -20,4 +20,4 @@
     ;; cpu.lisp
     #:+cpu-go+ #:+cpu-stop+ #:cpu-run #:say-cpu
     ;; the options main.lisp declares
-    #:*opt-bios* #:*opt-hd* #:*opt-cdrom* #:*opt-vgabios*))
+    #:*opt-bios* #:*opt-hd* #:*opt-hd-rw* #:*opt-cdrom* #:*opt-vgabios*))

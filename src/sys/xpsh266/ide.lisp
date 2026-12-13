@@ -12,9 +12,11 @@
 ;;;; The media (docs/run.md, "Shorthands"): --hda and --hdb the primary's
 ;;;; master and slave, --hdc and --hdd the secondary's; --cdrom an ATAPI drive
 ;;;; as the secondary's master (QEMU's -cdrom, drive index 2), so not with
-;;;; --hdc. IMAGE is --hda's. A disk's image is never written: its writes go
-;;;; to a write overlay (src/dev/storage/blk) in the wide space, disk N's at (N + 1) x
-;;;; 256 GiB, for the run. The bus master's DMA is not described (piix3.lisp).
+;;;; --hdc. IMAGE is --hda's. A disk's image is read-only: its writes go to
+;;;; its overlay's file IMAGE.xov, which later runs load, its map in the wide
+;;;; space, disk N's at (N + 1) x 256 GiB; --hdX-rw writes the image in place,
+;;;; --commit applies the overlays first (src/dev/storage/blk, docs/run.md
+;;;; "Disks"). The bus master's DMA is not described (piix3.lisp).
 
 (in-package :sys.xpsh266)
 
@@ -24,6 +26,8 @@
 (declaim (type (simple-array u32 (4)) *opt-hd*) (type u32 *opt-cdrom* *ide-opened* *ide-lines*)
          (type dev.storage.ata:ata *ata0* *ata1*))
 (defparameter *opt-hd* (make-array 4 :element-type 'u32 :initial-element #xFFFFFFFF))
+(declaim (type (simple-array u32 (4)) *opt-hd-rw*))
+(defparameter *opt-hd-rw* (make-array 4 :element-type 'u32 :initial-element 0))   ; 1: --hdX-rw, written in place
 (defparameter *opt-cdrom* #xFFFFFFFF)
 (defparameter *ide-opened* 0)
 (defparameter *ide-lines* 0)          ; the INTRQs as the 8259s last saw them: bit 0 IRQ14, bit 1 IRQ15
@@ -52,12 +56,13 @@
         (say 0 "xpsh266: --hd" (text letter 1) "'s image " (text p (max n 0)) " cannot be opened: no disk there")
         (progn
           (dev.storage.ata:ata-set-overlay c u (ash (+ k 1) +overlay-span-bits+))
-          (say 1 "xpsh266: --hd" (text letter 1) " on IDE channel " (udec (ash k -1)) " unit " (udec u)
-               ", its writes in an overlay for the run"))))
+          (dev.storage.ata:ata-store c u k p (wrap 32 n) (aref *opt-hd-rw* k))
+          (say 1 "xpsh266: --hd" (text letter 1) " on IDE channel " (udec (ash k -1)) " unit " (udec u)))))
   nil)
 
 (defun ide-open ()
   (dotimes (k 4) (unless (= (aref *opt-hd* k) +no-arg+) (ide-open-disk k)))
+  (dev.storage.blk:blk-commit-check)
   (unless (= *opt-cdrom* +no-arg+)
     (let* ((p (stage-alloc 4096)) (n (host-arg *opt-cdrom* p 4096)))
       (declare (type u32 p) (type (signed-byte 32) n))

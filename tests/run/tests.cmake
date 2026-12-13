@@ -65,7 +65,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME run_options
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/run_options.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
-            "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_RUN};${CMAKE_CURRENT_LIST_DIR}/options.lisp"
+            "-DINPUT=${XSPE_CORE};${XSPE_LIB};${PROJECT_SOURCE_DIR}/src/dev/storage/blk/package.lisp;${PROJECT_SOURCE_DIR}/src/dev/storage/blk/blk.lisp;${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_RUN};${CMAKE_CURRENT_LIST_DIR}/options.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/options -P ${CMAKE_CURRENT_LIST_DIR}/options.cmake)
     set_tests_properties(run_options PROPERTIES TIMEOUT 300)
     # an option that the build's mode needs (:needs): a run without it is refused before the machine boots

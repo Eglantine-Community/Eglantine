@@ -147,6 +147,9 @@
 ;;;
 ;;;   (:shorthand "--cdrom" VAR "FILE" "what it becomes")            as :path: VAR the argument's index
 ;;;   (:shorthand "--hda" VAR "FILE" "what" :through "--hdz")       a run of them: VAR a u32 array, one each
+;;;   (... :through "--hdz" :rw RWVAR)                              and --hda-rw..--hdz-rw: the image written in
+;;;                                                                 place (RWVAR's element 1), and --commit [NAME]
+;;;                                                                 (src/dev/storage/blk, docs/run.md "Disks")
 ;;;   (:shorthand "-m" VAR "SIZE" "what" :mib (LO HI))              QEMU's -m: VAR the size in MiB (a M, G or T
 ;;;                                                                 suffix as QEMU's), LO to HI (HI nil: no top)
 ;;;   (:device "-device" "DRIVER[,PROP=VALUE]..." "what" (DRIVER...))
@@ -168,12 +171,19 @@
       (:qemu "-m" nil "the RAM's size")
       (:qemu "-device" nil "a card on the machine's bus (DRIVER[,PROP=VALUE]...)"))
     "every shorthand: (:qemu FIRST LAST-OR-NIL \"what it stands for\")")
+  (defun commit-option ()
+    "--commit [NAME], of a machine whose disks take :rw: its variables the block medium's (src/dev/storage/blk)"
+    (let ((p (or (find-package :dev.storage.blk)
+                 (error ":rw on a machine's disks: the machine loads src/dev/storage/blk before src/run"))))
+      (list :path-opt "--commit" (find-symbol "*OPT-COMMIT*" p) (find-symbol "*OPT-COMMIT-GIVEN*" p) "NAME"
+            "commit the disks' overlays (IMAGE.xov) into their images before the run starts: all, or the one NAME names (hda..hdz or its image's path, the argument after --commit)")))
   (defun shorthand-names (first last) (if last (range-names first last) (list first)))
   (defun shorthand-of (o)
     "a machine's (:shorthand ...) as cli.lisp's form, or O"
     (if (eq (first o) :shorthand)
-        (destructuring-bind (name var meta what &key through mib needs) (rest o)
-          (cond (through (list :path-range name through var meta what))
+        (destructuring-bind (name var meta what &key through mib needs rw) (rest o)
+          (cond ((and through rw) (list :path-range name through var meta what :rw rw))
+                (through (list :path-range name through var meta what))
                 (mib (list :number name var meta what :range mib :unit :mib))
                 (needs (list :path name var meta what :needs needs))
                 (t (list :path name var meta what))))
@@ -264,6 +274,8 @@
                                       (list (list :word "--video-aspect" '*opt-video-aspect* "ASPECT" (third o) (second o)
                                                   :setting "VIDEO_ASPECT")))
                                      ((eq (first o) :acpi) (acpi-options))
+                                     ((and (eq (first o) :shorthand) (getf (nthcdr 5 o) :rw))
+                                      (list (shorthand-of o) (commit-option)))
                                      (t (list (shorthand-of o))))))
          (own (remove :env options :key #'first))
          (settings (remove :env options :key #'first :test-not #'eq))

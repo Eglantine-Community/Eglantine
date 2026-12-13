@@ -437,3 +437,42 @@
                               (blk-scratch m) (stage-alloc 8))
                         (say 1 "blk: " (text path len) ": its writes go to " (text name nlen))
                         +blk-store-new+)))))))
+
+;;; ---- the options: --hdX-rw and --commit [NAME] (src/run/machine.lisp, docs/run.md "Disks") ---------
+
+(declaim (type u32 *opt-commit* *opt-commit-given* *commit-matched*))
+(defparameter *opt-commit* #xFFFFFFFF)       ; --commit's NAME, its argument's index; none: all the disks
+(defparameter *opt-commit-given* 0)          ; 1: --commit given
+(defparameter *commit-matched* 0)            ; 1: NAME named a disk of the run
+
+(defun blk-commit-wanted (k path len)
+  "1 when --commit names disk K (--hda 0) over the image named by the LEN bytes at flat PATH: --commit with no NAME,
+   or NAME hdA (A the disk's letter) or the image's path as given"
+  (declare (type u32 k path len))
+  (cond ((= *opt-commit-given* 0) 0)
+        ((= *opt-commit* #xFFFFFFFF) 1)
+        (t (let* ((p (stage-alloc 4096)) (n (host-arg *opt-commit* p 4096)))
+             (declare (type u32 p) (type (signed-byte 32) n))
+             (if (or (and (= n 3) (= (mem-read 8 p) 104) (= (mem-read 8 (+ p 1)) 100) (= (mem-read 8 (+ p 2)) (+ 97 k)))
+                     (and (= n len)
+                          (let ((same 1))
+                            (declare (type u32 same))
+                            (dotimes (i len) (unless (= (mem-read 8 (+ p i)) (mem-read 8 (+ path i))) (setq same 0)))
+                            (= same 1))))
+                 (progn (setq *commit-matched* 1) 1)
+                 0)))))
+
+(defun blk-commit-check ()
+  "after the disks opened: a --commit NAME that named none of them said"
+  (when (and (= *opt-commit-given* 1) (/= *opt-commit* #xFFFFFFFF) (= *commit-matched* 0))
+    (let* ((p (stage-alloc 4096)) (n (host-arg *opt-commit* p 4096)))
+      (declare (type u32 p) (type (signed-byte 32) n))
+      (say 0 "blk: --commit " (text p (max n 0)) " names no disk of this run (hda..hdz, or an image's path as given):"
+           " nothing committed")))
+  nil)
+
+(defun blk-disk-store (m k path len rw)
+  "the medium of disk K (--hda 0) over the image named by the LEN bytes at flat PATH, its overlay's map set: where its
+   writes go, from the options (RW 1: --hdX-rw) -> BLK-STORE's answer"
+  (declare (type blk m) (type u32 k path len rw))
+  (blk-store m path len rw (blk-commit-wanted k path len)))

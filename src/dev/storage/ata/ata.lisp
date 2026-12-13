@@ -441,6 +441,12 @@
         (blk-set-overlay (ad-med d) base)))
   nil)
 
+(defun ata-store (c u k path len rw)
+  "where the writes of the disk at unit U go, after ATA-SET-OVERLAY: disk K (--hda 0) over the image named by the LEN
+   bytes at flat PATH; RW 1 (--hdX-rw) in place, else its overlay's file (src/dev/storage/blk) -> BLK-STORE's answer"
+  (declare (type ata c) (type u32 u k path len rw))
+  (blk-disk-store (ad-med (dv c u)) k path len rw))
+
 (defun ata-kind (c u)
   "what is at unit U: +ata-none+, +ata-disk+, +ata-drive+"
   (declare (type ata c) (type u32 u))

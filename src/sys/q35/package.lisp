@@ -28,7 +28,7 @@
     ;; the options the machine's devices read (main.lisp sets them)
     #:*opt-bios* #:*opt-ovmf-code* #:*opt-ovmf-vars* #:*opt-mem*
     ;; the shorthands' (sata.lisp, stdvga.lisp: main.lisp declares them)
-    #:*opt-hd* #:*opt-cdrom* #:*opt-vgabios*
+    #:*opt-hd* #:*opt-hd-rw* #:*opt-cdrom* #:*opt-vgabios*
     ;; the ISA cards (isa.lisp: main.lisp's -device)
     #:*opt-sb16* #:*opt-sbpro2* #:*opt-sbpro* #:*opt-sb2* #:*opt-sb1* #:*opt-sb-iobase* #:*opt-sb-irq* #:*opt-sb-dma*
     #:*opt-sb-dma16* #:*opt-sb-mpu* #:*opt-adlib* #:*opt-adlib-iobase* #:*opt-gus* #:*opt-gus-iobase* #:*opt-gus-irq*

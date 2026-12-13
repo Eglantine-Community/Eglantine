@@ -44,7 +44,17 @@
 ;;;;                                            second, their last letters a run
 ;;;;                                            (--hda, --hdb .. --hdz): each sets
 ;;;;                                            its element of the u32 array VAR
-;;;;                                            (--hda element 0) as :path does
+;;;;                                            (--hda element 0) as :path does;
+;;;;                                            after "what", :rw RWVAR: each name
+;;;;                                            and "-rw" (--hda-rw) sets the same
+;;;;                                            element, and its element of the u32
+;;;;                                            array RWVAR to 1 (the image written
+;;;;                                            in place, src/dev/storage/blk)
+;;;;   (:path-opt "--name" var given "X" "what")
+;;;;                                            GIVEN becomes 1; VAR the index of
+;;;;                                            the next argument when there is one
+;;;;                                            that is not an option (arg-none
+;;;;                                            else): its value may be left out
 ;;;;   (:device "-device" "X" "what" (DRIVER...))
 ;;;;                                            QEMU's -device DRIVER[,PROP=VALUE]...:
 ;;;;                                            DRIVER is ("name" var "what" (PROP...)),
@@ -370,7 +380,14 @@
                                                       (format nil "~A [KIT_~A]" (fifth o) (third o))))
                                 (:path (usage-line (second o) (fourth o) (fifth o)))
                                 (:paths (usage-line (second o) (fourth o) (fifth o)))
-                                (:path-range (usage-line (format nil "~A..~A" (second o) (third o)) (fifth o) (sixth o)))
+                                (:path-range
+                                 (concatenate 'string
+                                              (usage-line (format nil "~A..~A" (second o) (third o)) (fifth o) (sixth o))
+                                              (if (getf (nthcdr 6 o) :rw)
+                                                  (usage-line (format nil "~A-rw..~A-rw" (second o) (third o)) (fifth o)
+                                                              "the same, the image written in place: no overlay")
+                                                  "")))
+                                (:path-opt (usage-line (second o) (format nil "[~A]" (fifth o)) (sixth o)))
                                 (:rest (usage-line (second o) (fourth o) (fifth o)))
                                 (:device (device-usage o))
                                 ;; "IMAGE: what it is" in a declaration: the name is the line's start already
@@ -417,7 +434,20 @@
                                                                                   name (fifth o))))
                                                     (return -1))
                                                   (setf (aref ,(fourth o) ,k) (+ ,i 1))
+                                                  ,@(when (getf (nthcdr 6 o) :rw)
+                                                      `((setf (aref ,(getf (nthcdr 6 o) :rw) ,k) 0)))
                                                   (setq ,i (+ ,i 2))))
+                           and append (when (and (eq (first o) :path-range) (getf (nthcdr 6 o) :rw))
+                                        (loop for name in (range-names (second o) (third o)) for k from 0
+                                              collect `((arg-is ,i ,(format nil "~A-rw" name))
+                                                        (when (= (host-arg-byte (+ ,i 1) 0) -2)
+                                                          (option-error
+                                                            (host-write-string ,(format nil "~A-rw needs a value (~A), and the command line ends after it"
+                                                                                        name (fifth o))))
+                                                          (return -1))
+                                                        (setf (aref ,(fourth o) ,k) (+ ,i 1)
+                                                              (aref ,(getf (nthcdr 6 o) :rw) ,k) 1)
+                                                        (setq ,i (+ ,i 2)))))
                          else
                          collect
                          (ecase (first o)
@@ -471,6 +501,12 @@
                                                               (second o) (fourth o))))
                                 (return -1))
                               (setq ,(third o) (+ ,i 1) ,i (+ ,i 2))))
+                           (:path-opt
+                            `((arg-is ,i ,(second o))
+                              (setq ,(fourth o) 1)
+                              (if (or (= (host-arg-byte (+ ,i 1) 0) -2) (= (host-arg-byte (+ ,i 1) 0) 45))
+                                  (setq ,(third o) arg-none ,i (+ ,i 1))
+                                  (setq ,(third o) (+ ,i 1) ,i (+ ,i 2)))))
                            (:paths
                             `((arg-is ,i ,(second o))
                               (when (or (= (host-arg-byte (+ ,i 1) 0) -2) (= (host-arg-byte (+ ,i 2) 0) -2))

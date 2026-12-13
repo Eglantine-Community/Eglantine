@@ -85,6 +85,7 @@ refuse("frames to dump and no presenter"
     --no-gpu --dump-frames ${OUT}/frames image)
 refuse("a word not among its words" "--shape takes round or square (default round), and was given 'oval'"
     --shape oval image)
+refuse("a disk in place at the end" "--hda-rw needs a value (FILE), and the command line ends after it" image --hda-rw)
 refuse("a word option at the end" "--shape needs round or square, and the command line ends after it" image --shape)
 refuse("the shared --video-aspect, a word not this machine's" "--video-aspect takes 4:3 or 16:9 (default 4:3), and was given 'full'"
     --video-aspect full image)
@@ -112,7 +113,7 @@ refuse("a control log and no control mode"
 # the values at a range's ends, and of a list, are taken
 execute_process(COMMAND ${OUT}/options --no-gpu --frames 1 --cpi 64 --rdram 4 image
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "boot: cpi 64 rdram 4 shape 0 aspect 0 video-out 0 hd 0 0 0 cdrom 0\n" OR NOT err STREQUAL "")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "boot: cpi 64 rdram 4 shape 0 aspect 0 video-out 0 hd 0 0 0 rw 0 0 0 commit 0 0 cdrom 0\n" OR NOT err STREQUAL "")
     string(APPEND failed "\n  --cpi 64 --rdram 4: exit ${rc}, stderr [${err}]:\n${out}")
 endif()
 
@@ -120,8 +121,20 @@ endif()
 # take refused by name, with what it is and the ones it takes, and never the option an unknown one is near
 execute_process(COMMAND ${OUT}/options --no-gpu --frames 1 --hdc c.img --cdrom d.iso --hda a.img image
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "hd 8 0 4 cdrom 6\n")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "hd 8 0 4 rw 0 0 0 commit 0 0 cdrom 6\n")
     string(APPEND failed "\n  --hdc --cdrom --hda: exit ${rc}, stderr [${err}]:\n${out}")
+endif()
+# a disk written in place (:rw): NAME-rw sets the same element and its rw element; the plain name given after it
+# takes the overlay again. --commit's NAME is the argument after it, left out before an option
+execute_process(COMMAND ${OUT}/options --no-gpu --frames 1 --hdb-rw b.img --commit hdb --hdc-rw c.img --hdc c2.img image
+    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "hd 0 4 10 rw 0 1 0 commit 1 6 cdrom 0\n")
+    string(APPEND failed "\n  --hdb-rw --commit hdb --hdc-rw --hdc: exit ${rc}, stderr [${err}]:\n${out}")
+endif()
+execute_process(COMMAND ${OUT}/options --no-gpu --frames 1 --commit --hda a.img image
+    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "hd 5 0 0 rw 0 0 0 commit 1 0 cdrom 0\n")
+    string(APPEND failed "\n  --commit --hda: exit ${rc}, stderr [${err}]:\n${out}")
 endif()
 # key commands in a pad script: host-key-event's events in order, the usage, bit 16 a press, the modifiers held in
 # bits 24-31; type presses Shift where a US keyboard takes it

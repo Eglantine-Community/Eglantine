@@ -534,9 +534,10 @@ src/dev/usb/ehci      an EHCI USB 2.0 host controller on the baseline device, no
 src/dev/usb/xhci      an xHCI USB host controller on the baseline device (registers, ports, command and
                   event rings, interrupter), no device on its ports yet; mapped by no machine yet, as
                   src/dev/usb/ehci
-src/dev/storage/blk       a block medium over a host image, raw or Android sparse, under a write overlay in the
-                  wide space: every device over an image takes its blocks from it (src/dev/storage/sdcard,
-                  src/dev/storage/ata, src/dev/storage/nvme)
+src/dev/storage/blk       a block medium over a host image, raw or Android sparse, under a write overlay (its map
+                  in the wide space, its blocks in the overlay's file IMAGE.xov that later runs load), or
+                  the image written in place (--hdX-rw), and --commit: every device over an image takes its
+                  blocks from it (src/dev/storage/sdcard, src/dev/storage/ata, src/dev/storage/nvme)
 src/dev/storage/ata       an ATA channel on the baseline device: its task file, an ATA disk over an image
                   file, an ATAPI DVD-ROM drive over an ISO, the PCI IDE bus master DMA; mapped by no
                   machine yet (the Xbox's IDE and the PS2's DEV9 disk would), as src/dev/usb/ehci

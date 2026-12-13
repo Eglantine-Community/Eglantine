@@ -27,7 +27,7 @@
 
 (define-machine-options "IMAGE: a CD-ROM image (an ISO), as --cdrom; or none: the firmware boots with no medium"
   (:path "--bios" sys.q35:*opt-bios* "FILE" "the BIOS image (SeaBIOS's bios-256k.bin), at the top of 4 GiB and its last 128 KiB below 1 MiB")
-  (:shorthand "--hda" sys.q35:*opt-hd* "FILE" "a hard disk's image, raw or Android sparse, its writes in an overlay for the run: --hda..--hdf ICH9 AHCI ports 0-5, --hdg..--hdz more AHCIs at 00:04.0-00:07.0" :through "--hdz")
+  (:shorthand "--hda" sys.q35:*opt-hd* "FILE" "a hard disk's image, raw or Android sparse, read-only, its writes in its overlay IMAGE.xov that later runs load (docs/run.md, \"Disks\"): --hda..--hdf ICH9 AHCI ports 0-5, --hdg..--hdz more AHCIs at 00:04.0-00:07.0" :through "--hdz" :rw sys.q35:*opt-hd-rw*)
   (:shorthand "--cdrom" sys.q35:*opt-cdrom* "FILE" "the CD-ROM's image (an ISO): the ATAPI drive on AHCI port 2")
   (:shorthand "--vgabios" sys.q35:*opt-vgabios* "FILE" "the std VGA's option ROM (default: QEMU's vgabios-stdvga.bin in /usr/local/share/qemu, else /usr/share/qemu)")
   (:paths "--ovmf" (sys.q35:*opt-ovmf-code* sys.q35:*opt-ovmf-vars*) "CODE VARS"

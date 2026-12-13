@@ -11,6 +11,7 @@
 * [Mode, time and guest threads](#mode-time-and-guest-threads)
 * [Options of every machine](#options-of-every-machine)
 * [Shorthands](#shorthands)
+* [Disks](#disks)
 * [ACPI tables](#acpi-tables)
 * [What the command line refuses](#what-the-command-line-refuses)
 * [Time](#time)
@@ -427,8 +428,39 @@ kit: --cdrom (QEMU's shorthand for a CD-ROM drive's disc) names nothing this mac
 
 A firmware file with a usual place (a package's `share/qemu`) has that
 place as its default: lib's `arg-path` reads the option's path, else the
-first default that opens. Media are never written: a disk's writes go to
-its write overlay (`src/dev/storage/blk`) and last the run.
+first default that opens. A medium is read-only by default: a disk's
+writes go to its overlay (next section), a CD-ROM's disc takes none.
+
+## Disks
+
+A disk's image is never written unless the command line says so
+(`src/dev/storage/blk`; the maintainer chose this on 2026-12-13). On the
+machines whose disks take `:rw` (xpsh266, q35):
+
+| Option | Where the disk's writes go |
+| --- | --- |
+| `--hdb FILE` | `FILE.xov`, the overlay beside the image. Each write goes to it at once. The next run with the same image loads it and goes on: the changes add up over runs. |
+| `--hdb-rw FILE` | The image itself, opened read-write. Refused (no writes, said) for an Android sparse image, and while `FILE.xov` exists: its blocks would hide the new ones. |
+| `--commit` | Before the run starts, each disk's overlay is written into its image, then removed. |
+| `--commit NAME` | The same for one disk: `hda`..`hdz`, or the image's path as the command line gives it. NAME is the argument after `--commit`: put IMAGE before it. A NAME that names no disk is said, and nothing is committed. |
+
+An overlay is a sparse host file: a 64-byte header (the magic
+`XSPEXOV1`, the block size, the image's bytes and blocks, the blocks
+written), a map of a bit a block, then each block written at its offset
+from the first 4096 bytes past the map. An overlay made for another image
+(another size or block size) is left as it is, and the writes then last
+the run, as they do when the file cannot be made. A disk over 128 GiB
+takes no overlay: write it in place, or its writes are aborted.
+
+```
+$ build-xpsh/kit.xpsh266.pentium2.lle --bios upd.bin --hdb win98.img fd14.img
+blk: win98.img: its writes go to win98.img.xov
+$ build-xpsh/kit.xpsh266.pentium2.lle --bios upd.bin win98.img --commit hda
+blk: win98.img: its overlay committed, N blocks
+```
+
+The GUI lists the disks and their overlays, to commit or keep (not yet:
+the command line only).
 
 ## ACPI tables
 
