@@ -282,6 +282,8 @@ add_test(NAME isel_searchcache
         -P ${CMAKE_CURRENT_LIST_DIR}/searchcache.cmake)
 # X86-TILE-OF by a table per tile list against the search of the lists, a list made again
 xspe_eval_test(isel_x86tileof ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/x86tileof.lisp)
+# the price of a value in a lane of a wider x86 register: the forms proved for it, the build's costs
+xspe_eval_test(isel_lanes ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/lanes.lisp)
 # MIPS -> MIPS: the R5900 as its own host and as the R3000A's (src/isel/mips.lisp,
 # mipsmips.lisp), every covering against the guest instruction on random inputs
 # (not in a build whose machine maps MIPS memory, XSPE_MIPS_BUS: the loads and

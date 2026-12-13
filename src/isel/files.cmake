@@ -71,6 +71,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/fnan.lisp
     ${CMAKE_CURRENT_LIST_DIR}/ffnan.lisp
     ${CMAKE_CURRENT_LIST_DIR}/prove.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/lanes.lisp
     ${CMAKE_CURRENT_LIST_DIR}/opmatch.lisp
     ${CMAKE_CURRENT_LIST_DIR}/feg.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fuse.lisp
@@ -160,6 +161,11 @@ foreach(host ${xspe_isel_hosts})
         # (guest-pica.lisp: the PICA's lane maps; guest-usse.lisp: the USSE's)
         if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/guest-${h}.lisp)
             list(INSERT XSPE_ISEL_${name} 0 ${CMAKE_CURRENT_LIST_DIR}/guest-${h}.lisp)
+        endif()
+        # the forms that move a lane between its vector registers of two widths (lanes.lisp's
+        # :lane-forms), when they have a file of their own (x86lane.lisp)
+        if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/${h}lane.lisp)
+            list(APPEND XSPE_ISEL_${name} ${CMAKE_CURRENT_LIST_DIR}/${h}lane.lisp)
         endif()
         # its lane bodies, when they have a file of their own (x86vec.lisp)
         if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/${h}vec.lisp)

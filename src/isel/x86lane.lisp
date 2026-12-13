@@ -1,0 +1,45 @@
+;;;; x86lane.lisp - the x86-64 forms that move a lane between vector registers of two widths.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; The host table's :lane-forms (x86.lisp, DEFINE-ISEL-HOST): what lanes.lisp proves and prices for a
+;;;; value kept in a lane of a wider register (the upper half of a ymm).
+
+(in-package :isel)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  ;; the forms that move a lane between vector registers of two widths (lanes.lisp, LANE-ACCESS): those of
+  ;; register operands only, each a vector or an 8-bit immediate, one vector written, that the build's CPU
+  ;; runs and its cost model prices; register forms (an r/m operand as a register)
+  (defun x86-lane-forms ()
+    (loop for f in (isa.x86:x86-form-list)
+          for ops = (isa.x86:x86f-operands f)
+          for outs = (remove-if-not (lambda (o) (member (fifth o) '(:w :rw))) ops)
+          for ins = (remove-if-not (lambda (o) (member (fifth o) '(:r :rw))) ops)
+          when (and (null (isa.x86:x86f-unread f)) (not (isa.x86:x86f-float f)) (isa.x86:x86f-body f)
+                    (= (length outs) 1) (eq (third (first outs)) 'isa.x86::vec)
+                    (member (second (first outs)) '(:reg :rm))
+                    (every (lambda (o) (or (and (eq (third o) 'isa.x86::vec) (member (fourth o) '(128 256))
+                                                (member (second o) '(:reg :rm :vvvv)))
+                                           (and (eq (third o) 'isa.x86::imm) (= (fourth o) 8))))
+                           ops)
+                    (<= (count 'isa.x86::imm ops :key #'third) 1)
+                    (isa.x86:x86-form-host-p f))
+            collect (let ((f f) (ops ops) (dest (first outs))
+                          (imm (first (find 'isa.x86::imm ops :key #'third))))
+                      (list (isa.x86:x86f-name f)
+                            (isa.x86::x86-form-cost-units (isa.x86:x86f-name f))
+                            (cons (first dest) (fourth dest))
+                            (loop for o in ins unless (eq (third o) 'isa.x86::imm) collect (cons (first o) (fourth o)))
+                            imm
+                            (lambda (i)
+                              (multiple-value-bind (w env)
+                                  (symexec (isa.x86:x86f-body f)
+                                           (mapcar (lambda (o) (cons (first o) (if (eq (first o) imm) i (first o))))
+                                                   ops))
+                                (declare (ignore w))
+                                (let ((e (second (assoc (first dest) env))))
+                                  (and e (not (eq e (first dest))) (not (eq e :unknown))
+                                       (not (mentions-p e '(:unknown))) (simp e)))))
+                            ;; the registers its fields name: EVEX's 5 bits, else 4 (src/isa/x86/state.lisp,
+                            ;; DEFREACH; encfit.lisp, X86-ROOM)
+                            (if (= (isa.x86::x86e isa.x86::evex (isa.x86:x86f-enc f)) 1) 32 16))))))

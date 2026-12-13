@@ -1722,7 +1722,7 @@
     :tiles x86-tiles :narrow-tiles x86-scalar-tiles :search-tiles x86-all-tiles :leaf-p x86-leaf-p :cost x86-cost
     :alternatives x86-scalar-alternatives :trap-tiles x86-div-tiles :trap-extend x86-trap-extend
     :plan-cost x86-plan-cost :share-saving x86-share-saving :leaf-cost x86-leaf-cost :unify-hook x86-unify-hook :bind-target x86-bind-target
-    :operand x86-operand-value :lane-cover x86-vec-lane-cover :imm-forms x86-imm-forms
+    :operand x86-operand-value :lane-cover x86-vec-lane-cover :imm-forms x86-imm-forms :lane-forms x86-lane-forms
     :memory (:order :le :read le-mem :write le-store :address-width 32 :space-read x86-smem :space-write x86-sstore)
     :emitter (:rec "GEN-EMITTER")))
 
