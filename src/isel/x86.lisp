@@ -266,17 +266,14 @@
                                   (x86-float-tiles)))))
 
   (defun dump-x86-tiles ()
-    "print the tiles as a file that sets *x86-tiles* (every symbol with its package), and their gather
-     tiles with their tables (*x86-gather-facts*, x86vec.lisp): made once here, read by every search"
+    "print the tiles as a file that sets *x86-tiles* (every symbol with its package)"
     (let ((ts (x86-tiles)) (*print-pretty* nil))
       (format t ";;;; x86tiles.lisp - the x86-64 tiles of this build's forms (cmake/pairplans.cmake). GENERATED.~%")
       (format t "(in-package :isel)~%")
       (let ((*package* (find-package :keyword)))
         (format t "(setq isel::*x86-tiles* '")
         (prin1 ts)
-        (format t ")~%(setq isel::*x86-gather-facts* (cons isel::*x86-tiles* '")
-        (prin1 (x86-gather-facts ts))
-        (format t "))~%"))))
+        (format t ")~%"))))
 
   ;; ---- tiles for the search only ---------------------------------------------------
   ;; Forms whose meaning the search and the prover can use. The recompiler

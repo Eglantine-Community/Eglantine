@@ -1,0 +1,15 @@
+x86-64: gather forms pshufb.xmm.xmm/m128 vpshufb.xmm.xmm.xmm/m128 vpshufb.xmm.xmm.xmm/m128~2
+  pshufb.xmm.xmm/m128: data dest, control src; lanes 0, 7, 15 against the whole body: 0 of 768 differ
+    byte swap: #x000102030405060708090A0B0C0D0E0F
+    shifted down 3 bytes (3 4 5 6 7 8 9 10 11 12 13 14 15 NIL NIL NIL): #x8080800F0E0D0C0B0A09080706050403
+  vpshufb.xmm.xmm.xmm/m128: data src1, control src2; lanes 0, 7, 15 against the whole body: 0 of 768 differ
+    byte swap: #x000102030405060708090A0B0C0D0E0F
+    shifted down 3 bytes (3 4 5 6 7 8 9 10 11 12 13 14 15 NIL NIL NIL): #x8080800F0E0D0C0B0A09080706050403
+  vpshufb.xmm.xmm.xmm/m128~2: data src1, control src2; lanes 0, 7, 15 against the whole body: 0 of 768 differ
+    byte swap: #x000102030405060708090A0B0C0D0E0F
+    shifted down 3 bytes (3 4 5 6 7 8 9 10 11 12 13 14 15 NIL NIL NIL): #x8080800F0E0D0C0B0A09080706050403
+A64: gather forms tbl-advsimd/q1-len0
+  tbl-advsimd/q1-len0: data s0, control s1; lanes 0, 7, 15 against the whole body: 0 of 768 differ
+    byte swap: #x000102030405060708090A0B0C0D0E0F
+    shifted down 3 bytes (3 4 5 6 7 8 9 10 11 12 13 14 15 NIL NIL NIL): #x1010100F0E0D0C0B0A09080706050403
+[exit 0]

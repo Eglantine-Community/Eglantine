@@ -5,5 +5,3 @@
 (defvar *made-tiles* (x86-tiles))
 (format t "making the tiles drew ~:[on~;nothing from~] RND's global seed~%" (eql *seed* *seed-before*))
 (setq *x86-tiles* nil)
-;; the gather tiles and their tables (x86vec.lisp's X86-GATHER-FACTS), made here
-(defvar *made-gather* (x86-gather-facts *made-tiles*))

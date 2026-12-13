@@ -1148,7 +1148,10 @@
           ;; the tiles made once before the workers start, not once in each
           (when (> (worker-count) 1)
             (funcall pair-source)
-            (funcall narrow-source))
+            (funcall narrow-source)
+            ;; and the permute forms of the host's tiles with their tables (permute.lisp)
+            (let ((tiles (host-entry host :tiles nil)))
+              (when tiles (perm-warm (funcall tiles)))))
           ;; the pair's own set is the narrow one already: one set
           (setq narrow-source (if (or (not narrow-scalar) (eq (funcall pair-source) (funcall narrow-source)))
                                   nil

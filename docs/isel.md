@@ -824,30 +824,37 @@ of the lane before it is halved, is the and plus half the exclusive or, and a
 halved difference half the exclusive or less the and of the first's
 complement and the second: neither carries.
 
-**A byte gather** (`x86-vec-gather-cover`, the same hook): a 128-bit value
-each of whose bytes is a byte of one other value or 0, by a map known at
-translation (a 128-bit byte swap: the SPU's big-endian quadword through
-the local store), is that value through a tile that gathers bytes by a
-constant control. Such a tile is found by its semantics (each result byte
-reads the same byte of its control and bytes of its data: PSHUFB), and the
-control byte by byte by running its body on candidate bytes, so nothing
-names the form. A map that depends on a count known at translation (a
-rotate or shift of the quadword by whole bytes, the count a field) is one
-map per value of the count, and the control the choice among their
-controls: rotqbyi and shlqbyi are one PSHUFB. A byte of the operand from
-its width up (`uwidth`) is 0, so a shift right by whole bytes is a gather
+**A byte gather** (`perm-cover` in permute.lisp, for every host; x86's
+`:lane-cover` calls it): a 128-bit value each of whose bytes is a byte of
+one other value or 0, by a map known at translation (`perm-goal`; a
+128-bit byte swap: the SPU's big-endian quadword through the local
+store), is that value through a tile that gathers bytes by a control.
+No form is named: a gather form is a tile whose body, read byte by byte
+on symbols (`lane-field`), gives result byte k from byte k of a control
+operand and bytes of a data operand at places the control gives (x86's
+PSHUFB and VPERMB, A64's TBL). Its lane map comes from that symbolic
+evaluation: the bits of the control byte that result byte k reads are
+its constant bit fields (PSHUFB: bits 0 to 3 and 7), and each value of
+those bits, put in and simplified, gives a data byte, 0 or neither
+(`perm-lane-tables`). The control is then found byte by byte, the lowest
+byte value that gives each wanted byte (`perm-control`), and priced as a
+constant; the cheapest form wins by the cost model. A map that depends
+on a count known at translation (a rotate or shift of the quadword by
+whole bytes, the count a field) is one map per value of the count, and
+the control the choice among their controls: rotqbyi and shlqbyi are one
+PSHUFB. A count in a register gets a control computed from it, an iota
+vector plus or less the count splatted, checked for each value of the
+count against the form's lane tables. A byte of the operand from its
+width up (`uwidth`) is 0, so a shift right by whole bytes is a gather
 too: rotqmbyi is one PSHUFB, its control zeroing the bytes shifted in.
-A gather of two values (`x86-gather-map2`: each byte one of either's or
-0; the R5900's PEXTLB, PPACB, PINTH) is the OR of each value's own gather,
-the other's bytes 0 (`x86-vec-gather2-cover`): two PSHUFB and a POR. A
-byte read as an OR of bytes of which all but one are 0 or past their
-value's width is that one (`x86-gather-byte`).
-The gather tiles and the result of each control byte in each lane, with the
-lowest control byte for each source byte, are facts of the forms: the
-host's tiles file (`dump-x86-tiles`, `gen/x86tiles.lisp`) holds them,
-made once in the workers (`x86-gather-facts`), and every search reads them
-there. Run in each search instead, they were 4 in 10 of the CPU time of
-the PPU's plans.
+A gather of two values (`perm-goal2`: each byte one of either's or 0;
+the R5900's PEXTLB, PPACB, PINTH) is the OR of each value's own gather,
+the other's bytes 0 (`perm-split-cover`): two PSHUFB and a POR. A byte
+read as an OR of bytes of which all but one are 0 or past their value's
+width is that one (`perm-byte`). The lane tables are made in each
+process at the first use: a few dozen substitutions into one small
+expression for each lane, where #1736 ran the whole form 256 times for
+each lane and kept the result in the tiles file.
 lqa and stqa are (:smem
 MOVDQA) and PSHUFB, proved; a
 non-temporal store (VMOVNTDQ as MOVNTDQ) is never selected.

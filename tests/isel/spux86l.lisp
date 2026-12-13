@@ -117,7 +117,7 @@
 (mutant-proof 'selb "VPTERNLOGD.XMM.XMM.XMM/M128.IMM8" 'logand 'logior)
 (mutant-proof 'mpyhhu "PSRLD.XMM.IMM8" '- '+)
 
-;; 6. a 128-bit byte gather by a constant control (x86-vec-gather-cover): the local store's
+;; 6. a 128-bit byte gather by a constant control (permute.lisp's PERM-COVER): the local store's
 ;;    big-endian quadwords through PSHUFB, its control found from the SDM body; a byte rotate
 ;;    or shift by an immediate count through it too, the control a choice on the count; the
 ;;    insertion controls (cbd ... cdx) as a map over the lane index vector with the address's
@@ -129,7 +129,7 @@
                                       'isa.spu::shufb)))
   (format t "gather tiles:~{ ~(~A~)~}~%"
           (mapcar (lambda (g) (getf (first g) :op))
-                  (remove-if-not (lambda (g) (search "SHUFB" (symbol-name (getf (first g) :op)))) (x86-gather-tiles))))
+                  (remove-if-not (lambda (g) (search "SHUFB" (symbol-name (getf (first g) :op)))) (perm-gather-forms (x86-tiles)))))
   (format t "weakly ordered: vmovntdq ~A, movntdq ~A, movdqa ~A~%"
           (and (x86-weakly-ordered-p (isa.x86:find-x86-form 'isa.x86::vmovntdq.m128.xmm)) t)
           (and (x86-weakly-ordered-p (isa.x86:find-x86-form 'isa.x86::movntdq.m128.xmm)) t)

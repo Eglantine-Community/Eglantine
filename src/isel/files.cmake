@@ -76,6 +76,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/fpflags.lisp
     ${CMAKE_CURRENT_LIST_DIR}/prove.lisp
     ${CMAKE_CURRENT_LIST_DIR}/lanes.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/permute.lisp
     ${CMAKE_CURRENT_LIST_DIR}/slotmodel.lisp
     ${CMAKE_CURRENT_LIST_DIR}/opmatch.lisp
     ${CMAKE_CURRENT_LIST_DIR}/feg.lisp
