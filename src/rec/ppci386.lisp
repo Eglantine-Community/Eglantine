@@ -57,25 +57,9 @@
 ;; PPU's declarations, its step the interpreter's
 (define-rec-run-loops :ppu :step ppu-step)
 
-;;; ---- the HLE scheduler's step ---------------------------------------------------------
+;;; ---- the HLE scheduler's step (ppc.lisp) ----------------------------------------------
 
-;; when the HLE is part of the build, its scheduler's step (sched-step, in
-;; src/sys/ps3/lv2/sched.lisp: the ordinary instructions at pc) runs a block
-(defmacro define-sched-step ()
-  (let ((name (and (find-package :sys.ps3.lv2) (find-symbol "SCHED-STEP" :sys.ps3.lv2)))
-        (insn (and (find-package :sys.ps3.lv2) (find-symbol "*SCHED-INSN*" :sys.ps3.lv2))))
-    (when name
-      `(defun ,name (cpu max)
-         (declare (type ppu cpu) (type u64 max))
-         (if (= *rec-enabled* 0)
-             (progn (ppu-step cpu) 1)
-             (let ((n (rec-run-one cpu #xFFFFFFFFFFFFFFFF (min max #xFFFFFFFF))))
-               ;; a fault's report names the instruction that faulted (pc stays on it), not the
-               ;; first of the block or chain the slice took the word of
-               ,@(when insn `((unless (= (ppu-exc cpu) 0) (setq ,insn (rec-fetch (ppu-pc cpu))))))
-               n))))))
-
-(define-sched-step)
+(define-ppc-sched-step)
 
 ;;; ---- the GameCube (ppc.lisp) ---------------------------------------------------------
 

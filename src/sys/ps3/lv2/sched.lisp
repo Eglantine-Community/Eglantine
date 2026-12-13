@@ -109,6 +109,15 @@
   (ppu-step cpu)
   1)
 
+;; The code at [A, A + SIZE) is gone (a PRX unloaded or dynamic relocations patched live code,
+;; prx.lisp): other code can come to the same addresses later. The interpreter keeps nothing of
+;; guest code; the recompiler (src/rec/ppc.lisp) defines this again, to drop its blocks before
+;; the next slice.
+(declaim (notinline os-code-gone))
+(defun os-code-gone (a size)
+  (declare (type (unsigned-byte 64) a size) (ignorable a size))
+  nil)
+
 ;; each thread's last call, for the watchdog's dump (lv2-stall-report): an HLE
 ;; function (bit 31 and its index) or a syscall's number, NO-CALL before any
 (defconstant no-call #xFFFFFFFF)

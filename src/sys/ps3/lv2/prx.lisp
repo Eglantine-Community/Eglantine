@@ -184,11 +184,15 @@
       (when (/= (aref *prx-state* i) prx-free) (setq n (+ n 1))))))
 
 (defun prx-free-slot (slot)
-  "give back module SLOT's segments and the slot"
+  "give back module SLOT's segments and the slot, telling the recompiler their code is gone"
   (declare (type (unsigned-byte 32) slot))
   (dotimes (j prx-seg-max)
-    (let ((k (+ (* slot prx-seg-max) j)))
-      (arena-free *prx-arena* (aref *prx-seg* k))
+    (let* ((k (+ (* slot prx-seg-max) j))
+           (base (aref *prx-seg* k))
+           (size (aref *prx-seg-size* k)))
+      (when (/= base 0)
+        (os-code-gone base size)
+        (arena-free *prx-arena* base))
       (setf (aref *prx-seg* k) 0 (aref *prx-seg-size* k) 0
             (aref *prx-seg-filesz* k) 0 (aref *prx-seg-type* k) 0)))
   (setf (aref *prx-state* slot) prx-free (aref *prx-seg-count* slot) 0 (aref *prx-is-liblv2* slot) 0
@@ -255,6 +259,7 @@
             (38 (mem-write 64 raddr data))
             (57 (mem-write 16 raddr (logior (logand (mem-read 16 raddr) 3) (logand (wrap 16 data) #xFFFC))))
             (t (lib:say 1 "prx: ref relocation type " (udec type) " at " (hex raddr 8) " is not modelled"))))
+        (os-code-gone raddr 8)
         (setq p (+ p 12) n (+ n 1))))))
 
 (defun prx-link-library (lib table end)

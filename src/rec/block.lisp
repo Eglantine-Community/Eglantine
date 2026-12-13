@@ -324,6 +324,24 @@
   (rec-resume-world)
   nil)
 
+(declaim (type u8 *rec-stale*))
+(defparameter *rec-stale* 0
+  "1: guest code went (an OS's OS-CODE-GONE): every block is dropped before the next run")
+
+(defun rec-drop-stale ()
+  "every block dropped, as rec-room drops them (the other host threads stopped, the translation lock held), when
+   guest code went since the last drop. The table is keyed by address alone and the exits' cells link blocks by
+   address: a block of code that went, or a cell into it, would run in place of the code that comes to the same
+   addresses later (a PRX unloaded, ldr:ro's next NRO there)"
+  (rec-stop-world)
+  (rec-lock)
+  (when (= *rec-stale* 1)
+    (setq *rec-stale* 0)
+    (rec-reset))
+  (host-rec-unlock)
+  (rec-resume-world)
+  nil)
+
 (defun rec-commit-block (key n entry mask &optional (cell 0))
   "the block just written in *rec-code* (*rec-pos* bytes, ENTRY its entry
    in them) for the N guest instructions of KEY (its address, and its mode:

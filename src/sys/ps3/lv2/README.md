@@ -28,7 +28,7 @@ is `src/sys/ps3/present.lisp` (the RSX's events to the presenter).
 | `prx4user.lisp` | sysPrxForUser: TLS, lwmutex, lwcond, spinlocks, threads, atexit, once, exit(spawn), libc bits |
 | `timeline.lisp` | the kit's `--flip-log`: a line per flip, its times and the RSX's counts |
 | `watch.lisp` | the kit's `--watch`: each write to a few bytes of guest memory, its writer and pc |
-| `sched.lisp` | LV2's policy for the thread machinery (src/sched): the pick, the timeouts, the calls, the SPUs; `sched-run`; the watchdog's dump (each thread's state and wait, an lwmutex or lwcond with its struct's guest address) |
+| `sched.lisp` | LV2's policy for the thread machinery (src/sched): the pick, the timeouts, the calls, the SPUs; `sched-run`; `os-code-gone`, code that went (PRX unload or patched relocations), which the recompiler defines again to drop its blocks; the watchdog's dump (each thread's state and wait, an lwmutex or lwcond with its struct's guest address) |
 | `sysutil.lisp` | cellSysutil callbacks + system params, cellSysmodule |
 | `vidout.lisp`, `pad.lisp`, `gcmsys.lisp`, `fs.lisp` | cellVideoOut, cellPad (sys_io), cellGcmSys, cellFs (sys_fs) |
 | `kbmouse.lisp` | cellKb and cellMouse (sys_io): no keyboard or mouse connected (a keyboard's configuration is CELL_KB_ERROR_NO_DEVICE) |

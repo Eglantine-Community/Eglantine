@@ -1,0 +1,4 @@
+reclaimed slot, os-code-gone 0: r3 5 then 5, r4 15 then 15
+reclaimed slot, os-code-gone 1: r3 5 then 7, r4 15 then 27
+lock-free lwarx/stwcx./mfocrf/bctrl: 55 steps, sum 66, count 3, cr0-fail 10000000, cr0-ok 30000000, head 0 same
+prx reload into lock-free queue: 56 steps, sum 66, count 3, head 0 same

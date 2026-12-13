@@ -103,24 +103,7 @@
 ;; the kernel's OS-RUN (src/sys/horizon/kernel/thread.lisp: a thread's A64 code up to an exception,
 ;; a jump to 0 or MAX instructions) runs blocks. Without the kernel (a build with the services
 ;; switch off) nothing would run them: the CPU would be interpreted while the run's first line says
-;; recompiled, so that build is refused
-(declaim (type u8 *rec-stale*))
-(defparameter *rec-stale* 0 "1: guest code went (Horizon's OS-CODE-GONE): every block is dropped before the next run")
-
-(defun rec-drop-stale ()
-  "every block dropped, as rec-room drops them (the other host threads stopped, the translation lock held), when
-   guest code went since the last drop. The table is keyed by address alone and the exits' cells link blocks by
-   address: a block of code that went, or a cell into it, would run in place of the code that comes to the same
-   addresses later (ldr:ro's next NRO there)"
-  (rec-stop-world)
-  (rec-lock)
-  (when (= *rec-stale* 1)
-    (setq *rec-stale* 0)
-    (rec-reset))
-  (host-rec-unlock)
-  (rec-resume-world)
-  nil)
-
+;; recompiled, so that build is refused. Stale-code drops use *REC-STALE* and REC-DROP-STALE (block.lisp).
 (defmacro define-os-run ()
   (let ((name (and (find-package :sys.horizon.kernel) (find-symbol "OS-RUN" :sys.horizon.kernel)))
         (gone (and (find-package :sys.horizon.kernel) (find-symbol "OS-CODE-GONE" :sys.horizon.kernel))))

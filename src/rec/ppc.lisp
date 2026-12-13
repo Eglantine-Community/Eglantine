@@ -127,6 +127,36 @@
      ;; --explore's assembler (src/rec/explore.lisp): the PPU's own (src/isa/ppc/asm.lisp)
      :asm (isa.ppc::ppu-explore-asm-entries)))
 
+;; when the HLE is part of the build, its scheduler's step (sched-step, in
+;; src/sys/ps3/lv2/sched.lisp: the ordinary instructions at pc) runs a block,
+;; dropping stale blocks first when guest code went (os-code-gone: a PRX
+;; unloaded or dynamic relocations patched live code)
+(defmacro define-ppc-sched-step ()
+  (let ((name (and (find-package :sys.ps3.lv2) (find-symbol "SCHED-STEP" :sys.ps3.lv2)))
+        (insn (and (find-package :sys.ps3.lv2) (find-symbol "*SCHED-INSN*" :sys.ps3.lv2)))
+        (gone (and (find-package :sys.ps3.lv2) (find-symbol "OS-CODE-GONE" :sys.ps3.lv2))))
+    (when name
+      `(progn
+         ;; a thread's slice first drops the blocks of code that went: it holds no machine
+         ;; lock here, as a lookup that calls rec-room holds none
+         (defun ,name (cpu max)
+           (declare (type ppu cpu) (type u64 max))
+           (when (/= *rec-stale* 0) (rec-drop-stale))
+           (if (= *rec-enabled* 0)
+               (progn (ppu-step cpu) 1)
+               (let ((n (rec-run-one cpu #xFFFFFFFFFFFFFFFF (min max #xFFFFFFFF))))
+                 ;; a fault's report names the instruction that faulted (pc stays on it), not the
+                 ;; first of the block or chain the slice took the word of
+                 ,@(when insn `((unless (= (ppu-exc cpu) 0) (setq ,insn (rec-fetch (ppu-pc cpu))))))
+                 n)))
+         ;; LV2's OS-CODE-GONE (called from syscalls under the machine lock): the drop waits
+         ;; for the next slice
+         ,@(when gone
+             `((defun ,gone (a size)
+                 (declare (type (unsigned-byte 64) a size) (ignorable a size))
+                 (setq *rec-stale* 1)
+                 nil)))))))
+
 ;; the GameCube's runner (above), expanded at the end of the host's glue, where its blocks' table and run are
 (defmacro define-gc-block ()
   (when (rec-gc "CPU-BLOCK")
