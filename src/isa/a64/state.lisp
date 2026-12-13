@@ -113,9 +113,6 @@
   (tpidrro 0 :type (unsigned-byte 64))
   (fpcr 0 :type (unsigned-byte 32))
   (fpsr 0 :type (unsigned-byte 32))
-  ;; the recompiler's scratch word (src/rec/genx86.lisp: MXCSR stored and loaded back through it after a
-  ;; float flag tile), no state of the CPU's
-  (rec-scratch 0 :type (unsigned-byte 64))
   ;; the recompiler's spill area (rec/vec.lisp): what an instruction's plans hold past the scratch
   ;; registers (an FP instruction's value and its FPSR flags), dead at the instruction's end; the
   ;; interpreter never reads it

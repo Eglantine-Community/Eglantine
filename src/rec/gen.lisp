@@ -40,7 +40,8 @@
 ;;;;                       back into a general register (XMM-NODE)
 ;;;;   float flags         (:fpflags form): the same, MXCSR's flags cleared
 ;;;;                       before the form and MXCSR read after it
-;;;;                       through the state's scratch word, REC-SCRATCH
+;;;;                       through the scratch word, the spill area's last
+;;;;                       slot (REC-SCRATCH-OFF-FORM)
 ;;;;   declared space      (:smem form): the r/m is the guest's space at the
 ;;;;                       address (rec-x86-space, the guest's
 ;;;;                       define-rec-space); after a store's instruction is
@@ -673,16 +674,10 @@
     "the slot of guest state STATE that is its spill area: REC-SPILL, in STATE's package"
     (intern "REC-SPILL" (symbol-package state)))
 
-  (defun rec-own-scratch-p (state)
-    "does guest state STATE have a scratch word of its own, a slot REC-SCRATCH (A64's)?"
-    (and (find "REC-SCRATCH" (core::struct-slot-specs state)
-               :key (lambda (sp) (symbol-name (first sp))) :test #'string=)
-         t))
-
   (defun rec-spill-slots (state)
     "how many 16-byte slots of STATE's spill area (its REC-SPILL, an array of 128-bit values) a variant
-     may spill to; 0 when it has none. A state with no REC-SCRATCH of its own keeps the last slot for the
-     scratch word (REC-SCRATCH-OFF-FORM)"
+     may spill to; 0 when it has none. The last slot is kept for the recompiler's scratch word
+     (REC-SCRATCH-OFF-FORM)"
     (let ((spec (find (symbol-name (rec-spill-slot state)) (core::struct-slot-specs state)
                       :key (lambda (sp) (symbol-name (first sp))) :test #'string=)))
       (cond ((null spec) 0)
@@ -690,21 +685,19 @@
                (and (consp ty) (eq (car ty) 'simple-array) (equal (second ty) '(unsigned-byte 128))
                     (consp (third ty)) (= (length (third ty)) 1) (integerp (first (third ty)))))
              (let ((n (first (third (second spec)))))
-               (if (and (> n 0) (not (rec-own-scratch-p state))) (1- n) n)))
+               (if (> n 0) (1- n) n)))
             (t (error "~S's ~S has the type ~S: a spill area is a (simple-array (unsigned-byte 128) (n))"
                       state (first spec) (second spec))))))
 
   (defun rec-scratch-off-form (state)
     "the offset in STATE of the recompiler's scratch word (MXCSR stored and loaded back through it after a
-     float flag tile, genx86.lisp): STATE's REC-SCRATCH where it has one, else the last slot of its spill
-     area, which REC-SPILL-SLOTS leaves to no variant. Any guest with a spill area has one; no guest's
-     state names it for that"
-    (cond ((rec-own-scratch-p state)
-           `(slot-offset ,state ,(intern "REC-SCRATCH" (symbol-package state))))
-          ((plusp (rec-spill-slots state))
+     float flag tile, genx86.lisp): the last slot of STATE's spill area, which REC-SPILL-SLOTS leaves to
+     no variant. Every guest with a spill area has one in the same place; no guest's state names a slot
+     for it"
+    (cond ((plusp (rec-spill-slots state))
            `(+ (slot-offset ,state ,(rec-spill-slot state)) ,(* 16 (rec-spill-slots state))))
-          (t (error "~S has no scratch word for a float flag tile's status: no REC-SCRATCH and no spill area ~
-                     (REC-SPILL)" state))))
+          (t (error "~S has no scratch word for a float flag tile's status: it has no spill area (REC-SPILL)"
+                    state))))
 
   (defvar *rec-gen-spill-slots* nil
     "the spill slots of the guest whose emitters are generated (REC-SPILL-SLOTS of its state, which
