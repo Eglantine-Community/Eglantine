@@ -59,7 +59,10 @@
                *sx-p-param* *sx-params* *sx-mem-type* *sx-mem* *sx-mem-image* *sx-out-type* *sx-out*
                *sx-gid* *sx-mem-w* *sx-mem-h* *sx-mem-bits* *sx-i64* *sx-u64* *sx-up* *sx-p-texel* *sx-said*
                *sx-f64* *sx-glsl* *sx-main-fn-ty* *sx-p-fn-i32* *sx-p-fn-u32* *sx-p-fn-bool*
-               *sx-p-priv-i32* *sx-p-priv-u32* *sx-terminated* *sx-if-top* *sx-loop-top* *sx-arr-n*))
+               *sx-p-priv-i32* *sx-p-priv-u32* *sx-terminated* *sx-if-top* *sx-loop-top* *sx-arr-n*)
+         (type u8 *sx-wrote-mem* *sx-wrote-out*))
+(defparameter *sx-wrote-mem* 0 "1 when current SX shader writes binding 0 (mem)")
+(defparameter *sx-wrote-out* 0 "1 when current SX shader writes binding 2 (out)")
 (defparameter *sx-void* 0)
 (defparameter *sx-i32* 0)
 (defparameter *sx-u32* 0)
@@ -499,6 +502,7 @@
   (let* ((c (isa.spirv:spv-op *present-spv* OpCompositeConstruct *sx-v2i* :new x y))
          (u (isa.spirv:spv-op *present-spv* OpBitcast *sx-u32* :new v))
          (texel (isa.spirv:spv-op *present-spv* OpCompositeConstruct *sx-v4u* :new u u u u)))
+    (setq *sx-wrote-mem* 1)
     (isa.spirv:spv-op *present-spv* OpImageWrite *sx-mem-image* c texel)
     nil))
 
@@ -518,6 +522,7 @@
   (declare (type u32 x y v))
   (let ((p (sx-texel-pointer x y)))
     ;; scope Device (1), semantics Relaxed (0): the dispatch's barrier orders it with what follows
+    (setq *sx-wrote-mem* 1)
     (isa.spirv:spv-op *present-spv* OpAtomicAnd *sx-u32* :new p (sx-const 1) (sx-const 0)
                       (isa.spirv:spv-op *present-spv* OpBitcast *sx-u32* :new v))
     nil))
@@ -526,6 +531,7 @@
   "the word at (X, Y) of a 32-bit memory (in range) ORed with V, atomically"
   (declare (type u32 x y v))
   (let ((p (sx-texel-pointer x y)))
+    (setq *sx-wrote-mem* 1)
     (isa.spirv:spv-op *present-spv* OpAtomicOr *sx-u32* :new p (sx-const 1) (sx-const 0)
                       (isa.spirv:spv-op *present-spv* OpBitcast *sx-u32* :new v))
     nil))
@@ -533,6 +539,7 @@
 (defun sx-out-write (x y r g b)
   "the output picture's pixel (X, Y): 8-bit channels R G B, opaque"
   (declare (type u32 x y r g b))
+  (setq *sx-wrote-out* 1)
   (let* ((c (isa.spirv:spv-op *present-spv* OpCompositeConstruct *sx-v2i* :new x y))
          (k (isa.spirv:spv-op *present-spv* OpConstant *sx-f32* :new (f32-bits (/ 1.0 255.0))))
          (one (isa.spirv:spv-op *present-spv* OpConstant *sx-f32* :new (f32-bits 1.0)))
@@ -560,6 +567,7 @@
   (let ((m *present-spv*))
     (present-spv-clear m)
     (sx-reset-tables)
+    (setq *sx-wrote-mem* 0 *sx-wrote-out* 0)
     (isa.spirv:spv-op m OpCapability 'Shader)
     (isa.spirv:spv-op m OpCapability 'StorageImageExtendedFormats)
     (isa.spirv:spv-op m OpMemoryModel 'Logical 'GLSL450)

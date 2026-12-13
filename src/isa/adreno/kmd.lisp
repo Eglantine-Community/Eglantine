@@ -107,7 +107,7 @@
   (defparameter *kmd-constants*
     '(;; msm_drm.h
       ("MSM_PIPE_3D0" #x10) ("MSM_PARAM_GPU_ID" #x01) ("MSM_PARAM_GMEM_SIZE" #x02) ("MSM_PARAM_CHIP_ID" #x03)
-      ("MSM_BO_WC" #x00020000) ("MSM_INFO_GET_OFFSET" #x00) ("MSM_INFO_GET_IOVA" #x01)
+      ("MSM_BO_CACHED" #x00010000) ("MSM_BO_WC" #x00020000) ("MSM_INFO_GET_OFFSET" #x00) ("MSM_INFO_GET_IOVA" #x01)
       ("MSM_SUBMIT_CMD_BUF" #x0001) ("MSM_SUBMIT_BO_READ" #x0001) ("MSM_SUBMIT_BO_WRITE" #x0002)
       ("MSM_SUBMIT_FENCE_FD_IN" #x40000000)
       ;; msm_kgsl.h
@@ -150,6 +150,10 @@
 (defvar *kmd-errno* 0)
 (defvar *kmd-maps* nil "the reference's maps: ((number . byte-array) ...)")
 (defvar *kmd-trace* t "print each reference ioctl")
+(defvar *kmd-ref-sync-clean* 0 "reference count of KGSL_GPUMEM_CACHE_CLEAN ioctls")
+(defvar *kmd-ref-sync-inv* 0 "reference count of KGSL_GPUMEM_CACHE_INV ioctls")
+(defvar *kmd-ref-alloc-wb* 0 "reference count of WRITEBACK KGSL allocations")
+(defvar *kmd-ref-alloc-wc* 0 "reference count of WRITECOMBINE KGSL allocations")
 (defparameter +kmd-arg-base+ #x7f0000000000 "the reference block's address")
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -201,8 +205,16 @@
                (kmd-ref-set (+ at (first (kmd-field "kgsl_devinfo" "chip_id"))) 4 (model-prop (adreno-model) :chip-id))))
             ((string= name "IOCTL_KGSL_DRAWCTXT_CREATE") (put "drawctxt_id" 3))
             ((string= name "IOCTL_KGSL_GPUMEM_ALLOC_ID")
-             (let ((id (1+ (length *kmd-maps*))))
+             (let ((id (1+ (length *kmd-maps*)))
+                   (cm (ldb (byte 2 26) (kmd-ref-get (first (kmd-field struct "flags")) 4))))
+               (if (= cm (kmd-const "KGSL_CACHEMODE_WRITEBACK"))
+                   (incf *kmd-ref-alloc-wb*)
+                   (incf *kmd-ref-alloc-wc*))
                (put "id" id) (put "mmapsize" (kmd-ref-get 8 8)) (put "gpuaddr" (+ #x100000000 (* #x100000 id)))))
+            ((string= name "IOCTL_KGSL_GPUMEM_SYNC_CACHE")
+             (let ((op (kmd-ref-get (first (kmd-field struct "op")) 4)))
+               (cond ((= op (kmd-const "KGSL_GPUMEM_CACHE_CLEAN")) (incf *kmd-ref-sync-clean*))
+                     ((= op (kmd-const "KGSL_GPUMEM_CACHE_INV")) (incf *kmd-ref-sync-inv*)))))
             ((string= name "IOCTL_KGSL_GPU_COMMAND") (put "timestamp" 5))
             ((string= name "IOCTL_KGSL_GPUOBJ_IMPORT") (put "id" (+ 16 (length *kmd-maps*))))
             ((string= name "IOCTL_KGSL_GPUOBJ_INFO")
@@ -256,7 +268,7 @@
    GPUId(610) takes any patch level of 6.1.0")
 (defconstant +kmd-msm+ 1)
 (defconstant +kmd-kgsl+ 2)
-(defconstant +kmd-bos+ 16 "a device's buffers: the rasterizer's 7 and 8 windows of guest memory in place (a8raster.lisp)")
+(defconstant +kmd-bos+ 20 "a device's buffers: the rasterizer's 7, up to 3 scanout targets and 8 windows of guest memory in place (a8raster.lisp)")
 
 (defun kmd-say-full ()
   (host-write-string "adreno: a buffer past the device's ") (host-write-udec +kmd-bos+) (host-write-string " is refused")
@@ -268,10 +280,10 @@
   (queue 0 :type (unsigned-byte 32))                   ; msm's submitqueue, KGSL's context
   (chip 0 :type (unsigned-byte 64))                    ; the chip id the kernel reported
   (nbos 0 :type (unsigned-byte 8))
-  (handle (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (16)))
-  (iova (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
-  (bytes (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
-  (map (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (16)))
+  (handle (make-array 20 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (20)))
+  (iova (make-array 20 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (20)))
+  (bytes (make-array 20 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (20)))
+  (map (make-array 20 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (20)))
   (fence 0 :type (unsigned-byte 32)))
 
 (defun kmd-say-failed (what e)
@@ -363,9 +375,10 @@
                (setf (kmd-queue k) (kmd-get 0 "kgsl_drawctxt_create" "drawctxt_id"))))
     (if (< rc 0) (progn (kmd-say-failed "a context" (- rc)) 0) 1)))
 
-(defun kmd-alloc (k size)
-  "GPU memory of SIZE bytes, write-combined, mapped: its number (from 0), or -1 and why"
-  (declare (type kmd k) (type (unsigned-byte 64) size))
+(defun kmd-alloc-mode (k size wb)
+  "GPU memory of SIZE bytes, write-combined (WB 0) or CPU-cached WRITEBACK (WB 1; requires KMD-SYNC-CACHE clean/inv
+   on non-snooped SoCs), mapped: its number (from 0), or -1 and why"
+  (declare (type kmd k) (type (unsigned-byte 64) size) (type (unsigned-byte 8) wb))
   (let ((i (kmd-nbos k)) (rc 0) (offset 0))
     (declare (type (signed-byte 32) rc) (type (unsigned-byte 64) offset))
     (if (>= i +kmd-bos+)
@@ -375,7 +388,8 @@
           (if (= (kmd-kind k) +kmd-msm+)
               (progn
                 (kmd-put 0 "drm_msm_gem_new" "size" size)
-                (kmd-put 0 "drm_msm_gem_new" "flags" (kmd-const "MSM_BO_WC"))
+                (kmd-put 0 "drm_msm_gem_new" "flags"
+                         (if (= wb 1) (kmd-const "MSM_BO_CACHED") (kmd-const "MSM_BO_WC")))
                 (setq rc (host-adreno-ioctl (kmd-fd k) (kmd-ioctl "DRM_IOCTL_MSM_GEM_NEW")))
                 (setf (aref (kmd-handle k) i) (kmd-get 0 "drm_msm_gem_new" "handle"))
                 (when (= rc 0)
@@ -393,7 +407,8 @@
               (progn
                 (kmd-put 0 "kgsl_gpumem_alloc_id" "size" size)
                 (kmd-put 0 "kgsl_gpumem_alloc_id" "flags"
-                         (ash (kmd-const "KGSL_CACHEMODE_WRITECOMBINE") (kmd-const "KGSL_CACHEMODE_SHIFT")))
+                         (ash (if (= wb 1) (kmd-const "KGSL_CACHEMODE_WRITEBACK") (kmd-const "KGSL_CACHEMODE_WRITECOMBINE"))
+                              (kmd-const "KGSL_CACHEMODE_SHIFT")))
                 (setq rc (host-adreno-ioctl (kmd-fd k) (kmd-ioctl "IOCTL_KGSL_GPUMEM_ALLOC_ID")))
                 (setf (aref (kmd-handle k) i) (kmd-get 0 "kgsl_gpumem_alloc_id" "id")
                       (aref (kmd-iova k) i) (kmd-get 0 "kgsl_gpumem_alloc_id" "gpuaddr"))
@@ -406,6 +421,16 @@
                     (progn (kmd-say-failed "its mapping" (host-adreno-errno)) -1)
                     (progn (setf (aref (kmd-bytes k) i) size (aref (kmd-map k) i) m (kmd-nbos k) (1+ i))
                            i))))))))
+
+(defun kmd-alloc (k size)
+  "GPU memory of SIZE bytes, write-combined, mapped: its number (from 0), or -1 and why"
+  (declare (type kmd k) (type (unsigned-byte 64) size))
+  (kmd-alloc-mode k size 0))
+
+(defun kmd-alloc-wb (k size)
+  "GPU memory of SIZE bytes, CPU-cached WRITEBACK (for CPU-readback buffers with KMD-SYNC-CACHE), mapped: its number (from 0), or -1"
+  (declare (type kmd k) (type (unsigned-byte 64) size))
+  (kmd-alloc-mode k size 1))
 
 ;; The command ISA (docs/hostisa.md) of a raw GPU's present: the scanout buffer's dma-buf imported once (issue,
 ;; no wait), the submission's timestamp turned into a sync file (issue, no wait), which the window's show takes

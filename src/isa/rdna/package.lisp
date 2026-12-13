@@ -43,7 +43,8 @@
     #:amdgpu-gpu-counter-freq #:amdgpu-wave-size #:amdgpu-gc-major #:amdgpu-gc-minor
     #:amdgpu-ib-size-align #:amdgpu-compute-rings #:amdgpu-gfx-rings #:amdgpu-gfx-ib-start-align #:amdgpu-gfx-ib-size-align
     #:amdgpu-seq
-    #:amdgpu-bo-va #:amdgpu-bo-map #:amdgpu-bo-handle #:amdgpu-bo-bytes #:amdgpu-bo-userptr-addr #:amdgpu-cs-userptr
+    #:amdgpu-bo-va #:amdgpu-bo-map #:amdgpu-bo-handle #:amdgpu-bo-bytes #:amdgpu-bo-userptr-addr
+    #:amdgpu-bo-always-valid #:amdgpu-last-cs-nbos #:amdgpu-cs-userptr
     #:host-amdgpu-close
     #:host-amdgpu-map-write32 #:host-amdgpu-map-write64 #:host-amdgpu-map-read32 #:host-amdgpu-map-read64
     #:host-amdgpu-map-put-span #:host-amdgpu-map-put-pages #:host-amdgpu-map-put-span64 #:host-amdgpu-map-get-span

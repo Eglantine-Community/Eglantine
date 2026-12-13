@@ -1,6 +1,10 @@
 present: the Adreno draws into copies: the machine names no guest memory
 model a610: draws 10 clears 2 pre_flush_batches 0 pending 10 batches_flushed 1
-batching: draws_batched 9 fast_draws 8 pm4_dw_saved 5616 ib_dw 2240 (pre_cache 2211) pkts 1046 cp_draws 11
+batching: draws_batched 9 fast_draws 8 pm4_dw_saved 5384 ib_dw 2124 (pre_cache 2095) pkts 1002 cp_draws 11
 gpustate: writes_saved 278 writes_emitted 32 rolls_saved 8 rolls_emitted 2
 gpumeta: clears_elided 2 dead_clears 3 fused_clears 1 fast_clears 4 elided_resolves 20
+window: the reference's window system has no scanout buffers (buffer 0)
+pr9: surf_wb 1 vtx_wc 1 tex_wc 1 surf_obliged 1/0 wc_obliged 0/0 tex_reuse 1 alloc_wb 1 sync_inv 1
+pr8: pic_blit 1 pic_scan 1 scan_fallback 1
+pr10: barriers_emitted 3 barriers_elided 4 edges 1/1/1/1
 [exit 0]

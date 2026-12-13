@@ -119,6 +119,18 @@
   (apr-put m (adreno-pkt7 (adreno-op "CP_WAIT_FOR_IDLE") 0))
   (apr-chip-case (8 (apr-put m (adreno-pkt7 (adreno-op "CP_WAIT_FOR_ME") 0)))))
 
+(defun apr-wait-idle (m)
+  "execution-only dependency (:wait): wait for in-flight GPU work without flushing/invalidating CCU or UCHE"
+  (declare (type (unsigned-byte 32) m))
+  (apr-put m (adreno-pkt7 (adreno-op "CP_WAIT_FOR_IDLE") 0)))
+
+(defun apr-barrier (m scratch kind)
+  "emit hazard-driven barrier for KIND: 0 :none, 1 :wait (WFI only), 2 :visible / 3 :host (full CCU+UCHE flush/inv)"
+  (declare (type (unsigned-byte 32) m kind) (type (unsigned-byte 64) scratch))
+  (cond ((= kind 1) (apr-wait-idle m))
+        ((>= kind 2) (apr-caches m scratch)))
+  nil)
+
 (defun adreno-present-init (k scratch)
   "the context's state a 2D copy reads, from the command buffer's dword 0 -> the dwords written, or 0 and why"
   (declare (type kmd k) (type (unsigned-byte 64) scratch) (ignorable scratch))

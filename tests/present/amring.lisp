@@ -409,9 +409,9 @@
   (build-pic-shader)
   (let ((pic-pipe (present-raster-module-pipeline)))
     (ring-check "cap compile pipes" *amr-npipes* 2)
-    ;; 7 dispatches with cap=3:
-    ;;   0,1,2 -> slot 0 (0 submits); 3's block flushes slot 0 (1 early, 3 disp, 4 acq: 1 icache + 3 disp, no dup!);
-    ;;   3,4,5 -> slot 1 (1 submit);  6's block flushes slot 1 (2 early, 3 disp, 3 acq: no dup!);
+    ;; 7 dispatches with cap=3 (PR 10: pre-pass hazard barriers elide trailing ACQUIRE_MEM per submit):
+    ;;   0,1,2 -> slot 0 (0 submits); 3's block flushes slot 0 (1 early, 3 disp, 3 acq: 1 icache + 2 inter-disp);
+    ;;   3,4,5 -> slot 1 (1 submit);  6's block flushes slot 1 (2 early, 3 disp, 2 acq: 2 inter-disp);
     ;;   6     -> slot 0; final flush submits slot 0 (3 submits total).
     (dotimes (k 7)
       (let ((blk (present-raster-block)))
@@ -425,11 +425,11 @@
         (when (= k 3)
           (ring-check "cap 4th block flushed early==1" *amr-early* 1)
           (ring-check "cap 1st submit dispatches==3" *ring-last-dispatches* 3)
-          (ring-check "cap 1st submit no dup acquire (4)" *ring-last-acquires* 4))
+          (ring-check "cap 1st submit pr10 acquire (3)" *ring-last-acquires* 3))
         (when (= k 6)
           (ring-check "cap 7th block flushed early==2" *amr-early* 2)
           (ring-check "cap 2nd submit dispatches==3" *ring-last-dispatches* 3)
-          (ring-check "cap 2nd submit no dup acquire (3)" *ring-last-acquires* 3))))
+          (ring-check "cap 2nd submit pr10 acquire (2)" *ring-last-acquires* 2))))
     (present-raster-flush)
     (ring-check "cap post-flush submits==3" *amr-submits* 3)
     (present-raster-read 0 0 8 7)
@@ -890,6 +890,106 @@
     (ring-check "pr8 prime fd-to-handle + vm map ok" (if (>= imp 0) 1 0) 1)
     (when (>= imp 0) (amdgpu-bo-free *am* imp)))
   (when (>= fd 0) (host-amdgpu-close fd)))
+(present-close)
+
+;;; ---- Test 13: PR 10 backend (hazard-driven barriers, pass-scoped invalidation, VM_ALWAYS_VALID) --
+
+(format t "--- Test 13: PR 10 backend (barriers, pass-scoped invalidation, VM_ALWAYS_VALID) ---~%")
+(ring-check "pr10 barrier draws->picture is :visible"
+            (if (eq (bufplan-barrier (:amdgpu draws picture)) :visible) 1 0) 1)
+(ring-check "pr10 barrier picture->pull is :none"
+            (if (eq (bufplan-barrier (:amdgpu picture pull)) :none) 1 0) 1)
+(ring-check "pr10 barrier picture->draws is :wait"
+            (if (eq (bufplan-barrier (:amdgpu picture draws)) :wait) 1 0) 1)
+(ring-check "pr10 barrier draws->draws is :visible"
+            (if (eq (bufplan-barrier (:amdgpu draws draws)) :visible) 1 0) 1)
+(ring-check "pr10 barrier rect-copy->draws is :visible"
+            (if (eq (bufplan-barrier (:amdgpu rect-copy draws)) :visible) 1 0) 1)
+(ring-check "pr10 barrier draws->pull is :visible"
+            (if (eq (bufplan-barrier (:amdgpu draws pull)) :visible) 1 0) 1)
+(ring-check "pr10 barrier picture->hash is :host"
+            (if (eq (bufplan-barrier (:amdgpu picture hash)) :host) 1 0) 1)
+(ring-check "pr10 invalidates picture mem is :none"
+            (if (eq (bufplan-invalidates (:amdgpu picture mem)) :none) 1 0) 1)
+(ring-check "pr10 invalidates draws mem is :region"
+            (if (eq (bufplan-invalidates (:amdgpu draws mem)) :region) 1 0) 1)
+(ring-check "pr10 always-valid mem is T" (if (bufplan-always-valid (:amdgpu mem)) 1 0) 1)
+(ring-check "pr10 always-valid ib is T" (if (bufplan-always-valid (:amdgpu ib)) 1 0) 1)
+(ring-check "pr10 always-valid upload is T" (if (bufplan-always-valid (:amdgpu upload)) 1 0) 1)
+(ring-check "pr10 always-valid out (exported) is NIL" (if (bufplan-always-valid (:amdgpu out)) 1 0) 0)
+(ring-check "pr10 always-valid gsm-userptr (imported) is NIL" (if (bufplan-always-valid (:amdgpu gsm-userptr)) 1 0) 0)
+
+(setq *amr-ring-slots* 2
+      *amr-ib-bytes* 32768
+      *amr-kernarg-bytes* 16384
+      *amr-upload-bytes* 65536
+      *amr-recs-bytes* 32768
+      *amr-readback-bytes* 32768
+      *amr-max-submit-dispatches* 0
+      *amr-max-submit-work* 0)
+(present-open 32 16 2)
+(ring-check "pr10 open ok" (present-raster-memory 64 64 32) 0)
+;; Private BOs use AMDGPU_GEM_CREATE_VM_ALWAYS_VALID; exported out BO stays per-submit
+(ring-check "pr10 mem BO always-valid" (aref (amdgpu-bo-always-valid *am*) *amr-bo-mem*) 1)
+(ring-check "pr10 ib BO always-valid" (aref (amdgpu-bo-always-valid *am*) *amr-bo-ib*) 1)
+(ring-check "pr10 out BO not always-valid" (aref (amdgpu-bo-always-valid *am*) *amr-bo-out*) 0)
+(build-row-fill-shader)
+(let ((fill-pipe (present-raster-module-pipeline)))
+  (build-pic-shader)
+  (let ((pic-pipe (present-raster-module-pipeline)))
+    ;; 1. Picture-only dispatch does NOT invalidate mem digests (*amr-gpu-wrote-vram* stays 0)
+    (setq *amr-gpu-wrote-vram* 0)
+    (let ((b0 (present-raster-block)))
+      (present-raster-put32 (+ b0 (* 5 4)) #x300000)
+      (present-raster-dispatch pic-pipe b0 16 8))
+    (ring-check "pr10 picture pass leaves gpu-wrote-vram==0" *amr-gpu-wrote-vram* 0)
+    (present-raster-flush)
+    ;; Per-submit BO list contains ONLY exported out BO (1 handle instead of 10!)
+    (ring-check "pr10 submit bo-list count==1 (always-valid omits private BOs)"
+                (amdgpu-last-cs-nbos *am*) 1)
+    ;; 2. draws -> picture -> draws in one submit:
+    ;;    draws->picture emits :visible (1 ACQUIRE_MEM), picture->draws emits :wait (CS_PARTIAL_FLUSH only, 0 ACQUIRE_MEM!)
+    (let ((vis0 *amr-barriers-visible*)
+          (wait0 *amr-barriers-wait*))
+      (let ((b1 (present-raster-block)))
+        (present-raster-put32 (+ b1 (* 5 4)) #xC100)
+        (present-raster-put32 (+ b1 (* 6 4)) 0)
+        (present-raster-dispatch fill-pipe b1 8 1))
+      (ring-check "pr10 draws pass sets gpu-wrote-vram==1" *amr-gpu-wrote-vram* 1)
+      (let ((b2 (present-raster-block)))
+        (present-raster-put32 (+ b2 (* 5 4)) #x444444)
+        (present-raster-dispatch pic-pipe b2 16 8))
+      (let ((b3 (present-raster-block)))
+        (present-raster-put32 (+ b3 (* 5 4)) #xC200)
+        (present-raster-put32 (+ b3 (* 6 4)) 1)
+        (present-raster-dispatch fill-pipe b3 8 1))
+      (present-raster-flush)
+      (ring-check "pr10 draws->picture->draws visible barriers==1" (- *amr-barriers-visible* vis0) 1)
+      (ring-check "pr10 draws->picture->draws wait barriers==1" (- *amr-barriers-wait* wait0) 1)
+      ;; 1 mid-IB :visible ACQUIRE_MEM + 1 host-flush ACQUIRE_MEM at IB end = 2 (down from 3: picture->draws elided!)
+      (ring-check "pr10 draws->picture->draws total acquires==2 (down from 3)" *ring-last-acquires* 2)
+      (ring-check "pr10 bit-exact hash after mixed passes"
+                  (present-raster-hash-rgb (present-raster-output 16 8) 16 8)
+                  (cpu-pic-hash #x444444 16 8))
+      (present-raster-read 0 0 8 2)
+      (let ((bad 0))
+        (dotimes (x 8)
+          (unless (= (present-raster-get (* x 4) 4) (wrap 32 (+ #xC100 x))) (incf bad))
+          (unless (= (present-raster-get (* (+ 8 x) 4) 4) (wrap 32 (+ #xC200 x))) (incf bad)))
+        (ring-check "pr10 mixed pass rows bit-exact" bad 0)))
+    ;; 3. With userptr imported, non-userptr IB still sends 1 handle; userptr IB sends 2 (out + userptr)
+    (let ((gsm (make-array 1048576 :element-type 'u32 :initial-element 0)))
+      (ring-check "pr10 import userptr ok" (present-raster-import-pages gsm) 1)
+      (let ((b4 (present-raster-block)))
+        (present-raster-put32 (+ b4 (* 5 4)) #x555555)
+        (present-raster-dispatch pic-pipe b4 16 8))
+      (present-raster-flush)
+      (ring-check "pr10 submit bo-list without userptr use==1" (amdgpu-last-cs-nbos *am*) 1)
+      (let ((at (present-raster-upload-begin 64 16)))
+        (present-raster-put-pages at gsm 0 14336)
+        (present-raster-upload 0 0 64 16 at))
+      (present-raster-flush)
+      (ring-check "pr10 submit bo-list with userptr use==2" (amdgpu-last-cs-nbos *am*) 2))))
 (present-close)
 
 (ring-check "total failures" *ring-fail* 0)

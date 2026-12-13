@@ -4180,11 +4180,37 @@ uint64_t CTIL_N(host_vkp_raster_pipeline)(uint64_t module)
 	return (uint64_t)(uintptr_t)pipe;
 }
 
+/* PR 10: hazard-driven raster barrier derived from bufplan-barrier:
+   KIND: 0 :none, 1 :wait (execution-only, 0 memory barriers), 2 :visible (memory barrier).
+   SRC_STAGE / DST_STAGE: stage bitmask (1 compute, 2 transfer, 3 compute|transfer) */
+void CTIL_N(host_vkp_raster_barrier)(uint32_t kind, uint32_t src_stage, uint32_t dst_stage)
+{
+	VkPipelineStageFlags ss = 0, ds = 0;
+	VkMemoryBarrier mb;
+	if (!P.open || kind == 0 || src_stage == 0 || dst_stage == 0)
+		return;
+	CTIL_N(host_vkp_frame_begin)();
+	if (src_stage & 1u) ss |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+	if (src_stage & 2u) ss |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+	if (dst_stage & 1u) ds |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+	if (dst_stage & 2u) ds |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+	if (kind == 1u) {
+		vkCmdPipelineBarrier(P.cb[P.slot], ss, ds, 0, 0, NULL, 0, NULL, 0, NULL);
+		return;
+	}
+	memset(&mb, 0, sizeof mb);
+	mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	if (src_stage & 1u) mb.srcAccessMask |= VK_ACCESS_SHADER_WRITE_BIT;
+	if (src_stage & 2u) mb.srcAccessMask |= VK_ACCESS_TRANSFER_WRITE_BIT;
+	if (dst_stage & 1u) mb.dstAccessMask |= VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+	if (dst_stage & 2u) mb.dstAccessMask |= VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+	vkCmdPipelineBarrier(P.cb[P.slot], ss, ds, 0, 1, &mb, 0, NULL, 0, NULL);
+}
+
 /* in the frame: PIPELINE over GX x GY workgroups with the parameters at OFFSET of the upload
-   buffer; what it wrote is seen by what follows */
+   buffer; caller emits the exact pre-pass hazard barrier via host_vkp_raster_barrier */
 void CTIL_N(host_vkp_raster_dispatch)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy)
 {
-	VkMemoryBarrier mb;
 	if (!P.raster_layout || !pipeline || gx == 0 || gy == 0)
 		return;
 	CTIL_N(host_vkp_frame_begin)();
@@ -4195,18 +4221,10 @@ void CTIL_N(host_vkp_raster_dispatch)(uint64_t pipeline, uint32_t offset, uint32
 			&P.raster_set[up_index(offset)], 1, &local);
 	}
 	vkCmdDispatch(P.cb[P.slot], gx, gy, 1);
-	memset(&mb, 0, sizeof mb);
-	mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-	mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-	mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
-		VK_ACCESS_TRANSFER_WRITE_BIT;
-	vkCmdPipelineBarrier(P.cb[P.slot], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-		VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
 }
 
 void CTIL_N(host_vkp_raster_dispatch_recs)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy)
 {
-	VkMemoryBarrier mb;
 	VkDescriptorSet set;
 	if (!P.raster_layout || !pipeline || gx == 0 || gy == 0)
 		return;
@@ -4220,25 +4238,6 @@ void CTIL_N(host_vkp_raster_dispatch_recs)(uint64_t pipeline, uint32_t offset, u
 			&set, 1, &local);
 	}
 	vkCmdDispatch(P.cb[P.slot], gx, gy, 1);
-	memset(&mb, 0, sizeof mb);
-	mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-	mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-	mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
-		VK_ACCESS_TRANSFER_WRITE_BIT;
-	vkCmdPipelineBarrier(P.cb[P.slot], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-		VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-}
-
-static void raster_transfer_barrier(void)
-{
-	VkMemoryBarrier mb;
-	memset(&mb, 0, sizeof mb);
-	mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-	mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-	mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
-		VK_ACCESS_TRANSFER_WRITE_BIT;
-	vkCmdPipelineBarrier(P.cb[P.slot], VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-		VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
 }
 
 /* the upload buffer at OFFSET (W x H texels, rows packed) into the memory at (X, Y) */
@@ -4258,7 +4257,6 @@ void CTIL_N(host_vkp_raster_upload)(uint32_t x, uint32_t y, uint32_t w, uint32_t
 	c.imageExtent.height = h;
 	c.imageExtent.depth = 1;
 	vkCmdCopyBufferToImage(P.cb[P.slot], P.up_buf[up_index(offset)], P.raster.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-	raster_transfer_barrier();
 }
 
 /* the memory's rectangle (X, Y, W, H) into the write-back buffer at OFFSET, rows packed -> 0, or -1
@@ -4280,7 +4278,6 @@ int32_t CTIL_N(host_vkp_raster_read)(uint32_t x, uint32_t y, uint32_t w, uint32_
 	c.imageExtent.height = h;
 	c.imageExtent.depth = 1;
 	vkCmdCopyImageToBuffer(P.cb[P.slot], P.raster.image, VK_IMAGE_LAYOUT_GENERAL, P.wb_buf, 1, &c);
-	raster_transfer_barrier();
 	return 0;
 }
 
@@ -4309,7 +4306,6 @@ int32_t CTIL_N(host_vkp_raster_read_runs)(const uint32_t *starts, const uint32_t
 	}
 	CTIL_N(host_vkp_frame_begin)();
 	vkCmdCopyImageToBuffer(P.cb[P.slot], P.raster.image, VK_IMAGE_LAYOUT_GENERAL, P.wb_buf, nruns, regs);
-	raster_transfer_barrier();
 	return 0;
 }
 

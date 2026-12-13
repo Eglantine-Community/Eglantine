@@ -198,6 +198,7 @@
       ("AMDGPU_GEM_CREATE_NO_CPU_ACCESS" #x2)
       ("AMDGPU_GEM_CREATE_CPU_GTT_USWC" #x4)
       ("AMDGPU_GEM_CREATE_VRAM_CLEARED" #x8)
+      ("AMDGPU_GEM_CREATE_VM_ALWAYS_VALID" #x40)
       ("AMDGPU_GEM_CREATE_COHERENT" #x2000)
       ("AMDGPU_GEM_CREATE_UNCACHED" #x4000)
       ;; GEM userptr flags
@@ -594,6 +595,9 @@
    :type (simple-array (unsigned-byte 32) (16)))
   (bo-userptr-addr (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (16)))
+  (bo-always-valid (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (16)))
+  (last-cs-nbos 0 :type u32)
   (cs-userptr 1 :type u8))
 
 (defun amdgpu-say-failed (what e)
@@ -871,7 +875,9 @@
                             (aref (amdgpu-bo-handle g) slot) handle
                             (aref (amdgpu-bo-va g) slot) va
                             (aref (amdgpu-bo-bytes g) slot) asize
-                            (aref (amdgpu-bo-map g) slot) m)
+                            (aref (amdgpu-bo-map g) slot) m
+                            (aref (amdgpu-bo-always-valid g) slot)
+                            (if (/= (logand create-flags (amdgpu-const "AMDGPU_GEM_CREATE_VM_ALWAYS_VALID")) 0) 1 0))
                       (when (>= slot (amdgpu-nbos g))
                         (setf (amdgpu-nbos g) (+ slot 1)))
                       slot))))))))
@@ -931,7 +937,8 @@
                             (aref (amdgpu-bo-va g) slot) va
                             (aref (amdgpu-bo-bytes g) slot) size
                             (aref (amdgpu-bo-map g) slot) 0
-                            (aref (amdgpu-bo-userptr-addr g) slot) addr)
+                            (aref (amdgpu-bo-userptr-addr g) slot) addr
+                            (aref (amdgpu-bo-always-valid g) slot) 0)
                       (when (>= slot (amdgpu-nbos g))
                         (setf (amdgpu-nbos g) (+ slot 1)))
                       slot))))))))
@@ -994,7 +1001,8 @@
                             (aref (amdgpu-bo-va g) slot) va
                             (aref (amdgpu-bo-bytes g) slot) asize
                             (aref (amdgpu-bo-map g) slot) 0
-                            (aref (amdgpu-bo-userptr-addr g) slot) 0)
+                            (aref (amdgpu-bo-userptr-addr g) slot) 0
+                            (aref (amdgpu-bo-always-valid g) slot) 0)
                       (when (>= slot (amdgpu-nbos g))
                         (setf (amdgpu-nbos g) (+ slot 1)))
                       slot))))))))
@@ -1024,7 +1032,8 @@
             (aref (amdgpu-bo-va g) slot) 0
             (aref (amdgpu-bo-bytes g) slot) 0
             (aref (amdgpu-bo-map g) slot) 0
-            (aref (amdgpu-bo-userptr-addr g) slot) 0)))
+            (aref (amdgpu-bo-userptr-addr g) slot) 0
+            (aref (amdgpu-bo-always-valid g) slot) 0)))
   nil)
 
 (defun amdgpu-submit-at (g ip-type ring ib-slot ib-byte-off ib-dwords ib-flags)
@@ -1043,10 +1052,11 @@
   ;;   384  drm_amdgpu_cs_chunk_sem (4)
   ;;   512  drm_amdgpu_bo_list_entry[16] (128)
   (host-amdgpu-arg-clear)
-  (let ((nbo 0) (nchunks 2))
+  (let ((nbo 0) (nchunks 1))
     (declare (type u32 nbo nchunks))
     (dotimes (i +amdgpu-max-bos+)
       (when (and (= (aref (amdgpu-bo-alive g) i) 1)
+                 (= (aref (amdgpu-bo-always-valid g) i) 0)
                  (or (/= (amdgpu-cs-userptr g) 0)
                      (= (aref (amdgpu-bo-userptr-addr g) i) 0)))
         (let ((off (+ 512 (* nbo 8))))
@@ -1054,6 +1064,7 @@
           (amdgpu-put off "drm_amdgpu_bo_list_entry" "bo_handle" (aref (amdgpu-bo-handle g) i))
           (amdgpu-put off "drm_amdgpu_bo_list_entry" "bo_priority" 0))
         (setq nbo (+ nbo 1))))
+    (setf (amdgpu-last-cs-nbos g) nbo)
     ;; chunk 0: IB
     (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "flags" ib-flags)
     (amdgpu-put 256 "drm_amdgpu_cs_chunk_ib" "va_start" (+ (aref (amdgpu-bo-va g) ib-slot) ib-byte-off))
@@ -1064,26 +1075,27 @@
     (amdgpu-put 128 "drm_amdgpu_cs_chunk" "chunk_id" (amdgpu-const "AMDGPU_CHUNK_ID_IB"))
     (amdgpu-put 128 "drm_amdgpu_cs_chunk" "length_dw" (floor (amdgpu-sizeof "drm_amdgpu_cs_chunk_ib") 4))
     (amdgpu-put 128 "drm_amdgpu_cs_chunk" "chunk_data" (host-amdgpu-arg-addr 256))
-    ;; chunk 1: BO_HANDLES
-    (amdgpu-put 320 "drm_amdgpu_bo_list_in" "operation" 0)
-    (amdgpu-put 320 "drm_amdgpu_bo_list_in" "list_handle" 0)
-    (amdgpu-put 320 "drm_amdgpu_bo_list_in" "bo_number" nbo)
-    (amdgpu-put 320 "drm_amdgpu_bo_list_in" "bo_info_size" (amdgpu-sizeof "drm_amdgpu_bo_list_entry"))
-    (amdgpu-put 320 "drm_amdgpu_bo_list_in" "bo_info_ptr" (host-amdgpu-arg-addr 512))
-    (amdgpu-put 144 "drm_amdgpu_cs_chunk" "chunk_id" (amdgpu-const "AMDGPU_CHUNK_ID_BO_HANDLES"))
-    (amdgpu-put 144 "drm_amdgpu_cs_chunk" "length_dw" (floor (amdgpu-sizeof "drm_amdgpu_bo_list_in") 4))
-    (amdgpu-put 144 "drm_amdgpu_cs_chunk" "chunk_data" (host-amdgpu-arg-addr 320))
-    ;; chunk pointer array
     (host-amdgpu-arg-set64 64 (host-amdgpu-arg-addr 128))
-    (host-amdgpu-arg-set64 72 (host-amdgpu-arg-addr 144))
-    ;; optional chunk 2: SYNCOBJ_OUT
+    ;; optional chunk: BO_HANDLES (only for non-always-valid BOs: exported/imported/userptr)
+    (when (> nbo 0)
+      (amdgpu-put 320 "drm_amdgpu_bo_list_in" "operation" 0)
+      (amdgpu-put 320 "drm_amdgpu_bo_list_in" "list_handle" 0)
+      (amdgpu-put 320 "drm_amdgpu_bo_list_in" "bo_number" nbo)
+      (amdgpu-put 320 "drm_amdgpu_bo_list_in" "bo_info_size" (amdgpu-sizeof "drm_amdgpu_bo_list_entry"))
+      (amdgpu-put 320 "drm_amdgpu_bo_list_in" "bo_info_ptr" (host-amdgpu-arg-addr 512))
+      (amdgpu-put 144 "drm_amdgpu_cs_chunk" "chunk_id" (amdgpu-const "AMDGPU_CHUNK_ID_BO_HANDLES"))
+      (amdgpu-put 144 "drm_amdgpu_cs_chunk" "length_dw" (floor (amdgpu-sizeof "drm_amdgpu_bo_list_in") 4))
+      (amdgpu-put 144 "drm_amdgpu_cs_chunk" "chunk_data" (host-amdgpu-arg-addr 320))
+      (host-amdgpu-arg-set64 (+ 64 (* nchunks 8)) (host-amdgpu-arg-addr 144))
+      (setq nchunks (+ nchunks 1)))
+    ;; optional chunk: SYNCOBJ_OUT
     (when (/= (amdgpu-syncobj g) 0)
       (amdgpu-put 384 "drm_amdgpu_cs_chunk_sem" "handle" (amdgpu-syncobj g))
       (amdgpu-put 160 "drm_amdgpu_cs_chunk" "chunk_id" (amdgpu-const "AMDGPU_CHUNK_ID_SYNCOBJ_OUT"))
       (amdgpu-put 160 "drm_amdgpu_cs_chunk" "length_dw" 1)
       (amdgpu-put 160 "drm_amdgpu_cs_chunk" "chunk_data" (host-amdgpu-arg-addr 384))
-      (host-amdgpu-arg-set64 80 (host-amdgpu-arg-addr 160))
-      (setq nchunks 3))
+      (host-amdgpu-arg-set64 (+ 64 (* nchunks 8)) (host-amdgpu-arg-addr 160))
+      (setq nchunks (+ nchunks 1)))
     ;; cs_in
     (amdgpu-put 0 "drm_amdgpu_cs_in" "ctx_id" (amdgpu-ctx g))
     (amdgpu-put 0 "drm_amdgpu_cs_in" "bo_list_handle" 0)

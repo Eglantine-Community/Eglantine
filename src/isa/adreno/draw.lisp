@@ -41,6 +41,9 @@
 (in-package :isa.adreno)
 
 (defconstant +adr-r63x+ #xfc)                    ; no register: the value is not given
+(declaim (type (unsigned-byte 8) *adr-pre-sync* *adr-post-sync*))
+(defparameter *adr-pre-sync* 2 "pre-draw barrier kind: 0 :none, 1 :wait (WFI), 2 :visible (apr-caches)")
+(defparameter *adr-post-sync* 2 "post-draw barrier kind: 0 :none, 1 :wait (WFI), 2 :visible (apr-caches)")
 
 (defmacro adr-zeros (m &rest regs)
   "each of REGS (a name, or (array index member)) written 0, a 64-bit one in two dwords"
@@ -898,7 +901,7 @@
        (apr-put m (adreno-pkt7 (adreno-op "CP_SET_MARKER") 1))
        (apr-put m (adreno-reg-value (:packet "CP_SET_MARKER" "0") :marker_mode "SET_RENDER_MODE"
                                     :mode "RM6_DIRECT_RENDER"))
-       (apr-caches m scratch)
+       (apr-barrier m scratch *adr-pre-sync*)
        ;; no visibility stream in direct rendering: every draw is drawn (turnip's sysmem pass)
        (apr-put m (adreno-pkt7 (adreno-op "CP_SET_VISIBILITY_OVERRIDE") 1))
        (apr-put m 1)
@@ -912,6 +915,6 @@
                                     :index_size 3))
        (apr-put m 1)
        (apr-put m count)
-       ;; the target out of the caches before the CPU or the 2D engine reads it
-       (apr-caches m scratch)
+       ;; the target out of the caches before the CPU or the 2D engine reads it (when post-sync is requested)
+       (apr-barrier m scratch *adr-post-sync*)
        *apr-at*))))

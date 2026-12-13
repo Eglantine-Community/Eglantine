@@ -95,6 +95,7 @@ set(XSPE_PRESENT_AM
 # them (a8raster.lisp), shared 4 KiB page/range tracker and N-in-flight ring (gputrack.lisp), the pictures shown
 # through KGSL by the 2D engine into the window's scanout buffers (a8hosts.lisp in vdhosts.lisp's place)
 set(XSPE_PRESENT_A8
+    ${CMAKE_CURRENT_LIST_DIR}/../core/bufplan.lisp
     ${CMAKE_CURRENT_LIST_DIR}/gputrack.lisp
     ${CMAKE_CURRENT_LIST_DIR}/swpkg.lisp
     ${CMAKE_CURRENT_LIST_DIR}/a8hosts.lisp

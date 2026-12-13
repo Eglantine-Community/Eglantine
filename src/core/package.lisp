@@ -195,11 +195,12 @@
     #:call-reads-regs #:call-writes-regs #:call-reads-flags #:call-writes-flags
     #:call-side-effects-summary
     ;; zero copy as a solver strategy: a backend's buffer facts, the plan's branch, the run's class (bufplan.lisp)
-    #:define-buffer-host #:define-buffer #:define-buffer-flow #:define-buffer-copy
+    #:define-buffer-host #:define-buffer #:define-buffer-flow #:define-buffer-copy #:define-buffer-pass
     #:bufplan-case #:bufplan-copy-case #:bufplan-runs-case #:bufplan-read-case #:bufplan-memory-case #:bufplan-set-class
     #:bufplan-count #:bufplan-sample #:bufplan-counter-report #:bufplan-counters-reset
     #:bufplan-unread-buffers #:bufplan-table #:bufplan-copy-table #:bufplan-reads-table
-    #:bufplan-copy-obliged #:bufplan-imported
+    #:bufplan-copy-obliged #:bufplan-buffer-obliged #:bufplan-imported
+    #:bufplan-barrier #:bufplan-barrier-table #:bufplan-invalidates #:bufplan-always-valid #:bufplan-residency-table
     #:bufplan-ring-case #:bufplan-ring-size #:bufplan-ring-fences #:bufplan-ring-table
     ;; declarative, cost-driven heterogeneous CPU/GPU DAG placement & barrier planner (passplan.lisp)
     #:define-pass-host #:*passplan-hosts* #:passplan-host #:passplan-hosts #:passplan-host-from-slots

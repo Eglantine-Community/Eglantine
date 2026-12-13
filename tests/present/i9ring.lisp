@@ -343,5 +343,90 @@
   (ring-check "pr3 curbe came from shadow (apart==0)" bad 0))
 (present-close)
 
+;;; ---- Test 6: PR 9 (non-coherent :host-wb vs LLC-coherent :host-cached) & PR 10 (barriers) -------
+
+(format t "--- Test 6: PR 9 cache ops & PR 10 hazard barriers + pass-scoped invalidation ---~%")
+(ring-check "pr10 barrier draws->picture is :visible"
+            (if (eq (bufplan-barrier (:i915 draws picture)) :visible) 1 0) 1)
+(ring-check "pr10 barrier picture->draws is :wait"
+            (if (eq (bufplan-barrier (:i915 picture draws)) :wait) 1 0) 1)
+(ring-check "pr10 barrier picture->hash is :host"
+            (if (eq (bufplan-barrier (:i915 picture hash)) :host) 1 0) 1)
+(ring-check "pr10 invalidates picture mem is :none"
+            (if (eq (bufplan-invalidates (:i915 picture mem)) :none) 1 0) 1)
+(ring-check "pr10 invalidates draws mem is :region"
+            (if (eq (bufplan-invalidates (:i915 draws mem)) :region) 1 0) 1)
+
+(setq *i9r-ring-slots* 2
+      *i9r-max-submit-dispatches* 256)
+(present-open 32 16 2)
+(ring-check "pr9/10 open" (present-raster-memory 64 16 32) 0)
+(build-vram-add-shader)
+(let ((add-pipe (present-raster-module-pipeline)))
+  (build-pic-shader)
+  (let ((pic-pipe (present-raster-module-pipeline)))
+    ;; 1. PR 9 coherent LLC (:llc-coherent 1): out is :host-cached -> zero GEM_SET_DOMAIN cache ops
+    (bufplan-set-class :i915 :llc-coherent 1)
+    (ring-check "pr9 llc=1 out is :host-cached"
+                (bufplan-memory-case (:i915 out) (:host-cached 1) (:host-wb 0)) 1)
+    (ring-check "pr9 llc=1 out inv not obliged"
+                (if (bufplan-buffer-obliged (:i915 out) :inv-before-cpu-read) 1 0) 0)
+    (ring-check "pr9 data (:host-wc) clean not obliged"
+                (if (bufplan-buffer-obliged (:i915 data) :clean-before-gpu-read) 1 0) 0)
+    (setq isa.i915::*drm-ref-sync-inv* 0 isa.i915::*drm-ref-sync-clean* 0
+          *i9r-cache-invs* 0 *i9r-cache-cleans* 0)
+    (let ((img (render-pic-frame pic-pipe #x123456 16 8)))
+      (ring-check "pr9 llc=1 hash exact" (present-raster-hash-rgb img 16 8) (cpu-pic-hash #x123456 16 8))
+      (present-frame-end *present* img))
+    (ring-check "pr9 llc=1 zero cache invs" *i9r-cache-invs* 0)
+    (ring-check "pr9 llc=1 zero ref sync invs" isa.i915::*drm-ref-sync-inv* 0)
+
+    ;; 2. PR 9 non-coherent (:llc-coherent 0): out is :host-wb -> emits GEM_SET_DOMAIN CPU inv
+    (bufplan-set-class :i915 :llc-coherent 0)
+    (ring-check "pr9 llc=0 out is :host-wb"
+                (bufplan-memory-case (:i915 out) (:host-cached 0) (:host-wb 1)) 1)
+    (ring-check "pr9 llc=0 out inv obliged"
+                (if (bufplan-buffer-obliged (:i915 out) :inv-before-cpu-read) 1 0) 1)
+    (let ((img (render-pic-frame pic-pipe #x654321 16 8)))
+      (ring-check "pr9 llc=0 hash exact" (present-raster-hash-rgb img 16 8) (cpu-pic-hash #x654321 16 8))
+      (present-frame-end *present* img))
+    (ring-check "pr9 llc=0 emitted cache invs (>=1)" (if (>= *i9r-cache-invs* 1) 1 0) 1)
+    (ring-check "pr9 llc=0 ref sync invs (>=1)" (if (>= isa.i915::*drm-ref-sync-inv* 1) 1 0) 1)
+    (ring-check "pr9 llc=0 zero data cleans (:host-wc)" *i9r-cache-cleans* 0)
+    (bufplan-set-class :i915 :llc-coherent 1)
+
+    ;; 3. PR 10 pass-scoped invalidation + hazard-driven PIPE_CONTROL (draws -> picture -> draws)
+    (present-raster-flush)
+    (setq *i9r-gpu-wrote-vram* 0)
+    (let ((b0 (present-raster-block)))
+      (present-raster-put32 (+ b0 (* 5 4)) #x777777)
+      (present-raster-dispatch pic-pipe b0 16 8))
+    (ring-check "pr10 picture pass leaves gpu-wrote-vram==0" *i9r-gpu-wrote-vram* 0)
+    (present-raster-flush)
+    (let ((vis0 *i9r-barriers-visible*)
+          (wait0 *i9r-barriers-wait*)
+          (img 0))
+      (let ((b1 (present-raster-block)))
+        (present-raster-put32 (+ b1 (* 5 4)) 10)
+        (present-raster-dispatch add-pipe b1 16 1))
+      (ring-check "pr10 draws pass sets gpu-wrote-vram==1" *i9r-gpu-wrote-vram* 1)
+      (setq img (render-pic-frame pic-pipe #x888888 16 8))
+      (let ((b3 (present-raster-block)))
+        (present-raster-put32 (+ b3 (* 5 4)) 20)
+        (present-raster-dispatch add-pipe b3 16 1))
+      (present-raster-flush)
+      ;; draws->picture: 1 :visible (DC flush); picture->draws: 1 :wait (CS stall only, no DC flush!); batch-end: 1 :visible
+      (ring-check "pr10 draws->picture->draws wait barriers==1" (- *i9r-barriers-wait* wait0) 1)
+      (ring-check "pr10 draws->picture->draws visible barriers==2 (1 mid + 1 end)" (- *i9r-barriers-visible* vis0) 2)
+      (ring-check "pr10 mixed pass hash exact"
+                  (present-raster-hash-rgb img 16 8)
+                  (cpu-pic-hash #x888888 16 8))
+      (present-raster-read 0 0 16 1)
+      (let ((bad 0))
+        (dotimes (x 16)
+          (unless (= (present-raster-get (* x 4) 4) 30) (incf bad)))
+        (ring-check "pr10 mixed pass add exact (30)" bad 0)))))
+(present-close)
+
 (ring-check "total failures" *ring-fail* 0)
 (when (/= *ring-fail* 0) (error "i9_raster_ring: ~D checks failed" *ring-fail*))

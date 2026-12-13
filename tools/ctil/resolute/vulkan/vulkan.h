@@ -174,6 +174,7 @@ uint32_t CTIL_N(host_vkp_shader_int64)(void);
 uint32_t CTIL_N(host_vkp_shader_float64)(void);
 uint32_t CTIL_N(host_vkp_raster_data_range)(void);
 uint64_t CTIL_N(host_vkp_raster_pipeline)(uint64_t module);
+void CTIL_N(host_vkp_raster_barrier)(uint32_t kind, uint32_t src_stage, uint32_t dst_stage);
 void CTIL_N(host_vkp_raster_dispatch)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy);
 void CTIL_N(host_vkp_raster_dispatch_recs)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy);
 void CTIL_N(host_vkp_raster_upload)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t offset);

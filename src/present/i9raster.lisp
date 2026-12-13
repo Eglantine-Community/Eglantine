@@ -53,17 +53,26 @@
 (defparameter *i9r-ring-slots*  0 "in-flight ring depth (0 = gputrack budget default 2..3; 1..3 explicit)")
 (defparameter *i9r-max-submit-dispatches* 256 "maximum dispatches per batch submission to prevent i915 hangcheck")
 
-;;; ---- buffer facts and CPU-read plan (src/core/bufplan.lisp) --------------------------------------
-;;; *I9R-BO-DATA* is mapped write-combined (:host-wc), so in-place CPU reads break a fact: the solver
-;;; forces :shadow for :param-words (CURBE r1.1..r1.7 filled from *I9R-PARAM-SHADOW*) and :drop for
-;;; :row-hash (no CPU re-read of uploaded rows).
+;;; ---- buffer facts, coherence ops (PR 9) and passes/barriers (PR 10) (src/core/bufplan.lisp) ------
+;;; *I9R-BO-DATA* upload slices are mapped write-combined (:host-wc), so in-place CPU reads break a fact:
+;;; the solver forces :shadow for :param-words (CURBE r1.1..r1.7 filled from *I9R-PARAM-SHADOW*) and :drop
+;;; for :row-hash. GPU-written outputs read back by the CPU (out) move to :host-wb with :inv-before-cpu-read
+;;; (DRM_IOCTL_I915_GEM_SET_DOMAIN CPU) on non-coherent hosts (:llc-coherent 0) and to :host-cached with zero
+;;; cache ops on coherent LLC/xe hosts (:llc-coherent 1). Passes derive pre-dispatch PIPE_CONTROL barriers
+;;; and mem digest invalidation from bufplan-barrier / bufplan-invalidates.
 
 (define-buffer-host :i915
   :memories ((:host-wc :where :host :cpu :wc :gpu :local)
+             (:host-wb :where :host :cpu :cached :gpu :local :ops (:clean :inv))
+             (:host-cached :where :host :cpu :cached :gpu :local :when :llc-coherent)
              (:system :where :host :cpu :cached :gpu :none))
   :rates (((:cpu :write :host-wc) nil) ((:gpu :read :host-wc) nil) ((:cpu :read :host-wc) nil)
+          ((:cpu :read :host-wb) 10000) ((:cpu :read :host-cached) 8000)
+          ((:gpu :write :host-wb) 25000) ((:gpu :write :host-cached) 20000)
           ((:cpu :write :system) nil) ((:cpu :hash) nil) ((:call :ffi) nil) ((:gpu :dispatch) nil))
+  :classes (:llc-coherent)
   :engines ((:cpu-copy) (:gpu-compute))
+  :barrier-today :visible
   :in-flight 1)
 (define-buffer :i915 data :memory :host-wc :writer :cpu :ring 1 :bytes 2097152
   :access (((:cpu :write :mem) :bytes 1) ((:gpu :read :mem) :bytes 1))
@@ -73,17 +82,25 @@
               (:row-hash :kind :check :bytes 524288 :hit 0
                          :terms (((:cpu :read :mem) :bytes 1) ((:call :ffi) :words 1) ((:cpu :hash) :bytes 1))
                          :saves (((:gpu :read :mem) :bytes 1) ((:gpu :dispatch) :n 1)))))
+(define-buffer :i915 mem :memory :host-wc :writer :gpu :ring 1)
+(define-buffer :i915 out :memory (:any-of :host-wc :host-wb :host-cached) :writer :gpu :ring 3 :bytes 1146880
+  :access (((:gpu :write :mem) :bytes 1))
+  :cpu-reads ((:hash :kind :value :bytes 1146880 :terms (((:cpu :read :mem) :bytes 1)))))
+(define-buffer-pass :i915 draws :reads (mem data) :writes ((mem :region)))
+(define-buffer-pass :i915 picture :reads (mem data) :writes ((out :region)))
+(define-buffer-pass :i915 hash :agent :cpu :reads (out))
+(define-buffer-pass :i915 cpu-read :agent :cpu :reads (mem))
 
 ;;; ---- run-time state (Data-Oriented, zero dynamic allocation) -------------------------------------
 
-(declaim (type u8 *i9r-open* *i9r-gpu-wrote-vram*)
+(declaim (type u8 *i9r-open* *i9r-gpu-wrote-vram* *i9r-last-pass*)
          (type s32 *i9r-bo-batch* *i9r-bo-state* *i9r-bo-data*)
          (type (simple-array s32 (3)) *i9r-bo-batches*)
          (type (simple-array u8 (3)) *i9r-slot-hash-set* *i9r-slot-show-pending*)
          (type (simple-array u64 (3)) *i9r-slot-show-fence*)
          (type (simple-array u32 (3)) *i9r-slot-show-w* *i9r-slot-show-h*)
          (type (simple-array u32 (7)) *i9r-param-shadow*)
-         (type (simple-array u8 (16)) *i9r-pipe-uses-out*)
+         (type (simple-array u8 (16)) *i9r-pipe-uses-out* *i9r-pipe-pass*)
          (type (simple-array u32 (48)) *i9r-pipe-ksp* *i9r-pipe-idd* *i9r-pipe-n*)
          (type (simple-array u32 (1048576)) *i9r-rb*)
          (type u32 *i9r-mem-w* *i9r-mem-h* *i9r-mem-bits* *i9r-mem-bytes*
@@ -93,13 +110,16 @@
                *i9r-slot* *i9r-last-out-off* *i9r-track-hi*
                *i9r-code-pos* *i9r-idd-pos* *i9r-batch-pos* *i9r-ka-pos* *i9r-up-pos*
                *i9r-pending* *i9r-npipes* *i9r-out-w* *i9r-out-h* *i9r-last-block-at*
-               *i9r-emit-map* *i9r-emit-at*)
+               *i9r-emit-map* *i9r-emit-at*
+               *i9r-barriers-visible* *i9r-barriers-wait* *i9r-barriers-elided*
+               *i9r-cache-cleans* *i9r-cache-invs*)
          (type u64 *i9r-dispatches* *i9r-submits* *i9r-early* *i9r-uploads* *i9r-reads* *i9r-outputs*
                *i9r-gpu-write-fence* *i9r-last-dispatch-fence*)
          (type gputrack:gputrack-budget *i9r-budget*))
 
 (defparameter *i9r-open* 0)
 (defparameter *i9r-gpu-wrote-vram* 0)
+(defparameter *i9r-last-pass* 0 "PR 10 last pass in active batch: 0 :none, 1 draws, 2 picture")
 (defparameter *i9r-bo-batch* -1)
 (defparameter *i9r-bo-state* -1)
 (defparameter *i9r-bo-data* -1)
@@ -117,6 +137,8 @@
    (defvar *i9r-chunk-hashes* (make-array 4096 :element-type 'u64 :initial-element 0)))
   (:drop nil))
 (defvar *i9r-pipe-uses-out*     (make-array 16 :element-type 'u8  :initial-element 0))
+(defvar *i9r-pipe-pass*         (make-array 16 :element-type 'u8  :initial-element 1)
+  "PR 10 pass kind per pipeline: 1 draws (writes mem), 2 picture (writes out only)")
 (defvar *i9r-pipe-ksp*          (make-array 48 :element-type 'u32 :initial-element 0))
 (defvar *i9r-pipe-idd*          (make-array 48 :element-type 'u32 :initial-element 0))
 (defvar *i9r-pipe-n*            (make-array 48 :element-type 'u32 :initial-element 0))
@@ -152,6 +174,11 @@
 (defparameter *i9r-last-block-at* #xFFFFFFFF)
 (defparameter *i9r-emit-map* 0)
 (defparameter *i9r-emit-at* 0)
+(defparameter *i9r-barriers-visible* 0 "PR 10 DC-flush PIPE_CONTROL barriers emitted")
+(defparameter *i9r-barriers-wait* 0 "PR 10 CS-stall-only PIPE_CONTROL barriers emitted (no DC flush)")
+(defparameter *i9r-barriers-elided* 0 "PR 10 redundant barriers elided by bufplan-barrier")
+(defparameter *i9r-cache-cleans* 0 "PR 9 GEM_SET_DOMAIN clean ops emitted")
+(defparameter *i9r-cache-invs* 0 "PR 9 GEM_SET_DOMAIN invalidate ops emitted")
 (defparameter *i9r-dispatches* 0)
 (defparameter *i9r-submits* 0)
 (defparameter *i9r-early* 0)
@@ -236,28 +263,88 @@
     (setq *i9r-batch-pos* *i9r-emit-at*))
   nil)
 
-(defun i9r-batch-dispatch (curbe-off idd-off gx gy)
-  "append one 2D SIMD16 GPGPU_WALKER + MEDIA_STATE_FLUSH + DC-flush PIPE_CONTROL into active batch BO"
-  (declare (type u32 curbe-off idd-off gx gy))
+(defun i9r-barrier-code (prev next)
+  "PR 10: map (bufplan-barrier (:i915 PREV NEXT)) to 0 :none, 1 :wait, 2 :visible, 3 :host"
+  (declare (type u8 prev next))
+  (macrolet ((bk (a b)
+               (ecase (macroexpand (list 'bufplan-barrier (list :i915 a b)))
+                 (:none 0) (:wait 1) (:visible 2) (:host 3))))
+    (cond ((= prev 0) 0)
+          ((= prev 1) (cond ((= next 1) (bk draws draws))
+                            ((= next 2) (bk draws picture))
+                            ((= next 3) (bk draws hash))
+                            (t (bk draws cpu-read))))
+          ((= prev 2) (cond ((= next 1) (bk picture draws))
+                            ((= next 2) (bk picture picture))
+                            ((= next 3) (bk picture hash))
+                            (t (bk picture cpu-read))))
+          (t 0))))
+
+(defun i9r-pass-invalidates-mem-p (pass)
+  "PR 10: 1 when PASS makes mem digests stale per (bufplan-invalidates (:i915 PASS mem)), else 0"
+  (declare (type u8 pass))
+  (macrolet ((inv (p)
+               (if (eq (macroexpand (list 'bufplan-invalidates (list :i915 p 'mem))) :none) 0 1)))
+    (cond ((= pass 1) (inv draws))
+          ((= pass 2) (inv picture))
+          (t 0))))
+
+(defun i9r-sync-out-for-cpu ()
+  "PR 9: invalidate CPU cache before reading GPU-written output when bufplan-buffer-obliged requires it
+   (emitted on non-coherent :host-wb, elided on coherent LLC :host-cached)"
+  (when (and (= *i9r-open* 1) (>= *i9r-bo-data* 0)
+             (bufplan-buffer-obliged (:i915 out) :inv-before-cpu-read))
+    (setq *i9r-cache-invs* (+ *i9r-cache-invs* 1))
+    (i915-drm-sync-cache *i9* (wrap 8 *i9r-bo-data*) 2))
+  nil)
+
+(defun i9r-sync-data-for-gpu ()
+  "PR 9: clean CPU cache before GPU reads upload data when bufplan-buffer-obliged requires it (nil on :host-wc)"
+  (when (and (= *i9r-open* 1) (>= *i9r-bo-data* 0)
+             (bufplan-buffer-obliged (:i915 data) :clean-before-gpu-read))
+    (setq *i9r-cache-cleans* (+ *i9r-cache-cleans* 1))
+    (i915-drm-sync-cache *i9* (wrap 8 *i9r-bo-data*) 1))
+  nil)
+
+(defun i9r-batch-dispatch (curbe-off idd-off gx gy pass)
+  "append one 2D SIMD16 GPGPU_WALKER preceded by the exact hazard-driven barrier from bufplan-barrier"
+  (declare (type u32 curbe-off idd-off gx gy) (type u8 pass))
   (when (= *i9r-batch-pos* 0)
     (i9r-batch-begin))
   (setq *i9r-emit-map* (aref (drm-map *i9*) *i9r-bo-batch*)
         *i9r-emit-at* *i9r-batch-pos*)
+  (let ((bk (i9r-barrier-code *i9r-last-pass* pass)))
+    (declare (type u8 bk))
+    (cond ((= bk 0)
+           (when (/= *i9r-last-pass* 0)
+             (setq *i9r-barriers-elided* (+ *i9r-barriers-elided* 1))))
+          ((= bk 1)
+           (i9r-cmd "MEDIA_STATE_FLUSH")
+           (i9r-pipe-control 0)
+           (setq *i9r-barriers-wait* (+ *i9r-barriers-wait* 1)))
+          (t
+           (i9r-cmd "MEDIA_STATE_FLUSH")
+           (i9r-pipe-control 1)
+           (setq *i9r-barriers-visible* (+ *i9r-barriers-visible* 1)))))
   (i9r-cmd "MEDIA_CURBE_LOAD" ("CURBE Total Data Length" 64) ("CURBE Data Start Address" curbe-off))
   (i9r-cmd "MEDIA_INTERFACE_DESCRIPTOR_LOAD" ("Interface Descriptor Total Length" 32)
            ("Interface Descriptor Data Start Address" idd-off))
   (i9r-cmd "GPGPU_WALKER" ("SIMD Size" 1) ("Thread Width Counter Maximum" 0)
            ("Thread Group ID X Dimension" gx) ("Thread Group ID Y Dimension" gy)
            ("Thread Group ID Z Dimension" 1) ("Right Execution Mask" #xFFFF) ("Bottom Execution Mask" #xFFFFFFFF))
-  (i9r-cmd "MEDIA_STATE_FLUSH")
-  (i9r-pipe-control 1)
-  (setq *i9r-batch-pos* *i9r-emit-at*)
+  (setq *i9r-last-pass* pass
+        *i9r-batch-pos* *i9r-emit-at*)
   nil)
 
 (defun i9r-batch-finish ()
-  "append MI_BATCH_BUFFER_END (+ MI_NOOP for 8-byte alignment) to active batch BO -> total dwords"
+  "append final visibility flush (when pending) + MI_BATCH_BUFFER_END (+ MI_NOOP alignment) -> total dwords"
   (setq *i9r-emit-map* (aref (drm-map *i9*) *i9r-bo-batch*)
         *i9r-emit-at* *i9r-batch-pos*)
+  (when (/= *i9r-last-pass* 0)
+    (i9r-cmd "MEDIA_STATE_FLUSH")
+    (i9r-pipe-control 1)
+    (setq *i9r-barriers-visible* (+ *i9r-barriers-visible* 1)
+          *i9r-last-pass* 0))
   (i9r-cmd "MI_BATCH_BUFFER_END")
   (when (= (logand *i9r-emit-at* 7) 4)
     (i9r-cmd "MI_NOOP"))
@@ -272,6 +359,7 @@
   (when (or (= *i9r-open* 0) (< *i9r-bo-data* 0) (= w 0) (= h 0)
             (> (+ pic-off (* w h 4)) *i9r-out-total*))
     (return-from i9r-hash-rgb-at 0))
+  (i9r-sync-out-for-cpu)
   (let ((dm (aref (drm-map *i9*) *i9r-bo-data*))
         (base (+ *i9r-out-off* pic-off))
         (hash #xCBF29CE484222325))
@@ -327,6 +415,7 @@
                  (base (+ *i9r-out-off* (gputrack:gputrack-slot-pic-off gputrack:*gputrack* s)))
                  (n (* w h)))
              (declare (type u32 dm base n))
+             (i9r-sync-out-for-cpu)
              (dotimes (i n)
                (present-picture-put i (host-dev-map-read32 dm (+ base (* i 4)))))
              (present-show)
@@ -374,7 +463,8 @@
             *i9r-batch-pos* 0
             *i9r-ka-pos* 0
             *i9r-up-pos* 0
-            *i9r-pending* 0)
+            *i9r-pending* 0
+            *i9r-last-pass* 0)
       1)))
 
 (defun i9r-wait-all ()
@@ -427,11 +517,13 @@
     (setq *i9r-bo-batch* -1 *i9r-bo-state* -1 *i9r-bo-data* -1))
   (gputrack:gputrack-reset gputrack:*gputrack*)
   (setq *i9r-open* 0 *i9r-npipes* 0 *i9r-code-pos* 0 *i9r-idd-pos* 0
-        *i9r-batch-pos* 0 *i9r-ka-pos* 0 *i9r-up-pos* 0 *i9r-pending* 0
+        *i9r-batch-pos* 0 *i9r-ka-pos* 0 *i9r-up-pos* 0 *i9r-pending* 0 *i9r-last-pass* 0
         *i9r-gpu-wrote-vram* 0 *i9r-gpu-write-fence* 0 *i9r-last-dispatch-fence* 0
         *i9r-track-hi* 0 *i9r-slot* 0 *i9r-last-out-off* 0
         *i9r-last-block-at* #xFFFFFFFF
-        *i9r-up-total* 0 *i9r-out-total* 0)
+        *i9r-up-total* 0 *i9r-out-total* 0
+        *i9r-barriers-visible* 0 *i9r-barriers-wait* 0 *i9r-barriers-elided* 0
+        *i9r-cache-cleans* 0 *i9r-cache-invs* 0)
   (i9r-param-shadow-clear)
   nil)
 
@@ -519,12 +611,16 @@
             *i9r-out-off* out-off *i9r-out-total* out-total
             *i9r-slot* 0 *i9r-last-out-off* 0 *i9r-track-hi* 0
             *i9r-code-pos* 0 *i9r-idd-pos* 0 *i9r-batch-pos* 0 *i9r-ka-pos* 0 *i9r-up-pos* 0
-            *i9r-pending* 0 *i9r-npipes* 0 *i9r-out-w* 0 *i9r-out-h* 0
+            *i9r-pending* 0 *i9r-last-pass* 0 *i9r-npipes* 0 *i9r-out-w* 0 *i9r-out-h* 0
             *i9r-last-block-at* #xFFFFFFFF
             *i9r-gpu-wrote-vram* 0 *i9r-gpu-write-fence* 0 *i9r-last-dispatch-fence* 0
             *i9r-dispatches* 0 *i9r-submits* 0 *i9r-early* 0
             *i9r-uploads* 0 *i9r-reads* 0 *i9r-outputs* 0
+            *i9r-barriers-visible* 0 *i9r-barriers-wait* 0 *i9r-barriers-elided* 0
+            *i9r-cache-cleans* 0 *i9r-cache-invs* 0
             *i9r-open* 1)
+      ;; Gen 9 Core (cfl) and xe have snooped LLC; non-LLC hosts set :llc-coherent 0 to enable GEM_SET_DOMAIN cache ops
+      (bufplan-set-class :i915 :llc-coherent 1)
       (i9r-param-shadow-clear)
       (setf (aref isel::*be-binding-off* 0) 0
             (aref isel::*be-binding-off* 1) up-off
@@ -561,6 +657,21 @@
         (declare (type u32 k))
         (when (and (or (= k kl) (= k ks) (= k ka) (= k kn) (= k ko))
                    (= (aref isel::*grv-imm* x) 2))
+          (return 1))))))
+
+(defun i9r-grv-writes-mem-p ()
+  "1 when the current grv graph writes binding 0 (local memory), else 0"
+  (let ((ks (isel::grv-kind "store"))
+        (ka (isel::grv-kind "atomic-add"))
+        (kn (isel::grv-kind "atomic-and"))
+        (ko (isel::grv-kind "atomic-or"))
+        (n isel::*grv-n*))
+    (declare (type u32 ks ka kn ko n))
+    (dotimes (x n 0)
+      (let ((k (aref isel::*grv-kind* x)))
+        (declare (type u32 k))
+        (when (and (or (= k ks) (= k ka) (= k kn) (= k ko))
+                   (= (aref isel::*grv-imm* x) 0))
           (return 1))))))
 
 (defun i9r-upload-kernel (idx s out-off)
@@ -634,7 +745,10 @@
             (declare (type u32 out-off))
             (when (= (i9r-upload-kernel idx s out-off) 0)
               (return-from present-raster-module-pipeline 0)))))
-    (setf (aref *i9r-pipe-uses-out* idx) (wrap 8 uses-out))
+    (let ((writes-mem (i9r-grv-writes-mem-p)))
+      (declare (type u32 writes-mem))
+      (setf (aref *i9r-pipe-uses-out* idx) (wrap 8 uses-out)
+            (aref *i9r-pipe-pass* idx) (if (and (= uses-out 1) (= writes-mem 0)) 2 1)))
     (setq *i9r-npipes* (+ idx 1))
     *i9r-npipes*))
 
@@ -653,6 +767,7 @@
   (let* ((s *i9r-slot*)
          (ndw (i9r-batch-finish)))
     (declare (type u32 s ndw))
+    (i9r-sync-data-for-gpu)
     (i9r-on-submit ndw)
     (setq *i9r-submits* (+ *i9r-submits* 1)
           *i9r-pending* 0
@@ -861,11 +976,14 @@
     (dotimes (k 8)
       (host-dev-map-write32 sm (+ curbe-off 32 (* k 4)) 0))
     (setq *i9r-ka-pos* (+ *i9r-ka-pos* +i9r-curbe-stride+))
-    (i9r-batch-dispatch curbe-off idd-off gx h)
-    (setq *i9r-pending* (+ *i9r-pending* 1)
-          *i9r-dispatches* (+ *i9r-dispatches* 1)
-          *i9r-gpu-wrote-vram* 1
-          *i9r-gpu-write-fence* (gputrack:gt-next-fence tr))
+    (let ((pass (aref *i9r-pipe-pass* idx)))
+      (declare (type u8 pass))
+      (i9r-batch-dispatch curbe-off idd-off gx h pass)
+      (setq *i9r-pending* (+ *i9r-pending* 1)
+            *i9r-dispatches* (+ *i9r-dispatches* 1))
+      (when (= (i9r-pass-invalidates-mem-p pass) 1)
+        (setq *i9r-gpu-wrote-vram* 1
+              *i9r-gpu-write-fence* (gputrack:gt-next-fence tr))))
     1))
 
 ;;; ---- local memory upload (4 KiB dirty tracking, hash-skip & coalescing) & readback ---------------
@@ -1041,6 +1159,7 @@
       (return-from present-raster-read -1))
     (when (= (i9r-sync-vram-for-cpu) 0)
       (return-from present-raster-read -1))
+    (i9r-sync-out-for-cpu)
     (if (= *i9r-mem-bits* 16)
         (let ((off 0))
           (declare (type u32 off))

@@ -83,16 +83,23 @@
           ((:gpu :read :userptr) 35500) ((:gpu :write :userptr) 43300)
           ((:gpu :dispatch) 500000000) ((:window :import) 1000000000)
           ((:display :fetch :linear) 2) ((:display :fetch :tiled) 1)
-          ((:gpu :readback) 43300) ((:gpu :detile) 4000))
+          ((:gpu :readback) 43300) ((:gpu :detile) 4000)
+          ((:submit :handle) 150000000))
   ;; the compute ring cannot use the CP's DMA (it stalls there): the copy engine is the host's, not usable
   :engines ((:cpu-copy) (:gpu-compute) (:gpu-copy :available nil) (:inline-write :max-bytes 1024))
   :classes (:window-dmabuf :frame-hashes :scanout-buffers :vram-visible)
+  :barrier-today :visible
+  :always-valid t
+  :submits 8
   :in-flight 3)
-(define-buffer :amdgpu out :memory :host-cached :writer :gpu :ring 3
+(define-buffer :amdgpu out :memory :host-cached :writer :gpu :ring 3 :exported t
   :layouts (((:xr24 :linear)) ((:xb24 :linear)) ((:xr24 :amd-tiled) :available nil)))
+(define-buffer :amdgpu shaders :memory :host-cached :writer :cpu :ring 1)
 (define-buffer :amdgpu am-pic :memory :system :writer :cpu :ring 1 :layouts (((:xb24 :linear))))
 (define-buffer :amdgpu gsm-mem :memory :system :writer :cpu :ring 1
   :size 4194304 :align 4096 :truth (:two-owners gs-newer))
+(define-buffer :amdgpu gsm-userptr :memory :userptr :writer :cpu :ring 1
+  :size 4194304 :align 4096)
 (define-buffer :amdgpu gv-buf :memory :system :writer :cpu :ring 1 :writes :seq)
 (define-buffer :amdgpu gv-xrec :memory :system :writer :cpu :ring 1 :writes :seq)
 (define-buffer :amdgpu gv-xrow :memory :system :writer :cpu :ring 1 :writes :seq)
@@ -203,6 +210,12 @@
                    :terms (((:cpu :read :src) :bytes 1) ((:cpu :write :dst) :bytes 1) ((:call :ffi) :n 1)))
             (:in-place :engine :cpu-copy :write-in-place t :terms (((:cpu :write :dst) :bytes 1))))
   :today :span)
+;; PR 10: compute passes for hazard-driven barriers (bufplan-barrier) & pass-scoped invalidation (bufplan-invalidates)
+(define-buffer-pass :amdgpu rect-copy :reads (upload) :writes ((mem :region)))
+(define-buffer-pass :amdgpu draws :reads (mem upload recs) :writes ((mem :region)))
+(define-buffer-pass :amdgpu picture :reads (mem upload) :writes ((out :region)))
+(define-buffer-pass :amdgpu pull :reads (mem) :writes (readback))
+(define-buffer-pass :amdgpu hash :agent :cpu :reads (out))
 
 ;; Configurable buffer sizes, ring depth, wait timeout, and per-submit caps (tests can adjust before use)
 (declaim (type u32 *amr-ib-bytes* *amr-shader-bytes* *amr-kernarg-bytes* *amr-upload-bytes*
@@ -314,7 +327,7 @@
 ;;; ---- run-time state (Data-Oriented, zero dynamic allocation) -------------------------------------
 
 (declaim (type u8 *amr-open* *amr-icache-dirty* *amr-gpu-wrote-vram* *amr-ib-open* *amr-up-in-place*
-               *amr-ib-uses-userptr*)
+               *amr-ib-uses-userptr* *amr-last-pass*)
          (type s32 *amr-bo-ib* *amr-bo-sh* *amr-bo-ka* *amr-bo-mem* *amr-bo-up* *amr-bo-recs* *amr-bo-out* *amr-bo-rb*
                *amr-bo-userptr* *amr-out-dmabuf-fd*)
          (type (simple-array s32 (3)) *amr-bo-ibs* *amr-scanout-bo* *amr-scanout-fd*)
@@ -325,6 +338,7 @@
          (type (simple-array u32 (3)) *amr-slot-show-w* *amr-slot-show-h* *amr-dmabuf-w* *amr-dmabuf-h*
                *amr-scanout-off* *amr-scanout-w* *amr-scanout-h*)
          (type (simple-array u32 (7)) *amr-param-shadow*)
+         (type (simple-array u8 (64)) *amr-pipe-pass*)
          (type u32 *amr-mem-w* *amr-mem-h* *amr-mem-bits* *amr-mem-bytes* *amr-rb-bytes*
                *amr-ib-slot-bytes* *amr-ka-slot-bytes* *amr-up-slot-bytes* *amr-pic-slot-bytes*
                *amr-ib-total* *amr-ka-total* *amr-up-total* *amr-recs-total* *amr-out-total*
@@ -333,7 +347,8 @@
                *amr-ib-cur-off* *amr-slot* *amr-last-out-off* *amr-track-hi*
                *amr-sh-next* *amr-ka-pos* *amr-up-pos* *amr-pending* *amr-npipes*
                *amr-out-w* *amr-out-h* *amr-last-block-at* *amr-last-block-bytes* *amr-out-bgrx*
-               *amr-up-in-place-at* *amr-last-up-begin-at*)
+               *amr-up-in-place-at* *amr-last-up-begin-at*
+               *amr-barriers-visible* *amr-barriers-wait* *amr-barriers-elided* *amr-barriers-host*)
          (type u64 *amr-dispatches* *amr-submits* *amr-early* *amr-uploads* *amr-reads* *amr-outputs*
                *amr-gpu-write-fence* *amr-slot-work* *amr-fused* *amr-rb-fence* *amr-cur-out-va*
                *amr-userptr-host* *amr-userptr-va* *amr-up-in-place-va* *amr-up-in-place-bytes*
@@ -349,6 +364,13 @@
 (defparameter *amr-ib-open* 0)
 (defparameter *amr-up-in-place* 0)
 (defparameter *amr-ib-uses-userptr* 0 "1 when the open IB references *amr-bo-userptr* (omit from BO_HANDLES otherwise)")
+(defparameter *amr-last-pass* 0 "PR 10 last pass in open IB: 0 :none, 1 rect-copy, 2 draws, 3 picture, 4 pull")
+(defparameter *amr-barriers-visible* 0 "PR 10 CS_PARTIAL_FLUSH + ACQUIRE_MEM (:visible) barriers emitted")
+(defparameter *amr-barriers-wait* 0 "PR 10 CS_PARTIAL_FLUSH-only (:wait) barriers emitted (no ACQUIRE_MEM)")
+(defparameter *amr-barriers-elided* 0 "PR 10 redundant barriers elided by bufplan-barrier")
+(defparameter *amr-barriers-host* 0 "PR 10 GL2 writeback (:host) barriers emitted")
+(defvar *amr-pipe-pass* (make-array 64 :element-type 'u8 :initial-element 2)
+  "PR 10 pass kind per pipeline: 2 draws (writes mem), 3 picture (writes out only)")
 (defparameter *amr-bo-ib*  -1)
 (defparameter *amr-bo-sh*  -1)
 (defparameter *amr-bo-ka*  -1)
@@ -676,6 +698,7 @@
     (setq *amr-ib-cur-off* off
           *amr-ib-open* 1
           *amr-ib-uses-userptr* 0
+          *amr-last-pass* 0
           *amr-pending* 0
           *amr-slot-work* 0
           *amr-slot-up-bytes* 0
@@ -723,7 +746,7 @@
          (setq *amr-slot* s
                *amr-bo-ib* (aref *amr-bo-ibs* s))
          (rdna-ib-reset *amr-ib* (aref (amdgpu-bo-map *am*) *amr-bo-ib*))
-         (setq *amr-ka-pos* 0 *amr-up-pos* 0 *amr-pending* 0 *amr-slot-work* 0
+         (setq *amr-ka-pos* 0 *amr-up-pos* 0 *amr-pending* 0 *amr-last-pass* 0 *amr-slot-work* 0
                *amr-slot-up-bytes* 0 *amr-slot-up-only* 1)
          1)))
     (:bytes
@@ -878,7 +901,8 @@
   (when (>= *amr-bo-userptr* 0) (amdgpu-bo-free *am* *amr-bo-userptr*) (setq *amr-bo-userptr* -1))
   (gputrack:gputrack-reset gputrack:*gputrack*)
   (setq *amr-open* 0 *amr-ib-open* 0 *amr-ib-uses-userptr* 0 *amr-up-in-place* 0 *amr-npipes* 0 *amr-sh-next* 0
-        *amr-pending* 0 *amr-slot-work* 0
+        *amr-pending* 0 *amr-last-pass* 0 *amr-slot-work* 0
+        *amr-barriers-visible* 0 *amr-barriers-wait* 0 *amr-barriers-elided* 0 *amr-barriers-host* 0
         *amr-slot-up-bytes* 0 *amr-slot-up-only* 1
         *amr-last-block-at* #xFFFFFFFF *amr-last-block-bytes* 0
         *amr-up-in-place-at* #xFFFFFFFF *amr-up-in-place-va* 0 *amr-up-in-place-bytes* 0
@@ -947,7 +971,7 @@
       (bufplan-ring-case (:amdgpu ib)
         (:slots
          (dotimes (s n-slots)
-           (let ((b (am-bo ib-slot)))
+           (let ((b (if (bufplan-always-valid (:amdgpu ib)) (am-bo-av ib-slot) (am-bo ib-slot))))
              (declare (type s32 b))
              (setf (aref *amr-bo-ibs* s) b)
              (when (< b 0) (setq ib-ok 0))))
@@ -956,7 +980,7 @@
          (gputrack:gputrack-ring-init gputrack:*gputrack* (bufplan-ring-fences (:amdgpu ib))
                                       ib-total ka-total up-total)
          ;; Single IB ring BO replaces ib[0..N-1] (BO list shrinks by N-1: 14 -> 12 for 3 slots)
-         (setq *amr-bo-ib* (am-bo ib-total))
+         (setq *amr-bo-ib* (if (bufplan-always-valid (:amdgpu ib)) (am-bo-av ib-total) (am-bo ib-total)))
          (setf (aref *amr-bo-ibs* 0) *amr-bo-ib*
                (aref *amr-bo-ibs* 1) -1
                (aref *amr-bo-ibs* 2) -1)
@@ -968,21 +992,26 @@
              (recs-total (* n-slots recs-slot))
              (recs-a (logand (floor (* recs-slot 3) 4) #xFFFFFFFC)))
         (declare (type u32 recs-slot recs-total recs-a))
-        (setq *amr-bo-sh*   (am-bo *amr-shader-bytes*)
-              *amr-bo-ka*   (am-bo ka-total)
-              *amr-bo-mem*  (am-vram-bo mem-bytes)
+        (setq *amr-bo-sh*   (if (bufplan-always-valid (:amdgpu shaders))
+                                (am-bo-av *amr-shader-bytes*) (am-bo *amr-shader-bytes*))
+              *amr-bo-ka*   (if (bufplan-always-valid (:amdgpu kernarg))
+                                (am-bo-av ka-total) (am-bo ka-total))
+              *amr-bo-mem*  (if (bufplan-always-valid (:amdgpu mem))
+                                (am-vram-bo-av mem-bytes) (am-vram-bo mem-bytes))
               *amr-bo-up*   (bufplan-memory-case (:amdgpu upload)
-                              (:host-cached   (am-bo up-total))
-                              (:host-wc       (am-wc-bo up-total))
-                              (:device-mapped (am-vram-mapped-bo up-total)))
+                              (:host-cached   (if (bufplan-always-valid (:amdgpu upload)) (am-bo-av up-total) (am-bo up-total)))
+                              (:host-wc       (if (bufplan-always-valid (:amdgpu upload)) (am-wc-bo-av up-total) (am-wc-bo up-total)))
+                              (:device-mapped (if (bufplan-always-valid (:amdgpu upload)) (am-vram-mapped-bo-av up-total) (am-vram-mapped-bo up-total))))
               *amr-bo-recs* (if (> recs-total 0)
                                 (bufplan-memory-case (:amdgpu recs)
-                                  (:host-cached   (am-bo recs-total))
-                                  (:host-wc       (am-wc-bo recs-total))
-                                  (:device-mapped (am-vram-mapped-bo recs-total)))
+                                  (:host-cached   (if (bufplan-always-valid (:amdgpu recs)) (am-bo-av recs-total) (am-bo recs-total)))
+                                  (:host-wc       (if (bufplan-always-valid (:amdgpu recs)) (am-wc-bo-av recs-total) (am-wc-bo recs-total)))
+                                  (:device-mapped (if (bufplan-always-valid (:amdgpu recs)) (am-vram-mapped-bo-av recs-total) (am-vram-mapped-bo recs-total))))
                                 -1)
-              *amr-bo-out*  (am-bo out-total)
-              *amr-bo-rb*   (am-bo rb-bytes))
+              *amr-bo-out*  (if (bufplan-always-valid (:amdgpu out))
+                                (am-bo-av out-total) (am-bo out-total))
+              *amr-bo-rb*   (if (bufplan-always-valid (:amdgpu readback))
+                                (am-bo-av rb-bytes) (am-bo rb-bytes)))
         (when (or (= ib-ok 0) (< *amr-bo-ib* 0) (< *amr-bo-sh* 0) (< *amr-bo-ka* 0)
                   (< *amr-bo-mem* 0) (< *amr-bo-up* 0) (< *amr-bo-out* 0) (< *amr-bo-rb* 0))
           (amr-bo-free-all)
@@ -1019,6 +1048,8 @@
             *amr-up-in-place-va* 0 *amr-up-in-place-bytes* 0
             *amr-last-up-begin-at* #xFFFFFFFF *amr-last-up-begin-head* 0
             *amr-slot-work* 0 *amr-last-block-at* #xFFFFFFFF *amr-last-block-bytes* 0
+            *amr-last-pass* 0 *amr-barriers-visible* 0 *amr-barriers-wait* 0
+            *amr-barriers-elided* 0 *amr-barriers-host* 0
             *amr-dispatches* 0 *amr-submits* 0 *amr-early* 0
             *amr-uploads* 0 *amr-reads* 0 *amr-outputs* 0 *amr-fused* 0
             *amr-open* 1)
@@ -1065,14 +1096,32 @@
   (host-write-udec isel::*rd-pc*) (host-newline)
   nil)
 
+(defun amr-grv-writes-binding-p (binding)
+  "1 when the current grv graph writes BINDING (0 mem, 2 out), else 0"
+  (declare (type u32 binding))
+  (let ((ks (isel::grv-kind "store"))
+        (ka (isel::grv-kind "atomic-add"))
+        (kn (isel::grv-kind "atomic-and"))
+        (ko (isel::grv-kind "atomic-or"))
+        (n isel::*grv-n*))
+    (declare (type u32 ks ka kn ko n))
+    (dotimes (x n 0)
+      (let ((k (aref isel::*grv-kind* x)))
+        (declare (type u32 k))
+        (when (and (or (= k ks) (= k ka) (= k kn) (= k ko))
+                   (= (aref isel::*grv-imm* x) binding))
+          (return 1))))))
+
 (defun present-raster-module-pipeline ()
   "compile the current grv graph with grvrdna-compile (wave32) and upload its RDNA 2/4 code into the
    shaders BO -> 1-based pipeline handle (1..64), or 0 on refusal"
   (when (or (= *amr-open* 0) (= *am-gpu* 0) (>= *amr-npipes* +amr-max-pipes+))
     (return-from present-raster-module-pipeline 0))
   (setq isel::*grv-group-log2* 5)
-  (let ((ndw (isel::grvrdna-compile)))
-    (declare (type u32 ndw))
+  (let ((writes-mem (amr-grv-writes-binding-p 0))
+        (writes-out (amr-grv-writes-binding-p 2))
+        (ndw (isel::grvrdna-compile)))
+    (declare (type u32 writes-mem writes-out ndw))
     (when (= ndw 0)
       (host-write-string "present: amdgpu raster shader refused by grvrdna (why ")
       (host-write-udec isel::*grvrdna-why*)
@@ -1092,7 +1141,8 @@
         (setf (aref *amr-pipe-va* idx) (+ (aref (amdgpu-bo-va *am*) *amr-bo-sh*) off)
               (aref *amr-pipe-ndw* idx) ndw
               (aref *amr-pipe-vgprs* idx) isel::*grvrdna-vgprs*
-              (aref *amr-pipe-sgprs* idx) isel::*grvrdna-sgprs*)
+              (aref *amr-pipe-sgprs* idx) isel::*grvrdna-sgprs*
+              (aref *amr-pipe-pass* idx) (if (and (= writes-out 1) (= writes-mem 0)) 3 2))
         (setq *amr-sh-next* (+ off bytes)
               *amr-npipes* (+ idx 1)
               *amr-icache-dirty* 1)
@@ -1119,8 +1169,11 @@
          (s *amr-slot*)
          (gcr (if (/= (aref *amr-slot-hash-set* s) 0) +gcr-gl2-wb-inv+ final-gcr)))
     (declare (type u32 s gcr))
+    ;; PR 10: dispatches emit pre-pass hazard barriers (-nosync); flush active waves once at IB end
+    (rdna-ib-cs-flush ib)
     (when (/= gcr 0)
-      (rdna-ib-acquire-mem ib gcr))
+      (rdna-ib-acquire-mem ib gcr)
+      (setq *amr-barriers-host* (+ *amr-barriers-host* 1)))
     (rdna-ib-pad ib (amdgpu-ib-size-align g))
     (let ((ndw (rdna-ib-pos ib)))
       (declare (type u32 ndw))
@@ -1130,6 +1183,7 @@
         (setq *amr-slot-up-bytes* 0))
       (setq *amr-submits* (+ *amr-submits* 1)
             *amr-pending* 0
+            *amr-last-pass* 0
             *amr-slot-work* 0
             *amr-slot-up-only* 1)
       (bufplan-ring-case (:amdgpu ib)
@@ -1707,15 +1761,79 @@
     (setq *amr-icache-dirty* 0))
   nil)
 
+(defun amr-barrier-code (prev next)
+  "PR 10: map (bufplan-barrier (:amdgpu PREV NEXT)) to 0 :none, 1 :wait, 2 :visible, 3 :host"
+  (declare (type u8 prev next))
+  (macrolet ((bk (a b)
+               (ecase (macroexpand (list 'bufplan-barrier (list :amdgpu a b)))
+                 (:none 0) (:wait 1) (:visible 2) (:host 3))))
+    (cond ((= prev 0) 0)
+          ((= prev 1) (cond ((= next 1) (bk rect-copy rect-copy))
+                            ((= next 2) (bk rect-copy draws))
+                            ((= next 3) (bk rect-copy picture))
+                            ((= next 4) (bk rect-copy pull))
+                            (t (bk rect-copy hash))))
+          ((= prev 2) (cond ((= next 1) (bk draws rect-copy))
+                            ((= next 2) (bk draws draws))
+                            ((= next 3) (bk draws picture))
+                            ((= next 4) (bk draws pull))
+                            (t (bk draws hash))))
+          ((= prev 3) (cond ((= next 1) (bk picture rect-copy))
+                            ((= next 2) (bk picture draws))
+                            ((= next 3) (bk picture picture))
+                            ((= next 4) (bk picture pull))
+                            (t (bk picture hash))))
+          ((= prev 4) (cond ((= next 1) (bk pull rect-copy))
+                            ((= next 2) (bk pull draws))
+                            ((= next 3) (bk pull picture))
+                            ((= next 4) (bk pull pull))
+                            (t (bk pull hash))))
+          (t 0))))
+
+(defun amr-pass-invalidates-mem-p (pass)
+  "PR 10: 1 when PASS makes mem digests stale per (bufplan-invalidates (:amdgpu PASS mem)), else 0"
+  (declare (type u8 pass))
+  (macrolet ((inv (p)
+               (if (eq (macroexpand (list 'bufplan-invalidates (list :amdgpu p 'mem))) :none) 0 1)))
+    (cond ((= pass 1) (inv rect-copy))
+          ((= pass 2) (inv draws))
+          ((= pass 3) (inv picture))
+          ((= pass 4) (inv pull))
+          (t 0))))
+
+(defun amr-emit-pre-barrier (next-pass disjoint)
+  "PR 10: emit the exact hazard barrier before NEXT-PASS (DISJOINT 1 skips same-pass barrier between disjoint runs)"
+  (declare (type u8 next-pass disjoint))
+  (if (and (= disjoint 1) (= *amr-last-pass* next-pass))
+      (setq *amr-barriers-elided* (+ *amr-barriers-elided* 1))
+      (let ((bk (amr-barrier-code *amr-last-pass* next-pass)))
+        (declare (type u8 bk))
+        (cond ((= bk 0)
+               (when (/= *amr-last-pass* 0)
+                 (setq *amr-barriers-elided* (+ *amr-barriers-elided* 1))))
+              ((= bk 1)
+               (rdna-ib-cs-flush *amr-ib*)
+               (setq *amr-barriers-wait* (+ *amr-barriers-wait* 1)))
+              ((= bk 2)
+               (rdna-ib-cs-flush *amr-ib*)
+               (rdna-ib-acquire-mem *amr-ib* +gcr-gl0-gl1-inv+)
+               (setq *amr-barriers-visible* (+ *amr-barriers-visible* 1)))
+              (t
+               (rdna-ib-cs-flush *amr-ib*)
+               (rdna-ib-acquire-mem *amr-ib* +gcr-gl2-wb-inv+)
+               (setq *amr-barriers-host* (+ *amr-barriers-host* 1))))))
+  nil)
+
 (defun amr-dispatch-with-b3 (pipeline at w h b3-va)
   "record a 2D wave32 compute dispatch of PIPELINE over W x H invocations with parameter block AT and
-   binding 3 VA = B3-VA, followed by CS_PARTIAL_FLUSH + ACQUIRE_MEM -> 1 or 0"
+   binding 3 VA = B3-VA, preceded by its exact bufplan-barrier hazard barrier -> 1 or 0"
   (declare (type u64 pipeline b3-va) (type u32 at w h))
   (when (or (= *amr-open* 0) (= *am-gpu* 0) (= pipeline 0) (> pipeline *amr-npipes*) (= w 0) (= h 0))
     (return-from amr-dispatch-with-b3 0))
   (when (= (amr-ensure-room 64 +amr-kernarg-stride+ 0 0) 0)
     (return-from amr-dispatch-with-b3 0))
   (let* ((idx (wrap 32 (- pipeline 1)))
+         (pass (aref *amr-pipe-pass* idx))
          (g *am*)
          (tr gputrack:*gputrack*)
          (s *amr-slot*)
@@ -1728,7 +1846,7 @@
                      *amr-cur-out-va*
                      (+ (aref (amdgpu-bo-va g) *amr-bo-out*) (gputrack:gputrack-slot-pic-off tr s))))
          (gx (floor (+ w 31) 32)))
-    (declare (type u32 idx s up-m ka-m ka-off gx) (type u64 ka-va up-va out-va))
+    (declare (type u32 idx s up-m ka-m ka-off gx) (type u8 pass) (type u64 ka-va up-va out-va))
     (when (= ka-off #xFFFFFFFF)
       (return-from amr-dispatch-with-b3 0))
     ;; Write :w (word 3) and :h (word 4) into the parameter block and its shadow (writer-writes-shadow)
@@ -1757,22 +1875,25 @@
       (:inline
        (amr-not-written "inline parameter words in the command stream")))
     (amr-maybe-inv-icache)
-    (rdna-ib-dispatch-w32-2d *amr-ib*
-                             (aref *amr-pipe-va* idx) ka-va
-                             (aref *amr-pipe-vgprs* idx)
-                             gx h 32 +amr-float-mode+ +gcr-gl0-gl1-inv+)
+    (amr-emit-pre-barrier pass 0)
+    (rdna-ib-dispatch-w32-2d-nosync *amr-ib*
+                                    (aref *amr-pipe-va* idx) ka-va
+                                    (aref *amr-pipe-vgprs* idx)
+                                    gx h 32 +amr-float-mode+)
     (let* ((waves (* (wrap 64 gx) (wrap 64 h)))
            (w1 (if (= waves 0) 1 waves))
            (bulk (if (= at *amr-last-block-at*) *amr-last-block-bytes* 0))
            (work (* w1 (+ 1 (wrap 64 (ash bulk -12))))))
       (declare (type u64 waves w1 work) (type u32 bulk))
       (setq *amr-pending* (+ *amr-pending* 1)
+            *amr-last-pass* pass
             *amr-dispatches* (+ *amr-dispatches* 1)
             *amr-slot-work* (+ *amr-slot-work* work)
             *amr-slot-up-only* 0
-            *amr-last-out-off* (gputrack:gputrack-slot-pic-off tr s)
-            *amr-gpu-wrote-vram* 1
-            *amr-gpu-write-fence* (gputrack:gt-next-fence tr)))
+            *amr-last-out-off* (gputrack:gputrack-slot-pic-off tr s))
+      (when (= (amr-pass-invalidates-mem-p pass) 1)
+        (setq *amr-gpu-wrote-vram* 1
+              *amr-gpu-write-fence* (gputrack:gt-next-fence tr))))
     (bufplan-ring-case (:amdgpu ib)
       (:slots
        (when (= (amr-at-in-slot-p at s) 0)
@@ -1802,9 +1923,10 @@
 
 ;;; ---- VRAM rectangle upload (4 KiB dirty tracking & coalescing) & readback ------------------------
 
-(defun amr-record-rect-copy-k (sh-off src-va dst-va src-x src-y dst-x dst-y w h src-stride dst-stride gcr-cntl)
+(defun amr-record-rect-copy-k (sh-off src-va dst-va src-x src-y dst-x dst-y w h src-stride dst-stride pass disjoint)
   (declare (type u64 src-va dst-va)
-           (type u32 sh-off src-x src-y dst-x dst-y w h src-stride dst-stride gcr-cntl))
+           (type u32 sh-off src-x src-y dst-x dst-y w h src-stride dst-stride)
+           (type u8 pass disjoint))
   (when (= (amr-ensure-room 64 +amr-kernarg-stride+ 0 0) 0)
     (return-from amr-record-rect-copy-k 0))
   (let* ((g *am*)
@@ -1827,18 +1949,21 @@
     (host-amdgpu-map-write32 ka-m (+ ka-off 40) dst-stride)
     (host-amdgpu-map-write32 ka-m (+ ka-off 44) 0)
     (amr-maybe-inv-icache)
-    (rdna-ib-dispatch-w32-2d *amr-ib* sh-va ka-va +amr-copy-vgprs+ gx h 32 +amr-float-mode+ gcr-cntl)
+    (amr-emit-pre-barrier pass disjoint)
+    (rdna-ib-dispatch-w32-2d-nosync *amr-ib* sh-va ka-va +amr-copy-vgprs+ gx h 32 +amr-float-mode+)
     (let ((waves (* (wrap 64 gx) (wrap 64 h))))
       (declare (type u64 waves))
       (setq *amr-pending* (+ *amr-pending* 1)
+            *amr-last-pass* pass
             *amr-slot-work* (+ *amr-slot-work* (if (= waves 0) 1 waves))))
     1))
 
-(defun amr-record-rect-copy (src-va dst-va src-x src-y dst-x dst-y w h src-stride dst-stride gcr-cntl)
+(defun amr-record-rect-copy (src-va dst-va src-x src-y dst-x dst-y w h src-stride dst-stride disjoint)
   (declare (type u64 src-va dst-va)
-           (type u32 src-x src-y dst-x dst-y w h src-stride dst-stride gcr-cntl))
+           (type u32 src-x src-y dst-x dst-y w h src-stride dst-stride)
+           (type u8 disjoint))
   (amr-record-rect-copy-k (if (= *amr-mem-bits* 16) +amr-copy16-off+ +amr-copy32-off+)
-                          src-va dst-va src-x src-y dst-x dst-y w h src-stride dst-stride gcr-cntl))
+                          src-va dst-va src-x src-y dst-x dst-y w h src-stride dst-stride 1 disjoint))
 
 (bufplan-read-case (:amdgpu upload :row-hash)
   (:in-place
@@ -1922,8 +2047,8 @@
                      (when (= (gputrack:gputrack-check-chunk-hash tr c digest) 0)
                        (setf (aref *amr-chunk-hashes* r) digest)))))))
             (:drop nil))
-          (let ((cursor y) (split 0))
-            (declare (type u32 cursor split))
+          (let ((cursor y) (split 0) (run-idx 0))
+            (declare (type u32 cursor split run-idx))
             (loop while (< cursor end-c)
                   do (let ((cnt (gputrack:gputrack-next-upload-range tr cursor 0 gputrack:+gt-coalesce-any+)))
                        (declare (type u32 cnt))
@@ -1935,14 +2060,16 @@
                                 (rel-y (- first y))
                                 (src-va (+ src-base-va (* rel-y row-up-bytes)))
                                 (copy-bytes (wrap 64 (* (wrap 64 run) row-up-bytes)))
+                                (disjoint (if (> run-idx 0) 1 0))
                                 (ok 0))
-                           (declare (type u32 run rel-y ok) (type u64 src-va copy-bytes))
+                           (declare (type u32 run rel-y ok) (type u8 disjoint) (type u64 src-va copy-bytes))
                            (bufplan-copy-case (:amdgpu gs-rows-up copy-bytes)
                              (:rect
                               (setq ok (amr-record-rect-copy src-va mem-va
-                                                             0 0 0 first w run w *amr-mem-w* +gcr-gl0-gl1-inv+)))
+                                                             0 0 0 first w run w *amr-mem-w* disjoint)))
                              (:dma (amr-not-written "CP DMA copy on compute ring"))
                              (:inline (amr-not-written "inline command-stream write of rows")))
+                           (setq run-idx (+ run-idx 1))
                            (when (= ok 1)
                              (when (= in-place 1)
                                (setq *amr-ib-uses-userptr* 1))
@@ -1998,7 +2125,7 @@
               (:rect
                (setq ok (amr-record-rect-copy src-base-va
                                               (aref (amdgpu-bo-va g) *amr-bo-mem*)
-                                              0 0 x y w h w *amr-mem-w* +gcr-gl0-gl1-inv+)))
+                                              0 0 x y w h w *amr-mem-w* 0)))
               (:dma (amr-not-written "CP DMA copy on compute ring"))
               (:inline (amr-not-written "inline command-stream write of rows")))
             (when (= ok 1)
@@ -2038,11 +2165,11 @@
       (when (= (amr-record-rect-copy-k (if (= *amr-mem-bits* 16) +amr-copy16r-off+ +amr-copy32-off+)
                                        (aref (amdgpu-bo-va g) *amr-bo-mem*)
                                        (aref (amdgpu-bo-va g) *amr-bo-rb*)
-                                       x y 0 0 w h *amr-mem-w* w +gcr-gl2-wb-inv+)
+                                       x y 0 0 w h *amr-mem-w* w 4 0)
                0)
         (return-from present-raster-read -1))
       (setq *amr-reads* (+ *amr-reads* 1) *amr-slot-up-only* 0)
-      (let ((f (amr-submit-async 0)))
+      (let ((f (amr-submit-async +gcr-gl2-wb-inv+)))
         (declare (type u64 f))
         (when (= f 0)
           (return-from present-raster-read -1))
@@ -2098,13 +2225,13 @@
                (when (= (amr-record-rect-copy-k +amr-copy32-off+
                                                 (aref (amdgpu-bo-va g) *amr-bo-mem*)
                                                 dst-va
-                                                0 (* 2 first) 0 0 1024 (* 2 n) *amr-mem-w* 1024 +gcr-gl2-wb-inv+)
+                                                0 (* 2 first) 0 0 1024 (* 2 n) *amr-mem-w* 1024 4 0)
                         0)
                  (return-from present-raster-read-pages -1))
                (setq *amr-ib-uses-userptr* 1
                      *amr-reads* (+ *amr-reads* 1)
                      *amr-slot-up-only* 0)
-               (let ((f (amr-submit-async 0)))
+               (let ((f (amr-submit-async +gcr-gl2-wb-inv+)))
                  (declare (type u64 f))
                  (when (= f 0)
                    (return-from present-raster-read-pages -1))
@@ -2153,27 +2280,31 @@
             (when (= (amr-ensure-slot) 0)
               (return-from present-raster-read-older-pages -1))
             (amr-flush-gpu-vram-writes)
-            (loop while (< p 512) do
-              (if (and (= (aref want p) 1) (= (aref older p) 1))
-                  (let ((q p))
-                    (declare (type u32 q))
-                    (loop while (and (< q 512) (= (aref want q) 1) (= (aref older q) 1)) do
-                      (setq q (+ q 1)))
-                    (let* ((run (- q p))
-                           (vram-addr (ash (wrap 64 p) 13))
-                           (dst-va (+ *amr-userptr-va* vram-addr)))
-                      (declare (type u32 run) (type u64 vram-addr dst-va))
-                      (when (= (amr-record-rect-copy-k +amr-copy32-off+
-                                                       (aref (amdgpu-bo-va g) *amr-bo-mem*)
-                                                       dst-va
-                                                       0 (* 2 p) 0 0 1024 (* 2 run) *amr-mem-w* 1024 +gcr-gl2-wb-inv+)
-                               0)
-                        (return-from present-raster-read-older-pages -1))
-                      (setq *amr-ib-uses-userptr* 1))
-                    (setq p q))
-                  (setq p (+ p 1))))
+            (let ((run-idx 0))
+              (declare (type u32 run-idx))
+              (loop while (< p 512) do
+                (if (and (= (aref want p) 1) (= (aref older p) 1))
+                    (let ((q p))
+                      (declare (type u32 q))
+                      (loop while (and (< q 512) (= (aref want q) 1) (= (aref older q) 1)) do
+                        (setq q (+ q 1)))
+                      (let* ((run (- q p))
+                             (vram-addr (ash (wrap 64 p) 13))
+                             (dst-va (+ *amr-userptr-va* vram-addr))
+                             (disjoint (if (> run-idx 0) 1 0)))
+                        (declare (type u32 run) (type u8 disjoint) (type u64 vram-addr dst-va))
+                        (when (= (amr-record-rect-copy-k +amr-copy32-off+
+                                                         (aref (amdgpu-bo-va g) *amr-bo-mem*)
+                                                         dst-va
+                                                         0 (* 2 p) 0 0 1024 (* 2 run) *amr-mem-w* 1024 4 disjoint)
+                                 0)
+                          (return-from present-raster-read-older-pages -1))
+                        (setq *amr-ib-uses-userptr* 1
+                              run-idx (+ run-idx 1)))
+                      (setq p q))
+                    (setq p (+ p 1)))))
             (setq *amr-reads* (+ *amr-reads* 1) *amr-slot-up-only* 0)
-            (let ((f (amr-submit-async 0)))
+            (let ((f (amr-submit-async +gcr-gl2-wb-inv+)))
               (declare (type u64 f))
               (when (= f 0)
                 (return-from present-raster-read-older-pages -1))

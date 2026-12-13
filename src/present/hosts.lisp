@@ -420,7 +420,13 @@
   (present-ref-trace "raster-pipeline")
   #x7A57)
 
-;; PIPELINE over GX x GY workgroups (8 x 8) with the parameters at OFFSET; a barrier after
+;; PR 10: hazard-driven raster barrier before a compute/transfer pass: KIND 0 :none, 1 :wait (execution only),
+;; 2 :visible (memory barrier); SRC-STAGE / DST-STAGE: 1 compute, 2 transfer
+(defhost host-vkp-raster-barrier ((kind u32) (src-stage u32) (dst-stage u32)) nil
+  (present-ref-trace "raster-barrier" kind src-stage dst-stage)
+  nil)
+
+;; PIPELINE over GX x GY workgroups (8 x 8) with the parameters at OFFSET (caller emits pre-barrier)
 (defhost host-vkp-raster-dispatch ((pipeline u64) (offset u32) (gx u32) (gy u32)) nil
   (present-ref-trace "raster-dispatch" offset gx gy)
   nil)

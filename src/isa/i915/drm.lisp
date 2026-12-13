@@ -292,9 +292,10 @@
     (declare (type (signed-byte 32) rc))
     (if (< rc 0) (progn (drm-say-failed "a bind" (- rc)) 0) (drm-xe-sync-wait d "the bind"))))
 
-(defun i915-drm-alloc (d size)
-  "a buffer of SIZE bytes (a multiple of 4096), mapped write-combined: its number (from 0), or -1 and why"
-  (declare (type i915-drm d) (type (unsigned-byte 64) size))
+(defun i915-drm-alloc-mode (d size wb)
+  "a buffer of SIZE bytes (a multiple of 4096), mapped write-combined (WB 0) or CPU-cached WRITEBACK (WB 1;
+   use I915-DRM-SYNC-CACHE on non-LLC hosts): its number (from 0), or -1 and why"
+  (declare (type i915-drm d) (type (unsigned-byte 64) size) (type (unsigned-byte 8) wb))
   (let ((i (drm-nbos d)) (rc 0) (offset 0))
     (declare (type (signed-byte 32) rc) (type (unsigned-byte 64) offset))
     (cond ((>= i +drm-bos+) (host-write-string "i915: more than 8 buffers") (host-newline) -1)
@@ -303,10 +304,12 @@
            (host-dev-arg-clear)
            (if (= (drm-driver d) +drm-xe+)
                (progn
-                 ;; not private to the VM (vm_id 0): bound below; written combined by the CPU
+                 ;; not private to the VM (vm_id 0): bound below
                  (drm-put 0 "drm_xe_gem_create" "size" size)
                  (drm-put 0 "drm_xe_gem_create" "placement" (drm-placement d))
-                 (drm-put 0 "drm_xe_gem_create" "cpu_caching" (i915-kmd-const "DRM_XE_GEM_CPU_CACHING_WC"))
+                 (drm-put 0 "drm_xe_gem_create" "cpu_caching"
+                          (if (= wb 1) (i915-kmd-const "DRM_XE_GEM_CPU_CACHING_WB")
+                              (i915-kmd-const "DRM_XE_GEM_CPU_CACHING_WC")))
                  (setq rc (host-dev-ioctl (drm-fd d) (drm-ioctl "DRM_IOCTL_XE_GEM_CREATE")))
                  (setf (aref (drm-handle d) i) (drm-get 0 "drm_xe_gem_create" "handle"))
                  (when (= rc 0)
@@ -321,7 +324,9 @@
                  (when (= rc 0)
                    (host-dev-arg-clear)
                    (drm-put 0 "drm_i915_gem_mmap_offset" "handle" (aref (drm-handle d) i))
-                   (drm-put 0 "drm_i915_gem_mmap_offset" "flags" (i915-kmd-const "I915_MMAP_OFFSET_WC"))
+                   (drm-put 0 "drm_i915_gem_mmap_offset" "flags"
+                            (if (= wb 1) (i915-kmd-const "I915_MMAP_OFFSET_WB")
+                                (i915-kmd-const "I915_MMAP_OFFSET_WC")))
                    (setq rc (host-dev-ioctl (drm-fd d) (drm-ioctl "DRM_IOCTL_I915_GEM_MMAP_OFFSET")))
                    (setq offset (drm-get 0 "drm_i915_gem_mmap_offset" "offset")))))
            (if (< rc 0)
@@ -332,6 +337,35 @@
                      (progn (setf (aref (drm-bytes d) i) size (aref (drm-map d) i) m
                                   (aref (drm-gpu d) i) (* (1+ i) +drm-slot+) (drm-nbos d) (1+ i))
                             (if (and (= (drm-driver d) +drm-xe+) (= (drm-xe-bind d i) 0)) -1 i)))))))))
+
+(defun i915-drm-alloc (d size)
+  "a buffer of SIZE bytes (a multiple of 4096), mapped write-combined: its number (from 0), or -1 and why"
+  (declare (type i915-drm d) (type (unsigned-byte 64) size))
+  (i915-drm-alloc-mode d size 0))
+
+(defun i915-drm-alloc-wb (d size)
+  "a buffer of SIZE bytes (a multiple of 4096), mapped CPU-cached WRITEBACK: its number (from 0), or -1"
+  (declare (type i915-drm d) (type (unsigned-byte 64) size))
+  (i915-drm-alloc-mode d size 1))
+
+(defun i915-drm-sync-cache (d bo op)
+  "PR 9 non-coherent cache maintenance on buffer BO: OP 1 clean (CPU writes -> GPU via GEM_SET_DOMAIN GTT),
+   OP 2 invalidate (GPU writes -> CPU via GEM_SET_DOMAIN CPU). No-op on xe (VM_BIND coherent) -> 1 or 0"
+  (declare (type i915-drm d) (type (unsigned-byte 8) bo op))
+  (when (= (drm-driver d) +drm-xe+)
+    (return-from i915-drm-sync-cache 1))
+  (host-dev-arg-clear)
+  (drm-put 0 "drm_i915_gem_set_domain" "handle" (aref (drm-handle d) bo))
+  (if (= op 1)
+      (progn
+        (drm-put 0 "drm_i915_gem_set_domain" "read_domains" (i915-kmd-const "I915_GEM_DOMAIN_GTT"))
+        (drm-put 0 "drm_i915_gem_set_domain" "write_domain" 0))
+      (progn
+        (drm-put 0 "drm_i915_gem_set_domain" "read_domains" (i915-kmd-const "I915_GEM_DOMAIN_CPU"))
+        (drm-put 0 "drm_i915_gem_set_domain" "write_domain" 0)))
+  (let ((rc (host-dev-ioctl (drm-fd d) (drm-ioctl "DRM_IOCTL_I915_GEM_SET_DOMAIN"))))
+    (declare (type (signed-byte 32) rc))
+    (if (< rc 0) (progn (drm-say-failed "cache domain sync" (- rc)) 0) 1)))
 
 (defun drm-object (d i k flags)
   "object K of the block's list at 256 (56 bytes each): buffer I, pinned at its address, with FLAGS"
@@ -430,6 +464,10 @@
 
 (defvar *drm-trace* t "print each reference ioctl")
 (defvar *drm-ref-handles* 0)
+(defvar *drm-ref-sync-clean* 0 "reference count of GEM_SET_DOMAIN clean (GTT) ioctls")
+(defvar *drm-ref-sync-inv* 0 "reference count of GEM_SET_DOMAIN invalidate (CPU) ioctls")
+(defvar *drm-ref-alloc-wb* 0 "reference count of WB mmap_offset allocations")
+(defvar *drm-ref-alloc-wc* 0 "reference count of WC mmap_offset allocations")
 (defvar *drm-ref-driver* "i915" "the reference node's driver")
 (defvar *drm-ref-binds* nil "xe: ((address . handle) ...), the VM's binds")
 (defvar *drm-ref-state* '("PIPE_CONTROL" "PIPELINE_SELECT" "STATE_BASE_ADDRESS" "MEDIA_VFE_STATE" "MEDIA_CURBE_LOAD"
@@ -512,7 +550,15 @@
              (dev-ref-set (- (dev-ref-get 8 8) +dev-arg-base+) 4 (model-prop (i915-model) :device-id)))
             ((string= name "DRM_IOCTL_I915_GEM_CONTEXT_CREATE_EXT") (put "ctx_id" 1))
             ((string= name "DRM_IOCTL_I915_GEM_CREATE") (put "handle" (incf *drm-ref-handles*)))
-            ((string= name "DRM_IOCTL_I915_GEM_MMAP_OFFSET") (put "offset" (* (dev-ref-get 0 4) #x100000)))
+            ((string= name "DRM_IOCTL_I915_GEM_MMAP_OFFSET")
+             (if (= (dev-ref-get (first (kmd-field struct "flags")) 8) (i915-kmd-constant "I915_MMAP_OFFSET_WB"))
+                 (incf *drm-ref-alloc-wb*)
+                 (incf *drm-ref-alloc-wc*))
+             (put "offset" (* (dev-ref-get 0 4) #x100000)))
+            ((string= name "DRM_IOCTL_I915_GEM_SET_DOMAIN")
+             (let ((rd (dev-ref-get (first (kmd-field struct "read_domains")) 4)))
+               (cond ((= rd (i915-kmd-constant "I915_GEM_DOMAIN_GTT")) (incf *drm-ref-sync-clean*))
+                     ((= rd (i915-kmd-constant "I915_GEM_DOMAIN_CPU")) (incf *drm-ref-sync-inv*)))))
             ((string= name "DRM_IOCTL_I915_GEM_EXECBUFFER2")
              (let* ((n (dev-ref-get 8 4)) (base (- (dev-ref-get 0 8) +dev-arg-base+))
                     (objs (loop for k below n

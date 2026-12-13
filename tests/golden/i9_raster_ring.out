@@ -83,5 +83,34 @@ ok pr3 shadow p6==99 (99)
 ok pr3 curbe came from shadow (apart==0) (0)
 present: i915 raster: pipelines 1, dispatches 1, submissions 1 (early 0), uploads 0, reads 1, outputs 0, ring 2 slots, waits 1, hash-skips 0
 present: i915: on, fills 0, batches 0, pixels 0, failed 0, frames shown 0
+--- Test 6: PR 9 cache ops & PR 10 hazard barriers + pass-scoped invalidation ---
+ok pr10 barrier draws->picture is :visible (1)
+ok pr10 barrier picture->draws is :wait (1)
+ok pr10 barrier picture->hash is :host (1)
+ok pr10 invalidates picture mem is :none (1)
+ok pr10 invalidates draws mem is :region (1)
+open /dev/dri/renderD128: fd 3
+present: on the i915 (freebsd-drm): device 3E98, context 1; the RSX's clears filled by the GPU, its draws not yet
+ok pr9/10 open (0)
+ok pr9 llc=1 out is :host-cached (1)
+ok pr9 llc=1 out inv not obliged (0)
+ok pr9 data (:host-wc) clean not obliged (0)
+ok pr9 llc=1 hash exact (11817142715196592933)
+ok pr9 llc=1 zero cache invs (0)
+ok pr9 llc=1 zero ref sync invs (0)
+ok pr9 llc=0 out is :host-wb (1)
+ok pr9 llc=0 out inv obliged (1)
+ok pr9 llc=0 hash exact (17745800393765581221)
+ok pr9 llc=0 emitted cache invs (>=1) (1)
+ok pr9 llc=0 ref sync invs (>=1) (1)
+ok pr9 llc=0 zero data cleans (:host-wc) (0)
+ok pr10 picture pass leaves gpu-wrote-vram==0 (0)
+ok pr10 draws pass sets gpu-wrote-vram==1 (1)
+ok pr10 draws->picture->draws wait barriers==1 (1)
+ok pr10 draws->picture->draws visible barriers==2 (1 mid + 1 end) (2)
+ok pr10 mixed pass hash exact (17327971551974959653)
+ok pr10 mixed pass add exact (30) (0)
+present: i915 raster: pipelines 2, dispatches 6, submissions 4 (early 0), uploads 0, reads 1, outputs 2, ring 2 slots, waits 4, hash-skips 0
+present: i915: on, fills 0, batches 0, pixels 0, failed 0, frames shown 2
 ok total failures (0)
 [exit 0]

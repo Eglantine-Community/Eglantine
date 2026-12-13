@@ -16,19 +16,33 @@
 (defconstant +vkr-recs-a+      6291456 "6 MiB primitive records sub-ring per slot")
 (defconstant +vkr-recs-b+      2097152 "2 MiB state blocks sub-ring per slot")
 
-(declaim (type u8 *vkr-memory* *vkr-bits* *vkr-recs-open*)
-         (type u32 *vkr-recs-epoch* *vkr-recs-a-pos* *vkr-recs-b-pos* *vkr-recs-a-end* *vkr-recs-b-end*)
+(declaim (type u8 *vkr-memory* *vkr-bits* *vkr-recs-open* *vkr-last-pass*
+                  *vkr-dirty-compute* *vkr-dirty-transfer* *vkr-readers*)
+         (type u32 *vkr-recs-epoch* *vkr-recs-a-pos* *vkr-recs-b-pos* *vkr-recs-a-end* *vkr-recs-b-end*
+               *vkr-npipes* *vkr-barriers-visible* *vkr-barriers-wait* *vkr-barriers-elided*)
          (type u64 *vkr-dispatches*)
+         (type (simple-array u64 (64)) *vkr-pipe-handles*)
+         (type (simple-array u8 (64)) *vkr-pipe-pass*)
          (type (simple-array u32 (256)) *vkr-run-starts* *vkr-run-counts*))
 (defparameter *vkr-memory* 0)
 (defparameter *vkr-bits* 16)
 (defparameter *vkr-recs-open* 0)
+(defparameter *vkr-last-pass* 0 "PR 10 last raster pass: 0 :none, 1 rect-copy, 2 draws, 3 picture, 4 pull")
+(defparameter *vkr-dirty-compute* 0 "PR 10 stage mask (1 compute, 2 transfer) of writes not yet visible to COMPUTE")
+(defparameter *vkr-dirty-transfer* 0 "PR 10 stage mask (1 compute, 2 transfer) of writes not yet visible to TRANSFER")
+(defparameter *vkr-readers* 0 "PR 10 stage mask (1 compute, 2 transfer) of readers pending WAR before next write")
 (defparameter *vkr-recs-epoch* #xFFFFFFFF)
 (defparameter *vkr-recs-a-pos* 0)
 (defparameter *vkr-recs-b-pos* 0)
 (defparameter *vkr-recs-a-end* 0)
 (defparameter *vkr-recs-b-end* 0)
+(defparameter *vkr-npipes* 0)
+(defparameter *vkr-barriers-visible* 0 "PR 10 memory visibility barriers emitted")
+(defparameter *vkr-barriers-wait* 0 "PR 10 execution-only (:wait) barriers emitted (0 memory barriers)")
+(defparameter *vkr-barriers-elided* 0 "PR 10 redundant barriers elided by bufplan-barrier")
 (defparameter *vkr-dispatches* 0)
+(defvar *vkr-pipe-handles* (make-array 64 :element-type 'u64 :initial-element 0))
+(defvar *vkr-pipe-pass* (make-array 64 :element-type 'u8 :initial-element 2))
 (defvar *vkr-run-starts* (make-array 256 :element-type 'u32 :initial-element 0))
 (defvar *vkr-run-counts* (make-array 256 :element-type 'u32 :initial-element 0))
 
@@ -54,6 +68,7 @@
           ((:gpu :blit) 4000) ((:stall :fence) 41000000000) ((:call :ffi) 5000000))
   :classes (:upload-cached :vram-visible :present-direct :frame-dump)
   :engines ((:cpu-copy) (:gpu-copy) (:gpu-compute))
+  :barrier-today :visible
   :in-flight 2)
 (define-buffer :vk-pages gsm-mem :memory :system :writer :cpu :ring 1)
 (define-buffer :vk-pages raster :memory :device :writer :gpu :ring 1)
@@ -135,6 +150,12 @@
                :options ((:readback :via :copy :layouts ((:rgba8 :optimal))
                                     :terms (((:gpu :copy :host-cached) :bytes 1) ((:stall :fence) :n 1))))))
   :today ((:readback ((:gpu :copy :host-cached) :bytes 1) ((:stall :fence) :n 1))))
+;; PR 10: passes for hazard-driven Vulkan pipeline barriers (bufplan-barrier)
+(define-buffer-pass :vk-pages rect-copy :reads (upload) :writes ((raster :region)))
+(define-buffer-pass :vk-pages draws :reads (raster upload recs) :writes ((raster :region)))
+(define-buffer-pass :vk-pages picture :reads (raster upload) :writes ((show :region)))
+(define-buffer-pass :vk-pages pull :reads (raster) :writes (wb))
+(define-buffer-pass :vk-pages hash :agent :cpu :reads (wb))
 
 (defun present-vk-sync-plan ()
   "sync :vk-pages classes from the Vulkan device layer and apply gs-show / gs-dump plan choices"
@@ -154,10 +175,100 @@
 
 ;;; ---- pipelines and memory ------------------------------------------------------------------------
 
+(defun vkr-barrier-code (prev next)
+  "PR 10: map (bufplan-barrier (:vk-pages PREV NEXT)) to 0 :none, 1 :wait, 2 :visible, 3 :host"
+  (declare (type u8 prev next))
+  (macrolet ((bk (a b)
+               (ecase (macroexpand (list 'bufplan-barrier (list :vk-pages a b)))
+                 (:none 0) (:wait 1) (:visible 2) (:host 3))))
+    (cond ((= prev 0) 0)
+          ((= prev 1) (cond ((= next 1) (bk rect-copy rect-copy))
+                            ((= next 2) (bk rect-copy draws))
+                            ((= next 3) (bk rect-copy picture))
+                            ((= next 4) (bk rect-copy pull))
+                            (t (bk rect-copy hash))))
+          ((= prev 2) (cond ((= next 1) (bk draws rect-copy))
+                            ((= next 2) (bk draws draws))
+                            ((= next 3) (bk draws picture))
+                            ((= next 4) (bk draws pull))
+                            (t (bk draws hash))))
+          ((= prev 3) (cond ((= next 1) (bk picture rect-copy))
+                            ((= next 2) (bk picture draws))
+                            ((= next 3) (bk picture picture))
+                            ((= next 4) (bk picture pull))
+                            (t (bk picture hash))))
+          ((= prev 4) (cond ((= next 1) (bk pull rect-copy))
+                            ((= next 2) (bk pull draws))
+                            ((= next 3) (bk pull picture))
+                            ((= next 4) (bk pull pull))
+                            (t (bk pull hash))))
+          (t 0))))
+
+(defun vkr-pass-stage (pass)
+  "1 COMPUTE_SHADER_BIT for draws/picture, 2 TRANSFER_BIT for rect-copy/pull"
+  (declare (type u8 pass))
+  (if (or (= pass 1) (= pass 4)) 2 1))
+
+(defun vkr-sync-clear ()
+  "PR 10: clear pending hazard masks after a host fence wait (vkWaitForFences retires all prior GPU work)"
+  (setq *vkr-last-pass* 0 *vkr-dirty-compute* 0 *vkr-dirty-transfer* 0 *vkr-readers* 0)
+  nil)
+
+(defun vkr-emit-pre-barrier (next-pass)
+  "PR 10: emit exact Vulkan pipeline barrier derived from (bufplan-barrier (:vk-pages *vkr-last-pass* NEXT-PASS))
+   combined with Vulkan's per-stage memory-visibility masks (*vkr-dirty-compute*, *vkr-dirty-transfer*) and
+   pending WAR reader mask (*vkr-readers*), then record NEXT-PASS's stage effects"
+  (declare (type u8 next-pass))
+  (let* ((prev *vkr-last-pass*)
+         (dst (vkr-pass-stage next-pass))
+         (writer (if (or (= next-pass 1) (= next-pass 2)) 1 0))
+         (bk (vkr-barrier-code prev next-pass))
+         (need-vis (if (= dst 1) *vkr-dirty-compute* *vkr-dirty-transfer*)))
+    (declare (type u8 prev dst writer bk need-vis))
+    (cond
+      ((/= need-vis 0)
+       (let ((src (logior need-vis (if (= writer 1) *vkr-readers* 0))))
+         (declare (type u8 src))
+         (host-vkp-raster-barrier 2 src dst)
+         (setq *vkr-barriers-visible* (+ *vkr-barriers-visible* 1)))
+       (if (= dst 1) (setq *vkr-dirty-compute* 0) (setq *vkr-dirty-transfer* 0))
+       (when (= writer 1) (setq *vkr-readers* 0)))
+      ((or (= bk 1) (and (= writer 1) (/= *vkr-readers* 0)))
+       (let ((src (if (/= *vkr-readers* 0) *vkr-readers* (vkr-pass-stage prev))))
+         (declare (type u8 src))
+         (host-vkp-raster-barrier 1 src dst)
+         (setq *vkr-barriers-wait* (+ *vkr-barriers-wait* 1)))
+       (setq *vkr-readers* 0))
+      (t
+       (when (/= prev 0)
+         (setq *vkr-barriers-elided* (+ *vkr-barriers-elided* 1)))))
+    (cond
+      ((= next-pass 1)
+       (setq *vkr-dirty-compute* (logior *vkr-dirty-compute* 2)
+             *vkr-dirty-transfer* (logior *vkr-dirty-transfer* 2)))
+      ((= next-pass 2)
+       (setq *vkr-dirty-compute* (logior *vkr-dirty-compute* 1)
+             *vkr-dirty-transfer* (logior *vkr-dirty-transfer* 1)))
+      ((= next-pass 3)
+       (setq *vkr-readers* (logior *vkr-readers* 1)))
+      ((= next-pass 4)
+       (setq *vkr-readers* (logior *vkr-readers* 2))))
+    (setq *vkr-last-pass* next-pass))
+  nil)
+
+(defun vkr-pipeline-pass (pipeline)
+  "2 draws (writes raster) or 3 picture (writes show only) for PIPELINE"
+  (declare (type u64 pipeline))
+  (dotimes (i *vkr-npipes* 2)
+    (when (= (aref *vkr-pipe-handles* i) pipeline)
+      (return (aref *vkr-pipe-pass* i)))))
+
 (defun present-raster-module-pipeline ()
   "the compute pipeline of the shader just built in *PRESENT-SPV* (SX-BEGIN ... SX-END) -> its handle, 0
    when the module is incomplete (a section full, an id past SX's table) or the device refuses it"
-  (let ((m *present-spv*) (words *present-spv-words*) (a *present-arena*) (p *present*))
+  (let ((m *present-spv*) (words *present-spv-words*) (a *present-arena*) (p *present*)
+        (pass (if (and (= *sx-wrote-out* 1) (= *sx-wrote-mem* 0)) 3 2)))
+    (declare (type u8 pass))
     (let ((n (isa.spirv:spv-finish m words #x00010000)))
       (if (= n 0)
           0
@@ -169,7 +280,15 @@
                     (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
                   (let ((module (vk-emit-shader-module a (pr-device p) code (* 4 n))))
                     (vka-reset a)
-                    (if (= module 0) 0 (host-vkp-raster-pipeline module))))))))))
+                    (if (= module 0)
+                        0
+                        (let ((h (host-vkp-raster-pipeline module)))
+                          (declare (type u64 h))
+                          (when (and (/= h 0) (< *vkr-npipes* 64))
+                            (setf (aref *vkr-pipe-handles* *vkr-npipes*) h
+                                  (aref *vkr-pipe-pass* *vkr-npipes*) pass)
+                            (setq *vkr-npipes* (+ *vkr-npipes* 1)))
+                          h))))))))))
 
 (defun present-raster-memory (width height bits)
   "the rasterizer's memory, WIDTH x HEIGHT texels of BITS (16 or 32) bits, powers of two -> 0, or -1
@@ -180,7 +299,9 @@
         (t
          (setq *sx-mem-w* width *sx-mem-h* height *sx-mem-bits* bits
                *vkr-memory* 1 *vkr-bits* bits
-               *vkr-recs-open* 0 *vkr-recs-epoch* #xFFFFFFFF)
+               *vkr-recs-open* 0 *vkr-recs-epoch* #xFFFFFFFF
+               *vkr-last-pass* 0 *vkr-dirty-compute* 0 *vkr-dirty-transfer* 0 *vkr-readers* 0 *vkr-npipes* 0
+               *vkr-barriers-visible* 0 *vkr-barriers-wait* 0 *vkr-barriers-elided* 0)
          (present-vk-sync-plan)
          (let ((kind (bufplan-memory-case (:vk-pages recs)
                        (:host-cached 0)
@@ -388,10 +509,14 @@
 (defun present-raster-dispatch-recs (pipeline at w h)
   "dispatch PIPELINE over W x H invocations with parameter block AT and binding 3 = dedicated recs buffer"
   (declare (type u64 pipeline) (type u32 at w h))
-  (host-vkp-put32 (+ at 12) (wrap 32 w))
-  (host-vkp-put32 (+ at 16) (wrap 32 h))
-  (host-vkp-raster-dispatch-recs pipeline at (floor (+ w 7) 8) (floor (+ h 7) 8))
-  (setq *vkr-dispatches* (+ *vkr-dispatches* 1))
+  (let ((pass (vkr-pipeline-pass pipeline)))
+    (declare (type u8 pass))
+    (vkr-emit-pre-barrier pass)
+    (host-vkp-put32 (+ at 12) (wrap 32 w))
+    (host-vkp-put32 (+ at 16) (wrap 32 h))
+    (host-vkp-raster-dispatch-recs pipeline at (floor (+ w 7) 8) (floor (+ h 7) 8))
+    (setq *vkr-last-pass* pass
+          *vkr-dispatches* (+ *vkr-dispatches* 1)))
   nil)
 
 (defun present-raster-output (w h)
@@ -402,10 +527,14 @@
 (defun present-raster-dispatch (pipeline at w h)
   "PIPELINE over W x H invocations (8 x 8 a workgroup; parameters :W and :H set) with the block at AT"
   (declare (type u64 pipeline) (type u32 at w h))
-  (host-vkp-put32 (+ at 12) (wrap 32 w))
-  (host-vkp-put32 (+ at 16) (wrap 32 h))
-  (host-vkp-raster-dispatch pipeline at (floor (+ w 7) 8) (floor (+ h 7) 8))
-  (setq *vkr-dispatches* (+ *vkr-dispatches* 1))
+  (let ((pass (vkr-pipeline-pass pipeline)))
+    (declare (type u8 pass))
+    (vkr-emit-pre-barrier pass)
+    (host-vkp-put32 (+ at 12) (wrap 32 w))
+    (host-vkp-put32 (+ at 16) (wrap 32 h))
+    (host-vkp-raster-dispatch pipeline at (floor (+ w 7) 8) (floor (+ h 7) 8))
+    (setq *vkr-last-pass* pass
+          *vkr-dispatches* (+ *vkr-dispatches* 1)))
   nil)
 
 ;;; ---- upload, readback, and hashing ---------------------------------------------------------------
@@ -427,7 +556,9 @@
   "the texels put at AT into the memory's rectangle (X, Y, W, H)"
   (declare (type u32 x y w h at))
   (when (= *vkr-memory* 1)
-    (host-vkp-raster-upload x y w h at))
+    (vkr-emit-pre-barrier 1)
+    (host-vkp-raster-upload x y w h at)
+    (setq *vkr-last-pass* 1))
   nil)
 
 ;; the presenter interface every GPU host gives (src/present/vdraster.lisp on the Voodoo,
@@ -507,6 +638,7 @@
       (progn
         (present-flush *present*)
         (host-vkp-wait)
+        (vkr-sync-clear)
         (host-vkp-hash-rgb 0 (* w h)))))
 (defun present-raster-hash-later (image w h)
   "defer the FNV-1a RGB hash of picture IMAGE (W x H) until its frame finishes (gs-hash plan) -> 0, or -1"
@@ -523,6 +655,7 @@
   "wait for every submitted frame so deferred hashes are ready"
   (present-flush *present*)
   (host-vkp-wait)
+  (vkr-sync-clear)
   nil)
 
 (defun present-raster-read (x y w h)
@@ -530,11 +663,15 @@
    slot fence (host-vkp-wait-last) -> 0, or -1"
   (declare (type u32 x y w h))
   (present-frame *present*)
-  (if (or (= *vkr-memory* 0) (/= (host-vkp-raster-read x y w h 0) 0))
+  (when (= *vkr-memory* 0)
+    (return-from present-raster-read -1))
+  (vkr-emit-pre-barrier 4)
+  (if (/= (host-vkp-raster-read x y w h 0) 0)
       -1
       (progn
         (present-flush *present*)
         (host-vkp-wait-last)
+        (vkr-sync-clear)
         0)))
 
 (defun present-raster-read-older-pages (words want older)
@@ -573,12 +710,14 @@
            (rc -1))
       (declare (type u32 span-pages) (type u64 span dirty t0) (type s32 rc))
       (present-frame *present*)
+      (vkr-emit-pre-barrier 4)
       (bufplan-runs-case (:vk-pages gs-pull span dirty nruns)
         (:span
          (setq rc (host-vkp-raster-read 0 (* 2 lo) 1024 (* 2 span-pages) (* lo 8192)))
-         (when (= rc 0)
+          (when (= rc 0)
            (present-flush *present*)
            (host-vkp-wait-last)
+           (vkr-sync-clear)
            (let ((t1 (host-vkp-now-ns)))
              (declare (type u64 t1))
              (bufplan-sample (:vk-pages gs-pull :span) span (if (>= t1 t0) (- t1 t0) 0)))))
@@ -587,6 +726,7 @@
          (when (= rc 0)
            (present-flush *present*)
            (host-vkp-wait-last)
+           (vkr-sync-clear)
            (let ((t1 (host-vkp-now-ns)))
              (declare (type u64 t1))
              (bufplan-sample (:vk-pages gs-pull :runs) dirty (if (>= t1 t0) (- t1 t0) 0))))))

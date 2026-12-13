@@ -222,6 +222,41 @@
                    (amdgpu-const "AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED")
                    (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE") (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE"))))
 
+(defun am-bo-av (size)
+  "PR 10: a private always-valid buffer in GTT (AMDGPU_GEM_CREATE_VM_ALWAYS_VALID; omitted from per-submit BO list) -> slot or -1"
+  (declare (type u64 size))
+  (amdgpu-bo-alloc *am* size (amdgpu-const "AMDGPU_GEM_DOMAIN_GTT")
+                   (logior (amdgpu-const "AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED")
+                           (amdgpu-const "AMDGPU_GEM_CREATE_COHERENT")
+                           (amdgpu-const "AMDGPU_GEM_CREATE_VM_ALWAYS_VALID"))
+                   (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE") (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE")
+                           (amdgpu-const "AMDGPU_VM_PAGE_EXECUTABLE"))))
+
+(defun am-wc-bo-av (size)
+  "PR 10: a private always-valid write-combined buffer in GTT (VM_ALWAYS_VALID) -> slot or -1"
+  (declare (type u64 size))
+  (amdgpu-bo-alloc *am* size (amdgpu-const "AMDGPU_GEM_DOMAIN_GTT")
+                   (logior (amdgpu-const "AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED")
+                           (amdgpu-const "AMDGPU_GEM_CREATE_CPU_GTT_USWC")
+                           (amdgpu-const "AMDGPU_GEM_CREATE_VM_ALWAYS_VALID"))
+                   (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE") (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE"))))
+
+(defun am-vram-bo-av (size)
+  "PR 10: a private always-valid render target in VRAM (NO_CPU_ACCESS | VM_ALWAYS_VALID) -> slot or -1"
+  (declare (type u64 size))
+  (amdgpu-bo-alloc *am* size (amdgpu-const "AMDGPU_GEM_DOMAIN_VRAM")
+                   (logior (amdgpu-const "AMDGPU_GEM_CREATE_NO_CPU_ACCESS")
+                           (amdgpu-const "AMDGPU_GEM_CREATE_VM_ALWAYS_VALID"))
+                   (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE") (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE"))))
+
+(defun am-vram-mapped-bo-av (size)
+  "PR 10: a private always-valid CPU-visible write-combined buffer in VRAM (VM_ALWAYS_VALID) -> slot or -1"
+  (declare (type u64 size))
+  (amdgpu-bo-alloc *am* size (amdgpu-const "AMDGPU_GEM_DOMAIN_VRAM")
+                   (logior (amdgpu-const "AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED")
+                           (amdgpu-const "AMDGPU_GEM_CREATE_VM_ALWAYS_VALID"))
+                   (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE") (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE"))))
+
 (defun am-fill-ensure ()
   "allocate fill-target and fill-out BOs on demand and write their VAs into buffer 2 -> 1 or 0"
   (when (and (>= *am-bo-fill-target* 0) (>= *am-bo-fill-out* 0))
@@ -246,7 +281,7 @@
     (setq *am-bo-fill-target* -1 *am-bo-fill-out* -1)
     (if (and (= (amdgpu-open g) 1) (= (amdgpu-query-info g) 1) (= (amdgpu-ctx-create g) 1)
              (= (amdgpu-syncobj-create g) 1)
-             (= (am-bo +am-ib-bytes+) 0) (= (am-bo +am-small-bytes+) 1) (= (am-bo +am-small-bytes+) 2)
+             (= (am-bo-av +am-ib-bytes+) 0) (= (am-bo-av +am-small-bytes+) 1) (= (am-bo-av +am-small-bytes+) 2)
              (or (= (am-fill-needed-p) 0) (= (am-fill-ensure) 1)))
         (progn
           (dotimes (i (am-kernel-len))
