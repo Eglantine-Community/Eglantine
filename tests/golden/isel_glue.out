@@ -12,13 +12,14 @@ x86-64: the glue on 64-bit words
   v128-load cost 508 proved (:OP (:SMEM ISA.X86::VMOVDQU8.XMM.XMM/M128) :V128 (:I64 :SPACE) (:OP ISA.X86::ADD.R/M64.IMM32 :I64 (:I64 (:IMM 32 :SEXT)) (:LEAF (:REG BASE)) (:LEAF D)) (:LEAF :WIDE))
   v128-store none: no cover on the host's tiles
   gpr-to-v128 cost 1005 proved (:OP ISA.X86::VMOVQ.XMM.R64/M64 :V128 (:I64) (:LEAF (:REG A)))
-  jump none: control flow: a tile's result is a value or a store, not a jump
-  patchable-jump none: control flow: a tile's result is a value or a store, not a jump
-  compare-branch none: control flow: a tile's result is a value or a store, not a jump
-  call none: control flow: a tile's result is a value or a store, not a jump
-  return none: control flow: a tile's result is a value or a store, not a jump
-  save-restore none: control flow: a tile's result is a value or a store, not a jump
-x86-64: 12 of 19 goals covered, 12 proved
+  jump cost 5 matched (:CONTROL ISA.X86::JMP.REL32 ((:DISP SEXT 32 ISA.X86::SRC) (:BASE . NEXT)))
+  jump-reg cost 2 matched (:CONTROL ISA.X86::JMP.R/M64 ((ISA.X86::SRC :REG A)))
+  call-reg cost 2 matched (:CONTROL ISA.X86::CALL.R/M64 ((ISA.X86::SRC :REG A)))
+  return cost 1 matched (:CONTROL ISA.X86::RET NIL)
+  push cost 1 matched (:CONTROL ISA.X86::PUSH.R64 ((ISA.X86::SRC :REG A)))
+  pop cost 1 matched (:CONTROL ISA.X86::POP.R64 ((ISA.X86::DEST . A)))
+  compare-branch none: a flag producer and a conditional branch: two forms, no single one
+x86-64: 18 of 20 goals covered, 12 proved
   emitx86 load: mov.r64.r/m64, the plan's mov.r64.r/m64: same; 48 8B 8B 34 12 00 00
   emitx86 load32: mov.r32.r/m32, the plan's mov.r32.r/m32: same; 8B 8B 34 12 00 00
   emitx86 store: mov.r/m64.r64, the plan's mov.r/m64.r64: same; 48 89 8B 34 12 00 00
@@ -50,13 +51,14 @@ A64: the glue on 64-bit words
   v128-load cost 2005 proved (:OP (:SMEM :LOAD 128) :V128 (:I64 :SPACE) (:OP "add-addsub-shift-64" :I64 (:I64 :I64) (:LEAF (:REG BASE)) (:LEAF D)) (:LEAF :WIDE))
   v128-store none: no cover on the host's tiles
   gpr-to-v128 cost 377 proved (:OP "fmov-float-gen-x2d/v128" :V128 (:I64) (:LEAF (:REG A)))
-  jump none: control flow: a tile's result is a value or a store, not a jump
-  patchable-jump none: control flow: a tile's result is a value or a store, not a jump
-  compare-branch none: control flow: a tile's result is a value or a store, not a jump
-  call none: control flow: a tile's result is a value or a store, not a jump
-  return none: control flow: a tile's result is a value or a store, not a jump
-  save-restore none: control flow: a tile's result is a value or a store, not a jump
-A64: 12 of 19 goals covered, 12 proved
+  jump none: no form of the host's description has the goal's effects
+  jump-reg cost 4 matched (:CONTROL ISA.A64::BR ((ISA.A64::RN . A)))
+  call-reg cost 4 matched (:CONTROL ISA.A64::BLR ((ISA.A64::RN . A)))
+  return cost 4 matched (:CONTROL ISA.A64::BR ((ISA.A64::RN . 30)))
+  push none: no form of the host's description has the goal's effects
+  pop none: no form of the host's description has the goal's effects
+  compare-branch none: a flag producer and a conditional branch: two forms, no single one
+A64: 15 of 20 goals covered, 12 proved
 RV64: the glue on 64-bit words
   load none: no cover on the host's tiles
   load32 none: no cover on the host's tiles
@@ -71,13 +73,14 @@ RV64: the glue on 64-bit words
   v128-load none: no cover on the host's tiles
   v128-store none: no cover on the host's tiles
   gpr-to-v128 none: no cover on the host's tiles
-  jump none: control flow: a tile's result is a value or a store, not a jump
-  patchable-jump none: control flow: a tile's result is a value or a store, not a jump
-  compare-branch none: control flow: a tile's result is a value or a store, not a jump
-  call none: control flow: a tile's result is a value or a store, not a jump
-  return none: control flow: a tile's result is a value or a store, not a jump
-  save-restore none: control flow: a tile's result is a value or a store, not a jump
-RV64: 4 of 19 goals covered, 4 proved
+  jump none: the host table gives no control forms (:control-forms)
+  jump-reg none: the host table gives no control forms (:control-forms)
+  call-reg none: the host table gives no control forms (:control-forms)
+  return none: the host table gives no control forms (:control-forms)
+  push none: the host table gives no control forms (:control-forms)
+  pop none: the host table gives no control forms (:control-forms)
+  compare-branch none: the host table gives no control forms (:control-forms)
+RV64: 4 of 20 goals covered, 4 proved
 PPC64: the glue on 64-bit words
   load cost 3 proved (:OP ISA.PPC::LDBRX :I64 (:I64 :I64) (:LEAF (:REG BASE)) (:LEAF D))
   load32 cost 3 proved (:OP ISA.PPC::LWBRX :I64 (:I64 :I64) (:LEAF (:REG BASE)) (:LEAF D))
@@ -92,13 +95,14 @@ PPC64: the glue on 64-bit words
   v128-load none: no cover on the host's tiles
   v128-store none: no cover on the host's tiles
   gpr-to-v128 none: no cover on the host's tiles
-  jump none: control flow: a tile's result is a value or a store, not a jump
-  patchable-jump none: control flow: a tile's result is a value or a store, not a jump
-  compare-branch none: control flow: a tile's result is a value or a store, not a jump
-  call none: control flow: a tile's result is a value or a store, not a jump
-  return none: control flow: a tile's result is a value or a store, not a jump
-  save-restore none: control flow: a tile's result is a value or a store, not a jump
-PPC64: 10 of 19 goals covered, 10 proved
+  jump none: the host table gives no control forms (:control-forms)
+  jump-reg none: the host table gives no control forms (:control-forms)
+  call-reg none: the host table gives no control forms (:control-forms)
+  return none: the host table gives no control forms (:control-forms)
+  push none: the host table gives no control forms (:control-forms)
+  pop none: the host table gives no control forms (:control-forms)
+  compare-branch none: the host table gives no control forms (:control-forms)
+PPC64: 10 of 20 goals covered, 10 proved
 CDC 6600: the glue on 60-bit words
   load none: the table's memory is the guest's (32-bit addresses), the context's has no model
   load32 none: the table's memory is the guest's (32-bit addresses), the context's has no model
@@ -113,11 +117,12 @@ CDC 6600: the glue on 60-bit words
   v128-load none: the table's memory is the guest's (32-bit addresses), the context's has no model
   v128-store none: the table's memory is the guest's (32-bit addresses), the context's has no model
   gpr-to-v128 none: no cover on the host's tiles
-  jump none: control flow: a tile's result is a value or a store, not a jump
-  patchable-jump none: control flow: a tile's result is a value or a store, not a jump
-  compare-branch none: control flow: a tile's result is a value or a store, not a jump
-  call none: control flow: a tile's result is a value or a store, not a jump
-  return none: control flow: a tile's result is a value or a store, not a jump
-  save-restore none: control flow: a tile's result is a value or a store, not a jump
-CDC 6600: 1 of 19 goals covered, 1 proved
+  jump none: the host table gives no control forms (:control-forms)
+  jump-reg none: the host table gives no control forms (:control-forms)
+  call-reg none: the host table gives no control forms (:control-forms)
+  return none: the host table gives no control forms (:control-forms)
+  push none: the host table gives no control forms (:control-forms)
+  pop none: the host table gives no control forms (:control-forms)
+  compare-branch none: the host table gives no control forms (:control-forms)
+CDC 6600: 1 of 20 goals covered, 1 proved
 [exit 0]

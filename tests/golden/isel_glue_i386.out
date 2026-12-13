@@ -12,13 +12,14 @@ IA-32: the glue on 32-bit words
   v128-load none: no cover on the host's tiles
   v128-store none: no cover on the host's tiles
   gpr-to-v128 none: no cover on the host's tiles
-  jump none: control flow: a tile's result is a value or a store, not a jump
-  patchable-jump none: control flow: a tile's result is a value or a store, not a jump
-  compare-branch none: control flow: a tile's result is a value or a store, not a jump
-  call none: control flow: a tile's result is a value or a store, not a jump
-  return none: control flow: a tile's result is a value or a store, not a jump
-  save-restore none: control flow: a tile's result is a value or a store, not a jump
-IA-32: 10 of 19 goals covered, 10 proved
+  jump cost 5 matched (:CONTROL ISA.I386::JMP.REL32 ((:DISP SEXT 32 ISA.I386::SRC) (:BASE . NEXT)))
+  jump-reg cost 2 matched (:CONTROL ISA.I386::JMP.R/M32 ((ISA.I386::SRC :REG A)))
+  call-reg cost 2 matched (:CONTROL ISA.I386::CALL.R/M32 ((ISA.I386::SRC :REG A)))
+  return cost 1 matched (:CONTROL ISA.I386::RET NIL)
+  push cost 1 matched (:CONTROL ISA.I386::PUSH.R32 ((ISA.I386::SRC :REG A)))
+  pop cost 1 matched (:CONTROL ISA.I386::POP.R32 ((ISA.I386::DEST . A)))
+  compare-branch none: a flag producer and a conditional branch: two forms, no single one
+IA-32: 16 of 20 goals covered, 10 proved
   IA-32 rec-glue load 32: mov.r32.r/m32
   IA-32 rec-glue load 16: movzx.r32.r/m16
   IA-32 rec-glue load 8: movzx.r32.r/m8

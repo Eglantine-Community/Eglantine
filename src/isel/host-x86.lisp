@@ -631,4 +631,87 @@
   (defun flatten-symbols (x)
     (cond ((symbolp x) (list x))
           ((consp x) (mapcan #'flatten-symbols (copy-list x)))
-          (t nil))))
+          (t nil)))
+
+  ;; ---- control forms: what a jump, a call, a return, a push or a pop does -------------------
+  ;; glue.lisp's control goals (GLUE-CONTROL-PLAN) read a host's forms as their effects on the next
+  ;; instruction's address, the general registers and memory. A DEFX86 body says them itself: it reads and
+  ;; writes its description's instruction pointer (RIP, EIP: as it runs, the address after the form) and its
+  ;; general registers by name, and memory by MEM and SET-MEM.
+
+  (defvar *x86-control-forms* nil "((mode key . forms) ...): X86-CONTROL-FORMS' answers")
+
+  (defun x86-control-form (f mode)
+    "-> (name params effects) of form F of x86 MODE (an X86-MODE) for glue.lisp's control goals, or nil
+     where symexec does not read its body"
+    (let* ((ops (isa.x86:x86f-operands f))
+           (params (mapcar #'first ops))
+           (pc (isa.x86::x86-mode-pc mode))
+           (gprs (isa.x86::x86-mode-gprs mode))
+           (env0 (append (mapcar (lambda (p) (cons p p)) params)
+                         (list (cons pc pc))
+                         (mapcar (lambda (g) (cons g g)) gprs))))
+      (multiple-value-bind (w env) (symexec (split-traps (isa.x86:x86f-body f)) env0)
+        (unless (or (assoc :unsupported w) (some (lambda (x) (eq (cdr x) :unknown)) w)
+                    (some (lambda (b) (eq (second b) :unknown)) env))
+          (labels ((val (e)
+                     (cond ((eq e pc) 'next)
+                           ((and (symbolp e) (member e gprs)) (list :reg (position e gprs)))
+                           ((atom e) e)
+                           ((and (eq (car e) 'mem) (= (length e) 3)) (list :mem (second e) (val (third e))))
+                           (t (mapcar #'val e))))
+                   (place (x)
+                     (cond ((eq x pc) :npc)
+                           ((member x gprs) (list :reg (position x gprs)))
+                           ((member x params) (list :reg x))
+                           (t x))))
+            (let ((effects nil) (seen nil))
+              (dolist (x w)
+                (cond ((and (consp (car x)) (eq (first (car x)) :effect) (eq (second (car x)) 'set-mem))
+                       (let ((m (cdr x)))
+                         (push (cons (list :mem (second m) (val (third m))) (val (fourth m))) effects)))
+                      ((and (symbolp (car x)) (not (member (car x) seen)))
+                       (push (car x) seen)
+                       (push (cons (place (car x)) (val (cdr x))) effects))))
+              (dolist (b env)
+                (unless (or (member (first b) seen) (eq (second b) (first b)))
+                  (push (cons (place (first b)) (val (second b))) effects)))
+              (list (isa.x86:x86f-name f) params (nreverse effects))))))))
+
+  (defun x86-control-forms (key)
+    "the forms of x86 description KEY (:x86, :i386) that read or write its instruction pointer or a general
+     register no operand names (the stack's forms), as (name params effects) (X86-CONTROL-FORM): of x86-64's,
+     those the build CPU runs"
+    (or (cdr (assoc key *x86-control-forms*))
+        (let* ((mode (isa.x86::x86-mode key))
+               (watch (cons (isa.x86::x86-mode-pc mode) (isa.x86::x86-mode-gprs mode)))
+               (forms (loop for f in (reverse (isa.x86::x86-mode-list mode))
+                            when (and (isa.x86:x86f-body f) (null (isa.x86:x86f-unread f)) (not (isa.x86:x86f-float f))
+                                      (or (not (eq key :x86)) (isa.x86:x86-form-host-p f))
+                                      (mentions-p (isa.x86:x86f-body f) watch))
+                              collect (x86-control-form f mode))))
+          (setq forms (remove nil forms))
+          (push (cons key forms) *x86-control-forms*)
+          forms)))
+
+  (defun x86-sample-bytes (key name)
+    "the bytes of form NAME of x86 description KEY with its register operands 0 and no immediate: what
+     glue.lisp's control goals take the fewest of"
+    (let ((buf (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
+          (f (isa.x86::find-x86-form name (isa.x86::x86-mode key))))
+      (if (eq key :x86)
+          (funcall (find-symbol "X86-EMIT" :isa.x86) buf 0 (isa.x86::x86f-index f) 0 0 0 0)
+          (funcall (find-symbol "I386-EMIT" :isa.i386) buf 0 (isa.x86::x86f-index f) 0 0 0))))
+
+  (defun x86-64-control-forms () (x86-control-forms :x86))
+  (defun x86-64-form-bytes (name) (x86-sample-bytes :x86 name))
+  (defun x86-64-abi-host () :x86-64)
+  (defun i386-control-forms () (x86-control-forms :i386))
+  (defun i386-form-bytes (name) (x86-sample-bytes :i386 name))
+  (defun i386-abi-host () :i386)
+  (define-isel-host-entry :x86 :control-forms 'x86-64-control-forms)
+  (define-isel-host-entry :x86 :form-bytes 'x86-64-form-bytes)
+  (define-isel-host-entry :x86 :abi-host 'x86-64-abi-host)
+  (define-isel-host-entry :i386 :control-forms 'i386-control-forms)
+  (define-isel-host-entry :i386 :form-bytes 'i386-form-bytes)
+  (define-isel-host-entry :i386 :abi-host 'i386-abi-host))

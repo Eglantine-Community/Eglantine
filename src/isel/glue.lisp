@@ -26,14 +26,19 @@
 ;;;; whose addresses wrap at 32 bits as the host's do). A DEFINSN host's tiles read memory as its ISA does,
 ;;;; the goal's own spelling.
 ;;;;
-;;;; :control goals are listed and refused with their reason: a tile's result is a value or a store
-;;;; (tile.lisp), and a jump, a call or a return is neither. Their place is the host's DEFCONTROL and ABI,
-;;;; not the cover (the next step of the series).
+;;;; A :control goal is no tile's: a tile's result is a value or a store (tile.lisp), and a jump, a call or
+;;;; a return writes the next instruction's address. Its effects are written below (GLUE-CONTROL-EFFECTS)
+;;;; from the host's ABI (abi.lisp: the stack pointer, where a call leaves the return address) over places
+;;;; every host has: :npc, the next instruction's address; (:reg n), general register n; (:mem w a), memory.
+;;;; A value may read NEXT, the address after the form, or HERE, the form's own. The host table's
+;;;; :control-forms gives its forms' effects in the same words, read from its description's semantics (the
+;;;; x86 family's DEFX86 bodies, host-x86.lisp; A64's DEFINSN bodies under DEFCONTROL, a64.lisp); the
+;;;; goal's form is the one whose effects are the goal's, its operands bound to the goal's (GLUE-CONTROL-PLAN).
 
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(*glue-goals* glue-cover glue-prove glue-table proved-glue-plan proved-glue-form))
+  (export '(*glue-goals* glue-cover glue-prove glue-table proved-glue-plan proved-glue-form glue-control-form))
 
   (defparameter *glue-goals*
     (list
@@ -76,12 +81,13 @@
      (list :gpr-to-v128 :v128 (lambda (w) (declare (ignore w)) '(:reg a))
            (lambda (w) (declare (ignore w)) nil)
            "a register into a vector register's low bits, the rest 0")
-     (list :jump :control nil nil "a jump to a place in the block or another block (rel32)")
-     (list :patchable-jump :control nil nil "a jump whose target is written again later (a link)")
-     (list :compare-branch :control nil nil "a jump taken when two registers compare so")
-     (list :call :control nil nil "a call of a runtime entry, by the ABI")
-     (list :return :control nil nil "the block's return to its caller")
-     (list :save-restore :control nil nil "a callee-saved register kept on the stack and taken back"))
+     (list :jump :control nil nil "a jump by a signed displacement of 32 bits (in the block, or a link the emitter rewrites)")
+     (list :jump-reg :control nil nil "a jump to the address in a register")
+     (list :call-reg :control nil nil "a call of the address in a register, the return address where the ABI keeps it")
+     (list :return :control nil nil "the return to the caller, from where the ABI keeps the return address")
+     (list :push :control nil nil "a register kept on the stack (a callee-saved one, around a call)")
+     (list :pop :control nil nil "a register taken back from the stack")
+     (list :compare-branch :control nil nil "a jump taken when two registers compare so"))
     "the recompiler's glue as goals (header)")
 
   (defun glue-goal-expr (goal w host)
@@ -99,7 +105,7 @@
     "-> cost and plan of GOAL on HOST (a table, its words W bits), or nil and the reason"
     (cond
       ((eq (second goal) :control)
-       (values nil nil "control flow: a tile's result is a value or a store, not a jump"))
+       (glue-control-plan (first goal) w host))
       ((and (glue-memory-p goal) (getf host :memory) (not (getf (getf host :memory) :space-read))
             (< (getf (getf host :memory) :address-width) w))
        (values nil nil (format nil "the table's memory is the guest's (~D-bit addresses), the context's has no model"
@@ -120,7 +126,10 @@
     (mentions-p (funcall (third goal) 64) '(mem-read mem-write)))
 
   (defun glue-prove (goal w host plan)
-    "the proof of PLAN against GOAL on HOST: (:proved) or why not"
+    "the proof of PLAN against GOAL on HOST: (:proved) or why not; a control goal's plan (:control ...) is the
+     form whose effects are the goal's, as its description's semantics write them (:matched)"
+    (when (eq (second goal) :control)
+      (return-from glue-prove (list :matched)))
     (let* ((e (glue-goal-expr goal w host))
            (fields (funcall (fourth goal) w))
            (tiles (funcall (host-entry host :tiles)))
@@ -210,6 +219,136 @@
       (let ((proof (glue-prove goal w host plan)))
         (unless (eq (first proof) :proved) (error "glue ~S: ~S for ~S" name proof plan)))
       plan))
+
+  ;; ---- control goals: from the host's control-flow semantics and its ABI ---------------------------
+
+  (defun glue-abi-facts (host w)
+    "-> the stack pointer's number and the return address's place (:stack, or a register's number) of HOST's
+     ABI (its table's :abi-host: the recompiler's host key), its words W bits"
+    (let* ((abi (abi-of-host (funcall (host-entry host :abi-host))))
+           (link (abi abi :link)))
+      (declare (ignore w))
+      (values (abi-reg-number abi (abi abi :sp))
+              (if (eq link :stack) :stack (abi-reg-number abi link)))))
+
+  (defun glue-control-effects (name w sp link)
+    "-> the effects of control goal NAME ((place . value) ...: the header's words), its words W bits, the
+     stack pointer register SP and the return address's place LINK (GLUE-ABI-FACTS); nil for a goal no
+     single form does here. A goes for the register the emitter names, D a displacement field"
+    (let* ((b (floor w 8))
+           (down `(wrap ,w (- (:reg ,sp) ,b)))
+           (up `(wrap ,w (+ (:reg ,sp) ,b))))
+      (ecase name
+        (:jump `((:npc . (wrap ,w (+ :base (:disp 32))))))
+        (:jump-reg `((:npc . (:reg a))))
+        (:call-reg (if (eq link :stack)
+                       `((:npc . (:reg a)) ((:mem ,w ,down) . next) ((:reg ,sp) . ,down))
+                       `((:npc . (:reg a)) ((:reg ,link) . (wrap ,w next)))))
+        (:return (if (eq link :stack)
+                     `((:npc . (:mem ,w (:reg ,sp))) ((:reg ,sp) . ,up))
+                     `((:npc . (:reg ,link)))))
+        (:push `(((:mem ,w ,down) . (:reg a)) ((:reg ,sp) . ,down)))
+        (:pop `(((:reg a) . (:mem ,w (:reg ,sp))) ((:reg ,sp) . ,up)))
+        (:compare-branch nil))))
+
+  (defun glue-effect-match (pat e params binds)
+    "BINDS extended so that PAT, a form's effect value or place whose PARAMS are its operands, is E, a goal's:
+     :BASE in E is NEXT or HERE, (:DISP n) a sign-extended field of at least n bits; :fail where it is not"
+    (cond ((eq binds :fail) :fail)
+          ((eq e :base) (if (member pat '(next here)) (acons :base pat binds) :fail))
+          ((and (consp e) (eq (car e) :disp))
+           (if (and (consp pat) (eq (car pat) 'sext) (integerp (second pat)) (>= (second pat) (second e))
+                    (consp (cddr pat)) (not (mentions-p (third pat) '(:reg :mem next here))))
+               (acons :disp pat binds)
+               :fail))
+          ;; an operand is one of the goal's: a register, a name, a number
+          ((and (symbolp pat) (member pat params))
+           (if (or (symbolp e) (integerp e) (and (consp e) (eq (car e) :reg)))
+               (let ((b (assoc pat binds)))
+                 (cond ((null b) (acons pat e binds))
+                       ((equal (cdr b) e) binds)
+                       (t :fail)))
+               :fail))
+          ((atom pat) (if (equal pat e) binds :fail))
+          ((or (atom e) (/= (length pat) (length e))) :fail)
+          (t (let ((b binds))
+               (loop for p in pat for x in e do (setq b (glue-effect-match p x params b)))
+               b))))
+
+  (defun glue-control-norm (e w params)
+    "E, an effect's value or place, in one spelling for every host (W-bit words, PARAMS the form's operands):
+     a register operand the emitter places is a register it allocates, never the encoding's alias of 0 for its
+     number ((if (= p k) c x), x reading (:reg p), is x); a wrap of a wrap the inner one; a W-bit register,
+     W-bit memory or an operand at W bits as it is"
+    (if (atom e)
+        e
+        (let ((e (mapcar (lambda (x) (glue-control-norm x w params)) e)))
+          (cond ((and (eq (car e) 'if) (= (length e) 4) (consp (second e)) (eq (car (second e)) '=)
+                      (member (second (second e)) params) (integerp (third (second e)))
+                      (tree-has (list :reg (second (second e))) (fourth e)))
+                 (fourth e))
+                ((and (eq (car e) 'wrap) (consp (third e)) (eq (car (third e)) 'wrap) (<= (second (third e)) (second e)))
+                 (third e))
+                ((and (eq (car e) 'wrap) (eql (second e) w)
+                      (or (and (consp (third e)) (member (car (third e)) '(:reg :mem)))
+                          (member (third e) params)))
+                 (third e))
+                (t e)))))
+
+  (defun glue-effects-match (form-effects goal-effects params w)
+    "the bindings under which FORM-EFFECTS (one form's, over PARAMS, its words W bits) are GOAL-EFFECTS, each
+     place once and no other written (GLUE-CONTROL-NORM both); :fail when none"
+    (if (/= (length form-effects) (length goal-effects))
+        :fail
+        (let ((binds nil))
+          (dolist (g goal-effects binds)
+            (let ((hit :fail))
+              (dolist (f form-effects)
+                (when (eq hit :fail)
+                  (let ((b (glue-effect-match (glue-control-norm (car f) w params) (car g) params binds)))
+                    (unless (eq b :fail)
+                      (setq hit (glue-effect-match (glue-control-norm (cdr f) w params) (glue-control-norm (cdr g) w params)
+                                                   params b))))))
+              (if (eq hit :fail) (return :fail) (setq binds hit)))))))
+
+  (defvar *glue-control-plans* (make-hash-table :test 'equal) "(host goal w) -> GLUE-CONTROL-PLAN's answer")
+
+  (defun glue-control-plan (name w host)
+    "-> cost, plan (:control form bindings) and nil, or nil, nil and why: the form of HOST whose effects
+     (its table's :control-forms) are control goal NAME's (GLUE-CONTROL-EFFECTS), the fewest bytes first
+     (the table's :form-bytes), then the table's order"
+    (let ((forms (host-entry host :control-forms (lambda () :none))))
+      (cond
+        ((eq (funcall forms) :none)
+         (values nil nil "the host table gives no control forms (:control-forms)"))
+        ((eq (getf host :abi-host :absent) :absent)
+         (values nil nil "the host table names no ABI (:abi-host)"))
+        (t
+         (multiple-value-bind (sp link) (glue-abi-facts host w)
+           (let ((goal (glue-control-effects name w sp link)))
+             (if (null goal)
+                 (values nil nil "a flag producer and a conditional branch: two forms, no single one")
+                 (let ((bytes (host-entry host :form-bytes (lambda (n) (declare (ignore n)) 0)))
+                       (best nil) (best-bytes 0))
+                   (dolist (f (funcall forms))
+                     (let ((b (glue-effects-match (third f) goal (second f) w)))
+                       (unless (eq b :fail)
+                         (let ((n (funcall bytes (first f))))
+                           (when (or (null best) (< n best-bytes))
+                             (setq best (list :control (first f) b) best-bytes n))))))
+                   (if best
+                       (values best-bytes best nil)
+                       (values nil nil "no form of the host's description has the goal's effects"))))))))))
+
+  (defun glue-control-form (name host w)
+    "the name of HOST's form for control goal NAME (its words W bits), once per host and goal; an error
+     where there is none"
+    (let ((key (list host name w)))
+      (or (gethash key *glue-control-plans*)
+          (multiple-value-bind (c p why) (glue-control-plan name w host)
+            (declare (ignore c))
+            (unless p (error "glue ~S: ~A" name why))
+            (setf (gethash key *glue-control-plans*) (second p))))))
 
   (defun glue-table (title host w)
     "print HOST's glue table (a table, its words W bits): each goal's plan and proof, or why it has none"

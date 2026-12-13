@@ -392,8 +392,19 @@ goal's proved plan on the host's table (`rec-glue` in `emitx86.lisp`, `isel:prov
 (x86-64's `[base + disp32]` tiles), else the one tile whose body is the goal with its operands placed
 by the emitter (IA-32's table reaches `[base + d]` only as an address in the form's memory operand; a
 copy is a leaf of every cover). The build proves each against its goal once, when it expands the
-emitter. The immediates, pushes, jumps and calls are still named: their goals have no tile (a
-constant is a leaf of the cover, control flow no value).
+emitter.
+
+The block's control flow comes from the table too: a jump by a 32-bit displacement, a jump to or a call
+of a register, the return, a push and a pop (`rec-glue :jump`, `:jump-reg`, `:call-reg`, `:return`,
+`:push`, `:pop`; space.lisp's write hook likewise). No tile has a jump for its result, so these goals are
+written as effects (`glue-control-effects`): on the next instruction's address, the general registers and
+memory, with the stack pointer and the return address's place from the host's ABI (`abi.lisp`: `:sp`,
+`:link`). Each host table's `:control-forms` reads its forms' effects from its description's semantics
+(x86: the DEFX86 bodies, `host-x86.lisp`; A64: its instructions under DEFCONTROL, `a64.lisp`), and the
+goal's form is the one whose effects are the goal's, its operands the goal's, the fewest bytes first.
+`isel_glue` prints each host's: on A64 the same goals give BR, BLR and BR X30, and no 32-bit jump, push
+or pop. The conditional jumps (a flag producer and a branch, two forms) and the immediates (a constant
+is a leaf of the cover) are still named.
 
 Struct offsets and the addresses of the step entries are host facts only the lowered C
 knows: `(slot-offset ppu gpr)` and `(entry-address rec-step/add)`

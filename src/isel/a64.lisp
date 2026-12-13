@@ -749,6 +749,48 @@
                    (push `(b2i (,op (sext ,w (wrap ,w ,a)) ,b)) out))))))))
       out))
 
+  ;; ---- control forms (glue.lisp's control goals): each branch of the description as its effects -------
+  ;; Under DEFCONTROL (*SX-STATE-VIEW*) a branch writes the slot NPC from PC, the branch's own address
+  ;; (BRANCH-TO, PC-REL), and a call the link register (LINK-ADDRESS): the words of GLUE-CONTROL-EFFECTS.
+
+  (defvar *a64-control-forms* :none "A64-CONTROL-FORMS' answer")
+
+  (defun a64-control-form (i)
+    "-> (name params effects) of A64 instruction I for glue.lisp's control goals, or nil"
+    (let* ((*sx-state-view* t)
+           (w (latest-writes (guest-writes i nil)))
+           (params (mapcar #'first (insn-fields i))))
+      (labels ((val (e)
+                 (cond ((eq e 'pc) 'here)
+                       ((atom e) e)
+                       ;; the link address (DEFCONTROL's :insn-bytes past the branch) is the address after it
+                       ((equal e `(+ pc ,(getf (find-control 'isa.a64::a64 nil) :insn-bytes))) 'next)
+                       ((and (eq (car e) 'mem-read) (>= (length e) 3)) (list :mem (second e) (val (third e))))
+                       (t (mapcar #'val e)))))
+        (unless (or (null w) (some (lambda (x) (eq (cdr x) :unknown)) w))
+          (list (insn-name i) params
+                (loop for (k . v) in (reverse w)
+                      collect (cons (cond ((equal k '(:place (:slot npc))) :npc)
+                                          ((and (consp k) (eq (car k) :effect) (eq (second k) 'mem-write))
+                                           (list :mem (second v) (val (third v))))
+                                          (t k))
+                                    (if (and (consp k) (eq (car k) :effect)) (val (fourth v)) (val v)))))))))
+
+  (defun a64-control-forms ()
+    "the A64 instructions that branch, as (name params effects) (A64-CONTROL-FORM)"
+    (when (eq *a64-control-forms* :none)
+      (setq *a64-control-forms*
+            (remove nil (loop for i in (isa-insn-list 'isa.a64::a64)
+                              when (mentions-p (insn-canon i) '(branch-to isa.a64:a64-npc))
+                                collect (a64-control-form i)))))
+    *a64-control-forms*)
+
+  (defun a64-abi-host () :a64)
+  (defun a64-form-bytes (name) (declare (ignore name)) 4)
+  (define-isel-host-entry :a64 :control-forms 'a64-control-forms)
+  (define-isel-host-entry :a64 :abi-host 'a64-abi-host)
+  (define-isel-host-entry :a64 :form-bytes 'a64-form-bytes)
+
   ;; the host table (tile.lisp): what a pair onto A64 binds with
   (define-isel-host :a64
     :tiles a64-tiles :narrow-tiles a64-scalar-tiles :leaf-p a64-leaf-p :cost a64-cost :leaf-cost a64-leaf-cost
