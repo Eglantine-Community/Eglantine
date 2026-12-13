@@ -145,9 +145,13 @@
     "VERIFY-INSN-PAIR of GUEST instruction NAME's PLAN on HOST, a 32-bit
      guest's registers held as their images"
     (verify-insn-pair guest (mips-host host) name plan dest traps samples
-                      :image (if (= (mips-xlen guest) 32)
-                                 (lambda (v) (ldb (byte 64 0) (sext 32 v)))
-                                 #'identity)))
+                      :image (mips-mips-image guest host)))
+
+  (defun mips-mips-image (guest host)
+    "a 32-bit guest's register on a 64-bit host: its value sign-extended, as the host's 32-bit
+     operations leave it (a form -> form, PROVE-WRITE's and VERIFY-INSN-PAIR's IMAGE); else nil"
+    (and (= (mips-xlen guest) 32) (= (mips-xlen host) 64)
+         (lambda (x) `(wrap 64 (sext 32 ,x)))))
 
   ;; ---- proofs ----------------------------------------------------------------------
 
@@ -159,29 +163,15 @@
      of its registers, fields and memory. A 32-bit guest on a 64-bit host:
      the plan reads each register as its image, (wrap 64 (sext 32 r)), and
      what it writes to a register must be the image of the guest's value"
-    (let ((table (mips-host host))
-          (image (and (= (mips-xlen guest) 32) (= (mips-xlen host) 64))))
+    (let ((table (mips-host host)) (image (mips-mips-image guest host)))
       (loop for (name cost plan dest) in tilings
             when plan
               collect (multiple-value-bind (r us)
                           (timed
                             (let* ((insn (find-insn guest name))
-                                   (fields (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn)))
-                                   (v (nth-value 1 (mips-guest-raw insn))))
-                              (if (not image)
-                                  (prove-write (if dest (list :gpr dest) '(:store)) v plan
-                                               :host table :fields fields :isa guest)
-                                  (let ((p (catch 'unprovable (host-plan-expr plan table))))
-                                    (if (and (consp p) (eq (car p) :unsupported))
-                                        p
-                                        (let ((p (sublis (loop for f in (insn-fields insn)
-                                                               collect (cons (list :reg (first f))
-                                                                             `(wrap 64 (sext 32 (:reg ,(first f))))))
-                                                         p :test #'equal)))
-                                          (if dest
-                                              (prove-same `(wrap 64 (sext 32 ,v)) `(wrap 64 ,p)
-                                                          :fields fields :isa guest :reg-width 64)
-                                              (prove-store-same v p :fields fields :isa guest :reg-width 64))))))))
+                                   (fields (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn))))
+                              (prove-write (if dest (list :gpr dest) '(:store)) (nth-value 1 (mips-guest-raw insn)) plan
+                                           :host table :fields fields :isa guest :image image)))
                         (list name r us)))))
 
   (defun print-mips-mips (guest host &optional (samples 0))

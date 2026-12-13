@@ -123,33 +123,65 @@
              (list :refuted (format nil "call plan ~S differs from declared guest call ~S" plan guest)))
             (t (list :proved)))))
 
-  (defun prove-write (target guest plan &key host fields slots assume isa)
+  (defun image-leaves (x image)
+    "X with each guest register leaf (:reg r) as its IMAGE (a form -> the form of its value as the host
+     holds it), or X when IMAGE is nil"
+    (cond ((null image) x)
+          ((atom x) x)
+          ((eq (car x) :reg) (funcall image x))
+          ((eq (car x) 'quote) x)
+          ;; every element, the operator's place too: a LET's first binding is a list there
+          (t (mapcar (lambda (y) (image-leaves y image)) x))))
+
+  (defun image-function (image)
+    "IMAGE (a form -> form, or a value -> value) as a function of values, as VERIFY-PLANS takes it"
+    (if image
+        (lambda (v) (let ((r (funcall image v))) (if (integerp r) r (eval r))))
+        #'identity))
+
+  (defun compared-width (isa target)
+    "the bits of TARGET that a plan must give: a guest register's whole host register (at least 64
+     bits: VERIFY-PLANS compares as many), another target its own width"
+    (let ((w (target-width isa target)))
+      (if (member (car target) '(:gpr :reg)) (max 64 w) w)))
+
+  (defun prove-write (target guest plan &key host fields slots assume isa image)
     "-> the status of one write: GUEST, what ISA's instruction writes to
      TARGET, against PLAN made of HOST's (a table) tiles, seen through its
      operand view; for every value of FIELDS ((name . width) ...), of ISA's
      registers ((:slot s) leaves: SLOTS, ((name . width) ...)) and of memory,
-     where ASSUME holds"
+     where ASSUME holds. A guest register holds its value as IMAGE says (a
+     form -> the form of the host's value; nil: the value, zero-extended): the
+     plan reads each register as its image, and must write the image of the
+     guest's value to all COMPARED-WIDTH bits, as VERIFY-PLANS checks it. The
+     bits above the guest's width are then no junk that a later reader takes
+     as clean"
     (when (eq (car target) :call)
       (return-from prove-write (prove-call-target target guest plan)))
     (let ((operand (host-entry host :operand))
-          (host (catch 'unprovable (host-plan-expr plan host))))
+          (host (image-leaves (catch 'unprovable (host-plan-expr plan host)) image)))
       (cond ((and (consp host) (eq (car host) :unsupported)) host)
             ((member (car target) '(:store :sstore))
              (prove-store-same guest host :fields fields :slots slots :assume assume :isa isa
                                           :reg-width (or (guest-gpr-held-width isa) (target-width isa '(:gpr nil)))))
             (t
              (let* ((w (target-width isa target))
-                    (kind (if (> w 64) :v128 :i64)))
-               (prove-same `(wrap ,w ,guest) `(wrap ,w ,(funcall operand kind host))
+                    (cw (compared-width isa target))
+                    (kind (if (> w 64) :v128 :i64))
+                    ;; without an image, what the guest stores, as VERIFY-PLANS reads it back (a register of
+                    ;; 32 bits in a place of 64 may hold what a wider read gave it: the R3000A's MFHI); with
+                    ;; one, the image of its value
+                    (g (if (and image (member (car target) '(:gpr :reg))) (funcall image `(wrap ,w ,guest)) guest)))
+               (prove-same `(wrap ,cw ,g) `(wrap ,cw ,(funcall operand kind host))
                            :fields fields :slots slots :assume assume :isa isa
                            :reg-width (or (guest-gpr-held-width isa) (target-width isa '(:gpr nil)))))))))
 
-  (defun prove-writes (writes plans &rest keys &key host fields slots assume isa)
+  (defun prove-writes (writes plans &rest keys &key host fields slots assume isa image)
     "-> (:proved), with :exact and :lemma when a proof had float forms
      (prove.lisp's MITER), or the status of the first of PLANS ((target .
      plan) ...) not proved equal to its write in WRITES ((target . expr) ...,
      the same targets in the same order); KEYS as PROVE-WRITE's"
-    (declare (ignore fields slots assume isa))
+    (declare (ignore fields slots assume isa image))
     (let ((exact nil) (lemma nil)
           (*prove-host-ieee-nan* (and (consp host) (eq (getf (getf host :fenv) :nan) :preserve))))
       (or (loop for (target . plan) in plans

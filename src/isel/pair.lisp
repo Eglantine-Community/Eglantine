@@ -179,23 +179,25 @@
                                       (and plans (insn-pair-guards insn)) ntraps)
                                 out)))))))))))))
 
-  (defun verify-insn-pair (guest host name plan dest traps samples &key (image #'identity) files slots clobbered)
+  (defun verify-insn-pair (guest host name plan dest traps samples &key image files slots clobbered)
     "how many of SAMPLES random runs of GUEST instruction NAME agree with
      PLAN on HOST (a host table) (VERIFY-PLANS): the trap conditions TRAPS
      hold exactly when the guest raises, and when it does not, the plan
      traps nowhere and gives the same value of register field DEST (IMAGE:
-     a guest register's value as the host holds it) or (DEST nil) the same
-     bytes in memory. FILES, SLOTS and CLOBBERED as VERIFY-PLANS's"
+     a guest register's value as the host holds it, as PROVE-INSN-PAIR's: a
+     form -> form, or a value -> value) or (DEST nil) the same bytes in
+     memory. FILES, SLOTS and CLOBBERED as VERIFY-PLANS's"
     (let ((insn (find-insn guest name)))
       (values (verify-plans insn (if (eq dest :writes) (cdr plan) (list (cons (dest-target dest) plan))) samples
                             :guards (insn-pair-guards insn) :assume (guest-assumptions insn) :traps traps
-                            :host host :image image :files files :slots slots :clobbered clobbered))))
+                            :host host :image (image-function image) :files files :slots slots :clobbered clobbered))))
 
-  (defun prove-insn-pair (guest host tilings)
+  (defun prove-insn-pair (guest host tilings &key image)
     "((name status microseconds) ...) for every covering of TILINGS
      (INSN-PAIR-TILINGS of GUEST on HOST, a host table), proved against what
      the guest instruction writes as symexec finds it (not its normal form:
-     WIDTH-NORMAL is checked too)"
+     WIDTH-NORMAL is checked too); IMAGE as PROVE-WRITE's, the same that
+     VERIFY-INSN-PAIR samples with"
     (loop for (name cost plan dest) in tilings
           when plan
             collect (multiple-value-bind (r us)
@@ -216,12 +218,12 @@
                                                                       :test #'equal)
                                               for r = (if w
                                                           (prove-write target (cdr w) p :host host :fields fields :slots slots
-                                                                       :assume no-trap :isa guest)
+                                                                       :assume no-trap :isa guest :image image)
                                                           (list :unsupported (format nil "no write of ~S" target)))
                                               unless (eq (car r) :proved) return r)
                                         '(:proved))
                                     (prove-write (dest-target dest) (cdr (first ws)) plan :host host :fields fields
-                                                 :slots slots :assume no-trap :isa guest))))))
+                                                 :slots slots :assume no-trap :isa guest :image image))))))
                       (list name r us))))
 
   ;; ---- a lane guest -------------------------------------------------------------------

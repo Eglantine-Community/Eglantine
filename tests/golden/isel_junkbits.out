@@ -1,0 +1,5 @@
+addu's plan: (:OP (:CLRLWI 32) :I64 (:I64) (:OP ISA.PPC::ADD :I64 (:I64 :I64) (:LEAF (:REG ISA.MIPS::RS)) (:LEAF (:REG ISA.MIPS::RT))))
+addu, the pair's plan: proof proved, samples 64/64, agree
+addu, the add alone (junk in bits 32 to 63): proof refuted, samples 32/64, agree
+addu, the add alone, the image sign-extended: proof refuted, samples 33/64, agree
+[exit 0]
