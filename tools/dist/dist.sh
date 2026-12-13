@@ -483,6 +483,12 @@ if [ "$os" != dos ]; then
 			mkdir -p "$work/$key"
 			tar -xf "$tgz" -C "$work/$key"
 			srcdir=$(ls -d "$work/$key"/*/ | head -n 1)
+			if [ "$key" = sdl3 ] && [ "$arch" = m68k ]; then
+				# m68k SysV ABI aligns 4-byte types to 2 bytes: sizeof({Uint8; void*}) is 6, not 2*sizeof(void*)
+				sdl_stdinc=${srcdir}include/SDL3/SDL_stdinc.h
+				sed 's/sizeof(SDL_alignment_test) == (2 \* sizeof(void \*))/sizeof(SDL_alignment_test) == (sizeof(void *) + __alignof__(void *))/' \
+					"$sdl_stdinc" >"$sdl_stdinc.tmp" && mv "$sdl_stdinc.tmp" "$sdl_stdinc"
+			fi
 			echo "dist.sh: $key: $(basename "$srcdir") for $target"
 			# shellcheck disable=SC2086 # the lists are words
 			cmake -S "$srcdir" -B "$work/$key/build" $gen -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$deps" \
