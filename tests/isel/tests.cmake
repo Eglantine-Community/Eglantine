@@ -407,6 +407,9 @@ xspe_eval_test(isel_r3kppc ${XSPE_CORE} ${isel_r3k_flat} ${isel_ppc_cell} ${XSPE
 # (tests/isel/branchsel.lisp)
 xspe_eval_test(isel_branchsel ${XSPE_CORE} ${XSPE_RV64} ${isel_ppc_cell} ${XSPE_ISEL_CORE} ${XSPE_ISEL_PPC}
     ${CMAKE_CURRENT_LIST_DIR}/branchsel.lisp)
+# a host's own skip and compare-and-branch forms read as control forms, on a host made for the test
+# (tests/isel/branchskip.lisp)
+xspe_eval_test(isel_branchskip ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/branchskip.lisp)
 # a host's DEFREGS :join view in the cover: the UNIVAC 1219's A from AU and AL (tests/isel/joincover.lisp)
 xspe_u1219_files(isel_u1219_l "u1219")
 xspe_eval_test(isel_joincover ${XSPE_CORE} ${XSPE_X86} ${isel_u1219_l} ${XSPE_ISEL_CORE}

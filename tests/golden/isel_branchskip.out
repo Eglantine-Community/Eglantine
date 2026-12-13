@@ -1,0 +1,12 @@
+skh's control forms:
+  (isa.skh::skz :skip (= (:reg isa.skh::ra) 0) 1)
+  (isa.skh::skltu :skip (< (:reg isa.skh::ra) (:reg isa.skh::rb)) 1)
+  (isa.skh::sknz :skip (not (= (:reg isa.skh::ra) 0)) 1)
+  (isa.skh::beq :branch (= (:reg isa.skh::ra) (:reg isa.skh::rb)) (wrap 16 (+ (:slot npc) (sext 6 isa.skh::off))))
+no control cover: cost 16, plan :select
+a control cover of 3: cost 3, plan :skip
+a control cover of 20: cost 16, plan :select
+a control cover of 16: cost 16, plan :select
+a control cover of none: cost 16, plan :select
+a register write: cost 16, plan :select
+[exit 0]

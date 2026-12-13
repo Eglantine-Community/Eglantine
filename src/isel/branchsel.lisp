@@ -17,11 +17,16 @@
 ;;;; select high gets the flag and the mask where they cost less; a host with none has the mask alone. Only
 ;;;; the next pc: on every write, A64's CRC32 on x86-64 ran past its search budget. Each plan is proved as
 ;;;; every plan is.
+;;;;
+;;;; A host's own control forms (HOST-CONTROL-FORMS): a skip (the 1219's SKP forms: the next instruction
+;;;; passed over when a test holds) or a compare-and-branch, read from its semantics. A guest's choice of
+;;;; the next pc maps onto one without a mask; *NEXT-PC-CONTROL-COVER* is where a host layer will cover it
+;;;; so (the 1219's, with G1). Until then it is nil, and no plan uses a control form.
 
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(select-as-mask))
+  (export '(select-as-mask host-control-forms))
 
   (defvar *next-pc-spellings* nil
     "functions (expr kind) -> other spellings of a next pc's whole expression that the search's strategies
@@ -45,11 +50,16 @@
          (let ((n (symbol-name (second target))))
            (or (string= n "NPC") (string= n "NPC-HI") (eql 0 (search "NPC-L" n))))))
 
+  (defvar *next-pc-control-cover* nil
+    "nil, or a function (expr kind) -> the cost and the plan of a next pc EXPR with one of the host's own
+     control forms (HOST-CONTROL-FORMS), or nil: COVER-NEXT-PC prices it beside the others. No host layer
+     gives one yet (the 1219's skips come with its layer, G1)")
+
   (defun cover-next-pc (c p expr kind memo target &optional leaves)
     "C and P, a write's cover (nil when it has none); for a write of the next pc (NEXT-PC-TARGET-P: a
-     branch), the cheapest of them and the covers of EXPR's spellings from *NEXT-PC-SPELLINGS* (KIND,
-     LEAVES and MEMO as COVER's), a tie to C and P. Other writes keep what they had: a choice in a data
-     value (a CRC's loop, a conditional move) has its own search"
+     branch), the cheapest of them, the covers of EXPR's spellings from *NEXT-PC-SPELLINGS* (KIND,
+     LEAVES and MEMO as COVER's) and *NEXT-PC-CONTROL-COVER*'s plan, a tie to the earlier. Other writes
+     keep what they had: a choice in a data value (a CRC's loop, a conditional move) has its own search"
     (if (not (next-pc-target-p target))
         (values c p)
         (let ((best c) (best-plan p))
@@ -58,7 +68,40 @@
                      (setq best rc best-plan rp))))
             (dolist (f *next-pc-spellings*)
               (dolist (r (funcall f expr kind))
-                (multiple-value-bind (rc rp) (cover r kind leaves memo) (try rc rp)))))
+                (multiple-value-bind (rc rp) (cover r kind leaves memo) (try rc rp))))
+            (when *next-pc-control-cover*
+              (multiple-value-bind (rc rp) (funcall *next-pc-control-cover* expr kind) (try rc rp))))
           (values best best-plan))))
+
+  (defun next-pc-skip-distance (x)
+    "K when X, a next pc a host instruction writes, is the next pc it had plus the constant K, else nil"
+    (let ((x (simp x)))
+      (when (and (consp x) (eq (car x) 'wrap)) (setq x (third x)))
+      (and (consp x) (eq (car x) '+) (= (length x) 3)
+           (let ((a (second x)) (b (third x)))
+             (cond ((and (equal a '(:slot npc)) (integerp b)) b)
+                   ((and (equal b '(:slot npc)) (integerp a)) a))))))
+
+  (defun host-control-form (insn)
+    "-> the control form of INSN, a host instruction whose one write is its next pc as a choice
+     (if TEST X npc) (or (if TEST npc X), TEST negated), TEST reading its operands only, or nil:
+     (:skip TEST K) when X is npc + K (a skip: the K units after it passed over),
+     (:branch TEST X) otherwise (a compare-and-branch to X, of its fields)"
+    (let* ((w (latest-writes (let ((*sx-state-view* t)) (guest-writes insn (guest-assumptions insn)))))
+           (e (and (= (length w) 1) (equal (car (first w)) '(:place (:slot npc))) (cdr (first w)))))
+      (when (and (consp e) (eq (car e) 'if) (= (length e) 4))
+        (multiple-value-bind (test x)
+            (cond ((equal (fourth e) '(:slot npc)) (values (second e) (third e)))
+                  ((equal (third e) '(:slot npc)) (values `(not ,(second e)) (fourth e))))
+          (when (and x (not (tree-has '(:slot npc) test)))
+            (let ((k (next-pc-skip-distance x)))
+              (if k (list :skip test k) (list :branch test (simp x)))))))))
+
+  (defun host-control-forms (isa)
+    "-> ((name . control-form) ...): the instructions of the DEFINSN ISA ISA that HOST-CONTROL-FORM reads
+     as a skip or a compare-and-branch, in its order"
+    (loop for i in (isa-insn-list isa)
+          for f = (host-control-form i)
+          when f collect (cons (insn-name i) f)))
 
   (pushnew 'select-as-mask *next-pc-spellings*))
