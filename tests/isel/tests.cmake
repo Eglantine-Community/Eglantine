@@ -1041,3 +1041,8 @@ xspe_eval_test(isel_regclass ${XSPE_CORE} ${isel_c60_6600} ${isel_ppc_cell} ${XS
 # CDC 6600, PowerPC/Cell PPU and x86-64 (src/isel/scoreboard.lisp)
 xspe_eval_test(isel_scoreboard ${XSPE_CORE} ${isel_c60_6600} ${XSPE_ISEL_CORE}
     ${CMAKE_CURRENT_LIST_DIR}/scoreboard.lisp)
+# Universal lazy flags and producer-reader flag fusion (Gap 3, src/isel/flagfuse.lisp):
+# SAT-proved across x86-64 -> PPU/A64/RV64/x86-64, 6502 -> CDC 6600, and A64 -> RV64
+xspe_eval_test(isel_flagfuse ${XSPE_CORE} ${XSPE_X86} ${isel_m65_l} ${isel_c60_6600}
+    ${isel_ppc_cell} ${XSPE_A64_EL0} ${XSPE_RV64} ${XSPE_ISEL_CORE}
+    ${CMAKE_CURRENT_LIST_DIR}/flagfuse.lisp)

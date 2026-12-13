@@ -80,6 +80,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/pair.lisp
     ${CMAKE_CURRENT_LIST_DIR}/front.lisp
     ${CMAKE_CURRENT_LIST_DIR}/liveness.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/flagfuse.lisp
     ${CMAKE_CURRENT_LIST_DIR}/split.lisp
     ${CMAKE_CURRENT_LIST_DIR}/glue.lisp
     ${CMAKE_CURRENT_LIST_DIR}/autopair.lisp)
