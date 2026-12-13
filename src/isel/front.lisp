@@ -379,9 +379,14 @@
            (*static-test-p* #'static-p)
            (*static-guards* nil)
            (*trap-place* (and (member isa *trap-guests*) *guest-trap-place*))
-           (body (if (and npc-place def-npc)
-                     (cons `(setf ,npc-place ,def-npc) (insn-canon insn))
-                     (insn-canon insn)))
+           ;; the calls of a declared address map read as their guarded expressions (frontmem.lisp), an
+           ;; instruction then starting with no exception pending
+           (mapped (multiple-value-list (guest-address-map-body isa (insn-canon insn))))
+           (body (let* ((exc (and (second mapped) (find-exceptions isa nil)))
+                        (b (if exc (cons `(setf ,(core::exct-place exc) 0) (first mapped)) (first mapped))))
+                   (if (and npc-place def-npc)
+                       (cons `(setf ,npc-place ,def-npc) b)
+                       b)))
            ;; a register written whole in one branch and by fields in the other is one value
            ;; (symexec.lisp, SX-FOLD-REGISTERS)
            (w (flet ((run ()
@@ -394,6 +399,7 @@
            ;; ... and its control writes one branch goal (frontflow.lisp)
            (w (let ((f (guest-branch-fold isa w)))
                 (if (stringp f) (return-from guest-effects (guest-effects-fail f)) f)))
+           (w (if (second mapped) (guest-address-map-writes isa w) w))
            (call-entries (remove-if-not (lambda (p)
                                           (and (consp (car p)) (eq (caar p) :effect)
                                                (core:find-call (second (car p)))))
@@ -435,6 +441,7 @@
                     (cond ((eq place :unsupported) :fail)
                           ((and *trap-place* (equal place (list :place *trap-place*))) *guest-trap-place*)
                           ;; a branch goal (GUEST-BRANCH-FOLD): its static target in the pair's terms
+                          ((and (guest-branch-target-p place) (eq (car place) :jump-reg)) place)
                           ((guest-branch-target-p place)
                            (list* :branch (guest-state-view isa (second place) :slots sl :files fl) (cddr place)))
                           ((eq (car place) :reg) (list :gpr (second place)))
@@ -1240,7 +1247,10 @@
                                    for s = (find-if (lambda (x) (core::same-name-p (car x) (first sd))) (guest-slots isa))
                                    unless s do (error "the seed ~S: ~A is no slot of ~A" sd (first sd) (core::isa-key isa))
                                    unless (assoc (car s) sl) collect s)))
+            (multiple-value-bind (canon base) (guest-address-map-sampling isa (find-insn isa name))
+            (let ((*verify-base* (or base *verify-base*)))
             (verify-plans (find-insn isa name) (remove *guest-trap-place* writes :key #'car :test #'equal) samples
+                          :canon canon
                           :values (guest-branch-values isa (find-insn isa name) assume (mapcar #'car writes)
                                                        :slots sl :files fl :extra-readers extra-readers)
                           :clobbered (guest-branch-clobbered (mapcar #'car writes))
@@ -1255,7 +1265,7 @@
                                            (lambda (slot v)
                                              (dolist (sd seeds v)
                                                (when (core::same-name-p slot (first sd))
-                                                 (setq v (dpb (fourth sd) (byte (third sd) (second sd)) v))))))))))))
+                                                 (setq v (dpb (fourth sd) (byte (third sd) (second sd)) v))))))))))))))
 
   (defun guest-proof-effects (isa insn guards writes assume &key host slots files extra-readers fpr-compat)
     "-> guest writes for SAT proof (memory-model = #'identity) and optional pin assumption; HOST's own trap

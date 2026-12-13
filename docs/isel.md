@@ -347,9 +347,20 @@ one front-end per pair:
   (b2i C))`: nnpc's `(if C T nnpc)`, the taken flag's `(if C 1 taken)`
   and a branch-likely's NULLIFY folded exactly (`guest-branch-fold`), T a
   static target the translator computes, C the condition a plan covers and
-  SAT proves. A guest without a delay slot keeps its next pc as a slot
+  SAT proves; an unconditional jump to a register's value (jr, jalr) is
+  `((:jump-reg 1) . target)`, the target the plan's value. A guest without
+  a delay slot keeps its next pc as a slot
   write, and on a split guest (`frontwide.lisp`) each limb of it is
   covered as a flag and a mask (`branchsel.lisp`);
+* `frontmem.lisp`: a guest's address translation in the generic front. A
+  build declares a function's ranges (`define-guest-address-map`: in
+  `[low, high]` the call is an expression of the address, an aligned access
+  with no effect: the VR4300's KSEG0 and KSEG1), and the front reads each
+  call as that expression under a guard, a trap condition where the address
+  is outside or unaligned: the recompiler leaves those to the interpreter.
+  The declaration is the build's axiom; the plans are proved under it. A
+  store of the guest's width on a narrower host is a store of each host
+  word (`frontwide.lisp`), the words proved together against the guest's;
 * `recplans.lisp`: the plans the recompiler takes, got right after the
   pairs and before the machine's own areas ("The search cache", below).
 

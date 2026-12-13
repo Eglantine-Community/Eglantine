@@ -1,4 +1,4 @@
-r3000a -> cdc6600, instruction by instruction: 15 of 115 instructions with a proved plan (26 variants), 0 of them partial; 12 with only plans that write nothing (12 variants); 88 refused
+r3000a -> cdc6600, instruction by instruction: 17 of 115 instructions with a proved plan (28 variants), 1 of them partial; 12 with only plans that write nothing (12 variants); 86 refused
   42 no covering: the host's tiles cover none of its cases: add addi sub mult multu div divu beq bne blez bgtz bltz bgez bltzal bgezal jal mtc0 rfe c0 lwc0 swc0 mfc1 mtc1 cfc1 ctc1 bc1f bc1t lwc1 swc1 c1 mfc3 mtc3 cfc3 ctc3 bc3f bc3t lwc3 swc3 c3 bc2f bc2t c2
   9 trivial: no covering of one of its cases: a write to (:GPR ISA.MIPS::RD): addu subu nor sll sra sllv srav slt sltu
   8 no case: a write it cannot take: (:EFFECT ISA.MIPS::GTE-NC): ncs nct nccs ncct ncds ncdt cc cdp
@@ -10,7 +10,6 @@ r3000a -> cdc6600, instruction by instruction: 15 of 115 instructions with a pro
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS::GTE-AVSZ): avsz3 avsz4
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS::GTE-RTP): rtps rtpt
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS:GTE-READ): mfc2 cfc2
-  2 no case: a branch target that reads a register: a register jump: jr jalr
   2 no case: a value symexec cannot follow: (:EFFECT ISA.MIPS:MIPS-LFV): lwl lwr
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-READ16): lh lhu
   2 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-READ8): lb lbu
@@ -22,6 +21,7 @@ r3000a -> cdc6600, instruction by instruction: 15 of 115 instructions with a pro
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS::GTE-SQR): sqr
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS::GTE-MVMVA): mvmva
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS::GTE-NCLIP): nclip
+  1 partial: no covering of one of its cases: a write to (:GPR ISA.MIPS::RD): jalr
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE16): sh
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE8): sb
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-READ32): lw
@@ -62,5 +62,7 @@ r3000a -> cdc6600, instruction by instruction: 15 of 115 instructions with a pro
   mthi (0 NIL (((:SLOT HI 64) :LEAF (:REG ISA.MIPS::RS))) ((ISA.MIPS::RS . 2)))
   mtlo (0 NIL (((:SLOT LO 64) :LEAF (:REG ISA.MIPS::RS))) ((ISA.MIPS::RS . 2)))
   j (3 NIL (((:BRANCH (WRAP 32 (LOGIOR (LOGAND (+ PC 4 0) 4026531840) (ASH ISA.MIPS::TARGET 2))) 1 NIL) :OP (:ZERO ISA.CDC60::SX-BK ISA.CDC60::J 0) :I64 ((:FIELD 18)) (:LEAF 1))) NIL)
+  jr (6 NIL (((:JUMP-REG 1) :OP ISA.CDC60::BXANDN :I64 (:I64 :I64) (:LEAF (:REG ISA.MIPS::RS)) (:OP (:MX-CONST ISA.CDC60::MX 28) :I64 NIL))) ((ISA.MIPS::RS . 2)))
+  jalr (6 ((= ISA.MIPS::RD 0)) (((:JUMP-REG 1) :OP ISA.CDC60::BXANDN :I64 (:I64 :I64) (:LEAF (:REG ISA.MIPS::RS)) (:OP (:MX-CONST ISA.CDC60::MX 28) :I64 NIL))) ((ISA.MIPS::RD . 0) (ISA.MIPS::RS . 2)))
   mfc0 (3 ((= ISA.MIPS::RT 0) (NOT (IF (< ISA.MIPS::RD 3) (< ISA.MIPS::RD 3) (IF (= ISA.MIPS::RD 4) (= ISA.MIPS::RD 4) (= ISA.MIPS::RD 10)))) (NOT (< ISA.MIPS::RD 16))) (((:TRAP) :STATIC (< ISA.MIPS::RD 16) NIL (:OP (:ZERO ISA.CDC60::SX-BK ISA.CDC60::J 0) :I64 ((:FIELD 18)) (:LEAF 0)))) ((ISA.MIPS::RT . 0)))
 [exit 0]

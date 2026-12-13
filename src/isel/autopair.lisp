@@ -70,7 +70,11 @@
      holds, else the reason it is dropped"
     (multiple-value-bind (ok n)
         (let ((*seed* (guest-sample-seed name)))
-          (verify-guest-variant isa host name variant *auto-pair-samples*))
+          ;; the samples run the guest's interpreter, whose console (an HLE build's gaps) is no report
+          (let ((r nil))
+            (with-output-to-string (*standard-output*)
+              (setq r (multiple-value-list (verify-guest-variant isa host name variant *auto-pair-samples*))))
+            (values-list r)))
       (if (< ok n)
           (format nil "a sample disagrees (~D of ~D hold)" ok n)
           (let ((r (prove-guest-variant isa host name variant)))

@@ -80,7 +80,9 @@
       (:field (fourth target))
       (:call-arg (fourth target))
       ;; a branch goal's condition, 0 or 1 (frontflow.lisp), as a trap's
-      ((:trap :branch) 32)))
+      ((:trap :branch) 32)
+      ;; a register jump's target (frontflow.lisp): an address of the guest
+      (:jump-reg (getf (find-control isa) :addr-width))))
 
   (defun host-plan-tiles (host)
     "HOST's (a table) tiles a plan may use: a search's, an instruction's results taken together (host.lisp's

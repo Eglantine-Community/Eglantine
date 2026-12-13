@@ -917,6 +917,14 @@
         ((null name) (unprovable "not a store" x))
         ;; a plan node marked shared (PLAN-EXPR): its store
         ((eq (car x) '%plan-node) (blast-store (third x) env))
+        ;; stores one after another (a wide store as host words, frontwide.lisp): their bytes in order, one
+        ;; space
+        ((eq (car x) 'progn)
+         (let ((bytes nil) (space nil))
+           (dolist (s (cdr x) (values bytes space))
+             (multiple-value-bind (b sp) (blast-store s env)
+               (when (and space (not (equal sp space))) (unprovable "stores to two spaces" x))
+               (setq bytes (append bytes b) space sp)))))
         ((member (car x) '(let let*))
          (multiple-value-bind (new names) (blast-bindings (car x) (second x) env)
            (let ((*fexact-bindings* names)) (blast-store (car (last (cddr x))) new))))

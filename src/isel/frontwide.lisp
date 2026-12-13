@@ -112,19 +112,30 @@
                                           (funcall norm `(wrap ,limb-width ,(nth k parts))))
                                     out))))))
             (:store
-             (unless (and (consp v) (eq (car v) 'le-store) (integerp (second v)) (<= (second v) limb-width))
+             (unless (and (consp v) (eq (car v) 'le-store) (integerp (second v))
+                          (or (<= (second v) limb-width) (= (second v) (* limbs limb-width))))
                (return :fail))
              (let ((a (funcall split (third v))) (d (funcall split (fourth v))))
                (unless (and a d (not (wide-split-none-p (list (first a) (first d))))) (return :fail))
-               (push (cons target (list 'le-store (second v)
-                                        (funcall norm `(wrap ,limb-width ,(first a)))
-                                        (funcall norm `(wrap ,(second v) ,(first d)))))
-                     out)))
+               (if (<= (second v) limb-width)
+                   (push (cons target (list 'le-store (second v)
+                                            (funcall norm `(wrap ,limb-width ,(first a)))
+                                            (funcall norm `(wrap ,(second v) ,(first d)))))
+                         out)
+                   ;; a store of the guest's width: a store of each limb, limb k at k host words past
+                   ;; the address (the host's memory is little-endian: HOST-MEMORY-MODEL's le-store)
+                   (loop for k below limbs
+                         do (when (wide-split-none-p (nth k d)) (return-from guest-wide-writes :fail))
+                            (push (cons (if (= k 0) target (list :store k))
+                                        (list 'le-store limb-width
+                                              (funcall norm `(wrap ,limb-width (+ ,(first a) ,(* k (floor limb-width 8)))))
+                                              (funcall norm `(wrap ,limb-width ,(nth k d)))))
+                                  out)))))
             ;; a call of the ISA's (DEFCALL) as it is; its arguments of at most a limb, their low limbs
             (:call (push ef out))
             ;; a branch goal's condition (frontflow.lisp), 0 or 1: its limb 0, the others 0
             ;; a branch goal's condition (frontflow.lisp) and the trap conditions (*TRAP-GUESTS*), 0 or 1
-            ((:branch :trap)
+            ((:branch :trap :jump-reg)
              (let ((parts (funcall split v)))
                (unless (and parts (not (wide-split-none-p (first parts))) (every (lambda (x) (eql x 0)) (cdr parts)))
                  (return :fail))
@@ -187,6 +198,8 @@
                             do (return-from guest-wide-limb-of (values (list :slot base w) k))))
          (let ((w (cdr (assoc s slots))))
            (values (list :slot s (if (and (integerp w) (> w limb-width)) w (third target))) 0))))
+      ;; a store of the guest's width as host words: (:store), then (:store k)
+      (:store (values '(:store) (or (second target) 0)))
       (t (values target 0))))
 
   (defun guest-wide-joined-targets (writes stride slots limbs limb-width)
@@ -253,10 +266,16 @@
                                         (prove-same `(b2i (/= ,trap 0))
                                                     `(b2i (/= (wrap ,limb-width ,(funcall operand :i64 p)) 0))
                                                     :fields fields :slots proof-slots :assume pre :isa isa))
+                                       ;; a store: its limbs' stores together, once (limb 0's turn), as the guest's
+                                       ((and (eq (car target) :store) (> k 0)) (list :proved))
                                        ((eq (car target) :store)
-                                        (prove-store-same v (funcall operand :effect p)
-                                                          :fields fields :slots proof-slots :assume quiet :isa isa
-                                                          :reg-width limb-width))
+                                        (let ((ps (loop for (tg . pl) in writes
+                                                        when (eq (car tg) :store)
+                                                          collect (funcall operand :effect
+                                                                           (catch 'unprovable (host-plan-expr pl host))))))
+                                          (prove-store-same v (if (cdr ps) `(progn ,@ps) (first ps))
+                                                            :fields fields :slots proof-slots :assume quiet :isa isa
+                                                            :reg-width limb-width)))
                                        (t
                                         (let* ((x (funcall operand :i64 p))
                                                ;; a (:gpr-then ...) plan reads the place's new limb 0
@@ -288,7 +307,10 @@
       (loop for (place . ls) in (nreverse parts)
             collect (cons place
                           (if (eq (car place) :store)
-                              (sublis view (third (first ls)) :test #'equal)
+                              ;; the limbs' stores in their order (LS holds them last first)
+                              (let ((ss (mapcar (lambda (x) (sublis view (third x) :test #'equal))
+                                                (sort (copy-list ls) #'< :key #'first))))
+                                (if (cdr ss) `(progn ,@ss) (first ss)))
                               (let* ((lo (sublis view (third (find 0 ls :key #'first)) :test #'equal))
                                      (lo-leaf (and (eq (car place) :gpr) (wide-reg-limb (second place) 0 stride)))
                                      (limb (lambda (k)
@@ -316,10 +338,13 @@
                ;; the trap conditions' plan: where its value is not 0 the interpreter runs the instruction
                (trap (cdr (assoc *guest-trap-place* all :test #'equal)))
                (exprs (remove *guest-trap-place* all :key #'car :test #'equal)))
+          (multiple-value-bind (canon base) (guest-address-map-sampling isa insn)
+          (let ((*verify-base* (or base *verify-base*)))
           (verify-plans insn (mapcar (lambda (e) (list (car e))) exprs) samples
+                        :canon canon
                         :traps (and trap (list `(b2i (/= (wrap ,limb-width ,trap) 0))))
                         :guards (remove-if #'seed-guard-p guards) :assume assume :host host :slots sl :files fl
                         :exprs exprs
                         :values (guest-branch-values isa insn assume (mapcar #'car exprs)
                                                      :slots sl :files fl :extra-readers extra-readers)
-                        :clobbered (guest-branch-clobbered (mapcar #'car exprs))))))))
+                        :clobbered (guest-branch-clobbered (mapcar #'car exprs))))))))))

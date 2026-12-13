@@ -37,8 +37,9 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
   (defun guest-branch-target-p (target)
-    "is TARGET a branch goal's ((:branch T delay likely), GUEST-BRANCH-FOLD)?"
-    (and (consp target) (eq (car target) :branch)))
+    "is TARGET a branch goal's ((:branch T delay likely) or a register jump's (:jump-reg delay),
+     GUEST-BRANCH-FOLD)?"
+    (and (consp target) (member (car target) '(:branch :jump-reg)) t))
 
   (defun flow-place-name (place)
     "the accessor's name (a string) of a place form (accessor cpu), else nil"
@@ -107,11 +108,10 @@
              (out nil))
         (when (or (eq v :unknown) (mentions-p v '(:unknown)))
           (return-from guest-branch-fold "a next pc symexec cannot follow"))
-        (when (flow-reads-state-p target names)
-          (return-from guest-branch-fold
-            (if (and (consp v) (eq (car v) 'if))
-                "a next pc after the slot that is not one static target under one condition"
-                "a branch target that reads a register: a register jump")))
+        (when (and conditional (flow-reads-state-p target names))
+          (return-from guest-branch-fold "a branch target that reads a register under a condition"))
+        (when (and (not conditional) (consp v) (eq (car v) 'if))
+          (return-from guest-branch-fold "a next pc after the slot that is not one static target under one condition"))
         (dolist (p w)
           (let ((place (car p)) (x (cdr p)))
             (cond ((eq p nnpc))
@@ -144,7 +144,10 @@
                           (and call (member call calls :test #'equal))))
                        (t (push p out)))))
                   (t (push p out)))))
-        (cons (cons (list :branch target 1 likely) (if (eq c t) 1 `(b2i ,c)))
+        (cons (if (flow-reads-state-p target names)
+                  ;; a register jump (MIPS's jr, jalr): the target is the plan's value, the jump the glue's
+                  (cons (list :jump-reg 1) target)
+                  (cons (list :branch target 1 likely) (if (eq c t) 1 `(b2i ,c))))
               (nreverse out)))))
 
   (defun guest-branch-clobbered (targets)
