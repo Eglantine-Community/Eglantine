@@ -110,6 +110,10 @@ xspe_eval_test(isel_c16 ${XSPE_CORE} ${isel_c16_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL
     ${CMAKE_CURRENT_LIST_DIR}/c16.lisp)
 xspe_eval_test(isel_c16tiles ${XSPE_CORE} ${isel_c16_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL_C16}
     ${CMAKE_CURRENT_LIST_DIR}/c16tiles.lisp)
+# the UNIVAC 1219's words (src/isa/u1219): a right shift by a constant has a range (CONST-RANGE), core's
+# (ones n) folds (SIMP), its one's complement add written with no all-ones form left
+xspe_u1219_files(isel_u1219_l "u1219")
+xspe_eval_test(isel_u1219fold ${XSPE_CORE} ${isel_u1219_l} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/u1219fold.lisp)
 xspe_eval_test(isel_regnames ${XSPE_CORE} ${isel_m65_l} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/regnames.lisp)
 # RV64 -> RV64: one description as guest and host (src/isel/rv64.lisp,
 # rv64rv64.lisp), every covering against the guest instruction on random inputs

@@ -787,6 +787,11 @@
                            (let ((k (if (eq (second x) 'fcvt) 4 3))) (and (integerp (nth k x)) (<= 0 (nth k x) 4))))
                       (let ((k (if (eq (second x) 'fcvt) 4 3)))
                         (append (subseq x 0 k) (list (nth (nth k x) *rounding-modes*)) (nthcdr (1+ k) x))))
+                     ;; core's (ones n [pos]) of constants is its value: a description's all-ones
+                     ;; (u1219's OC-ADD) is a number, as a guest's is
+                     ((and (eq (car x) 'ones) (integerp (second x)) (<= 0 (second x) 4096)
+                           (or (null (cddr x)) (and (integerp (third x)) (<= 0 (third x) 4096) (null (cdddr x)))))
+                      (ash (1- (ash 1 (second x))) (or (third x) 0)))
                      ;; arithmetic on constants
                      ((and (member (car x) '(+ - * ash logand logior logxor))
                            (cdr x) (every #'integerp (cdr x))

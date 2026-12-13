@@ -1131,7 +1131,9 @@
           ((and (eq (car x) 'clz) (integerp (second x)))
            (let ((w (uwidth (third x))))
              (values (if (and w (< w (second x))) (- (second x) w) 0) (second x))))
-          ((and (eq (car x) 'ash) (integerp (third x)) (>= (third x) 0))
+          ;; a shift by a constant, left or right: ASH is monotone in its value (a right shift
+          ;; rounds down), so the range's ends shift to the new range's ends
+          ((and (eq (car x) 'ash) (integerp (third x)))
            (multiple-value-bind (lo hi) (const-range (second x))
              (and lo (values (ash lo (third x)) (ash hi (third x))))))
           ;; a nonnegative value shifted left by a count known in a range (a field's: a CR field's
