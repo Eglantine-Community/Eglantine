@@ -1066,6 +1066,8 @@
      that its work does not depend on what its worker searched before"
     (let* ((sl (or slots (guest-slots isa)))
            (fl (if files files (guest-files isa)))
+           ;; a register's value wrapped to the host's register width (a DEFINSN host's :gpr-width), else 64
+           (hw (host-entry host :gpr-width 64))
            (front (guest-front isa host :no-stores (or no-stores (eq strategy :synth))
                                :slots sl :files fl :extra-readers extra-readers
                                :drop-flags drop-flags :fpr-compat fpr-compat :seeds seeds :combine combine)))
@@ -1148,14 +1150,14 @@
                                              (*search-uncovered* uncovered))
                                          (if (eq strategy :best)
                                              (best-search-variants
-                                              insn items (cover-strategy (guest-memo isa insn memo-table) sl) sl isa
+                                              insn items (cover-strategy (guest-memo isa insn memo-table) sl hw) sl isa
                                               (lambda (v)
                                                 (prove-guest-variant isa host (insn-name insn) v
                                                                      :slots sl :files fl :extra-readers extra-readers
                                                                      :fpr-compat fpr-compat)))
                                              (search-variants insn (lambda (i) (declare (ignore i)) items)
                                                               (ecase strategy
-                                                                (:cover (cover-strategy (guest-memo isa insn memo-table) sl))
+                                                                (:cover (cover-strategy (guest-memo isa insn memo-table) sl hw))
                                                                 (:egraph (egraph-strategy))
                                                                 (:synth (synth-strategy :slots sl :isa isa))))))))
                                 (guest-search-entry

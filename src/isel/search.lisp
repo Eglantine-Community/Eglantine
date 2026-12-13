@@ -252,12 +252,15 @@
                      (t (every #'ok (cdr x))))))
       (ok expr)))
 
-  (defun cover-strategy (memo &optional slots)
+  (defun cover-strategy (memo &optional slots (reg-width 64))
     "the tree cover as a strategy: a write's expression (wrapped to 64 or 128
      bits by target kind, its static choices lifted) covered with the memo
-     table MEMO; when *P2-EGRAPH-FUSE-ENABLED* and ISEL-SUPEROPT-ENABLED-P are
-     true, a write of 64 bits or less or a store to main memory that reads
-     no place wider than 64 bits (ENGINE-LEAVES-P) also goes through the
+     table MEMO, else, for a register of a host whose registers are REG-WIDTH
+     bits (a DEFINSN host's :gpr-width, from its DEFREGS: the 6600's 60), the
+     expression wrapped to REG-WIDTH, as the host's tiles wrap theirs;
+     when *P2-EGRAPH-FUSE-ENABLED* and ISEL-SUPEROPT-ENABLED-P are true,
+     a write of 64 bits or less or a store to main memory that reads no
+     place wider than 64 bits (ENGINE-LEAVES-P) also goes through the
      ported superoptimization engines (Pieces 2, 4, 5) with PROVE-SAME proof
      gating and host MCA cost comparison (Piece 1), proved with the guest's
      state SLOTS (the PPU's when nil)"
@@ -277,7 +280,14 @@
                     ;; no cover: the same value with its and-nots as masks (MASK-AND-NOT), the SPU's branch targets
                     (let* ((m (and (null c) (mask-and-not expr)))
                            (alt (and m (not (equal m expr)) (static-split (simp m)))))
-                      (if (and alt (not (equal alt expr))) (cover alt kind nil memo) (values c p))))
+                      (multiple-value-bind (c p) (if (and alt (not (equal alt expr))) (cover alt kind nil memo) (values c p))
+                        ;; no cover: the value at the host's register width, which SIMP drops where the value
+                        ;; fits (a host of 64-bit registers never comes here)
+                        (let ((hx (and (null c) (eq kind :i64) (/= reg-width 64)
+                                       (static-split (simp `(wrap ,reg-width ,e))))))
+                          (if (and hx (not (equal hx expr)))
+                              (progn (setq expr hx) (cover hx kind nil memo))
+                              (values c p))))))
                 (cond
                   ;; the engines' pieces model integers of 64 bits or less and main memory's stores
                   ((and *p2-egraph-fuse-enabled* (isel-superopt-enabled-p)
