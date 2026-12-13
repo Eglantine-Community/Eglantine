@@ -324,6 +324,12 @@ xspe_eval_test(isel_vr4300x86 ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/mips/
 xspe_mips_files(isel_r3k r3000a ON)
 xspe_eval_test(isel_r3000ax86 ${XSPE_CORE} ${isel_r3k} ${XSPE_X86}
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_MIPSX86} ${CMAKE_CURRENT_LIST_DIR}/r3000ax86.lisp)
+# R3000A -> A64 with no pair file (src/isel/autopair.lisp): every instruction searched alone, sampled and proved on
+# the A64 host's isel table; which have a proved plan, and each refusal's reason (the plans only: no recompiler yet)
+xspe_eval_test(isel_r3ka64auto ${XSPE_CORE} ${isel_r3k} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
+    ${XSPE_ISEL_A64} ${CMAKE_CURRENT_LIST_DIR}/r3ka64au.lisp)
+set_tests_properties(isel_r3ka64auto PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+xspe_ctil_opts(TESTS isel_r3ka64auto OPTS --workers ${XSPE_CTIL_WORKERS})
 # R3000A -> the CDC 6600 and -> RV64 through the generic pair, no pair file: the hosts' width facts derived from
 # their DEFREGS (src/isel/host.lisp, INSN-HOST), each plan proved (r3khost.lisp)
 xspe_cdc60_files(isel_c60_6600 "cdc6600" ON)
