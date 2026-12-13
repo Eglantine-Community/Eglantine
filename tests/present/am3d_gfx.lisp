@@ -27,6 +27,21 @@
 (defparameter *gfx-saw-blend-on* 0)
 (defparameter *gfx-saw-blend-off* 0)
 (defparameter *gfx-saw-blend-rop3-bug* 0)
+(defparameter *gfx-saw-stencil-on* 0)
+(defparameter *gfx-saw-stencil-opval* 0)
+(defparameter *gfx-saw-stencil-s8* 0)
+(defparameter *gfx-saw-face-cw* 0)
+(defparameter *gfx-saw-rop3-xor* 0)
+(defparameter *gfx-saw-pt-prim* 0)
+(defparameter *gfx-saw-ln-prim* 0)
+(defparameter *gfx-saw-pt-size* 0)
+(defparameter *gfx-saw-ln-width* 0)
+(defparameter *gfx-saw-ln-stip* 0)
+(defparameter *gfx-saw-mrt4-mask* 0)
+(defparameter *gfx-saw-mrt4-colfmt* 0)
+(defparameter *gfx-saw-fp16-info* 0)
+(defparameter *gfx-saw-fp32-info* 0)
+(defparameter *gfx-saw-fp32-colfmt* 0)
 (defparameter *gfx-slots-seen* nil)
 
 (defun present::am3d-on-submit (ib-dwords)
@@ -50,7 +65,13 @@
                      (case op
                        (#x28 (incf *gfx-pkt-ctx-ctrl*))     ; PKT3_CONTEXT_CONTROL
                        (#x12 (incf *gfx-pkt-clear-state*))  ; PKT3_CLEAR_STATE
-                       (#x7A (incf *gfx-pkt-ucfg-idx*))     ; PKT3_SET_UCONFIG_REG_INDEX
+                       (#x7A                                ; PKT3_SET_UCONFIG_REG_INDEX
+                        (incf *gfx-pkt-ucfg-idx*)
+                        (let* ((reg (logand (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 1) 4))) #xFFFF))
+                               (v (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 2) 4)))))
+                          (when (= (+ #x30000 (* reg 4)) #x30908) ; VGT_PRIMITIVE_TYPE
+                            (when (= v 1) (incf *gfx-saw-pt-prim*))
+                            (when (= v 2) (incf *gfx-saw-ln-prim*)))))
                        (#x76 (incf *gfx-pkt-set-sh*))       ; PKT3_SET_SH_REG
                        (#x2D (incf *gfx-pkt-draw-auto*))    ; PKT3_DRAW_INDEX_AUTO
                        (#x50 (incf *gfx-pkt-dma-copy*))     ; PKT3_DMA_DATA
@@ -61,13 +82,29 @@
                             (let ((byte-reg (+ #x28000 (* (+ reg k) 4)))
                                   (v (host-amdgpu-map-read32 ib-m (+ ib-base (* (+ pos 2 k) 4)))))
                               (case byte-reg
-                                (#x28714 (when (= v 4) (setq saw-colfmt4 1))) ; SPI_SHADER_COL_FORMAT = FP16_ABGR
+                                (#x28044 (when (= v #x181) (incf *gfx-saw-stencil-s8*))) ; DB_STENCIL_INFO = S8 | SW_64KB_Z_X
+                                (#x28430 (when (and (= (ldb (byte 8 24) v) 1) (/= (ldb (byte 8 0) v) 0))
+                                           (incf *gfx-saw-stencil-opval*))) ; DB_STENCILREFMASK STENCILOPVAL=1
+                                (#x28714
+                                 (when (= v 4) (setq saw-colfmt4 1))        ; SPI_SHADER_COL_FORMAT = FP16_ABGR
+                                 (when (= v #x4444) (incf *gfx-saw-mrt4-colfmt*))
+                                 (when (= v 9) (incf *gfx-saw-fp32-colfmt*)))
                                 (#x28754 (when (= v 5) (setq saw-downconv5 1))) ; SX_PS_DOWNCONVERT = 8_8_8_8
                                 (#x28760
                                  (when (= v 0) (incf *gfx-saw-blend-on*))
                                  (when (= v #x06000600) (incf *gfx-saw-blend-off*)))
                                 (#x28780
-                                 (when (logbitp 31 v) (incf *gfx-saw-blend-rop3-bug*)))))))))
+                                 (when (logbitp 31 v) (incf *gfx-saw-blend-rop3-bug*)))
+                                (#x28800 (when (and (logbitp 0 v) (logbitp 7 v)) (incf *gfx-saw-stencil-on*)))
+                                (#x28808 (when (= v #x00660011) (incf *gfx-saw-rop3-xor*))) ; DISABLE_DUAL_QUAD=1 | ROP3_XOR
+                                (#x28814 (when (= v 4) (incf *gfx-saw-face-cw*))) ; PA_SU_SC_MODE_CNTL FACE=1 (CW front)
+                                (#x28A00 (when (= v #x00380038) (incf *gfx-saw-pt-size*))) ; 7.0px point size
+                                (#x28A08 (when (= v #x0018) (incf *gfx-saw-ln-width*))) ; 3.0px line width
+                                (#x28A48 (when (= v 6) (incf *gfx-saw-ln-stip*))) ; LINE_STIPPLE_ENABLE | VPORT_SCISSOR
+                                (#x2823C (when (= v #xFFFF) (incf *gfx-saw-mrt4-mask*))) ; CB_TARGET_MASK MRT0..3
+                                (#x28C70
+                                 (when (= v #x00060730) (incf *gfx-saw-fp16-info*))
+                                 (when (= v #x00060738) (incf *gfx-saw-fp32-info*)))))))))
                      (incf pos (+ 1 cnt))))))
     (when (and (= saw-colfmt4 1) (= saw-downconv5 1))
       (incf *gfx-saw-rb-plus*)))
@@ -123,6 +160,46 @@
                  (> vs4-ndw 0) (= vs4-pos 1) (= vs4-p3 1)
                  (> ps-ndw 0) (= ps-mrt0 1) (= ps-mrtz 1) (= ps-null 1))
       (error "present_am3d_gfx: grvrdna GFX VS/PS codegen check failed"))))
+
+;;; ---- 1b. Phase 2 grvrdna codegen checks (clear PS32, MRT0..3 mixed FP16/FP32, TMU image_sample_lz)
+
+(defun code-has-dword (ndw word)
+  (dotimes (i ndw 0)
+    (when (= (aref isel::*rd-code* i) word) (return 1))))
+
+(let* ((cps32-ndw (isel::grvrdna-build-gfx-clear-ps32))
+       (cps32-exp (code-has-exp-target cps32-ndw 0 0))) ; MRT0, COMPR = 0 (32_ABGR)
+  ;; MRT4 PS with MRT0..2 FP16_ABGR (compr=1) and MRT3 32_ABGR (compr=0)
+  (isel::grv-reset)
+  (let ((st (isel::grv "state0" :imm 0))
+        (c1 (isel::grv "const" :imm (f32-bits 1.0))))
+    (dotimes (m 4)
+      (dotimes (c 4)
+        (setq st (isel::grv "output" st c1 :imm (+ (* 4 m) c)))))
+    (isel::grv-root st))
+  (let* ((mrt-ndw (isel::grvrdna-compile-ps 0 0 0 4 8)) ; nmrt=4, exp32-mask=#b1000
+         (m0 (code-has-exp-target mrt-ndw 0 1))
+         (m1 (code-has-exp-target mrt-ndw 1 1))
+         (m2 (code-has-exp-target mrt-ndw 2 1))
+         (m3 (code-has-exp-target mrt-ndw 3 0)))
+    ;; Hardware TMU image_sample_lz PS
+    (isel::grv-reset)
+    (let* ((st (isel::grv "state0" :imm 0))
+           (su (isel::grv "input" :imm 0))
+           (sv (isel::grv "input" :imm 1))
+           (smp (isel::grv-node (isel::grv-kind "sample") isel::+grv-tuple+ 0 su sv 0 2)))
+      (dotimes (c 4)
+        (setq st (isel::grv "output" st (isel::grv-out smp c isel::+grv-u32+) :imm c)))
+      (isel::grv-root st))
+    (let* ((tmu-ndw (isel::grvrdna-compile-ps 1 0 0 1 0))
+           (tmu-used isel::*grvrdna-ps-uses-tmu*)
+           (tmu-mimg (code-has-dword tmu-ndw #xF09C0F08))) ; image_sample_lz dmask:0xf dim:2D
+      (format t "grvrdna gfx p2: cps32=~D(exp32=~D) mrt4=~D(m0=~D,m1=~D,m2=~D,m3_32=~D) tmu=~D(used=~D,mimg=~D)~%"
+              cps32-ndw cps32-exp mrt-ndw m0 m1 m2 m3 tmu-ndw tmu-used tmu-mimg)
+      (unless (and (> cps32-ndw 0) (= cps32-exp 1)
+                   (> mrt-ndw 0) (= m0 1) (= m1 1) (= m2 1) (= m3 1)
+                   (> tmu-ndw 0) (= tmu-used 1) (= tmu-mimg 1))
+        (error "present_am3d_gfx: Phase 2 grvrdna codegen check failed")))))
 
 ;;; ---- 2. End-to-end 3-frame native GFX10.3 PM4 + gpustate + async ring + deferred stencil ---------
 
@@ -293,4 +370,143 @@
                  (= deferred-before 1) (= sval-before #x5A)
                  (= deferred-after 0) (= st-px0 #x5A) (= st-last #x5A))
       (error "present_am3d_gfx: invariant check failed"))))
+
+;;; ---- 3. Phase 2 end-to-end GFX10.3 PM4 checks (stencil, logic op, points/lines, MRT0..3, FP16/FP32, TMU)
+
+(let ((r (make-rsx))
+      (fp-tex (isa.rsx::fp-memory-words
+               (list (isa.rsx::fp-assemble 'isa.rsx::tex :dst 0 :tex 0 :attr 4
+                                           :src0 (isa.rsx::fp-src-bits :input 0) :end t))))
+      (fp-mrt (isa.rsx::fp-memory-words
+               (list (isa.rsx::fp-assemble 'isa.rsx::mov :dst 0 :attr 1 :src0 (isa.rsx::fp-src-bits :input 0))
+                     (isa.rsx::fp-assemble 'isa.rsx::mov :dst 2 :attr 1 :src0 (isa.rsx::fp-src-bits :input 0))
+                     (isa.rsx::fp-assemble 'isa.rsx::mov :dst 3 :attr 1 :src0 (isa.rsx::fp-src-bits :input 0))
+                     (isa.rsx::fp-assemble 'isa.rsx::mov :dst 4 :attr 1 :src0 (isa.rsx::fp-src-bits :input 0) :end t))))
+      (vp-p2 (loop for i in (list (isa.rsx::vp-assemble :vec 'isa.rsx::vmov :vres t :dst 0 :isrc 0
+                                                        :src0 (isa.rsx::vp-src-bits :input 0))
+                                  (isa.rsx::vp-assemble :vec 'isa.rsx::vmov :vres t :dst 1 :isrc 3
+                                                        :src0 (isa.rsx::vp-src-bits :input 0))
+                                  (isa.rsx::vp-assemble :vec 'isa.rsx::vmov :vres t :dst 7 :isrc 8
+                                                        :src0 (isa.rsx::vp-src-bits :input 0) :end t))
+                   append (loop for k below 4 collect (ldb (byte 32 (* 32 (- 3 k))) i)))))
+  (setf (rsx-io-base r) +io+ (rsx-io-size r) #x1000000
+        (rsx-control r) +control+ (rsx-label-base r) +labels+
+        (aref (rsx-display-width r) 0) +w+ (aref (rsx-display-height r) 0) +h+
+        (aref (rsx-display-pitch r) 0) (* 4 +w+) (rsx-display-count r) 1)
+  (loop for w in fp-tex for i from 0 do (mem-write 32 (+ #xC0020100 (* 4 i)) w))
+  (loop for w in fp-mrt for i from 0 do (mem-write 32 (+ #xC0020200 (* 4 i)) w))
+  ;; 4x4 RGBA8 texture at local #x30000
+  (dotimes (i 16) (mem-write 32 (+ #xC0030000 (* 4 i)) #xFF8040C0))
+  ;; TEX0 UVs at +io+#x102000
+  (dotimes (i 3)
+    (mem-write 32 (+ +io+ #x102000 (* 16 i) 0) (f32-bits 0.5))
+    (mem-write 32 (+ +io+ #x102000 (* 16 i) 4) (f32-bits 0.5))
+    (mem-write 32 (+ +io+ #x102000 (* 16 i) 8) (f32-bits 0.0))
+    (mem-write 32 (+ +io+ #x102000 (* 16 i) 12) (f32-bits 1.0)))
+  (let* ((p2-src
+           `((NV4097_SET_CONTEXT_DMA_COLOR_A #xFEED0000 #xFEED0000)
+             (NV4097_SET_CONTEXT_DMA_COLOR_B #xFEED0000)
+             (NV4097_SET_CONTEXT_DMA_COLOR_C #xFEED0000)
+             (NV4097_SET_CONTEXT_DMA_COLOR_D #xFEED0000)
+             (NV4097_SET_SURFACE_CLIP_HORIZONTAL ,(ash +w+ 16) ,(ash +h+ 16) #x148 ,(* 4 +w+) 0 #x10000)
+             (NV4097_SET_SURFACE_PITCH_Z ,(* 4 +w+))
+             (NV4097_SET_SURFACE_COLOR_TARGET 1)
+             (NV4097_SET_VIEWPORT_HORIZONTAL ,(ash +w+ 16) ,(ash +h+ 16))
+             (NV4097_SET_VIEWPORT_OFFSET 32.0 16.0 0.5 0.0 32.0 16.0 0.5 0.0)
+             (NV4097_SET_SCISSOR_HORIZONTAL ,(ash +w+ 16) ,(ash +h+ 16))
+             (NV4097_SET_COLOR_CLEAR_VALUE #xFF102030)
+             (NV4097_SET_ZSTENCIL_CLEAR_VALUE #xFFFFFF00)
+             (NV4097_SET_CLEAR_RECT_HORIZONTAL ,(ash +w+ 16) ,(ash +h+ 16))
+             (NV4097_CLEAR_SURFACE #xF3)
+             (NV4097_SET_TRANSFORM_PROGRAM_LOAD 0)
+             (NV4097_SET_TRANSFORM_PROGRAM ,@vp-p2)
+             (NV4097_SET_TRANSFORM_PROGRAM_START 0)
+             (NV4097_SET_VERTEX_ATTRIB_OUTPUT_MASK ,(logior 1 2 (ash 1 14)))
+             (NV4097_SET_SHADER_CONTROL #x40)
+             (NV4097_SET_SHADER_PROGRAM #x20001)
+             (NV4097_SET_VERTEX_DATA_ARRAY_OFFSET #x80100000 0 0 #x80101000 0 0 0 0 #x80102000)
+             (NV4097_SET_VERTEX_DATA_ARRAY_FORMAT #x1042 0 0 #x0444 0 0 0 0 #x1042)
+             ;; 1. Hardware two-sided stencil draw
+             (NV4097_SET_STENCIL_TEST_ENABLE 1)
+             (NV4097_SET_TWO_SIDED_STENCIL_TEST_ENABLE 1)
+             (NV4097_SET_STENCIL_MASK #xFF) (NV4097_SET_STENCIL_FUNC #x0207)
+             (NV4097_SET_STENCIL_FUNC_REF #x05) (NV4097_SET_STENCIL_FUNC_MASK #xFF)
+             (NV4097_SET_STENCIL_OP_FAIL #x1E00) (NV4097_SET_STENCIL_OP_ZFAIL #x1E00) (NV4097_SET_STENCIL_OP_ZPASS #x1E01)
+             (NV4097_SET_BACK_STENCIL_MASK #xFF) (NV4097_SET_BACK_STENCIL_FUNC #x0207)
+             (NV4097_SET_BACK_STENCIL_FUNC_REF #x01) (NV4097_SET_BACK_STENCIL_FUNC_MASK #xFF)
+             (NV4097_SET_BACK_STENCIL_OP_FAIL #x1E00) (NV4097_SET_BACK_STENCIL_OP_ZFAIL #x1E00) (NV4097_SET_BACK_STENCIL_OP_ZPASS #x1E02)
+             ,@(draw 0 3)
+             (NV4097_SET_STENCIL_TEST_ENABLE 0)
+             ;; 2. Hardware logic op (ROP3 XOR) draw
+             (NV4097_SET_LOGIC_OP_ENABLE 1) (NV4097_SET_LOGIC_OP #x1506)
+             ,@(draw 0 3)
+             (NV4097_SET_LOGIC_OP_ENABLE 0)
+             ;; 3. Hardware points (7.0px) & stippled wide lines (3.0px)
+             (NV4097_SET_POINT_SIZE ,(f32-bits 7.0))
+             (NV4097_SET_BEGIN_END 1) (NV4097_DRAW_ARRAYS ,(ash 2 24)) (NV4097_SET_BEGIN_END 0)
+             (NV4097_SET_LINE_WIDTH 24)
+             (NV4097_SET_LINE_STIPPLE 1)
+             (NV4097_SET_LINE_STIPPLE_PATTERN ,(logior 2 (ash #xAAAA 16)))
+             (NV4097_SET_BEGIN_END 2) (NV4097_DRAW_ARRAYS ,(ash 1 24)) (NV4097_SET_BEGIN_END 0)
+             (NV4097_SET_LINE_STIPPLE 0)
+             ;; 4. Hardware TMU textured draw
+             (NV4097_SET_SHADER_PROGRAM #x20101)
+             (NV4097_SET_TEXTURE_OFFSET #x30000)
+             (NV4097_SET_TEXTURE_FORMAT ,(logior 1 8 (ash 2 4) (ash #xA5 8) (ash 1 16)))
+             (NV4097_SET_TEXTURE_ADDRESS #x00030101)
+             (NV4097_SET_TEXTURE_CONTROL0 #x80000000)
+             (NV4097_SET_TEXTURE_CONTROL1 #xAAE4)
+             (NV4097_SET_TEXTURE_FILTER ,(logior (ash 2 16) (ash 2 24)))
+             (NV4097_SET_TEXTURE_IMAGE_RECT ,(logior (ash 4 16) 4))
+             (NV4097_SET_TEXTURE_CONTROL3 16)
+             ,@(draw 0 3)
+             ;; 5. Hardware MRT0..3 simultaneous 4-target draw
+             (NV4097_SET_SURFACE_PITCH_B ,(* 4 +w+)) (NV4097_SET_SURFACE_COLOR_BOFFSET #x2000)
+             (NV4097_SET_SURFACE_PITCH_C ,(* 4 +w+)) (NV4097_SET_SURFACE_COLOR_COFFSET #x4000)
+             (NV4097_SET_SURFACE_PITCH_D ,(* 4 +w+)) (NV4097_SET_SURFACE_COLOR_DOFFSET #x6000)
+             (NV4097_SET_SURFACE_COLOR_TARGET #x1F)
+             (NV4097_SET_COLOR_MASK #x01010101)
+             (NV4097_SET_COLOR_MASK_MRT #xFFF0)
+             (NV4097_SET_SHADER_PROGRAM #x20201)
+             ,@(draw 0 3)
+             ;; 6. Hardware RGBA16F (#x10B) and RGBA32F (#x10C) extended RT formats
+             (NV4097_SET_SURFACE_COLOR_TARGET 1)
+             (NV4097_SET_SHADER_PROGRAM #x20001)
+             (NV4097_SET_SURFACE_FORMAT #x10B)
+             (NV4097_SET_SURFACE_PITCH_A ,(* 8 +w+)) (NV4097_SET_SURFACE_COLOR_AOFFSET #x8000)
+             (NV4097_CLEAR_SURFACE #xF0)
+             ,@(draw 0 3)
+             (NV4097_SET_SURFACE_FORMAT #x10C)
+             (NV4097_SET_SURFACE_PITCH_A ,(* 16 +w+)) (NV4097_SET_SURFACE_COLOR_AOFFSET #x10000)
+             (NV4097_CLEAR_SURFACE #xF0)
+             ,@(draw 0 3)
+             (NV4097_SET_SURFACE_FORMAT #x148)
+             (NV4097_SET_SURFACE_PITCH_A ,(* 4 +w+)) (NV4097_SET_SURFACE_COLOR_AOFFSET 0)
+             (GCM_FLIP_COMMAND 0)
+             p2done
+             (:jump p2done)))
+         (cmds (rsx-assemble #x2000 p2-src))
+         (end (cdr (assoc 'p2done (rsx-assemble-labels #x2000 p2-src)))))
+    (loop for w in cmds for i from 0 do (mem-write 32 (+ +io+ #x2000 (* 4 i)) w))
+    (mem-write 32 (+ +control+ 4) #x2000)
+    (mem-write 32 +control+ end)
+    (rsx-run r 1000))
+  (format t "hw-gfx p2: draws=~D cpu_frags=~D stencil=(on=~D,opval=~D,s8=~D,cw=~D) rop3_xor=~D pts=(prim=~D,sz=~D) lines=(prim=~D,w=~D,stip=~D) mrt4=(mask=~D,cf=~D) hdr=(fp16=~D,fp32=~D,cf32=~D)~%"
+          present::*am3d-gfx-draws* present::*sw-frag-total*
+          *gfx-saw-stencil-on* *gfx-saw-stencil-opval* *gfx-saw-stencil-s8* *gfx-saw-face-cw*
+          *gfx-saw-rop3-xor*
+          *gfx-saw-pt-prim* *gfx-saw-pt-size*
+          *gfx-saw-ln-prim* *gfx-saw-ln-width* *gfx-saw-ln-stip*
+          *gfx-saw-mrt4-mask* *gfx-saw-mrt4-colfmt*
+          *gfx-saw-fp16-info* *gfx-saw-fp32-info* *gfx-saw-fp32-colfmt*)
+  (unless (and (= present::*am3d-gfx-draws* 48) ; 40 Phase 1 + 8 Phase 2 draws, 0 fallbacks!
+               (= present::*sw-frag-total* 0)
+               (> *gfx-saw-stencil-on* 0) (> *gfx-saw-stencil-opval* 0) (> *gfx-saw-stencil-s8* 0)
+               (> *gfx-saw-face-cw* 0)
+               (> *gfx-saw-rop3-xor* 0)
+               (> *gfx-saw-pt-prim* 0) (> *gfx-saw-pt-size* 0)
+               (> *gfx-saw-ln-prim* 0) (> *gfx-saw-ln-width* 0) (> *gfx-saw-ln-stip* 0)
+               (> *gfx-saw-mrt4-mask* 0) (> *gfx-saw-mrt4-colfmt* 0)
+               (> *gfx-saw-fp16-info* 0) (> *gfx-saw-fp32-info* 0) (> *gfx-saw-fp32-colfmt* 0))
+    (error "present_am3d_gfx: Phase 2 PM4 invariant check failed")))
 (present-close)
