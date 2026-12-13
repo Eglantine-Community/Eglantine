@@ -2018,9 +2018,12 @@ static void assign(Cx* c, Buf* out, int ind, unsigned s) {
         return;
     }
     if (t->kind == X_NAME && (!strcmp(t->text, "RFLAGS") || !strcmp(t->text, "EFLAGS"))) {
-        /* POPF's 'RFLAGS := Pop()' at CPL 3: the bits it may write that the model keeps, the status flags and DF
-           (bits 0 2 4 6 7 10 11), bit 1 set */
-        emit(out, ind, fmt("(set-reg %s (logior 2 (logand %s #xCD5)))", sd_mode == 64 ? "rflags" : "eflags", as_int(v)));
+        /* POPF's 'RFLAGS := Pop()' at CPL 3 and SAHF's write: the bits it may write that the model keeps, the
+           status flags and DF (bits 0 2 4 6 7 10 11), bit 1 set; every other bit as it was. A system model's
+           EFLAGS also holds TF, IF, IOPL and NT, and SAHF does not change them ([SDM] SAHF) */
+        emit(out, ind, fmt("(set-reg %s (logior 2 (logand (reg %s) %s) (logand %s #xCD5)))",
+                           sd_mode == 64 ? "rflags" : "eflags", sd_mode == 64 ? "rflags" : "eflags",
+                           sd_mode == 64 ? "#xFFFFFFFFFFFFF32A" : "#xFFFFF32A", as_int(v)));
         return;
     }
     if (t->kind == X_NAME && (!strcmp(t->text, "DF") || !strcmp(t->text, "EFLAGS.DF") || !strcmp(t->text, "RFLAGS.DF"))) {

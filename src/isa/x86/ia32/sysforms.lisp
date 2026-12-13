@@ -677,6 +677,27 @@
                   (desc-limit d)
                   #x100000000))))))
 
+(defun i386-lar (cpu sel)
+  "LAR: the second doubleword of SEL's descriptor when CPL and RPL may see it (a code or data segment, or the
+   system types 1, 2, 3, 4, 5, 9, Bh and Ch), else 2^32 ([SDM] Vol. 2A, LAR: a conforming code segment has
+   no privilege check)"
+  (declare (type i386 cpu) (type u32 sel))
+  (if (= (logand sel #xFFFC) 0)
+      #x100000000
+      (let* ((ldt (logbitp 2 sel)) (off (logand sel #xFFF8)) (limit (if ldt (i386-ldtl cpu) (i386-gdtl cpu)))
+             (cpl (i386-cpl cpu)))
+        (declare (type u32 off limit cpl))
+        (if (> (+ off 7) limit)
+            #x100000000
+            (let* ((d (i386-desc-read cpu (wrap 64 (+ (if ldt (i386-ldtb cpu) (i386-gdtb cpu)) off))))
+                   (attr (desc-attr d)) (dpl (attr-dpl attr)) (typ (attr-type attr)))
+              (declare (type u64 d) (type u32 attr dpl typ))
+              (if (and (or (attr-s-p attr) (and (>= typ 1) (<= typ 5)) (= typ 9) (= typ 11) (= typ 12))
+                       (or (and (attr-s-p attr) (attr-code-p attr) (logbitp 2 typ))
+                           (and (>= dpl cpl) (>= dpl (logand sel 3)))))
+                  (ldb (byte 32 32) d)
+                  #x100000000))))))
+
 (defun i386-ver-seg (cpu sel writep)
   "VERR (WRITEP 0) or VERW (1): 1 when SEL names a readable (writable) segment accessible at CPL/RPL, else 0"
   (declare (type i386 cpu) (type u32 sel) (type u8 writep))
@@ -717,6 +738,38 @@
     (if (logbitp 32 l)
         (setq zf 0)
         (setq dest (wrap 32 l) zf 1))))
+
+;; LSL's and LAR's 16-bit forms: the low 16 bits of the limit, the access rights masked FF00h; their 32-bit
+;; forms mask the rights 00F0FF00h, the bits 19:16 that the SDM leaves undefined given 0 ([SDM] Vol. 2A, LAR)
+(defx86 lsl.r16.r/m16 "0F 03 /r"
+  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:asm "LSL r16, r16/m16") (:page "LSL") (:opsize 16)
+  (when (or (not (pe-p cpu)) (vm-p cpu)) (i386-raise cpu +v-ud+ 0))
+  (sys-stop)
+  (let ((l (i386-lsl cpu (wrap 16 src))))
+    (if (logbitp 32 l)
+        (setq zf 0)
+        (setq dest (wrap 16 l) zf 1))))
+
+(defx86 lar.r16.r/m16 "0F 02 /r"
+  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:asm "LAR r16, r16/m16") (:page "LAR") (:opsize 16)
+  (when (or (not (pe-p cpu)) (vm-p cpu)) (i386-raise cpu +v-ud+ 0))
+  (sys-stop)
+  (let ((r (i386-lar cpu (wrap 16 src))))
+    (if (logbitp 32 r)
+        (setq zf 0)
+        (setq dest (logand r #xFF00) zf 1))))
+
+(defx86 lar.r32.r32/m16 "0F 02 /r"
+  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 16))
+  (:asm "LAR r32, r32/m16") (:page "LAR") (:opsize 32)
+  (when (or (not (pe-p cpu)) (vm-p cpu)) (i386-raise cpu +v-ud+ 0))
+  (sys-stop)
+  (let ((r (i386-lar cpu (wrap 16 src))))
+    (if (logbitp 32 r)
+        (setq zf 0)
+        (setq dest (logand r #x00F0FF00) zf 1))))
 
 (defx86 m~4 "0F 00 /4"
   ((src :rm gpr 16 :r :mem 16))

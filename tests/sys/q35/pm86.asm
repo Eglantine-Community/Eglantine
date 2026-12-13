@@ -6,6 +6,8 @@
 ;   P  CPL 0, a 32-bit TSS loaded (ESP0 6000h, an I/O bit map that allows port 402h alone). The switch
 ;      runs with CS 0003h: CS's low bits are not the CPL until a load of CS in protected mode, so the
 ;      far jump to the DPL 0 code segment is taken ([SDM3] 10.9.1, real-address mode runs at CPL 0)
+;   S  SAHF at CPL 0 with IOPL 3 keeps IOPL ('s' if it cleared it)
+;   L  LAR of the code segment and of a null selector ('l' if either is wrong)
 ;   G  CPL 3 called a 32-bit call gate of DPL 3 with one parameter; at CPL 0 the parameter, the caller's
 ;      CS, SS and ESP are on the TSS's stack ([SDM3] 6.8.5); RETF 4 releases it from both stacks
 ;   g  CPL 3 (IOPL 0) writes port 402h through the bit map ([SDM3], Vol. 1, 19.5.2)
@@ -81,6 +83,36 @@ pm32:
   mov esp, 0x7000
   mov dx, 0x402
   mov al, 'P'
+  out dx, al
+  push dword 0x3002             ; IOPL 3, then SAHF with AH 0: IOPL stays ([SDM] SAHF writes SF ZF AF PF CF)
+  popfd
+  xor ah, ah
+  sahf
+  pushfd
+  pop eax
+  and eax, 0x3000
+  cmp eax, 0x3000
+  mov al, 'S'
+  je sahf_kept
+  mov al, 's'
+sahf_kept:
+  out dx, al
+  push dword 0x2
+  popfd
+  mov ecx, 0x08                 ; LAR: the code segment's rights (ZF 1, P DPL 0 code, 9Ah or 9Bh), and
+  lar eax, ecx                  ; a null selector's none (ZF 0) ([SDM] LAR)
+  jnz lar_bad
+  and eax, 0xFE00
+  cmp eax, 0x9A00
+  jne lar_bad
+  xor ecx, ecx
+  lar eax, ecx
+  jz lar_bad
+  mov al, 'L'
+  jmp lar_said
+lar_bad:
+  mov al, 'l'
+lar_said:
   out dx, al
   mov ax, 0x28
   ltr ax

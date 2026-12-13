@@ -4265,7 +4265,7 @@
   (let ((popped 0))
     (setq popped (mem 64 rsp))
     (setq rsp (wrap 64 (+ rsp 8)))
-    (set-reg rflags (logior 2 (logand popped #xCD5)))))
+    (set-reg rflags (logior 2 (logand (reg rflags) #xFFFFFFFFFFFFF32A) (logand popped #xCD5)))))
 
 (defx86 prefetcht0.m8 "0F 18 /1"
   ((src :rm mem 8 :r :mem 8))

@@ -3761,7 +3761,7 @@
   (let ((popped 0))
     (setq popped (mem 32 esp))
     (setq esp (wrap 32 (+ esp 4)))
-    (set-reg eflags (logior 2 (logand popped #xCD5)))))
+    (set-reg eflags (logior 2 (logand (reg eflags) #xFFFFF32A) (logand popped #xCD5)))))
 
 (defx86 prefetcht0.m8 "0F 18 /1"
   ((src :rm mem 8 :r :mem 8))
@@ -4530,7 +4530,7 @@
   ()
   (:asm "SAHF") (:page "SAHF") (:opsize 32)
   (:flags-unread cf pf af zf sf of)
-  (set-reg eflags (logior 2 (logand (logior (logand (reg eflags) 4294967082) (logand (bit-field eax 8 8) 213)) #xCD5))))
+  (set-reg eflags (logior 2 (logand (reg eflags) #xFFFFF32A) (logand (logior (logand (reg eflags) 4294967082) (logand (bit-field eax 8 8) 213)) #xCD5))))
 
 (defx86 sal.r/m8.1 "D0 /4"
   ((dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
