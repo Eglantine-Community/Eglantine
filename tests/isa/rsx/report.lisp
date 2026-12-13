@@ -34,19 +34,31 @@
 ;; conditional rendering (NV4097_SET_RENDER_ENABLE), FP16 blend color2, poly offset line/point,
 ;; window offset/clip, polygon stipple, strided NV0039 copy, swizzled NV309E upload
 (let ((r (new-rsx)))
-  ;; report at +0x60 has value 0 -> conditional draw skipped; value 1 -> draw runs
+  ;; mode 2 (CELL_GCM_CONDITIONAL): report at +0x60 has value 0 -> draw skipped; value 5 -> draw runs;
+  ;; mode 1 (CELL_GCM_TRUE): unconditional even when report at +0x00 is 0
+  (mem-write 32 (+ +labels+ #x1400 #x08) 0)
   (mem-write 32 (+ +labels+ #x1400 #x68) 0)
   (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_CONTEXT_DMA_REPORT)) #x66626660)
-  (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_RENDER_ENABLE)) (logior (ash 1 24) #x60))
+  (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_RENDER_ENABLE)) (logior (ash 2 24) #x60))
   (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 5)
   (rsx-method r (rmi-base (rsx-find-method 'NV4097_DRAW_ARRAYS)) (ash 2 24))
   (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 0)
   (let ((d0 (rsx-draws r)))
     (mem-write 32 (+ +labels+ #x1400 #x68) 5)
-    (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_RENDER_ENABLE)) (logior (ash 1 24) #x60))
+    (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_RENDER_ENABLE)) (logior (ash 2 24) #x60))
     (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 5)
     (rsx-method r (rmi-base (rsx-find-method 'NV4097_DRAW_ARRAYS)) (ash 2 24))
     (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 0)
+    (let ((d1 (rsx-draws r)))
+      (mem-write 32 (+ +labels+ #x1400 #x68) 0)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_RENDER_ENABLE)) (logior (ash 2 24) #x60))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_RENDER_ENABLE)) (ash 1 24))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 5)
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_DRAW_ARRAYS)) (ash 2 24))
+      (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_BEGIN_END)) 0)
+      (unless (= (rsx-draws r) (+ d1 1))
+        (error "NV4097_SET_RENDER_ENABLE mode 1 must draw unconditionally"))
+      (setf (rsx-draws r) d1))
     ;; poly offset line enable + FP16 blend color2
     (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_POLY_OFFSET_LINE_ENABLE)) 1)
     (rsx-method r (rmi-base (rsx-find-method 'NV4097_SET_SURFACE_FORMAT)) #x10B)

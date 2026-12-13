@@ -960,14 +960,14 @@
       (mem-write 32 (+ a 12) 0))))
 
 (defmethod-rsx NV4097_SET_RENDER_ENABLE #x1E98 (value)
-  "conditional rendering: mode (bits 24..27) 0 always, 1/2 enabled iff report at offset (0..23) is non-zero"
-  (let ((mode (ldb (byte 4 24) value))
+  "conditional rendering: mode (bits 24..31) 1 unconditional (CELL_GCM_TRUE), 2 conditional (CELL_GCM_CONDITIONAL) iff report at offset (0..23) is non-zero"
+  (let ((mode (ldb (byte 8 24) value))
         (off (ldb (byte 24 0) value)))
-    (if (= mode 0)
-        (setf (rsx-render-enabled rsx) 1)
-        (let ((a (rsx-address rsx (mreg NV4097_SET_CONTEXT_DMA_REPORT) off)))
-          (setf (rsx-render-enabled rsx)
-                (if (= a 0) 1 (b2i (/= (mem-read 32 (wrap 32 (+ a 8))) 0))))))))
+    (cond ((= mode 1) (setf (rsx-render-enabled rsx) 1))
+          ((= mode 2)
+           (let ((a (rsx-address rsx (mreg NV4097_SET_CONTEXT_DMA_REPORT) off)))
+             (setf (rsx-render-enabled rsx)
+                   (if (= a 0) 1 (b2i (/= (mem-read 32 (wrap 32 (+ a 8))) 0)))))))))
 
 ;;; ---- sync, cache invalidation, notify, object & auxiliary state decoders ---------------------------
 

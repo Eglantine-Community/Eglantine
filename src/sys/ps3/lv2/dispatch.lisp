@@ -81,22 +81,22 @@
        ;; (hle-call-weak): the calls of each by thread slot, counted by the thread itself, and those of them
        ;; that took the lock on the way
        (defconstant hle-weak-count ,(length weak))
-       (declaim (type (simple-array (unsigned-byte 64) (,(* 64 nweak))) *hle-weak-calls* *hle-weak-locked*))
-       (defparameter *hle-weak-calls* (make-array ,(* 64 nweak) :element-type '(unsigned-byte 64) :initial-element 0))
-       (defparameter *hle-weak-locked* (make-array ,(* 64 nweak) :element-type '(unsigned-byte 64) :initial-element 0))
+       (declaim (type (simple-array (unsigned-byte 64) (,(* 128 nweak))) *hle-weak-calls* *hle-weak-locked*))
+       (defparameter *hle-weak-calls* (make-array ,(* 128 nweak) :element-type '(unsigned-byte 64) :initial-element 0))
+       (defparameter *hle-weak-locked* (make-array ,(* 128 nweak) :element-type '(unsigned-byte 64) :initial-element 0))
        (weak-globals :own *hle-weak-calls* *hle-weak-locked*)
 
        (defun hle-calls-reset ()
          (dotimes (i ,(max 1 (length fns))) (setf (aref *hle-calls* i) 0))
-         (dotimes (i ,(* 64 nweak)) (setf (aref *hle-weak-calls* i) 0 (aref *hle-weak-locked* i) 0))
+         (dotimes (i ,(* 128 nweak)) (setf (aref *hle-weak-calls* i) 0 (aref *hle-weak-locked* i) 0))
          (dotimes (i 1024) (setf (aref *lv2-calls* i) 0)))
 
        (defun hle-weak-sum (calls j)
          "the count of weak function J over every thread slot, from CALLS"
-         (declare (type (simple-array (unsigned-byte 64) (,(* 64 nweak))) calls) (type (unsigned-byte 32) j))
+         (declare (type (simple-array (unsigned-byte 64) (,(* 128 nweak))) calls) (type (unsigned-byte 32) j))
          (let ((n 0))
            (declare (type (unsigned-byte 64) n))
-           (dotimes (slot 64 n)
+           (dotimes (slot 128 n)
              (setq n (wrap 64 (+ n (aref calls (+ (* slot ,nweak) j))))))))
 
        (defun hle-call-weak (cpu index slot)

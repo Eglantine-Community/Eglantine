@@ -28,10 +28,10 @@
 
 ;; a thread between the two steps of a lock: the mutex it has a ticket of
 ;; (0: none) and the ticket
-(declaim (type (simple-array (unsigned-byte 32) (64)) *csync-lock-mutex*)
-         (type (simple-array (unsigned-byte 16) (64)) *csync-lock-ticket*))
-(defparameter *csync-lock-mutex* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *csync-lock-ticket* (make-array 64 :element-type '(unsigned-byte 16) :initial-element 0))
+(declaim (type (simple-array (unsigned-byte 32) (128)) *csync-lock-mutex*)
+         (type (simple-array (unsigned-byte 16) (128)) *csync-lock-ticket*))
+(defparameter *csync-lock-mutex* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *csync-lock-ticket* (make-array 128 :element-type '(unsigned-byte 16) :initial-element 0))
 
 (defun csync-reset ()
   (dotimes (i ppu-thread-max)

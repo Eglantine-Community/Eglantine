@@ -264,7 +264,8 @@
       (guest-copy (aref *fs-dir-path* slot) path len)
       (setf (aref *fs-dir-len* slot) len
             (aref *fs-dir-next* slot) 0
-            (aref *fs-dir-open* slot) 1)
+            (aref *fs-dir-open* slot) 1
+            (aref *fs-dir-raw-pos* slot) 0)
       (mem-write 32 fd (+ fs-dir-base slot))
       cell_ok)))
 

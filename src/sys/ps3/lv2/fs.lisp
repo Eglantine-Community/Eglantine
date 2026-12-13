@@ -59,9 +59,160 @@
 (defparameter *fs-fd-pos* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
 (defconstant fs-disc-handle #x7FFFFFFF)
 
+;; active mount table (up to 16 entries): seeded with boot mounts (/dev_hdd0, /dev_flash, /app_home)
+;; so sys_fs_mount rejects already-mounted devices/paths (CELL_EBUSY / CELL_EEXIST) and
+;; sys_fs_get_mount_info reflects live mounts.
+(defconstant fs-mnt-max 16)
+(declaim (type (simple-array (unsigned-byte 8) (16)) *fs-mnt-used* *fs-mnt-ro* *fs-mnt-mp-len* *fs-mnt-fs-len* *fs-mnt-dev-len*)
+         (type (simple-array (unsigned-byte 8) (512)) *fs-mnt-mp* *fs-mnt-fs*)
+         (type (simple-array (unsigned-byte 8) (1024)) *fs-mnt-dev*))
+(defparameter *fs-mnt-used* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-mnt-ro* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-mnt-mp-len* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-mnt-fs-len* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-mnt-dev-len* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-mnt-mp* (make-array 512 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-mnt-fs* (make-array 512 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-mnt-dev* (make-array 1024 :element-type '(unsigned-byte 8) :initial-element 0))
+
+(defmacro fs-mnt-seed-entry (slot mp fs dev ro)
+  `(progn
+     (setf (aref *fs-mnt-used* ,slot) 1
+           (aref *fs-mnt-ro* ,slot) ,(if ro 1 0)
+           (aref *fs-mnt-mp-len* ,slot) ,(length mp)
+           (aref *fs-mnt-fs-len* ,slot) ,(length fs)
+           (aref *fs-mnt-dev-len* ,slot) ,(length dev))
+     ,@(loop for k below (length mp) collect `(setf (aref *fs-mnt-mp* (+ (* ,slot 32) ,k)) ,(char-code (char mp k))))
+     ,@(loop for k below (length fs) collect `(setf (aref *fs-mnt-fs* (+ (* ,slot 32) ,k)) ,(char-code (char fs k))))
+     ,@(loop for k below (length dev) collect `(setf (aref *fs-mnt-dev* (+ (* ,slot 64) ,k)) ,(char-code (char dev k))))))
+
+(defun fs-mnt-seed ()
+  (dotimes (i fs-mnt-max)
+    (setf (aref *fs-mnt-used* i) 0 (aref *fs-mnt-ro* i) 0
+          (aref *fs-mnt-mp-len* i) 0 (aref *fs-mnt-fs-len* i) 0 (aref *fs-mnt-dev-len* i) 0))
+  (fs-mnt-seed-entry 0 "/dev_hdd0" "CELL_FS_UFS" "CELL_FS_UTILITY:HDD0" nil)
+  (fs-mnt-seed-entry 1 "/dev_flash" "CELL_FS_FAT" "CELL_FS_IOS:BUILTIN_FLSH1" t)
+  (fs-mnt-seed-entry 2 "/app_home" "CELL_FS_SIMPLEFS" "CELL_FS_DUMMY" nil)
+  nil)
+
+(defmacro fs-mnt-bytes-eq (arr base alen ea elen)
+  (let ((b (gensym "B")) (al (gensym "AL")) (e (gensym "E")) (el (gensym "EL")))
+    `(let ((,b ,base) (,al ,alen) (,e ,ea) (,el ,elen))
+       (declare (type (unsigned-byte 32) ,b ,al ,e ,el))
+       (if (/= ,al ,el)
+           nil
+           (dotimes (k ,al t)
+             (when (/= (aref ,arr (+ ,b k)) (mem-read 8 (+ ,e k)))
+               (return nil)))))))
+
+(defun fs-mnt-find-path (ea len)
+  (declare (type (unsigned-byte 32) ea len))
+  (dotimes (i fs-mnt-max fs-mnt-max)
+    (when (and (/= (aref *fs-mnt-used* i) 0)
+               (fs-mnt-bytes-eq *fs-mnt-mp* (* i 32) (aref *fs-mnt-mp-len* i) ea len))
+      (return i))))
+
+(defun fs-mnt-find-dev (ea len)
+  (declare (type (unsigned-byte 32) ea len))
+  (dotimes (i fs-mnt-max fs-mnt-max)
+    (when (and (/= (aref *fs-mnt-used* i) 0)
+               (fs-mnt-bytes-eq *fs-mnt-dev* (* i 64) (aref *fs-mnt-dev-len* i) ea len))
+      (return i))))
+
+(defun fs-mnt-add (mp mplen fs fslen dev devlen ro)
+  (declare (type (unsigned-byte 32) mp mplen fs fslen dev devlen) (type (unsigned-byte 8) ro))
+  (let ((slot fs-mnt-max) (ml (min mplen 31)) (fl (min fslen 31)) (dl (min devlen 63)))
+    (declare (type (unsigned-byte 32) slot ml fl dl))
+    (dotimes (i fs-mnt-max)
+      (when (and (= slot fs-mnt-max) (= (aref *fs-mnt-used* i) 0)) (setq slot i)))
+    (when (< slot fs-mnt-max)
+      (setf (aref *fs-mnt-used* slot) 1 (aref *fs-mnt-ro* slot) ro
+            (aref *fs-mnt-mp-len* slot) ml (aref *fs-mnt-fs-len* slot) fl (aref *fs-mnt-dev-len* slot) dl)
+      (dotimes (k ml) (setf (aref *fs-mnt-mp* (+ (* slot 32) k)) (mem-read 8 (+ mp k))))
+      (dotimes (k fl) (setf (aref *fs-mnt-fs* (+ (* slot 32) k)) (mem-read 8 (+ fs k))))
+      (dotimes (k dl) (setf (aref *fs-mnt-dev* (+ (* slot 64) k)) (mem-read 8 (+ dev k)))))
+    slot))
+
+(declaim (type (simple-array (unsigned-byte 64) (8)) *fs-dir-raw-pos*))
+(defparameter *fs-dir-raw-pos* (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0))
+
+(defun fs-ufs2-put-u8 (buf pos len off v)
+  (declare (type (unsigned-byte 32) buf len v) (type (unsigned-byte 64) pos off))
+  (when (and (>= off pos) (< (- off pos) len))
+    (mem-write 8 (wrap 32 (+ buf (- off pos))) (ldb (byte 8 0) v)))
+  nil)
+
+(defun fs-ufs2-put-u32 (buf pos len off v)
+  (declare (type (unsigned-byte 32) buf len v) (type (unsigned-byte 64) pos off))
+  (fs-ufs2-put-u8 buf pos len off (ldb (byte 8 24) v))
+  (fs-ufs2-put-u8 buf pos len (+ off 1) (ldb (byte 8 16) v))
+  (fs-ufs2-put-u8 buf pos len (+ off 2) (ldb (byte 8 8) v))
+  (fs-ufs2-put-u8 buf pos len (+ off 3) (ldb (byte 8 0) v))
+  nil)
+
+(defun fs-ufs2-put-u64 (buf pos len off v)
+  (declare (type (unsigned-byte 32) buf len) (type (unsigned-byte 64) pos off v))
+  (fs-ufs2-put-u32 buf pos len off (ldb (byte 32 32) v))
+  (fs-ufs2-put-u32 buf pos len (+ off 4) (ldb (byte 32 0) v))
+  nil)
+
+(defun fs-ufs2-fill-superblock (buf pos len)
+  "Write a valid, clean big-endian FreeBSD UFS2 superblock at SBLOCK_UFS2 (0x10000) into [POS, POS+LEN)."
+  (declare (type (unsigned-byte 32) buf len) (type (unsigned-byte 64) pos))
+  (when (and (< pos #x10560) (> (+ pos len) #x10000))
+    (let ((sb #x10000))
+      (declare (type (unsigned-byte 64) sb))
+      (fs-ufs2-put-u32 buf pos len (+ sb #x008) 16)             ; fs_sblkno (65536 / 4096)
+      (fs-ufs2-put-u32 buf pos len (+ sb #x00C) 20)             ; fs_cblkno
+      (fs-ufs2-put-u32 buf pos len (+ sb #x010) 24)             ; fs_iblkno
+      (fs-ufs2-put-u32 buf pos len (+ sb #x014) 32)             ; fs_dblkno
+      (fs-ufs2-put-u32 buf pos len (+ sb #x02C) 1)              ; fs_ncg
+      (fs-ufs2-put-u32 buf pos len (+ sb #x030) 16384)          ; fs_bsize (16 KiB)
+      (fs-ufs2-put-u32 buf pos len (+ sb #x034) 4096)           ; fs_fsize (4 KiB)
+      (fs-ufs2-put-u32 buf pos len (+ sb #x038) 4)              ; fs_frag
+      (fs-ufs2-put-u32 buf pos len (+ sb #x03C) 8)              ; fs_minfree
+      (fs-ufs2-put-u32 buf pos len (+ sb #x048) #xFFFFC000)     ; fs_bmask
+      (fs-ufs2-put-u32 buf pos len (+ sb #x04C) #xFFFFF000)     ; fs_fmask
+      (fs-ufs2-put-u32 buf pos len (+ sb #x050) 14)             ; fs_bshift
+      (fs-ufs2-put-u32 buf pos len (+ sb #x054) 12)             ; fs_fshift
+      (fs-ufs2-put-u32 buf pos len (+ sb #x058) 16)             ; fs_maxcontig
+      (fs-ufs2-put-u32 buf pos len (+ sb #x05C) 2048)           ; fs_maxbpg
+      (fs-ufs2-put-u32 buf pos len (+ sb #x060) 2)              ; fs_fragshift
+      (fs-ufs2-put-u32 buf pos len (+ sb #x064) 3)              ; fs_fsbtodb (4096 / 512)
+      (fs-ufs2-put-u32 buf pos len (+ sb #x068) 4096)           ; fs_sbsize
+      (fs-ufs2-put-u32 buf pos len (+ sb #x074) 2048)           ; fs_nindir
+      (fs-ufs2-put-u32 buf pos len (+ sb #x078) 64)             ; fs_inopb
+      (fs-ufs2-put-u32 buf pos len (+ sb #x09C) 4096)           ; fs_cssize
+      (fs-ufs2-put-u32 buf pos len (+ sb #x0A0) 4096)           ; fs_cgsize
+      (fs-ufs2-put-u32 buf pos len (+ sb #x0B8) 128)            ; fs_ipg
+      (fs-ufs2-put-u32 buf pos len (+ sb #x0BC) 16384)          ; fs_fpg
+      (fs-ufs2-put-u8  buf pos len (+ sb #x0D1) 1)              ; fs_clean = 1 (cleanly unmounted)
+      (fs-ufs2-put-u8  buf pos len (+ sb #x0D3) #x80)           ; fs_old_flags = FS_FLAGS_UPDATED
+      (fs-ufs2-put-u32 buf pos len (+ sb #x35C) 16384)          ; fs_maxbsize
+      (fs-ufs2-put-u64 buf pos len (+ sb #x3E8) #x10000)        ; fs_sblockloc = SBLOCK_UFS2
+      (fs-ufs2-put-u64 buf pos len (+ sb #x438) 16384)          ; fs_size (frags)
+      (fs-ufs2-put-u64 buf pos len (+ sb #x440) 16352)          ; fs_dsize
+      (fs-ufs2-put-u64 buf pos len (+ sb #x448) 32)             ; fs_csaddr
+      (fs-ufs2-put-u32 buf pos len (+ sb #x4AC) 16384)          ; fs_avgfilesize
+      (fs-ufs2-put-u32 buf pos len (+ sb #x4B0) 64)             ; fs_avgfpdir
+      (fs-ufs2-put-u32 buf pos len (+ sb #x520) 2)              ; fs_flags = FS_DOSOFTDEP
+      (fs-ufs2-put-u32 buf pos len (+ sb #x528) 120)            ; fs_maxsymlinklen
+      (fs-ufs2-put-u32 buf pos len (+ sb #x52C) 2)              ; fs_old_inodefmt = FS_44INODEFMT
+      (fs-ufs2-put-u64 buf pos len (+ sb #x530) #x00007FFFFFFFFFFF) ; fs_maxfilesize
+      (fs-ufs2-put-u64 buf pos len (+ sb #x538) #x0000000000003FFF) ; fs_qbmask
+      (fs-ufs2-put-u64 buf pos len (+ sb #x540) #x0000000000000FFF) ; fs_qfmask
+      (fs-ufs2-put-u32 buf pos len (+ sb #x55C) #x19540119)))   ; fs_magic = FS_UFS2_MAGIC
+  nil)
+
 (defun fs-reset ()
   (setq *fs-path-norm* 0 *np-klic-count* 0 *edat-scratch* 0)
   (fs-aio-reset)
+  (fs-mnt-seed)
+  (dotimes (i 8) (setf (aref *fs-dir-raw-pos* i) 0))
+  (dotimes (i fs-simplefs-max)
+    (setf (aref *fs-sfs-used* i) 0 (aref *fs-sfs-mount* i) 0))
+  (dotimes (i (* fs-simplefs-max fs-simplefs-sector))
+    (setf (aref *fs-sfs-data* i) 0))
   (dotimes (i fs-fd-max)
     (setf (aref *fs-fd-host* i) -1 (aref *fs-fd-disc* i) 0)))
 
@@ -232,6 +383,38 @@
 (defconstant fs-fd-flash 2)
 (defconstant fs-fd-font 4)
 (defconstant fs-fd-host-ro 5)
+(defconstant fs-fd-simplefs 6)
+
+;; active CELL_FS_SIMPLEFS mounts: a raw block mount appears at its mount path as a 512-byte
+;; regular file until sys_fs_unmount (matching LV2 simplefs checks in system software)
+(defconstant fs-simplefs-max 4)
+(defconstant fs-simplefs-sector 512)
+(declaim (type (simple-array (unsigned-byte 8) (4)) *fs-sfs-used* *fs-sfs-mount*)
+         (type (simple-array (unsigned-byte 8) (2048)) *fs-sfs-data*))
+(defparameter *fs-sfs-used* (make-array 4 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-sfs-mount* (make-array 4 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fs-sfs-data* (make-array 2048 :element-type '(unsigned-byte 8) :initial-element 0))
+
+(defun fs-simplefs-mount-id (ea len)
+  "mount slot id 1..5 when normalized path (EA, LEN) is an exact writable mount root, else 0"
+  (declare (type (unsigned-byte 32) ea len))
+  (cond ((and (= len 9) (guest-bytes= ea "/dev_hdd0")) 1)
+        ((and (= len 9) (guest-bytes= ea "/dev_hdd1")) 2)
+        ((and (= len 11) (guest-bytes= ea "/dev_flash2")) 3)
+        ((and (= len 11) (guest-bytes= ea "/dev_flash3")) 4)
+        ((and (= len 11) (guest-bytes= ea "/dev_usb000")) 5)
+        (t 0)))
+
+(defun fs-simplefs-find (ea len)
+  "active simplefs slot (0..3) for normalized path (EA, LEN), or FS-SIMPLEFS-MAX when none"
+  (declare (type (unsigned-byte 32) ea len))
+  (let ((mid (fs-simplefs-mount-id ea len)))
+    (declare (type (unsigned-byte 8) mid))
+    (if (= mid 0)
+        fs-simplefs-max
+        (dotimes (i fs-simplefs-max fs-simplefs-max)
+          (when (and (/= (aref *fs-sfs-used* i) 0) (= (aref *fs-sfs-mount* i) mid))
+            (return i))))))
 
 ;;; ---- NPDRM data files ---------------------------------------------------------------
 ;;; An open whose ARG points at the u64 2 (EDATA) or #x18000000010 (SDATA), SIZE 8 (RPCS3's
@@ -283,9 +466,9 @@
        (/= (aref *fs-fd-disc* (- fd fs-fd-base)) fs-fd-host-ro)))
 
 (defun fs-read-only-fd-p (fd)
-  "T for a descriptor nothing writes through: FS-DISC-FD-P's, or a file of the flash's dump"
+  "T for a descriptor nothing writes through: FS-DISC-FD-P's (except simplefs), or a file of the flash's dump"
   (declare (type (unsigned-byte 32) fd))
-  (or (fs-disc-fd-p fd)
+  (or (and (fs-disc-fd-p fd) (/= (aref *fs-fd-disc* (- fd fs-fd-base)) fs-fd-simplefs))
       (and (>= (fs-host fd) 0) (= (aref *fs-fd-disc* (- fd fs-fd-base)) fs-fd-host-ro))))
 
 (defun fs-host (fd)
@@ -367,6 +550,14 @@
                      (aref *fs-fd-pos* slot) 0)
                (mem-write 32 fd (+ fs-fd-base slot))
                (return-from fs-open cell_ok))))
+      (let ((sfs (fs-simplefs-find path len)))
+        (when (< sfs fs-simplefs-max)
+          (setf (aref *fs-fd-host* slot) fs-disc-handle (aref *fs-fd-disc* slot) fs-fd-simplefs
+                (aref *fs-fd-flags* slot) (wrap 32 flags)
+                (aref *fs-fd-lba* slot) sfs (aref *fs-fd-size* slot) fs-simplefs-sector
+                (aref *fs-fd-pos* slot) 0)
+          (mem-write 32 fd (+ fs-fd-base slot))
+          (return-from fs-open cell_ok)))
       ;; the flash's dump is read-only: nothing is opened there for writing, made or emptied
       (when (and (fs-on-flash path len)
                  (or (/= (logand flags cell_fs_o_accmode) cell_fs_o_rdonly)
@@ -413,6 +604,12 @@
                               k))
                            ((= (aref *fs-fd-disc* i) fs-fd-font)
                             (flash-font-read (aref *fs-fd-lba* i) pos (min nbytes (- (aref *fs-fd-size* i) pos)) buf))
+                           ((= (aref *fs-fd-disc* i) fs-fd-simplefs)
+                            (let ((k (min nbytes (- (aref *fs-fd-size* i) pos)))
+                                  (base (* (aref *fs-fd-lba* i) fs-simplefs-sector)))
+                              (declare (type (unsigned-byte 64) k) (type (unsigned-byte 32) base))
+                              (dotimes (j k) (mem-write 8 (+ buf j) (aref *fs-sfs-data* (+ base pos j))))
+                              k))
                            (t (disc-read (aref *fs-fd-lba* i) pos
                                          (min nbytes (- (aref *fs-fd-size* i) pos)) buf)))))
              (cond ((< n 0) cell_eio)
@@ -428,6 +625,18 @@
     (cond ((< h 0) cell_ebadf)
           ((fs-read-only-fd-p fd) cell_ebadf)         ; opened read-only
           ((and (= buf 0) (/= nbytes 0)) cell_efault)
+          ((= (aref *fs-fd-disc* (- fd fs-fd-base)) fs-fd-simplefs)
+           (let* ((i (- fd fs-fd-base))
+                  (pos (aref *fs-fd-pos* i))
+                  (sz (aref *fs-fd-size* i))
+                  (base (* (aref *fs-fd-lba* i) fs-simplefs-sector))
+                  (k (if (>= pos sz) 0 (min nbytes (- sz pos)))))
+             (declare (type (unsigned-byte 32) i base) (type (unsigned-byte 64) pos sz k))
+             (dotimes (j k)
+               (setf (aref *fs-sfs-data* (+ base pos j)) (mem-read 8 (+ buf j))))
+             (setf (aref *fs-fd-pos* i) (+ pos k))
+             (when (/= nwrite 0) (mem-write 64 nwrite k))
+             cell_ok))
           (t (let ((n (host-fs-write h buf (min nbytes #xFFFFFFFF))))
                (cond ((< n 0) (fs-host-error n))
                      (t (when (/= nwrite 0) (mem-write 64 nwrite n)) cell_ok)))))))
@@ -477,6 +686,9 @@
                  (fs-write-stat sb (logior cell_fs_s_ifdir #o555) 0)
                  (fs-write-stat sb (logior cell_fs_s_ifreg #o444) *disc-size*))
              (return-from hle cell_ok))))
+    (when (< (fs-simplefs-find path len) fs-simplefs-max)
+      (fs-write-stat sb (logior cell_fs_s_ifreg #o666) fs-simplefs-sector)
+      (return-from hle cell_ok))
     (let ((r (host-fs-stat path len)) (ro (fs-on-flash path len)))
       (cond ((= r host-fs-eisdir) (fs-write-stat sb (logior cell_fs_s_ifdir (if ro #o555 #o777)) 0) cell_ok)
             ((< r 0) (fs-host-error r))
@@ -487,7 +699,8 @@
     (cond ((< h 0) cell_ebadf)
           ((= sb 0) cell_efault)
           ((fs-disc-fd-p fd)
-           (fs-write-stat sb (logior cell_fs_s_ifreg #o444) (aref *fs-fd-size* (- fd fs-fd-base)))
+           (fs-write-stat sb (logior cell_fs_s_ifreg (if (fs-read-only-fd-p fd) #o444 #o666))
+                          (aref *fs-fd-size* (- fd fs-fd-base)))
            cell_ok)
           (t (let ((r (host-fs-size h)))
                (cond ((< r 0) (fs-host-error r))
@@ -677,6 +890,37 @@
 ;; sys_fs_fcntl (817): extended file/filesystem operations ([RPCS3] lv2/sys_fs.cpp, facts only).
 (deflv2 817 "sys_fs_fcntl" ((fd u32) (op u32) (arg u32) (size u32))
   (cond
+    ;; Raw device seek (op=3, size>=0x10: {u64 offset, u32 whence}) and read
+    ;; (op=4, size>=0x38: out u64 nread at +0x18, u32 buf at +0x28, u32 len at +0x30)
+    ;; used by libfs_utility_init (fsck_ufs) on an open mount directory descriptor.
+    ((and (= op 3) (>= fd 128) (< (- fd 128) 8))
+     (cond ((= arg 0) cell_efault)
+           ((< size #x10) cell_einval)
+           (t (let* ((slot (- fd 128))
+                     (off (mem-read 64 arg))
+                     (whence (mem-read 32 (+ arg 8)))
+                     (cur (aref *fs-dir-raw-pos* slot))
+                     (next (cond ((= whence cell_fs_seek_set) off)
+                                 ((= whence cell_fs_seek_cur) (wrap 64 (+ cur off)))
+                                 ((= whence cell_fs_seek_end) (wrap 64 (+ #x4000000 off)))
+                                 (t cur))))
+                (declare (type (unsigned-byte 32) slot whence) (type (unsigned-byte 64) off cur next))
+                (setf (aref *fs-dir-raw-pos* slot) next)
+                cell_ok))))
+    ((and (= op 4) (>= fd 128) (< (- fd 128) 8))
+     (cond ((= arg 0) cell_efault)
+           ((< size #x38) cell_einval)
+           (t (let* ((slot (- fd 128))
+                     (pos (aref *fs-dir-raw-pos* slot))
+                     (buf (mem-read 32 (+ arg #x28)))
+                     (len (min (mem-read 32 (+ arg #x30)) #x100000)))
+                (declare (type (unsigned-byte 32) slot buf len) (type (unsigned-byte 64) pos))
+                (when (and (/= buf 0) (> len 0))
+                  (guest-fill buf len 0)
+                  (fs-ufs2-fill-superblock buf pos len))
+                (setf (aref *fs-dir-raw-pos* slot) (wrap 64 (+ pos len)))
+                (mem-write 64 (+ arg #x18) len)
+                cell_ok))))
     ((= op #x80000004)
      (cond ((> size 4) cell_einval)
            ((= arg 0) cell_efault)
@@ -762,19 +1006,49 @@
 (deflv2 837 "sys_fs_mount" ((dev-name u32) (fs-type u32) (path u32) (unk1 s32) (prot s32) (unk2 s32) (str1 u32) (str-len u32))
   (when (or (= dev-name 0) (= fs-type 0) (= path 0)) (return-from hle cell_efault))
   (unless (process-root-p) (return-from hle cell_eperm))
-  (let ((plen (guest-strnlen path 64)))
-    (lib:say 1 "fs: sys_fs_mount " (text dev-name (guest-strnlen dev-name 64))
-             " (" (text fs-type (guest-strnlen fs-type 32)) ") -> "
-             (text path plen))
-    ;; ensure the writable backing directory exists under the sandbox root
-    (when (and (> plen 1) (or (fs-under-a-mount path plen) (fs-under-vsh-mount path plen)) (not (fs-under-mount path plen "/dev_flash")))
-      (host-fs-mkdir path plen)))
+  (let ((dlen (guest-strnlen dev-name 64))
+        (flen (guest-strnlen fs-type 32)))
+    (declare (type (unsigned-byte 32) dlen flen))
+    (fs-with-path (np nlen nerr) path 0
+      (lib:say 1 "fs: sys_fs_mount " (text dev-name dlen)
+               " (" (text fs-type flen) ") -> "
+               (text np nlen))
+      (when (and (not (and (= dlen 25) (guest-bytes= dev-name "CELL_FS_IOS:BUILTIN_FLASH")))
+                 (< (fs-mnt-find-dev dev-name dlen) fs-mnt-max))
+        (return-from hle cell_ebusy))
+      (when (< (fs-mnt-find-path np nlen) fs-mnt-max)
+        (return-from hle cell_eexist))
+      ;; ensure the writable backing directory exists under the sandbox root
+      (when (and (> nlen 1) (or (fs-under-a-mount np nlen) (fs-under-vsh-mount np nlen))
+                 (not (fs-under-mount np nlen "/dev_flash")))
+        (host-fs-mkdir np nlen))
+      (fs-mnt-add np nlen fs-type flen dev-name dlen (if (= prot 0) 1 0))
+      ;; CELL_FS_SIMPLEFS mounts a raw partition as a 512-byte regular file at its mount path until unmount
+      (when (and (= flen 16) (guest-bytes= fs-type "CELL_FS_SIMPLEFS") (= nerr cell_ok))
+        (let ((mid (fs-simplefs-mount-id np nlen)))
+          (when (/= mid 0)
+            (let ((slot (fs-simplefs-find np nlen)))
+              (when (= slot fs-simplefs-max)
+                (dotimes (i fs-simplefs-max)
+                  (when (and (= slot fs-simplefs-max) (= (aref *fs-sfs-used* i) 0)) (setq slot i))))
+              (when (< slot fs-simplefs-max)
+                (setf (aref *fs-sfs-used* slot) 1 (aref *fs-sfs-mount* slot) mid)
+                (dotimes (k fs-simplefs-sector)
+                  (setf (aref *fs-sfs-data* (+ (* slot fs-simplefs-sector) k)) 0)))))))))
   cell_ok)
 
 (deflv2 838 "sys_fs_unmount" ((path u32) (unk1 s32) (force s32))
   (when (= path 0) (return-from hle cell_efault))
   (unless (process-root-p) (return-from hle cell_eperm))
-  (lib:say 1 "fs: sys_fs_unmount " (text path (guest-strnlen path 64)))
+  (fs-with-path (np nlen nerr) path 0
+    (lib:say 1 "fs: sys_fs_unmount " (text np nlen))
+    (let ((mslot (fs-mnt-find-path np nlen)))
+      (when (= mslot fs-mnt-max) (return-from hle cell_einval))
+      (setf (aref *fs-mnt-used* mslot) 0))
+    (when (= nerr cell_ok)
+      (let ((slot (fs-simplefs-find np nlen)))
+        (when (< slot fs-simplefs-max)
+          (setf (aref *fs-sfs-used* slot) 0 (aref *fs-sfs-mount* slot) 0)))))
   cell_ok)
 
 (deflv2 839 "sys_fs_sync" ((dir u32))
@@ -824,32 +1098,36 @@
 
 ;; CellFsMountInfo (0x94 bytes): mount_path[0x20], filesystem[0x20], dev_name[0x40], unk[5] (u32 each)
 (defconstant cell-fs-mount-info-size #x94)
-(defconstant fs-mount-info-count 6)
 
-(defmacro fs-write-mount-entry (dst idx mp fs dev ro)
-  `(let ((e (+ ,dst (* ,idx cell-fs-mount-info-size))))
-     (guest-fill e cell-fs-mount-info-size 0)
-     (guest-write-literal e ,mp)
-     (guest-write-literal (+ e #x20) ,fs)
-     (guest-write-literal (+ e #x40) ,dev)
-     ,@(when ro `((mem-write 32 (+ e #x90) #x10000000)))))
+(defun fs-mnt-count ()
+  (let ((n 0))
+    (declare (type (unsigned-byte 32) n))
+    (dotimes (i fs-mnt-max n)
+      (when (/= (aref *fs-mnt-used* i) 0) (setq n (+ n 1))))))
 
 (deflv2 841 "sys_fs_get_mount_info_size" ((len u32))
   (if (= len 0)
       cell_efault
-      (progn (mem-write 64 len fs-mount-info-count) cell_ok)))
+      (progn (mem-write 64 len (fs-mnt-count)) cell_ok)))
 
 (deflv2 842 "sys_fs_get_mount_info" ((info u32) (len u64) (out-len u32))
   (when (or (= info 0) (= out-len 0)) (return-from hle cell_efault))
-  (let ((n (min len fs-mount-info-count)))
-    (declare (type (unsigned-byte 64) n))
-    (when (> n 0) (fs-write-mount-entry info 0 "/dev_hdd0" "CELL_FS_UFS" "CELL_FS_UTILITY:HDD0" nil))
-    (when (> n 1) (fs-write-mount-entry info 1 "/dev_hdd1" "CELL_FS_FAT" "CELL_FS_UTILITY:HDD1" nil))
-    (when (> n 2) (fs-write-mount-entry info 2 "/dev_flash" "CELL_FS_FAT" "CELL_FS_IOS:BUILTIN_FLSH1" t))
-    (when (> n 3) (fs-write-mount-entry info 3 "/dev_flash2" "CELL_FS_FAT" "CELL_FS_IOS:BUILTIN_FLSH2" nil))
-    (when (> n 4) (fs-write-mount-entry info 4 "/dev_flash3" "CELL_FS_FAT" "CELL_FS_IOS:BUILTIN_FLSH3" nil))
-    (when (> n 5) (fs-write-mount-entry info 5 "/app_home" "CELL_FS_SIMPLEFS" "CELL_FS_DUMMY" nil))
-    (mem-write 64 out-len n)
+  (let ((written 0))
+    (declare (type (unsigned-byte 64) written))
+    (dotimes (i fs-mnt-max)
+      (when (and (/= (aref *fs-mnt-used* i) 0) (< written len))
+        (let ((e (wrap 32 (+ info (* (wrap 32 written) cell-fs-mount-info-size)))))
+          (guest-fill e cell-fs-mount-info-size 0)
+          (dotimes (k (aref *fs-mnt-mp-len* i))
+            (mem-write 8 (+ e k) (aref *fs-mnt-mp* (+ (* i 32) k))))
+          (dotimes (k (aref *fs-mnt-fs-len* i))
+            (mem-write 8 (+ e #x20 k) (aref *fs-mnt-fs* (+ (* i 32) k))))
+          (dotimes (k (aref *fs-mnt-dev-len* i))
+            (mem-write 8 (+ e #x40 k) (aref *fs-mnt-dev* (+ (* i 64) k))))
+          (when (/= (aref *fs-mnt-ro* i) 0)
+            (mem-write 32 (+ e #x90) #x10000000))
+          (setq written (+ written 1)))))
+    (mem-write 64 out-len written)
     cell_ok))
 
 (defhle "sys_fs" "cellFsGetFreeSize" ((path u32) (block-size u32) (block-count u32))

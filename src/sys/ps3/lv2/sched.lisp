@@ -121,8 +121,8 @@
 ;; each thread's last call, for the watchdog's dump (lv2-stall-report): an HLE
 ;; function (bit 31 and its index) or a syscall's number, NO-CALL before any
 (defconstant no-call #xFFFFFFFF)
-(declaim (type (simple-array (unsigned-byte 32) (64)) *thr-last-call*))
-(defparameter *thr-last-call* (make-array 64 :element-type '(unsigned-byte 32) :initial-element no-call))
+(declaim (type (simple-array (unsigned-byte 32) (128)) *thr-last-call*))
+(defparameter *thr-last-call* (make-array 128 :element-type '(unsigned-byte 32) :initial-element no-call))
 ;; what a call without the machine lock (os-call-weak) may touch: the thread's own registers and last call,
 ;; and the watch, set before the run
 (weak-globals :own *thr-cpu* *thr-last-call*)

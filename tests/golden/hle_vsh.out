@@ -9,6 +9,8 @@ ok sys_sm_initialize
 ok sys_sm_control_led
 ok sys_sm_ring_buzzer2
 ok sys_sm_ring_buzzer
+ok sys_sm_get_hw_config non-root -> ENOSYS
+ok sys_sm_get_hw_config root
 ok sys_console_write2
 ok sys_console_write
 ok sys_btsetting_if
@@ -55,6 +57,19 @@ ok sys_fs_get_block_size
 ok sys_fs_sync
 fs: sys_fs_unmount /dev_flash2
 ok sys_fs_unmount
+fs: sys_fs_unmount /dev_flash2
+ok sys_fs_unmount twice -> EINVAL
+fs: sys_fs_mount CELL_FS_UTILITY:HDD0 (CELL_FS_SIMPLEFS) -> /dev_hdd0
+ok sys_fs_mount busy device -> EBUSY
+fs: sys_fs_mount CELL_FS_IOS:PATA1_HDD_DRIVE (CELL_FS_UFS) -> /dev_hdd0
+ok sys_fs_mount duplicate path -> EEXIST
+fs: sys_fs_mount CELL_FS_IOS:PATA1_HDD_DRIVE (CELL_FS_SIMPLEFS) -> /dev_hdd1
+ok sys_fs_mount simplefs /dev_hdd1
+fs: sys_fs_unmount /dev_hdd1
+ok sys_fs_unmount simplefs /dev_hdd1
+ok sys_fs_opendir /dev_hdd0
+ok sys_fs_fcntl raw seek UFS2
+ok sys_fs_fcntl raw read UFS2 superblock
 ok sys_mmapper_allocate_fixed_address
 ok fixed address twice -> EEXIST
 ok sys_mmapper_change_address_access_right
@@ -73,6 +88,11 @@ ok uart_recv hw_conf
 ok uart_recv hdmi_0 monitor info
 ok hid_open
 ok hid_ioctl pkg 2
+ok hid_ioctl pkg 4
+ok hid_ioctl pkg 0x64 -> EINVAL
+ok hid_read null -> EFAULT
+ok hid_read pkg 2 first report (48 bytes)
+ok hid_read unchanged -> 0
 ok hid_check_focus
 ok hid_is_root
 ok rsxaudio_init
@@ -106,6 +126,7 @@ ok spu group log status
 ok spu group set_priority 10
 ok spu group get_priority 10
 ok spu group destroy
+ok ppu thread cap > 64 (70 concurrent threads)
 ok sys_time_get_rtc non-root -> ENOSYS
 ok sys_time_set_timezone non-root -> ENOSYS
 ok set_sw_version non-root -> ENOSYS

@@ -871,8 +871,10 @@
 
 ;;; ---- sys_hid_manager (500..514) --------------------------------------------------
 
-(declaim (type (unsigned-byte 32) *hid-next-handle*))
+(declaim (type (unsigned-byte 32) *hid-next-handle*)
+         (type (unsigned-byte 64) *hid-pad-report*))
 (defparameter *hid-next-handle* #x100)
+(defparameter *hid-pad-report* 0)
 
 (deflv2 500 "sys_hid_manager_open" ((device-type u64) (port-no u64) (handle u32))
   (cond ((> device-type 3) cell_einval)
@@ -885,22 +887,71 @@
 (deflv2 501 "sys_hid_manager_close" ((handle u32)) cell_ok)
 
 (deflv2 502 "sys_hid_manager_read" ((handle u32) (pkg-id u32) (buf u32) (buf-size u64))
-  (if (= buf 0) cell_efault cell_ok))
+  (cond ((= buf 0) cell_efault)
+        ((or (= pkg-id 2) (= pkg-id #x81))
+         (let ((s (host-hid-sample 0)))
+           (declare (type (unsigned-byte 64) s))
+           (if (not (logbitp 32 s))
+               0
+               (let* ((b (hid-pad-buttons ps3-pad s 0))
+                      (d1 (ldb (byte 8 0) b))
+                      (d2 (ldb (byte 8 8) b))
+                      (rx (hid-pad-axis ps3-pad rx 0 s))
+                      (ry (hid-pad-axis ps3-pad ry 0 s))
+                      (lx (hid-pad-axis ps3-pad lx 0 s))
+                      (ly (hid-pad-axis ps3-pad ly 0 s))
+                      (report (logior b (ash rx 16) (ash ry 24) (ash lx 32) (ash ly 40) (ash 1 48))))
+                 (declare (type (unsigned-byte 32) b d1 d2 rx ry lx ly) (type (unsigned-byte 64) report))
+                 (if (= report *hid-pad-report*)
+                     0
+                     (let ((n (min (wrap 32 buf-size) 24)))
+                       (declare (type (unsigned-byte 32) n))
+                       (setq *hid-pad-report* report)
+                       (when (>= n 1) (mem-write 16 (+ buf 0) 0))
+                       (when (>= n 2) (mem-write 16 (+ buf 2) (+ #x70 (ash n -1))))
+                       (when (>= n 3) (mem-write 16 (+ buf 4) d1))
+                       (when (>= n 4) (mem-write 16 (+ buf 6) d2))
+                       (when (>= n 5) (mem-write 16 (+ buf 8) rx))
+                       (when (>= n 6) (mem-write 16 (+ buf 10) ry))
+                       (when (>= n 7) (mem-write 16 (+ buf 12) lx))
+                       (when (>= n 8) (mem-write 16 (+ buf 14) ly))
+                       (when (>= n 9)  (mem-write 16 (+ buf 16) (if (logbitp 5 d1) 255 0)))
+                       (when (>= n 10) (mem-write 16 (+ buf 18) (if (logbitp 7 d1) 255 0)))
+                       (when (>= n 11) (mem-write 16 (+ buf 20) (if (logbitp 4 d1) 255 0)))
+                       (when (>= n 12) (mem-write 16 (+ buf 22) (if (logbitp 6 d1) 255 0)))
+                       (when (>= n 13) (mem-write 16 (+ buf 24) (if (logbitp 4 d2) 255 0)))
+                       (when (>= n 14) (mem-write 16 (+ buf 26) (if (logbitp 5 d2) 255 0)))
+                       (when (>= n 15) (mem-write 16 (+ buf 28) (if (logbitp 6 d2) 255 0)))
+                       (when (>= n 16) (mem-write 16 (+ buf 30) (if (logbitp 7 d2) 255 0)))
+                       (when (>= n 17) (mem-write 16 (+ buf 32) (if (logbitp 2 d2) 255 0)))
+                       (when (>= n 18) (mem-write 16 (+ buf 34) (if (logbitp 3 d2) 255 0)))
+                       (when (>= n 19) (mem-write 16 (+ buf 36) (if (logbitp 0 d2) 255 0)))
+                       (when (>= n 20) (mem-write 16 (+ buf 38) (if (logbitp 1 d2) 255 0)))
+                       (when (>= n 21) (mem-write 16 (+ buf 40) 512))
+                       (when (>= n 22) (mem-write 16 (+ buf 42) 512))
+                       (when (>= n 23) (mem-write 16 (+ buf 44) 512))
+                       (when (>= n 24) (mem-write 16 (+ buf 46) 399))
+                       (if (= pkg-id 2) (* n 2) n)))))))
+        (t cell_ok)))
 
 (deflv2 503 "sys_hid_manager_ioctl" ((handle u32) (pkg-id u32) (buf u32) (buf-size u64))
-  (when (/= buf 0)
-    (cond ((and (= pkg-id 2) (>= buf-size 21))
-           (mem-write 16 buf #x054C)
-           (mem-write 16 (+ buf 2) #x0268)
-           (mem-write 8 (+ buf 4) #x01) (mem-write 8 (+ buf 5) #x02) (mem-write 8 (+ buf 6) #x02)
-           (dotimes (i 7) (mem-write 8 (+ buf 7 i) 0))
-           (mem-write 8 (+ buf 14) #x08) (mem-write 8 (+ buf 15) #x03) (mem-write 8 (+ buf 16) #x50)
-           (mem-write 8 (+ buf 17) 0) (mem-write 8 (+ buf 18) 0)
-           (mem-write 8 (+ buf 19) #x1C) (mem-write 8 (+ buf 20) #x1F))
-          ((and (= pkg-id 5) (>= buf-size 4))
-           (mem-write 16 buf #x054C)
-           (mem-write 16 (+ buf 2) #x0268))))
-  cell_ok)
+  (cond ((or (= pkg-id #x64) (= pkg-id #x65)) cell_einval)
+        (t
+         (when (/= buf 0)
+           (cond ((and (= pkg-id 2) (>= buf-size 21))
+                  (mem-write 16 buf #x054C)
+                  (mem-write 16 (+ buf 2) #x0268)
+                  (mem-write 8 (+ buf 4) #x01) (mem-write 8 (+ buf 5) #x02) (mem-write 8 (+ buf 6) #x02)
+                  (dotimes (i 7) (mem-write 8 (+ buf 7 i) 0))
+                  (mem-write 8 (+ buf 14) #x08) (mem-write 8 (+ buf 15) #x03) (mem-write 8 (+ buf 16) #x50)
+                  (mem-write 8 (+ buf 17) 0) (mem-write 8 (+ buf 18) 0)
+                  (mem-write 8 (+ buf 19) #x1C) (mem-write 8 (+ buf 20) #x1F))
+                 ((and (= pkg-id 4) (>= buf-size 1))
+                  (mem-write 8 buf #xEE))
+                 ((and (= pkg-id 5) (>= buf-size 4))
+                  (mem-write 16 buf #x054C)
+                  (mem-write 16 (+ buf 2) #x0268))))
+         cell_ok)))
 
 (deflv2 504 "sys_hid_manager_map_logical_id_to_port_id" ((a1 u64) (a2 u64) (a3 u64)) cell_ok)
 (deflv2 505 "sys_hid_manager_unmap_logical_id_to_port_id" ((a1 u64) (a2 u64) (a3 u64)) cell_ok)
@@ -1212,7 +1263,7 @@
   (setq *cfg-next-evt-id* 1 *cfg-init* 0 *usbd-init* 0 *usbd-eq-slot* obj-max
         *uart-init* 0 *uart-hdmi-mode* #xFF *uart-head-b* 0 *uart-hdcp-first* 1
         *uart-av-ver* ps3av-version *uart-rx-head* 0 *uart-rx-len* 0 *uart-hdmi-events* 0
-        *hid-next-handle* #x100
+        *hid-next-handle* #x100 *hid-pad-report* 0
         *rsxaudio-init* 0 *rsxaudio-prepared* 0 *rsxaudio-shmem* 0
         *sys-sw-version* vsh-default-sw-ver
         *lv2-timezone* 0 *lv2-summertime* 0

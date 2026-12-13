@@ -145,6 +145,12 @@
 (deflv2 392 "sys_sm_ring_buzzer" ((packet u64) (a1 u64) (a2 u64))
   cell_ok)
 
+(deflv2 393 "sys_sm_get_hw_config" ((res u32) (hw-config u32))
+  (cond ((not (process-root-p)) cell_enosys)
+        (t (when (/= res 0) (mem-write 8 res 0))
+           (when (/= hw-config 0) (mem-write 64 hw-config 0))
+           cell_ok)))
+
 ;;; ---- time ----------------------------------------------------------------------
 
 (defconstant timebase-frequency 79800000)

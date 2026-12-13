@@ -18,18 +18,18 @@
 (defconstant tls-area-size #x40000)
 
 (declaim (type (unsigned-byte 32) *tls-image* *tls-file* *tls-zero* *tls-size* *tls-area* *tls-max*)
-         (type (simple-array (unsigned-byte 8) (64)) *tls-map*))
+         (type (simple-array (unsigned-byte 8) (128)) *tls-map*))
 (defparameter *tls-image* 0)   ; guest address of the TLS image
 (defparameter *tls-file* 0)    ; bytes of the image
 (defparameter *tls-zero* 0)    ; zero-filled bytes after it
 (defparameter *tls-size* 0)    ; bytes per thread, system area included
 (defparameter *tls-area* 0)    ; first block of the area
 (defparameter *tls-max* 0)     ; blocks in the area
-(defparameter *tls-map* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *tls-map* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0))
 
 (defun tls-reset ()
   (setq *tls-image* 0 *tls-file* 0 *tls-zero* 0 *tls-size* 0 *tls-area* 0 *tls-max* 0)
-  (dotimes (i 64) (setf (aref *tls-map* i) 0)))
+  (dotimes (i 128) (setf (aref *tls-map* i) 0)))
 
 (defun tls-alloc ()
   "a fresh TLS block for a thread: -> the address of its system area"
@@ -72,7 +72,7 @@
           *tls-zero* (wrap 32 (- tls-mem-size tls-seg-size))
           *tls-size* (+ tls-mem-size tls-system-area))
     (setq *tls-area* (hle-alloc tls-area-size #x10000))
-    (setq *tls-max* (if (= *tls-area* 0) 0 (min 64 (floor tls-area-size *tls-size*))))
+    (setq *tls-max* (if (= *tls-area* 0) 0 (min 128 (floor tls-area-size *tls-size*))))
     (setf (hle-gpr cpu 13) (tls-r13 (tls-alloc)))
     ;; TODO: the atexit lwmutex and the SPU printf callbacks
     nil))

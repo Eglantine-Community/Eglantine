@@ -138,9 +138,9 @@
          (type (unsigned-byte 8) *gcm-trace* *gcm-fifo-local* *gcm-imm-flip-pending* *gcm-imm-flip-id* *gcm-flip-queue-read*
                *gcm-flip-queue-write* *rsx-dev-mapped* *rsx-second-v-en*)
          (type (simple-array (unsigned-byte 8) (8)) *gcm-flip-queue*)
-         (type (simple-array (unsigned-byte 8) (64)) *gcm-cb-sp*)
-         (type (simple-array (unsigned-byte 8) (256)) *gcm-cb-op*)
-         (type (simple-array (unsigned-byte 32) (256)) *gcm-cb-lr* *gcm-cb-ctx* *gcm-cb-a0* *gcm-cb-a1* *gcm-cb-a2*)
+         (type (simple-array (unsigned-byte 8) (128)) *gcm-cb-sp*)
+         (type (simple-array (unsigned-byte 8) (512)) *gcm-cb-op*)
+         (type (simple-array (unsigned-byte 32) (512)) *gcm-cb-lr* *gcm-cb-ctx* *gcm-cb-a0* *gcm-cb-a1* *gcm-cb-a2*)
          (type (simple-array (unsigned-byte 16) (4096)) *gcm-ea-io*))
 (defparameter *gcm-rsx* (make-rsx))
 (defparameter *gcm-io-address* 0)

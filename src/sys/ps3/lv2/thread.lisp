@@ -38,7 +38,7 @@
 
 ;;; ---- the table ------------------------------------------------------------------------
 
-(defconstant ppu-thread-max 64)           ; lv2's threads: the first slots of the machinery's THREAD-MAX
+(defconstant ppu-thread-max 128)          ; lv2's threads: the first slots of the machinery's THREAD-MAX
 (defconstant ppu-thread-id-base #x01000000)
 (defconstant ppu-prio-min 0)              ; highest priority a user thread may have
 (defconstant ppu-prio-root-min -512)      ; highest priority a root process thread may have
@@ -71,24 +71,24 @@
 (defconstant wait-spu-group 13)            ; sys_spu_thread_group_join (sputhr.lisp): group WOBJ; WARG0 cause*, WARG1 status*
 
 ;; LV2's own arrays by slot, beside the machinery's (src/sched/table.lisp)
-(declaim (type (simple-array ppu (64)) *thr-cpu*)
-         (type (simple-array (unsigned-byte 8) (64)) *thr-join* *thr-atexit*)
-         (type (simple-array (unsigned-byte 32) (64)) *thr-entry* *thr-tls* *thr-stack* *thr-stack-size*)
-         (type (simple-array (unsigned-byte 64) (64)) *thr-arg* *thr-arg2* *thr-exit*)
+(declaim (type (simple-array ppu (128)) *thr-cpu*)
+         (type (simple-array (unsigned-byte 8) (128)) *thr-join* *thr-atexit*)
+         (type (simple-array (unsigned-byte 32) (128)) *thr-entry* *thr-tls* *thr-stack* *thr-stack-size*)
+         (type (simple-array (unsigned-byte 64) (128)) *thr-arg* *thr-arg2* *thr-exit*)
          (type (unsigned-byte 32) *thr-names* *thr-created*)
          (type (unsigned-byte 8) *sched-adopt* *sched-log*))
 
-(defparameter *thr-cpu* (let ((v (make-array 64))) (dotimes (i 64 v) (setf (aref v i) (make-ppu)))))
-(defparameter *thr-join* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
-(defparameter *thr-atexit* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
-(defparameter *thr-entry* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *thr-tls* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *thr-stack* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *thr-stack-size* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *thr-arg* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
-(defparameter *thr-arg2* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
-(defparameter *thr-exit* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
-(defparameter *thr-names* 0)     ; guest block of 64 thread names, 32 bytes each (0: none yet)
+(defparameter *thr-cpu* (let ((v (make-array 128))) (dotimes (i 128 v) (setf (aref v i) (make-ppu)))))
+(defparameter *thr-join* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *thr-atexit* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *thr-entry* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *thr-tls* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *thr-stack* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *thr-stack-size* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *thr-arg* (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *thr-arg2* (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *thr-exit* (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *thr-names* 0)     ; guest block of 128 thread names, 32 bytes each (0: none yet)
 (defparameter *thr-created* 0)   ; threads created since the reset (the main thread counts)
 (defparameter *sched-adopt* 0)   ; 1: sched-run copies the loader's ppu into slot 0
 (defparameter *sched-log* 0)     ; 1: log thread events and each run
@@ -248,7 +248,7 @@
 
 ;; the slot of the running handler thread (plat.lisp), PPU-THREAD-MAX for none
 (declaim (type (unsigned-byte 32) *plat-handler*))
-(defparameter *plat-handler* 64)
+(defparameter *plat-handler* ppu-thread-max)
 
 (defun thread-release (slot)
   "forget the exited thread SLOT: its stack goes back to the arena. A

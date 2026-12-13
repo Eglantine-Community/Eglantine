@@ -85,8 +85,8 @@
          (type (simple-array (unsigned-byte 32) (64)) *prx-toc* *prx-exports* *prx-exports-end*
                *prx-imports* *prx-imports-end* *prx-start* *prx-stop* *prx-prologue* *prx-epilogue* *prx-info*)
          (type (simple-array (unsigned-byte 32) (256)) *prx-seg* *prx-seg-size* *prx-seg-filesz* *prx-seg-type*)
-         (type (simple-array (unsigned-byte 32) (64)) *prx-call-lr* *prx-call-result* *prx-stop-lr* *prx-stop-result*)
-         (type (simple-array (unsigned-byte 8) (64)) *prx-call-slot* *prx-stop-slot*)
+         (type (simple-array (unsigned-byte 32) (128)) *prx-call-lr* *prx-call-result* *prx-stop-lr* *prx-stop-result*)
+         (type (simple-array (unsigned-byte 8) (128)) *prx-call-slot* *prx-stop-slot*)
          (type (unsigned-byte 32) *prx-main-imports* *prx-main-imports-end*))
 (defparameter *prx-state* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *prx-seg-count* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
@@ -126,12 +126,12 @@
 (defparameter *prx-main-imports* 0)
 (defparameter *prx-main-imports-end* 0)
 ;; sys_prx_start_module / sys_prx_stop_module waiting for module_start / module_stop, by thread slot
-(defparameter *prx-call-slot* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
-(defparameter *prx-call-lr* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *prx-call-result* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *prx-stop-slot* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
-(defparameter *prx-stop-lr* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *prx-stop-result* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *prx-call-slot* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *prx-call-lr* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *prx-call-result* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *prx-stop-slot* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *prx-stop-lr* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *prx-stop-result* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
 
 (defun prx-reset ()
   (arena-reset *prx-arena*)
@@ -147,7 +147,7 @@
   (dotimes (i (* prx-max prx-seg-max))
     (setf (aref *prx-seg* i) 0 (aref *prx-seg-size* i) 0
           (aref *prx-seg-filesz* i) 0 (aref *prx-seg-type* i) 0))
-  (dotimes (i 64)
+  (dotimes (i ppu-thread-max)
     (setf (aref *prx-call-slot* i) 0 (aref *prx-call-lr* i) 0 (aref *prx-call-result* i) 0
           (aref *prx-stop-slot* i) 0 (aref *prx-stop-lr* i) 0 (aref *prx-stop-result* i) 0)))
 

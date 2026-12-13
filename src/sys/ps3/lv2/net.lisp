@@ -88,8 +88,8 @@
 (declaim (type (simple-array (unsigned-byte 32) (64)) *net-nbio* *net-sock-type*)
          (type (simple-array (unsigned-byte 32) (32)) *net-opt-level* *net-opt-name* *net-opt-value*)
          (type (simple-array (unsigned-byte 64) (64)) *net-rcvtimeo* *net-sndtimeo*)
-         (type (simple-array (unsigned-byte 32) (64)) *net-wait-pc*)
-         (type (simple-array (unsigned-byte 64) (64)) *net-until*)
+         (type (simple-array (unsigned-byte 32) (128)) *net-wait-pc*)
+         (type (simple-array (unsigned-byte 64) (128)) *net-until*)
          (type (unsigned-byte 32) *net-changes* *net-last-err*))
 (defparameter *net-last-err* 0)
 (defparameter *net-nbio* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
@@ -101,8 +101,8 @@
 (defparameter *net-opt-name* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *net-opt-value* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
 ;; each thread's waiting call: its address, and the clock its wait ends at
-(defparameter *net-wait-pc* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *net-until* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *net-wait-pc* (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *net-until* (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *net-changes* 0)         ; the state's change count the waiting calls were last woken at
 ;; the options said already (level << 16 | name), 0 for a free entry
 (declaim (type (simple-array (unsigned-byte 32) (16)) *net-said*))
@@ -126,7 +126,7 @@
     (setf (aref *net-nbio* i) 0 (aref *net-sock-type* i) 0
           (aref *net-rcvtimeo* i) 0 (aref *net-sndtimeo* i) 0))
   (dotimes (i 32) (setf (aref *net-opt-level* i) 0))
-  (dotimes (i 64) (setf (aref *net-wait-pc* i) 0))
+  (dotimes (i ppu-thread-max) (setf (aref *net-wait-pc* i) 0))
   (dotimes (k 16) (setf (aref *net-said* k) 0))
   (setq *net-changes* 0)
   nil)
