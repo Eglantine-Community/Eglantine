@@ -43,12 +43,6 @@
 
   (defvar *auto-pair-samples* 8 "the samples each variant is checked on in GUEST-PLANS")
 
-  (defvar *guest-seeds* nil
-    "((isa . seeds) ...): a guest's mode fields planned at one value each (GUEST-FRONT's seeds, front.lisp),
-     as its pair file declares them (A64's FPCR: a64x86.lisp); GUEST-PLANS's default")
-
-  (defun guest-seeds (isa) (cdr (assoc isa *guest-seeds*)))
-
   (defun auto-pair-reason (message)
     "a worker's failure MESSAGE as a short reason: the container or the limit named, else the error's
      text without its file, line and form"
@@ -105,7 +99,7 @@
   (defun guest-plans (isa host &key names (part 0) (parts 1) (seeds (guest-seeds isa)))
     "the plans of ISA's instructions on HOST (an isel table), every one of them (or of NAMES), the PART-th of
      PARTS (each instruction whose index is PART modulo PARTS), SEEDS GUEST-FRONT's (the fields of a mode
-     slot planned at one value each, front.lisp; the guest's, *GUEST-SEEDS*): -> (values plans refusals), PLANS
+     slot planned at one value each, front.lisp; the guest's, GUEST-SEEDS: seeds.lisp): -> (values plans refusals), PLANS
      ((name variant ...) ...) in the ISA's order, the instructions with a proved variant; REFUSALS
      ((name reason) ...) the others, and the instructions some of whose variants (or cases the cover has
      no plan for) were dropped, with the first reason (a partial plan: the dropped guards run in the
@@ -188,7 +182,7 @@
 
   (defmacro define-auto-pair (name &key guest host var (parts 1))
     "pair NAME (the build's name, \"a64x86\"): GUEST (an ISA) on HOST (an ISEL-HOST key) with no list, its
-     mode fields planned at one value each where *GUEST-SEEDS* names them. VAR
+     mode fields planned at one value each (GUEST-SEEDS, seeds.lisp). VAR
      holds (plans . refusals) once known: the build's plans files (PARTS of them, searched at once,
      DEFINE-PAIR-PLANS) append to it, else the first call of (NAME-PLANS) searches. Defines NAME-PLANS (the
      recompiler's plans), NAME-REFUSALS and DUMP-NAME-PLANS"
