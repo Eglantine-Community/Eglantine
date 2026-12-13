@@ -75,23 +75,27 @@
         (rd-check-fields 'isa.rdna::global  '(("offset" 0 12) ("glc" 16 1) ("addr" 32 8) ("data" 40 8) ("saddr" 48 7) ("vdst" 56 8)))))
 
   (defun rd-gfx-sym (sym)
-    "resolve an RDNA 2 opcode symbol to its active-model ISA.RDNA symbol (RDNA 4 renames when (RDNA-GFX) >= 12)"
-    (if (>= (isa.rdna:rdna-gfx) 12)
-        (case sym
-          (isa.rdna::s_andn2_b32        'isa.rdna::s_and_not1_b32)
-          (isa.rdna::v_ffbh_u32         'isa.rdna::v_clz_i32_u32)
-          (isa.rdna::v_min_f32          'isa.rdna::v_min_num_f32)
-          (isa.rdna::v_max_f32          'isa.rdna::v_max_num_f32)
-          (isa.rdna::v_min_f64          'isa.rdna::v_min_num_f64)
-          (isa.rdna::v_max_f64          'isa.rdna::v_max_num_f64)
-          (isa.rdna::s_load_dwordx8     'isa.rdna::s_load_b256)
-          (isa.rdna::global_load_dword  'isa.rdna::global_load_b32)
-          (isa.rdna::global_store_dword 'isa.rdna::global_store_b32)
-          (isa.rdna::global_atomic_add  'isa.rdna::global_atomic_add_u32)
-          (isa.rdna::global_atomic_and  'isa.rdna::global_atomic_and_b32)
-          (isa.rdna::global_atomic_or   'isa.rdna::global_atomic_or_b32)
-          (t sym))
-        sym))
+    "resolve an RDNA 2 opcode symbol to its active-model ISA.RDNA symbol (RDNA 3/4 renames)"
+    (cond
+      ((and (>= (isa.rdna:rdna-gfx) 11) (eq sym 'isa.rdna::v_cvt_pkrtz_f16_f32))
+       'isa.rdna::v_cvt_pk_rtz_f16_f32)
+      ((>= (isa.rdna:rdna-gfx) 12)
+       (case sym
+         (isa.rdna::s_andn2_b32        'isa.rdna::s_and_not1_b32)
+         (isa.rdna::v_ffbh_u32         'isa.rdna::v_clz_i32_u32)
+         (isa.rdna::v_min_f32          'isa.rdna::v_min_num_f32)
+         (isa.rdna::v_max_f32          'isa.rdna::v_max_num_f32)
+         (isa.rdna::v_min_f64          'isa.rdna::v_min_num_f64)
+         (isa.rdna::v_max_f64          'isa.rdna::v_max_num_f64)
+         (isa.rdna::s_load_dwordx8     'isa.rdna::s_load_b256)
+         (isa.rdna::global_load_dword  'isa.rdna::global_load_b32)
+         (isa.rdna::global_load_dwordx4 'isa.rdna::global_load_b128)
+         (isa.rdna::global_store_dword 'isa.rdna::global_store_b32)
+         (isa.rdna::global_atomic_add  'isa.rdna::global_atomic_add_u32)
+         (isa.rdna::global_atomic_and  'isa.rdna::global_atomic_and_b32)
+         (isa.rdna::global_atomic_or   'isa.rdna::global_atomic_or_b32)
+         (t sym)))
+      (t sym)))
 
   (defun rd-base-vop3 (sym)
     "64-bit base word of VOP3A form of SYM with src0/src1/src2 = 0 (cleared for OR-ing)"
@@ -211,8 +215,14 @@
 (defconstant +rd-sgpr-hi+ 104)
 (defconstant +rd-s-vcc+ 106 "vcc_lo (wave32)")
 (defconstant +rd-s-exec+ 126 "exec_lo (wave32)")
+(defconstant +rd-s-m0+ isa.rdna:+src-m0+ "M0 register (124 on GFX10, 125 on GFX11/12)")
 (defconstant +rd-s-null+ isa.rdna:+src-null+ "null / zero soffset (125 on GFX10, 124 on GFX11/12)")
 (defconstant +rd-s-lit+ 255 "32-bit inline literal marker")
+(defconstant +rd-exp-mrt0+ 0 "EXP target MRT0")
+(defconstant +rd-exp-mrtz+ 8 "EXP target MRTZ (depth)")
+(defconstant +rd-exp-null+ 9 "EXP target NULL (dead wave)")
+(defconstant +rd-exp-pos0+ 12 "EXP target POS0")
+(defconstant +rd-exp-param0+ 32 "EXP target PARAM0..PARAM31 (32..63)")
 
 ;; Scratch VGPR pairs (even-aligned, low indices so small kernels stay high-occupancy)
 (defconstant +rd-v-tmp0+ 2)   ; pair v[2:3]
@@ -227,9 +237,14 @@
          (type (simple-array (unsigned-byte 32) (1024)) *rd-vact* *rd-sact*)
          (type (simple-array (unsigned-byte 32) (32768)) *rd-code*)
          (type (simple-array (unsigned-byte 32) (64)) *rd-tmps*)
+         (type (simple-array (unsigned-byte 32) (5)) *rd-ps-out-node*)
          (type u32 *rd-mode* *rd-p* *rd-pc* *rd-nvact* *rd-nsact* *rd-why*
                *rd-depth* *rd-maxv* *rd-maxs* *rd-vm-pending* *rd-vs-pending* *rd-need-hi-binds*
-               *grvrdna-why* *grvrdna-why-kind* *grvrdna-vgprs* *grvrdna-sgprs*))
+               *grvrdna-why* *grvrdna-why-kind* *grvrdna-vgprs* *grvrdna-sgprs*
+               *rd-ps-mode* *rd-ps-nvary* *rd-ps-flat-mask* *rd-ps-nopersp-mask*
+               *rd-ps-uses-mem* *rd-ps-uses-wpos* *rd-ps-uses-face* *rd-ps-uses-interp*
+               *rd-ps-has-kill* *rd-ps-has-z* *rd-ps-v-lin-i* *rd-ps-v-px* *rd-ps-v-face*
+               *grvrdna-ps-user-sgprs* *grvrdna-ps-input-ena* *grvrdna-ps-has-kill* *grvrdna-ps-writes-z*))
 
 (defvar *rd-reg*      (make-array 65536 :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rd-vslot*    (make-array 256   :element-type '(unsigned-byte 8) :initial-element 0))
@@ -239,6 +254,7 @@
 (defvar *rd-sact*     (make-array 1024  :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rd-code*     (make-array 32768 :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rd-tmps*     (make-array 64    :element-type '(unsigned-byte 32) :initial-element 0))
+(defvar *rd-ps-out-node* (make-array 5  :element-type '(unsigned-byte 32) :initial-element #xFFFFFFFF))
 (defparameter *rd-mode* 0 "0: liveness walk; 1: emit walk")
 (defparameter *rd-p* 0)
 (defparameter *rd-pc* 0 "next dword offset in *RD-CODE*")
@@ -255,6 +271,23 @@
 (defparameter *grvrdna-why-kind* 0)
 (defparameter *grvrdna-vgprs* 1)
 (defparameter *grvrdna-sgprs* 24)
+(defparameter *rd-ps-mode* 0 "0 compute shader; 1 GFX10.3 hardware pixel shader")
+(defparameter *rd-ps-nvary* 0)
+(defparameter *rd-ps-flat-mask* 0)
+(defparameter *rd-ps-nopersp-mask* 0)
+(defparameter *rd-ps-uses-mem* 0)
+(defparameter *rd-ps-uses-wpos* 0)
+(defparameter *rd-ps-uses-face* 0)
+(defparameter *rd-ps-uses-interp* 0)
+(defparameter *rd-ps-has-kill* 0)
+(defparameter *rd-ps-has-z* 0)
+(defparameter *rd-ps-v-lin-i* 0)
+(defparameter *rd-ps-v-px* 0)
+(defparameter *rd-ps-v-face* 0)
+(defparameter *grvrdna-ps-user-sgprs* 0)
+(defparameter *grvrdna-ps-input-ena* 2)
+(defparameter *grvrdna-ps-has-kill* 0)
+(defparameter *grvrdna-ps-writes-z* 0)
 
 (defun rd-refuse (why)
   (declare (type u32 why))
@@ -338,6 +371,33 @@
                     (ash (logand s1 #x1FF) 41)
                     (ash (logand s2 #x1FF) 50)
                     (ash (logand neg 7) 61)))
+  nil)
+
+(defun rd-emit-exp (target en compr done vm v0 v1 v2 v3)
+  "emit GFX10 64-bit EXP instruction (encoding 0x3E << 26)"
+  (declare (type u32 target en compr done vm v0 v1 v2 v3))
+  (rd-put32 (logior #xF8000000
+                    (ash (logand vm 1) 12)
+                    (ash (logand done 1) 11)
+                    (ash (logand compr 1) 10)
+                    (ash (logand target #x3F) 4)
+                    (logand en #xF)))
+  (rd-put32 (logior (ash (logand v3 #xFF) 24)
+                    (ash (logand v2 #xFF) 16)
+                    (ash (logand v1 #xFF) 8)
+                    (logand v0 #xFF)))
+  nil)
+
+(defun rd-emit-vintrp (op vdst attr chan vsrc)
+  "emit GFX10 32-bit VINTRP instruction (encoding 0x32 << 26):
+   op=0 v_interp_p1_f32, op=1 v_interp_p2_f32, op=2 v_interp_mov_f32 (vsrc=2 for P0)"
+  (declare (type u32 op vdst attr chan vsrc))
+  (rd-put32 (logior #xC8000000
+                    (ash (logand vdst #xFF) 18)
+                    (ash (logand op 3) 16)
+                    (ash (logand attr #x3F) 10)
+                    (ash (logand chan 3) 8)
+                    (logand vsrc #xFF)))
   nil)
 
 (defmacro rd-define-gen-emitters ()
@@ -1484,25 +1544,100 @@
   (let ((k (aref *grv-kind* x)))
     (declare (type u32 k))
     (cond
-      ((or (= k (rd-k "const")) (= k (rd-k "param")) (= k (rd-k "group-id")) (= k (rd-k "local-id"))
+      ((or (= k (rd-k "const")) (= k (rd-k "group-id")) (= k (rd-k "local-id"))
            (= k (rd-k "state0")) (= k (rd-k "join")) (= k (rd-k "out")) (= k (rd-k "arg")))
        nil)
+      ((= k (rd-k "param"))
+       (when (and (= *rd-ps-mode* 1) (= *rd-mode* 0)) (setq *rd-ps-uses-mem* 1))
+       nil)
+      ((= k (rd-k "input"))
+       (if (= *rd-ps-mode* 0)
+           (rd-refuse-kind x 1)
+           (let ((imm (wrap 32 (grv-imm-of x))))
+             (declare (type u32 imm))
+             (setq *rd-p* (+ *rd-p* 1))
+             (when (= *rd-mode* 0)
+               (cond ((< imm 60) (setq *rd-ps-uses-interp* 1))
+                     ((and (>= imm 64) (< imm 68)) (setq *rd-ps-uses-wpos* 1))
+                     ((= imm 68) (setq *rd-ps-uses-face* 1))
+                     (t (rd-refuse-kind x 5))))
+             (rd-def x)
+             (when (= *rd-mode* 1)
+               (let ((d (aref *rd-reg* x)))
+                 (declare (type u32 d))
+                 (cond
+                   ((< imm 60)
+                    (let ((attr (ash imm -2))
+                          (chan (logand imm 3)))
+                      (declare (type u32 attr chan))
+                      (cond
+                        ((/= (logand *rd-ps-flat-mask* (ash 1 attr)) 0)
+                         ;; P0 provoking vertex constant (vsrc=2)
+                         (rd-emit-vintrp 2 d attr chan 2))
+                        ((/= (logand *rd-ps-nopersp-mask* (ash 1 attr)) 0)
+                         (rd-emit-vintrp 0 d attr chan *rd-ps-v-lin-i*)
+                         (rd-emit-vintrp 1 d attr chan (+ *rd-ps-v-lin-i* 1)))
+                        (t
+                         (rd-emit-vintrp 0 d attr chan 0)
+                         (rd-emit-vintrp 1 d attr chan 1)))))
+                   ((and (>= imm 64) (< imm 68))
+                    (rd-mov-v-src d (+ 256 *rd-ps-v-px* (- imm 64))))
+                   ((= imm 68)
+                    (rd-mov-v-src d (+ 256 *rd-ps-v-face*)))
+                   (t (rd-refuse-kind x 5))))))))
+      ((= k (rd-k "output"))
+       (if (= *rd-ps-mode* 0)
+           (rd-refuse-kind x 1)
+           (let ((slot (wrap 32 (grv-imm-of x)))
+                 (val (grv-arg-of x 1)))
+             (declare (type u32 slot val))
+             (setq *rd-p* (+ *rd-p* 1))
+             (if (< slot 5)
+                 (progn
+                   (when (= *rd-mode* 0)
+                     (setf (aref *rd-ps-out-node* slot) val)
+                     (when (= slot 4) (setq *rd-ps-has-z* 1)))
+                   (rd-use val))
+                 (rd-refuse-kind x 5)))))
+      ((= k (rd-k "kill"))
+       (if (= *rd-ps-mode* 0)
+           (rd-refuse-kind x 1)
+           (let ((pred (grv-arg-of x 1)))
+             (declare (type u32 pred))
+             (setq *rd-p* (+ *rd-p* 1))
+             (when (= *rd-mode* 0) (setq *rd-ps-has-kill* 1))
+             (rd-use pred)
+             (when (= *rd-mode* 1)
+               (let ((ps (rd-bool-src pred)))
+                 (declare (type u32 ps))
+                 ;; Clear killed lanes from live EXEC and any enclosing gamma/theta saved EXEC masks
+                 (rd-emit-sop2 (rd-op-sop2 isa.rdna::s_andn2_b32) +rd-s-exec+ +rd-s-exec+ ps)
+                 (dotimes (d *rd-depth*)
+                   (let ((sv (+ +rd-exec-stack+ d)))
+                     (declare (type u32 sv))
+                     (rd-emit-sop2 (rd-op-sop2 isa.rdna::s_andn2_b32) sv sv ps))))))))
       ((= k (rd-k "gamma")) (rd-gamma x))
       ((= k (rd-k "theta")) (rd-theta x))
       ((= k (rd-k "load"))
        (setq *rd-p* (+ *rd-p* 1))
-       (when (and (= *rd-mode* 0) (>= (logand (grv-imm-of x) #xFF) 4)) (setq *rd-need-hi-binds* 1))
+       (when (= *rd-mode* 0)
+         (when (= *rd-ps-mode* 1) (setq *rd-ps-uses-mem* 1))
+         (when (>= (logand (grv-imm-of x) #xFF) 4) (setq *rd-need-hi-binds* 1)))
        (rd-use (grv-arg-of x 1))
        (rd-def x)
        (when (= *rd-mode* 1) (rd-load x)))
       ((= k (rd-k "store"))
        (setq *rd-p* (+ *rd-p* 1))
-       (when (and (= *rd-mode* 0) (>= (logand (grv-imm-of x) #xFF) 4)) (setq *rd-need-hi-binds* 1))
+       (when (= *rd-mode* 0)
+         (when (= *rd-ps-mode* 1) (setq *rd-ps-uses-mem* 1))
+         (when (>= (logand (grv-imm-of x) #xFF) 4) (setq *rd-need-hi-binds* 1)))
        (rd-use (grv-arg-of x 1)) (rd-use (grv-arg-of x 2))
        (when (= *rd-mode* 1) (rd-store x)))
       ((= (grv-p-atomic-kind-p k) 1)
        (setq *rd-p* (+ *rd-p* 1))
-       (when (and (= *rd-mode* 0) (>= (logand (grv-imm-of x) #xFF) 4)) (setq *rd-need-hi-binds* 1))
+       (when (= *rd-mode* 0)
+         (when (= *rd-ps-mode* 1) (setq *rd-ps-uses-mem* 1))
+         (when (>= (logand (grv-imm-of x) #xFF) 4) (setq *rd-need-hi-binds* 1)))
        (let ((n (- (aref *grv-nargs* x) 2)))
          (declare (type u32 n))
          (rd-use (grv-arg-of x n)) (rd-use (grv-arg-of x (+ n 1))))
@@ -1532,7 +1667,7 @@
 (defun grvrdna-compile ()
   "lower the grv graph (roots given) to a gfx10.3 wave32 compute program in *RD-CODE* -> dword count,
    or 0 (*GRVRDNA-WHY* says why; *GRVRDNA-VGPRS* and *GRVRDNA-SGPRS* the register counts)"
-  (setq *rd-why* 0 *grvrdna-why-kind* 0 *rd-need-hi-binds* 0)
+  (setq *rd-ps-mode* 0 *rd-why* 0 *grvrdna-why-kind* 0 *rd-need-hi-binds* 0)
   (grv-dead)
   (when (= (grv-p-outs 1 0 1) 1) (rd-refuse 4))
   (grv-uniform)
@@ -1563,3 +1698,209 @@
         *grvrdna-vgprs* *rd-maxv*
         *grvrdna-sgprs* *rd-maxs*)
   (if (= *rd-why* 0) *rd-pc* 0))
+
+;;; ---- GFX10.3 hardware graphics shaders (Legacy VS, full-screen clear VS/PS, grv PS) --------------
+
+(defun grvrdna-build-gfx-vs (nvary)
+  "build a GFX10.3 wave32 Legacy VS fetching clip POS0 + NVARY vec4 varyings (0..15) from s[0:1]
+   indexed by VertexID v0 (stride = (1 + nvary) * 16 bytes) -> dword count in *RD-CODE*"
+  (declare (type u32 nvary))
+  (when (> nvary 15) (return-from grvrdna-build-gfx-vs 0))
+  (setq *rd-mode* 1 *rd-pc* 0 *rd-why* 0 *rd-vm-pending* 0 *rd-vs-pending* 0)
+  (let ((stride (* (+ 1 nvary) 16))
+        (maxv (+ 4 (* 4 (+ 1 nvary)))))
+    (declare (type u32 stride maxv))
+    ;; v1 = v0 * stride (byte offset into interleaved vertex buffer at s[0:1])
+    (rd-mov-v-imm 2 stride)
+    (rd-emit-vop3-raw (rd-op-vop3 isa.rdna::v_mul_lo_u32) 1 (+ 256 0) (+ 256 2) 128 0)
+    ;; Load pos0 into v[4:7] and param0..nvary-1 into v[8:11] .. v[4+4*nvary : 7+4*nvary]
+    (dotimes (k (+ 1 nvary))
+      (rd-emit-global-raw (rd-op-global isa.rdna::global_load_dwordx4)
+                          (+ 4 (* 4 k)) 1 0 0 0 (* 16 k)))
+    ;; Wait for all global loads
+    (setq *rd-vm-pending* 1)
+    (rd-wait-vmcnt)
+    ;; Export POS0 with DONE=1 (GFX10 Legacy VS always marks last POS export DONE=1; PARAM exports DONE=0)
+    (rd-emit-exp +rd-exp-pos0+ 15 0 1 0 4 5 6 7)
+    (dotimes (k nvary)
+      (let ((vb (+ 8 (* 4 k))))
+        (declare (type u32 vb))
+        (rd-emit-exp (+ +rd-exp-param0+ k) 15 0 0 0 vb (+ vb 1) (+ vb 2) (+ vb 3))))
+    (rd-emit-sopp (rd-op-sopp isa.rdna::s_endpgm) 0)
+    (setq *grvrdna-why* *rd-why*
+          *grvrdna-vgprs* maxv
+          *grvrdna-sgprs* 8)
+    (if (= *rd-why* 0) *rd-pc* 0)))
+
+(defun grvrdna-build-gfx-clear-vs ()
+  "build a GFX10.3 wave32 1-triangle full-screen clear Legacy VS:
+   v0=VertexID (0..2) -> (-1,-1), (3,-1), (-1,3); s0=z_clear (f32) -> dword count in *RD-CODE*"
+  (setq *rd-mode* 1 *rd-pc* 0 *rd-why* 0)
+  ;; v3 = 3.0f
+  (rd-mov-v-imm 3 #x40400000)
+  ;; v1 = (v0 == 1) ? 3.0f : -1.0f
+  (rd-emit-vop3-raw (rd-op-vop3 isa.rdna::v_cmp_eq_u32) 4 (+ 256 0) (+ 128 1) 128 0)
+  (rd-emit-vop3-raw (rd-op-vop3 isa.rdna::v_cndmask_b32) 1 243 (+ 256 3) 4 0)
+  ;; v2 = (v0 == 2) ? 3.0f : -1.0f
+  (rd-emit-vop3-raw (rd-op-vop3 isa.rdna::v_cmp_eq_u32) 4 (+ 256 0) (+ 128 2) 128 0)
+  (rd-emit-vop3-raw (rd-op-vop3 isa.rdna::v_cndmask_b32) 2 243 (+ 256 3) 4 0)
+  ;; v3 = s0 (z_clear), v4 = 1.0f
+  (rd-emit-vop1-raw (rd-op-vop1 isa.rdna::v_mov_b32) 3 0)
+  (rd-emit-vop1-raw (rd-op-vop1 isa.rdna::v_mov_b32) 4 242)
+  ;; exp pos0, v1, v2, v3, v4 done
+  (rd-emit-exp +rd-exp-pos0+ 15 0 1 0 1 2 3 4)
+  (rd-emit-sopp (rd-op-sopp isa.rdna::s_endpgm) 0)
+  (setq *grvrdna-why* *rd-why*
+        *grvrdna-vgprs* 5
+        *grvrdna-sgprs* 8)
+  (if (= *rd-why* 0) *rd-pc* 0))
+
+(defun grvrdna-build-gfx-clear-ps ()
+  "build a GFX10.3 wave32 clear Pixel Shader exporting constant s[0:3] RGBA (f32 -> FP16_ABGR compr) to MRT0 -> dword count"
+  (setq *rd-mode* 1 *rd-pc* 0 *rd-why* 0)
+  (rd-emit-vop1-raw (rd-op-vop1 isa.rdna::v_mov_b32) 1 1)
+  (rd-emit-vop1-raw (rd-op-vop1 isa.rdna::v_mov_b32) 3 3)
+  (rd-emit-vop2-raw (rd-op-vop2 isa.rdna::v_cvt_pkrtz_f16_f32) 0 0 1)
+  (rd-emit-vop2-raw (rd-op-vop2 isa.rdna::v_cvt_pkrtz_f16_f32) 1 2 3)
+  (rd-emit-exp +rd-exp-mrt0+ 15 1 1 1 0 1 0 0)
+  (rd-emit-sopp (rd-op-sopp isa.rdna::s_endpgm) 0)
+  (setq *grvrdna-why* *rd-why*
+        *grvrdna-vgprs* 4
+        *grvrdna-sgprs* 8
+        *grvrdna-ps-user-sgprs* 4
+        *grvrdna-ps-input-ena* 2
+        *grvrdna-ps-has-kill* 0
+        *grvrdna-ps-writes-z* 0)
+  (if (= *rd-why* 0) *rd-pc* 0))
+
+(defun grvrdna-compile-ps (nvary flat-mask nopersp-mask)
+  "lower the grv pixel shader graph (with input/output/kill + optional load/cbank/sample nodes)
+   to a GFX10.3 wave32 hardware Pixel Shader in *RD-CODE* -> dword count, or 0 on refusal.
+   Populates *GRVRDNA-VGPRS*, *GRVRDNA-SGPRS*, *GRVRDNA-PS-USER-SGPRS*, *GRVRDNA-PS-INPUT-ENA*,
+   *GRVRDNA-PS-HAS-KILL*, and *GRVRDNA-PS-WRITES-Z*."
+  (declare (type u32 nvary flat-mask nopersp-mask))
+  (setq *rd-ps-mode* 1
+        *rd-ps-nvary* nvary
+        *rd-ps-flat-mask* flat-mask
+        *rd-ps-nopersp-mask* nopersp-mask
+        *rd-ps-uses-mem* 0
+        *rd-ps-uses-wpos* 0
+        *rd-ps-uses-face* 0
+        *rd-ps-uses-interp* 0
+        *rd-ps-has-kill* 0
+        *rd-ps-has-z* 0
+        *rd-why* 0
+        *grvrdna-why-kind* 0
+        *rd-need-hi-binds* 0)
+  (dotimes (i 5) (setf (aref *rd-ps-out-node* i) +grv-none+))
+  (grv-dead)
+  (when (= (grv-p-outs 1 0 1) 1) (rd-refuse 4))
+  (grv-uniform)
+  (grv-p-fuse grvrdna-fuse-match grvrdna-fuse-inner)
+  ;; Walk 0: liveness, input/output & memory scan
+  (grv-p-liveness-reset)
+  (dotimes (x *grv-n*) (setf (aref *rd-reg* x) 0))
+  (setq *rd-mode* 0 *rd-p* 0 *rd-pc* 0 *rd-depth* 0)
+  (rd-region 0 0 *grv-n*)
+  ;; Extend output values' lifetimes to epilogue EXP
+  (setq *rd-p* (+ *rd-p* 1))
+  (dotimes (i 5)
+    (let ((on (aref *rd-ps-out-node* i)))
+      (declare (type u32 on))
+      (when (/= on +grv-none+) (rd-use on))))
+  ;; Compute SPI_PS_INPUT_ENA and input VGPR layout (persp I/J always in v0/v1)
+  (let ((ena #x0002)
+        (hw-in 2)
+        (hw-lin 0)
+        (hw-px 0)
+        (hw-face 0)
+        (user-sgprs (if (/= *rd-ps-uses-mem* 0) 2 0))
+        (prim-sgpr (if (/= *rd-ps-uses-mem* 0) 2 0)))
+    (declare (type u32 ena hw-in hw-lin hw-px hw-face user-sgprs prim-sgpr))
+    (when (and (/= *rd-ps-uses-interp* 0) (/= nopersp-mask 0))
+      (setq ena (logior ena #x0020) hw-lin hw-in hw-in (+ hw-in 2)))
+    (when (/= *rd-ps-uses-wpos* 0)
+      (setq ena (logior ena #x0F00) hw-px hw-in hw-in (+ hw-in 4)))
+    (when (/= *rd-ps-uses-face* 0)
+      (setq ena (logior ena #x1000) hw-face hw-in hw-in (+ hw-in 1)))
+    ;; Walk 1: register allocation & GFX10.3 PS code generation
+    (dotimes (i 256) (setf (aref *rd-vslot* i) 0 (aref *rd-vwait* i) 0))
+    (dotimes (i 128) (setf (aref *rd-sslot* i) 0))
+    (setf (aref *rd-vslot* 0) 1 (aref *rd-vslot* 1) 1) ; v0,v1 = persp I/J
+    (setq *rd-mode* 1 *rd-p* 0 *rd-pc* 0 *rd-nvact* 0 *rd-nsact* 0 *rd-depth* 0
+          *rd-maxv* (max 2 hw-in) *rd-maxs* (if (/= *rd-ps-uses-mem* 0) 24 8)
+          *rd-vm-pending* 0 *rd-vs-pending* 0)
+    ;; Relocate any SPI input VGPRs above v1 (v[2..hw-in-1]) to v[12..12+(hw-in-2)-1]
+    ;; so scratch VGPR pairs v[2..11] remain untouched by the shader body
+    (when (> hw-in 2)
+      (let ((extra (- hw-in 2)))
+        (declare (type u32 extra))
+        (dotimes (j extra)
+          (let ((src (- (- hw-in 1) j))
+                (dst (+ +rd-vgpr-lo+ (- (- extra 1) j))))
+            (declare (type u32 src dst))
+            (rd-emit-vop1-raw (rd-op-vop1 isa.rdna::v_mov_b32) dst (+ 256 src))
+            (setf (aref *rd-vslot* dst) 1)
+            (rd-note-v dst)))
+        (when (/= hw-lin 0)  (setq *rd-ps-v-lin-i* (+ +rd-vgpr-lo+ (- hw-lin 2))))
+        (when (/= hw-px 0)   (setq *rd-ps-v-px*    (+ +rd-vgpr-lo+ (- hw-px 2))))
+        (when (/= hw-face 0) (setq *rd-ps-v-face*  (+ +rd-vgpr-lo+ (- hw-face 2))))))
+    ;; Prologue: load M0 from prim_mask SGPR if any v_interp is used
+    (when (/= *rd-ps-uses-interp* 0)
+      (rd-emit-sop1 (rd-op-sop1 isa.rdna::s_mov_b32) +rd-s-m0+ prim-sgpr))
+    ;; Prologue: load kernarg bindings/params ONLY if shader references memory or params
+    (when (/= *rd-ps-uses-mem* 0)
+      (rd-emit-smem (rd-op-smem isa.rdna::s_load_dwordx8) 8  0 0)
+      (rd-emit-smem (rd-op-smem isa.rdna::s_load_dwordx8) 16 0 64)
+      (when (/= *rd-need-hi-binds* 0)
+        (rd-emit-smem (rd-op-smem isa.rdna::s_load_dwordx8) 24 0 32)
+        (rd-note-s 31))
+      (rd-wait-kmcnt))
+    ;; Emit shader body
+    (rd-region 0 0 *grv-n*)
+    ;; Wait for any pending VMEM before exporting
+    (rd-wait-vmcnt)
+    ;; Epilogue: handle dead wave (if kill present), optional MRTZ, then MRT0
+    (let ((br-dead 0))
+      (declare (type u32 br-dead))
+      (when (/= *rd-ps-has-kill* 0)
+        (setq br-dead (rd-branch (rd-op-sopp isa.rdna::s_cbranch_execz))))
+      ;; Export depth (MRTZ) first if shader wrote depth
+      (when (/= *rd-ps-has-z* 0)
+        (let ((vz (rd-in-vgpr (aref *rd-ps-out-node* 4) +rd-v-tmp2+)))
+          (declare (type u32 vz))
+          (rd-note-v vz)
+          (rd-emit-exp +rd-exp-mrtz+ 1 0 0 1 vz 0 0 0)))
+      ;; Materialize RGBA output VGPRs (using distinct scratch VGPRs for constants)
+      (let ((vr (if (/= (aref *rd-ps-out-node* 0) +grv-none+)
+                    (rd-in-vgpr (aref *rd-ps-out-node* 0) +rd-v-tmp0+)
+                    (progn (rd-mov-v-imm +rd-v-tmp0+ 0) +rd-v-tmp0+)))
+            (vg (if (/= (aref *rd-ps-out-node* 1) +grv-none+)
+                    (rd-in-vgpr (aref *rd-ps-out-node* 1) (+ +rd-v-tmp0+ 1))
+                    (progn (rd-mov-v-imm (+ +rd-v-tmp0+ 1) 0) (+ +rd-v-tmp0+ 1))))
+            (vb (if (/= (aref *rd-ps-out-node* 2) +grv-none+)
+                    (rd-in-vgpr (aref *rd-ps-out-node* 2) +rd-v-tmp1+)
+                    (progn (rd-mov-v-imm +rd-v-tmp1+ 0) +rd-v-tmp1+)))
+            (va (if (/= (aref *rd-ps-out-node* 3) +grv-none+)
+                    (rd-in-vgpr (aref *rd-ps-out-node* 3) (+ +rd-v-tmp1+ 1))
+                    (progn (rd-mov-v-imm (+ +rd-v-tmp1+ 1) #x3F800000) (+ +rd-v-tmp1+ 1)))))
+        (declare (type u32 vr vg vb va))
+        (rd-note-v vr) (rd-note-v vg) (rd-note-v vb) (rd-note-v va)
+        (rd-note-v +rd-v-tmp2+) (rd-note-v (+ +rd-v-tmp2+ 1))
+        (rd-emit-vop2-raw (rd-op-vop2 isa.rdna::v_cvt_pkrtz_f16_f32) +rd-v-tmp2+ (+ 256 vr) vg)
+        (rd-emit-vop2-raw (rd-op-vop2 isa.rdna::v_cvt_pkrtz_f16_f32) (+ +rd-v-tmp2+ 1) (+ 256 vb) va)
+        (rd-emit-exp +rd-exp-mrt0+ 15 1 1 1 +rd-v-tmp2+ (+ +rd-v-tmp2+ 1) 0 0))
+      (rd-emit-sopp (rd-op-sopp isa.rdna::s_endpgm) 0)
+      (when (/= *rd-ps-has-kill* 0)
+        (rd-patch br-dead *rd-pc*)
+        (rd-emit-exp +rd-exp-null+ 0 0 1 1 0 0 0 0)
+        (rd-emit-sopp (rd-op-sopp isa.rdna::s_endpgm) 0)))
+    (setq *rd-ps-mode* 0
+          *grvrdna-why* *rd-why*
+          *grvrdna-vgprs* *rd-maxv*
+          *grvrdna-sgprs* *rd-maxs*
+          *grvrdna-ps-user-sgprs* user-sgprs
+          *grvrdna-ps-input-ena* ena
+          *grvrdna-ps-has-kill* *rd-ps-has-kill*
+          *grvrdna-ps-writes-z* *rd-ps-has-z*)
+    (if (= *rd-why* 0) *rd-pc* 0)))

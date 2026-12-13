@@ -528,6 +528,25 @@
 (defhost host-amdgpu-say-arg ((off u32) (n u32)) nil
   (dotimes (k n) (host-write-string (string (code-char (aref *amdgpu-ref-arg* (+ off k)))))) nil)
 (defhost host-amdgpu-now-ns () u64 1000000000)
+(defhost host-amdgpu-is-ref () u32 (if (eq *amdgpu-ref-mode* :none) 0 1))
+(defhost host-amdgpu-map-to-guest-rgba32 ((map u32) (off u64) (src-pitch u32) (ea u32) (dst-pitch u32)
+                                          (w u32) (h u32) (sh0 u32) (sh1 u32) (sh2 u32) (sh3 u32)) nil
+  (let ((m (cdr (assoc map *amdgpu-ref-maps*))))
+    (flet ((pick (rgba sel)
+             (cond ((< sel 4) (ldb (byte 8 (* 8 sel)) rgba))
+                   ((= sel 5) 255)
+                   (t 0))))
+      (dotimes (y h)
+        (let ((srow (+ off (* y src-pitch)))
+              (drow (wrap 32 (+ ea (* y dst-pitch)))))
+          (dotimes (x w)
+            (let ((sat (+ srow (* 4 x))) (rgba 0))
+              (dotimes (b 4) (setq rgba (logior rgba (ash (aref m (+ sat b)) (* 8 b)))))
+              (mem-write 8 (wrap 32 (+ drow (* 4 x) 0)) (pick rgba sh0))
+              (mem-write 8 (wrap 32 (+ drow (* 4 x) 1)) (pick rgba sh1))
+              (mem-write 8 (wrap 32 (+ drow (* 4 x) 2)) (pick rgba sh2))
+              (mem-write 8 (wrap 32 (+ drow (* 4 x) 3)) (pick rgba sh3))))))))
+  nil)
 
 ;;; ---- device state and operations ----------------------------------------------------------------
 
@@ -550,6 +569,9 @@
   (ib-start-align 32 :type u32)
   (ib-size-align 32 :type u32)
   (compute-rings 0 :type u32)
+  (gfx-rings 0 :type u32)
+  (gfx-ib-start-align 32 :type u32)
+  (gfx-ib-size-align 32 :type u32)
   (va-align 4096 :type u64)
   (va-next #x10000000 :type u64)
   (va-max #x1000000000 :type u64)
@@ -728,6 +750,24 @@
     (if (and (= dgpu 1) (> vram 0) (> (* vis 10) (* vram 9)) (>= bw 8069))
         1 0)))
 
+(defun amdgpu-query-gfx-info (g)
+  "query AMDGPU_INFO_HW_IP_INFO for AMDGPU_HW_IP_GFX (available rings & IB alignment) -> 1 or 0"
+  (declare (type amdgpu g))
+  (host-amdgpu-arg-clear)
+  (amdgpu-put 0 "drm_amdgpu_info" "return_pointer" (host-amdgpu-arg-addr 256))
+  (amdgpu-put 0 "drm_amdgpu_info" "return_size" (amdgpu-sizeof "drm_amdgpu_info_hw_ip"))
+  (amdgpu-put 0 "drm_amdgpu_info" "query" (amdgpu-const "AMDGPU_INFO_HW_IP_INFO"))
+  (amdgpu-put 0 "drm_amdgpu_info" "arg0" (amdgpu-const "AMDGPU_HW_IP_GFX"))
+  (amdgpu-put 0 "drm_amdgpu_info" "arg1" 0)
+  (let ((rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_AMDGPU_INFO"))))
+    (declare (type (signed-byte 32) rc))
+    (if (< rc 0)
+        0
+        (progn
+          (setf (amdgpu-gfx-ib-start-align g) (amdgpu-get 256 "drm_amdgpu_info_hw_ip" "ib_start_alignment")
+                (amdgpu-gfx-ib-size-align g) (amdgpu-get 256 "drm_amdgpu_info_hw_ip" "ib_size_alignment")
+                (amdgpu-gfx-rings g) (amdgpu-get 256 "drm_amdgpu_info_hw_ip" "available_rings"))
+          1))))
 (defun amdgpu-ctx-create (g)
   "allocate an amdgpu DRM context (DRM_IOCTL_AMDGPU_CTX) -> 1 or 0. Its priority is LOW: the jobs of the other
    contexts on the GPU (a compositor's) go first. An unprivileged process may ask for NORMAL or lower; a higher
@@ -1061,11 +1101,12 @@
   (declare (type amdgpu g) (type u32 ip-type ring ib-dwords ib-flags) (type (signed-byte 32) ib-slot))
   (amdgpu-submit-at g ip-type ring ib-slot 0 ib-dwords ib-flags))
 
-(defun amdgpu-wait-cs (g ip-type ring timeout-ms)
-  "wait for the last submission via DRM_IOCTL_AMDGPU_WAIT_CS (TIMEOUT-MS ms) -> 1 done, 0 failed/busy"
-  (declare (type amdgpu g) (type u32 ip-type ring) (type u64 timeout-ms))
+(defun amdgpu-wait-cs-seq (g ip-type ring seq timeout-ms)
+  "wait for submission fence SEQ on IP-TYPE/RING via DRM_IOCTL_AMDGPU_WAIT_CS (TIMEOUT-MS ms) -> 1 done, 0 failed/busy"
+  (declare (type amdgpu g) (type u32 ip-type ring) (type u64 seq timeout-ms))
+  (when (= seq 0) (return-from amdgpu-wait-cs-seq 1))
   (host-amdgpu-arg-clear)
-  (amdgpu-put 0 "drm_amdgpu_wait_cs_in" "handle" (amdgpu-seq g))
+  (amdgpu-put 0 "drm_amdgpu_wait_cs_in" "handle" seq)
   ;; amdgpu_gem_timeout() takes an absolute CLOCK_MONOTONIC timestamp in nanoseconds
   (amdgpu-put 0 "drm_amdgpu_wait_cs_in" "timeout" (+ (host-amdgpu-now-ns) (* timeout-ms 1000000)))
   (amdgpu-put 0 "drm_amdgpu_wait_cs_in" "ip_type" ip-type)
@@ -1078,6 +1119,11 @@
           ((/= (amdgpu-get 0 "drm_amdgpu_wait_cs_out" "status") 0)
            (host-write-string "amdgpu: WAIT_CS timed out (still busy)") (host-newline) 0)
           (t 1))))
+
+(defun amdgpu-wait-cs (g ip-type ring timeout-ms)
+  "wait for the last submission via DRM_IOCTL_AMDGPU_WAIT_CS (TIMEOUT-MS ms) -> 1 done, 0 failed/busy"
+  (declare (type amdgpu g) (type u32 ip-type ring) (type u64 timeout-ms))
+  (amdgpu-wait-cs-seq g ip-type ring (amdgpu-seq g) timeout-ms))
 
 (defun amdgpu-wait-syncobj (g timeout-ms)
   "wait for G's syncobj via DRM_IOCTL_SYNCOBJ_WAIT (TIMEOUT-MS ms) -> 1 signaled, 0 failed"

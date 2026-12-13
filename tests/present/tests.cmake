@@ -867,6 +867,19 @@ if(EXISTS ${CMAKE_CURRENT_BINARY_DIR}/grvrdnapl.lisp)
             ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentsw.lisp ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp
             ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentam.lisp
             ${present_t}/am3d_gpustate.lisp)
+        # Native RDNA GFX10.3 hardware 3D pipeline (grvrdna VS/PS FP16_ABGR RB+ lowering, GFX PM4 packets,
+        # core:gpustate context-roll elimination, gpumeta fast-clear elision, deferred stencil, 3-slot async ring)
+        xspe_eval_test(present_am3d_gfx ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_RSX} ${XSPE_RDNA_GFX1036}
+            ${XSPE_ISEL_CORE} ${XSPE_ISEL_GRV}
+            ${PROJECT_SOURCE_DIR}/src/isel/rdnaforms.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvrdna.lisp
+            ${CMAKE_CURRENT_BINARY_DIR}/grvrdnapl.lisp
+            ${PROJECT_SOURCE_DIR}/src/present/gputrack.lisp ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
+            ${PROJECT_SOURCE_DIR}/src/present/vdhosts.lisp ${PROJECT_SOURCE_DIR}/src/present/amframe.lisp
+            ${PROJECT_SOURCE_DIR}/src/core/bc.lisp ${PROJECT_SOURCE_DIR}/src/present/swshade.lisp
+            ${PROJECT_SOURCE_DIR}/src/present/swraster.lisp ${PROJECT_SOURCE_DIR}/src/present/am3d.lisp
+            ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentsw.lisp ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp
+            ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentam.lisp
+            ${present_t}/am3d_gfx.lisp)
     endif()
 endif()
 # Adreno raw 3D presenter (a8raster.lisp) wired to core:gpustate (:adreno state-shadow, 9-dword zero-roll

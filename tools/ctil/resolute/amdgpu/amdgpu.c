@@ -301,6 +301,87 @@ uint64_t CTIL_N(host_amdgpu_now_ns)(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
+
+uint32_t CTIL_N(host_amdgpu_is_ref)(void) { return 0; }
+
+static inline uint8_t rgba_pick(uint32_t rgba, uint32_t sel)
+{
+    if (sel < 4u)
+        return (uint8_t)((rgba >> (sel * 8u)) & 0xFFu);
+    return sel == 5u ? 0xFFu : 0x00u;
+}
+
+void CTIL_N(host_amdgpu_map_to_guest_rgba32)(uint32_t map, uint64_t off, uint32_t src_pitch, uint32_t ea,
+                                             uint32_t dst_pitch, uint32_t w, uint32_t h, uint32_t sh0, uint32_t sh1,
+                                             uint32_t sh2, uint32_t sh3)
+{
+    if (w == 0 || h == 0)
+        return;
+    uint64_t src_end = off + (uint64_t)(h - 1u) * src_pitch + (uint64_t)w * 4u;
+    if (map < 1 || map > AMDGPU_MAPS || !maps[map - 1].p || off > maps[map - 1].size || src_end > maps[map - 1].size) {
+        CTIL_N(trap)("a map rgba32 guest copy outside its mapping", "amdgpu");
+        return;
+    }
+    uint64_t dst_end = (uint64_t)ea + (uint64_t)(h - 1u) * dst_pitch + (uint64_t)w * 4u - 1u;
+    if (dst_end > (uint64_t)CTIL_MEM_TOP) {
+        CTIL_N(trap)("a map rgba32 copy past guest memory's top", "amdgpu");
+        return;
+    }
+    const unsigned char *src_base = (const unsigned char *)maps[map - 1].p + off;
+    /* Fast path: PS3 RSX A8R8G8B8 big-endian guest memory = bytes [A, R, G, B] -> (3, 0, 1, 2) or [FF, R, G, B] -> (5, 0, 1, 2) */
+    if (sh0 == 3u && sh1 == 0u && sh2 == 1u && sh3 == 2u) {
+        for (uint32_t y = 0; y < h; y++) {
+            const uint32_t *s = (const uint32_t *)(src_base + (uint64_t)y * src_pitch);
+            uint32_t *d = (uint32_t *)CTIL_MEM_PTR((uint32_t)(ea + y * dst_pitch));
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t v = s[x];
+                d[x] = (v >> 24) | ((v & 0x00FFFFFFu) << 8);
+            }
+        }
+        return;
+    }
+    if (sh0 == 5u && sh1 == 0u && sh2 == 1u && sh3 == 2u) {
+        for (uint32_t y = 0; y < h; y++) {
+            const uint32_t *s = (const uint32_t *)(src_base + (uint64_t)y * src_pitch);
+            uint32_t *d = (uint32_t *)CTIL_MEM_PTR((uint32_t)(ea + y * dst_pitch));
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t v = s[x];
+                d[x] = 0x000000FFu | ((v & 0x00FFFFFFu) << 8);
+            }
+        }
+        return;
+    }
+    if (sh0 == 0u && sh1 == 1u && sh2 == 2u && sh3 == 3u) {
+        for (uint32_t y = 0; y < h; y++) {
+            const unsigned char *s = src_base + (uint64_t)y * src_pitch;
+            unsigned char *d = (unsigned char *)CTIL_MEM_PTR((uint32_t)(ea + y * dst_pitch));
+            memcpy(d, s, (size_t)w * 4u);
+        }
+        return;
+    }
+    if (sh0 == 2u && sh1 == 1u && sh2 == 0u && sh3 == 3u) {
+        for (uint32_t y = 0; y < h; y++) {
+            const uint32_t *s = (const uint32_t *)(src_base + (uint64_t)y * src_pitch);
+            uint32_t *d = (uint32_t *)CTIL_MEM_PTR((uint32_t)(ea + y * dst_pitch));
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t v = s[x];
+                d[x] = AMDGPU_SWAP_RB(v);
+            }
+        }
+        return;
+    }
+    for (uint32_t y = 0; y < h; y++) {
+        const uint32_t *s = (const uint32_t *)(src_base + (uint64_t)y * src_pitch);
+        unsigned char *d = (unsigned char *)CTIL_MEM_PTR((uint32_t)(ea + y * dst_pitch));
+        for (uint32_t x = 0; x < w; x++) {
+            uint32_t v = s[x];
+            d[x * 4u + 0u] = rgba_pick(v, sh0);
+            d[x * 4u + 1u] = rgba_pick(v, sh1);
+            d[x * 4u + 2u] = rgba_pick(v, sh2);
+            d[x * 4u + 3u] = rgba_pick(v, sh3);
+        }
+    }
+}
 #else
 /* no amdgpu kernel driver here: every open says ENOSYS */
 int32_t CTIL_N(host_amdgpu_open)(const char *path, int32_t n)
@@ -418,4 +499,13 @@ uint64_t CTIL_N(host_amdgpu_map_to_host)(uint32_t map, uint64_t off, uint64_t ds
     return 0;
 }
 uint64_t CTIL_N(host_amdgpu_now_ns)(void) { return 0; }
+uint32_t CTIL_N(host_amdgpu_is_ref)(void) { return 0; }
+void CTIL_N(host_amdgpu_map_to_guest_rgba32)(uint32_t map, uint64_t off, uint32_t src_pitch, uint32_t ea,
+                                             uint32_t dst_pitch, uint32_t w, uint32_t h, uint32_t sh0, uint32_t sh1,
+                                             uint32_t sh2, uint32_t sh3)
+{
+    (void)map; (void)off; (void)src_pitch; (void)ea; (void)dst_pitch;
+    (void)w; (void)h; (void)sh0; (void)sh1; (void)sh2; (void)sh3;
+    CTIL_N(trap)("no mapping here", "amdgpu");
+}
 #endif

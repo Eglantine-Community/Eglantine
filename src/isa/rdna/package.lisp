@@ -32,27 +32,71 @@
     ;; semantics (sem.lisp, gen/sem-<table>.lisp)
     #:defrdnasem #:defrdnasem-hand #:find-rdna-sem #:rdna-sem-list #:rdnas-name #:rdnas-width #:rdnas-body
     #:rdnas-hand #:rdna-int-valu #:rdna-float-valu #:rdna-forms-named
-    ;; amdgpu DRM kernel interface (kmd.lisp) and GFX10 compute PM4 builder (pm4.lisp)
-    #:amdgpu #:make-amdgpu #:amdgpu-open #:amdgpu-query-info #:amdgpu-query-memory #:amdgpu-vram-visible-p
+    ;; amdgpu DRM kernel interface (kmd.lisp) and GFX10 compute/graphics PM4 builder (pm4.lisp)
+    #:amdgpu #:make-amdgpu #:amdgpu-open #:amdgpu-query-info #:amdgpu-query-memory #:amdgpu-vram-visible-p #:amdgpu-query-gfx-info
     #:amdgpu-ctx-create #:amdgpu-ctx-destroy
     #:amdgpu-syncobj-create #:amdgpu-syncobj-destroy #:amdgpu-bo-alloc #:amdgpu-bo-userptr #:amdgpu-bo-free
     #:amdgpu-bo-export-dmabuf #:amdgpu-bo-import-dmabuf
-    #:amdgpu-submit #:amdgpu-submit-at #:amdgpu-wait-cs #:amdgpu-wait-syncobj #:amdgpu-close
+    #:amdgpu-submit #:amdgpu-submit-at #:amdgpu-wait-cs #:amdgpu-wait-cs-seq #:amdgpu-wait-syncobj #:amdgpu-close
     #:amdgpu-fd #:amdgpu-ctx #:amdgpu-device-id #:amdgpu-family #:amdgpu-cu-count
     #:amdgpu-ids-flags #:amdgpu-pcie-gen #:amdgpu-pcie-num-lanes #:amdgpu-vram-total #:amdgpu-vram-visible
     #:amdgpu-gpu-counter-freq #:amdgpu-wave-size #:amdgpu-gc-major #:amdgpu-gc-minor
-    #:amdgpu-ib-size-align #:amdgpu-compute-rings #:amdgpu-seq
+    #:amdgpu-ib-size-align #:amdgpu-compute-rings #:amdgpu-gfx-rings #:amdgpu-gfx-ib-start-align #:amdgpu-gfx-ib-size-align
+    #:amdgpu-seq
     #:amdgpu-bo-va #:amdgpu-bo-map #:amdgpu-bo-handle #:amdgpu-bo-bytes #:amdgpu-bo-userptr-addr #:amdgpu-cs-userptr
     #:host-amdgpu-close
     #:host-amdgpu-map-write32 #:host-amdgpu-map-write64 #:host-amdgpu-map-read32 #:host-amdgpu-map-read64
     #:host-amdgpu-map-put-span #:host-amdgpu-map-put-pages #:host-amdgpu-map-put-span64 #:host-amdgpu-map-get-span
-    #:host-amdgpu-pages-addr
-    #:host-amdgpu-now-ns #:host-amdgpu-map-to-guest #:host-amdgpu-map-to-host #:amdgpu-const
+    #:host-amdgpu-pages-addr #:host-amdgpu-is-ref
+    #:host-amdgpu-now-ns #:host-amdgpu-map-to-guest #:host-amdgpu-map-to-guest-rgba32 #:host-amdgpu-map-to-host #:amdgpu-const
     ;; the encoder (encode.lisp): a kernel of our own written at build time (src/present/amframe.lisp)
     #:rdna-encode #:rdna-encode-vop3 #:rdna-inline-operand #:rdna-vgpr-operand
     #:rdna-ib #:make-rdna-ib #:rdna-ib-base #:rdna-ib-pos #:rdna-ib-reset #:rdna-ib-reset-at #:rdna-ib-emit #:rdna-ib-write-data32
     #:rdna-ib-cs-flush #:rdna-ib-acquire-mem #:rdna-ib-release-ts #:rdna-ib-pad
     #:rdna-ib-dispatch-w32 #:rdna-ib-dispatch-w32-mode #:rdna-ib-dispatch-w32-2d #:rdna-ib-dispatch-w32-2d-nosync
+    #:rdna-pm4-gfx-hdr #:rdna-ib-set-ctx #:rdna-ib-set-ctx2 #:rdna-ib-set-ctx4 #:rdna-ib-set-ctx-seq-hdr
+    #:rdna-ib-set-gfx-sh #:rdna-ib-set-gfx-sh2 #:rdna-ib-set-gfx-sh4 #:rdna-ib-set-ucfg #:rdna-ib-set-ucfg-idx
+    #:rdna-ib-context-control #:rdna-ib-clear-state #:rdna-ib-gfx-event
+    #:rdna-ib-gfx-acquire-mem #:rdna-ib-gfx-flush-cb-db-wait #:rdna-ib-dma-copy #:rdna-ib-dma-fill
+    #:rdna-ib-num-instances #:rdna-ib-draw-index-auto
+    #:+gfx10-event-vs-partial-flush+ #:+gfx10-event-ps-partial-flush+ #:+gfx10-event-vgt-flush+
+    #:+gfx10-event-flush-inv-cb-meta+ #:+gfx10-event-flush-inv-db-meta+
+    #:+reg-spi-pgm-rsrc4-ps+ #:+reg-spi-pgm-rsrc3-ps+ #:+reg-spi-pgm-lo-ps+ #:+reg-spi-pgm-hi-ps+
+    #:+reg-spi-pgm-rsrc1-ps+ #:+reg-spi-pgm-rsrc2-ps+ #:+reg-spi-user-data-ps-0+
+    #:+reg-spi-req-ctrl-ps+ #:+reg-spi-user-accum-ps-0+
+    #:+reg-spi-pgm-rsrc4-vs+ #:+reg-spi-pgm-rsrc3-vs+ #:+reg-spi-late-alloc-vs+
+    #:+reg-spi-pgm-lo-vs+ #:+reg-spi-pgm-hi-vs+ #:+reg-spi-pgm-rsrc1-vs+ #:+reg-spi-pgm-rsrc2-vs+
+    #:+reg-spi-user-data-vs-0+ #:+reg-spi-req-ctrl-vs+ #:+reg-spi-user-accum-vs-0+
+    #:+reg-vgt-primitive-type+ #:+reg-ge-min-vtx-indx+ #:+reg-ge-indx-offset+ #:+reg-ge-max-vtx-indx+
+    #:+reg-vgt-instance-base+ #:+reg-ge-cntl+ #:+reg-ge-stereo-cntl+ #:+reg-ge-pc-alloc+
+    #:+reg-ge-user-vgpr-en+ #:+reg-pa-su-line-stipple+
+    #:+reg-db-render-control+ #:+reg-db-count-control+ #:+reg-db-depth-view+
+    #:+reg-db-render-override+ #:+reg-db-render-override2+ #:+reg-db-htile-data-base+
+    #:+reg-db-depth-size-xy+ #:+reg-db-depth-clear+ #:+reg-pa-sc-screen-scis-tl+ #:+reg-pa-sc-screen-scis-br+
+    #:+reg-db-dfsm-control+ #:+reg-db-depth-info+ #:+reg-db-z-info+ #:+reg-db-stencil-info+
+    #:+reg-db-z-read-base+ #:+reg-db-z-write-base+ #:+reg-db-z-read-base-hi+ #:+reg-db-rmi-l2-cache-ctl+
+    #:+reg-pa-sc-window-offset+ #:+reg-pa-sc-window-scis-tl+ #:+reg-pa-sc-window-scis-br+
+    #:+reg-pa-sc-cliprect-rule+ #:+reg-pa-sc-edgerule+ #:+reg-pa-su-hw-screen-off+
+    #:+reg-cb-target-mask+ #:+reg-cb-shader-mask+ #:+reg-pa-sc-gen-scis-tl+ #:+reg-pa-sc-gen-scis-br+
+    #:+reg-pa-sc-vport-scis-0-tl+ #:+reg-pa-sc-vport-scis-0-br+ #:+reg-pa-sc-vport-zmin-0+ #:+reg-pa-sc-vport-zmax-0+
+    #:+reg-cb-rmi-gl2-cache-ctl+ #:+reg-cb-blend-red+ #:+reg-pa-cl-vport-xscale+
+    #:+reg-spi-ps-input-cntl-0+ #:+reg-spi-vs-out-config+ #:+reg-spi-ps-input-ena+ #:+reg-spi-ps-input-addr+
+    #:+reg-spi-interp-control-0+ #:+reg-spi-ps-in-control+ #:+reg-spi-baryc-cntl+ #:+reg-spi-tmpring-size+
+    #:+reg-spi-shader-pos-fmt+ #:+reg-spi-shader-z-fmt+ #:+reg-spi-shader-col-fmt+
+    #:+reg-sx-ps-downconv-ctl+ #:+reg-sx-ps-downconvert+ #:+reg-sx-blend-opt-epsilon+ #:+reg-sx-blend-opt-control+
+    #:+reg-cb-blend0-control+ #:+reg-db-depth-control+ #:+reg-db-eqaa+ #:+reg-cb-color-control+
+    #:+reg-db-shader-control+ #:+reg-pa-cl-clip-cntl+ #:+reg-pa-su-sc-mode-cntl+ #:+reg-pa-cl-vte-cntl+
+    #:+reg-pa-cl-vs-out-cntl+ #:+reg-pa-su-prim-filter-ctl+ #:+reg-pa-su-small-prim-ctl+ #:+reg-pa-cl-ngg-cntl+
+    #:+reg-pa-su-point-size+ #:+reg-pa-su-point-minmax+ #:+reg-pa-sc-mode-cntl-0+ #:+reg-pa-sc-mode-cntl-1+
+    #:+reg-vgt-multi-prim-reset+ #:+reg-db-htile-surface+ #:+reg-vgt-shader-stages-en+ #:+reg-db-alpha-to-mask+
+    #:+reg-pa-sc-centroid-prio-0+ #:+reg-pa-sc-aa-config+ #:+reg-pa-su-vtx-cntl+ #:+reg-pa-cl-gb-vert-clip+
+    #:+reg-pa-sc-aa-locs-x0y0+ #:+reg-pa-sc-aa-locs-x1y0+ #:+reg-pa-sc-aa-locs-x0y1+ #:+reg-pa-sc-aa-locs-x1y1+
+    #:+reg-pa-sc-aa-mask-0+ #:+reg-pa-sc-shader-control+ #:+reg-pa-sc-binner-cntl-0+ #:+reg-pa-sc-binner-cntl-1+
+    #:+reg-pa-sc-ngg-mode-cntl+ #:+reg-vgt-vtx-reuse-cntl+
+    #:+reg-cb-color0-base+ #:+reg-cb-color0-view+ #:+reg-cb-color0-info+ #:+reg-cb-color0-attrib+
+    #:+reg-cb-color0-dcc-ctl+ #:+reg-cb-color0-dcc-base+ #:+reg-cb-color0-base-ext+
+    #:+reg-cb-color0-cmask-ext+ #:+reg-cb-color0-fmask-ext+ #:+reg-cb-color0-dcc-ext+
+    #:+reg-cb-color0-attrib2+ #:+reg-cb-color0-attrib3+
     #:+pm4-acquire-mem+ #:+gcr-gl0-gl1-inv+ #:+gcr-icache-inv+ #:+gcr-gl2-wb-inv+ #:+gcr-all-inv+
     #:+gfx10-rsrc1-base+ #:+gfx12-rsrc1-base+ #:+rdna-rsrc1-base+
     ;; the wave executor (rdnaexec.lisp)

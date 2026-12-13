@@ -58,5 +58,12 @@ void CTIL_N(host_amdgpu_say_errno)(int32_t e);
 void CTIL_N(host_amdgpu_say_arg)(uint32_t off, uint32_t n);
 /* CLOCK_MONOTONIC in nanoseconds */
 uint64_t CTIL_N(host_amdgpu_now_ns)(void);
+/* 0 on real hardware/resolute; 1 under the Lisp reference kernel (kmd.lisp) */
+uint32_t CTIL_N(host_amdgpu_is_ref)(void);
+/* W x H RGBA8 pixels at OFF in map (row stride SRC_PITCH bytes) written to guest EA (row stride DST_PITCH bytes),
+   shuffling RGBA bytes per SH0..SH3 (byte index 0..3 into RGBA, 4 = 0x00, 5 = 0xFF) into 32-bit little-endian guest words */
+void CTIL_N(host_amdgpu_map_to_guest_rgba32)(uint32_t map, uint64_t off, uint32_t src_pitch, uint32_t ea,
+                                             uint32_t dst_pitch, uint32_t w, uint32_t h, uint32_t sh0, uint32_t sh1,
+                                             uint32_t sh2, uint32_t sh3);
 
 #endif
