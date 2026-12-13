@@ -226,6 +226,12 @@
 
   ;; ---- a lane guest -------------------------------------------------------------------
 
+  (defun lane-param-uwidth (params kind)
+    "the *UWIDTH-LEAF* of a lane body: each of PARAMS a lane of integer KIND :u32, 32 bits (so a rewrite
+     whose :widths need a lane's width, tile.lisp's carry-out-compare, applies to it); nil for another
+     kind"
+    (and (eq kind :u32) (lambda (x) (and (member x params) 32))))
+
   (defun lane-tilings (insns lane-map host kind &key static-of)
     "for each of INSNS: (insn cost plan params args), PLAN covering the lane
      body LANE-MAP (insn -> lane variables, lane body, operands, or nil)
@@ -252,7 +258,8 @@
                 (multiple-value-bind (params body args conds) (funcall lane-map insn)
                   (when params
                     ;; the static tests lifted to the top, where the cover makes them choices
-                    (let ((expr (explicit-conditions
+                    (let ((*uwidth-leaf* (lane-param-uwidth params kind))
+                          (expr (explicit-conditions
                                  (if static-of
                                      (let* ((*static-split-depth* 40) (body (if-forms body))
                                             (atoms (and rows-of (static-test-atoms body))))
