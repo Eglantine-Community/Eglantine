@@ -1013,6 +1013,17 @@
                         (= (length pattern) 3) (integerp (second pattern)) (member (third pattern) vars)
                         (<= 0 subject) (< subject (ash 1 (if (eq (car pattern) 'sext) (1- (second pattern)) (second pattern)))))
                (setq r (unify (third pattern) subject vars bindings)))
+             ;; a constant the pattern reads through (logxor v c), c a constant: v is the constant's xor
+             ;; with c (xor undoes itself). SIMP folds the guest's (logxor 1 (ones 18)) to 262142, where a
+             ;; tile with a field q reads (logxor q (ones 18)): the CDC adders' complement (host-cdc.lisp)
+             (when (and (eq r :fail) (integerp subject) (consp pattern) (eq (car pattern) 'logxor)
+                        (= (length pattern) 3)
+                        (or (and (member (second pattern) vars) (integerp (third pattern)))
+                            (and (member (third pattern) vars) (integerp (second pattern)))))
+               (multiple-value-bind (v c) (if (integerp (third pattern))
+                                              (values (second pattern) (third pattern))
+                                              (values (third pattern) (second pattern)))
+                 (setq r (unify v (logxor subject c) vars bindings))))
              ;; (ldb (byte w 0) v) is the value itself where its range is within w bits: a tile's shift count
              ;; read to five bits, the guest's a count the choice around it bounds below 32 (CONST-RANGE under
              ;; *RANGE-FACTS*, tile.lisp's COVER-BRANCH)
