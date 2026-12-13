@@ -3162,7 +3162,7 @@
     "X, a non-vector value in a form's body, with every bit range of a vector operand in it
      read by LANE-FIELD"
     (when (and (consp x) (eq (car x) 'ldb) (consp (second x)) (eq (car (second x)) 'byte)
-               (not (free-symbols-p (second x)))
+               (not (free-symbols-p (second x))) (plain-calls-p (second x))
                (not (and (integerp (second (second x))) (integerp (third (second x))))))
       (setq x (list 'ldb (list 'byte (eval (second (second x))) (eval (third (second x)))) (third x))))
     (cond ((member x vecs) (throw 'not-lanes nil))
@@ -3207,7 +3207,7 @@
          (case (car x)
            (dpb
             (destructuring-bind (v bs y) (cdr x)
-              (when (and (consp bs) (eq (car bs) 'byte) (not (free-symbols-p bs))
+              (when (and (consp bs) (eq (car bs) 'byte) (not (free-symbols-p bs)) (plain-calls-p bs)
                          (not (and (integerp (second bs)) (integerp (third bs)))))
                 (setq bs (list 'byte (eval (second bs)) (eval (third bs)))))
               (unless (and (consp bs) (eq (car bs) 'byte) (integerp (second bs)) (integerp (third bs)))
@@ -3222,7 +3222,7 @@
                   (bit-field (values (second x) (third x) (fourth x)))
                   (wrap (values (third x) 0 (second x)))
                   (t (values (third x) (third (second x)) (second (second x)))))
-              (when (and (not (integerp q)) (consp q) (not (free-symbols-p q)))
+              (when (and (not (integerp q)) (consp q) (not (free-symbols-p q)) (plain-calls-p q))
                 (setq q (eval q)))
               (unless (integerp r) (throw 'not-lanes nil))
               (unless (integerp q)
@@ -3233,7 +3233,8 @@
                     ((>= p r) 0)
                     (t (throw 'not-lanes nil)))))
            (ash
-            (let ((k (if (and (consp (third x)) (not (free-symbols-p (third x)))) (eval (third x)) (third x))))
+            (let ((k (if (and (consp (third x)) (not (free-symbols-p (third x))) (plain-calls-p (third x)))
+                         (eval (third x)) (third x))))
               (cond ((not (integerp k))
                      (if (= p 0)
                          `(wrap ,s ,(lane-scalar x vecs imms))
@@ -3247,7 +3248,7 @@
            (lognot `(wrap ,s (lognot ,(fld (second x) p s))))
            (rotl
             (destructuring-bind (w y n) (cdr x)
-              (when (and (consp n) (not (free-symbols-p n))) (setq n (eval n)))
+              (when (and (consp n) (not (free-symbols-p n)) (plain-calls-p n)) (setq n (eval n)))
               (unless (and (integerp w) (integerp n) (<= (+ p s) w)) (throw 'not-lanes nil))
               (let ((q (mod (- p n) w)))
                 (if (<= (+ q s) w) (fld y q s) (throw 'not-lanes nil)))))
@@ -3256,7 +3257,7 @@
               (unless (and (integerp n) (= (mod p 8) 0) (= s 8)) (throw 'not-lanes nil))
               (if (>= p n) 0 (fld (third x) (- n 8 p) 8))))
            (if (let ((c (lane-scalar (second x) vecs imms)))
-                 (if (or (member c '(t nil)) (and (consp c) (not (free-symbols-p c))))
+                 (if (or (member c '(t nil)) (and (consp c) (not (free-symbols-p c)) (plain-calls-p c)))
                      (fld (if (eval c) (third x) (fourth x)) p s)
                      (let ((a (fld (third x) p s)) (b (fld (fourth x) p s)))
                        (if (equal a b) a (list 'if c a b))))))
