@@ -45,9 +45,15 @@
 (defconstant cell_pad_setting_sensor_on 4)
 
 (declaim (type (unsigned-byte 32) *pad-max-connect*)
-         (type (simple-array (unsigned-byte 32) (7)) *pad-setting*))
+         (type (simple-array (unsigned-byte 32) (7)) *pad-setting*)
+         (type (simple-array (unsigned-byte 64) (7)) *pad-report* *pad-time*))
 (defparameter *pad-max-connect* 0)   ; 0 = not initialised
 (defparameter *pad-setting* (make-array 7 :element-type '(unsigned-byte 32) :initial-element 0))
+
+;; A zero report means that the next read must deliver a sample. A valid
+;; report has a nonzero length above the four axes and two digital bytes.
+(defparameter *pad-report* (make-array 7 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *pad-time* (make-array 7 :element-type '(unsigned-byte 64) :initial-element 0))
 
 ;; the pressure entries of CellPadData (from button[8]) and the digital bit
 ;; each follows: (index digital-byte mask)
@@ -92,7 +98,8 @@
   (cond ((/= *pad-max-connect* 0) cell_pad_error_already_initialized)
         ((or (= max-connect 0) (> max-connect cell_max_pads)) cell_pad_error_invalid_parameter)
         (t (setq *pad-max-connect* (min max-connect cell_pad_max_port_num))
-           (dotimes (i cell_pad_max_port_num) (setf (aref *pad-setting* i) 0))
+           (dotimes (i cell_pad_max_port_num)
+             (setf (aref *pad-setting* i) 0 (aref *pad-report* i) 0 (aref *pad-time* i) 0))
            cell_ok)))
 
 (defhle "sys_io" "cellPadEnd" ()
@@ -100,35 +107,59 @@
       cell_pad_error_uninitialized
       (progn (setq *pad-max-connect* 0) cell_ok)))
 
+(defhle "sys_io" "cellPadClearBuf" ((port-no u32))
+  (cond ((= *pad-max-connect* 0) cell_pad_error_uninitialized)
+        ((>= port-no cell_max_pads) cell_pad_error_invalid_parameter)
+        ((or (>= port-no *pad-max-connect*) (not (pad-connected port-no))) cell_pad_error_no_device)
+        (t (setf (aref *pad-report* port-no) 0) cell_ok)))
+
+;; [RPCS3] cellPad.cpp, cellPad.h: only a change or a clear makes a
+;; report due, except that sensors also report every 10 ms.
+(defun pad-read (port data s)
+  (declare (type (unsigned-byte 32) port data) (type (unsigned-byte 64) s))
+  (let* ((mode (aref *pad-setting* port))
+         (press (logtest mode cell_pad_setting_press_on))
+         (sensor (logtest mode cell_pad_setting_sensor_on))
+         (len (cond (sensor 24) (press 20) (t 8)))
+         (b (hid-pad-buttons ps3-pad s port))
+         (rx (hid-pad-axis ps3-pad rx port s)) (ry (hid-pad-axis ps3-pad ry port s))
+         (lx (hid-pad-axis ps3-pad lx port s)) (ly (hid-pad-axis ps3-pad ly port s))
+         (report (logior b (ash rx 16) (ash ry 24) (ash lx 32) (ash ly 40)
+                         (ash len 48) (if press (ash 1 56) 0)))
+         (now (if sensor (clock-now) 0)))
+    (declare (type (unsigned-byte 32) mode b rx ry lx ly len) (type (unsigned-byte 64) report now))
+    (if (and (= report (aref *pad-report* port))
+             (or (not sensor) (< now (+ (aref *pad-time* port) 10000))))
+        (guest-set cell-pad-data len data 0)
+        (progn
+          (setf (aref *pad-report* port) report (aref *pad-time* port) now)
+          (guest-set cell-pad-data len data len)
+          (guest-set cell-pad-data button data 0 0)
+          (guest-set cell-pad-data button data 1 (+ #x70 (ash len -1)))
+          (guest-set cell-pad-data button data 2 (ldb (byte 8 0) b))
+          (guest-set cell-pad-data button data 3 (ldb (byte 8 8) b))
+          (guest-set cell-pad-data button data 4 rx)
+          (guest-set cell-pad-data button data 5 ry)
+          (guest-set cell-pad-data button data 6 lx)
+          (guest-set cell-pad-data button data 7 ly)
+          (if press
+              (pad-put-pressure data (ldb (byte 8 0) b) (ldb (byte 8 8) b))
+              (guest-fill (+ data 20) 24 0))
+          (when sensor
+            ;; The host has no motion sample yet.
+            (dotimes (i 3) (guest-set cell-pad-data button data (+ 20 i) 512))
+            (guest-set cell-pad-data button data 23 399))))
+    cell_ok))
+
 (defhle "sys_io" "cellPadGetData" ((port-no u32) (data u32))
   (cond ((= *pad-max-connect* 0) cell_pad_error_uninitialized)
         ((or (>= port-no cell_max_pads) (= data 0)) cell_pad_error_invalid_parameter)
         ((>= port-no *pad-max-connect*) cell_pad_error_no_device)
-        (t
-         (let ((s (host-hid-sample port-no)))
-           (declare (type (unsigned-byte 64) s))
-           (if (not (logbitp 32 s))
-               cell_pad_error_no_device
-               (let ((b (hid-pad-buttons ps3-pad s port-no)))
-                 (declare (type (unsigned-byte 32) b))
-                 (guest-fill data (guest-sizeof cell-pad-data) 0)
-                 ;; TODO: report len 0 when nothing changed since the last read
-                 (guest-set cell-pad-data len data 24)
-                 (guest-set cell-pad-data button data 2 (ldb (byte 8 0) b))
-                 (guest-set cell-pad-data button data 3 (ldb (byte 8 8) b))
-                 ;; right stick x y, left stick x y: 0..255, centred at #x80
-                 (guest-set cell-pad-data button data 4 (hid-pad-axis ps3-pad rx port-no s))
-                 (guest-set cell-pad-data button data 5 (hid-pad-axis ps3-pad ry port-no s))
-                 (guest-set cell-pad-data button data 6 (hid-pad-axis ps3-pad lx port-no s))
-                 (guest-set cell-pad-data button data 7 (hid-pad-axis ps3-pad ly port-no s))
-                 ;; pressure: right, left, up, down, triangle, circle, cross, square, L1, R1, L2, R2
-                 (when (logtest (aref *pad-setting* port-no) cell_pad_setting_press_on)
-                   (let ((d1 (ldb (byte 8 0) b)) (d2 (ldb (byte 8 8) b)))
-                     (pad-put-pressure data d1 d2)))
-                 ;; sensors centred at 512, gravity 399 (TODO: motion from the host)
-                 (dotimes (i 3) (guest-set cell-pad-data button data (+ 20 i) 512))
-                 (guest-set cell-pad-data button data 23 399)
-                 cell_ok))))))
+        (t (let ((s (host-hid-sample port-no)))
+             (declare (type (unsigned-byte 64) s))
+             (if (logbitp 32 s)
+                 (pad-read port-no data s)
+                 (progn (setf (aref *pad-report* port-no) 0) cell_pad_error_no_device))))))
 
 (defhle "sys_io" "cellPadGetInfo2" ((info u32))
   (cond ((= *pad-max-connect* 0) cell_pad_error_uninitialized)
@@ -192,4 +223,4 @@
   (pad-info-mode port-no cell_pad_capability_sensor_mode))
 
 (defhle-todo "sys_io"
-  "cellPadClearBuf" "cellPadGetInfo" "cellPadGetCapabilityInfo" "cellPadGetDataExtra" "cellPadGetRawData")
+  "cellPadGetInfo" "cellPadGetCapabilityInfo" "cellPadGetDataExtra" "cellPadGetRawData")

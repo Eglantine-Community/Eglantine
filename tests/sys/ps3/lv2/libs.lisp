@@ -162,7 +162,7 @@
   (call cpu io (nid "cellPadInit") 7)
   (check "pad init twice" (r3 cpu) cell_pad_error_already_initialized)
   (call cpu io (nid "cellPadGetData") 0 p)
-  (check "pad data" (list (r3 cpu) (mem-read 32 p) (mem-read 16 (+ p 4 8))) (list cell_ok 24 #x80))
+  (check "pad data" (list (r3 cpu) (mem-read 32 p) (mem-read 16 (+ p 4 8))) (list cell_ok 8 #x80))
   (call cpu io (nid "cellPadGetData") 1 p)
   (check "pad 1 absent" (r3 cpu) cell_pad_error_no_device)
   (call cpu io (nid "cellPadGetInfo2") p)
