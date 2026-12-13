@@ -41,6 +41,9 @@ enum { FONT_R, FONT_B };
    and 7x13B, shadows of two dots */
 void draw_small(int on, const unsigned char *font8);
 int draw_is_small(void);
+/* the 8 rows of character CH (32 to 126) in the small mode's font, a row a byte, its most significant bit the left
+   dot (TMP: room for the stand-in's) */
+const unsigned char *draw_glyph8(unsigned char ch, unsigned char tmp[8]);
 /* the shadows' thickness and a scroll bar's width in this mode */
 int draw_bevel(void);
 int draw_sb(void);

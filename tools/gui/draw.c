@@ -24,8 +24,7 @@ int draw_sb(void) { return small ? 9 : 16; }
 int font_w(int font) { return small ? 8 : font == FONT_B ? FONT_BOLD_W : FONT_REGULAR_W; }
 int font_h(int font) { return small ? 8 : font == FONT_B ? FONT_BOLD_H : FONT_REGULAR_H; }
 
-/* the rows of character CH in the small mode's font */
-static const unsigned char *glyph8(unsigned char ch, unsigned char tmp[8])
+const unsigned char *draw_glyph8(unsigned char ch, unsigned char tmp[8])
 {
 	if (rom8 && ch < 128)
 		return rom8 + 8 * ch;
@@ -162,7 +161,7 @@ int cv_text(Canvas *c, int x, int y, const char *s, int n, int font, uint32_t co
 		if (ch < 32 || ch > 126)
 			ch = '?';
 		unsigned char tmp[8];
-		const unsigned char *g = small ? glyph8(ch, tmp) : font == FONT_B ? font_bold[ch - 32] : font_regular[ch - 32];
+		const unsigned char *g = small ? draw_glyph8(ch, tmp) : font == FONT_B ? font_bold[ch - 32] : font_regular[ch - 32];
 		int gx = x + k * w;
 		if (gx >= c->clip.x + c->clip.w)
 			break;

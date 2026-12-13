@@ -14,8 +14,8 @@
    xmb.c: the cross-bar front end (README.md, "The cross-bar GUI"): the categories on one horizontal line, the
    items of the chosen category in a column under it, the items before it above the line. A choice opens a
    submenu in the same borderless floating XMB style directly over the wave while the parent column glides left.
-   It does what dumb.c does, with the same shell (front.c) and the same SDL parts (sdlfe.c); only the look and
-   the input are its own. */
+   The shell is front.c's. The screen, the input and the time are a back end's (xplat.h: sdlfe.c, dosfe.c or
+   nofe.c), chosen when xmb is built. */
 #include "port.h"
 #include "front.h"
 #include "proc.h"
@@ -26,7 +26,7 @@
 #include "ftext.h"
 #include "icons.h"
 #include "mopts.h"
-#include "sdlfe.h"
+#include "xplat.h"
 #include "ui/xmbhost.h"
 
 #include <ctype.h>
@@ -36,7 +36,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <SDL3/SDL.h>
 
 /* ---- the state ---- */
 
@@ -116,7 +115,8 @@ typedef struct {
 } Tw;
 
 typedef struct {
-	SdlView v;
+	XpView *v;
+	Canvas *cv; /* v's picture */
 	Fe f;
 	double scale, scale_override, t, last; /* t: clock of animations (1/60 s each in --shot) */
 	int quit, shot, narrow;
@@ -154,22 +154,20 @@ typedef struct {
 	int mem_opt, mem_mib;          /* the panel's Memory row: its option (-1 none), the size that it shows */
 	double dlgv;
 
-	SvHot hot[MAXHOT];
+	XpHot hot[MAXHOT];
 	int nhot;
 	int hover_id, down, dragging, downx, downy, mx, my;
 	double dragx, dragy;
 
 	char toast[256];
 	double toast_t;
-	SDL_Gamepad *pad;
-	int padx, pady;
 
 	/* a setting that is being changed: ED_ITEM an item of the column, ED_ROW a row of the open list (its act and
 	   arg), and the value that ENTER keeps and ESC drops. Nothing changes before ENTER. */
 	int ed, ed_act, ed_arg, ed_val;
 
 	int nstep;
-	const SvStep *steps; /* --click and --key, in turn */
+	const XpStep *steps; /* --click and --key, in turn */
 	const char *dump;    /* --dump FILE */
 } App;
 
@@ -179,7 +177,7 @@ static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > 
 static void hot(App *a, int id, Rect r)
 {
 	if (a->nhot < MAXHOT)
-		a->hot[a->nhot++] = (SvHot){id, r};
+		a->hot[a->nhot++] = (XpHot){id, r};
 }
 
 /* ---- the drawing: discs, rings, glass panels, and the background ---- */
@@ -397,7 +395,7 @@ static void ribbon(const App *a, int w, int h, short *diff, int *ymin_out, int *
 
 static void background(App *a)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	int w = c->w, h = c->h;
 	if (w != a->rb_w || h != a->rb_h) {
 		free(a->rb_diff);
@@ -472,7 +470,7 @@ static void background(App *a)
 
 static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, int al)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	if (al <= 0 || sz < 2)
 		return;
 	double r = sz / 2, t = fmax(1.5, sz / 16);
@@ -762,7 +760,7 @@ static void glyph(App *a, int g, double cx, double cy, double sz, uint32_t col, 
 /* a console's icon: a rounded badge with its short name and optional ready dot */
 static void console_icon(App *a, const char *name, int badge, double cx, double cy, double sz, int al)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	int eff = badge == 2 ? al * 55 / 100 : al;
 	Rect b = {(int)(cx - sz / 2), (int)(cy - sz * 0.36), (int)sz, (int)(sz * 0.72)};
 	rrect(c, b, (int)(sz * 0.14), 0xffffff, eff);
@@ -1346,7 +1344,7 @@ static void disk_press(App *a, int db)
 	case DB_CHOOSE:
 		snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
 		f->need_go = 0;
-		sv_pick(f, a->v.win, 0);
+		xp_pick(f, a->v, 0);
 		break;
 	case DB_COMMIT:
 		fe_conf_put(f, ck, fe_conf_get(f, ck) ? NULL : "1");
@@ -1829,7 +1827,7 @@ static void act_item(App *a, const Item *it)
 	case A_PICK_GAMES:
 		f->pick_key[0] = 0;
 		f->pick_add = 1;
-		sv_pick(f, a->v.win, 1);
+		xp_pick(f, a->v, 1);
 		break;
 	case A_FOLDERS:
 		open_panel(a, PN_FOLDERS, 0);
@@ -1942,7 +1940,7 @@ static void act_row(App *a, const Row *r)
 		disk_key(a, &f->mo.v[DISK_OPT(r->arg)], DISK_K(r->arg), 0, key, sizeof key);
 		snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
 		f->need_go = 0;
-		sv_pick(f, a->v.win, 0);
+		xp_pick(f, a->v, 0);
 		break;
 	}
 	case P_BOOT: {
@@ -2011,7 +2009,7 @@ static void act_row(App *a, const Row *r)
 	case P_GDIR_ADD:
 		f->pick_key[0] = 0;
 		f->pick_add = 1;
-		sv_pick(f, a->v.win, 1);
+		xp_pick(f, a->v, 1);
 		break;
 	case P_MODE:
 		f->modei = r->arg;
@@ -2036,11 +2034,11 @@ static void act_row(App *a, const Row *r)
 		else if (r->act == P_PATH_DIR) {
 			snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
 			f->need_go = 0;
-			sv_pick(f, a->v.win, 1);
+			xp_pick(f, a->v, 1);
 		} else {
 			snprintf(f->pick_key, sizeof f->pick_key, "%s", key);
 			f->need_go = 0;
-			sv_pick(f, a->v.win, mopts_path_pick(o) == MO_PICK_DIR);
+			xp_pick(f, a->v, mopts_path_pick(o) == MO_PICK_DIR);
 		}
 		break;
 	}
@@ -2091,11 +2089,11 @@ static void dlg_press(App *a, int i)
 		if (i == 0) {
 			snprintf(f->pick_key, sizeof f->pick_key, "%s", f->need_key);
 			f->need_go = 1;
-			sv_pick(f, a->v.win, pick == MO_PICK_DIR);
+			xp_pick(f, a->v, pick == MO_PICK_DIR);
 		} else if (pick == MO_PICK_EITHER && i == 1) {
 			snprintf(f->pick_key, sizeof f->pick_key, "%s", f->need_key);
 			f->need_go = 1;
-			sv_pick(f, a->v.win, 1);
+			xp_pick(f, a->v, 1);
 		} else if (i == settings_i) {
 			f->need_go = 0;
 			if (fe_need_open_console(f) && f->cur >= 0)
@@ -2147,7 +2145,7 @@ typedef struct {
 static Lay layout(const App *a)
 {
 	Lay l;
-	l.safe = sv_safe_area(&a->v);
+	l.safe = xp_safe_area(a->v);
 	int ps3 = l.safe.w >= l.safe.h;
 	/* l.safe is already in canvas pixels (physical pixels on Android/iOS): scale from the
 	   bounding 16:9 / 9:16 reference box rather than multiplying again by display scale. */
@@ -2247,7 +2245,7 @@ static double follow(Tw *w, double cur, double target, double t, double dur, int
 /* crisp text with translucent black drop shadow (never bright grey on dark surfaces) */
 static int text_col(App *a, const Lay *l, int x, int y, int w, const char *s, int face, int px, uint32_t col, int al)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	if (al <= 0 || w <= 0 || !s || !s[0])
 		return 0;
 	int o = (int)(l->shadow + 0.5);
@@ -2263,7 +2261,7 @@ static int text(App *a, const Lay *l, int x, int y, int w, const char *s, int fa
 static int wrap_col(App *a, const Lay *l, int x, int y, int w, const char *s, int face, int px, uint32_t col, int al,
 		    int maxlines)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	if (al <= 0 || w <= 0 || !s || !s[0])
 		return 0;
 	int o = (int)(l->shadow + 0.5);
@@ -2282,7 +2280,7 @@ static double panel_shift_x(const Lay *l, double p)
 
 static void draw_cats(App *a, const Lay *l, int al)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	double p = a->panelv;
 	int ca0 = (int)(al * (1 - out_circ(p)));
 	double shx = panel_shift_x(l, p);
@@ -2310,7 +2308,7 @@ static void draw_cats(App *a, const Lay *l, int al)
 
 static void draw_items(App *a, const Lay *l, int al)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	int k = (int)floor(a->catpos + 0.5);
 	double off = fabs(k - a->catpos);
 	if (off > 0.5)
@@ -2411,7 +2409,7 @@ static void draw_items(App *a, const Lay *l, int al)
 
 static void draw_log_view(App *a, const Lay *l, Rect body, int al)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	int px = (int)fmax(12, S(a, a->narrow ? 11 : 13));
 	int lh = ft_line(FT_MONO, px);
 	if (lh < 1)
@@ -2520,7 +2518,7 @@ static int mem_shown(const App *a, int i, const char *val)
    empty socket only its outline; in R */
 static void draw_banks(App *a, const Lay *l, const MOpt *o, int mib, Rect r, int al)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	int k = mem_row(o, mib);
 	if (k < 0 || !o->nbanks || !o->bank_simms)
 		return;
@@ -2614,7 +2612,7 @@ static void draw_panel(App *a, const Lay *l)
 	double p = a->panelv;
 	if (p <= 0.001)
 		return;
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	int al = (int)(255 * out_circ(p));
 	double ease = out_quad(p);
 
@@ -2758,7 +2756,7 @@ static void draw_dialog(App *a, const Lay *l)
 	double p = a->dlgv;
 	if (p <= 0.001)
 		return;
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	Fe *f = &a->f;
 	int al = (int)(255 * out_circ(p));
 	mt_fill(c, (Rect){0, 0, c->w, c->h}, 0x000000, al * 188 / 255);
@@ -2861,7 +2859,7 @@ static void draw_dialog(App *a, const Lay *l)
 
 static void draw_chrome(App *a, const Lay *l)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	Fe *f = &a->f;
 	int px = (int)fmax(16, 28 * l->sf);
 	int top_y = l->safe.y;
@@ -2972,7 +2970,7 @@ static void draw_hints(App *a, const Lay *l)
 
 static void frame(App *a)
 {
-	Canvas *c = &a->v.cv;
+	Canvas *c = a->cv;
 	Lay l = layout(a);
 	a->narrow = l.safe.w < l.safe.h;
 	a->nhot = 0;
@@ -2990,7 +2988,7 @@ static void frame(App *a)
 	draw_chrome(a, &l);
 	draw_dialog(a, &l);
 	draw_hints(a, &l);
-	int nh = a->mx >= 0 && a->my >= 0 ? sv_hot_at(a->hot, 0, a->nhot, a->mx, a->my) : 0;
+	int nh = a->mx >= 0 && a->my >= 0 ? xp_hot_at(a->hot, 0, a->nhot, a->mx, a->my) : 0;
 	if (nh != a->last_hover_id) {
 		a->last_hover_id = nh;
 		a->hover_t = a->t;
@@ -3042,7 +3040,6 @@ static void row_step(App *a, int d)
 	}
 }
 
-enum { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_OK, K_BACK, K_PGUP, K_PGDN, K_HOME, K_END };
 
 static void nav(App *a, int k)
 {
@@ -3134,7 +3131,7 @@ static void nav(App *a, int k)
 
 static void press_at(App *a, int x, int y)
 {
-	int id = sv_hot_at(a->hot, 0, a->nhot, x, y);
+	int id = xp_hot_at(a->hot, 0, a->nhot, x, y);
 	int kind = id >> 16, i = id & 0xffff;
 	if (a->dlg) {
 		if (kind == H_DBTN)
@@ -3203,49 +3200,29 @@ static void drag_end(App *a)
 	a->dragx = a->dragy = 0;
 }
 
-static void on_event(App *a, const SDL_Event *e)
+static void on_event(App *a, const XpEv *e)
 {
 	switch (e->type) {
-	case SDL_EVENT_QUIT:
-	case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+	case XE_QUIT:
 		if (a->f.b.pid || a->f.r.pid)
 			open_dialog(a, DL_QUIT);
 		else
 			a->quit = 1;
 		break;
-	case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-		a->scale = sv_scale(a->v.win, a->scale_override);
+	case XE_SCALE:
+		a->scale = xp_scale(a->v, a->scale_override);
 		break;
-	case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+	case XE_LEAVE:
 		a->mx = a->my = -1;
 		break;
-	case SDL_EVENT_KEY_DOWN:
-		switch (e->key.key) {
-		case SDLK_LEFT: nav(a, K_LEFT); break;
-		case SDLK_RIGHT: nav(a, K_RIGHT); break;
-		case SDLK_UP: nav(a, K_UP); break;
-		case SDLK_DOWN: nav(a, K_DOWN); break;
-		case SDLK_PAGEUP: nav(a, K_PGUP); break;
-		case SDLK_PAGEDOWN: nav(a, K_PGDN); break;
-		case SDLK_HOME: nav(a, K_HOME); break;
-		case SDLK_END: nav(a, K_END); break;
-		case SDLK_RETURN:
-		case SDLK_KP_ENTER:
-		case SDLK_SPACE: nav(a, K_OK); break;
-		case SDLK_ESCAPE:
-		case SDLK_BACKSPACE:
-		case SDLK_AC_BACK: nav(a, K_BACK); break;
-		case SDLK_TAB: nav(a, (e->key.mod & SDL_KMOD_SHIFT) ? K_LEFT : K_RIGHT); break;
-		}
+	case XE_KEY:
+		nav(a, e->key);
 		break;
-	case SDL_EVENT_MOUSE_BUTTON_DOWN:
-		if (e->button.button == SDL_BUTTON_LEFT)
-			a->down = 1, a->dragging = 0, a->downx = (int)e->button.x, a->downy = (int)e->button.y;
-		else if (e->button.button == SDL_BUTTON_X1)
-			nav(a, K_BACK);
+	case XE_DOWN:
+		a->down = 1, a->dragging = 0, a->downx = e->x, a->downy = e->y;
 		break;
-	case SDL_EVENT_MOUSE_MOTION:
-		a->mx = (int)e->motion.x, a->my = (int)e->motion.y;
+	case XE_MOVE:
+		a->mx = e->x, a->my = e->y;
 		if (a->down && !a->dlg && !a->ed) {
 			int dx = a->mx - a->downx, dy = a->my - a->downy;
 			if (!a->dragging && dx * dx + dy * dy > S(a, 10) * S(a, 10))
@@ -3256,20 +3233,20 @@ static void on_event(App *a, const SDL_Event *e)
 			}
 		}
 		break;
-	case SDL_EVENT_MOUSE_BUTTON_UP:
-		if (e->button.button != SDL_BUTTON_LEFT || !a->down)
+	case XE_UP:
+		if (!a->down)
 			break;
 		a->down = 0;
 		if (a->dragging)
 			drag_end(a);
 		else
-			press_at(a, (int)e->button.x, (int)e->button.y);
+			press_at(a, e->x, e->y);
 		a->dragging = 0;
-		if (e->button.which == SDL_TOUCH_MOUSEID)
+		if (e->touch)
 			a->mx = a->my = -1;
 		break;
-	case SDL_EVENT_MOUSE_WHEEL: {
-		double wy = e->wheel.y, wx = e->wheel.x;
+	case XE_WHEEL: {
+		double wy = e->wy, wx = e->wx;
 		if (a->ed) {
 			if (wy || wx)
 				ed_step(a, (wy ? wy : wx) > 0 ? 1 : -1);
@@ -3283,46 +3260,8 @@ static void on_event(App *a, const SDL_Event *e)
 			nav(a, wy > 0 ? K_UP : K_DOWN);
 		break;
 	}
-	case SDL_EVENT_GAMEPAD_ADDED:
-		if (!a->pad)
-			a->pad = SDL_OpenGamepad(e->gdevice.which);
-		break;
-	case SDL_EVENT_GAMEPAD_REMOVED:
-		if (a->pad && SDL_GetGamepadID(a->pad) == e->gdevice.which) {
-			SDL_CloseGamepad(a->pad);
-			a->pad = NULL;
-		}
-		break;
-	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-		switch (e->gbutton.button) {
-		case SDL_GAMEPAD_BUTTON_DPAD_LEFT: nav(a, K_LEFT); break;
-		case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: nav(a, K_RIGHT); break;
-		case SDL_GAMEPAD_BUTTON_DPAD_UP: nav(a, K_UP); break;
-		case SDL_GAMEPAD_BUTTON_DPAD_DOWN: nav(a, K_DOWN); break;
-		case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: nav(a, K_PGUP); break;
-		case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: nav(a, K_PGDN); break;
-		case SDL_GAMEPAD_BUTTON_SOUTH:
-		case SDL_GAMEPAD_BUTTON_START: nav(a, K_OK); break;
-		case SDL_GAMEPAD_BUTTON_EAST:
-		case SDL_GAMEPAD_BUTTON_BACK: nav(a, K_BACK); break;
-		}
-		break;
-	case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
-		int v = e->gaxis.value, dir = v > 20000 ? 1 : v < -20000 ? -1 : 0;
-		if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
-			if (dir && dir != a->padx)
-				nav(a, dir > 0 ? K_RIGHT : K_LEFT);
-			a->padx = dir;
-		} else if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-			if (dir && dir != a->pady)
-				nav(a, dir > 0 ? K_DOWN : K_UP);
-			a->pady = dir;
-		}
-		break;
-	}
-	default:
-		if (e->type == sv_pick_event())
-			sv_pick_take(&a->f);
+	case XE_PICKED:
+		xp_pick_take(&a->f);
 		break;
 	}
 }
@@ -3413,28 +3352,27 @@ static int run(App *a, const char *shot, int wait_ms)
 {
 	int nc = 0, frames = 0;
 	double end = -1;
-	a->last = sv_now();
+	a->last = xp_now();
 	while (!a->quit) {
-		SDL_Event e;
-		while (SDL_PollEvent(&e))
+		XpEv e;
+		while (xp_poll(a->v, &e))
 			on_event(a, &e);
 		fe_read_children(&a->f);
 		take_ask(a);
-		double n = sv_now(), dt = shot ? 1 / 60.0 : fmin(0.1, n - a->last);
+		double n = xp_now(), dt = shot ? 1 / 60.0 : fmin(0.1, n - a->last);
 		a->last = n;
 		a->t += dt;
 		int moving = step(a);
-		SDL_Surface *s;
-		sv_begin(&a->v, &s);
+		xp_begin(a->v);
 		frame(a);
-		sv_present(&a->v, s);
+		xp_present(a->v);
 		frames++;
 		if (shot) {
 			int still = !moving && !a->down;
 			if (nc < a->nstep && frames > 2 && still) {
-				const SvStep *st = &a->steps[nc++];
+				const XpStep *st = &a->steps[nc++];
 				if (!st->key)
-					sv_click(st->x, st->y);
+					xp_click(a->v, st->x, st->y);
 				else if (key_named(st->key) < 0) {
 					fprintf(stderr, "xmb: --key %s: no such key\n", st->key);
 					return 2;
@@ -3444,17 +3382,17 @@ static int run(App *a, const char *shot, int wait_ms)
 			}
 			/* --dump waits for the options child too, so that its text is the same each time */
 			if (nc == a->nstep && end < 0 && still && !(a->dump && a->f.o.pid))
-				end = sv_now() + wait_ms / 1000.0;
-			if (end >= 0 && sv_now() >= end) {
-				sv_begin(&a->v, &s);
+				end = xp_now() + wait_ms / 1000.0;
+			if (end >= 0 && xp_now() >= end) {
+				xp_begin(a->v);
 				frame(a);
 				int rc = a->dump ? dump(a, a->dump) : 0;
 				if (shot[0] && !rc)
-					rc = sv_shot_write(&a->v.cv, shot, "xmb");
+					rc = xp_shot_write(a->cv, shot, "xmb");
 				fe_quit(&a->f);
 				return rc;
 			}
-			SDL_Delay(4);
+			xp_delay(4);
 			continue;
 		}
 		int fading_desc = (a->panel && a->panel != PN_LOG &&
@@ -3463,7 +3401,7 @@ static int run(App *a, const char *shot, int wait_ms)
 				  (a->hover_id && (a->t - a->hover_t >= XMB_DESC_DELAY &&
 						   a->t - a->hover_t <= XMB_DESC_DELAY + XMB_DESC_FADE + 0.05));
 		int busy = moving || fading_desc || a->down || a->f.b.pid || a->f.r.pid || a->f.o.pid || a->f.s.pid;
-		if (SDL_WaitEventTimeout(&e, busy ? 16 : 33))
+		if (xp_wait(a->v, &e, busy ? 16 : 33))
 			on_event(a, &e);
 	}
 	/* the category of the bar, for the next start (ui.cat) */
@@ -3476,7 +3414,7 @@ static int run(App *a, const char *shot, int wait_ms)
 int main(int argc, char **argv)
 {
 	App *a = calloc(1, sizeof *a);
-	SvArgs o = {0};
+	XpArgs o = {0};
 	o.w = 1280, o.h = 720;
 	int bench = 0;
 	for (int i = 1; i + 1 < argc; i++)
@@ -3486,7 +3424,7 @@ int main(int argc, char **argv)
 			argc -= 2;
 			break;
 		}
-	int rc = sv_args(argc, argv, "xmb", "games|consoles|console|build|log|settings", "play|quit", &o);
+	int rc = xp_args(argc, argv, "xmb", "games|consoles|console|build|log|settings", "play|quit", &o);
 	if (rc >= 0) {
 		free(a);
 		return rc;
@@ -3497,11 +3435,12 @@ int main(int argc, char **argv)
 	a->dump = o.dump;
 	a->scale_override = o.scale;
 	a->mx = a->my = -1;
-	if (sv_open(&a->v, &o, "xmb", 1, &a->scale) < 0) {
+	if (!(a->v = xp_open(&o, "xmb", &a->scale))) {
 		free(a->items);
 		free(a);
 		return 1;
 	}
+	a->cv = xp_canvas(a->v);
 	a->shot = o.shot != NULL;
 	a->f.say = say, a->f.ui = a;
 	fe_init(&a->f, "xmb", o.self, o.srcbuf, o.conf, !o.shot || o.conf, !o.shot, o.games);
@@ -3523,7 +3462,7 @@ int main(int argc, char **argv)
 			if (!strcmp(o.screen, names[i]) && cat_of(a, cats[i], -1) >= 0)
 				a->cat = cat_of(a, cats[i], -1);
 		if (!strcmp(o.screen, "console")) {
-			sv_choose_default(&a->f);
+			xp_choose_default(&a->f);
 			if (a->f.cur >= 0)
 				open_console(a, a->f.cur);
 		}
@@ -3554,25 +3493,22 @@ int main(int argc, char **argv)
 	if (a->dlg)
 		a->dlgv = 1;
 	if (bench > 0) {
-		SDL_Surface *sf;
-		sv_begin(&a->v, &sf);
-		Uint64 t0 = SDL_GetPerformanceCounter();
+		xp_begin(a->v);
+		double t0 = xp_now();
 		for (int i = 0; i < bench; i++) {
 			a->t += 1 / 60.0;
 			step(a);
-			sv_begin(&a->v, &sf);
+			xp_begin(a->v);
 			frame(a);
 		}
-		double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency() / bench;
-		printf("xmb: %d pictures of %dx%d, %.3f ms each\n", bench, a->v.cv.w, a->v.cv.h, ms);
+		double ms = (xp_now() - t0) * 1000.0 / bench;
+		printf("xmb: %d pictures of %dx%d, %.3f ms each\n", bench, a->cv->w, a->cv->h, ms);
 		fe_quit(&a->f);
 		rc = 0;
 	} else {
 		rc = run(a, o.shot, o.wait_ms);
 	}
-	if (a->pad)
-		SDL_CloseGamepad(a->pad);
-	sv_close(&a->v);
+	xp_close(a->v);
 	free(a->rb_diff);
 	free(a->rb_acc);
 	free(a->items);

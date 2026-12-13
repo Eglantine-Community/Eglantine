@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   nofe.c: xmb's back end with no screen (xplat.h), for `make xmbtools`: the same xmb, with the tools of the
+   command line (cli.c) and no window, built with the system's cc alone (no SDL, no FreeType). make check runs the
+   tools through it. A command line that asks for the window is refused, with the reason. */
+#include "port.h"
+#include "xplat.h"
+
+#include <stdio.h>
+#include <time.h>
+
+struct XpView {
+	Canvas cv;
+};
+
+const char xp_name[] = "none: this build has only the tools of the command line";
+
+double xp_now(void) { return (double)clock() / CLOCKS_PER_SEC; }
+void xp_delay(int ms) { (void)ms; }
+
+XpView *xp_open(const XpArgs *o, const char *prog, double *scale_out)
+{
+	(void)o, (void)scale_out;
+	fprintf(stderr, "%s: this build has no window (make xmbtools: the tools of the command line only); "
+			"make xmb builds the window\n",
+		prog);
+	return NULL;
+}
+
+/* xp_open gives no view, so xmb calls none of these */
+void xp_close(XpView *v) { (void)v; }
+Canvas *xp_canvas(XpView *v) { return &v->cv; }
+int xp_begin(XpView *v) { return (void)v, 0; }
+void xp_present(XpView *v) { (void)v; }
+Rect xp_safe_area(XpView *v) { return (Rect){0, 0, v->cv.w, v->cv.h}; }
+double xp_scale(XpView *v, double override_scale) { return (void)v, override_scale > 0 ? override_scale : 1; }
+int xp_poll(XpView *v, XpEv *e) { return (void)v, (void)e, 0; }
+int xp_wait(XpView *v, XpEv *e, int ms) { return (void)v, (void)e, (void)ms, 0; }
+void xp_click(XpView *v, int x, int y) { (void)v, (void)x, (void)y; }
+void xp_pick(Fe *f, XpView *v, int folder) { (void)f, (void)v, (void)folder; }
+int xp_pick_take(Fe *f) { return (void)f, FE_PICK_NONE; }

@@ -312,7 +312,10 @@ not need any font of the system (DOS has none).
 The tools of the command line are in `cli.c`. `xmb` runs them before it
 opens its window: when the command line names a tool, `xmb` opens no
 window. There is no separate program for the tools (the maintainer chose
-this on 2026-12-13). `make check` runs them through `xmb`.
+this on 2026-12-13). `make xmbtools` builds the same xmb with no screen
+(`nofe.c`) and with the 8x8 letters of `bfont.c` in place of FreeType. It
+needs only the system's cc, and libgit2 when it is there. `make check` runs
+the tools through `xmbtools`, so the tests need no SDL and no FreeType.
 
 ```
 xmb --build MACHINE [MODE] [--src DIR] [--out DIR] [--jobs N] [--vk-limits spec|device]
@@ -477,9 +480,11 @@ cd tools/gui && make xmb    # needs pkg-config, SDL 3 and FreeType; fontconfig i
 
 Most of its logic is the shell in `front.c` (the consoles, the
 kits, the games, the configuration, the build, a game, the options child,
-a file that a mode needs) and the SDL parts in `sdlfe.c` (the canvas, the
-file dialogs, `--shot`'s presses, the command line). The drawing
-and the input are in `xmb.c`, and a part of its logic is in Lisp (see
+a file that a mode needs). The screen, the events, the time and the file
+dialogs are a back end's (`xplat.h`), one in each build, chosen when it is
+built: `sdlfe.c` (SDL 3) or `nofe.c` (no screen). The command line and
+`--shot`'s presses are in `xargs.c`. The drawing and the input are in
+`xmb.c`, and a part of its logic is in Lisp (see
 [The Lisp UI](#the-lisp-ui)). Its choices go in `xmb.cfg`.
 
 ### Games folders
@@ -819,11 +824,16 @@ libraries, and custom commands and targets.
 | `cli.c`, `cli.h` | The tools of the command line: `--build`, `--options`, `--list`, `--describe`, `--machine-options`, `--accuracy`, `--isa-list`, `--sync`, `-P`, `-E` |
 | `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build`, `--accuracy`, `--sync` and `--machine-options`; friendly accuracy presets (`Fast (HLE)` / `Balanced (MLE)` / `Accurate (LLE)`); and the shell of xmb: the consoles and kits, the games and their file extensions, the configuration, the build, source sync, a game and the options child, a file that a mode needs |
 | `sync.c`, `sync.h` | Source-tree auto-clone into `src/` and fast-forward pull of `origin/main` via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
-| `sdlfe.c`, `sdlfe.h` | The SDL parts of xmb: the canvas on the window, the file dialogs, the presses of `--shot`, the command line |
+| `xplat.h` | What xmb needs of a system: the screen, the events, the time and the file dialogs. One back end is in each build |
+| `sdlfe.c` | xmb's back end on SDL 3: the window and its canvas, the keys, the mouse, the gamepads and the file dialogs |
+| `nofe.c` | xmb's back end with no screen, for `make xmbtools`: the tools of the command line only |
+| `xargs.c` | What xmb's back ends share: the command line, the picture of `--shot`, the places that a press hits |
 | `mopts.c`, `mopts.h` | A console's own options, read from its `define-machine-options` with the build's switches (`--machine-options MACHINE FEATURES` prints them) |
 | `xmb.c` | The cross-bar GUI: its bar, column and panels, its pictures and background, its input |
 | `metro.c`, `metro.h` | xmb's flat drawing with alpha, and its palette |
 | `ftext.c`, `ftext.h` | xmb's letters: the system's FreeType, and the system's fonts through fontconfig or a list of paths |
+| `bfont.c` | xmb's letters from an 8x8 bitmap font, with no FreeType (`xmbtools`) |
+| `ftlay.c` | The lines of xmb's text for each source of letters: UTF-8, the widths, a line cut with "...", the wraps |
 | `icons.c`, `icons.h` | A game's icon from its kind (front.c has the kind of each file name extension), drawn with rectangles and letters |
 | `plat.h` | What a back end gives the window: the screen, the events, the time |
 | `proc.c`, `proc.h` | The children: one interface, one code path for POSIX and one for Windows |
@@ -840,8 +850,8 @@ libraries, and custom commands and targets.
 | `sexp.c`, `sexp.h` | Lisp read as data, for the Viewer and the ISA tab; the index of the tree's `def...` lines |
 | `lgraph.c`, `lgraph.h` | The graph of a Lisp form: coalescing, kinds, layout, drawing, the legend ([CLHS]) |
 | `isa.c`, `isa.h` | The ISA tab's reading of `src/isa/<isa>`: the definers, the encodings, the contents |
-| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `xmb --options`. `make check-ui`: `uitest.c` against `ui.txt`, the Lisp logic lowered. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
+| `tests/` | `make check`: `regex.cmake` run by the GUI against `regex.txt`, which is what cmake 3.31.12 prints; `relpath.cmake` against `relpath.txt`, what cmake 4.5.1 prints for `file(RELATIVE_PATH)`; `proc.cmake` against `proc.txt`, what cmake prints for `execute_process` (its pipes, its status, a folder); `mopts.sh` against `mopts.txt`, the options read from the fixture `mopts/src/sys/t1/main.lisp` for three sets of switches; `options/`, the cache entries `cmake -LH` gives for nx, ps3 and n64 (`golden.sh` makes them), compared with `xmbtools --options`. `make check-ui`: `uitest.c` against `ui.txt`, the Lisp logic lowered. `make check-xmb`: `xmb.sh` against `xmb.txt`, the cross-bar GUI on the tree `tree/` |
 | `build.c`, `build.h` | The configure, the build graph and its jobs |
 | `modules/` | The CMake modules the build includes (`CheckCCompilerFlag`, `CheckIncludeFile`), written for the reader |
 | `fontgen.c` | Makes `font.h` from the misc-fixed PCF files |
-| `Makefile` | POSIX make: `xmb`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |
+| `Makefile` | POSIX make: `xmb`, `xmbtools`, `win-xmb`, `dos`, `check`, `check-xmb`, `check-ui`, `fonts` |

@@ -1,0 +1,107 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   xplat.h: what xmb needs of a system, apart from its look and its logic: a screen, the input, the time and the
+   file dialogs. One back end is in each build, chosen when it is made (README.md, "The cross-bar GUI"):
+   sdlfe.c (SDL 3: Linux, the BSDs, macOS, Windows, Android, iOS), dosfe.c (MS-DOS: the VGA, int 16h and
+   int 33h) and nofe.c (no screen: the tools of the command line only, for make check). xargs.c has the parts
+   that all of them share: the command line, --shot's picture and the places that a press hits. */
+#ifndef GUI_XPLAT_H
+#define GUI_XPLAT_H
+
+#include "draw.h"
+#include "front.h"
+
+#include <limits.h>
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
+/* the keys that xmb's nav takes; each back end gives its keys and buttons as these */
+enum { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_OK, K_BACK, K_PGUP, K_PGDN, K_HOME, K_END };
+
+/* an event of the screen:
+   XE_QUIT    the window is closed
+   XE_SCALE   the display's scale changed (xp_scale again)
+   XE_LEAVE   the pointer left the window
+   XE_KEY     KEY, a K_ value: a key, a gamepad's button, the mouse's back button
+   XE_DOWN    the main button pressed at (X, Y)
+   XE_MOVE    the pointer at (X, Y)
+   XE_UP      the main button released at (X, Y); TOUCH: by a finger, which leaves no pointer
+   XE_WHEEL   the wheel turned by (WX, WY), up and right positive
+   XE_PICKED  a file dialog has an answer (xp_pick_take) */
+enum { XE_NONE, XE_QUIT, XE_SCALE, XE_LEAVE, XE_KEY, XE_DOWN, XE_MOVE, XE_UP, XE_WHEEL, XE_PICKED };
+
+typedef struct {
+	int type, key, x, y, touch;
+	double wx, wy;
+} XpEv;
+
+/* a back end's screen (sdlfe.c, dosfe.c, nofe.c) */
+typedef struct XpView XpView;
+
+typedef struct {
+	int id;
+	Rect r;
+} XpHot;
+
+enum { XP_MAXCLICK = 16 };
+
+typedef struct {
+	int x, y;
+	const char *key;
+} XpStep;
+
+typedef struct {
+	const char *src, *shot, *games, *font, *logp, *screen, *dialog, *machine, *mode, *conf, *dump;
+	int w, h, wait_ms, more, game, nclick, click_xy[2 * XP_MAXCLICK];
+	int nstep;
+	XpStep step[XP_MAXCLICK * 4]; /* --click and --key, in turn */
+	double scale;
+	char srcbuf[PATH_MAX], self[PATH_MAX];
+} XpArgs;
+
+/* ---- xargs.c ---- */
+
+static inline int xp_inside(Rect r, int x, int y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
+/* the id of the last of HOT[FROM..N) that holds (X, Y), or 0 */
+int xp_hot_at(const XpHot *hot, int from, int n, int x, int y);
+/* if no console is chosen yet, pick the first finished one */
+void xp_choose_default(Fe *f);
+/* the picture of --shot into PATH (a PPM) -> 0, or 1 with the reason on stderr */
+int xp_shot_write(const Canvas *c, const char *path, const char *prog);
+/* PROG's command line: the window's options into O -> -1, or the exit status when it was a tool's (cli.c: the
+   build, the options, cmake -P/-E, --machine-options), --help's, or wrong. SCREENS: the names of --screen,
+   DIALOGS: those of --dialog, for --help */
+int xp_args(int argc, char **argv, const char *prog, const char *screens, const char *dialogs, XpArgs *o);
+
+/* ---- each back end ---- */
+
+/* the back end's name and its screen, for --help and the About lines */
+extern const char xp_name[];
+/* seconds from a fixed time */
+double xp_now(void);
+/* the screen, as O asks (its size, --shot, --font) -> NULL with the reason on stderr. *SCALE_OUT: the display's
+   scale */
+XpView *xp_open(const XpArgs *o, const char *prog, double *scale_out);
+void xp_close(XpView *v);
+/* the picture that xmb draws into; xp_begin sizes it to the screen (1 when the size changed) */
+Canvas *xp_canvas(XpView *v);
+int xp_begin(XpView *v);
+void xp_present(XpView *v);
+/* the part of the screen that is not under a notch or a bar, in the canvas's dots */
+Rect xp_safe_area(XpView *v);
+/* the display's scale, or OVERRIDE when it is above 0 */
+double xp_scale(XpView *v, double override_scale);
+/* the next event into *E -> 1, or 0 when there is none (xp_poll) or after MS milliseconds (xp_wait) */
+int xp_poll(XpView *v, XpEv *e);
+int xp_wait(XpView *v, XpEv *e, int ms);
+/* wait MS milliseconds */
+void xp_delay(int ms);
+/* a press of the main button at (X, Y), as --click makes it: the events come from xp_poll */
+void xp_click(XpView *v, int x, int y);
+/* a file dialog for a file or a FOLDER: its answer comes later as XE_PICKED, then xp_pick_take gives it to
+   fe_picked -> FE_PICK_* */
+void xp_pick(Fe *f, XpView *v, int folder);
+int xp_pick_take(Fe *f);
+
+#endif

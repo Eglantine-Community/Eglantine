@@ -580,7 +580,7 @@ int front_sync(const char *action, const char *url, const char *dir, const char 
 	return r < 0 ? 1 : 0;
 }
 
-/* ---- the shell (front.h): what the SDL front ends do, apart from how they look ---- */
+/* ---- the shell (front.h): what xmb does, apart from how it looks ---- */
 
 static const GameExt exts[] = {
 	{"iso", IC_DISC, "ps2 ps3 psp gc xbox ps1"},

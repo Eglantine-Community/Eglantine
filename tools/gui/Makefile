@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tools/gui: xspe's kit builder (README.md). POSIX make and the system's cc.
 #   make            xmb, the GUI, which also has the tools of the command line (cli.c): --build, --options, ...
-#   make check      the tests (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
+#   make xmbtools   xmb with no window (nofe.c): the tools of the command line, with the system's cc alone
+#   make check      the tests through xmbtools (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
 #                   a machine's options read from its description)
 #   make fonts      font.h again from the misc-fixed PCF files (fontgen.c says which)
 #   make dos        gui.exe, the GUI of MS-DOS under a DPMI host, with DJGPP's cross compiler (gui.c, vga.c)
@@ -23,7 +24,11 @@ FONTDIR = /usr/local/share/fonts/misc
 PKG_CONFIG = pkg-config
 USE_LIBGIT2 = auto
 RSVG = rsvg-convert
-XMBOBJS = xmb.o ui.o uihost.o sdlfe.o $(CORE) $(CLIOBJS) draw.o metro.o ftext.o icons.o
+# xmb's objects apart from its back end (xplat.h) and its letters (ftext.h)
+XMBCORE = xmb.o ui.o uihost.o xargs.o $(CORE) $(CLIOBJS) draw.o metro.o ftlay.o icons.o
+XMBOBJS = $(XMBCORE) sdlfe.o ftext.o
+# the same xmb with no screen (nofe.c) and the 8x8 letters (bfont.c): only the tools, for make check
+XMBTOBJS = $(XMBCORE) nofe.o bfont.o
 # xmb's logic in Lisp (ui/, the static subset, README.md "The Lisp UI"): ctil0, the C99 ctil of tools/btil built
 # with this cc, lowers it to ui.c with the prefix gui; its host calls are in ui/xmbhost.h, its trap in uihost.c
 BTIL = ../btil/src
@@ -64,8 +69,20 @@ xmb: $(XMBOBJS)
 		`$(PKG_CONFIG) --exists fontconfig && $(PKG_CONFIG) --libs fontconfig` \
 		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
 
-xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h sdlfe.h ui/xmbhost.h
-	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags sdl3` -c xmb.c
+xmbtools: $(XMBTOBJS)
+	$(CC) $(CFLAGS) -o xmbtools $(XMBTOBJS) \
+		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
+
+xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h xplat.h ui/xmbhost.h
+	$(CC) $(CFLAGS) -c xmb.c
+xargs.o: xargs.c port.h xplat.h draw.h front.h cli.h cmk.h
+	$(CC) $(CFLAGS) -c xargs.c
+nofe.o: nofe.c port.h xplat.h draw.h front.h
+	$(CC) $(CFLAGS) -c nofe.c
+ftlay.o: ftlay.c port.h ftext.h draw.h
+	$(CC) $(CFLAGS) -c ftlay.c
+bfont.o: bfont.c port.h ftext.h metro.h draw.h
+	$(CC) $(CFLAGS) -c bfont.c
 ctil0: $(BTILSRCS)
 	$(HOSTCC) -std=c99 -O1 -w -I$(CTILRT) -DCTIL_PRELUDE=\"$$PWD/../ctil/lisp/prelude.lisp\" \
 		-DCTIL_CLSYMS=\"$$PWD/../ctil/lisp/clsyms.lisp\" -o ctil0 $(BTILSRCS) -lm -lpthread
@@ -92,7 +109,7 @@ xspe_icon.h: ../../dist/mascot.svg
 		rm -f xspe_icon.h; \
 	fi
 
-sdlfe.o: sdlfe.c port.h sdlfe.h cli.h front.h cmk.h draw.h ftext.h mopts.h mach.h proc.h xspe_icon.h
+sdlfe.o: sdlfe.c port.h xplat.h front.h draw.h ftext.h xspe_icon.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags sdl3` `test -f xspe_icon.h && echo -DGUI_HAVE_ICON` -c sdlfe.c
 ftext.o: ftext.c port.h ftext.h metro.h draw.h
 	$(CC) $(CFLAGS) `$(PKG_CONFIG) --cflags freetype2` \
@@ -111,11 +128,11 @@ WINFLAGS = $(CFLAGS) -Iwin -DGUI_SRC=\"\"
 
 win-xmb: w64/xmb.exe
 
-w64/xmb.exe: xmb.c ui.c uihost.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
+w64/xmb.exe: xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
 	mkdir -p w64
 	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(WINPKG) --cflags libgit2` \
-		-I$(CTILRT) -o w64/xmb.exe xmb.c ui.c uihost.c sdlfe.c draw.c metro.c ftext.c icons.c $(WINCORE) \
+		-I$(CTILRT) -o w64/xmb.exe xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c $(WINCORE) \
 		`$(WINPKG) --libs sdl3 freetype2` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && $(WINPKG) --libs libgit2` -lm
 
@@ -132,15 +149,15 @@ fonts: fontgen
 	./fontgen bold fontgen.b.pcf regular fontgen.r.pcf small fontgen.s.pcf > font.h
 	rm -f fontgen.b.pcf fontgen.r.pcf fontgen.s.pcf
 
-check: xmb
-	./xmb -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
-	./xmb -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
-	./xmb -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
-	sh tests/mopts.sh ./xmb 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
-	sh tests/accuracy.sh ./xmb 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
-	sh tests/sync.sh ./xmb && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
+check: xmbtools
+	./xmbtools -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
+	./xmbtools -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
+	./xmbtools -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
+	sh tests/mopts.sh ./xmbtools 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
+	sh tests/accuracy.sh ./xmbtools 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
+	sh tests/sync.sh ./xmbtools && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
 	@for m in nx ps3 n64; do \
-		./xmb --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
+		./xmbtools --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
 			diff tests/options/$$m.lh - || exit 1; \
 	done; echo 'options: the same as cmake -LH for nx, ps3 and n64'
 
@@ -153,5 +170,5 @@ check-ui: uitest
 	./uitest | diff -u tests/ui.txt - && echo 'ui: each entry gives what tests/ui.txt says'
 
 clean:
-	rm -f gui.exe xmb fontgen xspe_icon.h *.o ui.c ctil0 uitest
+	rm -f gui.exe xmb xmbtools fontgen xspe_icon.h *.o ui.c ctil0 uitest
 	rm -rf w64
