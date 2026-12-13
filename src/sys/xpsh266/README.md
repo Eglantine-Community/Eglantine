@@ -12,8 +12,8 @@ build-xpsh/kit.xpsh266.pentium2.lle --headless --bios BIOS.BIN DISK.IMG
 ```
 
 `--bios` is the flash: an image of all 256 KiB, or an update of fewer bytes (Dell's A03 is 232 KiB) at the flash's
-start. An update has no boot block: the stand-in is the update's own copy of the boot block's code, its 16 KiB
-at 2C000h, put in the boot block's place (`cpu.lisp`, *unverified*). `IMAGE` is the
+start. An update's four records name no address: they go to the flash at 10000h, 0, 30000h and 20000h (`cpu.lisp`,
+"The update's order", *our reading from runs*). The top record holds the boot block. `IMAGE` is the
 primary master's disk (`--hda`); `--hdb` to `--hdd` and `--cdrom` are the other IDE units. `-m` chooses the SIMMs
 from the board's table: 8, 16, 24, 32, 40, 48, 64 (the default), 72, 80, 96 or 128 MiB. Where the table gives two
 fits for one size (16, 32, 64 MiB), `-m` takes the first. `--log 2` gives each port that no device answers, one
@@ -31,11 +31,11 @@ the user's machine.
 | `pmc.lisp` | The 82441FX's configuration space (00:00.0), and the byte registers the functions share |
 | `piix3.lisp` | The PIIX3's functions: the ISA bridge (00:07.0), IDE (00:07.1), USB (00:07.2); APMC's SMI |
 | `legacy.lisp` | The 8259 pair, ELCR, the 8254, port 61h, the 8237 pair, POST codes, APM, CF9h, port 92h, the i8042 |
-| `sio.lisp` | The PC87307: its configuration registers, its RTC and banks, its KBC, GPIO and power management |
+| `sio.lisp` | The PC87307: its configuration registers, its RTC and banks, its KBC, GPIO (GPIO15 drives SMI#) and power management |
 | `ide.lisp` | The two IDE channels (src/dev/storage/ata) and the media |
 | `vgacard.lisp` | A PCI VGA card: the std VGA and its option ROM |
 | `board.lisp` | The physical map, the ports, PCI configuration, the timers, the reset |
-| `cpu.lisp` | The CPU's hooks, interrupts and SMIs, the boot block's stand-in, the run loop |
+| `cpu.lisp` | The CPU's hooks, interrupts and SMIs, the update's order, the run loop |
 
 ## The memory
 
@@ -56,7 +56,9 @@ These are not described. Each is said when the program reaches it, or counted:
 - Parity and ECC: the SIMMs have no parity bits, and no error is logged.
 - The board's own VGA card: the std VGA stands in its slot (00:0D.0).
 - EBL_CR_POWERON's ratio field: the manuals at hand do not give its encoding. The MSR reads 0.
-- The boot block: the stand-in is the update's 16 KiB at 2C000h (*unverified*).
-- The POST does not finish yet: after POST code EBh the BIOS runs its D3h code again with a stack in DRAM,
-  and stops at FFC1Ch. The cause is not known yet.
+- The wiring of the PC87307's GPIO pins: GPIO15 drives SMI# (*unverified*, from what the BIOS does); the
+  other inputs read 1.
+- No NMI source: a HLT with IF clear and no SMI pending stops the run, with a message.
+- The POST does not finish yet: it stops at POST code A3h, in the IDE detection. src/dev/storage/ata aborts
+  INITIALIZE DEVICE PARAMETERS (91h), which the BIOS of 1998 sends.
 - INIT resets the whole CPU, its MTRRs too (*unverified*: [SDM3] keeps them).

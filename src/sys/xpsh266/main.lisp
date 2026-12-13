@@ -5,8 +5,8 @@
 ;;;; the shared options, the run loop and save states are the run
 ;;;; interface's (src/run/machine.lisp). The firmware is --bios's image, the
 ;;;; flash's contents: the whole 256 KiB, or an update of fewer bytes (Dell's
-;;;; A03 is 232 KiB), at the flash's start, the rest erased (FFh), and the
-;;;; boot block's stand-in (cpu.lisp). The media are the shorthands'
+;;;; A03 is 232 KiB) with its records put in the flash's order (cpu.lisp,
+;;;; "The update's order"), the rest erased (FFh). The media are the shorthands'
 ;;;; (ide.lisp); IMAGE, which may be left out, is --hda's. -m chooses the
 ;;;; SIMMs from the board's table (mem.lisp). A frame: the host's keyboard
 ;;;; and pointer read into the i8042, the VGA's picture shown.
@@ -24,7 +24,7 @@
 (defconstant +frame-ticks+ (floor +cpu-hz+ 60))
 
 (define-machine-options "IMAGE: a hard disk's image, as --hda; or none: the firmware runs with no medium"
-  (:path "--bios" sys.xpsh266:*opt-bios* "FILE" "the flash's contents (Dell's BIOS: the whole 256 KiB, or the update's 232 KiB, with the boot block's stand-in)")
+  (:path "--bios" sys.xpsh266:*opt-bios* "FILE" "the flash's contents (Dell's BIOS: the whole 256 KiB, or the update's 232 KiB)")
   (:shorthand "--hda" sys.xpsh266:*opt-hd* "FILE" "a hard disk's image, its writes in an overlay for the run: --hda, --hdb the primary IDE channel's master and slave, --hdc, --hdd the secondary's" :through "--hdd")
   (:shorthand "--cdrom" sys.xpsh266:*opt-cdrom* "FILE" "the CD-ROM's image (an ISO): an ATAPI drive, the secondary channel's master")
   (:shorthand "--vgabios" sys.xpsh266:*opt-vgabios* "FILE" "the VGA card's option ROM (default: QEMU's vgabios-stdvga.bin in /usr/local/share/qemu, else /usr/share/qemu)")
@@ -75,15 +75,19 @@
         (host-file-close h)
         (return-from load-bios fmt-e-io))
       (dotimes (k sys.xpsh266::+flash-bytes+) (mem-write 8 (+ ea k) #xFF))
-      (host-file-read h 0 ea (wrap 32 size))
-      (host-file-close h)
-      (dev.storage.pflash:pflash-attach sys.xpsh266::*flash* ea sys.xpsh266::+flash-bytes+ 0)
       (if (= size #x3A000)
           (progn
-            ;; the update: its F segment's last 16 KiB in the boot block's place (cpu.lisp, "The boot block's stand-in")
-            (dotimes (k #x4000) (mem-write 8 (+ ea #x3C000 k) (mem-read 8 (+ ea #x2C000 k))))
-            (say 1 "xpsh266: the flash from the 232 KiB update; the boot block's stand-in from its 2C000h"))
-          (say 1 "xpsh266: the flash from a " (udec (floor size 1024)) " KiB image"))))
+            ;; the update's records to the flash at 10000h, 0, 30000h, 20000h (cpu.lisp, "The update's order")
+            (host-file-read h 0 (+ ea #x10000) #x10000)
+            (host-file-read h #x10000 ea #x10000)
+            (host-file-read h #x20000 (+ ea #x30000) #x10000)
+            (host-file-read h #x30000 (+ ea #x20000) #xA000)
+            (say 1 "xpsh266: the flash from the 232 KiB update, its records in the flash's order"))
+          (progn
+            (host-file-read h 0 ea (wrap 32 size))
+            (say 1 "xpsh266: the flash from a " (udec (floor size 1024)) " KiB image")))
+      (host-file-close h)
+      (dev.storage.pflash:pflash-attach sys.xpsh266::*flash* ea sys.xpsh266::+flash-bytes+ 0)))
   0)
 
 (defun machine-boot ()

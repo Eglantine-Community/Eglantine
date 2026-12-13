@@ -24,8 +24,15 @@
 ;;;;          backed RAM (Table 4-7), bank 1 the century (48h) and the upper
 ;;;;          128 bytes through 50h and 53h (Table 4-8), bank 2 the APC's
 ;;;;          (Table 4-9: kept; the APC's power events are not described)
-;;;;   LDN 7  the GPIO ports: their bytes kept (no pin is wired here)
+;;;;   LDN 7  the GPIO ports (8.1, Table 8-1): a data read gives an
+;;;;          output's latch and an input's pin. The latches and pull-ups
+;;;;          reset to FFh. An input with no wire reads 1, its pull-up's
+;;;;          level. Port 1 bit 5 (GPIO15) drives SMI#: its fall raises an
+;;;;          SMI *(unverified: the board's schematic is not at hand; Dell's
+;;;;          BIOS copies its SMM handler, drives GPIO15 low and wants it
+;;;;          high again, as the handler leaves it)*
 ;;;;   LDN 8  power management, an index and a data register at its base:
+;;;;          FER1 and FER2 reset to FFh (9.2.3, 9.2.4), the others to 0;
 ;;;;          its registers kept *(a gap: FER1 and FER2 do not gate the
 ;;;;          devices)*
 ;;;;
@@ -84,7 +91,11 @@
   (ldn-defaults 7 0 0 0 0 0 4 4)                ; GPIO
   (ldn-defaults 8 0 0 0 0 0 4 4)                ; power management
   (dotimes (k 256) (setf (aref *pm-regs* k) 0))
+  (setf (aref *pm-regs* 0) #xFF (aref *pm-regs* 1) #xFF)
+  ;; per port: data FFh, direction 00h (inputs), output type 00h, pull-up FFh (Table 8-1)
   (dotimes (k 16) (setf (aref *gpio* k) 0))
+  (dotimes (k 2) (setf (aref *gpio* (* 4 k)) #xFF (aref *gpio* (+ 3 (* 4 k))) #xFF))
+  (setq *gpio15* 1)
   (setq *sio-index* 0 *sio-ldn-sel* 0 *pm-index* 0)
   nil)
 
@@ -177,6 +188,29 @@
       (- port (ldn-base 7 0))
       (+ 4 (- port (ldn-base 7 1)))))
 
+(declaim (type u32 *gpio15*))
+(defparameter *gpio15* 1)                ; GPIO15's level, SMI# (1 high)
+
+(defun gpio-pins (k)
+  "port K's (0, 1) pins: an output's latch, an input's level; no input has a wire, so each reads its pull-up's 1"
+  (declare (type u32 k))
+  (let ((latch (aref *gpio* (* 4 k))) (dir (aref *gpio* (+ 1 (* 4 k)))))
+    (declare (type u32 latch dir))
+    (logand #xFF (logior (logand latch dir) (lognot dir)))))
+
+(defun gpio-read (slot)
+  "a GPIO register: the data registers (slots 0, 4) give the pins, the others their bytes"
+  (declare (type u32 slot))
+  (if (= (logand slot 3) 0) (gpio-pins (ash slot -2)) (aref *gpio* slot)))
+
+(defun gpio15-sync ()
+  "GPIO15 drives SMI#: a fall from high to low raises an SMI (*unverified*, the header)"
+  (let ((now (ldb (byte 1 5) (gpio-pins 0))))
+    (declare (type u32 now))
+    (when (and (= *gpio15* 1) (= now 0)) (setq *smi-pending* 1))
+    (setq *gpio15* now))
+  nil)
+
 (defun sio-read8 (port)
   (declare (type u32 port))
   (cond ((= port #x2E) *sio-index*)
@@ -186,7 +220,7 @@
         ((and (ldn-active-p 2) (>= port (ldn-base 2 0)) (<= port (+ (ldn-base 2 0) 1))) (rtc-port-read port))
         ((and (ldn-active-p 8) (/= (ldn-base 8 0) 0) (>= port (ldn-base 8 0)) (<= port (+ (ldn-base 8 0) 1)))
          (if (= port (ldn-base 8 0)) *pm-index* (aref *pm-regs* *pm-index*)))
-        (t (aref *gpio* (gpio-slot port)))))
+        (t (gpio-read (gpio-slot port)))))
 
 (defun sio-write8 (port v)
   (declare (type u32 port v))
@@ -199,5 +233,5 @@
          (if (= port (ldn-base 8 0))
              (setq *pm-index* (logand v #xFF))
              (setf (aref *pm-regs* *pm-index*) (logand v #xFF))))
-        (t (setf (aref *gpio* (gpio-slot port)) (logand v #xFF))))
+        (t (setf (aref *gpio* (gpio-slot port)) (logand v #xFF)) (gpio15-sync)))
   nil)

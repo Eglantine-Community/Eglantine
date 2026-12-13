@@ -14,18 +14,16 @@
 ;;;; timer event. A hard reset (CF9h, TRC) restarts the board with the DRAM
 ;;;; kept; an INIT (port 92h, the i8042, a soft CF9h) the CPU only.
 ;;;;
-;;;; The boot block's stand-in. The update the user gives (Dell's A03,
-;;;; 232 KiB) holds the flash's 128 KiB and 96 KiB main blocks and one 8 KiB
-;;;; parameter block, at the flash's offsets 0-39FFFh; the other parameter
-;;;; block and the 16 KiB boot block at the top, which holds the reset
-;;;; vector, are not in it *(unverified: the 2-Mbit top-boot layout of the
-;;;; 28F002BC-T is this description's reading of the sizes)*. The update's
-;;;; F segment image, at 20000h-2FFFFh, ends in the same code: the BIOS
-;;;; copies the flash's last 8 KiB (FFFFE000h) over that image in shadow
-;;;; DRAM and runs on in the copy. So main.lisp puts the update's 16 KiB at
-;;;; 2C000h in the boot block's place (3C000h-3FFFFh) *(unverified: the boot
-;;;; block's first 8 KiB)*, and the CPU starts at the reset vector as on the
-;;;; board. An image of the whole flash (256 KiB) is taken as it is.
+;;;; The update's order. Dell's A03 update (232 KiB) is four records of
+;;;; Intel's flash program, in the file's order: three of 64 KiB and one of
+;;;; 40 KiB. The records name no address. They go to the flash at 10000h,
+;;;; 0, 30000h and 20000h (main.lisp) *(our reading, from runs: the only
+;;;; reset vector is at the third record's end, so it is the top block;
+;;;; the boot block reads its packed code at 22000h, in the fourth; the
+;;;; main BIOS reads a stream at 04D24h, where the second record has a
+;;;; boundary and the first is erased)*. The top record holds the boot
+;;;; block, so no stand-in is needed. An image of the whole flash (256 KiB)
+;;;; is taken as it is.
 
 (in-package :sys.xpsh266)
 
@@ -231,6 +229,17 @@
     (when (/= *reset-req* 0) (take-reset))
     (let* ((ev (next-event)) (stop (min until (+ *ticks* ev))))
       (declare (type u64 ev stop))
+      ;; SMI# wakes a HLT whatever IF is ([SDM3] 34.10): the handler's RSM goes on after the HLT
+      (when (and (= (i386-halted *cpu*) 1) (= *smi-pending* 1) (= (i386-smm *cpu*) 0))
+        (setq *smi-pending* 0 *smis* (+ *smis* 1))
+        (i386-smi *cpu*))
+      ;; a HLT with IF clear and no SMI to come: the board has no NMI source yet, so nothing wakes it
+      (when (and (= (i386-halted *cpu*) 1) (not (logbitp 9 (i386-eflags *cpu*))) (= *smi-pending* 0))
+        (say 0 "xpsh266: the CPU halts with IF clear; no SMI is pending and the board has no NMI source")
+        (say-cpu)
+        (say-trail)
+        (setq *cpu-faulted* 1)
+        (return +cpu-stop+))
       (if (= (i386-halted *cpu*) 1)
           (if (wakeable-p)
               (when (= (cpu-interrupt) 1) (say-stop +i386-shut+) (setq *cpu-faulted* 1) (return +cpu-stop+))
