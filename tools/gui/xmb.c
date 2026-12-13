@@ -51,6 +51,8 @@ enum {
 };
 /* the panels */
 enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG };
+/* what is being changed (App.ed) */
+enum { ED_NONE, ED_ITEM, ED_ROW };
 enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC };
 /* the glyphs of the items that are not a game or a console */
 enum { G_GAMES, G_CONSOLES, G_MAKE, G_MESSAGES, G_SETTINGS, G_FOLDER, G_STOP, G_AGAIN, G_PAGE, G_TRASH, G_JOBS,
@@ -136,6 +138,10 @@ typedef struct {
 	double toast_t;
 	SDL_Gamepad *pad;
 	int padx, pady;
+
+	/* a setting that is being changed: ED_ITEM an item of the column, ED_ROW a row of the open list (its act and
+	   arg), and the value that ENTER keeps and ESC drops. Nothing changes before ENTER. */
+	int ed, ed_act, ed_arg, ed_val;
 
 	int nstep;
 	const SvStep *steps; /* --click and --key, in turn */
@@ -703,6 +709,12 @@ static Item *add(App *a, int act, int arg, int icon, int g)
 
 static int building(const App *a) { return a->f.b.pid != 0; }
 
+/* 1 when the item or row of ACT and ARG is the setting being changed */
+static int editing(const App *a, int ed, int act, int arg)
+{
+	return a->ed == ed && a->ed_act == act && a->ed_arg == arg;
+}
+
 static void make_items(App *a, int cat)
 {
 	Fe *f = &a->f;
@@ -837,15 +849,21 @@ static void make_items(App *a, int cat)
 	}
 	case C_SETTINGS: {
 		Item *it = add(a, A_JOBS, 0, IK_GLYPH, G_JOBS);
+		int ej = editing(a, ED_ITEM, A_JOBS, 0), ev = editing(a, ED_ITEM, A_VK, 0);
 		snprintf(it->title, sizeof it->title, "Jobs at once");
-		snprintf(it->val, sizeof it->val, "< %d >", f->jobs);
-		it->val_col = X_SKY;
-		snprintf(it->sub, sizeof it->sub, "How many parts the build makes at once. Left and right adjust it.");
+		snprintf(it->val, sizeof it->val, ej ? "< %d >" : "%d", ej ? a->ed_val : f->jobs);
+		it->val_col = ej ? X_AMBER : X_SKY;
+		snprintf(it->sub, sizeof it->sub, "%s",
+			 ej ? "Left and right change it. Enter keeps it, Esc does not."
+			    : "How many parts the build makes at once. Enter changes it.");
 		it = add(a, A_VK, 0, IK_GLYPH, G_LIMITS);
 		snprintf(it->title, sizeof it->title, "Graphics limits");
-		snprintf(it->val, sizeof it->val, "%s", f->vkdev ? "This computer's" : "Standard");
-		it->val_col = X_SKY;
-		snprintf(it->sub, sizeof it->sub, "Standard limits make an emulator that runs on any computer.");
+		snprintf(it->val, sizeof it->val, ev ? "< %s >" : "%s",
+			 (ev ? a->ed_val : f->vkdev) ? "This computer's" : "Standard");
+		it->val_col = ev ? X_AMBER : X_SKY;
+		snprintf(it->sub, sizeof it->sub, "%s",
+			 ev ? "Left and right change it. Enter keeps it, Esc does not."
+			    : "Standard limits make an emulator that runs on any computer.");
 		{
 			char sbuf[128];
 			it = add(a, A_SYNC, 0, IK_GLYPH, f->s.pid ? G_STOP : G_AGAIN);
@@ -1094,7 +1112,9 @@ static void make_rows(App *a)
 			snprintf(key, sizeof key, "opt.%s.%s.%s", m->name, mode, o->name);
 			const char *val = fe_conf_get(f, key);
 			if (o->kind == MO_FLAG) {
-				Row *r = add_row(a, R_ITEM, P_FLAG, i, opt_glyph(o), o->what, val ? "On" : "Off", o->name);
+				int e = editing(a, ED_ROW, P_FLAG, i), on = e ? a->ed_val : val != NULL;
+				Row *r = add_row(a, R_ITEM, P_FLAG, i, opt_glyph(o), o->what,
+						 e ? (on ? "< On >" : "< Off >") : on ? "On" : "Off", o->name);
 				r->on = val != NULL;
 			} else {
 				int pick = mopts_path_pick(o);
@@ -1139,6 +1159,7 @@ static void open_panel(App *a, int p, int arg)
 static void close_panel(App *a)
 {
 	a->panel = PN_NONE;
+	a->ed = ED_NONE;
 	a->focus_t = a->t;
 }
 
@@ -1149,6 +1170,46 @@ static void go_cat(App *a, int c)
 	a->cat = c < 0 ? 0 : c >= NCAT ? NCAT - 1 : c;
 	close_panel(a);
 }
+
+/* ---- a setting changed: ENTER starts it, Left and Right change the value, ENTER keeps it, ESC drops it ---- */
+
+static void ed_start(App *a, int ed, int act, int arg, int val)
+{
+	a->ed = ed, a->ed_act = act, a->ed_arg = arg, a->ed_val = val;
+	a->focus_t = a->t;
+}
+
+/* the value D steps on: Jobs at once from 1 to 256, an on-off setting round */
+static void ed_step(App *a, int d)
+{
+	if (a->ed_act == A_JOBS) {
+		int v = a->ed_val + d;
+		a->ed_val = v < 1 ? 1 : v > 256 ? 256 : v;
+	} else if (d % 2) {
+		a->ed_val = !a->ed_val;
+	}
+}
+
+static void ed_keep(App *a)
+{
+	Fe *f = &a->f;
+	char v[16];
+	if (a->ed == ED_ITEM && a->ed_act == A_JOBS) {
+		f->jobs = a->ed_val;
+		snprintf(v, sizeof v, "%d", f->jobs);
+		fe_conf_put(f, "jobs", v);
+	} else if (a->ed == ED_ITEM && a->ed_act == A_VK) {
+		f->vkdev = a->ed_val;
+		fe_conf_put(f, "vk", f->vkdev ? "device" : NULL);
+	} else if (a->ed == ED_ROW && a->ed_act == P_FLAG && f->cur >= 0 && a->ed_arg < f->mo.n) {
+		char key[160];
+		snprintf(key, sizeof key, "opt.%s.%s.%s", f->machs[f->cur].name, cur_mode(a), f->mo.v[a->ed_arg].name);
+		fe_conf_put(f, key, a->ed_val ? "1" : NULL);
+	}
+	a->ed = ED_NONE;
+}
+
+static void ed_drop(App *a) { a->ed = ED_NONE; }
 
 static void act_item(App *a, const Item *it)
 {
@@ -1190,10 +1251,10 @@ static void act_item(App *a, const Item *it)
 		fe_log_clear(f);
 		break;
 	case A_JOBS:
-		f->jobs = f->jobs >= 256 ? 1 : f->jobs + 1;
+		ed_start(a, ED_ITEM, A_JOBS, 0, f->jobs);
 		break;
 	case A_VK:
-		f->vkdev = !f->vkdev;
+		ed_start(a, ED_ITEM, A_VK, 0, f->vkdev);
 		break;
 	case A_SYNC:
 		if (f->s.pid)
@@ -1254,7 +1315,7 @@ static void act_row(App *a, const Row *r)
 		const MOpt *o = &f->mo.v[r->arg];
 		snprintf(key, sizeof key, "opt.%s.%s.%s", m->name, cur_mode(a), o->name);
 		if (r->act == P_FLAG)
-			fe_conf_put(f, key, r->on ? NULL : "1");
+			ed_start(a, ED_ROW, P_FLAG, r->arg, r->on);
 		else if (r->act == P_CLEAR)
 			fe_conf_put(f, key, NULL);
 		else if (r->act == P_PATH_DIR) {
@@ -1527,7 +1588,7 @@ static void draw_items(App *a, const Lay *l, int al)
 	int lal = (int)(ia * (1 - out_circ(p)));
 	/* clip cleanly below floating header and above bottom margin */
 	int top_clip = l->safe.y + l->hdr_h;
-	int bot_clip = l->safe.y + l->safe.h - (a->cat == C_SETTINGS && a->isel[C_SETTINGS] == 0 ? l->ftr_h : 12);
+	int bot_clip = l->safe.y + l->safe.h - (a->ed || (a->cat == C_SETTINGS && a->isel[C_SETTINGS] <= 1) ? l->ftr_h : 12);
 	Rect clip = {l->safe.x, top_clip, l->safe.w, bot_clip - top_clip};
 	cv_clip(c, clip);
 	for (int i = 0; i < a->nitems; i++) {
@@ -1985,12 +2046,14 @@ static void draw_hints(App *a, const Lay *l)
 	const char *hints = NULL;
 	if (a->dlg)
 		hints = "Left/Right: Choose   ·   Enter: Confirm   ·   Esc: Cancel";
+	else if (a->ed)
+		hints = "Left/Right: Change   ·   Enter: Keep   ·   Esc: Cancel";
 	else if (a->panel == PN_LOG)
 		hints = "Up/Down, PgUp/PgDn: Scroll   ·   Left / Esc: Back";
 	else if (a->panel)
 		hints = "Up/Down: Select   ·   Enter: Choose   ·   Left / Esc: Back";
-	else if (a->cat == C_SETTINGS && a->isel[C_SETTINGS] == 0)
-		hints = "Left/Right: Adjust jobs";
+	else if (a->cat == C_SETTINGS && a->isel[C_SETTINGS] <= 1)
+		hints = "Enter: Change";
 	if (!hints)
 		return;
 	int px = (int)fmax(16, 28 * l->sf);
@@ -2085,6 +2148,18 @@ static void nav(App *a, int k)
 			a->dlg = DL_NONE;
 		return;
 	}
+	if (a->ed) {
+		/* the keys that move through the list do nothing now: only Left, Right and the pages change it */
+		if (k == K_LEFT || k == K_RIGHT)
+			ed_step(a, k == K_LEFT ? -1 : 1);
+		else if (k == K_PGUP || k == K_PGDN)
+			ed_step(a, k == K_PGUP ? 8 : -8);
+		else if (k == K_OK)
+			ed_keep(a);
+		else if (k == K_BACK)
+			ed_drop(a);
+		return;
+	}
 	if (a->panel == PN_LOG) {
 		if (k == K_UP || k == K_PGUP)
 			a->logback += k == K_UP ? 1 : 20;
@@ -2113,11 +2188,6 @@ static void nav(App *a, int k)
 	switch (k) {
 	case K_LEFT:
 	case K_RIGHT:
-		if (a->cat == C_SETTINGS && *s < a->nitems && a->items[*s].act == A_JOBS) {
-			a->f.jobs += k == K_LEFT ? -1 : 1;
-			a->f.jobs = a->f.jobs < 1 ? 1 : a->f.jobs > 256 ? 256 : a->f.jobs;
-			break;
-		}
 		go_cat(a, a->cat + (k == K_LEFT ? -1 : 1));
 		break;
 	case K_UP:
@@ -2145,6 +2215,16 @@ static void press_at(App *a, int x, int y)
 	if (a->dlg) {
 		if (kind == H_DBTN)
 			dlg_press(a, i);
+		return;
+	}
+	if (a->ed) {
+		/* a press on the setting keeps the change, a press anywhere else drops it */
+		int on = (a->ed == ED_ITEM && kind == H_ITEM && i == a->isel[a->cat]) ||
+			 (a->ed == ED_ROW && kind == H_ROW && i == a->psel);
+		if (on)
+			ed_keep(a);
+		else
+			ed_drop(a);
 		return;
 	}
 	if (a->panel) {
@@ -2240,7 +2320,7 @@ static void on_event(App *a, const SDL_Event *e)
 		break;
 	case SDL_EVENT_MOUSE_MOTION:
 		a->mx = (int)e->motion.x, a->my = (int)e->motion.y;
-		if (a->down && !a->dlg) {
+		if (a->down && !a->dlg && !a->ed) {
 			int dx = a->mx - a->downx, dy = a->my - a->downy;
 			if (!a->dragging && dx * dx + dy * dy > S(a, 10) * S(a, 10))
 				a->dragging = 1;
@@ -2264,7 +2344,10 @@ static void on_event(App *a, const SDL_Event *e)
 		break;
 	case SDL_EVENT_MOUSE_WHEEL: {
 		double wy = e->wheel.y, wx = e->wheel.x;
-		if (fabs(wx) > fabs(wy) && !a->panel && !a->dlg)
+		if (a->ed) {
+			if (wy || wx)
+				ed_step(a, (wy ? wy : wx) > 0 ? 1 : -1);
+		} else if (fabs(wx) > fabs(wy) && !a->panel && !a->dlg)
 			nav(a, wx > 0 ? K_RIGHT : K_LEFT);
 		else if (a->panel == PN_LOG)
 			a->logback += (int)(wy * 3);

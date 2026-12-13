@@ -1003,6 +1003,11 @@ static void fe_conf_load(Fe *a)
 	const char *g = fe_conf_get(a, "games");
 	if (g)
 		snprintf(a->games, sizeof a->games, "%s", g);
+	/* the build's settings that a front end keeps: jobs=N, vk=device */
+	const char *j = fe_conf_get(a, "jobs"), *vk = fe_conf_get(a, "vk");
+	if (j && atoi(j) >= 1 && atoi(j) <= 256)
+		a->jobs = atoi(j);
+	a->vkdev = vk && !strcmp(vk, "device");
 }
 
 /* ---- the children: the build, and a game in a kit ---- */

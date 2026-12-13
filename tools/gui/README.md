@@ -694,8 +694,16 @@ machine: 1.4 to 1.5 ms at 1280x720, 0.7 to 0.8 ms at 640x480 (0.16 to
 
 - Keys: Left and Right move along the bar, Up and Down along the column,
   Page Up and Page Down by 8. Enter or Space opens; Escape or Backspace
-  goes back (at the top: the Quit dialog). On Jobs at once, Left and Right
-  change the number.
+  goes back (at the top: the Quit dialog).
+- A setting with a value (Jobs at once, Graphics limits, an on-off option
+  of a console) does not change while you move through the list. Enter
+  starts the change: the value shows between `<` and `>`, and Left and
+  Right (Page Up and Page Down: 8 for a number, the wheel: 1) change it.
+  Enter keeps the new value, Escape keeps the old one. While a value
+  changes, Up and Down do nothing. A press on the setting keeps the value,
+  a press anywhere else keeps the old one. Jobs at once and Graphics
+  limits are kept in the configuration (`jobs=N`, `vk=device`), so the
+  next start has them too.
 - A mouse or a finger: a press on a category or an item chooses and opens
   it. A drag across moves the bar, and a drag up or down moves the column
   or the open list. The wheel does the same. The arrow at the left of an
