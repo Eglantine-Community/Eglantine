@@ -202,7 +202,7 @@
     (dotimes (i 32)
       (setf (aref (ppu-gpr cpu) i) 0 (aref (ppu-fpr cpu) i) 0 (aref (ppu-vr cpu) i) 0))
     (setf (ppu-cr cpu) 0 (ppu-ctr cpu) 0 (ppu-xer cpu) 0 (ppu-fpscr cpu) 0 (ppu-vscr cpu) #x10000
-          (ppu-reserve-valid cpu) 0 (ppu-exc cpu) 0
+          (ppu-reserve-valid cpu) 0 (isa.ppc::ppu-reserve-monitor cpu) 0 (ppu-exc cpu) 0
           (ppu-pc cpu) (mem-read 32 opd)
           (ppu-npc cpu) (mem-read 32 opd)
           (aref (ppu-gpr cpu) 2) (mem-read 32 (+ opd 4))

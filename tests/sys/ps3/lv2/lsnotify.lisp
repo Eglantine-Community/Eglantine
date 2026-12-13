@@ -96,3 +96,45 @@
   (isa.spu::mfc-execute cpu #xB4 0 128 #x1000 line 0)
   (unless (= (isa.spu::spu-mfc-atomic-stat cpu) isa.spu::+mfc-putllc-failure+)
     (error "PUTLLC succeeded after a conflicting PUTLLUC")))
+
+;; A PPU lwarx/stwcx. reservation covers the full 128-byte granule: an SPU
+;; PUTLLC writing a different word in the same cache line must cause stwcx.
+;; to fail even when the reserved word itself is unchanged [PPCISA, CBEPH].
+(spu-reset)
+(let* ((slot (spu-alloc spu-owner-thread 0)) (scpu (spu-cpu slot))
+       (pcpu (thr-cpu 0)) (line #x400000)
+       (lwarx #x7C602028)               ; lwarx r3, 0, r4
+       (stwcx #x7CA0212D))              ; stwcx. r5, 0, r4
+  (mem-write 32 line #x11)
+  (mem-write 32 (+ line 4) #x22)
+  (setf (aref (isa.ppc:ppu-gpr pcpu) 4) line
+        (aref (isa.ppc:ppu-gpr pcpu) 5) #x99
+        (isa.ppc:ppu-cr pcpu) 0
+        (isa.ppc:ppu-reserve-valid pcpu) 0
+        (isa.ppc::ppu-reserve-monitor pcpu) 0)
+  (isa.ppc:ppu-execute pcpu lwarx)
+  (unless (and (= (aref (isa.ppc:ppu-gpr pcpu) 3) #x11) (isa.ppc::ppc-reserved-p pcpu))
+    (error "lwarx did not acquire the PPU reservation monitor"))
+  ;; A commit in a neighbouring 128-byte line must leave the reservation intact.
+  (core::line-committed (+ line 128))
+  (unless (isa.ppc::ppc-reserved-p pcpu)
+    (error "commit in another cache line broke the PPU reservation"))
+  ;; SPU modifies word 1 (+4) of the same 128-byte line while leaving word 0 untouched.
+  (isa.spu::mfc-execute scpu #xD0 0 128 #x1000 line 0)
+  (spu-ls-put32 slot #x1004 #x33)
+  (isa.spu::mfc-execute scpu #xB4 0 128 #x1000 line 0)
+  (unless (= (isa.spu::spu-mfc-atomic-stat scpu) isa.spu::+mfc-putllc-success+)
+    (error "SPU PUTLLC failed unexpectedly"))
+  (when (isa.ppc::ppc-reserved-p pcpu)
+    (error "SPU PUTLLC in the same cache line did not clear the PPU monitor"))
+  (isa.ppc:ppu-execute pcpu stwcx)
+  (when (or (logbitp 29 (isa.ppc:ppu-cr pcpu)) (/= (mem-read 32 line) #x11) (/= (mem-read 32 (+ line 4)) #x33))
+    (error "PPU stwcx. succeeded after an SPU PUTLLC modified another word in the same cache line"))
+  ;; A fresh lwarx followed by stwcx. with no conflicting commit succeeds and invalidates an SPU GETLLAR.
+  (isa.spu::mfc-execute scpu #xD0 0 128 #x1000 line 0)
+  (isa.ppc:ppu-execute pcpu lwarx)
+  (isa.ppc:ppu-execute pcpu stwcx)
+  (unless (and (logbitp 29 (isa.ppc:ppu-cr pcpu)) (= (mem-read 32 line) #x99))
+    (error "uncontested PPU lwarx/stwcx. failed"))
+  (when (isa.spu::mfc-reserved-p scpu)
+    (error "PPU stwcx. did not clear the SPU reservation monitor on the same line")))

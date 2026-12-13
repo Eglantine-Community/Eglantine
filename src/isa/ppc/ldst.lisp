@@ -162,45 +162,77 @@
 
 ;;; reservations
 
-(defmacro reserve (ea value)
-  `(progn (setf (ppu-reserve-addr cpu) ,ea (ppu-reserve-data cpu) ,value (ppu-reserve-valid cpu) 1)
-          (ppu-reserve-data cpu)))
+;; The machine can track a reservation across stores to any word in the
+;; same reservation granule (e.g. an SPU putllc or another PPU's stwcx.
+;; writing a different word in the 128-byte cache line [PPCISA]).
+;; Load-and-reserve and store-conditional call these hooks under the line lock.
+(declaim (notinline ppc-reserve ppc-reserved-p))
+(defun ppc-reserve (cpu line)
+  (declare (type ppu cpu) (type (unsigned-byte 64) line) (ignorable cpu line))
+  nil)
+(defun ppc-reserved-p (cpu)
+  (declare (type ppu cpu) (ignorable cpu))
+  t)
+
+(defmacro reserve-load (n ea &environment env)
+  (let ((a (gensym "EA")) (v (gensym "V"))
+        (mask (lognot (1- (static-value '(model-value :reservation) env)))))
+    (if (build-has :ppc-cas)
+        `(let ((,a ,ea))
+           (line-locked ,a
+             (let ((,v (mem ,n ,a)))
+               (setf (ppu-reserve-addr cpu) ,a (ppu-reserve-data cpu) ,v (ppu-reserve-valid cpu) 1)
+               (ppc-reserve cpu (logand ,a (wrap 64 ,mask)))
+               ,v)))
+        `(let* ((,a ,ea) (,v (mem ,n ,a)))
+           (setf (ppu-reserve-addr cpu) ,a (ppu-reserve-data cpu) ,v (ppu-reserve-valid cpu) 1)
+           (ppc-reserve cpu (logand ,a (wrap 64 ,mask)))
+           ,v))))
 
 ;; the store conditional of n bits: store if the reservation holds, CR0 <-
 ;; 0 0 success SO, and the reservation is gone either way. The reservation
-;; holds while the memory keeps the value lwarx/ldarx read; with the ppc-cas
-;; switch (XSPE_THREADS_HOST: guest threads on host threads, src/sched)
-;; that compare and the store are one host compare-and-swap (core's
-;; cas-mem), so that no other thread's store comes between them. It runs in
-;; the stripe of its 128-byte line (core's line-locked), atomic with the
-;; SPU's putllc of the line (src/isa/spu/mfc.lisp, the spu-cas switch).
-;; A store that succeeded is told to whoever sleeps until the line changes
-;; (core's line-stored), once the stripe is let go.
+;; holds while the monitor was not cleared by a conflicting reservation
+;; store in the granule and memory keeps the value lwarx/ldarx read; with
+;; the ppc-cas switch (XSPE_THREADS_HOST: guest threads on host threads,
+;; src/sched) that check and the store run inside the stripe of its
+;; 128-byte line (core's line-locked), atomic with the SPU's putllc of the
+;; line (src/isa/spu/mfc.lisp, the spu-cas switch). A store that succeeded
+;; calls core::line-committed inside the stripe and line-stored once let go.
 (defmacro store-conditional (n ea value &environment env)
-  (let ((a (gensym "EA")) (ok (gensym "OK"))
+  (let ((a (gensym "EA")) (ok (gensym "OK")) (r (gensym "R"))
         (shift (- (integer-length (1- (static-value '(model-value :reservation) env))))))
     (if (build-has :ppc-cas)
         `(let* ((,a ,ea)
                 (,ok (and (= (ppu-reserve-valid cpu) 1)
                           (= (ash ,a ,shift) (ash (ppu-reserve-addr cpu) ,shift))
-                          (= (core::line-cas ,a (cas-mem ,n ,a (wrap ,n (ppu-reserve-data cpu)) ,value)) 1))))
+                          (= (line-locked ,a
+                               (let ((,r (if (and (ppc-reserved-p cpu)
+                                                  (= (cas-mem ,n ,a (wrap ,n (ppu-reserve-data cpu)) ,value) 1))
+                                             1
+                                             0)))
+                                 (when (= ,r 1) (core::line-committed ,a))
+                                 ,r))
+                             1))))
            (setf (ppu-reserve-valid cpu) 0)
            (when ,ok (line-stored ,a))
            (set-cr-field 0 (logior (ash (b2i ,ok) 1) (xer-so))))
         `(let* ((,a ,ea)
                 (,ok (and (= (ppu-reserve-valid cpu) 1)
                           (= (ash ,a ,shift) (ash (ppu-reserve-addr cpu) ,shift))
+                          (ppc-reserved-p cpu)
                           (= (mem ,n ,a) (wrap ,n (ppu-reserve-data cpu))))))
-           (when ,ok (set-mem ,n ,a ,value))
+           (when ,ok
+             (set-mem ,n ,a ,value)
+             (core::line-committed ,a))
            (setf (ppu-reserve-valid cpu) 0)
            (set-cr-field 0 (logior (ash (b2i ,ok) 1) (xer-so)))))))
 
 (defppu lwarx ((31 6) "rt:5 ra:5 rb:5" (20 10) ".") (:asm "lwarx" rt ra rb)
   (:doc "Load Word And Reserve Indexed")
-  (let ((ea (ea-x ra rb))) (set-reg gpr rt (reserve ea (mem 32 ea)))))
+  (set-reg gpr rt (reserve-load 32 (ea-x ra rb))))
 (defppu ldarx ((31 6) "rt:5 ra:5 rb:5" (84 10) ".") (:asm "ldarx" rt ra rb) (:feature :ppc64)
   (:doc "Load Doubleword And Reserve Indexed")
-  (let ((ea (ea-x ra rb))) (set-reg gpr rt (reserve ea (mem 64 ea)))))
+  (set-reg gpr rt (reserve-load 64 (ea-x ra rb))))
 (defppu stwcx. ((31 6) "rs:5 ra:5 rb:5" (150 10) "1") (:asm "stwcx." rs ra rb)
   (:doc "Store Word Conditional Indexed")
   (store-conditional 32 (ea-x ra rb) (reg gpr rs)))

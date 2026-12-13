@@ -57,6 +57,7 @@
   (reserve-valid 0 :type (unsigned-byte 1))
   ;; added by src/isa/ppc (not part of the HLE contract above)
   (reserve-data 0 :type (unsigned-byte 64))   ; value loaded by lwarx/ldarx
+  (reserve-monitor 0 :type (unsigned-byte 64)) ; reserved line plus one, zero after a conflicting store
   (vrsave 0 :type (unsigned-byte 32))
   (exc 0 :type (unsigned-byte 8))       ; pending exception, see util.lisp
   (fpx 0 :type (unsigned-byte 8))       ; scratch: flags of the last FP operation (fpu.lisp)

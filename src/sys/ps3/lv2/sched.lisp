@@ -43,7 +43,9 @@
         (ppu-xer dst) (ppu-xer src) (ppu-fpscr dst) (ppu-fpscr src) (ppu-vscr dst) (ppu-vscr src)
         (ppu-pc dst) (ppu-pc src) (ppu-npc dst) (ppu-npc src)
         (ppu-reserve-addr dst) (ppu-reserve-addr src) (ppu-reserve-valid dst) (ppu-reserve-valid src)
-        (ppu-reserve-data dst) (ppu-reserve-data src) (ppu-vrsave dst) (ppu-vrsave src)
+        (ppu-reserve-data dst) (ppu-reserve-data src)
+        (isa.ppc::ppu-reserve-monitor dst) (isa.ppc::ppu-reserve-monitor src)
+        (ppu-vrsave dst) (ppu-vrsave src)
         (ppu-exc dst) (ppu-exc src) (ppu-fpx dst) (ppu-fpx src))
   nil)
 

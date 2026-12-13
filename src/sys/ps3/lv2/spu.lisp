@@ -234,6 +234,20 @@
     (host-cas-unlock)
     (/= tag 0)))
 
+(defun isa.ppc::ppc-reserve (cpu line)
+  (declare (type ppu cpu) (type (unsigned-byte 64) line))
+  (host-cas-lock)
+  (setf (isa.ppc::ppu-reserve-monitor cpu) (+ (logand line (lognot 127)) 1))
+  (host-cas-unlock)
+  nil)
+
+(defun isa.ppc::ppc-reserved-p (cpu)
+  (declare (type ppu cpu))
+  (host-cas-lock)
+  (let ((tag (isa.ppc::ppu-reserve-monitor cpu)))
+    (host-cas-unlock)
+    (/= tag 0)))
+
 (defun core::line-committed (ea)
   (declare (type (unsigned-byte 64) ea))
   (let ((tag (+ (logand ea (lognot 127)) 1)))
@@ -242,6 +256,9 @@
     (dotimes (slot spu-max)
       (when (= (isa.spu::spu-llr-monitor (spu-cpu slot)) tag)
         (setf (isa.spu::spu-llr-monitor (spu-cpu slot)) 0)))
+    (dotimes (slot ppu-thread-max)
+      (when (= (isa.ppc::ppu-reserve-monitor (thr-cpu slot)) tag)
+        (setf (isa.ppc::ppu-reserve-monitor (thr-cpu slot)) 0)))
     (host-cas-unlock))
   nil)
 
