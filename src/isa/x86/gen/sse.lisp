@@ -600,7 +600,7 @@
         (setq dest (dpb (bit-field tmp2 96 32) (byte 32 96) dest)))))
 
 (defx86 lddqu.xmm.mem "F2 0F F0 /r"
-  ((dest :reg vec 128 :w) (src :rm mem 64 :r :mem 8))
+  ((dest :reg vec 128 :w) (src :rm mem 128 :r :mem 128))
   (:asm "LDDQU xmm1, mem") (:page "LDDQU") (:vlen 128) (:cpuid :sse3)
   (setq dest (dpb src (byte 128 0) dest)))
 

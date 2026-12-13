@@ -407,5 +407,14 @@
 (x86m/xrstor.mem *cpu* #x4400)
 (check "xrstor invalid header raises #GP" (x86-fault *cpu*) 14)
 
+;; LDDQU loads all 128 bits from memory (unsized 'mem' operand takes vlen 128, not 8)
+(fresh)
+(mem-write 64 #x4C00 #x0123456789ABCDEF :le)
+(mem-write 64 #x4C08 #xFEDCBA9876543210 :le)
+(x86m/lddqu.xmm.mem *cpu* 3 #x4C00)
+(check "lddqu loads 128 bits from memory" (aref (x86-xmm *cpu*) 3) #xFEDCBA98765432100123456789ABCDEF)
+(let ((op (second (x86f-operands (find-x86-form 'lddqu.xmm.mem)))))
+  (check "lddqu memory operand width is 128" (list (fourth op) (getf (nthcdr 5 op) :mem)) (list 128 128)))
+
 (format t "~D checks, ~D failed~%" *checks* *failed*)
 (unless (= *failed* 0) (error "~D x86 semantics checks failed" *failed*))

@@ -712,6 +712,11 @@ static void forms_of(const Page* p, Forms* out) {
         }
         for (k = 0; k < n; ++k)
             if (f.op[k].cls == CL_VEC && f.op[k].width > f.vlen) f.vlen = f.op[k].width;
+        /* an unsized 'mem' operand of a vector form (LDDQU xmm1, mem) has the form's vector length, not 8 bits */
+        if (f.vlen)
+            for (k = 0; k < n; ++k)
+                if (f.op[k].cls == CL_MEM && (!strcmp(f.op[k].text, "m") || !strcmp(f.op[k].text, "mem")))
+                    f.op[k].width = f.op[k].mem = f.vlen;
         /* a string instruction's operand size is its element's: MOVSB 8 ... STOSQ 64 (the operands, at RSI and
            RDI, aren't in the row) */
         if (!n && (!strncmp(f.mnem, "MOVS", 4) || !strncmp(f.mnem, "STOS", 4) || !strncmp(f.mnem, "LODS", 4) ||
