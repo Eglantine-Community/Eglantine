@@ -117,6 +117,8 @@ xspe_eval_test(isel_shiftrange ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LI
 # (ones n) folds (SIMP), its one's complement add written with no all-ones form left
 xspe_u1219_files(isel_u1219_l "u1219")
 xspe_eval_test(isel_u1219fold ${XSPE_CORE} ${isel_u1219_l} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/u1219fold.lisp)
+# DEFINSN host unify hook: negated nested patterns ((- (wrap k var)), (- (logand var m))) without escaping LABELS
+xspe_eval_test(isel_unifyhook ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/unifyhook.lisp)
 xspe_eval_test(isel_regnames ${XSPE_CORE} ${isel_m65_l} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/regnames.lisp)
 # RV64 -> RV64: one description as guest and host (src/isel/rv64.lisp,
 # rv64rv64.lisp), every covering against the guest instruction on random inputs

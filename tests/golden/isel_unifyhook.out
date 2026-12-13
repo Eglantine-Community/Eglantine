@@ -1,0 +1,9 @@
+neg-var: ((IMM . 12))
+neg-wrap: ((SHAMT . 3))
+neg-mask: ((SHAMT . 7))
+neg-wrap-oob: :NONE
+neg-conflict: :NONE
+neg-agree: ((SHAMT . 3))
+sext-neg: ((IMM . 65535))
+wrap-sext: ((IMM . 65535))
+[exit 0]
