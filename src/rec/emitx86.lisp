@@ -82,12 +82,14 @@
           (let* ((w (if (rec-i386-p) 32 64))
                  (host (isel::isel-host (if (rec-i386-p) :i386 :x86))))
             (setf (gethash key *rec-glue-forms*)
-                  (if (eq (second (assoc goal isel:*glue-goals*)) :control)
-                      ;; a jump, a call, a return, a push or a pop: the form whose effects are the goal's
-                      ;; (glue.lisp, GLUE-CONTROL-FORM), from the host's description and its ABI
-                      (isel:glue-control-form goal host w)
-                      (let ((op (second (isel:proved-glue-form goal host w :width (if width (min width w) w)))))
-                        (if (consp op) (second op) op)))))))))
+                  (case (second (assoc goal isel:*glue-goals*))
+                    ;; a jump, a call, a return, a push or a pop: the form whose effects are the goal's
+                    ;; (glue.lisp, GLUE-CONTROL-FORM), from the host's description and its ABI
+                    (:control (isel:glue-control-form goal host w))
+                    ;; the float status word loaded or stored (glue.lisp, GLUE-STATUS-FORM)
+                    (:status (isel:glue-status-form goal host w))
+                    (t (let ((op (second (isel:proved-glue-form goal host w :width (if width (min width w) w)))))
+                         (if (consp op) (second op) op))))))))))
 
 (defmacro rec-glue (goal &optional width)
   "the index of the host's form for glue GOAL (src/isel/glue.lisp) on WIDTH-bit values, the host's word at
@@ -193,6 +195,26 @@
   (declare (type u8 dst src))
   (unless (= dst src)
     (rec-x86 (rec-glue :move) src dst 0 0)))
+
+(defun rec-fp-status-clear (r off reset)
+  "the float status word (MXCSR) with its flags cleared, before a flag tile's form (genx86.lisp's XMM-NODE):
+   RESET, the status word's value with no flag (the tile's :status-reset), put through register R into the
+   state's scratch word at OFF, and loaded from there (the glue's :status-load)"
+  (declare (type u8 r) (type u32 off) (type u64 reset) (ignorable r off reset))
+  (rec-host-case :x86-64 ((rec-mov-imm r reset)
+                          (rec-x86-ctx (rec-glue :store 32) r off)
+                          (rec-x86-ctx (rec-glue :status-load) 0 off))
+                 :i386 (nil))
+  nil)
+
+(defun rec-fp-status-read (r off)
+  "register R = the float status word after a flag tile's form: stored into the state's scratch word at OFF
+   (the glue's :status-store) and loaded from there, zero-extended"
+  (declare (type u8 r) (type u32 off) (ignorable r off))
+  (rec-host-case :x86-64 ((rec-x86-ctx (rec-glue :status-store) 0 off)
+                          (rec-x86-ctx (rec-glue :load 32) r off))
+                 :i386 (nil))
+  nil)
 
 (defun rec-x86-ctx-imm (form disp imm)
   "form FORM with the memory operand [context + DISP] and the immediate IMM"

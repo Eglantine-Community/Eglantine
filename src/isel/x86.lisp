@@ -248,7 +248,9 @@
                       (x86-cc-tiles) (x86-carry-tiles) (x86-flag-out-tiles)
                       (remove-if-not #'x86-out-placed-p (x86-out-tiles))
                       ;; the scalar float forms on general registers, and their comparisons (x86vec.lisp)
-                      (x86-scalar-gpr-tiles) (x86-cmp-gpr-tiles)))))
+                      (x86-scalar-gpr-tiles) (x86-cmp-gpr-tiles)
+                      ;; and MXCSR's flags after each (x86flags.lisp)
+                      (x86-flag-tiles)))))
 
   (defun x86-tiles ()
     (or *x86-tiles*
@@ -900,6 +902,9 @@
             (if (x86-xmm-to-gpr-p op)
                 0
                 (x86-cost (if (eql (getf tile :rwidth) 32) 'isa.x86::vmovd.r32/m32.xmm 'isa.x86::vmovq.r64/m64.xmm) nil)))))
+      ;; MXCSR's flags after a scalar float form (x86flags.lisp)
+      ((and (consp op) (eq (car op) :fpflags))
+       (x86-fp-flags-cost op))
       ;; a division: the dividend's MOV into RAX, RDX's XOR or CQO, the form, and the result's MOV out
       ((and (consp op) (eq (car op) :div))
        (+ (x86-cost (second op) nil)
@@ -1207,7 +1212,7 @@
                      ((and (consp op) (member (car op) '(:cc :cf :cfout :ofout)))
                       (incf (gethash (second op) form-counts 0) n)
                       (incf (gethash (third op) form-counts 0) n))
-                     ((and (consp op) (member (car op) '(:mem :out :xmm :div)))
+                     ((and (consp op) (member (car op) '(:mem :out :xmm :fpflags :div)))
                       (incf (gethash (second op) form-counts 0) n)))))
           (topo plan)
           (setf (gethash plan mult) 1)
@@ -1418,6 +1423,9 @@
                              qidx
                              (emit-form (if (eql (getf tile :rwidth) 32) 'isa.x86::vmovd.r32/m32.xmm 'isa.x86::vmovq.r64/m64.xmm)
                                         (list qidx)))))
+                      ;; MXCSR's flags after a scalar float form (x86flags.lisp)
+                      ((and (consp op) (eq (car op) :fpflags))
+                       (x86-fp-flags-schedule op cdeps #'emit-form))
                       ;; a division: the dividend into RAX, RDX's XOR or CQO, the form, the result out
                       ((and (consp op) (eq (car op) :div))
                        (let* ((a (emit-form 'isa.x86::mov.r64.r/m64 (list (first cdeps))))

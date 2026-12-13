@@ -409,6 +409,8 @@
           ((eq (car x) 'bit-field)
            (or (and (integerp (fourth x)) (fourth x)) (uwidth (second x))))
           ((and (member (car x) '(fsign flt fle feq funord)) (keywordp (second x))) 1)
+          ;; an operation's IEEE flags word: five flags (src/core/float.lisp, FFLAGS)
+          ((eq (car x) 'fflags) 5)
           ((and (eq (car x) 'fsat) (= (length x) 2)) 32)
           ((and (member (car x) *sized-forms*) (integerp (second x))) (second x))
           ((and (member (car x) '(rotl rotr)) (integerp (second x))) (second x))

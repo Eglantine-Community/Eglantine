@@ -695,13 +695,16 @@
           forms)))
 
   (defun x86-sample-bytes (key name)
-    "the bytes of form NAME of x86 description KEY with its register operands 0 and no immediate: what
-     glue.lisp's control goals take the fewest of"
+    "the bytes of form NAME of x86 description KEY with its register operands 0, a memory-only operand
+     [RAX], and no immediate: what glue.lisp's control and status goals take the fewest of"
     (let ((buf (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
           (f (isa.x86::find-x86-form name (isa.x86::x86-mode key))))
-      (if (eq key :x86)
-          (funcall (find-symbol "X86-EMIT" :isa.x86) buf 0 (isa.x86::x86f-index f) 0 0 0 0)
-          (funcall (find-symbol "I386-EMIT" :isa.i386) buf 0 (isa.x86::x86f-index f) 0 0 0))))
+      (cond ((not (eq key :x86))
+             (funcall (find-symbol "I386-EMIT" :isa.i386) buf 0 (isa.x86::x86f-index f) 0 0 0))
+            ;; a form whose r/m is memory only (LDMXCSR): its memory operand [RAX]
+            ((find 'isa.x86::mem (isa.x86:x86f-operands f) :key #'third)
+             (funcall (find-symbol "X86-EMIT-MEM" :isa.x86) buf 0 (isa.x86::x86f-index f) 0 0 16 1 0 0 0))
+            (t (funcall (find-symbol "X86-EMIT" :isa.x86) buf 0 (isa.x86::x86f-index f) 0 0 0 0)))))
 
   (defun x86-64-control-forms () (x86-control-forms :x86))
   (defun x86-64-form-bytes (name) (x86-sample-bytes :x86 name))

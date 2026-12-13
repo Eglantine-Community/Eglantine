@@ -52,7 +52,7 @@
       (if hit
           v
           (setf (gethash op *op-steps*)
-                (and (not (and (consp op) (member (car op) '(:mem :smem :xmm))))
+                (and (not (and (consp op) (member (car op) '(:mem :smem :xmm :fpflags))))
                      (isel::x86-tile-steps op (tile-of op) #'rec-find-form))))))
   (defun fixed-temps (op)
     "the scratch registers a tile with fixed registers takes beyond its operands' (GEN-STEPS): its
@@ -250,9 +250,13 @@
                   else a new one; an operand the low lane does not read, the
                   merged source of VSQRTSD, that one too), its result copied
                   back (VMOVQ, VMOVD) into a general register; a conversion to
-                  an integer (CVTTSD2SI) writes that register itself"
+                  an integer (CVTTSD2SI) writes that register itself. A flag tile
+                  (:fpflags form, x86flags.lisp): MXCSR's flags cleared before the
+                  form, MXCSR stored after it into the state's scratch word and that
+                  word loaded into the result's register (REC-FP-STATUS-CLEAR,
+                  REC-FP-STATUS-READ)"
                  (destructuring-bind ((x name) rkind okinds &rest children) (cdr p)
-                   (declare (ignore x rkind okinds children))
+                   (declare (ignore rkind okinds children))
                    (let* ((tile (tile-of (second p)))
                           (params (getf tile :params))
                           (widths (getf tile :widths))
@@ -263,7 +267,8 @@
                           (xs (loop for w in widths collect (and w (new-var 'u8))))
                           (di (position (first dest) params))
                           (d (if (and di (nth di xs)) (nth di xs) (new-var 'u8)))
-                          (to-gpr (not (eq (third dest) 'isa.x86::vec)))
+                          (flags (eq x :fpflags))
+                          (to-gpr (and (not flags) (not (eq (third dest) 'isa.x86::vec))))
                           (r (new-var 'u8)))
                      (loop for a in args for w in widths for x in xs
                            when w
@@ -274,8 +279,10 @@
                                 (push `(rec-temp-free ,a 255) forms))
                      (unless (member d xs)
                        (push `(setq ,d ,(or (find-if #'identity xs) '(rec-vtemp))) forms))
-                     (when to-gpr
+                     (when (or to-gpr flags)
                        (push `(setq ,r (rec-dest ,want 255 255 255)) forms))
+                     (when flags
+                       (push `(rec-fp-status-clear ,r (rec-state-off rec-scratch) ,(getf tile :status-reset)) forms))
                      (push (form-call name (mapcar (lambda (o)
                                                      (let ((i (position (first o) params)))
                                                        (cond ((eq o dest) (if to-gpr r d))
@@ -284,7 +291,9 @@
                                                              (t 0))))
                                                    ops))
                            forms)
-                     (unless to-gpr
+                     (when flags
+                       (push `(rec-fp-status-read ,r (rec-state-off rec-scratch)) forms))
+                     (unless (or to-gpr flags)
                        (push `(setq ,r (rec-dest ,want 255 255 255)) forms)
                        (push (form-call (if (eql (getf tile :rwidth) 32) 'isa.x86::vmovd.r32/m32.xmm 'isa.x86::vmovq.r64/m64.xmm)
                                         (list r d))
@@ -378,7 +387,7 @@
                       r))
                    ((op-steps (second p))
                     (steps-node p want (op-steps (second p))))
-                   ((and (consp (second p)) (eq (car (second p)) :xmm))
+                   ((and (consp (second p)) (member (car (second p)) '(:xmm :fpflags)))
                     (xmm-node p want))
                    ((and (consp (second p)) (not (member (car (second p)) '(:mem :smem))))
                     (error "no emitter for the plan node ~S" (second p)))
@@ -496,7 +505,7 @@
      xmm16..xmm31 inputs when EVEX vector aliases are configured"
     (let ((op (second plan)))
       (if (and (> +rec-nvalias-extra+ 0)
-               (not (and (consp op) (member (car op) '(:cc :cf :cfout :ofout :out :div :cfout1 :ofout1 :xmm)))))
+               (not (and (consp op) (member (car op) '(:cc :cf :cfout :ofout :out :div :cfout1 :ofout1 :xmm :fpflags)))))
           (let* ((name (if (consp op) (second op) op))
                  (form (rec-find-form name)))
             (if (= (isa.x86::x86e isa.x86::evex (isa.x86::x86f-enc form)) 0)

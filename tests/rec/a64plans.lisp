@@ -30,8 +30,8 @@
       "CMHI-ADVSIMD-INT-SIMD" "CMHS-ADVSIMD" "CMHS-ADVSIMD-INT-SIMD" "CMLE-ADVSIMD" "CMLE-ADVSIMD-BULK-SIMD"
       "CMLT-ADVSIMD" "CMLT-ADVSIMD-LESSTHAN-SIMD" "CMTST-ADVSIMD" "CMTST-ADVSIMD-BITWISE-SIMD" "CNT-ADVSIMD"
       "CSEL-32" "CSEL-64" "CSINC-32" "CSINC-64" "CSINV-32" "CSINV-64" "CSNEG-32" "CSNEG-64" "DUP-ADVSIMD-GEN"
-      "EON-32" "EON-64" "EOR-ADVSIMD" "EOR-LOG-SHIFT-32" "EOR-LOG-SHIFT-64" "EXTR-32" "EXTR-64" "FABS-ADVSIMD"
-      "FNEG-ADVSIMD" "LDNP-32" "LDNP-64" "LDP-32-OFF" "LDP-32-POST" "LDP-32-PRE" "LDP-64-OFF" "LDP-64-POST"
+      "EON-32" "EON-64" "EOR-ADVSIMD" "EOR-LOG-SHIFT-32" "EOR-LOG-SHIFT-64" "EXTR-32" "EXTR-64" "FABS-ADVSIMD" "FADD-FLOAT" "FMUL-FLOAT"
+      "FNEG-ADVSIMD" "FNMUL-FLOAT" "FSUB-FLOAT" "LDNP-32" "LDNP-64" "LDP-32-OFF" "LDP-32-POST" "LDP-32-PRE" "LDP-64-OFF" "LDP-64-POST"
       "LDP-64-PRE" "LDPSW-OFF" "LDPSW-POST" "LDPSW-PRE" "LDR-32-POST" "LDR-32-PRE" "LDR-32-REG" "LDR-32-UIMM"
       "LDR-32-UNSCALED" "LDR-64-POST" "LDR-64-PRE" "LDR-64-REG" "LDR-64-UIMM" "LDR-64-UNSCALED" "LDR-LIT-32"
       "LDR-LIT-64" "LDRB-POST" "LDRB-PRE" "LDRB-REG" "LDRB-UIMM" "LDRB-UNSCALED" "LDRH-POST" "LDRH-PRE"
@@ -59,7 +59,9 @@
     "the instructions the random programs draw from: a fixed list of the description's names (those
      with plans on the all-features host, src/isa/x86/hostall.lisp, when it was written), so that the
      programs, and the golden file, are the same whatever plans a build's CPU and cost model give
-     (REC-COVERED-NAMES differs between them); what has no plan in a build is interpreted in its blocks")
+     (REC-COVERED-NAMES differs between them); what has no plan in a build is interpreted in its blocks.
+     FADD, FSUB, FMUL and FNMUL (scalar) are in it for their FPSR flags (src/isel/x86flags.lisp): their
+     plans read MXCSR's flags through the state's scratch word")
 
   (setq *a64x86-auto*
         (auto-pair-plans "a64 -> x86-64, rec_a64_x86's instructions" 'isa.a64::a64 (isel-host :x86)

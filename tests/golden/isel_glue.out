@@ -19,7 +19,9 @@ x86-64: the glue on 64-bit words
   push cost 1 matched (:CONTROL ISA.X86::PUSH.R64 ((ISA.X86::SRC :REG A)))
   pop cost 1 matched (:CONTROL ISA.X86::POP.R64 ((ISA.X86::DEST . A)))
   compare-branch none: a flag producer and a conditional branch: two forms, no single one
-x86-64: 18 of 20 goals covered, 12 proved
+  status-load cost 3 matched (:STATUS ISA.X86::LDMXCSR.M32)
+  status-store cost 3 matched (:STATUS ISA.X86::STMXCSR.M32)
+x86-64: 20 of 22 goals covered, 12 proved
   emitx86 load: mov.r64.r/m64, the plan's mov.r64.r/m64: same; 48 8B 8B 34 12 00 00
   emitx86 load32: mov.r32.r/m32, the plan's mov.r32.r/m32: same; 8B 8B 34 12 00 00
   emitx86 store: mov.r/m64.r64, the plan's mov.r/m64.r64: same; 48 89 8B 34 12 00 00
@@ -58,7 +60,9 @@ A64: the glue on 64-bit words
   push none: no form of the host's description has the goal's effects
   pop none: no form of the host's description has the goal's effects
   compare-branch none: a flag producer and a conditional branch: two forms, no single one
-A64: 15 of 20 goals covered, 12 proved
+  status-load none: the host table gives no status forms (:status-forms)
+  status-store none: the host table gives no status forms (:status-forms)
+A64: 15 of 22 goals covered, 12 proved
 RV64: the glue on 64-bit words
   load none: no cover on the host's tiles
   load32 none: no cover on the host's tiles
@@ -80,7 +84,9 @@ RV64: the glue on 64-bit words
   push none: the host table gives no control forms (:control-forms)
   pop none: the host table gives no control forms (:control-forms)
   compare-branch none: the host table gives no control forms (:control-forms)
-RV64: 4 of 20 goals covered, 4 proved
+  status-load none: the host table gives no status forms (:status-forms)
+  status-store none: the host table gives no status forms (:status-forms)
+RV64: 4 of 22 goals covered, 4 proved
 PPC64: the glue on 64-bit words
   load cost 3 proved (:OP ISA.PPC::LDBRX :I64 (:I64 :I64) (:LEAF (:REG BASE)) (:LEAF D))
   load32 cost 3 proved (:OP ISA.PPC::LWBRX :I64 (:I64 :I64) (:LEAF (:REG BASE)) (:LEAF D))
@@ -102,7 +108,9 @@ PPC64: the glue on 64-bit words
   push none: the host table gives no control forms (:control-forms)
   pop none: the host table gives no control forms (:control-forms)
   compare-branch none: the host table gives no control forms (:control-forms)
-PPC64: 10 of 20 goals covered, 10 proved
+  status-load none: the host table gives no status forms (:status-forms)
+  status-store none: the host table gives no status forms (:status-forms)
+PPC64: 10 of 22 goals covered, 10 proved
 CDC 6600: the glue on 60-bit words
   load none: the table's memory is the guest's (32-bit addresses), the context's has no model
   load32 none: the table's memory is the guest's (32-bit addresses), the context's has no model
@@ -124,5 +132,7 @@ CDC 6600: the glue on 60-bit words
   push none: the host table gives no control forms (:control-forms)
   pop none: the host table gives no control forms (:control-forms)
   compare-branch none: the host table gives no control forms (:control-forms)
-CDC 6600: 1 of 20 goals covered, 1 proved
+  status-load none: the host table gives no status forms (:status-forms)
+  status-store none: the host table gives no status forms (:status-forms)
+CDC 6600: 1 of 22 goals covered, 1 proved
 [exit 0]

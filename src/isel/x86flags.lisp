@@ -19,8 +19,15 @@
 ;;;;
 ;;;; Beside the body, the tile says what fpflags.lisp's cover needs: :flags-of the operation (OP FMT RM),
 ;;;; :flag-args its operands as the body names them, :flag-layout where each of core's flags is in the
-;;;; word ((core-bit . mxcsr-bit) ...), :tininess when the form detects it (x86: after rounding). A form
-;;;; with embedded rounding (an EVEX {er}) records no flag: it has no flag tile.
+;;;; word ((core-bit . mxcsr-bit) ...), :tininess when the form detects it (x86: after rounding); and for the
+;;;; emitter :status-reset, the value it loads MXCSR with. A form with embedded rounding (an EVEX {er})
+;;;; records no flag: it has no flag tile.
+;;;;
+;;;; The glue's status goals (glue.lisp: MXCSR loaded from a state word, stored into one) take their forms
+;;;; from X86-64-STATUS-FORMS: each form whose body reads or writes MXCSR and nothing else, over one 32-bit
+;;;; memory operand (LDMXCSR, STMXCSR, their VEX twins), its effects read by symexec. A flag tile's price
+;;;; (X86-FP-FLAGS-COST) is its form's, each float operand's move into an XMM register, the reset value put in
+;;;; the scratch word (a constant, a store), MXCSR loaded, stored and the word loaded back.
 
 (in-package :isel)
 
@@ -124,7 +131,7 @@
                       :okinds (mapcar (lambda (p) (declare (ignore p)) :i64) params)
                       :widths widths :rwidth 32 :body h :exact t
                       :flags-of (second parts) :flag-args (third parts) :flag-layout layout
-                      :tininess (getf (x86-flag-mode) :tininess)))))))))
+                      :tininess (getf (x86-flag-mode) :tininess) :status-reset isa.x86::+mxcsr-reset+))))))))
 
   (defun flatten-symbols-of (x)
     "the non-keyword symbols X reads as values (a form's operands), not its operators"
@@ -140,4 +147,66 @@
       (unless (eq (car *x86-flag-tiles*) gpr)
         (let ((layout (x86-flag-layout)))
           (setq *x86-flag-tiles* (cons gpr (remove nil (mapcar (lambda (tl) (x86-flag-tile tl layout)) gpr))))))
-      (cdr *x86-flag-tiles*))))
+      (cdr *x86-flag-tiles*)))
+
+  ;; ---- the status forms, a flag tile's price and schedule ------------------------------------------------
+
+  (defvar *x86-status-forms* nil "X86-64-STATUS-FORMS' answer")
+
+  (defun x86-64-status-forms ()
+    "(name params effects) of each x86-64 form the build CPU runs whose body reads or writes MXCSR and
+     nothing else, over one 32-bit memory operand (glue.lisp's status goals)"
+    (or *x86-status-forms*
+        (setq *x86-status-forms*
+              (let ((mx (find-symbol "MXCSR" :isa.x86)) (out nil))
+                (dolist (f (isa.x86:x86-form-list) (nreverse out))
+                  (let ((ops (isa.x86:x86f-operands f)) (b (isa.x86:x86f-body f)))
+                    (when (and b (null (isa.x86:x86f-float f)) (isa.x86:x86-form-host-p f) (mentions-p b (list mx))
+                               (= (length ops) 1) (eq (third (first ops)) 'isa.x86::mem) (eql (fourth (first ops)) 32))
+                      (let ((p (first (first ops))))
+                        (multiple-value-bind (w env) (symexec b (list (cons p p) (cons mx mx)))
+                          (let ((effects nil))
+                            (dolist (x w)
+                              (cond ((and (eq (car x) mx) (eq (cdr x) p)) (push (cons :status (list :mem 32 p)) effects))
+                                    (t (setq effects :other))))
+                            (dolist (e env)
+                              (unless (or (eq effects :other) (eq (second e) (first e)))
+                                (cond ((and (eq (first e) p) (eq (second e) mx))
+                                       (push (cons (list :mem 32 p) :status) effects))
+                                      ((and (eq (first e) mx) (eq (second e) p))
+                                       (push (cons :status (list :mem 32 p)) effects))
+                                      (t (setq effects :other)))))
+                            (when (and (consp effects) (= (length effects) 1))
+                              (push (list (isa.x86:x86f-name f) (list p) effects) out))))))))))))
+
+  (define-isel-host-entry :x86 :status-forms 'x86-64-status-forms)
+
+  (defun x86-fp-flags-parts (op)
+    "the forms a flag tile OP, (:fpflags FORM), runs besides FORM: (moves status-load status-store), MOVES
+     each float operand's into an XMM register"
+    (let* ((tile (x86-tile-of-op op))
+           (host (isel-host :x86)))
+      (list (loop for w in (getf tile :widths)
+                  collect (if (= w 64) 'isa.x86::vmovq.xmm.r64/m64 'isa.x86::vmovd.xmm.r32/m32))
+            (glue-status-form :status-load host 64)
+            (glue-status-form :status-store host 64))))
+
+  (defun x86-fp-flags-cost (op)
+    "a flag tile's price (the header)"
+    (destructuring-bind (moves load store) (x86-fp-flags-parts op)
+      (+ (x86-cost (second op) nil)
+         (loop for m in moves sum (x86-cost m nil))
+         (x86-cost 'isa.x86::mov.r32.imm32 nil) (x86-cost 'isa.x86::mov.r/m32.r32 nil)
+         (x86-cost load nil) (x86-cost store nil) (x86-cost 'isa.x86::mov.r32.r/m32 nil))))
+
+  (defun x86-fp-flags-schedule (op deps emit-form)
+    "a flag tile's forms for the schedule's model (x86.lisp's MCA), EMIT-FORM of (form deps) giving each
+     one's index: the reset value into the scratch word, MXCSR loaded, the operands' moves, the form, MXCSR
+     stored and loaded back"
+    (destructuring-bind (moves load store) (x86-fp-flags-parts op)
+      (let* ((c (funcall emit-form 'isa.x86::mov.r32.imm32 nil))
+             (s (funcall emit-form 'isa.x86::mov.r/m32.r32 (list c)))
+             (l (funcall emit-form load (list s)))
+             (q (funcall emit-form (second op) (cons l (loop for m in moves for d in deps
+                                                              collect (funcall emit-form m (list d)))))))
+        (funcall emit-form 'isa.x86::mov.r32.r/m32 (list (funcall emit-form store (list q))))))))

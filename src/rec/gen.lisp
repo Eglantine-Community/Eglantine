@@ -38,6 +38,9 @@
 ;;;;   float on GPRs       (:xmm form): each float operand VMOVQ (VMOVD) into
 ;;;;                       an XMM temporary, the form, its result VMOVQ (VMOVD)
 ;;;;                       back into a general register (XMM-NODE)
+;;;;   float flags         (:fpflags form): the same, MXCSR's flags cleared
+;;;;                       before the form and MXCSR read after it
+;;;;                       through the state's scratch word, REC-SCRATCH
 ;;;;   declared space      (:smem form): the r/m is the guest's space at the
 ;;;;                       address (rec-x86-space, the guest's
 ;;;;                       define-rec-space); after a store's instruction is
@@ -318,7 +321,7 @@
                              ;; a scalar float form on general registers (XMM-NODE): an XMM register per float
                              ;; operand (one when it has none), its operands' general registers free after them,
                              ;; the result in one of those
-                             (when (and (consp (second plan)) (eq (car (second plan)) :xmm))
+                             (when (and (consp (second plan)) (member (car (second plan)) '(:xmm :fpflags)))
                                (return-from plan-temps-1
                                  (if (eq class :v128)
                                      (values (max need (max 1 (count-if #'identity (getf (tile-of (second plan)) :widths)))) 0)
@@ -765,7 +768,7 @@
                               (let ((vb (cond ((not (eq class :v128)) 0)
                                               ;; a scalar float form on general registers: an XMM
                                               ;; register per float operand while it runs (XMM-NODE)
-                                              ((and (consp (second p)) (eq (car (second p)) :xmm))
+                                              ((and (consp (second p)) (member (car (second p)) '(:xmm :fpflags)))
                                                (max 1 (count-if #'identity (getf (tile-of (second p)) :widths))))
                                               (t (non-evex-vec-bounce-count p)))))
                                 (take vb)

@@ -19,7 +19,9 @@ IA-32: the glue on 32-bit words
   push cost 1 matched (:CONTROL ISA.I386::PUSH.R32 ((ISA.I386::SRC :REG A)))
   pop cost 1 matched (:CONTROL ISA.I386::POP.R32 ((ISA.I386::DEST . A)))
   compare-branch none: a flag producer and a conditional branch: two forms, no single one
-IA-32: 16 of 20 goals covered, 10 proved
+  status-load none: the host table gives no status forms (:status-forms)
+  status-store none: the host table gives no status forms (:status-forms)
+IA-32: 16 of 22 goals covered, 10 proved
   IA-32 rec-glue load 32: mov.r32.r/m32
   IA-32 rec-glue load 16: movzx.r32.r/m16
   IA-32 rec-glue load 8: movzx.r32.r/m8

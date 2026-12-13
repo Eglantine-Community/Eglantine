@@ -38,7 +38,8 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(*glue-goals* glue-cover glue-prove glue-table proved-glue-plan proved-glue-form glue-control-form))
+  (export '(*glue-goals* glue-cover glue-prove glue-table proved-glue-plan proved-glue-form glue-control-form
+            glue-status-form))
 
   (defparameter *glue-goals*
     (list
@@ -87,7 +88,9 @@
      (list :return :control nil nil "the return to the caller, from where the ABI keeps the return address")
      (list :push :control nil nil "a register kept on the stack (a callee-saved one, around a call)")
      (list :pop :control nil nil "a register taken back from the stack")
-     (list :compare-branch :control nil nil "a jump taken when two registers compare so"))
+     (list :compare-branch :control nil nil "a jump taken when two registers compare so")
+     (list :status-load :status nil nil "the float unit's status word loaded from the state word at context + d")
+     (list :status-store :status nil nil "the float unit's status word stored into the state word at context + d"))
     "the recompiler's glue as goals (header)")
 
   (defun glue-goal-expr (goal w host)
@@ -106,6 +109,8 @@
     (cond
       ((eq (second goal) :control)
        (glue-control-plan (first goal) w host))
+      ((eq (second goal) :status)
+       (glue-status-plan (first goal) host))
       ((and (glue-memory-p goal) (getf host :memory) (not (getf (getf host :memory) :space-read))
             (< (getf (getf host :memory) :address-width) w))
        (values nil nil (format nil "the table's memory is the guest's (~D-bit addresses), the context's has no model"
@@ -128,7 +133,7 @@
   (defun glue-prove (goal w host plan)
     "the proof of PLAN against GOAL on HOST: (:proved) or why not; a control goal's plan (:control ...) is the
      form whose effects are the goal's, as its description's semantics write them (:matched)"
-    (when (eq (second goal) :control)
+    (when (member (second goal) '(:control :status))
       (return-from glue-prove (list :matched)))
     (let* ((e (glue-goal-expr goal w host))
            (fields (funcall (fourth goal) w))
@@ -349,6 +354,51 @@
             (declare (ignore c))
             (unless p (error "glue ~S: ~A" name why))
             (setf (gethash key *glue-control-plans*) (second p))))))
+
+  ;; ---- status goals: the float unit's status word, from the host's description ---------------------------
+  ;; A host whose float unit keeps its mode and its sticky flags in a status word (its float mode's :exceptions
+  ;; :slot, src/core/fmode.lisp: x86's MXCSR) has forms that load it from memory and store it there, which no
+  ;; tile has a kind for. The host table's :status-forms gives them as (name params effects): their effects on
+  ;; :status, the status word, and (:mem 32 p), the 32-bit memory operand p, read from its description (the x86
+  ;; family's DEFX86 bodies, x86flags.lisp). The goal's form is the one whose effects are the goal's, the
+  ;; fewest bytes first (the table's :form-bytes): the emitter places its operand at context + d.
+
+  (defun glue-status-effects (name)
+    "the effects of status goal NAME over its memory operand :operand"
+    (ecase name
+      (:status-load '((:status . (:mem 32 :operand))))
+      (:status-store '(((:mem 32 :operand) . :status)))))
+
+  (defun glue-status-plan (name host)
+    "-> cost, plan (:status form) and nil, or nil, nil and why: the form of HOST whose effects (its table's
+     :status-forms) are status goal NAME's, over its one memory operand, the fewest bytes first"
+    (let ((forms (funcall (host-entry host :status-forms (lambda () :none)))))
+      (if (eq forms :none)
+          (values nil nil "the host table gives no status forms (:status-forms)")
+          (let ((goal (glue-status-effects name))
+                (bytes (host-entry host :form-bytes (lambda (n) (declare (ignore n)) 0)))
+                (best nil) (best-bytes 0))
+            (dolist (f forms)
+              (when (and (= (length (second f)) 1)
+                         (equal (subst :operand (first (second f)) (third f)) goal))
+                (let ((n (funcall bytes (first f))))
+                  (when (or (null best) (< n best-bytes))
+                    (setq best (list :status (first f)) best-bytes n)))))
+            (if best
+                (values best-bytes best nil)
+                (values nil nil "no form of the host's description has the goal's effects"))))))
+
+  (defvar *glue-status-forms* (make-hash-table :test 'equal) "(host goal) -> GLUE-STATUS-PLAN's form")
+
+  (defun glue-status-form (name host w)
+    "the name of HOST's form for status goal NAME, once per host and goal; an error where there is none"
+    (declare (ignore w))
+    (let ((key (list host name)))
+      (or (gethash key *glue-status-forms*)
+          (multiple-value-bind (c p why) (glue-status-plan name host)
+            (declare (ignore c))
+            (unless p (error "glue ~S: ~A" name why))
+            (setf (gethash key *glue-status-forms*) (second p))))))
 
   (defun glue-table (title host w)
     "print HOST's glue table (a table, its words W bits): each goal's plan and proof, or why it has none"
