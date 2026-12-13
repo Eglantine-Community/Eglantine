@@ -463,7 +463,17 @@
                         (relaxed (and (eq (fourth e) :any-nan)
                                       (spv-relaxed-p (insn-body insn) pkg (not (getf (third e) :fma)))))
                         (old (assoc variants made :test #'equal))
-                        (fn (cond ((null variants) nil)
+                        (_ (when (member (symbol-name (car x)) '("FMUL-R" "BFI-I" "FADD-R") :test #'string=)
+                             (format t "~&plan: ~A host ~S variants ~D seeds ~D~%"
+                                     (car x) (first e) (length variants)
+                                     (count-if (lambda (v) (some #'seed-guard-p (second v))) variants))
+                             (loop for v in variants for j from 0 do
+                               (format t "plan:   v~D seed ~S guards ~S~%"
+                                       j (some #'seed-guard-p (second v))
+                                       (subseq (prin1-to-string (second v)) 0 (min 160 (length (prin1-to-string (second v)))))))))
+                        (fn (cond ((null variants)
+                                   (format t "~&plan: no variants for ~A under host ~S~%" (car x) (first e))
+                                   nil)
                                   (old (cdr old))
                                   (t (let ((f (gpuxl-sym name (format nil "I~D-~D" (insn-index insn) k))))
                                        (push (gpuxl-insn-emitter name f insn variants end 'npc arrays why width) fns)
