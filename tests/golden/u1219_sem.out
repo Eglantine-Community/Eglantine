@@ -1,0 +1,107 @@
+36 ENTBK 7701: B at 010                      777701
+ENTICR 3, ENTBK: B at 3                      777701 0
+70 ENTALK 0001                               1
+70 ENTALK 7776                               777776
+ENTICR 77, ENTSR 77: low bits                7 37
+74 STRADR                                    562504
+72 STRICR, ICR 0: 10                         123410
+72 STRICR, ICR 5                             777705
+75 STRSR: (y), SR cleared                    777731 0
+44 46 42 40: AL, AU, B, 0                    123 456 777 0
+56 BSK equal: skip                           1002 4
+56 BSK: B + 1                                1001 4
+57 ISK 0: skip                               1002 0
+57 ISK 1: 0                                  1001 0
+73 BJP B = -0: jump                          1050 777776
+73 BJP B = +0: on                            1001 0
+37 ENTBKB -1                                 4
+37 ENTBKB -1 + 1: +0                         0
+30 IRJP, the manual's example                22001 17421
+35 JPB 3560 + 10000                          13560
+35 JPB 3560 - 1 (B negative)                 3557
+76 RJP: P + 1 at y, P y + 1                  1001 1101
+55 IJP: the low 16 bits                      132222
+54 IJPEI: lockout removed                    2000 0
+34 JP in bank 3: u_P                         30100
+60 JPAUZ -0: no jump                         1001
+62 JPAUNZ -0: jump                           1050
+65 JPALP +: jump                             1050
+67 JPALNG -0: jump                           1050
+02 CMAL =, 63 no jump, 65 (not <) jump       1060
+02 CMAL =, 66 (<): no jump                   1002
+CMAL, ENTAL clears it, 61 on AL = +0         1050
+02 CMAL -0 : +0 (equal)                      1 0
+02 CMAL -1 : +1 (less)                       0 1
+06 CMSK, the manual's example; 67            1050 222351 7777
+14 ADDAL -0 + -0: -0                         777777
+16 SUBAL -0 - +0: -0                         777777
+14 ADDAL 5 + -5: +0                          0
+14 overflow, 50:52 skips and clears          400000 1004
+16 SUBAL -377777 - 1: overflow               377777 1
+71 ADDALK +2                                 60001
+71 ADDALK -2                                 67053
+20 ADDA, the manual's example                300440001271 1
+20, 50:51 no skip, 22 corrects: the sum      300440001270 0
+20 ADDA +0 + +0: +1                          1
+22 SUBA +0 - -0: +1                          1
+22 SUBA 7 - 3, 50:51 skips                   4 1003
+24 MULAL 3 x -4                              777777777763
+24 MULAL 377777 squared                      177777000001
+24 MULAL -1 x -2                             2
+26 DIVA +5 / +4: +1 rem +1                   1 1
+26 DIVA +5 / -4: -1 rem +1                   777776 1
+26 DIVA -5 / +4: -1 rem -1                   777776 777776
+26 DIVA -5 / -4: +1 rem -1                   1 777776
+26 DIVA 2^18 / 7 (by hand)                   111111 1
+26 DIVA overflow: AL 0, AU kept              0 1000 1
+26 DIVA by -0: overflow                      0 1
+50:60 RND +5, AL17 1                         6 5
+50:60 RND -5, AL17 0                         777771
+50:60 RND -5, AL17 1                         777772
+04 SLSU, the manual's example                663451
+51 SLSET                                     123477
+52 SLCL                                      103050
+53 SLCP                                      153451
+50:61 CPAL +0 stays, 50:62 CPAU              0 777654
+50:63 CPA                                    777776777777
+50:63 CPA +0 stays                           0
+50:41 RSHAU 2 +                              76000
+50:41 RSHAU 2 -                              700000
+50:41 RSHAU 77: the sign                     777777
+50:43 RSHA 2 +                               76000000000
+50:43 RSHA 2 -                               700000000000
+50:42 RSHAL 3 (by hand)                      777777
+50:45 LSHAU 2                                400001
+50:47 LSHA 2                                 400000000001
+50:46 LSHAL 18: the same                     123456
+50:44 SF 7                                   360000000000 6
+50:44 SF 3 (circular: the low 1)             400000000001 2
+50:44 SF 1                                   160000000000 0
+50:54 SKPODD, the manual's example           1002
+50:55 SKPEVN: no skip                        1001
+50:50 SKP 2, key 1 set                       1002
+50:50 SKP 1, key 0 not set                   1001
+50:50 SKP 40: skip                           1002
+50:56 STOP 2 on, STOP 1 stops                1 1 1002 0
+50:56 STOP 40: stops                         1 1001
+u_SR: 12 and 13 in bank 1                    1234
+u_SR: SR4 is address bit 15                  7654
+u_SR: 51 takes u_P                           2
+HI
+
+50:13, 50:12: output, P + 3 twice            1006 0 1013 1014
+AZ
+50:11: two keys, a made upper case           101 132 1 1006
+3
+50:21: the third key, then the skip          63 0 1010 1103
+50:24 WTFI: refused (interrupt)              2 1 1000 0
+50:12 OUT 1: refused (channel)               2 4
+50:13 function 105: refused (tape)           2 6 0
+00: the fault (illegal)                      1 0 1000
+50:77: the fault (illegal)                   1 507700
+50:64, not used: the fault                   1
+the time of 9 instructions                   112
+50:44 SF 9 of 1: 9 shifts, 8 us              1000 0 10
+the encoders                                 501200 505601 502400 442000 707776 507201 37777777777
+101 checks, 0 wrong
+[exit 0]
