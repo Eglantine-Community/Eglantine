@@ -19,4 +19,14 @@ fadd f32 tiny after: the tile's five flags, proved
 fadd f32 tiny before: the tile's four flags and the guest's underflow test, proved
 fsqrt f32 tiny after: the tile's five flags, proved
 fsqrt f32 tiny before: the tile's four flags and the guest's underflow test, proved
+fadd f64 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
+fsub f64 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
+fmul f64 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
+fdiv f64 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
+fsqrt f64 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
+fadd f32 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
+fmul f32 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
+fdiv f32 underflow, no directed tiles: no directed choice, from the result and a residual: proved, the word proved
+fsqrt f32 underflow, no directed tiles: no directed choice, from the result: proved, the word proved
+fmul f64 underflow without the clause at the least normal: not proved, unknown
 [exit 0]

@@ -42,3 +42,40 @@
                                        (first (if (eq tiny :after)
                                                   (prove-same g alt)
                                                   (prove-same `(logand ,g 23) `(logand ,alt 23)))))))))))))))
+
+;; A host with no directed rounding (x86's scalar float tiles and flag tiles without the forms of {rd-sae},
+;; {ru-sae} and {rz-sae}, as x86-64-v3 has them): no choice from the directed results, and the guest's
+;; underflow test before rounding from the result, its flag tile's inexact and, for a product or a quotient,
+;; a residual (src/isel/fpflags.lisp's FP-FLAG-RESIDUAL-ALTERNATIVES), proved; then the whole flags word with
+;; it, against the guest's
+(let* ((directed '(:rup :rdn :rtz :rna))
+       (tiles (remove-if (lambda (tl)
+                           (labels ((has (x) (cond ((member x directed) t)
+                                                   ((consp x) (or (has (car x)) (has (cdr x))))
+                                                   (t nil))))
+                             (has (getf tl :body))))
+                         (append (x86-scalar-gpr-tiles) (x86-flag-tiles))))
+       (*tile-source* (lambda () tiles))
+       (*print-pretty* nil))
+  (dolist (op '((fadd :f64 :rne a b) (fsub :f64 :rne a b) (fmul :f64 :rne a b) (fdiv :f64 :rne a b) (fsqrt :f64 :rne a)
+                (fadd :f32 :rne (wrap 32 a) (wrap 32 b)) (fmul :f32 :rne (wrap 32 a) (wrap 32 b))
+                (fdiv :f32 :rne (wrap 32 a) (wrap 32 b)) (fsqrt :f32 :rne (wrap 32 a))))
+    (let* ((args (mapcar (lambda (x) (subst '(:reg a) 'a (subst '(:reg b) 'b x))) (nthcdr 3 op)))
+           (g `(fflags ,@(subseq op 0 3) ,@args :tiny :before))
+           (test `(if (/= (logand ,g 8) 0) 8 0))
+           (alt (first (fp-flag-residual-alternatives test)))
+           (word (first (fp-flag-word-alternatives g))))
+      (format t "~(~A ~A~) underflow, no directed tiles: ~:[a~;no~] directed choice, ~A~%" (first op) (second op)
+              (null (fp-flag-alternatives test))
+              (if (null alt)
+                  "no choice"
+                  (format nil "from the result~:[~; and a residual~]: ~(~A~), the word ~(~A~)"
+                          (labels ((fma-p (x) (and (consp x) (or (eq (car x) 'ffma) (fma-p (car x)) (fma-p (cdr x)))))) (fma-p alt)) (first (prove-same test alt))
+                          (first (prove-same g (subst alt test word :test #'equal))))))))
+  ;; a wrong plan is not proved: a product's choice without its clause at the least normal (the prover's
+  ;; model differs; its counterexample, a product at the least normal, is not one a run of samples finds)
+  (let* ((test '(if (/= (logand (fflags fmul :f64 :rne (:reg a) (:reg b) :tiny :before) 8) 0) 8 0))
+         (wrong (first (fp-flag-residual-alternatives test :edge nil)))
+         (r (first (prove-same test wrong))))
+    (format t "fmul f64 underflow without the clause at the least normal: ~:[not proved~;proved~], ~(~A~)~%"
+            (eq r :proved) r)))

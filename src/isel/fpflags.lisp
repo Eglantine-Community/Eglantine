@@ -24,7 +24,11 @@
 ;;;; operation, mode and operands, its flags moved from the host's places to core's (a shift and a mask
 ;;;; for each distance between them); where the guest and the host detect tininess otherwise, the
 ;;;; underflow flag is the guest's own test, (if (/= (logand FLAGS 8) 0) 8 0), which the cover takes from
-;;;; the host's directed results (fexact.lisp's FP-FLAG-ALTERNATIVES).
+;;;; the host's directed results (fexact.lisp's FP-FLAG-ALTERNATIVES) or, on a host with no directed
+;;;; rounding, from the result, its flag tile's inexact flag and a residual from a fused multiply-add
+;;;; (FP-FLAG-RESIDUAL-ALTERNATIVES, fexact.lisp's FEXACT-RESIDUAL-UNDERFLOW). The cost picks where a host
+;;;; has both. The prover spells the guest's flag from its directed results; where the plan has none, it
+;;;; also takes the residual spelling as a fact of the flag (FFLAGS-RESIDUAL-FACTS), sampled in the run.
 
 (in-package :isel)
 
@@ -36,6 +40,10 @@
   (defvar *prove-fflags* nil
     "((key operands . bits) ...): the flags words the prover read in this question (BLAST-FFLAGS), KEY
      (OP FMT RM) or (fcvt TO FROM RM) with the tininess for the underflow bit's own application")
+
+  (defvar *prove-uf-before* nil
+    "((KEY FORM UF ENV HOST) ...): the underflow flags with tininess before rounding this question read
+     (BLAST-FFLAGS), not yet tied to their residual spelling (FFLAGS-RESIDUAL-FACTS)")
 
   (defun fflags-parts (x)
     "X, (fflags OP . ARGS) with a keyword rounding mode, OP fadd fsub fmul fdiv fsqrt ffma (ARGS FMT RM
@@ -100,6 +108,10 @@
                      (progn (pushnew (second spelled) *prove-exact* :test #'string=)
                             (blast-bool (first spelled) env))
                      (bv-bit (fflags-application (append key (list tiny)) operands 1) 0))))
+        ;; its other spelling, from the result and a residual: tied to it once the plan is blasted
+        ;; (FFLAGS-RESIDUAL-FACTS)
+        (when (and (eq tiny :before) (not (eq op 'fcvt)) (fexact-residual-underflow (append key args)))
+          (push (list key (append key args) uf env *prove-host*) *prove-uf-before*))
         ;; IEEE 754-2019 6.2: an operation of a NaN operand signals invalid for a signaling one, and
         ;; nothing else (core's primitives: IEEE-SNAN-FLAGS); a conversion is left free
         (unless (eq op 'fcvt)
@@ -118,6 +130,35 @@
                        (3 uf)
                        (4 (bv-bit four 3))
                        (t 0)))))))
+
+  (defun fflags-note-underflow (test lit env)
+    "TEST, (/= (logand (fflags OP . ARGS :tiny :before) 8) 0) or its negation, blasted to the literal LIT
+     (prove.lisp's BLAST-BOOL): its flag noted for FFLAGS-RESIDUAL-FACTS, as BLAST-FFLAGS notes a word's"
+    (let ((parts (fexact-flag-parts test)))
+      (when parts
+        (destructuring-bind (k op tiny negated) parts
+          (when (and (eql k 8) (eq tiny :before) (fexact-residual-underflow op))
+            (push (list (subseq op 0 3) op (if negated (logxor 1 lit) lit) env *prove-host*) *prove-uf-before*))))))
+
+  (defun fflags-residual-facts ()
+    "each underflow flag with tininess before rounding that this question read, equal to its spelling from
+     the result, inexact and a residual (fexact.lisp's FEXACT-RESIDUAL-UNDERFLOW), an IEEE fact sampled in
+     the run, where the plan has no result of its operation in both directed modes: such a plan (from a
+     host's round-to-nearest tiles, FP-FLAG-RESIDUAL-ALTERNATIVES) reads the flag that way. A plan with
+     the directed results reads it as BLAST-FFLAGS spells it, and needs no more. Called by MITER, once the
+     plan is blasted"
+    (loop while *prove-uf-before*
+          do (destructuring-bind (key form uf env host) (pop *prove-uf-before*)
+               (flet ((planned (rm)
+                        ;; a sum's or a difference's (one spells the other with an operand negated)
+                        (flet ((op (k) (if (member (car k) '(fadd fsub)) 'fadd (car k))))
+                          (find-if (lambda (a) (and (fourth a) (eq (third (first a)) rm)
+                                                    (eq (op (first a)) (op key)) (eq (second (first a)) (second key))))
+                                   *prove-floats*))))
+                 (unless (and (planned :rup) (planned :rdn))
+                   (pushnew *fexact-underflow-residual-case* *prove-exact* :test #'string=)
+                   (let ((v (let ((*prove-host* host)) (blast-bool (fexact-residual-underflow form) env))))
+                     (push (logxor 1 (aig-xor uf v)) *prove-float-facts*)))))))
 
   ;; ---- the cover: a guest's NaN case of its flags, the operation's own ------------------------------------
 
@@ -168,6 +209,12 @@
                            (sort groups #'< :key #'car))))
         (if (cdr parts) (cons 'logior parts) (car parts)))))
 
+  (defun host-flag-word (tl args)
+    "the flag tile TL's body on the operands ARGS (its :flag-args bound to them): the host's status word"
+    (let ((binds (loop for p in (getf tl :flag-args) for a in args
+                       collect (cons (if (and (consp p) (eq (car p) 'wrap)) (third p) p) a))))
+      (simp (sublis binds (getf tl :body)))))
+
   (defun fp-flag-word-alternatives (expr)
     "a guest's flags word EXPR, (fflags OP FMT :RM . ARGS) (FFLAGS-PARTS), as the host's flag tile of OP in
      that mode on ARGS (the header): its five flags moved to core's places, or four of them and the
@@ -179,13 +226,48 @@
           (let ((tl (find-if (lambda (tl) (and (equal (getf tl :flags-of) key) (= (length (getf tl :flag-args)) (length args))))
                              (host-flag-tiles))))
             (when tl
-              (let* ((binds (loop for p in (getf tl :flag-args) for a in args
-                                  collect (cons (if (and (consp p) (eq (car p) 'wrap)) (third p) p) a)))
-                     (h (simp (sublis binds (getf tl :body))))
+              (let* ((h (host-flag-word tl args))
                      (same (eq tiny (getf tl :tininess)))
                      (bits (loop for (name . b) in *fflag-bits*
                                  unless (and (eq name :underflow) (not same)) collect b))
                      (moved (fflags-moved h (getf tl :flag-layout) bits)))
                 (list (if same
                           moved
-                          `(logior ,moved (if (/= (logand ,expr 8) 0) 8 0))))))))))))
+                          `(logior ,moved (if (/= (logand ,expr 8) 0) 8 0)))))))))))
+
+  ;; ---- the cover: underflow before rounding from a host's round-to-nearest tiles -----------------------
+
+  (defun fp-flag-residual-alternatives (expr &key (edge t))
+    "EXPR, a choice on a guest's underflow flag with tininess before rounding, (if (/= (logand FLAGS 8) 0)
+     YES NO) or its negation, FLAGS (fflags OP FMT RM . ARGS :tiny :before) of a sum, difference, product,
+     quotient or root in binary32 or binary64 -> that choice from the host's tiles with no directed
+     rounding (fexact.lisp's FEXACT-RESIDUAL-UNDERFLOW): OP's exact tile in RM, the inexact flag of its
+     flag tile, and for a product or a quotient the residual from the binary64 fused multiply-add to
+     nearest (its operands widened by the conversion tile in binary32). Nil without these tiles. The
+     cover prices it against FP-FLAG-ALTERNATIVES' choice from the directed results, where the host has
+     both. EDGE nil: without the clause at the least normal (a wrong plan, for tests/isel/fpflags.lisp)"
+    (when (and (consp expr) (eq (car expr) 'if) (= (length expr) 4))
+      (let ((parts (fexact-flag-parts (second expr))))
+        (when parts
+          (destructuring-bind (k op tiny negated) parts
+            (when (and (eql k 8) (eq tiny :before) (consp op) (member (car op) '(fadd fsub fmul fdiv fsqrt))
+                       (member (second op) '(:f32 :f64)) (keywordp (third op)))
+              (let* ((key (subseq op 0 3)) (args (cdddr op))
+                     (tl (find-if (lambda (tl) (and (equal (getf tl :flags-of) key)
+                                                    (= (length (getf tl :flag-args)) (length args))))
+                                  (host-flag-tiles)))
+                     (r (and tl (host-exact-fmt-inst op))))
+                (when r
+                  (let ((sp (fexact-residual-underflow
+                             op :result r
+                                ;; inexact from the flag tile's word, the node the word's other flags
+                                ;; read (FP-FLAG-WORD-ALTERNATIVES), so that the plan has one status word
+                                :inexact `(/= ,(fflags-moved (host-flag-word tl args) (getf tl :flag-layout) '(4)) 0)
+                                :widen (if (eq (second op) :f32)
+                                           (lambda (x) (host-exact-fcvt-inst :f64 :f32 :rne x))
+                                           #'identity)
+                                :fma (lambda (a b c) (host-exact-fp-inst (list 'ffma :f64 :rne a b c) :rne))
+                                :yes (if negated (fourth expr) (third expr))
+                                :no (if negated (third expr) (fourth expr))
+                                :edge edge)))
+                    (and sp (list sp))))))))))))

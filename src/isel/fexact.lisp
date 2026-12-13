@@ -982,6 +982,102 @@
                   (when found
                     (list (if (eq (car test) '/=) (first found) `(not ,(first found))) (second found)))))))))))
 
+  ;; ---- underflow before rounding from the result and its residual ----------------------------------
+  ;; FEXACT-FLAG-TEST's underflow needs the operation's two directed results, which a host has only with
+  ;; a rounding in the form (x86: EVEX's {rd-sae}, {ru-sae}). The same flag follows from the result r in
+  ;; the guest's mode, the operation's inexact flag and the sign of a residual, with forms of
+  ;; round-to-nearest alone (FMA3 and SSE on x86). Let MN be the least normal and x the exact result.
+  ;; Underflow with tininess before rounding (IEEE 754-2019 7.5) is inexact and |x| < MN. With inexact:
+  ;;  - |r| < MN: then |x| < MN, since MN is a value of the format and a rounding is monotone;
+  ;;  - |r| > MN: then |x| > MN likewise (the next value under r is at least MN);
+  ;;  - |r| = MN: |x| < MN exactly when x lies on r's zero side, when the sign of x - r is not r's.
+  ;; The sign of x - r from a residual, rounded to nearest by a fused multiply-add: a nonzero value
+  ;; keeps its sign when it is rounded, also to a zero (6.3), and inexact says that x - r is not zero.
+  ;;  - a product a*b: the residual fma(a, b, -r) = RN(a*b - r), the sign of x - r;
+  ;;  - a quotient a/b: the residual fma(-r, b, a) = RN(a - r*b), and x - r = (a - r*b)/b, so the sign of
+  ;;    x - r is the residual's flipped where b is negative;
+  ;;  - a sum or a difference: never |r| = MN with inexact. A sum of values of the format is a multiple of
+  ;;    the least subnormal, the spacing of the format's values under 2 MN, so a sum under 2 MN is exact;
+  ;;  - a root: never |r| <= MN. The root of the least subnormal is above MN.
+  ;; A binary32 operation reads its residual in binary64: its operands and r widened exactly. The
+  ;; binary64 product of two singles is exact, and so is its fused multiply-add's sign as above.
+  ;; tests/isel/fexact.lisp samples the spelling on operands of every class and on operands whose
+  ;; result is at MN, and shows that the clause at MN is needed.
+
+  (defparameter *fexact-underflow-residual-case* "underflow before rounding from the inexact result and its residual's sign")
+
+  (defun fexact-residual-underflow (op &key (result op) (widen nil) (fma nil) (inexact nil) (yes t) (no nil) (edge t))
+    "OP, (fadd|fsub|fmul|fdiv|fsqrt FMT RM . ARGS), FMT :f32 or :f64 and RM a keyword -> YES where OP raises
+     the underflow flag with tininess before rounding, else NO, from RESULT (OP's value), the test INEXACT
+     (its inexact flag), and for a product or a quotient the sign of a residual (the rule above): FMA (a b
+     c) the binary64 fused multiply-add to nearest, WIDEN (x) the binary64 of an operand of FMT. Their
+     defaults are core's forms (the guest's spelling); the cover gives the host's tiles. EDGE nil leaves
+     out the clause at the least normal (for the test that shows it needed). Nil for another operation,
+     or where FMA or WIDEN gives nil"
+    (when (and (consp op) (member (car op) '(fadd fsub fmul fdiv fsqrt)) (member (second op) '(:f32 :f64))
+               (keywordp (third op)) (= (length (cdddr op)) (if (eq (car op) 'fsqrt) 1 2)))
+      (let* ((f32 (eq (second op) :f32))
+             (mag (if f32 #x7FFFFFFF #x7FFFFFFFFFFFFFFF))
+             (mn (if f32 #x00800000 #x0010000000000000))
+             (top (ash 1 63))
+             (widen (or widen (if f32 (lambda (x) `(fcvt :f64 :f32 :rne ,x)) #'identity)))
+             (fma (or fma (lambda (a b c) `(ffma :f64 :rne ,a ,b ,c))))
+             (inexact (or inexact `(logbitp 4 (fflags ,@op :tiny :after))))
+             ;; a sign bit at bit 63, of a binary64 or of a binary32 (bit 31 moved up)
+             (sign (lambda (x) (if f32 `(ash ,x 32) x)))
+             (a (fourth op)) (b (fifth op))
+             (side (case (car op)
+                     ;; x - r has the residual's sign, and x is on r's zero side where that is not r's
+                     (fmul (let* ((wa (funcall widen a)) (wb (funcall widen b)) (wr (funcall widen result))
+                                  (e (and wa wb wr (funcall fma wa wb `(logxor ,wr ,top)))))
+                             (if e `(/= (logand (logxor ,e ,(funcall sign result)) ,top) 0) :none)))
+                     (fdiv (let* ((wa (funcall widen a)) (wb (funcall widen b)) (wr (funcall widen result))
+                                  (e (and wa wb wr (funcall fma `(logxor ,wr ,top) wb wa))))
+                             (if e `(/= (logand (logxor ,e ,(funcall sign b) ,(funcall sign result)) ,top) 0) :none)))
+                     (t nil))))
+        (unless (eq side :none)
+          (let ((at (if (and side edge)
+                        `(if (= (logand ,result ,mag) ,mn) (if ,side ,yes ,no) ,no)
+                        no)))
+            `(if ,inexact (if (< (logand ,result ,mag) ,mn) ,yes ,at) ,no))))))
+
+  (defun fexact-residual-pairs (modes &key (edge t))
+    "the pairs FEXACT-DIFFERENCES takes for FEXACT-RESIDUAL-UNDERFLOW: each operation's underflow flag
+     (tininess before rounding) against the spelling, on doubles of every class (FEXACT-FLAG-PAIRS'), and
+     on operands whose product or quotient is at the least normal or one unit of it (each sign), in each
+     of MODES and in binary32 and binary64; EDGE as FEXACT-RESIDUAL-UNDERFLOW's"
+    (flet ((dd (p q)
+             `(logior (ash (bit-at ,p 31) 63)
+                      (ash (nth (bit-field ,q 23 4) '(0 0 1 2 512 873 896 897 1022 1023 1024 1150 1151 2046 2047 2047)) 52)
+                      (ash (bit-field ,p 0 23) 29) (if (logbitp 30 ,p) (bit-field ,q 0 23) 0)))
+           ;; a normal of either format, its exponent within 2^±(bias/2), every bit of its fraction drawn
+           (normal (f32 p q)
+             (if f32
+                 `(logior (ash (bit-at ,p 31) 31) (ash (+ 64 (bit-field ,q 0 7)) 23) (bit-field ,p 0 23))
+                 `(logior (ash (bit-at ,p 31) 63) (ash (+ 512 (bit-field ,q 0 10)) 52) (ash (bit-field ,p 0 23) 29)
+                          (bit-field ,q 0 23) (ash (bit-field ,q 23 6) 23)))))
+      (let ((ops nil))
+        (dolist (rm modes)
+          (let ((a (dd 'x 'y)) (b (dd 'y 'z)))
+            (dolist (o '(fadd fsub fmul fdiv))
+              (push `(,o :f64 ,rm ,a ,b) ops))
+            (push `(fsqrt :f64 ,rm ,a) ops))
+          (dolist (o '(fadd fmul fdiv))
+            (push `(,o :f32 ,rm x y) ops))
+          (push `(fsqrt :f32 ,rm x) ops)
+          ;; a product or quotient at the least normal: the other operand MN / a or MN * b toward zero,
+          ;; moved by -2 to +2 units (z's low bits) and its sign by y's bit 30
+          (dolist (f32 '(nil t))
+            (let* ((fmt (if f32 :f32 :f64)) (w (if f32 32 64)) (mn (if f32 #x00800000 #x0010000000000000))
+                   (flip (if f32 `(ash (bit-at y 30) 31) `(ash (bit-at y 30) 63)))
+                   (step `(- (bit-field z 0 3) 2))
+                   (u (normal f32 'x 'y)))
+              (push `(fmul ,fmt ,rm ,u (logxor (wrap ,w (+ (fdiv ,fmt :rtz ,mn ,u) ,step)) ,flip)) ops)
+              (push `(fdiv ,fmt ,rm (logxor (wrap ,w (+ (fmul ,fmt :rtz ,mn ,u) ,step)) ,flip) ,u) ops))))
+        (loop for e in (nreverse ops)
+              collect (list `(b2i (/= (logand (fflags ,@e :tiny :before) 8) 0))
+                            (let ((sp (fexact-residual-underflow e :edge edge))) (and sp `(b2i ,sp))))))))
+
     ;; ---- each exact case sampled in the run that trusts it ----------------------------
   ;; The prover reads a guest's float operation through these spellings without
   ;; proving them (it has no IEEE circuits), so a wrong spelling would make a
@@ -1278,7 +1374,9 @@
      flag of a binary32 or binary64 sum, difference, product, quotient or root (the host's exact tiles
      of either format, fnan.lisp's HOST-EXACT-FMT-INST). A quotient's tininess is decided as a sum's
      (FEXACT-FLAG-TEST: the exact result lies between its two directed results); a root is never
-     tiny (the root of the least subnormal is a normal), so its test is never true"
+     tiny (the root of the least subnormal is a normal), so its test is never true. A host with no
+     directed results has the choice from its round-to-nearest tiles (fpflags.lisp's
+     FP-FLAG-RESIDUAL-ALTERNATIVES)"
     (when (and (consp expr) (eq (car expr) 'if) (= (length expr) 4))
       (let ((parts (fexact-flag-parts (second expr))))
         (when parts
@@ -1333,6 +1431,8 @@
             (fp-flag-alternatives expr)
             ;; a flags word from the host's flag tiles (fpflags.lisp)
             (fp-flag-word-alternatives expr)
+            ;; an underflow before rounding from round-to-nearest tiles (fpflags.lisp)
+            (fp-flag-residual-alternatives expr)
             (fp-flag-nan-arm-alternatives expr)))
 
   ;; ---- float lanes: a guest's NaN rule on the host's exact lane tiles ----------------------
@@ -1653,5 +1753,10 @@
                                                           `(fle :f64 ,q ,wz) `(feq :f64 ,wz (fneg :f64 ,q)))
                                            collect (list e (fexact-single-read e)))
                               collect (let ((e `(fzero-p :f64 (fabs :f64 ,q))))
-                                        (list `(b2i ,e) (let ((r (fexact-single-read e))) (and r `(b2i ,r)))))))))))))
+                                        (list `(b2i ,e) (let ((r (fexact-single-read e))) (and r `(b2i ,r))))))))
+                 ;; underflow before rounding from the result, inexact and a residual (FEXACT-RESIDUAL-UNDERFLOW),
+                 ;; on operands of every class and at the least normal, in every mode (the last: its samples drawn
+                 ;; after the others', which keep theirs)
+                 (cons *fexact-underflow-residual-case*
+                       (fexact-differences (fexact-residual-pairs '(:rne :rtz :rup :rdn)))))))))
 )

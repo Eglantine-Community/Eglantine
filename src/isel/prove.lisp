@@ -848,9 +848,12 @@
             (blast-bool (fexact-inexact-test x) env))
            ;; an overflow, underflow or invalid flag: its operands' classes and its results (fexact.lisp)
            ((and (member op '(= /=)) (fexact-flag-test x))
-            (let ((spelled (fexact-flag-test x)))
-              (pushnew (second spelled) *prove-exact* :test #'string=)
-              (blast-bool (first spelled) env)))
+            (let* ((spelled (fexact-flag-test x))
+                   (lit (progn (pushnew (second spelled) *prove-exact* :test #'string=)
+                               (blast-bool (first spelled) env))))
+              ;; an underflow's other spelling, tied to it once the plan is blasted (fpflags.lisp)
+              (fflags-note-underflow x lit env)
+              lit))
            ((member op '(= /= < > <= >=))
             (let ((vs (blast-args args env nil)) (r 1))
               (loop for (a b) on vs while b
@@ -1389,6 +1392,15 @@
           (let* ((result (bv-input wt))
                  (out (if *prove-host* (bv-mux other (bv-input wt) result nil) result)))
             (push (aig-or other (logxor 1 (bv-fnan result wt))) *prove-float-facts*)
+            ;; a conversion to a wider format is exact (IEEE 754-2019 5.4.2), so its result has the
+            ;; operand's sign and is an infinity, a zero or neither as the operand is: the fused
+            ;; multiply-add of widened singles sees the classes the singles have (fpflags.lisp's residual)
+            (when (> wt wf)
+              (flet ((same (x y) (logxor 1 (aig-xor x y))))
+                (push (aig-or other (aig-and (same (bv-bit result (1- wt)) (bv-bit operand (1- wf)))
+                                             (aig-and (same (bv-finf result wt) (bv-finf operand wf))
+                                                      (same (bv-fzero result wt) (bv-fzero operand wf)))))
+                      *prove-float-facts*)))
             (push (list key (list operand) result *prove-host* out other) *prove-floats*)
             out)))))
 
@@ -1666,6 +1678,8 @@
      with float forms says which exact cases it used (:exact) and whether
      every host float form's operands are finite (:lemma, HOST-FLOAT-LEMMA). A
      counterexample is REFUTE's to judge (SIDES and ASSUME-TEST: RUN-ONCE's)"
+    ;; the underflow flags' residual spelling, where the plan reads them so (fpflags.lisp)
+    (fflags-residual-facts)
     (let* ((context (aig-and assume (aig-and (ackermann) (aig-and (float-ackermann) (aig-and (float-directed-facts) (float-facts))))))
            (goal (aig-and differ context))
            (r (aig-sat goal *prove-budget*)))
@@ -1786,7 +1800,7 @@
   (defmacro with-prover ((fields reg-width slots isa) &body body)
     `(let ((*prove-fields* ,fields) (*prove-reg-width* ,reg-width) (*prove-slots* ,slots)
            (*prove-isa* ,isa) (*prove-inputs* nil) (*prove-bytes* nil) (*prove-space-bytes* nil)
-           (*prove-floats* nil) (*prove-fflags* nil) (*fexact-bindings* nil) (*prove-exact* nil) (*prove-float-facts* nil)
+           (*prove-floats* nil) (*prove-fflags* nil) (*prove-uf-before* nil) (*fexact-bindings* nil) (*prove-exact* nil) (*prove-float-facts* nil)
            (*prove-fround-nans* nil) (*prove-host* nil) (*prove-node-memo* (make-hash-table :test 'equal)))
        (aig-reset)
        (catch 'unprovable ,@body)))

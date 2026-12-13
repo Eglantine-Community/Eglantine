@@ -598,6 +598,15 @@
     (dolist (name (list *fexact-invalid-case* *fexact-overflow-case* *fexact-underflow-case*))
       (let ((c (assoc name (fexact-check) :test #'string=)))
         (format t "~A, sampled by the run: ~D of ~D differ~%" (car c) (cadr c) (cddr c))))
+    ;; underflow before rounding with no directed result (FEXACT-RESIDUAL-UNDERFLOW): a quotient's spelling,
+    ;; its samples of the run, and its clause at the least normal needed (samples of their own)
+    (format t "a quotient's underflow flag from its result and residual: ~(~S~)~%"
+            (fexact-residual-underflow '(fdiv :f64 :rne d e)))
+    (let ((c (assoc *fexact-underflow-residual-case* (fexact-check) :test #'string=)))
+      (format t "~A, sampled by the run: ~D of ~D differ~%" (car c) (cadr c) (cddr c)))
+    (let* ((*seed* 20261213)
+           (r (fexact-differences (fexact-residual-pairs '(:rne :rtz :rup :rdn) :edge nil))))
+      (format t "  without the clause at the least normal: ~D of ~D differ~%" (car r) (cdr r)))
     ;; each clause needed: the spelling without it differs, on operands that reach the clause. Samples of
     ;; their own, so that the sections after these draw what they drew before
     (let ((*seed* 20261208))
