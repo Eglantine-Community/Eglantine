@@ -86,6 +86,66 @@
   (setf (pr-kept-valid p) 0 (pr-dyn-valid p) 0 (pr-vb-valid p) 0 (pr-ib-cb p) 0)
   nil)
 
+(defun present-emit-dynamic-state (p a cb vpx vpy vpw vph vpmin vpmax scx scy scw sch
+                                   dtest dwrite dcmp cull face ref0 ref1 same-ref bcr bcg bcb bca)
+  "emit only the dynamic states that differ from what is already set on CB; SAME-REF=1 emits both
+   stencil faces together (mask 3) when REF0 changes, else front (1) and back (2) independently"
+  (declare (type present p) (type vk-arena a) (type u64 cb)
+           (type single-float vpx vpy vpw vph vpmin vpmax bcr bcg bcb bca)
+           (type (signed-byte 32) scx scy)
+           (type u32 scw sch ref0 ref1)
+           (type u1 dtest dwrite same-ref) (type u8 dcmp cull face))
+  (let ((vpxb (f32-bits vpx)) (vpyb (f32-bits vpy)) (vpwb (f32-bits vpw)) (vphb (f32-bits vph))
+        (vpminb (f32-bits vpmin)) (vpmaxb (f32-bits vpmax))
+        (bcrb (f32-bits bcr)) (bcgb (f32-bits bcg)) (bcbb (f32-bits bcb)) (bcab (f32-bits bca))
+        (dv (pr-dyn-valid p)))
+    (declare (type u32 vpxb vpyb vpwb vphb vpminb vpmaxb bcrb bcgb bcbb bcab) (type u1 dv))
+    (when (or (= dv 0) (/= (pr-dyn-vp-x p) vpxb) (/= (pr-dyn-vp-y p) vpyb)
+              (/= (pr-dyn-vp-w p) vpwb) (/= (pr-dyn-vp-h p) vphb)
+              (/= (pr-dyn-vp-min p) vpminb) (/= (pr-dyn-vp-max p) vpmaxb))
+      (vk-emit-viewport a cb 0 vpx vpy vpw vph vpmin vpmax)
+      (setf (pr-dyn-vp-x p) vpxb (pr-dyn-vp-y p) vpyb (pr-dyn-vp-w p) vpwb (pr-dyn-vp-h p) vphb
+            (pr-dyn-vp-min p) vpminb (pr-dyn-vp-max p) vpmaxb))
+    (when (or (= dv 0) (/= (pr-dyn-sc-x p) scx) (/= (pr-dyn-sc-y p) scy)
+              (/= (pr-dyn-sc-w p) scw) (/= (pr-dyn-sc-h p) sch))
+      (vk-emit-scissor a cb 0 scx scy scw sch)
+      (setf (pr-dyn-sc-x p) scx (pr-dyn-sc-y p) scy (pr-dyn-sc-w p) scw (pr-dyn-sc-h p) sch))
+    (when (or (= dv 0) (/= (pr-dyn-dtest p) dtest) (/= (pr-dyn-dwrite p) dwrite) (/= (pr-dyn-dcmp p) dcmp))
+      (vk-emit-depth a cb dtest dwrite dcmp)
+      (setf (pr-dyn-dtest p) dtest (pr-dyn-dwrite p) dwrite (pr-dyn-dcmp p) dcmp))
+    (when (or (= dv 0) (/= (pr-dyn-cull p) cull) (/= (pr-dyn-face p) face))
+      (vk-emit-raster a cb cull face)
+      (setf (pr-dyn-cull p) cull (pr-dyn-face p) face))
+    (if (= same-ref 1)
+        (when (or (= dv 0) (/= (pr-dyn-ref0 p) ref0) (/= (pr-dyn-ref1 p) ref0))
+          (vk-emit-stencil-reference a cb 3 ref0)
+          (setf (pr-dyn-ref0 p) ref0 (pr-dyn-ref1 p) ref0))
+        (progn
+          (when (or (= dv 0) (/= (pr-dyn-ref0 p) ref0))
+            (vk-emit-stencil-reference a cb 1 ref0)
+            (setf (pr-dyn-ref0 p) ref0))
+          (when (or (= dv 0) (/= (pr-dyn-ref1 p) ref1))
+            (vk-emit-stencil-reference a cb 2 ref1)
+            (setf (pr-dyn-ref1 p) ref1))))
+    (when (or (= dv 0) (/= (pr-dyn-bc-r p) bcrb) (/= (pr-dyn-bc-g p) bcgb)
+              (/= (pr-dyn-bc-b p) bcbb) (/= (pr-dyn-bc-a p) bcab))
+      (vk-emit-blend-constants a cb bcr bcg bcb bca)
+      (setf (pr-dyn-bc-r p) bcrb (pr-dyn-bc-g p) bcgb (pr-dyn-bc-b p) bcbb (pr-dyn-bc-a p) bcab))
+    (setf (pr-dyn-valid p) 1))
+  nil)
+
+(defun present-emit-vertex-buffer (p a cb b vbuf voff)
+  "bind vertex buffer VBUF at VOFF on binding B only when not already bound on CB"
+  (declare (type present p) (type vk-arena a) (type u64 cb vbuf voff) (type u32 b))
+  (when (or (= (logand (pr-vb-valid p) (ash 1 b)) 0)
+            (/= (aref (pr-vb-buf p) b) vbuf)
+            (/= (aref (pr-vb-off p) b) voff))
+    (vk-emit-vertex-buffer a cb b vbuf voff)
+    (setf (pr-vb-valid p) (logior (pr-vb-valid p) (ash 1 b))
+          (aref (pr-vb-buf p) b) vbuf
+          (aref (pr-vb-off p) b) voff))
+  nil)
+
 (defun present-reset (p)
   (declare (type present p))
   (present-reset-common p)
@@ -1101,7 +1161,7 @@
           (max 1 (min h (floor +present-writeback-chunk+ (* tw64 px64))))))))
 
 (defun present-read-rect (p img x y w h offset texel-bytes aspect)
-  "copy rectangle (X, Y, W, H) of IMG into the writeback buffer and wait for completion -> 0 or -1"
+  "copy rectangle (X, Y, W, H) of IMG into the writeback buffer and wait for this slot -> 0 or -1"
   (declare (type present p) (type u32 img x y w h offset texel-bytes aspect))
   (present-frame p)
   (present-end-pass p)
@@ -1109,11 +1169,11 @@
     (declare (type s32 rc))
     (when (= rc 0)
       (present-flush p)
-      (host-vkp-wait))
+      (host-vkp-wait-last))
     rc))
 
 (defun present-read-depth-stencil-rect (p img x y w h d-hbpp s-off s-hbpp)
-  "copy depth and/or stencil aspects of rectangle (X, Y, W, H) of IMG into the writeback buffer and wait -> 0 or -1"
+  "copy depth and/or stencil aspects of rectangle (X, Y, W, H) of IMG into the writeback buffer and wait for this slot -> 0 or -1"
   (declare (type present p) (type u32 img x y w h d-hbpp s-off s-hbpp))
   (present-frame p)
   (present-end-pass p)
@@ -1122,7 +1182,7 @@
                  (or (= s-hbpp 0)
                      (= (host-vkp-read-image-rect img x y w h s-off 1 (vk-value VK_IMAGE_ASPECT_STENCIL_BIT)) 0)))))
     (if ok
-        (progn (present-flush p) (host-vkp-wait) 0)
+        (progn (present-flush p) (host-vkp-wait-last) 0)
         -1)))
 
 (defun present-reserve-upload (p image use-detile bytes-a bytes-b can-flush)

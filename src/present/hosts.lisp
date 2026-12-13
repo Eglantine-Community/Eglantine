@@ -89,6 +89,7 @@
 (defhost host-vkp-set-present-direct ((on u32)) nil nil)
 (defhost host-vkp-frame-dump () u32 0)
 (defhost host-vkp-set-frame-dump ((on u32)) nil nil)
+(defhost host-vkp-sync-writeback () u32 0)
 (defhost host-vkp-now-ns () u64 1000000000)
 (defhost host-vkp-in-flight () u32 1)
 ;; before a draw that reads its pixel's colour in place (set 0 binding 20): the earlier draws' writes
@@ -254,6 +255,12 @@
           (setq largest (max largest i)))))
     largest))
 
+;; QUAD-COUNT sequential quad-list quads from vertex FIRST expanded into 6 * QUAD-COUNT u32
+;; triangle-list indices (0, 1, 2, 0, 2, 3 per quad) at OFFSET -> 0, or -1 if they do not fit
+(defhost host-vkp-put-quad-indices ((offset u32) (quad-count u32) (first u32)) s32
+  (present-ref-trace "put-quad-indices" offset quad-count first)
+  0)
+
 ;; the RSX's 1872 words of transform constants into the upload buffer at
 ;; OFFSET, zeros after them to BYTES: a draw's vertex constant bank in one call
 ;; (the words come from the host's memory: the upload buffer is not read)
@@ -301,6 +308,18 @@
 (defhost host-vkp-get-guest ((ea u32) (offset u32) (bytes u32) (swap u32)) nil
   (present-ref-trace "get-guest" ea offset bytes swap)
   nil)
+
+;; HEIGHT packed rows of ROW-BYTES from the write-back buffer at OFFSET into guest memory at EA
+;; with stride DST-PITCH, every SWAP bytes reversed, in one call
+(defhost host-vkp-get-guest-rect ((ea u32) (offset u32) (row-bytes u32) (height u32) (dst-pitch u32) (swap u32)) nil
+  (present-ref-trace "get-guest-rect" ea offset row-bytes height dst-pitch swap)
+  nil)
+
+;; defer display/surface write-back of IMAGE (WIDTH x HEIGHT x TEXEL-BYTES) to guest EA (stride DST-PITCH,
+;; byte swap SWAP): elided across flips and materialized on demand before pixel/dump/free -> 0 or -1
+(defhost host-vkp-defer-writeback ((image u32) (width u32) (height u32) (texel-bytes u32) (ea u32) (dst-pitch u32) (swap u32)) s32
+  (present-ref-trace "defer-writeback" image width height texel-bytes ea dst-pitch swap)
+  0)
 
 ;; a little-endian word of BYTES (1, 2, 4) of the write-back buffer
 (defhost host-vkp-get ((offset u32) (bytes u32)) u32 0)

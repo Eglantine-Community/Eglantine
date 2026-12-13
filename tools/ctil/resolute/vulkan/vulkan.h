@@ -100,6 +100,7 @@ uint32_t CTIL_N(host_vkp_present_direct)(void);
 void CTIL_N(host_vkp_set_present_direct)(uint32_t on);
 uint32_t CTIL_N(host_vkp_frame_dump)(void);
 void CTIL_N(host_vkp_set_frame_dump)(uint32_t on);
+uint32_t CTIL_N(host_vkp_sync_writeback)(void);
 uint64_t CTIL_N(host_vkp_now_ns)(void);
 void CTIL_N(host_vkp_read_barrier)(uint64_t command_buffer);
 uint32_t CTIL_N(host_vkp_upload_size)(void);
@@ -141,6 +142,7 @@ void CTIL_N(host_vkp_put_guest)(uint32_t offset, uint32_t ea, uint32_t bytes, ui
 void CTIL_N(host_vkp_put_constants)(uint32_t offset, const uint32_t *words, uint32_t bytes);
 uint32_t CTIL_N(host_vkp_put_indices)(uint32_t offset, uint32_t ea, uint32_t count, uint32_t wide, uint32_t restart,
 	uint32_t restart_index);
+int32_t CTIL_N(host_vkp_put_quad_indices)(uint32_t offset, uint32_t quad_count, uint32_t first);
 void CTIL_N(host_vkp_put_guest_strided)(uint32_t offset, uint32_t ea, uint32_t count, uint32_t stride, uint32_t bytes,
 	uint32_t step, uint32_t swap);
 int32_t CTIL_N(host_vkp_read_image)(uint32_t image, uint32_t width, uint32_t height, uint32_t offset,
@@ -152,6 +154,10 @@ int32_t CTIL_N(host_vkp_read_image_rect)(uint32_t image, uint32_t x, uint32_t y,
 void CTIL_N(host_vkp_wait)(void);
 void CTIL_N(host_vkp_wait_last)(void);
 void CTIL_N(host_vkp_get_guest)(uint32_t ea, uint32_t offset, uint32_t bytes, uint32_t swap);
+void CTIL_N(host_vkp_get_guest_rect)(uint32_t ea, uint32_t offset, uint32_t row_bytes, uint32_t height,
+	uint32_t dst_pitch, uint32_t swap);
+int32_t CTIL_N(host_vkp_defer_writeback)(uint32_t image, uint32_t width, uint32_t height, uint32_t texel_bytes,
+	uint32_t ea, uint32_t dst_pitch, uint32_t swap);
 uint32_t CTIL_N(host_vkp_get)(uint32_t offset, uint32_t bytes);
 void CTIL_N(host_vkp_get_span)(uint32_t offset, uint32_t *words, uint32_t from, uint32_t count);
 uint64_t CTIL_N(host_vkp_hash_rgb)(uint32_t offset, uint32_t pixels);

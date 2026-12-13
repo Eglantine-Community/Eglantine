@@ -561,6 +561,14 @@ uint32_t CTIL_N(host_vkp_put_indices)(uint32_t offset, uint32_t ea, uint32_t cou
 	return 0;
 }
 
+int32_t CTIL_N(host_vkp_put_quad_indices)(uint32_t offset, uint32_t quad_count, uint32_t first)
+{
+	(void)offset;
+	(void)quad_count;
+	(void)first;
+	return -1;
+}
+
 void CTIL_N(host_vkp_put_constants)(uint32_t offset, const uint32_t *words, uint32_t bytes)
 {
 	(void)offset;
@@ -594,12 +602,45 @@ void CTIL_N(host_vkp_wait)(void)
 {
 }
 
+void CTIL_N(host_vkp_wait_last)(void)
+{
+}
+
+uint32_t CTIL_N(host_vkp_sync_writeback)(void)
+{
+	return 0;
+}
+
 void CTIL_N(host_vkp_get_guest)(uint32_t ea, uint32_t offset, uint32_t bytes, uint32_t swap)
 {
 	(void)ea;
 	(void)offset;
 	(void)bytes;
 	(void)swap;
+}
+
+void CTIL_N(host_vkp_get_guest_rect)(uint32_t ea, uint32_t offset, uint32_t row_bytes, uint32_t height,
+	uint32_t dst_pitch, uint32_t swap)
+{
+	(void)ea;
+	(void)offset;
+	(void)row_bytes;
+	(void)height;
+	(void)dst_pitch;
+	(void)swap;
+}
+
+int32_t CTIL_N(host_vkp_defer_writeback)(uint32_t image, uint32_t width, uint32_t height, uint32_t texel_bytes,
+	uint32_t ea, uint32_t dst_pitch, uint32_t swap)
+{
+	(void)image;
+	(void)width;
+	(void)height;
+	(void)texel_bytes;
+	(void)ea;
+	(void)dst_pitch;
+	(void)swap;
+	return -1;
 }
 
 uint32_t CTIL_N(host_vkp_get)(uint32_t offset, uint32_t bytes)

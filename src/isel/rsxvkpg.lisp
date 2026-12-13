@@ -54,6 +54,13 @@
   ;; the pair bound by the last PRESENT-PROGRAMS
   (vs 0 :type u64) (fs 0 :type u64) (vs-entry 0 :type u32) (fs-entry 0 :type u32)
   (mask 0 :type u32)
+  ;; per-frame constant-bank upload and descriptor-bind caches (invalidated when PR-UPLOADS changes)
+  (vp-up 0 :type u32) (vp-off 0 :type u32) (vp-const-gen 0 :type u32)
+  (vp-ptsize 0 :type u32) (vp-branch 0 :type u32) (vp-pw 0 :type u32) (vp-ph 0 :type u32)
+  (vp-vx 0 :type u32) (vp-vy 0 :type u32) (vp-vw 0 :type u32) (vp-vh 0 :type u32)
+  (fp-up 0 :type u32) (fp-off 0 :type u32) (fp-entry 0 :type u32) (fp-addr 0 :type u32)
+  (fp-aref 0 :type u32) (fp-win 0 :type u32) (fp-run 0 :type u32) (fp-writes 0 :type u32) (fp-has-const 0 :type u32)
+  (bound-up 0 :type u32) (bound-vp 0 :type u32) (bound-fp 0 :type u32)
   ;; counters: modules made, translations that failed, instructions not translated
   (made 0 :type u32) (failed 0 :type u32) (untranslated 0 :type u32))
 
@@ -72,7 +79,8 @@
     (dotimes (i (psh-vs-count ps)) (host-vk-destroy-shader-module device (aref (psh-vs-handle ps) i) 0))
     (dotimes (i (psh-fs-count ps)) (host-vk-destroy-shader-module device (aref (psh-fs-handle ps) i) 0)))
   (setf (psh-vs-count ps) 0 (psh-vs-next ps) 0 (psh-fs-count ps) 0 (psh-fs-next ps) 0 (psh-vs ps) 0 (psh-fs ps) 0
-        (psh-mask ps) 0 (psh-made ps) 0 (psh-failed ps) 0 (psh-untranslated ps) 0)
+        (psh-mask ps) 0 (psh-vp-up ps) 0 (psh-fp-up ps) 0 (psh-bound-up ps) 0
+        (psh-made ps) 0 (psh-failed ps) 0 (psh-untranslated ps) 0)
   nil)
 
 (defun present-key (key rsx)
@@ -200,33 +208,75 @@
     (host-vkp-put32 (+ at 28) 0)))
 
 (defun present-program-data (p ps rsx)
-  "the constant banks of the bound pair into the upload buffer, bound -> 1, or 0 when there is no room. The vertex
-   bank goes in one call from the RSX's array (2048 calls a draw before, at a thousand draws a frame)"
+  "the constant banks of the bound pair into the upload buffer, bound -> 1, or 0 when there is no room.
+   Reuses the current frame's uploaded VP/FP bank when constants and parameters did not change, and elides
+   redundant set-1 descriptor binds when both offsets are unchanged."
   (declare (type present p) (type present-shaders ps) (type rsx rsx))
-  (let ((vp (present-ubo p (* 16 (+ isel:+rsx-vp-params+ 4))))
-        (fp (present-ubo p (* 16 (+ isel:+rsx-fp-params+ (present-fp-constants)))))
-        (g (rsx-gfx rsx)))
+  (let* ((g (rsx-gfx rsx))
+         (up (pr-uploads p))
+         (cur-buf (pr-upload-buffer p))
+         (cgen (rsx-const-gen rsx))
+         (ptsize (f32-bits (gfx-ref g raster point-size)))
+         (branch (mreg NV4097_SET_TRANSFORM_BRANCH_BITS))
+         (pw (gfx-ref g pass width))
+         (ph (gfx-ref g pass height))
+         (vx (f32-bits (gfx-ref g viewport 0 x)))
+         (vy (f32-bits (gfx-ref g viewport 0 y)))
+         (vw (f32-bits (gfx-ref g viewport 0 width)))
+         (vh (f32-bits (gfx-ref g viewport 0 height)))
+         (vp-hit (and (/= up 0) (= (psh-vp-up ps) up)
+                      (= (present-upload-buffer-of p (psh-vp-off ps)) cur-buf)
+                      (= (psh-vp-const-gen ps) cgen) (= (psh-vp-ptsize ps) ptsize)
+                      (= (psh-vp-branch ps) branch) (= (psh-vp-pw ps) pw) (= (psh-vp-ph ps) ph)
+                      (= (psh-vp-vx ps) vx) (= (psh-vp-vy ps) vy) (= (psh-vp-vw ps) vw) (= (psh-vp-vh ps) vh)))
+         (e (psh-fs-entry ps))
+         (nconst (aref (psh-fs-consts ps) e))
+         (address (wrap 32 (gfx-ref g program (gfx-code shade-stage fragment) identity)))
+         (aref-bits (f32-bits (gfx-ref g alpha-test reference)))
+         (win (ldb (byte 12 0) (mreg NV4097_SET_SHADER_WINDOW)))
+         (run (rsx-runs rsx))
+         (writes (wrap 32 (+ (rsx-transfers rsx) (rsx-blits rsx))))
+         (fp-hit (and (/= up 0) (= (psh-fp-up ps) up)
+                      (= (present-upload-buffer-of p (psh-fp-off ps)) cur-buf)
+                      (= (psh-fp-aref ps) aref-bits) (= (psh-fp-win ps) win)
+                      (if (= nconst 0)
+                          (= (psh-fp-has-const ps) 0)
+                          (and (= (psh-fp-has-const ps) 1) (= (psh-fp-entry ps) e)
+                               (= (psh-fp-addr ps) address) (= (psh-fp-run ps) run)
+                               (= (psh-fp-writes ps) writes)))))
+         (vp (if vp-hit (psh-vp-off ps) (present-ubo p (* 16 (+ isel:+rsx-vp-params+ 4)))))
+         (fp (if fp-hit (psh-fp-off ps) (present-ubo p (* 16 (+ isel:+rsx-fp-params+ (present-fp-constants)))))))
+    (declare (type u32 up cgen ptsize branch pw ph vx vy vw vh e nconst address aref-bits win run writes vp fp))
     (when (or (= vp #xFFFFFFFF) (= fp #xFFFFFFFF))
       (return-from present-program-data 0))
-    ;; vertex: c[0..467] from the RSX, zeros to 511, parameters at 512
-    (host-vkp-put-constants vp (rsx-constants rsx) (* 16 isel:+rsx-vp-params+))
-    (let ((at (+ vp (* 16 isel:+rsx-vp-params+))))
-      (host-vkp-put32 at (f32-bits (gfx-ref g raster point-size)))
-      (host-vkp-put32 (+ at 4) (mreg NV4097_SET_TRANSFORM_BRANCH_BITS))
-      (host-vkp-put32 (+ at 8) 0)
-      (host-vkp-put32 (+ at 12) 0)
-      (present-viewport-params p g (+ at 16)))
-    ;; fragment: parameters, then the program's constants from guest memory
-    (host-vkp-put32 fp (f32-bits (gfx-ref g alpha-test reference)))
-    (host-vkp-put32 (+ fp 4) (f32-bits (float (ldb (byte 12 0) (mreg NV4097_SET_SHADER_WINDOW)) 1.0)))
-    (loop for i from 2 below (* 4 isel:+rsx-fp-params+) do (host-vkp-put32 (+ fp (* 4 i)) 0))
-    (let ((e (psh-fs-entry ps)) (address (wrap 32 (gfx-ref g program (gfx-code shade-stage fragment) identity))))
-      (dotimes (i (aref (psh-fs-consts ps) e))
+    (unless vp-hit
+      ;; vertex: c[0..467] from the RSX, zeros to 511, parameters at 512
+      (host-vkp-put-constants vp (rsx-constants rsx) (* 16 isel:+rsx-vp-params+))
+      (let ((at (+ vp (* 16 isel:+rsx-vp-params+))))
+        (host-vkp-put32 at ptsize)
+        (host-vkp-put32 (+ at 4) branch)
+        (host-vkp-put32 (+ at 8) 0)
+        (host-vkp-put32 (+ at 12) 0)
+        (present-viewport-params p g (+ at 16)))
+      (setf (psh-vp-up ps) up (psh-vp-off ps) vp (psh-vp-const-gen ps) cgen
+            (psh-vp-ptsize ps) ptsize (psh-vp-branch ps) branch (psh-vp-pw ps) pw (psh-vp-ph ps) ph
+            (psh-vp-vx ps) vx (psh-vp-vy ps) vy (psh-vp-vw ps) vw (psh-vp-vh ps) vh))
+    (unless fp-hit
+      ;; fragment: parameters, then the program's constants from guest memory
+      (host-vkp-put32 fp aref-bits)
+      (host-vkp-put32 (+ fp 4) (f32-bits (float win 1.0)))
+      (loop for i from 2 below (* 4 isel:+rsx-fp-params+) do (host-vkp-put32 (+ fp (* 4 i)) 0))
+      (dotimes (i nconst)
         (let ((slot (aref (psh-fs-slots ps) (+ (* e (present-fp-constants)) i)))
               (at (+ fp (* 16 (+ isel:+rsx-fp-params+ i)))))
           (dotimes (k 4)
-            (host-vkp-put32 (+ at (* 4 k)) (fp-fetch-word (wrap 32 (+ address (* 16 slot) (* 4 k)))))))))
-    (host-vkp-bind-programs vp fp)
+            (host-vkp-put32 (+ at (* 4 k)) (fp-fetch-word (wrap 32 (+ address (* 16 slot) (* 4 k))))))))
+      (setf (psh-fp-up ps) up (psh-fp-off ps) fp (psh-fp-entry ps) e (psh-fp-addr ps) address
+            (psh-fp-aref ps) aref-bits (psh-fp-win ps) win (psh-fp-run ps) run (psh-fp-writes ps) writes
+            (psh-fp-has-const ps) (if (= nconst 0) 0 1)))
+    (unless (and (/= up 0) (= (psh-bound-up ps) up) (= (psh-bound-vp ps) vp) (= (psh-bound-fp ps) fp))
+      (host-vkp-bind-programs vp fp)
+      (setf (psh-bound-up ps) up (psh-bound-vp ps) vp (psh-bound-fp ps) fp))
     1))
 
 (defun present-programs (p rsx)

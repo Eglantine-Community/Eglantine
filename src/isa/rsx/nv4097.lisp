@@ -904,7 +904,8 @@
   "word I from the constant at the load index (the index does not advance)"
   (let ((word (+ (* (mreg NV4097_SET_TRANSFORM_CONSTANT_LOAD) 4) i)))
     (when (< word (rsx-constant-words))
-      (setf (aref (rsx-constants rsx) word) value))))
+      (setf (aref (rsx-constants rsx) word) value
+            (rsx-const-gen rsx) (wrap 32 (+ (rsx-const-gen rsx) 1))))))
 
 ;;; ---- semaphores ------------------------------------------------------------------------------------
 

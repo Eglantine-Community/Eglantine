@@ -35,9 +35,12 @@
 
 (define-present-convert present-convert-vertex :vertex)
 
-(declaim (type (simple-array (unsigned-byte 32) (16)) *present-vertex-offsets*))
+(declaim (type (simple-array (unsigned-byte 32) (16)) *present-vertex-offsets*)
+         (type u32 *present-vertex-bindings*))
 (defvar *present-vertex-offsets* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0)
   "this draw's upload offset of each binding")
+(defvar *present-vertex-bindings* 0
+  "number of active vertex buffer bindings for this draw")
 
 ;; the arrays uploaded lately, by slot: what each was (address, vertices, stride, format with frequency and
 ;; modulo), where it went, and when: the RSX's run, its copies and blits so far, the upload space's begin
@@ -70,20 +73,23 @@
           ((= (gfx-ref g vertex-buffer i modulo) 1) (mod v f))
           (t (floor v f)))))
 
-(defun present-upload-vertices (p rsx g i last)
-  "vertices 0..LAST of array I, converted, or the place this RSX run already put them -> the upload offset,
+(defun present-upload-vertices (p rsx g i first-base last)
+  "vertices FIRST-BASE..LAST of array I, converted, or the place this RSX run already put them -> the upload offset,
    #xFFFFFFFF when there is no room"
-  (declare (type present p) (type rsx rsx) (type gfx g) (type u8 i) (type u32 last))
+  (declare (type present p) (type rsx rsx) (type gfx g) (type u8 i) (type u32 first-base last))
   (let* ((code (gfx-ref g vertex-attribute i format))
          (stride (gfx-ref g vertex-binding i stride))
-         (address (wrap 32 (gfx-ref g vertex-buffer i address)))
+         (raw-address (wrap 32 (gfx-ref g vertex-buffer i address)))
+         (address (if (or (= stride 0) (= first-base 0))
+                      raw-address
+                      (wrap 32 (+ raw-address (* stride first-base)))))
          (gbytes (rsx-format-bytes code))
          (hbytes (vk-format-host-bytes code :vertex))
-         (count (if (= stride 0) 1 (+ last 1)))
+         (count (if (= stride 0) 1 (- (+ last 1) first-base)))
          (format (logior code (ash (gfx-ref g vertex-buffer i frequency) 8) (ash (gfx-ref g vertex-buffer i modulo) 31)))
          (slot (present-array-slot address count))
          (at (present-align p)))
-    (declare (type u32 count format slot))
+    (declare (type u32 raw-address address count format slot))
     (when (and (= (aref *pa-address* slot) address) (= (aref *pa-count* slot) count)
                (= (aref *pa-stride* slot) stride) (= (aref *pa-format* slot) format)
                (= (aref *pa-run* slot) (rsx-runs rsx)) (= (aref *pa-writes* slot) (present-array-writes rsx))
@@ -101,7 +107,7 @@
            (host-vkp-put-guest-strided at address count stride gbytes hbytes (vk-format-transform code :vertex)))
           (t
            (dotimes (v count)
-             (present-convert-vertex code (wrap 32 (+ address (* stride (present-vertex-element g i v))))
+             (present-convert-vertex code (wrap 32 (+ raw-address (* stride (present-vertex-element g i (+ first-base v)))))
                                      (+ at (* v hbytes)) 1 gbytes hbytes))))
     (setf (pr-upload p) (+ at (* count hbytes))
           (aref *pa-address* slot) address (aref *pa-count* slot) count (aref *pa-stride* slot) stride
@@ -136,39 +142,57 @@
     (setf (pr-upload p) (+ at 16))
     at))
 
-(defun present-vertex-input (p rsx pg last)
-  "every attribute of the RSX's draw into PG (the pipeline state) and the upload buffer -> 0, or
+(defun present-vertex-input (p rsx pg first-base last)
+  "every attribute the vertex shader reads into PG (the pipeline state) and the upload buffer -> 0, or
    1 when the draw cannot be made (no room, a format with no host plan)"
-  (declare (type present p) (type rsx rsx) (type gfx pg) (type u32 last))
-  (let ((g (rsx-gfx rsx)) (immediate (rsx-immediate-count rsx)))
+  (declare (type present p) (type rsx rsx) (type gfx pg) (type u32 first-base last))
+  (let* ((g (rsx-gfx rsx))
+         (immediate (rsx-immediate-count rsx))
+         (used (aref (psh-vs-inputs *present-shaders*) (psh-vs-entry *present-shaders*)))
+         (nbind 0))
+    (declare (type u32 immediate used nbind))
     (dotimes (i 16)
-      (let* ((code (gfx-ref g vertex-attribute i format))
-             (vk (vk-format-of code :vertex))
-             (on (and (= immediate 0) (= (gfx-ref g vertex-attribute i enable) 1) (/= code 0))))
-        (when (and on (= vk 0))
-          (return-from present-vertex-input 1))
-        (let ((at (cond ((/= immediate 0) (present-upload-immediate p rsx i immediate))
-                        (on (present-upload-vertices p rsx g i last))
-                        (t (present-vertex-constant p rsx i)))))
-          (when (= at #xFFFFFFFF)
+      (setf (gfx-ref pg vertex-attribute i enable) 0
+            (gfx-ref pg vertex-attribute i binding) 0
+            (gfx-ref pg vertex-attribute i format) 0
+            (gfx-ref pg vertex-attribute i offset) 0
+            (gfx-ref pg vertex-binding i stride) 0
+            (gfx-ref pg vertex-binding i input-rate) (gfx-code input-rate vertex)
+            (gfx-ref pg vertex-binding i divisor) 1))
+    (dotimes (i 16)
+      (when (logbitp i used)
+        (let* ((code (gfx-ref g vertex-attribute i format))
+               (vk (vk-format-of code :vertex))
+               (on (and (= immediate 0) (= (gfx-ref g vertex-attribute i enable) 1) (/= code 0))))
+          (when (and on (= vk 0))
             (return-from present-vertex-input 1))
-          (setf (aref *present-vertex-offsets* i) at
-                (gfx-ref pg vertex-attribute i enable) 1 (gfx-ref pg vertex-attribute i binding) i
-                (gfx-ref pg vertex-attribute i offset) 0
-                (gfx-ref pg vertex-attribute i format) (if on vk (vk-value VK_FORMAT_R32G32B32A32_SFLOAT))
-                (gfx-ref pg vertex-binding i stride) (cond ((/= immediate 0) 16)
-                                                           ((and on (/= (gfx-ref g vertex-binding i stride) 0))
-                                                            (vk-format-host-bytes code :vertex))
-                                                           (t 0))
-                (gfx-ref pg vertex-binding i input-rate) (gfx-code input-rate vertex)
-                (gfx-ref pg vertex-binding i divisor) 1))))
-    (setf (gfx-ref pg vertex-binding count) 16)
+          (let ((at (cond ((/= immediate 0) (present-upload-immediate p rsx i immediate))
+                          (on (present-upload-vertices p rsx g i first-base last))
+                          (t (present-vertex-constant p rsx i)))))
+            (when (= at #xFFFFFFFF)
+              (return-from present-vertex-input 1))
+            (setf (aref *present-vertex-offsets* nbind) at
+                  (gfx-ref pg vertex-attribute i enable) 1
+                  (gfx-ref pg vertex-attribute i binding) nbind
+                  (gfx-ref pg vertex-attribute i offset) 0
+                  (gfx-ref pg vertex-attribute i format) (if on vk (vk-value VK_FORMAT_R32G32B32A32_SFLOAT))
+                  (gfx-ref pg vertex-binding nbind stride) (cond ((/= immediate 0) 16)
+                                                                 ((and on (/= (gfx-ref g vertex-binding i stride) 0))
+                                                                  (vk-format-host-bytes code :vertex))
+                                                                 (t 0))
+                  (gfx-ref pg vertex-binding nbind input-rate) (gfx-code input-rate vertex)
+                  (gfx-ref pg vertex-binding nbind divisor) 1)
+            (setq nbind (+ nbind 1))))))
+    (setf (gfx-ref pg vertex-binding count) nbind
+          *present-vertex-bindings* nbind)
     0))
 
 (defun present-bind-vertex-buffers (p)
-  "bind this draw's 16 vertex buffers"
+  "bind this draw's active vertex buffers (deduplicated per command buffer)"
   (declare (type present p))
-  (dotimes (i 16)
-    (vk-emit-vertex-buffer *present-arena* (pr-cb p) i (present-upload-buffer-of p (aref *present-vertex-offsets* i))
-                           (present-upload-local p (aref *present-vertex-offsets* i))))
+  (let ((a *present-arena*) (cb (pr-cb p)))
+    (dotimes (b *present-vertex-bindings*)
+      (let ((at (aref *present-vertex-offsets* b)))
+        (declare (type u32 at))
+        (present-emit-vertex-buffer p a cb b (present-upload-buffer-of p at) (present-upload-local p at)))))
   nil)

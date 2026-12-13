@@ -195,8 +195,12 @@ static struct {
 	int recording, submitted[FRAMES_IN_FLIGHT];
 	uint32_t in_flight, slot, last_submit_slot;
 	uint32_t width, height, frames;
-	uint32_t vram_visible, frame_dump, use_direct;
+	uint32_t vram_visible, frame_dump, use_direct, sync_wb;
 	uint32_t last_shown_img, read_stale;
+	/* lazy display/surface write-back: deferred until readback/pixel/dump/free or superseded by next flip */
+	struct {
+		uint32_t valid, image, width, height, texel_bytes, ea, dst_pitch, swap;
+	} lazy_wb;
 	/* the picture's place in the shown image (host_vkp_show_rect): 0 wide, all of it */
 	uint32_t show_x, show_y, show_w, show_h;
 	/* window: full screen, and whether its size follows the console's mode (not when the user gave one) */
@@ -1764,6 +1768,9 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 		P.frame_dump = getenv(CTIL_ENV("PRESENT_DUMP")) != NULL ? 1u : 0u;
 	}
 	P.open = 1;
+	P.sync_wb = (getenv(CTIL_ENV("VK_SYNC_WRITEBACK")) && strcmp(getenv(CTIL_ENV("VK_SYNC_WRITEBACK")), "0") != 0)
+			    ? 1u
+			    : 0u;
 	return 0;
 }
 
@@ -2135,6 +2142,11 @@ void CTIL_N(host_vkp_set_present_direct)(uint32_t on)
 uint32_t CTIL_N(host_vkp_frame_dump)(void)
 {
 	return P.open ? P.frame_dump : 0u;
+}
+
+uint32_t CTIL_N(host_vkp_sync_writeback)(void)
+{
+	return P.open ? P.sync_wb : 0u;
 }
 
 void CTIL_N(host_vkp_set_frame_dump)(uint32_t on)
@@ -3200,6 +3212,8 @@ static void settle(void)
 		CTIL_N(host_vkp_wait)();
 }
 
+static void materialize_lazy_writeback(void);
+
 /* headless lazy readback (V12): when frame_dump == 0, host_vkp_frame_end elides the per-frame blit +
    copy-to-read_buf; materialize on demand before host_vkp_pixel, host_vkp_dump, or freeing the last shown image */
 static void materialize_headless_readback(void)
@@ -3352,6 +3366,7 @@ uint32_t CTIL_N(host_vkp_pixel)(uint32_t x, uint32_t y)
 	const uint8_t *p;
 	if (!P.read_ptr || x >= P.width || y >= P.height)
 		return 0;
+	materialize_lazy_writeback();
 	materialize_headless_readback();
 	settle();
 	p = P.read_ptr + ((size_t)y * P.width + x) * 4;
@@ -3365,6 +3380,7 @@ int32_t CTIL_N(host_vkp_dump)(const char *path)
 	uint32_t x, y;
 	if (!P.read_ptr)
 		return -1;
+	materialize_lazy_writeback();
 	materialize_headless_readback();
 	settle();
 	f = fopen(path, "wb");
@@ -3456,6 +3472,8 @@ void CTIL_N(host_vkp_image_free)(uint32_t image)
 			materialize_headless_readback();
 		P.last_shown_img = 0;
 	}
+	if (P.lazy_wb.valid && P.lazy_wb.image == image)
+		materialize_lazy_writeback();
 	if (P.recording || P.submitted[0] || P.submitted[1]) {
 		if (P.nretire[s] < MAX_IMAGES) {
 			P.retire[s][P.nretire[s]++] = P.img[image - 1];
@@ -3617,6 +3635,32 @@ uint32_t CTIL_N(host_vkp_put_indices)(uint32_t offset, uint32_t ea, uint32_t cou
 		memcpy(q + 4 * (size_t)k, &i, 4);
 	}
 	return largest;
+}
+
+/* QUAD_COUNT sequential quad-list quads from vertex FIRST expanded into 6 * QUAD_COUNT u32 triangle-list
+   indices (0, 1, 2, 0, 2, 3 per quad) at OFFSET in one call */
+int32_t CTIL_N(host_vkp_put_quad_indices)(uint32_t offset, uint32_t quad_count, uint32_t first)
+{
+	uint8_t *q;
+	uint32_t *out;
+	uint32_t i;
+	if ((uint64_t)quad_count * 24ull > 0xFFFFFFFFull)
+		return -1;
+	q = up_at(offset, quad_count * 24u);
+	if (!q)
+		return -1;
+	out = (uint32_t *)q;
+	for (i = 0; i < quad_count; i++) {
+		uint32_t b = first + i * 4u;
+		out[0] = b;
+		out[1] = b + 1u;
+		out[2] = b + 2u;
+		out[3] = b;
+		out[4] = b + 2u;
+		out[5] = b + 3u;
+		out += 6;
+	}
+	return 0;
 }
 
 /* BYTES of the upload space at SRC to DST (both of this frame): a block a draw takes again whole */
@@ -3800,6 +3844,99 @@ void CTIL_N(host_vkp_get_guest)(uint32_t ea, uint32_t offset, uint32_t bytes, ui
 		CTIL_N(mem_copy_to)(ea, tmp, bytes);
 		free(tmp);
 	}
+}
+
+/* HEIGHT packed rows of ROW_BYTES from the write-back buffer at OFFSET into guest memory at EA with
+   stride DST_PITCH, every SWAP bytes reversed, in one call */
+void CTIL_N(host_vkp_get_guest_rect)(uint32_t ea, uint32_t offset, uint32_t row_bytes, uint32_t height,
+	uint32_t dst_pitch, uint32_t swap)
+{
+	uint32_t y;
+	uint64_t total_src, total_dst;
+	uint8_t *dst_span;
+	if (!P.wb_ptr || row_bytes == 0 || height == 0)
+		return;
+	if (dst_pitch < row_bytes)
+		dst_pitch = row_bytes;
+	total_src = (uint64_t)offset + (uint64_t)row_bytes * height;
+	total_dst = (uint64_t)ea + (uint64_t)(height - 1u) * dst_pitch + row_bytes;
+	if (total_src > WRITEBACK_SIZE || total_dst > 0x100000000ull)
+		return;
+	dst_span = CTIL_N(mem_span)(ea, (uint32_t)(total_dst - ea));
+	if (__builtin_expect(dst_span != NULL, 1)) {
+		const uint8_t *src = P.wb_ptr + offset;
+		if (dst_pitch == row_bytes) {
+			swap_copy(dst_span, src, row_bytes * height, swap);
+			return;
+		}
+		for (y = 0; y < height; y++)
+			swap_copy(dst_span + (size_t)y * dst_pitch, src + (size_t)y * row_bytes, row_bytes, swap);
+		return;
+	}
+	for (y = 0; y < height; y++)
+		CTIL_N(host_vkp_get_guest)((uint32_t)(ea + (uint64_t)y * dst_pitch), offset + y * row_bytes, row_bytes,
+					   swap);
+}
+
+/* materialize any deferred surface write-back on demand (pixel/dump/free) without stalling regular frames */
+static void materialize_lazy_writeback(void)
+{
+	struct target *t;
+	VkCommandBuffer cb;
+	VkBufferImageCopy c;
+	VkImageLayout was;
+	uint32_t image, width, height, texel_bytes, ea, dst_pitch, swap;
+	if (!P.open || !P.lazy_wb.valid)
+		return;
+	image = P.lazy_wb.image;
+	width = P.lazy_wb.width;
+	height = P.lazy_wb.height;
+	texel_bytes = P.lazy_wb.texel_bytes;
+	ea = P.lazy_wb.ea;
+	dst_pitch = P.lazy_wb.dst_pitch;
+	swap = P.lazy_wb.swap;
+	P.lazy_wb.valid = 0;
+	if (image == 0 || image > P.nimg || !P.img[image - 1].image || width == 0 || height == 0 ||
+	    (uint64_t)width * height * texel_bytes > WRITEBACK_SIZE)
+		return;
+	settle();
+	t = &P.img[image - 1];
+	was = t->layout;
+	cb = one_shot_begin();
+	if (!cb)
+		return;
+	if (was != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+		barrier(cb, t->image, t->format, was, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+	memset(&c, 0, sizeof c);
+	c.bufferOffset = 0;
+	c.imageSubresource.aspectMask = t->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+	c.imageSubresource.layerCount = 1;
+	c.imageExtent.width = width;
+	c.imageExtent.height = height;
+	c.imageExtent.depth = 1;
+	vkCmdCopyImageToBuffer(cb, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, P.wb_buf, 1, &c);
+	if (was != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+		barrier(cb, t->image, t->format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, was);
+	one_shot_end(cb);
+	CTIL_N(host_vkp_get_guest_rect)(ea, 0, width * texel_bytes, height, dst_pitch, swap);
+}
+
+/* register a lazy display/surface write-back: elided across frames until host_vkp_pixel/dump/free */
+int32_t CTIL_N(host_vkp_defer_writeback)(uint32_t image, uint32_t width, uint32_t height, uint32_t texel_bytes,
+	uint32_t ea, uint32_t dst_pitch, uint32_t swap)
+{
+	if (!P.open || image == 0 || image > P.nimg || !P.img[image - 1].image || width == 0 || height == 0 ||
+	    (uint64_t)width * height * texel_bytes > WRITEBACK_SIZE)
+		return -1;
+	P.lazy_wb.valid = 1;
+	P.lazy_wb.image = image;
+	P.lazy_wb.width = width;
+	P.lazy_wb.height = height;
+	P.lazy_wb.texel_bytes = texel_bytes;
+	P.lazy_wb.ea = ea;
+	P.lazy_wb.dst_pitch = dst_pitch;
+	P.lazy_wb.swap = swap;
+	return 0;
 }
 
 /* a word of the write-back buffer (little-endian), BYTES 1, 2 or 4 */

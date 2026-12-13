@@ -138,6 +138,7 @@
   (sync-addr 0 :type u32)               ; guest address +rsx-event-sync+ needs in memory (0 = active colour target 0)
   (report-zpass 0 :type u32)            ; cleared by NV4097_CLEAR_REPORT_VALUE
   (report-zcull 0 :type u32)            ; cleared by NV4097_CLEAR_REPORT_VALUE
+  (const-gen 0 :type u32)               ; bumped on every NV4097_SET_TRANSFORM_CONSTANT write
   (render-enabled 1 :type u1))          ; conditional rendering gate (NV4097_SET_RENDER_ENABLE)
 
 ;; a machine as MAKE-RSX makes it, in place (the HLE's RSX is a global)
@@ -181,7 +182,7 @@
            (rsx-flip-handlers rsx) 0 (rsx-flip-sync rsx) 0 (rsx-flip-wait rsx) 0 (rsx-flip-latch rsx) 0 (rsx-user-head rsx) 0 (rsx-user-count rsx) 0 (rsx-transfers rsx) 0
            (rsx-blits rsx) 0 (rsx-draws rsx) 0 (rsx-clears rsx) 0 (rsx-first-draw rsx) 0 (rsx-first-content rsx) 0
            (rsx-cpu-frames rsx) 0 (rsx-display-shown rsx) 0 (rsx-sync-addr rsx) 0
-           (rsx-report-zpass rsx) 0 (rsx-report-zcull rsx) 0 (rsx-render-enabled rsx) 1)
+           (rsx-report-zpass rsx) 0 (rsx-report-zcull rsx) 0 (rsx-const-gen rsx) 0 (rsx-render-enabled rsx) 1)
      (rsx-reset-clip rsx)
      nil))
 (define-rsx-reset)
