@@ -354,6 +354,7 @@
    the presenter keeps in the upload space for a draw to take again are forgotten, the memory they came from being
    the state's now"
   (ps3-rec-reset)
+  (sys.ps3.lv2::codec-reset)
   (ps3-present-forget-uploads)
   ;; guest memory was mapped again, with no shared range: the display memory said again
   (display-memory)

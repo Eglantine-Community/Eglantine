@@ -228,7 +228,8 @@
 (defmacro define-lv2-state (&key variables)
   `(define-machine-state :packages (:sys.ps3.lv2) :variables ,variables
                          :except (*hle-calls* *lv2-calls* *hle-weak-calls* *hle-weak-locked* *hle-table-kept*
-                                  *spu-line-watch* *spu-line-watching* *spu-line-wakes*)))
+                                  *spu-line-watch* *spu-line-watching* *spu-line-wakes*
+                                  *codec-handle* *codec-said* *codec-next*)))
 
 (defun hle-state-before-load ()
   "a state is about to load: what the running machine's list is, kept, and none until the file gives one"
