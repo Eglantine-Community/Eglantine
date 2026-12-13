@@ -1543,15 +1543,20 @@ the search cache.
 Each variant of a plan is then checked on 8 samples and proved by SAT;
 only those that hold on every sample and are proved are kept. The build
 searches the plans ahead in 8 parts at once (cmake/pairplans.cmake). On
-the x86-64 table: 385 of the 835 instructions have a proved plan (784
-variants, 4 instructions partial: a variant not proved runs in the
-interpreter); the 450 others, by their reason:
+the x86-64 table: 348 of the 835 instructions have a proved plan (747
+variants, 40 instructions partial: a variant not proved, or a case with
+no covering, runs in the interpreter). 37 more have only the variant of
+a zero destination (XZR), which writes nothing: it is kept, as it is
+correct, but it is not a plan of the instruction's work, and the report
+counts it apart (`auto-pair-trivial-p`). The 450 others and the 37, by
+their reason:
 
 | Reason | Instructions |
 |---|---|
 | no case: the front takes none of the effects (`guest-effects`) | the loads and stores of several registers (LD1 ... ST4: symexec gives `:unsupported`), the exclusives (the monitor's state), STP and STNP (two stores), SHA1 and SHA256, SYS, BRK, SVC |
 | no covering on the host's tiles | the scalar and vector float arithmetic (below), the saturating, pairwise, across-lanes, rounding, widening and narrowing forms of Advanced SIMD, and others |
 | not proved | the logical immediates (DecodeBitMasks: a left shift the prover does not support) |
+| only the variant that writes nothing | ASRV, RORV (32 and 64), BFM, SBFM and UBFM (32), SMOV, UMOV, CRC32 and CRC32C (32 and 64), the float to integer conversions FCVTNS ... FCVTZU (the rest of the case has no covering) |
 
 The floats: the front reads A64's FP functions as their expansions
 (src/isa/a64/fp.lisp, DEFFP-1; `*canon-expand-calls*`), and FPCR's RMode,
@@ -1559,7 +1564,8 @@ FZ, DN, AHP and FZ16 are seeds, each planned at 0 (`*a64-seeds*`): the
 recompiled code tests those bits and runs the interpreter in another
 mode (`seeded-emit`). FCMP, FCMPE, FCCMP, FCCMPE (double precision) and
 the element compares FCMEQ, FCMGE, FCMGT, FCMLE, FCMLT, FACGE, FACGT are
-proved so. FADD, FSUB, FMUL, FDIV, FSQRT and the rest have a case but no
+proved so. The element compares are partial: their case that writes
+FPSR has no covering. FADD, FSUB, FMUL, FDIV, FSQRT and the rest have a case but no
 covering: x86's NaN rule (the first operand's NaN, the indefinite NaN
 negative) is not A64's (a signalling NaN first, the default NaN
 positive), the exact tiles' rules (src/isel/fexact.lisp) take a
