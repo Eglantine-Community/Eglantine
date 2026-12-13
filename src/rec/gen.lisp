@@ -866,11 +866,93 @@
     "the values of WRITES' results, (kind . plan)"
     (mapcar (lambda (w) (cons (cdr (assoc (car w) kinds :test #'equal)) (cdr w))) writes))
 
+  (defun spill-trace (writes kinds uses keys class)
+    "the counts of CLASS registers WRITES' plans hold at each node, KEYS kept in the spill area: a vector"
+    (let ((*shared-temps-trace* (list nil)))
+      (let ((u (mapcar (lambda (e) (if (member (car e) keys :test #'equal) (cons (car e) 1) e)) uses)))
+        (shared-temps writes kinds u class))
+      (coerce (reverse (car *shared-temps-trace*)) 'vector)))
+
+  (defun spill-problem (writes kinds uses roots)
+    "-> (:order keys :base ((class . counts) ...) :delta ((class . (counts-of-each-key ...)) ...)), or nil
+     when the nodes walked differ with the keys held"
+    (let* ((order (spill-order writes kinds uses roots))
+           (base nil) (delta nil))
+      (dolist (class '(:i64 :v128) (list :order order :base (nreverse base) :delta (nreverse delta)))
+        (let ((b (spill-trace writes kinds uses order class)) (ds nil))
+          (dolist (k order)
+            (let ((h (spill-trace writes kinds uses (remove k order :test #'equal) class)))
+              (unless (= (length h) (length b)) (return-from spill-problem nil))
+              (let ((d (make-array (length b))))
+                (dotimes (i (length b)) (setf (svref d i) (- (svref h i) (svref b i))))
+                (push d ds))))
+          (push (cons class b) base)
+          (push (cons class (nreverse ds)) delta)))))
+
+  (defun spill-value-name (i) (intern (format nil "K~D" i) :keyword))
+
+  (defun spill-key-file (key) (if (eq (car key) :v128) :v128 :i64))
+
+  (defun spill-solve (problem ncap vcap)
+    "-> PROBLEM's keys SOLVE-PLACEMENT-SAT keeps in the spill area with NCAP general and VCAP XMM scratch
+     registers, and t; nil and nil when none fits"
+    (let* ((order (getf problem :order))
+           (names (loop for i below (length order) collect (spill-value-name i)))
+           (regs (lambda (n) (loop for i below (max 1 n) collect (spill-value-name i))))
+           (model (isel:make-host-file-model
+                   :name :spill
+                   :files (list (isel:make-regfile-spec :name :i64 :width 64 :regs (funcall regs ncap) :roles '((:i64 . 0)))
+                                (isel:make-regfile-spec :name :v128 :width 128 :regs (funcall regs vcap) :roles '((:v128 . 0))))
+                   :spill-cost 1))
+           (profiles (loop for k in order for nm in names
+                           collect (isel:make-guest-reg-profile :name nm :width (if (eq (spill-key-file k) :v128) 128 64)
+                                                                :uses (list (cons (spill-key-file k) 1)))))
+           (points nil)
+           (seen (make-hash-table :test 'equal)))
+      (dolist (class '(:i64 :v128))
+        (let ((b (cdr (assoc class (getf problem :base))))
+              (ds (cdr (assoc class (getf problem :delta))))
+              (cap (if (eq class :i64) ncap vcap)))
+          (dotimes (i (length b))
+            (let ((pt (list :cap (- cap (svref b i))
+                            :terms (loop for k in order for nm in names for d in ds
+                                         unless (= (svref d i) 0) collect (list* nm (spill-key-file k) (svref d i))))))
+              (unless (or (gethash pt seen) (and (null (getf pt :terms)) (>= (getf pt :cap) 0)))
+                (setf (gethash pt seen) t)
+                (push pt points))))))
+      (let ((r (isel:solve-placement-sat model profiles :points (nreverse points) :order names)))
+        (if r
+            (values (loop for k in order for nm in names
+                          when (eq (getf (find nm (getf r :assignments) :key (lambda (a) (getf a :name))) :file) :spill)
+                            collect k)
+                    t)
+            (values nil nil)))))
+
+  (defun spill-choose (writes kinds uses roots &optional (ncap +rec-nscratch+) (vcap +rec-nvscratch+))
+    "SPILL-SELECT's answer from the exact placement (SPILL-SOLVE): the fewest of WRITES' repeated subplans,
+     the first computed first, kept in the spill area so that the rest fit NCAP general and VCAP XMM scratch
+     registers -> the keys, the needs (general XMM), and t; nil, the needs with all of them kept there,
+     and nil when even that does not fit (SPILL-SELECT's gate). With none kept there fitting, no problem
+     is built"
+    (let* ((order (spill-order writes kinds uses roots))
+           (all (spill-needs writes kinds uses order))
+           (none (spill-needs writes kinds uses nil))
+           (fits (lambda (n) (and (<= (first n) ncap) (<= (second n) vcap)))))
+      (cond ((not (funcall fits all)) (values nil (first all) (second all) nil))
+            ((funcall fits none) (values nil (first none) (second none) t))
+            (t (let* ((problem (spill-problem writes kinds uses roots))
+                      (keys (multiple-value-bind (k ok) (if problem (spill-solve problem ncap vcap) (values nil nil))
+                              ;; no problem (the nodes walked differ with the keys held) or no answer:
+                              ;; SPILL-SELECT's search
+                              (if ok k (spill-select writes kinds uses roots ncap vcap))))
+                      (n (spill-needs writes kinds uses keys)))
+                 (values keys (first n) (second n) t))))))
+
   (defun variant-spill-need (writes &optional (level 1))
     "what WRITES' plans need kept in the guest state's spill area (vec.lisp) under the spill at LEVEL:
      every static 128-bit value they read twice or more copied there first, so the pool is read once for
      each value; at level 0 that alone, their shared plans in registers as VARIANT-SHARE-NEED holds them;
-     at level 1 also the fewest subplans they read again (SPILL-SELECT) that let the rest fit, each stored
+     at level 1 also the fewest subplans they read again (SPILL-CHOOSE) that let the rest fit, each stored
      by its first reader and loaded back for the others; at level 2 (SPILL-TEMPS) every subplan read again
      so, and also each form's operands but the last, stored as computed and loaded back for it. (:share :uses :defs nil :spill LEVEL :roots :consts :next :opbase :opnext :temps
      :vtemps :ktemps :values :loads :slots), as VARIANT-SHARE-NEED's with what the spill adds; nil when the
@@ -902,7 +984,7 @@
           ;; only as many repeated subplans as the registers need kept in the spill area, the others
           ;; held in their registers as the shared plans hold them
           (return-from variant-spill-need
-            (multiple-value-bind (keys temps vtemps fit) (spill-select writes kinds uses roots)
+            (multiple-value-bind (keys temps vtemps fit) (spill-choose writes kinds uses roots)
               (let ((n (+ (length consts) (length keys))))
                 (list :share :uses uses :defs nil :spill 1 :spill-keys keys :roots roots :consts consts
                       :next (length consts) :opbase n :opnext n

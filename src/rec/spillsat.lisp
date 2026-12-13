@@ -1,90 +1,23 @@
-;;;; spillsat.lisp - the spill's choice (gen.lisp, SPILL-SELECT) as regclass.lisp's placement problem, solved
-;;;; exactly on satcore.lisp (src/isel/placesat.lisp), and the check that both choose the same.
+;;;; spillsat.lisp - the check that the spill's exact placement (gen.lisp, SPILL-SOLVE and SPILL-CHOOSE, on
+;;;; satcore.lisp through src/isel/placesat.lisp) chooses what SPILL-SELECT's search chooses.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; SPILL-SELECT keeps the fewest repeated subplans of a variant in the spill area, the first computed
-;;;; first, so that the rest fit the scratch registers. As a placement problem:
-;;;;
-;;;;   - a value for each subplan the spill may keep (SPILL-ORDER), with two homes: its class's file (:i64,
-;;;;     :v128) or :spill, at the price 1;
-;;;;   - capacity at each node SHARED-TEMPS walks: with every value in :spill, the node holds BASE registers
-;;;;     of a class; a value in its file adds what the node then holds more (the difference of the counts of
-;;;;     *SHARED-TEMPS-TRACE*, with it alone held); the sum at most the class's scratch registers;
-;;;;   - SPILL-SELECT's order as ordering constraints: a value goes to :spill only when the one computed
-;;;;     before it does.
+;;;; first, so that the rest fit the scratch registers. gen.lisp states that as a placement problem
+;;;; (SPILL-PROBLEM): a value for each key with the homes :i64 or :v128 and :spill at the price 1, capacity at
+;;;; each node SHARED-TEMPS walks (the all-spilled count plus each held key's difference), SPILL-SELECT's
+;;;; order as ordering constraints. The emitter takes SPILL-CHOOSE's answer: SPILL-SELECT's gate (all of
+;;;; them kept there must fit), then the solver's least cost.
 ;;;;
 ;;;; With the order, the least cost is the shortest prefix that fits: SPILL-SELECT's answer, when the counts
-;;;; add up (each prefix's peak is the model's: SPILL-CHECK counts the variants where they do not) and when
-;;;; all of the keys kept there fit, the gate SPILL-SELECT asks first. A value held to a later read can need
-;;;; fewer registers than one loaded again at each read, so a prefix can fit where all of them do not: the
-;;;; check asks the solver there too and counts those. Without the order, the same problem finds any set (not
-;;;; yet used: the emitter keeps a prefix).
+;;;; add up (each prefix's peak is the model's: the check counts the variants where they do not) and when
+;;;; all of the keys kept there fit. A value held to a later read can need fewer registers than one loaded
+;;;; again at each read, so a prefix can fit where all of them do not: the check asks the solver there too
+;;;; and counts those.
 
 (in-package :rec)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-
-  (defun spill-trace (writes kinds uses keys class)
-    "the counts of CLASS registers WRITES' plans hold at each node, KEYS kept in the spill area: a vector"
-    (let ((*shared-temps-trace* (list nil)))
-      (let ((u (mapcar (lambda (e) (if (member (car e) keys :test #'equal) (cons (car e) 1) e)) uses)))
-        (shared-temps writes kinds u class))
-      (coerce (reverse (car *shared-temps-trace*)) 'vector)))
-
-  (defun spill-problem (writes kinds uses roots)
-    "-> (:order keys :base ((class . counts) ...) :delta ((class . (counts-of-each-key ...)) ...)), or nil
-     when the nodes walked differ with the keys held"
-    (let* ((order (spill-order writes kinds uses roots))
-           (base nil) (delta nil))
-      (dolist (class '(:i64 :v128) (list :order order :base (nreverse base) :delta (nreverse delta)))
-        (let ((b (spill-trace writes kinds uses order class)) (ds nil))
-          (dolist (k order)
-            (let ((h (spill-trace writes kinds uses (remove k order :test #'equal) class)))
-              (unless (= (length h) (length b)) (return-from spill-problem nil))
-              (let ((d (make-array (length b))))
-                (dotimes (i (length b)) (setf (svref d i) (- (svref h i) (svref b i))))
-                (push d ds))))
-          (push (cons class b) base)
-          (push (cons class (nreverse ds)) delta)))))
-
-  (defun spill-value-name (i) (intern (format nil "K~D" i) :keyword))
-
-  (defun spill-key-file (key) (if (eq (car key) :v128) :v128 :i64))
-
-  (defun spill-solve (problem ncap vcap)
-    "-> PROBLEM's keys SOLVE-PLACEMENT-SAT keeps in the spill area with NCAP general and VCAP XMM scratch
-     registers, and t; nil and nil when none fits"
-    (let* ((order (getf problem :order))
-           (names (loop for i below (length order) collect (spill-value-name i)))
-           (regs (lambda (n) (loop for i below (max 1 n) collect (spill-value-name i))))
-           (model (isel:make-host-file-model
-                   :name :spill
-                   :files (list (isel:make-regfile-spec :name :i64 :width 64 :regs (funcall regs ncap) :roles '((:i64 . 0)))
-                                (isel:make-regfile-spec :name :v128 :width 128 :regs (funcall regs vcap) :roles '((:v128 . 0))))
-                   :spill-cost 1))
-           (profiles (loop for k in order for nm in names
-                           collect (isel:make-guest-reg-profile :name nm :width (if (eq (spill-key-file k) :v128) 128 64)
-                                                                :uses (list (cons (spill-key-file k) 1)))))
-           (points nil)
-           (seen (make-hash-table :test 'equal)))
-      (dolist (class '(:i64 :v128))
-        (let ((b (cdr (assoc class (getf problem :base))))
-              (ds (cdr (assoc class (getf problem :delta))))
-              (cap (if (eq class :i64) ncap vcap)))
-          (dotimes (i (length b))
-            (let ((pt (list :cap (- cap (svref b i))
-                            :terms (loop for k in order for nm in names for d in ds
-                                         unless (= (svref d i) 0) collect (list* nm (spill-key-file k) (svref d i))))))
-              (unless (or (gethash pt seen) (and (null (getf pt :terms)) (>= (getf pt :cap) 0)))
-                (setf (gethash pt seen) t)
-                (push pt points))))))
-      (let ((r (isel:solve-placement-sat model profiles :points (nreverse points) :order names)))
-        (if r
-            (values (loop for k in order for nm in names
-                          when (eq (getf (find nm (getf r :assignments) :key (lambda (a) (getf a :name))) :file) :spill)
-                            collect k)
-                    t)
-            (values nil nil)))))
 
   (defun spill-model-exact-p (writes kinds uses problem)
     "does PROBLEM's sum give each prefix of its keys kept in the spill area the peak SPILL-NEEDS gives?"
@@ -146,7 +79,15 @@
                           (bump :differ)
                           (format t "differ: caps ~S, spill-select ~D keys (fit ~A), solver ~D keys (fit ~A)~%"
                                   c (length keys) fit (length skeys) sfit))
-                        (when (and fit (> (length keys) 0)) (bump :spilling)))))))))))
+                        ;; and what the emitter takes (gen.lisp, SPILL-CHOOSE): the same four values
+                        (multiple-value-bind (ck ct cv cf) (spill-choose writes kinds uses roots (first c) (second c))
+                          (unless (and (equal ck keys) (eql ct temps) (eql cv vtemps) (eq (not cf) (not fit)))
+                            (bump :differ)
+                            (format t "differ: caps ~S, spill-select ~D keys (fit ~A), spill-choose ~D keys (fit ~A)~%"
+                                    c (length keys) fit (length ck) cf)))
+                        (when (and fit (> (length keys) 0))
+                          (bump :spilling)
+                          (when (equal c (list +rec-nscratch+ +rec-nvscratch+)) (bump :map-spilling))))))))))))
 
   (defun spill-check-plans (plans)
     "SPILL-CHECK-WRITES on every variant of PLANS ((name variant ...) ...), as REC-GUEST-EMITTERS takes them
@@ -175,4 +116,6 @@
               what (n :variants) (n :orders) (n :no-spill) (n :problems) (n :with-keys) (n :most-keys)
               (n :walk-differs) (n :model-inexact))
       (format t "~A: ~D checks, ~D keeping a key in the spill area: ~D differences; ~D where a prefix fits and all do not~%"
-              what (n :checks) (n :spilling) (n :differ) (n :gate-refuses)))))
+              what (n :checks) (n :spilling) (n :differ) (n :gate-refuses))
+      (format t "~A: at the map's scratch registers, ~D variant orders keep a key there: the solver places them~%"
+              what (n :map-spilling)))))

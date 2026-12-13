@@ -1,6 +1,8 @@
 the map's scratch registers: 8 general, 16 XMM
 rec_spill: 1 variants, 3 orders, 0 without the spill; 3 problems, 3 with keys (at most 20), 0 where the walk differs, 0 where the sum is not the peak
 rec_spill: 63 checks, 57 keeping a key in the spill area: 0 differences; 0 where a prefix fits and all do not
+rec_spill: at the map's scratch registers, 3 variant orders keep a key there: the solver places them
 SPU: 179 variants, 594 orders, 12 without the spill; 582 problems, 135 with keys (at most 54), 0 where the walk differs, 0 where the sum is not the peak
 SPU: 3129 checks, 741 keeping a key in the spill area: 0 differences; 0 where a prefix fits and all do not
+SPU: at the map's scratch registers, 36 variant orders keep a key there: the solver places them
 [exit 0]
