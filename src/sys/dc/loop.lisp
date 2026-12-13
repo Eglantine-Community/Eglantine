@@ -37,10 +37,4 @@
   (let ((cpu *cpu*) (cpi *cpi*))
     (declare (type sh cpu) (type u32 cpi))
     (run-until-frame-end (*dc-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-        (progn
-          (dc-step cpu cpi)
-          (when (>= (sh-stop cpu) 2)
-            (say 0 "run: SH-4 stopped at " (hex (sh-pc cpu) 8)
-                 " (refusal " (udec (sh-refused cpu)) ")")
-            (setq *dc-stop* 2)
-            (return))))))
+        (sh-step-or-fault cpu (dc-step cpu cpi) *dc-stop*))))

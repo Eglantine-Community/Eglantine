@@ -15,5 +15,5 @@ set(XSPE_MACHINE_MODES hle)
 set(XSPE_MACHINE_CPU sh4)
 set(XSPE_MACHINE_GPUS vk sw)
 set(XSPE_MACHINE_MAIN ${CMAKE_CURRENT_LIST_DIR}/show.lisp ${CMAKE_CURRENT_LIST_DIR}/main.lisp)
-# its programs use SH-4 ABI / standalone binaries
-set(XSPE_MACHINE_ABI none)
+# its programs follow the SuperH ELF calling convention (src/core/abi.lisp)
+set(XSPE_MACHINE_ABI sh-elf)

@@ -100,7 +100,7 @@
   (check "I_CTRL off: a pending line does not reach Cause.IP2" (ldb (byte 1 10) (aref (mips-cop0 *iop*) 13)) 0)
   (iop-io-write32 #x1F801078 1)
   (check "I_CTRL on: it does" (ldb (byte 1 10) (aref (mips-cop0 *iop*) 13)) 1)
-  (iop-io-write32 #x1F801070 (lognot 8))
+  (iop-io-write32 #x1F801070 (logand (lognot 8) #xFFFFFFFF))
   ;; a line with no handler: acknowledged, said
   (setq *iop-halt* 0)
   (put-iop (isa.mips:mips-assemble :r3000a '(spin (beq 0 0 spin) (sll 0 0 0)) #x80022000) #x22000)

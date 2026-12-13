@@ -46,7 +46,6 @@
   (setq *active-sh2* 0)
   (isa.sh::sh2-step *msh2*)
   (when (>= (sh-stop *msh2*) 2)
-    (setq *saturn-stop* 2)
     (return-from saturn-step nil))
   (when (= *ssh2-on* 1)
     (setq *active-sh2* 1)
@@ -63,9 +62,7 @@
   (let ((cpi *cpi*))
     (declare (type u32 cpi))
     (run-until-frame-end (*saturn-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-        (progn
-          (saturn-step cpi)
-          (when (/= *saturn-stop* 0) (return))))))
+        (sh-step-or-fault *msh2* (saturn-step cpi) *saturn-stop* :report nil))))
 
 (defun saturn-run ()
   "run dual SH-2 until a limit (*FRAME-LIMIT*, *INSN-LIMIT*) or Master SH-2 fault stops it"

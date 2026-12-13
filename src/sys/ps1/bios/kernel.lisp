@@ -548,18 +548,49 @@
         (return-from-exception)))
   0)
 
+(define-swi-hook-macro defps1-sc
+  :abi :mips-o32
+  :at #x00000080
+  :selector :imm
+  :selector-mask nil
+  :prefix "PS1/SC-"
+  :package :sys.ps1.bios
+  :cpu-sym nil
+  :extra-params ((tcb u32) (sr u32))
+  :arg-type u32
+  :reg-form (lambda (idx) `(rd32 (+ tcb 8 (* 4 (+ r-a0 ,idx)))))
+  :stack-form (lambda (off) `(rd32 (+ (rd32 (+ tcb 8 (* 4 r-sp))) ,off)))
+  :ret-form (lambda (place expr) (declare (ignore place)) `(wr32 (+ tcb 8 (* 4 r-v0)) ,expr)))
+
+(defps1-sc 0 "NoFunction" :ret :void :args () nil)
+
+(defps1-sc 1 "EnterCriticalSection" :ret :u32 :args ()
+  (wr32 (+ tcb #x94) (logand sr (lognot #x404)))
+  (if (= (logand sr #x404) #x404) 1 0))
+
+(defps1-sc 2 "ExitCriticalSection" :ret :void :args ()
+  (wr32 (+ tcb #x94) (logior sr #x404)))
+
+(defps1-sc 3 "ChangeThreadSubFunction" :ret :u32 :args ((fn :u32) (tcb-ptr :addr))
+  (wr32 (logand (rd32 k-process) #x1FFFFF) tcb-ptr)
+  1)
+
+(define-swi-dispatch ps1-syscall-dispatch
+  :abi :mips-o32
+  :at #x00000080
+  :mask nil
+  :cpu-sym nil
+  :num-sym num
+  :num-type u32
+  :extra-params ((tcb u32) (sr u32))
+  :doc "Dispatch PS1 BIOS SYSCALL number NUM (from a0) for TCB with saved status SR."
+  :otherwise ((post-event evclass-exc evspec-syscall)))
+
 (defun handle-syscall (tcb)
   (declare (type u32 tcb))
   (let ((sr (rd32 (+ tcb #x94))))
     (wr32 (+ tcb #x88) (+ (rd32 (+ tcb #x88)) 4))
-    (case (rd32 (+ tcb 8 (* 4 r-a0)))
-      (0 nil)
-      (1 (wr32 (+ tcb 8 (* 4 r-v0)) (if (= (logand sr #x404) #x404) 1 0))     ; EnterCriticalSection
-         (wr32 (+ tcb #x94) (logand sr (lognot #x404))))
-      (2 (wr32 (+ tcb #x94) (logior sr #x404)))                                ; ExitCriticalSection
-      (3 (wr32 (+ tcb 8 (* 4 r-v0)) 1)                                         ; ChangeThreadSubFunction
-         (wr32 (logand (rd32 k-process) #x1FFFFF) (rd32 (+ tcb 8 (* 4 r-a1)))))
-      (t (post-event evclass-exc evspec-syscall)))
+    (ps1-syscall-dispatch (rd32 (+ tcb 8 (* 4 r-a0))) tcb sr)
     (return-from-exception)))
 
 (defun hle-exception ()

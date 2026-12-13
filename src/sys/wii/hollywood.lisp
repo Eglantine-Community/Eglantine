@@ -203,31 +203,63 @@
          (say 1 "wii: IOS_IOCTLV " (hex ioctl 4) " on device kind " (udec kind) " is not implemented"))
        +ipc-einval+))))
 
+(define-swi-hook-macro defwii-ios
+  :abi :ppc32-eabi
+  :at #x0D000000
+  :selector :imm
+  :selector-mask #xFF
+  :prefix "WII/IOS-"
+  :package :sys.gc
+  :cpu-sym nil
+  :extra-params ((req-pa u32) (fd u32) (kind u8))
+  :arg-type u32
+  :return-value t
+  :reg-form (lambda (idx) `(gc-read32 (+ req-pa ,(+ 12 (* 4 idx))))))
+
+(defwii-ios 1 "IOS_Open" :ret :i32 :args ((path-pa :addr))
+  (ios-open path-pa))
+
+(defwii-ios 2 "IOS_Close" :ret :i32 :args ()
+  (ios-close fd))
+
+(defwii-ios 3 "IOS_Read" :ret :i32 :args ()
+  (if (/= kind +ios-dev-none+) 0 +ipc-einval+))
+
+(defwii-ios 4 "IOS_Write" :ret :i32 :args ((buf :addr) (len :u32))
+  (if (/= kind +ios-dev-none+) len +ipc-einval+))
+
+(defwii-ios 5 "IOS_Seek" :ret :i32 :args ()
+  (if (/= kind +ios-dev-none+) 0 +ipc-einval+))
+
+(defwii-ios 6 "IOS_Ioctl" :ret :i32
+  :args ((ioctl :u32) (in-pa :addr) (in-len :u32) (out-pa :addr) (out-len :u32))
+  (if (/= kind +ios-dev-none+) (ios-handle-ioctl kind ioctl out-pa out-len) +ipc-einval+))
+
+(defwii-ios 7 "IOS_Ioctlv" :ret :i32
+  :args ((ioctl :u32) (in-cnt :u32) (out-cnt :u32) (vec-pa :addr))
+  (if (/= kind +ios-dev-none+) (ios-handle-ioctlv kind ioctl in-cnt out-cnt vec-pa) +ipc-einval+))
+
+(define-swi-dispatch wii-ios-dispatch
+  :abi :ppc32-eabi
+  :at #x0D000000
+  :mask #xFF
+  :cpu-sym nil
+  :num-sym cmd
+  :num-type u32
+  :extra-params ((req-pa u32) (fd u32) (kind u8))
+  :return-value t
+  :doc "Dispatch Wii Hollywood IOS IPC command CMD (1..7) for command block at physical REQ-PA."
+  :otherwise (+ipc-einval+))
+
 (defun ios-dispatch (req-pa)
   "process the 32-byte IOS IPC command block at physical REQ-PA and store its result"
   (declare (type u32 req-pa))
   (setq *ipc-requests* (+ *ipc-requests* 1))
   (let* ((cmd (gc-read32 req-pa))
          (fd (gc-read32 (+ req-pa 8)))
-         (a0 (gc-read32 (+ req-pa 12)))
-         (a1 (gc-read32 (+ req-pa 16)))
-         (a2 (gc-read32 (+ req-pa 20)))
-         (a3 (gc-read32 (+ req-pa 24)))
-         (a4 (gc-read32 (+ req-pa 28)))
-         (kind (if (< fd +ios-max-fds+) (aref *ios-fd-kind* fd) +ios-dev-none+))
-         (res +ipc-einval+))
-    (declare (type u32 cmd fd a0 a1 a2 a3 a4 res) (type u8 kind))
-    (setq res
-          (case cmd
-            (1 (ios-open a0))
-            (2 (ios-close fd))
-            (3 (if (/= kind +ios-dev-none+) 0 +ipc-einval+))     ; IOS_READ stub
-            (4 (if (/= kind +ios-dev-none+) a1 +ipc-einval+))    ; IOS_WRITE stub
-            (5 (if (/= kind +ios-dev-none+) 0 +ipc-einval+))     ; IOS_SEEK stub
-            (6 (if (/= kind +ios-dev-none+) (ios-handle-ioctl kind a0 a3 a4) +ipc-einval+))
-            (7 (if (/= kind +ios-dev-none+) (ios-handle-ioctlv kind a0 a1 a2 a3) +ipc-einval+))
-            (t +ipc-einval+)))
-    (gc-write32 (+ req-pa 4) res))
+         (kind (if (< fd +ios-max-fds+) (aref *ios-fd-kind* fd) +ios-dev-none+)))
+    (declare (type u32 cmd fd) (type u8 kind))
+    (gc-write32 (+ req-pa 4) (wii-ios-dispatch cmd req-pa fd kind)))
   nil)
 
 ;;; ---- Hollywood MMIO registers (0D000000h / 0D800000h) ----------------------------------------
