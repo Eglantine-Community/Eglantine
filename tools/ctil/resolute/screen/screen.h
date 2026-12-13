@@ -125,6 +125,16 @@ int32_t CTIL_N(host_scr_guest)(uint32_t ea, uint32_t width, uint32_t height, uin
 /* 1 while the window holds display buffer BUF shown in place (it may read it still: the guest must not write it),
    else 0; the window's events read first */
 int32_t CTIL_N(host_scr_guest_held)(uint32_t buf);
+/* 1 when a window is open (not offscreen), else 0 */
+uint32_t CTIL_N(host_scr_has_window)(void);
+/* raw-GPU scanout target buffers (window.h: win_scanout_get / _show) and PRIME dma-buf import (win_dmabuf_import / _show / _idle) */
+int32_t CTIL_N(host_scr_scanout_get)(uint32_t i, uint32_t width, uint32_t height, uint32_t fourcc, uint64_t modifier);
+uint64_t CTIL_N(host_scr_scanout_info)(uint32_t i, uint32_t what);
+int32_t CTIL_N(host_scr_scanout_show)(uint32_t i, int32_t acquire_fence_fd);
+int32_t CTIL_N(host_scr_dmabuf_import)(uint32_t i, int32_t fd, uint32_t width, uint32_t height, uint32_t stride,
+				       uint32_t offset, uint32_t fourcc, uint64_t modifier);
+int32_t CTIL_N(host_scr_dmabuf_show)(uint32_t i, int32_t acquire_fence_fd);
+int32_t CTIL_N(host_scr_dmabuf_idle)(uint32_t i);
 /* the window's events -> 1 once it was asked to close */
 int32_t CTIL_N(host_scr_poll)(void);
 /* the window's title, a character a call, 0 ending it (the window state's) */

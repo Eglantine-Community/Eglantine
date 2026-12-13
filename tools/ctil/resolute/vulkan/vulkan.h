@@ -95,6 +95,12 @@ uint64_t CTIL_N(host_vkp_image_layer_view)(uint32_t image, uint32_t layer);
 uint64_t CTIL_N(host_vkp_upload_buffer)(uint32_t k);
 uint32_t CTIL_N(host_vkp_upload_chunk)(void);
 uint32_t CTIL_N(host_vkp_upload_cached)(void);
+uint32_t CTIL_N(host_vkp_vram_visible)(void);
+uint32_t CTIL_N(host_vkp_present_direct)(void);
+void CTIL_N(host_vkp_set_present_direct)(uint32_t on);
+uint32_t CTIL_N(host_vkp_frame_dump)(void);
+void CTIL_N(host_vkp_set_frame_dump)(uint32_t on);
+uint64_t CTIL_N(host_vkp_now_ns)(void);
 void CTIL_N(host_vkp_read_barrier)(uint64_t command_buffer);
 uint32_t CTIL_N(host_vkp_upload_size)(void);
 uint32_t CTIL_N(host_vkp_in_flight)(void);
@@ -105,6 +111,8 @@ void CTIL_N(host_vkp_say)(const char *s);
 void CTIL_N(host_vkp_put8)(uint32_t offset, uint32_t value);
 void CTIL_N(host_vkp_put16)(uint32_t offset, uint32_t value);
 void CTIL_N(host_vkp_put32)(uint32_t offset, uint32_t value);
+void CTIL_N(host_vkp_put64)(uint32_t offset, uint64_t value);
+uint64_t CTIL_N(host_vkp_up_get64)(uint32_t offset);
 void CTIL_N(host_vkp_put_words)(uint32_t offset, const uint32_t *words, uint32_t from, uint32_t count);
 void CTIL_N(host_vkp_put_span)(uint32_t offset, const uint32_t *words, uint32_t from, uint32_t count);
 void CTIL_N(host_vkp_put_pages)(uint32_t offset, const uint32_t *words, uint32_t from, uint32_t count);
@@ -142,6 +150,7 @@ int32_t CTIL_N(host_vkp_read_image_aspect)(uint32_t image, uint32_t width, uint3
 int32_t CTIL_N(host_vkp_read_image_rect)(uint32_t image, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 	uint32_t offset, uint32_t texel_bytes, uint32_t aspect);
 void CTIL_N(host_vkp_wait)(void);
+void CTIL_N(host_vkp_wait_last)(void);
 void CTIL_N(host_vkp_get_guest)(uint32_t ea, uint32_t offset, uint32_t bytes, uint32_t swap);
 uint32_t CTIL_N(host_vkp_get)(uint32_t offset, uint32_t bytes);
 void CTIL_N(host_vkp_get_span)(uint32_t offset, uint32_t *words, uint32_t from, uint32_t count);
@@ -158,13 +167,18 @@ void CTIL_N(host_vkp_query_clear)(void);
 uint64_t CTIL_N(host_vkp_query_read)(void);
 /* the rasterizers' memory (src/present/raster.lisp) */
 int32_t CTIL_N(host_vkp_raster_open)(uint32_t width, uint32_t height, uint32_t bits);
+int32_t CTIL_N(host_vkp_recs_open)(uint32_t size, uint32_t kind);
+void CTIL_N(host_vkp_recs_put32)(uint32_t offset, uint32_t value);
+void CTIL_N(host_vkp_recs_put_span)(uint32_t offset, const uint32_t *words, uint32_t from, uint32_t count);
 uint32_t CTIL_N(host_vkp_shader_int64)(void);
 uint32_t CTIL_N(host_vkp_shader_float64)(void);
 uint32_t CTIL_N(host_vkp_raster_data_range)(void);
 uint64_t CTIL_N(host_vkp_raster_pipeline)(uint64_t module);
 void CTIL_N(host_vkp_raster_dispatch)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy);
+void CTIL_N(host_vkp_raster_dispatch_recs)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy);
 void CTIL_N(host_vkp_raster_upload)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t offset);
 int32_t CTIL_N(host_vkp_raster_read)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t offset);
+int32_t CTIL_N(host_vkp_raster_read_runs)(const uint32_t *starts, const uint32_t *counts, uint32_t nruns);
 uint32_t CTIL_N(host_vkp_raster_output)(uint32_t w, uint32_t h);
 /* GCN compute programs (src/isel/pm4vkwg.lisp) */
 uint64_t CTIL_N(host_vkp_compute_pipeline)(uint64_t module);

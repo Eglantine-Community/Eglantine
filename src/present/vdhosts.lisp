@@ -39,6 +39,27 @@
 ;; 1 while the window holds display buffer BUF shown in place (it may read it still: the guest must not write it),
 ;; else 0. The reference holds nothing
 (defhost host-scr-guest-held ((buf u32)) s32 0)
+;; 1 when a window is open (not offscreen), else 0
+(defhost host-scr-has-window () u32 0)
+;; raw-GPU scanout target buffers (window.h: win_scanout_get / _show) and PRIME dma-buf import (win_dmabuf_import / _show / _idle)
+(defhost host-scr-scanout-get ((i u32) (width u32) (height u32) (fourcc u32) (modifier u64)) s32
+  (declare (ignore i width height fourcc modifier))
+  -1)
+(defhost host-scr-scanout-info ((i u32) (what u32)) u64
+  (declare (ignore i what))
+  0)
+(defhost host-scr-scanout-show ((i u32) (acquire-fence-fd s32)) s32
+  (declare (ignore i acquire-fence-fd))
+  -1)
+(defhost host-scr-dmabuf-import ((i u32) (fd s32) (width u32) (height u32) (stride u32) (offset u32) (fourcc u32) (modifier u64)) s32
+  (declare (ignore i fd width height stride offset fourcc modifier))
+  -1)
+(defhost host-scr-dmabuf-show ((i u32) (acquire-fence-fd s32)) s32
+  (declare (ignore i acquire-fence-fd))
+  -1)
+(defhost host-scr-dmabuf-idle ((i u32)) s32
+  (declare (ignore i))
+  1)
 ;; 1 once the window was asked to close
 (defhost host-scr-poll () s32 0)
 ;; the last picture as a PPM file at PATH -> 0, or -1

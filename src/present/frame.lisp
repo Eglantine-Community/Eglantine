@@ -129,6 +129,7 @@
     (setf (pr-open p) 1)
     (present-pick-depth)
     (present-pick-formats)
+    (present-vk-sync-plan)
     (present-gpu-open p)
     0))
 
@@ -188,7 +189,11 @@
 ;;; A GPU whose own objects the presenter keeps (the RSX's textures and
 ;;; translated programs, src/isel/rsxvk*.lisp) defines these again.
 
-(declaim (notinline present-gpu-open present-gpu-close))
+(declaim (notinline present-gpu-open present-gpu-close present-vk-sync-plan))
+
+(defun present-vk-sync-plan ()
+  "sync :vk-pages buffer-plan classes and apply present/dump plan choices (defined in raster.lisp)"
+  nil)
 
 (defun present-gpu-open (p)
   "the presenter was opened: the GPU's caches start empty"
@@ -317,6 +322,7 @@
   (present-materialize-clears p 0)
   (present-end-pass-raw p 0)
   (present-place p)
+  (present-vk-sync-plan)
   (host-vkp-frame-end image)
   (when (= (pr-in-flight p) 2)
     (setf (pr-slot p) (logxor (pr-slot p) 1)))

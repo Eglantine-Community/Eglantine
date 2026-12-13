@@ -64,6 +64,10 @@
          (up-m (aref (amdgpu-bo-map g) present::*amr-bo-up*))
          (up-va (aref (amdgpu-bo-va g) present::*amr-bo-up*))
          (up-sz (aref (amdgpu-bo-bytes g) present::*amr-bo-up*))
+         (recs-bo present::*amr-bo-recs*)
+         (recs-m (if (>= recs-bo 0) (aref (amdgpu-bo-map g) recs-bo) 0))
+         (recs-va (if (>= recs-bo 0) (aref (amdgpu-bo-va g) recs-bo) 0))
+         (recs-sz (if (>= recs-bo 0) (aref (amdgpu-bo-bytes g) recs-bo) 0))
          (out-m (aref (amdgpu-bo-map g) present::*amr-bo-out*))
          (out-va (aref (amdgpu-bo-va g) present::*amr-bo-out*))
          (out-sz (aref (amdgpu-bo-bytes g) present::*amr-bo-out*))
@@ -81,6 +85,8 @@
     (rdna-exec-map-va (+ mem-va +snap-byte-off+) +snap-bytes+)
     (rdna-exec-map-va ka-va ka-sz)
     (rdna-exec-map-va up-va up-sz)
+    (when (and (>= recs-bo 0) (> recs-sz 0))
+      (rdna-exec-map-va recs-va recs-sz))
     (rdna-exec-map-va out-va out-sz)
     (rdna-exec-map-va rb-va rb-sz)
     (when uptr-arr
@@ -101,6 +107,8 @@
           (copy-map-to-rdna mem-m mem-va +snap-byte-off+ +snap-bytes+)))
     (copy-map-to-rdna ka-m ka-va 0 ka-sz)
     (copy-map-to-rdna up-m up-va 0 up-sz)
+    (when (and (>= recs-bo 0) (> recs-sz 0))
+      (copy-map-to-rdna recs-m recs-va 0 recs-sz))
     (copy-map-to-rdna out-m out-va 0 out-sz)
     (copy-map-to-rdna rb-m rb-va 0 rb-sz)
     (incf *ib-runs*)
@@ -239,6 +247,7 @@
       present::*amr-shader-bytes*   524288
       present::*amr-kernarg-bytes*  16384
       present::*amr-upload-bytes*   65536
+      present::*amr-recs-bytes*     32768
       present::*amr-out-bytes*      16384
       present::*amr-readback-bytes* 131072)
 

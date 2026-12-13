@@ -215,6 +215,13 @@
                    (amdgpu-const "AMDGPU_GEM_CREATE_NO_CPU_ACCESS")
                    (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE") (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE"))))
 
+(defun am-vram-mapped-bo (size)
+  "a CPU-visible write-combined buffer in device-local VRAM (AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED), mapped and bound in the GPU's VM -> its number, or -1"
+  (declare (type u64 size))
+  (amdgpu-bo-alloc *am* size (amdgpu-const "AMDGPU_GEM_DOMAIN_VRAM")
+                   (amdgpu-const "AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED")
+                   (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE") (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE"))))
+
 (defun am-fill-ensure ()
   "allocate fill-target and fill-out BOs on demand and write their VAs into buffer 2 -> 1 or 0"
   (when (and (>= *am-bo-fill-target* 0) (>= *am-bo-fill-out* 0))

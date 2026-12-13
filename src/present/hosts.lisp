@@ -84,6 +84,12 @@
 (defhost host-vkp-upload-size () u32 #x2000000)
 (defhost host-vkp-upload-chunk () u32 #x2000000)
 (defhost host-vkp-upload-cached () u32 0)
+(defhost host-vkp-vram-visible () u32 0)
+(defhost host-vkp-present-direct () u32 0)
+(defhost host-vkp-set-present-direct ((on u32)) nil nil)
+(defhost host-vkp-frame-dump () u32 0)
+(defhost host-vkp-set-frame-dump ((on u32)) nil nil)
+(defhost host-vkp-now-ns () u64 1000000000)
 (defhost host-vkp-in-flight () u32 1)
 ;; before a draw that reads its pixel's colour in place (set 0 binding 20): the earlier draws' writes
 ;; made visible to its reads
@@ -115,6 +121,8 @@
 (defhost host-vkp-put8 ((offset u32) (value u32)) nil nil)
 (defhost host-vkp-put16 ((offset u32) (value u32)) nil nil)
 (defhost host-vkp-put32 ((offset u32) (value u32)) nil nil)
+(defhost host-vkp-put64 ((offset u32) (value u64)) nil nil)
+(defhost host-vkp-up-get64 ((offset u32)) u64 0)
 ;; COUNT words of WORDS from word FROM into the upload buffer at OFFSET: a block of a shader's parameters
 ;; or its bulk data in one call, not a call each word (nothing when FROM + COUNT is past the 256 words)
 (defhost host-vkp-put-words ((offset u32) (words (simple-array (unsigned-byte 32) (256))) (from u32) (count u32)) nil
@@ -139,7 +147,7 @@
   (declare (ignore words))
   nil)
 ;; the upload buffer is the host's: nothing of the description reads it back
-(storeless-hosts host-vkp-put8 host-vkp-put16 host-vkp-put32 host-vkp-put-words host-vkp-put-span host-vkp-put-pages host-vkp-put-span64)
+(storeless-hosts host-vkp-put8 host-vkp-put16 host-vkp-put32 host-vkp-put64 host-vkp-put-words host-vkp-put-span host-vkp-put-pages host-vkp-put-span64)
 
 ;; the frame's command buffer, recording (waits for the last frame first)
 (defhost host-vkp-frame-begin () u64
@@ -284,6 +292,11 @@
   (present-ref-trace "wait")
   nil)
 
+;; wait only for the most recently submitted slot's fence (per-slot readback wait)
+(defhost host-vkp-wait-last () nil
+  (present-ref-trace "wait-last")
+  nil)
+
 ;; BYTES of the write-back buffer at OFFSET into guest memory at EA, every SWAP bytes reversed
 (defhost host-vkp-get-guest ((ea u32) (offset u32) (bytes u32) (swap u32)) nil
   (present-ref-trace "get-guest" ea offset bytes swap)
@@ -378,6 +391,16 @@
   (present-ref-trace "raster-open" width height bits)
   0)
 
+;; dedicated batch records/states buffer of SIZE bytes in KIND (0 host-cached, 1 host-wc, 2 device-mapped) -> 0 or -1
+(defhost host-vkp-recs-open ((size u32) (kind u32)) s32
+  (present-ref-trace "recs-open" size kind)
+  0)
+(defhost host-vkp-recs-put32 ((offset u32) (value u32)) nil nil)
+(defhost host-vkp-recs-put-span ((offset u32) (words (simple-array (unsigned-byte 32) (262144))) (from u32) (count u32)) nil
+  (declare (ignore words))
+  nil)
+(storeless-hosts host-vkp-recs-put32 host-vkp-recs-put-span)
+
 ;; the bytes from an upload chunk's start that a shader's bulk data (binding 3) reaches: the chunk's, or
 ;; the device's maxStorageBufferRange when that is less
 (defhost host-vkp-raster-data-range () u32
@@ -402,6 +425,11 @@
   (present-ref-trace "raster-dispatch" offset gx gy)
   nil)
 
+;; same as host-vkp-raster-dispatch, with binding 3 bound to the dedicated recs buffer
+(defhost host-vkp-raster-dispatch-recs ((pipeline u64) (offset u32) (gx u32) (gy u32)) nil
+  (present-ref-trace "raster-dispatch-recs" offset gx gy)
+  nil)
+
 ;; the upload buffer at OFFSET (W x H texels, rows packed) into the memory at (X, Y)
 (defhost host-vkp-raster-upload ((x u32) (y u32) (w u32) (h u32) (offset u32)) nil
   (present-ref-trace "raster-upload" x y w h offset)
@@ -410,6 +438,14 @@
 ;; the memory's rectangle into the write-back buffer at OFFSET, rows packed -> 0, or -1
 (defhost host-vkp-raster-read ((x u32) (y u32) (w u32) (h u32) (offset u32)) s32
   (present-ref-trace "raster-read" x y w h offset)
+  0)
+
+;; NRUNS disjoint runs of GS pages (STARTS[i]..STARTS[i]+COUNTS[i]-1) into wb at STARTS[i]*8192 in one copy -> 0 or -1
+(defhost host-vkp-raster-read-runs ((starts (simple-array (unsigned-byte 32) (256)))
+                                    (counts (simple-array (unsigned-byte 32) (256)))
+                                    (nruns u32)) s32
+  (declare (ignore starts counts))
+  (present-ref-trace "raster-read-runs" nruns)
   0)
 
 ;; the output picture, W x H RGBA8 (binding 2) -> its image number, 0 on failure

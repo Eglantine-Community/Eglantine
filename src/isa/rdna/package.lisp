@@ -33,13 +33,17 @@
     #:defrdnasem #:defrdnasem-hand #:find-rdna-sem #:rdna-sem-list #:rdnas-name #:rdnas-width #:rdnas-body
     #:rdnas-hand #:rdna-int-valu #:rdna-float-valu #:rdna-forms-named
     ;; amdgpu DRM kernel interface (kmd.lisp) and GFX10 compute PM4 builder (pm4.lisp)
-    #:amdgpu #:make-amdgpu #:amdgpu-open #:amdgpu-query-info #:amdgpu-ctx-create #:amdgpu-ctx-destroy
+    #:amdgpu #:make-amdgpu #:amdgpu-open #:amdgpu-query-info #:amdgpu-query-memory #:amdgpu-vram-visible-p
+    #:amdgpu-ctx-create #:amdgpu-ctx-destroy
     #:amdgpu-syncobj-create #:amdgpu-syncobj-destroy #:amdgpu-bo-alloc #:amdgpu-bo-userptr #:amdgpu-bo-free
+    #:amdgpu-bo-export-dmabuf #:amdgpu-bo-import-dmabuf
     #:amdgpu-submit #:amdgpu-submit-at #:amdgpu-wait-cs #:amdgpu-wait-syncobj #:amdgpu-close
     #:amdgpu-fd #:amdgpu-ctx #:amdgpu-device-id #:amdgpu-family #:amdgpu-cu-count
+    #:amdgpu-ids-flags #:amdgpu-pcie-gen #:amdgpu-pcie-num-lanes #:amdgpu-vram-total #:amdgpu-vram-visible
     #:amdgpu-gpu-counter-freq #:amdgpu-wave-size #:amdgpu-gc-major #:amdgpu-gc-minor
     #:amdgpu-ib-size-align #:amdgpu-compute-rings #:amdgpu-seq
     #:amdgpu-bo-va #:amdgpu-bo-map #:amdgpu-bo-handle #:amdgpu-bo-bytes #:amdgpu-bo-userptr-addr #:amdgpu-cs-userptr
+    #:host-amdgpu-close
     #:host-amdgpu-map-write32 #:host-amdgpu-map-write64 #:host-amdgpu-map-read32 #:host-amdgpu-map-read64
     #:host-amdgpu-map-put-span #:host-amdgpu-map-put-pages #:host-amdgpu-map-put-span64 #:host-amdgpu-map-get-span
     #:host-amdgpu-pages-addr

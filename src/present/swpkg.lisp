@@ -20,8 +20,16 @@
     #:present-raster-int64-p #:present-raster-memory #:present-raster-module-pipeline
     #:present-raster-module-failed
     #:present-raster-block #:present-raster-block-data #:present-raster-data-word
-    #:present-raster-put16 #:present-raster-put32 #:present-raster-put-words
+    #:present-raster-put16 #:present-raster-put32 #:present-raster-put64 #:present-raster-up-get64
+    #:present-raster-put-words
     #:present-raster-put-span #:present-raster-put-pages #:present-raster-put-span64 #:present-raster-get #:present-raster-get-span
+    #:present-raster-read-older-pages
+    #:present-raster-xfer-in-place-p #:present-raster-recs-in-place-p #:present-raster-tail-shadow-p
+    #:present-raster-up-alloc #:present-raster-up-grow #:present-raster-up-shrink
+    #:present-raster-up-word #:present-raster-up-same-chunk-p #:present-raster-xfer-slice-cap
+    #:present-raster-recs-begin #:present-raster-recs-room-p #:present-raster-recs-flush
+    #:present-raster-recs-alloc #:present-raster-recs-alloc-state
+    #:present-raster-recs-put32 #:present-raster-recs-word #:present-raster-dispatch-recs
     #:present-raster-dispatch #:present-raster-upload-begin #:present-raster-upload
     #:present-raster-read #:present-raster-output #:present-raster-hash-rgb
     #:present-raster-hash-later #:present-raster-hashes #:present-raster-hash-take

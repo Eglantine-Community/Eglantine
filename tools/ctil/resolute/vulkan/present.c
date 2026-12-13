@@ -193,8 +193,10 @@ static struct {
 	VkCommandBuffer cb[FRAMES_IN_FLIGHT];
 	VkFence fence[FRAMES_IN_FLIGHT];
 	int recording, submitted[FRAMES_IN_FLIGHT];
-	uint32_t in_flight, slot;
+	uint32_t in_flight, slot, last_submit_slot;
 	uint32_t width, height, frames;
+	uint32_t vram_visible, frame_dump, use_direct;
+	uint32_t last_shown_img, read_stale;
 	/* the picture's place in the shown image (host_vkp_show_rect): 0 wide, all of it */
 	uint32_t show_x, show_y, show_w, show_h;
 	/* window: full screen, and whether its size follows the console's mode (not when the user gave one) */
@@ -290,6 +292,12 @@ static struct {
 	VkPipelineLayout raster_layout;
 	VkDescriptorPool raster_pool;
 	VkDescriptorSet raster_set[UPLOAD_CHUNKS];
+	VkDescriptorSet raster_recs_set[UPLOAD_CHUNKS];
+	VkBuffer recs_buf;
+	VkDeviceMemory recs_mem;
+	uint8_t *recs_ptr;
+	uint32_t recs_size;
+	uint32_t recs_kind;
 	uint32_t raster_data_range;        /* binding 3's bytes from a chunk's start: the chunk, or less when
 	                                      maxStorageBufferRange is (lavapipe: 128 MiB of a 256 MiB chunk) */
 	VkPipeline raster_pipes[RASTER_PIPES]; /* the compute pipelines made, destroyed at close */
@@ -520,11 +528,15 @@ static int make_upload(void)
 	P.up_local = local != 0;
 	{
 		VkMemoryRequirements ureq;
-		int32_t ut;
+		int32_t ut, bt;
 		vkGetBufferMemoryRequirements(P.dev, P.up_buf[0], &ureq);
 		ut = memory_type(ureq.memoryTypeBits,
 			local ? local : (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
 		P.up_cached = (ut >= 0 && (mp.memoryTypes[ut].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ? 1u : 0u;
+		bt = memory_type(ureq.memoryTypeBits, bar);
+		P.vram_visible = (bt >= 0 &&
+			!(getenv(CTIL_ENV("VK_UPLOAD_HOST")) && strcmp(getenv(CTIL_ENV("VK_UPLOAD_HOST")), "0") != 0) &&
+			mp.memoryHeaps[mp.memoryTypes[bt].heapIndex].size >= 16ull * UPLOAD_SIZE) ? 1u : 0u;
 	}
 	if (P.up_want_local) {
 		if (P.up_local)
@@ -1360,11 +1372,14 @@ static int make_swapchains(void)
 	uint32_t w;
 	P.direct = 1;
 	for (w = 0; w < CTIL_WIN_N; w++) {
+		VkFormatProperties fp;
 		if (make_swapchain(w))
 			return -1;
-		if (P.win[w].mode == CTIL_WIN_FIFO)
+		vkGetPhysicalDeviceFormatProperties(P.pd, (VkFormat)P.win[w].format, &fp);
+		if (P.win[w].mode == CTIL_WIN_FIFO || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT))
 			P.direct = 0;
 	}
+	P.use_direct = (uint32_t)P.direct;
 	return 0;
 }
 #endif
@@ -1746,6 +1761,7 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 		one_shot_end(cb);
 		P.out.layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+		P.frame_dump = getenv(CTIL_ENV("PRESENT_DUMP")) != NULL ? 1u : 0u;
 	}
 	P.open = 1;
 	return 0;
@@ -1779,6 +1795,13 @@ void CTIL_N(host_vkp_close)(void)
 	P.up_n = 0;
 	vkDestroyBuffer(P.dev, P.wb_buf, NULL);
 	vkFreeMemory(P.dev, P.wb_mem, NULL);
+	if (P.recs_buf) {
+		vkDestroyBuffer(P.dev, P.recs_buf, NULL);
+		vkFreeMemory(P.dev, P.recs_mem, NULL);
+		P.recs_buf = VK_NULL_HANDLE;
+		P.recs_mem = VK_NULL_HANDLE;
+		P.recs_ptr = NULL;
+	}
 	destroy_image(&P.raster);
 	for (i = 0; i < P.nraster_pipes; i++)
 		vkDestroyPipeline(P.dev, P.raster_pipes[i], NULL);
@@ -2093,6 +2116,39 @@ uint32_t CTIL_N(host_vkp_upload_cached)(void)
 	return P.up_cached;
 }
 
+/* 1 when a DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT heap >= 16 x UPLOAD_SIZE is available (ReBAR/UMA) */
+uint32_t CTIL_N(host_vkp_vram_visible)(void)
+{
+	return P.open ? P.vram_visible : 0u;
+}
+
+uint32_t CTIL_N(host_vkp_present_direct)(void)
+{
+	return (P.open && P.window && P.direct) ? 1u : 0u;
+}
+
+void CTIL_N(host_vkp_set_present_direct)(uint32_t on)
+{
+	P.use_direct = on ? 1u : 0u;
+}
+
+uint32_t CTIL_N(host_vkp_frame_dump)(void)
+{
+	return P.open ? P.frame_dump : 0u;
+}
+
+void CTIL_N(host_vkp_set_frame_dump)(uint32_t on)
+{
+	P.frame_dump = on ? 1u : 0u;
+}
+
+uint64_t CTIL_N(host_vkp_now_ns)(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
 /* what the device can do with FORMAT (a VkFormat) in optimal tiling: bit 0
    depth/stencil attachment, 1 colour attachment, 2 sampled, 3 transfer
    source, 4 transfer destination, 5 storage image; 0 when no device is open */
@@ -2159,6 +2215,22 @@ void CTIL_N(host_vkp_put32)(uint32_t offset, uint32_t value)
 	uint8_t *q = up_at(offset, 4);
 	if (q)
 		memcpy(q, &value, 4);
+}
+
+void CTIL_N(host_vkp_put64)(uint32_t offset, uint64_t value)
+{
+	uint8_t *q = up_at(offset, 8);
+	if (q)
+		memcpy(q, &value, 8);
+}
+
+uint64_t CTIL_N(host_vkp_up_get64)(uint32_t offset)
+{
+	uint64_t v = 0;
+	uint8_t *q = up_at(offset, 8);
+	if (q)
+		memcpy(&v, q, 8);
+	return v;
 }
 
 /* COUNT of the 256 WORDS from word FROM at OFFSET: a parameter block or its bulk data in one copy */
@@ -3128,6 +3200,40 @@ static void settle(void)
 		CTIL_N(host_vkp_wait)();
 }
 
+/* headless lazy readback (V12): when frame_dump == 0, host_vkp_frame_end elides the per-frame blit +
+   copy-to-read_buf; materialize on demand before host_vkp_pixel, host_vkp_dump, or freeing the last shown image */
+static void materialize_headless_readback(void)
+{
+	VkCommandBuffer cb;
+	VkBufferImageCopy c;
+	struct target *src;
+	if (!P.open || P.window || !P.read_stale || !P.read_ptr)
+		return;
+	settle();
+	src = (P.last_shown_img && P.last_shown_img <= P.nimg && P.img[P.last_shown_img - 1].image &&
+	       !P.img[P.last_shown_img - 1].depth) ? &P.img[P.last_shown_img - 1] : NULL;
+	cb = one_shot_begin();
+	if (!cb)
+		return;
+	if (src)
+		blit(cb, src, P.out.image, P.width, P.height);
+	else
+		clear_black(cb, P.out.image);
+	barrier(cb, P.out.image, P.out.format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+	memset(&c, 0, sizeof c);
+	c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	c.imageSubresource.layerCount = 1;
+	c.imageExtent.width = P.width;
+	c.imageExtent.height = P.height;
+	c.imageExtent.depth = 1;
+	vkCmdCopyImageToBuffer(cb, P.out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, P.read_buf, 1, &c);
+	barrier(cb, P.out.image, P.out.format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+	one_shot_end(cb);
+	P.read_stale = 0;
+}
+
 int32_t CTIL_N(host_vkp_frame_end)(uint32_t image)
 {
 	VkSubmitInfo si;
@@ -3162,7 +3268,7 @@ int32_t CTIL_N(host_vkp_frame_end)(uint32_t image)
 			}
 			if (remake)
 				show_remake();
-			if (P.direct) {
+			if (P.direct && P.use_direct) {
 				r = frame_present_direct(cb, src, s, &si, t_end);
 			} else {
 				/* the picture goes into each SHOW, and the display's thread is told: it does the waiting */
@@ -3189,6 +3295,8 @@ int32_t CTIL_N(host_vkp_frame_end)(uint32_t image)
 			}
 			P.recording = 0;
 			P.submitted[s] = (r == VK_SUCCESS);
+			if (r == VK_SUCCESS)
+				P.last_submit_slot = s;
 			if (P.in_flight > 1u)
 				P.slot ^= 1u;
 			P.frames++;
@@ -3196,22 +3304,28 @@ int32_t CTIL_N(host_vkp_frame_end)(uint32_t image)
 		}
 #endif
 		{
-			VkBufferImageCopy c;
-			if (src)
-				blit(cb, src, P.out.image, P.width, P.height);
-			else
-				clear_black(cb, P.out.image);
-			barrier(cb, P.out.image, P.out.format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-			memset(&c, 0, sizeof c);
-			c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			c.imageSubresource.layerCount = 1;
-			c.imageExtent.width = P.width;
-			c.imageExtent.height = P.height;
-			c.imageExtent.depth = 1;
-			vkCmdCopyImageToBuffer(cb, P.out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, P.read_buf, 1, &c);
-			barrier(cb, P.out.image, P.out.format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-				VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+			if (P.frame_dump) {
+				VkBufferImageCopy c;
+				if (src)
+					blit(cb, src, P.out.image, P.width, P.height);
+				else
+					clear_black(cb, P.out.image);
+				barrier(cb, P.out.image, P.out.format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+					VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+				memset(&c, 0, sizeof c);
+				c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+				c.imageSubresource.layerCount = 1;
+				c.imageExtent.width = P.width;
+				c.imageExtent.height = P.height;
+				c.imageExtent.depth = 1;
+				vkCmdCopyImageToBuffer(cb, P.out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, P.read_buf, 1, &c);
+				barrier(cb, P.out.image, P.out.format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+				P.read_stale = 0;
+			} else {
+				P.read_stale = 1;
+			}
+			P.last_shown_img = image;
 			vkEndCommandBuffer(cb);
 			r = queue_submit(&si, P.fence[s]);
 			P.recording = 0;
@@ -3219,14 +3333,11 @@ int32_t CTIL_N(host_vkp_frame_end)(uint32_t image)
 				fail("vkQueueSubmit", r);
 				return -1;
 			}
-			/* headless: the frame is not waited for here. The next one records into the other slot while the
-			   device runs this one; its slot's next frame_begin waits for it, and so does a reader of its
-			   pixels (host_vkp_pixel, host_vkp_dump: settle) or of the write-back buffer (host_vkp_wait). A
-			   picture it copied for its hash (host_vkp_hash_later) is hashed at that wait (slot_done).
-			   Frame N+1's commands follow N's in the queue, after frame_begin's barrier */
 			P.submitted[s] = 1;
+			P.last_submit_slot = s;
 			P.frames++;
-			dump_frame();
+			if (P.frame_dump)
+				dump_frame();
 			if (P.in_flight > 1u)
 				P.slot ^= 1u;
 			return 0;
@@ -3241,6 +3352,7 @@ uint32_t CTIL_N(host_vkp_pixel)(uint32_t x, uint32_t y)
 	const uint8_t *p;
 	if (!P.read_ptr || x >= P.width || y >= P.height)
 		return 0;
+	materialize_headless_readback();
 	settle();
 	p = P.read_ptr + ((size_t)y * P.width + x) * 4;
 	return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -3253,6 +3365,7 @@ int32_t CTIL_N(host_vkp_dump)(const char *path)
 	uint32_t x, y;
 	if (!P.read_ptr)
 		return -1;
+	materialize_headless_readback();
 	settle();
 	f = fopen(path, "wb");
 	if (!f)
@@ -3338,6 +3451,11 @@ void CTIL_N(host_vkp_image_free)(uint32_t image)
 	uint32_t s = P.slot;
 	if (image == 0 || image > P.nimg || !P.img[image - 1].image)
 		return;
+	if (image == P.last_shown_img) {
+		if (P.read_stale)
+			materialize_headless_readback();
+		P.last_shown_img = 0;
+	}
 	if (P.recording || P.submitted[0] || P.submitted[1]) {
 		if (P.nretire[s] < MAX_IMAGES) {
 			P.retire[s][P.nretire[s]++] = P.img[image - 1];
@@ -3622,6 +3740,28 @@ void CTIL_N(host_vkp_wait)(void)
 	}
 }
 
+/* wait ONLY for the most recently submitted slot's fence (PR 7 per-slot readback wait),
+   preserving FIFO deferred-hash order if both slots carry deferred hashes */
+void CTIL_N(host_vkp_wait_last)(void)
+{
+	uint32_t s = P.last_submit_slot;
+	uint32_t other = (P.in_flight > 1u) ? (s ^ 1u) : s;
+	if (!P.open)
+		return;
+	if (other != s && P.submitted[other] && P.hash_px[other] && P.hash_px[s]) {
+		vkWaitForFences(P.dev, 1, &P.fence[other], VK_TRUE, UINT64_MAX);
+		vkResetFences(P.dev, 1, &P.fence[other]);
+		P.submitted[other] = 0;
+		slot_done(other);
+	}
+	if (P.submitted[s]) {
+		vkWaitForFences(P.dev, 1, &P.fence[s], VK_TRUE, UINT64_MAX);
+		vkResetFences(P.dev, 1, &P.fence[s]);
+		P.submitted[s] = 0;
+		slot_done(s);
+	}
+}
+
 /* BYTES of the write-back buffer at OFFSET into guest memory at EA, every SWAP bytes reversed */
 void CTIL_N(host_vkp_get_guest)(uint32_t ea, uint32_t offset, uint32_t bytes, uint32_t swap)
 {
@@ -3829,10 +3969,10 @@ int32_t CTIL_N(host_vkp_raster_open)(uint32_t width, uint32_t height, uint32_t b
 	ps[2].descriptorCount = 1;
 	memset(&pi, 0, sizeof pi);
 	pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-	ps[0].descriptorCount *= P.up_n;
-	ps[1].descriptorCount *= P.up_n;
-	ps[2].descriptorCount *= P.up_n;
-	pi.maxSets = P.up_n;
+	ps[0].descriptorCount *= 2u * P.up_n;
+	ps[1].descriptorCount *= 2u * P.up_n;
+	ps[2].descriptorCount *= 2u * P.up_n;
+	pi.maxSets = 2u * P.up_n;
 	pi.poolSizeCount = 3;
 	pi.pPoolSizes = ps;
 	if (vkCreateDescriptorPool(P.dev, &pi, NULL, &P.raster_pool) != VK_SUCCESS)
@@ -3882,6 +4022,103 @@ int32_t CTIL_N(host_vkp_raster_open)(uint32_t width, uint32_t height, uint32_t b
 	one_shot_end(cb);
 	P.raster.layout = VK_IMAGE_LAYOUT_GENERAL;
 	return 0;
+}
+
+/* PR 6: allocate dedicated batch records/states buffer in KIND memory (0 host-cached, 1 host-wc, 2 device-mapped)
+   and bind it as binding 3 on P.raster_recs_set[0..up_n-1] -> 0 or -1 */
+int32_t CTIL_N(host_vkp_recs_open)(uint32_t size, uint32_t kind)
+{
+	VkMemoryPropertyFlags want;
+	VkDescriptorSetAllocateInfo ai;
+	VkDescriptorImageInfo ii, oi;
+	VkDescriptorBufferInfo bi, bc;
+	VkWriteDescriptorSet w[4];
+	uint32_t i;
+	if (!P.open || !P.raster.image || !P.raster_pool || size == 0)
+		return -1;
+	if (P.recs_buf) {
+		if (P.recs_size >= size)
+			return 0;
+		return -1;
+	}
+	if (kind == 2u)
+		want = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+			VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+	else if (kind == 0u)
+		want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+			VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+	else
+		want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+	if (make_buffer_in(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, want, &P.recs_buf, &P.recs_mem, &P.recs_ptr)) {
+		/* clean fallback to plain host-visible coherent if requested memory type is unavailable */
+		if (make_buffer_in(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+			    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+			    &P.recs_buf, &P.recs_mem, &P.recs_ptr))
+			return -1;
+	}
+	P.recs_size = size;
+	P.recs_kind = kind;
+	for (i = 0; i < P.up_n; i++) {
+		uint32_t nw = 3;
+		memset(&ai, 0, sizeof ai);
+		ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+		ai.descriptorPool = P.raster_pool;
+		ai.descriptorSetCount = 1;
+		ai.pSetLayouts = &P.raster_set_layout;
+		if (vkAllocateDescriptorSets(P.dev, &ai, &P.raster_recs_set[i]) != VK_SUCCESS)
+			return -1;
+		memset(&ii, 0, sizeof ii);
+		ii.imageView = P.raster.view;
+		ii.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+		bi.buffer = P.up_buf[i];
+		bi.offset = 0;
+		bi.range = RASTER_PARAMS_BYTES;
+		bc.buffer = P.recs_buf;
+		bc.offset = 0;
+		bc.range = size;
+		memset(w, 0, sizeof w);
+		w[0].sType = w[1].sType = w[2].sType = w[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		w[0].dstSet = w[1].dstSet = w[2].dstSet = w[3].dstSet = P.raster_recs_set[i];
+		w[0].dstBinding = 0;
+		w[0].descriptorCount = 1;
+		w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+		w[0].pImageInfo = &ii;
+		w[1].dstBinding = 1;
+		w[1].descriptorCount = 1;
+		w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+		w[1].pBufferInfo = &bi;
+		w[2].dstBinding = 3;
+		w[2].descriptorCount = 1;
+		w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		w[2].pBufferInfo = &bc;
+		if (P.raster_out && P.img[P.raster_out - 1].view) {
+			memset(&oi, 0, sizeof oi);
+			oi.imageView = P.img[P.raster_out - 1].view;
+			oi.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+			w[3].dstBinding = 2;
+			w[3].descriptorCount = 1;
+			w[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+			w[3].pImageInfo = &oi;
+			nw = 4;
+		}
+		vkUpdateDescriptorSets(P.dev, nw, w, 0, NULL);
+	}
+	return 0;
+}
+
+void CTIL_N(host_vkp_recs_put32)(uint32_t offset, uint32_t value)
+{
+	if (P.recs_ptr && (uint64_t)offset + 4u <= P.recs_size)
+		memcpy(P.recs_ptr + offset, &value, 4);
+}
+
+void CTIL_N(host_vkp_recs_put_span)(uint32_t offset, const uint32_t *words, uint32_t from, uint32_t count)
+{
+	uint64_t bytes = (uint64_t)count * 4u;
+	if (!P.recs_ptr || count == 0 || from > PUT_SPAN_MAX || count > PUT_SPAN_MAX - from ||
+	    (uint64_t)offset + bytes > P.recs_size)
+		return;
+	memcpy(P.recs_ptr + offset, words + from, (size_t)bytes);
 }
 
 uint64_t CTIL_N(host_vkp_raster_layout)(void)
@@ -3967,6 +4204,31 @@ void CTIL_N(host_vkp_raster_dispatch)(uint64_t pipeline, uint32_t offset, uint32
 		VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
 }
 
+void CTIL_N(host_vkp_raster_dispatch_recs)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy)
+{
+	VkMemoryBarrier mb;
+	VkDescriptorSet set;
+	if (!P.raster_layout || !pipeline || gx == 0 || gy == 0)
+		return;
+	CTIL_N(host_vkp_frame_begin)();
+	vkCmdBindPipeline(P.cb[P.slot], VK_PIPELINE_BIND_POINT_COMPUTE, (VkPipeline)(uintptr_t)pipeline);
+	{
+		uint32_t k = up_index(offset);
+		uint32_t local = offset % P.up_chunk;
+		set = P.recs_buf ? P.raster_recs_set[k] : P.raster_set[k];
+		vkCmdBindDescriptorSets(P.cb[P.slot], VK_PIPELINE_BIND_POINT_COMPUTE, P.raster_layout, 0, 1,
+			&set, 1, &local);
+	}
+	vkCmdDispatch(P.cb[P.slot], gx, gy, 1);
+	memset(&mb, 0, sizeof mb);
+	mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+	mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+		VK_ACCESS_TRANSFER_WRITE_BIT;
+	vkCmdPipelineBarrier(P.cb[P.slot], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+		VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+}
+
 static void raster_transfer_barrier(void)
 {
 	VkMemoryBarrier mb;
@@ -4022,6 +4284,35 @@ int32_t CTIL_N(host_vkp_raster_read)(uint32_t x, uint32_t y, uint32_t w, uint32_
 	return 0;
 }
 
+/* PR 7 (V6): copy NRUNS disjoint runs of GS pages (each STARTS[i]..STARTS[i]+COUNTS[i]-1, 2 rows per page)
+   from the raster image into P.wb_buf at bufferOffset = STARTS[i] * 8192 in ONE vkCmdCopyImageToBuffer */
+int32_t CTIL_N(host_vkp_raster_read_runs)(const uint32_t *starts, const uint32_t *counts, uint32_t nruns)
+{
+	VkBufferImageCopy regs[256];
+	uint32_t i;
+	if (!P.raster.image || nruns == 0 || nruns > 256 || P.raster.width < 1024 || P.raster.format != VK_FORMAT_R32_UINT)
+		return -1;
+	for (i = 0; i < nruns; i++) {
+		uint32_t p = starts[i], n = counts[i];
+		if (n == 0 || p + n > 512 || (uint64_t)(p + n) * 8192u > WRITEBACK_SIZE / 2u ||
+		    2u * (p + n) > P.raster.height)
+			return -1;
+		memset(&regs[i], 0, sizeof regs[i]);
+		regs[i].bufferOffset = (VkDeviceSize)p * 8192u;
+		regs[i].imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		regs[i].imageSubresource.layerCount = 1;
+		regs[i].imageOffset.x = 0;
+		regs[i].imageOffset.y = (int32_t)(2u * p);
+		regs[i].imageExtent.width = 1024;
+		regs[i].imageExtent.height = 2u * n;
+		regs[i].imageExtent.depth = 1;
+	}
+	CTIL_N(host_vkp_frame_begin)();
+	vkCmdCopyImageToBuffer(P.cb[P.slot], P.raster.image, VK_IMAGE_LAYOUT_GENERAL, P.wb_buf, nruns, regs);
+	raster_transfer_barrier();
+	return 0;
+}
+
 /* the output picture, W x H RGBA8, as binding 2 (made again when its size changes) -> its image
    number, 0 on failure */
 uint32_t CTIL_N(host_vkp_raster_output)(uint32_t w, uint32_t h)
@@ -4039,8 +4330,14 @@ uint32_t CTIL_N(host_vkp_raster_output)(uint32_t w, uint32_t h)
 	CTIL_N(host_vkp_flush)();
 	CTIL_N(host_vkp_wait)();
 	device_wait_idle();
-	if (P.raster_out)
+	if (P.raster_out) {
+		if (P.raster_out == P.last_shown_img) {
+			if (P.read_stale)
+				materialize_headless_readback();
+			P.last_shown_img = 0;
+		}
 		destroy_image(&P.img[P.raster_out - 1]);
+	}
 	P.raster_out = 0;
 	slot = free_slot();
 	if (slot >= MAX_IMAGES)
@@ -4083,6 +4380,10 @@ uint32_t CTIL_N(host_vkp_raster_output)(uint32_t w, uint32_t h)
 	for (k = 0; k < P.up_n; k++) {
 		wr.dstSet = P.raster_set[k];
 		vkUpdateDescriptorSets(P.dev, 1, &wr, 0, NULL);
+		if (P.recs_buf && P.raster_recs_set[k]) {
+			wr.dstSet = P.raster_recs_set[k];
+			vkUpdateDescriptorSets(P.dev, 1, &wr, 0, NULL);
+		}
 	}
 	if (slot == P.nimg)
 		P.nimg++;
@@ -4253,6 +4554,8 @@ void CTIL_N(host_vkp_flush)(void)
 	si.pCommandBuffers = &P.cb[s];
 	P.recording = 0;
 	P.submitted[s] = (queue_submit(&si, P.fence[s]) == VK_SUCCESS);
+	if (P.submitted[s])
+		P.last_submit_slot = s;
 	if (P.in_flight > 1u)
 		P.slot ^= 1u;
 }

@@ -164,21 +164,13 @@
         (when (= (aref *gs-sent* p) 1) (setq sent 1))))
     (when (<= lo hi)
       (setq *gs-pulls* (+ *gs-pulls* 1) *gs-pulls-sent* (+ *gs-pulls-sent* sent))
-      (if (/= (gsvk:gsvk-read lo (+ 1 (- hi lo))) 0)
+      (if (/= (gsvk:gsvk-read-older-pages *gsm* *gs-want* *gs-older*) 0)
           (say 0 "gs: pages " (udec lo) " to " (udec hi) " were not read back from the device: the reference reads "
                "older words there")
-          (let ((m (gsm-mem *gsm*)) (p lo))
-            (declare (type u32 p))
-            (loop while (<= p hi) do
-              (if (and (= (aref *gs-want* p) 1) (= (aref *gs-older* p) 1))
-                  (let ((q p))
-                    (declare (type u32 q))
-                    (loop while (and (<= q hi) (= (aref *gs-want* q) 1) (= (aref *gs-older* q) 1)) do
-                      (setf (aref *gs-older* q) 0 (aref *gs-sent* q) 0)
-                      (setq q (+ q 1)))
-                    (gsvk:gsvk-get-span m (* p 2048) (* (- p lo) 2048) (* (- q p) 2048))
-                    (setq p q))
-                  (setq p (+ p 1))))
+          (progn
+            (dotimes (p 512)
+              (when (and (= (aref *gs-want* p) 1) (= (aref *gs-older* p) 0))
+                (setf (aref *gs-sent* p) 0)))
             ;; a transfer the device takes still going on: its pixels still to come are the device's alone
             (when (and (= (gsm-xfer-there *gsm*) 1) (= (gsm-xfer-dir *gsm*) 0))
               (gsvk:gsvk-xfer-pages *gs-older* 1)

@@ -650,8 +650,9 @@
 ;;; ---- Test 8: PR 3 backend wiring (param-words shadow, row-hash drop, upload placement) -----------
 
 (format t "--- Test 8: PR 3 backend (param-words shadow, row-hash drop, placement) ---~%")
-(ring-check "pr3 amdgpu upload memory is host-cached"
-            (bufplan-memory-case (:amdgpu upload) (:host-cached 1) (:host-wc 0)) 1)
+(bufplan-set-class :amdgpu :vram-visible 0)
+(ring-check "pr3 amdgpu upload memory (no rebar) is host-cached"
+            (bufplan-memory-case (:amdgpu upload) (:host-cached 1) (:host-wc 0) (:device-mapped 0)) 1)
 (ring-check "pr3 amdgpu param-words plan is in-place"
             (bufplan-read-case (:amdgpu upload :param-words) (:in-place 1) (:shadow 0) (:inline 0)) 1)
 (ring-check "pr3 amdgpu row-hash plan is drop"
@@ -803,6 +804,92 @@
         (unless (= (present-raster-get (* (+ (* r 8) x) 4) 4) (wrap 32 (+ #x5500 (* r #x10) x)))
           (incf bad))))
     (ring-check "pr5 16 rows bit-exact" bad 0)))
+(present-close)
+
+;;; ---- Test 11: PR 6 backend (written in place, :vram-visible / :device-mapped, :tail-word shadow) -
+
+(format t "--- Test 11: PR 6 backend (written in place, :vram-visible, :device-mapped) ---~%")
+(bufplan-set-class :amdgpu :vram-visible 0)
+(ring-check "pr6 recs without rebar is host-cached"
+            (bufplan-memory-case (:amdgpu recs) (:host-cached 1) (:host-wc 0) (:device-mapped 0)) 1)
+(bufplan-set-class :amdgpu :vram-visible 1)
+(ring-check "pr6 upload with rebar is device-mapped"
+            (bufplan-memory-case (:amdgpu upload) (:host-cached 0) (:host-wc 0) (:device-mapped 1)) 1)
+(ring-check "pr6 recs with rebar is device-mapped"
+            (bufplan-memory-case (:amdgpu recs) (:host-cached 0) (:host-wc 0) (:device-mapped 1)) 1)
+(ring-check "pr6 param-words with rebar is shadow"
+            (bufplan-read-case (:amdgpu upload :param-words) (:in-place 0) (:shadow 1) (:inline 0)) 1)
+(ring-check "pr6 tail-word with rebar is shadow"
+            (bufplan-read-case (:amdgpu upload :tail-word) (:in-place 0) (:shadow 1)) 1)
+(ring-check "pr6 gs-queue-up selects :in-place"
+            (bufplan-copy-case (:amdgpu gs-queue-up 65536) (:span 0) (:in-place 1)) 1)
+(ring-check "pr6 gs-xrec-up selects :in-place"
+            (bufplan-copy-case (:amdgpu gs-xrec-up 4096) (:span 0) (:in-place 1)) 1)
+(ring-check "pr6 gs-xrow-up selects :in-place"
+            (bufplan-copy-case (:amdgpu gs-xrow-up 4096) (:span 0) (:in-place 1)) 1)
+(ring-check "pr6 gs-recs-up selects :in-place"
+            (bufplan-copy-case (:amdgpu gs-recs-up 65536) (:span 0) (:in-place 1)) 1)
+(ring-check "pr6 gs-states-up selects :in-place"
+            (bufplan-copy-case (:amdgpu gs-states-up 4096) (:span 0) (:in-place 1)) 1)
+(setq isa.rdna::*amdgpu-ref-force-rebar* t
+      *amr-ring-slots* 2
+      *amr-upload-bytes* 65536
+      *amr-recs-bytes* 32768
+      *amr-readback-bytes* 32768)
+(present-open 32 16 2)
+(ring-check "pr6 dgpu rebar open ok" (present-raster-memory 64 64 32) 0)
+(ring-check "pr6 amdgpu-vram-visible-p on dgpu rebar" (amdgpu-vram-visible-p *am*) 1)
+(ring-check "pr6 upload BO domain is VRAM (4)"
+            (isa.rdna::amdgpu-ref-bo-domain (aref (amdgpu-bo-handle *am*) *amr-bo-up*)) 4)
+(ring-check "pr6 recs BO domain is VRAM (4)"
+            (isa.rdna::amdgpu-ref-bo-domain (aref (amdgpu-bo-handle *am*) *amr-bo-recs*)) 4)
+(ring-check "pr6 recs-begin ok" (present-raster-recs-begin) 1)
+(let ((rat (present-raster-recs-alloc 16))
+      (sat (present-raster-recs-alloc-state 16)))
+  (present-raster-recs-put32 rat #xAABBCCDD)
+  (present-raster-recs-put32 sat #x11223344)
+  (let ((rm (aref (amdgpu-bo-map *am*) *amr-bo-recs*)))
+    (ring-check "pr6 recs write verified" (host-amdgpu-map-read32 rm rat) #xAABBCCDD)
+    (ring-check "pr6 states write verified" (host-amdgpu-map-read32 rm sat) #x11223344)))
+(present-close)
+(setq isa.rdna::*amdgpu-ref-force-rebar* nil)
+
+;;; ---- Test 12: PR 8 backend (PRIME dma-buf export/import, :scanout-linear, :dmabuf, native layouts)
+
+(format t "--- Test 12: PR 8 backend (PRIME dma-buf, :scanout-linear, :dmabuf, native layouts) ---~%")
+(bufplan-set-class :amdgpu :frame-hashes 0)
+(bufplan-set-class :amdgpu :window-dmabuf 0)
+(bufplan-set-class :amdgpu :scanout-buffers 1)
+(ring-check "pr8 screen with scanout-buffers (no hashes) is :scanout-linear"
+            (bufplan-case (:amdgpu gs-picture :screen)
+              (:scanout-tiled 0) (:scanout-linear 1) (:dmabuf 0) (:shm 0) (:today 0)) 1)
+(bufplan-set-class :amdgpu :scanout-buffers 0)
+(bufplan-set-class :amdgpu :window-dmabuf 1)
+(ring-check "pr8 screen with window-dmabuf (no scanout) is :dmabuf"
+            (bufplan-case (:amdgpu gs-picture :screen)
+              (:scanout-tiled 0) (:scanout-linear 0) (:dmabuf 1) (:shm 0) (:today 0)) 1)
+(bufplan-set-class :amdgpu :frame-hashes 1)
+(bufplan-set-class :amdgpu :scanout-buffers 1)
+(ring-check "pr8 screen with frame-hashes keeps CPU-readable path (not scanout)"
+            (bufplan-case (:amdgpu gs-picture :screen)
+              (:scanout-tiled 0) (:scanout-linear 0) (:dmabuf 1) (:shm 1) (:today 0)) 1)
+(bufplan-set-class :amdgpu :window-dmabuf 0)
+(bufplan-set-class :amdgpu :scanout-buffers 0)
+(bufplan-set-class :amdgpu :frame-hashes 0)
+(setq *amr-ring-slots* 2
+      *amr-upload-bytes* 65536
+      *amr-recs-bytes* 32768
+      *amr-readback-bytes* 32768)
+(present-open 32 16 2)
+(ring-check "pr8 open ok" (present-raster-memory 64 64 32) 0)
+(let ((fd (amdgpu-bo-export-dmabuf *am* *amr-bo-out*)))
+  (ring-check "pr8 prime handle-to-fd ok" (if (>= fd 0) 1 0) 1)
+  (let ((imp (amdgpu-bo-import-dmabuf *am* fd 4096
+                                      (logior (amdgpu-const "AMDGPU_VM_PAGE_READABLE")
+                                              (amdgpu-const "AMDGPU_VM_PAGE_WRITEABLE")))))
+    (ring-check "pr8 prime fd-to-handle + vm map ok" (if (>= imp 0) 1 0) 1)
+    (when (>= imp 0) (amdgpu-bo-free *am* imp)))
+  (when (>= fd 0) (host-amdgpu-close fd)))
 (present-close)
 
 (ring-check "total failures" *ring-fail* 0)

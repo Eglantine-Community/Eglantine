@@ -87,6 +87,7 @@
   (date_len :size) (date :ptr)
   (desc_len :size) (desc :ptr))
 (defamdgpu-struct drm_gem_close (handle :u32) (pad :u32))
+(defamdgpu-struct drm_prime_handle (handle :u32) (flags :u32) (fd :s32))
 (defamdgpu-struct drm_syncobj_create (handle :u32) (flags :u32))
 (defamdgpu-struct drm_syncobj_destroy (handle :u32) (pad :u32))
 (defamdgpu-struct drm_syncobj_wait
@@ -128,6 +129,10 @@
   (hw_ip_version_major :u32) (hw_ip_version_minor :u32) (capabilities_flags :u64)
   (ib_start_alignment :u32) (ib_size_alignment :u32) (available_rings :u32)
   (ip_discovery_version :u32) (userq_num_slots :u32))
+(defamdgpu-struct drm_amdgpu_heap_info
+  (total_heap_size :u64) (usable_heap_size :u64) (heap_usage :u64) (max_allocation :u64))
+(defamdgpu-struct drm_amdgpu_memory_info
+  (vram drm_amdgpu_heap_info) (cpu_accessible_vram drm_amdgpu_heap_info) (gtt drm_amdgpu_heap_info))
 (defamdgpu-struct drm_amdgpu_info_device
   (device_id :u32) (chip_rev :u32) (external_rev :u32) (pci_rev :u32)
   (family :u32) (num_shader_engines :u32) (num_shader_arrays_per_engine :u32) (gpu_counter_freq :u32)
@@ -162,6 +167,8 @@
     ;; Union ioctls use the largest member struct (which matches sizeof(union ...)).
     '(("DRM_IOCTL_VERSION"           :rw #x64 #x00 "drm_version")
       ("DRM_IOCTL_GEM_CLOSE"         :w  #x64 #x09 "drm_gem_close")
+      ("DRM_IOCTL_PRIME_HANDLE_TO_FD" :rw #x64 #x2D "drm_prime_handle")
+      ("DRM_IOCTL_PRIME_FD_TO_HANDLE" :rw #x64 #x2E "drm_prime_handle")
       ("DRM_IOCTL_SYNCOBJ_CREATE"    :rw #x64 #xBF "drm_syncobj_create")
       ("DRM_IOCTL_SYNCOBJ_DESTROY"   :rw #x64 #xC0 "drm_syncobj_destroy")
       ("DRM_IOCTL_SYNCOBJ_WAIT"      :rw #x64 #xC3 "drm_syncobj_wait")
@@ -229,6 +236,12 @@
       ("AMDGPU_INFO_HW_IP_INFO" #x02)
       ("AMDGPU_INFO_TIMESTAMP" #x05)
       ("AMDGPU_INFO_DEV_INFO" #x16)
+      ("AMDGPU_INFO_MEMORY" #x19)
+      ;; device IDS flags
+      ("AMDGPU_IDS_FLAGS_FUSION" #x1)
+      ;; PRIME flags
+      ("DRM_CLOEXEC" #x80000)
+      ("DRM_RDWR" #x2)
       ;; syncobj wait flags
       ("DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL" #x1)
       ;; families
@@ -276,6 +289,8 @@
 (defvar *amdgpu-ref-trace* t "print each reference ioctl")
 (defvar *amdgpu-ref-nodes* '((144 #x1435))
   "the reference's amdgpu render nodes from renderD128 on, (family device-id) each; its fd is 4 + the node's number")
+(defvar *amdgpu-ref-force-rebar* nil
+  "when non-nil, reference kernel reports a discrete ReBAR GPU (ids_flags=0, PCIe Gen4 x16, 12 GiB visible VRAM)")
 (defparameter +amdgpu-ref-arg-base+ #x7f0000000000)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -328,7 +343,23 @@
                     (put "drm_amdgpu_info_device" ptr "virtual_address_offset" #x00200000)
                     (put "drm_amdgpu_info_device" ptr "virtual_address_max" #x1000000000)
                     (put "drm_amdgpu_info_device" ptr "virtual_address_alignment" 4096)
-                    (put "drm_amdgpu_info_device" ptr "wave_front_size" 32)))
+                    (put "drm_amdgpu_info_device" ptr "wave_front_size" 32)
+                    (let ((dgpu (or *amdgpu-ref-force-rebar*
+                                    (= fam (amdgpu-const "AMDGPU_FAMILY_NV"))
+                                    (= fam (amdgpu-const "AMDGPU_FAMILY_GC_12_0_0")))))
+                      (put "drm_amdgpu_info_device" ptr "ids_flags"
+                           (if dgpu 0 (amdgpu-const "AMDGPU_IDS_FLAGS_FUSION")))
+                      (put "drm_amdgpu_info_device" ptr "pcie_gen" (if dgpu 4 0))
+                      (put "drm_amdgpu_info_device" ptr "pcie_num_lanes" (if dgpu 16 0)))))
+                 ((= q (amdgpu-const "AMDGPU_INFO_MEMORY"))
+                  (let* ((fam (first (nth (- fd 4) *amdgpu-ref-nodes*)))
+                         (dgpu (or *amdgpu-ref-force-rebar*
+                                   (= fam (amdgpu-const "AMDGPU_FAMILY_NV"))
+                                   (= fam (amdgpu-const "AMDGPU_FAMILY_GC_12_0_0"))))
+                         (vram (if dgpu (* 12 1024 1024 1024) (* 512 1024 1024))))
+                    (amdgpu-ref-set (+ ptr 0) 8 vram)
+                    (amdgpu-ref-set (+ ptr 32) 8 vram)
+                    (amdgpu-ref-set (+ ptr 64) 8 (* 16 1024 1024 1024))))
                  ((= q (amdgpu-const "AMDGPU_INFO_HW_IP_INFO"))
                   (let ((fam (first (nth (- fd 4) *amdgpu-ref-nodes*))))
                     (if (= fam (amdgpu-const "AMDGPU_FAMILY_GC_12_0_0"))
@@ -375,7 +406,15 @@
         ((string= name "DRM_IOCTL_AMDGPU_WAIT_CS")
          (put "drm_amdgpu_wait_cs_out" 0 "status" 0))
         ((string= name "DRM_IOCTL_SYNCOBJ_CREATE")
-         (put "drm_syncobj_create" 0 "handle" 1))))
+         (put "drm_syncobj_create" 0 "handle" 1))
+        ((string= name "DRM_IOCTL_PRIME_HANDLE_TO_FD")
+         (let ((h (amdgpu-ref-get 0 4)))
+           (put "drm_prime_handle" 0 "fd" (+ 100 h))))
+        ((string= name "DRM_IOCTL_PRIME_FD_TO_HANDLE")
+         (incf *amdgpu-ref-next-bo*)
+         (push (cons *amdgpu-ref-next-bo* (amdgpu-const "AMDGPU_GEM_DOMAIN_VRAM"))
+               *amdgpu-ref-domains*)
+         (put "drm_prime_handle" 0 "handle" *amdgpu-ref-next-bo*))))
     0))
 
 (defhost host-amdgpu-open ((path string) (n s32)) s32
@@ -514,6 +553,11 @@
   (va-align 4096 :type u64)
   (va-next #x10000000 :type u64)
   (va-max #x1000000000 :type u64)
+  (ids-flags 0 :type u64)
+  (pcie-gen 0 :type u32)
+  (pcie-num-lanes 0 :type u32)
+  (vram-total 0 :type u64)
+  (vram-visible 0 :type u64)
   (seq 0 :type u64)
   (nbos 0 :type u8)
   (bo-alive (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0)
@@ -623,7 +667,10 @@
                 (amdgpu-cu-count g) (amdgpu-get 256 "drm_amdgpu_info_device" "cu_active_number")
                 (amdgpu-gpu-counter-freq g) (amdgpu-get 256 "drm_amdgpu_info_device" "gpu_counter_freq")
                 (amdgpu-wave-size g) (amdgpu-get 256 "drm_amdgpu_info_device" "wave_front_size")
-                (amdgpu-va-max g) (amdgpu-get 256 "drm_amdgpu_info_device" "virtual_address_max"))
+                (amdgpu-va-max g) (amdgpu-get 256 "drm_amdgpu_info_device" "virtual_address_max")
+                (amdgpu-ids-flags g) (amdgpu-get 256 "drm_amdgpu_info_device" "ids_flags")
+                (amdgpu-pcie-gen g) (amdgpu-get 256 "drm_amdgpu_info_device" "pcie_gen")
+                (amdgpu-pcie-num-lanes g) (amdgpu-get 256 "drm_amdgpu_info_device" "pcie_num_lanes"))
           (let ((va-off (amdgpu-get 256 "drm_amdgpu_info_device" "virtual_address_offset"))
                 (va-al (amdgpu-get 256 "drm_amdgpu_info_device" "virtual_address_alignment")))
             (declare (type u64 va-off) (type u32 va-al))
@@ -648,6 +695,38 @@
                       (amdgpu-compute-rings g) (amdgpu-get 256 "drm_amdgpu_info_hw_ip" "available_rings")
                       (amdgpu-ip-disc-ver g) (amdgpu-get 256 "drm_amdgpu_info_hw_ip" "ip_discovery_version"))
                 1))))))
+
+(defun amdgpu-query-memory (g)
+  "query AMDGPU_INFO_MEMORY (VRAM total and CPU-accessible VRAM sizes) -> 1 or 0"
+  (declare (type amdgpu g))
+  (host-amdgpu-arg-clear)
+  (amdgpu-put 0 "drm_amdgpu_info" "return_pointer" (host-amdgpu-arg-addr 256))
+  (amdgpu-put 0 "drm_amdgpu_info" "return_size" (amdgpu-sizeof "drm_amdgpu_memory_info"))
+  (amdgpu-put 0 "drm_amdgpu_info" "query" (amdgpu-const "AMDGPU_INFO_MEMORY"))
+  (let ((rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_AMDGPU_INFO"))))
+    (declare (type (signed-byte 32) rc))
+    (if (< rc 0)
+        0
+        (progn
+          (setf (amdgpu-vram-total g) (host-amdgpu-arg-get64 (+ 256 (amdgpu-off "drm_amdgpu_memory_info" "vram")))
+                (amdgpu-vram-visible g)
+                (host-amdgpu-arg-get64 (+ 256 (amdgpu-off "drm_amdgpu_memory_info" "cpu_accessible_vram"))))
+          1))))
+
+(defun amdgpu-vram-visible-p (g)
+  "1 when G satisfies Mesa's radv_amdgpu_cs_domain rule for CPU-mapped VRAM: a discrete GPU with all VRAM
+   visible (vram x 0.9 < visible) and a PCIe link of at least 8 x 0.985 x 1024 Mbps (~8069 MiB/s)"
+  (declare (type amdgpu g))
+  (let* ((dgpu (if (= (logand (amdgpu-ids-flags g) (amdgpu-const "AMDGPU_IDS_FLAGS_FUSION")) 0) 1 0))
+         (vram (amdgpu-vram-total g))
+         (vis (amdgpu-vram-visible g))
+         (gen (amdgpu-pcie-gen g))
+         (lanes (amdgpu-pcie-num-lanes g))
+         (per-lane (case gen (1 256) (2 512) (3 1009) (4 2017) (5 4033) (t (if (>= gen 6) 8066 0))))
+         (bw (* (wrap 64 per-lane) (wrap 64 lanes))))
+    (declare (type u32 dgpu gen lanes per-lane) (type u64 vram vis bw))
+    (if (and (= dgpu 1) (> vram 0) (> (* vis 10) (* vram 9)) (>= bw 8069))
+        1 0)))
 
 (defun amdgpu-ctx-create (g)
   "allocate an amdgpu DRM context (DRM_IOCTL_AMDGPU_CTX) -> 1 or 0. Its priority is LOW: the jobs of the other
@@ -813,6 +892,69 @@
                             (aref (amdgpu-bo-bytes g) slot) size
                             (aref (amdgpu-bo-map g) slot) 0
                             (aref (amdgpu-bo-userptr-addr g) slot) addr)
+                      (when (>= slot (amdgpu-nbos g))
+                        (setf (amdgpu-nbos g) (+ slot 1)))
+                      slot))))))))
+
+(defun amdgpu-bo-export-dmabuf (g slot)
+  "export BO SLOT as a PRIME dma-buf fd (DRM_IOCTL_PRIME_HANDLE_TO_FD, CLOEXEC|RDWR) -> fd (>= 0) or -1"
+  (declare (type amdgpu g) (type (signed-byte 32) slot))
+  (when (or (< slot 0) (>= slot +amdgpu-max-bos+) (= (aref (amdgpu-bo-alive g) slot) 0))
+    (return-from amdgpu-bo-export-dmabuf -1))
+  (host-amdgpu-arg-clear)
+  (amdgpu-put 0 "drm_prime_handle" "handle" (aref (amdgpu-bo-handle g) slot))
+  (amdgpu-put 0 "drm_prime_handle" "flags" (logior (amdgpu-const "DRM_CLOEXEC") (amdgpu-const "DRM_RDWR")))
+  (let ((rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_PRIME_HANDLE_TO_FD"))))
+    (declare (type (signed-byte 32) rc))
+    (if (< rc 0)
+        (progn (amdgpu-say-failed "PRIME_HANDLE_TO_FD" (- rc)) -1)
+        (wrap 32 (amdgpu-get 0 "drm_prime_handle" "fd")))))
+
+(defun amdgpu-bo-import-dmabuf (g dmabuf-fd size vm-flags)
+  "import a PRIME dma-buf fd via DRM_IOCTL_PRIME_FD_TO_HANDLE and map it into the GPU VM (no CPU mmap)
+   -> BO slot (0..15), or -1"
+  (declare (type amdgpu g) (type (signed-byte 32) dmabuf-fd) (type u64 size) (type u32 vm-flags))
+  (when (or (< dmabuf-fd 0) (= size 0))
+    (return-from amdgpu-bo-import-dmabuf -1))
+  (let ((slot -1) (asize (amdgpu-align-up size 4096)) (rc 0) (handle 0) (va 0))
+    (declare (type (signed-byte 32) slot rc) (type u64 asize va) (type u32 handle))
+    (dotimes (i +amdgpu-max-bos+)
+      (when (and (< slot 0) (= (aref (amdgpu-bo-alive g) i) 0))
+        (setq slot i)))
+    (if (< slot 0)
+        (progn (host-write-string "amdgpu: more than 16 active BOs") (host-newline) -1)
+        (progn
+          (host-amdgpu-arg-clear)
+          (amdgpu-put 0 "drm_prime_handle" "fd" (wrap 32 dmabuf-fd))
+          (setq rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_PRIME_FD_TO_HANDLE")))
+          (if (< rc 0)
+              (progn (amdgpu-say-failed "PRIME_FD_TO_HANDLE" (- rc)) -1)
+              (progn
+                (setq handle (amdgpu-get 0 "drm_prime_handle" "handle"))
+                (setq va (amdgpu-align-up (amdgpu-va-next g) (amdgpu-va-align g)))
+                (setf (amdgpu-va-next g) (amdgpu-align-up (+ va asize) (amdgpu-va-align g)))
+                (host-amdgpu-arg-clear)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "handle" handle)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "operation" (amdgpu-const "AMDGPU_VA_OP_MAP"))
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "flags" vm-flags)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "va_address" va)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "offset_in_bo" 0)
+                (amdgpu-put 0 "drm_amdgpu_gem_va" "map_size" asize)
+                (setq rc (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_AMDGPU_GEM_VA")))
+                (if (< rc 0)
+                    (progn
+                      (host-amdgpu-arg-clear)
+                      (amdgpu-put 0 "drm_gem_close" "handle" handle)
+                      (host-amdgpu-ioctl (amdgpu-fd g) (amdgpu-ioctl "DRM_IOCTL_GEM_CLOSE"))
+                      (amdgpu-say-failed "GEM_VA(PRIME MAP)" (- rc))
+                      -1)
+                    (progn
+                      (setf (aref (amdgpu-bo-alive g) slot) 1
+                            (aref (amdgpu-bo-handle g) slot) handle
+                            (aref (amdgpu-bo-va g) slot) va
+                            (aref (amdgpu-bo-bytes g) slot) asize
+                            (aref (amdgpu-bo-map g) slot) 0
+                            (aref (amdgpu-bo-userptr-addr g) slot) 0)
                       (when (>= slot (amdgpu-nbos g))
                         (setf (amdgpu-nbos g) (+ slot 1)))
                       slot))))))))

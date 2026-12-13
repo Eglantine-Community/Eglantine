@@ -33,6 +33,7 @@
 #include <unistd.h>
 #endif
 #define FOURCC_XR24 0x34325258u /* DRM_FORMAT_XRGB8888: B G R X in memory [DRMFOURCC] */
+#define FOURCC_XB24 0x34324258u /* DRM_FORMAT_XBGR8888: R G B X in memory [DRMFOURCC] */
 #define FOURCC_BX24 0x34325842u /* DRM_FORMAT_BGRX8888: X R G B in memory (the PS3's X8R8G8B8) [DRMFOURCC] */
 
 /* a display buffer of guest memory as the window has it: imported once (until it moves or guest memory is mapped
@@ -314,6 +315,7 @@ static uint32_t shown_pixel(uint32_t i)
 		/* a display buffer shown in place: its pixels where guest memory has them */
 		const uint8_t *p = S.guest->host + (size_t)(i / S.width) * S.guest->pitch + (size_t)(i % S.width) * 4;
 		return S.guest->fourcc == FOURCC_BX24 ? 0xFF000000u | p[1] | (uint32_t)p[2] << 8 | (uint32_t)p[3] << 16
+		     : S.guest->fourcc == FOURCC_XB24 ? 0xFF000000u | p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16
 						      : 0xFF000000u | p[2] | (uint32_t)p[1] << 8 | (uint32_t)p[0] << 16;
 	} else
 		c = S.shown[i];
@@ -433,7 +435,7 @@ int32_t CTIL_N(host_scr_guest)(uint32_t ea, uint32_t width, uint32_t height, uin
 	struct timespec a, b;
 	int r;
 	if (!S.open || !S.window || buf >= SCR_GUESTS || !width || !height || pitch < width * 4 ||
-	    (fourcc != FOURCC_BX24 && fourcc != FOURCC_XR24))
+	    (fourcc != FOURCC_BX24 && fourcc != FOURCC_XR24 && fourcc != FOURCC_XB24))
 		return 0;
 	if (!g->tried || g->ea != ea || g->w != width || g->h != height || g->pitch != pitch || g->fourcc != fourcc ||
 	    g->gen != gen) {
@@ -513,6 +515,67 @@ int32_t CTIL_N(host_scr_guest_held)(uint32_t buf)
 	(void)buf;
 	return 0;
 #endif
+}
+
+uint32_t CTIL_N(host_scr_has_window)(void)
+{
+	return (S.open && S.window) ? 1u : 0u;
+}
+
+int32_t CTIL_N(host_scr_scanout_get)(uint32_t i, uint32_t width, uint32_t height, uint32_t fourcc, uint64_t modifier)
+{
+	if (!S.open || !S.window || i > 2 || !width || !height)
+		return -1;
+	return CTIL_N(host_win_scanout_get)(0, i, width, height, fourcc, modifier);
+}
+
+uint64_t CTIL_N(host_scr_scanout_info)(uint32_t i, uint32_t what)
+{
+	if (!S.open || !S.window || i > 2)
+		return 0;
+	return CTIL_N(host_win_scanout_info)(0, i, what);
+}
+
+int32_t CTIL_N(host_scr_scanout_show)(uint32_t i, int32_t acquire_fence_fd)
+{
+	int32_t r;
+	if (!S.open || !S.window || i > 2)
+		return -1;
+	r = CTIL_N(host_win_scanout_show)(0, i, acquire_fence_fd);
+	if (r != -2) {
+		S.frames++;
+		CTIL_N(frame_shown)();
+	}
+	return r;
+}
+
+int32_t CTIL_N(host_scr_dmabuf_import)(uint32_t i, int32_t fd, uint32_t width, uint32_t height, uint32_t stride,
+				       uint32_t offset, uint32_t fourcc, uint64_t modifier)
+{
+	if (!S.open || !S.window || fd < 0 || !width || !height || stride < width * 4 ||
+	    (fourcc != FOURCC_XR24 && fourcc != FOURCC_XB24 && fourcc != FOURCC_BX24))
+		return -1;
+	return CTIL_N(win_dmabuf_import)(0, i, fd, width, height, stride, offset, fourcc, modifier);
+}
+
+int32_t CTIL_N(host_scr_dmabuf_show)(uint32_t i, int32_t acquire_fence_fd)
+{
+	int32_t r;
+	if (!S.open || !S.window)
+		return -1;
+	r = CTIL_N(win_dmabuf_show)(0, i, acquire_fence_fd);
+	if (r == 0) {
+		S.frames++;
+		CTIL_N(frame_shown)();
+	}
+	return r;
+}
+
+int32_t CTIL_N(host_scr_dmabuf_idle)(uint32_t i)
+{
+	if (!S.open || !S.window)
+		return 1;
+	return CTIL_N(win_dmabuf_idle)(0, i);
 }
 
 int32_t CTIL_N(host_scr_poll)(void)
