@@ -198,6 +198,7 @@ The ISA packages, one a line in alphabetical order (a new ISA adds its own line)
 - `ISA.TPU`
 - `ISA.I432`
 - `ISA.U1100`
+- `ISA.U1219`
 - `ISA.UNIVAC1`
 - `ISA.VAX`
 - `ISA.VK`

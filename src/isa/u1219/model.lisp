@@ -1,0 +1,40 @@
+;;;; model.lisp - the models of the UNIVAC 1219: one, the u1219, its own ISA on the state U1219.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; [PX3943] is the primary source; [PX5010] (the 1219B) agrees with it
+;;;; where both were read. The family has one model now. A later model
+;;;; (the 1219B's 16 channels, a memory of another size) is a file of
+;;;; model/ and a feature here, never a test at run time.
+;;;;
+;;;; Properties:
+;;;;
+;;;;   :words   the words of main memory in the museum's machine that
+;;;;            [U1219-SE] describes (40K, memory.rs). The description
+;;;;            gives each of the 2^16 addresses a word (README.md,
+;;;;            "Memory"); this is a fact for a machine, not a limit.
+
+(in-package :isa.u1219)
+
+(define-model-family u1219)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun u1219-models ()
+    "the build's models, as keywords, in load order"
+    (mapcar (lambda (m) (intern (symbol-name m) :keyword)) (family-models 'u1219 :cpu)))
+
+  (defun u1219-model-isa (m)
+    (model-isa-of m (intern (symbol-name m) :isa.u1219)))
+
+  (defun u1219-model-prop (m key)
+    (let ((v (getf (find-model m) key :none)))
+      (if (eq v :none) (error "the UNIVAC 1219 model ~(~A~) has no ~S" m key) v)))
+
+  (defun u1219-sym (m suffix)
+    (intern (concatenate 'string (symbol-name m) "-" (string suffix)) :isa.u1219)))
+
+;; a model's ISA: its DEFMODEL and its DEFISA. The instruction is the 18-bit word at P.
+(defmacro defu1219 (name &rest props)
+  `(progn
+     (defmodel ,name :family u1219 ,@props)
+     (defisa ,name :width 18 :endian :big :state u1219
+       :doc ,(format nil "UNIVAC 1219, the model ~(~A~)" name))))

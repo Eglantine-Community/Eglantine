@@ -349,6 +349,8 @@ src/isa/i432      the Intel iAPX 432 GDP: bit-aligned instructions, each field a
                   a guest of its data operators, its assembler a host part; the objects and the reals refused
 src/isa/u1100     the UNIVAC 1100 series (the 1107, the 1108): 36-bit one's complement, each machine a model;
                   a guest, its encoders a host part; the floating point, the I/O and the guard mode refused
+src/isa/u1219     the UNIVAC 1219: 18-bit one's complement, a 36-bit A of AU and AL, the time in microseconds;
+                  a guest with its teletype on channel 0, its encoders a host part; interrupts refused
 src/isa/univac1   the UNIVAC I (1951): words of 12 characters, the decimal adder, the pairs of instructions;
                   a guest, the CPU only (no Uniservo)
 src/isa/saturn    the HP Saturn of the HP 48: the 1LR2/1LT8, 1LK7 and 1LF2 levels of SASM as models of one

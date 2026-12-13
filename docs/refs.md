@@ -67,6 +67,7 @@
   * [Google TPU v1 (src/isa/tpu)](#google-tpu-v1-srcisatpu)
   * [Intel iAPX 432 (src/isa/i432)](#intel-iapx-432-srcisai432)
   * [UNIVAC 1100 (src/isa/u1100)](#univac-1100-srcisau1100)
+  * [UNIVAC 1219 (src/isa/u1219)](#univac-1219-srcisau1219)
   * [UNIVAC I (src/isa/univac1)](#univac-i-srcisaunivac1)
   * [HP Saturn (src/isa/saturn, tools/isagen/saturn.lisp)](#hp-saturn-srcisasaturn-toolsisagensaturnlisp)
   * [Hewlett-Packard PA-RISC (src/isa/hppa, tools/isagen/hppa.lisp)](#hewlett-packard-pa-risc-srcisahppa-toolsisagenhppalisp)
@@ -4972,6 +4973,31 @@ same paths. Each is a scan with an OCR layer. Sperry Rand's documents, read for 
   codes (Appendix A), the worked examples of PDF p36, p52 and p53.
 - **[WP-2200]** Wikipedia, "Unisys 2200 Series system architecture", revision oldid 1332615047. Basic
   Mode and Extended Mode of the 2200, a secondary source *(unverified against Unisys 3850 7802)*.
+
+### UNIVAC 1219 (src/isa/u1219)
+
+The two files are bitsavers.org's (`pdf/univac/military/1219/`). Each is a scan with an OCR layer. Sperry
+Rand's documents, read for facts.
+
+- **[PX3943]** Sperry Rand, UNIVAC Division. *UNIVAC 1219 Programming Study Guide*, PX 3943-0-1, February
+  1967, 326 pages, `PX3943-0-1_UNIVAC_1219_PROGRAMMING_STUDY_GUIDE_Feb1967.pdf` (SHA-256
+  `44e28f91f1be2a2b0dce93628102932eeb80fcb6dc67f64c1c17360a5a621925`). The primary source: the words
+  and the addresses (1.2-4b, 1.2-4c, Table 1.2-1), the codes and the times (Table 1.2-2), each
+  instruction (Tables 1.2-3 to 1.2-15) with the worked examples of `tests/isa/u1219/sem.lisp`, the
+  designators (1.2-4d).
+- **[PX5010]** Sperry Rand, UNIVAC Division. *UNIVAC 1219B Military Computer, Technical Description*,
+  PX 5010, 77 pages, `PX5010_1219B_TechDescr.pdf` (SHA-256
+  `d9f6a842805a052a43332557a4af149032d8b1cdd44fb577b8186825cc4201bf`). The subtractive adder
+  ("Arithmetic"), the entry of each code (DIVA's overflow, ADDALK's time), the I/O word sequence, the
+  "Programming considerations" (STRICR 0 stores 10; ADDA +0 to +0 gives +1).
+- **[U1219-SE]** The Science Elf, *UNIVAC-1219*, https://github.com/TheScienceElf/UNIVAC-1219, commit
+  `93cd39864b9d7acad80885f150df9186cbdc9950`, MIT, Copyright (c) 2026 The Science Elf. An emulator and an
+  assembler of the museum's machine, in Rust. Read for facts: the teletype (`io.rs`: the function words
+  9, 11, 25 and 105, the characters printed), the encodings (`instruction.rs`), the times
+  (`microseconds()`). The oracle of `src/isa/u1219/README.md` ("Checked against the oracle") is its fork
+  https://github.com/nathanfarlow/univac-1219-emu at commit `c6c9220c2532fccc4738340a905ce61226bffd61`
+  (MIT, the same copyright line), its `emulator` binary. Its `data/MEMORY.0` is the memory of the
+  museum's machine: a firmware image, not in git, not read by a test.
 
 ### UNIVAC I (src/isa/univac1)
 
