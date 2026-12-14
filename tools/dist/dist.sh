@@ -201,7 +201,14 @@ mkdir -p "$tree" "$stage"
 tar -xf "$work/src.tar" -C "$tree"
 if [ "$bundle_src" = 1 ]; then
 	mkdir -p "$stage/src"
-	tar -xf "$work/src.tar" -C "$stage/src"
+	if [ "$os" = dos ]; then
+		# DOS's editors and tools want CRLF: the bundled src/ is the commit's text files with CRLF ends (git's own
+		# text detection, so binary files are untouched); $tree, which the build reads, keeps LF
+		git -c safe.directory="$root" -c core.autocrlf=true -C "$root" archive --format=tar "$full" |
+			tar -xf - -C "$stage/src"
+	else
+		tar -xf "$work/src.tar" -C "$stage/src"
+	fi
 fi
 rm -f "$work/src.tar"
 
