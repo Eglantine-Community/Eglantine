@@ -39,7 +39,7 @@ The choice is a build-time constant: nothing tests the model at run time
 | Model | Machine | Data |
 |---|---|---|
 | `znver4` | AMD Zen 4 | ucas: AMD's Zen 4 Software Optimization Guide and uops.info |
-| `znver5` | AMD Zen 5 (Ryzen 9 9950X3D) | `tools/x86meas`: the latency and the reciprocal throughput of 88 of Zen 4's 183 rows measured on the core, from the description's own encodings; the uops, the ports and the rest Zen 4's |
+| `znver5` | AMD Zen 5 (Ryzen 9 9950X3D) | `tools/x86meas`: the latency and the reciprocal throughput of 88 of Zen 4's 185 rows measured on the core, from the description's own encodings; the uops, the ports and the rest Zen 4's |
 | `znver1`..`znver3` | Zen+ (Ryzen 5 3550H), Zen 2 (Ryzen 5 3600, Steam Deck), Zen 3 (Ryzen 7 5825U) | ucas: Zen 4's rows plus about ten latencies measured per core; the rest estimates |
 | `skl`, `skx`, `glc`, `rpl` | Intel Skylake client, Skylake-X, Golden Cove, Raptor Lake | ucas: uops.info, Agner Fog, Intel's optimization manual, measured on an i5-9400 |
 | `x86v2`..`x86v4` | the x86-64-v2/v3/v4 levels | ucas: per class the worst of the cores that implement the level |

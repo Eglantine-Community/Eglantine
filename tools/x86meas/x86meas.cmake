@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# tools/x86meas's steps (README.md), for the target x86meas and the test x86meas:
+# tools/x86meas's steps (README.md), for the target x86meas (CMakeLists.txt) and the test x86meas:
 #   cmake -DCTIL=ctil -DCC=cc "-DINPUT=core and x86 files, joined with |" -DBASE=znver4 -DNAME=znver5 "-DDOC=..."
 #         -DWORK=dir -DOUT=file.lisp [-DCPU=N] [-DRUNS=3] -P x86meas.cmake
 # The description writes the C (gen), the compiler builds it with harness.c, it runs RUNS times on one
@@ -9,6 +9,11 @@ if(NOT DEFINED RUNS)
 endif()
 set(dir ${CMAKE_CURRENT_LIST_DIR})
 string(REPLACE "|" ";" INPUT "${INPUT}")
+# the base model's file, when the files are another selection's (the build's XSPE_COST_CPU loads one model)
+get_filename_component(base_file ${dir}/../../src/isa/x86/cost/${BASE}.lisp ABSOLUTE)
+if(NOT base_file IN_LIST INPUT)
+    list(APPEND INPUT ${base_file})
+endif()
 file(MAKE_DIRECTORY ${WORK})
 string(REPLACE ";" "\n" lines "${INPUT};${dir}/x86meas.lisp")
 file(WRITE ${WORK}/files.rsp "${lines}\n")

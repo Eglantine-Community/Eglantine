@@ -18,12 +18,13 @@ cmake -B build -DXSPE_X86MEAS_NAME=znver5 -DXSPE_X86MEAS_BASE=znver4 \
 ninja -C build x86meas        # writes src/isa/x86/cost/znver5.lisp
 ```
 
-Then add the core's `-march` name to `cmake/costauto.cmake` and `tests/core/costauto.cmake`, and the model to
+The target is in `CMakeLists.txt`, so a tree without tests (`XSPE_ENABLE_TESTING` off) has it too. It loads
+the build's x86-64 files and the base model's. Then add the core's `-march` name to `cmake/costauto.cmake` and `tests/core/costauto.cmake`, and the model to
 `docs/cost.md`. The test `cost_regen` leaves out a model that x86meas wrote.
 
 ## Steps
 
-`x86meas.cmake` runs them:
+`x86meas.cmake` runs them, for the target and for the test `x86meas` (`tests/isa/x86/tests.cmake`):
 
 1. `ctil --set x86meas=gen` writes `bench.c`: for each form, a latency chain and a throughput block of its
    bytes, as assembly functions.

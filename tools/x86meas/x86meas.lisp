@@ -287,7 +287,7 @@
       (format s ";;;; latency and the reciprocal throughput measured on this host, from the description's own~%")
       (format s ";;;; encodings (tools/x86meas/README.md), in place of its, in ~D of its ~D rows. Uops, ports and~%"
               measured (reduce #'+ (mapcar (lambda (r) (length (cdr r))) rows-out)))
-      (format s ";;;; the core's widths stay ~(~A~)'s. Regenerate with tools/x86meas/run.sh.~%;;;;~%" base)
+      (format s ";;;; the core's widths stay ~(~A~)'s. Regenerate with the target x86meas.~%;;;;~%" base)
       (format s ";;;; A row: (class (width latency reciprocal-throughput uops \"ports\" source) ...), cycles;~%")
       (format s ";;;; sources as in ~(~A~).lisp, and, measured on this host by tools/x86meas:~%" base)
       (format s ";;;;   :x   the latency and the reciprocal throughput~%")

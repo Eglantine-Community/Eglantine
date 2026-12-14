@@ -130,6 +130,8 @@ include(cmake/plfont.cmake)
 include(cmake/kit.cmake)
 # the MS-DOS loader XSPE.COM (XSPE_PLATFORM=dos programs run under it)
 add_subdirectory(tools/dosload)
+# the target x86meas: a cost model measured on this machine's CPU (tools/x86meas/README.md)
+add_subdirectory(tools/x86meas)
 # a synthetic emuMMC for Atmosphère from a firmware's NCAs (the Switch's lle runs: docs/run.md)
 add_subdirectory(tools/emummc)
 # the ACPI tools from src/lib/acpi: acpidis, acpiasm, acpichk (tools/acpi). Only the tests use them, so a build
