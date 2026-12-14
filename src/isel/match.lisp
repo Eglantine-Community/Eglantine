@@ -242,7 +242,147 @@
   (defun insn-canon-1 (insn)
     "INSN-CANON, without the memo"
     (let ((*isa-context* (insn-isa insn)))
-      (mapcar #'canon (insn-body insn))))
+      (canon-insn-word insn (mapcar #'canon (insn-body insn)))))
+
+  ;; ---- the instruction word as its encoding ----------------------------------
+  ;; A body may read the word INSN itself (A64's AdvSIMDExpandImm reads op, cmode and abc:defgh by
+  ;; their places in the word, as the Sail does, because the shifts by immediate share it). The
+  ;; decoder took the word only where its fixed bits match (core/isa.lisp: MASK and MATCH), and binds
+  ;; each field to its bits, so each bit of the word that the encoding names is a constant or a bit of
+  ;; a field. CANON-INSN-WORD writes each read of such bits so: a test on them is then a test on the
+  ;; fields, decided when the instruction is translated (STATIC-P), and a proof reads the fields. A
+  ;; bit that the encoding does not decode (. or -) stays a read of INSN.
+
+  (defun insn-word-bits (insn)
+    "a vector, for each bit k of INSN's ISA width: 0 or 1 (a fixed bit), (field . j) (bit j of a
+     field), or nil (a bit not decoded)"
+    (let* ((width (core::isa-width (find-isa (insn-isa insn))))
+           (v (make-array width :initial-element nil)))
+      (dotimes (k width)
+        (when (logbitp k (insn-mask insn)) (setf (aref v k) (if (logbitp k (insn-match insn)) 1 0))))
+      (dolist (f (insn-fields insn) v)
+        (loop for j below (third f) for k = (+ (second f) j)
+              when (< k width) do (setf (aref v k) (cons (first f) j))))))
+
+  (defun insn-word-field-width (insn field)
+    (third (assoc field (insn-fields insn))))
+
+  (defun insn-word-piece (insn bits pos width)
+    "the value of WIDTH bits of the word from POS, as constants and fields (BITS: INSN-WORD-BITS),
+     or nil when one of them is not decoded"
+    (when (and (>= pos 0) (<= (+ pos width) (length bits)))
+      (let ((const 0) (terms nil) (j 0))
+        (loop while (< j width)
+              do (let ((b (aref bits (+ pos j))))
+                   (cond ((null b) (return-from insn-word-piece nil))
+                         ((integerp b) (setq const (logior const (ash b j))) (incf j))
+                         (t ;; a run of consecutive bits of one field
+                          (let ((n 1))
+                            (loop while (and (< (+ j n) width)
+                                             (let ((c (aref bits (+ pos j n))))
+                                               (and (consp c) (eq (car c) (car b)) (= (cdr c) (+ (cdr b) n)))))
+                                  do (incf n))
+                            (let* ((f (car b))
+                                   (x (cond ((and (= (cdr b) 0) (= n (insn-word-field-width insn f))) f)
+                                            ((= n 1) (list 'bit-at f (cdr b)))
+                                            (t (list 'bit-field f (cdr b) n)))))
+                              (push (if (= j 0) x (list 'ash x j)) terms))
+                            (incf j n))))))
+        (let ((terms (nreverse terms)))
+          (cond ((null terms) const)
+                ((and (= const 0) (null (cdr terms))) (first terms))
+                ((= const 0) (cons 'logior terms))
+                (t (list* 'logior const terms)))))))
+
+  (defun insn-word-rebinds-p (form)
+    "does FORM bind the name INSN again (a LET, a lambda list, a lane map's binding list), or bind a
+     variable by a form CANON-INSN-WORD does not rename in (a DO, a DOLIST, a LOOP ...)?"
+    (cond ((atom form) nil)
+          ((eq (car form) 'quote) nil)
+          ((member (car form) '(do do* dolist loop destructuring-bind flet labels macrolet symbol-macrolet
+                                prog prog* progv))
+           t)
+          ((and (member (car form) '(let let*)) (consp (cdr form)) (listp (second form))
+                (some (lambda (b) (eq (if (consp b) (car b) b) 'insn)) (second form)))
+           t)
+          ((and (member (car form) '(lambda multiple-value-bind)) (consp (cdr form)) (listp (second form))
+                (member 'insn (second form)))
+           t)
+          ((and (eq (car form) 'dotimes) (consp (cdr form)) (consp (second form)) (eq (car (second form)) 'insn)) t)
+          ((and (sx-lane-binder-position form) (equal (nth (1+ (sx-lane-binder-position form)) form) '(insn))) t)
+          (t (loop for x on form
+                   thereis (and (consp x) (insn-word-rebinds-p (car x)))))))
+
+  (defun canon-insn-word (insn forms)
+    "FORMS (INSN's canonical body) with each read of the word INSN written as the constants and
+     fields its encoding gives: (bit-at insn k), (bit-field insn p w), (ldb (byte w p) insn), and INSN
+     alone where each bit is decoded; FORMS as they are where none reads it or one binds the name again.
+     A variable of the body named as a field (A64's lane variable E beside the field e of MOVI) is named
+     afresh where it is bound, so that a field put in its scope stays the field"
+    (if (or (not (mentions-p forms '(insn))) (insn-word-rebinds-p forms))
+        forms
+        (let* ((bits (insn-word-bits insn))
+               (whole (insn-word-piece insn bits 0 (length bits)))
+               (fields (mapcar #'first (insn-fields insn)))
+               ;; a form met again in the body's DAG, outside any renaming: its one result
+               (seen (make-hash-table :test 'eq)))
+          (labels ((fresh (vars ren)
+                     (dolist (v vars ren)
+                       (when (and (symbolp v) (member v fields))
+                         (push (cons v (make-symbol (symbol-name v))) ren))))
+                   (rn (v ren) (let ((r (and (symbolp v) (assoc v ren)))) (if r (cdr r) v)))
+                   (walk-all (xs ren) (mapcar (lambda (y) (walk y ren)) xs))
+                   (walk (x ren)
+                     (if (and (null ren) (consp x))
+                         (multiple-value-bind (y hit) (gethash x seen)
+                           (if hit y (setf (gethash x seen) (walk-1 x ren))))
+                         (walk-1 x ren)))
+                   (walk-1 (x ren)
+                     (cond ((eq x 'insn) (or whole x))
+                           ((symbolp x) (rn x ren))
+                           ((atom x) x)
+                           ((eq (car x) 'quote) x)
+                           ((not (null (cdr (last x)))) x)
+                           ((and (eq (car x) 'bit-at) (= (length x) 3) (eq (second x) 'insn) (integerp (third x)))
+                            (or (insn-word-piece insn bits (third x) 1) x))
+                           ((and (eq (car x) 'bit-field) (= (length x) 4) (eq (second x) 'insn)
+                                 (integerp (third x)) (integerp (fourth x)))
+                            (or (insn-word-piece insn bits (third x) (fourth x)) x))
+                           ((and (eq (car x) 'ldb) (= (length x) 3) (eq (third x) 'insn)
+                                 (consp (second x)) (eq (car (second x)) 'byte)
+                                 (integerp (second (second x))) (integerp (third (second x))))
+                            (or (insn-word-piece insn bits (third (second x)) (second (second x))) x))
+                           ((and (member (car x) '(let let*)) (consp (cdr x)) (listp (second x)))
+                            (let ((inner ren) (bs nil))
+                              (dolist (b (second x))
+                                (let* ((v (if (consp b) (car b) b))
+                                       (init (and (consp b) (walk (second b) (if (eq (car x) 'let*) inner ren)))))
+                                  (setq inner (fresh (list v) inner))
+                                  (push (if (consp b) (list (rn v inner) init) (rn v inner)) bs)))
+                              (list* (car x) (nreverse bs) (walk-all (cddr x) inner))))
+                           ((and (eq (car x) 'lambda) (consp (cdr x)) (listp (second x)))
+                            (let ((inner (fresh (second x) ren)))
+                              (list* 'lambda (mapcar (lambda (v) (rn v inner)) (second x)) (walk-all (cddr x) inner))))
+                           ((and (eq (car x) 'multiple-value-bind) (consp (cdr x)) (listp (second x)) (consp (cddr x)))
+                            (let ((inner (fresh (second x) ren)))
+                              (list* (car x) (mapcar (lambda (v) (rn v inner)) (second x)) (walk (third x) ren)
+                                     (walk-all (cdddr x) inner))))
+                           ((and (eq (car x) 'dotimes) (consp (cdr x)) (consp (second x)))
+                            (let* ((spec (second x)) (inner (fresh (list (first spec)) ren)))
+                              (list* 'dotimes
+                                     (list* (rn (first spec) inner) (walk (second spec) ren) (walk-all (cddr spec) inner))
+                                     (walk-all (cddr x) inner))))
+                           ((sx-lane-binder-position x)
+                            (let* ((k (sx-lane-binder-position x))
+                                   (var (first (nth (1+ k) x)))
+                                   (inner (fresh (list var) ren)))
+                              (cons (car x)
+                                    (loop for a in (cdr x) for j from 0
+                                          collect (cond ((= j k) (list (rn var inner)))
+                                                        ((> j k) (walk a inner))
+                                                        (t (walk a ren)))))))
+                           (t (cons (if (consp (car x)) (walk (car x) ren) (car x)) (walk-all (cdr x) ren))))))
+            (walk-all forms nil)))))
 
   (defun sign-bit-primitive-p (sym)
     "core's float sign-bit primitives (fneg fabs fcopysign, docs/float.md):

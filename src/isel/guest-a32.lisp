@@ -163,7 +163,7 @@
      true, the field left for its other reads"
     (let ((*isa-context* (insn-isa insn))
           (test (list (a32-sym "CONDITION-HOLDS") (a32-cond-field insn))))
-      (mapcar #'canon (subst t test (insn-body insn) :test #'equal))))
+      (canon-insn-word insn (mapcar #'canon (subst t test (insn-body insn) :test #'equal)))))
 
   (defvar *a32-canon* (make-hash-table :test 'equal) "(name isa itstate) -> A32-CANON")
 

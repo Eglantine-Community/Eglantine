@@ -125,6 +125,18 @@
     (or (and (eq (car form) :rf) (= k 0))
         (and (eq (car form) :flag) (< k 2))))
 
+  (defun sx-lane-binder-position (form)
+    "the argument position (from 0) of the binding list (i) of FORM when FORM is one of core's lane maps
+     (vec.lisp): 1 for (vlanes w (i) expr), 2 for (vlanes-le w n (i) expr); else nil"
+    (let ((k (and (symbolp (car form)) (symbol-package (car form))
+                  (string= (package-name (symbol-package (car form))) "CORE")
+                  (cdr (assoc (symbol-name (car form)) '(("VLANES" . 1) ("VLANES-LE" . 2)) :test #'string=)))))
+      (and k
+           (= (length form) (+ k 3))
+           (let ((b (nth (1+ k) form)))
+             (and (consp b) (null (cdr b)) (symbolp (car b)) (car b) (not (keywordp (car b)))))
+           k)))
+
   (defun snapshot (env) (mapcar (lambda (b) (cons (car b) (car (cdr b)))) env))
   (defun restore (env snap) (loop for b in env for s in snap do (setf (car (cdr b)) (cdr s))))
 
@@ -317,6 +329,13 @@
                     ;; becomes a guard
                     (when static
                       (let ((ea (lone-effect-p wa wb w1)) (eb (lone-effect-p wb wa w1)))
+                        ;; both branches have an effect of their own (a store beside a raise: A64's
+                        ;; STR (SIMD&FP) by its size): the branch whose own effects only raise ends
+                        ;; the instruction, and is the one left out
+                        (when (and ea eb)
+                          (let ((ra (lone-raise-only-p wa wb w1)) (rb (lone-raise-only-p wb wa w1)))
+                            (cond ((and ra (not rb)) (setq eb nil))
+                                  ((and rb (not ra)) (setq ea nil)))))
                         (cond ((and ea (not eb))
                                (push (path-guard path `(not ,tv)) *static-guards*)
                                (return-from sx (values b wb)))
@@ -346,6 +365,20 @@
                     (multiple-value-bind (wa wb) (sx-fold-registers wa wb w1)
                       (values (if (equal a b) a (sx-choose tv a b))
                               (merge-writes tv wa wb w1)))))))))))
+      ;; a lane map of core (vec.lisp: (vlanes w (i) expr), (vlanes-le w n (i) expr)): its binding list
+      ;; names the lane variable, and is no call; the variable is itself in EXPR (an outer one of that
+      ;; name hidden), and the form stays for the matcher, which reads it as a lane map
+      ((sx-lane-binder-position form)
+       (let* ((k (sx-lane-binder-position form))
+              (var (first (nth (1+ k) form)))
+              (args nil))
+         (loop for a in (cdr form) for j from 0
+               do (if (= j k)
+                      (push a args)
+                      (multiple-value-bind (v w2) (sx a (if (> j k) (cons (list var var) env) env) w)
+                        (setq w w2)
+                        (push (sx-primary v) args))))
+         (values (cons (car form) (nreverse args)) w)))
       ((eq (car form) 'lambda)
        (values (list* 'lambda (second form)
                       (mapcar (lambda (x) (sublis (mapcar (lambda (b) (cons (car b) (car (cdr b))))
@@ -501,6 +534,20 @@
                      (and (consp (car p)) (eq (caar p) :effect)
                           (not (member p wy :test #'equal))))))
           wx))
+
+  (defun lone-raise-only-p (wx wy base)
+    "is each effect the branch whose writes are WX does and the branch with WY does not a raise (core's
+     RAISE), and is there one?"
+    (let ((own (remove-if-not (lambda (p)
+                                (and (not (member p base :test #'eq))
+                                     (or (eq (car p) :unsupported)
+                                         (and (consp (car p)) (eq (caar p) :effect)
+                                              (not (member p wy :test #'equal))))))
+                              wx)))
+      (and own
+           (every (lambda (p) (and (consp (car p)) (symbolp (second (car p)))
+                                   (string= (symbol-name (second (car p))) "RAISE")))
+                  own))))
 
   (defun sx-simp-call (call)
     "collapse redundant bit-field/dpb chains during symbolic execution so

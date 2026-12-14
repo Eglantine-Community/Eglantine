@@ -413,6 +413,24 @@ register fields nonzero and distinct). Otherwise both branches run, and
 whatever they leave different becomes unknown, which is harmless for flags
 the guest never reads.
 
+A test on the fields alone is decided when the instruction is translated: a
+branch with an effect that the other branch does not have is left out, and
+the test becomes a static guard of the plan. Where both branches have an
+effect of their own (a store beside a raise: A64's STR (SIMD&FP) by its
+size), the branch whose own effects only raise is the one left out. A body
+that reads the instruction word itself (A64's AdvSIMDExpandImm reads op,
+cmode and abc:defgh by their places in the word) reads, in `insn-canon`,
+each bit that the encoding names as its constant or as the bit of its field
+(`canon-insn-word`, match.lisp): the decoder took the word only where its
+fixed bits match, and it binds each field to its bits. A test on those bits
+is then a test on the fields. A bit that the encoding does not decode (`.`)
+stays a read of `insn`, and a raise on it is no guard (A64's REV with bit
+10 set, refused). A body variable named as a field (A64's lane variable `e`
+beside MOVI's field `e`) is named again where it is bound, so that a field
+put in its scope stays the field. The binding list of core's lane maps,
+`(vlanes w (i) expr)` and `(vlanes-le w n (i) expr)`, names the lane
+variable, and symexec does not read it as a call (`isel_insnword`).
+
 `ppcx86.lisp` uses that on both sides. A PPU instruction that writes exactly
 one GPR, or guest memory and nothing else, gives the expression to cover. An
 x86-64 form with one 64- or 32-bit GPR result (or a memory destination) and
