@@ -94,18 +94,24 @@
 (defconstant +smax-d+ #x47FFFFFFE0000000)   ; Smax as a double
 (defconstant +smin-d+ #x3810000000000000)   ; Smin = 2^-126
 
-;; DIFF's operand condition (9.1, p. 196): a maximal exponent, or a denormal
+;; DIFF's operand condition (9.1, p. 196): a maximal exponent, or a denormal.
+;; Kept in a 32-bit lane map of its own in spu-sp-insn so 4 lanes stay 32-bit
+;; instead of splitting into 2x64-bit halves with the double-precision arithmetic.
 (defmacro spu-sdiff-p (x)
-  `(let ((e (bit-field ,x 23 8))) (or (= e 255) (and (= e 0) (/= (bit-field ,x 0 23) 0)))))
+  (let ((m (gensym "M")))
+    `(let ((,m (logand ,x #x7FFFFFFF)))
+       (or (> ,m #x7F7FFFFF) (and (/= ,m 0) (< ,m #x00800000))))))
 
 ;; the double d (finite), the result of an operation rounded toward zero,
 ;; as an SPU single: truncated, below Smin +0, above Smax Smax with its sign
 ;; (a macro, as spu-wide, so that instruction selection reads it)
 (defmacro spu-narrow (d)
   (if (symbolp d)
-      `(cond ((or (fzero-p :f64 (fabs :f64 ,d)) (= (flt :f64 (fabs :f64 ,d) +smin-d+) 1)) 0)
-             ((= (flt :f64 +smax-d+ (fabs :f64 ,d)) 1) (logior (ash (fsign :f64 ,d) 31) #x7FFFFFFF))
-             (t (logior (ash (fsign :f64 ,d) 31) (ash (- (bit-field ,d 52 11) 896) 23) (bit-field ,d 29 23))))
+      (let ((m (gensym "M")))
+        `(let ((,m (fabs :f64 ,d)))
+           (cond ((= (flt :f64 ,m +smin-d+) 1) 0)
+                 ((= (flt :f64 +smax-d+ ,m) 1) (logior (ash (fsign :f64 ,d) 31) #x7FFFFFFF))
+                 (t (logior (ash (fsign :f64 ,d) 31) (- (bit-field ,d 29 34) #x1C0000000))))))
       (let ((v (gensym "D"))) `(let ((,v ,d)) (spu-narrow ,v)))))
 
 ;; the slice's flags of that narrowing (inexact true when d was not exact):
@@ -130,22 +136,25 @@
   `(spu-narrow (,op :f64 :rtz ,@(loop for x in xs for i from 0
                                       collect (if (member i neg) `(fneg :f64 (spu-wide ,x)) `(spu-wide ,x))))))
 
-;; its flags (Table 9-2): DIFF for an operand with exponent 255 or a
-;; denormal, then the narrowing's
-(defmacro spu-sp-flags (op neg &rest xs)
+;; the narrowing flags of an extended-range operation (Table 9-2):
+;; fmul of two 24-bit significands is exact in binary64 (48 <= 53 bits), so inexact is always nil.
+(defmacro spu-sp-narrow-flags (op neg &rest xs)
   (let ((ws (loop for x in xs for i from 0
                   collect (if (member i neg) `(fneg :f64 (spu-wide ,x)) `(spu-wide ,x)))))
-    `(logior (if (or ,@(mapcar (lambda (x) `(spu-sdiff-p ,x)) xs)) +s-diff+ 0)
-             (spu-narrow-flags (,op :f64 :rtz ,@ws)
-                               (/= (logand (fflags ,op :f64 :rtz ,@ws) +fflag-inexact+) 0)))))
+    `(spu-narrow-flags (,op :f64 :rtz ,@ws)
+                       ,(if (eq op 'fmul)
+                            nil
+                            `(/= (logand (fflags ,op :f64 :rtz ,@ws) +fflag-inexact+) 0)))))
 
 ;; an extended-range instruction: the FPSCR's slice flags (lane-be k of the
 ;; flags vector is FPSCR word k's low bits), then rt as a lane map of the
-;; registers ras. The flags come first: rt may be one of ras
+;; registers ras. The flags come first: rt may be one of ras.
+;; Operand DIFF checks stay in their own 32-bit lane map so all 4 lanes run in 32-bit SIMD.
 (defmacro spu-sp-insn (op ras &optional neg)
   (let ((xs (loop for r in ras collect (gensym "X"))) (regs (mapcar (lambda (r) `(reg gpr ,r)) ras)))
     `(progn
-       (fpscr-or (vmap 32 (lambda ,xs (spu-sp-flags ,op ,neg ,@xs)) ,@regs))
+       (fpscr-or (logior (vmap 32 (lambda ,xs (if (or ,@(mapcar (lambda (x) `(spu-sdiff-p ,x)) xs)) +s-diff+ 0)) ,@regs)
+                         (vmap 32 (lambda ,xs (spu-sp-narrow-flags ,op ,neg ,@xs)) ,@regs)))
        (set-reg gpr rt (vmap 32 (lambda ,xs (spu-sp ,op ,neg ,@xs)) ,@regs)))))
 
 (defspu fa :rr #x2c4 (rt ra rb) (spu-sp-insn fadd (ra rb)))
@@ -191,13 +200,32 @@
 (defmacro fcmp-op (pred a b)
   (ecase pred (:eq `(feq :f64 ,a ,b)) (:gt `(flt :f64 ,b ,a))))
 
+;; SPU single with denormals and -0 flushed to +0 (exp = 0 -> 0).
+(defmacro spu-sflush (x)
+  `(if (= (bit-field ,x 23 8) 0) 0 ,x))
+
 ;; compares in the extended range: a denormal is zero, -0 = +0; fcmeq and
-;; fcmgt compare magnitudes. No flags (Table 9-2)
+;; fcmgt compare magnitudes. No flags (Table 9-2). Extended-range singles have
+;; no NaNs or Infs, so after flushing exp = 0 to +0 they are strictly ordered
+;; as 32-bit sign-magnitude integers.
 (defmacro spu-scmp (pred mag)
   `(vmap 32 (lambda (x y)
-              (let ((a ,(if mag '(fabs :f64 (spu-wide x)) '(spu-wide x)))
-                    (b ,(if mag '(fabs :f64 (spu-wide y)) '(spu-wide y))))
-                (lane-mask 32 (= (fcmp-op ,pred a b) 1))))
+              ,(cond
+                 ((and (eq pred :eq) mag)
+                  `(let* ((mx (logand x #x7FFFFFFF)) (my (logand y #x7FFFFFFF))
+                          (ax (if (< mx #x00800000) 0 mx)) (ay (if (< my #x00800000) 0 my)))
+                     (lane-mask 32 (= ax ay))))
+                 ((and (eq pred :gt) mag)
+                  `(let* ((mx (logand x #x7FFFFFFF)) (my (logand y #x7FFFFFFF))
+                          (ax (if (< mx #x00800000) 0 mx)) (ay (if (< my #x00800000) 0 my)))
+                     (lane-mask 32 (> ax ay))))
+                 ((eq pred :eq)
+                  `(lane-mask 32 (= (spu-sflush x) (spu-sflush y))))
+                 ((eq pred :gt)
+                  `(let* ((fx (spu-sflush x)) (fy (spu-sflush y))
+                          (kx (logxor fx (logand (ash (sext 32 fx) -31) #x7FFFFFFF)))
+                          (ky (logxor fy (logand (ash (sext 32 fy) -31) #x7FFFFFFF))))
+                     (lane-mask 32 (> (sext 32 kx) (sext 32 ky)))))))
          (reg gpr ra) (reg gpr rb)))
 (defspu fceq :rr #x3c2 (rt ra rb) (set-reg gpr rt (spu-scmp :eq nil)))
 (defspu fcgt :rr #x2c2 (rt ra rb) (set-reg gpr rt (spu-scmp :gt nil)))
