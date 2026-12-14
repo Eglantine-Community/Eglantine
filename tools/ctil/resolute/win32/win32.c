@@ -3683,7 +3683,26 @@ struct code_link {
 	uint64_t epoch;
 };
 typedef char code_link_is_32_bytes[sizeof(struct code_link) == 32 ? 1 : -1];
-static struct code_link code_links[CODE_LINKS];
+/* the table, reserved and committed on first use: a kit whose guests are all interpreted never takes its
+   128 MiB. Static, it filled the 32-bit process's first 256 MiB with the rest of .bss, and on Windows 98 the
+   heap went on into the regions of guest memory (XSPE_HOST_MEM_PLACE) */
+static struct code_link *code_links_mem;
+static struct code_link *code_links_get(void)
+{
+	struct code_link *t = __atomic_load_n(&code_links_mem, __ATOMIC_ACQUIRE);
+	if (!t) {
+		struct code_link *n = (struct code_link *)VirtualAlloc(NULL, (SIZE_T)CODE_LINKS * sizeof *n,
+								       MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+		if (!n)
+			CTIL_N(trap)("the code link table has no room (VirtualAlloc)", "code_links_get");
+		if (__atomic_compare_exchange_n(&code_links_mem, &t, n, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+			t = n;
+		else
+			VirtualFree(n, 0, MEM_RELEASE);
+	}
+	return t;
+}
+#define code_links (code_links_get())
 static SRWLOCK code_link_lock = SRWLOCK_INIT;
 static uint32_t code_runners;
 static __thread int code_runner;
