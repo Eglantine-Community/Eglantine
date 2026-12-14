@@ -216,19 +216,16 @@
   (defun dxil-float-tiles (fenv)
     (dxil-make-float-tiles 4 fenv '*dxil-float-tiles*))
 
-  (defun dxil-scalar-tile-cost (op kind)
+  (defun dxil-op-cost-for (op kind lanes)
     (let ((f (find-symbol "DXIL-OP-COST-UNITS" :isa.dxil)))
       (cond ((not (and f (fboundp f))) 1)
-            ((and (consp op) (eq (car op) :window))
+            ((and (= lanes 1) (consp op) (eq (car op) :window))
              (reduce #'+ (mapcar (lambda (o) (or (funcall f o 'isa.dxil::i32) 1000000)) (cdr op))))
-            ((consp op) 1)
-            (t (or (funcall f op (dxil-lane-type kind 1)) 1000000)))))
+            ((and (= lanes 1) (consp op)) 1)
+            (t (or (funcall f op (dxil-lane-type kind lanes)) 1000000)))))
 
-  (defun dxil-tile-cost (op kind)
-    (let ((f (find-symbol "DXIL-OP-COST-UNITS" :isa.dxil)))
-      (if (and f (fboundp f))
-          (or (funcall f op (dxil-lane-type kind 4)) 1000000)
-          1)))
+  (defun dxil-scalar-tile-cost (op kind) (dxil-op-cost-for op kind 1))
+  (defun dxil-tile-cost (op kind) (dxil-op-cost-for op kind 4))
 
   (defun dxil-leaf-p (expr kind leaves &key int)
     (or (and (eq kind :f32) (or (member expr leaves) (integerp expr)))
@@ -457,13 +454,4 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *dxil-guest-int-ops* *dxil-int-tile-specs*)
   (defparameter *dxil-guest-float-ops*
-    (remove-if (lambda (s) (equal (third s) '(:bool :bool))) *dxil-float-tile-specs*))
-
-  (defun dxil-strip-undef (body)
-    "BODY (if GUARD (undefined[-behavior] ...) DEFINED) -> DEFINED and its precondition (not GUARD); another
-     BODY -> BODY and nil"
-    (if (and (consp body) (eq (car body) 'if) (= (length body) 4)
-             (consp (third body))
-             (member (car (third body)) '(undefined undefined-behavior)))
-        (values (fourth body) `(not ,(second body)))
-        (values body nil))))
+    (remove-if (lambda (s) (equal (third s) '(:bool :bool))) *dxil-float-tile-specs*)))

@@ -7,7 +7,7 @@ fmt VK_FORMAT_D24_UNORM_S8_UINT (129) -> dxgi 45
 plan vkCmdSetViewport -> (("ID3D12GraphicsCommandList" "RSSetViewports")) (cost 1)
 plan vkCmdSetScissor -> (("ID3D12GraphicsCommandList" "RSSetScissorRects")) (cost 1)
 plan vkCmdBindVertexBuffers2 -> (("ID3D12GraphicsCommandList" "IASetVertexBuffers")) (cost 51)
-plan vkCmdBeginRendering -> (("ID3D12GraphicsCommandList4" "BeginRenderPass") ("ID3D12GraphicsCommandList" "OMSetRenderTargets")) (cost 1072)
+plan vkCmdBeginRendering -> (("ID3D12GraphicsCommandList4" "BeginRenderPass") ("ID3D12GraphicsCommandList" "OMSetRenderTargets")) (cost 1172)
 plan vkCmdBindPipeline -> NIL (cost 50)
 open=0 frames=1 draws=1 dxgi-rtv=28 dxgi-vtx=2
 dx12p: "open" 64 64 2

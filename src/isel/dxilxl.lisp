@@ -188,6 +188,13 @@
               collect (list h table fenv policy))
         (list (list :dxil-gpu (isel-host :dxil-gpu) nil :exact))))
 
+  (defun dxilxl-sig-interp (interp)
+    "DXIL interpolation mode code (1=constant, 4=noperspective, 2=linear) for core:gfx SHADE-INTERP."
+    (declare (type u8 interp))
+    (cond ((= interp (gfx-code shade-interp flat)) 1)
+          ((= interp (gfx-code shade-interp noperspective)) 4)
+          (t 2)))
+
   (defun dxilxl-sig-setup-form (name in-count out-count)
     "Generate static-Lisp helper registering DXIL VS/PS signatures and viewId state from IFACE."
     (declare (ignore in-count out-count))
@@ -241,14 +248,10 @@
                                   (setq found slot)
                                   (return)))
                               (if (>= found 0)
-                                  (let* ((interp (aref (sif-in-interp f) found))
-                                         (inp (cond ((= interp (gfx-code shade-interp flat)) 1)
-                                                    ((= interp (gfx-code shade-interp noperspective)) 4)
-                                                    (t 2))))
-                                    (declare (type u8 interp inp))
-                                    (setf (aref (,(s "SIG-IN") x) found)
-                                          (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-texcoord+
-                                                                    v 0 inp in-reg #x0F #x0F)))
+                                  (setf (aref (,(s "SIG-IN") x) found)
+                                        (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-texcoord+
+                                                                  v 0 (dxilxl-sig-interp (aref (sif-in-interp f) found))
+                                                                  in-reg #x0F #x0F))
                                   (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-texcoord+
                                                             v 0 2 in-reg #x0F 0))
                               (setq in-reg (+ in-reg 1) in-scalars (+ in-scalars 4))))
@@ -266,16 +269,12 @@
                                             (= k (gfx-code shade-slot frag-coord))
                                             (= k (gfx-code shade-slot front-facing))
                                             (= k (gfx-code shade-slot varying)))
-                                  (let* ((idx (aref (sif-in-index f) slot))
-                                         (interp (aref (sif-in-interp f) slot))
-                                         (inp (cond ((= interp (gfx-code shade-interp flat)) 1)
-                                                    ((= interp (gfx-code shade-interp noperspective)) 4)
-                                                    (t 2))))
-                                    (declare (type u8 idx interp inp))
-                                    (setf (aref (,(s "SIG-IN") x) slot)
-                                          (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-texcoord+
-                                                                    idx 0 inp in-reg #x0F #x0F))
-                                    (setq in-reg (+ in-reg 1) in-scalars (+ in-scalars 4))))))))
+                                  (setf (aref (,(s "SIG-IN") x) slot)
+                                        (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-texcoord+
+                                                                  (aref (sif-in-index f) slot) 0
+                                                                  (dxilxl-sig-interp (aref (sif-in-interp f) slot))
+                                                                  in-reg #x0F #x0F))
+                                  (setq in-reg (+ in-reg 1) in-scalars (+ in-scalars 4)))))))
                          (t
                           (when (>= fc-slot 0)
                             (setf (aref (,(s "SIG-IN") x) fc-slot)
@@ -288,16 +287,12 @@
                               (unless (or (= k (gfx-code shade-slot none))
                                           (= k (gfx-code shade-slot frag-coord))
                                           (= k (gfx-code shade-slot front-facing)))
-                                (let* ((idx (aref (sif-in-index f) slot))
-                                       (interp (aref (sif-in-interp f) slot))
-                                       (inp (cond ((= interp (gfx-code shade-interp flat)) 1)
-                                                  ((= interp (gfx-code shade-interp noperspective)) 4)
-                                                  (t 2))))
-                                  (declare (type u8 idx interp inp))
-                                  (setf (aref (,(s "SIG-IN") x) slot)
-                                        (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-texcoord+
-                                                                  idx 0 inp in-reg #x0F #x0F))
-                                  (setq in-reg (+ in-reg 1) in-scalars (+ in-scalars 4))))))
+                                (setf (aref (,(s "SIG-IN") x) slot)
+                                      (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-texcoord+
+                                                                (aref (sif-in-index f) slot) 0
+                                                                (dxilxl-sig-interp (aref (sif-in-interp f) slot))
+                                                                in-reg #x0F #x0F))
+                                (setq in-reg (+ in-reg 1) in-scalars (+ in-scalars 4)))))
                           (when (>= ff-slot 0)
                             (setf (aref (,(s "SIG-IN-I32") x) ff-slot) 1
                                   (aref (,(s "SIG-IN") x) ff-slot)
@@ -327,10 +322,7 @@
                                     (aref (,(s "SIG-IN") x) slot)
                                     (isa.dxil:dxil-add-sig-in m isa.dxil:+dxil-sem-sv-isfrontface+ 0 9 1 in-reg #x01 1)))
                              (t
-                              (let* ((inp (cond (vs-p 0)
-                                                ((= interp (gfx-code shade-interp flat)) 1)
-                                                ((= interp (gfx-code shade-interp noperspective)) 4)
-                                                (t 2)))
+                              (let* ((inp (if vs-p 0 (dxilxl-sig-interp interp)))
                                      (sh (* 2 idx))
                                      (atype (if (and vs-p (= k (gfx-code shade-slot attribute)) (< idx 16))
                                                 (logand (ash (,(s "IN-ATTR-TYPES") x) (- sh)) 3)
@@ -1265,6 +1257,17 @@
                    (isa.dxil:dxil-emit-binop m isa.dxil::+binop-add+ isa.dxil:+ty-i32+
                                              (,(s "HBASE") x) (isa.dxil:dxil-const-i32 m word))))
 
+               (defun ,(s "HARNESS-ALLOCA") (x k)
+                 (declare (type ,(s "XL") x) (type u32 k))
+                 (cond ((< k ,hregs) (if (and ,(if gzero `(/= k ,gzero) t) (< k ,gcount))
+                                         (aref (,(s "GPR") x) k)
+                                         0))
+                       ,@(when (> huf 0)
+                           `(((and (>= k ,hregs) (< k ,(+ hregs huf)))
+                              (let ((u (- k ,hregs)))
+                                (if (member u ',uf-zeros) 0 (aref (,(s "UFS") x) u))))))
+                       (t (aref (,(s "SLOTS") x) (- k ,(+ hregs huf))))))
+
                (defun ,(s "HARNESS-INIT") (x)
                  (declare (type ,(s "XL") x))
                  (let ((m (,(s "M") x))
@@ -1276,15 +1279,7 @@
                                                           gid (isa.dxil:dxil-const-i32 m 256))))
                      (setf (,(s "HBASE") x) base))
                    (dotimes (k 128)
-                     (let ((alloca-v
-                            (cond ((< k ,hregs) (if (and ,(if gzero `(/= k ,gzero) t) (< k ,gcount))
-                                                    (aref (,(s "GPR") x) k)
-                                                    0))
-                                  ,@(when (> huf 0)
-                                      `(((and (>= k ,hregs) (< k ,(+ hregs huf)))
-                                         (let ((u (- k ,hregs)))
-                                           (if (member u ',uf-zeros) 0 (aref (,(s "UFS") x) u))))))
-                                  (t (aref (,(s "SLOTS") x) (- k ,(+ hregs huf)))))))
+                     (let ((alloca-v (,(s "HARNESS-ALLOCA") x k)))
                        (declare (type u32 alloca-v))
                        (when (/= alloca-v 0)
                          (isa.dxil:dxil-emit-store m alloca-v
@@ -1303,20 +1298,12 @@
                  (declare (type ,(s "XL") x))
                  (let ((m (,(s "M") x)))
                    (dotimes (k 128)
-                     (let ((alloca-v
-                            (cond ((< k ,hregs) (if (and ,(if gzero `(/= k ,gzero) t) (< k ,gcount))
-                                                    (aref (,(s "GPR") x) k)
-                                                    0))
-                                  ,@(when (> huf 0)
-                                      `(((and (>= k ,hregs) (< k ,(+ hregs huf)))
-                                         (let ((u (- k ,hregs)))
-                                           (if (member u ',uf-zeros) 0 (aref (,(s "UFS") x) u))))))
-                                  (t (aref (,(s "SLOTS") x) (- k ,(+ hregs huf)))))))
-                       (declare (type u32 alloca-v))
-                       (let ((val (if (= alloca-v 0)
-                                      (isa.dxil:dxil-emit-uav-load-vref m (,(s "HARNESS-AT") x k))
-                                      (isa.dxil:dxil-emit-load m isa.dxil:+ty-i32+ alloca-v))))
-                         (isa.dxil:dxil-emit-uav-store-vref m (,(s "HARNESS-AT") x (+ 128 k)) val))))
+                     (let* ((alloca-v (,(s "HARNESS-ALLOCA") x k))
+                            (val (if (= alloca-v 0)
+                                     (isa.dxil:dxil-emit-uav-load-vref m (,(s "HARNESS-AT") x k))
+                                     (isa.dxil:dxil-emit-load m isa.dxil:+ty-i32+ alloca-v))))
+                       (declare (type u32 alloca-v val))
+                       (isa.dxil:dxil-emit-uav-store-vref m (,(s "HARNESS-AT") x (+ 128 k)) val)))
                    nil))
 
                (defun ,(s "DISCARD-END") (x)

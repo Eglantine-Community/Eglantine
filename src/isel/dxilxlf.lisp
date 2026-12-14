@@ -194,21 +194,27 @@
                      (xl-add-fixup x ins 1 f-tg))))
                nil)
 
+             (defun xl-emit-cascade-step (x lhs rhs tg last-p next-tg)
+               "Emit one icmp.eq / br-cond comparison step in a dispatch or switch cascade."
+               (declare (type xl-xl x) (type u32 lhs rhs tg next-tg) (type u1 last-p))
+               (let* ((m (xl-m x))
+                      (cmp (isa.dxil:dxil-emit-cmp2 m isa.dxil::+icmp-eq+ isa.dxil:+ty-i1+
+                                                    lhs (isa.dxil:dxil-const-i32 m rhs)))
+                      (cur-bb (isa.dxil:dxil-begin-block m)))
+                 (declare (type isa.dxil:dxil-module m) (type u32 cmp cur-bb))
+                 (if (/= last-p 0)
+                     (xl-emit-br-cond-tgs x cmp tg next-tg)
+                     (progn
+                       (isa.dxil:dxil-emit-br-cond m cmp 0 (+ cur-bb 1))
+                       (when (= (isa.dxil:dxm-overflow m) 0)
+                         (xl-add-fixup x (- (isa.dxil::dxm-ins-n m) 1) 0 tg)))))
+               nil)
+
              (defun xl-emit-dispatch-cascade (x blk-v n)
                "Emit icmp.eq / br-cond cascade dispatching SSA block index BLK-V to guest blocks 0..N-1."
                (declare (type xl-xl x) (type u32 blk-v n))
-               (let ((m (xl-m x)))
-                 (dotimes (k n)
-                   (let* ((cmp (isa.dxil:dxil-emit-cmp2 m isa.dxil::+icmp-eq+ isa.dxil:+ty-i1+
-                                                        blk-v (isa.dxil:dxil-const-i32 m k)))
-                          (cur-bb (isa.dxil:dxil-begin-block m)))
-                     (declare (type u32 cmp cur-bb))
-                     (if (= (+ k 1) n)
-                         (xl-emit-br-cond-tgs x cmp k n)
-                         (progn
-                           (isa.dxil:dxil-emit-br-cond m cmp 0 (+ cur-bb 1))
-                           (when (= (isa.dxil:dxm-overflow m) 0)
-                             (xl-add-fixup x (- (isa.dxil::dxm-ins-n m) 1) 0 k)))))))
+               (dotimes (k n)
+                 (xl-emit-cascade-step x blk-v k k (if (= (+ k 1) n) 1 0) n))
                nil)
 
              (defun xl-emit-block (x b n)
@@ -276,18 +282,10 @@
                                   (dotimes (k nc)
                                     (let* ((addr (aref (xl-vals x) (+ first k)))
                                            (rv (aref (xl-rvals x) (+ first k)))
-                                           (tg (aref (xl-i-block x) (xl-index addr n)))
-                                           (cmp (isa.dxil:dxil-emit-cmp2 m isa.dxil::+icmp-eq+ isa.dxil:+ty-i1+
-                                                                        (logand (xl-sel x) #xBFFFFFFF)
-                                                                        (isa.dxil:dxil-const-i32 m rv)))
-                                           (cur-bb (isa.dxil:dxil-begin-block m)))
-                                      (declare (type u32 addr rv tg cmp cur-bb))
-                                      (if (= (+ k 1) nc)
-                                          (xl-emit-br-cond-tgs x cmp tg next)
-                                          (progn
-                                            (isa.dxil:dxil-emit-br-cond m cmp 0 (+ cur-bb 1))
-                                            (when (= (isa.dxil:dxm-overflow m) 0)
-                                              (xl-add-fixup x (- (isa.dxil::dxm-ins-n m) 1) 0 tg)))))))))
+                                           (tg (aref (xl-i-block x) (xl-index addr n))))
+                                      (declare (type u32 addr rv tg))
+                                      (xl-emit-cascade-step x (logand (xl-sel x) #xBFFFFFFF) rv tg
+                                                            (if (= (+ k 1) nc) 1 0) next))))))
                            (t (xl-emit-br-tg x (xl-exitb x)))))
                    nil)))
 

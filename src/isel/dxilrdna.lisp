@@ -61,8 +61,6 @@
       (setf (getf h :leaf-p) #'dxil-scalar-leaf-p)
       h))
 
-  (defun dxilrdna-kind-width (k) (ecase k (:u32 32) (:f32 32) (:bool 1)))
-
   (defun dxilrdna-semantics (op rkind okinds)
     "DXIL operation OP at RKIND (OKINDS) -> its lane parameters, its defined body and its precondition (nil:
      always defined)"
@@ -72,7 +70,7 @@
               (dxil-float-body op rtype ops isa.dxil::*dxil-fenv* 1)
               (let ((lam (canon (let-inline (isa.dxil:dxil-sem-lambda op rtype :ops ops)))))
                 (values (second lam) (car (last (cddr lam))))))
-        (multiple-value-bind (defined assume) (dxil-strip-undef body)
+        (multiple-value-bind (defined assume) (op-strip-undef body)
           (values params defined assume)))))
 
   (defun dxilrdna-match (op rkind okinds)
@@ -92,7 +90,7 @@
                      (nan-free (and (eq rkind :f32) `(not (fnan-p :f32 ,body))))
                      (res (if (and (consp h) (eq (car h) :unsupported))
                               h
-                              (prove-same body h :fields (mapcar (lambda (p k) (cons p (dxilrdna-kind-width k)))
+                              (prove-same body h :fields (mapcar (lambda (p k) (cons p (op-kind-width k)))
                                                                  params okinds)
                                                  :assume (if (and assume nan-free) `(and ,assume ,nan-free)
                                                              (or assume nan-free))))))
