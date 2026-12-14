@@ -5,8 +5,9 @@
 ;;;; instruction counts +EE-CPI+ cycles (an approximation: the R5900's
 ;;;; caches, stalls and dual issue are not modelled). The events on it: the
 ;;;; vertical blank of the video mode SetGsCrt set (VIDEO-MODE-SET: NTSC's
-;;;; 59.94 Hz, PAL's 50 Hz; VBLANK start, INTC line 2, the GS's VSINT and
-;;;; field, the picture; VBLANK end some lines later, line 3),
+;;;; 59.94 Hz, PAL's 50 Hz; VBLANK start, INTC line 2, the picture of the
+;;;; field that ends there, then the GS's VSINT and the next field; VBLANK
+;;;; end some lines later, line 3),
 ;;;; the timers' compares and overflows (io.lisp) and the kernel's alarms.
 ;;;; The EE runs in slices that end at the next event, at a syscall or an
 ;;;; exception; between slices the IOP catches up to the EE's clock at an
@@ -69,6 +70,10 @@
   (intc-raise 2)
   (when (= *iop-lle-on* 1) (iop-intc-raise 0))       ; the IOP's VBLANK start
   (icnt-vblank)
+  ;; the picture is of the field scanned out before this blank: its DISPFB and CSR.FIELD, before the
+  ;; field changes (an interlaced frame-mode field is placed by CSR.FIELD, src/isa/gs/priv.lisp)
+  (when (= (ps2-picture) 1)
+    (ps2-show))
   (gs-vsync *gsm*)
   (unless (= *vsync-flag* 0)
     (poke32 *vsync-flag* 1))
@@ -76,8 +81,6 @@
     (let ((a (ee-addr *vsync-csr*)))
       (unless (= a 0) (ram-write64 a (gsm-csr *gsm*)))))
   (pad-update (wrap 32 (* 2 *vblanks*)))
-  (when (= (ps2-picture) 1)
-    (ps2-show))
   (setq *vblanks* (+ *vblanks* 1)
         *next-vblank-end* (+ *next-vblank* *vblank-len*)
         *next-vblank* (+ *next-vblank* *vblank-cycles*))

@@ -22,7 +22,9 @@
 ;;;; Interlaced frame mode (SMODE2 INT 1, FFMD 1): a field shows every
 ;;;; other line of the frame, and the circuits read the field's rows from
 ;;;; DBY on, one row a field line. CSR.FIELD tells the field shown (0 the
-;;;; even field, 1 the odd field, whose lines lie one frame line lower).
+;;;; even field, 1 the odd field, whose lines lie one frame line lower):
+;;;; the machine makes the picture of a field at the blank that ends it,
+;;;; before GS-VSYNC changes the field (src/sys/ps2/run.lisp).
 ;;;; Field row Y is frame line 2Y + FIELD; the frame line of the other
 ;;;; field shows the same row (bob: a line doubled, not a black line).
 ;;;; GS-DISPLAY-ROW gives the row each line of the picture reads, and the
