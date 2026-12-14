@@ -6178,7 +6178,10 @@ read 2026-12-12; no licence stated.
   SleepConditionVariableCS, SleepConditionVariableSRW, WakeConditionVariable,
   WakeAllConditionVariable, InitOnceExecuteOnce, AddVectoredExceptionHandler,
   GetFileSizeEx and `_putenv_s`; CreateFileW returns NULL with error 120
-  (ERROR_CALL_NOT_IMPLEMENTED) and msvcrt's `_wfopen` fails; ReadFile and
+  (ERROR_CALL_NOT_IMPLEMENTED) and msvcrt's `_wfopen` fails; USER32.DLL's
+  RegisterClassExW and CreateWindowExW return 0 with error 120, and its
+  MonitorFromWindow and GetMonitorInfoA (MONITORINFO and MONITORINFOEXA,
+  the device `\\.\Display1`) answer; ReadFile and
   WriteFile of a file with an OVERLAPPED fail with error 87
   (ERROR_INVALID_PARAMETER); MultiByteToWideChar with CP_UTF8 and
   MB_ERR_INVALID_CHARS fails with error 1004 (ERROR_INVALID_FLAGS), and with

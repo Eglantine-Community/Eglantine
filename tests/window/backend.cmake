@@ -4,11 +4,12 @@
 # display), sdl3 on SDL's offscreen driver. Vulkan's surface is checked on lavapipe (LVP, its ICD) when VKINC is
 # given (not on x11_raw: no WSI there). "skipped" when there is no display. win_raw is built by winegcc as an x86-64
 # Windows program (CC=winegcc) and run by wine (WINE, WINEPREFIX: a prefix of its own) on an Xvfb of its own; without
-# WINE and WINEPREFIX it is compiled only ("compiled only").
+# WINE and WINEPREFIX it is compiled only ("compiled only"). win_gdi is built by mingw-w64's gcc (CC=i686-w64-mingw32-gcc)
+# as a Windows 98 program (cmake/win32plat.cmake's flags, the win32 resolute's win9x.h) and run as win_raw is.
 # PROBE (x11 hosts): OFF the facts asked at run time (the window build model dynamic); ON the server probed first by
 # tools/x11probe on an Xvfb of its own and baked (native: KIT_MODEL_WINDOW_DYNAMIC 0); MISMATCH baked with the
 # release changed, which the back end must refuse at connect, said.
-# cmake -DCC=... -DRT=<resolute dir> -DT=<tests/window> -DOUT=dir -DHOST=x11_xcb|x11_xlib|x11_raw|sdl3|win_raw -DN=1|2
+# cmake -DCC=... -DRT=<resolute dir> -DT=<tests/window> -DOUT=dir -DHOST=x11_xcb|x11_xlib|x11_raw|sdl3|win_raw|win_gdi -DN=1|2
 #       [-DPROBE=OFF|ON|MISMATCH] [-DVKINC=... -DVKLIB=... -DLVP=icd.json] [-DSDLINC=... -DSDLLIB=...]
 #       [-DWINE=wine -DWINEPREFIX=dir] -P backend.cmake
 if(NOT PROBE)
@@ -64,8 +65,16 @@ elseif(HOST STREQUAL "win_raw")
         "WINEDLLOVERRIDES=mscoree,mshtml=" ${WINE})
     # wine's Vulkan is the host's through winevulkan: not checked here
     set(vk OFF)
+elseif(HOST STREQUAL "win_gdi")
+    list(APPEND defs -DCTIL_WINDOW_WIN -DCTIL_WINDOW_GDI -mcrtdll=msvcrt-os -D_WIN32_WINDOWS=0x0410 -DWINVER=0x0410
+        -D_WIN32_WINNT=0x0400 -DCTIL_WIN32_9X)
+    set(srcs ${RT}/window/winwin.c)
+    set(libs -luser32 -lgdi32)
+    set(run sh ${T}/xvfb.sh ${OUT}/${tag} ${CMAKE_COMMAND} -E env WINEPREFIX=${WINEPREFIX} WINEDEBUG=-all
+        "WINEDLLOVERRIDES=mscoree,mshtml=" ${WINE})
+    set(vk OFF)
 else()
-    message(FATAL_ERROR "backend.cmake: HOST=${HOST}: x11_xcb, x11_xlib, x11_raw, sdl3 or win_raw")
+    message(FATAL_ERROR "backend.cmake: HOST=${HOST}: x11_xcb, x11_xlib, x11_raw, sdl3, win_raw or win_gdi")
 endif()
 if(NOT PROBE STREQUAL "OFF")
     # the probe: its own Xvfb (the same server binary and arguments as the run's), its facts baked
@@ -109,13 +118,13 @@ execute_process(COMMAND ${CC} -std=c99 -O1 -Wall -Wextra -Werror ${defs} ${inc} 
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "backend.c on ${HOST}: ${err}")
 endif()
-if(HOST STREQUAL "win_raw" AND NOT (WINE AND WINEPREFIX))
+if(HOST MATCHES "^win_" AND NOT (WINE AND WINEPREFIX))
     message("compiled only (${HOST}: no WINE and WINEPREFIX)")
     return()
 endif()
 set(exe ${OUT}/${tag}/backend)
-if(HOST STREQUAL "win_raw")
-    # winegcc names the program .exe
+if(HOST MATCHES "^win_")
+    # winegcc and mingw-w64's gcc name the program .exe
     set(exe ${exe}.exe)
 endif()
 execute_process(COMMAND ${run} ${exe}

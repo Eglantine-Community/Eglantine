@@ -163,3 +163,16 @@ if(XSPE_WINEGCC AND NOT WIN32)
             TIMEOUT 900)
     endforeach()
 endif()
+# win_gdi (winwin.c with CTIL_WINDOW_GDI), built by mingw-w64's gcc as a Windows 98 program (tests/win32's
+# XSPE_TEST_WIN32_CC); run by wine as win_raw is, else compiled only
+find_program(XSPE_TEST_WIN32_CC i686-w64-mingw32-gcc)
+if(XSPE_TEST_WIN32_CC AND NOT WIN32)
+    foreach(n 1 2)
+        add_test(NAME window_win_gdi_${n}
+            COMMAND ${CMAKE_COMMAND} -DCC=${XSPE_TEST_WIN32_CC} -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
+                -DT=${window_t} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/window -DHOST=win_gdi -DN=${n} -DWINE=${XSPE_WINE}
+                -DWINEPREFIX=${XSPE_TEST_WIN_WINEPREFIX} -P ${window_t}/backend.cmake)
+        set_tests_properties(window_win_gdi_${n} PROPERTIES SKIP_REGULAR_EXPRESSION "skipped" RUN_SERIAL TRUE
+            TIMEOUT 300)
+    endforeach()
+endif()

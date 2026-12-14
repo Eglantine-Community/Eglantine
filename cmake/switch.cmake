@@ -954,7 +954,7 @@ elseif(XSPE_PLATFORM STREQUAL "android")
 elseif(XSPE_GPU STREQUAL "mtl" OR APPLE)
     set(xspe_window_auto =sdl3,none)
 elseif(XSPE_PLATFORM STREQUAL "win32")
-    set(xspe_window_auto =none)
+    set(xspe_window_auto =win_gdi,none)
 elseif(WIN32)
     if(XSPE_GPU STREQUAL "dx12" OR xspe_win_native)
         set(xspe_window_auto =win_raw,sdl3,none)
@@ -992,6 +992,7 @@ xspe_host_option(XSPE_WINDOW_HOST auto
     "wayland_raw|unix|a Wayland xdg_toplevel, the wire protocol spoken by us (no libwayland): wl_shm buffers for a picture in memory, wp_viewporter to scale, wp_presentation's stamps, no dma-buf yet, no WSI (window/winwlraw.c)"
     "wayland_lease|unix|a connector that the Wayland compositor leases to us (wp_drm_lease_device_v1: one it does not show its desktop on), full screen through atomic KMS on the lease's fd, as android_kms: dumb buffers as pictures and scanout buffers, the flip event read in the pump, never a card opened, nothing of the session's outputs touched (window/winlease.c)"
     "win_raw|unix:Windows|a Win32 window on a pump thread of its own: VK_KHR_win32_surface, a DIB section for a picture in memory (window/winwin.c)"
+    "win_gdi|unix:Windows,win32|a Win32 window drawn by the GDI alone, Windows 95's calls: a DIB section for a picture in memory, StretchBlt, no Vulkan, no compositor's wait (window/winwin.c, CTIL_WINDOW_GDI)"
     "android_sc|android>=29+app|the app's window with a child ASurfaceControl: AHardwareBuffers as scanout buffers (a raw GPU's dma-bufs), each show a transaction paced by AChoreographer (window/winand.c)"
     "android_ndk|android+app|the app's ANativeWindow: a picture locked in the window's own buffer, VK_KHR_android_surface (window/winand.c)"
     "android_kms|android>=21+root|the display through atomic KMS, SurfaceFlinger stopped: dumb buffers as pictures and scanout buffers, non-blocking commits, the flip event read in the pump (window/winkms.c)"
@@ -1000,7 +1001,7 @@ xspe_host_option(XSPE_WINDOW_HOST auto
     "sdl|=sdl3|SDL's window: the newest SDL there is"
     "x11|=x11_raw,x11_xcb,x11_xlib|an X11 window: our own wire protocol, else XCB, else Xlib"
     "wayland|=wayland_raw|a Wayland window: our own wire protocol"
-    "win|=win_raw|a Win32 window"
+    "win|=win_raw,win_gdi|a Win32 window: with Vulkan, else the GDI's alone (Windows 98)"
     "android|=android_sc,android_ndk,android_kms,android_fbdev|Android's display: in an app its window (SurfaceControl from API 29), rooted the display itself (KMS, else the framebuffer)")
 if(XSPE_WINDOW_HOST_IS MATCHES "^(x11_|win_)" AND XSPE_GPU STREQUAL "mtl")
     message(FATAL_ERROR "XSPE_WINDOW_HOST=${XSPE_WINDOW_HOST} with XSPE_GPU=mtl: Metal's layer comes from SDL 3's window "
@@ -1056,6 +1057,7 @@ xspe_switch(window-x11-raw VAR XSPE_WINDOW_X11_RAW DOC "the window host is X11's
 xspe_switch(window-wayland-raw VAR XSPE_WINDOW_WAYLAND_RAW DOC "the window host is Wayland's wire protocol, spoken by us (XSPE_WINDOW_HOST=wayland_raw, or wayland)")
 xspe_switch(window-wayland-lease VAR XSPE_WINDOW_WAYLAND_LEASE DOC "the window host is a connector leased from the Wayland compositor, through atomic KMS (XSPE_WINDOW_HOST=wayland_lease)")
 xspe_switch(window-win-raw VAR XSPE_WINDOW_WIN_RAW DOC "the window host is raw Win32 (XSPE_WINDOW_HOST=win_raw, or win)")
+xspe_switch(window-win-gdi VAR XSPE_WINDOW_WIN_GDI DOC "the window host is Win32 drawn by the GDI alone (XSPE_WINDOW_HOST=win_gdi, or win on Windows 98)")
 xspe_switch(window-android-sc VAR XSPE_WINDOW_ANDROID_SC DOC "the window host is the app's window with an ASurfaceControl (XSPE_WINDOW_HOST=android_sc, or android in an app from API 29)")
 xspe_switch(window-android-ndk VAR XSPE_WINDOW_ANDROID_NDK DOC "the window host is the app's ANativeWindow (XSPE_WINDOW_HOST=android_ndk, or android in an app below API 29)")
 xspe_switch(window-android-kms VAR XSPE_WINDOW_ANDROID_KMS DOC "the window host is the display through atomic KMS (XSPE_WINDOW_HOST=android_kms, or android rooted)")

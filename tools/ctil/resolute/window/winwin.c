@@ -21,6 +21,11 @@
  *
  * The input (XSPE_INPUT_HOST=rawinput, tools/ctil/resolute/win32/hidraw.c): WM_INPUT reaches this window procedure,
  * which hands it to hidraw.c, on the pump thread.
+ *
+ * win_gdi (XSPE_WINDOW_HOST=win_gdi, CTIL_WINDOW_GDI): the same windows with the GDI alone, the calls of Windows 95,
+ * for Windows 98 (src/hostisa/window/win_gdi.lisp). No Vulkan surface; no compositor, so no FIFO: the show is the
+ * StretchBlt and returns, and the frame's schedule paces. In a Windows 98 build (CTIL_WIN32_9X) USER's W calls are
+ * its A calls (win32/win9x.h).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +33,10 @@
 #include <string.h>
 
 #include <windows.h>
+
+#ifdef CTIL_WIN32_9X
+#include "../win32/win9x.h"
+#endif
 
 #ifndef CTIL_WINDOW_NO_VULKAN
 #define VK_USE_PLATFORM_WIN32_KHR 1
@@ -156,9 +165,11 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	case WM_KILLFOCUS:
 		note(i, CTIL_WIN_EV_FOCUS, msg == WM_SETFOCUS);
 		return 0;
+#ifdef WM_DPICHANGED /* Windows 8.1's: not in the headers of a Windows 98 build, and never sent there */
 	case WM_DPICHANGED:
 		note(i, CTIL_WIN_EV_SCALE, (uint32_t)(((uint64_t)LOWORD(wp) << 16) / 96));
 		break;
+#endif
 	case WM_DISPLAYCHANGE:
 		note(i, CTIL_WIN_EV_REFRESH, refresh_mhz(hwnd));
 		break;
@@ -228,9 +239,11 @@ static void set_mode(uint32_t i, uint32_t m)
 	if (m != CTIL_WIN_WINDOWED) {
 		MONITORINFO mi;
 		mi.cbSize = sizeof mi;
+		/* no monitor's rectangle: the mode stays as it is (no MODE event: the want is not met) */
+		if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi))
+			return;
 		if (CTIL_N(win).mode[i] == CTIL_WIN_WINDOWED)
 			GetWindowRect(h, &windowed_rect[i]);
-		GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
 		SetWindowLongPtrW(h, GWL_STYLE, WS_POPUP | WS_VISIBLE);
 		SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
 			     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
@@ -271,9 +284,15 @@ static void apply_wants(void)
 		EnterCriticalSection(&lock);
 		CTIL_N(win_store32)(&s->flags[i], (s->flags[i] & ~(uint32_t)(CTIL_WIN_CURSOR_HIDDEN | CTIL_WIN_CURSOR_CAPTURED)) |
 				    (c & 1 ? CTIL_WIN_CURSOR_HIDDEN : 0) | (c & 2 ? CTIL_WIN_CURSOR_CAPTURED : 0));
-		/* the picture's show: FIFO by DwmFlush, else none (the Vulkan presenter sets its own) */
+		/* the picture's show: FIFO by DwmFlush, else none (the Vulkan presenter sets its own); the GDI's alone has
+		   no compositor to wait for */
+#ifdef CTIL_WINDOW_GDI
+		if (p <= CTIL_WIN_IMMEDIATE && dib[i])
+			s->present[i] = CTIL_WIN_IMMEDIATE;
+#else
 		if (p <= CTIL_WIN_IMMEDIATE && dib[i])
 			s->present[i] = p == CTIL_WIN_FIFO ? CTIL_WIN_FIFO : CTIL_WIN_IMMEDIATE;
+#endif
 		LeaveCriticalSection(&lock);
 	}
 }
@@ -529,6 +548,7 @@ int CTIL_N(win_pic_show)(uint32_t w, uint32_t width, uint32_t height)
 	StretchBlt(dc, 0, 0, r.right, r.bottom, dib_dc[i], 0, 0, (int)width, (int)height, SRCCOPY);
 	ReleaseDC(window[i], dc);
 	GdiFlush();
+#ifndef CTIL_WINDOW_GDI
 	if (CTIL_N(win).present[i] == CTIL_WIN_FIFO) {
 		/* the compositor's next frame [W32-DWM]: the one wait of the show */
 		typedef HRESULT(WINAPI * flush_fn)(void);
@@ -542,6 +562,7 @@ int CTIL_N(win_pic_show)(uint32_t w, uint32_t width, uint32_t height)
 		if (flush)
 			flush();
 	}
+#endif
 	return 0;
 }
 
@@ -607,6 +628,38 @@ int CTIL_N(win_dmabuf_present)(uint32_t w, int fd, uint32_t width, uint32_t heig
 	(void)fourcc;
 	fprintf(stderr, "window: a dma-buf is not Win32's\n");
 	return -1;
+}
+
+/* a GPU host's dma-bufs with no WSI: x11_raw's alone (window.h); Win32 has no dma-buf and no sync file */
+int CTIL_N(win_dmabuf_import)(uint32_t w, uint32_t i, int fd, uint32_t width, uint32_t height, uint32_t stride,
+			      uint32_t offset, uint32_t fourcc, uint64_t modifier)
+{
+	(void)w;
+	(void)i;
+	(void)fd;
+	(void)width;
+	(void)height;
+	(void)stride;
+	(void)offset;
+	(void)fourcc;
+	(void)modifier;
+	fprintf(stderr, "window: a dma-buf is not Win32's\n");
+	return -1;
+}
+
+int CTIL_N(win_dmabuf_show)(uint32_t w, uint32_t i, int acquire_fence_fd)
+{
+	(void)w;
+	(void)i;
+	(void)acquire_fence_fd;
+	return -1;
+}
+
+int CTIL_N(win_dmabuf_idle)(uint32_t w, uint32_t i)
+{
+	(void)w;
+	(void)i;
+	return 1;
 }
 
 int CTIL_N(win_scanout_get)(uint32_t w, uint32_t i, uint32_t width, uint32_t height, uint32_t fourcc, int *fd,

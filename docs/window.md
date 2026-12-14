@@ -65,17 +65,18 @@ and no loop in the code.
 | `x11_xlib` | X11 on Xlib's connection, XCB's paths | winxlib.c (winx11.c) | VK_KHR_xlib_surface | as x11_xcb |
 | `wayland_raw` | a Wayland xdg_toplevel, the wire protocol spoken by us (no libwayland) | winwlraw.c, wlraw.c | none (no WSI); a GPU's dma-bufs (win_dmabuf_*) | 3 slots of one memfd: a udmabuf through linux-dmabuf (no copy), else wl_shm; scaled by wp_viewporter |
 | `win_raw` | Win32 on its own pump thread | winwin.c | VK_KHR_win32_surface | DIB section |
+| `win_gdi` | Win32 with the GDI alone, Windows 95's calls: Windows 98's window (`XSPE_PLATFORM=win32`) | winwin.c (`CTIL_WINDOW_GDI`) | — | DIB section, StretchBlt, no wait |
 | `android_sc` | an Android app's window with a child ASurfaceControl (API 29+) | winand.c | VK_KHR_android_surface | the window's buffer, locked; scanout: 3 AHardwareBuffers |
 | `android_ndk` | an Android app's ANativeWindow (API 21+) | winand.c | VK_KHR_android_surface | the window's buffer, locked |
 | `android_kms` | rooted Android: the display through atomic KMS (API 21+) | winkms.c | — | dumb buffers, also the scanout buffers |
 | `android_fbdev` | rooted Android: the framebuffer (every level) | winkms.c | — | the framebuffer, two pages panned |
 | `wayland_lease` | a connector leased from the Wayland compositor (wp_drm_lease_device_v1), through atomic KMS, else wayland_raw's window (Linux) | winlease.c, wllease.c, winkms.c, kmsat.c, winwlraw.c, wlraw.c | — | dumb buffers on the lease's fd, also the scanout buffers; the toplevel's, as wayland_raw |
 | `none` | no window system | window.c | — | the platform's direct display, or the screen's own buffer |
-| `auto` | default: raw/lightweight first on native builds (`x11_raw` on Unix/BSD, `wayland_raw` on pure Wayland with a raw/sw GPU, `win_raw` on Windows, `sdl3` on Apple, `android` on Android, `none` on DOS), widest coverage (`sdl3` first) on non-native/CI builds, always falling back cleanly to `none` | | | |
+| `auto` | default: raw/lightweight first on native builds (`x11_raw` on Unix/BSD, `wayland_raw` on pure Wayland with a raw/sw GPU, `win_raw` on Windows, `win_gdi` on Windows 98, `sdl3` on Apple, `android` on Android, `none` on DOS), widest coverage (`sdl3` first) on non-native/CI builds, always falling back cleanly to `none` | | | |
 | `sdl` | alias: `sdl3` | | | |
 | `x11` | alias: `x11_raw`, then `x11_xcb`, then `x11_xlib` | | | |
 | `wayland` | alias: `wayland_raw` | | | |
-| `win` | alias: `win_raw` | | | |
+| `win` | alias: `win_raw`, then `win_gdi` (Windows 98) | | | |
 | `android` | alias: `android_sc`, `android_ndk` (app); `android_kms`, `android_fbdev` (rooted), by API level | | | |
 
 The rows are `xspe_host_option`'s (cmake/switch.cmake). An alias resolves at configure time to the first
@@ -150,6 +151,7 @@ commits on a real lease are not tested: no test may lease a connector of this ma
 | x11_raw, Vulkan (DRI3) | 0 | 0 past the frame's own: the GPU writes the exported image the server shows | the acquire sync file, before the PresentPixmap; a buffer's IdleNotify before it is written again |
 | none, offscreen (`--headless`, `--shot`) | 0: the screen's own buffer | — | none |
 | win_raw, picture | 0: the stores go into the DIB section | 1: StretchBlt to the window (the compositor's copy after it) | DwmFlush under FIFO, else none |
+| win_gdi, picture | 0: the stores go into the DIB section | 1: StretchBlt to the window | none: no compositor and no vblank (the schedule paces) |
 | none, MS-DOS VBE | 0: the stores go into the linear framebuffer | — | none (no flip: the stores can tear) |
 | wayland_raw, display memory in place (`guest` `dmabuf`) | 0: the compositor samples the guest's display buffer, a udmabuf of guest memory's own pages | 0 past the compositor's own (a flip where it can scan the buffer out) | none: a buffer that the window holds still is not shown in place, and that frame is copied (counted, said once) |
 
@@ -534,6 +536,9 @@ for now. x11_raw allocates no buffers (it has no GBM), so on X11 the GPU host ex
 - `window_win_raw_{1,2}`: the same for win_raw, built by winegcc and run by wine on an Xvfb of its own
   (`XSPE_TEST_WIN_WINEPREFIX`; without it, compiled only). The GDI's pixels are read back (GetPixel), the close is a
   WM_CLOSE from another thread, and 1000 pumps after an SC_MOVE must each return within 1 ms. No Vulkan check.
+- `window_win_gdi_{1,2}`: the same for win_gdi, built by mingw-w64's gcc as a Windows 98 program and run by wine
+  as win_raw is (without wine, compiled only). On Windows 98 itself (the D600, docs/run.md, "Windows 98") both
+  pass: the pictures read back at 1x and 2x, full screen at 1024 x 768, the pumps within 37.7 us.
 - tests/window/screens.py: the DS card tests/sys/nds/show9.s (a gradient on the top screen, magenta on the bottom)
   headless, then in windows on an Xvfb of its own. Each window's pixels (xwd) must equal the headless picture at the
   places the layout gives, and black elsewhere: mux on and mux off show the same pixels for each screen.

@@ -151,7 +151,7 @@ static uint32_t read_pixel(uint32_t w, uint32_t x, uint32_t y)
 /* another thread's close of window W: WM_CLOSE, as the system menu and Alt+F4 send it */
 static void send_close(uint32_t w)
 {
-	PostMessageW(CTIL_N(win_native)(w, CTIL_WIN_NATIVE_HWND), WM_CLOSE, 0, 0);
+	PostMessageA(CTIL_N(win_native)(w, CTIL_WIN_NATIVE_HWND), WM_CLOSE, 0, 0);
 }
 #else
 static void send_close(uint32_t w)
@@ -258,7 +258,7 @@ int main(void)
 		   pump thread meanwhile in the window system's own move loop (SC_MOVE: DefWindowProc's modal loop) */
 		uint64_t t0, t, most = 0;
 		int k;
-		PostMessageW(CTIL_N(win_native)(0, CTIL_WIN_NATIVE_HWND), WM_SYSCOMMAND, SC_MOVE, 0);
+		PostMessageA(CTIL_N(win_native)(0, CTIL_WIN_NATIVE_HWND), WM_SYSCOMMAND, SC_MOVE, 0);
 		sleep_ms(50);
 		for (k = 0; k < 1000; k++) {
 			CTIL_N(host_win_want)(0, CTIL_WIN_WANT_CURSOR, (uint32_t)k & 1);
@@ -270,7 +270,7 @@ int main(void)
 		CHECK(most < 1000000, "a pump took %llu ns", (unsigned long long)most);
 		printf("pump: 1000 pumps during the move loop, %llu ns at most\n", (unsigned long long)most);
 		/* the move loop left (Escape), the cursor shown again */
-		PostMessageW(CTIL_N(win_native)(0, CTIL_WIN_NATIVE_HWND), WM_KEYDOWN, VK_ESCAPE, 0);
+		PostMessageA(CTIL_N(win_native)(0, CTIL_WIN_NATIVE_HWND), WM_KEYDOWN, VK_ESCAPE, 0);
 		CTIL_N(host_win_want)(0, CTIL_WIN_WANT_CURSOR, 0);
 		CTIL_N(host_win_pump)();
 	}

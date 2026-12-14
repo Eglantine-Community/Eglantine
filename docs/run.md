@@ -1779,9 +1779,11 @@ needs as `win32>=<version>` (cmake/hostrow.cmake: 500 is Windows 2000, 600
 Vista). The C library is msvcrt.dll (`-mcrtdll=msvcrt-os`), never the
 UCRT, and winpthreads is not linked. The CPU is the IA-32 model's
 (`XSPE_I386_MODELS`; `-DXSPE_I386_FEATURES='mmx;fxsr;sse'` for a Pentium III
-or later). The build has no Vulkan, SDL 3 or FFmpeg; the window, input and
-audio hosts are `none` until their Windows 98 hosts are there, so a run is
-`--headless`.
+or later). The build has no Vulkan, SDL 3 or FFmpeg. The window is `win_gdi`
+(docs/window.md): a Win32 window drawn by the GDI alone, its picture a DIB
+section copied by StretchBlt, with no wait for a vblank (Windows 98 has no
+compositor, and the frame's schedule paces). The input and audio hosts are
+`none` until their Windows 98 hosts are there.
 
 ```sh
 cmake -S . -B build-w98 -G Ninja -DXSPE_PLATFORM=win32 -DXSPE_HOST=i386 -DXSPE_I386_MODELS=i686 \

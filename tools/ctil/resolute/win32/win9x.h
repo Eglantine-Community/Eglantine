@@ -26,6 +26,7 @@
  *   GetFileSizeEx       GetFileSize with its high half
  *   ReadFile, WriteFile at an OVERLAPPED's offset  SetFilePointer, then the call, under one lock (below)
  *   the W calls of paths, and msvcrt.dll's _w calls  the A calls in the ANSI code page (below)
+ *   USER's W calls of a window (window/winwin.c)  its A calls (below)
  *   _putenv_s           _putenv */
 #ifndef CTIL_WIN9X_H
 #define CTIL_WIN9X_H
@@ -311,7 +312,9 @@ static inline BOOL w9x_write(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
  * code page has not is refused (ERROR_NO_UNICODE_TRANSLATION, ENOENT), never replaced by another. The \\?\ form of a
  * long path is NT's: Windows 98 has MAX_PATH (260) bytes and no more, and a longer path is refused
  * (ERROR_FILENAME_EXCED_RANGE, ENAMETOOLONG). */
+#include <direct.h>
 #include <errno.h>
+#include <io.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -585,6 +588,102 @@ static inline int w9x_putenv_s(const char *name, const char *value)
 #define _wrename w9x_wrename
 #define _wopen w9x_wopen
 #define _wfopen w9x_wfopen
+
+/* ---- windows: USER's W calls as its A calls ----
+ * Windows 98's user32 has the W calls of a window's class, its making and its messages as stubs [W32-9X]: a class is
+ * registered by RegisterClassExA, and its windows' messages are then the A calls' (DefWindowProcA, GetMessageA,
+ * DispatchMessageA). The window back end (window/winwin.c, XSPE_WINDOW_HOST=win_gdi) keeps the W names; each is
+ * given here as its A call, a string in the ANSI code page (a class name is ASCII; a title's character that the code
+ * page has not becomes its default character, "?", as a title may). MONITORINFOEXW and DEVMODEW are taken from their
+ * A forms, whose device names are of the same characters. */
+static inline void w9x_title(LPCWSTR w, char *a, int cap)
+{
+	if (!w || WideCharToMultiByte(CP_ACP, 0, w, -1, a, cap, NULL, NULL) == 0)
+		a[0] = 0;
+}
+
+static inline ATOM w9x_RegisterClassExW(const WNDCLASSEXW *w)
+{
+	WNDCLASSEXA a;
+	char name[256];
+	memcpy(&a, w, sizeof a); /* the same fields, the strings' pointers last */
+	a.cbSize = sizeof a;
+	a.lpszMenuName = NULL;
+	w9x_title(w->lpszClassName, name, (int)sizeof name);
+	a.lpszClassName = name;
+	return RegisterClassExA(&a);
+}
+
+static inline HWND w9x_CreateWindowExW(DWORD ex, LPCWSTR cls, LPCWSTR title, DWORD style, int x, int y, int w, int h,
+				       HWND parent, HMENU menu, HINSTANCE inst, LPVOID param)
+{
+	char c[256], t[256];
+	w9x_title(cls, c, (int)sizeof c);
+	w9x_title(title, t, (int)sizeof t);
+	return CreateWindowExA(ex, c, t, style, x, y, w, h, parent, menu, inst, param);
+}
+
+static inline BOOL w9x_SetWindowTextW(HWND hwnd, LPCWSTR title)
+{
+	char t[512];
+	w9x_title(title, t, (int)sizeof t);
+	return SetWindowTextA(hwnd, t);
+}
+
+/* the A call's answer as MONITORINFOEXW, of which the caller's cbSize bytes are given (MONITORINFO's or all) */
+static inline BOOL w9x_GetMonitorInfoW(HMONITOR m, LPMONITORINFO mi)
+{
+	MONITORINFOEXA a;
+	MONITORINFOEXW w;
+	DWORD n = mi->cbSize;
+	if (n != sizeof(MONITORINFO) && n != sizeof(MONITORINFOEXW)) {
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	a.cbSize = sizeof a;
+	if (!GetMonitorInfoA(m, (LPMONITORINFO)&a))
+		return FALSE;
+	w.cbSize = n;
+	w.rcMonitor = a.rcMonitor;
+	w.rcWork = a.rcWork;
+	w.dwFlags = a.dwFlags;
+	w9x_wide(a.szDevice, w.szDevice, CCHDEVICENAME);
+	memcpy(mi, &w, n);
+	return TRUE;
+}
+
+static inline BOOL w9x_EnumDisplaySettingsW(LPCWSTR dev, DWORD mode, DEVMODEW *w)
+{
+	DEVMODEA a;
+	char d[CCHDEVICENAME + 1];
+	memset(&a, 0, sizeof a);
+	a.dmSize = sizeof a;
+	w9x_title(dev, d, (int)sizeof d);
+	if (!EnumDisplaySettingsA(dev ? d : NULL, mode, &a))
+		return FALSE;
+	w->dmFields = a.dmFields;
+	w->dmBitsPerPel = a.dmBitsPerPel;
+	w->dmPelsWidth = a.dmPelsWidth;
+	w->dmPelsHeight = a.dmPelsHeight;
+	w->dmDisplayFrequency = a.dmDisplayFrequency;
+	return TRUE;
+}
+
+#define RegisterClassExW w9x_RegisterClassExW
+#define CreateWindowExW w9x_CreateWindowExW
+#define SetWindowTextW w9x_SetWindowTextW
+#define GetMonitorInfoW w9x_GetMonitorInfoW
+#define EnumDisplaySettingsW w9x_EnumDisplaySettingsW
+#define DefWindowProcW DefWindowProcA
+#define GetMessageW GetMessageA
+#define PeekMessageW PeekMessageA
+#define DispatchMessageW DispatchMessageA
+#define PostMessageW PostMessageA
+#define PostThreadMessageW PostThreadMessageA
+#define GetWindowLongW GetWindowLongA
+#define SetWindowLongW SetWindowLongA
+#define SystemParametersInfoW SystemParametersInfoA
+#define LoadCursorW(inst, id) LoadCursorA(inst, (LPCSTR)(id))
 
 #endif /* CTIL_WIN32_9X */
 #endif
