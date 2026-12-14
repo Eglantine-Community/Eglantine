@@ -43,6 +43,13 @@ set(XSPE_MACHINE_MAIN ${CMAKE_CURRENT_LIST_DIR}/main.lisp)
 set(XSPE_MACHINE_I386_MAP flat)
 set(XSPE_MACHINE_I386_MEM regions)
 set(XSPE_MACHINE_I386_REGIONS 0x30FF)
+# on 32-bit Windows (XSPE_PLATFORM=win32; docs/design.md, "The PS3 on 32-bit Windows") a process has 1 to 6 and
+# 9, A (the shared arena of Windows 9x) whole, and 70000000h-77FFFFFFh of 7 (msvcrt.dll is at 78000000h): the
+# staging area keeps to 6 (src/lib/util.lisp), so mask 0x307F, and 0 (below 00400000h is not the process's) goes
+# to 9, C (256 MiB of RSX local memory) to A, D (the stacks, 16 MiB, src/sys/ps3/lv2/alloc.lisp) to 7's first
+# 128 MiB. The user's choice, 2026-12-14 (a table of places, over 64-bit Windows only or a page table)
+set(XSPE_MACHINE_I386_WIN32_REGIONS 0x307F)
+set(XSPE_MACHINE_I386_WIN32_PLACE "0:9;C:A;D:7/27")
 # the GPU hosts: Vulkan (the RSX's pairs, src/isel/rsxvk*.lisp), Direct3D 12 (src/isel/rsxdx12*.lisp),
 # Metal 4 (presentgen.lisp: a flip's display buffer shown; the RSX's draws not lowered yet),
 # the 3dfx Voodoo, the baseline of a DOS build (presentvd.lisp: a flip's display buffer shown), and an Intel GPU

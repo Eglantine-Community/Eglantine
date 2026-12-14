@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <inttypes.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -725,11 +726,126 @@ static int try_commit_in(uintptr_t addr, uint8_t *base, uint64_t size, int has_p
 	return ok;
 }
 
+#ifdef CTIL_MEM_REGIONS
+/* the regions layout (CTIL_MEM_REGIONS, cmake/i386host.cmake): each 256 MiB region of offsets that is memory
+ * reserved at its host place, its own address or, with CTIL_MEM_PLACE, the place the build gives it
+ * (XSPE_HOST_MEM_PLACE: 32-bit Windows has no room at the PS3's own addresses, docs/design.md); CTIL_N(mem) is
+ * NULL, and an offset's host address is CTIL_MEM_PTR's. Pages are committed when first touched (mem_veh) */
+static uint8_t *region_at[16];
+static uint32_t region_bytes[16];
+
+/* region R's host place and its bytes */
+static uint32_t region_host(unsigned r)
+{
+#ifdef CTIL_MEM_PLACE
+	return CTIL_N(mem_places)[r].base;
+#else
+	return (uint32_t)r << 28;
+#endif
+}
+
+static uint32_t region_size(unsigned r)
+{
+#ifdef CTIL_MEM_PLACE
+	return CTIL_N(mem_places)[r].mask + 1u;
+#else
+	(void)r;
+	return UINT32_C(1) << 28;
+#endif
+}
+#endif
+
+#ifdef CTIL_MEM_REGIONS
+/* what holds the host bytes [AT, AT+SIZE): the first blocks that are not free, for the refusal */
+static void region_say_used(uint32_t at, uint32_t size)
+{
+	uint64_t a = at, end = (uint64_t)at + size;
+	unsigned shown = 0;
+	while (a < end && shown < 4) {
+		MEMORY_BASIC_INFORMATION m;
+		uint64_t b, e;
+		if (!VirtualQuery((void *)(uintptr_t)a, &m, sizeof m))
+			break;
+		b = (uintptr_t)m.BaseAddress;
+		e = b + m.RegionSize;
+		if (e <= a)
+			break;
+		if (m.State != MEM_FREE) {
+			fprintf(stderr, CTIL_NAME ":   used %08llX..%08llX (%s, %s, allocated at %08lX)\n",
+				(unsigned long long)b, (unsigned long long)(e - 1),
+				m.State == MEM_COMMIT ? "committed" : "reserved",
+				m.Type == MEM_IMAGE ? "an image" : m.Type == MEM_MAPPED ? "a mapping" : "private",
+				(unsigned long)(uintptr_t)m.AllocationBase);
+			shown++;
+		}
+		a = e;
+	}
+}
+#endif
+
+#ifdef CTIL_MEM_REGIONS
+/* Windows 9x keeps a reservation in its shared arena (80000000h-BFFFFFFFh, where XSPE_HOST_MEM_PLACE may put a
+ * region) past the process that made it, for the whole system until something releases it (on the D600 a place
+ * at 90000000h held by a run that had ended made the next run's refusal). So the kit releases its places there
+ * however it ends: a refusal, its exit, an abort, an exception nothing handles. NT frees them with the process */
+static void regions_release(void)
+{
+	unsigned r;
+	for (r = 0; r < 16; r++)
+		if (region_at[r] && (uintptr_t)region_at[r] >= 0x80000000u) {
+			VirtualFree(region_at[r], 0, MEM_RELEASE);
+			region_at[r] = NULL;
+		}
+}
+
+#ifdef CTIL_WIN32_9X
+/* added last of the vectored handlers, which on Windows 9x are the unhandled exception's filter (win9x.h):
+   an exception reaches it only when nothing handles it, and the process ends after it */
+static LONG CALLBACK regions_unhandled(EXCEPTION_POINTERS *ep)
+{
+	(void)ep;
+	regions_release();
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void regions_abort(int sig)
+{
+	regions_release();
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+#endif
+#endif
+
+/* the host address of offset AT, and in *STEP the bytes from it (at most *STEP) that are one run of host
+ * memory: in the placed regions a run ends at its place's end; NULL for a region that is not memory */
+static uint8_t *mem_run(uint32_t at, uint32_t *step)
+{
+#ifdef CTIL_MEM_PLACE
+	const struct CTIL_N(mem_place) *pl = &CTIL_N(mem_places)[at >> 28];
+	uint32_t off = at & pl->mask, room = pl->mask - off + 1u;
+	if (pl->base == 0)
+		return NULL;
+	if (*step > room)
+		*step = room;
+	return (uint8_t *)(uintptr_t)(pl->base + off);
+#else
+	(void)step;
+	return CTIL_MEM_PTR(at);
+#endif
+}
+
 static LONG CALLBACK mem_veh(EXCEPTION_POINTERS *ep)
 {
 	if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
 	    ep->ExceptionRecord->NumberParameters >= 2) {
 		uintptr_t addr = (uintptr_t)ep->ExceptionRecord->ExceptionInformation[1];
+#ifdef CTIL_MEM_REGIONS
+		unsigned r;
+		for (r = 0; r < 16; r++)
+			if (region_at[r] && try_commit_in(addr, region_at[r], region_bytes[r], 0))
+				return EXCEPTION_CONTINUE_EXECUTION;
+#endif
 		if (try_commit_in(addr, CTIL_N(mem), mem_alloc_bytes, mem_has_ph))
 			return EXCEPTION_CONTINUE_EXECUTION;
 		if (try_commit_in(addr, CTIL_N(wmem), wmem_alloc_bytes, wmem_has_ph))
@@ -758,6 +874,16 @@ static void mem_ensure_committed(const void *ptr, uint32_t bytes)
 	uintptr_t p = (uintptr_t)ptr, end = p + bytes;
 	if (bytes == 0)
 		return;
+#ifdef CTIL_MEM_REGIONS
+	{
+		unsigned r;
+		for (r = 0; r < 16; r++)
+			if (region_at[r] && p >= (uintptr_t)region_at[r] && end <= (uintptr_t)region_at[r] + region_bytes[r]) {
+				mem_ensure_committed_in(p, end, region_at[r], region_bytes[r], 0);
+				return;
+			}
+	}
+#endif
 	if (CTIL_N(mem) && p >= (uintptr_t)CTIL_N(mem) && end <= (uintptr_t)CTIL_N(mem) + (uintptr_t)mem_alloc_bytes)
 		mem_ensure_committed_in(p, end, CTIL_N(mem), mem_alloc_bytes, mem_has_ph);
 	else if (CTIL_N(wmem) && p >= (uintptr_t)CTIL_N(wmem) &&
@@ -790,6 +916,39 @@ static int mem_map(void)
 	uint8_t *m;
 	if (!AddVectoredExceptionHandler(1, mem_veh))
 		return -1;
+#ifdef CTIL_MEM_REGIONS
+	{
+		unsigned r;
+		(void)m;
+		for (r = 0; r < 16; r++) {
+			uint32_t at = region_host(r), size = region_size(r);
+			void *got;
+			if (!(CTIL_MEM_REGIONS & (1u << r)))
+				continue;
+			got = VirtualAlloc((void *)(uintptr_t)at, size, MEM_RESERVE, PAGE_NOACCESS);
+			if (got != (void *)(uintptr_t)at) {
+				unsigned long e = GetLastError();
+				if (got)
+					VirtualFree(got, 0, MEM_RELEASE);
+				fprintf(stderr, CTIL_NAME ": guest memory region %X (%08X..%08X) has no room at host %08X..%08X in "
+						"this process (error %lu)\n",
+					r, r << 28, (r << 28) | 0x0FFFFFFFu, at, at + (size - 1u), e);
+				region_say_used(at, size);
+				regions_release();
+				return -1;
+			}
+			region_at[r] = (uint8_t *)got;
+			region_bytes[r] = size;
+		}
+		CTIL_N(mem) = NULL;
+#ifdef CTIL_WIN32_9X
+		atexit(regions_release);
+		signal(SIGABRT, regions_abort);
+		AddVectoredExceptionHandler(0, regions_unhandled);
+#endif
+		return 0;
+	}
+#endif
 	m = reserve_guest_space((uint64_t)CTIL_MEM_SIZE, &mem_alloc_bytes, &mem_has_ph);
 	if (!m)
 		return -1;
@@ -1639,13 +1798,17 @@ int64_t CTIL_N(host_file_read)(uint32_t h, uint64_t off, uint32_t ea, uint32_t n
 				piece[count].dst = CTIL_N(mem_at)(at);
 			} else
 #endif
-				piece[count].dst = CTIL_N(mem) + at;
+				piece[count].dst = mem_run(at, &step);
+			if (!piece[count].dst)
+				break;
 			mem_ensure_committed(piece[count].dst, step);
 			piece[count].off = off + done + want;
 			piece[count].len = step;
 			want += step;
 			count++;
 		}
+		if (count == 0) /* the first piece is in a region that is not memory (mem_run) */
+			return done ? (int64_t)done : -5;
 		got = filerd_batch(h, fh, piece, count);
 		if (got < 0)
 			return -5;
@@ -2209,7 +2372,9 @@ int64_t CTIL_N(host_fs_read)(uint32_t h, uint32_t ea, uint64_t n)
 			dst = CTIL_N(mem_at)(at);
 		} else
 #endif
-			dst = CTIL_N(mem) + at;
+			dst = mem_run(at, &step);
+		if (!dst)
+			return done ? (int64_t)done : FS_EIO;
 		mem_ensure_committed(dst, step);
 		k = _read(fd, dst, step);
 		if (k < 0)
@@ -2243,7 +2408,9 @@ int64_t CTIL_N(host_fs_write)(uint32_t h, uint32_t ea, uint64_t n)
 			src = CTIL_N(mem_at)(at);
 		} else
 #endif
-			src = CTIL_N(mem) + at;
+			src = (const uint8_t *)mem_run(at, &step);
+		if (!src)
+			return done ? (int64_t)done : FS_EIO;
 		mem_ensure_committed(src, step);
 		k = _write(fd, src, step);
 		if (k <= 0)
@@ -3266,6 +3433,11 @@ int32_t CTIL_N(host_state_save)(void)
 		fprintf(stderr, "state: this run has a wide space, which a state on Windows does not hold yet: not saved\n");
 		return -4;
 	}
+#ifdef CTIL_MEM_REGIONS
+	fprintf(stderr, "state: guest memory is the regions layout (XSPE_HOST_MEM=regions), which a state on Windows "
+			"does not hold yet: not saved\n");
+	return -4;
+#endif
 	f = win32_fopen(path, "wb");
 	if (!f)
 		return -2;
@@ -3361,6 +3533,11 @@ int32_t CTIL_N(host_state_load)(void)
 		return 1;
 	if (!CTIL_N(state)[0].name)
 		return -1;
+#ifdef CTIL_MEM_REGIONS
+	fprintf(stderr, "state: guest memory is the regions layout (XSPE_HOST_MEM=regions), which a state on Windows "
+			"does not hold yet: not loaded\n");
+	return -4;
+#endif
 	f = win32_fopen(path, "rb");
 	if (!f)
 		return -2;

@@ -7,6 +7,7 @@
 * [Build switches](#build-switches)
 * [Guest addresses on a 32-bit host](#guest-addresses-on-a-32-bit-host)
   * [The PS3 on a 32-bit host](#the-ps3-on-a-32-bit-host)
+  * [The PS3 on 32-bit Windows](#the-ps3-on-32-bit-windows)
 * [Layout](#layout)
 
 xspe is a kit for emulators ([why.md](why.md) says what it is for,
@@ -279,6 +280,43 @@ a 3dfx Voodoo2 (`docs/run.md`). On the Voodoo
 (`src/sys/ps3/presentvd.lisp`) a flip shows its display buffer as a
 picture: the frames the CPU writes show, the RSX's draws are counted and
 not yet drawn. Other DOS presets (an i486, SSE) build and are not tested.
+
+### The PS3 on 32-bit Windows
+
+A 32-bit Windows process cannot have the regions at their own addresses.
+On Windows 98 SE ([W32-9X], the D600) its own space is `#x00400000` to
+`#x7FFFFFFF`, where the program's image starts at `#x00400000`; the
+shared arena, `#x80000000` to `#xBFFFFFFF`, holds the system's DLLs in 8
+and B and has 9 and A free; from `#xC0000000` all is the system's. Of the
+PS3's regions, 1 to 6 are free; 7 holds msvcrt.dll at `#x78000000`; 0, C
+and D cannot be had. No XOR fits: one that keeps 0 to 7 under 8 keeps C
+and D above it.
+
+So the layout puts some regions at another host region, by a table
+(`XSPE_HOST_MEM_PLACE`, cmake/switch.cmake; the user's choice,
+2026-12-14, over a 64-bit Windows only and over a page table). The PS3's
+(src/sys/ps3/machine.cmake): 0 at 9, C at A, D at 7's first 128 MiB
+(the stacks are 16 MiB, src/sys/ps3/lv2/alloc.lisp; an offset past
+128 MiB aliases into them), 1 to 6 at their own; 7 is not memory (mask
+`#x307F`), so the staging area keeps to 6 (src/lib/util.lisp), as on
+DOS. A region that is not memory is at the host's null page, so an
+access there faults. The map stays `flat`: an offset is the guest's
+address, and only the resolute's step from an offset to a host address
+(`CTIL_MEM_PTR`, tools/ctil/resolute/unix/unix.h) looks the region up,
+a shift, a load and an add. Every access of the generated code, the
+CPU's, the HLE's and the host calls', goes through it, so all see one
+memory; a span that runs past its place goes byte by byte. The
+recompilers address guest memory as `host-mem-base` plus the offset, so
+a placed build is refused unless its guests are interpreted
+(`XSPE_MACHINE_INTERP=ON`) until their tiles take the table.
+
+Windows 9x keeps a reservation in its shared arena after the process that
+made it has ended, for every process, until something releases it. The
+kit releases its places there when it refuses, exits, aborts, or meets
+an exception that nothing handles; a kit ended from outside (its process
+terminated) leaves them, and the next run is refused, naming what holds
+the region, until they are released. A state is not saved or loaded in
+the regions layout on Windows yet.
 
 ## Layout
 

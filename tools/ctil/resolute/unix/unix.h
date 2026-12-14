@@ -381,7 +381,33 @@ extern uint8_t **CTIL_N(fmem_soft);
 /* the host address of offset EA: an unsigned add, so that a base whose offsets would wrap past the top of a
  * 32-bit host's addresses wraps as the host's addressing does, not as C's pointer arithmetic, which may assume it
  * does not; and a base of 0 (the regions) is not a null pointer's arithmetic */
+#ifdef CTIL_MEM_PLACED
+#include "memplace.h" /* CTIL_MEM_PLACE, the build's (cmake/switch.cmake, XSPE_HOST_MEM_PLACE) */
+#endif
+#if defined(CTIL_MEM_PLACE) && CTIL_SOFT_ALIAS
+#error "CTIL_MEM_PLACE and the software alias table (CTIL_SOFT_ALIAS) are not built together"
+#endif
+#if defined(CTIL_MEM_PLACE)
+/* the placed regions (XSPE_HOST_MEM_PLACE, cmake/switch.cmake; the win32 resolute): CTIL_MEM_PLACE is the
+ * initializer of 16 places, one for each 256 MiB region of offsets: the host address BASE of its offset 0 and
+ * the MASK of its offsets kept (an offset past MASK aliases into the place). A region that is not memory is
+ * base 0 and mask 0, the host's null page, so an access there faults. No place is at host address 0 */
+#ifndef CTIL_MEM_REGIONS
+#error "CTIL_MEM_PLACE places the regions of the regions layout: CTIL_MEM_REGIONS too"
+#endif
+struct CTIL_N(mem_place) {
+	uint32_t base, mask;
+};
+static const struct CTIL_N(mem_place) CTIL_N(mem_places)[16] = { CTIL_MEM_PLACE };
+static inline uint8_t *CTIL_N(mem_placed)(uint32_t ea)
+{
+	const struct CTIL_N(mem_place) *pl = &CTIL_N(mem_places)[ea >> 28];
+	return (uint8_t *)(uintptr_t)(pl->base + (ea & pl->mask));
+}
+#define CTIL_MEM_PTR(ea) CTIL_N(mem_placed)((uint32_t)(ea))
+#else
 #define CTIL_MEM_PTR(ea) ((uint8_t *)((uintptr_t)CTIL_N(mem) + (uint32_t)(ea)))
+#endif
 /* an access at offset EA past the window: reports it and stops */
 void CTIL_N(host_mem_outside)(uint32_t ea);
 /* the host address of offset EA (one byte) */
@@ -409,7 +435,7 @@ static inline uint8_t *CTIL_N(mem_span)(uint32_t ea, uint32_t n);
  * and the byte-at-a-time path after it is not compiled. A test of P against NULL is wrong there: in the regions
  * layout (CTIL_N(mem) is 0) the span at offset 0 is the host address 0, and gcc 16 took the path where P is
  * NULL for one that reads at address 0 (-Werror=array-bounds in lower_m68k_a) */
-#if CTIL_SOFT_ALIAS
+#if CTIL_SOFT_ALIAS || defined(CTIL_MEM_PLACE)
 #define CTIL_MEM_SPAN_OK(p) ((p) != NULL)
 #else
 #define CTIL_MEM_SPAN_OK(p) 1
@@ -424,6 +450,16 @@ static inline uint8_t *CTIL_N(mem_span)(uint32_t ea, uint32_t n)
 			return NULL;
 		pg = __atomic_load_n(&tab[ea >> 12], __ATOMIC_ACQUIRE);
 		return pg ? pg + (ea & 4095u) : CTIL_MEM_PTR(ea);
+	}
+#elif defined(CTIL_MEM_PLACE)
+	/* the N bytes are one span only within their place: none that runs past its mask (into the next region or
+	   the alias), and none in a region that is not memory (the null page) */
+	{
+		const struct CTIL_N(mem_place) *pl = &CTIL_N(mem_places)[ea >> 28];
+		uint32_t off = ea & 0x0FFFFFFFu;
+		if (pl->base == 0 || off > pl->mask || (n != 0 && n - 1u > pl->mask - off))
+			return NULL;
+		return (uint8_t *)(uintptr_t)(pl->base + off);
 	}
 #else
 	(void)n;

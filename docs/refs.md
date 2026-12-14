@@ -6193,6 +6193,12 @@ read 2026-12-12; no licence stated.
   1193180 Hz. CreateThread with no place for the thread's id (lpThreadId
   NULL) fails with error 87 (ERROR_INVALID_PARAMETER) at every stack size
   from 0 to 32 MiB, and with one succeeds at each (`w9xtest`'s `thread`).
+  A process's space (VirtualQuery, and a reserve of each 256 MiB region at
+  its own address): the application space 00400000h to 7FFFFFFFh; regions
+  1 to 6, 9 and A free whole; 7 used from 78000000h (msvcrt.dll); 8 and B
+  used in part; C to F refused (error 487, ERROR_INVALID_ADDRESS). A
+  reservation at 90000000h stays after the process that made it has ended,
+  and another process's VirtualFree releases it.
 - **[W32-KEYMSG]** Microsoft Learn, "Keyboard Input Overview" (Win32,
   updated 2026-07-08, retrieved 2026-12-14), "Keystroke Message Flags":
   lParam's low word the repeat count; the high word's low byte the scan

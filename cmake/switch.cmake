@@ -1329,12 +1329,96 @@ endif()
 if(XSPE_HOST STREQUAL "i386" AND XSPE_MACHINE_I386_REGIONS)
     set(xspe_host_mem_regions_default ${XSPE_MACHINE_I386_REGIONS})
 endif()
+# on 32-bit Windows a machine may give its own regions and their places (XSPE_MACHINE_I386_WIN32_REGIONS,
+# XSPE_MACHINE_I386_WIN32_PLACE): a process there has only 00400000h-7FFFFFFFh as its own, and the shared
+# arena 80000000h-BFFFFFFFh on Windows 9x (docs/design.md, "The PS3 on a 32-bit host")
+set(xspe_host_mem_place_default "")
+if(XSPE_HOST STREQUAL "i386" AND XSPE_PLATFORM STREQUAL "win32" AND XSPE_MACHINE_I386_WIN32_REGIONS)
+    set(xspe_host_mem_regions_default ${XSPE_MACHINE_I386_WIN32_REGIONS})
+    set(xspe_host_mem_place_default "${XSPE_MACHINE_I386_WIN32_PLACE}")
+endif()
 set(XSPE_HOST_MEM ${xspe_host_mem_default} CACHE STRING "an i386 host's guest memory: window or regions (cmake/i386host.cmake)")
 set_property(CACHE XSPE_HOST_MEM PROPERTY STRINGS window regions)
 set(XSPE_HOST_MEM_WINDOW 1073741824 CACHE STRING "XSPE_HOST_MEM=window: its bytes (a power of two)")
 set(XSPE_HOST_MEM_REGIONS ${xspe_host_mem_regions_default} CACHE STRING "XSPE_HOST_MEM=regions: the mask of 256 MiB regions")
 if(NOT XSPE_HOST_MEM MATCHES "^(window|regions)$")
     message(FATAL_ERROR "XSPE_HOST_MEM=${XSPE_HOST_MEM}: window or regions")
+endif()
+# XSPE_HOST_MEM_PLACE: where the regions layout puts the regions that are not at their own address, a list of
+# G:H (guest region G, hex, at host region H, all 256 MiB of it) or G:H/BITS (at host region H's first
+# 2^BITS bytes, the offsets past them aliasing into those); the win32 resolute's (tools/ctil/resolute/unix/unix.h,
+# CTIL_MEM_PLACE). The map stays the description's flat one: the offsets are the guest's addresses, and only
+# the resolute's step from an offset to a host address differs, so the interpreters, the HLE and the host calls
+# see one memory. The recompilers address guest memory as host-mem-base plus the offset, so they are refused
+set(XSPE_HOST_MEM_PLACE "${xspe_host_mem_place_default}" CACHE STRING
+    "XSPE_HOST_MEM=regions on win32: the regions not at their own address, G:H or G:H/BITS (hex regions)")
+set(xspe_mem_place_c "")
+if(XSPE_HOST_MEM_PLACE)
+    if(NOT XSPE_HOST STREQUAL "i386" OR NOT XSPE_HOST_MEM STREQUAL "regions" OR NOT XSPE_PLATFORM STREQUAL "win32")
+        message(FATAL_ERROR "XSPE_HOST_MEM_PLACE=${XSPE_HOST_MEM_PLACE}: the places of the regions layout on win32 "
+            "(XSPE_HOST=i386, XSPE_HOST_MEM=regions, XSPE_PLATFORM=win32); this build is ${XSPE_HOST}, "
+            "${XSPE_HOST_MEM}, ${XSPE_PLATFORM}")
+    endif()
+    if(NOT XSPE_MACHINE_INTERP)
+        message(FATAL_ERROR "XSPE_HOST_MEM_PLACE=${XSPE_HOST_MEM_PLACE}: the recompilers address guest memory as "
+            "host-mem-base plus the offset, which placed regions are not; the guests run in their interpreters: "
+            "-DXSPE_MACHINE_INTERP=ON")
+    endif()
+    math(EXPR xspe_regions_mask "${XSPE_HOST_MEM_REGIONS} & 0xFFFF")
+    set(xspe_place_used 0)
+    foreach(r RANGE 15)
+        set(xspe_place_host_${r} ${r})
+        set(xspe_place_bits_${r} 28)
+    endforeach()
+    foreach(p ${XSPE_HOST_MEM_PLACE})
+        if(NOT p MATCHES "^([0-9A-Fa-f]):([0-9A-Fa-f])(/([0-9]+))?$")
+            message(FATAL_ERROR "XSPE_HOST_MEM_PLACE: ${p} is not G:H or G:H/BITS (hex regions)")
+        endif()
+        math(EXPR g "0x${CMAKE_MATCH_1}")
+        math(EXPR h "0x${CMAKE_MATCH_2}")
+        set(bits 28)
+        if(CMAKE_MATCH_4)
+            set(bits ${CMAKE_MATCH_4})
+        endif()
+        if(bits LESS 16 OR bits GREATER 28)
+            message(FATAL_ERROR "XSPE_HOST_MEM_PLACE: ${p}: BITS from 16 (the host's 64 KiB granule) to 28")
+        endif()
+        if(h EQUAL 0)
+            message(FATAL_ERROR "XSPE_HOST_MEM_PLACE: ${p}: no place is at host region 0 (its null page is where a "
+                "region that is not memory goes)")
+        endif()
+        math(EXPR is_mem "(${xspe_regions_mask} >> ${g}) & 1")
+        if(NOT is_mem)
+            message(FATAL_ERROR "XSPE_HOST_MEM_PLACE: ${p}: region ${CMAKE_MATCH_1} is not memory "
+                "(XSPE_HOST_MEM_REGIONS=${XSPE_HOST_MEM_REGIONS})")
+        endif()
+        set(xspe_place_host_${g} ${h})
+        set(xspe_place_bits_${g} ${bits})
+    endforeach()
+    # each host region holds one place
+    set(xspe_place_list "")
+    foreach(r RANGE 15)
+        math(EXPR is_mem "(${xspe_regions_mask} >> ${r}) & 1")
+        if(is_mem)
+            math(EXPR bit "1 << ${xspe_place_host_${r}}")
+            math(EXPR twice "${xspe_place_used} & ${bit}")
+            if(twice)
+                message(FATAL_ERROR "XSPE_HOST_MEM_PLACE=${XSPE_HOST_MEM_PLACE}: two regions at host region "
+                    "${xspe_place_host_${r}} (XSPE_HOST_MEM_REGIONS=${XSPE_HOST_MEM_REGIONS})")
+            endif()
+            math(EXPR xspe_place_used "${xspe_place_used} | ${bit}")
+            math(EXPR base "${xspe_place_host_${r}} << 28" OUTPUT_FORMAT HEXADECIMAL)
+            math(EXPR mask "(1 << ${xspe_place_bits_${r}}) - 1" OUTPUT_FORMAT HEXADECIMAL)
+            list(APPEND xspe_place_list "{${base}u,${mask}u}")
+        else()
+            list(APPEND xspe_place_list "{0u,0u}")
+        endif()
+    endforeach()
+    list(JOIN xspe_place_list "," xspe_mem_place_c)
+    # in a header of the build, not a -D: a compiler launcher's shell would take its braces for brace expansion
+    file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/gen/memplace.h CONTENT
+        "/* XSPE_HOST_MEM_PLACE=${XSPE_HOST_MEM_PLACE} (cmake/switch.cmake): each region's host base and mask */\n#define CTIL_MEM_PLACE ${xspe_mem_place_c}\n")
+    message(STATUS "XSPE_HOST_MEM_PLACE=${XSPE_HOST_MEM_PLACE}: regions ${XSPE_HOST_MEM_REGIONS} placed")
 endif()
 # :mem-regions, the mask of the 256 MiB regions of offsets that are memory (the window's, the regions', all 16)
 if(XSPE_HOST STREQUAL "i386" AND XSPE_HOST_MEM STREQUAL "window")

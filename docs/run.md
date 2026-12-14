@@ -1819,6 +1819,22 @@ and runs it under wine with `XSPE_TEST_WIN_WINEPREFIX`. On the D600
 recompiler on i386, so `gba_rec`'s recompiler lines do not come), 10
 frames in 50 to 81 ms, and a paced run keeps up with real time.
 
+The PS3 on Windows 98 is interpreted (`XSPE_MACHINE_INTERP=ON`), its
+regions placed where a Windows 98 process can have them (docs/design.md,
+"The PS3 on 32-bit Windows"):
+
+```sh
+cmake -S . -B build-w98ps3 -G Ninja -DXSPE_PLATFORM=win32 -DXSPE_HOST=i386 -DXSPE_I386_MODELS=i686 \
+    -DXSPE_I386_FEATURES='mmx;fxsr;sse' -DXSPE_MACHINE=ps3 -DXSPE_MODE=hle -DXSPE_GPU=sw \
+    -DXSPE_MACHINE_INTERP=ON
+cmake --build build-w98ps3 --target kit
+```
+
+On the D600, `ps3_synth`'s program (tests/sys/ps3/loader/synth.s) prints
+its line and exits 0, 389 instructions as on x86-64: in 169 ms from start
+to exit with `--deterministic`, and in 171 to 338 ms (two runs) with the
+guest threads on host threads.
+
 ## The Vita
 
 A build with `-DXSPE_MACHINE=vita` makes the PS Vita's binary
