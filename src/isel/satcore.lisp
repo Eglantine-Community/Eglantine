@@ -29,13 +29,15 @@
 
 ;; Measured on the PPU plans' proofs (prove-ppu-x86, 478 questions): at most 77147 nodes, 352407
 ;; clauses and 14973921 literals of clauses (the learnt clauses of one question at the budget of
-;; 200000 conflicts, which keeps them all). A full capacity makes the question :UNKNOWN, and
-;; prove.lisp says so on stderr.
-(defconstant +sat-nodes+ 262144 "nodes of the graph, node 0 included: the solver's variables")
+;; 200000 conflicts, which keeps them all). The SPU's single-precision FA, FS, FMA, FMS and FNMS
+;; (isel_spux86, isel_spux86f: the TwoSum and exact-product cases on 4 lanes, the FPSCR's flags) need
+;; more than 262144 nodes and more than 1048576 clauses, and fit 1048576 and 4194304. A full
+;; capacity makes the question :UNKNOWN, and prove.lisp says so on stderr.
+(defconstant +sat-nodes+ 1048576 "nodes of the graph, node 0 included: the solver's variables")
 (defconstant +sat-vars1+ (+ +sat-nodes+ 1) "a learnt clause, and the levels")
 (defconstant +sat-lits+ (* 2 +sat-nodes+) "literals: the heads of the watch lists")
 (defconstant +sat-table+ (* 2 +sat-nodes+) "slots of the node table at most: a power of two")
-(defconstant +sat-clauses+ 1048576 "the clauses of one AIG-SOLVE: the cone's and the learnt")
+(defconstant +sat-clauses+ 4194304 "the clauses of one AIG-SOLVE: the cone's and the learnt")
 (defconstant +sat-arena+ 33554432 "the literals of those clauses")
 (defconstant +sat-cells+ (+ (* 2 +sat-clauses+) 1) "watch cells: two for each clause; cell 0 ends a list")
 
