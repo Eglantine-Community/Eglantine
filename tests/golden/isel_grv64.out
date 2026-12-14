@@ -51,4 +51,9 @@ run64: why 0
 run64: 8 lanes f64 depth exact: 1
 run64: atomic-and/or word 16 exact: 1
 run64: atomic-add word 17 = 36: 1
+exp64 udiv64: cases 200, differ 0
+exp64 urem64: cases 200, differ 0
+exp64 sdiv64: cases 199, differ 0
+exp64 srem64: cases 199, differ 0
+exp64 divrem64 grvrun runtime + pow2 fast paths: 1
 [exit 0]

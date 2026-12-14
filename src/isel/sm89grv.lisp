@@ -26,7 +26,8 @@
      a))
 
 (defparameter *sm89grv-expanded*
-  (sm89g-make-expand-table "udiv" "urem" "sdiv" "srem" "funpack-unorm8" "fpack-unorm8")
+  (sm89g-make-expand-table "udiv" "urem" "sdiv" "srem" "udiv64" "urem64" "sdiv64" "srem64"
+                           "funpack-unorm8" "fpack-unorm8")
   "256-entry *GRV-KIND-EXPAND* table for GRV kinds expanded before SM89 lowering.")
 
 (defvar *sm89grv-why* nil "Reason string when SM89GRV-COMPILE refuses a graph.")
@@ -287,15 +288,15 @@
                :x 1 :c0 +sm89g-p0+ :c0-not 0 :stall 6))
 
 (defun sm89g-emit-mul64 (rd ra rb)
-  "64-bit mul R[rd:rd+1] = R[ra:ra+1] * R[rb:rb+1] mod 2^64 (handles rd aliasing ra/rb)."
+  "64-bit mul R[rd:rd+1] = R[ra:ra+1] * R[rb:rb+1] mod 2^64 (handles rd aliasing ra/rb and R2..R5 const inputs)."
   (declare (type u32 rd ra rb))
-  ;; Use R4:R5 as staging so rd == ra or rd == rb never corrupts inputs.
-  (sm89g-imad 4 ra rb +sm89g-rz+)
-  (sm89g-imad-hi 5 ra rb +sm89g-rz+ 0)
-  (sm89g-imad 5 ra (+ rb 1) 5)
-  (sm89g-imad 5 (+ ra 1) rb 5)
-  (sm89g-mov-r rd 4)
-  (sm89g-mov-r (+ rd 1) 5))
+  ;; Use R0:R1 as staging so rd == ra/rb and R2:R3 / R4:R5 materialized constants never collide.
+  (sm89g-imad 0 ra rb +sm89g-rz+)
+  (sm89g-imad-hi 1 ra rb +sm89g-rz+ 0)
+  (sm89g-imad 1 ra (+ rb 1) 1)
+  (sm89g-imad 1 (+ ra 1) rb 1)
+  (sm89g-mov-r rd 0)
+  (sm89g-mov-r (+ rd 1) 1))
 
 (defun sm89g-emit-shift64 (kind rd ra rsh)
   "64-bit shift KIND (shl64/shr64/asr64) of R[ra:ra+1] by R[rsh], using R4:R5 & P0."
@@ -789,7 +790,7 @@
          (sm89g-lop3 (+ rd 1) (+ ra 1) (+ rb 1) +sm89g-rz+ lut)) t)
       ((member name '("shl64" "shr64" "asr64") :test #'string=)
        (sm89g-emit-shift64 (aref *grv-kind* x) rd (sm89g-in-pair (grv-arg-of x 0) 2)
-                           (sm89g-in-gpr (grv-arg-of x 1) 4)) t)
+                           (sm89g-in-gpr (grv-arg-of x 1) 0)) t)
       ((string= name "select64")
        (let ((pc (sm89g-as-pred (grv-arg-of x 0) +sm89g-p0+))
              (ra (sm89g-in-pair (grv-arg-of x 1) 2))
@@ -1169,9 +1170,27 @@
 
 ;;; ---- Top-level compiler entry points ---------------------------------------
 
+(defun sm89g-needs-expand-p ()
+  "Non-nil when any live node uses a GRV kind in *SM89GRV-EXPANDED*."
+  (dotimes (x *grv-n*)
+    (when (and (grv-live-p x) (= (aref *sm89grv-expanded* (aref *grv-kind* x)) 1))
+      (return-from sm89g-needs-expand-p t)))
+  nil)
+
 (defun sm89grv-compile ()
   "Compile the current GRV graph to 128-bit SM89 SASS words -> (values word-vec count gpr-count), or NIL."
   (sm89g-reset-emit)
+  (when (/= *grv-full* 0)
+    (setq *sm89grv-why* "grv graph full")
+    (return-from sm89grv-compile (values nil 0 0)))
+  (grv-p-optimize)
+  (when (sm89g-needs-expand-p)
+    (let ((*grv-kind-expand* *sm89grv-expanded*))
+      (grv-p-optimize-once)
+      (grv-p-optimize)))
+  (when (/= *grv-full* 0)
+    (setq *sm89grv-why* "grv graph full")
+    (return-from sm89grv-compile (values nil 0 0)))
   (grv-uniform)
   (grv-dead)
   (unless (sm89g-alloc)

@@ -30,7 +30,7 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(grv-host-kind-plans grv-host-fusions grv-dump-host-plans grv-prove-rules
-            grv-prove-rule grv-prove-float-rule grv-strip-all-undef))
+            grv-prove-rule grv-prove-float-rule grv-float-kind-legal-p grv-strip-all-undef))
 
   (defun grv-prove-rules ()
     "every rule of grv.lisp proved (a float model's checked) -> the count proved; a rule that does not hold is
@@ -123,17 +123,32 @@
                   (unless (or nan-l (= lhs rhs) (and (= (logand lhs zmask) 0) (= (logand rhs zmask) 0)))
                     (error "grvrules: float rule ~S mismatches unfused value on ~S (~X vs ~X)" r env lhs rhs))))))))))
 
+  (defun grv-float-kind-legal-p (kind &optional (model *grv-float-model*) &key approx contract)
+    "true when float lowering for KIND under MODEL (:strict/:exact, :contract, or :unsafe) is legal given
+     whether the lowering uses an approximate tile (:APPROX) or FMA contraction (:CONTRACT)"
+    (unless (member model '(:strict :exact :contract :unsafe))
+      (error "grvrules: unknown float model ~S" model))
+    (unless (grv-kind-prop kind :float)
+      (return-from grv-float-kind-legal-p (and (not approx) (not contract))))
+    (cond ((or (eq model :strict) (eq model :exact))
+           (and (not approx) (not contract)))
+          ((eq model :contract)
+           (not approx))
+          ((eq model :unsafe)
+           (or (not approx) (and (grv-kind-prop kind :approx-ok) t)))))
+
   (defun grv-prove-float-rule (r)
-    "verify legality of float-model relaxation rule R: only :unsafe model, float kinds, matching widths/types,
-     legal sign-bit negation xor masks, and IEEE special-value contraction/NaN legality"
+    "verify legality of float-model relaxation rule R: only :contract/:unsafe model, float kinds, matching
+     widths/types, legal sign-bit negation xor masks, and IEEE special-value contraction/NaN legality"
     (destructuring-bind (kind pat res &optional model) r
-      (unless (eq model :unsafe)
-        (error "grvrules: unknown float model ~S in rule ~S" model r))
+      (unless (member model '(:contract :unsafe))
+        (error "grvrules: unknown or illegal float model ~S in rule ~S" model r))
       (grv-rule-check-kinds r)
       (unless (grv-kind-prop kind :float)
-        (error "grvrules: non-float kind ~A cannot use :model :unsafe in ~S" kind r))
+        (error "grvrules: non-float kind ~A cannot use :model ~S in ~S" kind model r))
       (let ((rtype (grv-kind-prop kind :type))
-            (sign-mask (if (eq (grv-kind-prop kind :type) :u64) #x8000000000000000 #x80000000)))
+            (sign-mask (if (eq (grv-kind-prop kind :type) :u64) #x8000000000000000 #x80000000))
+            (has-fma nil))
         (labels ((check-res (x expect-ty)
                    (cond ((integerp x) nil)
                          ((symbolp x) nil)
@@ -144,6 +159,8 @@
                           (let* ((nk (second x)) (nty (grv-kind-prop nk :type)))
                             (unless (eq nty expect-ty)
                               (error "grvrules: float rule ~S result node ~S has type ~S, want ~S" r nk nty expect-ty))
+                            (when (member nk '("fmad" "ffma" "fmad64" "ffma64") :test #'string=)
+                              (setq has-fma t))
                             (cond ((grv-kind-prop nk :float)
                                    (loop for arg in (cddr x) for ok in (grv-kind-prop nk :okinds)
                                          do (check-res arg ok)))
@@ -153,7 +170,9 @@
                                    (check-res (third x) expect-ty))
                                   (t (error "grvrules: illegal non-float relaxation node ~S in ~S" x r)))))
                          (t (error "grvrules: bad float rule result ~S in ~S" x r)))))
-          (check-res res rtype)))
+          (check-res res rtype))
+        (when (and (eq model :contract) (not has-fma))
+          (error "grvrules: :contract float rule ~S must target FMA contraction" r)))
       (grv-verify-float-contraction r)
       t))
 
