@@ -68,3 +68,12 @@
         do (format t "a*b = b*a at ~D bits: ~(~S~), (nodes conflicts decisions) ~S; the C and the Lisp ~
                       ~:[differ~;agree~]~%"
                    w (first m) (second m) (equal m n))))
+
+;; The capacities (satcore.lisp's +SAT-NODES+ and +SAT-CLAUSES+): a conjunction of 400000 inputs is 800001
+;; nodes and its cone 1200001 clauses, past the 262144 nodes and the 1048576 clauses of the stores before
+;; the SPU's FA proofs needed more; the C alone (the Lisp is slow at this size)
+(let ((l 1))
+  (aig-reset)
+  (dotimes (i 400000) (setq l (aig-and l (aig-input))))
+  (let ((r (aig-sat l 0)))
+    (format t "a conjunction of 400000 inputs: ~(~A~), ~D nodes, failed ~D~%" r (first (aig-stats)) (aig-failed))))

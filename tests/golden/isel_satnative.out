@@ -2,4 +2,5 @@ satnative: 40 random graphs, 240 questions (231 sat, 8 unsat, 1 unknown); the C 
 a*b = b*a at 5 bits: :unsat, (nodes conflicts decisions) (173 565 689); the C and the Lisp agree
 a*b = b*a at 6 bits: :unsat, (nodes conflicts decisions) (265 2283 2704); the C and the Lisp agree
 a*b = b*a at 8 bits: :unknown, (nodes conflicts decisions) (506 50 132); the C and the Lisp agree
+a conjunction of 400000 inputs: sat, 800000 nodes, failed 0
 [exit 0]
