@@ -101,4 +101,12 @@ out-rr writes-reg-p gpr 4 -> 1           00000001
 out-rr writes-reg-p gpr 5 -> 0           00000000
 hfma2-mma writes-reg-p gpr 12 -> 1       00000001
 hfma2-mma writes-reg-p gpr 13 -> 0       00000000
+track shf-ir non-rz imm                  00001234
+track shf-ri non-rz imm                  BABE1234
+track shf-ru non-rz imm                  BEEF1234
+track shf-rr n=32 hiw                    ABCD0000
+track ushf-rr non-rz imm                 FACE2345
+track ushf-ri non-rz imm                 CAFE2345
+f2ip writes-reg-p gpr 21 -> 1            00000001
+f2ip writes-reg-p gpr 22 -> 0            00000000
 [exit 0]

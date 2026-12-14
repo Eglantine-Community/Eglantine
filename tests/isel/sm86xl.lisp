@@ -16,6 +16,7 @@
   :arrays ((isa.sm86::*sm86-cb* :bank-words 16384 :set 1))
   :names (isa.sm86::exit isa.sm86::bra isa.sm86::kill
           isa.sm86::nop isa.sm86::depbar isa.sm86::bssy isa.sm86::bsync isa.sm86::break isa.sm86::errbar
+          isa.sm86::bmov-r isa.sm86::bmov-bi isa.sm86::bmov-bl
           isa.sm86::mov-rr isa.sm86::mov-ir isa.sm86::mov-cr isa.sm86::mov-ur
           isa.sm86::umov-ir isa.sm86::umov-ur
           isa.sm86::iadd3-rr isa.sm86::iadd3-ri isa.sm86::iadd3-ir isa.sm86::iadd3-cr isa.sm86::iadd3-ur isa.sm86::iadd3-ru
@@ -34,7 +35,7 @@
           isa.sm86::shf-rr isa.sm86::shf-ri isa.sm86::shf-ir isa.sm86::ushf-rr isa.sm86::ushf-ri
           isa.sm86::prmt-rr isa.sm86::prmt-ir isa.sm86::prmt-ur isa.sm86::uprmt-rr
           isa.sm86::isetp-rr isa.sm86::isetp-ir isa.sm86::uisetp-rr
-          isa.sm86::plop3 isa.sm86::uplop3 isa.sm86::p2r-ir isa.sm86::r2p-ir isa.sm86::cs2r
+          isa.sm86::plop3 isa.sm86::uplop3 isa.sm86::psetp isa.sm86::p2r-ir isa.sm86::r2p-ir isa.sm86::cs2r
           isa.sm86::uldc
           isa.sm86::fadd-rr isa.sm86::fadd-ri isa.sm86::fadd-ir isa.sm86::fadd-cr isa.sm86::fadd-ur isa.sm86::fadd-ru
           isa.sm86::fmul-rr isa.sm86::fmul-ir isa.sm86::fmul-cr isa.sm86::fmul-ur
@@ -43,7 +44,7 @@
           isa.sm86::fsetp-rr isa.sm86::fsetp-ir
           isa.sm86::hsetp2-rr
           isa.sm86::fsel-rr isa.sm86::fsel-ir
-          isa.sm86::f2i-rr isa.sm86::i2f-rr isa.sm86::i2fp-rr isa.sm86::i2fp-ur isa.sm86::frnd-rr isa.sm86::frnd-ir
+          isa.sm86::f2i-rr isa.sm86::f2ip isa.sm86::i2f-rr isa.sm86::i2fp-rr isa.sm86::i2fp-ur isa.sm86::frnd-rr isa.sm86::frnd-ir
           isa.sm86::dadd-rr isa.sm86::dmul-rr isa.sm86::f2f64-rr
           isa.sm86::bar isa.sm86::membar isa.sm86::ldg isa.sm86::ldg-nou))
 
@@ -156,6 +157,17 @@
            (hsetp2-rr :ra 30 :rb 31 :f76w4 1 :f69w2 0 :f87w3 7 :b90 0 :pred-d 5 :pred-dn 6)
            (fsel-rr :rd 28 :ra 20 :rb 21 :f87w3 3)
            (frnd-rr :rd 29 :rb 24 :f84w2 2 :f75w2 2 :f78w2 3)
+           (mov-ir :rd 32 :imm #x437F0000)
+           (mov-ir :rd 33 :imm #xC0A00000)
+           (mov-ir :rd 34 :imm #x0000CAFE)
+           (f2ip :rd 35 :ra 32 :f32w8 33 :f64w8 34 :f72w8 #x04)
+           (f2ip :rd 36 :ra 33 :f32w8 32 :f64w8 34 :f72w8 #x14)
+           (f2ip :rd 37 :ra 33 :f32w8 32 :f64w8 34 :f72w8 #x1C)
+           (psetp :pred-d 1 :pred-dn 2 :pred-a 3 :pred-b 4 :pred-c 7 :bop-ab 1 :bop 0)
+           (p2r-ir :rd 38 :ra 255 :imm #x7F :byte-sel 0)
+           (bmov-r :rd 255)
+           (bmov-bi :ra 3)
+           (bmov-bl :rd 7)
            (exit)))
    (cons "fp64"
          '((i2f-rr :rd 20 :rb 1 :f84w2 2 :f75w2 2 :f78w2 0 :b74 1)

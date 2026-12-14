@@ -99,6 +99,24 @@
     (loop for w in words for i from 0 do (setf (aref (sm86spv-code x) i) w))
     (spvc-write-spv "sm86-fp16-w4" x (sm86spv-translate x (length words) 0 1)))
 
+  ;; 1a4. Compute harness: Wave 5 F2IP, PSETP, BMOV-R/BI/BL, LEPC edge rd=254
+  (let ((words (spvc-asm
+                '((bmov-r :rd 255)
+                  (bmov-bi :ra 3)
+                  (bmov-bl :rd 7)
+                  (isetp-rr :ra 1 :rb 2 :cmp 1 :signed 1 :pred-d 0 :pred-dn 1)
+                  (psetp :pred-d 2 :pred-dn 3 :pred-a 0 :pred-b 1 :pred-c 7 :bop-ab 1 :bop 0)
+                  (mov-ir :rd 4 :imm #x437F0000)
+                  (mov-ir :rd 5 :imm #xC0A00000)
+                  (mov-ir :rd 6 :imm #x0000CAFE)
+                  (f2ip :rd 7 :ra 4 :f32w8 5 :f64w8 6 :f72w8 #x04)
+                  (f2ip :rd 8 :ra 5 :f32w8 4 :f64w8 6 :f72w8 #x14)
+                  (f2ip :rd 9 :ra 5 :f32w8 4 :f64w8 6 :f72w8 #x1C)
+                  (lepc :rd 254)
+                  (exit)))))
+    (loop for w in words for i from 0 do (setf (aref (sm86spv-code x) i) w))
+    (spvc-write-spv "sm86-w5-ops" x (sm86spv-translate x (length words) 0 1)))
+
   ;; 1b. Compute harness: binary64 (FP64) arithmetic and F2F64 with Float64 capability
   (let ((words (spvc-asm
                 '((f2f64-rr :rd 4 :rb 1 :f75w2 3 :f84w2 2 :f78w2 0 :b80 0)
@@ -218,7 +236,23 @@
         (spvc-check= "lea-ri op add" (isa.sm86:sm86-btag-op tag) 1)
         (spvc-check= "lea-ri bank" (isa.sm86:sm86-btag-bank1 tag) 1)
         (spvc-check= "lea-ri off" (isa.sm86:sm86-btag-off1 tag) 2)
-        (spvc-check= "lea-ri imm" (isa.sm86:sm86-btag-imm tag) #x4000))))
+        (spvc-check= "lea-ri imm" (isa.sm86:sm86-btag-imm tag) #x4000))
+      ;; non-RZ shf-ir + ushf-ri right-shift constant folding -> tex-b
+      (let ((tag (run-fs "sm86-btag-shf-nonrz"
+                   '((mov-ir :rd 8 :imm #x12345678 :lanes 15)
+                     (mov-ir :rd 9 :imm #x00000002 :lanes 15)
+                     (shf-ir :rd 10 :ra 8 :imm 16 :rc 9 :right 1 :dtype 3)
+                     (umov-ir :rd 2 :imm #x00008000)
+                     (umov-ir :rd 3 :imm 12)
+                     (ushf-ri :rd 4 :ra 2 :rb 3 :imm #x12340032 :right 1 :dtype 3)
+                     (mov-ur :rd 11 :ub 4 :lanes 15)
+                     (iadd3-rr :rd 6 :ra 10 :rb 11 :rc 255)
+                     (ipa :rd 4 :ra 0 :roff 255 :attr #x20)
+                     (ipa :rd 5 :ra 0 :roff 255 :attr #x21)
+                     (tex-b :rd 0 :ra 4 :rb 6 :rd2 2 :mask 15 :dim 1 :lod 1 :f16 0 :dc 0 :aoffi 0 :scr 0)
+                     (exit)))))
+        (spvc-check= "shf-nonrz mode" (isa.sm86:sm86-btag-mode tag) 3)
+        (spvc-check= "shf-nonrz imm" (isa.sm86:sm86-btag-imm tag) #x0322123C))))
 
   ;; 6. Refusal checks
   (let ((bad-vs (spvc-sph4 0 #x020C0481 13 1)))
@@ -242,7 +276,10 @@
     (check-refusal "stg-plan" '((stg :ra 1 :data 2 :kind 4 :e 0 :ue 0 :ur 63 :offset 0) (exit)) +spvxl-why-plan+)
     (check-refusal "hmma-unlisted" '((hmma) (exit)) +spvxl-why-unlisted+)
     (check-refusal "hfma2-unlisted" '((hfma2-rr :rd 4 :ra 1 :rb 2 :rc 3) (exit)) +spvxl-why-unlisted+)
-    (check-refusal "f2ip-unlisted" '((f2ip :rd 4 :ra 1 :f32w8 2 :f64w8 3 :f72w8 #x04) (exit)) +spvxl-why-unlisted+)
+    (check-refusal "f2ip-bad-flags" '((f2ip :rd 4 :ra 1 :f32w8 2 :f64w8 3 :f72w8 #x00) (exit)) +spvxl-why-float+)
+    (check-refusal "bmov-r-nonrz" '((bmov-r :rd 4) (exit)) +spvxl-why-plan+)
+    (check-refusal "bmov-bi-bad" '((bmov-bi :ra 16) (exit)) +spvxl-why-plan+)
+    (check-refusal "bmov-bl-bad" '((bmov-bl :rd 16) (exit)) +spvxl-why-plan+)
     (check-refusal "fswzadd-unlisted" '((fswzadd :rd 4 :ra 1 :f64w8 2 :f32w8 #x00) (exit)) +spvxl-why-unlisted+)
     (check-refusal "out-unlisted" '((out-rr :rd 4 :ra 1 :rb 2 :kind 1) (exit)) +spvxl-why-unlisted+)
     (check-refusal "stub-set-unlisted" '((stub-set) (exit)) +spvxl-why-unlisted+)

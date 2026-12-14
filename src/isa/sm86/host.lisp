@@ -518,11 +518,13 @@
                                               (let ((v (if (< n 32) (logand (ash iv n) #xFFFFFFFF) 0)))
                                                 (declare (type (unsigned-byte 32) v))
                                                 (sm86-btag-make 3 0 0 0 0 0 v))
-                                              (let* ((rc-field (if (or (= idx ,(op 'shf-ri)) (= idx ,(op 'ushf-ri))
-                                                                       (= idx ,(op 'shf-rc)) (= idx ,(op 'shf-ru)))
-                                                                   #xFF
-                                                                   (if (= uform 1) (ldb (byte 6 64) w) (ldb (byte 8 64) w))))
-                                                     (rc-zero (= rc-field (if (= uform 1) 63 255))))
+                                              (let* ((rc-field (if (= uform 1) (ldb (byte 6 64) w) (ldb (byte 8 64) w)))
+                                                     (rc-zero (cond ((or (= idx ,(op 'shf-ri)) (= idx ,(op 'ushf-ri))
+                                                                         (= idx ,(op 'shf-rc)))
+                                                                     nil)
+                                                                    ((= idx ,(op 'shf-ru))
+                                                                     (= (ldb (byte 6 32) w) 63))
+                                                                    (t (= rc-field (if (= uform 1) 63 255))))))
                                                 (declare (type (unsigned-byte 32) rc-field))
                                                 (if rc-zero
                                                     ;; UNVERIFIED: derived from ScarletNX sm86_translate.c SHF right-shift constant fold.
@@ -551,7 +553,7 @@
                                                                            (logand (logior (ash iv (- n))
                                                                                            (ash hiw (- 32 n)))
                                                                                    #xFFFFFFFF))
-                                                                          ((and (= n 32) (logand hiw #xFFFFFFFF)) hiw)
+                                                                          ((= n 32) hiw)
                                                                           (t 0))))
                                                             (declare (type (unsigned-byte 32) hiw v))
                                                             (sm86-btag-make 3 0 0 0 0 0 v))

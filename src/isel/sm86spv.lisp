@@ -16,7 +16,7 @@
 ;;;;   * Global stores (STG/STG.NOU), bindless constant buffers (cbuf-cx=1), unsupported modifiers (+SPVXL-WHY-PLAN+)
 ;;;;   * Unresolved bindless or uniform-register texture handles (+SPVXL-WHY-TEXTURE+)
 ;;;;   * Deferred groups (not in *SM86SPV-NAMES*, +SPVXL-WHY-UNLISTED+): F2I64/I2F64,
-;;;;     HFMA2 (non-MMA), F2IP/FSWZADD, warp collectives, matrix/tensor (MOVM/LDSM/HMMA),
+;;;;     HFMA2 (non-MMA), FSWZADD, warp collectives, matrix/tensor (MOVM/LDSM/HMMA),
 ;;;;     TXD/TMML/surfaces/ISBERD/ISBEWR/OUT/STUB_*.
 
 (in-package :isel)
@@ -122,6 +122,8 @@
       isa.sm86::hfma2-mma-rr isa.sm86::hfma2-mma-ri
       isa.sm86::f2fp-rr isa.sm86::f2fp-ri isa.sm86::f2fp-rc
       isa.sm86::f2fp-ir isa.sm86::f2fp-cr isa.sm86::f2fp-ur isa.sm86::f2fp-ru
+      ;; UNVERIFIED: F2IP packed 2x float->int8 conversion; untested on retail Switch 2 hardware.
+      isa.sm86::f2ip
       ;; double-precision floating point (binary64, Float64 capability)
       isa.sm86::dadd-rr isa.sm86::dadd-rc isa.sm86::dadd-ir
       isa.sm86::dadd-cr isa.sm86::dadd-ur isa.sm86::dadd-ru

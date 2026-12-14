@@ -29,7 +29,7 @@
     isa.sm86::shf-rr isa.sm86::shf-ri isa.sm86::shf-ur isa.sm86::ushf-rr
     isa.sm86::prmt-rr isa.sm86::prmt-ur isa.sm86::uprmt-rr
     isa.sm86::isetp-rr isa.sm86::isetp-ur isa.sm86::uisetp-rr
-    isa.sm86::plop3 isa.sm86::uplop3
+    isa.sm86::plop3 isa.sm86::uplop3 isa.sm86::psetp
     isa.sm86::p2r-ir isa.sm86::r2p-ir
     isa.sm86::cs2r isa.sm86::r2ur))
 
@@ -61,7 +61,7 @@
                  (isa.sm86::fadd-rr isa.sm86::fadd-ur isa.sm86::fmul-rr
                   isa.sm86::fmnmx-rr isa.sm86::fset-rr isa.sm86::fsetp-rr isa.sm86::fsel-rr
                   isa.sm86::hsetp2-rr
-                  isa.sm86::f2i-rr isa.sm86::i2f-rr isa.sm86::i2fp-rr isa.sm86::frnd-rr))
+                  isa.sm86::f2i-rr isa.sm86::f2ip isa.sm86::i2f-rr isa.sm86::i2fp-rr isa.sm86::frnd-rr))
                 (:spv-float-flush
                  (isa.sm86::fadd-rr isa.sm86::fmul-rr))
                 (:spv-float-any
