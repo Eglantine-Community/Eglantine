@@ -154,12 +154,23 @@
     (dotimes (i 16) (when (/= (mem-read 8 (+ (aref *nca-hdr* k) #x230 i)) 0) (setq r t)))
     r))
 
+(defun nca-sec-bktr-p (k sec)
+  "T when slot K's section SEC uses BKTR indirect/counter tables (AES-CTR-EX or decrypted BKTR RomFS)"
+  (declare (type u32 k sec))
+  (let ((fsh (nca-fsh k sec)))
+    (declare (type u32 fsh))
+    (or (= (nca-sec-crypt k sec) 4)
+        (and (= (aref *nca-plain* k) 1)
+             (= (nca-sec-hash k sec) 3)
+             (bytes= (+ fsh #x110) "BKTR")
+             (bytes= (+ fsh #x130) "BKTR")))))
+
 (defun nca-patch-p (k)
-  "T when slot K's NCA is an update's program: its title ID has 800h, or a section is AES-CTR-EX (an update's
-   tables, [SCARLETNX] container.c is_patch)"
+  "T when slot K's NCA is an update's program: its title ID has 800h, or a section is AES-CTR-EX / BKTR
+   ([SCARLETNX] container.c is_patch)"
   (declare (type u32 k))
   (let ((r (/= (logand (nca-title k) #x800) 0)))
-    (dotimes (s 4) (when (and (nca-sec-present k s) (= (nca-sec-crypt k s) 4)) (setq r t)))
+    (dotimes (s 4) (when (and (nca-sec-present k s) (nca-sec-bktr-p k s)) (setq r t)))
     r))
 
 ;;; ---- the header ---------------------------------------------------------------------------
@@ -341,7 +352,15 @@
                    (progn
                      (aes-xts key p #x400 0 #x200 1 1)
                      (cond ((bytes= (+ p #x200) "NCA3") (aes-xts key (+ p #x400) #x800 2 #x200 1 1))
-                           ((bytes= (+ p #x200) "NCA2") (dotimes (s 4) (aes-xts key (nca-fsh k s) #x200 0 #x200 1 1)))
+                           ((bytes= (+ p #x200) "NCA2")
+                            (dotimes (s 4)
+                              (let ((fsh (nca-fsh k s)) (nz nil))
+                                (declare (type u32 fsh))
+                                (dotimes (j #xB8)
+                                  (when (/= (mem-read 8 (+ fsh #x148 j)) 0) (setq nz t)))
+                                (if nz
+                                    (aes-xts key fsh #x200 0 #x200 1 1)
+                                    (guest-zero fsh #x200)))))
                            ((bytes= (+ p #x200) "NCA0")
                             (say-on 0 "dump: ") (say-nca k) (say 0 " is an NCA0 (a prototype's): not read")
                             (setq r fmt-e-unsupported))

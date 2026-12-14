@@ -42,4 +42,28 @@ usb:pd:c FwType: 0 00000603
 usb:pd:c MfgId: 0 000004B5
 usb:pd:c DevId: 0 000003B0
 ok: usb:pd:c BM92T36 identity (fw/mfg/dev)
+
+---- 5. Loader: gen-17 (#x11) encrypted compression_info NCA across romfs-read rewinds
+dump: the program: the NCA g17comp.nca, title 0200000000007711, master key generation 17, its key area's
+fs: the RomFS: the dump's, 960 bytes, read in place
+ok: gen-17 encrypted compression_info NSP loads cleanly
+ok: gen-17 multi-read romfs-read across *stage-top* rewinds matches
+
+---- 5b. Loader: gen-17 BKTR (Indirect + AesCtrEx + compression_info) update over base
+dump: the program: the NCA base17.nca, title 0200000000007720, master key generation 17, its key area's
+dump: the update: the NCA upd17.nca, title 0200000000007F20, master key generation 17, its key area's
+fs: the RomFS: the dump's, 832 bytes, read in place
+ok: gen-17 BKTR Indirect + AesCtrEx + compression_info loads
+ok: gen-17 BKTR + compression_info reads match base + patch runs
+
+---- 6. Loader: Gen-0 NCA2 XCI (trimmed & untrimmed) + 32-bit NPDM -7 diagnostic
+dump: the program: the NCA gen0.nca, title 0200000000000001, master key generation 0, its key area's
+fs: the RomFS: the dump's, 128 bytes, read in place
+ok: trimmed Gen-0 NCA2 XCI loads (gen 0, RomFS matches)
+dump: the program: the NCA gen0.nca, title 0200000000000001, master key generation 0, its key area's
+fs: the RomFS: the dump's, 128 bytes, read in place
+ok: untrimmed Gen-0 NCA2 XCI loads (gen 0, RomFS matches)
+dump: the program: the NCA app32.nca, title 0200000000000001, master key generation 0, decrypted
+nx: the program is 32-bit (NPDM is64 = 0): A32 is not supported yet
+ok: 32-bit Gen-0 XCI (is64=0) returns fmt-e-unsupported (-7)
 [exit 0]

@@ -368,12 +368,14 @@
    its entries staged in order -> their address, its end in *BK-STAGED-END*; 0 when it is not a tree (said)"
   (declare (type u32 mode k sec esz count) (type u64 at size))
   (let* ((per (floor (- bk-node #x10) esz)) (sets (ceiling count per)) (offs (floor (- bk-node #x10) 8))
-         (l2 (if (<= sets offs) 0 (ceiling (- sets (- offs (- (ceiling sets offs) 1))) offs)))
-         (nodes (* bk-node (+ 1 l2))) (top *stage-top*) (node (stage-alloc bk-node))
-         (out (stage-alloc (* esz (max count 1)))) (got 0) (bad 0))
-    (declare (type u32 per sets offs l2 nodes top node out got bad))
+         (l2-est (if (<= sets offs) 0 (ceiling sets offs)))
+         (l2 (if (<= sets offs) 0 (ceiling (- sets (- offs (- l2-est 1))) offs)))
+         (nodes (* bk-node (+ 1 l2))) (top *stage-top*)
+         (out (if (= count 0) 0 (stage-alloc (* esz count))))
+         (node-top *stage-top*) (node (if (= out 0) 0 (stage-alloc bk-node))) (got 0) (bad 0))
+    (declare (type u32 per sets offs l2-est l2 nodes top out node-top node got bad))
     (cond
-      ((or (= count 0) (< size (+ nodes (* sets bk-node))) (= out 0)) (setq bad 1))
+      ((or (= count 0) (> l2-est offs) (< size (+ nodes (* sets bk-node))) (= out 0) (= node 0)) (setq bad 1))
       ((/= (bk-read-node mode k sec at node) 0) (setq bad 1))
       ((or (/= (at32 node 0) 0) (= (at32 node 4) 0)) (setq bad 1))
       (t (setq *bk-staged-end* (at64 node 8))
@@ -389,13 +391,15 @@
                               (setq got (+ got m))))))))
          (when (or (/= got count) (/= (at64 out 0) 0)) (setq bad 1))
          (dotimes (i (- count 1))
-           (when (> (at64 out (* i esz)) (at64 out (* (+ i 1) esz))) (setq bad 1)))))
+           (when (> (at64 out (* i esz)) (at64 out (* (+ i 1) esz))) (setq bad 1)))
+         (when (and (= bad 0) (>= (at64 out (* (- count 1) esz)) *bk-staged-end*)) (setq bad 1))))
     (if (= bad 1)
         (progn (setq *stage-top* top)
                (say-on 0 "dump: ") (say-nca k)
                (say 0 ": the bucket tree at " (hex at 10) " (" (udec count) " entries) is not valid")
                0)
-        out)))
+        (progn (setq *stage-top* node-top)
+               out))))
 
 (defun bk-stage (at size esz count)
   "the update's bucket tree of COUNT entries of ESZ bytes at AT of slot 1's RomFS section (SIZE bytes)"
@@ -479,8 +483,16 @@
     (when (= (dump-section-check k sec hash) 0)
       (return sec))))
 
+(defun comp-cache-sync ()
+  "invalidate *COMP-CACHE* if *STAGE-TOP* was rewound into or below it"
+  (when (and (/= *comp-cache* 0)
+             (or (< *comp-cache* stage-base) (> (+ *comp-cache* *comp-cache-cap*) *stage-top*)))
+    (setq *comp-cache* 0 *comp-cache-cap* 0 *comp-cache-tbl* 0 *comp-cache-idx* 0))
+  nil)
+
 (defun dump-stage-comp (k sec base exefs-p)
-  "if slot K's section SEC has compression_info, stage its bucket tree from BASE -> FMT-OK or FMT-E-FORMAT"
+  "if slot K's section SEC has compression_info, stage its bucket tree from BASE and pre-allocate *COMP-CACHE* ->
+   FMT-OK, FMT-E-FORMAT, or FMT-E-SPACE"
   (declare (type u32 k sec exefs-p) (type u64 base))
   (if (not (nca-sec-compressed-p k sec))
       fmt-ok
@@ -498,10 +510,31 @@
               (declare (type u32 tbl))
               (if (= tbl 0)
                   fmt-e-format
-                  (progn
+                  (let ((end *bk-staged-end*) (max-blk 0))
+                    (declare (type u64 end max-blk))
+                    (comp-cache-sync)
+                    (dotimes (i cnt)
+                      (let* ((e (+ tbl (* i bk-comp-bytes)))
+                             (ctype (mem-read 8 (+ e #x10))))
+                        (declare (type u32 e ctype))
+                        (when (= ctype 3)
+                          (let* ((virt (at64 e 0))
+                                 (next (if (< (+ i 1) cnt) (at64 e bk-comp-bytes) end))
+                                 (blk-sz (- next virt)))
+                            (declare (type u64 virt next blk-sz))
+                            (when (and (<= blk-sz ncz-block-max) (> blk-sz max-blk))
+                              (setq max-blk blk-sz))))))
+                    (when (> max-blk *comp-cache-cap*)
+                      (let ((buf (stage-alloc (wrap 32 max-blk))))
+                        (declare (type u32 buf))
+                        (when (= buf 0)
+                          (say 0 "dump: staging area full for compressed block")
+                          (return-from dump-stage-comp fmt-e-space))
+                        (setq *comp-cache* buf *comp-cache-cap* (wrap 32 max-blk)
+                              *comp-cache-tbl* 0 *comp-cache-idx* 0)))
                     (if (= exefs-p 1)
-                        (setq *exefs-comp* tbl *exefs-comp-n* cnt *exefs-comp-end* *bk-staged-end*)
-                        (setq *romfs-comp* tbl *romfs-comp-n* cnt *romfs-comp-end* *bk-staged-end*))
+                        (setq *exefs-comp* tbl *exefs-comp-n* cnt *exefs-comp-end* end)
+                        (setq *romfs-comp* tbl *romfs-comp-n* cnt *romfs-comp-end* end))
                     fmt-ok)))))))
 
 (defun comp-read (k sec base tbl cnt end off ea n)
@@ -510,6 +543,7 @@
   (when (> (+ off n) end)
     (say-on 0 "dump: ") (say-nca k) (say 0 ": compressed read passes virtual end " (hex end 10))
     (return-from comp-read -1))
+  (comp-cache-sync)
   (let ((done 0) (r 0))
     (declare (type u32 done) (type (signed-byte 32) r))
     (loop while (and (< done n) (= r 0)) do
@@ -540,7 +574,7 @@
                  (declare (type u32 buf))
                  (if (= buf 0)
                      (progn (say 0 "dump: staging area full for compressed block") (setq r -1))
-                     (setq *comp-cache* buf *comp-cache-cap* (wrap 32 blk-sz)))))
+                     (setq *comp-cache* buf *comp-cache-cap* (wrap 32 blk-sz) *comp-cache-tbl* 0))))
              (when (= r 0)
                (let* ((top *stage-top*) (in (stage-alloc psize)))
                  (declare (type u32 top in))
@@ -614,12 +648,14 @@
                        (progn
                          (setq *exefs-sec* ex-sec
                                *exefs-at* (at64 (nca-fsh x ex-sec) #x40))
-                         (cond ((/= (dump-sec-verify x ex-sec) 0) (setq r fmt-e-decrypt))
-                               ((/= (dump-stage-comp x ex-sec *exefs-at* 1) fmt-ok) (setq r fmt-e-format))
-                               ((progn (setq *exefs-table* (pfs-stage dump-exefs-read x *exefs-at*))
-                                       (= *exefs-table* 0))
-                                (say-on 0 "dump: ") (say-nca x) (say 0 "'s ExeFS is not a PFS0")
-                                (setq r fmt-e-format))))))
+                         (let ((ce fmt-ok))
+                           (declare (type (signed-byte 32) ce))
+                           (cond ((/= (dump-sec-verify x ex-sec) 0) (setq r fmt-e-decrypt))
+                                 ((/= (setq ce (dump-stage-comp x ex-sec *exefs-at* 1)) fmt-ok) (setq r ce))
+                                 ((progn (setq *exefs-table* (pfs-stage dump-exefs-read x *exefs-at*))
+                                         (= *exefs-table* 0))
+                                  (say-on 0 "dump: ") (say-nca x) (say 0 "'s ExeFS is not a PFS0")
+                                  (setq r fmt-e-format)))))))
                  ;; the RomFS (scan section slots 0..3)
                  (when (= r fmt-ok)
                    (let ((upd-r (if (= *dump-patch* 1) (dump-find-section 1 3) 4))
@@ -629,7 +665,7 @@
                      (cond
                        ((= *dump-patch* 1)
                         (cond
-                          ((and (< upd-r 4) (= (nca-sec-crypt 1 upd-r) 4))
+                          ((and (< upd-r 4) (nca-sec-bktr-p 1 upd-r))
                            (cond ((>= base-r 4)
                                   (say-on 0 "dump: ") (say-nca 0) (say 0 " has no RomFS for its update to read")
                                   (setq r fmt-e-format))

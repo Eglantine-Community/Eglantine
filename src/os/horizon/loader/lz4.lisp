@@ -39,8 +39,9 @@
            (setq in (+ in 1))
            (when (= lits 15)
              (loop while (and (= b 255) (< in size))
-                   do (setq b (mem-read 8 (+ src in)) lits (+ lits b) in (+ in 1))))
-           (if (or (> (+ in lits) size) (> (+ out lits) max))
+                   do (setq b (mem-read 8 (+ src in)) lits (+ lits b) in (+ in 1)))
+             (when (= b 255) (setq bad 1)))
+           (if (or (= bad 1) (> (+ in lits) size) (> (+ out lits) max))
                (setq bad 1)
                (progn
                  (dotimes (i lits) (,wr (+ dst out i) (mem-read 8 (+ src in i))))
@@ -55,8 +56,9 @@
                          (setq in (+ in 2))
                          (when (= (logand token 15) 15)
                            (loop while (and (= c 255) (< in size))
-                                 do (setq c (mem-read 8 (+ src in)) len (+ len c) in (+ in 1))))
-                         (if (or (= off 0) (> off out) (> (+ out len) max))
+                                 do (setq c (mem-read 8 (+ src in)) len (+ len c) in (+ in 1)))
+                           (when (= c 255) (setq bad 1)))
+                         (if (or (= bad 1) (= off 0) (> off out) (> (+ out len) max))
                              (setq bad 1)
                              (progn
                                (dotimes (i len) (,wr (+ dst out i) (,rd (- (+ dst out i) off))))

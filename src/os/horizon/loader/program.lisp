@@ -341,7 +341,9 @@
         (setq *stage-top* top)))
     (cond ((/= r fmt-ok) r)
           ((= *mod-count* 0) fmt-e-notfound)
-          ((= *npdm-is64* 0) fmt-e-unsupported)        ; a 32-bit program: A32 is another ISA's work
+          ((= *npdm-is64* 0)
+           (say 0 "nx: the program is 32-bit (NPDM is64 = 0): A32 is not supported yet")
+           fmt-e-unsupported)
           (t (program-finish)))))
 
 (defun host-path-missing-p (p n)
