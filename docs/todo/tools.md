@@ -41,6 +41,21 @@ Harness in `~/.cache/ctildod` on fbsd-srv: `runkit.sh` (the kit step with any ct
 
 See [#214](https://github.com/scarletnx/xspe/issues/214) and [#967](https://github.com/scarletnx/xspe/issues/967) for self-hosting `ctil` with `xcc`.
 
+Open decisions for the maintainer:
+
+- **S1, the form of the new system calls** (the bitcode's `sys` numbers 14 to 31: fork, wait, pipe, exec and the
+  others, in `tools/xcc/libc`):
+  - (a) Keep the bitcode's own numbers, with POSIX meanings.
+  - (b) Describe Linux's system calls as data, and map them (with P1, the plans in place of the step calls).
+- **X1, the runtime of `cbcaot --exec`** (cbcaot_exe links the system's static libc and GNU ld's
+  `-Ttext-segment` when cbcaot is built):
+  - (a) Keep the template with the system's static libc.
+  - (b) A runtime with its own system calls, and no libc.
+
+The code that xcc and cbcaot make is about 8 times slower than `clang -O2`. ctil built by xcc lowers the kit in
+119.6 s, and the build's ctil in 15.0 s (99.9% of the samples are in the translated program, not in the step
+calls). This gap has no name yet.
+
 ## Open GitHub issues
 
 - [#214](https://github.com/scarletnx/xspe/issues/214) — Long term: xspe's own C compiler, building the generated kit
