@@ -320,12 +320,17 @@
   (rec-worst pc (+ n 1)))
 
 (defun rec-emit-link-guard ()
-  "before an exit goes on (emit.lisp, RCX and RDX kept): back to the run loop unless no load is in flight (ldr 0,
-   lfv as ldv) and SR.IsC is clear (header), the three tested at once in RAX, R8 a scratch"
+  "before an exit goes on (emit.lisp, RCX and RDX kept, ECX and EDX on IA-32): back to the run loop unless no
+   load is in flight (ldr 0, lfv as ldv) and SR.IsC is clear (header), the three tested at once in RAX, R8 a
+   scratch (EAX and EBX on IA-32)"
   (rec-load-boundary cpu :emit t)
-  (rec-x86-ctx (rec-form mov.r32.r/m32) 8 (+ (slot-offset isa.mips::mips isa.mips::cop0) (* 4 12))) ; r8d: SR
-  (rec-x86 (rec-form and.r/m32.imm32) 0 8 0 #x10000)                           ; its IsC
-  (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0)
+  (rec-host-case
+    :x86-64 ((rec-x86-ctx (rec-form mov.r32.r/m32) 8 (+ (slot-offset isa.mips::mips isa.mips::cop0) (* 4 12))) ; r8d: SR
+             (rec-x86 (rec-form and.r/m32.imm32) 0 8 0 #x10000)                           ; its IsC
+             (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0))
+    :i386 ((rec-x86-ctx (rec-form mov.r32.r/m32) 3 (+ (slot-offset isa.mips::mips isa.mips::cop0) (* 4 12))) ; ebx: SR
+           (rec-x86 (rec-form and.r/m32.imm32) 0 3 0 #x10000)
+           (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0)))
   (rec-stack-if
    (when (and (= *rec-sp-direct* 1) (= *rec-sp-known* 0))
      ;; a block that wrote sp otherwise than by an aligned ADDIU: sp in the facts' RAM range, aligned

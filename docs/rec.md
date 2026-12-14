@@ -1106,9 +1106,17 @@ at every point: the native code computes what the interpreter does.
 
 Status: not complete. The PS1's build for x86-64 has this recompiler by
 default (`XSPE_MACHINE_REC mips`, the CPU `r3000a`); `--interp`, or a build
-with `-DXSPE_MACHINE_INTERP=ON`, interprets. On IA-32 the PS1 interprets:
-the MIPS map there holds the VR4300's registers only
-(`cmake/recpairs.cmake`, `XSPE_REC_PAIR_MODELS_mipsi386`).
+with `-DXSPE_MACHINE_INTERP=ON`, interprets. On IA-32 (the Windows 98
+kit) the R3000A is recompiled too: the IA-32 map holds a GPR as 32-bit
+words, as many as the model's `:xlen` gives (`src/rec/mipsi386m.lisp`:
+one for the R3000A, two halves for the VR4300), and the pair's terms are
+declared once for every 32-bit model (`src/isel/mipsi386.lisp`, "a 32-bit
+model": a register in a host register, a load's value in flight to the
+low word of `ldv`). The map has no `:stack-host` register, so stack
+accesses take the generic way. The link guard (`rec-emit-link-guard`)
+is written for each host (`rec-host-case`: EAX and EBX on IA-32), so
+IA-32 exits link as x86-64 exits do. Test: `rec_r3000a_i386` (the
+programs of `r3kdiff.lisp`, lowered with `-m32` for a Pentium M).
 
 The glue is the VR4300's, `src/rec/mips.lisp`, for the build's CPU model
 (its `:cpu`, `XSPE_MACHINE_CPU`), and the PS1's own part,
@@ -1307,8 +1315,9 @@ interpreted (`gc_rec_same`).
 Status: not complete. The PS2's build for x86-64 has this recompiler by
 default (`XSPE_MACHINE_REC mips`, the CPU `r5900`, the EE's core);
 `--interp`, or a build with `-DXSPE_MACHINE_INTERP=ON`, interprets. On
-IA-32 the PS2 interprets (the MIPS map there holds the VR4300's registers
-only). VU1's micro programs run in blocks (the next section); the IOP's
+IA-32 the PS2 interprets (`XSPE_REC_PAIR_MODELS_mipsi386` has the
+VR4300 and the R3000A: a 64-bit model's registers as halves only where the
+pair declares them, and the R5900's 128-bit ones are not). VU1's micro programs run in blocks (the next section); the IOP's
 R3000A, VU0 and the GS stay interpreted.
 
 The glue is the other MIPS models', `src/rec/mips.lisp`, and the PS2's own

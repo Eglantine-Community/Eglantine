@@ -1,0 +1,29 @@
+prog 0: state DAEC08BE4DF302DA, pc 80010080, insns 6017, now 14549: same, entered 472 times, 242 through links
+prog 1: state 6D69BF42281780C4, pc 8001006C, insns 6279, now 16686: same, entered 403 times, 281 through links
+prog 2: state EEE21CDFC74BE724, pc A0010084, insns 6144, now 38222: same, entered 631 times, 213 through links
+prog 3: state 2495E1A34E89FF0E, pc 8001007C, insns 6231, now 14533: same, entered 872 times, 328 through links
+prog 4: state 7D2DF02195555CF0, pc 80010034, insns 6368, now 16689: same, entered 378 times, 278 through links
+prog 5: state 1D2C1A6F58BAD24F, pc A001008C, insns 6153, now 44675: same, entered 854 times, 255 through links
+prog 6: state 0978940925D3F84F, pc 8001004C, insns 6414, now 12380: same, entered 401 times, 167 through links
+prog 7: state E98A6D0ED869CD2C, pc 8000008C, insns 6280, now 12384: same, entered 546 times, 225 through links
+prog 8: state 4B1E77D8537265AD, pc A0010000, insns 6074, now 42526: same, entered 523 times, 227 through links
+prog 9: state 2571CDAD8A8B045F, pc 80015DE4, insns 6017, now 15072: same, entered 75 times, 0 through links
+prog 10: state 5EDF64D4766B43A5, pc 800100A0, insns 6279, now 12380: same, entered 640 times, 242 through links
+prog 11: state C4BB722355372D34, pc A0010074, insns 6026, now 47368: same, entered 545 times, 132 through links
+prog 12: state 4BBCEB18FBBCE282, pc 800100A4, insns 6560, now 14538: same, entered 1028 times, 356 through links
+prog 13: state 912F2B7E246C9F26, pc 80010008, insns 6527, now 12380: same, entered 645 times, 419 through links
+prog 14: state E4AA4A9F378C80DB, pc A0015EF0, insns 6079, now 42525: same, entered 89 times, 0 through links
+prog 15: state 71D9A4B505E0610E, pc 80010040, insns 6044, now 16705: same, entered 319 times, 119 through links
+prog 16: state 653CEDC0CCA6F09F, pc 80010064, insns 6328, now 12386: same, entered 275 times, 194 through links
+prog 17: state 6A234F99F4D40112, pc A001008C, insns 6086, now 38752: same, entered 493 times, 114 through links
+prog 18: state 468FA4E05001BE8A, pc 800100AC, insns 6555, now 12382: same, entered 529 times, 301 through links
+prog 19: state F1F58980785A9F43, pc 80015E38, insns 6019, now 15071: same, entered 70 times, 0 through links
+prog 20: state 80C88709CD86212B, pc A0010028, insns 6161, now 40375: same, entered 738 times, 223 through links
+prog 21: state B2E55ED819412874, pc 80010044, insns 6311, now 16690: same, entered 578 times, 235 through links
+prog 22: state C5F1923240392940, pc 8001007C, insns 6095, now 15073: same, entered 1042 times, 124 through links
+prog 23: state 91D546A830F14213, pc A0010030, insns 6044, now 51136: same, entered 338 times, 252 through links
+self-modifying loop: state 116F367622093117, pc 80012020, insns 6441, now 6459: same, entered 1815 times, 0 through links
+a loop rewritten from another line: state B6E889026AC151AE, pc 80014104, insns 6439, now 6459: same, entered 1908 times, 0 through links
+the stack: state 5F6DD22BC2DD86DA, pc 8001602C, insns 6025, now 12918: same, entered 647 times, 0 through links
+blocks 9608; instructions native 365688, interpreted 4953; branches 4297 (native slots 4034); device exits 382, lines dropped 1730, stepped for an event 9295, cells emptied for a dropped block 2075
+through sp: loads 0, stores 0 direct, 0 generic; sp ranges changed 0

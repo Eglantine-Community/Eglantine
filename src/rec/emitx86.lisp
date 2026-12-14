@@ -525,9 +525,9 @@
 (declaim (notinline rec-emit-link-guard))
 (defun rec-emit-link-guard ()
   "a guest's own test before a linked block's exit goes on (its machine's glue redefines it): code, after the
-   chain record's address in RCX and the cell's in RDX, which it keeps, that ends in a jcc rel32 taken where the
-   exit must return to the run loop -> where that rel32 ends; 0, no code: none. x86-64 code: on IA-32 an exit
-   whose glue has one always returns to the run loop (rec-emit-link)"
+   chain record's address in RCX and the cell's in RDX (ECX and EDX on IA-32), which it keeps, that ends in a
+   jcc rel32 taken where the exit must return to the run loop -> where that rel32 ends; 0, no code: none. The
+   host's own code: a glue writes it for each host it has (rec-host-case)"
   0)
 
 (declaim (notinline rec-emit-entry-facts))
@@ -664,15 +664,7 @@
         (rec-x86-ctx-imm (rec-form cmp.r/m8.imm8) *rec-chain-guard* 0)
         (rec-x86 (rec-form jne.rel32) 0 0 0 0)
         (setq *rec-guard-jump* *rec-pos*))
-      ;; the guest's own test is x86-64 code: where a glue has one, its IA-32 exits return to the run loop
-      ;; (its bytes taken back, a jump to the return in their place)
-      (let ((at *rec-pos*))
-        (declare (type u32 at))
-        (if (= (rec-emit-link-guard) 0)
-            (setq *rec-guard-own* 0)
-            (progn (setq *rec-pos* at)
-                   (rec-x86 (rec-glue :jump) 0 0 0 0)
-                   (setq *rec-guard-own* *rec-pos*))))
+      (setq *rec-guard-own* (rec-emit-link-guard))                             ; the guest's own test
       (rec-x86-at (rec-glue :load 32) 0 2 0 0)                             ; eax: its entry
       (rec-x86 (rec-form test.r/m64.r64) 0 0 0 0)
       (rec-x86 (rec-form je.rel32) 0 0 0 0)

@@ -143,6 +143,28 @@ if(XSPE_MACHINE STREQUAL "ps1" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD6
         set_tests_properties(rec_bytes_r3000a PROPERTIES LABELS golden ${xspe_rec_props})
     endif()
 endif()
+# The PS1's R3000A recompiled onto IA-32 (src/rec/mips.lisp, ps1.lisp, mipsi386m.lisp: a 32-bit model's register in
+# a host register) against its interpreter, the same programs (r3kdiff.lisp), in a PS1 build: lowered to C with -m32
+# for a Pentium M (the i686 model with MMX and SSE, featsse.lisp, priced by pentm.lisp), the build the Windows 98
+# kit makes; no direct stack (the IA-32 map has no :stack-host register), its exits back to the run loop
+if(XSPE_MACHINE STREQUAL "ps1" AND XSPE_HAVE_I486)
+    i386_files(rec_r3k_i386 i686 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/featsse.lisp)
+    set(rec_r3k_i386_lisp ${XSPE_CORE} ${CMAKE_CURRENT_LIST_DIR}/r3kps1.lisp ${XSPE_LIB} ${XSPE_MIPS} ${XSPE_PSXGPU}
+        ${XSPE_RCNT} ${XSPE_DEV_AUDIO_SPU} ${XSPE_PS1} ${rec_r3k_i386}
+        ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/pentm.lisp ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp
+        ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${XSPE_ISEL_MIPSI386})
+    foreach(f package regmap mipsi386m hosts emit emitx86 vec space gen genx86 block mips ps1)
+        list(APPEND rec_r3k_i386_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
+    endforeach()
+    string(REPLACE ";" "\\;" rec_r3k_cc "-DCC=${CMAKE_C_COMPILER};-m32;-march=pentium-m")
+    add_test(NAME rec_r3000a_i386
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rec_r3000a_i386.rsp -DPREFIX=${XSPE_PREFIX} ${rec_r3k_cc}
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
+            "-DINPUT=${rec_r3k_i386_lisp};${CMAKE_CURRENT_LIST_DIR}/r3kdiff.lisp" -DNAME=rec_r3000a_i386
+            -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_r3000a_i386.out ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
+    set_tests_properties(rec_r3000a_i386 PROPERTIES LABELS golden ${xspe_rec_props})
+    xspe_ctil_opts(TESTS rec_r3000a_i386 OPTS --workers ${xspe_rec_workers})
+endif()
 # The Mega Drive's 68000 recompiled onto x86-64 (src/rec/m68kx86m.lisp, m68kx86.lisp, md.lisp) against its
 # interpreter on the Mega Drive machine itself (src/sys/md), in an MD build on an x86-64 host: random programs
 # and Work RAM self-modifying code run with *REC-ENABLED* 0 and 1 must end in the exact same state and cycle

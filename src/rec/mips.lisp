@@ -95,12 +95,22 @@
   (let* ((ld (mips-load-delay (rec-mips-isa)))
          (reg (getf ld :reg)) (copy (getf ld :copy)) (value (getf ld :value)))
     (cond ((null ld) (error "REC-LOAD-BOUNDARY requires a declared load delay"))
+          ;; emitted: RAX (EAX) not 0 unless no load is in flight and lfv is ldv; a second register (R8 on
+          ;; x86-64, EBX on IA-32, both scratch at a block's exit) clobbered. On IA-32 the 64-bit slots are
+          ;; compared a word at a time
           (emit
-           `(progn
-              (rec-x86-ctx (rec-form mov.r64.r/m64) 0 ,(mips-control-off copy))
-              (rec-x86-ctx (rec-form xor.r64.r/m64) 0 ,(mips-control-off value))
-              (rec-x86-ctx (rec-form movzx.r32.r/m8) 8 ,(mips-control-off reg t))
-              (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0)))
+           `(rec-host-case
+             :x86-64 ((rec-x86-ctx (rec-form mov.r64.r/m64) 0 ,(mips-control-off copy))
+                      (rec-x86-ctx (rec-form xor.r64.r/m64) 0 ,(mips-control-off value))
+                      (rec-x86-ctx (rec-form movzx.r32.r/m8) 8 ,(mips-control-off reg t))
+                      (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0))
+             :i386 ((rec-x86-ctx (rec-form mov.r32.r/m32) 0 ,(mips-control-off copy))
+                    (rec-x86-ctx (rec-form xor.r32.r/m32) 0 ,(mips-control-off value))
+                    (rec-x86-ctx (rec-form mov.r32.r/m32) 3 (+ ,(mips-control-off copy) 4))
+                    (rec-x86-ctx (rec-form xor.r32.r/m32) 3 (+ ,(mips-control-off value) 4))
+                    (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0)
+                    (rec-x86-ctx (rec-form movzx.r32.r/m8) 3 ,(mips-control-off reg t))
+                    (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0))))
           ;; REC-BOUNDARY-CLEAR-P already checks every carried register.
           (t `(= (,(car copy) ,cpu) (,(car value) ,cpu))))))
 
@@ -1167,8 +1177,10 @@
                                 (rec-gpr-out g r))
                        :i386 ((rec-x86 (rec-form mov.r32.imm32) 0 r 0 (wrap 32 v))
                               (rec-gpr-out g r)
-                              (rec-x86 (rec-form mov.r32.imm32) 0 r 0 (wrap 32 (ash v -32)))
-                              (rec-gpr-out (+ g 32) r)))))))
+                              ;; the high half, where the map holds halves (mipsi386m.lisp: a 64-bit model)
+                              ,@(when (> (rec-ngprs) 32)
+                                  '((rec-x86 (rec-form mov.r32.imm32) 0 r 0 (wrap 32 (ash v -32)))
+                                    (rec-gpr-out (+ g 32) r)))))))))
              nil)
 
            (defun ,emit-branch (at i insn prev)

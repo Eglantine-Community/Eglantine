@@ -112,6 +112,39 @@
       (format t "forms the model ~(~A~) has not:~{ ~(~A~)~}~%" (isa.i386::i386-model)
               (remove-if (lambda (f) (isa.i386::i386-form-in-model-p (isa.i386::i386-form f))) forms))))
 
+  ;; ---- a 32-bit model: a register in a host register --------------------------------------
+  ;; A model of :xlen 32 (the R3000A) has registers as wide as the host's: guest register g is
+  ;; host place g, its 32 bits (the state's slot holds it zero-extended: src/isa/mips/state.lisp, so
+  ;; its low word is the whole value). The terms are MIPS-I386-HOST's (above): a register read as
+  ;; (wrap 32 (:reg f)), a value written as (wrap 32 v), a load's value in flight to the load-delay
+  ;; slot's low word ((:slot ldv 32): the slot's high word stays 0, as the interpreter leaves it), a
+  ;; load's address as its 32 bits. One declaration for each such model of the build: nothing in it
+  ;; is the model's own.
+  (defun mips-i386-32-view (insn &optional loaded)
+    (declare (ignore loaded))
+    (loop for f in (insn-fields insn)
+          collect (cons (list :reg (first f)) `(wrap 32 (:reg ,(first f))))))
+  (defun mips-i386-32-value (insn e)
+    (mips-normal `(wrap 32 ,(sublis (mips-i386-32-view insn) e :test #'equal)) insn 32))
+
+  (defmacro define-mips-i386-32-pairs ()
+    `(progn
+       ,@(loop for m in (isa.mips:mips-models)
+               when (eql (isa.mips:mips-model-prop :xlen m) 32)
+                 collect `(define-mips-rec-host :i386 ,m
+                            :title (lambda () (format nil "i386 (~(~A~))" (isa.i386::i386-model)))
+                            :note "a register in a host register"
+                            :bits 32
+                            :value (lambda (insn dest e) (list (cons (list :gpr dest) (mips-i386-32-value insn e))))
+                            :inflight (lambda (insn e) (list (cons (list :slot 'ldv 32) (mips-i386-32-value insn e))))
+                            :cond (lambda (insn c)
+                                    (mips-normal `(b2i ,(sublis (mips-i386-32-view insn) c :test #'equal)) insn 32))
+                            :address (lambda (insn va base)
+                                       (declare (ignore base))
+                                       (list (cons '(:keep 0) (mips-i386-32-value insn va))))
+                            :view #'mips-i386-32-view))))
+  (define-mips-i386-32-pairs)
+
   ;; ---- the VR4300: 64-bit registers in two halves ------------------------------------
   ;; A VR4300 GPR is 64 bits [VR4300] and the host's registers 32: guest
   ;; register g is two places of 32 bits, (:reg g) its low half and (:reg
