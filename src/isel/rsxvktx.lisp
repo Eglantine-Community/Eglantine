@@ -562,22 +562,28 @@
 (define-present-sampler-key)
 
 (defun present-sampler (p g u)
-  "the VkSampler of sampler U, from the cache or made"
+  "the VkSampler of sampler U, from the cache or made.
+   RSX fragment shaders divide unnormalised texture coordinates by the texture size in SPIR-V
+   (rsxspvt.lisp, control bit 12), so the VkSampler uses normalised coordinates."
   (declare (type present p) (type gfx g) (type u8 u))
   (let ((c *texcache*) (key (present-sampler-key g u)))
     (dotimes (i (tc-sampler-count c))
       (when (= (aref (tc-sampler-key c) i) key)
         (return-from present-sampler (aref (tc-sampler-handle c) i))))
-    (let ((s (vk-emit-sampler *present-arena* (pr-device p) g u)))
-      (vka-reset *present-arena*)
-      (unless (= s 0)
-        (let ((slot (if (< (tc-sampler-count c) (present-samplers))
-                        (prog1 (tc-sampler-count c) (setf (tc-sampler-count c) (+ (tc-sampler-count c) 1)))
-                        (prog1 (tc-sampler-next c)
-                          (setf (tc-sampler-next c) (mod (+ (tc-sampler-next c) 1) (present-samplers)))))))
-          ;; TODO: a replaced sampler may still be in use by the frame being recorded
-          (setf (aref (tc-sampler-key c) slot) key (aref (tc-sampler-handle c) slot) s)))
-      s)))
+    (let ((unnorm (gfx-ref g texture u unnormalized)))
+      (declare (type u8 unnorm))
+      (setf (gfx-ref g texture u unnormalized) 0)
+      (let ((s (vk-emit-sampler *present-arena* (pr-device p) g u)))
+        (setf (gfx-ref g texture u unnormalized) unnorm)
+        (vka-reset *present-arena*)
+        (unless (= s 0)
+          (let ((slot (if (< (tc-sampler-count c) (present-samplers))
+                          (prog1 (tc-sampler-count c) (setf (tc-sampler-count c) (+ (tc-sampler-count c) 1)))
+                          (prog1 (tc-sampler-next c)
+                            (setf (tc-sampler-next c) (mod (+ (tc-sampler-next c) 1) (present-samplers)))))))
+            ;; TODO: a replaced sampler may still be in use by the frame being recorded
+            (setf (aref (tc-sampler-key c) slot) key (aref (tc-sampler-handle c) slot) s)))
+        s))))
 
 ;;; ---- a draw's units --------------------------------------------------------------------------------
 

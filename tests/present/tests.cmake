@@ -92,6 +92,8 @@ if(present_rsx)
     xspe_eval_test(present_depthpick ${present_lisp_pinned} ${present_t}/depthpick.lisp)
     # the pipeline cache: retired pipelines destroyed when the next frame begins
     xspe_eval_test(present_cache ${present_lisp_pinned} ${present_t}/cache.lisp)
+    # RSX samplers stay normalised in Vulkan even on unnormalised textures (SPIR-V divides by size)
+    xspe_eval_test(present_rsxsampler ${present_lisp_pinned} ${present_t}/rsxsampler.lisp)
 endif()
 # the software rasterizer (XSPE_GPU=sw) on swscene.lisp's frame, its output against the golden, and the frame
 # against the Vulkan presenter's on the ICD XSPE_TEST_VK_ICD names (lavapipe's by default: a CPU device; give
