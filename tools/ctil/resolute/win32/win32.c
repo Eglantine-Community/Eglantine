@@ -2727,6 +2727,50 @@ void CTIL_N(host_process_exit)(int32_t status)
 	fflush(stdout);
 }
 
+/* ---- the N64's RDP lists recorded (src/sys/n64: KIT_N64_RDP_RECORD, KIT_N64_RDP_FRAMES), as unix.c records them ---- */
+
+static FILE *rdp_record;
+static int rdp_record_state; /* 0 not yet opened, 1 open, 2 off */
+static uint32_t rdp_record_from, rdp_record_to;
+
+static void rdp_record_open(void)
+{
+	const char *path = getenv(CTIL_ENV("N64_RDP_RECORD"));
+	const char *frames = getenv(CTIL_ENV("N64_RDP_FRAMES"));
+	unsigned long from = 0, to = 0;
+	if (frames && *frames) {
+		int n = sscanf(frames, "%lu-%lu", &from, &to);
+		if (n < 1) {
+			from = to = 0;
+			fprintf(stderr, CTIL_NAME ": " CTIL_ENV("N64_RDP_FRAMES") "=%s is not A-B or A (frame numbers): the "
+				"frames recorded are 0-0\n", frames);
+		} else if (n < 2)
+			to = from;
+	}
+	rdp_record_from = (uint32_t)from;
+	rdp_record_to = (uint32_t)to;
+	rdp_record = path && *path ? setting_file("N64_RDP_RECORD", path, "w", "the RDP's lists are not recorded") : NULL;
+	rdp_record_state = rdp_record ? 1 : 2;
+}
+
+uint32_t CTIL_N(host_n64_rdp_recorded)(uint32_t frame)
+{
+	if (rdp_record_state == 0)
+		rdp_record_open();
+	return rdp_record_state == 1 && frame >= rdp_record_from && frame <= rdp_record_to;
+}
+
+void CTIL_N(host_n64_rdp_record)(uint32_t kind, uint32_t a, uint32_t b)
+{
+	if (rdp_record_state == 0)
+		rdp_record_open();
+	if (rdp_record_state != 1)
+		return;
+	fprintf(rdp_record, "(r %u %u %u)\n", (unsigned)kind, (unsigned)a, (unsigned)b);
+	if (kind == 3 || kind == 5)
+		fflush(rdp_record);
+}
+
 /* ---- RSX program dumps ---- */
 
 static FILE *dump_file;
