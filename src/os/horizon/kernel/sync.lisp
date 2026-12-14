@@ -157,11 +157,37 @@
   (declare (type (unsigned-byte 64) addr))
   (mutex-hand-on-word addr 1))
 
+(defun lock-tag-live-p (w)
+  "the mutex word W names a thread of ours -> T. A word can name a tag the guest makes
+   for itself (its own thread ids), which no thread of ours answers to: waiting for that
+   owner to hand the word on would wait forever, so the caller takes it (say-lock-taken)"
+  (declare (type (unsigned-byte 32) w))
+  (let ((tag (logand w #x3FFFFFFF)))
+    (declare (type (unsigned-byte 32) tag))
+    (and (/= tag 0) (/= (thread-handle tag) thread-max))))
+
+(defparameter *lock-taken-said* 0)
+
+(defun say-lock-taken (addr w)
+  "say, the first time only, that a lock word whose tag names no thread was taken"
+  (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 32) w))
+  (when (< *lock-taken-said* 3)
+    (setq *lock-taken-said* (+ *lock-taken-said* 1))
+    (host-write-string "nx: note: the lock word ")
+    (host-write-hex addr 10)
+    (host-write-string " says ")
+    (host-write-hex w 8)
+    (host-write-string ", whose tag is no thread of ours: taken")
+    (host-newline)))
+
 (defsvc arbitrate-lock
   (let ((r (check-word address)))
     (declare (type (unsigned-byte 32) r))
     (when (= r rc-ok) (setq r (check-mapped address 4)))
     (cond ((/= r rc-ok) r)
+          ((and (/= (word address) 0) (not (lock-tag-live-p (word address))))
+           (say-lock-taken address (word address))
+           rc-ok)                                                           ; the guest's own tag: take it
           ((/= (word address) (logior thread-handle +handle-wait+)) rc-ok)   ; unlocked meanwhile: the guest tries again
           ((= (thread-object thread-handle) thread-max) rc-invalid-handle)
           (t (let ((me *thr-current*))
@@ -210,9 +236,12 @@
         (sched-wake w rc-invalid-current-memory)
         (progn
           (loop
-            (setq old (word m) nv (if (= old 0) tag (logior old +handle-wait+)))
+            (setq old (word m)
+                  nv (cond ((= old 0) tag)
+                           ((lock-tag-live-p old) (logior old +handle-wait+))
+                           (t tag)))            ; a tag no thread of ours: the waiter takes it
             (when (word-cas m old nv) (return)))
-          (cond ((= old 0) (sched-wake w rc-ok))
+          (cond ((or (= old 0) (not (lock-tag-live-p old))) (sched-wake w rc-ok))
                 ((< (thread-object (logand old (lognot +handle-wait+))) thread-max)
                  ;; it waits for the owner now, its deadline kept
                  (setq *sched-seq* (+ *sched-seq* 1))
