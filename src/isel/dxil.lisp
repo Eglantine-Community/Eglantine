@@ -230,16 +230,13 @@
           (or (funcall f op (dxil-lane-type kind 4)) 1000000)
           1)))
 
-  (defun dxil-operand-value (kind x) (gpu-operand-value kind x))
-
-  (defun dxil-float-leaf-p (expr kind leaves)
+  (defun dxil-leaf-p (expr kind leaves &key int)
     (or (and (eq kind :f32) (or (member expr leaves) (integerp expr)))
+        (and int (eq kind :u32) (or (member expr leaves) (integerp expr)))
         (and (eq kind :bool) (or (member expr leaves) (eql expr 0) (eql expr 1)))))
 
-  (defun dxil-scalar-leaf-p (expr kind leaves)
-    (or (and (eq kind :u32) (or (member expr leaves) (integerp expr)))
-        (and (eq kind :bool) (or (member expr leaves) (eql expr 0) (eql expr 1)))
-        (and (eq kind :f32) (or (member expr leaves) (integerp expr)))))
+  (defun dxil-float-leaf-p (expr kind leaves) (dxil-leaf-p expr kind leaves))
+  (defun dxil-scalar-leaf-p (expr kind leaves) (dxil-leaf-p expr kind leaves :int t))
 
   (define-isel-host :dxil-scalar
     :tiles dxil-scalar-int-tiles :leaf-p dxil-scalar-leaf-p
@@ -248,62 +245,23 @@
   (define-isel-host :dxil-int
     :tiles dxil-int-tiles :cost dxil-tile-cost :operand gpu-operand-value)
 
+  (defun dxil-make-float-host (tiles-fn cost-fn)
+    (list :tiles tiles-fn :leaf-p #'dxil-float-leaf-p
+          :cost cost-fn :operand #'gpu-operand-value))
+
   (defun dxil-scalar-float-host (fenv)
-    (list :tiles (lambda () (dxil-scalar-float-tiles fenv))
-          :leaf-p #'dxil-float-leaf-p
-          :cost #'dxil-scalar-tile-cost
-          :operand #'gpu-operand-value))
+    (dxil-make-float-host (lambda () (dxil-scalar-float-tiles fenv)) #'dxil-scalar-tile-cost))
 
   (defun dxil-float-host (fenv)
-    (list :tiles (lambda () (dxil-float-tiles fenv))
-          :leaf-p #'dxil-float-leaf-p
-          :cost #'dxil-tile-cost
-          :operand #'gpu-operand-value))
+    (dxil-make-float-host (lambda () (dxil-float-tiles fenv)) #'dxil-tile-cost))
 
   ;; ---- scalar GPU host layer (:dxil-gpu, *dxil-gpu-float-hosts*, over host-gpu.lisp) ----
 
   (defun dxil-gpu-alternatives (expr kind)
-    "GPU-SCALAR-ALTERNATIVES extended for DXIL, which lacks standalone integer
-     negate and bitwise NOT: offer sub(0, a), xor(a, -1), and shift-and-mask DPB."
+    "GPU-DXIL-BIT-ALTERNATIVES for DXIL (:dxil-gpu / :dxil-float*)."
     ;; UNVERIFIED on RTX 4090: .S8 signed i2f-r verified in isel_sm53dxil_xl (dxc/dxil.dll) only (.S16 verified on RTX 4090),
     ;; via GPU-SCALAR-ALTERNATIVES's sub-32-bit signed int-to-f widening.
-    (let ((out (gpu-scalar-alternatives expr kind)))
-      (when (consp expr)
-        (cond
-          ;; (wrap w (- a)) and (wrap w (- (sext w a))) -> (wrap w (- 0 a))
-          ((and (eq (car expr) 'wrap) (= (length expr) 3) (integerp (second expr))
-                (consp (third expr)) (eq (car (third expr)) '-) (= (length (third expr)) 2))
-           (let* ((w (second expr))
-                  (arg (second (third expr)))
-                  (inner (if (and (consp arg) (eq (car arg) 'sext) (= (length arg) 3) (eql (second arg) w))
-                             (third arg)
-                             arg)))
-             (push `(wrap ,w (- 0 ,inner)) out)))
-          ;; (wrap w (lognot a)) -> (logxor a (1- (ash 1 w)))
-          ((and (eq (car expr) 'wrap) (= (length expr) 3) (integerp (second expr))
-                (consp (third expr)) (eq (car (third expr)) 'lognot) (= (length (third expr)) 2))
-           (push `(logxor ,(second (third expr)) ,(1- (ash 1 (second expr)))) out))
-          ;; (wrap 32 (dpb ins (byte w o) base)) with static, if-free w >= 0 and o in [0, 31]
-          ;; -> shift-and-mask so BFI_I covers when w can reach 32 or exceeds dx.op.bfi's static bound
-          ((and (eq kind :u32) (eq (car expr) 'wrap) (eql (second expr) 32) (= (length expr) 3)
-                (consp (third expr)) (eq (car (third expr)) 'dpb) (= (length (third expr)) 4)
-                (consp (third (third expr))) (eq (car (third (third expr))) 'byte)
-                (= (length (third (third expr))) 3)
-                *static-p*
-                (let* ((d (third expr)) (w (second (third d))) (o (third (third d))))
-                  (and (funcall *static-p* w) (funcall *static-p* o)
-                       (not (mentions-p w '(if))) (not (mentions-p o '(if)))
-                       (multiple-value-bind (lo hi) (const-range o)
-                         (and lo (>= lo 0) (<= hi 31)))
-                       (multiple-value-bind (wlo whi) (const-range w)
-                         (declare (ignore whi))
-                         (and wlo (>= wlo 0))))))
-           (let* ((d (third expr)) (ins (second d)) (w (second (third d))) (o (third (third d))) (base (fourth d))
-                  (mask `(wrap 32 (ash (- (ash 1 ,w) 1) ,o))))
-             (push `(logior (logand ,base (wrap 32 (lognot ,mask)))
-                            (logand (wrap 32 (ash ,ins ,o)) ,mask))
-                   out)))))
-      out))
+    (gpu-dxil-bit-alternatives expr kind))
 
   (defun dxil-gpu-any-nan-alternatives (expr kind)
     "DXIL-GPU-ALTERNATIVES plus the :any-nan policy's FLOAT-RELAXATIONS and
@@ -390,32 +348,33 @@
     "DXIL texture sample/fetch/gather/query tiles over core's SHADE-TEX-* forms."
     (or *dxil-gpu-tex-tiles*
         (setq *dxil-gpu-tex-tiles*
-              (let ((out nil))
-                (dotimes (dim 4)
-                  (dolist (flags '(0 2 4 6))
-                    (dotimes (k 4)
-                      (dolist (lod-kind '(0 1 2))
-                        (push (list :op (list :tex :sample dim lod-kind flags k) :rkind :u32 :lanes 1
-                                    :params '(h x y z ref lod) :okinds '(:handle :f32 :f32 :f32 :f32 :f32)
-                                    :body `(shade-tex-sample ,k h ,dim ,lod-kind ,flags x y z ref lod))
-                              out))
-                      (when (member flags '(0 4))
-                        (push (list :op (list :tex :fetch dim 0 flags k) :rkind :u32 :lanes 1
-                                    :params '(h x y z lod) :okinds '(:handle :u32 :u32 :u32 :u32)
-                                    :body `(shade-tex-fetch ,k h ,dim ,flags x y z lod))
-                              out))
-                      (when (member flags '(0 2))
-                        (dotimes (comp 4)
-                          (push (list :op (list :tex :gather dim comp flags k) :rkind :u32 :lanes 1
-                                      :params '(h x y z ref) :okinds '(:handle :f32 :f32 :f32 :f32)
-                                      :body `(shade-tex-gather ,k h ,dim ,flags ,comp x y z ref))
-                                out))))))
-                (dotimes (k 4)
-                  (push (list :op (list :tex :query 0 0 0 k) :rkind :u32 :lanes 1
-                              :params '(h lod) :okinds '(:handle :u32)
-                              :body `(shade-tex-query ,k h lod))
-                        out))
-                (nreverse out)))))
+              (flet ((tex-tile (op params okinds body)
+                       (list :op op :rkind :u32 :lanes 1 :params params :okinds okinds :body body)))
+                (let ((out nil))
+                  (dotimes (dim 4)
+                    (dolist (flags '(0 2 4 6))
+                      (dotimes (k 4)
+                        (dolist (lod-kind '(0 1 2))
+                          (push (tex-tile `(:tex :sample ,dim ,lod-kind ,flags ,k) '(h x y z ref lod)
+                                          '(:handle :f32 :f32 :f32 :f32 :f32)
+                                          `(shade-tex-sample ,k h ,dim ,lod-kind ,flags x y z ref lod))
+                                out))
+                        (when (member flags '(0 4))
+                          (push (tex-tile `(:tex :fetch ,dim 0 ,flags ,k) '(h x y z lod)
+                                          '(:handle :u32 :u32 :u32 :u32)
+                                          `(shade-tex-fetch ,k h ,dim ,flags x y z lod))
+                                out))
+                        (when (member flags '(0 2))
+                          (dotimes (comp 4)
+                            (push (tex-tile `(:tex :gather ,dim ,comp ,flags ,k) '(h x y z ref)
+                                            '(:handle :f32 :f32 :f32 :f32)
+                                            `(shade-tex-gather ,k h ,dim ,flags ,comp x y z ref))
+                                  out))))))
+                  (dotimes (k 4)
+                    (push (tex-tile `(:tex :query 0 0 0 ,k) '(h lod) '(:handle :u32)
+                                    `(shade-tex-query ,k h lod))
+                          out))
+                  (nreverse out))))))
 
   (defun dxil-gpu-float-tiles (fenv)
     "Scalar DXIL float tiles plus FMA, guarded fptoui/fptosi, uitofp/sitofp, bitcast, and textures."

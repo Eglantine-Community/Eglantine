@@ -244,6 +244,13 @@
     (assert (= (gfx-ref mxdx12::*mx-dx12-gfx* viewport 0 max-depth) 1.0))
     (assert (= (gfx-ref mxdx12::*mx-dx12-gfx* scissor 0 width) 64))
     (assert (= (gfx-ref mxdx12::*mx-dx12-gfx* scissor 0 height) 64))
+    ;; Wave 2 reason-2 fixes: #x4800 PS (flo-r, flo-c, prmt-i, ldc bank 5) + Z24S8 depth target
+    (mxm (mxi set-zt-format) (mxv :3d set-zt-format v z24s8))
+    (mxdx12-set-programs #xFFFFFFFF 0 #x4800)
+    (mxdx12-draw-direct)
+    (assert (= mxdx12:*mx-dx12-drawn* 20))
+    (assert (= mxdx12:*mx-dx12-unshaded* 1))
+    (mxm (mxi set-zt-format) (mxv :3d set-zt-format v s8z24))
     (mxm (mxi set-viewport-scale-offset) 0)
     (mxm (mxi set-scissor-horizontal 0) (ash 64 16))
     (mxm (mxi set-scissor-vertical 0) (ash 64 16))

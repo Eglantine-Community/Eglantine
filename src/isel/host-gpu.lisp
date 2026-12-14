@@ -27,8 +27,13 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(gpu-operand-value gpu-scalar-leaf-p gpu-scalar-array-word-p gpu-float-form-p gpu-scalar-alternatives
+            gpu-dxil-bit-alternatives
             gpu-scalar-bind-target gpu-scalar-write-kind gpu-scalar-index-alternatives gpu-scalar-width
-            *float-relax-ffma* float-relax float-relaxations fnan-bits-p))
+            *float-relax-ffma* float-relax float-relaxations fnan-bits-p
+            gpu-btag-make gpu-btag-mode gpu-btag-op gpu-btag-bank1 gpu-btag-off1
+            gpu-btag-bank2 gpu-btag-off2 gpu-btag-imm gpu-combine-tags gpu-eval-bindless gpu-page-walk
+            define-gpu-texfmt-helpers gpu-gfx-index-bytes gpu-gfx-normalize-viewports gpu-gfx-clamp-scissor
+            gpu-tex-levels gpu-bl-level-bh gpu-bl-level-bd))
 
   (defun gpu-operand-value (kind x)
     "operand X as a tile sees it, for an operand of lane KIND (PLAN-EXPR's
@@ -566,7 +571,305 @@
                  (fourth e))
                 (t e)))))
 
+  (defun gpu-dxil-bit-alternatives (expr kind)
+    "Bit/shift/MSB solver rewrites shared by targets lacking standalone integer negate/NOT or
+     MSB-from-LSB instructions (e.g. DXIL sub(0, a), xor(a, -1), shift-and-mask DPB, firstbithi,
+     and dynamic funnel-shift halves)."
+    (let ((out (gpu-scalar-alternatives expr kind)))
+      (when (consp expr)
+        (cond
+          ;; (wrap w (- a)) and (wrap w (- (sext w a))) -> (wrap w (- 0 inner))
+          ((and (eq (car expr) 'wrap) (= (length expr) 3) (integerp (second expr))
+                (consp (third expr)) (eq (car (third expr)) '-) (= (length (third expr)) 2))
+           (let* ((w (second expr))
+                  (arg (second (third expr)))
+                  (inner (if (and (consp arg) (eq (car arg) 'sext) (= (length arg) 3) (eql (second arg) w))
+                             (third arg)
+                             arg)))
+             (push `(wrap ,w (- 0 ,inner)) out)))
+          ;; (wrap w (lognot a)) -> (logxor a (1- (ash 1 w)))
+          ((and (eq (car expr) 'wrap) (= (length expr) 3) (integerp (second expr))
+                (consp (third expr)) (eq (car (third expr)) 'lognot) (= (length (third expr)) 2))
+           (push `(logxor ,(second (third expr)) ,(1- (ash 1 (second expr)))) out))
+          ;; (wrap 32 (dpb ins (byte w o) base)) with static, if-free w >= 0 and o in [0, 31]
+          ((and (eq kind :u32) (eq (car expr) 'wrap) (eql (second expr) 32) (= (length expr) 3)
+                (consp (third expr)) (eq (car (third expr)) 'dpb) (= (length (third expr)) 4)
+                (consp (third (third expr))) (eq (car (third (third expr))) 'byte)
+                (= (length (third (third expr))) 3)
+                *static-p*
+                (let* ((d (third expr)) (w (second (third d))) (o (third (third d))))
+                  (and (funcall *static-p* w) (funcall *static-p* o)
+                       (not (mentions-p w '(if))) (not (mentions-p o '(if)))
+                       (multiple-value-bind (lo hi) (const-range o)
+                         (and lo (>= lo 0) (<= hi 31)))
+                       (multiple-value-bind (wlo whi) (const-range w)
+                         (declare (ignore whi))
+                         (and wlo (>= wlo 0))))))
+           (let* ((d (third expr)) (ins (second d)) (w (second (third d))) (o (third (third d))) (base (fourth d))
+                  (mask `(wrap 32 (ash (- (ash 1 ,w) 1) ,o))))
+             (push `(logior (logand ,base (wrap 32 (lognot ,mask)))
+                            (logand (wrap 32 (ash ,ins ,o)) ,mask))
+                   out)))
+          ;; Dynamic funnel shift: (ash a (- x 32)) / (ash a (+ -32 x)) with non-static x >= 0
+          ((and (eq kind :u32) (eq (car expr) 'ash) (= (length expr) 3)
+                (let ((wa (uwidth (second expr)))) (and wa (<= wa 32)))
+                (consp (third expr)) (= (length (third expr)) 3)
+                (or (and (eq (car (third expr)) '-) (eql (third (third expr)) 32))
+                    (and (eq (car (third expr)) '+) (eql (second (third expr)) -32))))
+           (let* ((a (second expr))
+                  (c (third expr))
+                  (x (if (eq (car c) '-) (second c) (third c))))
+             (when (and *static-p* (not (funcall *static-p* x)))
+               (multiple-value-bind (xlo xhi) (const-range x)
+                 (declare (ignore xhi))
+                 (when (and xlo (>= xlo 0))
+                   (let ((alt `(if (< ,x 32)
+                                   (if (= ,x 0) 0 (ash ,a (- (logand (- 32 ,x) 31))))
+                                   (if (< (- ,x 32) 32) (wrap 32 (ash ,a (logand (- ,x 32) 31))) 0))))
+                     (setq out (append out (list alt)))))))))
+          ;; FLO (sh=0): (wrap 32 (- 31 (clz 32 v))) -> FirstbitHi + 31 - msb
+          ((and (eq kind :u32) (eq (car expr) 'wrap) (eql (second expr) 32) (= (length expr) 3)
+                (consp (third expr)) (eq (car (third expr)) '-) (= (length (third expr)) 3)
+                (eql (second (third expr)) 31)
+                (consp (third (third expr))) (eq (car (third (third expr))) 'clz)
+                (eql (second (third (third expr))) 32) (= (length (third (third expr))) 3))
+           (let* ((v (third (third (third expr))))
+                  (alt `(if (= ,v 0) (ones 32) (wrap 32 (- 31 (if (= ,v 0) (ones 32) (clz 32 ,v)))))))
+             (setq out (append out (list alt)))))
+          ;; Sign-bit selection: (if (= (bit-field x 31 1) 1) ...) -> (if (logbitp 31 x) ...)
+          ((and (eq kind :u32) (eq (car expr) 'if) (= (length expr) 4)
+                (consp (second expr)) (eq (car (second expr)) '=) (= (length (second expr)) 3)
+                (eql (third (second expr)) 1)
+                (consp (second (second expr)))
+                (member (car (second (second expr))) '(bit-at bit-field))
+                (eql (third (second (second expr))) 31))
+           (let ((alt `(if (logbitp 31 ,(second (second (second expr)))) ,(third expr) ,(fourth expr))))
+             (setq out (append out (list alt)))))))
+      out))
+
   (defun float-relaxations (expr)
     "the forms the :any-nan policy also takes for EXPR: FLOAT-RELAX's, where it changes EXPR"
     (let ((r (float-relax expr)))
       (if (equal r expr) nil (list r)))))
+
+;;; ---- shared runtime GPU / core:gfx / format / block-linear helpers (C99-lowerable) ----------------------------
+
+(defun gpu-btag-make (mode op bank1 off1 bank2 off2 imm)
+  "Encode a bindless handle descriptor into u64: bit 63=1, 60..62 mode, 59 op, 0..18 bank1:5|off1:14, 20..51."
+  (declare (type (unsigned-byte 8) mode op bank1 bank2)
+           (type (unsigned-byte 32) off1 off2 imm))
+  (logior (ash 1 63)
+          (ash (logand mode 7) 60)
+          (ash (logand op 1) 59)
+          (logand bank1 31)
+          (ash (logand off1 #x3FFF) 5)
+          (if (or (= mode 3) (= mode 4))
+              (ash (logand imm #xFFFFFFFF) 20)
+              (logior (ash (logand bank2 31) 20) (ash (logand off2 #x3FFF) 25)))))
+
+(defun gpu-btag-mode (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 3 60) tag))
+(defun gpu-btag-op (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 1 59) tag))
+(defun gpu-btag-bank1 (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 5 0) tag))
+(defun gpu-btag-off1 (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 14 5) tag))
+(defun gpu-btag-bank2 (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 5 20) tag))
+(defun gpu-btag-off2 (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 14 25) tag))
+(defun gpu-btag-imm (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 32 20) tag))
+
+(defun gpu-combine-tags (op t1 t2)
+  "Combine two tracked bindless tags T1 and T2 by OP (0 OR, 1 ADD), 0 when not representable."
+  (declare (type (unsigned-byte 8) op) (type (unsigned-byte 64) t1 t2))
+  (when (or (= t1 0) (= t2 0)) (return-from gpu-combine-tags 0))
+  (let ((m1 (gpu-btag-mode t1)) (m2 (gpu-btag-mode t2)))
+    (declare (type (unsigned-byte 8) m1 m2))
+    (when (and (= m1 3) (= m2 3))
+      (let* ((a (gpu-btag-imm t1)) (b (gpu-btag-imm t2))
+             (v (logand (if (= op 0) (logior a b) (+ a b)) #xFFFFFFFF)))
+        (declare (type (unsigned-byte 32) a b v))
+        (return-from gpu-combine-tags (gpu-btag-make 3 0 0 0 0 0 v))))
+    (when (and (= m2 3) (= (gpu-btag-imm t2) 0)) (return-from gpu-combine-tags t1))
+    (when (and (= m1 3) (= (gpu-btag-imm t1) 0)) (return-from gpu-combine-tags t2))
+    (when (and (= m1 3) (/= m2 3))
+      (let ((tmp t1)) (setq t1 t2 t2 tmp m1 m2 m2 3)))
+    (cond ((and (= m1 1) (= m2 1))
+           (gpu-btag-make 2 op (gpu-btag-bank1 t1) (gpu-btag-off1 t1)
+                          (gpu-btag-bank1 t2) (gpu-btag-off1 t2) 0))
+          ((and (= m1 1) (= m2 3))
+           (gpu-btag-make 4 op (gpu-btag-bank1 t1) (gpu-btag-off1 t1) 0 0 (gpu-btag-imm t2)))
+          ((and (= m1 4) (= m2 3) (= (gpu-btag-op t1) op))
+           (let* ((a (gpu-btag-imm t1)) (b (gpu-btag-imm t2))
+                  (v (logand (if (= op 0) (logior a b) (+ a b)) #xFFFFFFFF)))
+             (declare (type (unsigned-byte 32) a b v))
+             (gpu-btag-make 4 op (gpu-btag-bank1 t1) (gpu-btag-off1 t1) 0 0 v)))
+          (t 0))))
+
+(defmacro gpu-eval-bindless (tag (bank-var off-var) &body read-word)
+  "Evaluate tracked bindless descriptor TAG using READ-WORD over (BANK-VAR OFF-VAR) -> u32 handle."
+  (let ((tg (gensym "TAG")) (mode (gensym "MODE")) (op (gensym "OP"))
+        (a (gensym "A")) (b (gensym "B")))
+    (flet ((rd (bk of)
+             `(let ((,bank-var ,bk) (,off-var ,of))
+                (declare (type (unsigned-byte 32) ,bank-var ,off-var))
+                ,@read-word)))
+      `(let* ((,tg ,tag) (,mode (gpu-btag-mode ,tg)) (,op (gpu-btag-op ,tg)))
+         (declare (type (unsigned-byte 64) ,tg) (type (unsigned-byte 8) ,mode ,op))
+         (case ,mode
+           (1 ,(rd `(gpu-btag-bank1 ,tg) `(gpu-btag-off1 ,tg)))
+           (2 (let ((,a ,(rd `(gpu-btag-bank1 ,tg) `(gpu-btag-off1 ,tg)))
+                    (,b ,(rd `(gpu-btag-bank2 ,tg) `(gpu-btag-off2 ,tg))))
+                (logand (if (= ,op 0) (logior ,a ,b) (+ ,a ,b)) #xFFFFFFFF)))
+           (3 (gpu-btag-imm ,tg))
+           (4 (let ((,a ,(rd `(gpu-btag-bank1 ,tg) `(gpu-btag-off1 ,tg)))
+                    (,b (gpu-btag-imm ,tg)))
+                (logand (if (= ,op 0) (logior ,a ,b) (+ ,a ,b)) #xFFFFFFFF)))
+           (otherwise 0))))))
+
+(defmacro gpu-page-walk ((gva bytes translate-sym pa-var pos-var &key (off 0) off-var)
+                         &key unmap-w unmap-b word-form byte-form)
+  "Walk guest GPU virtual memory range [GVA, GVA + BYTES) in 4 KiB page chunks via TRANSLATE-SYM."
+  (let ((n (gensym "N")) (done (gensym "DONE")) (cur-gva (gensym "GVA"))
+        (rem (gensym "REM")) (chunk (gensym "CHUNK")) (cpu (gensym "CPU"))
+        (cur-off (or off-var (gensym "OFF"))))
+    `(let ((,done 0) (,cur-off ,off) (,cur-gva ,gva) (,n (wrap 32 ,bytes)))
+       (declare (type (unsigned-byte 32) ,done ,cur-off ,n) (type (unsigned-byte 64) ,cur-gva))
+       (loop while (< ,done ,n) do
+         (let* ((,rem (- #x1000 (logand ,cur-gva #xFFF)))
+                (,chunk (min (- ,n ,done) ,rem))
+                (,cpu (,translate-sym ,cur-gva))
+                (,pos-var 0))
+           (declare (type (unsigned-byte 32) ,rem ,chunk ,pos-var) (type (unsigned-byte 64) ,cpu))
+           (if (= ,cpu 0)
+               (progn
+                 (loop while (<= (+ ,pos-var 4) ,chunk) do
+                   ,unmap-w (setq ,pos-var (+ ,pos-var 4)))
+                 (loop while (< ,pos-var ,chunk) do
+                   ,unmap-b (setq ,pos-var (+ ,pos-var 1))))
+               (let ((,pa-var (ldb (byte 39 0) ,cpu)))
+                 (declare (type (unsigned-byte 64) ,pa-var))
+                 (loop while (and (< ,pos-var ,chunk) (/= (logand (+ ,pa-var ,pos-var) 3) 0)) do
+                   ,byte-form (setq ,pos-var (+ ,pos-var 1)))
+                 (loop while (<= (+ ,pos-var 4) ,chunk) do
+                   ,word-form (setq ,pos-var (+ ,pos-var 4)))
+                 (loop while (< ,pos-var ,chunk) do
+                   ,byte-form (setq ,pos-var (+ ,pos-var 1)))))
+           (setq ,done (+ ,done ,chunk)
+                 ,cur-off (wrap 32 (+ ,cur-off ,chunk))
+                 ,cur-gva (wrap 64 (+ ,cur-gva ,chunk))))))))
+
+(defmacro define-gpu-texfmt-helpers (kind-fn attr-fn rt-fn &key (min-code 0))
+  "Generate C99-lowerable numeric-kind (0=float/norm, 1=uint, 2=sint) lookup and packed
+   vertex-attr / render-target numeric-type masks over core:*texfmts* and core:gfx."
+  (let ((cases nil))
+    (dolist (f core::*texfmts*)
+      (let ((code (core::tf-code f)))
+        (when (>= code min-code)
+          (let* ((fields (core::texfmt-fields f))
+                 (nk (if (or (null fields)
+                             (some (lambda (c) (member (symbol-name (first c)) '("D" "S") :test #'string=)) fields))
+                         0
+                         (cond ((some (lambda (c) (string= (symbol-name (third c)) "UINT")) fields) 1)
+                               ((some (lambda (c) (string= (symbol-name (third c)) "SINT")) fields) 2)
+                               (t 0)))))
+            (when (/= nk 0) (push `(,code ,nk) cases))))))
+    `(progn
+       (defun ,kind-fn (code)
+         "Numeric kind of texel format CODE: 0 float/norm, 1 uint, 2 sint."
+         (declare (type (unsigned-byte 32) code))
+         (case code ,@(nreverse cases) (otherwise 0)))
+       (defun ,attr-fn (gfx)
+         "Packed 2-bit per-attribute numeric kind (1=uint, 2=sint) for active vertex attrs of GFX."
+         (declare (type gfx gfx))
+         (let ((mask 0))
+           (declare (type (unsigned-byte 64) mask))
+           (dotimes (i 32 mask)
+             (when (/= (gfx-ref gfx vertex-attribute i enable) 0)
+               (let ((k (,kind-fn (gfx-ref gfx vertex-attribute i format))))
+                 (declare (type (unsigned-byte 8) k))
+                 (when (/= k 0)
+                   (setq mask (logior mask (ash k (* 2 i))))))))))
+       (defun ,rt-fn (gfx)
+         "Packed 2-bit per-target numeric kind (1=uint, 2=sint) for active color render targets of GFX."
+         (declare (type gfx gfx))
+         (let ((mask 0) (nrt (min 8 (gfx-ref gfx color-target count))))
+           (declare (type (unsigned-byte 32) mask nrt))
+           (dotimes (c nrt mask)
+             (let ((addr (gfx-ref gfx attachment c address))
+                   (fmt (gfx-ref gfx color-target c format)))
+               (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 32) fmt))
+               (when (and (/= addr 0) (/= fmt 0))
+                 (let ((k (,kind-fn fmt)))
+                   (declare (type (unsigned-byte 8) k))
+                   (when (/= k 0)
+                     (setq mask (logior mask (ash k (* 2 c))))))))))))))
+
+(defun gpu-gfx-index-bytes (itype)
+  "Byte stride (1, 2, or 4) of core:gfx index-type code ITYPE."
+  (declare (type (unsigned-byte 8) itype))
+  (cond ((= itype (gfx-code index-type uint8)) 1)
+        ((= itype (gfx-code index-type uint16)) 2)
+        (t 4)))
+
+(defun gpu-gfx-normalize-viewports (pg)
+  "Flip negative viewport widths/heights and clamp depth range onto [0, 1] in PG."
+  (declare (type gfx pg))
+  (dotimes (i (max 1 (min (gfx-ref pg viewport count) 16)))
+    (let ((vw (gfx-ref pg viewport i width))
+          (vh (gfx-ref pg viewport i height))
+          (zmin (gfx-ref pg viewport i min-depth))
+          (zmax (gfx-ref pg viewport i max-depth)))
+      (when (< vw 0.0)
+        (setf (gfx-ref pg viewport i x) (+ (gfx-ref pg viewport i x) vw)
+              (gfx-ref pg viewport i width) (- vw)))
+      (when (< vh 0.0)
+        (setf (gfx-ref pg viewport i y) (+ (gfx-ref pg viewport i y) vh)
+              (gfx-ref pg viewport i height) (- vh)))
+      (setf (gfx-ref pg viewport i min-depth) (min (max zmin 0.0) 1.0)
+            (gfx-ref pg viewport i max-depth) (min (max zmax 0.0) 1.0))))
+  nil)
+
+(defun gpu-gfx-clamp-scissor (dst src idx pw ph)
+  "Clamp scissor IDX from SRC into DST within pass bounds PW x PH."
+  ;; UNVERIFIED on RTX 4090: negative scissor rx/ry clamping (positive 128x128 -> 64x64 clamp verified).
+  (declare (type gfx dst src) (type (unsigned-byte 32) idx pw ph))
+  (let* ((rx (gfx-ref src scissor idx x))
+         (ry (gfx-ref src scissor idx y))
+         (rw (gfx-ref src scissor idx width))
+         (rh (gfx-ref src scissor idx height))
+         (scx (min (max rx 0) (the (signed-byte 32) pw)))
+         (scy (min (max ry 0) (the (signed-byte 32) ph)))
+         (aw (if (< rx 0) (+ (the (signed-byte 32) rw) rx) (the (signed-byte 32) rw)))
+         (ah (if (< ry 0) (+ (the (signed-byte 32) rh) ry) (the (signed-byte 32) rh))))
+    (declare (type (signed-byte 32) rx ry scx scy aw ah) (type (unsigned-byte 32) rw rh))
+    (setf (gfx-ref dst scissor idx x) scx
+          (gfx-ref dst scissor idx y) scy
+          (gfx-ref dst scissor idx width) (max 0 (min aw (- (the (signed-byte 32) pw) scx)))
+          (gfx-ref dst scissor idx height) (max 0 (min ah (- (the (signed-byte 32) ph) scy)))))
+  nil)
+
+(defun gpu-tex-levels (w h d is-cube levels)
+  "Clamp mip count LEVELS to the valid mip chain length for W x H x D."
+  (declare (type (unsigned-byte 32) w h d levels))
+  (let ((mx (max w h (if is-cube 1 d)))
+        (lim 1))
+    (declare (type (unsigned-byte 32) mx lim))
+    (loop while (> mx 1) do (setq mx (ash mx -1) lim (+ lim 1)))
+    (min (max 1 levels) lim)))
+
+(defun gpu-bl-level-bh (rows bh)
+  "Block height (log2 GOBs) for a block-linear mip level ROWS block-rows high from base BH."
+  (declare (type (unsigned-byte 32) rows bh))
+  (let ((gy (ash (+ rows 7) -3))
+        (lbh bh))
+    (declare (type (unsigned-byte 32) gy lbh))
+    (loop while (and (> lbh 0) (<= gy (ash 1 (- lbh 1)))) do (setq lbh (- lbh 1)))
+    lbh))
+
+(defun gpu-bl-level-bd (d bd level)
+  "Block depth (log2 slices) for block-linear mip LEVEL from base depth D and base BD."
+  (declare (type (unsigned-byte 32) d bd level))
+  (let ((lbd bd))
+    (declare (type (unsigned-byte 32) lbd))
+    (loop for l from 1 to level do
+      (let ((ld (max 1 (ash d (- l)))))
+        (declare (type (unsigned-byte 32) ld))
+        (when (and (> lbd 0) (<= ld (ash 1 (- lbd 1)))) (setq lbd (- lbd 1)))))
+    lbd))

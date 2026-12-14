@@ -24,7 +24,7 @@
   :hosts (:dxil-float-flush :dxil-float)
   :decode isa.sm53::sm53-decode :guard isa.sm53::sm53-guard :skip isa.sm53::sm53-sched-p
   :combine isa.sm53::*sm53-modifier-sets*
-  :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :banks 4))
+  :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :banks 15))
   :names (isa.sm53::exit
           isa.sm53::mov-r isa.sm53::mov-c isa.sm53::mov-i isa.sm53::mov32i
           isa.sm53::iadd-r isa.sm53::iadd-c isa.sm53::iadd-i isa.sm53::iadd32i
@@ -34,8 +34,8 @@
           isa.sm53::iset-r isa.sm53::iset-i isa.sm53::imnmx-r
           isa.sm53::shl-i isa.sm53::shr-i isa.sm53::shf-li isa.sm53::shf-rr isa.sm53::shf-ri
           isa.sm53::iscadd-r isa.sm53::iscadd-i isa.sm53::iscadd32i
-          isa.sm53::popc-r isa.sm53::popc-i isa.sm53::flo-i
-          isa.sm53::bfe-i isa.sm53::bfi-i
+          isa.sm53::popc-r isa.sm53::popc-i isa.sm53::flo-r isa.sm53::flo-c isa.sm53::flo-i
+          isa.sm53::bfe-i isa.sm53::bfi-i isa.sm53::prmt-i
           isa.sm53::imul-r isa.sm53::imul-i isa.sm53::imul32i isa.sm53::imad-r isa.sm53::imad-i isa.sm53::imad32i
           isa.sm53::xmad-r isa.sm53::xmad-i isa.sm53::lea-lr isa.sm53::lea-hr isa.sm53::icmp-r isa.sm53::icmp-i
           isa.sm53::i2i-r isa.sm53::pset isa.sm53::psetp isa.sm53::cset isa.sm53::csetp
@@ -55,7 +55,7 @@
   :hosts (:dxil-float-any)
   :decode isa.sm53::sm53-decode :guard isa.sm53::sm53-guard :skip isa.sm53::sm53-sched-p
   :combine isa.sm53::*sm53-modifier-sets*
-  :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :banks 4))
+  :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :banks 15))
   :names (isa.sm53::exit isa.sm53::mov32i isa.sm53::fadd-r isa.sm53::mufu isa.sm53::ffma-r isa.sm53::ffma-i isa.sm53::fmnmx-r))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -96,7 +96,7 @@
   :combine isa.sm53::*sm53-modifier-sets*
   :io (:in isa.sm53::ain :out isa.sm53::aout :handles isa.sm53::th)
   :track-handle sm53dx-track-handle
-  :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :banks 4))
+  :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :banks 15))
   :names (isa.sm53::exit isa.sm53::mov32i isa.sm53::mov-c isa.sm53::fadd-r isa.sm53::fadd-c isa.sm53::fmul-r
           isa.sm53::iadd-r isa.sm53::lop32i isa.sm53::ldc isa.sm53::ald isa.sm53::ast isa.sm53::ipa isa.sm53::kil
           isa.sm53::i2f-r
@@ -280,6 +280,17 @@
                  (iadd-r :rd 0 :ra 0 :rb 8)
                  (iadd-r :rd 9 :ra 3 :rb 4)
                  (iadd-r :rd 0 :ra 0 :rb 9)
+                 (exit)))
+  (dx-run-case "cs-wave2-reason2" xl
+               '((mov32i :rd 1 :imm32 #x11223344)
+                 (mov32i :rd 2 :imm32 #xAABBCCDD)
+                 (flo-r :rd 3 :rb 1 :signed 1 :inv 0 :sh 0)
+                 (flo-c :rd 4 :cbuf-bank 0 :cbuf-offset 0 :signed 0 :inv 0 :sh 1)
+                 (prmt-i :rd 5 :ra 1 :imm #x3210 :rc 2 :mode 0)
+                 (ldc :rd 6 :ra 255 :bank 5 :offset 0 :dyn 0 :size 4)
+                 (iadd-r :rd 0 :ra 3 :rb 4)
+                 (iadd-r :rd 0 :ra 0 :rb 5)
+                 (iadd-r :rd 0 :ra 0 :rb 6)
                  (exit)))
   ;; Direct window UAV + barrier DXIL emission check (u0 + u1 + dx.op.barrier)
   (let* ((m (isa.dxil:make-dxil-module)))
