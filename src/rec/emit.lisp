@@ -496,6 +496,13 @@
   (rec-vload-hot)
   nil)
 
+(defun rec-load-hot-entry ()
+  (dotimes (g *rec-gprs-held*)
+    (when (/= (aref *rec-alias* g) +no-reg+)
+      (rec-load-gpr (aref *rec-alias* g) g)))
+  (rec-vload-entry)
+  nil)
+
 (defun rec-flush-dirty ()
   "store the aliases whose guest register was written"
   (dotimes (g *rec-gprs-held*)
@@ -873,7 +880,10 @@
     (defun rec-vbegin-block () nil)
     (defun rec-need-vtemps (n) (declare (type u8 n) (ignore n)) nil)
     (defun rec-vcount (g) (declare (type u16 g) (ignore g)) nil)
+    (defun rec-vread (g) (declare (type u16 g) (ignore g)) nil)
+    (defun rec-vwrite (g) (declare (type u16 g) (ignore g)) nil)
     (defun rec-choose-vhot () nil)
     (defun rec-vload-hot () nil)
+    (defun rec-vload-entry () nil)
     (defun rec-vflush-dirty () nil)
     (defun rec-pool-flush () nil)))

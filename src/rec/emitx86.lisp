@@ -728,7 +728,7 @@
                (rec-mov (rec-reg :membase) 6))                   ; rsi: guest memory
       ;; cdecl: the state is the first argument, above the return address
       :i386 ((rec-emit-m (rec-glue :load 32) (rec-reg :context) 4 8 1 (+ pad (* 4 *rec-npush*) 4) 0 0)))
-    (rec-load-hot)
+    (if (= *rec-aot-frame* 1) (rec-load-hot) (rec-load-hot-entry))
     (rec-emit-entry-facts)
     ;; a block of a function's frame is entered here from the function's other blocks, which may have written
     ;; any alias: each is stored at an exit

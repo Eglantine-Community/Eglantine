@@ -127,7 +127,7 @@
 (declaim (type u32 *rec-vfree* *rec-npool* *rec-nfix* *rec-insn-index*
                *rec-valias-slots* *rec-valias-mask* *rec-vdirty*)
          (type u8 *rec-vtemps-max* *rec-valias-n* *rec-kfree* *rec-kpinned*)
-         (type (simple-array u8 (128)) *rec-vuses* *rec-valias* *rec-valias-slot*)
+         (type (simple-array u8 (128)) *rec-vuses* *rec-vfirst* *rec-valias* *rec-valias-slot*)
          (type (simple-array u8 (32)) *rec-valias-gpr* *rec-valias-xmm*)
          (type (simple-array u64 (1024)) *rec-pool*)
          (type (simple-array u32 (12288)) *rec-pool-fix*))
@@ -137,6 +137,8 @@
 (defparameter *rec-vtemps-max* 0 "peak V-register scratch count for the current block")
 (defparameter *rec-vuses* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)
   "guest 128-bit GPR -> uses by the block's native instructions")
+(defparameter *rec-vfirst* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)
+  "guest 128-bit GPR -> first native access in pass 1: 0 unseen, 1 read first, 2 unconditionally written first")
 (defparameter *rec-valias* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 255)
   "guest 128-bit GPR -> its host V-register alias in this block, or 255")
 (defparameter *rec-valias-slot* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)
@@ -161,7 +163,9 @@
   "reset per-block 128-bit register use counts and V-register scratch peak"
   (setq *rec-vtemps-max* 0)
   (when (= *rec-gpr-bytes* 16)
-    (dotimes (g (min *rec-vgprs* 128)) (setf (aref *rec-vuses* g) 0)))
+    (dotimes (g (min *rec-vgprs* 128))
+      (setf (aref *rec-vuses* g) 0
+            (aref *rec-vfirst* g) 0)))
   nil)
 
 (defun rec-vcount (g)
@@ -169,6 +173,20 @@
   (declare (type u8 g))
   (when (and (= *rec-counting* 1) (< g 128) (< (aref *rec-vuses* g) 255))
     (setf (aref *rec-vuses* g) (+ (aref *rec-vuses* g) 1)))
+  nil)
+
+(defun rec-vread (g)
+  "record a read of 128-bit guest GPR G during pass 1"
+  (declare (type u8 g))
+  (when (and (= *rec-counting* 1) (< g 128) (= (aref *rec-vfirst* g) 0))
+    (setf (aref *rec-vfirst* g) 1))
+  nil)
+
+(defun rec-vwrite (g)
+  "record an unconditional full write of 128-bit guest GPR G during pass 1"
+  (declare (type u8 g))
+  (when (and (= *rec-counting* 1) (< g 128) (= (aref *rec-vfirst* g) 0))
+    (setf (aref *rec-vfirst* g) 2))
   nil)
 
 (defun rec-need-vtemps (n)
@@ -211,6 +229,15 @@
   "load active 128-bit vector aliases from the guest state"
   (dotimes (k *rec-valias-n*)
     (rec-a64-vctx 1 (aref *rec-valias-xmm* k) (rec-gpr-off (aref *rec-valias-gpr* k))))
+  (setq *rec-vdirty* 0)
+  nil)
+
+(defun rec-vload-entry ()
+  "load active 128-bit vector aliases at block entry, skipping aliases killed before any read"
+  (dotimes (k *rec-valias-n*)
+    (let ((g (aref *rec-valias-gpr* k)))
+      (unless (= (aref *rec-vfirst* g) 2)
+        (rec-a64-vctx 1 (aref *rec-valias-xmm* k) (rec-gpr-off g)))))
   (setq *rec-vdirty* 0)
   nil)
 

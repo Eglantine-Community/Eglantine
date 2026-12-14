@@ -1307,17 +1307,19 @@
             (push `(setq ,slow (rec-trap-check ,trap-root)) emit)
             (push `(rec-temp-free ,trap-root 255) emit)
             (setq trap-tested t))))
-      (let ((gprs (remove-duplicates
-                   (append (loop for w in writes
-                                 when (and (member (caar w) '(:gpr :gpr-then)) (eq (plan-kind (car w) (cdr w)) :i64))
-                                   collect (second (car w))
-                                 when (and (eq (caar w) :rf) (gen-join (second (car w)))) collect (third (car w)))
-                           (mapcan (lambda (w) (plan-gprs (cdr w) (plan-kind (car w) (cdr w)) :i64)) writes))))
-            (vgprs (remove-duplicates
+      (let* ((gprs (remove-duplicates
                     (append (loop for w in writes
-                                  when (and (eq (caar w) :gpr) (eq (plan-kind (car w) (cdr w)) :v128))
-                                    collect (second (car w)))
-                            (mapcan (lambda (w) (plan-gprs (cdr w) (plan-kind (car w) (cdr w)) :v128)) writes)))))
+                                  when (and (member (caar w) '(:gpr :gpr-then)) (eq (plan-kind (car w) (cdr w)) :i64))
+                                    collect (second (car w))
+                                  when (and (eq (caar w) :rf) (gen-join (second (car w)))) collect (third (car w)))
+                            (mapcan (lambda (w) (plan-gprs (cdr w) (plan-kind (car w) (cdr w)) :i64)) writes))))
+             (vreads (remove-duplicates
+                      (mapcan (lambda (w) (plan-gprs (cdr w) (plan-kind (car w) (cdr w)) :v128)) writes)))
+             (vwrites (remove-duplicates
+                       (loop for w in writes
+                             when (and (eq (caar w) :gpr) (eq (plan-kind (car w) (cdr w)) :v128))
+                               collect (second (car w)))))
+             (vgprs (remove-duplicates (append vwrites vreads))))
         ;; a variant with no store: the test after its last plan
         (when (and trap (not trap-tested))
           (push `(setq ,slow (rec-trap-check ,trap-root)) emit))
@@ -1355,7 +1357,11 @@
                                       staged))
                   (rec-need-vtemps ,(if share (getf (cdr share) :vtemps) (writes-temps writes :v128)))
                   ,@(mapcar (lambda (g) `(rec-count ,g)) gprs)
-                  ,@(mapcar (lambda (g) `(rec-vcount ,g)) vgprs))
+                  ,@(mapcar (lambda (g) `(rec-vcount ,g)) vgprs)
+                  ,@(if (or trap calls)
+                        (mapcar (lambda (g) `(rec-vread ,g)) vgprs)
+                        (append (mapcar (lambda (g) `(rec-vread ,g)) vreads)
+                                (mapcar (lambda (g) `(rec-vwrite ,g)) vwrites))))
                 vars))))
 
   (defun cc-root-p (plan)

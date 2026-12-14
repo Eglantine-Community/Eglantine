@@ -315,7 +315,7 @@
     (rec-a64 (a64w stp-64-off :rt 27 :rt2 28 :rn +a64-zr+ :imm7 10))
     (rec-mov (rec-reg :context) 0)                        ; x0: the state
     (rec-mov (rec-reg :membase) 1)                        ; x1: guest memory
-    (rec-load-hot)
+    (rec-load-hot-entry)
     entry))
 
 (defmacro a64-skip () '(rec-a64 (a64w b-uncond :imm26 0)))
