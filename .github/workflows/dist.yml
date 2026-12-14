@@ -177,12 +177,13 @@ jobs:
     continue-on-error: true
     steps:
       # Install git before actions/checkout so checkout creates a real git repo (not a tarball without .git),
-      # and install gcc-loongarch64-linux-gnu with Recommends so libc6-dev-loong64-cross is pulled in.
+      # and install gcc-loongarch64-linux-gnu with Recommends so libc6-dev-loong64-cross is pulled in. gcc and
+      # libc6-dev are this machine's compiler: tools/gui's ctil0 runs during the build (dist.sh's HOSTCC).
       - name: Build tools and headers (Debian trixie)
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates cmake git make ninja-build pkg-config tar gzip bzip2 xz-utils \
+            ca-certificates cmake git make ninja-build pkg-config tar gzip bzip2 xz-utils gcc libc6-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libwayland-dev libwayland-bin libxkbcommon-dev wayland-protocols libegl-dev libdrm-dev libgbm-dev libdecor-0-dev
           apt-get install -y gcc-loongarch64-linux-gnu

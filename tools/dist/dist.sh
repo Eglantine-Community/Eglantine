@@ -39,7 +39,9 @@
 # and a C compiler; zip for the zip archives; for Android also javac, java, keytool and unzip; for macOS and iOS
 # Xcode; for linux-ia64 also ar and python3.
 #
-# The environment: CC (the C compiler of a native Linux or macOS target, cc), XCC_CFLAGS (xcc's optimisation, -O2),
+# The environment: CC (the C compiler of a native Linux or macOS target, cc), CC_FOR_BUILD or HOSTCC (the compiler
+# of this machine for the GUI's ctil0, which runs during the build; else cc, gcc or clang on the PATH), XCC_CFLAGS
+# (xcc's optimisation, -O2),
 # LLVM_MINGW (unpacked llvm-mingw prefix for Windows targets, else pinned), DJGPP (path to i586-pc-msdosdjgpp-gcc
 # for dos-i486, else pinned), DOSLOAD_CC and DOSLOAD_LLD (clang and ld.lld for XSPE.COM, else PATH or llvm-mingw),
 # ANDROID_NDK, ANDROID_BUILD_TOOLS, ANDROID_JAR (else the pins, on a Linux x86-64 machine), DIST_KEYSTORE and
@@ -586,20 +588,32 @@ fi
 # ---- the GUI (xmb: on SDL 3 platforms, and on the VGA as xmb.exe + XSPE.COM on MS-DOS) ----
 
 gui=$tree/tools/gui
+# the compiler of this machine for ctil0, which lowers the GUI's Lisp during the build (tools/gui/Makefile HOSTCC):
+# a cross target's container can have its cross compiler and no cc
+hostcc=${CC_FOR_BUILD:-${HOSTCC:-}}
+if [ -z "$hostcc" ]; then
+	for c in cc gcc clang; do
+		if command -v "$c" >/dev/null 2>&1; then
+			hostcc=$c
+			break
+		fi
+	done
+fi
+[ -n "$hostcc" ] || die "$target: no C compiler of this machine for tools/gui's ctil0 (cc, gcc or clang; or CC_FOR_BUILD)"
 case $os in
 linux | macos)
 	echo "dist.sh: tools/gui: make xmb"
-	make -C "$gui" -j"$jobs" CC="$cc" PKG_CONFIG="$pkgc" xmb
+	make -C "$gui" -j"$jobs" CC="$cc" HOSTCC="$hostcc" PKG_CONFIG="$pkgc" xmb
 	cp "$gui/xmb" "$stage/xspe"
 	;;
 windows)
 	echo "dist.sh: tools/gui: make win-xmb"
-	make -C "$gui" -j"$jobs" WINCC="$cc" WINPKG="$pkgc" win-xmb
+	make -C "$gui" -j"$jobs" WINCC="$cc" HOSTCC="$hostcc" WINPKG="$pkgc" win-xmb
 	cp "$gui/w64/xmb.exe" "$stage/xspe.exe"
 	;;
 dos)
 	echo "dist.sh: tools/gui: make dos"
-	make -C "$gui" DJGPP="$cc" dos
+	make -C "$gui" DJGPP="$cc" HOSTCC="$hostcc" dos
 	cp "$gui/xmb.exe" "$stage/XSPE.EXE"
 	echo "dist.sh: tools/dosload: XSPE.COM"
 	"$dosload_cc" --target=i386-unknown-none-elf -c "$tree/tools/dosload/dosload.S" -o "$work/dosload.o"
@@ -611,7 +625,7 @@ android | ios)
 	cflags="$(make -s -C "$gui" -f Makefile -f "$here/objs.mk" dist-cflags) -Dmain=xspe_gui_main"
 	echo "dist.sh: tools/gui: make $objs"
 	# shellcheck disable=SC2086
-	make -C "$gui" -j"$jobs" CC="$cc" CFLAGS="$cflags" PKG_CONFIG="$pkgc" $objs
+	make -C "$gui" -j"$jobs" CC="$cc" HOSTCC="$hostcc" CFLAGS="$cflags" PKG_CONFIG="$pkgc" $objs
 	# shellcheck disable=SC2086
 	$cc -std=c99 -O2 $($pkgc --cflags sdl3) -c "$here/sdlmain.c" -o "$gui/sdlmain.o"
 	libs="$($pkgc --libs sdl3 freetype2) $($pkgc --exists libgit2 && $pkgc --libs libgit2) -lm"

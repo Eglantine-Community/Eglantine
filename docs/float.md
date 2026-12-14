@@ -208,9 +208,11 @@ C runs in the default rounding mode and is compiled without contraction:
 `#pragma STDC FP_CONTRACT OFF` in `ctilrt.h` (clang), `-ffp-contract=off` on
 every compile of generated C (the build's `add_compile_options`, and each
 test script's own command line), and `FLT_EVAL_METHOD` 0 checked at compile
-time. The x87 (a 32-bit x86 compiler without SSE2 math, `CTIL_X87`) keeps
+time. The x87 (a 32-bit x86 compiler without SSE2 math) and the 68881's
+FPU (an m68k compiler with `__HAVE_68881__`; `CTIL_XPREC` for both) keep
 results at another precision and range until a store. There, `ctilrt.h`
-sets the precision control to 53 bits, stores each result at its type
+sets the precision control (the 68881's FPCR rounding precision) to 53
+bits, stores each result at its type
 (`rf32`, `rf64`; a single's second rounding is innocuous [FIGUEROA95]), and
 makes a double product, quotient or fused multiply-add again in integers
 where its result is tiny (two roundings at 53 bits and then at the

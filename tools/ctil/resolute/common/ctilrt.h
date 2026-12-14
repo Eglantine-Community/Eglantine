@@ -52,12 +52,17 @@
  * registers at their own type, whatever its float.h says: method 0)
  *
  * The x87 (a 32-bit x86 compiler without SSE2 math: the i486, i586 and i686
- * models of src/isa/i386, CTIL_X87 1) keeps a result in its 80-bit
- * registers, rounded to the precision control's width (PC) with the
- * exponent range of the extended format, until it is stored [I486PRM].
- * The C here makes each operation one IEEE rounding all the same:
+ * models of src/isa/i386) keeps a result in its 80-bit registers, rounded
+ * to the precision control's width (PC) with the exponent range of the
+ * extended format, until it is stored [I486PRM]. The 68881 and 68882 (and
+ * the FPU of the 68040 and 68060: an m68k compiler with __HAVE_68881__, as
+ * Debian's m68k-linux-gnu, whose ABI has the FPU) do the same with the
+ * rounding precision of the FPCR (bits 6-7, PREC) [MC68881UM]. On both,
+ * FLT_EVAL_METHOD is 2 and CTIL_XPREC is 1. The C here makes each
+ * operation one IEEE rounding all the same:
  *
- *  - PC is set to 53 bits before main and in each thread (CTIL_N(fpu_init));
+ *  - PC (PREC) is set to 53 bits (double) before main and in each thread
+ *    (CTIL_N(fpu_init));
  *  - each result goes through a store of its own type (CTIL_N(rf32),
  *    CTIL_N(rf64): a volatile variable, which neither compiler keeps in a
  *    register), so a float is rounded once more from the 53-bit result.
@@ -74,13 +79,15 @@
  *    lowest bit kept as a sticky bit (the compilers convert it as a signed
  *    integer plus 2^64, a second rounding).
  *
- * Elsewhere CTIL_X87 is 0 and these are the identity. */
+ * Elsewhere CTIL_XPREC is 0 and these are the identity. */
 #if defined(__i386__) && !defined(__SSE2_MATH__)
-#define CTIL_X87 1
+#define CTIL_XPREC 1
+#elif defined(__m68k__) && defined(__HAVE_68881__)
+#define CTIL_XPREC 1
 #else
-#define CTIL_X87 0
+#define CTIL_XPREC 0
 #if !defined(FLT_EVAL_METHOD) || (FLT_EVAL_METHOD != 0 && !defined(__i386__))
-#error "the generated C needs FLT_EVAL_METHOD 0, or the x87 of a 32-bit x86 compiler"
+#error "the generated C needs FLT_EVAL_METHOD 0, or the extended registers of an x87 or a 68881 with their precision control"
 #endif
 #endif
 
@@ -406,7 +413,7 @@ CTIL_INLINE uint32_t CTIL_N(f32_bits)(float f)
    2^-52) gives 1), not under the precision control that CTIL_N(fpu_init) sets (lower_x87_i486, case 3) */
 CTIL_INLINE float CTIL_N(bits_f32)(uint32_t u)
 {
-#if CTIL_X87
+#if CTIL_XPREC
 	volatile float f;
 	memcpy((void *)&f, &u, 4);
 #else
@@ -425,7 +432,7 @@ CTIL_INLINE uint64_t CTIL_N(f64_bits)(double d)
 
 CTIL_INLINE double CTIL_N(bits_f64)(uint64_t u)
 {
-#if CTIL_X87
+#if CTIL_XPREC
 	volatile double d;
 	memcpy((void *)&d, &u, 8);
 #else
@@ -437,7 +444,7 @@ CTIL_INLINE double CTIL_N(bits_f64)(uint64_t u)
 
 /* ---- one rounding per operation on the x87 (the comment at the top) ---------- */
 
-#if CTIL_X87
+#if CTIL_XPREC
 /* the value rounded to a float or a double by a store: the argument is a
    long double, so that no conversion before the store rounds it */
 CTIL_INLINE float CTIL_N(rf32)(long double v)
@@ -450,6 +457,17 @@ CTIL_INLINE double CTIL_N(rf64)(long double v)
 	volatile double t = (double)v;
 	return t;
 }
+#if defined(__m68k__)
+/* the rounding precision (FPCR bits 6-7) at double, the rounding mode (bits 4-5) to nearest [MC68881UM]; the
+   asm and the values are glibc's fpu_control.h of m68k (_FPU_GETCW, _FPU_SETCW, _FPU_DOUBLE 0x80) */
+CTIL_INLINE void CTIL_N(fpu_init)(void)
+{
+	unsigned int cr;
+	__asm__ __volatile__("fmove%.l %!, %0" : "=dm"(cr));
+	cr = (cr & ~0xF0u) | 0x80u;
+	__asm__ __volatile__("fmove%.l %0, %!" : : "dm"(cr));
+}
+#else
 /* the precision control (bits 8-9 of the control word) at 53 bits, round to nearest */
 CTIL_INLINE void CTIL_N(fpu_init)(void)
 {
@@ -458,6 +476,7 @@ CTIL_INLINE void CTIL_N(fpu_init)(void)
 	cw = (unsigned short)((cw & ~0x0F00u) | 0x0200u);
 	__asm__ __volatile__("fldcw %0" : : "m"(cw));
 }
+#endif
 /* before main, in every program that includes this file */
 __attribute__((constructor, unused)) static void CTIL_N(fpu_init_main)(void) { CTIL_N(fpu_init)(); }
 
@@ -635,7 +654,7 @@ CTIL_INLINE int CTIL_N(tiny_p)(uint64_t a, uint64_t b, double r) { return (void)
 CTIL_INLINE uint64_t CTIL_N(tiny64)(uint64_t a, uint64_t b, int mul) { return (void)a, (void)b, (void)mul, 0; }
 #define CTIL_XFMA fma
 #endif
-#if CTIL_X87
+#if CTIL_XPREC
 #define CTIL_XFMA CTIL_N(xfma)
 #endif
 
@@ -660,7 +679,7 @@ CTIL_INLINE uint64_t CTIL_N(fres64)(double d)
 	CTIL_INLINE uint64_t CTIL_N(name##64)(uint64_t a, uint64_t b)                               \
 	{                                                                                           \
 		double r = CTIL_N(bits_f64)(a) op CTIL_N(bits_f64)(b);                              \
-		if (CTIL_X87 && (tiny) >= 0 && CTIL_N(tiny_p)(a, b, r))                             \
+		if (CTIL_XPREC && (tiny) >= 0 && CTIL_N(tiny_p)(a, b, r))                           \
 			return CTIL_N(tiny64)(a, b, (tiny));                                        \
 		return CTIL_N(fres64)(CTIL_N(rf64)(r));                                             \
 	}
@@ -984,13 +1003,13 @@ CTIL_INLINE uint64_t CTIL_N(f64_from_s64)(int64_t i) { return CTIL_N(f64_bits)(C
    which is 2^40 or 2^11 there), converted signed and doubled: one rounding */
 CTIL_INLINE uint32_t CTIL_N(f32_from_u64)(uint64_t i)
 {
-	if (CTIL_X87 && i >> 63)
+	if (CTIL_XPREC && i >> 63)
 		return CTIL_N(f32_bits)(CTIL_N(rf32)(CTIL_N(rf32)((float)(int64_t)(i >> 1 | (i & 1))) * 2.0f));
 	return CTIL_N(f32_bits)(CTIL_N(rf32)((float)i));
 }
 CTIL_INLINE uint64_t CTIL_N(f64_from_u64)(uint64_t i)
 {
-	if (CTIL_X87 && i >> 63)
+	if (CTIL_XPREC && i >> 63)
 		return CTIL_N(f64_bits)(CTIL_N(rf64)(CTIL_N(rf64)((double)(int64_t)(i >> 1 | (i & 1))) * 2.0));
 	return CTIL_N(f64_bits)(CTIL_N(rf64)((double)i));
 }
@@ -999,7 +1018,7 @@ CTIL_INLINE double CTIL_N(dmul)(double x, double y)
 {
 	double r = x * y;
 	uint64_t a = CTIL_N(f64_bits)(x), b = CTIL_N(f64_bits)(y);
-	if (CTIL_X87 && CTIL_N(tiny_p)(a, b, r))
+	if (CTIL_XPREC && CTIL_N(tiny_p)(a, b, r))
 		return CTIL_N(bits_f64)(CTIL_N(tiny64)(a, b, 1));
 	return CTIL_N(rf64)(r);
 }
@@ -1007,7 +1026,7 @@ CTIL_INLINE double CTIL_N(ddiv)(double x, double y)
 {
 	double r = x / y;
 	uint64_t a = CTIL_N(f64_bits)(x), b = CTIL_N(f64_bits)(y);
-	if (CTIL_X87 && CTIL_N(tiny_p)(a, b, r))
+	if (CTIL_XPREC && CTIL_N(tiny_p)(a, b, r))
 		return CTIL_N(bits_f64)(CTIL_N(tiny64)(a, b, 0));
 	return CTIL_N(rf64)(r);
 }

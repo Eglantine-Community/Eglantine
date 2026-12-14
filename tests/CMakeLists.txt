@@ -1190,7 +1190,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64|i[3-6]86)$")
     set_tests_properties(core_x80diff lower_x80diff PROPERTIES FIXTURES_REQUIRED x80_cases)
 endif()
 
-# One IEEE rounding per operation where the floats are the x87's (ctilrt.h, CTIL_X87): the cases that two
+# One IEEE rounding per operation where the floats are the x87's (ctilrt.h, CTIL_XPREC): the cases that two
 # roundings get wrong (tests/lower/x87.lisp), lowered and run here and as a 32-bit i486 program; and the
 # programs of lower_fltdir and lower_fltdiff as i486 programs, against their golden files.
 xspe_lower_test(x87 ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/x87.lisp)
