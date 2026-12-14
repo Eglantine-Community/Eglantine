@@ -7,6 +7,7 @@ set(XSPE_HOSTISA_D3D8
     ${CMAKE_CURRENT_LIST_DIR}/format.lisp
     ${CMAKE_CURRENT_LIST_DIR}/state.lisp
     ${CMAKE_CURRENT_LIST_DIR}/derive.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/blend.lisp
     ${CMAKE_CURRENT_LIST_DIR}/cmd.lisp
     ${CMAKE_CURRENT_LIST_DIR}/plan.lisp)
 set(XSPE_HOSTISA_D3D8_HOST ${CMAKE_CURRENT_LIST_DIR}/host.lisp)

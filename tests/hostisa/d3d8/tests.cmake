@@ -3,3 +3,5 @@
 # a fresh device, each want checked (ctil --eval, golden output)
 set(d3d8_t ${CMAKE_CURRENT_LIST_DIR})
 xspe_eval_test(d3d8_plan ${XSPE_CORE} ${XSPE_LIB} ${XSPE_HOSTISA_D3D8} ${d3d8_t}/plan.lisp)
+# the PS1's semi-transparency modes matched onto D3D8's measured blend (src/isel/d3d8.lisp)
+xspe_eval_test(d3d8_blend ${XSPE_CORE} ${XSPE_HOSTISA_D3D8} ${XSPE_ISEL_CORE} ${XSPE_ISEL_D3D8} ${d3d8_t}/blend.lisp)
