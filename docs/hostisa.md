@@ -603,6 +603,7 @@ table a host in `src/hostisa/<option>/<host>.lisp`.
 | X11 (XCB, Present, MIT-SHM) | `src/hostisa/window/x11_xcb.lisp` |
 | SDL 3's window, offscreen, Android's surface control | `src/hostisa/window/{sdl3,none,android}.lisp` |
 | Windows 98's window (win_gdi: StretchBlt, PeekMessage) | `src/hostisa/window/win_gdi.lisp` (measured by `tests/hostisa/gdical.c`) |
+| Direct3D 8 (Windows 98's DirectX 8.1: LockRect, Present, DrawPrimitiveUP) | `src/hostisa/gpu/dx8.lisp` (measured by `tests/hostisa/d3d8cal.c`) |
 | the platforms' threads and waits (pthreads, fibers) | `src/hostisa/platform/{unix,dos,win32}.lisp` (DOS: VBE and the retrace; win32: Windows 98, measured by `tests/hostisa/w32cal.c`) |
 | kevent, epoll, io_uring, poll, select, event ports, /dev/poll, pollset | `src/hostisa/wait/<host>.lisp` |
 | input back ends | `src/hostisa/input/<host>.lisp` |
@@ -786,6 +787,7 @@ The present's calls on lavapipe (KIT_FRAME_STATS=2): acquire with timeout
 | Android (android_sc) | the show measured as one call (`window/android_sc.lisp`) |
 | sdl3 window, none | declared (`window/{sdl3,none}.lisp`) |
 | input none, sdl3 | declared (`input/*.lisp`), costs estimates |
+| Direct3D 8 (dx8) | measured on the D600 (`gpu/dx8.lisp`, `tests/hostisa/d3d8cal.c`); no resolute, XSPE_GPU does not take it: its show of a CPU picture costs more than win_gdi's StretchBlt (1.38 ms against 0.57 ms at 2x), so its draws must come from the abstract state |
 
 ### What the android branch must expose
 
