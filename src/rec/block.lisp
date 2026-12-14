@@ -390,6 +390,10 @@
         (setq *rec-held* (+ *rec-held* 1) *rec-blocks* (+ *rec-blocks* 1))
         slot)))
 
+(defmacro rec-link-ways-host ()
+  "REC-LINK-WAYS on 64-bit hosts, 1 on IA-32 (decided at compile time from the host register map)"
+  (if (rec-i386-p) 1 '(rec-link-ways)))
+
 (defun rec-translate-key (pc key &optional (drop 1))
   "translate the block at guest address PC, in the guest's mode KEY (its
    instruction set, its static state: rec-block-begin) -> its slot. A block
@@ -432,7 +436,8 @@
     ;; pass 2: the code; a linking guest's block takes a cell, which its normal end jumps through
     (rec-block-begin key)
     (setq *rec-chain* (if (rec-links-p) 1 0) *rec-step-pos* (if (rec-step-pos-p) 1 0)
-          *rec-chain-guard* -1 *rec-cell-per-inst* 0 *rec-link-ways* 1)
+          *rec-chain-guard* -1 *rec-cell-per-inst* 0
+          *rec-link-ways* (if (= *rec-chain* 1) (rec-link-ways-host) 1))
     (let ((entry (rec-emit-prologue)) (mask 0) (cell 0))
       (declare (type u64 mask) (type u32 cell))
       (setq at pc)
@@ -447,7 +452,8 @@
                      (rec-insn-done insn 1)))
           (setq at (wrap 64 (+ at (rec-insn-bytes insn))))))
       (rec-block-end-sync at)
-      (when (= *rec-chain* 1) (setq cell (rec-new-cell)))
+      (when (= *rec-chain* 1)
+        (setq cell (if (= *rec-link-ways* 2) (rec-new-cell-pair) (rec-new-cell))))
       (setq *rec-cell-now* cell *rec-native-before* (logcount mask))
       (rec-emit-end at n (rec-block-end-pc at) (rec-chain-cost pc n))
       ;; one thread: a block that does not fit drops the others, and goes in; a linking one takes a cell again,
@@ -456,7 +462,7 @@
         (if (and (= slot +rec-no-room+) (= drop 1))
             (progn (rec-reset-for (rec-full-cause *rec-pos* 0))
                    (when (= *rec-chain* 1)
-                     (setq cell (rec-new-cell))
+                     (setq cell (if (= *rec-link-ways* 2) (rec-new-cell-pair) (rec-new-cell)))
                      (rec-cell-repatch cell))
                    (rec-commit-block key n entry mask cell))
             slot)))))
@@ -490,10 +496,14 @@
 
 ;;; ---- links between a hook guest's blocks (the file's header) --------------------------------------
 
-(declaim (notinline rec-links-p rec-step-pos-p))
+(declaim (notinline rec-links-p rec-link-ways rec-step-pos-p))
 (defun rec-links-p ()
   "do the blocks of the guest through the hooks link? Its machine's glue redefines it (the file's header)"
   nil)
+
+(defun rec-link-ways ()
+  "inline link cache ways per exit for a linking hook guest (1 or 2; 64-bit hosts only)"
+  1)
 
 (defun rec-step-pos-p ()
   "do its interpreted instructions' entries take their place in the run (the file's header)?"
@@ -604,8 +614,16 @@
                       (return (+ *ref-chain-total* k)))
                (setq *ref-chain-native* (+ *ref-chain-native* (logcount (if (>= k 64) mask (logand mask (- (ash 1 k) 1)))))
                      *ref-chain-total* (+ *ref-chain-total* k) *ref-chain-left* (- *ref-chain-left* ,cost)))
-           (let* ((cell (aref *rec-cell* slot)) (e (aref *ref-link-entry* cell)) (p ,pc))
-             (declare (type u32 cell e) (type u64 p))
+           (let* ((base (aref *rec-cell* slot)) (p ,pc)
+                  (cell ,(if (rec-i386-p)
+                             'base
+                             '(if (and (= (rec-link-ways) 2)
+                                       (/= (aref *ref-link-entry* base) 0)
+                                       (/= (aref *ref-link-pc* base) p))
+                                  (+ base 1)
+                                  base)))
+                  (e (aref *ref-link-entry* cell)))
+             (declare (type u32 base cell e) (type u64 p))
              (if (and (/= e 0) (= (aref *ref-link-pc* cell) p) (<= (aref *ref-link-len* cell) *ref-chain-left*))
                  (setq slot (rec-slot p))
                  (progn (setq *ref-chain-last* cell)

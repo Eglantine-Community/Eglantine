@@ -218,6 +218,7 @@
 ;; the blocks link (the header): the block at ENTRY and those its normal ends go on into, within LEFT
 ;; instructions (hosts.lisp)
 (defun rec-links-p () t)
+(defun rec-link-ways () 2)
 
 (define-rec-reference-links isa.mips::mips (isa.mips::mips-pc cpu) (rec-step cpu 0) (= *rec-unrun* 1))
 
