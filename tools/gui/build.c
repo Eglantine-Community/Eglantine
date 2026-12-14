@@ -897,7 +897,9 @@ static void compiler_id(const char *cc, char *id, size_t idn, char *ver, size_t 
 		free(out);
 		return;
 	}
-	if (strstr(out, "clang"))
+	if (!strncmp(out, "xcc (xspe)", 10)) /* cmake/xccid.cmake's id: tools/xcc */
+		snprintf(id, idn, "XCC");
+	else if (strstr(out, "clang"))
 		snprintf(id, idn, strstr(out, "Apple") ? "AppleClang" : "Clang");
 	else if (strstr(out, "gcc") || strstr(out, "GCC") || strstr(out, "Free Software Foundation"))
 		snprintf(id, idn, "GNU");
@@ -956,8 +958,23 @@ static Cmk *configure(const BuildOpts *o, char **ccp)
 	uname(&u);
 	const char *ccenv = getenv("CC");
 	char *cc = which(ccenv && *ccenv ? ccenv : "cc");
+	if (!cc && !(ccenv && *ccenv)) {
+		/* no system C compiler: the xcc beside this program (a dist's), else on the PATH */
+		char *dir = xstrdup(o->self), *slash = strrchr(dir, '/');
+		if (slash) {
+			*slash = 0;
+			char *x = cat(dir, "/", "xcc");
+			cc = which(x);
+			free(x);
+		}
+		free(dir);
+		if (!cc)
+			cc = which("xcc");
+		if (cc)
+			printf("-- cc is not on the PATH: the C compiler is xcc, %s\n", cc);
+	}
 	if (!cc) {
-		printf("error: no C compiler: cc is not on the PATH (or set CC)\n");
+		printf("error: no C compiler: cc is not on the PATH, nor xcc beside this program or on it (or set CC)\n");
 		cmk_free(m);
 		return NULL;
 	}

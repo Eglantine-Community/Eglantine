@@ -704,16 +704,73 @@ at `cmake/hostcpu.cmake`, which compiles and runs `cmake/hostcpu.c`
 `-DXSPE_X86_FEATURES=all -DXSPE_CPU_MODEL=x86-64-v3` it ends, and the
 build compiles 24 C files; it stops at `tools/emummc` (`fseeko`,
 `strdup`: B6), `tools/btil/src/prof.c` (`struct sigaction`: B4) and
-FFmpeg's configure (a program's link: L1). `tools/gui/build.c` with
-`CC=xcc` stops at `prof.c` too, and names the compiler "Unknown" (G1).
+FFmpeg's configure (a program's link: L1). Where they stop now, with the
+host CPU from `xcc --host-cpu` and the GUI's build that knows xcc, is in
+"With no system C compiler" below.
 xcc compiles its own 7 files with xcc; their link stops at `fork` (B9),
 then L1.
+
+### With no system C compiler
+
+The aim: a dist (`tools/dist/dist.sh`) makes a kit where no `cc`, `gcc` or
+`clang` is, with xcc alone. What is there:
+
+- The GUI's build (`tools/gui/build.c`) takes `$CC`, else `cc` on the
+  `PATH`, else the xcc beside the program, else one on the `PATH`, and knows
+  xcc by its `--version` as `XCC` (`cmake/xccid.cmake`'s id).
+- `dist.sh` puts, for `linux-x86_64`, `cbcaot`, its runtime `cbcaot_exe`
+  and the library (`libc/`) beside xcc. cbcaot is built for x86-64-v3: its
+  x86 pair needs the VEX forms. An xcc with no `XCC_LIBC_DIR` and no
+  `XCC_CBCAOT` built in, and none in the environment, takes `libc/` (else
+  `src/tools/xcc/libc/`) and `cbcaot` beside itself (its own folder from
+  `/proc/self/exe` on Linux, else `argv[0]` and the `PATH`), and gives
+  cbcaot `--runtime` with the `cbcaot_exe` beside it.
+- A C compiler's command line (`-c`, `-E`, the link) of an xcc built for
+  Linux (`XCC_HOST_LINUX`: `CMakeLists.txt`, `dist.sh`) defines `__linux__`,
+  `__linux`, `__unix__`, `__unix` and `__ELF__` for an x86 target, as GCC
+  does on Linux ([GCC16]); not `__gnu_linux__`, as the library is not
+  glibc. `--tree`, `--bitcode` and `--exe` define none of them, so the
+  images of the tests stay the same.
+- `-fwrapv` and `-fno-strict-overflow` are taken: xcc's arithmetic wraps at
+  the type's width, and no step assumes that a signed overflow is not there.
+- `xcc --host-cpu` writes this CPU as `cmake/hostcpu.c` writes it (vendor,
+  family, model, the features), and `cmake/hostcpu.cmake` asks it where the
+  compiler's id is `XCC`: a program of xcc cannot read CPUID (Q1). `cpu.c`'s
+  table has hostcpu.c's features for it (`rtm`, `rdpid`, `movdiri`,
+  `avx-vnni` ...; GCC 16 has no macro for `hle`).
+
+`xcc_nocc` checks it: a dist's folder with an xcc built as `dist.sh` builds
+it, with a `PATH` that names no directory, links and runs `hello.c`; `-E`
+gives the macros of Linux; and `hostcpu.cmake` gives the same vendor,
+family, model, features and cost model with xcc as with the build's C
+compiler.
+
+A kit (`xspe --build a2600` from a dist, 2026-12-13, no `cc` on the
+`PATH`) now gets past the configure (the host CPU from xcc), builds ctil
+with xcc and lowers the machine to `kit.c`. It stops at the resolutes,
+which xcc does not compile yet:
+
+| File | Where it stops | Name |
+| --- | --- | --- |
+| `tools/ctil/resolute/unix/netaddr.h` (from `unix.c`) | `EAI_AGAIN`: `<netdb.h>` is not built in | H1, B8 |
+| `tools/ctil/resolute/unix/pipewire.h` (from `unix.c`), `sdl3/sdl3.c`, `vulkan/pipeline_record.h` | the headers of PipeWire, SDL 3 and Vulkan, which the configure found on the disk and xcc does not read | H1, K1 |
+
+`unix.c` stopped first at `#include CTIL_HOSTISA_TABLE`: xcc now takes an
+`#include` whose macro gives a `"file"` ([C99] 6.10.2p4), and refuses by
+name one that gives anything else (`xcc_ccline`).
+
+Past them is the link of the kit: the resolutes' calls that the library has
+not (B1 to B8), and the libraries that need the system's C library (the
+Vulkan loader, SDL 3, PipeWire), which a kit by xcc cannot link and the
+configure must refuse with xcc (K1). The CMake path
+(`-DCMAKE_C_COMPILER=xcc`) also needs an archiver (A1): CMake's test of the
+compiler stops at `CMAKE_AR-NOTFOUND` where no `ar` is.
 
 ### Not there yet
 
 | Name | What | Size, estimated |
 | --- | --- | --- |
-| C3 | the host system's macros (`__unix__`, `__linux__`, `__APPLE__`, `_WIN32`), which tests give by `-D` now | 30 lines |
+| C3 | the host system's macros on hosts other than Linux (`__APPLE__`, `_WIN32`); Linux's are there ("With no system C compiler") | 20 lines |
 | C4 | debug information (`-g`): DWARF line tables from cbcaot's blocks | 800 lines of Lisp |
 | C6 | `-M`, `-MP`, `-MQ`, `-imacros`, `-iquote` | 60 lines |
 | C7 | cbcaot takes `--march`, `--features` and `--mtune` of the link and lowers for them: its CPU is the build's now (`gen/hostcpu.lisp`), its forms chosen at ctil's time (xcc's side is there; cbcaot says once which forms of its build's CPU an executable may use past `--features`; the runtime `cbcaot_exe` is built for that CPU too) | 300 lines of Lisp |
@@ -721,7 +778,6 @@ then L1.
 | H1 | a `#include <...>` that is not built in is left out, with no message, and `-I` and `-isystem` are searched for `"..."` only: a header of a library on the disk (Vulkan, SDL 3) is not read | 40 lines |
 | B10 | `setitimer` (ctil's `--profile` only): refused with `ENOSYS`, said once | a `sys` for an interval timer |
 | B11 | `stat`'s nanoseconds of the times are 0; `readdir`'s `d_ino` 0 and `d_type` `DT_UNKNOWN` | the `sys` numbers 26 and 27 with them |
-| G1 | `tools/gui/build.c` knows GNU and Clang by their `--version`, not xcc (`CMAKE_C_COMPILER_ID` is `Unknown`) | 3 lines and a test |
 | A1 | an archiver of xcc: CMake's static libraries use the system's `ar` now (`CMAKE_AR`) | 100 lines |
 | P1 | a plan of the cbcx86 pair for each instruction that calls the step now (division, the floating instructions), and `sys K` from a description of Linux's system calls | 600 lines of Lisp |
 | R3 | the start code with no runtime (P1's executable): the stack at the entry, `sys arg` and `sys env` from it | 80 lines of Lisp |

@@ -74,6 +74,17 @@ static const struct cc_feat {
 	{"gfni", 7, 0, ECX, 8, ST_NONE, "__GFNI__"},
 	{"vaes", 7, 0, ECX, 9, ST_YMM, "__VAES__"},
 	{"vpclmulqdq", 7, 0, ECX, 10, ST_YMM, "__VPCLMULQDQ__"},
+	/* the rest of cmake/hostcpu.c's, so that xcc --host-cpu says what it says; GCC 16 has no macro for hle */
+	{"hle", 7, 0, EBX, 4, ST_NONE, ""},
+	{"rtm", 7, 0, EBX, 11, ST_NONE, "__RTM__"},
+	{"rdpid", 7, 0, ECX, 22, ST_NONE, "__RDPID__"},
+	{"cldemote", 7, 0, ECX, 25, ST_NONE, "__CLDEMOTE__"},
+	{"movdiri", 7, 0, ECX, 27, ST_NONE, "__MOVDIRI__"},
+	{"serialize", 7, 0, EDX, 14, ST_NONE, "__SERIALIZE__"},
+	{"avx-vnni", 7, 1, EAX, 4, ST_YMM, "__AVXVNNI__"},
+	{"avx-ifma", 7, 1, EAX, 23, ST_YMM, "__AVXIFMA__"},
+	{"avx-vnni-int8", 7, 1, EDX, 4, ST_YMM, "__AVXVNNIINT8__"},
+	{"avx-vnni-int16", 7, 1, EDX, 10, ST_YMM, "__AVXVNNIINT16__"},
 	{"avx512bitalg", 7, 0, ECX, 12, ST_ZMM, "__AVX512BITALG__"},
 	{"avx512vpopcntdq", 7, 0, ECX, 14, ST_ZMM, "__AVX512VPOPCNTDQ__"},
 	{"sahf", 0x80000001u, 0, ECX, 0, ST_NONE, "__LAHF_SAHF__"},
@@ -553,4 +564,30 @@ cc_cpu_features(struct sbuf *b, const struct cc_cpu *c)
 			sb_printf(b, "%s%s", first ? "" : ",", feats[k].name);
 			first = 0;
 		}
+}
+
+/* xcc --host-cpu: this CPU as cmake/hostcpu.c writes it, for cmake/hostcpu.cmake where the C compiler is xcc
+ * (a program of xcc cannot read CPUID yet, Q1): "vendor V", "family F", "model M", then "feature NAME" for each
+ * feature it has and its OS saves. 0 where this xcc cannot read CPUID */
+int
+cc_cpu_host(struct sbuf *b)
+{
+	struct cc_cpu c;
+	size_t k;
+
+	memset(&c, 0, sizeof c);
+	if (!CC_HAS_CPUID || !probe(&c))
+		return 0;
+	sb_printf(b, "vendor %s\nfamily %u\nmodel %u\n", c.vendor, (unsigned)c.family, (unsigned)c.model);
+	for (k = 0; k < NFEAT; k++) {
+		/* the features hostcpu.c does not write */
+		static const char *const not_there[] = {"mmx", "fxsr", "sahf", "3dnow", "3dnow-a", "vpclmulqdq", NULL};
+		size_t j;
+
+		for (j = 0; not_there[j] && strcmp(not_there[j], feats[k].name) != 0; j++)
+			;
+		if (((c.feat >> k) & 1) && not_there[j] == NULL)
+			sb_printf(b, "feature %s\n", feats[k].name);
+	}
+	return 1;
 }

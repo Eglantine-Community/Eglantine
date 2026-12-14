@@ -1881,6 +1881,22 @@ do_include(struct reader *r, struct ptok *t, uint32_t n, struct ptok *at,
 		}
 		snprintf(name, sizeof name, "%.*s", (int)(e - s - 1), s + 1);
 		sys = 1;
+	} else if (t[0].kind == CK_ID) {
+		/* #include MACRO: the line macro-expanded, then a "file" ([C99] 6.10.2p4) */
+		struct ptbuf in = {0}, ex = {0};
+		uint32_t q;
+
+		for (q = 0; q < n; q++)
+			pt_push(&in, &t[q]);
+		expand_into(&in, &ex, 0, 0, 0);
+		free(in.t);
+		if (ex.n == 1 && ex.t[0].kind == CK_STR)
+			do_include(r, ex.t, ex.n, at, out);
+		else
+			pp_error(at, "#include %s: the macro gives no \"file\" (xcc takes no <header> from a macro)",
+			    sym_str(t[0].sym));
+		free(ex.t);
+		return;
 	} else {
 		pp_error(at, "#include: a \"file\" or <header>%s", "");
 		return;

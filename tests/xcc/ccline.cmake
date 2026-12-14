@@ -172,6 +172,21 @@ foreach(c
     endif()
 endforeach()
 
+# #include MACRO ([C99] 6.10.2p4): the macro's "file", as unix.c's #include CTIL_HOSTISA_TABLE; a macro that gives
+# no "file" is refused by name
+file(WRITE ${OUT}/inc_m.h "int inc_from_macro;\n")
+file(WRITE ${OUT}/inc_m.c "#include INC_M\n#define INC_N 3\n")
+execute_process(COMMAND ${XCC} "-DINC_M=\"inc_m.h\"" -E ${OUT}/inc_m.c OUTPUT_VARIABLE o ERROR_VARIABLE e
+    RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0 OR NOT o MATCHES "int inc_from_macro;")
+    string(APPEND bad "#include INC_M (${rc}):\n${o}${e}\n")
+endif()
+file(WRITE ${OUT}/inc_n.c "#define INC_N 3\n#include INC_N\n")
+execute_process(COMMAND ${XCC} -E ${OUT}/inc_n.c OUTPUT_QUIET ERROR_VARIABLE e RESULT_VARIABLE rc)
+if(rc EQUAL 0 OR NOT e MATCHES "#include INC_N: the macro gives no \"file\"")
+    string(APPEND bad "#include INC_N gave ${rc}:\n${e}\n")
+endif()
+
 if(bad)
     message(FATAL_ERROR "${bad}")
 endif()

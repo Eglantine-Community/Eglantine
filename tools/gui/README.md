@@ -465,9 +465,13 @@ them.
 The build's decisions stay in the build's own CMake files. The GUI runs those
 files and does not copy any of them.
 
-1. **The compiler.** `$CC`, or else `cc` from the `PATH`. Its `--version`
-   gives the compiler ID (Clang, AppleClang or GNU) and the version that the
-   CMake files test.
+1. **The compiler.** `$CC`, or else `cc` from the `PATH`, or else xcc: the
+   one beside this program (a dist's, `tools/dist/dist.sh`), then one on the
+   `PATH`. Its `--version` gives the compiler ID (Clang, AppleClang, GNU or
+   XCC, as `cmake/xccid.cmake` names it) and the version that the CMake files
+   test. xcc links with the cbcaot and the C library beside it
+   (`tools/xcc/README.md`, "With no system C compiler"), which is how far a
+   kit's build goes with no system C compiler today.
 2. **Configure.** `cmk.c` reads the CMake language ([CMAKE]) and runs the
    top `CMakeLists.txt`. It starts with the cache that a first
    `cmake -S SRC -B OUT` would have, plus these settings:
@@ -484,7 +488,7 @@ files and does not copy any of them.
    - `cmake/vklimits.cmake`, `hostcpu.cmake` and `hostgpu.cmake` write the
      build's Vulkan limits, the host CPU (`-march=native` and its cost
      model) and the GPU model into `<build>/gen`. `hostcpu.cmake` builds and
-     runs its probe with `cc`.
+     runs its probe with `cc`, or asks `xcc --host-cpu`.
    - `cmake/ps3.cmake` and the other font files fetch the stand-in fonts into
      the package cache (with `curl` or `fetch`).
    - `tools/ctil/CMakeLists.txt` and `cmake/kit.cmake` declare the targets

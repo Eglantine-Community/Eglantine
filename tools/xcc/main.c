@@ -549,14 +549,17 @@ cc_warn_flag(const char *a)
  * the types for aliasing (xcc's lowering makes none); no common symbols (a
  * name defined in two files is refused, as -fno-common does); a static
  * executable and no PIE (cbcaot writes that one only); -pipe (xcc writes no
- * file between its steps) */
+ * file between its steps); -fwrapv and -fno-strict-overflow (xcc's
+ * arithmetic wraps at the type's width, and no step assumes a signed
+ * overflow away) */
 static int
 cc_taken(const char *a)
 {
 	static const char *const same[] = {
 		"-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-ffp-contract=off",
 		"-fPIC", "-fpic", "-fPIE", "-fpie", "-fno-PIC", "-fno-pic", "-fno-PIE", "-fno-pie",
-		"-fno-strict-aliasing", "-fno-common", "-static", "-no-pie", "-pipe", NULL
+		"-fno-strict-aliasing", "-fno-common", "-static", "-no-pie", "-pipe", "-fwrapv", "-fno-strict-overflow",
+		NULL
 	};
 	int k;
 
@@ -904,20 +907,86 @@ static const char *const cc_libc[] = {
 };
 static int no_libc;
 
-/* the directory of the library: XCC_LIBC_DIR, as tools/xcc/CMakeLists.txt
- * defines it, else the environment's XCC_LIBC_DIR; NULL for neither */
+/* the folder of this xcc (argv[0] through /proc/self/exe on Linux, else as
+ * given or found on the PATH), "" where it cannot say: a dist keeps its
+ * library and cbcaot there (tools/dist/dist.sh) */
+static char cc_self[4096];
+
+static void
+cc_self_find(const char *argv0)
+{
+	char *slash;
+
+#if defined(__linux__) && !defined(__xspe_cc__)
+	/* xcc's library has no readlink yet (B1) */
+	{
+		ssize_t n = readlink("/proc/self/exe", cc_self, sizeof cc_self - 1);
+
+		if (n > 0) {
+			cc_self[n] = 0;
+			goto found;
+		}
+	}
+#endif
+	if (strchr(argv0, '/')) {
+		if (strlen(argv0) >= sizeof cc_self)
+			goto none;
+		strcpy(cc_self, argv0);
+		goto found;
+	} else {
+		const char *p = getenv("PATH"), *e;
+
+		for (; p && *p; p = *e ? e + 1 : e) {
+			for (e = p; *e && *e != ':'; e++)
+				;
+			if (e > p && (size_t)(e - p) + strlen(argv0) + 2 < sizeof cc_self) {
+				memcpy(cc_self, p, (size_t)(e - p));
+				cc_self[e - p] = '/';
+				strcpy(cc_self + (e - p) + 1, argv0);
+				if (access(cc_self, X_OK) == 0)
+					goto found;
+			}
+		}
+	}
+none:
+	cc_self[0] = 0;
+	return;
+found:
+	slash = strrchr(cc_self, '/');
+	if (slash == NULL)
+		goto none;
+	*slash = 0;
+}
+
+/* SELF/REL into BUF when it exists, NULL else */
+static const char *
+cc_beside(char *buf, size_t n, const char *rel)
+{
+	if (cc_self[0] == 0 || (size_t)snprintf(buf, n, "%s/%s", cc_self, rel) >= n || access(buf, F_OK) != 0)
+		return NULL;
+	return buf;
+}
+
+/* the directory of the library: the environment's XCC_LIBC_DIR, else
+ * XCC_LIBC_DIR as tools/xcc/CMakeLists.txt defines it, else a dist's
+ * (libc or src/tools/xcc/libc beside this xcc); NULL for none */
 static const char *
 cc_libc_dir(void)
 {
+	static char buf[4200];
 	const char *d = getenv("XCC_LIBC_DIR");
 
 	if (d && *d)
 		return d;
 #ifdef XCC_LIBC_DIR
-	return XCC_LIBC_DIR;
-#else
-	return NULL;
+	if (access(XCC_LIBC_DIR "/start.c", F_OK) == 0)
+		return XCC_LIBC_DIR;
 #endif
+	if (cc_beside(buf, sizeof buf, "libc/start.c") || cc_beside(buf, sizeof buf, "src/tools/xcc/libc/start.c")) {
+		*strrchr(buf, '/') = 0;
+		return buf;
+	}
+	return NULL;
 }
 
 /* the image IMAGE to the executable OUT: cbcaot --march=NAME
@@ -927,15 +996,21 @@ cc_libc_dir(void)
 static int
 cc_link_exec(const char *image, const char *out)
 {
-	const char *cb = getenv("XCC_CBCAOT");
+	const char *cb = getenv("XCC_CBCAOT"), *rt = NULL;
+	static char beside[4200], rtbuf[4200];
 
 #ifdef XCC_CBCAOT
-	if (cb == NULL || !*cb)
+	if ((cb == NULL || !*cb) && access(XCC_CBCAOT, X_OK) == 0)
 		cb = XCC_CBCAOT;
 #endif
+	/* a dist's: cbcaot and its runtime cbcaot_exe beside this xcc (tools/dist/dist.sh) */
+	if ((cb == NULL || !*cb) && cc_beside(beside, sizeof beside, "cbcaot")) {
+		cb = beside;
+		rt = cc_beside(rtbuf, sizeof rtbuf, "cbcaot_exe");
+	}
 	if (cb == NULL || !*cb) {
-		fprintf(stderr, "xcc: the link of %s needs cbcaot, and this xcc knows none: set XCC_CBCAOT " CC_DOC "\n",
-		    out);
+		fprintf(stderr, "xcc: the link of %s needs cbcaot, and this xcc knows none: none is beside it, "
+		    "set XCC_CBCAOT " CC_DOC "\n", out);
 		return 0;
 	}
 #if defined(_WIN32)
@@ -946,7 +1021,8 @@ cc_link_exec(const char *image, const char *out)
 	return 0;
 #else
 	{
-		char *args[8];
+		char *args[10];
+		int k = 4;
 		struct sbuf march = {0}, feat = {0}, tune = {0};
 		pid_t pid;
 		int st = 0;
@@ -961,10 +1037,14 @@ cc_link_exec(const char *image, const char *out)
 		args[1] = (char *)sb_str(&march);
 		args[2] = (char *)sb_str(&feat);
 		args[3] = (char *)sb_str(&tune);
-		args[4] = (char *)"--exec";
-		args[5] = (char *)out;
-		args[6] = (char *)image;
-		args[7] = NULL;
+		if (rt) {
+			args[k++] = (char *)"--runtime";
+			args[k++] = (char *)rt;
+		}
+		args[k++] = (char *)"--exec";
+		args[k++] = (char *)out;
+		args[k++] = (char *)image;
+		args[k] = NULL;
 		/* a new file, as a linker writes it: an executable of the name
 		 * that runs now keeps its own (no ETXTBSY) */
 		(void)unlink(out);
@@ -1282,6 +1362,7 @@ main(int argc, char **argv)
 	const char **sysdir, **libdir, **lib, **archive;
 	struct cc_member *member = NULL;
 
+	cc_self_find(argv[0]);
 	/* @FILE: its arguments in its place */
 	{
 		char **v = xcalloc(1, sizeof *v);
@@ -1342,6 +1423,17 @@ main(int argc, char **argv)
 			incdir[nincdir++] = argv[++a];
 		} else if (strncmp(argv[a], "-I", 2) == 0 && argv[a][2]) {
 			incdir[nincdir++] = argv[a] + 2;
+		} else if (strcmp(argv[a], "--host-cpu") == 0) {
+			struct sbuf b = {0};
+
+			/* cmake/hostcpu.cmake's probe where the C compiler is xcc (hostcpu.c needs <cpuid.h>) */
+			if (!cc_cpu_host(&b)) {
+				fprintf(stderr, "xcc: --host-cpu: this xcc cannot read CPUID (the C compiler that built it has "
+				    "no <cpuid.h>) " CC_DOC "\n");
+				return 2;
+			}
+			fputs(sb_str(&b), stdout);
+			return 0;
 		} else if (strcmp(argv[a], "--version") == 0) {
 			puts("xcc (xspe): C to the C bitcode of src/isa/cbc, tools/xcc/README.md");
 			return 0;
@@ -1543,6 +1635,14 @@ main(int argc, char **argv)
 		}
 		cc_cpu_defines(&cpudefs, &cpu, tg);
 	}
+#ifdef XCC_HOST_LINUX
+	/* a C compiler's command line on Linux (C3; XCC_HOST_LINUX: tools/xcc/CMakeLists.txt, tools/dist/dist.sh):
+	 * the link writes a Linux executable, whose system the program may ask for by GCC's macros ([GCC16]); not
+	 * __gnu_linux__, as xcc's library is not glibc */
+	if ((link_mode || want_c || want_e) && tg->x86)
+		sb_puts(&cpudefs, "#define __linux__ 1\n#define __linux 1\n#define __unix__ 1\n#define __unix 1\n"
+		    "#define __ELF__ 1\n");
+#endif
 	if (has_cpu || mtune_given) {
 		struct sbuf err = {0};
 

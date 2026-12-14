@@ -4,6 +4,8 @@
 # can run it too. The archive holds, at its top and nothing else:
 #
 #   xcc       tools/xcc, the C compiler to the C bitcode, built for the platform (xcc.exe on Windows, XCC.EXE on DOS)
+#   cbcaot, cbcaot_exe, libc   (linux-x86_64) xcc's link: tools/cbcaot, its runtime and xcc's C library, so that
+#             xspe makes a kit with xcc where no system C compiler is
 #   xspe      the GUI: xmb on Linux/macOS/Windows (xspe.exe on Windows), xspe.apk on Android, xspe.app on iOS,
 #             XSPE.EXE (xmb on the VGA, flat look) and XSPE.COM (32-bit DOS kit loader) on MS-DOS
 #   src/      the source of the commit (git archive): bundled by default only on targets without libgit2 (dos-*),
@@ -449,12 +451,15 @@ fi
 xcc_srcs=$(sed -n 's/^set(xcc_srcs \(.*\))$/\1/p' "$tree/tools/xcc/CMakeLists.txt")
 [ -n "$xcc_srcs" ] || die "tools/xcc/CMakeLists.txt: no set(xcc_srcs ...) line"
 xcc_flags=${XCC_CFLAGS:--O2}
+# a Linux xcc's command line defines __linux__ and __unix__, as tools/xcc/CMakeLists.txt makes it
+xcc_host_flags=''
+[ "$os" = linux ] && xcc_host_flags=-DXCC_HOST_LINUX
 xcc_stamp=$work/xcc.stamp
 # cpu.c's cpumodel.h: the tree's CPU cost models (tools/xcc/cpumodel.cmake)
 cmake -DSRC="$tree" -DOUT="$work/xccgen/cpumodel.h" -P "$tree/tools/xcc/cpumodel.cmake"
 {
 	echo "target $target"
-	echo "cc $cc $xcc_flags $xcc_extra_flags"
+	echo "cc $cc $xcc_flags $xcc_extra_flags $xcc_host_flags"
 	$cc --version 2>/dev/null | head -n 1
 	(cd "$tree/tools/xcc" && cmake -E sha256sum $xcc_srcs *.h)
 	(cd "$work/xccgen" && cmake -E sha256sum cpumodel.h)
@@ -465,12 +470,39 @@ if [ -n "$xccdir" ] && [ -f "$xccdir/$xcc_name" ] && cmp -s "$xcc_stamp" "$xccdi
 else
 	echo "dist.sh: xcc: $cc -std=c99 $xcc_extra_flags $xcc_flags"
 	# shellcheck disable=SC2086
-	(cd "$tree/tools/xcc" && $cc -std=c99 $xcc_extra_flags $xcc_flags -I"$work/xccgen" -o "$stage/$xcc_name" $xcc_srcs)
+	(cd "$tree/tools/xcc" && $cc -std=c99 $xcc_extra_flags $xcc_flags $xcc_host_flags -I"$work/xccgen" \
+		-o "$stage/$xcc_name" $xcc_srcs)
 	if [ -n "$xccdir" ]; then
 		mkdir -p "$xccdir"
 		cp "$stage/$xcc_name" "$xccdir/$xcc_name"
 		cp "$xcc_stamp" "$xccdir/xcc.stamp"
 	fi
+fi
+
+# ---- xcc's link: cbcaot, its runtime and xcc's C library (Linux x86-64) ----
+# xcc links a program by cbcaot --exec (tools/xcc/README.md, "The link"), so that xspe makes a kit where no system C
+# compiler is: the GUI's build takes the xcc beside it when cc is not on the PATH, and xcc takes cbcaot, cbcaot_exe
+# and libc beside itself. cbcaot is lowered by ctil and built by this machine's C compiler, for the x86-64-v3 level
+# (XSPE_CPU_MODEL), not this machine's CPU: its x86 pair needs the VEX forms (src/rec/genx86.lisp), so v2 is refused.
+if [ "$target" = linux-x86_64 ] && [ "$host" = linux-x86_64 ]; then
+	cbw=$work/cbcaot
+	gen=''
+	command -v ninja >/dev/null 2>&1 && gen='-G Ninja'
+	echo "dist.sh: cbcaot: configure and build in $cbw"
+	# shellcheck disable=SC2086
+	cmake -S "$tree" -B "$cbw" $gen -DCMAKE_C_COMPILER="$cc" -DCMAKE_BUILD_TYPE=Release -DXSPE_MACHINE=a2600 \
+		-DXSPE_BUILD_XCC=ON -DXSPE_ENABLE_TESTING=OFF -DXSPE_CPU_MODEL=x86-64-v3 -DXSPE_GPU_MODEL=dynamic \
+		-DXSPE_WINDOW_MODEL=dynamic >"$work/cbcaot.log" 2>&1 || {
+		tail -n 20 "$work/cbcaot.log"
+		die "cbcaot: the configure failed"
+	}
+	cmake --build "$cbw" --target cbcaot cbcaot_exe -j "$jobs" >>"$work/cbcaot.log" 2>&1 || {
+		tail -n 20 "$work/cbcaot.log"
+		die "cbcaot: the build failed"
+	}
+	cp "$cbw/tools/cbcaot/cbcaot" "$cbw/tools/cbcaot/cbcaot_exe" "$stage/"
+	mkdir -p "$stage/libc"
+	cp "$tree"/tools/xcc/libc/*.c "$tree/tools/xcc/libc/README.md" "$stage/libc/"
 fi
 
 # ---- SDL 3, FreeType and libgit2 (all GUI targets except MS-DOS) ----
@@ -905,6 +937,7 @@ if [ "$bundle_src" = 1 ]; then
 else
 	items="$xcc_name $item LICENSE README"
 fi
+[ -f cbcaot ] && items="$items cbcaot cbcaot_exe libc"
 name=xspe-$short-$target
 case $os in
 android | ios | windows | dos)

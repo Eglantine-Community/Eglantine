@@ -5,7 +5,8 @@
 # code (docs/cost.md, "The build CPU").
 #
 #   XSPE_X86_FEATURES  native: the features cmake/hostcpu.c reads with CPUID
-#                      on the building CPU (the default); or a list of the
+#                      on the building CPU (the default; xcc --host-cpu where
+#                      the C compiler is xcc); or a list of the
 #                      x86 forms' :cpuid keywords (sse2;avx;avx2;fma;...);
 #                      all: every feature (no CPU can run every form chosen)
 #
@@ -25,15 +26,25 @@ set(xspe_hc_family 0)
 set(xspe_hc_model 0)
 set(xspe_hc_features)
 if(XSPE_X86_FEATURES STREQUAL "native")
-    set(xspe_hc_bin ${PROJECT_BINARY_DIR}/CMakeFiles/hostcpu)
-    execute_process(COMMAND ${CMAKE_C_COMPILER} -O1 -o ${xspe_hc_bin} ${CMAKE_CURRENT_LIST_DIR}/hostcpu.c
-        RESULT_VARIABLE rc ERROR_VARIABLE err)
-    if(NOT rc EQUAL 0)
-        message(FATAL_ERROR "hostcpu: cannot compile cmake/hostcpu.c: ${err}")
-    endif()
-    execute_process(COMMAND ${xspe_hc_bin} OUTPUT_VARIABLE out RESULT_VARIABLE rc)
-    if(NOT rc EQUAL 0)
-        message(FATAL_ERROR "hostcpu: the probe failed")
+    if(CMAKE_C_COMPILER_ID STREQUAL "XCC")
+        # xcc (with no other C compiler, tools/xcc/README.md): its program cannot read CPUID, xcc can, and
+        # writes what hostcpu.c writes
+        execute_process(COMMAND ${CMAKE_C_COMPILER} --host-cpu OUTPUT_VARIABLE out RESULT_VARIABLE rc
+            ERROR_VARIABLE err)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "hostcpu: ${CMAKE_C_COMPILER} --host-cpu: ${err}")
+        endif()
+    else()
+        set(xspe_hc_bin ${PROJECT_BINARY_DIR}/CMakeFiles/hostcpu)
+        execute_process(COMMAND ${CMAKE_C_COMPILER} -O1 -o ${xspe_hc_bin} ${CMAKE_CURRENT_LIST_DIR}/hostcpu.c
+            RESULT_VARIABLE rc ERROR_VARIABLE err)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "hostcpu: cannot compile cmake/hostcpu.c: ${err}")
+        endif()
+        execute_process(COMMAND ${xspe_hc_bin} OUTPUT_VARIABLE out RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "hostcpu: the probe failed")
+        endif()
     endif()
     string(REPLACE "\n" ";" lines "${out}")
     foreach(l ${lines})

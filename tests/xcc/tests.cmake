@@ -297,6 +297,23 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
                 -DPOSIX=${cc_t}/process.c
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_exec -P ${cc_t}/exec.cmake)
     endif()
+    # xcc with no system C compiler (nocc.cmake): a dist's xcc (no XCC_LIBC_DIR, no XCC_CBCAOT) links with the
+    # library and cbcaot beside it, and answers cmake/hostcpu.cmake as hostcpu.c does
+    if(TARGET cbcaot AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        file(STRINGS ${PROJECT_SOURCE_DIR}/tools/xcc/CMakeLists.txt cc_nodirs_srcs REGEX "^set\\(xcc_srcs ")
+        string(REGEX REPLACE "^set\\(xcc_srcs (.*)\\)$" "\\1" cc_nodirs_srcs "${cc_nodirs_srcs}")
+        separate_arguments(cc_nodirs_srcs)
+        list(TRANSFORM cc_nodirs_srcs PREPEND ${PROJECT_SOURCE_DIR}/tools/xcc/)
+        add_executable(xcc_nodirs ${cc_nodirs_srcs})
+        set_target_properties(xcc_nodirs PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+        target_compile_definitions(xcc_nodirs PRIVATE XCC_HOST_LINUX)
+        target_include_directories(xcc_nodirs PRIVATE ${PROJECT_BINARY_DIR}/tools/xcc/gen)
+        add_test(NAME xcc_nocc
+            COMMAND ${CMAKE_COMMAND} -DNODIRS=$<TARGET_FILE:xcc_nodirs> -DCBCAOT=$<TARGET_FILE:cbcaot>
+                -DRUNTIME=$<TARGET_FILE:cbcaot_exe> -DCC=${CMAKE_C_COMPILER} -DSRC=${PROJECT_SOURCE_DIR}
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_nocc -P ${cc_t}/nocc.cmake)
+        set_tests_properties(xcc_nocc PROPERTIES TIMEOUT 900)
+    endif()
     # -march, -mtune, -mcpu, -m32 and -m64 (tools/xcc/README.md, "The CPU of the link"): each level's macros, the
     # queries of cmake/hostcpu.cmake, and the CPU that the link gives cbcaot
     if(NOT WIN32)

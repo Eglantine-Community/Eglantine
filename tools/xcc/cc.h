@@ -84,6 +84,8 @@ struct cc_cpu {
 int cc_cpu_resolve(struct cc_cpu *c, const char *march, const struct cc_target *tg, struct sbuf *err);
 /* the macros of the CPU (GCC's names) as #define lines */
 void cc_cpu_defines(struct sbuf *b, const struct cc_cpu *c, const struct cc_target *tg);
+/* this CPU as cmake/hostcpu.c writes it (xcc --host-cpu); 0 where xcc cannot read CPUID */
+int cc_cpu_host(struct sbuf *b);
 /* the CPU's features, a ',' between two */
 void cc_cpu_features(struct sbuf *b, const struct cc_cpu *c);
 /* ---- an archive's members (ar.c) ---- */
