@@ -11,7 +11,7 @@
 #   -Wall and -Wextra taken, with no warnings (the maintainer's choice); an
 #   object of another target or --native, a native object and -o with two
 #   files refused (the link: cclink.cmake).
-# cmake -DXCC=... -DSRC=<the source tree> -DOUT=<a directory> -P ccline.cmake
+# cmake -DXCC=... -DSRC=<the source tree> -DINC=<tools/xcc/gen of the build> -DOUT=<a directory> -P ccline.cmake
 set(t ${SRC}/tests/xcc)
 set(lib ${SRC}/tools/xcc/libc)
 file(REMOVE_RECURSE ${OUT})
@@ -60,7 +60,8 @@ round_trip(printf "" ${t}/printf.c ${lib}/stdio.c ${lib}/sys.c ${lib}/malloc.c $
     ${lib}/stdlib.c)
 file(GLOB self ${SRC}/tools/xcc/*.c ${lib}/*.c)
 list(SORT self)
-round_trip(self --native ${self})
+# INC: cpu.c's cpumodel.h (tools/xcc/CMakeLists.txt)
+round_trip(self "--native;-I;${INC}" ${self})
 
 # the built-in <stdint.h>'s typedefs stay out of the tree of the object, as of the file
 execute_process(COMMAND ${XCC} -I ${t}/inc --tree ${t}/ccline.c OUTPUT_VARIABLE o1 RESULT_VARIABLE r1)

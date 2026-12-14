@@ -72,8 +72,8 @@ struct cc_target {
 
 /* ---- the CPU of -march and -mtune (cpu.c) ---- */
 struct cc_cpu {
-	const char *name;	/* the level, or native's core (else the level its features meet) */
-	const char *core;	/* native's core, NULL where the table has none */
+	const char *name;	/* the level, the core of -march=CORE, or native's core (else the level its features meet) */
+	const char *core;	/* the core of -march=CORE or native's, NULL for a level or a core native's table has not */
 	char vendor[13];
 	uint32_t family, model;
 	uint64_t feat;		/* a bit for each feature of cpu.c's table */
@@ -97,10 +97,13 @@ int cc_ar_is(const char *path);
 /* the members of the archive at path: 1, or 0 with the reason in err */
 int cc_ar_read(const char *path, struct cc_member **m, uint32_t *n, struct sbuf *err);
 
-/* 1 for a name -mtune takes */
-int cc_tune_known(const char *name);
 /* the cost model's core of -mtune (NULL: none given) for the CPU */
 const char *cc_tune_resolve(const char *mtune, const struct cc_cpu *c);
+/* the ISA of a target's cost models (x86, a64), NULL for none */
+const char *cc_model_isa(const struct cc_target *tg);
+/* the cost model of -mtune (NULL: none given) for the CPU and the ISA, as the tree names it (src/isa/x86/cost,
+ * src/isa/a64/cost.lisp, generic-cpu); NULL for a name xcc does not know, the names it knows in err */
+const char *cc_tune_model(const char *mtune, const struct cc_cpu *c, const char *isa, struct sbuf *err);
 /* the target of the unit being compiled (cf_preprocess sets it) */
 extern const struct cc_target *cc_target;
 const struct cc_target *cc_target_find(const char *name);

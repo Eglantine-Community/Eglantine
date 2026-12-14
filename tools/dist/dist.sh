@@ -450,11 +450,14 @@ xcc_srcs=$(sed -n 's/^set(xcc_srcs \(.*\))$/\1/p' "$tree/tools/xcc/CMakeLists.tx
 [ -n "$xcc_srcs" ] || die "tools/xcc/CMakeLists.txt: no set(xcc_srcs ...) line"
 xcc_flags=${XCC_CFLAGS:--O2}
 xcc_stamp=$work/xcc.stamp
+# cpu.c's cpumodel.h: the tree's CPU cost models (tools/xcc/cpumodel.cmake)
+cmake -DSRC="$tree" -DOUT="$work/xccgen/cpumodel.h" -P "$tree/tools/xcc/cpumodel.cmake"
 {
 	echo "target $target"
 	echo "cc $cc $xcc_flags $xcc_extra_flags"
 	$cc --version 2>/dev/null | head -n 1
 	(cd "$tree/tools/xcc" && cmake -E sha256sum $xcc_srcs *.h)
+	(cd "$work/xccgen" && cmake -E sha256sum cpumodel.h)
 } >"$xcc_stamp"
 if [ -n "$xccdir" ] && [ -f "$xccdir/$xcc_name" ] && cmp -s "$xcc_stamp" "$xccdir/xcc.stamp"; then
 	echo "dist.sh: xcc: the same sources, compiler and flags as $xccdir/$xcc_name: not built again"
@@ -462,7 +465,7 @@ if [ -n "$xccdir" ] && [ -f "$xccdir/$xcc_name" ] && cmp -s "$xcc_stamp" "$xccdi
 else
 	echo "dist.sh: xcc: $cc -std=c99 $xcc_extra_flags $xcc_flags"
 	# shellcheck disable=SC2086
-	(cd "$tree/tools/xcc" && $cc -std=c99 $xcc_extra_flags $xcc_flags -o "$stage/$xcc_name" $xcc_srcs)
+	(cd "$tree/tools/xcc" && $cc -std=c99 $xcc_extra_flags $xcc_flags -I"$work/xccgen" -o "$stage/$xcc_name" $xcc_srcs)
 	if [ -n "$xccdir" ]; then
 		mkdir -p "$xccdir"
 		cp "$stage/$xcc_name" "$xccdir/$xcc_name"

@@ -191,6 +191,8 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         # files gives the same image, byte for byte (the bootstrap's fixed point)
         file(GLOB cc_self_files ${PROJECT_SOURCE_DIR}/tools/xcc/*.c ${PROJECT_SOURCE_DIR}/tools/xcc/libc/*.c)
         list(SORT cc_self_files)
+        # cpu.c's cpumodel.h, which tools/xcc/CMakeLists.txt writes
+        list(PREPEND cc_self_files -I ${PROJECT_BINARY_DIR}/tools/xcc/gen)
         add_test(NAME xcc_self
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DCBCAOT=$<TARGET_FILE:cbcaot>
                 -DRT=$<TARGET_FILE:cbcaot_rt> -DCC=${CMAKE_C_COMPILER} "-DFILES=${cc_self_files}"
@@ -200,6 +202,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         # and makes the build's xcc's image
         file(GLOB cc_selfexe_files ${PROJECT_SOURCE_DIR}/tools/xcc/*.c)
         list(SORT cc_selfexe_files)
+        list(PREPEND cc_selfexe_files -I ${PROJECT_BINARY_DIR}/tools/xcc/gen)
         add_test(NAME xcc_selfexe
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DCBCAOT=$<TARGET_FILE:cbcaot>
                 -DLIBC=${PROJECT_SOURCE_DIR}/tools/xcc/libc "-DFILES=${cc_selfexe_files}" -DPROG=${cc_t}/process.c
@@ -275,6 +278,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     # files' words, -E, -std=, -U, -MD, and each flag that xcc does not take yet refused by name
     add_test(NAME xcc_ccline
         COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${PROJECT_SOURCE_DIR}
+            -DINC=${PROJECT_BINARY_DIR}/tools/xcc/gen
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_ccline -P ${cc_t}/ccline.cmake)
     add_test(NAME xcc_warn
         COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${PROJECT_SOURCE_DIR}

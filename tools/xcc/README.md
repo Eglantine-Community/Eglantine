@@ -480,7 +480,7 @@ and `xcc_exec` with the build's cbcaot.
 
 ### The CPU of the link
 
-`-march=NAME` (and `-mcpu=NAME`, the same) chooses the x86 CPU that cbcaot
+`-march=NAME` (and `-mcpu=NAME`, the same on x86) chooses the x86 CPU that cbcaot
 lowers for, and `-mtune=CORE` only the cost model of its choices. `cpu.c`
 holds them as data: each feature with the CPUID bit that gives it ([SDM]),
 the state of the OS it needs and GCC's macros for it; each level with its
@@ -502,12 +502,36 @@ GCC's is.
   `skylake-avx512`, `alderlake`, `sapphirerapids`). Another CPU is named by
   the highest level its features meet. An xcc built by a compiler without
   `<cpuid.h>` (xcc built by xcc) refuses `-march=native` by name (Q1).
+- A core name is that of one of the tree's CPU cost models (#1895):
+  `cpumodel.cmake` writes `cpumodel.h` from `src/isa/x86/cost` (each
+  `defcostmodel`, the core of its `:alias` and its `:features`),
+  `src/isa/a64/cost.lisp` (`a64-aNN` is the core `cortex-aNN`),
+  `src/core/cost/generic.lisp` (`generic-cpu`, the model of `generic`) and
+  `cmake/costauto.cmake` (`xspe_cost_cpu_gcc`: GCC's other core names and the
+  model of each, the table `XSPE_COST_CPU=auto` reads), so no model is
+  defined twice. A model's own name is taken where its core's is.
+- `-march=CORE`, for a model named for that core (`znver1` to `znver5`,
+  `skylake`, `raptorlake`, `core2`, `nocona`, `goldencove`, `skylake-x`),
+  takes the features its model lists over the x86-64 baseline (`mmx`, `fxsr`,
+  `sse`, `sse2`), the macros `__CORE` and `__CORE__`, and tunes for it, as
+  GCC's does. That is a subset of GCC's features for the core: GCC's
+  `-march=znver4` also gives `__LAHF_SAHF__` and `__XSAVE__`, which no model
+  lists. A core whose model is another core's (`alderlake`'s is `glc`, named
+  for `goldencove`, whose AVX-512 alderlake lacks) or `generic-cpu`
+  (`haswell`) is refused for `-march`, naming its model; `-mtune` takes it.
 - A name with no long mode is refused for a target of 64 bits, as GCC
-  refuses it; a core name (`-march=znver4`), whose features `cpu.c` does
-  not list, an unknown name and any `-march` for a target that is not x86
+  refuses it, and a core (all of long mode) for one of 32; an unknown name and any `-march` for a target that is not x86
   are refused by name, with the names xcc takes.
-- `-mtune` takes `generic`, `native` and the names above but the levels;
-  with none, the core of `-march=native`, else `generic`.
+- `-mtune` takes `generic`, `native`, an IA-32 name and each core name above,
+  but the levels; with none, the core of `-march`, else `generic`. Its cost
+  model is that of the core (`generic-cpu` for `generic` and the IA-32
+  names); `-Q --help=target` says it on the line `cost model`, and the link
+  gives it to cbcaot as `--mtune`. An unknown name is refused, with the names
+  xcc takes.
+- On an AArch64 target (`aarch64-aapcs`), `-mcpu=` and `-mtune=` name the
+  core of an A64 model (`cortex-a53`, `cortex-a73`, `a64-oryon-perf`,
+  `a64-oryon-prime`), as GCC's AArch64 `-mcpu` does; they give no macros.
+  Another target takes no `-mtune`.
 - `-m32` is the target `i386-sysv` (ILP32, each type aligned to 4 at most,
   `long double` in 12 bytes, as GCC's `-m32` gives them), and `-m64`
   `x86_64-sysv`.
@@ -520,7 +544,8 @@ GCC's is.
   are refused by name. The link gives cbcaot the name, the features (the x86
   forms' `:cpuid` keywords) and the core of `-mtune`.
 
-`xcc_march` checks each level's macros, the refusals, the queries and what
+`xcc_march` checks each level's and core's macros, the cost model of each
+core name and of each model of the tree, the refusals, the queries and what
 the link gives cbcaot.
 
 ### The executable (L1)

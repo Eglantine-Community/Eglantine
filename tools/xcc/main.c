@@ -687,7 +687,9 @@ static const char *std_value;
  * name (cpu.c), resolved once the target is known; has_cpu for an x86
  * target. -g: the program asks for debug information, which xcc does not
  * write yet (C4): the link says so once */
-static const char *march_given, *mtune_given;
+static const char *march_given, *mtune_given, *mcpu_given;
+/* the cost model the CPU's choices are priced by (cpu.c, cpumodel.h) */
+static const char *tune_model;
 static struct cc_cpu cpu;
 static int has_cpu, debug_info;
 /* the level of an x86 target where no -march is given: the psABI's
@@ -954,7 +956,7 @@ cc_link_exec(const char *image, const char *out)
 		sb_printf(&march, "--march=%s", cpu.name);
 		sb_puts(&feat, "--features=");
 		cc_cpu_features(&feat, &cpu);
-		sb_printf(&tune, "--mtune=%s", cc_tune_resolve(mtune_given, &cpu));
+		sb_printf(&tune, "--mtune=%s", tune_model);
 		args[0] = (char *)cb;
 		args[1] = (char *)sb_str(&march);
 		args[2] = (char *)sb_str(&feat);
@@ -1246,7 +1248,12 @@ cc_help_target(const struct cc_target *tg)
 		printf("  -m64                        \t\t[%s]\n", tg->x86 == 64 ? "enabled" : "disabled");
 		printf("  -march=                     \t\t%s\n", cpu.name);
 		printf("  -mtune=                     \t\t%s\n", cc_tune_resolve(mtune_given, &cpu));
+	} else if (mtune_given) {
+		printf("  -mtune=                     \t\t%s\n", mtune_given);
 	}
+	/* not GCC's: the tree's cost model of -mtune (#1895) */
+	if (tune_model)
+		printf("  cost model                  \t\t%s\n", tune_model);
 }
 
 /* -###: the steps, each as a command that does it, quoted; none runs */
@@ -1366,15 +1373,9 @@ main(int argc, char **argv)
 		} else if (strncmp(argv[a], "-march=", 7) == 0 && argv[a][7]) {
 			march_given = argv[a] + 7;
 		} else if (strncmp(argv[a], "-mcpu=", 6) == 0 && argv[a][6]) {
-			march_given = argv[a] + 6;
+			mcpu_given = argv[a] + 6;
 		} else if (strncmp(argv[a], "-mtune=", 7) == 0 && argv[a][7]) {
 			mtune_given = argv[a] + 7;
-			if (!cc_tune_known(mtune_given)) {
-				fprintf(stderr, "xcc: -mtune=%s: no cost model's core of that name: xcc takes generic, native, "
-				    "a core of -march=native's table (znver1 to znver5, skylake, skylake-avx512, alderlake, "
-				    "sapphirerapids) or an IA-32 name " CC_DOC "\n", mtune_given);
-				return 2;
-			}
 		} else if (strcmp(argv[a], "-m32") == 0 || strcmp(argv[a], "-m64") == 0) {
 			/* the target of that width: an x86 one (README.md, "Targets") */
 			tg = cc_target_find(argv[a][2] == '3' ? "i386-sysv" : "x86_64-sysv");
@@ -1477,6 +1478,14 @@ main(int argc, char **argv)
 			member[nmember++] = m[k];
 		free(m);
 	}
+	/* -mcpu=: on x86 -march= (README.md, "The CPU of the link"); elsewhere the core, whose cost model
+	 * -mtune names unless it is given too, as GCC's AArch64 -mcpu ([GCC16]) */
+	if (mcpu_given && tg->x86) {
+		if (march_given == NULL)
+			march_given = mcpu_given;
+	} else if (mcpu_given && mtune_given == NULL) {
+		mtune_given = mcpu_given;
+	}
 	/* the link's CPU: -march and -mtune as given, else the objects' (all the same), and -g of any */
 	if (link_mode) {
 		const char *om = NULL, *ot = NULL, *omp = NULL, *otp = NULL;
@@ -1533,10 +1542,14 @@ main(int argc, char **argv)
 			return 2;
 		}
 		cc_cpu_defines(&cpudefs, &cpu, tg);
-	} else if (mtune_given) {
-		fprintf(stderr, "xcc: -mtune=%s: xcc knows the CPUs of the x86 targets only, and the target is %s "
-		    CC_DOC "\n", mtune_given, tg->name);
-		return 2;
+	}
+	if (has_cpu || mtune_given) {
+		struct sbuf err = {0};
+
+		if ((tune_model = cc_tune_model(mtune_given, &cpu, cc_model_isa(tg), &err)) == NULL) {
+			fprintf(stderr, "xcc: %s, and the target is %s " CC_DOC "\n", sb_str(&err), tg->name);
+			return 2;
+		}
 	}
 	if (want_help_target) {
 		cc_help_target(tg);

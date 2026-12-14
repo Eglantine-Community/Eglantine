@@ -4,25 +4,35 @@
 # cmake/hostcpu.cmake, cmake/hostgpu.cmake and the test cost_auto
 # (tests/core/costauto.cmake).
 
-# OUT: the x86-64 model (src/isa/x86/cost/<model>.lisp) of the core
-# -march=native resolves to (MARCH: clang's -target-cpu, gcc's -march=): the
-# closest microarchitecture a model of the same core exists for; generic (core's
+# The GCC and Clang core names (gcc's -march=, clang's -target-cpu) and the
+# x86-64 cost model of each (src/isa/x86/cost/<model>.lisp): NAME=MODEL, the
+# closest microarchitecture a model of the same core exists for, or generic
+# (core's generic-cpu) for a core with none, as for a name not here. One table for
+# XSPE_COST_CPU=auto (xspe_cost_cpu_for) and for xcc's -march, -mtune and -mcpu
+# (tools/xcc/cpumodel.cmake).
+set(xspe_cost_cpu_gcc
+    skylake=skl kabylake=skl coffeelake=skl cometlake=skl whiskeylake=skl amberlake=skl
+    skylake-avx512=skx cascadelake=skx cooperlake=skx
+    alderlake=glc sapphirerapids=glc emeraldrapids=glc goldencove=glc
+    raptorlake=rpl meteorlake=rpl
+    znver1=znver1 znver2=znver2 znver3=znver3 znver4=znver4 znver5=znver5
+    znver6=znver5 znver7=znver5 znver8=znver5 znver9=znver5
+    nehalem=generic westmere=generic sandybridge=generic ivybridge=generic haswell=generic broadwell=generic
+    icelake-client=generic icelake-server=generic tigerlake=generic rocketlake=generic
+    bdver1=generic bdver2=generic bdver3=generic bdver4=generic btver1=generic btver2=generic)
+
+# OUT: the x86-64 model of the core -march=native resolves to (MARCH: clang's
+# -target-cpu, gcc's -march=): its entry of xspe_cost_cpu_gcc; generic (core's
 # generic-cpu) for any other, or none
 function(xspe_cost_cpu_for out march)
     set(m generic)
-    if(march MATCHES "^(skylake|kabylake|coffeelake|cometlake|whiskeylake|amberlake)$")
-        set(m skl)
-    elseif(march MATCHES "^(skylake-avx512|cascadelake|cooperlake)$")
-        set(m skx)
-    elseif(march MATCHES "^(alderlake|sapphirerapids|emeraldrapids|goldencove)$")
-        set(m glc)
-    elseif(march MATCHES "^(raptorlake|meteorlake)$")
-        set(m rpl)
-    elseif(march MATCHES "^znver([1-5])$")
-        set(m znver${CMAKE_MATCH_1})
-    elseif(march MATCHES "^znver[6-9]$")
-        set(m znver5)
-    endif()
+    foreach(e IN LISTS xspe_cost_cpu_gcc)
+        string(REPLACE "=" ";" e "${e}")
+        list(GET e 0 name)
+        if(name STREQUAL "${march}")
+            list(GET e 1 m)
+        endif()
+    endforeach()
     set(${out} ${m} PARENT_SCOPE)
 endfunction()
 

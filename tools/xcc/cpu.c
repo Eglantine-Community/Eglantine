@@ -13,10 +13,20 @@
  * model as GCC's cpuinfo.h names them ([GCC15-CPUINFO]), for the cores that
  * a cost model exists for (cmake/costauto.cmake); another CPU is the highest
  * level that its features meet.
+ *
+ * A core name is the tree's cost models' (#1895): cpumodel.h, which
+ * cpumodel.cmake writes from src/isa/x86/cost, src/isa/a64/cost.lisp,
+ * src/core/cost/generic.lisp and cmake/costauto.cmake, so that no model is
+ * defined twice. -march=CORE takes the features of the model named for that
+ * core; -mtune and -mcpu name the model their choices are priced by.
  */
 #include <string.h>
 
 #include "cc.h"
+#include "cpumodel.h"
+
+#define NMODEL (sizeof cc_models / sizeof cc_models[0])
+#define NGCC (sizeof cc_gccnames / sizeof cc_gccnames[0])
 
 /* the register of a CPUID leaf; the state of the OS a feature needs: XCR0
  * [2:1] for the VEX forms, and XCR0 [7:5] too for the EVEX ones ([SDM],
@@ -63,6 +73,7 @@ static const struct cc_feat {
 	{"avx512vbmi2", 7, 0, ECX, 6, ST_ZMM, "__AVX512VBMI2__"},
 	{"gfni", 7, 0, ECX, 8, ST_NONE, "__GFNI__"},
 	{"vaes", 7, 0, ECX, 9, ST_YMM, "__VAES__"},
+	{"vpclmulqdq", 7, 0, ECX, 10, ST_YMM, "__VPCLMULQDQ__"},
 	{"avx512bitalg", 7, 0, ECX, 12, ST_ZMM, "__AVX512BITALG__"},
 	{"avx512vpopcntdq", 7, 0, ECX, 14, ST_ZMM, "__AVX512VPOPCNTDQ__"},
 	{"sahf", 0x80000001u, 0, ECX, 0, ST_NONE, "__LAHF_SAHF__"},
@@ -165,6 +176,65 @@ feat_set(const char *list)
 		s = e;
 	}
 	return m;
+}
+
+/* the cost model of ISA (x86, a64) that NAME names: the model itself, the
+ * core it is named for, or a GCC core name of cmake/costauto.cmake's table;
+ * generic for any ISA. NULL for none */
+static const struct cc_model *
+model_find(const char *name, const char *isa)
+{
+	size_t k;
+
+	for (k = 0; k < NMODEL; k++) {
+		const struct cc_model *m = &cc_models[k];
+
+		if ((strcmp(m->isa, isa) == 0 || strcmp(m->isa, "generic") == 0) &&
+		    (strcmp(m->name, name) == 0 || (m->alias && strcmp(m->alias, name) == 0)))
+			return m;
+	}
+	if (strcmp(isa, "x86") == 0)
+		for (k = 0; k < NGCC; k++)
+			if (strcmp(cc_gccnames[k].name, name) == 0)
+				return model_find(cc_gccnames[k].model, isa);
+	return NULL;
+}
+
+/* the cost models of ISA and the core names they are named for, a ", " between two, into B; with TUNE
+ * (-mtune's, not -march's) generic first and cmake/costauto.cmake's other core names last */
+static void
+model_names(struct sbuf *b, const char *isa, int tune)
+{
+	size_t k;
+
+	if (tune)
+		sb_puts(b, "generic");
+	for (k = 0; k < NMODEL; k++)
+		if (strcmp(cc_models[k].isa, isa) == 0) {
+			sb_printf(b, "%s%s", sb_str(b)[0] ? ", " : "", cc_models[k].name);
+			if (cc_models[k].alias && strcmp(cc_models[k].alias, cc_models[k].name) != 0)
+				sb_printf(b, " (%s)", cc_models[k].alias);
+		}
+	if (tune && strcmp(isa, "x86") == 0)
+		for (k = 0; k < NGCC; k++) {
+			const struct cc_model *m = model_find(cc_gccnames[k].model, isa);
+
+			/* a name the models above do not already give */
+			if (strcmp(m->name, cc_gccnames[k].name) != 0 &&
+			    (m->alias == NULL || strcmp(m->alias, cc_gccnames[k].name) != 0))
+				sb_printf(b, ", %s", cc_gccnames[k].name);
+		}
+}
+
+/* the ISA of the cost models of a target: x86, a64, or NULL for none */
+const char *
+cc_model_isa(const struct cc_target *tg)
+{
+	if (tg->x86)
+		return "x86";
+	if (strncmp(tg->name, "aarch64", 7) == 0)
+		return "a64";
+	return NULL;
 }
 
 /* ---- CPUID: only where the compiler that built xcc has it ---- */
@@ -313,38 +383,99 @@ cc_cpu_resolve(struct cc_cpu *c, const char *march, const struct cc_target *tg, 
 			c->feat = feat_set(levels[k].feats) | (tg->x86 == 32 ? feat_set("sahf") : 0);
 			return 1;
 		}
-	for (k = 0; k < NCORE; k++)
-		if (strcmp(cores[k].name, march) == 0) {
-			sb_printf(err, "-march=%s: a core, whose features xcc does not list: name a level (x86-64, "
-			    "x86-64-v2 to v4, an IA-32 name) or native", march);
+	/* a core: the features its cost model lists, over the x86-64 baseline. Only a model named for the
+	 * core gives them: another core's model (alderlake's is goldencove's) may list a feature it lacks */
+	{
+		const struct cc_model *m = model_find(march, "x86");
+		const char *s, *e;
+
+		if (m && (strcmp(m->name, march) == 0 || (m->alias && strcmp(m->alias, march) == 0)) &&
+		    strcmp(m->isa, "x86") == 0) {
+			if (tg->x86 == 32) {
+				sb_printf(err, "-march=%s: a core of long mode, and the target %s is of 32 bits", march,
+				    tg->name);
+				return 0;
+			}
+			c->feat = feat_set(V1);
+			for (s = m->feats; *s; s = e) {
+				int f;
+
+				while (*s == ' ')
+					s++;
+				for (e = s; *e && *e != ' '; e++)
+					;
+				if (e == s)
+					break;
+				if ((f = feat_index(s, (size_t)(e - s))) < 0) {
+					sb_printf(err, "-march=%s: its cost model %s lists the feature %.*s, which xcc's table "
+					    "(tools/xcc/cpu.c) does not have", march, m->name, (int)(e - s), s);
+					return 0;
+				}
+				c->feat |= 1ull << f;
+			}
+			c->name = march;
+			c->core = march;
+			c->level = level_met(c->feat);
+			return 1;
+		}
+		if (m) {
+			struct sbuf names = {0};
+
+			model_names(&names, "x86", 0);
+			sb_printf(err, "-march=%s: its cost model is %s (cmake/costauto.cmake), which does not give this "
+			    "core's features: give -march a level or the core of a model (%s), and -mtune=%s", march,
+			    m->name, sb_str(&names), march);
 			return 0;
 		}
-	sb_printf(err, "-march=%s: xcc does not know this CPU. It takes native, x86-64, x86-64-v2, x86-64-v3, "
-	    "x86-64-v4, i386, i486, pentium, pentium-mmx, pentiumpro, pentium2, pentium3 and k8-sse3", march);
+	}
+	{
+		struct sbuf names = {0};
+
+		model_names(&names, "x86", 0);
+		sb_printf(err, "-march=%s: xcc does not know this CPU. It takes native, x86-64, x86-64-v2, x86-64-v3, "
+		    "x86-64-v4, i386, i486, pentium, pentium-mmx, pentiumpro, pentium2, pentium3, k8-sse3 and the "
+		    "cores of the cost models (src/isa/x86/cost): %s", march, sb_str(&names));
+	}
 	return 0;
 }
 
-int
-cc_tune_known(const char *name)
+/* the cost model of -mtune=NAME for the ISA's target (NULL: none given) and the CPU: the model of the
+ * core, native's, or generic-cpu; NULL for a name xcc does not know, and ERR says which it knows */
+const char *
+cc_tune_model(const char *mtune, const struct cc_cpu *c, const char *isa, struct sbuf *err)
 {
+	const struct cc_model *m;
+	const char *core = cc_tune_resolve(mtune, c);
 	size_t k;
 
-	if (strcmp(name, "generic") == 0 || strcmp(name, "native") == 0)
-		return 1;
-	for (k = 0; k < NCORE; k++)
-		if (strcmp(cores[k].name, name) == 0)
-			return 1;
-	for (k = 0; k < NLEVEL; k++)
-		if (strncmp(levels[k].name, "x86-64", 6) != 0 && strcmp(levels[k].name, name) == 0)
-			return 1;
-	return 0;
+	/* a level is no core, as GCC's -mtune says ([GCC16]) */
+	if (isa && (strncmp(core, "x86-64", 6) != 0 || mtune == NULL) && (m = model_find(core, isa)) != NULL)
+		return m->name;
+	if (mtune == NULL || strcmp(mtune, "native") == 0)
+		return "generic-cpu";
+	if (isa && strcmp(isa, "x86") == 0)
+		for (k = 0; k < NLEVEL; k++)
+			if (strcmp(levels[k].name, mtune) == 0 && strncmp(mtune, "x86-64", 6) != 0)
+				return "generic-cpu";
+	if (err) {
+		struct sbuf names = {0};
+
+		if (isa == NULL) {
+			sb_printf(err, "-mtune=%s: xcc knows the cost models of the x86 and AArch64 targets only", mtune);
+			return NULL;
+		}
+		model_names(&names, isa, 1);
+		sb_printf(err, "-mtune=%s: no cost model's core of that name. xcc takes native, %s%s", mtune,
+		    sb_str(&names), strcmp(isa, "x86") == 0 ? " and an IA-32 name" : "");
+	}
+	return NULL;
 }
 
 const char *
 cc_tune_resolve(const char *mtune, const struct cc_cpu *c)
 {
 	if (mtune == NULL)
-		return c->native && c->core ? c->core : "generic";
+		return c->core ? c->core : "generic"; /* -march=CORE tunes for it, as GCC's ([GCC16]) */
 	if (strcmp(mtune, "native") == 0) {
 		struct cc_cpu p;
 
@@ -394,7 +525,7 @@ cc_cpu_defines(struct sbuf *b, const struct cc_cpu *c, const struct cc_target *t
 {
 	size_t k;
 
-	if (c->native && c->core) {
+	if (c->core) {
 		core_macros(b, c->core);
 	} else if (c->level >= 0) {
 		macro_list(b, levels[c->level].macros);

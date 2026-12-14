@@ -3,8 +3,12 @@
 # - each level's macros after -E are those GCC 16.2.1 defines for it ([GCC16]; the table below is what gcc -E
 #   gave for march.c), and -mcpu= is -march=;
 # - -march=native gives the macros of a level or a core (when xcc can read CPUID);
-# - a CPU without long mode for a target of 64 bits, a core, an unknown name, a CPU for a target that is not x86 and
-#   an unknown -mtune are refused by name;
+# - -march=CORE gives the features its cost model lists over the x86-64 baseline (#1895): a subset of GCC's, which
+#   adds the features no model lists (znver4: __LAHF_SAHF__ and __XSAVE__; core2: __LAHF_SAHF__);
+# - -mtune, -mcpu and -march=CORE name the tree's cost model (src/isa/x86/cost, src/isa/a64/cost.lisp, generic-cpu),
+#   GCC's other core names through cmake/costauto.cmake, and each model of the tree is found by its own core's name;
+# - a CPU without long mode for a target of 64 bits, a core whose model is another core's, an unknown name, a CPU
+#   for a target that is not x86, and an unknown -mtune are refused by name, with the names xcc takes;
 # - -Q --help=target gives -march= and -mtune= as cmake/hostcpu.cmake reads them; -### writes the step and runs none;
 # - the object's head keeps -march and -mtune, and the link gives cbcaot the objects' CPU (cbcstub.sh writes it);
 #   two objects of two levels are refused at the link.
@@ -30,6 +34,8 @@ foreach(c
         "-m32 -march=k8-sse3|__MMX__ __FXSR__ __SSE__ __SSE2__ __SSE3__ __LAHF_SAHF__ __3dNOW__ __3dNOW_A__ __k8 __i386__"
         "-m32 -march=x86-64-v2|__MMX__ __FXSR__ __SSE__ __SSE2__ __SSE3__ __SSSE3__ __SSE4_1__ __SSE4_2__ __CRC32__ __POPCNT__ __LAHF_SAHF__ __k8 __i386__"
         "-pthread -march=x86-64|__MMX__ __FXSR__ __SSE__ __SSE2__ __SSE_MATH__ __SSE2_MATH__ __k8 __x86_64__ _REENTRANT"
+        "-march=znver4|__MMX__ __FXSR__ __SSE__ __SSE2__ __SSE3__ __SSSE3__ __SSE4_1__ __SSE4_2__ __CRC32__ __POPCNT__ __AVX__ __AVX2__ __BMI__ __BMI2__ __F16C__ __FMA__ __LZCNT__ __MOVBE__ __AVX512F__ __AVX512BW__ __AVX512CD__ __AVX512DQ__ __AVX512VL__ __SSE_MATH__ __SSE2_MATH__ __x86_64__"
+        "-mcpu=core2|__MMX__ __FXSR__ __SSE__ __SSE2__ __SSE3__ __SSSE3__ __SSE_MATH__ __SSE2_MATH__ __x86_64__"
         "-mcpu=x86-64-v2|__MMX__ __FXSR__ __SSE__ __SSE2__ __SSE3__ __SSSE3__ __SSE4_1__ __SSE4_2__ __CRC32__ __POPCNT__ __LAHF_SAHF__ __SSE_MATH__ __SSE2_MATH__ __k8 __x86_64__"
         "|__MMX__ __FXSR__ __SSE__ __SSE2__ __SSE_MATH__ __SSE2_MATH__ __k8 __x86_64__")
     string(REPLACE "|" ";" c "${c}")
@@ -58,10 +64,16 @@ endif()
 # FLAGS|WORDS: refused, by a message with WORDS
 foreach(c
         "-march=pentium3|-march=pentium3: that CPU has no long mode"
-        "-march=znver4|-march=znver4: a core, whose features xcc does not list"
-        "-march=x86-64-v9|-march=x86-64-v9: xcc does not know this CPU"
+        "-march=alderlake|-march=alderlake: its cost model is glc (cmake/costauto.cmake), which does not give this core's features"
+        "-march=haswell|-march=haswell: its cost model is generic-cpu"
+        "-m32 -march=znver4|-march=znver4: a core of long mode, and the target i386-sysv is of 32 bits"
+        "-march=x86-64-v9|-march=x86-64-v9: xcc does not know this CPU. It takes native, x86-64"
+        "-march=x86-64-v9|cores of the cost models (src/isa/x86/cost): core2, glc (goldencove)"
         "-t mipsel-o32 -march=x86-64|xcc knows the CPUs of the x86 targets only, and the target is mipsel-o32"
+        "-t mipsel-o32 -mtune=znver4|xcc knows the cost models of the x86 and AArch64 targets only"
         "-mtune=x86-64-v3|-mtune=x86-64-v3: no cost model's core of that name"
+        "-mtune=bogus|-mtune=bogus: no cost model's core of that name. xcc takes native, generic, core2"
+        "-t aarch64-aapcs -mtune=cortex-a99|-mtune=cortex-a99: no cost model's core of that name. xcc takes native, generic, a64-a53 (cortex-a53)"
         "-mfpmath=sse|-mfpmath=sse is not taken: a machine option")
     string(REPLACE "|" ";" c "${c}")
     list(GET c 0 flags)
@@ -71,6 +83,43 @@ foreach(c
     string(FIND "${e}" "${want}" at)
     if(rc EQUAL 0 OR at EQUAL -1)
         string(APPEND bad "${flags} gave ${rc}, not '${want}':\n${e}\n")
+    endif()
+endforeach()
+
+# FLAGS|MODEL: the cost model of -mtune, -mcpu or -march=CORE, as -Q --help=target says it
+foreach(c
+        "-mtune=znver4|znver4" "-mtune=kabylake|skl" "-mtune=skylake-avx512|skx" "-mtune=alderlake|glc"
+        "-mtune=haswell|generic-cpu" "-mtune=generic|generic-cpu" "-mtune=skl|skl" "-march=znver3|znver3"
+        "-march=x86-64-v3|generic-cpu" "-march=znver3 -mtune=raptorlake|rpl" "-m32 -mtune=pentium3|generic-cpu"
+        "-t aarch64-aapcs -mcpu=cortex-a53|a64-a53" "-t aarch64-aapcs -mtune=cortex-a73|a64-a73"
+        "-t aarch64-aapcs -mcpu=a64-oryon-prime|a64-oryon-prime")
+    string(REPLACE "|" ";" c "${c}")
+    list(GET c 0 flags)
+    list(GET c 1 want)
+    separate_arguments(flags)
+    execute_process(COMMAND ${XCC} ${flags} -Q --help=target OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0 OR NOT o MATCHES "  cost model[ \t]+${want}\n")
+        string(APPEND bad "${flags} -Q --help=target (${rc}): not the cost model ${want}:\n${o}${e}\n")
+    endif()
+endforeach()
+# each CPU model of the tree, by the core it is named for (:alias): xcc's table is written from the files
+file(GLOB models ${SRC}/src/isa/x86/cost/*.lisp)
+foreach(f IN LISTS models)
+    file(READ ${f} text)
+    if(text MATCHES "\\(defcostmodel ([a-z0-9-]+) :isa :x86" AND text MATCHES ":alias \"([^\"]+)\"")
+        set(alias ${CMAKE_MATCH_1})
+        string(REGEX MATCH "\\(defcostmodel ([a-z0-9-]+)" m "${text}")
+        set(model ${CMAKE_MATCH_1})
+        # a level is no core of -mtune (GCC's refuses it): its model is found by its own name
+        if(alias MATCHES "^x86-64")
+            set(flags -mtune=${model})
+        else()
+            set(flags -mtune=${alias})
+        endif()
+        execute_process(COMMAND ${XCC} ${flags} -Q --help=target OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0 OR NOT o MATCHES "  cost model[ \t]+${model}\n")
+            string(APPEND bad "${f}: ${flags} (${rc}) is not the model ${model}:\n${o}${e}\n")
+        endif()
     endif()
 endforeach()
 
