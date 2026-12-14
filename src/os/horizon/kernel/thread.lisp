@@ -77,8 +77,10 @@
 ;; a nanosecond timeout as the machinery's microseconds: 0 (no deadline)
 ;; for a negative one, at least 1 for a positive one
 (defun ns-usec (ns)
+  "the machinery's microseconds for a nanosecond timeout: 0 (no deadline) for a negative one or one the
+   SDK makes of UINT32_MAX milliseconds (its infinity, 4294967295000000 ns), at least 1 for a positive one"
   (declare (type (signed-byte 64) ns))
-  (if (<= ns 0) 0 (floor (+ ns 999) 1000)))
+  (if (or (<= ns 0) (>= ns 4000000000000000)) 0 (floor (+ ns 999) 1000)))
 
 ;;; ---- the kernel's arrays by slot -------------------------------------------------------------
 
