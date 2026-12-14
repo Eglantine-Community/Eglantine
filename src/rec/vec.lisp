@@ -88,9 +88,9 @@
 ;; an instruction's share of the pool: a block of +rec-max-insns+ never fills it
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defconstant +rec-pool-insn+ 32 "the static 128-bit values one guest instruction's plans may read (gen.lisp's variant-fits-p)")
-  (defconstant +rec-pool-insn-loads+ 96 "the reads of them one guest instruction's code may hold")
+  (defconstant +rec-pool-insn-loads+ 256 "the reads of them one guest instruction's code may hold")
   (defconstant +rec-pool-max+ 512 "the pool's values (it keeps a value once): a block ends before an instruction that might pass it")
-  (defconstant +rec-pool-loads+ 6144 "the reads of them in a block: +rec-pool-insn-loads+ for each of its 64 instructions"))
+  (defconstant +rec-pool-loads+ 16384 "the reads of them in a block: +rec-pool-insn-loads+ for each of its 64 instructions"))
 
 (declaim (type u32 *rec-vfree* *rec-npool* *rec-nfix* *rec-insn-index*
                *rec-valias-slots* *rec-valias-mask* *rec-vdirty*)
@@ -98,7 +98,7 @@
          (type (simple-array u8 (128)) *rec-vuses* *rec-valias* *rec-valias-slot*)
          (type (simple-array u8 (32)) *rec-valias-gpr* *rec-valias-xmm*)
          (type (simple-array u64 (1024)) *rec-pool*)
-         (type (simple-array u32 (12288)) *rec-pool-fix*))
+         (type (simple-array u32 (32768)) *rec-pool-fix*))
 (defparameter *rec-vfree* 0 "a bit per XMM temporary (by its index in *rec-vscratch*) that is free")
 (defparameter *rec-kfree* #xFE "bitmask of opmask registers k1..k7 that are free (k0 reserved for unmasked)")
 (defparameter *rec-kpinned* 0 "bitmask of opmask registers k1..k7 pinned by shared values")
@@ -120,7 +120,7 @@
 (defparameter *rec-pool* (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0)
   "the block's 128-bit constants: low half, high half")
 (defparameter *rec-npool* 0)
-(defparameter *rec-pool-fix* (make-array 12288 :element-type '(unsigned-byte 32) :initial-element 0)
+(defparameter *rec-pool-fix* (make-array 32768 :element-type '(unsigned-byte 32) :initial-element 0)
   "each load of one: where its displacement is in the block, and which constant")
 (defparameter *rec-nfix* 0)
 (defparameter *rec-insn-index* 0 "which instruction of its block is being translated (the translator sets it)")
@@ -161,8 +161,10 @@
             (when (and (> (aref *rec-vuses* g) most) (= (aref *rec-valias* g) +no-reg+))
               (setq best g most (aref *rec-vuses* g))))
           (when (< best ng)
-            (let* ((extra (< k +rec-nvalias-extra+))
-                   (idx (if extra k (- (- +rec-nvscratch+ 1) (- k +rec-nvalias-extra+))))
+            ;; Prefer low XMM scratch left free by this block's scratch peak before EVEX-only
+            ;; xmm16..xmm31 so VEX/SSE forms avoid rec-vlow bounces and shorter encodings apply.
+            (let* ((extra (>= k savail))
+                   (idx (if extra (- k savail) (- (- +rec-nvscratch+ 1) k)))
                    (xmm (if extra (aref *rec-valias-extra* idx) (aref *rec-vscratch* idx))))
               (declare (type u8 idx xmm))
               (setf (aref *rec-valias* best) xmm

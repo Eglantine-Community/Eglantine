@@ -41,8 +41,8 @@
               (count-forms 'rec-spill-out emit) (count-forms 'rec-spill-in emit)
               (count-forms 'rec-spill-const emit) (count-forms 'rec-x86-spill emit))))
   ;; with too few slots it says so
-  (let ((*rec-gen-spill-slots* 8))
-    (format t "a spill area of 8 slots: ~A~%" (or (rec-unfit-line insn (list v)) "fits"))))
+  (let ((*rec-gen-spill-slots* 4))
+    (format t "a spill area of 4 slots: ~A~%" (or (rec-unfit-line insn (list v)) "fits"))))
 
 ;; the scratch word a float flag tile's status goes through (genx86.lisp, REC-SCRATCH-OFF-FORM): the SPU's
 ;; state names none, so it is the last slot of its spill area, which no variant spills to

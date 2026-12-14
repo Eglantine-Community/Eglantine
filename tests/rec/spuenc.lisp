@@ -12,7 +12,7 @@
 ;; the recompiler's moves on each kind of host (vec.lisp's *REC-VMOVE-FORMS*), named as X86-FORM-INDEX finds them
 (defvar *moves* (append '(isa.x86::mov.r64.r/m64 isa.x86::mov.r/m64.r64 isa.x86::mov.r64.imm64
                           isa.x86::mov.r32.r/m32 isa.x86::mov.r/m32.r32 isa.x86::mov.r/m32.imm32
-                          isa.x86::mov.r32.imm32)
+                          isa.x86::mov.r32.imm32 isa.x86::movzx.r32.r/m8 isa.x86::mov.r/m8.r8)
                         (loop for tier in *rec-vmove-forms*
                               append (loop for k in (cdr tier)
                                            collect (x86f-name (or (x86-form-named (cdr k))
@@ -77,6 +77,11 @@
                                      when w collect (if (= w 64) 'isa.x86::vmovq.xmm.r64/m64 'isa.x86::vmovd.xmm.r32/m32))
                                (list (second op)
                                      (if (eql (getf tile :rwidth) 32) 'isa.x86::vmovd.r32/m32.xmm 'isa.x86::vmovq.r64/m64.xmm)))))
+                    ((and (consp op) (eq (car op) :fpflags))
+                     (let ((tile (isel::x86-tile-of op)))
+                       (append (loop for w in (getf tile :widths)
+                                     when w collect (if (= w 64) 'isa.x86::vmovq.xmm.r64/m64 'isa.x86::vmovd.xmm.r32/m32))
+                               (list (rec-glue-form-name :status-load nil) (second op) (rec-glue-form-name :status-store nil)))))
                     ((consp op) (error "plan-forms: a node kind this test does not know: ~S" op))
                     (t (list op))))
             ops)))

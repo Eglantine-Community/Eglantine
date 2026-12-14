@@ -1,8 +1,8 @@
-the map's scratch XMM: 16, an instruction's pool: 32 values 96 reads
+the map's scratch XMM: 16, an instruction's pool: 32 values 256 reads
 no spill area: rec spu a: covered by isel, no variant fits an instruction's 32 pool values (needs 40): interpreted
 a spill area of 64 slots: fits
-the spill holds 16 XMM, reads 10 values 10 times, takes 18 slots
-its code: 8 subplans stored, 8 loaded back, 10 values copied, 20 forms on a copy
-a spill area of 8 slots: rec spu a: covered by isel, no variant fits an instruction's 32 pool values (needs 40): interpreted
+the spill holds 16 XMM, reads 10 values 20 times, takes 8 slots
+its code: 8 subplans stored, 8 loaded back, 0 values copied, 0 forms on a copy
+a spill area of 4 slots: rec spu a: covered by isel, no variant fits an instruction's 32 pool values (needs 40): interpreted
 the SPU's spill slots: 127, its scratch word: (+ (slot-offset isa.spu:spu isa.spu::rec-spill) 2032)
 [exit 0]

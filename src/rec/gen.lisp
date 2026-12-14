@@ -983,21 +983,26 @@
              (uses (spill-uses writes kinds))
              (roots (spill-roots writes kinds))
              (reads (spill-pool-reads writes kinds))
-             ;; a value read twice or more is copied once and read where the copy lies
-             (consts (loop for (v . n) in reads when (> n 1) collect v))
+             (total-reads (loop for (nil . n) in reads sum n))
+             ;; Copy repeated pool constants into the spill area only when direct pool reads would
+             ;; overflow an instruction's pool-fixup share; otherwise read [rip+pool] directly and
+             ;; save the runtime copy prologue (rec-spill-const) and spill slots.
+             (consts (when (> total-reads +rec-pool-insn-loads+)
+                       (loop for (v . n) in reads when (> n 1) collect v)))
+             (loads (if consts (length reads) total-reads))
              (shared (count-if (lambda (e) (and (> (cdr e) 1) (spill-key-p (car e) roots))) uses))
              (opbase (+ (length consts) shared)))
         (when (= level 0)
           ;; the shared plans as VARIANT-SHARE-NEED holds them, every repeated subplan in its register,
           ;; only the pool's values copied: what keeps them from fitting is the pool's reads alone
           (return-from variant-spill-need
-            (let ((sh (variant-share-need writes)))
+            (let ((sh (and consts (variant-share-need writes))))
               (and sh
                    (list :share :uses (getf (cdr sh) :uses) :defs nil :spill 0 :roots roots :consts consts
                          :next (length consts) :opbase (length consts) :opnext (length consts)
                          :temps (getf (cdr sh) :temps) :vtemps (max (getf (cdr sh) :vtemps) (if consts 1 0))
                          :ktemps (shared-temps writes kinds uses :k64)
-                         :values (length reads) :loads (length reads) :slots (length consts))))))
+                         :values (length reads) :loads loads :slots (length consts))))))
         (when (= level 1)
           ;; only as many repeated subplans as the registers need kept in the spill area, the others
           ;; held in their registers as the shared plans hold them
@@ -1008,7 +1013,7 @@
                       :next (length consts) :opbase n :opnext n
                       :temps temps :vtemps (max vtemps (if consts 1 0))
                       :ktemps (shared-temps writes kinds uses :k64)
-                      :values (length reads) :loads (length reads)
+                      :values (length reads) :loads loads
                       ;; none of them is enough: its needs are those with all of them kept there
                       :slots (if fit n (+ (length consts) shared)))))))
         (multiple-value-bind (temps deep) (spill-temps writes kinds roots :i64 level)
@@ -1020,7 +1025,7 @@
                   ;; a copy of a pool value goes through an XMM register before any plan holds one
                   :vtemps (max vtemps (if consts 1 0))
                   :ktemps (shared-temps writes kinds uses :k64)
-                  :values (length reads) :loads (length reads) :slots (+ opbase deep)))))))
+                  :values (length reads) :loads loads :slots (+ opbase deep)))))))
 
   (defun spill-fits-p (sp)
     "do the needs of spill SP fit the scratch registers, an instruction's share of the pool and the

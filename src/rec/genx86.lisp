@@ -88,11 +88,50 @@
           (let ((w (rec-find-form (x86f-name (isel::x86-widen-form f)))))
             (push (cons mode w) *widen-forms*)
             w))))
+  (defun symmetric-2-expr-p (expr a b)
+    "is EXPR structurally symmetric in A and B (pure bitwise, integer arithmetic, or equality)?"
+    (cond ((not (consp expr)) nil)
+          ((and (eq (car expr) 'core:wrap) (= (length expr) 3))
+           (symmetric-2-expr-p (third expr) a b))
+          ((and (eq (car expr) 'core:vmap) (= (length expr) 5)
+                (consp (third expr)) (eq (first (third expr)) 'lambda)
+                (= (length (second (third expr))) 2)
+                (equal (fourth expr) a) (equal (fifth expr) b))
+           (destructuring-bind (la lb) (second (third expr))
+             (symmetric-2-expr-p (third (third expr)) la lb)))
+          ((and (member (car expr) '(logand logior logxor + * min max)) (= (length expr) 3))
+           (or (and (equal (second expr) a) (equal (third expr) b))
+               (and (equal (second expr) b) (equal (third expr) a))))
+          ((and (eq (car expr) 'if) (= (length expr) 4) (consp (second expr))
+                (eq (car (second expr)) '=) (= (length (second expr)) 3))
+           (let ((t1 (second (second expr))) (t2 (third (second expr))))
+             (and (or (and (equal t1 a) (equal t2 b)) (and (equal t1 b) (equal t2 a)))
+                  (not (or (equal (third expr) a) (equal (third expr) b)
+                           (equal (fourth expr) a) (equal (fourth expr) b))))))
+          (t nil)))
+  (defvar *comm-pool-swap* (make-hash-table :test 'eq) "x86 op -> COMM-POOL-SWAP-P")
+  (defun comm-pool-swap-p (op)
+    "may a 2-operand x86 form OP commute its operands so a pool constant at operand 0 moves into
+     operand 1's 128-bit memory operand (derived declaratively from the tile's :body)?"
+    (if (not (symbolp op))
+        nil
+        (multiple-value-bind (v hit) (gethash op *comm-pool-swap*)
+          (if hit
+              v
+              (setf (gethash op *comm-pool-swap*)
+                    (and (not (pool-operand-form-p op 0))
+                         (pool-operand-form-p op 1)
+                         (let* ((tile (isel::x86-tile-of op))
+                                (params (and tile (getf tile :params))))
+                           (and (= (length params) 2)
+                                (symmetric-2-expr-p (getf tile :body) (first params) (second params))))))))))
   (defvar *pool-operands* (make-hash-table :test 'eq)
     "plan node -> POOL-OPERANDS of it: a subplan the plans repeat as one list stays one list")
   (defun pool-operands (plan)
     "PLAN with each static 128-bit leaf a form may read from memory made
-     (:leaf (:pool value)): an operand in the block's pool, no register"
+     (:leaf (:pool value)): an operand in the block's pool, no register.
+     For commutative 2-operand forms whose operand 0 is a pool leaf and operand 1 is not,
+     swap them so operand 0 folds directly into operand 1's memory operand"
     (cond ((or (null plan) (member (car plan) '(:leaf :call))) plan)
           ((gethash plan *pool-operands*))
           (t
@@ -101,12 +140,19 @@
                      (let ((a (pool-operands (third plan))) (b (pool-operands (fourth plan))))
                        (if (and (eq a (third plan)) (eq b (fourth plan))) plan (list :static (second plan) a b)))
                      (destructuring-bind (op rkind okinds &rest children) (cdr plan)
-                       (let ((new (loop for c in children for k in okinds for i from 0
-                                        collect (if (and (eq k :v128) (pool-leaf-p c k) (not (mem-leaf-p c))
-                                                         (pool-operand-form-p op i))
-                                                    (list :leaf (list :pool (second c)))
-                                                    (pool-operands c)))))
-                         (if (every #'eq new children) plan (list* :op op rkind okinds new)))))))))
+                       (if (and (= (length children) 2)
+                                (eq (first okinds) :v128) (eq (second okinds) :v128)
+                                (pool-leaf-p (first children) :v128) (not (mem-leaf-p (first children)))
+                                (not (pool-leaf-p (second children) :v128))
+                                (comm-pool-swap-p op))
+                           (list :op op rkind okinds (pool-operands (second children))
+                                 (list :leaf (list :pool (second (first children)))))
+                           (let ((new (loop for c in children for k in okinds for i from 0
+                                            collect (if (and (eq k :v128) (pool-leaf-p c k) (not (mem-leaf-p c))
+                                                             (pool-operand-form-p op i))
+                                                        (list :leaf (list :pool (second c)))
+                                                        (pool-operands c)))))
+                             (if (every #'eq new children) plan (list* :op op rkind okinds new))))))))))
   (defun writes-pool-operands (writes)
     (mapcar (lambda (w) (cons (car w) (pool-operands (cdr w)))) writes))
   (defun byte-operands (ops mem)
