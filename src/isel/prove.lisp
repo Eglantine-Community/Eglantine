@@ -642,11 +642,11 @@
              (cond ((eql c 1) (blast (second args) env need))
                    ((eql c 0) (blast (or (third args) 0) env need))
                    ((and (or (ub-branch-p (second args))
-                             (and (not (eql *blast-path* 1)) (null env) (static-p (first args))))
+                             (and (not (eql *blast-path* 1)) (null env) (fboundp 'static-p) (static-p (first args))))
                          (eq (aig-sat (aig-and *blast-path* c) 10000) :unsat))
                     (blast (or (third args) 0) env need))
                    ((and (or (ub-branch-p (third args))
-                             (and (not (eql *blast-path* 1)) (null env) (static-p (first args))))
+                             (and (not (eql *blast-path* 1)) (null env) (fboundp 'static-p) (static-p (first args))))
                          (eq (aig-sat (aig-and *blast-path* (logxor 1 c)) 10000) :unsat))
                     (blast (second args) env need))
                    (t (bv-mux c
@@ -668,10 +668,10 @@
         ((and (eq op 'fcvt) (keywordp (first args)) (keywordp (second args)) (keywordp (third args)))
          (blast-fcvt x env))
         ;; an operation's flags word: a function of its operands, tininess deciding underflow alone (fpflags.lisp)
-        ((and (eq op 'fflags) (fflags-parts x))
+        ((and (eq op 'fflags) (fboundp 'fflags-parts) (fflags-parts x))
          (blast-fflags x env))
         ;; FSAT, FMIN and FMAX of singles: the comparisons that define them (tile.lisp's FLOAT-BODY)
-        ((and (member op '(fsat fmin fmax)) (float-body x))
+        ((and (member op '(fsat fmin fmax)) (fboundp 'float-body) (float-body x))
          (blast (float-body x) env need))
         ;; a denormal flushed to the zero of its sign (fdaz, fftz: DAZ, FTZ, VMX's NJ): a test of the exponent's
         ;; bits, exact
@@ -847,7 +847,7 @@
             (pushnew *fexact-inexact-case* *prove-exact* :test #'string=)
             (let ((lit (blast-bool (fexact-inexact-test x) env)))
               ;; tied to a flags word's inexact flag of the same operation (fpflags.lisp)
-              (fflags-note-spelling x lit env)
+              (when (fboundp 'fflags-note-spelling) (fflags-note-spelling x lit env))
               lit))
            ;; an overflow, underflow or invalid flag: its operands' classes and its results (fexact.lisp)
            ((and (member op '(= /=)) (fexact-flag-test x))
@@ -856,8 +856,8 @@
                                (blast-bool (first spelled) env))))
               ;; an underflow's other spelling, tied to it once the plan is blasted; an invalid or overflow
               ;; flag tied to a flags word's (fpflags.lisp)
-              (fflags-note-underflow x lit env)
-              (fflags-note-spelling x lit env)
+              (when (fboundp 'fflags-note-underflow) (fflags-note-underflow x lit env))
+              (when (fboundp 'fflags-note-spelling) (fflags-note-spelling x lit env))
               lit))
            ((member op '(= /= < > <= >=))
             (let ((vs (blast-args args env nil)) (r 1))
@@ -1362,7 +1362,7 @@
              (push (list key operands result *prove-host* out other) *prove-floats*)
              ;; a guest's directed result, tied to its spelling from the result to nearest once the plan
              ;; is blasted (fpflags.lisp's FFLAGS-RESIDUAL-FACTS)
-             (when (and (not *prove-host*) (fexact-directed-op-p x))
+             (when (and (not *prove-host*) (fboundp 'fflags-residual-facts) (fexact-directed-op-p x))
                (push (list key x env result w) *prove-directed*))
              out)))))))
 
@@ -1566,7 +1566,7 @@
      expression of fields ((wrap 2 ra)); nil for anything else"
     (cond ((integerp x) (bv-const x))
           ((and (symbolp x) (assoc x *prove-fields*)) (leaf-input x (cdr (assoc x *prove-fields*))))
-          ((and (consp x) (static-p x) (not (eq (car x) 'quote)))
+          ((and (consp x) (fboundp 'static-p) (static-p x) (not (eq (car x) 'quote)))
            (let ((v (catch 'unprovable (blast x nil nil))))
              (and (vectorp v) v)))
           (t nil)))
@@ -1688,7 +1688,7 @@
      every host float form's operands are finite (:lemma, HOST-FLOAT-LEMMA). A
      counterexample is REFUTE's to judge (SIDES and ASSUME-TEST: RUN-ONCE's)"
     ;; the underflow flags' residual spelling, where the plan reads them so (fpflags.lisp)
-    (fflags-residual-facts)
+    (when (fboundp 'fflags-residual-facts) (fflags-residual-facts))
     (let* ((context (aig-and assume (aig-and (ackermann) (aig-and (float-ackermann) (aig-and (float-directed-facts) (float-facts))))))
            (goal (aig-and differ context))
            (r (aig-sat goal *prove-budget*)))

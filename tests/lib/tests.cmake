@@ -247,8 +247,9 @@ endforeach()
 # the chip's pitch and level tables proved against its law by SAT (tests/lib/synprove.lisp, src/isel/prove.lisp)
 foreach(chip opl2 opl3 spkr)
     xspe_eval_test(lib_synprove_${chip} ${XSPE_CORE} ${CMAKE_CURRENT_LIST_DIR}/aud${chip}.lisp ${XSPE_LIB}
-        ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/src/isel/fexact.lisp
-        ${PROJECT_SOURCE_DIR}/src/isel/prove.lisp ${CMAKE_CURRENT_LIST_DIR}/synprove.lisp)
+        ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/src/isel/satcore.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/fexact.lisp ${PROJECT_SOURCE_DIR}/src/isel/prove.lisp
+        ${CMAKE_CURRENT_LIST_DIR}/synprove.lisp)
 endforeach()
 # run-until-frame-end (src/lib/sched.lisp): frame completion, insn/frame limits, and preserving fault/exit stop codes
 xspe_eval_test(lib_sched ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/sched.lisp)

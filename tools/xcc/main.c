@@ -33,12 +33,38 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
-#if !defined(_WIN32) && !defined(__DJGPP__)
+#if defined(_WIN32)
+#include <io.h>
+static int
+cc_exists(const char *p)
+{
+	return _access(p, 0) == 0;
+}
+static int
+cc_exec_ok(const char *p)
+{
+	return _access(p, 0) == 0;
+}
+#define CC_PATH_SEP ';'
+#else
+#if !defined(__DJGPP__)
 #include <errno.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
+static int
+cc_exists(const char *p)
+{
+	return access(p, F_OK) == 0;
+}
+static int
+cc_exec_ok(const char *p)
+{
+	return access(p, X_OK) == 0;
+}
+#define CC_PATH_SEP ':'
 #endif
 
 #include "cc.h"
@@ -912,6 +938,19 @@ static int no_libc;
  * library and cbcaot there (tools/dist/dist.sh) */
 static char cc_self[4096];
 
+static char *
+cc_last_sep(char *s)
+{
+	char *f = strrchr(s, '/');
+#if defined(_WIN32)
+	char *b = strrchr(s, '\\');
+
+	if (b && (!f || b > f))
+		return b;
+#endif
+	return f;
+}
+
 static void
 cc_self_find(const char *argv0)
 {
@@ -928,7 +967,11 @@ cc_self_find(const char *argv0)
 		}
 	}
 #endif
+#if defined(_WIN32)
+	if (strchr(argv0, '/') || strchr(argv0, '\\')) {
+#else
 	if (strchr(argv0, '/')) {
+#endif
 		if (strlen(argv0) >= sizeof cc_self)
 			goto none;
 		strcpy(cc_self, argv0);
@@ -937,13 +980,13 @@ cc_self_find(const char *argv0)
 		const char *p = getenv("PATH"), *e;
 
 		for (; p && *p; p = *e ? e + 1 : e) {
-			for (e = p; *e && *e != ':'; e++)
+			for (e = p; *e && *e != CC_PATH_SEP; e++)
 				;
 			if (e > p && (size_t)(e - p) + strlen(argv0) + 2 < sizeof cc_self) {
 				memcpy(cc_self, p, (size_t)(e - p));
 				cc_self[e - p] = '/';
 				strcpy(cc_self + (e - p) + 1, argv0);
-				if (access(cc_self, X_OK) == 0)
+				if (cc_exec_ok(cc_self))
 					goto found;
 			}
 		}
@@ -952,7 +995,7 @@ none:
 	cc_self[0] = 0;
 	return;
 found:
-	slash = strrchr(cc_self, '/');
+	slash = cc_last_sep(cc_self);
 	if (slash == NULL)
 		goto none;
 	*slash = 0;
@@ -962,7 +1005,7 @@ found:
 static const char *
 cc_beside(char *buf, size_t n, const char *rel)
 {
-	if (cc_self[0] == 0 || (size_t)snprintf(buf, n, "%s/%s", cc_self, rel) >= n || access(buf, F_OK) != 0)
+	if (cc_self[0] == 0 || (size_t)snprintf(buf, n, "%s/%s", cc_self, rel) >= n || !cc_exists(buf))
 		return NULL;
 	return buf;
 }
@@ -979,7 +1022,7 @@ cc_libc_dir(void)
 	if (d && *d)
 		return d;
 #ifdef XCC_LIBC_DIR
-	if (access(XCC_LIBC_DIR "/start.c", F_OK) == 0)
+	if (cc_exists(XCC_LIBC_DIR "/start.c"))
 		return XCC_LIBC_DIR;
 #endif
 	if (cc_beside(buf, sizeof buf, "libc/start.c") || cc_beside(buf, sizeof buf, "src/tools/xcc/libc/start.c")) {
@@ -1000,7 +1043,7 @@ cc_link_exec(const char *image, const char *out)
 	static char beside[4200], rtbuf[4200];
 
 #ifdef XCC_CBCAOT
-	if ((cb == NULL || !*cb) && access(XCC_CBCAOT, X_OK) == 0)
+	if ((cb == NULL || !*cb) && cc_exec_ok(XCC_CBCAOT))
 		cb = XCC_CBCAOT;
 #endif
 	/* a dist's: cbcaot and its runtime cbcaot_exe beside this xcc (tools/dist/dist.sh) */
@@ -1014,9 +1057,11 @@ cc_link_exec(const char *image, const char *out)
 		return 0;
 	}
 #if defined(_WIN32)
+	(void)rt;
 	fprintf(stderr, "xcc: the link runs cbcaot, and this xcc cannot start a program on Windows yet " CC_DOC "\n");
 	return 0;
 #elif defined(__DJGPP__)
+	(void)rt;
 	fprintf(stderr, "xcc: the link runs cbcaot, and this xcc cannot start a program on MS-DOS yet " CC_DOC "\n");
 	return 0;
 #else

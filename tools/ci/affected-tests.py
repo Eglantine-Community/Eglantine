@@ -176,6 +176,46 @@ def cache_keys_declared(text):
 
 # --- the trees
 
+def is_abs(p):
+    return p.startswith('/') or os.path.isabs(p)
+
+
+class _Tree(ss.Tree):
+    """suite-set.py's Tree with Windows drive-letter and separator normalization"""
+
+    def __init__(self, build, src):
+        self.build, self.src = build, src
+        self._build_nc = os.path.normcase(build)
+        self._src_nc = os.path.normcase(src)
+        if os.name == 'nt':
+            pats = [(build, '$B'), (build.replace('\\', '/'), '$B'),
+                    (src, '$S'), (src.replace('\\', '/'), '$S')]
+            self._norm_pats = [(re.compile(re.escape(p), re.I), repl) for p, repl in pats]
+        else:
+            self._norm_pats = None
+
+    def inbuild(self, p):
+        pn = os.path.normcase(os.path.normpath(p))
+        return pn == self._build_nc or pn.startswith(self._build_nc + os.sep)
+
+    def rel(self, p):
+        p = os.path.normpath(p if is_abs(p) else os.path.join(self.build, p))
+        if self.inbuild(p):
+            return None
+        pn = os.path.normcase(p)
+        if pn == self._src_nc or pn.startswith(self._src_nc + os.sep):
+            r = os.path.relpath(p, self.src)
+            return r.replace('\\', '/') if os.name == 'nt' else r
+        return None
+
+    def norm(self, text):
+        if self._norm_pats is None:
+            return text.replace(self.build, '$B').replace(self.src, '$S')
+        for pat, repl in self._norm_pats:
+            text = pat.sub(repl, text)
+        return text
+
+
 class Reads:
     """what each test of one configured build tree reads: per test its command line ($S and $B for the trees),
     the source files and folders it reads, and the configure-written files it reads (their text)"""
@@ -195,8 +235,7 @@ class Reads:
                           % (build, gen or 'no generator'))
         self.ninja_exe = self.cache.get('CMAKE_MAKE_PROGRAM', ('', 'ninja'))[1]
         self.ctest_exe = self.cache.get('CMAKE_CTEST_COMMAND', ('', 'ctest'))[1]
-        self.tree = ss.Tree.__new__(ss.Tree)  # suite-set.py's path helpers on these two roots
-        self.tree.build, self.tree.src = self.build, self.src
+        self.tree = _Tree(self.build, self.src)
         self.tests = None
 
     def ninja(self, *args):
@@ -229,7 +268,7 @@ class Reads:
             q = p if os.path.isabs(p) else os.path.join(self.build, p)
             if os.path.isfile(q) and os.path.getmtime(q) > built:
                 return '%s changed after it (%s against build.ninja\'s %s)' % (
-                    self.tree.rel(q) or os.path.relpath(q, self.build),
+                    self.tree.rel(q) or os.path.relpath(q, self.build).replace('\\', '/'),
                     time.strftime('%H:%M:%S', time.localtime(os.path.getmtime(q))),
                     time.strftime('%H:%M:%S', time.localtime(built)))
         return self._globs_changed()
@@ -278,7 +317,7 @@ class Reads:
             return None
         if 'GLOB mismatch' not in said:
             raise Failed('%s -P (a copy of %s) failed (%d): %s' % (cmake, path, r.returncode, said.strip()[-400:]))
-        moved = [x.strip() for x in said.splitlines() if re.match(r'^\s+[+-]/', x)]
+        moved = [x.strip() for x in said.splitlines() if re.match(r'^\s+[+-](?:/|[A-Za-z]:[\\/])', x)]
         return 'a CONFIGURE_DEPENDS glob changed: %s' % (' '.join(self.tree.norm(m) for m in moved[:6]) +
                                                           (' ...' if len(moved) > 6 else '') or 'its list differs')
 
@@ -287,7 +326,7 @@ class Reads:
         got, newest = set(), (0, None)
         for line in self.ninja('-t', 'query', 'build.ninja').splitlines():
             p = line.strip().lstrip('|').strip()
-            if p.startswith('/'):
+            if is_abs(p):
                 r = self.tree.rel(p)
                 if r is not None:
                     got.add(r)
@@ -303,7 +342,8 @@ class Reads:
         # the cmake lines this tree's tests were registered from (every frame of their backtraces)
         graph = j.get('backtraceGraph', {})
         files = graph.get('files', [])
-        self.sites = {(os.path.realpath(files[n['file']]), n.get('line')) for n in graph.get('nodes', [])
+        self.sites = {(os.path.normcase(os.path.realpath(files[n['file']])), n.get('line'))
+                      for n in graph.get('nodes', [])
                       if 'file' in n and n['file'] < len(files)}
         self._built = {}
         tests, written = {}, None
@@ -320,7 +360,7 @@ class Reads:
                  'disabled': bool(props.get('DISABLED'))}
             dvars = {}
             # a -P script names what it reads under a folder it is given (_script): the folder is not all read
-            script = cmd[cmd.index('-P') + 1] if (cmd and os.path.basename(cmd[0]).startswith('cmake')
+            script = cmd[cmd.index('-P') + 1] if (cmd and os.path.basename(cmd[0]).lower().startswith('cmake')
                                                   and '-P' in cmd[:-1]) else None
             for i, a in enumerate(cmd):
                 key, vals = None, [a]
@@ -340,14 +380,14 @@ class Reads:
                 self._script(script, dvars, r, set())
             for e in props.get('ENVIRONMENT') or []:
                 if '=' in e:
-                    for v in re.split(r'[:;]', e.split('=', 1)[1]):
+                    for v in re.split(r';|:(?![\\/])', e.split('=', 1)[1]):
                         self._arg(v, r, root_ok=False)
             wd = props.get('WORKING_DIRECTORY')
             if wd:
                 self._arg(wd, r, root_ok=False)
             # a script run by its interpreter reads what it opens, which its command line does not say
-            if cmd and re.match(r'^(python[0-9.]*|sh|bash|dash|perl)$', os.path.basename(cmd[0])):
-                own = [self.tree.rel(a) for a in cmd[1:] if a.startswith('/') and os.path.isfile(a)]
+            if cmd and re.match(r'^(python[0-9.]*|sh|bash|dash|perl)(\.exe)?$', os.path.basename(cmd[0]), re.I):
+                own = [self.tree.rel(a) for a in cmd[1:] if is_abs(a) and os.path.isfile(a)]
                 own = [x for x in own if x is not None]
                 if own:
                     r['whole'].append('%s runs in its interpreter and reads what it opens' % own[0])
@@ -387,13 +427,13 @@ class Reads:
     # what one value of a command line reads
     def _arg(self, v, r, root_ok):
         for pre in ('-I', '-L'):
-            if v.startswith(pre + '/'):
+            if v.startswith(pre) and is_abs(v[len(pre):]):
                 v = v[len(pre):]
-        if not v.startswith('/'):
+        if not is_abs(v):
             return
         p = os.path.normpath(v)
         if self.tree.inbuild(p):
-            if p == self.build or os.path.isdir(p):
+            if os.path.normcase(p) == self.tree._build_nc or os.path.isdir(p):
                 return
             self._built_reads(p, r)
             return
@@ -424,7 +464,7 @@ class Reads:
         for line in open(os.path.join(self.build, 'build.ninja'), encoding='utf-8', errors='replace'):
             m = re.match(r'^build ((?:[^:$]|\$.)*):', line)
             if m:
-                outs = [o for o in self._ninja_paths(m.group(1)) if o != '|']
+                outs = [o.replace('\\', '/') for o in self._ninja_paths(m.group(1)) if o != '|']
                 self.outputs.update(outs)
                 out = outs[0] if outs else None
                 rest = self._ninja_paths(line[m.end():])
@@ -436,9 +476,9 @@ class Reads:
                         explicit.append(t)
                     self.objdirs[out] = {os.path.dirname(x) for x in map(self.tree.rel, explicit) if x is not None}
             elif out and line.startswith('  DEFINES = '):
-                self.defines[out] = {self.tree.rel(p) for p in re.findall(r'(/[^\s"\\]+)', line)} - {None}
+                self.defines[out] = {self.tree.rel(p) for p in re.findall(r'((?:[A-Za-z]:)?/[^\s"\\]+)', line)} - {None}
             elif out in self.objdirs and line.startswith('  INCLUDES = '):
-                for d in re.findall(r'-I(/\S+)', line):
+                for d in re.findall(r'-I((?:[A-Za-z]:[\\/]|/)\S+)', line):
                     rel = self.tree.rel(d)
                     if rel is not None:
                         self.objdirs[out].add(rel)
@@ -448,7 +488,7 @@ class Reads:
         cur = None
         for line in self.ninja('-t', 'deps').splitlines():
             if line and not line.startswith(' '):
-                cur = line.split(':', 1)[0]
+                cur = re.split(r':(?:\s|$)', line, maxsplit=1)[0].replace('\\', '/')
                 self.deps[cur] = set()
             elif cur and line.strip():
                 rel = self.tree.rel(line.strip())
@@ -460,7 +500,7 @@ class Reads:
         compile definitions name, and its objects' headers (from the deps log, or for an object not built yet
         its header folders, kept apart: a configure-only tree has no deps log to compare); a file the build does
         not make is the configure step's (its text kept)"""
-        relb = os.path.relpath(path, self.build)
+        relb = os.path.relpath(path, self.build).replace('\\', '/')
         if relb not in self._built:
             got = {'files': set(), 'written': {}, 'hfiles': set(), 'hprefixes': set(), 'unbuilt': set()}
             if relb in self.outputs:
@@ -468,14 +508,14 @@ class Reads:
                     line = line.strip()
                     if not line:
                         continue
-                    if line.startswith('/'):
+                    if is_abs(line):
                         rel = self.tree.rel(line)
                         if rel is not None:
                             got['files'].add(rel)
                             continue
                         if not self.tree.inbuild(line):
                             continue
-                        line = os.path.relpath(line, self.build)
+                        line = os.path.relpath(line, self.build).replace('\\', '/')
                     if line in self.outputs:
                         got['files'] |= self.defines.get(line, set())
                         if line in self.deps:
@@ -517,7 +557,7 @@ class Reads:
                 if v is None:
                     r['whole'].append('%s:%d includes %s, which this script cannot resolve' % (rel, line, args[0]))
                     r['prefixes'].add('')
-                elif v.startswith('/'):
+                elif is_abs(v):
                     self._script(v, dvars, r, seen)
                 continue
             if name in TEXT_COMMANDS:
@@ -528,9 +568,9 @@ class Reads:
                     if val is None:
                         continue
                     for item in val.split(';'):
-                        if not item.startswith('/') or self.tree.rel(item) is None:
+                        if not is_abs(item) or self.tree.rel(item) is None:
                             continue
-                        if not m.group(2) and os.path.normpath(item) == self.src:
+                        if not m.group(2) and os.path.normcase(os.path.normpath(item)) == self.tree._src_nc:
                             r['whole'].append('%s:%d hands on the source tree (%s)' % (rel, line, m.group(0)))
                             r['prefixes'].add('')
                             continue
@@ -675,7 +715,7 @@ def make_base(head, rng, declared):
     src_r, build_r = os.path.realpath(src), os.path.realpath(build)
     args = []
     for k, (typ, val) in keys.items():
-        val = val.replace(head.build, build_r).replace(head.src, src_r)
+        val = head.tree.norm(val).replace('$B', build_r.replace('\\', '/')).replace('$S', src_r.replace('\\', '/'))
         # a key given on the command line and never declared has no type of its own
         args.append('-D%s=%s' % (k, val) if typ == 'UNINITIALIZED' else '-D%s:%s=%s' % (k, typ, val))
     key = hashlib.sha256(('\n'.join([rng.base] + args)).encode()).hexdigest()
@@ -759,12 +799,12 @@ def other_configurations(tree, path):
                                                                 '|'.join(map(re.escape, targets))))
     found = []
     for fp, line, args, conds in registrations(src):
-        if (os.path.realpath(fp), line) in tree.sites:
+        if (os.path.normcase(os.path.realpath(fp)), line) in tree.sites:
             continue
         if pat.search(' '.join(args)) or any(pat.search(c) for c in conds):
             tname = unquote(args[1]) if len(args) > 1 and args[0] == 'NAME' else ''
             if not tname or '${' in tname:
-                tname = '%s:%d' % (os.path.relpath(fp, src), line)
+                tname = '%s:%d' % (os.path.relpath(fp, src).replace('\\', '/'), line)
             found.append((tname, ' and '.join('if(%s)' % c for c in conds) or 'no condition'))
     return found
 
