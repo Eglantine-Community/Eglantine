@@ -88,11 +88,13 @@
 (defconstant +rec-held-max+ (ash +rec-slots+ -1))
 
 (defmacro define-rec-table ()
-  "the block table's arrays, of +rec-slots+ elements"
-  (let ((n (ash 1 (rec-slot-bits))))
+  "the block table's arrays, of +rec-slots+ elements, and the link-cell table's arrays"
+  (let ((n (ash 1 (rec-slot-bits)))
+        (m (rec-code-links)))
     `(progn
        (declaim (type (simple-array u64 (,n)) *rec-tag* *rec-mask*)
-                (type (simple-array u32 (,n)) *rec-entry*)
+                (type (simple-array u32 (,n)) *rec-entry* *rec-cell*)
+                (type (simple-array u32 (,m)) *rec-cell-to*)
                 (type (simple-array u8 (,n)) *rec-len* *rec-hook*))
        (defparameter *rec-tag* (make-array ,n :element-type '(unsigned-byte 64) :initial-element 0)
          "the key (the guest address, and its mode) + 1 of the block in each slot (0: none)")
@@ -103,22 +105,21 @@
        (defparameter *rec-hook* (make-array ,n :element-type '(unsigned-byte 8) :initial-element 0)
          "1 when the block's first instruction is a hook (rec-hook-p)")
        (defparameter *rec-mask* (make-array ,n :element-type '(unsigned-byte 64) :initial-element 0)
-         "which of the block's guest instructions are native (bit i: the i-th)"))))
+         "which of the block's guest instructions are native (bit i: the i-th)")
+       (defparameter *rec-cell* (make-array ,n :element-type '(unsigned-byte 32) :initial-element 0)
+         "the link cell of the block in each slot (a guest whose blocks link)")
+       (defparameter *rec-cell-to* (make-array ,m :element-type '(unsigned-byte 32) :initial-element 0)
+         "the slot + 1 of the block each link cell names, as the run loop filled it (rec-link-fill), 0 for none"))))
 
 (define-rec-table)
-(declaim (type u32 *rec-held*)
+(declaim (type u32 *rec-held* *rec-cells* *rec-gen*)
+         (type u8 *rec-unlinks-due*)
          (type u64 *rec-blocks* *rec-native* *rec-fallback* *rec-entered* *rec-ran* *rec-ran-native*
-               *rec-resets* *rec-lock-waits* *rec-generation*))
+               *rec-resets* *rec-lock-waits* *rec-generation* *rec-unlinked*))
 
 (defparameter *rec-held* 0 "blocks in the table")
-(declaim (type (simple-array u32 (1048576)) *rec-cell*) (type u32 *rec-cells* *rec-gen*))
-(defparameter *rec-cell* (make-array 1048576 :element-type '(unsigned-byte 32) :initial-element 0)
-  "the link cell of the block in each slot (a guest whose blocks link)")
 (defparameter *rec-cells* 0 "link cells given out since the last drop")
 (defparameter *rec-gen* 0 "drops so far")
-(declaim (type (simple-array u32 (1048576)) *rec-cell-to*) (type u8 *rec-unlinks-due*) (type u64 *rec-unlinked*))
-(defparameter *rec-cell-to* (make-array 1048576 :element-type '(unsigned-byte 32) :initial-element 0)
-  "the slot + 1 of the block each link cell names, as the run loop filled it (rec-link-fill), 0 for none")
 (defparameter *rec-unlinks-due* 0 "1: rec-drop dropped a block since the cells were last checked")
 (defparameter *rec-unlinked* 0 "cells emptied because the block they named was dropped (rec-unlink-dropped)")
 (defconstant +rec-count-linked+ 9 "runs that went on through a link past their first block (after lcode.lisp's counters)")
@@ -241,6 +242,17 @@
     (setq *rec-cells* (+ *rec-cells* 1))
     (host-code-link c +code-full+ 0 0)
     (setf (aref *rec-cell-to* c) 0)
+    c))
+
+(defun rec-new-cell-pair ()
+  "two contiguous link cells for a two-way inline link cache, emptied -> the first; never wraps"
+  (when (> (+ (logand *rec-cells* (- +code-links+ 1)) 2) +code-links+)
+    (setq *rec-cells* (+ *rec-cells* (- +code-links+ (logand *rec-cells* (- +code-links+ 1))))))
+  (let ((c (logand *rec-cells* (- +code-links+ 1))))
+    (setq *rec-cells* (+ *rec-cells* 2))
+    (host-code-link c +code-full+ 0 0)
+    (host-code-link (+ c 1) +code-full+ 0 0)
+    (setf (aref *rec-cell-to* c) 0 (aref *rec-cell-to* (+ c 1)) 0)
     c))
 
 (defun rec-new-cells (n)
@@ -420,7 +432,7 @@
     ;; pass 2: the code; a linking guest's block takes a cell, which its normal end jumps through
     (rec-block-begin key)
     (setq *rec-chain* (if (rec-links-p) 1 0) *rec-step-pos* (if (rec-step-pos-p) 1 0)
-          *rec-chain-guard* -1 *rec-cell-per-inst* 0)
+          *rec-chain-guard* -1 *rec-cell-per-inst* 0 *rec-link-ways* 1)
     (let ((entry (rec-emit-prologue)) (mask 0) (cell 0))
       (declare (type u64 mask) (type u32 cell))
       (setq at pc)

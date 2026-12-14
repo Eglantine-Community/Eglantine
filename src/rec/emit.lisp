@@ -123,8 +123,9 @@
 
 (defconstant +no-reg+ 255)
 
-(declaim (type u8 *rec-chain* *rec-cell-per-inst* *rec-space-cold-on*) (type u32 *rec-cell-now* *rec-scold-n*))
+(declaim (type u8 *rec-chain* *rec-cell-per-inst* *rec-link-ways* *rec-space-cold-on*) (type u32 *rec-cell-now* *rec-scold-n*))
 (defparameter *rec-chain* 0 "1: the guest's blocks link their normal exits (hosts.lisp)")
+(defparameter *rec-link-ways* 1 "link cells per exit: 2 for two-way inline link cache, 1 for single-way")
 (defparameter *rec-cell-now* 0 "the link cell of the block being written (a local table's: its first)")
 (defparameter *rec-space-cold-on* 0 "1: defer space-store write-hook checks to a cold tail after block end")
 (defparameter *rec-scold-n* 0 "pending cold space-store stubs for the current block (space.lisp)")

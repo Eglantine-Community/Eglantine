@@ -1,10 +1,10 @@
 other warm: ran 2 r4 0 entered 1 linked 0 same
 page0 warm: ran 19 r4 4 entered 5 linked 1 same
 write page2 bumps 1
-page0 after page2 write: ran 19 r4 4 entered 3 linked 2 same
+page0 after page2 write: ran 19 r4 4 entered 1 linked 1 same
 page0 after page0 write: ran 19 r4 40 entered 5 linked 1 same
 other warm2: ran 2 r4 40 entered 1 linked 0 same
 xpage warm: ran 18 r4 9 entered 5 linked 1 same
 write page2 bumps 1
-xpage after page2 write: ran 18 r4 9 entered 3 linked 2 same
+xpage after page2 write: ran 18 r4 9 entered 1 linked 1 same
 xpage after page1 write: ran 18 r4 33 entered 5 linked 1 same

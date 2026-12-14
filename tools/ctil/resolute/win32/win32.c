@@ -3594,7 +3594,7 @@ uint32_t CTIL_N(host_code_run_grv)(uint32_t entry, uint32_t *frame, const uint32
 	return fn(frame, banks, resume);
 }
 
-#define CODE_LINKS (1u << 20)
+#define CODE_LINKS (1u << 22)
 
 struct code_link {
 	uint64_t entry;

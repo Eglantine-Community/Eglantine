@@ -220,6 +220,7 @@
           (,begin)
           ;; an ahead-of-time block (aot.lisp) returns at each exit: no link cells in an object
           (setq *rec-chain* ,(if chain '(if (= *rec-aot* 1) 0 1) 0) *rec-cell-per-inst* ,(if (and chain local) 1 0)
+                *rec-link-ways* ,(if (and chain (not (rec-i386-p))) '(if (= *rec-aot* 1) 1 2) 1)
                 *rec-space-cold-on* ,(if (and local (not (rec-i386-p))) 1 0)
                 *rec-chain-guard* ,guard
                 *rec-call-hook-on* ,(if call-hook
@@ -275,17 +276,21 @@
               (setq n i)
               ,@(if explore
                     `((rec-explore-mark n)
-                      (let ((cell ,(if chain '(rec-new-cell) 0)) (npool *rec-npool*))
+                      (let ((cell ,(if chain (if (rec-i386-p) '(rec-new-cell) '(rec-new-cell-pair)) 0)) (npool *rec-npool*))
                         (declare (type u32 cell npool))
                         (setq *rec-cell-now* cell *rec-native-before* (logcount mask))
                         (rec-emit-end ,(funcall at 'n) n nil)
                         (rec-explore-block n entry mask npool)))
                   (if local
-                    `((let ((cell ,(if chain '(rec-new-cells +lcode-instances+) 0)))
+                    `((let ((cell ,(if chain
+                                       (if (rec-i386-p) '(rec-new-cells +lcode-instances+) '(rec-new-cells (* 2 +lcode-instances+)))
+                                       0)))
                         (setq *rec-cell-now* cell *rec-native-before* (logcount mask))
                         (rec-emit-end ,(funcall at 'n) n nil)
                         (lcode-commit inst mem pc n entry mask cell)))
-                    `((let ((cell ,(if chain '(if (= *rec-aot* 1) 0 (rec-new-cell)) 0)))
+                    `((let ((cell ,(if chain
+                                       (if (rec-i386-p) '(if (= *rec-aot* 1) 0 (rec-new-cell)) '(if (= *rec-aot* 1) 0 (rec-new-cell-pair)))
+                                       0)))
                         (setq *rec-cell-now* cell *rec-native-before* (logcount mask))
                         (rec-emit-end ,(funcall at 'n) n nil)
                         (rec-commit-block pc n entry mask cell first-hook))))))))
@@ -590,10 +595,19 @@
                (setq *ref-chain-total* (+ *ref-chain-total* n) *ref-chain-left* (- *ref-chain-left* n)
                      *ref-chain-native* (+ *ref-chain-native* native))
                (let* ((cell (aref *rec-cell* slot)) (e (aref *ref-link-entry* cell)) (pc ,pc))
-                 (if (and (/= e 0) (= (aref *ref-link-pc* cell) pc) (<= (aref *ref-link-len* cell) *ref-chain-left*))
-                     (setq slot (rec-slot pc))
-                     (progn (setq *ref-chain-last* cell)
-                            (return *ref-chain-total*)))))))))))
+                 (cond
+                   ((= e 0) (setq *ref-chain-last* cell) (return *ref-chain-total*))
+                   ((= (aref *ref-link-pc* cell) pc)
+                    (if (<= (aref *ref-link-len* cell) *ref-chain-left*)
+                        (setq slot (rec-slot pc))
+                        (progn (setq *ref-chain-last* cell) (return *ref-chain-total*))))
+                   ,@(unless (rec-i386-p)
+                       `((t (let* ((c1 (+ cell 1)) (e1 (aref *ref-link-entry* c1)))
+                              (if (and (/= e1 0) (= (aref *ref-link-pc* c1) pc) (<= (aref *ref-link-len* c1) *ref-chain-left*))
+                                  (setq slot (rec-slot pc))
+                                  (progn (setq *ref-chain-last* c1) (return *ref-chain-total*)))))))
+                   ,@(when (rec-i386-p)
+                       `((t (setq *ref-chain-last* cell) (return *ref-chain-total*)))))))))))))
 
 ;;; ---- an instruction's interpreter entry -------------------------------------------------------------------
 ;;; (rec-step-body-of STATE FN [:before FORM] [:leave FORM]): one instruction (its function FN) as the ISA's step

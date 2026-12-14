@@ -374,18 +374,25 @@
   (rec-a64-record-add 16 *rec-native-before* 0)                               ; its native ones
   (rec-a64-imm64-fixed 9 (host-code-link-at *rec-cell-now*))                  ; x9: the cell
   (setq *rec-cell-imm* *rec-pos*)
-  (let ((guard 0) (none 0) (stale0 0) (stale1 0) (short 0) (other 0))
-    (declare (type u32 guard none stale0 stale1 short other))
+  (let ((guard 0) (none0 0) (other0 0) (stale0 0) (stale1 0) (short0 0) (hit 0)
+        (none1 0) (other1 0) (stale10 0) (stale11 0) (short1 0))
+    (declare (type u32 guard none0 other0 stale0 stale1 short0 hit none1 other1 stale10 stale11 short1))
     (when (>= *rec-chain-guard* 0)                                            ; the guard byte set: back
       (rec-a64-ctx 1 1 10 *rec-chain-guard*)
       (rec-a64 (a64w cbnz-32 :rt 10 :imm19 0))
       (setq guard *rec-pos*))
     (when (= *rec-cell-per-inst* 1)
       (rec-a64 (a64w ldr-32-uimm :rt 10 :rn 15 :imm12 10))                    ; w10: the instance (record+40)
-      (rec-a64 (a64w add-addsub-shift-64 :rd 9 :rn 9 :rm 10 :shift 0 :imm6 5))) ; x9: its cell (32 bytes each)
+      (rec-a64 (a64w add-addsub-shift-64 :rd 9 :rn 9 :rm 10 :shift 0 :imm6 (if (= *rec-link-ways* 2) 6 5))))
+    ;; Way 0: at [x9 + 0]
     (rec-a64 (a64w ldr-64-uimm :rt 10 :rn 9 :imm12 0))                        ; x10: its entry
     (rec-a64 (a64w cbz-64 :rt 10 :imm19 0))
-    (setq none *rec-pos*)
+    (setq none0 *rec-pos*)
+    (rec-a64 (a64w ldr-64-uimm :rt 11 :rn 9 :imm12 1))                        ; x11: its guest pc
+    (if (= *rec-pc-bytes* 8)
+        (rec-a64-ctx 8 1 12 (rec-pc-off))
+        (rec-a64-ctx 4 1 12 (rec-pc-off)))
+    (setq other0 (a64-branch-if :eq 64 11 12 t))
     (when (= *rec-cell-per-inst* 1)
       (rec-a64 (a64w ldr-64-uimm :rt 11 :rn 9 :imm12 3))                      ; x11: filled epoch (cell+24)
       (rec-a64 (a64w ldr-64-uimm :rt 12 :rn 15 :imm12 6))                     ; x12: page stamps (record+48)
@@ -397,25 +404,52 @@
       (setq stale1 (a64-branch-if :ltu 64 11 13)))
     (rec-a64 (a64w ldr-32-uimm :rt 11 :rn 9 :imm12 4))                        ; w11: its length
     (rec-a64 (a64w ldr-32-uimm :rt 12 :rn 15 :imm12 1))                       ; w12: left
-    (setq short (a64-branch-if :ltu 32 12 11))
-    (rec-a64 (a64w ldr-64-uimm :rt 11 :rn 9 :imm12 1))                        ; x11: its guest pc
-    (if (= *rec-pc-bytes* 8)
-        (rec-a64-ctx 8 1 12 (rec-pc-off))
-        (rec-a64-ctx 4 1 12 (rec-pc-off)))
-    (setq other (a64-branch-if :eq 64 11 12 t))
-    ;; the next block's entry takes the state, memory and the chain record where a call would pass them
+    (setq short0 (a64-branch-if :ltu 32 12 11))
+    ;; hit: the next block's entry takes the state, memory and the chain record where a call would pass them
+    (setq hit *rec-pos*)
     (rec-mov 0 (rec-reg :context))
     (rec-mov 1 (rec-reg :membase))
     (rec-mov 2 15)
     (rec-emit-pops)
     (rec-a64 (a64w br :rn 10))
-    (rec-patch-rel32 none)
-    (unless (= guard 0) (rec-patch-rel32 guard))
+    ;; Way 1 (in the same 64-byte cache line, at [x9 + 32]): checked when Way 0 held another pc
+    (when (= *rec-link-ways* 2)
+      (rec-patch-rel32 other0)
+      (rec-a64 (a64-add-word 64 9 9 32))                                      ; x9: Way 1 cell
+      (rec-a64 (a64w ldr-64-uimm :rt 10 :rn 9 :imm12 0))                      ; x10: its entry
+      (rec-a64 (a64w cbz-64 :rt 10 :imm19 0))
+      (setq none1 *rec-pos*)
+      (rec-a64 (a64w ldr-64-uimm :rt 11 :rn 9 :imm12 1))                      ; x11: its guest pc
+      (if (= *rec-pc-bytes* 8)
+          (rec-a64-ctx 8 1 12 (rec-pc-off))
+          (rec-a64-ctx 4 1 12 (rec-pc-off)))
+      (setq other1 (a64-branch-if :eq 64 11 12 t))
+      (when (= *rec-cell-per-inst* 1)
+        (rec-a64 (a64w ldr-64-uimm :rt 11 :rn 9 :imm12 3))
+        (rec-a64 (a64w ldr-64-uimm :rt 12 :rn 15 :imm12 6))
+        (rec-a64 (a64w ldrb-uimm :rt 13 :rn 9 :imm12 20))
+        (rec-a64 (a64w ldr-64-reg :rt 13 :rn 12 :rm 13 :option 3 :s 1))
+        (setq stale10 (a64-branch-if :ltu 64 11 13))
+        (rec-a64 (a64w ldrb-uimm :rt 13 :rn 9 :imm12 21))
+        (rec-a64 (a64w ldr-64-reg :rt 13 :rn 12 :rm 13 :option 3 :s 1))
+        (setq stale11 (a64-branch-if :ltu 64 11 13)))
+      (rec-a64 (a64w ldr-32-uimm :rt 11 :rn 9 :imm12 4))
+      (rec-a64 (a64w ldr-32-uimm :rt 12 :rn 15 :imm12 1))
+      (setq short1 (a64-branch-if :ltu 32 12 11))
+      (rec-emit-jmp hit))
+    (rec-patch-rel32 none0)
     (unless (= stale0 0) (rec-patch-rel32 stale0))
     (unless (= stale1 0) (rec-patch-rel32 stale1))
-    (rec-patch-rel32 short)
-    (rec-patch-rel32 other)
-    (rec-a64 (a64w str-64-uimm :rt 9 :rn 15 :imm12 1))                        ; the cell, for the run loop
+    (rec-patch-rel32 short0)
+    (if (= *rec-link-ways* 2)
+        (progn (rec-patch-rel32 none1)
+               (rec-patch-rel32 other1)
+               (unless (= stale10 0) (rec-patch-rel32 stale10))
+               (unless (= stale11 0) (rec-patch-rel32 stale11))
+               (rec-patch-rel32 short1))
+        (rec-patch-rel32 other0))
+    (rec-a64 (a64w str-64-uimm :rt 9 :rn 15 :imm12 1))                        ; the missed cell, for the run loop
+    (unless (= guard 0) (rec-patch-rel32 guard))                              ; guarded exit: leave last = 0
     (rec-mov-imm 0 0)                                                         ; n is in the total
     (rec-emit-jmp *rec-exit*))
   nil)

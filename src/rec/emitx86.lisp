@@ -570,13 +570,17 @@
       (setq *rec-guard-own* (rec-emit-link-guard))                             ; the guest's own test
       (when (= *rec-cell-per-inst* 1)
         (rec-x86-at (rec-glue :load 32) 0 1 40 0)                          ; eax: the instance
-        (rec-x86 (rec-form shl.r/m64.imm8) 0 0 0 5)                             ; its cell, 32 bytes each
+        (rec-x86 (rec-form shl.r/m64.imm8) 0 0 0 (if (= *rec-link-ways* 2) 6 5)) ; 64B (2-way) or 32B
         (rec-x86 (rec-form add.r64.r/m64) 2 0 0 0))
-      (rec-x86-at (rec-glue :load 64) 0 2 0 0)                             ; rax: its entry
-      (rec-x86 (rec-form test.r/m64.r64) 0 0 0 0)
-      (rec-x86 (rec-form je.rel32) 0 0 0 0)
-      (let ((guard (if (>= *rec-chain-guard* 0) *rec-guard-jump* 0)) (none *rec-pos*)
-            (stale0 0) (stale1 0) (short 0) (other 0))
+      (let ((guard (if (>= *rec-chain-guard* 0) *rec-guard-jump* 0))
+            (none0 0) (other0 0) (stale0 0) (stale1 0) (short0 0) (hit 0)
+            (none1 0) (other1 0) (stale10 0) (stale11 0) (short1 0))
+        ;; Way 0: at [rdx + 0]
+        (rec-x86-at (rec-glue :load 64) 0 2 0 0)                             ; rax: its entry
+        (rec-x86 (rec-form test.r/m64.r64) 0 0 0 0)
+        (rec-x86 (rec-form je.rel32) 0 0 0 0)
+        (setq none0 *rec-pos*)
+        (setq other0 (rec-emit-link-key-test))                                  ; Way 0 pc == guest pc?
         (when (= *rec-cell-per-inst* 1)
           (rec-x86-at (rec-glue :load 64) 8 2 24 0)                        ; r8: the epoch it was filled in
           (rec-x86-at (rec-glue :load 64) 6 1 48 0)                        ; rsi: this instance's page stamps
@@ -591,22 +595,53 @@
         (rec-x86-at (rec-glue :load 32) 8 2 16 0)                         ; r8d: its length
         (rec-x86-at (rec-form cmp.r/m32.r32) 8 1 4 0)                          ; left < length?
         (rec-x86 (rec-form jb.rel32) 0 0 0 0)
-        (setq short *rec-pos*)
-        (setq other (rec-emit-link-key-test))                                  ; the cell's block is the next?
-        ;; the next block's entry takes the state and memory where a call would pass them
+        (setq short0 *rec-pos*)
+        ;; hit: the next block's entry takes the state and memory where a call would pass them
+        (setq hit *rec-pos*)
         (rec-mov 7 (rec-reg :context))
         (rec-mov 6 (rec-reg :membase))
         (rec-x86-at (rec-glue :load 64) 2 4 0 0)                         ; rdx: the chain record
         (rec-emit-pops)
         (rec-x86 (rec-glue :jump-reg) 0 0 0 0)
-        (rec-patch-rel32 none)
-        (unless (= guard 0) (rec-patch-rel32 guard))
+        ;; Way 1 (in the same 64-byte cache line, at [rdx + 32]): checked when Way 0 held another pc
+        (when (= *rec-link-ways* 2)
+          (rec-patch-rel32 other0)
+          (rec-x86 (rec-form add.r/m64.imm8) 0 2 0 32)                     ; rdx: Way 1 cell
+          (rec-x86-at (rec-glue :load 64) 0 2 0 0)                         ; rax: its entry
+          (rec-x86 (rec-form test.r/m64.r64) 0 0 0 0)
+          (rec-x86 (rec-form je.rel32) 0 0 0 0)
+          (setq none1 *rec-pos*)
+          (setq other1 (rec-emit-link-key-test))                           ; Way 1 pc == guest pc?
+          (when (= *rec-cell-per-inst* 1)
+            (rec-x86-at (rec-glue :load 64) 8 2 24 0)
+            (rec-x86-at (rec-glue :load 64) 6 1 48 0)
+            (rec-x86-at (rec-glue :load 8) 7 2 20 0)
+            (rec-emit-m (rec-form cmp.r64.r/m64) 8 6 7 8 0 0 0)
+            (rec-x86 (rec-form jb.rel32) 0 0 0 0)
+            (setq stale10 *rec-pos*)
+            (rec-x86-at (rec-glue :load 8) 7 2 21 0)
+            (rec-emit-m (rec-form cmp.r64.r/m64) 8 6 7 8 0 0 0)
+            (rec-x86 (rec-form jb.rel32) 0 0 0 0)
+            (setq stale11 *rec-pos*))
+          (rec-x86-at (rec-glue :load 32) 8 2 16 0)
+          (rec-x86-at (rec-form cmp.r/m32.r32) 8 1 4 0)
+          (rec-x86 (rec-form jb.rel32) 0 0 0 0)
+          (setq short1 *rec-pos*)
+          (rec-emit-jmp hit))
+        (rec-patch-rel32 none0)
         (unless (= *rec-guard-own* 0) (rec-patch-rel32 *rec-guard-own*))
         (unless (= stale0 0) (rec-patch-rel32 stale0))
         (unless (= stale1 0) (rec-patch-rel32 stale1))
-        (rec-patch-rel32 short)
-        (rec-patch-rel32 other)
-        (rec-x86-at (rec-glue :store 64) 2 1 8 0)                          ; the cell, for the run loop
+        (rec-patch-rel32 short0)
+        (if (= *rec-link-ways* 2)
+            (progn (rec-patch-rel32 none1)
+                   (rec-patch-rel32 other1)
+                   (unless (= stale10 0) (rec-patch-rel32 stale10))
+                   (unless (= stale11 0) (rec-patch-rel32 stale11))
+                   (rec-patch-rel32 short1))
+            (rec-patch-rel32 other0))
+        (rec-x86-at (rec-glue :store 64) 2 1 8 0)                          ; the missed cell, for the run loop
+        (unless (= guard 0) (rec-patch-rel32 guard))                       ; guarded exit: leave last = 0
         (rec-x86 (rec-form mov.r32.imm32) 0 0 0 0)                              ; n is in the total
         (rec-emit-jmp *rec-exit*)))
     ;; IA-32: the same with ECX the chain record and EDX the cell, EAX the value compared; a 64-bit

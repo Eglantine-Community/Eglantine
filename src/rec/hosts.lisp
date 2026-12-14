@@ -131,19 +131,34 @@
 ;;; do, a filled cell keeps its block until it is emptied, or one thread could read another's new pc
 ;;; with the old entry and run the wrong block.
 
-(defconstant +code-links+ (ash 1 20))
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun rec-code-links ()
+    "number of link cells in the table: 2^20 on IA-32, 2^22 on 64-bit hosts (2-way cells and local instances)"
+    (if (rec-i386-p) (ash 1 20) (ash 1 22))))
 
-(declaim (type (simple-array u32 (1048576)) *ref-link-entry* *ref-link-len*)
-         (type (simple-array u64 (1048576)) *ref-link-pc*)
-         (type u32 *ref-chain-total* *ref-chain-left* *ref-chain-last* *ref-chain-native*))
-(defparameter *ref-link-entry* (make-array 1048576 :element-type '(unsigned-byte 32) :initial-element 0)
-  "reference only: each cell's entry + 1, 0 for none")
-(defparameter *ref-link-pc* (make-array 1048576 :element-type '(unsigned-byte 64) :initial-element 0))
-(defparameter *ref-link-len* (make-array 1048576 :element-type '(unsigned-byte 32) :initial-element 0))
+(defconstant +code-links+ (rec-code-links))
+
+(defmacro define-rec-ref-links ()
+  (let ((n (rec-code-links)))
+    `(progn
+       (declaim (type (simple-array u32 (,n)) *ref-link-entry* *ref-link-len* *ref-link-pages*)
+                (type (simple-array u64 (,n)) *ref-link-pc* *ref-link-epoch*)
+                (type u32 *ref-chain-total* *ref-chain-left* *ref-chain-last* *ref-chain-native* *ref-chain-inst*))
+       (defparameter *ref-link-entry* (make-array ,n :element-type '(unsigned-byte 32) :initial-element 0)
+         "reference only: each cell's entry + 1, 0 for none")
+       (defparameter *ref-link-pc* (make-array ,n :element-type '(unsigned-byte 64) :initial-element 0))
+       (defparameter *ref-link-len* (make-array ,n :element-type '(unsigned-byte 32) :initial-element 0))
+       (defparameter *ref-link-epoch* (make-array ,n :element-type '(unsigned-byte 64) :initial-element 0)
+         "reference only: each cell's epoch")
+       (defparameter *ref-link-pages* (make-array ,n :element-type '(unsigned-byte 32) :initial-element 0)
+         "reference only: each cell's target pages p0 | (p1 << 8)"))))
+
+(define-rec-ref-links)
 (defparameter *ref-chain-total* 0)
 (defparameter *ref-chain-left* 0)
 (defparameter *ref-chain-last* +code-full+)
 (defparameter *ref-chain-native* 0)
+(defparameter *ref-chain-inst* 0)
 (declaim (type u32 *ref-pending-cell* *ref-pending-gen*) (type u64 *ref-pending-pc*))
 (defparameter *ref-pending-cell* +code-full+)
 (defparameter *ref-pending-pc* 0)
@@ -174,21 +189,13 @@
 (defhost host-code-last-cell () u32
   *ref-chain-last*)
 
-;; A local table's blocks (lcode.lisp, :chain t) have a cell per instance, 32 bytes apart, and a
-;; cell holds the instance's epoch it was filled in and the target block's two code pages
+;; A local table's blocks (lcode.lisp, :chain t) have cells per instance (one or two ways, 32 bytes each),
+;; and a cell holds the instance's epoch it was filled in and the target block's two code pages
 ;; (p0 | (p1 << 8)): an exit follows it while neither of those pages has been stamped later than
 ;; that epoch (emit.lisp, rec-emit-link). The run names its instance and its stamp table
 ;; (host-code-chain-ctx in lcode.lisp: the chain record's u32 at 40 and u64 pointer at 48), and
 ;; fills a cell of its own instance, which no other host thread reads, whenever it changes
 ;; (host-code-link-own).
-(declaim (type (simple-array u64 (1048576)) *ref-link-epoch*)
-         (type (simple-array u32 (1048576)) *ref-link-pages*)
-         (type u32 *ref-chain-inst*))
-(defparameter *ref-link-epoch* (make-array 1048576 :element-type '(unsigned-byte 64) :initial-element 0)
-  "reference only: each cell's epoch")
-(defparameter *ref-link-pages* (make-array 1048576 :element-type '(unsigned-byte 32) :initial-element 0)
-  "reference only: each cell's target pages p0 | (p1 << 8)")
-(defparameter *ref-chain-inst* 0)
 
 (defhost host-code-link-own ((cell u32) (entry u32) (pc u64) (len u32) (epoch u64) (pages u32)) nil
   (setf (aref *ref-link-entry* cell) (if (= entry +code-full+) 0 (wrap 32 (+ entry 1)))

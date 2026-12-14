@@ -3434,7 +3434,7 @@ uint32_t CTIL_N(host_code_run_grv)(uint32_t entry, uint32_t *frame, const uint32
  * far (each block's exit adds its own; the exit sequence adds them all to what it returns), the
  * budget left, and the cell of the exit that returned ---- */
 
-#define CODE_LINKS (1u << 20) /* +rec-slots+: a cell per block at most */
+#define CODE_LINKS (1u << 22) /* hosts.lisp's +code-links+ (64-bit: 2-way cells + local instances) */
 
 struct code_link {
 	uint64_t entry; /* the next block's entry (an address in the region), 0 for none */
