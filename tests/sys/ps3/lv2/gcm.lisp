@@ -49,6 +49,17 @@
   (check "unmapped" (list (gcm "cellGcmAddressToOffset" #x40123456 out) (rsx-io *gcm-rsx* #x00123456))
          (list cell_gcm_error_failure 0))
   (check "unmap by ea" (gcm "cellGcmUnmapEaIoAddress" #x50000000) cell_ok)
+  ;; separate contiguous mappings must unmap independently (not swallow adjacent blocks)
+  (check "map adj 1" (gcm "cellGcmMapEaIoAddress" #x51000000 #x01000000 #x200000) cell_ok)
+  (check "map adj 2" (gcm "cellGcmMapEaIoAddress" #x51200000 #x01200000 #x100000) cell_ok)
+  (check "unmap interior refused" (gcm "cellGcmUnmapIoAddress" #x01100000) cell_gcm_error_failure)
+  (check "unmap adj 1" (gcm "cellGcmUnmapIoAddress" #x01000000) cell_ok)
+  (check "adj 1 gone" (list (gcm "cellGcmAddressToOffset" #x51000010 out) (rsx-io *gcm-rsx* #x01100010))
+         (list cell_gcm_error_failure 0))
+  (check "adj 2 kept" (list (gcm "cellGcmAddressToOffset" #x51200010 out) (hexs (mem-read 32 out))
+                            (hexs (rsx-io *gcm-rsx* #x01200010)))
+         (list cell_ok "01200010" "51200010"))
+  (check "unmap adj 2" (gcm "cellGcmUnmapEaIoAddress" #x51200000) cell_ok)
   (check "max io" (hexs (gcm "cellGcmGetMaxIoMapSize")) "10000000"))
 
 ;;; labels and reports

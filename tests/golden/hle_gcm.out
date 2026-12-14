@@ -17,6 +17,13 @@ ok rsx sees it
 ok unmap
 ok unmapped
 ok unmap by ea
+ok map adj 1
+ok map adj 2
+ok unmap interior refused
+ok unmap adj 1
+ok adj 1 gone
+ok adj 2 kept
+ok unmap adj 2
 ok max io
 ok labels as LV2 leaves them
 ok first and last label

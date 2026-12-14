@@ -141,7 +141,8 @@
          (type (simple-array (unsigned-byte 8) (128)) *gcm-cb-sp*)
          (type (simple-array (unsigned-byte 8) (512)) *gcm-cb-op*)
          (type (simple-array (unsigned-byte 32) (512)) *gcm-cb-lr* *gcm-cb-ctx* *gcm-cb-a0* *gcm-cb-a1* *gcm-cb-a2*)
-         (type (simple-array (unsigned-byte 16) (4096)) *gcm-ea-io*))
+         (type (simple-array (unsigned-byte 16) (4096)) *gcm-ea-io*)
+         (type (simple-array (unsigned-byte 16) (512)) *gcm-io-map-size*))
 (defparameter *gcm-rsx* (make-rsx))
 (defparameter *gcm-io-address* 0)
 (defparameter *gcm-io-size* 0)
@@ -155,6 +156,7 @@
 (defparameter *gcm-tile-info* 0)        ; CellGcmTileInfo[15]
 (defparameter *gcm-zcull-info* 0)       ; CellGcmZcullInfo[8]
 (defparameter *gcm-ea-io* (make-array 4096 :element-type '(unsigned-byte 16) :initial-element #xFFFF))
+(defparameter *gcm-io-map-size* (make-array 512 :element-type '(unsigned-byte 16) :initial-element 0))
 (defparameter *gcm-flip-handler* 0)     ; OPDs of the handlers, 0 for none
 (defparameter *gcm-vblank-handler* 0)
 (defparameter *gcm-second-v-handler* 0)
@@ -232,7 +234,8 @@
     (setf (aref *gcm-cb-op* i) 0 (aref *gcm-cb-lr* i) 0 (aref *gcm-cb-ctx* i) 0
           (aref *gcm-cb-a0* i) 0 (aref *gcm-cb-a1* i) 0 (aref *gcm-cb-a2* i) 0))
   (setf (rsx-flip-sync *gcm-rsx*) 1)    ; the VSYNC mode's
-  (dotimes (i 4096) (setf (aref *gcm-ea-io* i) #xFFFF)))
+  (dotimes (i 4096) (setf (aref *gcm-ea-io* i) #xFFFF))
+  (dotimes (i 512) (setf (aref *gcm-io-map-size* i) 0)))
 
 ;;; ---- tracing -------------------------------------------------------------------------------------
 
@@ -255,13 +258,17 @@
   "map SIZE bytes at EA to IO offset IO (multiples of 1 MiB), in the RSX, the
    reverse table and the guest's offset table"
   (declare (type (unsigned-byte 32) ea io size))
-  (rsx-map-io *gcm-rsx* ea io size)
-  (dotimes (i (ash size -20))
-    (let ((e (+ (ash ea -20) i)) (o (+ (ash io -20) i)))
-      (setf (aref *gcm-ea-io* e) o)
-      (unless (= *gcm-offset-table* 0)
-        (when (< e 3072) (mem-write 16 (+ *gcm-offset-table* (* 2 e)) o))
-        (when (< o 512) (mem-write 16 (+ *gcm-offset-table* 6144 (* 2 o)) e))))))
+  (let ((pages (ash size -20)) (base-o (ash io -20)))
+    (rsx-map-io *gcm-rsx* ea io size)
+    (dotimes (i pages)
+      (let ((e (+ (ash ea -20) i)) (o (+ base-o i)))
+        (setf (aref *gcm-ea-io* e) o)
+        (when (< o 512) (setf (aref *gcm-io-map-size* o) 0))
+        (unless (= *gcm-offset-table* 0)
+          (when (< e 3072) (mem-write 16 (+ *gcm-offset-table* (* 2 e)) o))
+          (when (< o 512) (mem-write 16 (+ *gcm-offset-table* 6144 (* 2 o)) e)))))
+    (when (< base-o 512)
+      (setf (aref *gcm-io-map-size* base-o) (ldb (byte 16 0) pages)))))
 
 (defun gcm-unmap (io size)
   "unmap SIZE bytes of IO space at IO"
@@ -269,6 +276,7 @@
   (dotimes (i (ash size -20))
     (let ((o (+ (ash io -20) i)))
       (when (< o 512)
+        (setf (aref *gcm-io-map-size* o) 0)
         (let ((ea (aref (rsx-io-map *gcm-rsx*) o)))
           (unless (= ea #xFFFF)
             (setf (aref *gcm-ea-io* ea) #xFFFF)
@@ -796,16 +804,15 @@
   cell_ok)
 
 (defhle "cellGcmSys" "cellGcmUnmapIoAddress" ((io u32))
-  ;; unmaps the run of pages mapped together from IO
-  (if (or (/= (logand io #xFFFFF) 0) (>= (ash io -20) 512)
-          (= (aref (rsx-io-map *gcm-rsx*) (ash io -20)) #xFFFF))
-      cell_gcm_error_failure
-      (let ((n 0) (first-ea (aref (rsx-io-map *gcm-rsx*) (ash io -20))))
-        (loop while (and (< (+ (ash io -20) n) 512)
-                         (= (aref (rsx-io-map *gcm-rsx*) (+ (ash io -20) n)) (+ first-ea n)))
-              do (setq n (+ n 1)))
-        (gcm-unmap io (ash n 20))
-        cell_ok)))
+  ;; unmaps only the block mapped starting at IO, leaving adjacent mappings intact
+  (let ((base-o (ash io -20)))
+    (if (or (/= (logand io #xFFFFF) 0) (>= base-o 512)
+            (= (aref (rsx-io-map *gcm-rsx*) base-o) #xFFFF)
+            (= (aref *gcm-io-map-size* base-o) 0))
+        cell_gcm_error_failure
+        (progn
+          (gcm-unmap io (ash (aref *gcm-io-map-size* base-o) 20))
+          cell_ok))))
 
 (defhle "cellGcmSys" "cellGcmUnmapEaIoAddress" ((ea u32))
   (let ((io (gcm-io-offset ea)))
