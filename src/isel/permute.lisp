@@ -260,8 +260,9 @@
   ;; gathers' do: result byte k read on symbols, the immediate's bits that it reads put in, each value
   ;; simplified (PERM-MOVE-CODES). A body that reads the immediate other than by constant bit fields (a
   ;; shift by 8 times it: PALIGNR) is read again for each value of the immediate. A goal is then looked up
-  ;; with each binding of the form's data operands to the goal's operands or to 0 (PERM-MOVE-INDEX); the
-  ;; cheapest candidate by the cost model wins against the gathers.
+  ;; with each binding of the form's data operands to the goal's operands or to 0 (PERM-MOVE-CANDIDATES);
+  ;; the cheapest candidate by the cost model wins against the gathers. A move taken so is a local choice
+  ;; (NOTE-LOCAL-CHOICE, tile.lisp): COVER covers the write again without moves and keeps the cheaper whole.
 
   (defconstant +perm-move-zero+ 32 "a move map's code of a result byte 0")
 
@@ -524,8 +525,13 @@
     "-> cost and plan of MAP of one operand, its plan DPLAN of cost DATA-COST: the cheaper of the gather forms
      (PERM-BEST-CONST) and the moves (PERM-BEST-MOVE, OPERAND as there); a gather on a tie"
     (multiple-value-bind (gc gplan) (perm-best-const tiles map dplan data-cost)
-      (multiple-value-bind (mc mplan) (perm-best-move tiles (perm-map-goal map) operand)
-        (if (and mc (or (null gc) (< mc gc))) (values mc mplan) (values gc gplan)))))
+      (multiple-value-bind (mc mplan) (if (local-choice-off-p :perm-move)
+                                          (values nil nil)
+                                          (perm-best-move tiles (perm-map-goal map) operand))
+        (cond ((and mc (or (null gc) (< mc gc)))
+               (note-local-choice :perm-move)
+               (values mc mplan))
+              (t (values gc gplan))))))
 
   (defun perm-plan (tiles plan map)
     "PLAN's value through the cheapest gather form or move of TILES that gives MAP; nil when none"
@@ -670,5 +676,10 @@
             (multiple-value-bind (sc splan) (let ((*perm-split* t))
                                               (cover `(logior ,(half 0) ,(half 1)) :v128 leaves memo))
               ;; one move of both (PUNPCKLBW, SHUFPS, PALIGNR) when it is cheaper
-              (multiple-value-bind (mc mplan) (perm-best-move tiles map (perm-cover-operand ops leaves memo))
-                (if (and mc (or (null sc) (< mc sc))) (values mc mplan) (values sc splan))))))))))
+              (multiple-value-bind (mc mplan) (if (local-choice-off-p :perm-move)
+                                                  (values nil nil)
+                                                  (perm-best-move tiles map (perm-cover-operand ops leaves memo)))
+                (cond ((and mc (or (null sc) (< mc sc)))
+                       (note-local-choice :perm-move)
+                       (values mc mplan))
+                      (t (values sc splan)))))))))))

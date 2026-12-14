@@ -681,6 +681,18 @@
   (defvar *length-ties* t "may COVER-BETTER-P decide a tie by length (PLAN-SHORTER-P)")
   (defvar *length-tie-count* 0 "how many ties COVER-BETTER-P decided by length")
   (defvar *cover-top* t "is the next COVER one from the top, not a subtree's of a cover under way")
+  (defvar *local-choices* nil
+    "the names of the choices a cover hook made in this cover by a subtree's price alone (NOTE-LOCAL-CHOICE)")
+  (defvar *local-choices-off* nil "the names of the local choices a cover hook must not make (COVER's second cover)")
+
+  (defun note-local-choice (name)
+    "a cover hook took choice NAME (permute.lisp: a byte move for a gather) because its subtree is cheaper:
+     COVER covers again from the top without it and keeps the cheaper whole plan"
+    (pushnew name *local-choices*))
+
+  (defun local-choice-off-p (name)
+    "must a cover hook not take choice NAME now (COVER's second cover)?"
+    (and (member name *local-choices-off*) t))
 
   (defun cover-better-p (cost plan best best-plan kind &optional over-rewrite rewrite)
     "is a cover of COST by PLAN better than BEST's, BEST-PLAN's: cheaper, or at the same cost:
@@ -764,17 +776,35 @@
      cover again without those ties, kept when it is cheaper. A tie decides a subtree alone, and the
      host's price of the whole (*PLAN-COST*) can count a subplan two forms share once: the shorter
      subtree can share less (an M68K NOT.B's Z and N flags: MOVZX then XOR, and NOT then AND, tie,
-     but only NOT is the Z test's operand too)"
+     but only NOT is the Z test's operand too).
+     The same for a choice a cover hook made by its subtree's price (NOTE-LOCAL-CHOICE): the host's price
+     of the whole is not the sum of its subtrees' (x86's MCA), so a subtree that is cheaper alone can
+     make the whole dearer (the SPU's ROTQBY: its count's byte moved by VPALIGNR, not read by VPEXTRD).
+     The cover again without those choices (*LOCAL-CHOICES-OFF*), kept when its whole price is lower"
     (if (not *cover-top*)
         (cover-0 expr kind leaves memo)
-        (let ((*cover-top* nil) (n *length-tie-count*))
+        (let ((*cover-top* nil) (n *length-tie-count*) (*local-choices* nil))
           (multiple-value-bind (c p) (cover-0 expr kind leaves memo)
             (when (> *length-tie-count* n) (setf (gethash :length-tie memo) t))
-            (if (and c (gethash :length-tie memo))
-                (multiple-value-bind (c0 p0)
-                    (let ((*length-ties* nil)) (cover-0 expr kind leaves (make-hash-table :test 'equal)))
-                  (if (and c0 (< c0 c)) (values c0 p0) (values c p)))
-                (values c p))))))
+            (when *local-choices*
+              (setf (gethash :local-choices memo) (union *local-choices* (gethash :local-choices memo))))
+            (multiple-value-bind (c p)
+                (if (and c (gethash :length-tie memo))
+                    (multiple-value-bind (c0 p0)
+                        (let ((*length-ties* nil)) (cover-0 expr kind leaves (make-hash-table :test 'equal)))
+                      (if (and c0 (< c0 c)) (values c0 p0) (values c p)))
+                    (values c p))
+              (let ((off (set-difference (gethash :local-choices memo) *local-choices-off*)))
+                (if (and c off)
+                    (multiple-value-bind (c1 p1)
+                        (let ((*local-choices-off* (append off *local-choices-off*)))
+                          (cover-0 expr kind leaves (make-hash-table :test 'equal)))
+                      (if (and c1 (if *plan-cost*
+                                      (< (funcall *plan-cost* p1 kind) (funcall *plan-cost* p kind))
+                                      (< c1 c)))
+                          (values c1 p1)
+                          (values c p)))
+                    (values c p))))))))
 
   (defun cover-0 (expr kind leaves memo)
     "COVER's cover of EXPR, with MEMO's table of the covers that meet a cycle (*COVER-SCRATCH*)"
