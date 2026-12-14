@@ -390,6 +390,40 @@
                 collect (list h table fenv policy (if missing 1 0)))
         (list (list :spv-scalar (isel-host :spv-scalar) nil :exact 0)))))
 
+  (defun spvxl-any-nan-rnd-relax (expr kind)
+    "Under :any-nan (HLE), allow directed rounding modes on fmul/ffma to fall back to :rne,
+     since SPIR-V OpFMul/OpFmaKHR only round to nearest-even."
+    (declare (ignore kind))
+    (when (and (consp expr)
+               (member (car expr) '(fmul ffma))
+               (member (second expr) '(:f16 :f32 :f64))
+               (member (third expr) '(2 3 4 :rtz :rup :rdn)))
+      (list `(,(car expr) ,(second expr) :rne ,@(cdddr expr)))))
+
+  (defun spvxl-host-table (e arrays)
+    "Host table for entry E with declared ARRAYS; under :any-nan, also allow directed rounding
+     modes on fmul/ffma to relax to :rne."
+    (let* ((base (gpuxl-array-host (second e) arrays #'spvxl-array-cost))
+           (old (host-entry base :alternatives 'vocabulary-alternatives)))
+      (if (eq (fourth e) :any-nan)
+          (list* :alternatives (lambda (expr kind)
+                                 (append (funcall old expr kind) (spvxl-any-nan-rnd-relax expr kind)))
+                 base)
+          base)))
+
+  (defun spvxl-combine-for (isa e combine)
+    "Modifier combine list for ISA and entry E: under :any-nan, also combine RND with FMUL/FFMA
+     modifiers so directed rounding with FTZ/NEG/SAT lowers cleanly."
+    (if (and (eq (fourth e) :any-nan) (listp combine))
+        (let* ((pkg (symbol-package isa))
+               (extra (loop for names in '(("RND" "FMZ") ("RND" "NEG-B") ("RND" "SAT") ("RND" "NEG-C")
+                                           ("RND" "FMZ" "NEG-B") ("RND" "FMZ" "SAT")
+                                           ("RND" "NEG-B" "SAT") ("RND" "NEG-B" "NEG-C"))
+                            for syms = (mapcar (lambda (s) (find-symbol s pkg)) names)
+                            when (every #'identity syms) collect syms)))
+          (append combine extra))
+        combine))
+
 ;;; ---- the macro ---------------------------------------------------------------------------------------
 
 (defmacro define-spv-translator (name &key isa (host :spv-scalar) hosts
@@ -407,8 +441,8 @@
                                 (pair-search (format nil "spvxl ~(~A~) ~(~A~) ~(~A~)"
                                                      name (core::isa-key (core::find-isa isa)) (first e))
                                              (lambda ()
-                                               (guest-search isa (gpuxl-array-host (second e) arrays #'spvxl-array-cost)
-                                                             :names names :combine combine))))
+                                               (guest-search isa (spvxl-host-table e arrays)
+                                                             :names names :combine (spvxl-combine-for isa e combine)))))
                               entries))
          (gfile (gpuxl-gpr-file isa))
          (gcount (core::rf-count gfile))
@@ -463,14 +497,6 @@
                         (relaxed (and (eq (fourth e) :any-nan)
                                       (spv-relaxed-p (insn-body insn) pkg (not (getf (third e) :fma)))))
                         (old (assoc variants made :test #'equal))
-                        (_ (when (member (symbol-name (car x)) '("FMUL-R" "BFI-I" "FADD-R") :test #'string=)
-                             (format t "~&plan: ~A host ~S variants ~D seeds ~D~%"
-                                     (car x) (first e) (length variants)
-                                     (count-if (lambda (v) (some #'seed-guard-p (second v))) variants))
-                             (loop for v in variants for j from 0 do
-                               (format t "plan:   v~D seed ~S guards ~S~%"
-                                       j (some #'seed-guard-p (second v))
-                                       (subseq (prin1-to-string (second v)) 0 (min 160 (length (prin1-to-string (second v)))))))))
                         (fn (cond ((null variants)
                                    (format t "~&plan: no variants for ~A under host ~S~%" (car x) (first e))
                                    nil)

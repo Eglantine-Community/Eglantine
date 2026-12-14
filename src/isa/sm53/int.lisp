@@ -53,9 +53,20 @@
            of (add-overflow 32 ,a ,b ,cin)))
        ,s)))
 
-;; Z and S of a logic result, with x (.X) the old Z ANDed in; C and O keep
-;; their values (registers.c shader_flags_logic_extended)
+;; Z and S of a logic result, with C and O cleared (registers.c shader_flags_logic)
+;; UNVERIFIED: derived from ScarletNX registers.c (shader_flags_logic clears cc_c/cc_o for FlagsLogic callers)
 (defmacro cc-logic (v x)
+  (let ((r (gensym "V")))
+    `(let ((,r ,v))
+       (set-reg-fields cc zf (if (= ,x 1) (logand (b2i (= ,r 0)) (reg-field cc zf)) (b2i (= ,r 0)))
+                          sf (bit-at ,r 31)
+                          cf 0
+                          of 0))))
+
+;; Z and S of a logic result, with x (.X) the old Z ANDed in; C and O keep
+;; their values (registers.c shader_flags_logic_extended, for LOP/LOP32I/LOP3)
+;; UNVERIFIED: derived from ScarletNX registers.c (shader_flags_logic_extended)
+(defmacro cc-logic-ext (v x)
   (let ((r (gensym "V")))
     `(let ((,r ,v))
        (set-reg-fields cc zf (if (= ,x 1) (logand (b2i (= ,r 0)) (reg-field cc zf)) (b2i (= ,r 0)))
@@ -139,7 +150,7 @@
 (defmacro lop-body (b-form)
   `(let ((v (lop-value ,b-form)))
      (set-reg gpr rd v)
-     (when (= cc 1) (cc-logic v x))
+     (when (= cc 1) (cc-logic-ext v x))
      (lop-predicate v)))
 
 (defsm53 lop-r (:doc "LOP_R") (lop-body (b-reg)))
@@ -148,25 +159,25 @@
 (defsm53 lop32i (:doc "LOP32I")
   (let ((v (lop-value imm32)))
     (set-reg gpr rd v)
-    (when (= cc 1) (cc-logic v x))))
+    (when (= cc 1) (cc-logic-ext v x))))
 
 ;;; ---- LOP3 ([sm53_int.sail] execute_LOP3; lut3.sail) --------------------------
-;; core's lut3: bit i of the result is bit (4 a_i + 2 b_i + c_i) of lut, the
-;; truth table of a, b and c. cc with x as LOP's; the register form's predicate
-;; as LOP's
+;; core's lut3-bits: bit i of the result is bit (4 a_i + 2 b_i + c_i) of lut, the
+;; truth table of a, b and c (branchless so arbitrary lut solves in one plan).
+;; cc with x as LOP's; the register form's predicate as LOP's
 (defsm53 lop3-r (:doc "LOP3_R")
-  (let ((v (lut3 32 lut (reg gpr ra) (b-reg) (reg gpr rc))))
+  (let ((v (lut3-bits 32 lut (reg gpr ra) (b-reg) (reg gpr rc))))
     (set-reg gpr rd v)
-    (when (= cc 1) (cc-logic v x))
+    (when (= cc 1) (cc-logic-ext v x))
     (lop-predicate v)))
 (defsm53 lop3-c (:doc "LOP3_C")
-  (let ((v (lut3 32 lut (reg gpr ra) (b-cbuf) (reg gpr rc))))
+  (let ((v (lut3-bits 32 lut (reg gpr ra) (b-cbuf) (reg gpr rc))))
     (set-reg gpr rd v)
-    (when (= cc 1) (cc-logic v x))))
+    (when (= cc 1) (cc-logic-ext v x))))
 (defsm53 lop3-i (:doc "LOP3_I")
-  (let ((v (lut3 32 lut (reg gpr ra) (b-imm) (reg gpr rc))))
+  (let ((v (lut3-bits 32 lut (reg gpr ra) (b-imm) (reg gpr rc))))
     (set-reg gpr rd v)
-    (when (= cc 1) (cc-logic v x))))
+    (when (= cc 1) (cc-logic-ext v x))))
 
 ;;; ---- MOV, MOV32I, SEL ([sm53_int.sail] execute_MOV, execute_MOV32I, execute_SEL) ---
 ;; MOV writes only with the mask 1 or 15 (the translator's reading: a mask of
@@ -193,7 +204,6 @@
 (defmacro iset-body (b-form)
   `(let* ((test (combine bop (int-compare (reg gpr ra) ,b-form) (pred-neg pred-s pred-s-not)))
           (v (if (= test 1) (if (= bf 1) #x3F800000 #xFFFFFFFF) 0)))
-     (declare (ignorable static-packed))
      (when (= cc 1) (cc-logic v 0))
      (set-reg gpr rd v)))
 
@@ -270,17 +280,17 @@
 ;; cut at the word's end; cc the logic flags. The forms: R base Rc, packed
 ;; Rb; RC base the constant, packed Rc; CR base Rc, packed the constant; I
 ;; base Rc, packed the immediate
-(defmacro bfi-body (base-form packed-form &optional static-packed)
+(defmacro bfi-body (base-form packed-form)
   `(let* ((base ,base-form)
           (packed ,packed-form)
           (raw (bit-field packed 0 8))
           (offset (logand raw 31))
-          (gone (logand (ash raw -5) 1))        ; raw >= 32: the field is not inserted at all
-          (width (logand (- 1 gone) (umin (bit-field packed 8 8) (- 32 offset))))
-          (low (1- (ash 1 (logand width 31))))
+          (keep (b2i (= (ash raw -5) 0)))       ; raw < 32: insert; raw >= 32: keep base
+          (width (umin (bit-field packed 8 8) (- 32 offset)))
+          (low (wrap 32 (- (wrap 32 (ash 1 (logand width 31))) 1)))
           (full (logand (ash width -5) 1))      ; width 32: all ones, which (1 << (w & 31)) - 1 misses
-          (mask (logior low (logand #xFFFFFFFF (- 0 full))))
-          (v (wrap 32 (logxor base (logand (logxor base (ash (reg gpr ra) offset))
+          (mask (logand (wrap 32 (- 0 keep)) (logior low (wrap 32 (- 0 full)))))
+          (v (wrap 32 (logxor base (logand (logxor base (wrap 32 (ash (reg gpr ra) offset)))
                                            (wrap 32 (ash mask offset)))))))
      ;; Branchless: a conditional that picks a VALUE has no GPU plan, and the packed operand is a
      ;; field, so WIDTH and OFFSET are symbolic here.
@@ -449,11 +459,15 @@
                           ((= safe 0) ,(if left 'hi 'lo))
                           ((< safe 32)
                            ,(if left
-                                '(wrap 32 (logior (ash hi safe) (ash lo (- safe 32))))
-                                '(wrap 32 (logior (ash lo (- safe)) (ash hi (- 32 safe))))))
+                                '(logior (wrap 32 (ash hi (logand safe 31)))
+                                         (ash lo (- (logand (- 32 safe) 31))))
+                                '(logior (ash lo (- (logand safe 31)))
+                                         (wrap 32 (ash hi (logand (- 32 safe) 31))))))
                           (t ,(if left
-                                  '(wrap 32 (ash lo (- safe 32)))
-                                  '(if (= ms 3) (wrap 32 (ash (sext 32 hi) (- 32 safe))) (ash hi (- 32 safe)))))))))))
+                                  '(wrap 32 (ash lo (logand (- safe 32) 31)))
+                                  '(if (= ms 3)
+                                       (wrap 32 (ash (sext 32 hi) (- (logand (- safe 32) 31))))
+                                       (ash hi (- (logand (- safe 32) 31))))))))))))
 
 (defsm53 shf-lr (:doc "SHF_LR") (shf-body (b-reg) max-shift t))
 (defsm53 shf-li (:doc "SHF_LI") (shf-body imm (bit-field imm 17 2) t))

@@ -45,6 +45,11 @@ bfe.s32 1 at 28                  00000001
 bfe.s32 4 ones                   FFFFFFFF
 bfi 5 into 4 bits at 8           12345578
 bfi at 32: the base              12345678
+bfi at 64: the base              12345678
+bfi 32 bits at 0                 00000005
+bfi 0 bits at 8                  12345678
+bfi.r 5 into 4 bits at 8         12345578
+bfi.r at 64: the base            12345678
 iscadd (5 << 4) + 5              00000055
 iscadd32i (5 << 1) + 1           0000000B
 popc 0x12345678                  0000000D
@@ -275,6 +280,7 @@ iset.cc clears C/O               00000002
 imnmx.cc clears C/O              00000002
 bfe.cc clears C/O                00000000
 bfi.cc clears C/O                00000000
+bfi.cc 32 bits zero clears C/O   00000001
 i2i.cc clears C/O                00000000
 pset.cc clears C/O               00000002
 cset.cc clears C/O               00000002

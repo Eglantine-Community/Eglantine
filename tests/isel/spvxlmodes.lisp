@@ -210,3 +210,26 @@
     (run-texq "retry" prog-txq-retry)
     (run-texq "preserve-f2i" prog-pres-f2i)
     (run-texq "flush-f2i" prog-ftz-f2i)))
+
+;; Under :any-nan (HLE), directed rounding on FMUL/FFMA relaxes to :rne even with modifiers,
+;; and BFI-I (raw >= 32, 32-bit, cc) and BFI-R translate through shared SPV tiles.
+(define-spv-translator spvxlm-hle :isa isa.sm53::sm53
+  :hosts (:spv-float-flush-any :spv-float-any)
+  :decode isa.sm53::sm53-decode :guard isa.sm53::sm53-guard :skip isa.sm53::sm53-sched-p
+  :combine isa.sm53::*sm53-modifier-sets*
+  :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :set 1))
+  :names (isa.sm53::exit isa.sm53::fmul-r isa.sm53::ffma-r isa.sm53::bfi-i isa.sm53::bfi-r))
+
+(dolist (spec
+         '(("fmul-r rz" ((isa.sm53::fmul-r :rd 4 :ra 1 :rb 2 :rnd 3) (isa.sm53::exit)))
+           ("fmul-r rm+fmz" ((isa.sm53::fmul-r :rd 4 :ra 1 :rb 2 :rnd 1 :fmz 1) (isa.sm53::exit)))
+           ("fmul-r rp+neg+sat" ((isa.sm53::fmul-r :rd 4 :ra 1 :rb 2 :rnd 2 :neg-b 1 :sat 1) (isa.sm53::exit)))
+           ("ffma-r rz" ((isa.sm53::ffma-r :rd 4 :ra 1 :rb 2 :rc 3 :rnd 3) (isa.sm53::exit)))
+           ("bfi-i 4@32" ((isa.sm53::bfi-i :rd 4 :ra 1 :rc 2 :imm #x0420) (isa.sm53::exit)))
+           ("bfi-i 32@0+cc" ((isa.sm53::bfi-i :rd 4 :ra 1 :rc 2 :imm #x2000 :cc 1) (isa.sm53::exit)))
+           ("bfi-r" ((isa.sm53::bfi-r :rd 4 :ra 1 :rb 2 :rc 3) (isa.sm53::exit)))))
+  (let* ((x (make-spvxlm-hle-xl))
+         (prog (isa.sm53::sm53-program (second spec))))
+    (loop for w across prog for i from 0 do (setf (aref (spvxlm-hle-code x) i) w))
+    (let ((n (spvxlm-hle-translate x (length prog) 0 1)))
+      (format t "hle ~A: ok ~D why ~D~%" (first spec) (if (> n 0) 1 0) (spvxlm-hle-why x)))))
