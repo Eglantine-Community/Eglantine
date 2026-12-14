@@ -359,6 +359,9 @@ int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k)
 	return k < strlen(v) ? (int32_t)(unsigned char)v[k] : -1;
 }
 
+static char *guest_string(uint32_t ea, uint32_t len, char *buf, size_t size);
+static int32_t dos_call(uint32_t ax, uint32_t bx, uint32_t cx, const char *p1, const char *p2);
+
 int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
 {
 	char var[sizeof settings[0].name];
@@ -503,7 +506,6 @@ int32_t CTIL_N(host_file_close)(uint32_t h)
 	return 0;
 }
 
-static int32_t dos_call(uint32_t ax, uint32_t bx, uint32_t cx, const char *p1, const char *p2);
 
 /* the file named by the LEN bytes at PATH made, or emptied (int 21h 3Ch), then opened for reading and writing
  * -> a handle, -1 when it cannot be, -6 with every handle taken */
