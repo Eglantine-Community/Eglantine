@@ -1,0 +1,9 @@
+gpu model: d3d8-baseline
+isa :d3d8 role :gpu unit :ns baseline T
+draw: 1000000
+state: 100000
+pixel: 2500
+texel: 1000
+upload-pixel: 5000
+read-pixel: 10000
+[exit 0]

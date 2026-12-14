@@ -28,6 +28,13 @@
 ;;;;             fields replicated, which the write stores as they are. The draw colour is the texel
 ;;;;             (SELECTARG1): the guest's raw texture, or its modulation by 128 on every channel, T * 128 >> 7
 ;;;;             = T. Another modulation multiplies, and D3D8's texture multiply is not measured: the CPU side
+;;;;   cost      the device's price against the CPU side's, in thousandths of a nanosecond, from the build's
+;;;;             models when the presenter is built: the device's (*COST-GPU*, d3d8-baseline: a draw, its
+;;;;             rectangle's pixels, and a texture's texels when its entry must be decoded) against the
+;;;;             reference's raster of the rectangle on the CPU's (*COST-CPU*: +DP-CPU-OPS+ a pixel, at its
+;;;;             :clock-mhz or 1000 MHz) and the rectangle's upload. The reference draws every primitive
+;;;;             still, so the CPU side's raster is priced as it will be once it does not. The baseline
+;;;;             gives the device nearly every draw; a cheaper CPU side is counted (+DP-CHEAPER+)
 ;;;;   geometry  the vertices given to the resolute (HOST-D3D8-VERTEX), pixel corners at integers: D3D8 draws a
 ;;;;             pixel whose centre, at integer coordinates, is covered (src/hostisa/d3d8/derive.lisp,
 ;;;;             measured), the guest one whose top-left corner is; a quad two triangles, a rectangle two, a
@@ -46,6 +53,7 @@
   (defparameter *dp-reasons*
     '((+dp-d3d8+ :mapped "drawn by Direct3D 8")
       (+dp-empty+ :mapped "nothing in the scissor")
+      (+dp-cheaper+ :cpu "the CPU side is cheaper: the reference's raster of the rectangle and its upload against the device's draw, pixels and texture (src/hostisa/d3d8/cost.lisp)")
       (+dp-tex-modulate+ :cpu "textured and modulated by a colour other than 128: D3D8's texture multiply is not measured (src/hostisa/d3d8/blend.lisp)")
       (+dp-tex-semi+ :cpu "textured semi-transparency: the guest blends only the texels with bit 15 set, one D3D8 blend draws them all")
       (+dp-tex-mask+ :cpu "textured with the mask bit forced: the texture's alpha keeps the texel's bit and its transparency")
@@ -118,6 +126,46 @@
 
 (defconstant +dp-vram+ #x100000)          ; the render target's address: the resolute's name for it
 (defconstant +dp-max-vertices+ 6)
+;; the costs, when the presenter is built (thousandths of a nanosecond)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun dp-units (class)
+    "the device model's price of one CLASS item"
+    (or (cost-units (cost-class-entry (or *cost-gpu* 'hostisa.d3d8:d3d8-baseline) class))
+        (error "d8raster: the GPU cost model ~A has no ~S" *cost-gpu* class)))
+
+  (defparameter *dp-cpu-ops* '((:alu . 12) (:load . 3) (:store . 1))
+    "the reference's work for one pixel of a primitive (src/isa/psxgpu/raster.lisp): its span step,
+     texel fetch and CLUT read, the blend, the store")
+
+  (defun dp-cpu-pixel-units ()
+    "one pixel of the reference's raster on the CPU's model, in thousandths of a nanosecond"
+    (let* ((m (find-cost-model (or *cost-cpu* 'generic-cpu)))
+           (mhz (or (getf (costm-props m) :clock-mhz) 1000))
+           (cycles (loop for (class . n) in *dp-cpu-ops*
+                         for e = (cost-class-entry m class)
+                         sum (* n (if e (cost-rtp e) 1)))))
+      (round (* 1000000 cycles) mhz))))
+
+(defconstant +dp-draw-units+ (dp-units :draw))
+(defconstant +dp-pixel-units+ (dp-units :pixel))
+(defconstant +dp-texel-units+ (dp-units :texel))
+(defconstant +dp-upload-units+ (dp-units :upload-pixel))
+(defconstant +dp-cpu-pixel-units+ (dp-cpu-pixel-units))
+
+(declaim (type u64 *dp-price-device* *dp-price-cpu*))
+(defparameter *dp-price-device* 0)  ; the draw's price on the device, without a texture's decode
+(defparameter *dp-price-cpu* 0)     ; the CPU side's
+
+(defun dp-price (kind)
+  "the draw's two prices (the rectangle in *DP-WANT-*; KIND 1 a triangle covers half of it) -> 1 when the
+   CPU side is cheaper"
+  (declare (type u8 kind))
+  (let* ((area (* *dp-want-w* *dp-want-h*)) (pixels (if (= kind 1) (ash area -1) area)))
+    (declare (type u64 area pixels))
+    (setq *dp-price-device* (+ +dp-draw-units+ (* pixels +dp-pixel-units+))
+          *dp-price-cpu* (* area (+ +dp-cpu-pixel-units+ +dp-upload-units+)))
+    (if (< *dp-price-cpu* *dp-price-device*) 1 0)))
+
 (defconstant +dp-tex-base+ #x200000)      ; the textures' addresses: +DP-TEX-BASE+ + entry
 (defconstant +dp-tex-entries+ 32)
 
@@ -471,6 +519,9 @@
                (= (dp-read-since px py pw 256 (aref *dp-tex-serial* e)) 0)
                (or (= cn 0) (= (dp-read-since cx cy cn 1 (aref *dp-tex-serial* e)) 0)))
       (return-from dp-texture e))
+    ;; a decode: its texels priced with the draw
+    (when (< *dp-price-cpu* (+ *dp-price-device* (* 65536 +dp-texel-units+)))
+      (return-from dp-texture (+ #xF0 +dp-cheaper+)))
     (when (= e #xFF)
       (setq e *dp-tex-next* *dp-tex-next* (mod (+ *dp-tex-next* 1) +dp-tex-entries+)))
     (when (= (aref *dp-tex-made* e) 0)
@@ -670,6 +721,8 @@
            (return-from present-raster-draw (dp-cpu +dp-target+)))
           ((= (gfx-ref g mask-bit test) 1)
            (return-from present-raster-draw (dp-cpu +dp-mask+))))
+    (when (= (dp-price kind) 1)
+      (return-from present-raster-draw (dp-cpu +dp-cheaper+)))
     (when (= (gfx-ref g texture 0 enable) 1)
       (return-from present-raster-draw (dp-draw-textured g kind used)))
     (setq plan (dp-plan g))
