@@ -560,6 +560,10 @@
       (rec-x86-at (rec-form add.r/m32.imm32) 0 1 0 n)                           ; total += n
       (rec-x86-at (rec-form sub.r/m32.imm32) 0 1 4 cost)                        ; left -= its cost
       (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 *rec-native-before*)        ; its native ones
+      (when (= *rec-cell-now* +code-full+)                                     ; unlinked block (e.g. :no-chain-p)
+        (rec-x86 (rec-form mov.r32.imm32) 0 0 0 0)                             ; n is in total; last stays 0
+        (rec-emit-jmp *rec-exit*)
+        (return-from rec-emit-link nil))
       (rec-x86 (rec-form mov.r64.imm64) 0 2 0 (host-code-link-at *rec-cell-now*)) ; rdx: the cell
       (rec-bytes-address 8)
       (setq *rec-cell-imm* *rec-pos*)

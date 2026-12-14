@@ -80,6 +80,17 @@
           (some (lambda (p) (and (consp (car p)) (eq (caar p) :place) (member (second (car p)) ends :test #'equal)))
                 (isel::guest-writes insn (isel::guest-assumptions insn))))))
 
+  (defun spu-no-chain-p (insn)
+    "does INSN write a channel (spu-chan-write, which may unmask an event or lower the decrementer)?
+     Such a block returns to spu-rec-run instead of chaining so pending interrupts and decrementer
+     budgets are re-checked before the next block"
+    (let ((isel::*pure-fns* (isel::guest-readers 'isa.spu::spu)))
+      (some (lambda (p)
+              (let ((k (car p)))
+                (and (consp k) (eq (car k) :effect) (symbolp (second k))
+                     (string= (symbol-name (second k)) "SPU-CHAN-WRITE"))))
+            (isel::guest-writes insn (isel::guest-assumptions insn)))))
+
   (defun spu-hook-p (insn)
     "no SPU instruction calls the HLE's hooks"
     (declare (ignore insn))
@@ -162,7 +173,7 @@
 
 (define-rec-guest :spu :isa isa.spu::spu :prefix spu-rec :table :local :decode isa.spu:spu-decode
   :fetch spu-rec-fetch :plans (isel:spu-x86-tilings) :ends-block-p spu-ends-block-p :hook-p spu-hook-p
-  :step spu-step-body :step-default spu-rec-step :chain t :chain-guard isa.spu::ie
+  :step spu-step-body :step-default spu-rec-step :chain t :no-chain-p spu-no-chain-p
   :call-hook spu-rec-pre-call :call-hook-if (/= *spu-rec-lockstep* 0))
 
 ;;; ---- running blocks -----------------------------------------------------------------------------
@@ -209,7 +220,7 @@
           (return (+ *ref-chain-total* n)))
         (setq *ref-chain-total* (+ *ref-chain-total* n) *ref-chain-left* (- *ref-chain-left* n)
               *ref-chain-native* (+ *ref-chain-native* native))
-        (if (/= (isa.spu:spu-ie cpu) 0)
+        (if (= (aref *lcode-cell* slot) +code-full+)
             (return *ref-chain-total*)
             (let* ((cell (+ (aref *lcode-cell* slot) (* 2 *ref-chain-inst*)))
                    (pc (isa.spu:spu-pc cpu))
@@ -311,6 +322,32 @@
       (lcode-bump inst)))
   nil)
 
+(defun spu-rec-chain-budget (cpu len avail)
+  "instruction budget for a chain starting with a block of LEN instructions within AVAIL
+   (pure read of CPU state; never mutates event-stat or dec-tb):
+   - when an unmasked event is already pending (so ie is 0 after spu-take-interrupt), run a
+     single block so a bie/irete enabling ie returns at once;
+   - when the decrementer event TM is unmasked and running, cap the chain at the remaining
+     ticks before underflow (at least LEN) so TM cannot underflow silently inside a chain;
+   - otherwise chain up to AVAIL even when ie = 1 (wrch blocks never chain, and no other
+     native instruction can raise or unmask an event)"
+  (declare (type isa.spu:spu cpu) (type u32 len) (type u64 avail))
+  (let ((cap (min avail #xFFFFFFFF))
+        (mask (isa.spu:spu-event-mask cpu)))
+    (declare (type u32 cap mask))
+    (cond
+      ((/= (logand (isa.spu:spu-event-stat cpu) mask) 0) len)
+      ((and (logtest mask isa.spu:+spu-event-tm+) (= (isa.spu:spu-dec-frozen cpu) 0))
+       (let ((rem (wrap 64 (- (isa.spu:spu-dec cpu)
+                              (wrap 64 (- (isa.spu:spu-timebase cpu) (isa.spu:spu-dec-tb cpu)))))))
+         (declare (type u64 rem))
+         (if (/= (ash rem -32) 0)
+             len
+             (let ((until (if (>= rem #xFFFFFFFE) #xFFFFFFFF (+ (wrap 32 rem) 1))))
+               (declare (type u32 until))
+               (min cap (max len until))))))
+      (t cap))))
+
 (defun spu-rec-run (cpu inst limit)
   "isa.spu:spu-run's contract with recompiled blocks, INST its local store's instance"
   (declare (type isa.spu:spu cpu) (type u32 inst) (type u64 limit))
@@ -335,11 +372,11 @@
               (when (= *spu-rec-lockstep* 1) (spu-mirror-copy *spu-rec-ref* cpu))
               (spu-rec-link-pending inst ls pc slot)
               (host-code-chain-ctx inst *lcode-stamp*)
-              ;; the block and those its exits link to (hosts.lisp), counted as one entry
-              ;; with the interrupts enabled no link is followed (the exits check the same byte): an
-              ;; interrupt is taken between two blocks, here
+              ;; the block and those its exits link to (hosts.lisp), counted as one entry:
+              ;; spu-rec-chain-budget allows chaining even with interrupts enabled when no event
+              ;; is pending (capping at decrementer underflow when TM is unmasked)
               (let ((k (host-code-run-chain-spu (aref *lcode-entry* slot) cpu
-                                                (if (= (isa.spu:spu-ie cpu) 1) len (min (- limit ran) #xFFFFFFFF)))))
+                                                (spu-rec-chain-budget cpu len (- limit ran)))))
                 (declare (type u32 k))
                 (host-rec-count-add +lcode-count-entered+ 1)
                 (host-rec-count-add +lcode-count-ran+ k)

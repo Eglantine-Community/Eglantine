@@ -372,6 +372,10 @@
   (rec-a64-record-add 0 n 0)                                                  ; total += n
   (rec-a64-record-add 4 cost 1)                                               ; left -= its cost
   (rec-a64-record-add 16 *rec-native-before* 0)                               ; its native ones
+  (when (= *rec-cell-now* +code-full+)                                        ; unlinked block (e.g. :no-chain-p)
+    (rec-mov-imm 0 0)                                                         ; n is in total; last stays 0
+    (rec-emit-jmp *rec-exit*)
+    (return-from rec-emit-link nil))
   (rec-a64-imm64-fixed 9 (host-code-link-at *rec-cell-now*))                  ; x9: the cell
   (setq *rec-cell-imm* *rec-pos*)
   (let ((guard 0) (none0 0) (other0 0) (stale0 0) (stale1 0) (short0 0) (hit 0)
