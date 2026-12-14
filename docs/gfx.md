@@ -345,7 +345,10 @@ known (the PS1's against [XPS1EMU], tests/isa/psxgpu; the GS's after
 [PCSX2]). The presenter draws the RSX's state with Vulkan's fixed
 function; the PS1's with compute shaders that compute each pixel as the
 reference does, so its VRAM on the device equals the reference's
-(tests/present `present_raster`, and the PS1 binary's `--raster-check`),
+(tests/present `present_raster`, and the PS1 binary's `--raster-check`; its
+`--raster-check-draws N` checks each primitive the GPU host drew and names the
+first N that differ, with their state and whether their texture's page and CLUT
+differ),
 except for a primitive that samples texels it draws itself
 ([src/present/README.md](../src/present/README.md)). The GS's local memory
 is kept on Vulkan (src/isel/gsvk.lisp, the PS2's `--gs`): its transfers are

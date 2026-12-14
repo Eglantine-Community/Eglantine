@@ -31,9 +31,10 @@
 
 (in-package :sys.ps1)
 
-(declaim (type u8 *vk-raster* *video-aspect* *video-told*) (type u64 *raster-check*))
+(declaim (type u8 *vk-raster* *video-aspect* *video-told*) (type u64 *raster-check* *raster-check-draws*))
 (defparameter *vk-raster* 0)
 (defparameter *raster-check* 0)
+(defparameter *raster-check-draws* 0)   ; --raster-check-draws: the differing draws still to name
 (defparameter *video-aspect* 0)         ; --video-aspect: 0 4:3, 1 16:9, 2 stretch
 (defparameter *video-told* 0)           ; the mode last told to the presenter: 0 none, 1 NTSC, 2 PAL
 
@@ -66,12 +67,65 @@
     (present:present-raster-upload x y w h at))
   nil)
 
+(defun ps1-draw-check (gpu)
+  "--raster-check-draws: the rectangle of the primitive the presenter drew, its pixels against the
+   reference's; a draw that differs is named with its state"
+  (declare (type gpu gpu))
+  (let* ((gfx (gpu-gfx gpu)) (x (present:present-raster-want-x)) (y (present:present-raster-want-y))
+         (w (present:present-raster-want-w)) (h (present:present-raster-want-h)) (n 0) (first 0))
+    (declare (type u32 n first))
+    (when (and (> w 0) (> h 0) (<= (+ x w) 1024) (<= (+ y h) 512)
+               (= (present:present-raster-read x y w h) 0))
+      (dotimes (j h)
+        (dotimes (i w)
+          (unless (= (present:present-raster-get (* 2 (+ i (* j w))) 2) (vram-ref gpu (+ x i) (+ y j)))
+            (when (= n 0) (setq first (+ i (* j w))))
+            (setq n (+ n 1)))))
+      (unless (= n 0)
+        (setq *raster-check-draws* (- *raster-check-draws* 1))
+        (say 0 "raster check draw, frame " (udec *frames*) ": " (udec n) " pixels differ in " (udec x) "," (udec y)
+             " " (udec w) "x" (udec h) ", the first at +" (udec (mod first w)) ",+" (udec (floor first w))
+             " host " (hex (present:present-raster-get (* 2 first) 2) 4)
+             " ref " (hex (vram-ref gpu (+ x (mod first w)) (+ y (floor first w))) 4)
+             "; topology " (udec (gs primitive topology)) " textured " (udec (gs texture 0 enable))
+             " format " (hex (gs texture 0 format) 5) " function " (udec (gs texture 0 function))
+             " page " (hex (gs texture 0 address) 6) " clut " (hex (gs texture 0 clut-address) 6)
+             " colour " (hex (gs immediate 0 color) 6) " uv " (udec (gs immediate 0 u)) "," (udec (gs immediate 0 v))
+             " combine " (udec (gs combine enable)) " dither " (udec (gs raster dither)))
+        (when (= (gs texture 0 enable) 1)
+          (let* ((format (gs texture 0 format))
+                 (pw (cond ((= format (texfmt-code index4)) 64) ((= format (texfmt-code index8)) 128) (t 256)))
+                 (cn (cond ((= format (texfmt-code index4)) 16) ((= format (texfmt-code index8)) 256) (t 0)))
+                 (px (logand (ash (gs texture 0 address) -1) 1023)) (py (ash (gs texture 0 address) -11))
+                 (cx (logand (ash (gs texture 0 clut-address) -1) 1023)) (cy (ash (gs texture 0 clut-address) -11)))
+            (declare (type u32 format pw cn px py cx cy))
+            (say 0 "  its page " (udec px) "," (udec py) " differs in " (udec (ps1-region-diff gpu px py (min pw (- 1024 px)) (min 256 (- 512 py))))
+                 " pixels, its CLUT " (udec cx) "," (udec cy) " in " (udec (ps1-region-diff gpu cx cy (min cn (- 1024 cx)) 1))))))))
+  nil)
+
+(defun ps1-region-diff (gpu x y w h)
+  "how many pixels of VRAM's rectangle (X, Y, W, H) the presenter's copy has other than the reference"
+  (declare (type gpu gpu) (type u32 x y w h))
+  (let ((n 0))
+    (declare (type u32 n))
+    (when (and (> w 0) (> h 0) (= (present:present-raster-read x y w h) 0))
+      (dotimes (j h)
+        (dotimes (i w)
+          (unless (= (present:present-raster-get (* 2 (+ i (* j w))) 2) (vram-ref gpu (+ x i) (+ y j)))
+            (setq n (+ n 1))))))
+    n))
+
 (defun gpu-drawn (gpu)
   "the primitive the reference drew, to the presenter: 2 is its CPU side (a Voodoo build's
    hybrid, src/present/vdraster.lisp): the rectangle it wants uploaded from VRAM"
-  (when (and (= *vk-raster* 1) (= (present:present-raster-draw (gpu-gfx gpu)) 2))
-    (gpu-written gpu (present:present-raster-want-x) (present:present-raster-want-y)
-                 (present:present-raster-want-w) (present:present-raster-want-h)))
+  (when (= *vk-raster* 1)
+    (let ((r (present:present-raster-draw (gpu-gfx gpu))))
+      (declare (type u8 r))
+      (if (= r 2)
+          (gpu-written gpu (present:present-raster-want-x) (present:present-raster-want-y)
+                       (present:present-raster-want-w) (present:present-raster-want-h))
+          (when (and (= r 1) (> *raster-check-draws* 0))
+            (ps1-draw-check gpu)))))
   nil)
 
 (defun gpu-written (gpu x y w h)
