@@ -318,6 +318,17 @@
      (:crc        (:x 2.0  0.33 1 "CRC"  :scaled))
      (:clmul      (:x 2.5  0.33 1 "NEON" :scaled)))))
 
+;; core's kinds as A64's classes. An instruction that writes a SIMD and FP register (VREG, as the bodies' SET-V
+;; writes it, src/isa/a64/state.lisp) runs on the NEON unit: its integer kinds are the vector classes (lanes of 8
+;; bits at the least, 128 bits a register, [ARMARM] C7); its float kinds stay the scalar classes, which the
+;; models price for the FP and NEON units alike (no A64 model has a vector float class)
+(defcostkinds :a64
+  :widths ((:x 128 "neon"))
+  :vector-files (vreg)
+  :rows ((:alu :valu 8) (:setcc :vcmp 8) (:shift :vshift 8) (:mul :vmul 8) (:mulh :vmul 8)
+         (:bitcnt :vbitcnt 8) (:load :vload 8) (:store :vstore 8)
+         (:cvt-f2i :vcvt 32) (:cvt-i2f :vcvt 32) (:fcvt :vcvt 32)))
+
 (defun a64-insn-cost (insn &optional (model 'generic-cpu))
   "-> the cost-entry of A64 instruction INSN (an insn-info or its name) under
    MODEL, a model of kinds (GENERIC-CPU or a calibrated A64 model such as

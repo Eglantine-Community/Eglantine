@@ -115,8 +115,9 @@
   (defvar *cost-kinds* nil
     "ISA -> (:widths ((width bits feature) ...) :rows ((kind class lane-bits) ...)), DEFCOSTKINDS's")
 
-  (defun register-cost-kinds (isa widths rows)
-    (setq *cost-kinds* (cons (list isa :widths widths :rows rows) (remove isa *cost-kinds* :key #'car)))
+  (defun register-cost-kinds (isa widths rows &optional vector-files)
+    (setq *cost-kinds* (cons (list isa :widths widths :rows rows :vector-files vector-files)
+                             (remove isa *cost-kinds* :key #'car)))
     isa)
 
   (defun cost-kind-units (model kind)
@@ -206,51 +207,96 @@
      its remainder a mask (a 680x0 rotate's (mod n 32)), not a divide"
     (and (integerp d) (> d 0) (zerop (logand d (1- d)))))
 
+  (defparameter *cost-sem-pure* '(wrap sext zext bit-at bit-field ones if when unless cond progn and or not)
+    "operators of core's vocabulary that compute a value from their operands alone, reading no state: an
+     operation on constants and encoding fields through them is the encoding's, not the core's work")
+
+  (defun cost-sem-static-p (x dynamic)
+    "is X a constant of the encoding: a number or a field (a free variable not in DYNAMIC, the variables bound
+     to a state's values), or a pure operation (a kind's operator, *COST-SEM-PURE*'s, CL's function, an ISA's
+     macro so expanded) on such constants. A read of state (REG, MEM ...) or another call is not"
+    (cond ((or (numberp x) (keywordp x) (null x) (eq x t)) t)
+          ((symbolp x) (not (member x dynamic)))
+          ((atom x) t)
+          ((eq (car x) 'quote) t)
+          ((not (symbolp (car x))) nil)
+          ((cost-sem-expand-p (car x)) (cost-sem-static-p (macroexpand-1 x) dynamic))
+          ((member (car x) '(let let*))
+           (let ((d dynamic))
+             (dolist (b (second x))
+               (when (consp b)
+                 (unless (cost-sem-static-p (second b) (if (eq (car x) 'let*) d dynamic))
+                   (push (first b) d))))
+             (every (lambda (f) (cost-sem-static-p f d)) (cddr x))))
+          ((or (cost-sem-op-kind (car x))
+               (member (symbol-name (car x)) *cost-sem-pure* :key #'symbol-name :test #'string=)
+               (and (eq (symbol-package (car x)) (find-package :common-lisp)) (fboundp (car x))
+                    (not (macro-function (car x)))))
+           (every (lambda (a) (cost-sem-static-p a dynamic)) (cdr x)))
+          (t nil)))
+
   (defun cost-sem-kinds (body &optional (width 64) isa)
     "the kinds of the operations BODY (semantics forms, unexpanded) performs,
      without duplicates; WIDTH: the integer width of the value in hand (a
      WRAP or SEXT narrows it), for a division. An ISA's own macro is
-     expanded (COST-SEM-EXPAND-P), and a list in the operator's place (a
-     LET's bindings, a COND's clauses) is walked as well"
-    (let ((out nil))
-      (labels ((walk (x w)
+     expanded (COST-SEM-EXPAND-P), an ISA's function with an expansion (its
+     :EXPANSION, a macro of its arguments after the state's) walked through
+     that, and a list in the operator's place (a LET's bindings, a COND's
+     clauses) is walked as well. An operation on constants of the encoding
+     alone (COST-SEM-STATIC-P: ADD (immediate)'s (* 12 SH)) is none: the
+     decoder's. Second value: the register files BODY writes (SET-REG,
+     SET-REG-EXT)"
+    (let ((out nil) (written nil))
+      (labels ((walk (x w dyn)
                  (when (and (consp x) (not (eq (car x) 'quote)))
                    (cond
                      ((consp (car x))
-                      (walk (car x) w)
-                      (do ((y (cdr x) (cdr y))) ((not (consp y))) (walk (car y) w)))
+                      (walk (car x) w dyn)
+                      (do ((y (cdr x) (cdr y))) ((not (consp y))) (walk (car y) w dyn)))
                      ((eq (car x) 'build-case)
                       (let ((c (model-clause (cdr x) (lambda (k) (member k (build-features))))))
-                        (when c (dolist (f (cdr c)) (walk f w)))))
+                        (when c (dolist (f (cdr c)) (walk f w dyn)))))
                      ((and isa (eq (car x) 'feature-case))
                       (let* ((fs (model-features (isa-model isa)))
                              (c (model-clause (cdr x) (lambda (k) (or (eq fs :all) (member k fs))))))
-                        (when c (dolist (f (cdr c)) (walk f w)))))
+                        (when c (dolist (f (cdr c)) (walk f w dyn)))))
                      ((and isa (eq (car x) 'model-case))
                       (let* ((m (isa-model isa))
                              (c (model-clause (cdr x) (lambda (k) (same-name-p k m)))))
-                        (when c (dolist (f (cdr c)) (walk f w)))))
+                        (when c (dolist (f (cdr c)) (walk f w dyn)))))
                      ((member (car x) '(let let*))
-                      (dolist (b (second x))
-                        (when (consp b) (dolist (init (cdr b)) (walk init w))))
-                      (dolist (f (cddr x)) (walk f w)))
+                      (let ((d dyn))
+                        (dolist (b (second x))
+                          (when (consp b)
+                            (dolist (init (cdr b)) (walk init w (if (eq (car x) 'let*) d dyn)))
+                            (unless (cost-sem-static-p (second b) (if (eq (car x) 'let*) d dyn))
+                              (push (first b) d))))
+                        (dolist (f (cddr x)) (walk f w d))))
                      ;; a MACROLET: each definition's body and its own body, a definition
                      ;; no call (the 680x0's WITH-EA defines %EA-FIELDS, a global macro too)
                      ((eq (car x) 'macrolet)
                       (dolist (d (second x))
-                        (when (consp d) (dolist (f (cddr d)) (walk f w))))
-                      (dolist (f (cddr x)) (walk f w)))
+                        (when (consp d) (dolist (f (cddr d)) (walk f w dyn))))
+                      (dolist (f (cddr x)) (walk f w dyn)))
                      ((member (car x) '(dotimes dolist))
                       (when (consp (second x))
-                        (dolist (e (cdr (second x))) (walk e w)))
-                      (dolist (f (cddr x)) (walk f w)))
+                        (dolist (e (cdr (second x))) (walk e w dyn)))
+                      (dolist (f (cddr x)) (walk f w dyn)))
                      ((cost-sem-expand-p (car x))
-                      (walk (macroexpand-1 x) w))
-                     (t (walk-op x w)))))
-               (walk-op (x w)
+                      (walk (macroexpand-1 x) w dyn))
+                     ;; an ISA's function of (state args...) whose expansion it declares (A64's DEFFP helpers)
+                     ((and (symbolp (car x)) (not (cost-sem-op-kind (car x))) (get (car x) :expansion)
+                           (consp (cdr x)))
+                      (walk (macroexpand-1 (cons (get (car x) :expansion) (cddr x))) w dyn))
+                     (t (walk-op x w dyn)))))
+               (walk-op (x w dyn)
                    (let* ((op (car x))
                           (name (and (symbolp op) (symbol-name op)))
                           (kind (cost-sem-op-kind op)))
+                     (when (and (member name '("SET-REG" "SET-REG-EXT") :test #'equal) (symbolp (second x)))
+                       (pushnew (second x) written :test #'same-name-p))
+                     (when (and kind (every (lambda (a) (cost-sem-static-p a dyn)) (cdr x)))
+                       (setq kind nil))
                      (case kind
                        (:div (setq kind (cond ((not (cost-sem-pow2-p (third x))) (if (<= w 32) :div32 :div64))
                                               ((member name '("MOD" "REM") :test #'equal) :alu)
@@ -263,27 +309,38 @@
                      (let ((w (if (and (member name '("WRAP" "SEXT") :test #'equal) (integerp (second x)))
                                   (second x)
                                   w)))
-                       (do ((y (cdr x) (cdr y))) ((not (consp y))) (walk (car y) w))))))
-        (dolist (form body) (walk form width)))
-      (nreverse out)))
+                       (do ((y (cdr x) (cdr y))) ((not (consp y))) (walk (car y) w dyn))))))
+        (dolist (form body) (walk form width nil)))
+      (values (nreverse out) written)))
 
   (defun cost-sem-entry (body &optional (model 'generic-cpu) isa)
     "-> the entry BODY (semantics forms) is priced at under MODEL, a model of
-     kinds (GENERIC-CPU): its dearest operation's other than :alu (the
-     plumbing), :alu when it has no other; and that kind"
-    (let ((best nil) (best-kind nil))
-      (dolist (k (or (remove :alu (cost-sem-kinds body 64 isa)) '(:alu)))
-        (let ((e (cost-class-entry model k)))
-          (when (and e (or (null best) (> (cost-units e) (cost-units best))))
-            (setq best e best-kind k))))
-      (values best best-kind))))
+     kinds (GENERIC-CPU) or of an ISA's classes: its dearest operation's other
+     than :alu (the plumbing), :alu when it has no other; and that kind's
+     class. A body that writes a vector file of the model's ISA (DEFCOSTKINDS's
+     :VECTOR-FILES) takes the vector class of each kind its rows give one
+     (lane bits), else the kind's own"
+    (multiple-value-bind (kinds written) (cost-sem-kinds body 64 isa)
+      (let* ((m (find-cost-model model))
+             (map (cdr (assoc (costm-isa m) *cost-kinds*)))
+             (vector (and map (intersection written (getf map :vector-files) :test #'same-name-p)))
+             (best nil) (best-kind nil))
+        (dolist (k (or (remove :alu kinds) '(:alu)))
+          (let* ((row (and vector (assoc k (getf map :rows))))
+                 (c (if (and row (third row)) (second row) k))
+                 (e (cost-class-entry m c)))
+            (when (and e (or (null best) (> (cost-units e) (cost-units best))))
+              (setq best e best-kind c))))
+        (values best best-kind)))))
 
-(defmacro defcostkinds (isa &key widths rows)
+(defmacro defcostkinds (isa &key widths rows vector-files)
   "the cost classes of ISA for the kinds of core's vocabulary: ROWS ((kind class lane-bits) ...), LANE-BITS nil for
    a scalar class (its :x row, one item), else the bits of one item in a vector class; WIDTHS ((width bits feature)
-   ...), the vector widths of the ISA's rows and the feature of the model's :features each needs (nil: none)"
+   ...), the vector widths of the ISA's rows and the feature of the model's :features each needs (nil: none);
+   VECTOR-FILES, the register files (DEFREGS) of its vector registers: an instruction that writes one is priced
+   at its kinds' vector classes (COST-SEM-ENTRY)"
   `(eval-when (:compile-toplevel :load-toplevel :execute)
-     (register-cost-kinds ,isa ',widths ',rows)))
+     (register-cost-kinds ,isa ',widths ',rows ',vector-files)))
 
 (defmacro defcostmodel (name &key isa role unit doc props rows)
   "Define cost model NAME of host ISA (a keyword); ROLE :cpu makes it the

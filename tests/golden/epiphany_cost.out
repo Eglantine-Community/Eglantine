@@ -1,2 +1,2 @@
-epiphany_cost: ok (add=501 ldr=501 fadd=503 fsqrt=4014)
+epiphany_cost: ok (add=377 ldr=334 fadd=503 fsqrt=4014)
 [exit 0]

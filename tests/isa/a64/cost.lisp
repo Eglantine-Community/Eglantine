@@ -24,3 +24,12 @@
   (multiple-value-bind (e kind) (a64-insn-cost name)
     (format t "~(~a~): ~:[no semantics~;~:*~(~a~) lat ~a rtp ~a units ~d~]~%" name
             kind (and e (cost-lat e)) (and e (cost-rtp e)) (a64-insn-cost-units name))))
+
+;; under a calibrated A64 model: an instruction that writes a SIMD and FP register is priced at its kinds'
+;; vector classes (DEFCOSTKINDS :a64's :vector-files), its float kinds at the scalar ones; an operation on the
+;; encoding's constants alone (ADD (immediate)'s shift of imm12, AND (immediate)'s DecodeBitMasks) is the
+;; decoder's, not the core's
+(dolist (name '(add-addsub-imm-64 and-log-imm-64 add-advsimd-single-simd mul-advsimd-vec ushl-advsimd
+                fadd-float fmla-advsimd-vec madd-64))
+  (multiple-value-bind (e kind) (a64-insn-cost name 'a64-oryon-perf)
+    (format t "oryon-perf ~(~a~): ~(~a~) lat ~a rtp ~a~%" name kind (and e (cost-lat e)) (and e (cost-rtp e)))))

@@ -1,5 +1,5 @@
-lui: shift lat 1 rtp 0.5 units 501
-auipc: shift lat 1 rtp 0.5 units 501
+lui: alu lat 1.5 rtp 0.375 units 377
+auipc: alu lat 1.5 rtp 0.375 units 377
 addi: alu lat 1.5 rtp 0.375 units 377
 slti: setcc lat 1 rtp 0.5 units 501
 sltiu: setcc lat 1 rtp 0.5 units 501
