@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.28)
+# tools/xcc as -DCMAKE_C_COMPILER: CMake knows it by its --version (cmake/xccid.cmake)
+include(cmake/xccid.cmake)
 project(xspe LANGUAGES C)
 if(APPLE)
     enable_language(OBJC)

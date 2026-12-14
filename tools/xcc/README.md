@@ -409,7 +409,7 @@ cc <the configuration's flags> <the link's options> OBJ... -o OUT <the libraries
 CMake also identifies the compiler before the build: it compiles
 `CMakeCCompilerId.c`, which knows GNU by `__GNUC__` and Clang by
 `__clang__`, and reads `INFO:compiler[...]` from what it made
-([CMAKE45]). xcc defines neither, so CMake does not know it by itself (see
+([CMAKE45]). xcc defines neither: CMake knows it by its `--version` (see
 "CMake").
 
 The maintainer's answers, 2026-12-11: `cbcaot` writes the executable (no
@@ -608,16 +608,33 @@ with `XSPE_KIT_CC=xcc`, by name (K1).
 
 ### CMake
 
-`cmake/xcc.cmake` is a toolchain file: `cmake -S SRC -B OUT
--DCMAKE_TOOLCHAIN_FILE=cmake/xcc.cmake -DXCC=<an xcc>`. It gives the
-compiler as forced, with the id `XCC`, so CMake does not compile its test
-program (whose link needs L1), and its try-compiles make a static library.
-`cmake/Compiler/XCC-C.cmake` gives the flags: gcc's depfile flags, `-std=`
-for C99 to C23, and the configurations' flags without `-g` (C4).
-`xcc_cmake` configures `tests/xcc/cmkxcc` this way and builds its object
-with Ninja. The tree itself does not configure with xcc yet: its
-`check_c_compiler_flag` on `XSPE_NATIVE_CFLAGS` (`-march=native`) fails,
-and the link of each tool needs L1.
+Two ways, one module (`cmake/Compiler/XCC-C.cmake`: gcc's depfile flags,
+`-std=` for C99 to C23, the configurations' flags without `-g` (C4), and
+try-compiles into a static library, as a program's link needs L1):
+
+- `-DCMAKE_C_COMPILER=<an xcc>`. CMake knows a compiler by the macros of
+  `CMakeCCompilerId.c`; xcc defines none of them, so CMake then asks each
+  "vendor" of `CMAKE_C_COMPILER_ID_VENDORS` for its `--version`
+  ([CMAKE45]). `cmake/xccid.cmake`, included before `project()`, adds
+  `XCC` with the regex `^xcc \(xspe\)`. xspe's `CMakeLists.txt` includes
+  it; another project takes it by `-DCMAKE_PROJECT_INCLUDE_BEFORE`. CMake's
+  test of the compiler is its ABI test, into a static library.
+- `-DCMAKE_TOOLCHAIN_FILE=cmake/xcc.cmake -DXCC=<an xcc>`: the compiler
+  given as forced, with the id `XCC`.
+
+`xcc_cmake` configures `tests/xcc/cmkxcc` both ways, builds its object with
+Ninja and compares the two objects.
+
+The tree, with `-DCMAKE_C_COMPILER=xcc` (2026-12-14): the configure stops
+at `cmake/hostcpu.cmake`, which compiles and runs `cmake/hostcpu.c`
+(`<cpuid.h>`, H1 and R1; and its link, L1). With
+`-DXSPE_X86_FEATURES=all -DXSPE_CPU_MODEL=x86-64-v3` it ends, and the
+build compiles 24 C files; it stops at `tools/emummc` (`fseeko`,
+`strdup`: B6), `tools/btil/src/prof.c` (`struct sigaction`: B4) and
+FFmpeg's configure (a program's link: L1). `tools/gui/build.c` with
+`CC=xcc` stops at `prof.c` too, and names the compiler "Unknown" (G1).
+xcc compiles its own 7 files with xcc; their link stops at `fork` (B9),
+then L1.
 
 ### Not there yet
 
@@ -629,6 +646,8 @@ and the link of each tool needs L1.
 | C7 | cbcaot takes `--march`, `--features` and `--mtune` of the link and lowers for them: its CPU is the build's now (`gen/hostcpu.lisp`), its forms chosen at ctil's time (xcc's side is there) | 300 lines of Lisp |
 | Q1 | `-march=native` in an xcc that a compiler without `<cpuid.h>` built (xcc built by xcc): CPUID as a `sys` of the bitcode, or a call of the host | 50 lines |
 | H1 | a `#include <...>` that is not built in is left out, with no message, and `-I` and `-isystem` are searched for `"..."` only: a header of a library on the disk (Vulkan, SDL 3) is not read | 40 lines |
+| B9 | `fork` (the first name that the link does not find) and the other calls of a process: xcc's own link of the cbcaot step (`cc_link_exec`) needs them, so xcc built by xcc does not link | `sys` numbers for a process |
+| G1 | `tools/gui/build.c` knows GNU and Clang by their `--version`, not xcc (`CMAKE_C_COMPILER_ID` is `Unknown`) | 3 lines and a test |
 | A1 | an archiver of xcc: CMake's static libraries use the system's `ar` now (`CMAKE_AR`) | 100 lines |
 | L1 | `cbcaot --exec`: the static ELF executable (above) | 500 lines of Lisp |
 | P1 | a plan of the cbcx86 pair for each instruction that calls the step now (division, the floating instructions), and `sys K` from a description of Linux's system calls | 600 lines of Lisp |

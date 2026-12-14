@@ -2,6 +2,19 @@
 # XCC-C.cmake: the flags of tools/xcc as a C compiler of CMake, which CMakeCInformation.cmake includes for the id XCC
 # that cmake/xcc.cmake gives ([CMAKE45]; tools/xcc/README.md, "CMake"). Each is a flag that xcc takes
 # (tools/xcc/main.c, "The cc command line").
+# what xcc reads (README.md, "The cc command line"): C99 to C23, C23 when no -std= is given. CMake records no feature
+# of a compiler without a cmake_record_c_compile_features, so these stay
+set(CMAKE_C_STANDARD_COMPUTED_DEFAULT 23)
+set(CMAKE_C_STANDARD_DEFAULT 23)
+set(CMAKE_C90_COMPILE_FEATURES "")
+set(CMAKE_C99_COMPILE_FEATURES c_std_99)
+set(CMAKE_C11_COMPILE_FEATURES c_std_11)
+set(CMAKE_C17_COMPILE_FEATURES c_std_17)
+set(CMAKE_C23_COMPILE_FEATURES c_std_23)
+set(CMAKE_C_COMPILE_FEATURES c_std_99 c_std_11 c_std_17 c_std_23)
+# A try_compile (the test of the compiler, check_c_compiler_flag) makes a static library, not a program: a program's
+# link needs cbcaot --exec (L1), which is not there yet. With L1, this line goes
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 # the dependencies of each object: gcc's form, as CMake gives GNU's ([CMAKE45])
 set(CMAKE_DEPFILE_FLAGS_C "-MD -MT <DEP_TARGET> -MF <DEP_FILE>")
 set(CMAKE_C_DEPFILE_FORMAT gcc)

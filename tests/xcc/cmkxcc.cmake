@@ -39,6 +39,33 @@ string(FIND "${d}" "inc/ccline.h" at)
 if(at EQUAL -1)
     string(APPEND bad "Ninja's dependencies do not name inc/ccline.h:\n${d}\n")
 endif()
+# -DCMAKE_C_COMPILER=<an xcc> with no toolchain file: cmake/xccid.cmake before project() (here through
+# CMAKE_PROJECT_INCLUDE_BEFORE, as for any project) makes CMake know xcc by its --version; its test of the compiler
+# runs (its ABI test, into a static library, stands for the test of a working compiler), and the build makes the
+# same object
+set(plain ${OUT}-plain)
+file(REMOVE_RECURSE ${plain})
+execute_process(COMMAND ${CMAKE_COMMAND} -S ${SRC}/tests/xcc/cmkxcc -B ${plain} -G Ninja -DCMAKE_MAKE_PROGRAM=${NINJA}
+        -DCMAKE_C_COMPILER=${XCC} -DCMAKE_PROJECT_INCLUDE_BEFORE=${SRC}/cmake/xccid.cmake
+        -DCMKXCC_SRC=${SRC}/tests/xcc -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    string(APPEND bad "the configure with -DCMAKE_C_COMPILER=xcc gave ${rc}:\n${o}${e}\n")
+else()
+    if(NOT o MATCHES "The C compiler identification is XCC" OR NOT o MATCHES "Detecting C compiler ABI info - done")
+        string(APPEND bad "the configure with -DCMAKE_C_COMPILER=xcc did not know xcc, or did not test it:\n${o}\n")
+    endif()
+    execute_process(COMMAND ${NINJA} -C ${plain} OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    file(GLOB_RECURSE pobj ${plain}/*ccline.c.o)
+    if(NOT rc EQUAL 0 OR NOT pobj)
+        string(APPEND bad "the build with -DCMAKE_C_COMPILER=xcc gave ${rc}:\n${o}${e}\n")
+    else()
+        execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${obj} ${pobj} RESULT_VARIABLE same)
+        if(NOT same EQUAL 0)
+            string(APPEND bad "the objects of the toolchain file and of -DCMAKE_C_COMPILER are not the same\n")
+        endif()
+    endif()
+endif()
 if(bad)
     message(FATAL_ERROR "${bad}")
 endif()
