@@ -19,7 +19,9 @@
             sm89-strip-undef sm89-core-alternatives
             sm89-prove-scalar-plan sm89-match-scalar
             *sm89-float-neutral-fields* sm89-float-tiles sm89-float-host
-            sm89-float-normalize sm89-match-float sm89-grv-coverage)))
+            sm89-float-normalize sm89-match-float sm89-grv-coverage
+            *sm89-f64-tiles* sm89-f64-tiles sm89-f64-host sm89-match-f64
+            *sm89-grv-ext-specs* sm89-grv-ext-coverage)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -744,7 +746,13 @@
   ;; ---- SM89 FP32 float tiles (:sm89-float host, derived from DEFSM89 FPU semantics) ----
 
   (defparameter *sm89-float-rules*
-    `((sm89-fapprox (k n x) (fapprox :f32 k n x) x)
+    `((sm89-frcp-approx (k n b) (fapprox :f32 k n (fdiv :f32 :rne #x3F800000 b))
+                        (fdiv :f32 :rne #x3F800000 b))
+      (sm89-fdiv-approx (k n a b) (fapprox :f32 k n (fdiv :f32 :rne a b))
+                        (fmul :f32 :rne a (fdiv :f32 :rne #x3F800000 b)))
+      (sm89-fpow-approx (k n a b) (fapprox :f32 k n (fpow :f32 a b))
+                        (fexp2 :f32 (fmul :f32 :rne b (flog2 :f32 a))))
+      (sm89-fapprox (k n x) (fapprox :f32 k n x) x)
       (sm89-fsub (a b) (fsub :f32 :rne a b) (fadd :f32 :rne a (logxor b #x80000000)))
       (sm89-fmin (a b) (cond ((fnan-p :f32 a) b) ((fnan-p :f32 b) a) ((= (flt :f32 b a) 1) b) (t a))
                  (fminnum :f32 a b))
@@ -780,8 +788,19 @@
       (sm89-f16-quant (x) (fcvt :f32 :f16 :rne (fcvt :f16 :f32 :rne x))
                       (fcvt :f32 :f16 :rne (logand (fcvt :f16 :f32 :rne x) #xFFFF)))
       (sm89-fsel-pred (p a b) (if (= (if (= p 7) 1 (:flag isa.sm89::pr isa.sm89::p p)) 1) a b)
-                      (if (= p 1) a b)))
-    "Symmetric core-vocabulary normalizations bridging CUDA/PTX float forms and SM89 FPU tiles.")
+                      (if (= p 1) a b))
+      (sm89-f64-neg (a) (fneg :f64 a) (logxor a #x8000000000000000))
+      (sm89-f64-sub (a b) (fsub :f64 :rne a b) (fadd :f64 :rne a (logxor b #x8000000000000000)))
+      (sm89-f64-wrap32-f32 (r a) (wrap 32 (fcvt :f32 :f64 r a)) (fcvt :f32 :f64 r a))
+      (sm89-f64-wrap32-u32 (a) (wrap 32 (fcvt-to-int :f64 :rtz a 0 4294967295))
+                           (fcvt-to-int :f64 :rtz a 0 4294967295))
+      (sm89-f64-wrap32-i2f (r a) (wrap 32 (int-to-f :f32 r a)) (int-to-f :f32 r a))
+      (sm89-f64-f2u64-nan (a r) (if (fnan-p :f64 a) 0 r) r)
+      (sm89-f64-logior-ord (x y) (logior (feq :f64 x y) (funord :f64 x y))
+                           (logior (funord :f64 x y) (feq :f64 x y)))
+      (sm89-f64-and-ord (a b) (if (and (= (feq :f64 a b) 0) (= (funord :f64 a b) 0)) 1 0)
+                        (if (or (= (funord :f64 a b) 1) (= (feq :f64 a b) 1)) 0 1)))
+    "Symmetric core-vocabulary normalizations bridging CUDA/PTX/GRV float forms and SM89 FPU tiles.")
 
   (defun sm89-float-normalize (expr)
     "Strip nested undefined-behavior guards, evaluate float literals, and normalize FP32 forms."
@@ -803,11 +822,13 @@
       (canon (rew (float-literals (canon (strip-u expr)))))))
 
   (defun sm89-float-leaf-p (expr kind leaves)
-    "True when EXPR is a valid SM89 FP32/GPR/predicate leaf of KIND."
+    "True when EXPR is a valid SM89 FP32/FP64/GPR/predicate leaf of KIND."
     (let ((w (sm89-gpr-width)))
-      (or (and (member kind '(:u32 :f32))
+      (or (and (member kind '(:u32 :f32 :u64 :f64))
                (or (member expr leaves)
-                   (and (integerp expr) (<= (- (ash 1 (1- w))) expr) (< expr (ash 1 w)))))
+                   (and (integerp expr) (<= (- (ash 1 63)) expr) (< expr (ash 1 64))
+                        (or (member kind '(:u64 :f64))
+                            (and (<= (- (ash 1 (1- w))) expr) (< expr (ash 1 w)))))))
           (and (eq kind :bool)
                (or (member expr leaves) (eql expr 0) (eql expr 1))))))
 
@@ -1023,6 +1044,223 @@
           (multiple-value-bind (cost plan status)
               (sm89-match-float (sm89-float-normalize body) rk params)
             (push (list name :float cost plan status) results))))
+      (let* ((res (nreverse results))
+             (ok (count-if (lambda (r) (member (fifth r) '(:proved :matched))) res)))
+        (values ok (length res) res))))
+
+  ;; ---- SM89 FP64 / wide float & conversion tiles (:sm89-f64 host, derived from DEFSM89) ----
+
+  (defun sm89-derive-f64-tile (insn-name assume param-specs rkind &key pred-p wide-dst)
+    "Derive one SM89 FP64 or wide-conversion tile specification directly from DEFSM89 semantics."
+    (let* ((fields (mapcar #'car param-specs))
+           (okinds (mapcar #'cdr param-specs))
+           (params (loop for f in fields collect (intern (symbol-name f) :isel)))
+           (reg-asm (append (and (not pred-p) '((isa.sm89::rd . 2)))
+                            (loop for f in fields for k in okinds for r from 4 by 2
+                                  when (not (eq k :bool))
+                                    collect (cons f r))))
+           (asm (append reg-asm (sm89-neutral-assumptions fields assume pred-p)))
+           (insn (sm89-find-insn insn-name))
+           (ws (guest-writes insn asm))
+           (raw-expr
+             (cond
+               (pred-p
+                (let ((w (find-if (lambda (w)
+                                    (equal (car w) '(:place (:flag isa.sm89::pr isa.sm89::p isa.sm89::pred-d))))
+                                  ws)))
+                  (unless w (error "sm89-derive-f64-tile: no pred write for ~S" insn-name))
+                  (sm89-simplify-pred-expr (sublis asm (cdr w) :test #'equal) t)))
+               (wide-dst
+                (let* ((wlo (find-if (lambda (w) (equal (car w) '(:reg isa.sm89::rd))) ws))
+                       (whi (find-if (lambda (w) (equal (car w) '(:reg (wrap 8 (+ isa.sm89::rd 1))))) ws))
+                       (lo (and wlo (sublis asm (cdr wlo) :test #'equal)))
+                       (hi (and whi (sublis asm (cdr whi) :test #'equal))))
+                  (unless (and lo hi) (error "sm89-derive-f64-tile: no wide reg writes for ~S" insn-name))
+                  (if (and (consp lo) (eq (car lo) 'wrap) (eql (second lo) 32)
+                           (equal hi (list 'bit-field (third lo) 32 32)))
+                      (third lo)
+                      (list 'logior (list 'wrap 32 lo) (list 'ash hi 32)))))
+               (t
+                (let ((w (find-if (lambda (w) (equal (car w) '(:reg isa.sm89::rd))) ws)))
+                  (unless w (error "sm89-derive-f64-tile: no rd write for ~S" insn-name))
+                  (sublis asm (cdr w) :test #'equal)))))
+           (pmap (loop for f in fields for k in okinds for p in params for r from 4 by 2
+                       append (cond
+                                ((eq k :bool)
+                                 (list (cons `(:flag isa.sm89::pr isa.sm89::p ,f) p)))
+                                ((member k '(:f64 :u64))
+                                 (list (cons `(logior (:reg ,r) (ash (:reg ,(1+ r)) 32)) p)
+                                       (cons `(logior (:reg ,r) (ash (:reg (wrap 8 (+ ,r 1))) 32)) p)
+                                       (cons `(logior (logand (:reg ,r) #xFFFFFFFF)
+                                                      (ash (:reg ,(1+ r)) 32)) p)
+                                       (cons `(logior (logand (:reg ,r) #xFFFFFFFF)
+                                                      (ash (:reg (wrap 8 (+ ,r 1))) 32)) p)
+                                       (cons `(logior (:reg ,f) (ash (:reg (wrap 8 (+ ,f 1))) 32)) p)))
+                                (t
+                                 (list (cons `(:reg ,r) p)
+                                       (cons `(:reg ,f) p))))))
+           (body (sm89-float-normalize (sublis pmap raw-expr :test #'equal)))
+           (op (cons insn-name
+                     (mapcar (lambda (p) (cons (intern (symbol-name (car p)) :keyword) (cdr p)))
+                             assume))))
+      (list :op op :rkind rkind :params params :okinds okinds :body body
+            :raw raw-expr :insn insn-name :dest (if pred-p 'isa.sm89::pred-d 'isa.sm89::rd)
+            :fields fields :fixed assume :assume assume)))
+
+  (defvar *sm89-f64-tiles* nil)
+
+  (defun sm89-derive-f64-tiles ()
+    "Derive SM89 FP64 and 64-bit conversion tiles from DADD, DMUL, DFMA, DSETP, F2F64, F2I, F2I64, I2F, I2F64, FRND64."
+    (let ((out nil))
+      (dolist (spec
+               `((isa.sm89::dadd-rr ((isa.sm89::rnd . 0) (isa.sm89::a-abs . 0) (isa.sm89::a-neg . 0)
+                                     (isa.sm89::c-abs . 0) (isa.sm89::c-neg . 0))
+                                    ((isa.sm89::ra . :f64) (isa.sm89::rc . :f64)) :f64 :wide-dst t)
+                 (isa.sm89::dadd-rr ((isa.sm89::rnd . 0) (isa.sm89::a-abs . 0) (isa.sm89::a-neg . 0)
+                                     (isa.sm89::c-abs . 0) (isa.sm89::c-neg . 1))
+                                    ((isa.sm89::ra . :f64) (isa.sm89::rc . :f64)) :f64 :wide-dst t)
+                 (isa.sm89::dmul-rr ((isa.sm89::rnd . 0) (isa.sm89::a-abs . 0) (isa.sm89::a-neg . 0)
+                                     (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0))
+                                    ((isa.sm89::ra . :f64) (isa.sm89::rb . :f64)) :f64 :wide-dst t)
+                 (isa.sm89::dfma-rr ((isa.sm89::rnd . 0) (isa.sm89::a-abs . 0) (isa.sm89::a-neg . 0)
+                                     (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0)
+                                     (isa.sm89::c-abs . 0) (isa.sm89::c-neg . 0))
+                                    ((isa.sm89::ra . :f64) (isa.sm89::rb . :f64) (isa.sm89::rc . :f64)) :f64 :wide-dst t)
+                 (isa.sm89::f2f64-rr ((isa.sm89::srcfmt . 2) (isa.sm89::dstfmt . 3) (isa.sm89::ftz . 0)
+                                      (isa.sm89::rnd . 0) (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0)
+                                      (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f32)) :f64 :wide-dst t)
+                 (isa.sm89::f2f64-rr ((isa.sm89::srcfmt . 3) (isa.sm89::dstfmt . 2) (isa.sm89::ftz . 0)
+                                      (isa.sm89::rnd . 0) (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0)
+                                      (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f64)) :f32)
+                 (isa.sm89::f2i64-rr ((isa.sm89::srcfmt . 3) (isa.sm89::ftz . 0) (isa.sm89::rnd . 3)
+                                      (isa.sm89::ntz . 1) (isa.sm89::dstfmt-hi . 2) (isa.sm89::dstfmt-lo . 0)
+                                      (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f64)) :u32)
+                 (isa.sm89::f2i64-rr ((isa.sm89::srcfmt . 3) (isa.sm89::ftz . 0) (isa.sm89::rnd . 3)
+                                      (isa.sm89::ntz . 1) (isa.sm89::dstfmt-hi . 2) (isa.sm89::dstfmt-lo . 1)
+                                      (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f64)) :u32)
+                 (isa.sm89::f2i64-rr ((isa.sm89::srcfmt . 2) (isa.sm89::ftz . 0) (isa.sm89::rnd . 3)
+                                      (isa.sm89::ntz . 0) (isa.sm89::dstfmt-hi . 3) (isa.sm89::dstfmt-lo . 0)
+                                      (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f32)) :u64 :wide-dst t)
+                 (isa.sm89::f2i64-rr ((isa.sm89::srcfmt . 2) (isa.sm89::ftz . 0) (isa.sm89::rnd . 3)
+                                      (isa.sm89::ntz . 0) (isa.sm89::dstfmt-hi . 3) (isa.sm89::dstfmt-lo . 1)
+                                      (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f32)) :u64 :wide-dst t)
+                 (isa.sm89::f2i64-rr ((isa.sm89::srcfmt . 3) (isa.sm89::ftz . 0) (isa.sm89::rnd . 3)
+                                      (isa.sm89::ntz . 0) (isa.sm89::dstfmt-hi . 3) (isa.sm89::dstfmt-lo . 0)
+                                      (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f64)) :u64 :wide-dst t)
+                 (isa.sm89::f2i64-rr ((isa.sm89::srcfmt . 3) (isa.sm89::ftz . 0) (isa.sm89::rnd . 3)
+                                      (isa.sm89::ntz . 0) (isa.sm89::dstfmt-hi . 3) (isa.sm89::dstfmt-lo . 1)
+                                      (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :f64)) :u64 :wide-dst t)
+                 (isa.sm89::i2f64-rr ((isa.sm89::srcfmt-hi . 3) (isa.sm89::srcfmt-lo . 0) (isa.sm89::rnd . 0)
+                                      (isa.sm89::dstfmt . 2) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :u64)) :f32)
+                 (isa.sm89::i2f64-rr ((isa.sm89::srcfmt-hi . 3) (isa.sm89::srcfmt-lo . 1) (isa.sm89::rnd . 0)
+                                      (isa.sm89::dstfmt . 2) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :u64)) :f32)
+                 (isa.sm89::i2f64-rr ((isa.sm89::srcfmt-hi . 2) (isa.sm89::srcfmt-lo . 0) (isa.sm89::rnd . 0)
+                                      (isa.sm89::dstfmt . 3) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :u32)) :f64 :wide-dst t)
+                 (isa.sm89::i2f64-rr ((isa.sm89::srcfmt-hi . 2) (isa.sm89::srcfmt-lo . 1) (isa.sm89::rnd . 0)
+                                      (isa.sm89::dstfmt . 3) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :u32)) :f64 :wide-dst t)
+                 (isa.sm89::i2f64-rr ((isa.sm89::srcfmt-hi . 3) (isa.sm89::srcfmt-lo . 0) (isa.sm89::rnd . 0)
+                                      (isa.sm89::dstfmt . 3) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :u64)) :f64 :wide-dst t)
+                 (isa.sm89::i2f64-rr ((isa.sm89::srcfmt-hi . 3) (isa.sm89::srcfmt-lo . 1) (isa.sm89::rnd . 0)
+                                      (isa.sm89::dstfmt . 3) (isa.sm89::hsel . 0))
+                                     ((isa.sm89::rb . :u64)) :f64 :wide-dst t)))
+        (push (apply #'sm89-derive-f64-tile spec) out))
+      (dolist (rnd '(0 1 3))
+        (push (sm89-derive-f64-tile
+               'isa.sm89::frnd64-rr
+               `((isa.sm89::fmt-hi . 3) (isa.sm89::fmt-lo . 3) (isa.sm89::ftz . 0)
+                 (isa.sm89::rnd . ,rnd) (isa.sm89::b-abs . 0) (isa.sm89::b-neg . 0))
+               '((isa.sm89::rb . :f64)) :f64 :wide-dst t)
+              out))
+      (dolist (cmp '(1 2 3 5))
+        (push (sm89-derive-f64-tile
+               'isa.sm89::dsetp-rr
+               `((isa.sm89::pred-s . 7) (isa.sm89::pred-s-not . 0) (isa.sm89::pred-dn . 7)
+                 (isa.sm89::cmp . ,cmp) (isa.sm89::bop . 0)
+                 (isa.sm89::a-abs . 0) (isa.sm89::a-neg . 0) (isa.sm89::c-abs . 0) (isa.sm89::c-neg . 0))
+               '((isa.sm89::ra . :f64) (isa.sm89::rb . :f64)) :bool :pred-p t)
+              out))
+      (nreverse out)))
+
+  (defun sm89-f64-tiles ()
+    "Build and cache the SM89 FP64 and 64-bit conversion tiles derived from DEFSM89."
+    (or *sm89-f64-tiles* (setq *sm89-f64-tiles* (sm89-derive-f64-tiles))))
+
+  (define-isel-host :sm89-f64
+    :tiles sm89-f64-tiles
+    :leaf-p sm89-float-leaf-p
+    :cost sm89-scalar-tile-cost
+    :operand sm89-operand-value)
+
+  (defun sm89-f64-host ()
+    (list :tiles #'sm89-f64-tiles
+          :leaf-p #'sm89-float-leaf-p
+          :cost #'sm89-scalar-tile-cost
+          :operand #'sm89-operand-value))
+
+  (defun sm89-match-f64 (def-body rkind params)
+    "Match normalized FP64/wide core body DEF-BODY onto :sm89-f64 via BURS COVER -> (values cost plan status)."
+    (let ((host (sm89-f64-host)))
+      (with-isel-host (host)
+        (let ((*alternatives* #'sm89-core-alternatives))
+          (multiple-value-bind (cost plan)
+              (cover (explicit-conditions def-body) rkind params (make-hash-table :test 'equal))
+            (if plan
+                (values cost plan :matched)
+                (values nil nil :unmatched)))))))
+
+  (defparameter *sm89-grv-f64-specs*
+    `(("fdiv"     :f32  (a b)   (fapprox :f32 21 1 (fdiv :f32 :rne a b)) :f32)
+      ("fpow"     :f32  (a b)   (fapprox :f32 4 1 (fpow :f32 a b)) :f32)
+      ("fadd64"   :f64  (a b)   (fadd :f64 :rne a b) :f64)
+      ("fsub64"   :f64  (a b)   (fsub :f64 :rne a b) :f64)
+      ("fmul64"   :f64  (a b)   (fmul :f64 :rne a b) :f64)
+      ("ffma64"   :f64  (a b c) (ffma :f64 :rne a b c) :f64)
+      ("ffloor64" :f64  (a)     (fround-int :f64 :rdn a) :f64)
+      ("ftrunc64" :f64  (a)     (fround-int :f64 :rtz a) :f64)
+      ("fround64" :f64  (a)     (fround-int :f64 :rne a) :f64)
+      ("flt64"    :bool (a b)   (flt :f64 a b) :f64)
+      ("fle64"    :bool (a b)   (fle :f64 a b) :f64)
+      ("feq64"    :bool (a b)   (feq :f64 a b) :f64)
+      ("fne64"    :bool (a b)   (if (or (= (funord :f64 a b) 1) (= (feq :f64 a b) 1)) 0 1) :f64)
+      ("f2d"      :f64  (a)     (fcvt :f64 :f32 :rne a) :f64)
+      ("d2f"      :f32  (a)     (fcvt :f32 :f64 :rne a) :f64)
+      ("i2d"      :f64  (a)     (int-to-f :f64 :rne (sext 32 a)) :f64)
+      ("u2d"      :f64  (a)     (int-to-f :f64 :rne a) :f64)
+      ("d2i"      :u32  (a)     (wrap 32 (fcvt-to-int :f64 :rtz a -2147483648 2147483647)) :f64)
+      ("d2u"      :u32  (a)     (fcvt-to-int :f64 :rtz a 0 4294967295) :f64)
+      ("i64-to-d" :f64  (a)     (int-to-f :f64 :rne (sext 64 a)) :f64)
+      ("u64-to-d" :f64  (a)     (int-to-f :f64 :rne a) :f64)
+      ("d2i64"    :u64  (a)     (fcvt-to-int :f64 :rtz a ,(- (ash 1 63)) ,(1- (ash 1 63))) :f64)
+      ("d2u64"    :u64  (a)     (fcvt-to-int :f64 :rtz a 0 ,(1- (ash 1 64))) :f64)
+      ("i64-to-f" :f32  (a)     (int-to-f :f32 :rne (sext 64 a)) :f64)
+      ("u64-to-f" :f32  (a)     (int-to-f :f32 :rne a) :f64)
+      ("f2i64"    :u64  (a)     (fcvt-to-int :f32 :rtz a ,(- (ash 1 63)) ,(1- (ash 1 63))) :f64)
+      ("f2u64"    :u64  (a)     (fcvt-to-int :f32 :rtz a 0 ,(1- (ash 1 64))) :f64))
+    "Extended GRV specs: unsafe FP32 approx (fdiv, fpow) plus 25 FP64 and 64-bit conversion kinds.")
+
+  (defun sm89-grv-ext-coverage ()
+    "Verify :sm89-float / :sm89-f64 coverage of extended grv FP32-approx and FP64/wide kinds -> (values ok total results)."
+    (let ((results nil))
+      (dolist (spec *sm89-grv-f64-specs*)
+        (destructuring-bind (name rk params body mode) spec
+          (multiple-value-bind (cost plan status)
+              (if (eq mode :f32)
+                  (sm89-match-float (sm89-float-normalize body) rk params)
+                  (sm89-match-f64 (sm89-float-normalize body) rk params))
+            (push (list name mode cost plan status) results))))
       (let* ((res (nreverse results))
              (ok (count-if (lambda (r) (member (fifth r) '(:proved :matched))) res)))
         (values ok (length res) res))))

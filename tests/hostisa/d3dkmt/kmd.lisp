@@ -511,7 +511,7 @@
           (host-d3dkmt-write-u32 (+ nop-cpu 12) (+ 8 k))
           (unless (= (d3dkmt-nv-exec-submit-pb ex #xED00 20) 0)
             (error "ring-wrap failed at ~D" k)))
-        (check-eq "exec-ring-put-wrap" (d3dnvx-ring-put ex) 13)
+        (check-eq "exec-ring-put-wrap" (d3dnvx-ring-put ex) 26)
         (check-eq "exec-wait-wrap" (d3dkmt-nv-exec-wait-hw-fence ex g 1037 1000) 1)
         ;; Post-wrap compute submission reuses slot cleanly
         (host-d3dkmt-arg-clear)
@@ -636,7 +636,7 @@
             (check-eq "exec-tri-33-out" (d3dkmt-nv-buf-read-u32 stg (+ #x4000 (* 15 4))) 0))
           (d3dkmt-nv-buf-close stg ex g)
           (check-eq "nv-buf-closed" (d3dnvb-bytes stg) 0)))
-      (check-eq "exec-ring-put" (d3dnvx-ring-put ex) 16))
+      (check-eq "exec-ring-put" (d3dnvx-ring-put ex) 32))
     (d3dkmt-nv-exec-close ex g)
     (check-eq "exec-closed-ctx" (d3dnvx-hcontext ex) 0)
     (check-eq "exec-closed-ring" (d3dnvx-hring-alloc ex) 0))

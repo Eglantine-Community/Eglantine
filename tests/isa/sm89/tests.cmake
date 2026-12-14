@@ -8,3 +8,5 @@ xspe_lower_test(sm89 ${XSPE_CORE} ${XSPE_SM89} ${sm89_t}/prog.lisp)
 xspe_eval_test(sm89_asm ${XSPE_CORE} ${XSPE_SM89} ${sm89_t}/asm.lisp)
 xspe_eval_test(sm89_cost ${XSPE_CORE} ${XSPE_SM89} ${sm89_t}/cost.lisp)
 xspe_eval_test(sm89_emit ${XSPE_CORE} ${XSPE_SM89} ${sm89_t}/emit.lisp)
+xspe_eval_test(sm89_grv ${XSPE_CORE} ${XSPE_SM89} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89} ${XSPE_ISEL_GRV}
+    ${PROJECT_SOURCE_DIR}/src/isel/sm89grv.lisp ${sm89_t}/grv.lisp)

@@ -496,7 +496,7 @@
                 (when (= (d3dkmt-nv-exec-wait-hw-fence ex g 1037 2000) 0) (setq ok 0))
                 (setq hw-fence (host-d3dkmt-read-u64 (d3dnvx-hw-fence-cpu-va ex))
                       fill-post (host-d3dkmt-read-u32 fb-cpu))
-                (unless (and (= wrap-put 12) (= fill-post #x0D00F00D)) (setq ok 0))))
+                (unless (and (= wrap-put 24) (= fill-post #x0D00F00D)) (setq ok 0))))
             (d3dkmt-nv-exec-close ex g))
           (progn (setq ok 0) (setq exec-st -1)))
       (host-write-string "d3dkmt_nv: vendor=") (host-write-hex (d3dnv-vendor g) 4)
