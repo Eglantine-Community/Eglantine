@@ -81,6 +81,21 @@ foreach(c "30 OFF android_sc" "28 OFF android_ndk" "21 OFF android_ndk" "30 ON a
     want("the window's android at API ${api}, rooted ${rooted}" "${is}" ${expect})
 endforeach()
 
+# win32>=<version>: a Windows build's version (major * 100 + minor), 410 for Windows 98
+foreach(c "win32 410 ON" "win32>=410 410 ON" "win32>=500 410 OFF" "win32>=501 600 ON" "win32>=600 501 OFF"
+        "unix:Windows 410 OFF")
+    string(REPLACE " " ";" c "${c}")
+    list(GET c 0 tok)
+    list(GET c 1 ver)
+    list(GET c 2 expect)
+    xspe_host_platform_ok(${tok} win32 Linux ${ver} "" ok why)
+    want("${tok} on Windows ${ver}" ${ok} ${expect})
+endforeach()
+xspe_host_platform_ok(win32>=500 win32 Linux 410 "" ok why)
+want_match("win32>=500 on Windows 98 names the version" "${why}" "Windows 500 or later .XSPE_WIN32_OS is Windows 410.")
+xspe_host_platform_ok(win32>=500 android Linux 410 "" ok why)
+want("win32>=500 on android says nothing" "${why}" "")
+
 # the bands
 foreach(c "1 r10e" "2 r10e" "3 r10e" "8 r10e" "9 r14b" "15 r14b" "16 r23c" "20 r23c" "21 r30" "37 r30")
     string(REPLACE " " ";" c "${c}")

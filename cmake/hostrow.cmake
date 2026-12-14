@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # hostrow.cmake: does a host row's platform build here? The rows of a host option (XSPE_AUDIO_HOST, XSPE_INPUT_HOST,
 # XSPE_WINDOW_HOST: cmake/switch.cmake) name their platforms as tokens, comma separated:
-#   <platform>                     XSPE_PLATFORM is it (unix, dos, android)
+#   <platform>                     XSPE_PLATFORM is it (unix, dos, android, win32)
 #   <platform>:<system>            and CMAKE_SYSTEM_NAME is <system> (unix:Linux, unix:FreeBSD, unix:Windows)
 #   android>=<api>                 an Android build at API level <api> or later (XSPE_ANDROID_API)
+#   win32>=<version>               a Windows build for <version> or later (XSPE_WIN32_OS's version, major * 100 +
+#                                  minor: 410 Windows 98, 500 Windows 2000, 501 XP, 600 Vista; cmake/win32plat.cmake)
 #   android+root, android+app      an Android build for a rooted device (an executable run by adb shell as root,
 #                                  XSPE_ANDROID_ROOTED=ON), or for an app (an APK, XSPE_ANDROID_ROOTED=OFF)
 #   android>=<api>+root, ...       both
@@ -12,7 +14,8 @@ include_guard(GLOBAL)
 
 # xspe_host_platform_ok(<token> <platform> <system> <api> <rooted> <ok var> <why var>): <ok var> ON when <token>
 # names this build; else OFF, and <why var> says what the token needs that the build is not (empty when the token
-# is of another platform, which says nothing)
+# is of another platform, which says nothing). <api> is the platform's level: XSPE_ANDROID_API on android, the
+# Windows version on win32
 function(xspe_host_platform_ok tok platform system api rooted ok_var why_var)
     set(ok OFF)
     set(why "")
@@ -24,7 +27,11 @@ function(xspe_host_platform_ok tok platform system api rooted ok_var why_var)
             set(ok ON)
             if(NOT min STREQUAL "" AND api LESS min)
                 set(ok OFF)
-                list(APPEND why "Android API ${min} or later (XSPE_ANDROID_API=${api})")
+                if(plat STREQUAL "win32")
+                    list(APPEND why "Windows ${min} or later (XSPE_WIN32_OS is Windows ${api})")
+                else()
+                    list(APPEND why "Android API ${min} or later (XSPE_ANDROID_API=${api})")
+                endif()
             endif()
             if(need STREQUAL "root" AND NOT rooted)
                 set(ok OFF)
