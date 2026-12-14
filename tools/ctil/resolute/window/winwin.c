@@ -20,7 +20,8 @@
  * not at all.
  *
  * The input (XSPE_INPUT_HOST=rawinput, tools/ctil/resolute/win32/hidraw.c): WM_INPUT reaches this window procedure,
- * which hands it to hidraw.c, on the pump thread.
+ * which hands it to hidraw.c, on the pump thread. With XSPE_INPUT_HOST=winmm (win32/hidmsg.c) the keystroke and mouse
+ * button messages go to hidmsg.c the same way.
  *
  * win_gdi (XSPE_WINDOW_HOST=win_gdi, CTIL_WINDOW_GDI): the same windows with the GDI alone, the calls of Windows 95,
  * for Windows 98 (src/hostisa/window/win_gdi.lisp). No Vulkan surface; no compositor, so no FIFO: the show is the
@@ -45,6 +46,11 @@
 
 #include "window.h"
 
+#ifdef CTIL_INPUT_WINMM
+/* hidmsg.c's: a keystroke message's key, a mouse button (the touch panel) down or up */
+void CTIL_N(winmsg_key)(WPARAM wp, LPARAM lp, uint64_t ns);
+void CTIL_N(winmsg_button)(uint32_t panel, int down, uint64_t ns);
+#endif
 #ifdef CTIL_INPUT_RAWINPUT
 /* hidraw.c's: the devices registered for window HWND (the pump thread), a WM_INPUT read */
 void CTIL_N(winraw_register)(HWND hwnd);
@@ -192,6 +198,21 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		EndPaint(hwnd, &ps);
 		return 0;
 	}
+#ifdef CTIL_INPUT_WINMM
+	case WM_KEYDOWN:
+	case WM_KEYUP:
+	case WM_SYSKEYDOWN:
+	case WM_SYSKEYUP:
+		CTIL_N(winmsg_key)(wp, lp, CTIL_N(win_now_ns)());
+		break; /* DefWindowProc's too: Alt+F4, the window menu */
+	case WM_LBUTTONDOWN:
+	case WM_LBUTTONUP:
+	case WM_RBUTTONDOWN:
+	case WM_RBUTTONUP:
+		CTIL_N(winmsg_button)(msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP,
+				      msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN, CTIL_N(win_now_ns)());
+		break;
+#endif
 #ifdef CTIL_INPUT_RAWINPUT
 	case WM_INPUT:
 		CTIL_N(winraw_input)(hwnd, lp, CTIL_N(win_now_ns)());

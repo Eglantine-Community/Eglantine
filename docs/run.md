@@ -1782,8 +1782,10 @@ UCRT, and winpthreads is not linked. The CPU is the IA-32 model's
 or later). The build has no Vulkan, SDL 3 or FFmpeg. The window is `win_gdi`
 (docs/window.md): a Win32 window drawn by the GDI alone, its picture a DIB
 section copied by StretchBlt, with no wait for a vblank (Windows 98 has no
-compositor, and the frame's schedule paces). The input and audio hosts are
-`none` until their Windows 98 hosts are there.
+compositor, and the frame's schedule paces). The input is `winmm`
+(docs/hid.md): the window's keystroke and mouse button messages, and
+winmm's joysticks. The audio host is `none` until its Windows 98 host is
+there.
 
 ```sh
 cmake -S . -B build-w98 -G Ninja -DXSPE_PLATFORM=win32 -DXSPE_HOST=i386 -DXSPE_I386_MODELS=i686 \

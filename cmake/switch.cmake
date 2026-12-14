@@ -1155,6 +1155,8 @@ elseif(XSPE_WINDOW_HOST_IS STREQUAL "win_raw")
     else()
         set(xspe_input_auto =rawinput_xinput_dll,rawinput_xinput,rawinput,none)
     endif()
+elseif(XSPE_WINDOW_HOST_IS STREQUAL "win_gdi")
+    set(xspe_input_auto =winmm,none)
 elseif(XSPE_WINDOW_HOST_IS MATCHES "^wayland_(raw|lease)$")
     set(xspe_input_auto =evdev,none)
 elseif(XSPE_WINDOW_HOST_IS STREQUAL "sdl3")
@@ -1175,6 +1177,7 @@ xspe_host_option(XSPE_INPUT_HOST auto
     "rawinput|unix:Windows|Win32's raw input (WM_INPUT): the keyboard, the keyboard as pad 0, and the mouse as the touch panels, with the win_raw window host (tools/ctil/resolute/win32/hidraw.c)"
     "rawinput_xinput|unix:Windows|Win32's raw input plus direct-linked XInput gamepads in slots 0..3 (tools/ctil/resolute/win32/hidraw.c, hidxinput.c)"
     "rawinput_xinput_dll|unix:Windows|Win32's raw input plus dynamically loaded XInput gamepads (xinput1_4/xinput1_3/xinput9_1_0) with Guide button support (tools/ctil/resolute/win32/hidraw.c, hidxinput.c)"
+    "winmm|unix:Windows,win32|the Win32 window's keystroke and mouse button messages and winmm's joysticks (joyGetPosEx): Windows 95's calls, with the win_gdi or win_raw window host (tools/ctil/resolute/win32/hidmsg.c)"
     "dos|dos|the PC keyboard by the 8042 and the loader's IRQ 1 (set 1 to HID usages), the gameport at 201h (tools/ctil/resolute/dos/hiddos.c)"
     "x11_raw|unix|the x11_raw window's connection: XI2's raw events where the server has XI 2.0, else the core events, both compiled in (tools/ctil/resolute/hid/hidxraw.c)"
     "x11_raw_xi2|unix|the x11_raw window's connection, XI2's raw events alone: RawKeyPress/Release, RawButtonPress/Release, RawMotion (hid/hidxraw.c)"
@@ -1202,6 +1205,11 @@ if(XSPE_INPUT_HOST_IS MATCHES "^rawinput" AND NOT XSPE_WINDOW_HOST_IS STREQUAL "
     message(FATAL_ERROR "XSPE_INPUT_HOST=${XSPE_INPUT_HOST} takes its messages from the win_raw window host, not "
         "${XSPE_WINDOW_HOST_IS}: -DXSPE_WINDOW_HOST=win, or another input host")
 endif()
+# winmm's messages come to winwin.c's window procedure (docs/hid.md, "The winmm back end")
+if(XSPE_INPUT_HOST_IS STREQUAL "winmm" AND NOT XSPE_WINDOW_HOST_IS MATCHES "^win_(gdi|raw)$")
+    message(FATAL_ERROR "XSPE_INPUT_HOST=winmm takes its messages from the win_gdi or win_raw window host, not "
+        "${XSPE_WINDOW_HOST_IS}: -DXSPE_WINDOW_HOST=win, or another input host")
+endif()
 if(XSPE_WINDOW_HOST_IS MATCHES "^wayland_(raw|lease)$" AND NOT XSPE_INPUT_HOST_IS MATCHES "^(none|evdev)$")
     message(FATAL_ERROR "XSPE_INPUT_HOST=${XSPE_INPUT_HOST} with XSPE_WINDOW_HOST=${XSPE_WINDOW_HOST_IS}: it binds no "
         "wl_seat, and ${XSPE_INPUT_HOST_IS} reads another window's events: -DXSPE_INPUT_HOST=none or evdev")
@@ -1211,6 +1219,7 @@ xspe_switch(input-dos VAR XSPE_INPUT_DOS DOC "the input host is the PC's keyboar
 xspe_switch(input-rawinput VAR XSPE_INPUT_RAWINPUT DOC "the input host is Win32's raw input (XSPE_INPUT_HOST=rawinput)")
 xspe_switch(input-rawinput-xinput VAR XSPE_INPUT_RAWINPUT_XINPUT DOC "the input host is Win32's raw input with direct-linked XInput (XSPE_INPUT_HOST=rawinput_xinput)")
 xspe_switch(input-rawinput-xinput-dll VAR XSPE_INPUT_RAWINPUT_XINPUT_DLL DOC "the input host is Win32's raw input with dynamically loaded XInput (XSPE_INPUT_HOST=rawinput_xinput_dll)")
+xspe_switch(input-winmm VAR XSPE_INPUT_WINMM DOC "the input host is the Win32 window's messages and winmm's joysticks (XSPE_INPUT_HOST=winmm)")
 xspe_switch(input-ainput VAR XSPE_INPUT_AINPUT DOC "the input host is the Android app's AInputQueue (XSPE_INPUT_HOST=ainput, or android in an app)")
 xspe_switch(input-evdev VAR XSPE_INPUT_EVDEV DOC "the input host is evdev, /dev/input/event* (XSPE_INPUT_HOST=evdev, or android rooted)")
 # one connection, one pump: the raw input reads the raw window's socket, XCB's input the XCB connection

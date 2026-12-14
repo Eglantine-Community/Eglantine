@@ -6191,6 +6191,22 @@ read 2026-12-12; no licence stated.
   that CreateThread made, and EXCEPTION_CONTINUE_EXECUTION continues it;
   SSE2 runs; a reserve of 1536 MiB is taken; QueryPerformanceFrequency is
   1193180 Hz.
+- **[W32-KEYMSG]** Microsoft Learn, "Keyboard Input Overview" (Win32,
+  updated 2026-07-08, retrieved 2026-12-14), "Keystroke Message Flags":
+  lParam's low word the repeat count; the high word's low byte the scan
+  code, KF_EXTENDED (bit 24) the E0h prefix, KF_ALTDOWN (29), KF_REPEAT
+  (30, the previous state: 1 for an automatic repeat and every key up),
+  KF_UP (31). "The Num Lock key has a separate scan code from the Pause key
+  (which uses the same scan code without the extended-key flag)"; the scan
+  code table gives both as 0045h "as seen in legacy keyboard messages",
+  Num Lock also as E045h.
+- **[W32-JOY]** Microsoft Learn, "joyGetPosEx function (joystickapi.h)" and
+  "JOYINFOEX structure" (Win32, updated 2024-02-22, retrieved 2026-12-14):
+  JOY_RETURNALL every JOY_RETURN flag but JOY_RETURNRAWDATA; dwPOV 0 to
+  35900, hundredths of a degree, JOY_POVCENTERED (-1) no angle;
+  JOYERR_UNPLUGGED when the joystick is not connected. The page names
+  Windows 2000 as the oldest client; Windows 98 SE's WINMM.DLL exports
+  joyGetPosEx and joyGetDevCapsA (tests/win32/impchk.c, 2026-12-14).
 - **[W32-RAW]** Microsoft Learn, "Raw Input", "RAWINPUTDEVICE structure",
   "RAWKEYBOARD structure", "RAWMOUSE structure" and "WM_INPUT message"
   (Win32, retrieved 2026-12-09): RegisterRawInputDevices (usage page 01h,

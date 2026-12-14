@@ -17,10 +17,8 @@
  * via the keyboard-as-pad table (ctil_hid_keypad), merged on top of any controller.
  *
  * The keyboard: RAWKEYBOARD's MakeCode is the set-1 make code, with RI_KEY_E0 / RI_KEY_E1 for its prefixes and
- * RI_KEY_BREAK for a release; hidset1.h (the dos back end's table, [KEYCODEMAPDB]) gives its usage, which is written
- * straight into kb_down, the state's key array, read in place, and queued for host_key_event. The pump thread writes,
- * the run's thread reads: the queue is one writer and one reader, its counts stored with release order and loaded
- * with acquire order.
+ * RI_KEY_BREAK for a release; hidset1.h (the dos back end's table, [KEYCODEMAPDB]) gives its usage, into the state
+ * and queue that hidwin.h keeps (shared with hidmsg.c, the winmm back end).
  *
  * The mouse as the touch panels: its left button (panel 0) or right button (1), from RAWMOUSE's button flags; the
  * place is the cursor's in the window under it, through window.c win_point (the screen under the cursor).
@@ -34,6 +32,7 @@
 #include "../hid/hid.h"
 #include "../window/window.h"
 #include "../dos/hidset1.h"
+#include "hidwin.h"
 
 void CTIL_N(winraw_register)(HWND hwnd);
 void CTIL_N(winraw_input)(HWND hwnd, LPARAM lparam, uint64_t ns);
@@ -43,13 +42,7 @@ int CTIL_N(ctil_xinput_pad)(uint32_t slot, uint32_t *digital, int16_t axis[6]);
 uint64_t CTIL_N(ctil_xinput_stamp)(uint32_t slot);
 #endif
 
-static unsigned char kb_down[CTIL_HID_KEYS];
-static uint32_t kb_queue[256];
-static uint32_t kb_put, kb_take;               /* the pump thread's count, the run's */
-static uint32_t kb_mods;
 static int kb_e1;                               /* Pause: E1h 1Dh 45h, the 1Dh seen */
-static uint64_t stamp;
-static uint32_t buttons;                        /* the mouse's: bit 0 left, bit 1 right */
 
 void CTIL_N(winraw_register)(HWND hwnd)
 {
@@ -62,22 +55,6 @@ void CTIL_N(winraw_register)(HWND hwnd)
 	d[1].usUsage = 0x02;
 	if (!RegisterRawInputDevices(d, 2, sizeof d[0]))
 		fprintf(stderr, "input: RegisterRawInputDevices: error %lu\n", (unsigned long)GetLastError());
-}
-
-static void key(uint32_t usage, int down, uint64_t ns)
-{
-	uint32_t put;
-	if (usage == 0 || usage >= CTIL_HID_KEYS)
-		return;
-	if (usage >= 0xE0 && usage <= 0xE7)
-		kb_mods = down ? kb_mods | 1u << (usage - 0xE0) : kb_mods & ~(1u << (usage - 0xE0));
-	kb_down[usage] = (unsigned char)(down != 0);
-	put = kb_put;
-	if (put - __atomic_load_n(&kb_take, __ATOMIC_ACQUIRE) < 256) {
-		kb_queue[put & 255] = usage | (down ? 1u << 16 : 0) | kb_mods << 24;
-		__atomic_store_n(&kb_put, put + 1, __ATOMIC_RELEASE);
-	}
-	__atomic_store_n(&stamp, ns, __ATOMIC_RELEASE);
 }
 
 void CTIL_N(winraw_input)(HWND hwnd, LPARAM lparam, uint64_t ns)
@@ -142,43 +119,6 @@ int CTIL_N(hidb_pad)(uint32_t slot, uint32_t *digital, int16_t axis[6])
 		ctil_hid_keypad(kb_down, &d, axis);
 	*digital = d;
 	return on ? 0 : -1;
-}
-
-const unsigned char *CTIL_N(hidb_keys)(void)
-{
-	return kb_down;
-}
-
-int CTIL_N(hidb_key_event)(uint32_t *event)
-{
-	uint32_t take = kb_take;
-	if (take == __atomic_load_n(&kb_put, __ATOMIC_ACQUIRE))
-		return -1;
-	*event = kb_queue[take & 255];
-	__atomic_store_n(&kb_take, take + 1, __ATOMIC_RELEASE);
-	return 0;
-}
-
-int CTIL_N(hidb_pointer)(uint32_t panel, uint32_t *x, uint32_t *y)
-{
-	POINT p;
-	RECT r;
-	HWND under;
-	uint32_t k;
-	if (panel > 1 || !(__atomic_load_n(&buttons, __ATOMIC_ACQUIRE) & (1u << panel)) || !GetCursorPos(&p))
-		return -1;
-	under = WindowFromPoint(p);
-	for (k = 0; k < CTIL_WIN_N; k++)
-		if (under && CTIL_N(win_native)(k, CTIL_WIN_NATIVE_HWND) == (void *)under)
-			break;
-	if (k == CTIL_WIN_N || !ScreenToClient(under, &p) || !GetClientRect(under, &r) || p.x < 0 || p.y < 0)
-		return -1;
-	return CTIL_N(win_point)(k, (uint32_t)p.x, (uint32_t)p.y, (uint32_t)r.right, (uint32_t)r.bottom, x, y);
-}
-
-uint64_t CTIL_N(hidb_now)(void)
-{
-	return CTIL_N(win_now_ns)();
 }
 
 uint64_t CTIL_N(hidb_stamp)(uint32_t slot)

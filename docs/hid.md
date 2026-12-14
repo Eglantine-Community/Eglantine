@@ -16,6 +16,7 @@
   * [The X11 back ends](#the-x11-back-ends)
   * [The dos back end](#the-dos-back-end)
   * [The rawinput back end](#the-rawinput-back-end)
+  * [The winmm back end](#the-winmm-back-end)
 * [The pad script](#the-pad-script)
 * [The keyboard as a pad](#the-keyboard-as-a-pad)
 
@@ -294,11 +295,12 @@ its code is compiled in:
 | `rawinput` | Windows | Win32's raw input with the win_raw window host: the keyboard (set 1 to usages), the keyboard as pad 0, and the mouse as the touch panels (`win32/hidraw.c`, below) |
 | `rawinput_xinput` | Windows | the same plus direct-linked XInput gamepads in slots 0..3 (`win32/hidraw.c`, `win32/hidxinput.c`, below) |
 | `rawinput_xinput_dll` | Windows | the same plus dynamically loaded XInput gamepads (`xinput1_4.dll` → `xinput1_3.dll` → `xinput9_1_0.dll`) with Guide button support (`CTIL_XINPUT_DLL`, below) |
+| `winmm` | Windows, Windows 98 (`win32`) | the win_gdi or win_raw window's keystroke and mouse button messages, and winmm's joysticks in slots 0 and 1: Windows 95's calls (`win32/hidmsg.c`, below) |
 | `none` | unix, dos, android, win32 | nothing connected but slot 0, nothing pressed: tests and headless runs; the pad script still drives slot 0 |
 | `sdl` | | an alias: `sdl3` |
 | `android` | | an alias: `ainput` in an app, `evdev` rooted |
 | `x11` | | an alias: `x11_raw`, then `x11_xinput`, then `x11_core` (the first that pairs with the window) |
-| `auto` | | the default: pairs with `XSPE_WINDOW_HOST` — raw/lightweight first on native builds (`x11_raw_xi2` -> `x11_raw_core` -> `x11_raw` with `x11_raw`, `rawinput_xinput` -> `rawinput_xinput_dll` -> `rawinput` with `win_raw`, `evdev` with Wayland, `dos` on DOS, `ainput`/`evdev` on Android, `sdl3` with `sdl3`), broadest coverage on non-native/CI builds (`x11_raw` with `x11_raw`, `rawinput_xinput_dll` with `win_raw`, `sdl3` with `sdl3`), falling back to `none` |
+| `auto` | | the default: pairs with `XSPE_WINDOW_HOST` — raw/lightweight first on native builds (`x11_raw_xi2` -> `x11_raw_core` -> `x11_raw` with `x11_raw`, `rawinput_xinput` -> `rawinput_xinput_dll` -> `rawinput` with `win_raw`, `winmm` with `win_gdi`, `evdev` with Wayland, `dos` on DOS, `ainput`/`evdev` on Android, `sdl3` with `sdl3`), broadest coverage on non-native/CI builds (`x11_raw` with `x11_raw`, `rawinput_xinput_dll` with `win_raw`, `sdl3` with `sdl3`), falling back to `none` |
 
 Default: `auto` on every platform. An X11 input back end reads its window's connection, and the `rawinput*` back ends read `win_raw`'s window messages, so configure refuses a mismatched pair: the
 `x11_raw*` input needs the `x11_raw` window, and `x11_xinput` / `x11_core` need `x11_xcb` or `x11_xlib` (XCB's
@@ -457,6 +459,29 @@ window host (configure refuses another): `WM_INPUT` comes to winwin.c's window p
   and slot 0 merges `ctil_hid_keypad` over any controller (in `rawinput` alone, slot 0 uses `ctil_hid_keypad`
   alone and slots `1..3` stay disconnected). Checked on Windows by `hid_win32_rawinput`, `hid_win32_xinput`, and
   `hid_win32_xinput_dll` (`tests/lib/hidwin32.c`).
+
+### The winmm back end
+
+tools/ctil/resolute/win32/hidmsg.c (`XSPE_INPUT_HOST=winmm`; `auto` with the `win_gdi` window, so Windows 98's
+input). It needs the `win_gdi` or `win_raw` window host (configure refuses another): the messages come to winwin.c's
+window procedure, on its pump thread. Its calls are Windows 95's, which Windows 98 has. The key array, the queue and
+the touch panels are hidraw.c's, shared through `win32/hidwin.h`.
+- **The keyboard**: WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN and WM_SYSKEYUP, which then go to DefWindowProc too (Alt+F4
+  and the window menu stay). lParam bits 16-23 are the set-1 make code and bit 24 its E0h prefix [W32-KEYMSG], and
+  hidset1.h gives the usage. Pause and Num Lock are not as set 1 has them (both make code 45h, Num Lock with the
+  extended flag [W32-KEYMSG]), so they are taken by their virtual keys. A repeat (bit 30 set on a key down) is not
+  queued.
+- **The mouse**: WM_LBUTTONDOWN/UP is panel 0, WM_RBUTTONDOWN/UP panel 1; the place is the cursor's, as rawinput's.
+- **The joysticks**: `joyGetPosEx` [W32-JOY] for JOYSTICKID1 and JOYSTICKID2, slots 0 and 1, at each pump. An axis
+  is scaled from `joyGetDevCapsA`'s range to -32768 to 32767 (Y down, as the state has it): X and Y the left stick,
+  Z and R the right. Buttons 1 to 4 are south, east, west and north (the dos back end's `4axis` form), 5 to 8 L1,
+  R1, Select and Start; the hat (JOY_RETURNPOV, hundredths of a degree) the directions, in eight sectors. An
+  unplugged joystick is asked again once a second. Slot 0 merges the keyboard's pad over its joystick.
+
+`win32_hidmsg` (tests/win32/hidmsgtest.c) builds the back end on a win_gdi window as a Windows 98 program, posts
+keystroke and button messages as the system makes them, and reads the state back; under wine with
+`XSPE_TEST_WIN_WINEPREFIX`, else compiled only. On the D600 (Windows 98 SE) its 9 cases pass. No joystick was on
+that machine: the joystick path is checked there only as unplugged (slot 1 off).
 
 ## The pad script
 

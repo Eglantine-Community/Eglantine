@@ -13,6 +13,8 @@
  *   kernel-wait     the CPU time of a Sleep(1) and its wake on the waiting thread, read as the thread's user and
  *                   kernel times (GetThreadTimes) where Windows keeps them; Windows 9x keeps none, and the row says
  *                   so ("no measure") and keeps the declared 0
+ *   joy-get-pos     joyGetPosEx(JOYSTICKID1, JOY_RETURNALL): the winmm input back end's poll of one joystick
+ *                   (src/hostisa/input/winmm.lisp, win32/hidmsg.c), said plugged or not (an unplugged one's error)
  * Compile: i686-w64-mingw32-gcc -O2 -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0400 -o W32CAL.EXE w32cal.c -lwinmm */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -20,6 +22,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAXN 10000
 
@@ -125,6 +128,22 @@ int main(int argc, char **argv)
 	} else {
 		printf("(defhostcmd win32 kernel-wait\n  :kind :wait :on :kernel\n  :cost (:cpu 0)) ; no measure: "
 		       "GetThreadTimes is NT's\n");
+	}
+	{
+		JOYINFOEX ji;
+		MMRESULT r = 0;
+		for (i = 0; i < n; i++) {
+			memset(&ji, 0, sizeof ji);
+			ji.dwSize = sizeof ji;
+			ji.dwFlags = JOY_RETURNALL;
+			t0 = now_ns();
+			r = joyGetPosEx(JOYSTICKID1, &ji);
+			samp[i] = now_ns() - t0;
+		}
+		stats(n, &mean, &p99);
+		printf("(defhostcmd input-winmm joy-get-pos :kind :poll :cost (:cpu %lld :p99 %lld)) ; JOYSTICKID1 %s\n",
+		       (long long)mean, (long long)p99, r == JOYERR_NOERROR ? "plugged" : r == JOYERR_UNPLUGGED ?
+		       "unplugged" : "error");
 	}
 	timeEndPeriod(1);
 	return 0;
