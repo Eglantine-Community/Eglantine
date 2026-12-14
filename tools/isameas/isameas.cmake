@@ -1,30 +1,51 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# tools/x86meas's steps (README.md), for the target x86meas (CMakeLists.txt) and the test x86meas:
-#   cmake -DCTIL=ctil -DCC=cc "-DINPUT=core and x86 files, joined with |" -DBASE=znver4 -DNAME=znver5 "-DDOC=..."
-#         -DWORK=dir -DOUT=file.lisp [-DCPU=N] [-DRUNS=3] -P x86meas.cmake
-# The description writes the C (gen), the compiler builds it with harness.c, it runs RUNS times on one
-# thread (CPU N with -DCPU), and the description writes the model from the results (model).
+# tools/isameas's steps (README.md), for the target isameas (CMakeLists.txt) and the tests isameas_*:
+#   cmake -DCTIL=ctil -DCC=cc -DISA=x86 "-DINPUT=core and the ISA's files, joined with |" -DBASE=znver4
+#         -DNAME=znver5 "-DDOC=..." -DWORK=dir -DOUT=file.lisp [-DABI=sysv-x86-64] [-DCPU=N] [-DRUNS=3]
+#         [-DRUN=OFF] [-DCHECK=ON] [-DMC=llvm-mc -DTRIPLE=aarch64 "-DWANT=regex"] -P isameas.cmake
+# The description writes bench.c (gen), the compiler builds it with harness.c, it runs RUNS times on one
+# thread (CPU N with -DCPU), and the description writes the model from the results (model). -DRUN=OFF
+# stops after bench.c: the kernels of a core this machine is not (an A64 bench.c on an x86-64 host, for a
+# runner on the device).
 cmake_minimum_required(VERSION 3.28)
 if(NOT DEFINED RUNS)
     set(RUNS 3)
 endif()
+if(NOT DEFINED RUN)
+    set(RUN ON)
+endif()
 set(dir ${CMAKE_CURRENT_LIST_DIR})
+if(NOT EXISTS ${dir}/${ISA}.lisp)
+    message(FATAL_ERROR "isameas: no ISA ${ISA} (tools/isameas/<isa>.lisp)")
+endif()
 string(REPLACE "|" ";" INPUT "${INPUT}")
-# the base model's file, when the files are another selection's (the build's XSPE_COST_CPU loads one model)
-get_filename_component(base_file ${dir}/../../src/isa/x86/cost/${BASE}.lisp ABSOLUTE)
-if(NOT base_file IN_LIST INPUT)
+# the base model's file, when the files are another selection's (a build's XSPE_COST_CPU loads one model)
+get_filename_component(base_file ${dir}/../../src/isa/${ISA}/cost/${BASE}.lisp ABSOLUTE)
+if(EXISTS ${base_file} AND NOT base_file IN_LIST INPUT)
     list(APPEND INPUT ${base_file})
 endif()
 file(MAKE_DIRECTORY ${WORK})
-string(REPLACE ";" "\n" lines "${INPUT};${dir}/isameas.lisp")
+string(REPLACE ";" "\n" lines "${INPUT};${dir}/isameas.lisp;${dir}/${ISA}.lisp;${dir}/run.lisp")
 file(WRITE ${WORK}/files.rsp "${lines}\n")
 macro(step)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE r)
     if(NOT r EQUAL 0)
-        message(FATAL_ERROR "x86meas: ${ARGN}: ${r}")
+        message(FATAL_ERROR "isameas: ${ARGN}: ${r}")
     endif()
 endmacro()
-step(${CTIL} --set x86meas=gen --set x86meas-base=${BASE} --set x86meas-out=${WORK}/bench.c --eval @${WORK}/files.rsp)
+set(abi)
+if(DEFINED ABI AND NOT ABI STREQUAL "")
+    set(abi --set isameas-abi=${ABI})
+endif()
+step(${CTIL} --set isameas=gen --set isameas-base=${BASE} ${abi} --set isameas-out=${WORK}/bench.c --eval @${WORK}/files.rsp)
+# -DMC=llvm-mc -DTRIPLE=... -DWANT=...: the kernels' words against another assembler (mccheck.cmake)
+if(DEFINED MC AND NOT MC STREQUAL "")
+    set(BENCH ${WORK}/bench.c)
+    include(${dir}/mccheck.cmake)
+endif()
+if(NOT RUN)
+    return()
+endif()
 step(${CC} -O2 -std=c99 -Wall -Wextra -I${dir} -o ${WORK}/harness ${WORK}/bench.c ${dir}/harness.c)
 set(args)
 if(DEFINED CPU AND NOT CPU STREQUAL "")
@@ -34,21 +55,47 @@ file(WRITE ${WORK}/results.lisp "")
 foreach(i RANGE 1 ${RUNS})
     execute_process(COMMAND ${WORK}/harness ${args} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE r)
     if(NOT r EQUAL 0)
-        message(FATAL_ERROR "x86meas: the run failed (${r}): ${err}")
+        message(FATAL_ERROR "isameas: the run failed (${r}): ${err}")
     endif()
     file(APPEND ${WORK}/results.lisp "${out}")
     message(STATUS "${err}")
 endforeach()
 # not through step: a macro's arguments are a list, and a ; of the doc would split it (Zen 5's has one)
-execute_process(COMMAND ${CTIL} --set x86meas=model --set x86meas-base=${BASE} --set x86meas-in=${WORK}/results.lisp
-                --set x86meas-name=${NAME} --set "x86meas-doc=${DOC}" --set x86meas-out=${OUT}
+execute_process(COMMAND ${CTIL} --set isameas=model --set isameas-base=${BASE} --set isameas-in=${WORK}/results.lisp
+                --set isameas-name=${NAME} --set "isameas-doc=${DOC}" --set isameas-out=${OUT}
                 --eval @${WORK}/files.rsp RESULT_VARIABLE r)
 if(NOT r EQUAL 0)
-    message(FATAL_ERROR "x86meas: the model step failed: ${r}")
+    message(FATAL_ERROR "isameas: the model step failed: ${r}")
 endif()
-# -DCHECK=ON: load the model written, as a build would, and say its rows
+# -DCHECK=ON: a figure that is not plausible stops the run, then the model written is loaded, as a build would,
+# and its rows said. The reference is a chain of 1-cycle adds, so the forms of the class :alu (an ISA's plain
+# integer add, AND and the like) take 1 cycle each, and each figure is above 0 and below 100 cycles
 if(CHECK)
-    file(WRITE ${WORK}/check.lisp "(in-package :isa.x86)\n(format t \"x86meas: model ~A loads, ~D classes~%\" '${NAME} (length (core:cost-model-classes '${NAME})))\n")
+    file(STRINGS ${WORK}/results.lisp rows)
+    set(alu 0)
+    foreach(row IN LISTS rows)
+        if(NOT row MATCHES "^\\(:([a-z0-9]+) :([a-z]) \"([^\"]+)\" ([0-9.]+|nil) ([0-9.]+|nil)\\)$")
+            message(FATAL_ERROR "isameas: a result not read: ${row}")
+        endif()
+        set(cls ${CMAKE_MATCH_1})
+        set(form ${CMAKE_MATCH_3})
+        foreach(x ${CMAKE_MATCH_4} ${CMAKE_MATCH_5})
+            if(NOT x STREQUAL "nil" AND (x LESS_EQUAL 0.05 OR x GREATER_EQUAL 100))
+                message(FATAL_ERROR "isameas: ${form}: ${x} cycles is not plausible")
+            endif()
+        endforeach()
+        if(cls STREQUAL "alu" AND NOT CMAKE_MATCH_4 STREQUAL "nil")
+            if(CMAKE_MATCH_4 LESS 0.7 OR CMAKE_MATCH_4 GREATER 1.5)
+                message(FATAL_ERROR "isameas: ${form}: a latency of ${CMAKE_MATCH_4} cycles, not 1 (the reference's)")
+            endif()
+            math(EXPR alu "${alu} + 1")
+        endif()
+    endforeach()
+    if(alu EQUAL 0)
+        message(FATAL_ERROR "isameas: no latency of the class alu measured")
+    endif()
+    message(STATUS "isameas: plausible, ${alu} latencies of the class alu 1 cycle")
+    file(WRITE ${WORK}/check.lisp "(format t \"isameas: model ~A loads, ~D classes~%\" \"${NAME}\" (length (core:cost-model-classes \"${NAME}\")))\n")
     string(REPLACE ";" "\n" lines "${INPUT};${OUT};${WORK}/check.lisp")
     file(WRITE ${WORK}/check.rsp "${lines}\n")
     step(${CTIL} --eval @${WORK}/check.rsp)

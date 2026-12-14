@@ -139,3 +139,27 @@ endif()
 xspe_eval_test(a64_cost ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/cost.lisp)
 # hardware-calibrated A64 silicon cost models (SM6115 A53/A73 and SM8750 Oryon Perf/Prime, Amberlith soccost)
 xspe_eval_test(a64_cost_silicon ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/cost_silicon.lisp)
+# tools/isameas's A64 kernels (tools/isameas/README.md), on any host: the instructions of each kind from the
+# description, written as a bench.c that a runner on an A64 core times. llvm-mc, where it is, disassembles every
+# word of every kernel (none refused) and finds the reference's chain of adds (tools/isameas/mccheck.cmake)
+find_program(XSPE_LLVM_MC llvm-mc)
+string(REPLACE ";" "|" isameas_a64_input "${XSPE_CORE};${XSPE_A64_A78C}")
+set(isameas_a64_args -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCC=${CMAKE_C_COMPILER} -DISA=a64 -DINPUT=${isameas_a64_input}
+    -DBASE=a64-oryon-perf -DNAME=isameastest "-DDOC=the test isameas_a64; a doc with a semicolon")
+set(isameas_a64_pass "isameas: [0-9]+ forms of [0-9]+ classes")
+if(XSPE_LLVM_MC)
+    list(APPEND isameas_a64_args -DMC=${XSPE_LLVM_MC} -DTRIPLE=aarch64 "-DWANT=add.x1, x0, #1")
+    string(APPEND isameas_a64_pass ".*mccheck: [0-9]+ kernels, [0-9]+ words, each an instruction to llvm-mc")
+endif()
+add_test(NAME isameas_a64
+    COMMAND ${CMAKE_COMMAND} ${isameas_a64_args} -DRUN=OFF -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isameas_a64
+        -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isameas_a64/isameastest.lisp -P ${PROJECT_SOURCE_DIR}/tools/isameas/isameas.cmake)
+set_tests_properties(isameas_a64 PROPERTIES TIMEOUT 120 PASS_REGULAR_EXPRESSION "${isameas_a64_pass}")
+# and on an A64 Linux host, timed: one run, plausible figures, a model that loads
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|ARM64|aarch64|AARCH64)$" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME isameas_a64_run
+        COMMAND ${CMAKE_COMMAND} ${isameas_a64_args} -DRUNS=1 -DCHECK=ON -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isameas_a64_run
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isameas_a64_run/isameastest.lisp -P ${PROJECT_SOURCE_DIR}/tools/isameas/isameas.cmake)
+    set_tests_properties(isameas_a64_run PROPERTIES TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "forms, 0 refused.*rows measured.*plausible.*model isameastest loads, [0-9]+ classes")
+endif()

@@ -229,6 +229,6 @@ and the solver uses it to give threads an affinity or to make them fibers.
 For the maintainer:
 1. The list's syntax. (a) `XSPE_GPUS`, one list of slots, as above. (b) `XSPE_GPU` takes a list. I suggest (a):
    `XSPE_GPU` keeps one meaning, and it names the host that `auto` puts on each GPU.
-2. The cost models of E cores and Arm cores. (a) Measure each kind with `tools/x86meas` (and an Arm port of it),
+2. The cost models of E cores and Arm cores. (a) Measure each kind with `tools/isameas` (x86-64 and A64),
    one model a kind. (b) Scale the build's model by `cpu_capacity` and the clock. I suggest (a): (b) is a guess,
    and the rules want measured facts.

@@ -39,7 +39,7 @@ The choice is a build-time constant: nothing tests the model at run time
 | Model | Machine | Data |
 |---|---|---|
 | `znver4` | AMD Zen 4 | ucas: AMD's Zen 4 Software Optimization Guide and uops.info |
-| `znver5` | AMD Zen 5 (Ryzen 9 9950X3D) | `tools/x86meas`: the latency and the reciprocal throughput of 88 of Zen 4's 185 rows measured on the core, from the description's own encodings; the uops, the ports and the rest Zen 4's |
+| `znver5` | AMD Zen 5 (Ryzen 9 9950X3D) | `tools/x86meas` (now `tools/isameas`): the latency and the reciprocal throughput of 88 of Zen 4's 185 rows measured on the core, from the description's own encodings; the uops, the ports and the rest Zen 4's |
 | `znver1`..`znver3` | Zen+ (Ryzen 5 3550H), Zen 2 (Ryzen 5 3600, Steam Deck), Zen 3 (Ryzen 7 5825U) | ucas: Zen 4's rows plus about ten latencies measured per core; the rest estimates |
 | `skl`, `skx`, `glc`, `rpl` | Intel Skylake client, Skylake-X, Golden Cove, Raptor Lake | ucas: uops.info, Agner Fog, Intel's optimization manual, measured on an i5-9400 |
 | `x86v2`..`x86v4` | the x86-64-v2/v3/v4 levels | ucas: per class the worst of the cores that implement the level |
@@ -360,6 +360,19 @@ file's header names its ucas sources and commit.
   the ports from uops.info [UOPSINFO] and the latency from [AGNER], and the
   levels and the generic model derive from them as from ucas's rows.
   `core2` and `nocona` have their [AGNER] rows by hand.
+* **Measured on the core** (`znver5`): `tools/isameas` (`tools/x86meas`
+  before it measured more than x86-64). From the ISA's description
+  (x86-64, A64) it writes `bench.c`, the kernels of each class's forms (a
+  latency chain and a throughput block, the bytes from the description's
+  encoder, the frame from the ABI's facts) and their table, data only and
+  the same on every system. A runner times them: `tools/isameas/harness.c`
+  on a POSIX system, Amberlith's cost probe on phones, consoles and PCs,
+  where the same `bench.c` is linked into its runner and the results come
+  back through isameas's model writer (`tools/cost-manifest.lisp`); a
+  runner for a host without POSIX (MS-DOS) is to come. The model writer
+  puts the medians on a base model's rows: latency and reciprocal
+  throughput only, the uops and ports stay the base's
+  ([tools/isameas/README.md](../tools/isameas/README.md)).
 * **GPUs**: these models exist only as ucas-language text, `model NAME
   [: PARENT] { ... }`. `gp108` (the prelude's `gt1030`), `ga104` (`: sm86`)
   and `vangogh` (`: rdna2`) are the prelude's (a C string in ucas's

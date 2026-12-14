@@ -52,21 +52,21 @@ if(XSPE_REGEN AND TARGET costgen)
             -P ${x86_t}/costgen.cmake)
 endif()
 
-# tools/x86meas on this machine's CPU (an x86-64 Linux host only): the forms of each class from the
+# tools/isameas on this machine's CPU (an x86-64 Linux host only): the forms of each class from the
 # description, timed in one run on one thread, and a model of them that loads. The figures are this
-# machine's, so the test checks that every form runs and the model loads, not the figures. The target
-# x86meas (tools/x86meas/CMakeLists.txt) writes src/isa/x86/cost/${XSPE_X86MEAS_NAME}.lisp the same way.
+# machine's, so the test checks that every form runs, that they are plausible (the class alu's latencies 1
+# cycle) and that the model loads, not the figures. The target isameas (tools/isameas/CMakeLists.txt) writes
+# src/isa/x86/cost/${XSPE_ISAMEAS_NAME}.lisp the same way. The doc has a ; as Zen 5's has.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # the files joined with |: a ; would split the argument
-    string(REPLACE ";" "|" x86meas_input "${XSPE_CORE};${XSPE_X86}")
-    set(x86meas_args -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCC=${CMAKE_C_COMPILER} -DINPUT=${x86meas_input}) # it times this CPU
-    add_test(NAME x86meas
-        COMMAND ${CMAKE_COMMAND} ${x86meas_args} -DBASE=znver4 -DNAME=x86meastest
-            "-DDOC=the test x86meas; a doc with a semicolon, as Zen 5's"
-            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/x86meas -DOUT=${CMAKE_CURRENT_BINARY_DIR}/x86meas/x86meastest.lisp
+    string(REPLACE ";" "|" isameas_input "${XSPE_CORE};${XSPE_X86}")
+    add_test(NAME isameas_x86
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCC=${CMAKE_C_COMPILER} -DISA=x86 -DINPUT=${isameas_input}
+            -DBASE=znver4 -DNAME=isameastest "-DDOC=the test isameas_x86; a doc with a semicolon, as Zen 5's"
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isameas -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isameas/isameastest.lisp
             -DRUNS=1 -DCHECK=ON -P ${PROJECT_SOURCE_DIR}/tools/isameas/isameas.cmake)
-    set_tests_properties(x86meas PROPERTIES TIMEOUT 60
-        PASS_REGULAR_EXPRESSION "forms, 0 refused.*rows measured.*model X86MEASTEST loads, [0-9]+ classes")
+    set_tests_properties(isameas_x86 PROPERTIES TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "forms, 0 refused.*rows measured.*plausible.*model isameastest loads, [0-9]+ classes")
 endif()
 
 # The float forms against this machine's CPU (an x86-64 host only): fpdiff.c

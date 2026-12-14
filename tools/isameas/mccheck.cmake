@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The test isameas_a64's check of a bench.c (README.md), run by isameas.cmake when it has -DMC, or alone:
+#   cmake -DMC=llvm-mc -DTRIPLE=aarch64 -DBENCH=bench.c "-DWANT=add.x1, x0, #1" -P mccheck.cmake
+# llvm-mc, an assembler that is not the description, disassembles each kernel: every word must be an
+# instruction (none "invalid"), and the reference kernel's text must match WANT (its loop's add).
+cmake_minimum_required(VERSION 3.28)
+file(READ ${BENCH} text)
+string(REGEX MATCHALL "static const unsigned char [a-z_0-9]+\\[\\] = {[^}]*}" arrays "${text}")
+list(LENGTH arrays n)
+if(n EQUAL 0)
+    message(FATAL_ERROR "mccheck: no kernel in ${BENCH}")
+endif()
+get_filename_component(dir ${BENCH} DIRECTORY)
+set(words 0)
+foreach(a IN LISTS arrays)
+    string(REGEX MATCH "char ([a-z_0-9]+)" _ "${a}")
+    set(name ${CMAKE_MATCH_1})
+    string(REGEX MATCHALL "0x[0-9a-f][0-9a-f]" bytes "${a}")
+    list(LENGTH bytes nb)
+    math(EXPR nw "${nb} / 4")
+    math(EXPR words "${words} + ${nw}")
+    string(REPLACE ";" " " bytes "${bytes}")
+    file(WRITE ${dir}/${name}.hex "${bytes}\n")
+    execute_process(COMMAND ${MC} --disassemble -triple=${TRIPLE} INPUT_FILE ${dir}/${name}.hex
+                    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE r)
+    if(NOT r EQUAL 0 OR err MATCHES "invalid")
+        message(FATAL_ERROR "mccheck: ${name}: llvm-mc refuses a word: ${err}")
+    endif()
+    string(REGEX MATCHALL "\n[ \t]+[a-z]" insns "\n${out}")
+    list(LENGTH insns ni)
+    if(NOT ni EQUAL nw)
+        message(FATAL_ERROR "mccheck: ${name}: ${nw} words, ${ni} instructions")
+    endif()
+    if(name STREQUAL "im_ref" AND NOT out MATCHES "${WANT}")
+        message(FATAL_ERROR "mccheck: the reference is not ${WANT}:\n${out}")
+    endif()
+endforeach()
+message(STATUS "mccheck: ${n} kernels, ${words} words, each an instruction to llvm-mc")
