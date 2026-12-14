@@ -1,0 +1,27 @@
+mov32i: an immediate: B000000123400000
+mov-c: c[2][4]: 9000000000000082
+mov-i: an immediate: B000000000500000
+mov-r: through a register: B000000004D00000
+mov-r mask 3: no write: B000000000900000
+ldc: c[3][(0x20 + 8) / 4]: 9000000000000143
+ldc RZ: c[3][4]: 9000000000000083
+ldc size 5, second register: c[3][5]: 90000000000000A3
+ldc dyn: c[1 + 2][(0x10 + 4) / 4]: 90000000000000A3
+ldc byte: not resolved: 0000000000000000
+iadd32i: a word plus 0x10: C800000001000082
+iadd-r: two words added: A80000000A200082
+iadd-r with carry in: not resolved: 0000000000000000
+lop-r or: two words OR'ed: A00000000A200082
+lop32i and: an immediate: B000000000F00000
+lop-r pass b: the word: 90000000000000A2
+shl-i: an immediate shifted: B000000003000000
+shl-i of a word: not resolved: 0000000000000000
+under P0: not resolved: 0000000000000000
+under !PT: never runs, the write before: B000000000700000
+another register written: B000000000700000
+fadd writes it: not resolved: 0000000000000000
+not written: not resolved: 0000000000000000
+RZ: not resolved: 0000000000000000
+two predecessors that agree: B000000000500000
+two predecessors that differ: not resolved: 0000000000000000
+[exit 0]

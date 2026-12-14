@@ -104,7 +104,8 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/split.lisp
     ${CMAKE_CURRENT_LIST_DIR}/frontwide.lisp
     ${CMAKE_CURRENT_LIST_DIR}/glue.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/autopair.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/autopair.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/handles.lisp)
 list(APPEND XSPE_LISP ${XSPE_ISEL_CORE})
 # a raw GPU host builds its shaders as grv graphs (no SPIR-V): grv.lisp and the back end; its plans are the
 # build's (cmake/kit.cmake runs grvrules.lisp, cmake/grvi915.lisp) and come right after the back end

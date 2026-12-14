@@ -1136,6 +1136,10 @@ set_property(TEST isel_vux86 APPEND PROPERTY LABELS slow)
 xspe_eval_test(isel_mxgfx ${XSPE_CORE} ${XSPE_LIB} ${XSPE_MME} ${XSPE_SM53_GM20B}
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/src/isel/mxgfx.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mxgfx.lisp)
+# a bindless handle traced back through SM53 programs by the tracker made from the description
+# (src/isel/handles.lisp, as src/sys/nx/gpuvk.lisp makes it)
+xspe_eval_test(isel_handles ${XSPE_CORE} ${XSPE_LIB} ${XSPE_MME} ${XSPE_SM53_GM20B} ${XSPE_ISEL_CORE}
+    ${PROJECT_SOURCE_DIR}/src/isel/struct.lisp ${CMAKE_CURRENT_LIST_DIR}/handles.lisp)
 # Multi-file guest-register placement solver (Gaps 9 & 10) and per-instruction register classes with
 # zero-cost renaming (Gap 13) across CDC 6600, PowerPC/Cell PPU, A64 and x86-64 (src/isel/regclass.lisp)
 xspe_eval_test(isel_regclass ${XSPE_CORE} ${isel_c60_6600} ${isel_ppc_cell} ${XSPE_A64_EL0}
