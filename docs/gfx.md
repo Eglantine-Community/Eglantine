@@ -24,6 +24,12 @@ the one presenter on Vulkan (`src/present`). Nothing in it names a GPU:
 a concept is named by what it does, and its documentation says which GPUs
 have it.
 
+A host API whose calls set a state (SceGxm, Direct3D 8) is described the
+same way, its calls as instructions on that state and the state derived
+as this one: `src/core/callplan.lisp` (`defcallapi`, `defapicmd`) holds
+the one planner that inverts them, the calls that give the places a
+presenter wants (`call-state-plan`, `call-op-plan`, `define-api-calls`).
+
 ## Form
 
 ```lisp

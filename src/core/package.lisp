@@ -32,6 +32,10 @@
     #:aud-wti-fine #:aud-wti-rate #:aud-wti-attack #:aud-wti-decay #:aud-wti-sustain #:aud-wti-release
     ;; the abstract graphics state (gfx.lisp), shared by the RSX and Vulkan
     #:defgfxenum #:defgfxstate #:gfx-declare-combines #:*gfx-combines* #:gfx-combine-channel-form #:gfx #:make-gfx #:copy-gfx #:gs #:gfx-ref #:gfx-code #:gfx-draw #:gfx-flip
+    ;; a graphics API's calls described and planned (callplan.lisp)
+    #:defcallapi #:defapicmd #:define-api-calls #:find-call-api #:find-call-cmd #:call-api #:call-cmd
+    #:callapi-name #:callapi-cmds #:callapi-planned #:callcmd-name #:callcmd-c-name #:callcmd-fn #:callcmd-params
+    #:callcmd-body #:call-op-command-p #:call-gfx-get #:call-state-plan #:call-op-plan
     #:defgpu #:defgfxop #:defgfxread #:find-gpu #:gpu-name #:gpu-state #:gpu-doc #:*gpus* #:*gfx-ops* #:gfx-op #:gop-name #:gop-fn
     #:gop-params #:gop-body #:gop-writes #:gop-doc #:gfx-type-width #:defgfxrewrite #:*gfx-rewrites*
     #:gfx-rewrite-topology #:gfx-rewrite-indexed #:gfx-rewrite-count #:gfx-rewrite-source

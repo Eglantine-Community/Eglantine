@@ -94,7 +94,7 @@
 (dotimes (i 12) (isa.usse:sgx-dev-write16 (+ +t-ib+ (* 2 i)) i))
 (t-setup)
 (format t "surface format ~X; setup calls:~{ ~(~A~)~}~%" (t-format)
-        (mapcar #'car (third (assoc 't-setup *gxm-planned*))))
+        (mapcar #'car (third (assoc 't-setup (gxm-planned)))))
 
 (let ((bad 0))
   (flet ((check (name got want) (format t "~A: ~D (want ~D)~%" name got want) (unless (eql got want) (incf bad))))

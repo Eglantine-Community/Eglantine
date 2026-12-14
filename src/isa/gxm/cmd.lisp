@@ -33,87 +33,22 @@
 
 (in-package :isa.gxm)
 
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defstruct (gxm-cmd (:conc-name gxc-))
-    name c-name fn params body doc
-    save put now   ; the functions DEFGXM makes from BODY: below
-    index)         ; the parameters BODY uses only to index an array (an attribute's, a stream's)
+(defcallapi gxm :title "SceGxm" :package :isa.gxm :state sgx :place-prefix "SGX-" :fn-prefix "GXM-"
+            :make make-sgx :derive gxm-derive :gfx sgx-gfx :host-call gxm-host-call)
 
-  (defvar *gxm-cmds* nil "the SceGxm commands (DEFGXM), in definition order")
-
-  (defun find-gxm-cmd (name)
-    (or (find (symbol-name name) *gxm-cmds* :key (lambda (c) (symbol-name (gxc-name c))) :test #'string=)
-        (error "no SceGxm command ~S (DEFGXM)" name)))
-
-  (defun gxm-domain-type (d)
-    (if (eq d 'f32) 'single-float 'u32))
-
-  (defun gxm-body-stores (body)
-    "((place value) ...): the SETF pairs of BODY whose place is the state's (an SGX- accessor of G, or an
-     AREF of one)"
-    (let ((out nil))
-      (labels ((state-place-p (p)
-                 (and (consp p)
-                      (or (and (symbolp (car p)) (eql 0 (search "SGX-" (symbol-name (car p)))) (eq (second p) 'g))
-                          (and (eq (car p) 'aref) (state-place-p (second p))))))
-               (walk (x)
-                 (when (consp x)
-                   (when (eq (car x) 'setf)
-                     (loop for (p v) on (cdr x) by #'cddr
-                           do (when (state-place-p p) (push (list p v) out))))
-                   (mapc #'walk x))))
-        (walk body))
-      (nreverse out)))
-
-  (defun gxm-body-index-params (params body)
-    "the parameters BODY uses only as an AREF's index"
-    (let ((stores (gxm-body-stores body)))
-      (remove-if-not (lambda (p)
-                       (and (some (lambda (s) (and (eq (car (first s)) 'aref) (eq (third (first s)) p))) stores)
-                            (notany (lambda (s) (eq (second s) p)) stores)))
-                     (mapcar #'first params)))))
-
-;; (defgxm name "sceGxmName" ((param domain) ...) "doc" body...) also makes, from BODY's stores:
-;;   (GXM-<NAME>-SAVE g param...)      the values of the places BODY writes
-;;   (GXM-<NAME>-PUT g values param...) those places set back
-;;   (GXM-<NAME>-NOW g param...)       each parameter's current value: the place BODY stores it in
-;;                                     as it is, else the value given
+;; (defgxm name "sceGxmName" ((param domain) ...) "doc" body...): a SceGxm call, DEFAPICMD's
+;; (src/core/callplan.lisp): (GXM-<NAME> g param...) and its -SAVE, -PUT and -NOW for the planner
 (defmacro defgxm (name c-name params &body body)
-  (let* ((doc (and (stringp (car body)) (car body)))
-         (forms (if doc (cdr body) body))
-         (fn (intern (format nil "GXM-~A" (symbol-name name)) :isa.gxm))
-         (save (intern (format nil "GXM-~A-SAVE" (symbol-name name)) :isa.gxm))
-         (put (intern (format nil "GXM-~A-PUT" (symbol-name name)) :isa.gxm))
-         (now (intern (format nil "GXM-~A-NOW" (symbol-name name)) :isa.gxm))
-         (names (mapcar #'first params))
-         (stores (gxm-body-stores forms))
-         (places (remove-duplicates (mapcar #'first stores) :test #'equal :from-end t))
-         (decls `(declare (ignorable g ,@names)
-                          ,@(mapcar (lambda (p) `(type ,(gxm-domain-type (second p)) ,(first p))) params))))
-    `(progn
-       (eval-when (:compile-toplevel :load-toplevel :execute)
-         (setq *gxm-cmds* (append (remove ',name *gxm-cmds* :key #'gxc-name)
-                                  (list (make-gxm-cmd :name ',name :c-name ,c-name :fn ',fn :params ',params
-                                                      :body ',forms :doc ,doc :save ',save :put ',put :now ',now
-                                                      :index ',(gxm-body-index-params params forms))))))
-       (defun ,fn (g ,@names)
-         ,@(and doc (list doc))
-         (declare (type sgx g) ,@(mapcar (lambda (p) `(type ,(gxm-domain-type (second p)) ,(first p))) params))
-         ,@forms
-         nil)
-       (defun ,save (g ,@names) ,decls (list ,@places))
-       (defun ,put (g values ,@names)
-         ,decls
-         ,@(loop for p in places for i from 0 collect `(setf ,p (nth ,i values)))
-         nil)
-       (defun ,now (g ,@names)
-         ,decls
-         (list ,@(mapcar (lambda (n)
-                           (let ((s (find-if (lambda (v) (or (eq v n)
-                                                             (and (consp v) (eq (car v) 'if) (member n (cddr v)))))
-                                             stores :key #'second)))
-                             (if s (first s) n)))
-                         names))))))
+  `(defapicmd gxm ,name ,c-name ,params ,@body))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun gxm-cmds () (callapi-cmds (find-call-api 'gxm)))
+  (defun find-gxm-cmd (name) (find-call-cmd 'gxm name))
+  (defun gxc-name (c) (callcmd-name c))
+  (defun gxc-c-name (c) (callcmd-c-name c))
+  (defun gxc-fn (c) (callcmd-fn c))
+  (defun gxc-params (c) (callcmd-params c))
+  (defun gxm-op-command-p (c) (call-op-command-p c)))
 
 ;;; ---- the fixed function ----------------------------------------------------------------------------
 

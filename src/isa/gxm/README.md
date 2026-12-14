@@ -18,7 +18,7 @@ presenter (`src/isel/gxmvk*.lisp`). Nothing here depends on the HLE.
 | `texture.lisp` | SceGxmTexture's four control words |
 | `state.lisp` | the machine `sgx` (`*sgx*`): the scene's surfaces, the programs, vertex streams, textures, uniform buffers, the fixed-function state, the draw; `gxm-event`, the hook a consumer defines again |
 | `cmd.lisp` | SceGxm's calls as instructions (DEFGXM): each call's parameters, their domains from gxm.h, its body on the state; the HLE's setters run these bodies |
-| `plan.lisp` | the planner, loaded where the SGX is the GPU host: the calls that give wanted gfx places, found by running each command and deriving (probes, enumeration, affine solve); refused places named |
+| `plan.lisp` | the planner's SceGxm names, loaded where the SGX is the GPU host: the calls that give wanted gfx places, found by running each command and deriving (probes, enumeration, affine solve); refused places named. The planner is every described API's: `src/core/callplan.lisp` (`defcallapi`, `defapicmd`, `call-state-plan`, `define-api-calls`) |
 | `host.lisp` | where the SGX is the GPU host: a host function for each command (`host-gxm-<name>`, made from DEFGXM's table), `host-gxm-finish`; the reference bodies run the command on `*sgx-ref*` |
 | `ref.lisp` | the reference SGX: a draw's vertices through the vertex GXP on the USSE interpreter, triangles at pixel centres, the fragment GXP per pixel, the colour in the surface's format; on the device memory (src/isa/usse/dev.lisp) |
 | `blend.lisp` | the SGX's blend of a channel (SceGxmBlendInfo's functions and factors, F32 steps *(unverified)*) as one form: the reference draws it, the presenter's search matches it |

@@ -4,7 +4,7 @@ set-viewport 43300000 43200000 0 0 0 0
 set-region-clip 80000000 10 0 73 0
 set-fragment-program 0 0 1 4110F
 set-vertex-program 8000 0 0
-refused (PRIMITIVE TOPOLOGY): no SceGxm state call gives it (a draw gives its own: GXM-OP-PLAN)
+refused (PRIMITIVE TOPOLOGY): no SceGxm state call gives it (a draw gives its own: CALL-OP-PLAN)
 gxm plan: 10 wants, 6 calls, 1 refused, 0 differ
 draw: draw
 draw C000000 1000000 9000 4

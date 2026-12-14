@@ -40,7 +40,7 @@
                        ,@(mapcar (lambda (p) (if (eq (second p) 'f32) `(bits-f32 ,(first p)) (first p))) params))
                       ,@(and (gxm-op-command-p cmd) '((gxm-ref-draw *sgx-ref*)))
                       nil)))
-               *gxm-cmds*)))
+               (gxm-cmds))))
 
 (define-gxm-hosts)
 

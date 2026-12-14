@@ -33,7 +33,7 @@
     ;; the derivation (derive.lisp)
     #:gxm-derive #:gxm-derive-texture #:gxm-trace-draw
     ;; the SceGxm commands (cmd.lisp) and their planner (plan.lisp)
-    #:defgxm #:*gxm-cmds* #:find-gxm-cmd #:gxc-name #:gxc-c-name #:gxc-fn #:gxc-params
+    #:defgxm #:gxm-cmds #:find-gxm-cmd #:gxc-name #:gxc-c-name #:gxc-fn #:gxc-params
     #:gxm-set-cull-mode #:gxm-set-two-sided-enable #:gxm-set-front-polygon-mode #:gxm-set-back-polygon-mode
     #:gxm-set-front-depth-func #:gxm-set-back-depth-func #:gxm-set-front-depth-write-enable
     #:gxm-set-back-depth-write-enable #:gxm-set-front-stencil-ref #:gxm-set-front-stencil-func
@@ -41,6 +41,6 @@
     #:gxm-set-front-point-line-width #:gxm-set-viewport-enable #:gxm-set-viewport #:gxm-set-region-clip
     #:gxm-begin-scene #:gxm-end-scene #:gxm-set-vertex-attribute #:gxm-set-vertex-program
     #:gxm-set-fragment-program #:gxm-set-vertex-stream #:gxm-set-fragment-uniform-buffer #:gxm-draw
-    #:gxm-state-plan #:gxm-op-plan #:gxm-gfx-get #:define-gxm-calls
+    #:gxm-state-plan #:gxm-op-plan #:gxm-gfx-get #:gxm-planned #:define-gxm-calls
     ;; where the SGX is the GPU host (host.lisp, ref.lisp)
     #:*sgx-ref* #:gxm-finish #:host-gxm-finish #:gxm-host-call #:gxm-ref-draw #:ref-summary))
