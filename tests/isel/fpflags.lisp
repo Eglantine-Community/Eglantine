@@ -26,7 +26,33 @@
                            '(fflags fmul :f64 :rne (:reg a) (:reg b) :tiny :after))
                      (list "the same operation of other operands"
                            '(logand (fflags fadd :f64 :rne (:reg a) (:reg b)) 23)
-                           '(logand (fflags fadd :f64 :rne (:reg a) (:reg c)) 23))))
+                           '(logand (fflags fadd :f64 :rne (:reg a) (:reg c)) 23))
+                     ;; a sum, a product and a fused multiply-add's factors commute: one exact result, one
+                     ;; rounding, the same flags (FFLAGS-SWAPPED)
+                     (list "a sum's word, its operands swapped"
+                           '(fflags fadd :f64 :rne (:reg a) (:reg b))
+                           '(fflags fadd :f64 :rne (:reg b) (:reg a)))
+                     (list "a product's word, its operands swapped"
+                           '(fflags fmul :f64 :rne (:reg a) (:reg b))
+                           '(fflags fmul :f64 :rne (:reg b) (:reg a)))
+                     (list "a fused multiply-add's word, its factors swapped"
+                           '(fflags ffma :f64 :rne (:reg a) (:reg b) (:reg c))
+                           '(fflags ffma :f64 :rne (:reg b) (:reg a) (:reg c)))
+                     ;; a guest's test of one flag is read through its exact spelling (fexact.lisp), a flag
+                     ;; tile's word as the application: each flag of the word is its spelling where the
+                     ;; question spells it (FFLAGS-NOTE-SPELLING), and both sides are one flag
+                     (list "a fused multiply-add's overflow test, as its word's bit"
+                           '(if (/= (logand (fflags ffma :f64 :rne (:reg a) (:reg b) (:reg c) :tiny :before) 4) 0) 1 0)
+                           '(logand (ash (fflags ffma :f64 :rne (:reg a) (:reg b) (:reg c)) -2) 1))
+                     (list "a fused multiply-add's invalid test, as its word's bit"
+                           '(if (/= (logand (fflags ffma :f64 :rne (:reg a) (:reg b) (:reg c) :tiny :before) 1) 0) 1 0)
+                           '(logand (fflags ffma :f64 :rne (:reg a) (:reg b) (:reg c)) 1))
+                     (list "a product's inexact test, as its word's bit, the operands swapped"
+                           '(if (/= (logand (fflags fmul :f64 :rne (:reg a) (:reg b)) 16) 0) 1 0)
+                           '(logand (ash (fflags fmul :f64 :rne (:reg b) (:reg a)) -4) 1))
+                     (list "a sum's overflow test, as another sum's bit (false)"
+                           '(if (/= (logand (fflags fadd :f64 :rne (:reg a) (:reg b)) 4) 0) 1 0)
+                           '(logand (ash (fflags fadd :f64 :rne (:reg a) (:reg c)) -2) 1))))
       (format t "~A: ~(~A~)~%" (first q) (first (prove-same (second q) (third q)))))
     (let ((*tile-source* (lambda () tiles)))
       (dolist (op '((fadd :f64 :rne a b) (fsub :f64 :rne a b) (fmul :f64 :rne a b) (fdiv :f64 :rne a b) (fsqrt :f64 :rne a)

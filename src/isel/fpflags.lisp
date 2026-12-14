@@ -29,6 +29,10 @@
 ;;;; (FP-FLAG-RESIDUAL-ALTERNATIVES, fexact.lisp's FEXACT-RESIDUAL-UNDERFLOW). The cost picks where a host
 ;;;; has both. The prover spells the guest's flag from its directed results; where the plan has none, it
 ;;;; also takes the residual spelling as a fact of the flag (FFLAGS-RESIDUAL-FACTS), sampled in the run.
+;;;; A guest's test of its invalid, overflow or inexact flag is read through the flag's exact spelling
+;;;; (fexact.lisp); where the plan reads the same flag from a flags word of the same operation (a host's flag
+;;;; tile), the two are tied (FFLAGS-NOTE-SPELLING), and the flags of a sum, a product and a fused
+;;;; multiply-add's factors are those of the operands in either order, as their results (FFLAGS-SWAPPED).
 
 (in-package :isel)
 
@@ -48,6 +52,12 @@
   (defvar *prove-uf-before* nil
     "((KEY FORM UF ENV HOST) ...): the underflow flags with tininess before rounding this question read
      (BLAST-FFLAGS), not yet tied to their residual spelling (FFLAGS-RESIDUAL-FACTS)")
+
+  (defvar *prove-flag-spellings* nil
+    "((KEY OPERANDS BIT FLAG) ...): the invalid, overflow and inexact flags this question read through their
+     exact spelling (prove.lisp's BLAST-BOOL: FEXACT-FLAG-TEST, FEXACT-INEXACT-TEST), FLAG the literal, BIT
+     its place in BLAST-FFLAGS' four-bit application; not yet tied to the applications of KEY that a flags
+     word read (FFLAGS-RESIDUAL-FACTS)")
 
   (defun fflags-parts (x)
     "X, (fflags OP . ARGS) with a keyword rounding mode, OP fadd fsub fmul fdiv fsqrt ffma (ARGS FMT RM
@@ -71,19 +81,30 @@
                     (list op (list op (first args) (second args)) (cddr args) (float-width (first args)) tiny)))
               (t nil)))))
 
+  (defun fflags-swapped (key operands)
+    "OPERANDS with the first two swapped where KEY's operation commutes in them (a sum, a product, a fused
+     multiply-add's factors: IEEE 754-2019 computes the exact result and rounds it once, so its flags are
+     the same), else nil; as prove.lisp's FLOAT-ACKERMANN reads the results"
+    (and (member (car key) '(fadd fmul ffma)) (cdr operands)
+         (list* (second operands) (first operands) (cddr operands))))
+
   (defun fflags-application (key operands width)
     "the WIDTH bits of the flags application KEY of OPERANDS (vectors): the one this question has for
-     equal operands' literals, else fresh, equal to each other one of KEY where the operands are
-     (*PROVE-FLOAT-FACTS*)"
-    (let ((same (find-if (lambda (a) (and (equal (first a) key) (every #'lits-equal (second a) operands)))
-                         *prove-fflags*)))
+     equal operands' literals (or swapped ones, FFLAGS-SWAPPED), else fresh, equal to each other one of
+     KEY where the operands are, in either order where it commutes (*PROVE-FLOAT-FACTS*)"
+    (let* ((swapped (fflags-swapped key operands))
+           (same (find-if (lambda (a) (and (equal (first a) key)
+                                           (or (every #'lits-equal (second a) operands)
+                                               (and swapped (every #'lits-equal (second a) swapped)))))
+                          *prove-fflags*)))
       (if same
           (cddr same)
           (let ((bits (bv-input width)))
             (dolist (a *prove-fflags*)
               (when (equal (first a) key)
-                (push (aig-or (logxor 1 (float-operands-equal (second a) operands)) (bv-eq (cddr a) bits))
-                      *prove-float-facts*)))
+                (let ((e (float-operands-equal (second a) operands)))
+                  (when swapped (setq e (aig-or e (float-operands-equal (second a) swapped))))
+                  (push (aig-or (logxor 1 e) (bv-eq (cddr a) bits)) *prove-float-facts*))))
             (push (list* key operands bits) *prove-fflags*)
             bits))))
 
@@ -144,6 +165,23 @@
           (when (and (eql k 8) (eq tiny :before) (fexact-residual-underflow op))
             (push (list (subseq op 0 3) op (if negated (logxor 1 lit) lit) env *prove-host*) *prove-uf-before*))))))
 
+  (defun fflags-note-spelling (test lit env)
+    "TEST, (/= (logand (fflags OP . ARGS) K) 0) or its negation, K the invalid, overflow or inexact flag,
+     blasted to the literal LIT through its exact spelling (prove.lisp's BLAST-BOOL): the flag noted for
+     FFLAGS-RESIDUAL-FACTS, which ties it to the same flag of a flags word (a host's flag tile) that reads
+     the same operation"
+    (let ((parts (fexact-flag-parts test)))
+      (when parts
+        (destructuring-bind (k op tiny negated) parts
+          (let ((bit (case k (1 0) (4 2) (16 3) (t nil)))
+                (fp (fflags-parts `(fflags ,@op :tiny ,tiny))))
+            (when (and bit fp)
+              (destructuring-bind (o key args w tn) fp
+                (declare (ignore o tn))
+                (push (list key (mapcar (lambda (a) (bv-low (blast a env w) w)) args) bit
+                            (if negated (logxor 1 lit) lit))
+                      *prove-flag-spellings*))))))))
+
   (defun fflags-residual-facts ()
     "each guest result in a directed mode that this question read, equal to its spelling from the result to
      nearest (fexact.lisp's FEXACT-DIRECTED-FROM-NEAREST), where the plan has no result of that operation
@@ -154,6 +192,19 @@
      host's round-to-nearest tiles, FP-FLAG-RESIDUAL-ALTERNATIVES) reads the flag that way. A plan with
      the directed results reads it as BLAST-FFLAGS spells it, and needs no more. Called by MITER, once the
      plan is blasted"
+    ;; a flag the guest reads through its exact spelling, equal to the same flag of each application of its
+    ;; operation on equal operands (swapped where it commutes, FFLAGS-SWAPPED) that a flags word read: the
+    ;; spelling is that flag (IEEE 754-2019 7.2, 7.4, 7.6), its exact case sampled in the run. Without it a
+    ;; plan that reads the flags word of a host's flag tile (x86flags.lisp) has a flag free of the guest's
+    (loop while *prove-flag-spellings*
+          do (destructuring-bind (key operands bit flag) (pop *prove-flag-spellings*)
+               (let ((swapped (fflags-swapped key operands)))
+                 (dolist (a *prove-fflags*)
+                   (when (equal (first a) key)
+                     (let ((e (float-operands-equal (second a) operands)))
+                       (when swapped (setq e (aig-or e (float-operands-equal (second a) swapped))))
+                       (push (aig-or (logxor 1 e) (logxor 1 (aig-xor (bv-bit (cddr a) bit) flag)))
+                             *prove-float-facts*)))))))
     (loop while *prove-uf-before*
           do (destructuring-bind (key form uf env host) (pop *prove-uf-before*)
                (flet ((planned (rm)
