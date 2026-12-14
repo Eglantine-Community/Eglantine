@@ -171,3 +171,66 @@
     (let ((got (with-isa (isa.a64::a64) (mem 128 ctx-base))))
       (unless (= got (logior (ash #x1122334455667788 64) #x99AABBCCDDEEFF00))
         (error "literal pool mismatch: got ~32,'0X" got)))))
+
+;; The price of each A64 tile as the cover sees it (isel::a64-cost) is the price of the words that gen-plan
+;; writes for it: each word decoded, priced by A64's cost model (isel::a64-form-units). The length
+;; (isel::a64-tile-bytes) is the length written. The operands are registers that hold their values (GPR and V
+;; aliases, a tied V operand in a temporary) or an immediate, and the words count from the tile's first form, so a
+;; copy or a load of an operand is not the tile's. Not checked: a call and an :smem access (no known length), the
+;; carry-chain and EXTR search tiles (gen-plan writes no such node), and the V-hosted scalar FP tiles (their
+;; operands are loaded from state; their :xmm forms are checked).
+(defun a64emit-written-units (from)
+  "the price of the A64 words written from FROM: each word decoded, priced by A64's cost model"
+  (let ((sum 0) (insns (core::isa-insn-list 'isa.a64::a64)))
+    (loop for p from from below *rec-pos* by 4
+          do (let* ((w (logior (aref *rec-code* p) (ash (aref *rec-code* (+ p 1)) 8)
+                               (ash (aref *rec-code* (+ p 2)) 16) (ash (aref *rec-code* (+ p 3)) 24)))
+                    (i (isa.a64::a64-decode w)))
+               (when (< i 0) (error "A64 word ~8,'0X does not decode" w))
+               (incf sum (isel::a64-form-units (core::insn-name (nth i insns))))))
+    sum))
+
+(defun a64emit-checked-tile-p (tl)
+  (let ((op (getf tl :op)))
+    (and (not (and (consp op) (member (car op) '(:smem :call :cf-chain :dshift))))
+         (not (member (getf tl :rkind) '(:f32 :f64 :space)))
+         (notany (lambda (k) (member k '(:f32 :f64 :space))) (getf tl :okinds)))))
+
+(defmacro a64emit-tile-prices ()
+  (let ((n 0) (skip 0))
+    `(progn
+       ,@(loop for tl in (isel::a64-tiles)
+               when (a64emit-checked-tile-p tl)
+                 collect (let* ((op (getf tl :op)) (kind (getf tl :rkind)) (okinds (getf tl :okinds))
+                                (plan `(:op ,op ,kind ,okinds
+                                            ,@(loop for k in okinds for i from 0
+                                                    collect (cond ((consp k) '(:leaf 1))
+                                                                  ((and (= i 0) (getf tl :tied) (eq k :v128))
+                                                                   '(:leaf (:reg 3)))
+                                                                  (t `(:leaf (:reg ,i)))))))
+                                (units (isel::a64-cost op kind))
+                                (bytes (isel::a64-tile-bytes op)))
+                           (incf n)
+                           (multiple-value-bind (forms result vars) (gen-plan plan kind 255)
+                             (declare (ignore result))
+                             ;; each operand leaf is one form, and gen-plan writes the operands first
+                             `(let ((p0 *rec-pos*) (p 0))
+                                (rec-begin-insn) (rec-vec-begin)
+                                (let ,(loop for b in vars collect (list (car b) 0))
+                                  ,@(subseq forms 0 (length okinds))
+                                  (setq p *rec-pos*)
+                                  ,@(nthcdr (length okinds) forms))
+                                (let ((u (a64emit-written-units p)) (b (- *rec-pos* p)))
+                                  (unless (and (= u ,units) (= b ,bytes))
+                                    (error ,(format nil "A64 tile ~S: gen-plan wrote ~~D bytes, ~~D units; the cover ~
+                                                         counts ~D bytes, ~D units" op bytes units)
+                                           b u)))
+                                (setq *rec-pos* p0))))
+               else do (incf skip))
+       (format t "A64 tiles priced as written: ~D, not checked: ~D~%" ,n ,skip))))
+
+(setq *rec-gpr-bytes* 16 *rec-gpr-base* 0 *rec-fpr-base* 256)
+(setf (aref *rec-alias* 0) 9 (aref *rec-alias* 1) 10 (aref *rec-alias* 2) 12 (aref *rec-alias* 3) 13)
+(setf (aref *rec-valias* 0) 24 (aref *rec-valias* 1) 25 (aref *rec-valias* 2) 26
+      *rec-valias-mask* (logior (ash 1 24) (ash 1 25) (ash 1 26)))
+(a64emit-tile-prices)

@@ -860,17 +860,22 @@
       (+ call-u (* (+ 2 nargs) (+ st-u ld-u)) (* 2 mov-u)
          (if (and c (core:call-blocks-p c)) 500 0))))
 
+  (defun a64-tile-forms (tl)
+    "-> the A64 forms that the recompiler writes for tile TL (src/rec/gena64.lisp's GEN-PLAN): the forms it names
+     (:forms), else its :insn and, for a comparison, its :consumer (CSET or CSEL). A64-COST prices these forms and
+     A64-TILE-FORM-COUNT counts them, so the price and the length come from one list"
+    (or (getf tl :forms)
+        (remove nil (list (getf tl :insn) (getf tl :consumer)))))
+
   (defun a64-cost (op kind)
-    "OP's price: its form's, a comparison's two forms', a GPR-hosted FP form's plus FMOV transfers, a call's, a load's or a store's"
+    "OP's price: the sum of its forms' prices (A64-TILE-FORMS), a GPR-hosted FP form's plus FMOV transfers, a call's"
     (cond ((and (consp op) (eq (car op) :call)) (a64-call-cost (second op)))
           ((and (consp op) (eq (car op) :xmm))
            (let* ((tl (a64-tile-of op))
                   (fmov (a64-form-units 'isa.a64::fmov-float-gen-x2d)))
              (+ (a64-cost (second op) kind)
                 (* (+ (count-if #'identity (getf tl :widths)) (if (getf tl :rwidth) 1 0)) fmov))))
-          (t
-           (let ((tl (a64-tile-of op)))
-             (+ (a64-form-units (getf tl :insn)) (if (getf tl :consumer) (a64-form-units (getf tl :consumer)) 0))))))
+          (t (reduce #'+ (mapcar #'a64-form-units (a64-tile-forms (a64-tile-of op)))))))
 
   (defun a64-constant-moves (v)
     "how many forms put the 64-bit constant V in a register: a MOVZ and a MOVK per further nonzero halfword"
@@ -1100,18 +1105,16 @@
 
   (defun a64-tile-form-count (op)
     "-> how many A64 forms the recompiler writes for tile operation OP (src/rec/gena64.lisp's GEN-PLAN), or nil
-     where that depends on more than OP: the forms the tile names (:forms, else :insn and :consumer: a form, a
-     comparison and its CSET or CSEL, a load or a store); a GPR-hosted FP tile (:xmm inner) its inner tile's and an
+     where that depends on more than OP: A64-TILE-FORMS, the list that A64-COST prices (a form, a comparison and its
+     CSET or CSEL, a load or a store, or the forms the tile names); a GPR-hosted FP tile (:xmm inner) its inner tile's and an
      FMOV for each float operand and for a float result. A call and a store or load of a secondary space
      (:smem: its address from the space's offset in the state, spacea64.lisp) are of no known count"
     (cond ((and (consp op) (member (car op) '(:call :smem))) nil)
           ((and (consp op) (eq (car op) :xmm))
            (let ((tl (a64-tile-of op)) (inner (a64-tile-form-count (second op))))
              (and inner (+ inner (count-if #'identity (getf tl :widths)) (if (getf tl :rwidth) 1 0)))))
-          (t (let ((tl (a64-tile-of op)))
-               (cond ((getf tl :forms) (length (getf tl :forms)))
-                     ((getf tl :insn) (if (getf tl :consumer) 2 1))
-                     (t nil))))))
+          (t (let ((forms (a64-tile-forms (a64-tile-of op))))
+               (and forms (length forms))))))
 
   (defvar *a64-tile-bytes* (make-hash-table :test 'equal) "op -> A64-TILE-BYTES's answer")
 
