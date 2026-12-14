@@ -116,7 +116,9 @@
 
 ;; the slice's flags of that narrowing (inexact true when d was not exact):
 ;; OVF when the exact result exceeds Smax, UNF when it is nonzero below
-;; Smin, DIFF with them and for a result with exponent 255 (9.1, p. 196)
+;; Smin, DIFF with them and for a result with exponent 255 (9.1, p. 196).
+;; Flat OR of the three independent flag conditions so SIMD avoids nested
+;; mask chains and shares the Smin/Smax comparisons with spu-narrow.
 (defmacro spu-narrow-flags (d inexact)
   (let* ((dv (gensym "D")) (m (gensym "M"))
          (ovf (cond ((or (null inexact) (eql inexact 0)) `(= (flt :f64 +smax-d+ ,m) 1))
@@ -124,11 +126,9 @@
                     ((symbolp inexact) `(or (= (flt :f64 +smax-d+ ,m) 1) (and (= ,m +smax-d+) (/= ,inexact 0))))
                     (t `(or (= (flt :f64 +smax-d+ ,m) 1) (and (= ,m +smax-d+) ,inexact))))))
     `(let* ((,dv ,d) (,m (fabs :f64 ,dv)))
-       (cond ((fzero-p :f64 ,m) 0)
-             ((= (flt :f64 ,m +smin-d+) 1) (logior +s-unf+ +s-diff+))
-             (,ovf (logior +s-ovf+ +s-diff+))
-             ((= (bit-field ,m 52 11) 1151) +s-diff+)
-             (t 0)))))
+       (logior (if (and (not (fzero-p :f64 ,m)) (= (flt :f64 ,m +smin-d+) 1)) ,(logior +s-unf+ +s-diff+) 0)
+               (if ,ovf ,+s-ovf+ 0)
+               (if (= (flt :f64 ,m #x47F0000000000000) 1) 0 ,+s-diff+)))))
 
 ;; one lane of an extended-range operation: (op :f64 :rtz x...) on the
 ;; widened lanes (those at the positions in neg negated), narrowed
@@ -137,23 +137,42 @@
                                       collect (if (member i neg) `(fneg :f64 (spu-wide ,x)) `(spu-wide ,x))))))
 
 ;; the narrowing flags of an extended-range operation (Table 9-2):
-;; fmul of two 24-bit significands is exact in binary64 (48 <= 53 bits), so inexact is always nil.
+;; - fmul of two 24-bit significands is exact in binary64 (48 <= 53 bits), so inexact is always nil.
+;; - fadd/fsub of two 24-bit significands can only have rtz_f64 == Smax with inexact != 0 when one
+;;   operand has |x| == Smax and the other is nonzero with the same effective sign (if both have
+;;   |x| < Smax and |a+b| >= Smax, then min(|a|,|b|) >= 2^105 so the exact sum fits in <= 48 <= 53
+;;   bits and is exact in binary64). That case is checked directly in 32-bit lanes in spu-sp-insn.
 (defmacro spu-sp-narrow-flags (op neg &rest xs)
   (let ((ws (loop for x in xs for i from 0
                   collect (if (member i neg) `(fneg :f64 (spu-wide ,x)) `(spu-wide ,x)))))
     `(spu-narrow-flags (,op :f64 :rtz ,@ws)
-                       ,(if (eq op 'fmul)
+                       ,(if (member op '(fmul fadd fsub))
                             nil
                             `(/= (logand (fflags ,op :f64 :rtz ,@ws) +fflag-inexact+) 0)))))
+
+;; 32-bit exact Smax-addend overflow check for fadd/fsub (see spu-sp-narrow-flags above).
+(defmacro spu-sadd-smax-ovf-p (op x y)
+  (let ((mx (gensym "MX")) (my (gensym "MY")))
+    `(let ((,mx (logand ,x #x7FFFFFFF)) (,my (logand ,y #x7FFFFFFF)))
+       (and (or (= ,mx #x7FFFFFFF) (= ,my #x7FFFFFFF))
+            (>= ,mx #x00800000) (>= ,my #x00800000)
+            (= (logand (logxor ,x ,y) #x80000000) ,(if (eq op 'fsub) #x80000000 0))))))
 
 ;; an extended-range instruction: the FPSCR's slice flags (lane-be k of the
 ;; flags vector is FPSCR word k's low bits), then rt as a lane map of the
 ;; registers ras. The flags come first: rt may be one of ras.
-;; Operand DIFF checks stay in their own 32-bit lane map so all 4 lanes run in 32-bit SIMD.
+;; Operand DIFF and fadd/fsub Smax-overflow checks stay in their own 32-bit lane
+;; map so all 4 lanes run in 32-bit SIMD.
 (defmacro spu-sp-insn (op ras &optional neg)
   (let ((xs (loop for r in ras collect (gensym "X"))) (regs (mapcar (lambda (r) `(reg gpr ,r)) ras)))
     `(progn
-       (fpscr-or (logior (vmap 32 (lambda ,xs (if (or ,@(mapcar (lambda (x) `(spu-sdiff-p ,x)) xs)) +s-diff+ 0)) ,@regs)
+       (fpscr-or (logior (vmap 32 (lambda ,xs
+                                    ,(if (member op '(fadd fsub))
+                                         `(logior (if (or ,@(mapcar (lambda (x) `(spu-sdiff-p ,x)) xs)) +s-diff+ 0)
+                                                  (if (spu-sadd-smax-ovf-p ,op ,(first xs) ,(second xs))
+                                                      ,(logior +s-ovf+ +s-diff+) 0))
+                                         `(if (or ,@(mapcar (lambda (x) `(spu-sdiff-p ,x)) xs)) +s-diff+ 0)))
+                               ,@regs)
                          (vmap 32 (lambda ,xs (spu-sp-narrow-flags ,op ,neg ,@xs)) ,@regs)))
        (set-reg gpr rt (vmap 32 (lambda ,xs (spu-sp ,op ,neg ,@xs)) ,@regs)))))
 
