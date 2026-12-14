@@ -3,4 +3,5 @@ VU1: 7 variants, 42 orders, 0 without the spill; 42 problems, 42 with keys (at m
 VU1: 413 checks, 261 keeping a key in the spill area: 0 differences; 0 where a prefix fits and all do not
 VU1: at the map's scratch registers, 16 variant orders keep a key there: the solver places them
 VU1: any set at the least price (SPILL-CHOOSE): 0 checks dearer, 261 cheaper (2563500 units saved), 0 fit where SPILL-SELECT's does not; at the map's, 16 cheaper, 0 fit
+VU1: 0 keys that a tied form reads before their last read, 0 copies in a register (priced in SPILL-KEY-COST)
 [exit 0]
