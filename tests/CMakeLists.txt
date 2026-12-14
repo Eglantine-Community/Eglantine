@@ -1590,6 +1590,8 @@ if(Python3_Interpreter_FOUND)
     # "No getenv"): the tree against the reads still to remove (tools/ci/getenv-left.txt), and the check on small trees
     add_test(NAME getenv_ban COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/check-getenv.py ${PROJECT_SOURCE_DIR})
     add_test(NAME ci_check_getenv COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-getenv.py)
+    # pull request sign-off contract checker (tools/ci/check-pr-contract.py, .github/PULL_REQUEST_TEMPLATE.md)
+    add_test(NAME ci_check_pr_contract COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-pr-contract.py)
     # tools/vkcost's scripts: aggregate.py joins runs of one case set, device and driver and refuses the rest;
     # fit.py and summarize.py take a partial run
     add_test(NAME vkcost_scripts COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vkcost/test_scripts.py)

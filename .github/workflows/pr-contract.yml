@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# pr-contract: enforces the pull request sign-off contract in .github/PULL_REQUEST_TEMPLATE.md.
+# Runs on every PR lifecycle/body update so pull requests cannot merge without signing off every
+# required build, test, golden, CI, and honesty step with concrete verification evidence.
+name: pr-contract
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-contract-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-contract:
+    name: pr-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Verify PR contract sign-off
+        run: >-
+          python3 tools/ci/check-pr-contract.py
+          --event-path "$GITHUB_EVENT_PATH"
+          --template .github/PULL_REQUEST_TEMPLATE.md
+          --summary-file "$GITHUB_STEP_SUMMARY"
