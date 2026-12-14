@@ -678,9 +678,13 @@ static int medmfx_mark(struct medmfx_stream *s, const struct mfmt_h264_slice_hea
 static void medmfx_default_list(int i, uint8_t *out)
 {
 	int k;
-	for (k = 0; k < (i < 6 ? 16 : 64); k++)
-		out[k] = (uint8_t)(i < 6 ? mfmt_tab_h264_default_4x4[(i < 3 ? 0 : 1) * 16 + k]
-				   : mfmt_tab_h264_default_8x8[((i - 6) & 1) * 64 + k]);
+	/* one loop per size: with one loop GCC reads the 4x4 table up to k = 63 (-Waggressive-loop-optimizations) */
+	if (i < 6)
+		for (k = 0; k < 16; k++)
+			out[k] = (uint8_t)mfmt_tab_h264_default_4x4[(i < 3 ? 0 : 1) * 16 + k];
+	else
+		for (k = 0; k < 64; k++)
+			out[k] = (uint8_t)mfmt_tab_h264_default_8x8[((i - 6) & 1) * 64 + k];
 }
 
 /* list I of a set (SPS or PPS: PRESENT its flags, USE_DEFAULT, LISTS), FALL_A the fall-back rule A (SPS) or
