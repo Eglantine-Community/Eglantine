@@ -2929,6 +2929,41 @@ void CTIL_N(host_process_exit)(int32_t status)
 	fflush(stdout);
 }
 
+/* ---- the PS1 GPU's words (KIT_PS1_GPU_RECORD) and the Game Boy's link port (KIT_GB_SERIAL_OUT), as unix.c ---- */
+
+/* KIT_PS1_GPU_RECORD=FILE: every GPU port word as a Lisp form (w PORT WORD) */
+void CTIL_N(host_ps1_gpu_record)(uint32_t port, uint32_t w)
+{
+	static FILE *out;
+	static int state; /* 0 not yet opened, 1 open, 2 off */
+	if (state == 0) {
+		const char *path = getenv(CTIL_ENV("PS1_GPU_RECORD"));
+		out = path && *path ? setting_file("PS1_GPU_RECORD", path, "w", "the GPU's words are not recorded") : NULL;
+		state = out ? 1 : 2;
+	}
+	if (state == 1) {
+		fprintf(out, "(w %u %u)\n", (unsigned)port, (unsigned)w);
+		if (port == 2)
+			fflush(out);
+	}
+}
+
+/* KIT_GB_SERIAL_OUT=FILE (the Game Boy's --serial): each byte its link port sends */
+void CTIL_N(host_gb_serial_out)(uint32_t b)
+{
+	static FILE *out;
+	static int state; /* 0 not yet opened, 1 open, 2 off */
+	if (state == 0) {
+		const char *path = getenv(CTIL_ENV("GB_SERIAL_OUT"));
+		out = path && *path ? setting_file("GB_SERIAL_OUT", path, "wb", "the link port's bytes are not written") : NULL;
+		state = out ? 1 : 2;
+	}
+	if (state == 1) {
+		putc((int)(b & 0xFF), out);
+		fflush(out);
+	}
+}
+
 /* ---- the N64's RDP lists recorded (src/sys/n64: KIT_N64_RDP_RECORD, KIT_N64_RDP_FRAMES), as unix.c records them ---- */
 
 static FILE *rdp_record;
