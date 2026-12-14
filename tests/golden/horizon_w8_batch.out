@@ -1,0 +1,54 @@
+ConnectToNamedPort "sm:": 0, handle 8000
+---- 1. fsp-srv / fsp-ldr
+sm GetServiceHandle fsp-srv: 0
+sm GetServiceHandle fsp-ldr: 0
+IsExFatSupported: 0 00000001
+ok: fsp-srv IsExFatSupported
+OpenCodeFileSystem: 7D202
+ok: fsp-ldr OpenCodeFileSystem zeroes verification buffer and returns PartitionNotFound
+
+---- 2. acc IProfile / IProfileEditor large image & image id
+sm GetServiceHandle acc:u0: 0
+acc:u0 GetProfile: 0 handles 28002
+sm GetServiceHandle acc:su: 0
+acc:su GetProfileEditor: 0 handles 38004
+IProfile GetLargeImageSize: 0 00002FC3
+ok: IProfile GetLargeImageSize
+IProfile LoadLargeImage: 0 00002FC3
+ok: IProfile LoadLargeImage JPEG SOI/EOI
+IProfile GetImageId: 0 89ABCDEF 01234567 76543210 FEDCBA98
+ok: IProfile GetImageId matches user UID
+IProfileEditor GetLargeImageSize: 0 00002FC3
+ok: IProfileEditor GetLargeImageSize
+IProfileEditor LoadLargeImage: 0 00002FC3
+ok: IProfileEditor LoadLargeImage truncated SOI
+IProfileEditor GetImageId: 0 89ABCDEF 01234567 76543210 FEDCBA98
+ok: IProfileEditor GetImageId matches user UID
+
+---- 3. am ISelfController#90 and ILibraryAppletAccessor Start/GetResult
+sm GetServiceHandle appletOE: 0
+OpenApplicationProxy: 0 handles 48002
+GetSelfController: 0 handles 50003
+GetLibraryAppletCreator: 0 handles 58004
+CreateLibraryApplet Swkbd Whole: 0 handles 60005
+GetAccumulatedSuspendedTickValue: 0 00000000 00000000
+ok: ISelfController GetAccumulatedSuspendedTickValue
+Start: 0
+ok: ILibraryAppletAccessor Start
+IsCompleted: 0 00000001
+ok: ILibraryAppletAccessor IsCompleted after Start
+GetResult: 0
+ok: ILibraryAppletAccessor GetResult
+
+---- 4. Kernel WaitSynchronization snapshot, CancelSynchronization, ReplyAndReceive, prio-restore
+ok: WaitSynchronization blocks on snapshotted event
+ok: SignalEvent wakes waiter despite mutated guest buffer and closed handle
+ok: latched cancel returned before blocking and cleared
+ok: CancelSynchronization wakes waiter with Cancelled and clears *k-cancel*
+ok: server t1 receives request
+ok: ReplyAndReceive unmapped handles fails before replying
+ok: ReplyAndReceive valid reply wakes client
+ok: ReplyAndReceive snapshotted handles deliver request after buffer mutation
+ok: closing client wakes one ReplyAndReceive waiter with SessionClosed
+ok: prio-restore cyclic lock ownership terminates
+[exit 0]

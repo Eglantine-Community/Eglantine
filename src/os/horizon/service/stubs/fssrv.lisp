@@ -53,12 +53,6 @@
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1100 "OverrideSaveDataTransferTokenSignVerificationKey"
   :unserved t :nosig t :firmware "4.0.0-17.0.1")
 
-(defipc-command "nn::fssrv::sf::IFileSystemProxyForLoader" 0 "OpenCodeFileSystem"
-  :args ((in-raw (bytes #x10 8)))
-  :buffers ((buf0 #x6))
-  :out-objects ((out-obj0 "nn::fssrv::sf::IFileSystem"))
-  :unserved t :firmware "0.0.0+" :layout "ns1/23.0.1")
-
 (defipc-command "nn::fssrv::sf::ISaveDataDivisionExporter" 64 "FinalizeFullExport"
   :unserved t :nosig t :firmware "6.0.0-8.1.0")
 

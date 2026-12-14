@@ -853,9 +853,10 @@
   :outs ((disabled b8))
   (setq disabled *am-auto-sleep-disabled*) rc-ok)
 
+;; UNVERIFIED: no system suspend accumulation in HLE; return 0 ticks deterministically
 (defipc-command "nn::am::service::ISelfController" 90 "GetAccumulatedSuspendedTickValue"
   :outs ((tick u64))
-  :stub t)
+  (setq tick 0) rc-ok)
 
 (defipc-command "nn::am::service::ISelfController" 91 "GetAccumulatedSuspendedTickChangedEvent"
   :out-handles ((event copy))
@@ -1626,8 +1627,14 @@
   :outs ((completed b8))
   (setq completed (aref *am-ap-completed* (aref *obj-data* self))) rc-ok)
 
+;; UNVERIFIED: ensure non-inline applets finish and signal out-data on Start; GetResult returns rc-ok
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 10 "Start"
-  :stub t)
+  (let ((a (aref *obj-data* self)))
+    (declare (type (unsigned-byte 32) a))
+    (unless (am-inline-p a)
+      (am-applet-finish a)
+      (event-signal (aref *am-ap-out-ev* a)))
+    rc-ok))
 
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 20 "RequestExit"
   (am-applet-finish (aref *obj-data* self)) rc-ok)
@@ -1636,7 +1643,7 @@
   (am-applet-finish (aref *obj-data* self)) rc-ok)
 
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 30 "GetResult"
-  :stub t)
+  rc-ok)
 
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 50 "SetOutOfFocusApplicationSuspendingEnabled"
   :args ((enabled b8))

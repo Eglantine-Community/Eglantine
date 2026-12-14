@@ -556,6 +556,15 @@
             (ww8 (+ image i) (aref *acc-picture* i)))
           acc-picture-size))))
 
+(defun acc-profile-image-id (self id)
+  "write deterministic 16-byte image UUID (user UID) to OUT-RAW offset ID -> Result (UNVERIFIED)"
+  (declare (type (unsigned-byte 32) self id))
+  (let ((slot (acc-obj-user self)))
+    (declare (type (unsigned-byte 32) slot))
+    (if (= slot +acc-users-max+)
+        rc-acc-invalid-user-id
+        (progn (acc-put-uid id slot) rc-ok))))
+
 (defun acc-editor-store (self base user-data user-data-size image image-size has-image)
   (declare (type (unsigned-byte 32) self has-image) (type (unsigned-byte 64) base user-data user-data-size image image-size))
   (let ((slot (acc-obj-user self)))
@@ -703,18 +712,19 @@
   :outs ((size u32))
   (setq size (acc-profile-load-image self image image-size)) rc-ok)
 
+;; UNVERIFIED: serve profile image for LargeImage queries and user UID as ImageId
 (defipc-command "nn::account::profile::IProfile" 20 "GetLargeImageSize"
   :outs ((size u32))
-  :stub t)
+  (setq size (acc-profile-image-size self)) rc-ok)
 
 (defipc-command "nn::account::profile::IProfile" 21 "LoadLargeImage"
   :buffers ((image #x6))
   :outs ((size u32))
-  :stub t)
+  (setq size (acc-profile-load-image self image image-size)) rc-ok)
 
 (defipc-command "nn::account::profile::IProfile" 30 "GetImageId"
   :outs ((id (bytes #x10 1)))
-  :stub t)
+  (acc-profile-image-id self id))
 
 ;; the network service account, for the application and for the system
 (defipc-command "nn::account::baas::IManagerForApplication" 0 "CheckAvailability"
@@ -950,18 +960,19 @@
   :outs ((size u32))
   (setq size (acc-profile-load-image self image image-size)) rc-ok)
 
+;; UNVERIFIED: serve profile image for LargeImage queries and user UID as ImageId
 (defipc-command "nn::account::profile::IProfileEditor" 20 "GetLargeImageSize"
   :outs ((size u32))
-  :stub t)
+  (setq size (acc-profile-image-size self)) rc-ok)
 
 (defipc-command "nn::account::profile::IProfileEditor" 21 "LoadLargeImage"
   :buffers ((image #x6))
   :outs ((size u32))
-  :stub t)
+  (setq size (acc-profile-load-image self image image-size)) rc-ok)
 
 (defipc-command "nn::account::profile::IProfileEditor" 30 "GetImageId"
   :outs ((id (bytes #x10 1)))
-  :stub t)
+  (acc-profile-image-id self id))
 
 (defipc-command "nn::account::profile::IProfileEditor" 100 "Store"
   :args ((base "nn::account::profile::ProfileBase"))

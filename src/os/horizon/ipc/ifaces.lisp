@@ -160,7 +160,7 @@
 (defipc-interface "nn::fssrv::sf::IMultiCommitManager" :fallback "stub_ok" :prefix "multicommit")
 (defipc-interface "nn::fssrv::sf::IFileSystemProxy" :services ("fsp-srv") :fallback "stub_ok" :prefix "fsp")
 (defipc-interface "nn::fssrv::sf::IProgramRegistry" :services ("fsp-pr") :fallback "stub_ok")
-(defipc-interface "nn::fssrv::sf::IFileSystemProxyForLoader" :services ("fsp-ldr") :fallback "stub_ok")
+(defipc-interface "nn::fssrv::sf::IFileSystemProxyForLoader" :services ("fsp-ldr") :fallback "stub_ok" :prefix "fspldr")
 (defipc-interface "nn::timesrv::detail::service::ISystemClock" :fallback "stub_ok" :prefix "sysclock")
 (defipc-interface "nn::timesrv::detail::service::ISteadyClock" :fallback "stub_ok" :prefix "steadyclock")
 (defipc-interface "nn::timesrv::detail::service::ITimeZoneService" :fallback "stub_ok" :prefix "timezone")

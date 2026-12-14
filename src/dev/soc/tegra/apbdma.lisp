@@ -75,18 +75,23 @@
   (setf (tapb-busy d) 0 (tapb-eoc d) 0 (tapb-pong d) 0 (tapb-mask d) 0 (tapb-blocks d) 0)
   nil)
 
-(defun tapb-line (d)
-  "the line word: channel n's interrupt in bit n"
-  (declare (type tegra-apbdma d))
+(defun tapb-irq-bits (d intr-enb)
+  "the interrupt word for CPU (INTR-ENB 1) or COP (INTR-ENB 0): EOC with IE_EOC, matching INTR_ENB, and IRQ_MASK"
+  (declare (type tegra-apbdma d) (type u32 intr-enb))
   (let ((v 0))
     (declare (type u32 v))
     (when (/= (tapb-eoc d) 0)
       (dotimes (ch +tapb-channels+)
         (when (and (logbitp ch (tapb-eoc d)) (logbitp 30 (tapb-r d (tapb-ch ch 0)))
-                   (logbitp 31 (tapb-r d (tapb-ch ch #x14))))
+                   (= (ldb (byte 1 31) (tapb-r d (tapb-ch ch #x14))) intr-enb))
           (setq v (logior v (ash 1 ch))))))
-    (setf (dev-irq d) (logand v (tapb-mask d)))
-    nil))
+    (logand v (tapb-mask d))))
+
+(defun tapb-line (d)
+  "the line word: channel n's CPU interrupt in bit n"
+  (declare (type tegra-apbdma d))
+  (setf (dev-irq d) (tapb-irq-bits d 1))
+  nil)
 
 (defun tapb-len (d ch)
   "channel CH's block length in bytes"
@@ -143,7 +148,7 @@
   (declare (type tegra-apbdma d) (type u32 off))
   (cond ((= off #x04) (tapb-busy d))
         ((= off #x14) (dev-irq d))
-        ((= off #x18) 0)
+        ((= off #x18) (tapb-irq-bits d 0))
         ((= off #x1C) (tapb-mask d))
         ((or (= off #x20) (= off #x24)) 0)
         ((< off #x1000) (tapb-r d off))
@@ -155,7 +160,9 @@
                               (ash (ldb (byte 1 ch) (tapb-pong d)) 28)
                               (ash (ldb (byte 1 31) (tapb-r d (tapb-ch ch #x0C))) 26))))
                    ((= reg #x08) (aref (tapb-done d) ch))
-                   ((= reg #x24) (logand (- (tapb-len d ch) 4 (aref (tapb-done d) ch)) #x3FFFFFFC))
+                   ((= reg #x24)
+                    (let ((rem (- (tapb-len d ch) (aref (tapb-done d) ch))))
+                      (if (<= rem 4) 0 (logand (- rem 4) #x3FFFFFFC))))
                    (t (tapb-r d off)))))))
 
 (defun tapb-write (d off v mask)

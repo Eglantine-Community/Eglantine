@@ -98,13 +98,15 @@
 (defconstant wait-ipc 9)         ; SendSyncRequest on a local client session: waiting for server reply
 (defconstant wait-reply 10)      ; ReplyAndReceive: WARG0 the handles, WARG1 how many
 
+(defconstant +wait-handles-max+ 64)
 (declaim (type (simple-array a64 (256)) *k-cpu*)
          (type (simple-array (unsigned-byte 64) (256)) *k-entry* *k-arg* *k-stack* *k-tls* *k-id*)
-         (type (simple-array (unsigned-byte 64) (256)) *k-reply-buf* *k-reply-size*)
+         (type (simple-array (unsigned-byte 64) (256)) *k-reply-buf* *k-reply-size* *k-wait-seq*)
          (type (unsigned-byte 64) *k-next-id*)
          (type (simple-array (unsigned-byte 32) (256)) *k-handle*)
          (type (simple-array (signed-byte 32) (256)) *k-ideal* *k-base-prio*)
          (type (simple-array (unsigned-byte 32) (256)) *k-lock-owner*)
+         (type (simple-array (unsigned-byte 32) (16384)) *k-wait-objs*)
          (type (simple-array (unsigned-byte 8) (256)) *k-closed* *k-main* *k-cancel*)
          (type (simple-array (unsigned-byte 8) (256)) *k-late* *k-suspended*)
          (type (unsigned-byte 8) *k-exit* *k-turn* *k-parked* *k-todo*))
@@ -126,6 +128,9 @@
 (defparameter *k-base-prio* (make-array 256 :element-type '(signed-byte 32) :initial-element 0))
 ;; the owner of the mutex a thread waits for (wait-lock), or THREAD-MAX
 (defparameter *k-lock-owner* (make-array 256 :element-type '(unsigned-byte 32) :initial-element thread-max))
+;; snapshotted waitable objects for wait-sync / wait-reply (64 per thread slot)
+(defparameter *k-wait-objs* (make-array 16384 :element-type '(unsigned-byte 32) :initial-element #xFFFFFFFF))
+(defparameter *k-wait-seq* (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *k-closed* (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *k-main* (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *k-cancel* (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0)) ; 1: a CancelSynchronization waits for the next wait
@@ -303,7 +308,8 @@
           (aref *k-reply-buf* i) 0 (aref *k-reply-size* i) 0
           (aref *k-handle* i) 0 (aref *k-ideal* i) 0 (aref *k-closed* i) 0 (aref *k-main* i) 0 (aref *k-late* i) 0
           (aref *k-cancel* i) 0 (aref *k-id* i) 0 (aref *k-base-prio* i) 0 (aref *k-lock-owner* i) thread-max
-          (aref *k-suspended* i) 0))
+          (aref *k-suspended* i) 0 (aref *k-wait-seq* i) 0))
+  (dotimes (i (* thread-max +wait-handles-max+)) (setf (aref *k-wait-objs* i) #xFFFFFFFF))
   (event-reset)
   (vm-reset)
   (shm-reset)

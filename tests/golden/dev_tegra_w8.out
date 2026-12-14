@@ -1,0 +1,13 @@
+ok apbdma reset AHB_SEQ and APB_SEQ
+ok apbdma ch0 WORD_TRANSFER at start (12)
+ok apbdma ch0 WORD_TRANSFER after 4 bytes (8)
+ok apbdma ch0 WORD_TRANSFER after 12 bytes (0)
+ok apbdma ch0 complete: WORD_TRANSFER stays 0 (no underflow), CPU IRQ bit 0 set, COP IRQ 0
+ok apbdma ch1 COP IRQ bit 1 set while CPU IRQ remains bit 0 only
+ok apbdma W1C clears CPU and COP IRQ status
+ok gpio masked CNF ignores unmasked select lane
+ok gpio masked CNF applies masked select lane
+ok gpio masked OUT applies masked select lane
+ok spi paused on full RX FIFO (64 words, running=1, PIO=1)
+ok spi RX_FIFO_FLUSH resumes and finishes transfer (running=0, RDY=1, rxn=2, BLOCK_COUNT=66)
+[exit 0]

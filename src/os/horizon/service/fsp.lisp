@@ -232,9 +232,10 @@
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 26 "FormatSdCardDryRun"
   :stub t)
 
+;; UNVERIFIED: host filesystem handles exFAT-sized files cleanly
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 27 "IsExFatSupported"
   :outs ((supported b8))
-  :stub t)
+  (setq supported 1) rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 28 "DeleteSaveDataFileSystemBySaveDataAttribute"
   :args ((space-id "nn::fs::SaveDataSpaceId") (attribute "nn::fs::SaveDataAttribute"))
@@ -702,6 +703,14 @@
 (defipc-command "nn::fssrv::sf::IProgramRegistry" 256 "SetEnabledProgramVerification"
   :args ((enabled b8))
   :stub t)
+
+;; UNVERIFIED: no packaged code FS is mounted separately from the loaded ExeFS; zero verification data and answer PartitionNotFound
+(defipc-command "nn::fssrv::sf::IFileSystemProxyForLoader" 0 "OpenCodeFileSystem"
+  :args ((in-raw (bytes #x10 8)))
+  :buffers ((buf0 #x6))
+  :out-objects ((out-obj0 "nn::fssrv::sf::IFileSystem"))
+  (dotimes (i buf0-size) (ww8 (+ buf0 i) 0))
+  rc-fs-partition-not-found)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxyForLoader" 1 "IsArchivedProgram"
   :args ((process-id u64))
