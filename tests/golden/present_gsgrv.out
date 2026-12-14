@@ -1,6 +1,6 @@
 shader xfer: full 0, live 400
 shader clut: full 0, live 356
-shader picture: full 0, live 720
+shader picture: full 0, live 730
 shader copy: full 0, live 45
 shader sprite: full 0, live 3011
 shader triangle: full 0, live 3331
