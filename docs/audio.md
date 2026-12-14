@@ -265,7 +265,11 @@ under its CTIL_AUDIO_ASIO); SDL 3's device code is left out of a build whose hos
 another (its window stays; its converter, which `KIT_AUDIO_MIX=os` with
 `KIT_AUDIO_OUT` uses, too). A host the platform or the build lacks (its
 library, its header) is refused when the build is configured, never
-swapped for another. At run time `KIT_AUDIO=none` turns the sound off,
+swapped for another. A library that pkg-config finds counts only when a
+program for the target compiles and links with it (`cmake/switch.cmake`,
+`xspe_lib_usable`): in a cross build, pkg-config can find the build
+machine's library. The `audio_<host>_*` tests are built only for a host
+that is available so. At run time `KIT_AUDIO=none` turns the sound off,
 `KIT_AUDIO_OUT` writes a file instead of playing, and `KIT_AUDIO` naming the
 build's host plays and writes the file both (a check); `KIT_AUDIO_DEV`
 names the host's device. The switches `audio-sdl3`, `audio-oss`,

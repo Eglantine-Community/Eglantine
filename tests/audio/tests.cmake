@@ -57,7 +57,7 @@ if(XSPE_HAVE_OSS)
     endforeach()
 endif()
 # The other device hosts (tools/ctil/resolute/unix/alsa.c, pulse.c, pipewire.c; docs/audio.md, "Hosts"), each with
-# no kit (tests/audio/pcm.c built with the host's define), wherever its library is, whatever the build's own
+# no kit (tests/audio/pcm.c built with the host's define), wherever its library is usable, whatever the build's own
 # XSPE_AUDIO_HOST: audio_<host>_refuse, a device that is not there refused with its reason; audio_<host>_probe,
 # what the default grants (never started: no sound); audio_<host>_play_<period>x<periods>, a second of SILENCE
 # through the device (ALSA: XSPE_TEST_ALSA_DEV; the servers: their default sink), paced by it: the pace against
@@ -69,7 +69,9 @@ foreach(h "alsa;ALSA;nosuchpcm;snd_pcm_open" "pulse;PULSE;xspe-no-such-sink;(the
     list(GET h 1 v)
     list(GET h 2 bad)
     list(GET h 3 why)
-    if(NOT TARGET PkgConfig::XSPE_PC_${v})
+    # the host is available: pkg-config finds its library and it compiles and links for the target
+    # (cmake/switch.cmake, xspe_lib_usable); in a cross build the build machine's library does not count
+    if(NOT XSPE_HOST_AVAIL_XSPE_AUDIO_HOST_${name})
         continue()
     endif()
     add_executable(audio_${name} ${audio_t}/pcm.c ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/unix/${name}.c)

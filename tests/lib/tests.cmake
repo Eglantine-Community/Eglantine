@@ -100,7 +100,9 @@ if(XSPE_NET_HOST_ON)
     # liburing (XSPE_NET_HOST's rows, each available or not as configure found it)
     if(NOT WIN32)
         foreach(nh io_uring_raw io_uring_lib)
-            if(NOT DEFINED XSPE_HOST_AVAIL_XSPE_NET_HOST_${nh} OR XSPE_HOST_AVAIL_XSPE_NET_HOST_${nh})
+            # io_uring is Linux only (cmake/switch.cmake sets the row OFF on another system)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (NOT DEFINED XSPE_HOST_AVAIL_XSPE_NET_HOST_${nh}
+                    OR XSPE_HOST_AVAIL_XSPE_NET_HOST_${nh}))
                 string(TOUPPER ${nh} nh_u)
                 add_executable(lib_net_host_${nh} ${CMAKE_CURRENT_LIST_DIR}/nethost.c
                     ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/unix/net.c)
