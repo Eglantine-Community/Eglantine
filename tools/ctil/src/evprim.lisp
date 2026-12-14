@@ -107,9 +107,9 @@
   (if (ev-int-p x) t (progn (ev-type-fail x "an integer" form) nil)))
 
 (defun ev-ovf-check (form)
-  "the result of the registers' operation, or btil's refusal when it needs more than 511 bits"
+  "the result of the registers' operation, or btil's refusal when it needs more than 1023 bits"
   (declare (type u32 form))
-  (cond ((= (ivs ovf) 1) (ev-fail form "integer arithmetic exceeds 511 bits at transpile time" form) +nil+)
+  (cond ((= (ivs ovf) 1) (ev-fail form "integer arithmetic exceeds 1023 bits at transpile time" form) +nil+)
         (t (iv-store 2))))
 
 ;;; ---- arithmetic ---------------------------------------------------------------------------------
@@ -162,7 +162,7 @@
           (t (iv-load 0 a) (iv-load 1 b)
              (cond ((iv-zero-p 1) (ev-fail form "division by zero" form) nil)
                    (t (setf (ivs ovf) 0) (iv-divmod 2 3 0 1 floor-p)
-                      (cond ((= (ivs ovf) 1) (ev-fail form "integer arithmetic exceeds 511 bits at transpile time" form) nil)
+                      (cond ((= (ivs ovf) 1) (ev-fail form "integer arithmetic exceeds 1023 bits at transpile time" form) nil)
                             (t t))))))))
 
 (defun ev-values2 (a b)

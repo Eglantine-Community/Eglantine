@@ -1,16 +1,16 @@
-;;;; ival.lisp - the integers of ctil in Lisp: 512-bit two's complement, as btil's iv (ival.c)
+;;;; ival.lisp - the integers of ctil in Lisp: 1024-bit two's complement, as btil's iv (ival.c)
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; An integer of the heap is an immediate (0 to 2^31-1) or a 512-bit two's complement number of 16 limbs
-;;;; (heap.lisp). Arithmetic runs on a few registers of 16 limbs (IVS): an operation reads its registers
-;;;; and writes one, and sets OVF when the exact result does not fit 512 bits, which btil refuses
-;;;; ("integer arithmetic exceeds 511 bits at transpile time"). The limbs are 32-bit, least first.
+;;;; An integer of the heap is an immediate (0 to 2^31-1) or a 1024-bit two's complement number of 32 limbs
+;;;; (heap.lisp). Arithmetic runs on a few registers of 32 limbs (IVS): an operation reads its registers
+;;;; and writes one, and sets OVF when the exact result does not fit 1024 bits, which btil refuses
+;;;; ("integer arithmetic exceeds 1023 bits at transpile time"). The limbs are 32-bit, least first.
 
 (in-package :ctil)
 
 (defconstant +iv-regs+ 10)
-(defconstant +iv-all+ 160 "+iv-regs+ * +big-limbs+")
-(defconstant +iv-wide+ 32 "the limbs of a full product")
+(defconstant +iv-all+ 320 "+iv-regs+ * +big-limbs+")
+(defconstant +iv-wide+ 64 "the limbs of a full product")
 
 (defstore ivs *ivs*
   (ovf)
@@ -97,7 +97,7 @@
   0)
 
 (defun iv-neg (d a)
-  "D = -A; OVF for -2^511"
+  "D = -A; OVF for -2^1023"
   (declare (type u32 d a))
   (let ((was (iv-sign a)) (c 1))
     (declare (type u64 c) (type u32 was))
@@ -136,7 +136,7 @@
     r))
 
 (defun iv-abs-into (d a)
-  "D = |A| as an unsigned 512-bit number (-2^511 is 2^511)"
+  "D = |A| as an unsigned 1024-bit number (-2^1023 is 2^1023)"
   (declare (type u32 d a))
   (if (= (iv-sign a) 1)
       (let ((c 1))
@@ -169,7 +169,7 @@
               (declare (type u64 p))
               (setf (ivs wide (+ i j)) (logand p #xFFFFFFFF) c (ash p -32))))
           (setf (ivs wide (+ i +big-limbs+)) c))))
-    ;; the magnitude must fit 511 bits, or be 2^511 for a negative product (-2^511)
+    ;; the magnitude must fit 1023 bits, or be 2^1023 for a negative product (-2^1023)
     (let ((k +big-limbs+)) (declare (type u32 k))
       (loop while (< k +iv-wide+) do (unless (= (ivs wide k) 0) (setf (ivs ovf) 1)) (setq k (+ k 1))))
     (dotimes (k +big-limbs+) (setf (ivl d k) (ivs wide k)))
@@ -178,7 +178,7 @@
       (let ((k 0)) (declare (type u32 k))
         (loop while (< k (- +big-limbs+ 1)) do (unless (= (ivl d k) 0) (setq edge 0)) (setq k (+ k 1))))
       (when (= edge 0) (setf (ivs ovf) 1)))
-    ;; -2^511's bits are 2^511's: no negation
+    ;; -2^1023's bits are 2^1023's: no negation
     (when (and (= neg 1) (= edge 0)) (iv-neg d d))
     0))
 
@@ -271,7 +271,7 @@
                          (declare (type u64 s))
                          (setf (ivl rem k2) (logand s #xFFFFFFFF) c (ash s -32)))))
                    (setf (ivl q (ash i -5)) (logior (ivl q (ash i -5)) (ash 1 (logand i 31))))))))
-    ;; the signs: truncation, then floor. A quotient of magnitude 2^511 fits only as -2^511.
+    ;; the signs: truncation, then floor. A quotient of magnitude 2^1023 fits only as -2^1023.
     (if (= na nb)
         (when (= (iv-sign q) 1) (setf (ivs ovf) 1))
         (let ((o (ivs ovf))) (declare (type u32 o)) (iv-neg q q) (setf (ivs ovf) o)))

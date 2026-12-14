@@ -1,6 +1,7 @@
-/* Fixed-width (512-bit) two's complement integers for transpile-time
+/* Fixed-width (1024-bit) two's complement integers for transpile-time
  * arithmetic: exact for every value the description handles, which includes
- * all (unsigned-byte 128) vector values and their products by small factors.
+ * all (unsigned-byte 512) vector values (a zmm's, its masks) and their
+ * products by small factors.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "lisp.h"

@@ -1,7 +1,7 @@
-;;;; rdnum.lisp - the reader's numbers: integers to 512 bits, decimal floats rounded exactly
+;;;; rdnum.lisp - the reader's numbers: integers to 1024 bits, decimal floats rounded exactly
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; btil reads an integer into its 512-bit integers (tools/btil/src/ival.c) and a float with strtof or
+;;;; btil reads an integer into its 1024-bit integers (tools/btil/src/ival.c) and a float with strtof or
 ;;;; strtod, which round the decimal value to the nearest float, ties to even (C99 7.20.1.3, with IEEE
 ;;;; 754's round to nearest). Here both are exact arithmetic on unsigned numbers of 32-bit limbs, in a
 ;;;; few scratch numbers: a float D * 10^E is the integer quotient of NUM * 2^-e by DEN (NUM and DEN
@@ -165,7 +165,7 @@
 
 (defun rd-parse-int (start end radix)
   "the integer the token's bytes START to END write in RADIX (btil's parse_int): its object, or -1 when
-   they are not an integer, or -2 when it has more than 511 bits"
+   they are not an integer, or -2 when it has more than 1023 bits"
   (declare (type u32 start end radix))
   (let ((i start) (n end) (neg 0) (r 0))
     (declare (type u32 i n neg) (type s32 r))
@@ -186,14 +186,14 @@
                           (cond ((>= d radix) (setq r -1))
                                 ((= ovf 0)
                                  (bn-mul-add +bn-num+ radix d)
-                                 (when (or (= (bns full) 1) (> (bn-bitlen +bn-num+) 511)) (setq ovf 1)))))
+                                 (when (or (= (bns full) 1) (> (bn-bitlen +bn-num+) 1023)) (setq ovf 1)))))
                         (setq i (+ i 1)))
                (when (and (= r 0) (= ovf 1)) (setq r -2)))))
     (if (/= r 0) r (rd-int-object neg))))
 
 (defun rd-int-object (neg)
   "the object of the integer NUM, negated when NEG is 1: an immediate from 0 to 2^31-1, else a new
-   integer of the heap (512-bit two's complement)"
+   integer of the heap (1024-bit two's complement)"
   (declare (type u32 neg))
   (cond ((and (< (bn-bitlen +bn-num+) 32) (or (= neg 0) (= (bns len +bn-num+) 0)))
          (h-imm (bn-limb +bn-num+ 0)))

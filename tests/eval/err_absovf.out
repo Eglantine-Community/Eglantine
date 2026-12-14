@@ -1,2 +1,2 @@
-ctil: <src>/tests/eval/err_absovf.lisp:<line>: integer arithmetic exceeds 511 bits at transpile time: (ABS *MIN*)
+ctil: <src>/tests/eval/err_absovf.lisp:<line>: integer arithmetic exceeds 1023 bits at transpile time: (ABS *MIN*)
 [exit 1]

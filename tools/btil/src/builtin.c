@@ -54,7 +54,7 @@ static inline int small_int(L x, L form)
 static L chk_ovf(iv v, int ovf, L form)
 {
 	if (ovf)
-		ctil_error(form, "integer arithmetic exceeds 511 bits at transpile time");
+		ctil_error(form, "integer arithmetic exceeds 1023 bits at transpile time");
 	return mk_int(v);
 }
 

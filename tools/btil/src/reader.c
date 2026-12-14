@@ -257,7 +257,7 @@ static L token_to_obj(reader *r, char *buf, size_t n, int escaped)
 		if (k == 1)
 			return mk_int(v);
 		if (k == -1)
-			rerr(r, "integer literal exceeds 511 bits");
+			rerr(r, "integer literal exceeds 1023 bits");
 		if (parse_float(buf, n, &f))
 			return f;
 		if (n == 1 && buf[0] == '.')
@@ -438,7 +438,7 @@ static int read_dispatch(reader *r, L *out, unsigned line)
 		n = read_token(r, buf, sizeof buf, &esc);
 		k = parse_int(buf, n, radix, &v);
 		if (k != 1 || esc)
-			rerr(r, k == -1 ? "integer literal exceeds 511 bits" : "bad digits for radix");
+			rerr(r, k == -1 ? "integer literal exceeds 1023 bits" : "bad digits for radix");
 		*out = mk_int(v);
 		return 1;
 	}

@@ -1,2 +1,2 @@
-ctil: <src>/tests/eval/err_ashovf.lisp:<line>: integer arithmetic exceeds 511 bits at transpile time: (ASH 1 511)
+ctil: <src>/tests/eval/err_ashovf.lisp:<line>: integer arithmetic exceeds 1023 bits at transpile time: (ASH 1 1023)
 [exit 1]

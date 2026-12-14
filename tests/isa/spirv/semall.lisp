@@ -105,7 +105,7 @@
 (defun check-op (op class w n fenv)
   (let* ((sem (spv-find-sem op))
          (sig (and (assoc class (spvs-clauses sem)) (signature op class w n))))
-    ;; ctil's transpile-time integers stop at 511 bits: a struct of two
+    ;; ctil's run-time integers stop at 256 bits: a struct of two
     ;; v4i64 (512 bits) is left out
     (when (and sig (<= (spv-type-bits (car sig)) 256))
       (let* ((rtype (spv-type (car sig))) (ops (mapcar #'spv-type (cdr sig)))

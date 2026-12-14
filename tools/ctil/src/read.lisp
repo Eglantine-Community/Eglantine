@@ -20,7 +20,7 @@
 (defconstant +rd-err-comment+ 1 "unterminated #| comment")
 (defconstant +rd-err-bar+ 2 "unterminated |symbol|")
 (defconstant +rd-err-escape+ 3 "\\ at end of input")
-(defconstant +rd-err-bits+ 4 "integer literal exceeds 511 bits")
+(defconstant +rd-err-bits+ 4 "integer literal exceeds 1023 bits")
 (defconstant +rd-err-dot+ 5 "dot context error")
 (defconstant +rd-err-ratio+ 6 "ratios are not supported")
 (defconstant +rd-err-feature+ 7 "bad feature expression")

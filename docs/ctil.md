@@ -28,8 +28,8 @@ into C99. It is C99 itself (`tools/btil/src`).
 
 | File | Role |
 |---|---|
-| `lisp.h` | Object model (conses, symbols, 512-bit integers, floats, strings, vectors, packed vectors, structs, hash tables, streams) and the GC interface |
-| `ival.c` | Exact 512-bit integer arithmetic for transpile-time constants |
+| `lisp.h` | Object model (conses, symbols, 1024-bit integers, floats, strings, vectors, packed vectors, structs, hash tables, streams) and the GC interface |
+| `ival.c` | Exact 1024-bit integer arithmetic for transpile-time constants |
 | `obj.c` | Cells, symbols, lists, errors, and the mark-and-sweep garbage collector |
 | `reader.c` | The standard CL reader: `#+`/`#-` (feature `:ctil`), radix integers, backquote, `#n=` and `#n#` (no circular object), `#.` (evaluated as read; refused under `*read-eval*` nil) |
 | `print.c` | `prin1` / `princ`, with `*print-circle*` labels and `*print-readably*` (an error for an object that does not read back) |

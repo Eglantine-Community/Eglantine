@@ -16,9 +16,9 @@
 #include "config.h"
 #include "names.h"
 
-/* ---- fixed-width (512-bit) two's complement integers (portable C99) ---- */
+/* ---- fixed-width (1024-bit) two's complement integers (portable C99) ---- */
 
-#define IV_WORDS 8
+#define IV_WORDS 16
 typedef struct {
 	uint64_t w[IV_WORDS]; /* little-endian words */
 } iv;

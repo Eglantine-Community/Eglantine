@@ -27,7 +27,7 @@
         ((= code 24) (format nil "a capacity of ctil in Lisp is full (~D, heap ~D)" arg (rd-heap-full)))
         (t (nth (- code 1)
                 '("unterminated #| comment" "unterminated |symbol|" "\\ at end of input"
-                  "integer literal exceeds 511 bits" "dot context error" "ratios are not supported"
+                  "integer literal exceeds 1023 bits" "dot context error" "ratios are not supported"
                   "bad feature expression" "unterminated list" "dot at start of list"
                   "more than one object after dot" "#\\ at end of input" "unknown character name" "bad radix"
                   "bad digits for radix" "#= with no label number" "a #n= label defined twice"

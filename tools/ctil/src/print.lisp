@@ -10,7 +10,7 @@
 (in-package :ctil)
 
 (defconstant +pr-out+ 4194304 "bytes of the printed text")
-(defconstant +pr-digits+ 192 "digits of one integer: 512 bits are 155")
+(defconstant +pr-digits+ 330 "digits of one integer: 1024 bits are 309")
 
 (defstore prs *prs*
   (full) (nout) (out +pr-out+ (unsigned-byte 8))
@@ -66,7 +66,7 @@
     r))
 
 (defun pr-big (h)
-  "integer H of the heap (512-bit two's complement) in decimal"
+  "integer H of the heap (1024-bit two's complement) in decimal"
   (declare (type u32 h))
   (let ((neg (if (>= (big-limb h (- +big-limbs+ 1)) #x80000000) 1 0)) (borrow 1) (n 0))
     (declare (type u32 neg borrow n))

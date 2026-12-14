@@ -795,11 +795,13 @@ iv int_iv(L o)
 L mk_int(iv v)
 {
 	L o;
-	if (v.w[0] <= (uint64_t)CTIL_IMM_MAX &&
-	    (v.w[1] | v.w[2] | v.w[3] | v.w[4] | v.w[5] | v.w[6] | v.w[7]) == 0)
+	uint64_t any = 0, all = ~(uint64_t)0;
+	int i;
+	for (i = 1; i < IV_WORDS; i++)
+		any |= v.w[i], all &= v.w[i];
+	if (v.w[0] <= (uint64_t)CTIL_IMM_MAX && any == 0)
 		return ctil_imm_encode((int64_t)v.w[0]);
-	if ((int64_t)v.w[0] >= SMALL_MIN && (int64_t)v.w[0] < 0 &&
-	    (v.w[1] & v.w[2] & v.w[3] & v.w[4] & v.w[5] & v.w[6] & v.w[7]) == ~(uint64_t)0) {
+	if ((int64_t)v.w[0] >= SMALL_MIN && (int64_t)v.w[0] < 0 && all == ~(uint64_t)0) {
 		int k = (int)(int64_t)v.w[0] - SMALL_MIN;
 		if (small_negs[k] == NIL) {
 			static int rooted;
