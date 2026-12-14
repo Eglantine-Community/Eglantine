@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The test isameas_a64's check of a bench.c (README.md), run by isameas.cmake when it has -DMC, or alone:
-#   cmake -DMC=llvm-mc -DTRIPLE=aarch64 -DBENCH=bench.c "-DWANT=add.x1, x0, #1" -P mccheck.cmake
+#   cmake -DMC=llvm-mc -DTRIPLE=aarch64 [-DMATTR=+all] -DBENCH=bench.c "-DWANT=add.x1, x0, #1" -P mccheck.cmake
+# MATTR: llvm-mc's features, all of them where the description has instructions after the base (A64's FP16)
 # llvm-mc, an assembler that is not the description, disassembles each kernel: every word must be an
 # instruction (none "invalid"), and the reference kernel's text must match WANT (its loop's add).
 cmake_minimum_required(VERSION 3.28)
@@ -21,7 +22,11 @@ foreach(a IN LISTS arrays)
     math(EXPR words "${words} + ${nw}")
     string(REPLACE ";" " " bytes "${bytes}")
     file(WRITE ${dir}/${name}.hex "${bytes}\n")
-    execute_process(COMMAND ${MC} --disassemble -triple=${TRIPLE} INPUT_FILE ${dir}/${name}.hex
+    set(mattr)
+    if(DEFINED MATTR AND NOT MATTR STREQUAL "")
+        set(mattr -mattr=${MATTR})
+    endif()
+    execute_process(COMMAND ${MC} --disassemble -triple=${TRIPLE} ${mattr} INPUT_FILE ${dir}/${name}.hex
                     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE r)
     if(NOT r EQUAL 0 OR err MATCHES "invalid")
         message(FATAL_ERROR "mccheck: ${name}: llvm-mc refuses a word: ${err}")

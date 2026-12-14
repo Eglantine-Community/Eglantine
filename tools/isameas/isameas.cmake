@@ -24,6 +24,22 @@ get_filename_component(base_file ${dir}/../../src/isa/${ISA}/cost/${BASE}.lisp A
 if(EXISTS ${base_file} AND NOT base_file IN_LIST INPUT)
     list(APPEND INPUT ${base_file})
 endif()
+# the base model's file, for the model's header: the input that defines it (DEFCOSTMODEL, or a registry's
+# quoted name), relative to the source tree
+get_filename_component(src ${dir}/../.. ABSOLUTE)
+set(base_src "")
+foreach(f IN LISTS INPUT)
+    if(f MATCHES "/cost" AND EXISTS ${f})
+        file(STRINGS ${f} hit REGEX "(defcostmodel ${BASE}( |$)|'${BASE}( |$))" LIMIT_COUNT 1)
+        if(hit)
+            file(RELATIVE_PATH base_src ${src} ${f})
+            break()
+        endif()
+    endif()
+endforeach()
+if(base_src STREQUAL "")
+    message(FATAL_ERROR "isameas: no input defines the base model ${BASE}")
+endif()
 file(MAKE_DIRECTORY ${WORK})
 string(REPLACE ";" "\n" lines "${INPUT};${dir}/isameas.lisp;${dir}/${ISA}.lisp;${dir}/run.lisp")
 file(WRITE ${WORK}/files.rsp "${lines}\n")
@@ -62,7 +78,8 @@ foreach(i RANGE 1 ${RUNS})
 endforeach()
 # not through step: a macro's arguments are a list, and a ; of the doc would split it (Zen 5's has one)
 execute_process(COMMAND ${CTIL} --set isameas=model --set isameas-base=${BASE} --set isameas-in=${WORK}/results.lisp
-                --set isameas-name=${NAME} --set "isameas-doc=${DOC}" --set isameas-out=${OUT}
+                --set isameas-name=${NAME} --set "isameas-doc=${DOC}" --set isameas-base-file=${base_src}
+                --set isameas-out=${OUT}
                 --eval @${WORK}/files.rsp RESULT_VARIABLE r)
 if(NOT r EQUAL 0)
     message(FATAL_ERROR "isameas: the model step failed: ${r}")

@@ -148,7 +148,7 @@ set(isameas_a64_args -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCC=${CMAKE_C_C
     -DBASE=a64-oryon-perf -DNAME=isameastest "-DDOC=the test isameas_a64; a doc with a semicolon")
 set(isameas_a64_pass "isameas: [0-9]+ forms of [0-9]+ classes")
 if(XSPE_LLVM_MC)
-    list(APPEND isameas_a64_args -DMC=${XSPE_LLVM_MC} -DTRIPLE=aarch64 "-DWANT=add.x1, x0, #1")
+    list(APPEND isameas_a64_args -DMC=${XSPE_LLVM_MC} -DTRIPLE=aarch64 -DMATTR=+all "-DWANT=add.x1, x0, #1")
     string(APPEND isameas_a64_pass ".*mccheck: [0-9]+ kernels, [0-9]+ words, each an instruction to llvm-mc")
 endif()
 add_test(NAME isameas_a64

@@ -194,5 +194,4 @@
   :forms #'x86-meas-forms :pools #'x86-meas-pools :encode #'x86-meas-bytes :ref #'x86-meas-ref
   :enter #'x86-meas-enter :loop-end #'x86-meas-loop-end :exit #'x86-meas-exit
   :nop (x86-meas-emit 'nop 0 0 0 0)
-  :classes (lambda (base) (declare (ignore base)) (mapcar #'car *x86-cost-classes*))
-  :base-file (lambda (base) (format nil "src/isa/x86/cost/~(~A~).lisp" (string base))))
+  :classes (lambda (base) (declare (ignore base)) (mapcar #'car *x86-cost-classes*)))

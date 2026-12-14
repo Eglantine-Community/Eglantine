@@ -14,7 +14,7 @@ operands, and their bytes from the description's encoder:
 | ISA | File | Forms and classes | Bytes | Registers and kernel |
 |---|---|---|---|---|
 | x86-64 | `x86.lisp` | `x86-form-list`, `x86-form-class` (the ucas classes, `src/isa/x86/cost/xclass.lisp`) | `x86-emit`, `x86-emit-mem` | `sysv-x86-64` |
-| A64 | `a64.lisp` | `isa-insn-list`, the kind `cost-sem-entry` gives the body (`src/core/cost.lisp`) | `isa-encode` | `aapcs64` |
+| A64 | `a64.lisp` | `isa-insn-list`, the class `cost-sem-entry` prices the body at (`src/core/cost.lisp`) | `isa-encode` | `aapcs64` |
 
 `isameas.lisp` is the part that no ISA owns: which registers a chain reads and writes, the latency chain, the
 throughput block, the kernel's frame and loop, and the model. The kernels' entry, loop end and exit come from the
@@ -49,7 +49,9 @@ Then add the core's `-march` name to `cmake/costauto.cmake` and `tests/core/cost
    model's figures.
 
 `-DRUN=OFF` stops after step 1: the kernels of a core that the building machine is not (an A64 `bench.c` on an
-x86-64 host). `-DMC=llvm-mc` then disassembles every kernel (`mccheck.cmake`). `-DCHECK=ON` stops on a figure
+x86-64 host). `-DMC=llvm-mc` then disassembles every kernel (`mccheck.cmake`, `-DMATTR=+all` for the
+description's instructions after the base). The model's header names the base model's file: the input that
+defines it. `-DCHECK=ON` stops on a figure
 that is not plausible (the class `alu`'s latencies are the reference's 1 cycle) and loads the model written.
 
 ## The bench and its runners
@@ -81,11 +83,9 @@ the executable memory, the timer, the pinning to a core and the isolation of a f
 - x86-64: the description's access of an operand is checked against the body. VCOMISD's first operand is `:w`,
   and the body writes only the flags. ROL r/m8, 1's operand is `:w`, and the body reads it (the SDM: `r, w`).
   These are gaps in the description. An ABI that keeps vector registers across a call (`win64`) is refused.
-- A64: only the instructions on general registers. `cost-sem-entry` prices a body by the core operations in it,
-  and an FP body calls the functions of `fp.lisp`, which it does not see: SIMD and FP instructions come out as
-  `:alu` or `:mul`, the kinds of the general registers. The A64 models' vector and FP rows (`:valu`, `:fadd`
-  ...) need the kinds of A64 declared (`defcostkinds`) first. isameas takes the kind of a body with its
-  selectors known (ADD (immediate)'s `(* 12 sh)` is a constant of the encoding, not a multiply);
-  `a64-insn-cost` takes the body as written.
+- A64: an instruction's class is its price's (`cost-sem-entry` under the base model): the kind of the dearest
+  operation of its body, the decoder's arithmetic on its fields not counted, and for a write of a SIMD and FP
+  register the vector class `defcostkinds :a64` gives (`:valu`, `:vmul` ...). Its float kinds are the scalar
+  classes: no A64 model has vector float rows.
 - A64 has not run on a core yet: the test `isameas_a64` checks the kernels' words against llvm-mc, and
   `isameas_a64_run` runs them on an A64 Linux host.
