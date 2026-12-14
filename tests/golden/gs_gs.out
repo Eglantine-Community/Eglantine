@@ -48,6 +48,12 @@ ok alpha pass, z written
 ok depth fail keeps
 ok display size
 ok display pixel
+ok frame mode size
+ok frame mode, field 0
+ok field 0 lines 0-5
+ok frame mode, field 1
+ok field 1 lines 0-5
+ok field mode: line Y reads row Y
 ok vsync interrupt
 ok vsync cleared
 ok a strip at the depth under it: its 448 pixels drawn, of its one colour; the depth kept in the 9 rows

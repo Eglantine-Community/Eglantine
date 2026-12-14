@@ -183,8 +183,23 @@
 (gs-priv-write *g* #x00A0 (logior (ash 3 23) (ash 255 32) (ash 31 44)) 64) ; DISPLAY2: MAGH 3, DW 255, DH 31
 (check "display size" (gs-display-size *g*) (logior 64 (ash 32 16)))
 (check "display pixel" (gs-display-pixel *g* 1 1) #x30FFFFFF)
+;; interlaced frame mode (SMODE2 INT 1, FFMD 1): 32 frame lines, a field's rows 0 to 15 on every other
+;; line, line doubled; field 0 (even) has row Y at lines 2Y and 2Y + 1, field 1 (odd) one line lower
+(dotimes (y 4) (gs-write-pixel *g* +psmct32+ 0 1 2 y (+ #x01000000 y)))
+(gs-priv-write *g* #x0020 3 64)                                    ; SMODE2: INT, FFMD
+(check "frame mode size" (gs-display-size *g*) (logior 64 (ash 32 16)))
+(check "frame mode, field 0" (list (gs-display-field *g*) (gs-display-halves *g*)) (list 0 1))
+(check "field 0 lines 0-5" (loop for y below 6 collect (logand (gs-display-pixel *g* 2 y) 15)) '(0 0 1 1 2 2))
+(gs-vsync *g*)                                                     ; CSR.FIELD 1
+(check "frame mode, field 1" (gs-display-field *g*) 1)
+(check "field 1 lines 0-5" (loop for y below 6 collect (logand (gs-display-pixel *g* 2 y) 15)) '(0 0 0 1 1 2))
+(gs-priv-write *g* #x0020 1 64)                                    ; SMODE2: INT, field mode
+(check "field mode: line Y reads row Y" (list (gs-display-field *g*) (gs-display-halves *g*)
+                                              (logand (gs-display-pixel *g* 2 3) 15)) (list 0 0 3))
+(gs-priv-write *g* #x0020 0 64)
+(gs-vsync *g*)                                                     ; CSR.FIELD 0 again
 (gs-vsync *g*)
-(gs-priv-write *g* #x1010 (lognot (ash 1 11)) 32)                  ; IMR: VSYNC unmasked
+(gs-priv-write *g* #x1010 (ldb (byte 32 0) (lognot (ash 1 11))) 32)   ; IMR: VSYNC unmasked
 (check "vsync interrupt" (gs-interrupt-p *g*) t)
 (gs-priv-write *g* #x1000 +gs-csr-vsint+ 32)
 (check "vsync cleared" (gs-interrupt-p *g*) nil)

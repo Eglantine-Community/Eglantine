@@ -24,4 +24,5 @@
     #:gif #:make-gif #:gif-qword #:gif-reset #:gif-idle-p #:gif-eop #:gif-tags
     ;; privileged registers, the display (priv.lisp)
     #:gs-priv-write #:gs-priv-read #:gs-vsync #:gs-interrupt-p #:gs-display-size #:gs-display-pixel
+    #:gs-display-halves #:gs-display-field #:gs-display-row
     #:+gs-csr-signal+ #:+gs-csr-finish+ #:+gs-csr-vsint+))

@@ -17,9 +17,21 @@
 ;;;; The picture: the read circuit 2 alone, circuit 1 alone, or circuit 1
 ;;;; over circuit 2 with the alpha MMOD chooses (circuit 1's pixels or
 ;;;; ALP), as the PCRTC merges them. Its size is DW + 1 over MAGH + 1 by DH
-;;;; + 1 over MAGV + 1 (halved in interlaced field mode, FFMD 1, where
-;;;; each field reads every other line). The display offsets DX/DY and the
-;;;; background colour are not modelled.
+;;;; + 1 over MAGV + 1, in the lines of a frame.
+;;;;
+;;;; Interlaced frame mode (SMODE2 INT 1, FFMD 1): a field shows every
+;;;; other line of the frame, and the circuits read the field's rows from
+;;;; DBY on, one row a field line. CSR.FIELD tells the field shown (0 the
+;;;; even field, 1 the odd field, whose lines lie one frame line lower).
+;;;; Field row Y is frame line 2Y + FIELD; the frame line of the other
+;;;; field shows the same row (bob: a line doubled, not a black line).
+;;;; GS-DISPLAY-ROW gives the row each line of the picture reads, and the
+;;;; GPU's picture (src/isel/gsvk.lisp, GSVK-PICTURE) takes the same two
+;;;; facts, GS-DISPLAY-FIELD and GS-DISPLAY-HALVES. Without them each field
+;;;; showed at the same place, and the picture moved one line up and down
+;;;; at each field. Field mode (FFMD 0) and a progressive picture read row
+;;;; Y for line Y. The display offsets DX/DY and the background colour are
+;;;; not modelled.
 
 (in-package :isa.gs)
 
@@ -82,11 +94,29 @@
         0
         (let* ((disp (aref (gsm-priv g) (if (= c 2) 10 8)))
                (w (floor (+ 1 (gsf disp 32 12)) (+ 1 (gsf disp 23 4))))
-               (h (floor (+ 1 (gsf disp 44 11)) (+ 1 (gsf disp 27 2))))
-               (smode2 (aref (gsm-priv g) 2)))
-          (when (and (logbitp 0 smode2) (logbitp 1 smode2))
-            (setq h (ash h -1)))
+               (h (floor (+ 1 (gsf disp 44 11)) (+ 1 (gsf disp 27 2)))))
           (logior (min w 2048) (ash (min h 2048) 16))))))
+
+(defun gs-display-halves (g)
+  "1 in interlaced frame mode (SMODE2 INT 1, FFMD 1), where a field's row is every other line of the
+   picture; else 0"
+  (declare (type gsm g))
+  (let ((smode2 (aref (gsm-priv g) 2)))
+    (if (and (logbitp 0 smode2) (logbitp 1 smode2)) 1 0)))
+
+(defun gs-display-field (g)
+  "the line of the picture the shown field's row 0 is on: CSR.FIELD (1 the odd field, one line lower)
+   in interlaced frame mode, else 0"
+  (declare (type gsm g))
+  (if (= (gs-display-halves g) 1) (ldb (byte 1 13) (gsm-csr g)) 0))
+
+(defun gs-display-row (g y)
+  "the row of the circuits' buffers that line Y of the picture reads: field row (Y - FIELD) / 2 in
+   interlaced frame mode (the line above the field's row 0 shows row 0), else Y"
+  (declare (type gsm g) (type (unsigned-byte 32) y))
+  (let ((r (- y (min y (gs-display-field g)))))
+    (declare (type (unsigned-byte 32) r))
+    (if (= (gs-display-halves g) 1) (ash r -1) r)))
 
 (defun gs-circuit-pixel (g dispfb x y)
   "pixel (X, Y) of the picture of the circuit reading DISPFB, as A8B8G8R8"
@@ -98,10 +128,11 @@
 (defun gs-display-pixel (g x y)
   "pixel (X, Y) of the picture shown, as A8B8G8R8"
   (declare (type gsm g) (type (unsigned-byte 32) x y))
-  (let* ((pmode (aref (gsm-priv g) 0)) (en1 (logbitp 0 pmode)) (en2 (logbitp 1 pmode)))
+  (let* ((pmode (aref (gsm-priv g) 0)) (en1 (logbitp 0 pmode)) (en2 (logbitp 1 pmode))
+         (row (gs-display-row g y)))
     (cond ((and en1 en2)
-           (let* ((c1 (gs-circuit-pixel g (aref (gsm-priv g) 7) x y))
-                  (c2 (gs-circuit-pixel g (aref (gsm-priv g) 9) x y))
+           (let* ((c1 (gs-circuit-pixel g (aref (gsm-priv g) 7) x row))
+                  (c2 (gs-circuit-pixel g (aref (gsm-priv g) 9) x row))
                   (a (satu 8 (* 2 (if (logbitp 5 pmode) (gsf pmode 8 8) (ldb (byte 8 24) c1)))))
                   (out 0))
              (declare (type (unsigned-byte 32) out))
@@ -110,6 +141,6 @@
                  (setq out (logior out (ash (floor (+ (* a (ldb (byte 8 sh) c1)) (* (- 255 a) (ldb (byte 8 sh) c2))) 255)
                                             sh)))))
              out))
-          (en2 (gs-circuit-pixel g (aref (gsm-priv g) 9) x y))
-          (en1 (gs-circuit-pixel g (aref (gsm-priv g) 7) x y))
+          (en2 (gs-circuit-pixel g (aref (gsm-priv g) 9) x row))
+          (en1 (gs-circuit-pixel g (aref (gsm-priv g) 7) x row))
           (t 0))))

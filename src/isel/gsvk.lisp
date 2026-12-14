@@ -690,6 +690,7 @@
             (let ((at (present-raster-block)) (pmode (aref (gsm-priv g) 0)))
               (bp! at :gp-en1 (ldb (byte 1 0) pmode)) (bp! at :gp-en2 (ldb (byte 1 1) pmode))
               (bp! at :gp-mmod (ldb (byte 1 5) pmode)) (bp! at :gp-alpha (gsf pmode 8 8))
+              (bp! at :gp-field (gs-display-field g)) (bp! at :gp-halves (gs-display-halves g))
               (circuit-params at (aref (gsm-priv g) 7) 1)
               (circuit-params at (aref (gsm-priv g) 9) 2)
               (present-raster-dispatch (gv-picture v) at w h)

@@ -46,9 +46,10 @@
   (pic-say-of *pictures* *pic-w* *pic-h* *pic-hash*))
 
 (defun pic-key ()
-  "what the picture depends on, folded: drawn pixels, transfers, the display registers"
+  "what the picture depends on, folded: drawn pixels, transfers, the display registers, the field shown"
   ;; a GPU that draws counts no pixels here: its primitives then
-  (let ((h (logxor (if (= *pic-cpu* 1) (gsm-pixels *gsm*) (gsm-prims *gsm*)) (ash (gsm-xfers *gsm*) 20))))
+  (let ((h (logxor (if (= *pic-cpu* 1) (gsm-pixels *gsm*) (gsm-prims *gsm*)) (ash (gsm-xfers *gsm*) 20)
+                   (ash (gs-display-field *gsm*) 63))))
     (declare (type (unsigned-byte 64) h))
     (dotimes (k 11)
       (when (or (= k 0) (= k 2) (>= k 7))

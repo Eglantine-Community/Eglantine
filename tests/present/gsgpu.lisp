@@ -2,10 +2,11 @@
 ;; filled by one transfer, then rounds of random host to local transfers (every format, sizes, places,
 ;; widths, their words cut into pieces queued apart), local to local copies and sprites the reference
 ;; draws (their pages marked and uploaded, as src/sys/ps2/show.lisp does), and pictures of random display
-;; settings (both circuits, their merge, every display format) made on the device. At each checkpoint the
-;; device's memory is read back and compared with the reference's word for word, and each picture pixel for
-;; pixel with GS-DISPLAY-PIXEL's. Lowered with the unix and vulkan resolutes and run on the real device
-;; (gpu.cmake); prints SKIP without one or without shaderInt64.
+;; settings (both circuits, their merge, every display format, the two fields of interlaced frame mode)
+;; made on the device. At each checkpoint the device's memory is read back and compared with the
+;; reference's word for word, and each picture pixel for pixel with GS-DISPLAY-PIXEL's. Lowered with the
+;; unix and vulkan resolutes and run on the real device (gpu.cmake); prints SKIP without one or without
+;; shaderInt64.
 
 (defpackage :present-gsgpu-test
   (:use :cl :core :isa.gs :present :gsvk))
@@ -200,6 +201,13 @@
            (t (sprite))))
        (check (+ round 1))
        (picture (+ round 1)))
+     ;; interlaced frame mode (SMODE2 INT 1, FFMD 1): a field's rows on every other line, line doubled,
+     ;; the even field (CSR.FIELD 0) then the odd one, a line lower
+     (gs-priv-write *g* #x0020 3 64)
+     (picture 5)
+     (gs-vsync *g*)
+     (picture 6)
+     (gs-priv-write *g* #x0020 0 64)
      (host-write-string "dispatches ") (host-write-udec (gsvk-dispatches))
      (host-write-string ", transfers declined ") (host-write-udec (gsvk-xfer-declined))
      (host-write-string ", pages uploaded ") (host-write-udec (gsvk-uploaded-pages)) (host-newline)

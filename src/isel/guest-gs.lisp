@@ -32,10 +32,12 @@
 
 ;; the transfer shader: where its bulk data's words, records and rows start (GSVK-XFER-SHADER)
 (define-sx-params (96 :gx-words) :gx-recs :gx-rows)
-;; the picture shader: each circuit's DISPFB (base, width, format, the display's corner) and what it reads
+;; the picture shader: each circuit's DISPFB (base, width, format, the display's corner) and what it reads;
+;; the shown field's line (GS-DISPLAY-FIELD) and 1 when a field row is every other line (GS-DISPLAY-HALVES)
 (define-sx-params (96 :gp-en1) :gp-en2 :gp-alpha :gp-mmod
                   :gp-bp1 :gp-bw1 :gp-kind1 :gp-z1 :gp-s1 :gp-shift1 :gp-mask1 :gp-c1 :gp-x1 :gp-y1
-                  :gp-bp2 :gp-bw2 :gp-kind2 :gp-z2 :gp-s2 :gp-shift2 :gp-mask2 :gp-c2 :gp-x2 :gp-y2)
+                  :gp-bp2 :gp-bw2 :gp-kind2 :gp-z2 :gp-s2 :gp-shift2 :gp-mask2 :gp-c2 :gp-x2 :gp-y2
+                  :gp-field :gp-halves)
 ;; the copy of pages (GSVK-COPY-SHADER): the first row, and how many rows past it the copy's lie
 (define-sx-params (96 :gk-row) :gk-to)
 ;; the CLUT load: CSM, the entries' buffer (layout kind, PSMCT16S's block order, the mask of an entry, base,
@@ -256,10 +258,12 @@
         (sx (if (= c 1) c16 (if (= c 2) (logand v #xFFFFFF) v)))))))
 
 (defun gsvk-picture-shader ()
-  "the picture: pixel (X, Y) of what the display circuits show (GS-DISPLAY-PIXEL), into the output image"
+  "the picture: pixel (X, Y) of what the display circuits show (GS-DISPLAY-PIXEL), into the output image.
+   Line Y reads the circuits' row GS-DISPLAY-ROW: (Y - min(Y, :GP-FIELD)) >> :GP-HALVES"
   (sx-begin)
   (let* ((x (sx-gid 0)) (y (sx-gid 1))
-         (c1 (gs-circuit-color 1 x y)) (c2 (gs-circuit-color 2 x y))
+         (row (sx (lsr (- y (min y (param :gp-field))) (param :gp-halves))))
+         (c1 (gs-circuit-color 1 x row)) (c2 (gs-circuit-color 2 x row))
          (en1 (sx (/= (param :gp-en1) 0))) (en2 (sx (/= (param :gp-en2) 0)))
          ;; both on: the merge by ALP (MMOD 1) or circuit 1's alpha, doubled and saturated
          (a (sx (min (* 2 (if (/= (param :gp-mmod) 0) (param :gp-alpha) (lsr c1 24))) 255)))
