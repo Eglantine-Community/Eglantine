@@ -1135,10 +1135,12 @@
 
   (defun variant-ops-1 (writes)
     "VARIANT-OPS in the operand order bound"
-    (if (member (writes-plan writes) '(nil :none))
-        (mapcan (lambda (w) (isel::plan-ops (cdr w))) (isel::write-order writes))
-        (let ((kinds (mapcar (lambda (w) (cons (car w) (plan-kind (car w) (cdr w)))) writes)))
-          (isel::writes-ops writes (lambda (target) (cdr (assoc target kinds :test #'equal)))))))
+    (let ((plan (writes-plan writes))
+          (pw (writes-pool-operands writes)))
+      (if (member plan '(nil :none))
+          (mapcan (lambda (w) (isel::plan-ops (cdr w))) (isel::write-order pw))
+          (let ((kinds (mapcar (lambda (w) (cons (car w) (plan-kind (car w) (cdr w)))) pw)))
+            (isel::writes-ops pw (lambda (target) (cdr (assoc target kinds :test #'equal))))))))
 
   (defun rename-vars (alist tree)
     "TREE with every symbol key in ALIST ((old . new) ...) replaced, iterating over list tails"
