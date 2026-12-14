@@ -57,19 +57,29 @@
 
 (declaim (type (unsigned-byte 8) *acc-context-stored*)
          (type (unsigned-byte 32) *acc-user-count* *acc-selected*)
-         (type (simple-array (unsigned-byte 64) (8)) *acc-uids0* *acc-uids1*)
-         (type (simple-array (unsigned-byte 8) (8)) *acc-nick-len*)
+         (type (unsigned-byte 64) *acc-app-pid*)
+         (type (simple-array (unsigned-byte 64) (8)) *acc-uids0* *acc-uids1* *acc-baas-prog-pid*)
+         (type (simple-array (unsigned-byte 8) (8))
+               *acc-nick-len* *acc-baas-req-dirty* *acc-baas-online-req-dirty*
+               *acc-baas-registered* *acc-baas-token-refresh*)
+         (type (simple-array (unsigned-byte 32) (8)) *acc-pic-size* *acc-baas-avail-err*)
          (type (simple-array (unsigned-byte 8) (256)) *acc-nick*)
          (type (simple-array (unsigned-byte 8) (1024)) *acc-user-data*)
-         (type (simple-array (unsigned-byte 32) (8)) *acc-pic-size*)
          (type (simple-array (unsigned-byte 8) (1048576)) *acc-pic-data*)
          (type (simple-array (unsigned-byte 64) (128)) *acc-obj-uid0* *acc-obj-uid1*))
 (defparameter *acc-context-stored* 0)
 (defparameter *acc-user-count* 1)
 (defparameter *acc-selected* 0)
+(defparameter *acc-app-pid* 0)
 (defparameter *acc-uids0* (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *acc-uids1* (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *acc-baas-prog-pid* (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *acc-nick-len* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *acc-baas-req-dirty* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *acc-baas-online-req-dirty* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *acc-baas-registered* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 1))
+(defparameter *acc-baas-token-refresh* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *acc-baas-avail-err* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *acc-nick* (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *acc-user-data* (make-array 1024 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *acc-pic-size* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
@@ -93,11 +103,18 @@
 (defun acc-reset ()
   (setq *acc-context-stored* 0
         *acc-user-count* 1
-        *acc-selected* 0)
+        *acc-selected* 0
+        *acc-app-pid* 0)
   (dotimes (i +acc-users-max+)
     (setf (aref *acc-uids0* i) 0
           (aref *acc-uids1* i) 0
+          (aref *acc-baas-prog-pid* i) 0
           (aref *acc-nick-len* i) 0
+          (aref *acc-baas-req-dirty* i) 0
+          (aref *acc-baas-online-req-dirty* i) 0
+          (aref *acc-baas-registered* i) 1
+          (aref *acc-baas-token-refresh* i) 0
+          (aref *acc-baas-avail-err* i) 0
           (aref *acc-pic-size* i) 0))
   (dotimes (i obj-max)
     (setf (aref *acc-obj-uid0* i) 0 (aref *acc-obj-uid1* i) 0))
@@ -232,10 +249,42 @@
   :out-objects ((profile "nn::account::profile::IProfile"))
   (acc-give profile uid "nn::account::profile::IProfile"))
 
+(defun acc-profile-digest (uid dst)
+  "deterministic 16-byte offline digest of user UID into reply offset DST (UNVERIFIED)"
+  (declare (type (unsigned-byte 64) uid) (type (unsigned-byte 32) dst))
+  (let ((u0 (wr64 uid)) (u1 (wr64 (+ uid 8))))
+    (declare (type (unsigned-byte 64) u0 u1))
+    (if (= (acc-find-uid u0 u1) +acc-users-max+)
+        rc-acc-invalid-user-id
+        (progn
+          (out-put dst 8 (logxor u0 #x5A5A5A5A5A5A5A5A))
+          (out-put (+ dst 8) 8 (logxor u1 #xA5A5A5A5A5A5A5A5))
+          rc-ok))))
+
+(defun acc-baas-slot (o)
+  "user slot for baas object O, clamped to 0..+acc-users-max+-1"
+  (declare (type (unsigned-byte 32) o))
+  (let ((s (acc-obj-user o)))
+    (declare (type (unsigned-byte 32) s))
+    (if (< s +acc-users-max+) s 0)))
+
+(defun acc-baas-fingerprint (o dst)
+  "deterministic 32-byte offline authentication fingerprint for baas object O at reply offset DST (UNVERIFIED)"
+  (declare (type (unsigned-byte 32) o dst))
+  (let* ((u0 (aref *acc-obj-uid0* o))
+         (u1 (aref *acc-obj-uid1* o))
+         (aid (acc-account-id o)))
+    (declare (type (unsigned-byte 64) u0 u1 aid))
+    (out-put dst 8 u0)
+    (out-put (+ dst 8) 8 u1)
+    (out-put (+ dst 16) 8 aid)
+    (out-put (+ dst 24) 8 (logxor u0 u1 #x4E584143435F4650)))
+  rc-ok)
+
 (defipc-command "nn::account::IAccountServiceForApplication" 6 "GetProfileDigest"
   :args ((uid "nn::account::Uid"))
   :outs ((digest "nn::account::ProfileDigest"))
-  :stub t)
+  (acc-profile-digest uid digest))
 
 (defipc-command "nn::account::IAccountServiceForApplication" 50 "IsUserRegistrationRequestPermitted"
   :args ((pid pid))
@@ -260,7 +309,8 @@
 
 (defipc-command "nn::account::IAccountServiceForApplication" 100 "InitializeApplicationInfoV0"
   :args ((pid pid))
-  :stub t)
+  ;; UNVERIFIED: track caller PID offline
+  (setq *acc-app-pid* pid) rc-ok)
 
 (defipc-command "nn::account::IAccountServiceForApplication" 101 "GetBaasAccountManagerForApplication"
   :args ((uid "nn::account::Uid"))
@@ -274,7 +324,8 @@
 
 (defipc-command "nn::account::IAccountServiceForApplication" 111 "ClearSaveDataThumbnail"
   :args ((uid "nn::account::Uid"))
-  :stub t)
+  ;; UNVERIFIED: reject zero UID like StoreSaveDataThumbnail
+  (if (and (= (wr64 uid) 0) (= (wr64 (+ uid 8)) 0)) rc-acc-invalid-user-id rc-ok))
 
 (defipc-command "nn::account::IAccountServiceForApplication" 130 "LoadOpenContext"
   :args ((uid "nn::account::Uid"))
@@ -287,7 +338,8 @@
 
 (defipc-command "nn::account::IAccountServiceForApplication" 140 "InitializeApplicationInfo"
   :args ((pid pid))
-  :stub t)
+  ;; UNVERIFIED: track caller PID offline
+  (setq *acc-app-pid* pid) rc-ok)
 
 (defipc-command "nn::account::IAccountServiceForApplication" 141 "ListQualifiedUsers"
   :buffers ((users #xA (bytes #x10)))
@@ -303,7 +355,8 @@
 
 (defipc-command "nn::account::IAccountServiceForApplication" 160 "InitializeApplicationInfoV2"
   :args ((pid pid))
-  :stub t)
+  ;; UNVERIFIED: track caller PID offline
+  (setq *acc-app-pid* pid) rc-ok)
 
 (defipc-command "nn::account::IAccountServiceForSystemService" 0 "GetUserCount"
   :outs ((count i32))
@@ -334,7 +387,7 @@
 (defipc-command "nn::account::IAccountServiceForSystemService" 6 "GetProfileDigest"
   :args ((uid "nn::account::Uid"))
   :outs ((digest "nn::account::ProfileDigest"))
-  :stub t)
+  (acc-profile-digest uid digest))
 
 (defipc-command "nn::account::IAccountServiceForSystemService" 50 "IsUserRegistrationRequestPermitted"
   :args ((pid pid))
@@ -627,7 +680,7 @@
 (defipc-command "nn::account::IAccountServiceForAdministrator" 6 "GetProfileDigest"
   :args ((uid "nn::account::Uid"))
   :outs ((digest "nn::account::ProfileDigest"))
-  :stub t)
+  (acc-profile-digest uid digest))
 
 (defipc-command "nn::account::IAccountServiceForAdministrator" 50 "IsUserRegistrationRequestPermitted"
   :args ((pid pid))
@@ -728,7 +781,7 @@
 
 ;; the network service account, for the application and for the system
 (defipc-command "nn::account::baas::IManagerForApplication" 0 "CheckAvailability"
-  :stub t)
+  (if (= (acc-obj-user self) +acc-users-max+) rc-acc-invalid-user-id rc-ok))
 
 (defipc-command "nn::account::baas::IManagerForApplication" 1 "GetAccountId"
   :outs ((id "nn::account::NetworkServiceAccountId"))
@@ -762,7 +815,7 @@
   (setq *acc-context-stored* 1) rc-ok)
 
 (defipc-command "nn::account::baas::IManagerForSystemService" 0 "CheckAvailability"
-  :stub t)
+  (if (= (acc-obj-user self) +acc-users-max+) rc-acc-invalid-user-id rc-ok))
 
 (defipc-command "nn::account::baas::IManagerForSystemService" 1 "GetAccountId"
   :outs ((id "nn::account::NetworkServiceAccountId"))
@@ -827,6 +880,72 @@
 (defipc-command "nn::account::baas::IManagerForSystemService" 143 "GetNetworkServiceLicenseCacheEx"
   :outs ((license u32) (expiration i64))
   (setq license 0 expiration 0) rc-ok)
+
+;; UNVERIFIED: remaining Switch 1 baas::IManagerForSystemService commands promoted from stubs/account.lisp
+(defipc-command "nn::account::baas::IManagerForSystemService" 100 "SetSystemProgramIdentification"
+  :args ((pid pid))
+  :buffers ((buf0 #x19 u8 #x301))
+  (setf (aref *acc-baas-prog-pid* (acc-baas-slot self)) pid)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 101 "RefreshNotificationTokenAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 110 "GetServiceEntryRequirementCacheForLogin"
+  :args ((in-raw (bytes #x8 8)))
+  :outs ((out-raw (bytes #x4 4)))
+  (out-put out-raw 4 (aref *acc-baas-req-dirty* (acc-baas-slot self)))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 111 "InvalidateServiceEntryRequirementCache"
+  :args ((in-raw (bytes #x8 8)))
+  (let ((s (acc-baas-slot self)))
+    (setf (aref *acc-baas-req-dirty* s) 1
+          (aref *acc-baas-online-req-dirty* s) 1))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 113 "GetServiceEntryRequirementCacheForOnlinePlay"
+  :args ((in-raw (bytes #x8 8)))
+  :outs ((out-raw (bytes #x4 4)))
+  (out-put out-raw 4 (aref *acc-baas-online-req-dirty* (acc-baas-slot self)))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 121 "CalculateNintendoAccountAuthenticationFingerprint"
+  :outs ((out-raw (bytes #x20 8)))
+  (acc-baas-fingerprint self out-raw))
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 136 "GetNintendoAccountUserResourceCache_136"
+  :buffers ((buf0 #x1A) (buf1 #x6))
+  :outs ((out-raw (bytes #x8 8)))
+  (sysmisc-zero-buf buf0 buf0-size)
+  (sysmisc-zero-buf buf1 buf1-size)
+  (out-put out-raw 8 (acc-account-id self))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 150 "CreateAuthorizationRequest"
+  :args ((in-raw (bytes #x4 4)))
+  :buffers ((buf0 #x19 u8 #x301) (buf1 #x19 u8 #x301))
+  :handles ((handle0 copy))
+  :out-objects ((out-obj0 "nn::account::nas::IAuthorizationRequest"))
+  (sysmisc-give out-obj0 "nn::account::nas::IAuthorizationRequest"))
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 160 "RequiresUpdateNetworkServiceAccountIdTokenCache"
+  (setf (aref *acc-baas-token-refresh* (acc-baas-slot self)) 1)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 161 "RequireReauthenticationOfNetworkServiceAccount"
+  (setf (aref *acc-baas-token-refresh* (acc-baas-slot self)) 2)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 181 "CreateProcedureToReauthenticateNintendoAccount"
+  :out-objects ((out-obj0 "xspe::stub::IObject"))
+  (sysmisc-give out-obj0 "xspe::stub::IObject"))
+
+(defipc-command "nn::account::baas::IManagerForSystemService" 182 "ResumeProcedureToReauthenticateNintendoAccount"
+  :args ((in-raw (bytes #x10 8)))
+  :out-objects ((out-obj0 "xspe::stub::IObject"))
+  (sysmisc-give out-obj0 "xspe::stub::IObject"))
 
 (defipc-command "nn::account::baas::IAdministrator" 0 "CheckAvailability"
   rc-ok)
@@ -905,7 +1024,7 @@
 
 (defipc-command "nn::account::baas::IAdministrator" 200 "IsRegistered"
   :outs ((registered b8))
-  (setq registered 1) rc-ok)
+  (setq registered (aref *acc-baas-registered* (acc-baas-slot self))) rc-ok)
 
 (defipc-command "nn::account::baas::IAdministrator" 250 "IsLinkedWithNintendoAccount"
   :outs ((linked b8))
@@ -914,7 +1033,185 @@
 (defipc-command "nn::account::baas::IAdministrator" 401 "RefreshServiceEntryRequirementCacheForOnlinePlayAsync"
   :args ((in-raw (bytes #x8 8)))
   :out-objects ((context "nn::account::detail::IAsyncContext"))
+  (setf (aref *acc-baas-online-req-dirty* (acc-baas-slot self)) 0)
   (acc-async context))
+
+;; UNVERIFIED: remaining Switch 1 baas::IAdministrator commands promoted from stubs/account.lisp
+(defipc-command "nn::account::baas::IAdministrator" 100 "SetSystemProgramIdentification"
+  :args ((pid pid))
+  :buffers ((buf0 #x19 u8 #x301))
+  (setf (aref *acc-baas-prog-pid* (acc-baas-slot self)) pid)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 101 "RefreshNotificationTokenAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 110 "GetServiceEntryRequirementCache"
+  :args ((in-raw (bytes #x8 8)))
+  :outs ((out-raw (bytes #x4 4)))
+  (out-put out-raw 4 (aref *acc-baas-req-dirty* (acc-baas-slot self)))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 111 "InvalidateServiceEntryRequirementCache"
+  :args ((in-raw (bytes #x8 8)))
+  (let ((s (acc-baas-slot self)))
+    (setf (aref *acc-baas-req-dirty* s) 1
+          (aref *acc-baas-online-req-dirty* s) 1))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 113 "GetServiceEntryRequirementCacheForOnlinePlay"
+  :args ((in-raw (bytes #x8 8)))
+  :outs ((out-raw (bytes #x4 4)))
+  (out-put out-raw 4 (aref *acc-baas-online-req-dirty* (acc-baas-slot self)))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 121 "CalculateNintendoAccountAuthenticationFingerprint"
+  :outs ((out-raw (bytes #x20 8)))
+  (acc-baas-fingerprint self out-raw))
+
+(defipc-command "nn::account::baas::IAdministrator" 133 "GetNintendoAccountVerificationUrlCache"
+  :buffers ((buf0 #xA))
+  :outs ((out-raw (bytes #x10 8)))
+  (sysmisc-zero-buf buf0 buf0-size)
+  (sysh-zero-out out-raw 16)
+  rc-acc-under-maintenance)
+
+(defipc-command "nn::account::baas::IAdministrator" 136 "GetNintendoAccountUserResourceCache_136"
+  :buffers ((buf0 #x1A) (buf1 #x6))
+  :outs ((out-raw (bytes #x8 8)))
+  (sysmisc-zero-buf buf0 buf0-size)
+  (sysmisc-zero-buf buf1 buf1-size)
+  (out-put out-raw 8 (acc-account-id self))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 150 "CreateAuthorizationRequest"
+  :args ((in-raw (bytes #x4 4)))
+  :buffers ((buf0 #x19 u8 #x301) (buf1 #x19 u8 #x301))
+  :handles ((handle0 copy))
+  :out-objects ((out-obj0 "nn::account::nas::IAuthorizationRequest"))
+  (sysmisc-give out-obj0 "nn::account::nas::IAuthorizationRequest"))
+
+(defipc-command "nn::account::baas::IAdministrator" 160 "RequiresUpdateNetworkServiceAccountIdTokenCache"
+  (setf (aref *acc-baas-token-refresh* (acc-baas-slot self)) 1)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 161 "RequireReauthenticationOfNetworkServiceAccount"
+  (setf (aref *acc-baas-token-refresh* (acc-baas-slot self)) 2)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 181 "CreateProcedureToReauthenticateNintendoAccount"
+  :out-objects ((out-obj0 "xspe::stub::IObject"))
+  (sysmisc-give out-obj0 "xspe::stub::IObject"))
+
+(defipc-command "nn::account::baas::IAdministrator" 182 "ResumeProcedureToReauthenticateNintendoAccount"
+  :args ((in-raw (bytes #x10 8)))
+  :out-objects ((out-obj0 "xspe::stub::IObject"))
+  (sysmisc-give out-obj0 "xspe::stub::IObject"))
+
+(defipc-command "nn::account::baas::IAdministrator" 201 "RegisterAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (setf (aref *acc-baas-registered* (acc-baas-slot self)) 1)
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 202 "UnregisterAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (setf (aref *acc-baas-registered* (acc-baas-slot self)) 0)
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 203 "DeleteRegistrationInfoLocally"
+  (setf (aref *acc-baas-registered* (acc-baas-slot self)) 0)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 220 "SynchronizeProfileAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 221 "UploadProfileAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 222 "SynchronizeProfileAsyncIfSecondsElapsed"
+  :args ((in-raw (bytes #x4 4)))
+  :outs ((out-raw (bytes #x1 1)))
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (out-put out-raw 1 1)
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 223 "DownloadProfileAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 251 "CreateProcedureToLinkWithNintendoAccount"
+  :out-objects ((out-obj0 "nn::account::nas::IOAuthProcedureForNintendoAccountLinkage"))
+  (sysmisc-give out-obj0 "nn::account::nas::IOAuthProcedureForNintendoAccountLinkage"))
+
+(defipc-command "nn::account::baas::IAdministrator" 252 "ResumeProcedureToLinkWithNintendoAccount"
+  :args ((in-raw (bytes #x10 8)))
+  :out-objects ((out-obj0 "nn::account::nas::IOAuthProcedureForNintendoAccountLinkage"))
+  (sysmisc-give out-obj0 "nn::account::nas::IOAuthProcedureForNintendoAccountLinkage"))
+
+(defipc-command "nn::account::baas::IAdministrator" 255 "CreateProcedureToUpdateLinkageStateOfNintendoAccount"
+  :out-objects ((out-obj0 "nn::account::http::IOAuthProcedure"))
+  (sysmisc-give out-obj0 "nn::account::http::IOAuthProcedure"))
+
+(defipc-command "nn::account::baas::IAdministrator" 256 "ResumeProcedureToUpdateLinkageStateOfNintendoAccount"
+  :args ((in-raw (bytes #x10 8)))
+  :out-objects ((out-obj0 "nn::account::http::IOAuthProcedure"))
+  (sysmisc-give out-obj0 "nn::account::http::IOAuthProcedure"))
+
+(defipc-command "nn::account::baas::IAdministrator" 260 "CreateProcedureToLinkNnidWithNintendoAccount"
+  :out-objects ((out-obj0 "nn::account::http::IOAuthProcedure"))
+  (sysmisc-give out-obj0 "nn::account::http::IOAuthProcedure"))
+
+(defipc-command "nn::account::baas::IAdministrator" 261 "ResumeProcedureToLinkNnidWithNintendoAccount"
+  :args ((in-raw (bytes #x10 8)))
+  :out-objects ((out-obj0 "nn::account::http::IOAuthProcedure"))
+  (sysmisc-give out-obj0 "nn::account::http::IOAuthProcedure"))
+
+(defipc-command "nn::account::baas::IAdministrator" 280 "ProxyProcedureToAcquireApplicationAuthorizationForNintendoAccount"
+  :args ((in-raw (bytes #x10 8)))
+  :out-objects ((out-obj0 "nn::account::http::IOAuthProcedure"))
+  (sysmisc-give out-obj0 "nn::account::http::IOAuthProcedure"))
+
+(defipc-command "nn::account::baas::IAdministrator" 291 "GetRequestForAnalyticsOptIn"
+  :args ((in-raw (bytes #x4 4)))
+  :buffers ((buf0 #x1A))
+  (sysmisc-zero-buf buf0 buf0-size)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 300 "TryRecoverNintendoAccountUserStateAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 400 "IsServiceEntryRequirementCacheRefreshRequiredForOnlinePlay"
+  :args ((in-raw (bytes #x8 8)))
+  :outs ((out-raw (bytes #x1 1)))
+  (out-put out-raw 1 (aref *acc-baas-online-req-dirty* (acc-baas-slot self)))
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 900 "GetAuthenticationInfoForWin"
+  :buffers ((buf0 #x6))
+  :outs ((out-raw (bytes #x10 8)))
+  (sysmisc-zero-buf buf0 buf0-size)
+  (sysh-zero-out out-raw 16)
+  rc-ok)
+
+(defipc-command "nn::account::baas::IAdministrator" 901 "ImportAsyncForWin"
+  :args ((in-raw (bytes #x10 8)))
+  :buffers ((buf0 #x5))
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 997 "DebugUnlinkNintendoAccountAsync"
+  :out-objects ((out-obj0 "nn::account::detail::IAsyncContext"))
+  (setf (aref *acc-baas-registered* (acc-baas-slot self)) 0)
+  (acc-async out-obj0))
+
+(defipc-command "nn::account::baas::IAdministrator" 998 "DebugSetAvailabilityErrorDetail"
+  :args ((in-raw (bytes #x4 4)))
+  (setf (aref *acc-baas-avail-err* (acc-baas-slot self)) (wr32 in-raw))
+  rc-ok)
 
 (defipc-command "nn::account::detail::IAsyncContext" 0 "GetSystemEvent"
   :out-handles ((event copy))

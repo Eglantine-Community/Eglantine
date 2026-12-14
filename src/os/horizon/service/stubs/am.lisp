@@ -39,107 +39,8 @@
 (defipc-command "nn::am::service::IApplicationProxyServiceForNxCompat" 2000 "OpenCompatApplicationFunctions"
   :unserved t :nosig t :firmware "0.0.0+")
 
-(defipc-command "nn::am::service::IDebugFunctions" 0 "NotifyMessageToHomeMenuForDebug"
-  :args ((in-raw (bytes #x4 4)))
-  :unserved t :firmware "0.0.0+" :layout "ns1/23.0.1")
-
 (defipc-command "nn::am::service::IDebugFunctions" 1 "OpenMainApplication"
   :unserved t :nosig t :firmware "1.0.0-9.2.0")
-
-(defipc-command "nn::am::service::IDebugFunctions" 10 "PerformSystemButtonPressing"
-  :args ((in-raw (bytes #x4 4)))
-  :unserved t :firmware "0.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 20 "InvalidateTransitionLayer"
-  :unserved t :firmware "0.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 30 "RequestLaunchApplicationWithUserAndArgumentForDebug"
-  :args ((in-raw (bytes #x10 8)))
-  :buffers ((buf0 #x5) (buf1 #x5))
-  :unserved t :firmware "6.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 31 "RequestLaunchApplicationByApplicationLaunchInfoForDebug"
-  :args ((in-raw (bytes #x88 8)))
-  :buffers ((buf0 #x5) (buf1 #x5))
-  :unserved t :firmware "12.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 40 "GetAppletResourceUsageInfo"
-  :outs ((out-raw (bytes #x20 8)))
-  :unserved t :firmware "6.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 50 "AddSystemProgramIdAndAppletIdForDebug"
-  :args ((in-raw (bytes #x10 8)))
-  :unserved t :firmware "15.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 51 "AddOperationConfirmedLibraryAppletIdForDebug"
-  :args ((in-raw (bytes #x4 4)))
-  :unserved t :firmware "16.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 52 "GetProgramIdFromAppletIdForDebug"
-  :args ((in-raw (bytes #x4 4)))
-  :outs ((out-raw (bytes #x8 8)))
-  :unserved t :firmware "17.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 53 "GetProgramIdFromAppletIdAndLibraryAppletModeForDebug"
-  :args ((in-raw (bytes #x8 8)))
-  :outs ((out-raw (bytes #x8 8)))
-  :unserved t :firmware "18.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 100 "SetCpuBoostModeForApplet"
-  :args ((in-raw (bytes #x4 4)))
-  :unserved t :firmware "7.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 101 "CancelCpuBoostModeForApplet"
-  :unserved t :firmware "10.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 110 "PushToAppletBoundChannelForDebug"
-  :args ((in-raw (bytes #x4 4)))
-  :objects ((obj0 "xspe::stub::IObject"))
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 111 "TryPopFromAppletBoundChannelForDebug"
-  :args ((in-raw (bytes #x4 4)))
-  :out-objects ((out-obj0 "nn::am::service::IStorage"))
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 120 "AlarmSettingNotificationEnableAppEventReserve"
-  :args ((in-raw (bytes #x8 8)))
-  :objects ((obj0 "xspe::stub::IObject"))
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 121 "AlarmSettingNotificationDisableAppEventReserve"
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 122 "AlarmSettingNotificationPushAppEventNotify"
-  :objects ((obj0 "xspe::stub::IObject"))
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 130 "FriendInvitationSetApplicationParameter"
-  :args ((in-raw (bytes #x8 8)))
-  :objects ((obj0 "xspe::stub::IObject"))
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 131 "FriendInvitationClearApplicationParameter"
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 132 "FriendInvitationPushApplicationParameter"
-  :objects ((obj0 "xspe::stub::IObject"))
-  :unserved t :firmware "9.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 140 "RestrictPowerOperationForSecureLaunchModeForDebug"
-  :unserved t :firmware "14.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 150 "Cmd150"
-  :unserved t :firmware "21.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 200 "CreateFloatingLibraryAppletAccepterForDebug"
-  :args ((pid pid))
-  :buffers ((buf0 #x5))
-  :out-objects ((out-obj0 "nn::am::service::IAllSystemAppletProxiesService"))
-  :unserved t :firmware "15.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 300 "TerminateAllRunningApplicationsForDebug"
-  :unserved t :firmware "16.0.0+" :layout "ns1/23.0.1")
 
 (defipc-command "nn::am::service::IDebugFunctions" 400 "LaunchDebugAppletForDebug"
   :unserved t :firmware "0.0.0+ ounceOnly" :layout "ns2/23.0.1")
@@ -154,37 +55,6 @@
 (defipc-command "nn::am::service::IDebugFunctions" 403 "Cmd403"
   :args ((in-raw (bytes #xC 4)))
   :unserved t :firmware "0.0.0+ ounceOnly" :layout "ns2/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 410 "CreateGeneralStorageForDebug"
-  :args ((in-raw (bytes #x10 8)))
-  :unserved t :firmware "18.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 411 "ReadGeneralStorageForDebug"
-  :args ((in-raw (bytes #x10 8)))
-  :buffers ((buf0 #x22))
-  :outs ((out-raw (bytes #x8 8)))
-  :unserved t :firmware "18.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 412 "WriteGeneralStorageForDebug"
-  :args ((in-raw (bytes #x10 8)))
-  :buffers ((buf0 #x21))
-  :unserved t :firmware "18.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 430 "Cmd430"
-  :unserved t :firmware "20.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 431 "Cmd431"
-  :args ((in-raw (bytes #x4 4)))
-  :unserved t :firmware "20.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 900 "GetGrcProcessLaunchedSystemEvent"
-  :out-handles ((out-handle0 copy))
-  :unserved t :firmware "12.0.0+" :layout "ns1/23.0.1")
-
-(defipc-command "nn::am::service::IDebugFunctions" 910 "Cmd910"
-  :buffers ((buf0 #x6))
-  :outs ((out-raw (bytes #x4 4)))
-  :unserved t :firmware "20.0.0+" :layout "ns1/23.0.1")
 
 (defipc-command "nn::am::service::IDebugFunctions" 2000 "Cmd2000"
   :args ((in-raw (bytes #x8 8)))

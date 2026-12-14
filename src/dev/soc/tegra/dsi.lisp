@@ -40,16 +40,47 @@
   (rxn 0 :type (unsigned-byte 32))
   (rxr 0 :type (unsigned-byte 32))
   (maxret 1 :type (unsigned-byte 32))     ; the reply size the host allows
-  (pending 0 :type (unsigned-byte 32)))   ; the DCS command a reply is owed for, #x100 + it; 0 none
+  (pending 0 :type (unsigned-byte 32))    ; the DCS command a reply is owed for, #x100 + it; 0 none
+  ;; UNVERIFIED panel DCS power/mode/pixel-format state
+  (sleep 1 :type (unsigned-byte 8))
+  (disp 0 :type (unsigned-byte 8))
+  (tear 0 :type (unsigned-byte 8))
+  (pixfmt #x77 :type (unsigned-byte 8)))
 
-(defun tdsi-panel-byte (cmd k)
+(defun tdsi-reset (s)
+  (declare (type tegra-dsi s))
+  (dev-reset s)
+  (dotimes (i 64) (setf (aref (tdsi-tx s) i) 0))
+  (dotimes (i 32) (setf (aref (tdsi-rx s) i) 0))
+  (setf (tdsi-txn s) 0 (tdsi-rxn s) 0 (tdsi-rxr s) 0
+        (tdsi-maxret s) 1 (tdsi-pending s) 0
+        (tdsi-sleep s) 1 (tdsi-disp s) 0 (tdsi-tear s) 0 (tdsi-pixfmt s) #x77)
+  nil)
+
+(defun tdsi-panel-byte (s cmd k)
   "byte K of the panel's reply to DCS read CMD"
-  (declare (type u32 cmd k))
+  (declare (type tegra-dsi s) (type u32 cmd k))
   (cond ((= cmd #x04) (cond ((= k 0) +panel-id1+) ((= k 1) +panel-id2+) ((= k 2) +panel-id3+) (t 0)))
+        ((and (= cmd #x0A) (= k 0))
+         (logior #x80 (if (= (tdsi-sleep s) 0) #x18 0) (if (= (tdsi-disp s) 1) #x04 0)))
+        ((and (= cmd #x0C) (= k 0)) (tdsi-pixfmt s))
+        ((and (= cmd #x0D) (= k 0)) (if (= (tdsi-tear s) 1) 1 0))
         ((and (= cmd #xDA) (= k 0)) +panel-id1+)
         ((and (= cmd #xDB) (= k 0)) +panel-id2+)
         ((and (= cmd #xDC) (= k 0)) +panel-id3+)
         (t 0)))
+
+(defun tdsi-dcs-write (s dcs arg)
+  "apply a short DCS write command to the panel state (UNVERIFIED)"
+  (declare (type tegra-dsi s) (type u32 dcs arg))
+  (cond ((= dcs #x10) (setf (tdsi-sleep s) 1))
+        ((= dcs #x11) (setf (tdsi-sleep s) 0))
+        ((= dcs #x28) (setf (tdsi-disp s) 0))
+        ((= dcs #x29) (setf (tdsi-disp s) 1))
+        ((= dcs #x34) (setf (tdsi-tear s) 0))
+        ((= dcs #x35) (setf (tdsi-tear s) 1))
+        ((= dcs #x3A) (setf (tdsi-pixfmt s) (logand arg #xFF))))
+  nil)
 
 (defun tdsi-send (s)
   "the TX FIFO's packets to the panel"
@@ -57,12 +88,16 @@
   (let ((i 0))
     (loop while (< i (tdsi-txn s)) do
       (let* ((w (aref (tdsi-tx s) i)) (type (ldb (byte 6 0) w)) (b0 (ldb (byte 8 8) w))
-             (len (ldb (byte 16 8) w)))
+             (b1 (ldb (byte 8 16) w)) (len (ldb (byte 16 8) w)))
         (setq i (+ i 1))
         (cond ((= type #x37) (setf (tdsi-maxret s) (max 1 b0)))
               ((= type #x06) (setf (tdsi-pending s) (+ #x100 b0)))
+              ((or (= type #x05) (= type #x15)) (tdsi-dcs-write s b0 b1))
               ;; a long packet (data types x9h, xCh-xEh: MIPI DSI *unverified*): its payload skipped
               ((let ((lo (ldb (byte 4 0) type))) (or (= lo 9) (= lo #xC) (= lo #xD) (= lo #xE)))
+               (when (and (= type #x39) (> len 0) (< i (tdsi-txn s)))
+                 (let ((pw (aref (tdsi-tx s) i)))
+                   (tdsi-dcs-write s (ldb (byte 8 0) pw) (ldb (byte 8 8) pw))))
                (setq i (+ i (floor (+ len 3) 4))))))))
   (setf (tdsi-txn s) 0)
   nil)
@@ -75,7 +110,7 @@
       (setf (tdsi-rxn s) 0 (tdsi-rxr s) 0)
       (setf (aref (tdsi-rx s) 0) #x87 (aref (tdsi-rx s) 1) (logior #x1C (ash n 8)) (tdsi-rxn s) 2)
       (dotimes (k n)
-        (setq w (logior w (ash (tdsi-panel-byte cmd k) (* 8 (mod k 4)))))
+        (setq w (logior w (ash (tdsi-panel-byte s cmd k) (* 8 (mod k 4)))))
         (when (or (= (mod k 4) 3) (= k (- n 1)))
           (when (< (tdsi-rxn s) 32)
             (setf (aref (tdsi-rx s) (tdsi-rxn s)) w (tdsi-rxn s) (+ (tdsi-rxn s) 1)))

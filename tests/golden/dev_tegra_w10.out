@@ -1,0 +1,15 @@
+tegra xusb: the host's Falcon started at boot vector 00000000, firmware at 0000000000000000 size 00000000 (HLE: not run; the xHCI made ready)
+ok xusb mailbox CMD_MSG_ENABLED ACK + payload + DEST_SMI + OWNER_FW
+ok xusb mailbox DEST_SMI cleared
+ok xusb mailbox unknown cmd returns CMD_NACK
+ok dsi initial power mode (sleep on, disp off)
+ok dsi initial pixel format 0x77
+ok dsi DCS state after wake + on + tear + pixfmt
+ok dsi DCS power mode after sleep + off
+ok dc NC_DISPLAY enables scanout before frame
+ok dc NC_DISPLAY stops after one frame
+ok dc reset clears frames and INT_STATUS
+ok gm20b INTR_EN_SET_0 sets bits in INTR_EN_0
+ok gm20b INTR_EN_CLEAR_0 clears bit 0 only
+ok gm20b PTIMER TIME_0 advances monotonically
+[exit 0]

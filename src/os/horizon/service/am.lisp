@@ -137,13 +137,20 @@
 
 (declaim (type (simple-array (unsigned-byte 32) (16)) *am-msgs*)
          (type (unsigned-byte 32) *am-head* *am-count* *am-msg-ev* *am-sleep-ev* *am-launch-ev* *am-res-ev*
-               *am-idle-extension* *am-main-volume* *am-library-volume* *am-docked* *am-tv-2160*
+               *am-idle-extension* *am-main-volume* *am-library-volume* *am-transparent-vol* *am-docked* *am-tv-2160*
                *am-program* *am-started-by* *am-execute* *am-exit-locked* *am-fatal-section*
-               *am-terminate-result* *am-screenshot-perm* *am-album-orient* *am-gpu-err-delay*)
+               *am-terminate-result* *am-screenshot-perm* *am-album-orient* *am-gpu-err-delay*
+               *am-rec-state* *am-rec-flushed* *am-copyright-img-bytes*)
+         (type (signed-byte 32) *am-vr-x* *am-vr-y* *am-vr-w* *am-vr-h*
+               *am-copyright-x* *am-copyright-y* *am-copyright-w* *am-copyright-h* *am-copyright-mode*)
+         (type (unsigned-byte 64) *am-rec-size* *am-copyright-size*)
          (type (unsigned-byte 8) *am-vr* *am-vr3d* *am-auto-sleep-disabled* *am-preselected-popped*
                *am-sleep-allowed* *am-perf-notify* *am-album-notify* *am-fg-rights* *am-win-visible*
                *am-rec-layer* *am-share-layer* *am-copy-layer* *am-rtc-audio* *am-mirror-audio*
-               *am-copyright-vis* *am-media-playing* *am-rec-muted*)
+               *am-copyright-vis* *am-media-playing* *am-rec-muted*
+               *am-sleep-locked* *am-sleep-transient* *am-lcd-backlight-off* *am-ctrl-fw-update*
+               *am-exit-to-applet-next* *am-crash-report* *am-crash-dump-all* *am-hdcp-active*
+               *am-ap-oof-suspend*)
          (type (unsigned-byte 64) *am-next-layer* *am-movie-layer* *am-gpu-slice*)
          (type (simple-array (unsigned-byte 64) (4)) *am-save-size*)
          (type (simple-array (unsigned-byte 8) (2)) *am-save-extended*)
@@ -208,6 +215,30 @@
 (defparameter *am-focus-suspend* 0)
 (defparameter *am-restart-msg* 0)
 (defparameter *am-oof-suspend* 0)
+(defparameter *am-transparent-vol* am-volume-one)
+(defparameter *am-sleep-locked* 0)
+(defparameter *am-sleep-transient* 0)
+(defparameter *am-lcd-backlight-off* 0)
+(defparameter *am-ctrl-fw-update* 0)
+(defparameter *am-exit-to-applet-next* 0)
+(defparameter *am-vr-x* 0)
+(defparameter *am-vr-y* 0)
+(defparameter *am-vr-w* 0)
+(defparameter *am-vr-h* 0)
+(defparameter *am-rec-size* 0)
+(defparameter *am-rec-state* 0)
+(defparameter *am-rec-flushed* 0)
+(defparameter *am-crash-report* 0)
+(defparameter *am-crash-dump-all* 0)
+(defparameter *am-hdcp-active* 0)
+(defparameter *am-ap-oof-suspend* 0)
+(defparameter *am-copyright-x* 0)
+(defparameter *am-copyright-y* 0)
+(defparameter *am-copyright-w* 0)
+(defparameter *am-copyright-h* 0)
+(defparameter *am-copyright-mode* 0)
+(defparameter *am-copyright-size* 0)
+(defparameter *am-copyright-img-bytes* 0)
 (defparameter *am-save-size* (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0)) ; account, device: normal, journal
 (defparameter *am-save-extended* (make-array 2 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *am-st-refs* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
@@ -259,7 +290,13 @@
         *am-rec-layer* 0 *am-share-layer* 0 *am-copy-layer* 0 *am-rtc-audio* 0 *am-mirror-audio* 0
         *am-opmode-notify* 0 *am-focus-notify* 0 *am-focus-bg* 0 *am-focus-suspend* 0
         *am-restart-msg* 0 *am-oof-suspend* 0
-        *am-main-volume* am-volume-one *am-library-volume* am-volume-one)
+        *am-main-volume* am-volume-one *am-library-volume* am-volume-one *am-transparent-vol* am-volume-one
+        *am-sleep-locked* 0 *am-sleep-transient* 0 *am-lcd-backlight-off* 0 *am-ctrl-fw-update* 0
+        *am-exit-to-applet-next* 0 *am-vr-x* 0 *am-vr-y* 0 *am-vr-w* 0 *am-vr-h* 0
+        *am-rec-size* 0 *am-rec-state* 0 *am-rec-flushed* 0 *am-crash-report* 0 *am-crash-dump-all* 0
+        *am-hdcp-active* 0 *am-ap-oof-suspend* 0 *am-copyright-x* 0 *am-copyright-y* 0
+        *am-copyright-w* 0 *am-copyright-h* 0 *am-copyright-mode* 0 *am-copyright-size* 0
+        *am-copyright-img-bytes* 0)
   (dotimes (i 4) (setf (aref *am-save-size* i) 0))
   (dotimes (i 2) (setf (aref *am-save-extended* i) 0))
   (dotimes (i am-storage-max)
@@ -579,11 +616,16 @@
 (defipc-command "nn::am::service::ICommonStateGetter" 10 "RequestToAcquireSleepLock"
   (event-signal *am-sleep-ev*) rc-ok)
 
+;; UNVERIFIED: release sleep lock / transient sleep lock updates lock flags
 (defipc-command "nn::am::service::ICommonStateGetter" 11 "ReleaseSleepLock"
-  :stub t)
+  (setq *am-sleep-locked* 0 *am-sleep-transient* 0)
+  (event-clear *am-sleep-ev*)
+  rc-ok)
 
 (defipc-command "nn::am::service::ICommonStateGetter" 12 "ReleaseSleepLockTransiently"
-  :stub t)
+  (setq *am-sleep-transient* 1)
+  (event-signal *am-sleep-ev*)
+  rc-ok)
 
 (defipc-command "nn::am::service::ICommonStateGetter" 13 "GetAcquiredSleepLockEvent"
   :out-handles ((event copy))
@@ -611,9 +653,10 @@
   :args ((enabled b8))
   (setq *am-vr* (if (= enabled 0) 0 1)) rc-ok)
 
+;; UNVERIFIED: track LCD backlight-off flag
 (defipc-command "nn::am::service::ICommonStateGetter" 52 "SetLcdBacklighOffEnabled"
   :args ((enabled b8))
-  :stub t)
+  (setq *am-lcd-backlight-off* (if (= enabled 0) 0 1)) rc-ok)
 
 (defipc-command "nn::am::service::ICommonStateGetter" 53 "BeginVrModeEx"
   (setq *am-vr* 1) rc-ok)
@@ -621,13 +664,14 @@
 (defipc-command "nn::am::service::ICommonStateGetter" 54 "EndVrModeEx"
   (setq *am-vr* 0) rc-ok)
 
+;; UNVERIFIED: controller firmware update section & VR debug rect tracking
 (defipc-command "nn::am::service::ICommonStateGetter" 55 "IsInControllerFirmwareUpdateSection"
   :outs ((in-section b8))
-  :stub t)
+  (setq in-section *am-ctrl-fw-update*) rc-ok)
 
 (defipc-command "nn::am::service::ICommonStateGetter" 59 "SetVrPositionForDebug"
   :args ((x i32) (y i32) (width i32) (height i32))
-  :stub t)
+  (setq *am-vr-x* x *am-vr-y* y *am-vr-w* width *am-vr-h* height) rc-ok)
 
 (defipc-command "nn::am::service::ICommonStateGetter" 60 "GetDefaultDisplayResolution"
   :outs ((width i32) (height i32))
@@ -674,8 +718,9 @@
   :outs ((region u32))
   (setq region 1) rc-ok)
 
+;; UNVERIFIED: record exit-to-library-applet flag for next program handover
 (defipc-command "nn::am::service::ICommonStateGetter" 900 "SetRequestExitToLibraryAppletAtExecuteNextProgramEnabled"
-  :stub t)
+  (setq *am-exit-to-applet-next* 1) rc-ok)
 
 ; Global
 (defipc-command "nn::am::service::ICommonStateGetter" 1000 "BeginVrMode3d"
@@ -828,8 +873,9 @@
   :outs ((layer-id u64))
   (setq layer-id *am-next-layer*) (setq *am-next-layer* (+ *am-next-layer* 1)) rc-ok)
 
+;; UNVERIFIED: no system buffer sharing active in offline HLE
 (defipc-command "nn::am::service::ISelfController" 41 "IsSystemBufferSharingEnabled"
-  :stub t)
+  rc-ok)
 
 (defipc-command "nn::am::service::ISelfController" 44 "CreateManagedDisplaySeparableLayer"
   :outs ((layer-id u64) (recording-layer-id u64))
@@ -965,9 +1011,10 @@
   :args ((volume f32) (fade-time-ns i64))
   (setq *am-main-volume* (am-volume volume)) rc-ok)
 
+;; UNVERIFIED: store clamped transparent volume rate
 (defipc-command "nn::am::service::IAudioController" 4 "SetTransparentVolumeRate"
   :args ((rate f32))
-  :stub t)
+  (setq *am-transparent-vol* (am-volume rate)) rc-ok)
 
 (defun am-save-size (type journal)
   "the save data's size of TYPE (1 the account's, 3 the device's): ExtendSaveData's, else the control.nacp's
@@ -1162,35 +1209,38 @@
   (out-put (+ id 8) 8 +acc-uid0+)
   rc-ok)
 
+;; UNVERIFIED: stateful media playback, gameplay recording, crash-report, and copyright overlay controls
 (defipc-command "nn::am::service::IApplicationFunctions" 60 "SetMediaPlaybackStateForApplication"
   :args ((playing b8))
-  :stub t)
+  (setq *am-media-playing* (if (= playing 0) 0 1)) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 66 "InitializeGamePlayRecording"
   :args ((size u64))
   :handles ((transfer-memory copy))
-  :stub t)
+  (setq *am-rec-size* size *am-rec-state* 1) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 67 "SetGamePlayRecordingState"
   :args ((state u32))
-  :stub t)
+  (setq *am-rec-state* state) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 68 "RequestFlushGamePlayingMovieForDebug"
-  :stub t)
+  (setq *am-rec-flushed* (+ *am-rec-flushed* 1)) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 90 "EnableApplicationCrashReport"
   :args ((enabled b8))
-  :stub t)
+  (setq *am-crash-report* (if (= enabled 0) 0 1)) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 100 "InitializeApplicationCopyrightFrameBuffer"
   :args ((width i32) (height i32) (size u64))
   :handles ((transfer-memory copy))
-  :stub t)
+  (setq *am-copyright-w* width *am-copyright-h* height *am-copyright-size* size) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 101 "SetApplicationCopyrightImage"
   :args ((x i32) (y i32) (width i32) (height i32) (window-origin-mode i32))
   :buffers ((image #x45))
-  :stub t)
+  (setq *am-copyright-x* x *am-copyright-y* y *am-copyright-w* width *am-copyright-h* height
+        *am-copyright-mode* window-origin-mode *am-copyright-img-bytes* image-size)
+  rc-ok)
 
 ; UNVERIFIED: shutdown/reboot/thanks exit cleanly (unexercised handover paths)
 (defipc-command "nn::am::service::IApplicationFunctions" 65 "IsGamePlayRecordingSupported"
@@ -1264,9 +1314,10 @@
   :outs ((index i32))
   (setq index (- *am-started-by* 1)) rc-ok)
 
+;; UNVERIFIED: record all-thread crash dump preference
 (defipc-command "nn::am::service::IApplicationFunctions" 124 "EnableApplicationAllThreadDumpOnCrash"
   :args ((enabled b8))
-  :stub t)
+  (setq *am-crash-dump-all* (if (= enabled 0) 0 1)) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 130 "GetGpuErrorDetectedSystemEvent"
   :out-handles ((event copy))
@@ -1296,9 +1347,10 @@
   :out-handles ((event copy))
   (am-new-event event 0))
 
+;; UNVERIFIED: track HDCP activation preference
 (defipc-command "nn::am::service::IApplicationFunctions" 170 "SetHdcpAuthenticationActivated"
   :args ((activated b8))
-  :stub t)
+  (setq *am-hdcp-active* (if (= activated 0) 0 1)) rc-ok)
 
 (defipc-command "nn::am::service::IApplicationFunctions" 200 "GetLastApplicationExitReason"
   :outs ((out-raw (bytes #x4 4)))
@@ -1645,15 +1697,16 @@
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 30 "GetResult"
   rc-ok)
 
+;; UNVERIFIED: stateful applet accessor preferences
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 50 "SetOutOfFocusApplicationSuspendingEnabled"
   :args ((enabled b8))
-  :stub t)
+  (setq *am-ap-oof-suspend* (if (= enabled 0) 0 1)) rc-ok)
 
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 60 "PresetLibraryAppletGpuTimeSliceZero"
-  :stub t)
+  (setq *am-gpu-slice* 0) rc-ok)
 
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 90 "Unknown90"
-  :stub t)
+  rc-ok)
 
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 100 "PushInData"
   :objects ((storage "nn::am::service::IStorage"))
@@ -1756,8 +1809,9 @@
   :outs ((out-raw (bytes #x1 1)))
   rc-ok)
 
+;; UNVERIFIED: grant foreground rights to requesting applet
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 150 "RequestForAppletToGetForeground"
-  :stub t)
+  (setq *am-fg-rights* 1) rc-ok)
 
 (defipc-command "nn::am::service::ILibraryAppletAccessor" 160 "GetIndirectLayerConsumerHandle"
   :args ((pid pid))
@@ -2021,16 +2075,307 @@
 
 ;;; ---- promoted am family commands [UNVERIFIED] --------------------------------------------
 
+(defconstant +am-dbg-map-cap+ 16)
+(defconstant +am-dbg-bound-cap+ 8)
+(defconstant +am-dbg-gen-cap+ 4096)
+
 (declaim
-  (type (unsigned-byte 8) *si-kv-1*)
-)
+  (type (unsigned-byte 8) *si-kv-1* *am-dbg-alarm-reserved* *am-dbg-friend-param* *am-dbg-power-restricted*)
+  (type (unsigned-byte 32) *am-dbg-last-msg* *am-dbg-last-btn* *am-dbg-transition-inv*
+        *am-dbg-map-count* *am-dbg-confirmed-count* *am-dbg-cpu-boost* *am-dbg-bound-count*
+        *am-dbg-alarm-pushed* *am-dbg-friend-pushed* *am-dbg-term-count* *am-dbg-gen-size*
+        *am-dbg-cmd431*)
+  (type (unsigned-byte 64) *am-dbg-launch-prog* *am-dbg-alarm-id* *am-dbg-friend-id* *am-dbg-gen-id*)
+  (type (simple-array (unsigned-byte 32) (16)) *am-dbg-map-aid* *am-dbg-map-mode* *am-dbg-confirmed-aid*)
+  (type (simple-array (unsigned-byte 64) (16)) *am-dbg-map-pid*)
+  (type (simple-array (unsigned-byte 32) (8)) *am-dbg-bound-chan* *am-dbg-bound-slot*)
+  (type (simple-array (unsigned-byte 8) (4096)) *am-dbg-gen-buf*))
 
 (defparameter *si-kv-1* 0)
+(defparameter *am-dbg-last-msg* 0)
+(defparameter *am-dbg-last-btn* 0)
+(defparameter *am-dbg-transition-inv* 0)
+(defparameter *am-dbg-launch-prog* 0)
+(defparameter *am-dbg-map-count* 0)
+(defparameter *am-dbg-map-aid* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *am-dbg-map-mode* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *am-dbg-map-pid* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *am-dbg-confirmed-count* 0)
+(defparameter *am-dbg-confirmed-aid* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *am-dbg-cpu-boost* 0)
+(defparameter *am-dbg-bound-count* 0)
+(defparameter *am-dbg-bound-chan* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *am-dbg-bound-slot* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *am-dbg-alarm-reserved* 0)
+(defparameter *am-dbg-alarm-id* 0)
+(defparameter *am-dbg-alarm-pushed* 0)
+(defparameter *am-dbg-friend-param* 0)
+(defparameter *am-dbg-friend-id* 0)
+(defparameter *am-dbg-friend-pushed* 0)
+(defparameter *am-dbg-power-restricted* 0)
+(defparameter *am-dbg-term-count* 0)
+(defparameter *am-dbg-gen-size* 0)
+(defparameter *am-dbg-gen-id* 0)
+(defparameter *am-dbg-gen-buf* (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *am-dbg-cmd431* 0)
 
 (defun am-extra-reset ()
-  "reset am batch HLE state at boot (services-reset, hooks.lisp)"
-  (setq *si-kv-1* 0)
+  "reset am batch HLE and debug functions state at boot (services-reset, hooks.lisp)"
+  (setq *si-kv-1* 0 *am-dbg-last-msg* 0 *am-dbg-last-btn* 0 *am-dbg-transition-inv* 0
+        *am-dbg-launch-prog* 0 *am-dbg-map-count* 0 *am-dbg-confirmed-count* 0
+        *am-dbg-cpu-boost* 0 *am-dbg-bound-count* 0 *am-dbg-alarm-reserved* 0 *am-dbg-alarm-id* 0
+        *am-dbg-alarm-pushed* 0 *am-dbg-friend-param* 0 *am-dbg-friend-id* 0 *am-dbg-friend-pushed* 0
+        *am-dbg-power-restricted* 0 *am-dbg-term-count* 0 *am-dbg-gen-size* 0 *am-dbg-gen-id* 0
+        *am-dbg-cmd431* 0)
+  (dotimes (i +am-dbg-map-cap+)
+    (setf (aref *am-dbg-map-aid* i) 0 (aref *am-dbg-map-mode* i) 0
+          (aref *am-dbg-map-pid* i) 0 (aref *am-dbg-confirmed-aid* i) 0))
+  (dotimes (i +am-dbg-bound-cap+)
+    (setf (aref *am-dbg-bound-chan* i) 0 (aref *am-dbg-bound-slot* i) 0))
   nil)
+
+(defun am-dbg-map-find (aid mode use-mode)
+  "find debug program-id mapping by applet id (and mode when USE-MODE /= 0) -> slot or +AM-DBG-MAP-CAP+"
+  (declare (type (unsigned-byte 32) aid mode) (type (unsigned-byte 8) use-mode))
+  (dotimes (i *am-dbg-map-count* +am-dbg-map-cap+)
+    (when (and (= (aref *am-dbg-map-aid* i) aid)
+               (or (= use-mode 0) (= (aref *am-dbg-map-mode* i) mode)))
+      (return i))))
+
+;; UNVERIFIED: promoted Switch 1 nn::am::service::IDebugFunctions handlers
+(defipc-command "nn::am::service::IDebugFunctions" 0 "NotifyMessageToHomeMenuForDebug"
+  :args ((in-raw (bytes #x4 4)))
+  (let ((msg (wr32 in-raw)))
+    (declare (type (unsigned-byte 32) msg))
+    (setq *am-dbg-last-msg* msg)
+    (am-push msg)
+    rc-ok))
+
+(defipc-command "nn::am::service::IDebugFunctions" 10 "PerformSystemButtonPressing"
+  :args ((in-raw (bytes #x4 4)))
+  (setq *am-dbg-last-btn* (wr32 in-raw)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 20 "InvalidateTransitionLayer"
+  (setq *am-dbg-transition-inv* (+ *am-dbg-transition-inv* 1)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 30 "RequestLaunchApplicationWithUserAndArgumentForDebug"
+  :args ((in-raw (bytes #x10 8)))
+  :buffers ((buf0 #x5) (buf1 #x5))
+  (setq *am-dbg-launch-prog* (wr64 in-raw)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 31 "RequestLaunchApplicationByApplicationLaunchInfoForDebug"
+  :args ((in-raw (bytes #x88 8)))
+  :buffers ((buf0 #x5) (buf1 #x5))
+  (setq *am-dbg-launch-prog* (wr64 in-raw)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 40 "GetAppletResourceUsageInfo"
+  :outs ((out-raw (bytes #x20 8)))
+  (let ((applets 0) (storages 0))
+    (declare (type (unsigned-byte 32) applets storages))
+    (dotimes (i am-applet-max) (when (/= (aref *am-ap-used* i) 0) (setq applets (+ applets 1))))
+    (dotimes (i am-storage-max) (when (> (aref *am-st-refs* i) 0) (setq storages (+ storages 1))))
+    (sysh-zero-out out-raw #x20)
+    (out-put out-raw 4 applets)
+    (out-put (+ out-raw 4) 4 storages)
+    rc-ok))
+
+(defipc-command "nn::am::service::IDebugFunctions" 50 "AddSystemProgramIdAndAppletIdForDebug"
+  :args ((in-raw (bytes #x10 8)))
+  (let* ((pid (wr64 in-raw))
+         (aid (wr32 (+ in-raw 8)))
+         (idx (am-dbg-map-find aid 0 0)))
+    (declare (type (unsigned-byte 64) pid) (type (unsigned-byte 32) aid idx))
+    (when (and (= idx +am-dbg-map-cap+) (< *am-dbg-map-count* +am-dbg-map-cap+))
+      (setq idx *am-dbg-map-count* *am-dbg-map-count* (+ *am-dbg-map-count* 1)))
+    (when (< idx +am-dbg-map-cap+)
+      (setf (aref *am-dbg-map-aid* idx) aid (aref *am-dbg-map-mode* idx) 0
+            (aref *am-dbg-map-pid* idx) pid))
+    rc-ok))
+
+(defipc-command "nn::am::service::IDebugFunctions" 51 "AddOperationConfirmedLibraryAppletIdForDebug"
+  :args ((in-raw (bytes #x4 4)))
+  (let ((aid (wr32 in-raw)) (seen 0))
+    (declare (type (unsigned-byte 32) aid) (type (unsigned-byte 8) seen))
+    (dotimes (i *am-dbg-confirmed-count*)
+      (when (= (aref *am-dbg-confirmed-aid* i) aid) (setq seen 1)))
+    (when (and (= seen 0) (< *am-dbg-confirmed-count* +am-dbg-map-cap+))
+      (setf (aref *am-dbg-confirmed-aid* *am-dbg-confirmed-count*) aid)
+      (setq *am-dbg-confirmed-count* (+ *am-dbg-confirmed-count* 1)))
+    rc-ok))
+
+(defipc-command "nn::am::service::IDebugFunctions" 52 "GetProgramIdFromAppletIdForDebug"
+  :args ((in-raw (bytes #x4 4)))
+  :outs ((out-raw (bytes #x8 8)))
+  (let ((idx (am-dbg-map-find (wr32 in-raw) 0 0)))
+    (declare (type (unsigned-byte 32) idx))
+    (if (= idx +am-dbg-map-cap+)
+        (progn (out-put out-raw 8 0) rc-am-exec-title-not-found)
+        (progn (out-put out-raw 8 (aref *am-dbg-map-pid* idx)) rc-ok))))
+
+(defipc-command "nn::am::service::IDebugFunctions" 53 "GetProgramIdFromAppletIdAndLibraryAppletModeForDebug"
+  :args ((in-raw (bytes #x8 8)))
+  :outs ((out-raw (bytes #x8 8)))
+  (let* ((aid (wr32 in-raw))
+         (mode (wr32 (+ in-raw 4)))
+         (idx (am-dbg-map-find aid mode 1)))
+    (declare (type (unsigned-byte 32) aid mode idx))
+    (when (= idx +am-dbg-map-cap+) (setq idx (am-dbg-map-find aid 0 0)))
+    (if (= idx +am-dbg-map-cap+)
+        (progn (out-put out-raw 8 0) rc-am-exec-title-not-found)
+        (progn (out-put out-raw 8 (aref *am-dbg-map-pid* idx)) rc-ok))))
+
+(defipc-command "nn::am::service::IDebugFunctions" 100 "SetCpuBoostModeForApplet"
+  :args ((in-raw (bytes #x4 4)))
+  (let ((mode (wr32 in-raw)))
+    (declare (type (unsigned-byte 32) mode))
+    (setq *am-dbg-cpu-boost* mode)
+    (apm-cpu-boost mode)
+    rc-ok))
+
+(defipc-command "nn::am::service::IDebugFunctions" 101 "CancelCpuBoostModeForApplet"
+  (setq *am-dbg-cpu-boost* 0)
+  (apm-cpu-boost 0)
+  rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 110 "PushToAppletBoundChannelForDebug"
+  :args ((in-raw (bytes #x4 4)))
+  :objects ((obj0 "xspe::stub::IObject"))
+  (let ((chan (wr32 in-raw)))
+    (declare (type (unsigned-byte 32) chan))
+    (cond ((and (> obj0 0) (= (aref *obj-iface* (- obj0 1)) (iface-of "nn::am::service::IStorage")))
+           (let ((c (am-storage-copy (aref *obj-data* (- obj0 1)))))
+             (declare (type (unsigned-byte 32) c))
+             (cond ((= c am-storage-max) rc-am-memory-allocation-failed)
+                   ((>= *am-dbg-bound-count* +am-dbg-bound-cap+)
+                    (am-storage-unref c) rc-am-memory-allocation-failed)
+                   (t (setf (aref *am-dbg-bound-chan* *am-dbg-bound-count*) chan
+                            (aref *am-dbg-bound-slot* *am-dbg-bound-count*) c)
+                      (setq *am-dbg-bound-count* (+ *am-dbg-bound-count* 1))
+                      rc-ok))))
+          (t rc-ok))))
+
+(defipc-command "nn::am::service::IDebugFunctions" 111 "TryPopFromAppletBoundChannelForDebug"
+  :args ((in-raw (bytes #x4 4)))
+  :out-objects ((out-obj0 "nn::am::service::IStorage"))
+  (let ((chan (wr32 in-raw)) (found +am-dbg-bound-cap+))
+    (declare (type (unsigned-byte 32) chan found))
+    (dotimes (i *am-dbg-bound-count*)
+      (when (= (aref *am-dbg-bound-chan* i) chan) (setq found i)))
+    (if (= found +am-dbg-bound-cap+)
+        rc-am-not-available
+        (let* ((s (aref *am-dbg-bound-slot* found))
+               (r (am-give out-obj0 "nn::am::service::IStorage" s)))
+          (declare (type (unsigned-byte 32) s r))
+          (when (= r rc-ok)
+            (let ((n (- *am-dbg-bound-count* 1)))
+              (declare (type (unsigned-byte 32) n))
+              (do ((j found (+ j 1))) ((>= j n))
+                (setf (aref *am-dbg-bound-chan* j) (aref *am-dbg-bound-chan* (+ j 1))
+                      (aref *am-dbg-bound-slot* j) (aref *am-dbg-bound-slot* (+ j 1))))
+              (setq *am-dbg-bound-count* n)))
+          r))))
+
+(defipc-command "nn::am::service::IDebugFunctions" 120 "AlarmSettingNotificationEnableAppEventReserve"
+  :args ((in-raw (bytes #x8 8)))
+  :objects ((obj0 "xspe::stub::IObject"))
+  (setq *am-dbg-alarm-reserved* 1 *am-dbg-alarm-id* (wr64 in-raw)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 121 "AlarmSettingNotificationDisableAppEventReserve"
+  (setq *am-dbg-alarm-reserved* 0) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 122 "AlarmSettingNotificationPushAppEventNotify"
+  :objects ((obj0 "xspe::stub::IObject"))
+  (setq *am-dbg-alarm-pushed* (+ *am-dbg-alarm-pushed* 1)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 130 "FriendInvitationSetApplicationParameter"
+  :args ((in-raw (bytes #x8 8)))
+  :objects ((obj0 "xspe::stub::IObject"))
+  (setq *am-dbg-friend-param* 1 *am-dbg-friend-id* (wr64 in-raw)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 131 "FriendInvitationClearApplicationParameter"
+  (setq *am-dbg-friend-param* 0) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 132 "FriendInvitationPushApplicationParameter"
+  :objects ((obj0 "xspe::stub::IObject"))
+  (setq *am-dbg-friend-pushed* (+ *am-dbg-friend-pushed* 1)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 140 "RestrictPowerOperationForSecureLaunchModeForDebug"
+  (setq *am-dbg-power-restricted* 1) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 150 "Cmd150"
+  rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 200 "CreateFloatingLibraryAppletAccepterForDebug"
+  :args ((pid pid))
+  :buffers ((buf0 #x5))
+  :out-objects ((out-obj0 "nn::am::service::IAllSystemAppletProxiesService"))
+  (sysmisc-give out-obj0 "nn::am::service::IAllSystemAppletProxiesService"))
+
+(defipc-command "nn::am::service::IDebugFunctions" 300 "TerminateAllRunningApplicationsForDebug"
+  (dotimes (i am-applet-max)
+    (when (/= (aref *am-ap-used* i) 0) (am-applet-finish i)))
+  (setq *am-dbg-term-count* (+ *am-dbg-term-count* 1))
+  rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 410 "CreateGeneralStorageForDebug"
+  :args ((in-raw (bytes #x10 8)))
+  (let ((size (wr64 in-raw))
+        (gid (wr64 (+ in-raw 8))))
+    (declare (type (unsigned-byte 64) size gid))
+    (if (> size +am-dbg-gen-cap+)
+        rc-am-memory-allocation-failed
+        (progn
+          (setq *am-dbg-gen-size* (wrap 32 size) *am-dbg-gen-id* gid)
+          (dotimes (i *am-dbg-gen-size*) (setf (aref *am-dbg-gen-buf* i) 0))
+          rc-ok))))
+
+(defipc-command "nn::am::service::IDebugFunctions" 411 "ReadGeneralStorageForDebug"
+  :args ((in-raw (bytes #x10 8)))
+  :buffers ((buf0 #x22))
+  :outs ((out-raw (bytes #x8 8)))
+  (let ((off (wr64 in-raw))
+        (sz (wr64 (+ in-raw 8))))
+    (declare (type (unsigned-byte 64) off sz))
+    (if (> off *am-dbg-gen-size*)
+        (progn (out-put out-raw 8 0) rc-am-out-of-bounds)
+        (let* ((avail (- *am-dbg-gen-size* off))
+               (n (min sz buf0-size avail)))
+          (declare (type (unsigned-byte 64) avail n))
+          (dotimes (i n) (ww8 (+ buf0 i) (aref *am-dbg-gen-buf* (+ off i))))
+          (out-put out-raw 8 n)
+          rc-ok))))
+
+(defipc-command "nn::am::service::IDebugFunctions" 412 "WriteGeneralStorageForDebug"
+  :args ((in-raw (bytes #x10 8)))
+  :buffers ((buf0 #x21))
+  (let ((off (wr64 in-raw))
+        (sz (wr64 (+ in-raw 8))))
+    (declare (type (unsigned-byte 64) off sz))
+    (let ((n (min sz buf0-size)))
+      (declare (type (unsigned-byte 64) n))
+      (if (or (> off *am-dbg-gen-size*) (> n (- *am-dbg-gen-size* off)))
+          rc-am-out-of-bounds
+          (progn
+            (dotimes (i n) (setf (aref *am-dbg-gen-buf* (+ off i)) (wr8 (+ buf0 i))))
+            rc-ok)))))
+
+(defipc-command "nn::am::service::IDebugFunctions" 430 "Cmd430"
+  rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 431 "Cmd431"
+  :args ((in-raw (bytes #x4 4)))
+  (setq *am-dbg-cmd431* (wr32 in-raw)) rc-ok)
+
+(defipc-command "nn::am::service::IDebugFunctions" 900 "GetGrcProcessLaunchedSystemEvent"
+  :out-handles ((out-handle0 copy))
+  (am-new-event out-handle0 0))
+
+(defipc-command "nn::am::service::IDebugFunctions" 910 "Cmd910"
+  :buffers ((buf0 #x6))
+  :outs ((out-raw (bytes #x4 4)))
+  (dotimes (i buf0-size) (ww8 (+ buf0 i) 0))
+  (out-put out-raw 4 0)
+  rc-ok)
 
 (defipc-interface "nn::am::service::IApmManager" :prefix "si-am-iapmmanage" :fallback "stub_ok")
 (defipc-interface "nn::am::service::IApmSession" :prefix "si-am-iapmsessio" :fallback "stub_ok")

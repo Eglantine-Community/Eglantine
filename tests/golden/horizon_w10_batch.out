@@ -1,0 +1,145 @@
+ConnectToNamedPort "sm:": 0, handle 8000
+---- 1. Kernel vmem MapTransferMemory / UnmapTransferMemory (UNVERIFIED)
+ok: CreateTransferMemory rc
+ok: MapTransferMemory rc
+ok: MapTransferMemory pattern
+ok: UnmapTransferMemory active rc
+kernel: UnmapTransferMemory is not implemented (as in ScarletNX): NotImplemented
+ok: UnmapTransferMemory unmapped fallback rc
+ok: CloseHandle TransferMemory rc
+---- 2. Kernel dispatch SendAsyncRequestWithUserBuffer (UNVERIFIED)
+sm GetServiceHandle fsp-srv: 0
+ok: SendAsyncRequestWithUserBuffer rc
+ok: SendAsyncRequestWithUserBuffer completion event signaled
+ok: SendAsyncRequestWithUserBuffer IsExFatSupported rc
+ok: SendAsyncRequestWithUserBuffer IsExFatSupported val
+---- 3. fsp-srv / fsp-pr / fsp-ldr Wave 10 stateful handlers (UNVERIFIED)
+SetCurrentProcess: 0
+ok: fsp-srv SetCurrentProcess
+GetCacheStorageSize: 0 00000000 00000000 00000000 00000000
+ok: fsp-srv GetCacheStorageSize rc
+ok: fsp-srv GetCacheStorageSize zeros
+SetSdCardEncryptionSeed: 0
+ok: fsp-srv SetSdCardEncryptionSeed
+OutputAccessLogToSdCard: 0
+ok: fsp-srv OutputAccessLogToSdCard
+UnsetSaveDataRootPath: 0
+ok: fsp-srv UnsetSaveDataRootPath
+OpenSdCardFileSystem: 0 handles 28002
+GetFileSystemAttribute: 0
+ok: IFileSystem GetFileSystemAttribute
+sm GetServiceHandle fsp-pr: 0
+sm GetServiceHandle fsp-ldr: 0
+RegisterProgram: 0
+ok: fsp-pr RegisterProgram
+SetCurrentProcess: 0
+ok: fsp-pr SetCurrentProcess
+SetEnabledProgramVerification: 0
+ok: fsp-pr SetEnabledProgramVerification
+UnregisterProgram: 0
+ok: fsp-pr UnregisterProgram
+SetCurrentProcess: 0
+ok: fsp-ldr SetCurrentProcess
+IsArchivedProgram: 0 00000000
+ok: fsp-ldr IsArchivedProgram rc
+ok: fsp-ldr IsArchivedProgram val
+---- 4. acc Wave 10 promoted & stateful handlers (UNVERIFIED)
+sm GetServiceHandle acc:u0: 0
+sm GetServiceHandle acc:su: 0
+InitializeApplicationInfo: 0
+ok: acc:u0 InitializeApplicationInfo
+InitializeApplicationInfoV2: 0
+ok: acc:u0 InitializeApplicationInfoV2
+GetProfileDigest: 0 D3F197B5 5B791F3D D3F197B5 5B791F3D
+ok: acc:u0 GetProfileDigest rc
+ClearSaveDataThumbnail: 287C
+ok: acc:u0 ClearSaveDataThumbnail zero uid rc
+ClearSaveDataThumbnail: 0
+ok: acc:u0 ClearSaveDataThumbnail valid uid rc
+GetBaasAccountManagerForApplication: 0 handles 50007
+GetBaasAccountAdministrator: 0 handles 58008
+CheckAvailability: 0
+ok: IManagerForApplication CheckAvailability
+CheckAvailability: 0
+ok: IAdministrator CheckAvailability
+IsRegistered: 0 00000001
+ok: IAdministrator IsRegistered initial
+ok: IAdministrator IsRegistered initial val
+IsLinkedWithNintendoAccount: 0 00000000
+ok: IAdministrator IsLinkedWithNintendoAccount initial
+ok: IAdministrator IsLinkedWithNintendoAccount initial val
+IAdministrator UnregisterAsync: 0 handles 60009
+IsRegistered: 0 00000000
+ok: IAdministrator IsRegistered after Unregister
+ok: IAdministrator IsRegistered after Unregister val
+IAdministrator RegisterAsync: 0 handles 6800A
+IsRegistered: 0 00000001
+ok: IAdministrator IsRegistered after Register
+ok: IAdministrator IsRegistered after Register val
+GetNintendoAccountId: 0 6503A9CE FC9A3057
+ok: IAdministrator GetNintendoAccountId nonzero
+ok: IAdministrator GetNintendoAccountId non-zero
+---- 5. am Wave 10 IDebugFunctions & stateful controllers (UNVERIFIED)
+sm GetServiceHandle appletOE: 0
+sm GetServiceHandle appletAE: 0
+OpenApplicationProxy: 0 handles 8000D
+GetCommonStateGetter: 0 handles 8800E
+GetSelfController: 0 handles 9000F
+GetAudioController: 0 handles 98010
+GetApplicationFunctions: 0 handles A0011
+GetLibraryAppletCreator: 0 handles A8012
+GetDebugFunctions: 0 handles B0013
+ReleaseSleepLock: 0
+ok: ICommonStateGetter ReleaseSleepLock
+ReleaseSleepLockTransiently: 0
+ok: ICommonStateGetter ReleaseSleepLockTransiently
+SetLcdBacklighOffEnabled: 0
+ok: ICommonStateGetter SetLcdBacklighOffEnabled
+IsInControllerFirmwareUpdateSection: 0 00000000
+ok: ICommonStateGetter IsInControllerFirmwareUpdateSection rc
+ok: ICommonStateGetter IsInControllerFirmwareUpdateSection val
+SetVrPositionForDebug: 0
+ok: ICommonStateGetter SetVrPositionForDebug
+IsSystemBufferSharingEnabled: 0
+ok: ISelfController IsSystemBufferSharingEnabled
+SetTransparentVolumeRate: 0
+ok: IAudioController SetTransparentVolumeRate
+SetMediaPlaybackStateForApplication: 0
+ok: IApplicationFunctions SetMediaPlaybackStateForApplication
+InitializeGamePlayRecording: 0
+ok: IApplicationFunctions InitializeGamePlayRecording
+SetGamePlayRecordingState: 0
+ok: IApplicationFunctions SetGamePlayRecordingState
+EnableApplicationCrashReport: 0
+ok: IApplicationFunctions EnableApplicationCrashReport
+EnableApplicationAllThreadDumpOnCrash: 0
+ok: IApplicationFunctions EnableApplicationAllThreadDumpOnCrash
+SetHdcpAuthenticationActivated: 0
+ok: IApplicationFunctions SetHdcpAuthenticationActivated
+AddSystemProgramIdAndAppletIdForDebug: 0
+ok: IDebugFunctions AddSystemProgramIdAndAppletIdForDebug
+GetProgramIdFromAppletIdForDebug: 0 00002222 02000000
+ok: IDebugFunctions GetProgramIdFromAppletIdForDebug rc
+ok: IDebugFunctions GetProgramIdFromAppletIdForDebug val
+GetProgramIdFromAppletIdForDebug: 4A80
+ok: IDebugFunctions GetProgramIdFromAppletIdForDebug missing
+CreateGeneralStorageForDebug: 0
+ok: IDebugFunctions CreateGeneralStorageForDebug
+WriteGeneralStorageForDebug: 0
+ok: IDebugFunctions WriteGeneralStorageForDebug
+ReadGeneralStorageForDebug: 0 00000005 00000000
+ok: IDebugFunctions ReadGeneralStorageForDebug rc
+ok: IDebugFunctions ReadGeneralStorageForDebug len
+ok: IDebugFunctions ReadGeneralStorageForDebug str
+GetAppletResourceUsageInfo: 0
+ok: IDebugFunctions GetAppletResourceUsageInfo
+ConvertCurrentObjectToDomain: 0 00000001
+ok: Domain OpenSystemApplicationProxy
+ok: Domain GetLibraryAppletCreator
+ok: Domain CreateStorage
+ok: Domain GetDebugFunctions
+ok: IDebugFunctions PushToAppletBoundChannelForDebug
+ok: IDebugFunctions TryPopFromAppletBoundChannelForDebug rc
+ok: IDebugFunctions TryPopFromAppletBoundChannelForDebug obj
+ok: IDebugFunctions TryPopFromAppletBoundChannelForDebug empty
+[exit 0]

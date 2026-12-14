@@ -154,11 +154,19 @@
 (defconstant +gm20b-ring-fbps+ 1)
 (defconstant +gm20b-ring-gpcs+ 1)
 
+(declaim (type u64 *gm20b-timer*))
+(defparameter *gm20b-timer* 0)
+
 (defun tgm20b-read (off)
   "the word at byte offset OFF of BAR0 (24 bits, aligned)"
   (declare (type u32 off))
   (let ((v (tgm20b-word off)))
     (cond ((= off 0) +gm20b-boot0+)
+          ((or (= off #x144) (= off #x148)) (tgm20b-word #x140))
+          ((= off #x9400)
+           (setq *gm20b-timer* (wrap 64 (+ *gm20b-timer* 1000)))
+           (ldb (byte 32 0) *gm20b-timer*))
+          ((= off #x9410) (ldb (byte 32 32) *gm20b-timer*))
           ((tgm20b-ptop-p off) (tgm20b-ptop off))
           ((= off #x137000)
            (let ((lock (and (logbitp 0 v) (not (logbitp 1 v)) (not (logbitp 4 v)))))
@@ -253,9 +261,13 @@
 (defun tgm20b-write (off v mask)
   "the lanes MASK selects of V to byte offset OFF of BAR0 (NV_PMC_BOOT_0 read only)"
   (declare (type u32 off v mask))
-  (unless (or (= off 0) (tgm20b-ptop-p off))
-    (let ((pa (+ +gm20b-bar0+ off)))
-      (dev-dma-write32 pa (dev-merge (dev-dma-read32 pa) v mask))))
+  (cond
+    ;; NV_PMC_INTR_EN_SET_0 / CLEAR_0 (144h / 148h, UNVERIFIED on GM20B)
+    ((= off #x144) (tgm20b-set #x140 (logior (tgm20b-word #x140) (logand v mask))))
+    ((= off #x148) (tgm20b-set #x140 (logand (tgm20b-word #x140) (lognot (logand v mask)))))
+    ((not (or (= off 0) (tgm20b-ptop-p off)))
+     (let ((pa (+ +gm20b-bar0+ off)))
+       (dev-dma-write32 pa (dev-merge (dev-dma-read32 pa) v mask)))))
   (cond
     ;; the PMU Falcon's STARTCPU: its firmware in HLE (the header): halted at once, MAILBOX0 0 (success)
     ((and (= off #x10A100) (logbitp 1 (logand v mask)))

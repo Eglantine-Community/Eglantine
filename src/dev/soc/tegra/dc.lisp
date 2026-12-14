@@ -103,8 +103,17 @@
           (fb-height d) (ldb (byte 13 16) size)
           (fb-stride d) stride
           (fb-format d) fmt
-          (fb-enabled d) (if (and (logbitp 30 (tdc-active d 0 #x700)) (= (ldb (byte 2 5) (tdc-r d #x32)) 1)) 1 0)))
+          ;; C_DISPLAY (1) or NC_DISPLAY (2) enables scanout ([T210TRM] 24.6; NC one-shot UNVERIFIED)
+          (fb-enabled d) (if (and (logbitp 30 (tdc-active d 0 #x700)) (/= (ldb (byte 2 5) (tdc-r d #x32)) 0)) 1 0)))
   nil)
+
+(defun tdc-reset (d)
+  (declare (type tegra-dc d))
+  (dev-reset d)
+  (dotimes (i (* 4 +dc-win-words+)) (setf (aref (tdc-asm d) i) 0 (aref (tdc-act d) i) 0))
+  (dotimes (i 16) (setf (aref (tdc-spt d) i) 0))
+  (setf (tdc-spt-n d) 0 (fb-frames d) 0 (fb-enabled d) 0)
+  (tdc-scanout d))
 
 (defun tdc-update-irq (d)
   (declare (type tegra-dc d))
@@ -142,12 +151,16 @@
   nil)
 
 (defun tdc-frame (d)
-  "a frame's end: counted while the display runs, FRAME_END and V_BLANK latched"
+  "a frame's end: counted while the display runs, FRAME_END and V_BLANK latched; NC_DISPLAY stops after one frame (UNVERIFIED)"
   (declare (type tegra-dc d))
-  (when (/= (ldb (byte 2 5) (tdc-r d #x32)) 0)
-    (setf (fb-frames d) (+ (fb-frames d) 1))
-    (setf (tdc-r d #x37) (logior (tdc-r d #x37) #x6))
-    (tdc-update-irq d))
+  (let ((mode (ldb (byte 2 5) (tdc-r d #x32))))
+    (when (/= mode 0)
+      (setf (fb-frames d) (+ (fb-frames d) 1))
+      (setf (tdc-r d #x37) (logior (tdc-r d #x37) #x6))
+      (when (= mode 2)
+        (setf (tdc-r d #x32) (logand (tdc-r d #x32) (lognot #x60)))
+        (tdc-scanout d))
+      (tdc-update-irq d)))
   nil)
 
 (defconstant +dc-no-syncpt+ #x100)

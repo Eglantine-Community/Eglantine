@@ -461,6 +461,8 @@ xspe_eval_test(horizon_w7_batch ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_ar
     ${hz_t}/ipcmsg.lisp ${hz_t}/svcmsg.lisp ${hz_t}/w7batch.lisp)
 xspe_eval_test(horizon_w8_batch ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}
     ${hz_t}/ipcmsg.lisp ${hz_t}/svcmsg.lisp ${hz_t}/w8batch.lisp)
+xspe_eval_test(horizon_w10_batch ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}
+    ${hz_t}/ipcmsg.lisp ${hz_t}/svcmsg.lisp ${hz_t}/w10batch.lisp)
 # HID's shared memory layout (src/os/horizon/service/hidlay.lisp), and its golden file against
 # ScarletNX's hid_layout.h (hidlay.cmake)
 xspe_eval_test(horizon_hid_layout ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}

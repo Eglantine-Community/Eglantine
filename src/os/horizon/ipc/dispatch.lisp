@@ -211,3 +211,22 @@
         (if (/= (handle-object session-handle handle-client-session) handle-none)
             (ksess-send session-handle message-buffer message-buffer-size)
             (ipc-request session-handle message-buffer message-buffer-size)))))
+
+;; svcSendAsyncRequestWithUserBuffer (0x23, UNVERIFIED): validate buffer & session handle, give signaled completion event, serve into user buffer
+(defsvc send-async-request-with-user-buffer
+  (let ((r (vm-ipc-user-buffer message-buffer message-buffer-size)))
+    (declare (type (unsigned-byte 32) r))
+    (cond ((/= r rc-ok) r)
+          ((and (= (handle-object session-handle handle-session) handle-none)
+                (= (handle-object session-handle handle-client-session) handle-none))
+           rc-invalid-handle)
+          (t
+           (let ((ev (event-give 1)))
+             (declare (type (unsigned-byte 32) ev))
+             (if (= ev 0)
+                 rc-out-of-handles
+                 (progn
+                   (setq out-event-handle ev)
+                   (if (/= (handle-object session-handle handle-client-session) handle-none)
+                       (ksess-send session-handle message-buffer message-buffer-size)
+                       (ipc-request session-handle message-buffer message-buffer-size)))))))))

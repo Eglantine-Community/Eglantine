@@ -129,6 +129,7 @@
 (defconstant ms-shared #x04402006)
 (defconstant ms-stack #x045C3C0B)
 (defconstant ms-tls #x0400000C)
+(defconstant ms-transferred #x0440200E)
 (defconstant ms-inaccessible #x10)
 (defconstant msf-can-reprotect #x100)          ; the state's flags (k_memory_block.h)
 (defconstant msf-can-alias #x8000)
@@ -732,15 +733,18 @@
 
 (defconstant tmem-max 256)
 (defconstant handle-tmem 5)      ; the handle kind: transfer memory INDEX
-(declaim (type (simple-array (unsigned-byte 64) (256)) *tmem-addr* *tmem-size*)
+(declaim (type (simple-array (unsigned-byte 64) (256)) *tmem-addr* *tmem-size* *tmem-mapped-addr*)
          (type (simple-array (unsigned-byte 32) (256)) *tmem-refs*))
 (defparameter *tmem-addr* (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *tmem-size* (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *tmem-mapped-addr* (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *tmem-refs* (make-array 256 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *tmem-said* 0)     ; 1 once the log says that UnmapTransferMemory is not implemented
 
 (defun tmem-reset ()
-  (dotimes (i tmem-max) (setf (aref *tmem-addr* i) 0 (aref *tmem-size* i) 0 (aref *tmem-refs* i) 0))
+  (dotimes (i tmem-max)
+    (setf (aref *tmem-addr* i) 0 (aref *tmem-size* i) 0
+          (aref *tmem-mapped-addr* i) 0 (aref *tmem-refs* i) 0))
   (setq *tmem-said* 0)
   nil)
 
@@ -763,6 +767,12 @@
   (when (and (< m tmem-max) (> (aref *tmem-refs* m) 0))
     (setf (aref *tmem-refs* m) (- (aref *tmem-refs* m) 1))
     (when (= (aref *tmem-refs* m) 0)
+      (when (/= (aref *tmem-mapped-addr* m) 0)
+        (let ((dst (aref *tmem-mapped-addr* m)) (sz (aref *tmem-size* m)))
+          (vm-copy dst (aref *tmem-addr* m) sz)
+          (vm-change dst sz 7 ms-free perm-none ma-all 0)
+          (host-wmem-zero dst sz)
+          (setf (aref *tmem-mapped-addr* m) 0)))
       (vm-change (aref *tmem-addr* m) (aref *tmem-size* m) 6 0 perm-rw ma-locked 0)))
   nil)
 
@@ -786,18 +796,60 @@
                          ((= (vm-change address size 6 0 map-perm ma-locked ma-locked) 0)
                           (handle-close h)
                           rc-out-of-resource)
-                         (t (setf (aref *tmem-addr* m) address (aref *tmem-size* m) size (aref *tmem-refs* m) 1)
+                         (t (setf (aref *tmem-addr* m) address (aref *tmem-size* m) size
+                                  (aref *tmem-mapped-addr* m) 0 (aref *tmem-refs* m) 1)
                             (setq out-handle h)
                             rc-ok)))))))))
 
-;; svcUnmapTransferMemory: a stub in ScarletNX's hos.svc, which answers NotImplemented (33) with a line in the log.
-;; MapTransferMemory has no body here either, so no transfer memory is ever mapped
+(defun vm-tmem-region-ok (a size)
+  "target region check for MapTransferMemory (ASLR region outside heap/alias)"
+  (declare (type (unsigned-byte 64) a size))
+  (and (vm-in-region a size +aslr-region-base+ (- +as-end+ +aslr-region-base+))
+       (not (vm-overlaps a size +heap-region-base+ +heap-region-size+))
+       (not (vm-overlaps a size +alias-region-base+ +alias-region-size+))))
+
+;; svcMapTransferMemory (0x51, UNVERIFIED on real hardware)
+(defsvc map-transfer-memory
+  (let ((r (shm-check-range address size))
+        (m (handle-object trmem-handle handle-tmem)))
+    (declare (type (unsigned-byte 32) r m))
+    (cond ((/= r rc-ok) r)
+          ((and (/= owner-perm perm-none) (/= owner-perm perm-r) (/= owner-perm perm-rw))
+           rc-invalid-new-memory-permission)
+          ((= m handle-none) rc-invalid-handle)
+          ((/= size (aref *tmem-size* m)) rc-invalid-size)
+          ((/= (aref *tmem-mapped-addr* m) 0) rc-invalid-state)
+          ((not (vm-tmem-region-ok address size)) rc-invalid-memory-region)
+          ((not (vm-range-ok address size ms-free 0 perm-any ma-all 0)) rc-invalid-current-memory)
+          ((= (vm-change address size 7 ms-transferred owner-perm ma-all 0) 0) rc-out-of-resource)
+          (t (vm-copy (aref *tmem-addr* m) address size)
+             (setf (aref *tmem-mapped-addr* m) address)
+             (tmem-ref m)
+             rc-ok))))
+
+;; svcUnmapTransferMemory (0x52): unmaps an active MapTransferMemory view, or returns NotImplemented (33 = #x4201)
+;; when called on an unmapped/stub handle (preserving ScarletNX compatibility in horizon_vmem)
 (defconstant rc-not-implemented #x4201)
 (defsvc unmap-transfer-memory
-  (when (= *tmem-said* 0)
-    (setq *tmem-said* 1)
-    (say 1 "kernel: UnmapTransferMemory is not implemented (as in ScarletNX): NotImplemented"))
-  rc-not-implemented)
+  (let ((m (handle-object trmem-handle handle-tmem)))
+    (declare (type (unsigned-byte 32) m))
+    (cond ((and (/= m handle-none) (/= (aref *tmem-mapped-addr* m) 0))
+           (let ((r (shm-check-range address size)))
+             (declare (type (unsigned-byte 32) r))
+             (cond ((/= r rc-ok) r)
+                   ((or (/= address (aref *tmem-mapped-addr* m)) (/= size (aref *tmem-size* m)))
+                    rc-invalid-current-memory)
+                   (t (vm-copy address (aref *tmem-addr* m) size)
+                      (vm-change address size 7 ms-free perm-none ma-all 0)
+                      (host-wmem-zero address size)
+                      (setf (aref *tmem-mapped-addr* m) 0)
+                      (tmem-unref m)
+                      rc-ok))))
+          (t
+           (when (= *tmem-said* 0)
+             (setq *tmem-said* 1)
+             (say 1 "kernel: UnmapTransferMemory is not implemented (as in ScarletNX): NotImplemented"))
+           rc-not-implemented))))
 
 ;; svcOutputDebugString: the program's text, to the log. The console gives it to a debugger, and with none it
 ;; returns. As [SCARLETNX] src/nx/hle/svc/svc.c (output_debug_string): 4096 bytes at most, those the program can

@@ -56,10 +56,33 @@
 (defconstant +fs-extra-available+ #x58)
 (defconstant +fs-extra-journal+ #x60)
 
+(defconstant +fsp-reg-cap+ 8)
+
+(declaim
+  (type u8 *fsp-save-root-set* *fsp-prog-verif-enabled*)
+  (type u32 *fsp-said* *fsp-sd-accessible* *fsp-access-log-mode* *fsp-auto-save-disabled*
+        *fsp-access-log-bytes* *fsp-reg-count*)
+  (type u64 *fsp-current-pid* *fsp-loader-pid* *fsp-reg-current-pid*)
+  (type (simple-array u8 (16)) *fsp-sd-seed*)
+  (type (simple-array u8 (8)) *fsp-reg-used* *fsp-reg-storage*)
+  (type (simple-array u64 (8)) *fsp-reg-pid* *fsp-reg-prog*))
+
 (defparameter *fsp-said* 0)   ; bit 0: no RomFS said
 (defparameter *fsp-sd-accessible* 1)
 (defparameter *fsp-access-log-mode* 0)
 (defparameter *fsp-auto-save-disabled* 0)
+(defparameter *fsp-current-pid* 0)
+(defparameter *fsp-loader-pid* 0)
+(defparameter *fsp-reg-current-pid* 0)
+(defparameter *fsp-save-root-set* 0)
+(defparameter *fsp-prog-verif-enabled* 1)
+(defparameter *fsp-access-log-bytes* 0)
+(defparameter *fsp-sd-seed* (make-array 16 :element-type 'u8 :initial-element 0))
+(defparameter *fsp-reg-count* 0)
+(defparameter *fsp-reg-used* (make-array 8 :element-type 'u8 :initial-element 0))
+(defparameter *fsp-reg-pid* (make-array 8 :element-type 'u64 :initial-element 0))
+(defparameter *fsp-reg-prog* (make-array 8 :element-type 'u64 :initial-element 0))
+(defparameter *fsp-reg-storage* (make-array 8 :element-type 'u8 :initial-element 0))
 
 (declaim (notinline fsp-save-size))
 (defun fsp-save-size (type journal)
@@ -69,7 +92,14 @@
 (defun fsp-reset ()
   (fs-files-reset)
   (sysdata-reset)
-  (setq *fsp-said* 0 *fsp-sd-accessible* 1 *fsp-access-log-mode* 0 *fsp-auto-save-disabled* 0)
+  (setq *fsp-said* 0 *fsp-sd-accessible* 1 *fsp-access-log-mode* 0 *fsp-auto-save-disabled* 0
+        *fsp-current-pid* 0 *fsp-loader-pid* 0 *fsp-reg-current-pid* 0
+        *fsp-save-root-set* 0 *fsp-prog-verif-enabled* 1 *fsp-access-log-bytes* 0
+        *fsp-reg-count* 0)
+  (dotimes (i 16) (setf (aref *fsp-sd-seed* i) 0))
+  (dotimes (i +fsp-reg-cap+)
+    (setf (aref *fsp-reg-used* i) 0 (aref *fsp-reg-pid* i) 0
+          (aref *fsp-reg-prog* i) 0 (aref *fsp-reg-storage* i) 0))
   nil)
 
 ;; the last reference to object O went: its slot of the storage's tables back
@@ -169,9 +199,11 @@
   :out-objects ((filesystem "nn::fssrv::sf::IFileSystem"))
   rc-fs-partition-not-found)
 
+;; UNVERIFIED: record calling process id
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1 "SetCurrentProcess"
   :args ((pid pid))
-  :stub t)
+  (setq *fsp-current-pid* pid)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 2 "OpenDataFileSystemByCurrentProcess"
   :out-objects ((filesystem "nn::fssrv::sf::IFileSystem"))
@@ -259,10 +291,12 @@
   :args ((index u16))
   :stub t)
 
+;; UNVERIFIED: offline HLE reports 0 size for uncreated cache storage
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 34 "GetCacheStorageSize"
   :args ((index u16))
   :outs ((size i64) (journal-size i64))
-  :stub t)
+  (setq size 0 journal-size 0)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 35 "CreateSaveDataFileSystemWithHashSalt"
   :args ((attribute "nn::fs::SaveDataAttribute") (creation-info "nn::fs::SaveDataCreationInfo")
@@ -392,9 +426,11 @@
   :out-objects ((notifier "nn::fssrv::sf::IEventNotifier"))
   (fsp-give-notifier notifier))
 
+;; UNVERIFIED: store 16-byte SD card encryption seed
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 620 "SetSdCardEncryptionSeed"
   :args ((seed "nn::fs::EncryptionSeed"))
-  :stub t)
+  (dotimes (i 16) (setf (aref *fsp-sd-seed* i) (wr8 (+ seed i))))
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 630 "SetSdCardAccessibility"
   :args ((accessible b8))
@@ -428,9 +464,11 @@
   (setq mode *fsp-access-log-mode*)
   rc-ok)
 
+;; UNVERIFIED: accept SD access log buffer and accumulate byte count
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1006 "OutputAccessLogToSdCard"
   :buffers ((log #x5))
-  :stub t)
+  (setq *fsp-access-log-bytes* (+ *fsp-access-log-bytes* (wrap 32 log-size)))
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1007 "RegisterUpdatePartition"
   :stub t)
@@ -456,8 +494,10 @@
   (setq usage 0)
   rc-ok)
 
+;; UNVERIFIED: clear save-data root path flag
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1013 "UnsetSaveDataRootPath"
-  :stub t)
+  (setq *fsp-save-root-set* 0)
+  rc-ok)
 
 ;; UNVERIFIED: ported from ScarletNX fs.c
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1200 "OpenMultiCommitManager"
@@ -601,9 +641,11 @@
   :buffers ((out-buffer #x46) (in-buffer #x45) (path #x19 (bytes #x301)))
   :stub t)
 
+;; UNVERIFIED: offline HLE zeroes FileSystemAttribute (has_value = 0 so callers apply default limits)
 (defipc-command "nn::fssrv::sf::IFileSystem" 16 "GetFileSystemAttribute"
   :outs ((attribute "nn::fs::FileSystemAttribute"))
-  :stub t)
+  (sysh-zero-out attribute #xC0)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFile" 0 "Read"
   :args ((option "nn::fs::ReadOption") (offset i64) (size i64))
@@ -687,22 +729,45 @@
   :outs ((count i64))
   :stub t)
 
+;; UNVERIFIED: stateful program registry and loader process tracking
 (defipc-command "nn::fssrv::sf::IProgramRegistry" 0 "RegisterProgram"
   :args ((process-id u64) (program-id u64) (storage-id u8) (data-size i64) (desc-size i64))
   :buffers ((data #x5) (desc #x5))
-  :stub t)
+  (if (or (< data-size 0) (< desc-size 0))
+      rc-fs-invalid-argument
+      (let ((slot +fsp-reg-cap+))
+        (declare (type u32 slot))
+        (dotimes (i +fsp-reg-cap+)
+          (cond ((and (/= (aref *fsp-reg-used* i) 0) (= (aref *fsp-reg-pid* i) process-id))
+                 (setq slot i) (return))
+                ((and (= (aref *fsp-reg-used* i) 0) (= slot +fsp-reg-cap+))
+                 (setq slot i))))
+        (when (< slot +fsp-reg-cap+)
+          (when (= (aref *fsp-reg-used* slot) 0) (setq *fsp-reg-count* (+ *fsp-reg-count* 1)))
+          (setf (aref *fsp-reg-used* slot) 1
+                (aref *fsp-reg-pid* slot) process-id
+                (aref *fsp-reg-prog* slot) program-id
+                (aref *fsp-reg-storage* slot) storage-id))
+        rc-ok)))
 
 (defipc-command "nn::fssrv::sf::IProgramRegistry" 1 "UnregisterProgram"
   :args ((process-id u64))
-  :stub t)
+  (dotimes (i +fsp-reg-cap+)
+    (when (and (/= (aref *fsp-reg-used* i) 0) (= (aref *fsp-reg-pid* i) process-id))
+      (setf (aref *fsp-reg-used* i) 0 (aref *fsp-reg-pid* i) 0
+            (aref *fsp-reg-prog* i) 0 (aref *fsp-reg-storage* i) 0)
+      (when (> *fsp-reg-count* 0) (setq *fsp-reg-count* (- *fsp-reg-count* 1)))))
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IProgramRegistry" 2 "SetCurrentProcess"
   :args ((pid pid))
-  :stub t)
+  (setq *fsp-reg-current-pid* pid)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IProgramRegistry" 256 "SetEnabledProgramVerification"
   :args ((enabled b8))
-  :stub t)
+  (setq *fsp-prog-verif-enabled* (if (/= enabled 0) 1 0))
+  rc-ok)
 
 ;; UNVERIFIED: no packaged code FS is mounted separately from the loaded ExeFS; zero verification data and answer PartitionNotFound
 (defipc-command "nn::fssrv::sf::IFileSystemProxyForLoader" 0 "OpenCodeFileSystem"
@@ -712,14 +777,17 @@
   (dotimes (i buf0-size) (ww8 (+ buf0 i) 0))
   rc-fs-partition-not-found)
 
+;; UNVERIFIED: offline HLE reports programs non-archived and records loader process id
 (defipc-command "nn::fssrv::sf::IFileSystemProxyForLoader" 1 "IsArchivedProgram"
   :args ((process-id u64))
   :outs ((archived b8))
-  :stub t)
+  (setq archived 0)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxyForLoader" 2 "SetCurrentProcess"
   :args ((pid pid))
-  :stub t)
+  (setq *fsp-loader-pid* pid)
+  rc-ok)
 
 ;;; ---- promoted fsp family commands [UNVERIFIED] --------------------------------------------
 
