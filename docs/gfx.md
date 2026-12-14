@@ -29,6 +29,9 @@ same way, its calls as instructions on that state and the state derived
 as this one: `src/core/callplan.lisp` (`defcallapi`, `defapicmd`) holds
 the one planner that inverts them, the calls that give the places a
 presenter wants (`call-state-plan`, `call-op-plan`, `define-api-calls`).
+Each call it solves keeps every earlier want, those the state met before
+any call included: one call that gives two places (Direct3D 8's FVF gives
+the colour and the texel coordinate) is solved for both.
 
 ## Form
 

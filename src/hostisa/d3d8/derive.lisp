@@ -26,7 +26,8 @@
 ;;;;              BLEND...ALPHA ops interpolate by that alpha, DOTPRODUCT3, MULTIPLYADD (ARG0 + ARG1 ARG2),
 ;;;;              LERP (ARG0 ARG1 + (1 - ARG0) ARG2); an argument's DIFFUSE is the shade, CURRENT the stage
 ;;;;              before (the shade at stage 0), TEXTURE the stage's texture, TFACTOR the constant
-;;;;              (D3DRS_TEXTUREFACTOR); COMPLEMENT and ALPHAREPLICATE the operand. Stage s samples texture s.
+;;;;              (D3DRS_TEXTUREFACTOR); COMPLEMENT and ALPHAREPLICATE the operand. Stage s samples texture s;
+;;;;              the texture's fields are its SetTexture's, enabled when a stage up to the first DISABLE has one
 ;;;;              The ops not described (ADDSMOOTH, the PM ops, PREMODULATE, the MODULATE...ADD ops,
 ;;;;              BUMPENVMAP) are not in the calls' domains: no plan makes them
 
@@ -137,8 +138,9 @@
     (dotimes (u 4)
       (let ((a (aref (d8-tex-address g) u)))
         (declare (type u32 a))
+        ;; the texture's fields always; ENABLE: a stage reads it
         (setf (gs texture u enable) (if (and (< u n) (/= a 0)) 1 0))
-        (when (and (< u n) (/= a 0))
+        (progn
           (setf (gs texture u kind) (gfx-code texture-kind d2)
                 (gs texture u format) (d3d8-format-code (aref (d8-tex-format g) u))
                 (gs texture u address) a (gs texture u layout) (gfx-code texture-layout linear)

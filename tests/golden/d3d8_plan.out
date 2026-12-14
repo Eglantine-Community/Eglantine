@@ -14,6 +14,12 @@ set-color-arg1 0 0
 set-alpha-arg1 0 0
 set-shade-mode 1
 d3d8 plan: 6 wants, 4 calls, 0 refused, 0 differ
+set-vertex-shader 144
+d3d8 plan: 3 wants, 1 calls, 0 refused, 0 differ
+set-vertex-shader 144
+set-texture 0 200000 15 100 100 400
+set-color-op 0 2
+d3d8 plan: 12 wants, 3 calls, 0 refused, 0 differ
 draw: draw-primitive-up
 draw-primitive-up 5 2 0 0
 draw wants held: 2 of 2

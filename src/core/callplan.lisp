@@ -299,8 +299,9 @@
   (defun call-state-plan (api-name g wants)
     "the calls giving WANTS ((place value) ...) from G -> (values ((command arg...) ...) refused);
      G becomes the state after the calls. A call that gives several wants is made once: its variables
-     that an earlier want chose stay as chosen, else any change that keeps the earlier wants."
-    (let ((api (find-call-api api-name)) (calls nil) (fixed nil) (refused nil))   ; FIXED: ((command arg...) variables want...)
+     that an earlier want chose stay as chosen, else any change that keeps the earlier wants. Every
+     call keeps every earlier want, those the state met before any call included (KEPT)"
+    (let ((api (find-call-api api-name)) (calls nil) (fixed nil) (refused nil) (kept nil))   ; FIXED: ((command arg...) variables want...)
       (dolist (w wants)
         (destructuring-bind (place target) w
           (call-derive api g)
@@ -317,9 +318,9 @@
                                             calls))
                              (held (and same (cadr (assoc same fixed))))
                              (before (and same (cddr (assoc same fixed)))))
-                        ;; the variables earlier wants chose held; else any, those wants kept
-                        (multiple-value-bind (a vars) (multiple-value-bind (a vars) (call-solve api g cmd args place target held)
-                                                        (if a (values a vars) (and same (call-solve api g cmd args place target nil before))))
+                        ;; the variables earlier wants chose held; else any; every earlier want kept
+                        (multiple-value-bind (a vars) (multiple-value-bind (a vars) (call-solve api g cmd args place target held kept)
+                                                        (if a (values a vars) (and same (call-solve api g cmd args place target nil kept))))
                           (when a
                             (apply (callcmd-fn cmd) g a)
                             (let ((call (cons (callcmd-name cmd) a)))
@@ -332,7 +333,10 @@
               (unless found
                 (push (list place target (format nil "no ~A state call gives it (a draw gives its own: CALL-OP-PLAN)"
                                                  (callapi-title api)))
-                      refused))))))
+                      refused))))
+          ;; a want met (by the state or a call) is kept; a refused one is not
+          (unless (find place refused :key #'first :test #'equal)
+            (setq kept (append kept (list w))))))
       ;; a later call may undo an earlier want
       (call-derive api g)
       (dolist (w wants)
