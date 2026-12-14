@@ -48,6 +48,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#if defined(__sun)
+#include <sys/filio.h> /* FIONREAD: Solaris and illumos keep it here, not in <sys/ioctl.h> */
+#endif
 #include <sys/socket.h>
 #include <unistd.h>
 
