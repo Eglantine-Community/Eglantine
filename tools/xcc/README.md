@@ -615,7 +615,18 @@ and `mem*` functions, `<ctype.h>`, `strtol` and its family, `qsort`,
 `malloc` and its family, the streams and the printf family, `sscanf`,
 `strtod`, `getenv`, `getpid`, `exit`, `atexit`, `abort`, `clock_gettime`,
 `time`, `open`, `read`, `write`, `close`, `lseek`, `unlink`, `rename`,
-`remove`, and the `<math.h>` functions ctil calls.
+`remove`, and the `<math.h>` functions ctil calls. `proc.c` and `pthread.c`
+give the calls of a process through the `sys` numbers 14 to 28
+(`src/isa/cbc/sys.lisp`): `fork`, `wait`, `waitpid`, `pipe`, `dup`, `dup2`,
+`kill`, `raise`, `getppid`, `poll`, `alarm`, `signal`, `sigaction` and its
+sets, `prctl` (`PR_SET_PDEATHSIG`), `sysconf` (`_SC_NPROCESSORS_ONLN`),
+`stat`, `opendir`, `readdir`, `closedir`, `futimens` (the times now), and the
+`<pthread.h>` of one thread. `strdup`, `strndup`, `fseeko` and `ftello` are
+there too. A signal's handler is a function of the image: cbcaot's runtime
+runs it on a state of its own (the last slot), one at a time
+(`tools/cbcaot/runtime.c`, `signal_run`); `sigsetjmp` and `siglongjmp` are
+lowered in place, as `setjmp` is. ctil built by `xcc -o` with this library,
+and no system cc, passes `xcc_ctil_kit` and `xcc_ctil_workkill`.
 
 What they call that the library does not have yet, for Linux and x86-64
 first (the unix resolute `unix.c`, `alsa.c`, `evdev.c` and cbcaot's
@@ -623,12 +634,12 @@ first (the unix resolute `unix.c`, `alsa.c`, `evdev.c` and cbcaot's
 
 | Name | Functions | What the library needs |
 | --- | --- | --- |
-| B1 | `pread`, `pwrite`, `fstat`, `stat`, `ftruncate`, `fcntl`, `mkdir`, `rmdir`, `opendir`, `readdir`, `closedir`, `nftw`, `mkdtemp`, `readlink`, `access`, `pathconf`, `futimens`, `utimensat` | more `sys` numbers for the files, and `struct stat` and `struct dirent` of the library's own |
+| B1 | `pread`, `pwrite`, `fstat`, `ftruncate`, `fcntl`, `mkdir`, `rmdir`, `nftw`, `mkdtemp`, `readlink`, `access`, `pathconf`, `utimensat` (`stat`, `opendir`, `readdir`, `closedir` and `futimens` are there: `proc.c`) | more `sys` numbers for the files |
 | B2 | `mmap`, `munmap`, `mprotect`, `mincore`, `memfd_create` | `sys map` with an address, the protection and a file |
-| B3 | `pthread_create`, the mutexes, the condition variables on `CLOCK_MONOTONIC`, `pthread_once`, `pthread_key_create`, `pthread_atfork`, `sched_yield` | threads in the bitcode: a `sys` that starts a thread with its own `r255` and `r252`, a wait on an address (Linux's `futex`), and `malloc` for more than one thread (its README: "One thread only") |
-| B4 | `sigaction`, `sigemptyset`, `alarm`, `nanosleep`, `poll` | `sys` numbers for signals, the time and the waits; a signal handler is a function of the image |
-| B5 | `ioctl`, `prctl`, `syscall`, `sysconf` | the device calls of the raw hosts (ALSA, evdev, DRM): `ioctl` as a `sys` with the request and an address |
-| B6 | `setenv`, `perror`, `fopen` and the streams' other calls, `snprintf` | C in the library, no `sys` |
+| B3 | a second thread: `pthread_create` gives `EAGAIN` and says it once; a lock of a locked mutex and `pthread_cond_wait` end the program with 134 and a line (they could never end); `pthread_key_create`, `sched_yield` (the types, the mutexes, `pthread_once` and `pthread_atfork` of one thread are there: `pthread.c`) | threads in the bitcode: a `sys` that starts a thread with its own `r255` and `r252`, a wait on an address (Linux's `futex`), and `malloc` for more than one thread (its README: "One thread only") |
+| B4 | `nanosleep`, `sigprocmask` (no mask: `sa_mask` is not kept), `SA_SIGINFO` (refused with `ENOSYS`), a signal that comes while a handler runs (said; its handler does not run) (`sigaction`, the sets, `alarm`, `poll` are there) | a `sys` for the time and the waits; the handler's state as a stack of slots |
+| B5 | `ioctl`, `syscall`, `prctl` and `sysconf` past `PR_SET_PDEATHSIG` and `_SC_NPROCESSORS_ONLN` (`EINVAL`) | the device calls of the raw hosts (ALSA, evdev, DRM): `ioctl` as a `sys` with the request and an address |
+| B6 | `setenv`, `perror`, `fopen` and the streams' other calls, `snprintf` (`strdup`, `strndup`, `fseeko`, `ftello` are there) | C in the library, no `sys` |
 | B7 | `__udivti3`, `__umodti3` | none: xcc's 128-bit division is the bitcode's |
 | B8 | sockets (`socket`, `connect`, `sendmsg`, `recvmsg`): the raw X11 window (`x11_raw`) | `sys` numbers for a socket |
 
@@ -679,7 +690,9 @@ then L1.
 | C7 | cbcaot takes `--march`, `--features` and `--mtune` of the link and lowers for them: its CPU is the build's now (`gen/hostcpu.lisp`), its forms chosen at ctil's time (xcc's side is there; cbcaot says once which forms of its build's CPU an executable may use past `--features`; the runtime `cbcaot_exe` is built for that CPU too) | 300 lines of Lisp |
 | Q1 | `-march=native` in an xcc that a compiler without `<cpuid.h>` built (xcc built by xcc): CPUID as a `sys` of the bitcode, or a call of the host | 50 lines |
 | H1 | a `#include <...>` that is not built in is left out, with no message, and `-I` and `-isystem` are searched for `"..."` only: a header of a library on the disk (Vulkan, SDL 3) is not read | 40 lines |
-| B9 | `fork` (the first name that the link does not find) and the other calls of a process: xcc's own link of the cbcaot step (`cc_link_exec`) needs them, so xcc built by xcc does not link | `sys` numbers for a process |
+| B10 | `setitimer` (ctil's `--profile` only): refused with `ENOSYS`, said once | a `sys` for an interval timer |
+| B11 | `stat`'s nanoseconds of the times are 0; `readdir`'s `d_ino` 0 and `d_type` `DT_UNKNOWN` | the `sys` numbers 26 and 27 with them |
+| B9 | `execv`, `umask`, `chmod` (the names that the link does not find): xcc's own link of the cbcaot step (`cc_link_exec`) needs them, so xcc built by xcc does not link | `sys` numbers for them |
 | G1 | `tools/gui/build.c` knows GNU and Clang by their `--version`, not xcc (`CMAKE_C_COMPILER_ID` is `Unknown`) | 3 lines and a test |
 | A1 | an archiver of xcc: CMake's static libraries use the system's `ar` now (`CMAKE_AR`) | 100 lines |
 | P1 | a plan of the cbcx86 pair for each instruction that calls the step now (division, the floating instructions), and `sys K` from a description of Linux's system calls | 600 lines of Lisp |

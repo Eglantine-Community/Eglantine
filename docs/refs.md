@@ -7945,6 +7945,19 @@ code is never translated or copied. Cite the file and the commit.
   with '=') for src/os/orbis/hle/libci.lisp, from memory of the text *(unverified)*. The `c17` utility
   (utilities/c17.html, read on 2026-12-13): `-l` takes `c`, `l`, `m`, `pthread`, `rt`, `xnet` and `y`, each a
   set of the interfaces of POSIX; tools/xcc/main.c takes `c`, `m`, `pthread`, `rt` and `xnet` as its library.
+  tools/xcc/libc/proc.c and pthread.c, the sys calls 14 to 28 of src/isa/cbc/sys.lisp and their answer in
+  tools/ctil/resolute/unix/unix.c take the meaning of each function of the name. Read on 2026-12-14:
+  pthread_create (functions/pthread_create.html: on failure it returns the error number; EAGAIN, "the system
+  lacked the necessary resources to create another thread"), pthread_cond_wait (functions/pthread_cond_wait.html:
+  called with the mutex locked by the calling thread), fseeko (functions/fseeko.html: "equivalent to the fseek()
+  function except that the offset argument is of type off_t"; EOVERFLOW). From memory of the text
+  *(unverified)*: fork, waitpid (WNOHANG), pipe, dup, dup2, kill, getppid, poll, alarm, sigaction, sigemptyset
+  and the other set functions, sigsetjmp, siglongjmp, stat, opendir, readdir, closedir, futimens (a NULL times
+  argument sets both to now), sysconf, strdup, strndup, pthread_atfork (prepare in the reverse order, parent and
+  child in the order of the calls), _exit. The layouts of `struct sigaction`, `sigset_t`, the pthread types,
+  the `SA_` flags, `SIGPROF` (27) and `_SC_NPROCESSORS_ONLN` (84) in tools/xcc/pp.c are x86-64 glibc's,
+  measured with the system cc on 2026-12-14 (glibc of CachyOS, Linux 7.3.5). Linux's `prctl`
+  (`PR_SET_PDEATHSIG`, 1) is not POSIX: from memory *(unverified)*.
 - **[C23]** ISO/IEC 9899:2024, *Programming languages - C*, as its last public
   working draft N3220 (2024-02-22), https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf.
   6.3.1.3 (conversions of integers), 6.5.5 to 6.5.12 (the operators): what each

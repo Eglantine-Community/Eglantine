@@ -898,7 +898,7 @@ cc_unit(const struct cf_unit *u, const struct cc_target *tg, const char *in, con
  * program but with -nostdlib (tools/xcc/libc/README.md) */
 static const char *const cc_libc[] = {
 	"start.c", "stdio.c", "scanf.c", "sys.c", "malloc.c", "string.c", "ctype.c", "stdlib.c", "strtod.c",
-	"math.c", NULL
+	"math.c", "proc.c", "pthread.c", NULL
 };
 static int no_libc;
 
@@ -963,6 +963,9 @@ cc_link_exec(const char *image, const char *out)
 		args[5] = (char *)out;
 		args[6] = (char *)image;
 		args[7] = NULL;
+		/* a new file, as a linker writes it: an executable of the name
+		 * that runs now keeps its own (no ETXTBSY) */
+		(void)unlink(out);
 		fflush(stdout);
 		fflush(stderr);
 		pid = fork();

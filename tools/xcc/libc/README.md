@@ -14,7 +14,7 @@ standard and IEEE 754 allow, not bit for bit another library's.
 
 | File | What it gives |
 | --- | --- |
-| `string.c` | `<string.h>`: the `mem*` and `str*` functions, `strtok_r`, `memmem`, `strerror` (glibc's texts) |
+| `string.c` | `<string.h>`: the `mem*` and `str*` functions (`strdup` and `strndup` are in `malloc.c`), `strtok_r`, `memmem`, `strerror` (glibc's texts) |
 | `ctype.c` | `<ctype.h>` in the "C" locale, the only one: ASCII |
 | `stdlib.c` | `strtol` and its family (C23's `0b` too), `atoi`, `abs`, `qsort`, `bsearch`, `errno` (with `--native` the host's, which the resolute gives) |
 | `malloc.c` | `malloc`, `free`, `calloc`, `realloc`: size classes in slabs of 64 KiB, no header on a small block |
@@ -24,6 +24,8 @@ standard and IEEE 754 allow, not bit for bit another library's.
 | `stdio.c` | `<stdio.h>`: streams over the sys call's files, and the printf family, its floating conversions exact |
 | `scanf.c` | `sscanf` and `vsscanf`, every C23 conversion but `long double`'s (no value in the bitcode: the scan stops there); it calls `strtod.c` |
 | `strtod.c` | `strtod`, `strtof`, `atof`, correctly rounded ([CLINGER90]) |
+| `proc.c` | POSIX's calls of a process over the sys calls 14 to 28: `fork` (with `pthread_atfork`'s handlers), `waitpid`, pipes, `dup2`, `kill`, `poll`, `alarm`, `signal` and `sigaction` (a handler is a function of the image), the signal sets, `prctl`'s `PR_SET_PDEATHSIG`, `sysconf`'s processors, `stat`, a directory's names, `futimens`, `_exit` ([POSIX]) |
+| `pthread.c` | `<pthread.h>` of one thread: `pthread_create` gives `EAGAIN` (B3 in `tools/xcc/README.md`), a mutex is a word, a wait that could never end ends the program with 134 and a line |
 
 A program takes the library by naming its files with its own:
 `xcc --bitcode prog.c tools/xcc/libc/*.c`. The declarations are xcc's

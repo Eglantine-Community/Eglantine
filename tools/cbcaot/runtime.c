@@ -66,6 +66,21 @@ extern const uint64_t cbc_aot_fns[];
 uint64_t CTIL_N(aot_call)(uint32_t slot, uint64_t pc, uint64_t sig, uint64_t regs, uint64_t fault);
 
 #define CBC_AOT_THREADS 256u /* runtime.lisp's +aot-threads+ */
+#define CBC_AOT_SIGNAL_SLOT (CBC_AOT_THREADS - 1) /* the state of a signal's handler (signal_run) */
+
+/* the end of a call into the image (runtime.lisp's aot_call): FAULT 1 a run that ended otherwise than by the
+ * function's return (said), 2 + 256 * status the program's own end (exit or _Exit below the call) */
+static void call_end(uint64_t fault)
+{
+	if (fault >= 2)
+		exit((int)((fault >> 8) & 0xff));
+	if (fault)
+		exit(3);
+}
+
+static void signal_run(uint64_t pc, int sig);
+/* the unix resolute's (unix.c): the runner of a signal's handler that is a function of the image */
+extern void (*CTIL_N(cbc_signal_hook))(uint64_t pc, int sig);
 
 static pthread_once_t load_once = PTHREAD_ONCE_INIT;
 static int32_t load_status = -1;
@@ -254,6 +269,7 @@ static void load(void)
 			"memory with its parent\n");
 		return;
 	}
+	CTIL_N(cbc_signal_hook) = signal_run;
 	load_status = 0;
 }
 
@@ -408,10 +424,10 @@ uint32_t CTIL_N(host_aot_slot)(void)
 	if (slot_1 == 0) {
 		uint32_t s = __atomic_fetch_add(&slots, 1u, __ATOMIC_RELAXED);
 
-		if (s >= CBC_AOT_THREADS) {
+		if (s >= CBC_AOT_SIGNAL_SLOT) {
 			fprintf(stderr, "cbcaot: host thread %" PRIu32 " runs bitcode: the runtime has states for %u\n", s + 1,
-				CBC_AOT_THREADS);
-			return s;
+				CBC_AOT_SIGNAL_SLOT);
+			return CBC_AOT_THREADS;
 		}
 		slot_1 = s + 1;
 	}
@@ -448,7 +464,29 @@ uint64_t cbc_aot_call(const uint8_t *desc, const uint64_t *regs)
 		exit(3);
 	r = CTIL_N(aot_call)(slot, pc, (uint64_t)(uintptr_t)(desc + 8), (uint64_t)(uintptr_t)regs,
 			     (uint64_t)(uintptr_t)&fault);
-	if (fault)
-		exit(3);
+	call_end(fault);
 	return r;
+}
+
+/* A signal's handler, a function of the image that the program gave the bitcode's sys signal (the unix
+ * resolute's cbc_signal_hook, set at load): it runs on a state of its own, the last slot, with its own stack and
+ * TLS block, as a thread would, while the state it came on waits where the signal found it. One handler at a
+ * time: a signal that comes while one runs is said, and its handler does not run. A handler that ends the
+ * program (exit, _exit) ends the process with its status */
+static void signal_run(uint64_t pc, int sig)
+{
+	static const char letters[] = "v:i";
+	static int busy;
+	uint64_t regs[14] = {(uint64_t)sig}, fault = 0;
+
+	if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
+		static const char m[] = "cbcaot: a signal came while a handler ran: its handler does not run\n";
+
+		(void)!write(2, m, sizeof m - 1);
+		return;
+	}
+	(void)CTIL_N(aot_call)(CBC_AOT_SIGNAL_SLOT, pc, (uint64_t)(uintptr_t)letters, (uint64_t)(uintptr_t)regs,
+			       (uint64_t)(uintptr_t)&fault);
+	__atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+	call_end(fault);
 }

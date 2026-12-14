@@ -2308,7 +2308,10 @@ sys_call(uint32_t n, int d)
  * from that call comes back here); it gives 0. longjmp(b, v) puts them back
  * and goes there, giving v, or 1 for a v of 0. Objects in registers come
  * back as they were at the setjmp: those changed since are indeterminate in
- * C (7.13.2.1), the volatile ones live in the frame. */
+ * C (7.13.2.1), the volatile ones live in the frame. sigsetjmp and
+ * siglongjmp ([POSIX]) are the same: a program of xcc has no signal mask
+ * (no sigprocmask), so sigsetjmp's second argument, evaluated, has none to
+ * keep. */
 static int
 jmp_call(uint32_t n, int d)
 {
@@ -2320,11 +2323,15 @@ jmp_call(uint32_t n, int d)
 	    L.units[L.cur].def[A_.iv[callee]] != 0)
 		return 0;
 	name = sym_str(S_.name[A_.iv[callee]]);
-	if (strcmp(name, "setjmp") == 0 || strcmp(name, "_setjmp") == 0) {
-		if (na != 1)
-			refuse("%s with %u arguments: it takes one", name, na);
+	if (strcmp(name, "setjmp") == 0 || strcmp(name, "_setjmp") == 0 || strcmp(name, "sigsetjmp") == 0) {
+		uint32_t want = name[0] == 's' && name[1] == 'i' ? 2 : 1;
+
+		if (na != want)
+			refuse("%s with %u arguments: it takes %u", name, na, want);
 		deep(d + 3);
 		gen(A_.lst[A_.b[n]], d);
+		if (want == 2)
+			gen(A_.lst[A_.b[n] + 1], d + 1);
 		kept = d ? frame_alloc(8 * (uint32_t)d, 8) : 0;
 		for (j = 0; j < d; j++)
 			mem(O_ST, 3, R(j), R_SP, frame_off(kept + 8 * (uint32_t)j));
@@ -2341,7 +2348,7 @@ jmp_call(uint32_t n, int d)
 			mem(O_LD, 3, R(j), R_SP, frame_off(kept + 8 * (uint32_t)j));
 		return 1;
 	}
-	if (strcmp(name, "longjmp") == 0 || strcmp(name, "_longjmp") == 0) {
+	if (strcmp(name, "longjmp") == 0 || strcmp(name, "_longjmp") == 0 || strcmp(name, "siglongjmp") == 0) {
 		uint32_t one = newlab();
 
 		if (na != 2)
@@ -2801,7 +2808,7 @@ inl_scan(uint32_t n, struct inl_scan *sc)
 	case CA_CALL:
 		name = A_.kind[A_.a[n]] == CA_ID && S_.kind[A_.iv[A_.a[n]]] == CS_FUNC ?
 		    sym_str(S_.name[A_.iv[A_.a[n]]]) : "";
-		if (strcmp(name, "setjmp") == 0 || strcmp(name, "_setjmp") == 0)
+		if (strcmp(name, "setjmp") == 0 || strcmp(name, "_setjmp") == 0 || strcmp(name, "sigsetjmp") == 0)
 			sc->bad = 1;
 		for (i = 0; i < A_.c[n]; i++) {
 			b = i + inl_scan(A_.lst[A_.b[n] + i], sc);

@@ -136,7 +136,8 @@
 
 ;; a function of the image at PC for a thunk on SLOT's state: its signature (the host table's letters) at
 ;; host address SIG, the SysV registers the thunk saved at REGS (rdi to r9, then xmm0 to xmm7) -> r0; a
-;; run that ends otherwise than at the halt is said, and FAULT (a host address) gets 1
+;; run that ends otherwise than at the halt is said, and FAULT (a host address) gets 1, or 2 + 256 * the status
+;; for the program's own end (exit, _Exit), which runtime.c ends the process with
 (define-entry aot-call "aot_call" (slot pc sig regs fault)
   (declare (type u32 slot) (type u64 pc sig regs fault))
   (when (= (aot-thread slot) 0)
@@ -167,8 +168,12 @@
     (setf (aref *aot-depth* slot) depth)
     (let ((r (aref (cbc-r cpu) 0)))
       (declare (type u64 r))
-      (unless (and (= (cbc-exc cpu) +exc-halt+) (= (cbc-pc cpu) (aref *aot-halt* slot)))
-        (aot-say-exception cpu 1)
-        (cbc-store 64 fault 1))
+      (cond ((and (= (cbc-exc cpu) +exc-halt+) (= (cbc-pc cpu) (aref *aot-halt* slot))))
+            ;; the program's own end below the call (exit, _Exit): FAULT says it, with the status, as
+            ;; aot-main ends the process for one on the main thread
+            ((= (cbc-exc cpu) +exc-halt+)
+             (cbc-store 64 fault (+ 2 (* 256 (logand r #xFF)))))
+            (t (aot-say-exception cpu 1)
+               (cbc-store 64 fault 1)))
       (setf (cbc-pc cpu) pc0 (cbc-npc cpu) npc0 (cbc-exc cpu) exc0 (aref (cbc-r cpu) +reg-lr+) lr0)
       r)))

@@ -39,6 +39,41 @@
 ;;;;                                   bytes and a zero at buf when they fit max;
 ;;;;                                   -ENOENT where it has none
 ;;;;
+;;;; The calls of a process (B3 to B6, B9 of tools/xcc/README.md), with the
+;;;; meaning of POSIX's function of the name ([POSIX]); a signal's number is
+;;;; tools/xcc's <signal.h>'s (Linux's), which a resolute turns into its own:
+;;;;
+;;;;  14 fork ()                    -> 0 in the child, the child's id in the parent
+;;;;  15 wait (pid status options)  -> the id of the child that ended; a 32-bit
+;;;;                                   status at status (when not 0): the exit
+;;;;                                   status times 256, or the signal that ended
+;;;;                                   it; options bit 0 WNOHANG (-> 0 when none ended)
+;;;;  16 pipe (fds)                 -> 0; two 32-bit descriptors at fds, read then write
+;;;;  17 dup (fd)                   -> the new descriptor
+;;;;  18 dup2 (fd fd2)              -> fd2
+;;;;  19 kill (pid signal)          -> 0
+;;;;  20 getppid ()                 -> the parent's id
+;;;;  21 poll (fds n timeout)       -> the descriptors ready; n entries of 8 bytes at
+;;;;                                   fds: a 32-bit descriptor, the 16-bit events
+;;;;                                   asked and those that came (POLLIN 1, POLLPRI
+;;;;                                   2, POLLOUT 4, POLLERR 8, POLLHUP 16, POLLNVAL
+;;;;                                   32); timeout in ms, -1 none; at most 256
+;;;;  22 signal (signal handler)    -> the handler before: 0 the default, 1
+;;;;                                   ignored, else a function of the image (void
+;;;;                                   f(int)), which a runtime that runs the
+;;;;                                   image's blocks runs on a state of its own
+;;;;                                   (tools/cbcaot/runtime.c); a machine with no
+;;;;                                   such runtime: -ENOSYS for a function
+;;;;  23 alarm (seconds)            -> the seconds left of the alarm before
+;;;;  24 parent-death (signal)      -> 0; the signal this process gets when its
+;;;;                                   parent ends (-ENOSYS where the host has none)
+;;;;  25 cpus ()                    -> the processors on line, at least 1
+;;;;  26 stat (path buf)            -> 0; tools/xcc's struct stat (<sys/stat.h>,
+;;;;                                   144 bytes) at buf
+;;;;  27 dir (path buf max)         -> the bytes of the directory's names, each
+;;;;                                   ended by a zero, at buf when they fit max
+;;;;  28 touch (fd)                 -> 0; the file's times now
+;;;;
 ;;;; A path is a string ending in a zero byte.
 
 (in-package :isa.cbc)
@@ -57,6 +92,21 @@
 (defconstant +sys-unmap+ 11)
 (defconstant +sys-arg+ 12)
 (defconstant +sys-env+ 13)
+(defconstant +sys-fork+ 14)
+(defconstant +sys-wait+ 15)
+(defconstant +sys-pipe+ 16)
+(defconstant +sys-dup+ 17)
+(defconstant +sys-dup2+ 18)
+(defconstant +sys-kill+ 19)
+(defconstant +sys-getppid+ 20)
+(defconstant +sys-poll+ 21)
+(defconstant +sys-signal+ 22)
+(defconstant +sys-alarm+ 23)
+(defconstant +sys-parent-death+ 24)
+(defconstant +sys-cpus+ 25)
+(defconstant +sys-stat+ 26)
+(defconstant +sys-dir+ 27)
+(defconstant +sys-touch+ 28)
 (defconstant +sys-enoent+ 2)
 (defconstant +sys-ebadf+ 9)
 (defconstant +sys-enosys+ 38)

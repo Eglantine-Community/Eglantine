@@ -27,6 +27,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -327,7 +328,8 @@ static int64_t cbc_err(int e)
 	return -(int64_t)e;
 #else
 	static const struct { int host, cbc; } t[] = {
-		{ENOENT, 2}, {EINTR, 4}, {EIO, 5}, {EBADF, 9}, {EAGAIN, 11}, {ENOMEM, 12}, {EACCES, 13},
+		{EPERM, 1}, {ENOENT, 2}, {ESRCH, 3}, {EINTR, 4}, {EIO, 5}, {EBADF, 9}, {ECHILD, 10}, {EAGAIN, 11},
+		{ENOMEM, 12}, {EACCES, 13}, {EBUSY, 16},
 		{EFAULT, 14}, {EEXIST, 17}, {ENOTDIR, 20}, {EISDIR, 21}, {EINVAL, 22}, {EMFILE, 24}, {ENOSPC, 28},
 		{ESPIPE, 29}, {EROFS, 30}, {EPIPE, 32}, {EDOM, 33}, {ERANGE, 34}, {ENAMETOOLONG, 36},
 		{ENOSYS, 38},
@@ -375,6 +377,241 @@ int *__xcc_errno(void)
 	return &errno;
 }
 #endif
+
+/* N bytes at the bitcode's EA into DST -> 1, or 0 when they run past its memory */
+static int cbc_get(uint64_t ea, void *dst, uint32_t n)
+{
+	uint8_t *p, *d = dst;
+	uint32_t m;
+
+	while (n > 0) {
+		m = CTIL_N(cbc_span)(ea, n, &p);
+		if (m == 0)
+			return 0;
+		memcpy(d, p, m);
+		d += m, ea += m, n -= m;
+	}
+	return 1;
+}
+
+/* The bitcode's signal numbers are Linux's (tools/xcc's <signal.h>); a host's are its own. Only those that
+ * <signal.h> names are taken: another is EINVAL */
+static const int cbc_sig_host[32] = {
+	0, SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2,
+	SIGPIPE, SIGALRM, SIGTERM, 0, SIGCHLD, 0, 0, 0, 0, 0, 0, SIGXCPU, SIGXFSZ, 0, SIGPROF, 0, 0, 0, 0,
+};
+
+static int cbc_sig_of_host(int h)
+{
+	int s;
+
+	for (s = 1; s < 32; s++)
+		if (cbc_sig_host[s] == h)
+			return s;
+	return 0;
+}
+
+/* The handler of a signal, a function of the image (sys 22, signal): the runtime that runs the image's blocks
+ * sets the hook (tools/cbcaot/runtime.c), which runs the function on a state of its own; where none is set
+ * (the interpreter of src/sys/cbc) only SIG_DFL and SIG_IGN are taken */
+void (*CTIL_N(cbc_signal_hook))(uint64_t pc, int sig);
+static uint64_t cbc_sig_fn[32];
+
+static void cbc_on_signal(int h)
+{
+	int s = cbc_sig_of_host(h), e = errno;
+
+	if (s != 0 && cbc_sig_fn[s] > 1 && CTIL_N(cbc_signal_hook))
+		CTIL_N(cbc_signal_hook)(cbc_sig_fn[s], s);
+	errno = e;
+}
+
+/* poll's events: the bitcode's (Linux's) to the host's, and back */
+static short cbc_poll_host(int v)
+{
+	return (short)((v & 1 ? POLLIN : 0) | (v & 2 ? POLLPRI : 0) | (v & 4 ? POLLOUT : 0) | (v & 8 ? POLLERR : 0) |
+		       (v & 16 ? POLLHUP : 0) | (v & 32 ? POLLNVAL : 0));
+}
+
+static int cbc_poll_cbc(short v)
+{
+	return (v & POLLIN ? 1 : 0) | (v & POLLPRI ? 2 : 0) | (v & POLLOUT ? 4 : 0) | (v & POLLERR ? 8 : 0) |
+	       (v & POLLHUP ? 16 : 0) | (v & POLLNVAL ? 32 : 0);
+}
+
+/* the system calls of a process, 14 to 28 (src/isa/cbc/sys.lisp), with POSIX's meaning ([POSIX]) */
+static int64_t cbc_sys_process(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2)
+{
+	char p0[4096];
+	pid_t pid;
+	int st, fd[2];
+
+	switch (k) {
+	case 14: /* fork */
+		fflush(stdout);
+		fflush(stderr);
+		pid = fork();
+		return pid < 0 ? cbc_err(errno) : (int64_t)pid;
+	case 15: { /* wait (pid, status, options): the status in Linux's form, the options' bit 0 WNOHANG */
+		int32_t cs;
+
+		pid = waitpid((pid_t)(int64_t)a0, &st, (a2 & 1) ? WNOHANG : 0);
+		if (pid < 0)
+			return cbc_err(errno);
+		if (pid > 0 && a1 != 0) {
+			cs = WIFEXITED(st) ? (WEXITSTATUS(st) & 0xff) << 8
+			     : WIFSIGNALED(st) ? (cbc_sig_of_host(WTERMSIG(st)) & 0x7f) : 0x7f;
+			if (!CTIL_N(cbc_put)(a1, &cs, 4))
+				return cbc_err(EFAULT);
+		}
+		return (int64_t)pid;
+	}
+	case 16: { /* pipe (fds): two 32-bit descriptors */
+		int32_t two[2];
+
+		if (pipe(fd) != 0)
+			return cbc_err(errno);
+		two[0] = fd[0], two[1] = fd[1];
+		return CTIL_N(cbc_put)(a0, two, 8) ? 0 : cbc_err(EFAULT);
+	}
+	case 17: /* dup */
+		st = dup((int)a0);
+		return st < 0 ? cbc_err(errno) : st;
+	case 18: /* dup2 */
+		st = dup2((int)a0, (int)a1);
+		return st < 0 ? cbc_err(errno) : st;
+	case 19: /* kill (pid, signal) */
+		if (a1 >= 32 || (a1 != 0 && cbc_sig_host[a1] == 0))
+			return cbc_err(EINVAL);
+		return kill((pid_t)(int64_t)a0, a1 ? cbc_sig_host[a1] : 0) == 0 ? 0 : cbc_err(errno);
+	case 20: /* getppid */
+		return (int64_t)getppid();
+	case 21: { /* poll (fds, n, timeout in ms): each entry a 32-bit descriptor, then the events asked and the
+		    * events that came, 16 bits each */
+		struct pollfd f[256];
+		uint8_t e[8];
+		uint64_t i;
+		int n;
+
+		if (a1 > 256)
+			return cbc_err(EINVAL);
+		for (i = 0; i < a1; i++) {
+			if (!cbc_get(a0 + 8 * i, e, 8))
+				return cbc_err(EFAULT);
+			f[i].fd = (int)((uint32_t)e[0] | (uint32_t)e[1] << 8 | (uint32_t)e[2] << 16 | (uint32_t)e[3] << 24);
+			f[i].events = cbc_poll_host(e[4] | e[5] << 8);
+			f[i].revents = 0;
+		}
+		n = poll(f, (nfds_t)a1, (int)(int64_t)a2);
+		if (n < 0)
+			return cbc_err(errno);
+		for (i = 0; i < a1; i++) {
+			int v = cbc_poll_cbc(f[i].revents);
+
+			e[0] = (uint8_t)v, e[1] = (uint8_t)(v >> 8);
+			if (!CTIL_N(cbc_put)(a0 + 8 * i + 6, e, 2))
+				return cbc_err(EFAULT);
+		}
+		return n;
+	}
+	case 22: { /* signal (signal, handler): 0 the default, 1 ignored, else a function of the image -> the
+		    * handler before */
+		struct sigaction sa;
+		uint64_t old;
+
+		if (a0 == 0 || a0 >= 32 || cbc_sig_host[a0] == 0 || a0 == 9)
+			return cbc_err(EINVAL);
+		if (a1 > 1 && !CTIL_N(cbc_signal_hook)) {
+			fprintf(stderr, "cbc sys signal: a handler of signal %" PRIu64 " that is a function of the image, "
+			    "and this machine runs none (only cbcaot's runtime does): -ENOSYS\n", a0);
+			return cbc_err(ENOSYS);
+		}
+		memset(&sa, 0, sizeof sa);
+		sigemptyset(&sa.sa_mask);
+		sa.sa_flags = SA_RESTART;
+		sa.sa_handler = a1 == 0 ? SIG_DFL : a1 == 1 ? SIG_IGN : cbc_on_signal;
+		old = cbc_sig_fn[a0];
+		cbc_sig_fn[a0] = a1;
+		if (sigaction(cbc_sig_host[a0], &sa, NULL) != 0) {
+			cbc_sig_fn[a0] = old;
+			return cbc_err(errno);
+		}
+		return (int64_t)old;
+	}
+	case 23: /* alarm (seconds) -> the seconds left of the one before */
+		return (int64_t)alarm((unsigned)a0);
+	case 24: /* parent-death (signal): the signal this process gets when its parent ends */
+#if defined(__linux__)
+		if (a0 >= 32 || (a0 != 0 && cbc_sig_host[a0] == 0))
+			return cbc_err(EINVAL);
+		return prctl(PR_SET_PDEATHSIG, (unsigned long)(a0 ? cbc_sig_host[a0] : 0), 0UL, 0UL, 0UL) == 0
+			? 0 : cbc_err(errno);
+#else
+		return cbc_err(ENOSYS);
+#endif
+	case 25: { /* cpus: the processors on line */
+		long n = sysconf(_SC_NPROCESSORS_ONLN);
+
+		return n < 1 ? 1 : n;
+	}
+	case 26: { /* stat (path, buf): tools/xcc's struct stat of 144 bytes: the device, the inode and the links
+		    * at 0, 8 and 16, the mode at 24 (32 bits), the size at 48, the block size and blocks at 56 and 64,
+		    * the times at 72, 88 and 104 (the seconds; the nanoseconds 0) */
+		struct stat sb;
+		uint8_t b[144];
+		uint64_t w;
+		uint32_t mode;
+
+		if (!CTIL_N(cbc_path)(a0, p0, sizeof p0))
+			return cbc_err(ENAMETOOLONG);
+		if (stat(p0, &sb) != 0)
+			return cbc_err(errno);
+		memset(b, 0, sizeof b);
+#define CBC_PUT8(at, v) (w = (uint64_t)(v), memcpy(b + (at), &w, 8))
+		CBC_PUT8(0, sb.st_dev);
+		CBC_PUT8(8, sb.st_ino);
+		CBC_PUT8(16, sb.st_nlink);
+		mode = (uint32_t)(sb.st_mode & 07777) | (S_ISDIR(sb.st_mode) ? 0040000u : S_ISREG(sb.st_mode) ? 0100000u
+		       : S_ISLNK(sb.st_mode) ? 0120000u : S_ISFIFO(sb.st_mode) ? 0010000u : S_ISCHR(sb.st_mode) ? 0020000u
+		       : S_ISBLK(sb.st_mode) ? 0060000u : S_ISSOCK(sb.st_mode) ? 0140000u : 0u);
+		memcpy(b + 24, &mode, 4);
+		CBC_PUT8(48, sb.st_size);
+		CBC_PUT8(56, sb.st_blksize);
+		CBC_PUT8(64, sb.st_blocks);
+		CBC_PUT8(72, sb.st_atime);
+		CBC_PUT8(88, sb.st_mtime);
+		CBC_PUT8(104, sb.st_ctime);
+#undef CBC_PUT8
+		return CTIL_N(cbc_put)(a1, b, sizeof b) ? 0 : cbc_err(EFAULT);
+	}
+	case 27: { /* dir (path, buf, max): the names in the directory, each ended by a zero, at buf when they fit
+		    * max -> their bytes */
+		DIR *d;
+		struct dirent *de;
+		uint64_t at = 0;
+
+		if (!CTIL_N(cbc_path)(a0, p0, sizeof p0))
+			return cbc_err(ENAMETOOLONG);
+		d = opendir(p0);
+		if (!d)
+			return cbc_err(errno);
+		while ((de = readdir(d)) != NULL) {
+			size_t n = strlen(de->d_name) + 1;
+
+			if (at + n <= a2 && !CTIL_N(cbc_put)(a1 + at, de->d_name, (uint32_t)n)) {
+				closedir(d);
+				return cbc_err(EFAULT);
+			}
+			at += n;
+		}
+		closedir(d);
+		return (int64_t)at;
+	}
+	case 28: /* touch (fd): its times now */
+		return futimens((int)a0, NULL) == 0 ? 0 : cbc_err(errno);
+	}
+	return cbc_err(ENOSYS);
+}
 
 int64_t CTIL_N(host_cbc_sys)(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                              uint64_t a5)
@@ -474,7 +711,9 @@ int64_t CTIL_N(host_cbc_sys)(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2, 
 		return v == NULL ? cbc_err(ENOENT) : CTIL_N(cbc_string_out)(v, a1, a2);
 	}
 	}
-	fprintf(stderr, "cbc sys %" PRIu32 ": no such call (src/isa/cbc/sys.lisp: 1 to 13 reach the host, 0 ends "
+	if (k >= 14 && k <= 28)
+		return cbc_sys_process(k, a0, a1, a2);
+	fprintf(stderr, "cbc sys %" PRIu32 ": no such call (src/isa/cbc/sys.lisp: 1 to 28 reach the host, 0 ends "
 	    "the program in the bitcode): -ENOSYS\n", k);
 	return -38;
 }

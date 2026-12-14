@@ -253,8 +253,6 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         libc/ctype.c libc/stdlib.c)
     xcc_program(errno errno.c libc/stdio.c libc/sys.c libc/malloc.c libc/string.c libc/ctype.c libc/stdlib.c
         NATIVE_ONLY)
-    # its executable (cbcaot --exec) is refused: the host's fork and waitpid are not in cbcaot's runtime (B9)
-    set(cc_exec_refused_fork fork waitpid)
     xcc_program(fork fork.c libc/stdio.c libc/sys.c libc/malloc.c libc/string.c libc/ctype.c libc/stdlib.c NATIVE_ONLY)
     xcc_program(unistd unistd.c libc/sys.c libc/stdio.c libc/malloc.c libc/string.c libc/ctype.c libc/stdlib.c)
     xcc_program(jmp jmp.c)
@@ -283,6 +281,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     if(TARGET cbcaot)
         add_test(NAME xcc_exec
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${cc_t}/exec.c -DSTART=${cc_t}/start.c
+                -DPOSIX=${cc_t}/process.c
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_exec -P ${cc_t}/exec.cmake)
     endif()
     # -march, -mtune, -mcpu, -m32 and -m64 (tools/xcc/README.md, "The CPU of the link"): each level's macros, the
@@ -333,9 +332,9 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
             COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}> -DXCC=$<TARGET_FILE:xcc>
                 -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${cc_t}/kithost.cmake)
     endif()
-    # xcc builds ctil (#967): the ctil target's own C and the library, --native, through cbcaot and the runtime into a
-    # binary that lowers this tree's machine to the kit.c the build's ctil wrote, byte for byte. Without __unix__: the
-    # worker processes and the run cache are the unix path (#967 item 8)
+    # xcc builds ctil (#967): the ctil target's own C by xcc -o, with xcc's library and no system cc or linker (L1,
+    # B3 to B9), into a binary that lowers this tree's machine to the kit.c the build's ctil wrote, byte for byte.
+    # With __unix__: the worker processes and the run cache are the unix path (#967 item 8)
     if(TARGET cbcaot AND TARGET ctil AND kit_c)
         get_target_property(cc_ctil_objs ctil_objs SOURCES)
         get_target_property(cc_ctil_engines ctil_engines3 SOURCES)
@@ -350,10 +349,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
                 list(APPEND cc_ctil_aot_srcs ${f})
             endif()
         endforeach()
-        set(cc_ctil_aot_lib)
-        foreach(f start.c stdio.c scanf.c sys.c malloc.c string.c ctype.c stdlib.c strtod.c math.c)
-            list(APPEND cc_ctil_aot_lib ${PROJECT_SOURCE_DIR}/tools/xcc/libc/${f})
-        endforeach()
+        file(GLOB cc_ctil_aot_lib ${PROJECT_SOURCE_DIR}/tools/xcc/libc/*.c)
         set(cc_ctil_aot_defs "CTIL_PRELUDE=\"${PROJECT_SOURCE_DIR}/tools/ctil/lisp/prelude.lisp\""
             "CTIL_CLSYMS=\"${PROJECT_SOURCE_DIR}/tools/ctil/lisp/clsyms.lisp\"")
         if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -369,12 +365,10 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         endif()
         set(cc_ctil_aot ${CMAKE_CURRENT_BINARY_DIR}/xcc_ctil_aot)
         add_custom_command(OUTPUT ${cc_ctil_aot}
-            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DCBCAOT=$<TARGET_FILE:cbcaot>
-                -DRT=$<TARGET_FILE:cbcaot_rt> -DCC=${CMAKE_C_COMPILER} "-DDEFS=${cc_ctil_aot_defs}"
-                "-DINCS=${cc_ctil_incs}"
-                "-DSRCS=${cc_ctil_aot_srcs}" "-DLIBC=${cc_ctil_aot_lib}" -DOUT=${cc_ctil_aot} -P ${cc_t}/ctilaot.cmake
-            DEPENDS xcc cbcaot cbcaot_rt ${cc_ctil_aot_srcs} ${cc_ctil_aot_lib} ${cc_t}/ctilaot.cmake
-            COMMENT "xcc: ctil's C and the library, ahead of time (cbcaot), linked"
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> "-DDEFS=${cc_ctil_aot_defs}"
+                "-DINCS=${cc_ctil_incs}" "-DSRCS=${cc_ctil_aot_srcs}" -DOUT=${cc_ctil_aot} -P ${cc_t}/ctilaot.cmake
+            DEPENDS xcc cbcaot ${cc_ctil_aot_srcs} ${cc_ctil_aot_lib} ${cc_t}/ctilaot.cmake
+            COMMENT "xcc: ctil's C by xcc -o, with xcc's library and no system cc"
             VERBATIM)
         list(APPEND cc_images ${cc_ctil_aot})
         add_test(NAME xcc_ctil_kit

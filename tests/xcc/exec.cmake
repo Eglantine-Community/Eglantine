@@ -2,7 +2,7 @@
 # xcc -o with cbcaot --exec (L1, src/rec/elfexe.lisp): the executable written with no linker and no C compiler
 # (the PATH has none), a static ELF of x86-64 (no interpreter: its first program header is PT_PHDR, its second a
 # PT_LOAD), run with arguments: what it prints and its status.
-# cmake -DXCC=... -DSRC=tests/xcc/exec.c [-DSTART=tests/xcc/start.c] -DOUT=... -P exec.cmake
+# cmake -DXCC=... -DSRC=tests/xcc/exec.c [-DSTART=tests/xcc/start.c] [-DPOSIX=tests/xcc/process.c] -DOUT=... -P exec.cmake
 execute_process(COMMAND ${CMAKE_COMMAND} -E env PATH=/nonexistent ${XCC} -o ${OUT} ${SRC}
     OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
@@ -38,5 +38,24 @@ if(START)
         "start: counter 42\nstart: atexit 2\nstart: atexit 1\n")
     if(NOT rc EQUAL 23 OR NOT o STREQUAL want OR NOT e STREQUAL "")
         message(FATAL_ERROR "${OUT}-start a b ended with ${rc} (want 23), and printed:\n${o}${e}(want ${want})")
+    endif()
+endif()
+# the calls of a process (B3 to B9, tests/xcc/process.c): in a directory of its own, which it lists
+if(POSIX)
+    execute_process(COMMAND ${CMAKE_COMMAND} -E env PATH=/nonexistent ${XCC} -o ${OUT}-posix ${POSIX}
+        OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "xcc -o of ${POSIX} ended with ${rc}:\n${o}${e}")
+    endif()
+    file(REMOVE_RECURSE ${OUT}-posix.d)
+    file(MAKE_DIRECTORY ${OUT}-posix.d)
+    execute_process(COMMAND ${OUT}-posix ${OUT}-posix.d OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    string(CONCAT want "strdup posix abc\n" "fseeko 4 5\n"
+        "pthread lock 0 trylock EBUSY unlock 0 signal 0 create EAGAIN\n" "signal member 1 got 10 same 1\n"
+        "fork poll 1 read exited 1 status 5 atfork 11\n" "kill signaled 1 signal 15\n"
+        "stat size 10 reg 1 dir found 1 touch 0 cpus 1 alarm 0\n" "sigsetjmp 1\n")
+    set(want_e "xcc libc: pthread_create: the bitcode starts no thread (tools/xcc/README.md, B3): EAGAIN\n")
+    if(NOT rc EQUAL 0 OR NOT o STREQUAL want OR NOT e STREQUAL want_e)
+        message(FATAL_ERROR "${OUT}-posix ended with ${rc} (want 0), and printed:\n${o}${e}(want ${want}${want_e})")
     endif()
 endif()

@@ -332,6 +332,10 @@ ftell(FILE *f)
 	return (long)(at - (long long)(f->len - f->pos));
 }
 
+/* fseek and ftell with an off_t ([POSIX] fseeko): long and off_t are both 64 bits here */
+int fseeko(FILE *f, off_t o, int w) { return fseek(f, (long)o, w); }
+off_t ftello(FILE *f) { return (off_t)ftell(f); }
+
 void rewind(FILE *f) { fseek(f, 0, SEEK_SET); f->flags &= ~F_ERR; }
 int feof(FILE *f) { return (f->flags & F_EOF) != 0; }
 int ferror(FILE *f) { return (f->flags & F_ERR) != 0; }

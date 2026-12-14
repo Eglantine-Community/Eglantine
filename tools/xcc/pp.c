@@ -1267,7 +1267,7 @@ static const struct {
 	    "char *strtok_r(char *restrict s, const char *restrict d, "
 	    "char **restrict save); "
 	    "char *strerror(int e); int strcoll(const char *a, const char *b); "
-	    "char *xstrdup(const char *s); char *strndup(const char *s, size_t n); "
+	    "char *strdup(const char *s); char *strndup(const char *s, size_t n); "
 	    "size_t strnlen(const char *s, size_t n); "
 	    "void *memmem(const void *h, size_t hn, const void *n, size_t nn); "
 	    "char *strcasestr(const char *h, const char *n);\n"},
@@ -1316,9 +1316,10 @@ static const struct {
 	    "#define EPIPE 32\n#define EACCES 13\n#define EIO 5\n#define EBADF 9\n"
 	    "#define ENOTDIR 20\n#define EISDIR 21\n#define EMFILE 24\n#define ENOSPC 28\n"
 	    "#define ESPIPE 29\n#define EROFS 30\n#define ENAMETOOLONG 36\n#define ENOSYS 38\n"
-	    "#define EOVERFLOW 75\n#define EFAULT 14\n"},
+	    "#define EOVERFLOW 75\n#define EFAULT 14\n#define EPERM 1\n#define ESRCH 3\n"
+	    "#define ECHILD 10\n#define EBUSY 16\n"},
 	{"stdio.h",
-	    "#include <stddef.h>\n#include <stdarg.h>\n"
+	    "#include <stddef.h>\n#include <stdarg.h>\n#include <sys/types.h>\n"
 	    "typedef struct __FILE FILE; typedef long fpos_t; "
 	    "extern FILE *stdin, *stdout, *stderr; "
 	    "int printf(const char *restrict f, ...); "
@@ -1350,6 +1351,7 @@ static const struct {
 	    "int ungetc(int c, FILE *f); "
 	    "char *fgets(char *restrict s, int n, FILE *restrict f); "
 	    "int fseek(FILE *f, long o, int w); long ftell(FILE *f); "
+	    "int fseeko(FILE *f, off_t o, int w); off_t ftello(FILE *f); "
 	    "void rewind(FILE *f); int feof(FILE *f); int ferror(FILE *f); "
 	    "void clearerr(FILE *f); int fileno(FILE *f); "
 	    "void perror(const char *s); "
@@ -1524,7 +1526,12 @@ static const struct {
 	    "#define XCC_SYS_OPEN 3\n#define XCC_SYS_CLOSE 4\n#define XCC_SYS_SEEK 5\n"
 	    "#define XCC_SYS_UNLINK 6\n#define XCC_SYS_RENAME 7\n#define XCC_SYS_CLOCK 8\n"
 	    "#define XCC_SYS_GETPID 9\n#define XCC_SYS_MAP 10\n#define XCC_SYS_UNMAP 11\n"
-	    "#define XCC_SYS_ARG 12\n#define XCC_SYS_ENV 13\n"},
+	    "#define XCC_SYS_ARG 12\n#define XCC_SYS_ENV 13\n#define XCC_SYS_FORK 14\n"
+	    "#define XCC_SYS_WAIT 15\n#define XCC_SYS_PIPE 16\n#define XCC_SYS_DUP 17\n"
+	    "#define XCC_SYS_DUP2 18\n#define XCC_SYS_KILL 19\n#define XCC_SYS_GETPPID 20\n"
+	    "#define XCC_SYS_POLL 21\n#define XCC_SYS_SIGNAL 22\n#define XCC_SYS_ALARM 23\n"
+	    "#define XCC_SYS_PARENT_DEATH 24\n#define XCC_SYS_CPUS 25\n#define XCC_SYS_STAT 26\n"
+	    "#define XCC_SYS_DIR 27\n#define XCC_SYS_TOUCH 28\n"},
 	{"stdarg.h",
 	    /* xcc's convention (lower.c): the variable arguments are in an
 	     * area of the caller's frame, each in a multiple of 8 bytes */
@@ -1560,7 +1567,8 @@ static const struct {
 	    "int unlink(const char *p); int rmdir(const char *p); "
 	    "int chdir(const char *p); char *getcwd(char *b, size_t n); "
 	    "ssize_t readlink(const char *restrict p, char *restrict b, size_t n); "
-	    "unsigned sleep(unsigned s); long sysconf(int n);\n"
+	    "unsigned sleep(unsigned s); long sysconf(int n); unsigned alarm(unsigned s);\n"
+	    "#define _SC_NPROCESSORS_ONLN 84\n"
 	    "#define STDIN_FILENO 0\n#define STDOUT_FILENO 1\n"
 	    "#define STDERR_FILENO 2\n#define F_OK 0\n#define X_OK 1\n"
 	    "#define W_OK 2\n#define R_OK 4\n"},
@@ -1591,7 +1599,72 @@ static const struct {
 	    "#define SIGBUS 7\n#define SIGFPE 8\n#define SIGKILL 9\n"
 	    "#define SIGUSR1 10\n#define SIGSEGV 11\n#define SIGUSR2 12\n"
 	    "#define SIGPIPE 13\n#define SIGALRM 14\n#define SIGTERM 15\n"
-	    "#define SIGCHLD 17\n#define SIGXCPU 24\n#define SIGXFSZ 25\n"},
+	    "#define SIGCHLD 17\n#define SIGXCPU 24\n#define SIGXFSZ 25\n"
+	    "#define SIGPROF 27\n"
+	    /* [POSIX] <signal.h>; the layouts and the values are x86-64 glibc's,
+	     * for a program of --native */
+	    "typedef struct { unsigned long __val[16]; } sigset_t; "
+	    "struct sigaction { union { sighandler_t sa_handler; "
+	    "void (*sa_sigaction)(int, void *, void *); } __sa_handler; "
+	    "sigset_t sa_mask; int sa_flags; void (*sa_restorer)(void); }; "
+	    "int sigaction(int s, const struct sigaction *restrict a, "
+	    "struct sigaction *restrict o); int sigemptyset(sigset_t *m); "
+	    "int sigfillset(sigset_t *m); int sigaddset(sigset_t *m, int s); "
+	    "int sigdelset(sigset_t *m, int s); "
+	    "int sigismember(const sigset_t *m, int s);\n"
+	    "#define SA_SIGINFO 4\n#define SA_ONSTACK 0x08000000\n"
+	    "#define SA_RESTART 0x10000000\n#define SA_NODEFER 0x40000000\n"
+	    "#define SA_RESETHAND 0x80000000\n"
+	    "#define sa_handler __sa_handler.sa_handler\n"
+	    "#define sa_sigaction __sa_handler.sa_sigaction\n"},
+	{"sys/time.h",
+	    "#include <sys/types.h>\n"
+	    "struct timeval { time_t tv_sec; suseconds_t tv_usec; }; "
+	    "struct itimerval { struct timeval it_interval, it_value; }; "
+	    "int setitimer(int w, const struct itimerval *restrict v, "
+	    "struct itimerval *restrict o);\n"
+	    "#define ITIMER_REAL 0\n#define ITIMER_VIRTUAL 1\n#define ITIMER_PROF 2\n"},
+	/* [POSIX] <pthread.h>; the sizes are x86-64 glibc's, for a program of
+	 * --native. Without --native, xcc's library (tools/xcc/libc/pthread.c)
+	 * has one thread: pthread_create gives EAGAIN (B3 in README.md) */
+	{"pthread.h",
+	    "#include <time.h>\n"
+	    "typedef unsigned long pthread_t; "
+	    "typedef union { char __size[56]; long __align; } pthread_attr_t; "
+	    "typedef union { char __size[40]; long __align; } pthread_mutex_t; "
+	    "typedef union { char __size[48]; long long __align; } pthread_cond_t; "
+	    "typedef union { char __size[4]; int __align; } pthread_mutexattr_t; "
+	    "typedef union { char __size[4]; int __align; } pthread_condattr_t; "
+	    "typedef int pthread_once_t; typedef unsigned pthread_key_t; "
+	    "int pthread_create(pthread_t *restrict t, const pthread_attr_t *restrict a, "
+	    "void *(*f)(void *), void *restrict arg); "
+	    "int pthread_join(pthread_t t, void **r); int pthread_detach(pthread_t t); "
+	    "pthread_t pthread_self(void); int pthread_equal(pthread_t a, pthread_t b); "
+	    "int pthread_attr_init(pthread_attr_t *a); "
+	    "int pthread_attr_destroy(pthread_attr_t *a); "
+	    "int pthread_attr_setdetachstate(pthread_attr_t *a, int s); "
+	    "int pthread_attr_setstacksize(pthread_attr_t *a, size_t n); "
+	    "int pthread_mutex_init(pthread_mutex_t *restrict m, "
+	    "const pthread_mutexattr_t *restrict a); "
+	    "int pthread_mutex_destroy(pthread_mutex_t *m); "
+	    "int pthread_mutex_lock(pthread_mutex_t *m); "
+	    "int pthread_mutex_trylock(pthread_mutex_t *m); "
+	    "int pthread_mutex_unlock(pthread_mutex_t *m); "
+	    "int pthread_cond_init(pthread_cond_t *restrict c, "
+	    "const pthread_condattr_t *restrict a); "
+	    "int pthread_cond_destroy(pthread_cond_t *c); "
+	    "int pthread_cond_wait(pthread_cond_t *restrict c, "
+	    "pthread_mutex_t *restrict m); "
+	    "int pthread_cond_timedwait(pthread_cond_t *restrict c, "
+	    "pthread_mutex_t *restrict m, const struct timespec *restrict t); "
+	    "int pthread_cond_signal(pthread_cond_t *c); "
+	    "int pthread_cond_broadcast(pthread_cond_t *c); "
+	    "int pthread_once(pthread_once_t *o, void (*f)(void)); "
+	    "int pthread_atfork(void (*prepare)(void), void (*parent)(void), "
+	    "void (*child)(void));\n"
+	    "#define PTHREAD_MUTEX_INITIALIZER {{0}}\n"
+	    "#define PTHREAD_COND_INITIALIZER {{0}}\n#define PTHREAD_ONCE_INIT 0\n"
+	    "#define PTHREAD_CREATE_JOINABLE 0\n#define PTHREAD_CREATE_DETACHED 1\n"},
 	{"fcntl.h",
 	    "#include <sys/types.h>\n"
 	    "int open(const char *p, int f, ...); int fcntl(int fd, int c, ...);\n"
