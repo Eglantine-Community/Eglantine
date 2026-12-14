@@ -86,7 +86,7 @@
 ;; src/isel/fexact.lisp's exact cases rest on that
 (defmacro spu-wide (x)
   (if (symbolp x)
-      `(if (= (bit-field ,x 23 8) 0)
+      `(if (<= (logand ,x #x7FFFFFFF) #x007FFFFF)
            (ash (bit-at ,x 31) 63)
            (logior (ash (bit-at ,x 31) 63) (ash (+ (bit-field ,x 23 8) 896) 52) (ash (bit-field ,x 0 23) 29)))
       (let ((v (gensym "X"))) `(let ((,v ,x)) (spu-wide ,v)))))
@@ -94,13 +94,15 @@
 (defconstant +smax-d+ #x47FFFFFFE0000000)   ; Smax as a double
 (defconstant +smin-d+ #x3810000000000000)   ; Smin = 2^-126
 
-;; DIFF's operand condition (9.1, p. 196): a maximal exponent, or a denormal.
-;; Kept in a 32-bit lane map of its own in spu-sp-insn so 4 lanes stay 32-bit
-;; instead of splitting into 2x64-bit halves with the double-precision arithmetic.
+;; DIFF's operand condition (9.1, p. 196): a maximal exponent (exp=255), or a
+;; denormal (exp=0, frac!=0). Shifting m = |x| by +0x00800000 wraps exp=255 to
+;; negative signed 32-bit and maps normal exp=1..254 to [0x01000000, 0x7FFFFFFF],
+;; so a single signed compare (> sext32(m + 0x00800000) 0x00FFFFFF) plus (/= m 0)
+;; tests both cases in 32-bit SIMD with no extra pool loads.
 (defmacro spu-sdiff-p (x)
   (let ((m (gensym "M")))
     `(let ((,m (logand ,x #x7FFFFFFF)))
-       (or (> ,m #x7F7FFFFF) (and (/= ,m 0) (< ,m #x00800000))))))
+       (and (/= ,m 0) (not (> (sext 32 (wrap 32 (+ ,m #x00800000))) #x00FFFFFF))))))
 
 ;; the double d (finite), the result of an operation rounded toward zero,
 ;; as an SPU single: truncated, below Smin +0, above Smax Smax with its sign
