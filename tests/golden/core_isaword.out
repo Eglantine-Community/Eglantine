@@ -1,0 +1,9 @@
+add32    addl %edx, %ecx  01 D1
+add16    addw %dx, %cx    66 01 D1
+addi8    addl $5, %ecx    83 C1 05
+sub32    subl %ebx, %esi  29 DE
+add16 operands ((dst :rm gpr 16 :rw) (src :reg gpr 16 :r)) props (:ASM "add r/m16, r16")
+xw's word: 32 bits; #x01020304 as units 04 03 02 01
+add16 cx += dx: FFFF0005
+addi8 ecx += -2: FFFF0003
+[exit 0]

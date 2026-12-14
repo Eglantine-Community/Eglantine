@@ -13,6 +13,20 @@
 ;;;;
 ;;;; Options: (:asm ...), (:doc "..."), and (:feature f...): the instruction
 ;;;; exists only when the ISA's model (model.lisp) has every feature listed.
+;;;; (:operands (name role class width access ...) ...) and (:props key value
+;;;; ...) keep what a tool reads of an instruction beyond its fields: its
+;;;; operands' roles and register classes, and facts of its encoding
+;;;; (INSN-OPERANDS, INSN-PROPS); a fixed-width ISA needs neither.
+;;;;
+;;;; A variable-length ISA (x86's prefixes, ModRM and immediates) describes
+;;;; its instructions over a normalised word: (defisa x :width 8 :word 64
+;;;; :encoder x-units ...) has bytes of 8 bits in memory and encoding strings
+;;;; of 64 bits, each field of the word one fact of the instruction (an
+;;;; opcode byte, a prefix, a register, an immediate), not a place in its
+;;;; bytes. ISA-ENCODE gives the word; ISA-ENCODE-UNITS gives the units in
+;;;; memory, by the ISA's :encoder (a function of the instruction and its
+;;;; word), else the word's units in the ISA's order (a fixed-width ISA's
+;;;; one word).
 ;;;;
 ;;;; The body is the instruction's semantics in the static runtime subset (see
 ;;;; docs/lisp.md). It is the body of a function (ISA/NAME cpu insn) in which
@@ -53,11 +67,19 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
   (defstruct (isa-info (:conc-name isa-))
-    name (width 32) (endian :big) state doc (insns nil))
+    name (width 32) (endian :big) state doc (insns nil)
+    word      ; the bits of the normalised word the encodings are over, nil: WIDTH (one unit is one instruction)
+    encoder)  ; a function (insn word) -> the units in memory, nil: the word's (ISA-ENCODE-UNITS)
 
   (defstruct (insn-info (:conc-name insn-))
     name isa encoding (mask 0) (match 0) fields asm doc index fn
-    body) ; the semantics forms, unexpanded (for instruction selection)
+    body      ; the semantics forms, unexpanded (for instruction selection)
+    operands  ; (:operands ...): the operands' roles, classes, widths and access, as the ISA writes them
+    props)    ; (:props ...): a plist of the ISA's facts of the instruction
+
+  (defun isa-word-bits (info)
+    "the bits of ISA INFO's encodings: its normalised word's, else its width's"
+    (or (isa-word info) (isa-width info)))
 
   (defvar *isas* (make-hash-table :test 'eq))
 
@@ -104,12 +126,13 @@
   (defun insn-fn-name (isa name)
     (intern (concatenate 'string (symbol-name isa) "/" (symbol-name name))))
 
-  (defun register-insn (isa name encoding asm doc &optional body)
+  (defun register-insn (isa name encoding asm doc &optional body operands props)
     (let ((info (find-isa isa)))
-      (multiple-value-bind (mask match fields) (parse-encoding encoding (isa-width info))
+      (multiple-value-bind (mask match fields) (parse-encoding encoding (isa-word-bits info))
         (let ((old (find name (isa-insns info) :key #'insn-name))
               (new (make-insn-info :name name :isa isa :encoding encoding :mask mask
                                    :match match :fields fields :asm asm :doc doc :body body
+                                   :operands operands :props props
                                    :fn (insn-fn-name isa name))))
           (if old
               (progn (setf (insn-index new) (insn-index old))
@@ -211,6 +234,20 @@
             do (setq word (dpb v (byte width pos) word)))
       word))
 
+  (defun isa-word-units (info word)
+    "WORD (ISA INFO's) as its units, in memory order"
+    (let* ((u (isa-width info)) (n (ceiling (isa-word-bits info) u))
+           (units (loop for k below n collect (ldb (byte u (* k u)) word))))
+      (if (eq (isa-endian info) :little) units (reverse units))))
+
+  (defun isa-encode-units (isa name &rest fields)
+    "instruction NAME of ISA with FIELDS (ISA-ENCODE's plist) as the units it takes in memory, a list: the ISA's
+     :encoder's of its normalised word, else the word's units in the ISA's order"
+    (let* ((info (find-isa isa)) (word (apply #'isa-encode isa name fields)))
+      (if (isa-encoder info)
+          (funcall (isa-encoder info) (find-insn isa name) word)
+          (isa-word-units info word))))
+
   (defvar *isa-context* nil
     "the ISA in scope where no WITH-ISA is: what %ISA expands to outside one
      (a tool reading bodies binds it)")
@@ -269,7 +306,7 @@
      the most fixed bits) and its nonzero fields; ? where none matches"
     (let ((i (find-if (lambda (i) (= (logand word (insn-mask i)) (insn-match i)))
                       (sort (copy-list (isa-insn-list isa)) #'> :key (lambda (i) (logcount (insn-mask i))))))
-          (digits (ceiling (isa-width (find-isa isa)) 4)))
+          (digits (ceiling (isa-word-bits (find-isa isa)) 4)))
       (if (null i)
           (format nil "~v,'0X ?" digits word)
           (format nil "~v,'0X ~(~A~)~{ ~(~A~)=~D~}" digits word (insn-name i)
@@ -298,32 +335,38 @@
      (setf (gethash ',state *specifiers*) ',specs)
      ',state))
 
-(defmacro defisa (name &key (width 32) (endian :big) state doc)
+(defmacro defisa (name &key (width 32) (endian :big) state doc word encoder)
+  "ISA NAME: WIDTH the bits of a unit in memory (an instruction word, or a byte), WORD the bits of its encodings'
+   normalised word when they are not one unit's, ENCODER the function (insn word) -> units of such an ISA (the
+   header)"
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (setf (gethash ',name *isas*)
-           (make-isa-info :name ',name :width ,width :endian ,endian :state ',state :doc ,doc))
+           (make-isa-info :name ',name :width ,width :endian ,endian :state ',state :doc ,doc
+                          :word ,word :encoder ',encoder))
      ',name))
 
 (defmacro definsn (isa name encoding &rest options-and-body)
-  (let ((asm nil) (doc nil) (features nil) (body options-and-body))
+  (let ((asm nil) (doc nil) (features nil) (operands nil) (props nil) (body options-and-body))
     (loop while (and (consp (car body)) (keywordp (caar body)))
           do (let ((opt (pop body)))
                (ecase (car opt)
                  (:asm (setq asm (cdr opt)))
                  (:doc (setq doc (cadr opt)))
+                 (:operands (setq operands (cdr opt)))
+                 (:props (setq props (cdr opt)))
                  ;; the instruction exists only when the ISA's model has these (model.lisp)
                  (:feature (setq features (append features (cdr opt)))))))
     (when (and features (not (model-has-all (isa-model isa) features)))
       (return-from definsn `',name))
     (let* ((info (find-isa isa))
-           (fields (nth-value 2 (parse-encoding encoding (isa-width info))))
+           (fields (nth-value 2 (parse-encoding encoding (isa-word-bits info))))
            (fn (insn-fn-name isa name)))
       `(progn
          (eval-when (:compile-toplevel :load-toplevel :execute)
-           (register-insn ',isa ',name ,encoding ',asm ,doc ',body))
+           (register-insn ',isa ',name ,encoding ',asm ,doc ',body ',operands ',props))
          (defun ,fn (cpu insn)
            (declare (type ,(isa-state info) cpu)
-                    (type (unsigned-byte ,(isa-width info)) insn)
+                    (type (unsigned-byte ,(isa-word-bits info)) insn)
                     (ignorable cpu insn))
            (let ,(mapcar (lambda (f) `(,(first f) (ldb (byte ,(third f) ,(second f)) insn))) fields)
              (declare ,@(mapcar (lambda (f) `(type (unsigned-byte ,(third f)) ,(first f))) fields)
@@ -337,7 +380,7 @@
   (let ((info (find-isa isa)))
     `(defun ,name (cpu insn)
        (declare (type ,(isa-state info) cpu)
-                (type (unsigned-byte ,(isa-width info)) insn))
+                (type (unsigned-byte ,(isa-word-bits info)) insn))
        ,(decode-tree (isa-insn-list isa) 0
                      (lambda (i) `(,(insn-fn i) cpu insn))
                      (if illegal `(,illegal cpu insn) nil)))))
@@ -348,7 +391,7 @@
   (let ((info (find-isa isa)))
     `(defun ,name (cpu index insn)
        (declare (type ,(isa-state info) cpu) (type (signed-byte 32) index)
-                (type (unsigned-byte ,(isa-width info)) insn))
+                (type (unsigned-byte ,(isa-word-bits info)) insn))
        (case index
          ,@(mapcar (lambda (i) `(,(insn-index i) (,(insn-fn i) cpu insn))) (isa-insn-list isa))
          (t ,(if illegal `(,illegal cpu insn) nil))))))
@@ -357,5 +400,5 @@
   "(NAME insn) -> the index of INSN's instruction (definition order), or -1"
   (let ((info (find-isa isa)))
     `(defun ,name (insn)
-       (declare (type (unsigned-byte ,(isa-width info)) insn))
+       (declare (type (unsigned-byte ,(isa-word-bits info)) insn))
        ,(decode-tree (isa-insn-list isa) 0 (lambda (i) (insn-index i)) -1))))

@@ -277,6 +277,20 @@ lacks undecoded (`"---------------- 11101010"` for a one-byte NOP), and
 `defcontrol`'s `:insn-bytes :variable` lets the step tell the length to
 `step-begin`.
 
+An ISA whose bytes are not one window (prefixes, ModRM and SIB, immediates
+of several sizes) writes its encodings over a *normalised word* instead:
+`(defisa x :width 8 :word 32 :encoder x-units ...)`. `:width` is the unit
+in memory, `:word` the bits of the encoding strings, and each field of the
+word is a fact of the instruction (a prefix, the opcode, a register, an
+immediate), not a place in its bytes. `isa-encode` gives the word,
+`isa-encode-units` the units in memory through the `:encoder`, a function
+of the instruction and its word. `definsn`'s `(:operands ...)` and
+`(:props ...)` keep what a tool reads beyond the fields (the operands'
+roles, classes, widths and access; facts of the encoding), as
+`insn-operands` and `insn-props`. `tests/core/isaword.lisp` is a small
+example (four IA-32 forms against llvm-mc). This is the first step of
+x86-64's move from `defx86` to `definsn`.
+
 ### Decoder and executor
 
 ```lisp

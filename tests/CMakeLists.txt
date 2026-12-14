@@ -355,6 +355,8 @@ xspe_eval_test(ctil_ival ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_S
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/evseq.lisp
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/evfmt.lisp ${xspe_tests}/ctil/ival.lisp)
 xspe_eval_test(core_isa ${XSPE_CORE} ${xspe_tests}/core/isa.lisp)
+# a variable-length ISA on DEFINSN: a normalised word, units by its encoder (src/core/isa.lisp)
+xspe_eval_test(core_isaword ${XSPE_CORE} ${xspe_tests}/core/isaword.lisp)
 xspe_eval_test(core_call ${XSPE_CORE} ${xspe_tests}/core/call.lisp)
 xspe_eval_test(core_sigmatch ${XSPE_CORE} ${xspe_tests}/core/sigmatch.lisp)
 xspe_eval_test(core_hookclob ${XSPE_CORE} ${xspe_tests}/core/hookclob.lisp)

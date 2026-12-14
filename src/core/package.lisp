@@ -77,9 +77,10 @@
     #:independent #:par-worker #:+par-workers-max+
     #:host-write-dec #:host-write-hex #:host-write-string #:host-write-udec #:host-write-char #:host-write-buf #:host-fresh-line #:text-hosts #:text-put-int #:insn #:insn-asm #:insn-body
     #:insn-doc #:insn-encoding #:insn-fields #:insn-fn #:insn-fn-name #:insn-index #:insn-info
-    #:insn-info-p #:insn-isa #:insn-mask #:insn-match #:insn-name #:isa-doc #:isa-encode
+    #:insn-info-p #:insn-isa #:insn-mask #:insn-match #:insn-name #:insn-operands #:insn-props #:isa-doc
+    #:isa-encode #:isa-encode-units #:isa-encoder
     #:isa-endian #:isa-fields-of #:isa-listing #:isa-info #:isa-info-p #:isa-insn-list #:isa-insns #:isa-name
-    #:isa-state #:isa-width #:lane #:lowest-run #:make-insn-info #:make-isa-info #:mem-read
+    #:isa-state #:isa-width #:isa-word #:isa-word-bits #:isa-word-units #:lane #:lowest-run #:make-insn-info #:make-isa-info #:mem-read
     #:mem-write #:define-code-watch #:*code-watches* #:ones #:parse-encoding #:popcnt #:register-insn #:rotl
     #:rotr #:saturate #:set-lane #:sext #:vlanes #:vmap #:vsplat #:wrap
     ;; texel formats, layouts and their derived matches (texfmt.lisp)
