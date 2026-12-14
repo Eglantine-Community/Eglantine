@@ -89,6 +89,12 @@
   (ts-reset)
   (uart-reset)
   (wlan-reset)
+  (ncm-reset)
+  (es-reset)
+  (pdm-reset)
+  (usb-reset)
+  (bcat-reset)
+  (ns-reset)
   nil)
 
 (defun services-timers (now)

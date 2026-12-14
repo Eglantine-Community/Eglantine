@@ -209,6 +209,12 @@
            #xA)
     (tsdmmc-write s #x104 #x13 +all+)
     (check "sdmmc: VENDOR_SYS_SW_CNTRL SW_RESET self-clears" (tsdmmc-read s #x104) #x12)
+    (setf (dev-reg s #x108) #x3F)
+    (tsdmmc-write s #x104 #x1 +all+)
+    (check "sdmmc: SW_RESET clears VENDOR_ERR_INTR_STATUS" (tsdmmc-read s #x108) 0)
+    (tsdmmc-write s #x1B0 #x80000005 +all+)
+    (check "sdmmc: DLLCAL_CFG CALIBRATE self-clears and DLLCAL_CFG_STA ACTIVE=0"
+           (list (tsdmmc-read s #x1B0) (logbitp 31 (tsdmmc-read s #x1BC))) '(5 nil))
     (tsdmmc-write s #x1E4 #x80000000 +all+)
     (check "sdmmc: auto calibration done, pull-up and pull-down offsets"
            (list (tsdmmc-read s #x1E4) (tsdmmc-read s #x1EC)) '(0 #x1010))
@@ -593,6 +599,22 @@
            (logand (se-run s (ash 4 12) 0 (make-list 16 :initial-element 0)) #x10000) #x10000)
     ;; 0-byte SHA-256: valid empty input without touching source DMA address 0
     (check "se SHA-256 of 0 bytes" (se-sha s nil) "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    ;; SHA-1 ("abc")
+    (let ((msg (map 'list #'char-code "abc")))
+      (put-phys #x80030000 msg)
+      (se-ll #x80032000 #x80030000 3)
+      (tse-write s #x14 (logior (ash 0 24) (ash 3 12) (ash 1 2)) +all+)
+      (tse-write s #x204 24 +all+) (tse-write s #x214 24 +all+)
+      (tse-write s #x200 1 +all+) (tse-write s #x18 #x80032000 +all+)
+      (tse-write s #x08 1 +all+)
+      (check "se SHA-1 \"abc\""
+             (format nil "~{~(~8,'0x~)~}" (loop for i below 8 collect (tse-read s (+ #x30 (* 4 i)))))
+             "a9993e364706816aba3e25717850c26c9cd0d89d000000000000000000000000"))
+    ;; KEYUSE disabled on slot 3 refuses AES with ERR_STAT
+    (tse-write s (+ #x284 (* 4 3)) #xFFFFFFBF +all+)
+    (check "se KEYUSE off refuses AES with ERR_STAT"
+           (logand (se-run s enc (logior (ash 3 24) (ash 1 8)) (octets "00112233445566778899aabbccddeeff")) #x10000)
+           #x10000)
     ;; tse-reset wipes registers and hash state
     (tse-reset s)
     (check "se reset: status and hash zeroed" (list (tse-read s #x800) (tse-read s #x010)) '(0 0))))
@@ -778,7 +800,16 @@
     (th1x-incr h 0)
     (check "host1x: reaching thresh 1 asserts dev-irq" (list (th1x-read h #x3080) (dev-irq h)) '(1 1))
     (th1x-thresh-ack h 0)
-    (check "host1x: ack clears dev-irq" (dev-irq h) 0)))
+    (check "host1x: ack clears dev-irq" (dev-irq h) 0)
+    ;; MMIO threshold mask (#x3058) and W1C status (#x3040)
+    (th1x-write h #x3084 9 +all+)
+    (th1x-write h #x3384 10 +all+)
+    (th1x-write h #x3058 2 +all+)
+    (th1x-incr h 1)
+    (check "host1x MMIO mask+status fires and W1C acks"
+           (list (th1x-read h #x3058) (th1x-read h #x3040) (dev-irq h)
+                 (progn (th1x-write h #x3040 2 +all+) (list (th1x-read h #x3040) (dev-irq h))))
+           '(2 2 1 (0 0)))))
 
 (defun tegra-main ()
   (host-wmem-reserve 39)

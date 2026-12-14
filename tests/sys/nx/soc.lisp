@@ -318,6 +318,28 @@
          (loop for i below 8 collect (soc-read32 (+ #x70012030 (* 4 i))))
          '(#x23097D22 #x3405D822 #x8642A477 #xBDA255B3 #x2AADBCE4 #xBDA0B3F7 #xE36C9DA7 0)))
 
+(defun test-tmr-pmc ()
+  "Wave 11: T210 TMR0/TMR1 one-shot & periodic countdown + SHARED_INTR_STATUS and PMC REMOVE_CLAMPING_CMD"
+  (soc-reset)
+  ;; TMR0 one-shot (EN=1 bit 31, PTV=5 us), TMR1 periodic (EN=1 bit 31, PER=1 bit 30, PTV=3 us)
+  (w32 #x60005000 (logior (ash 1 31) 5))
+  (w32 #x60005008 (logior (ash 3 30) 3))
+  (soc-advance 4)
+  (check "TMR0/TMR1 at 4 us: TMR0 cnt=1 (no IRQ), TMR1 fired once (IRQ bit 1, cnt=3)"
+         (list (logand (soc-read32 #x60005004) #x1FFFFFFF)
+               (soc-read32 #x600051A0)
+               (logand (soc-read32 #x6000500C) #x1FFFFFFF))
+         '(1 2 3))
+  (soc-advance 2)
+  (check "TMR0 fired at 6 us: EN cleared, SHARED_INTR_STATUS=3, W1C clears bit 0"
+         (list (logbitp 31 (soc-read32 #x60005000))
+               (soc-read32 #x600051A0)
+               (progn (w32 #x60005004 (ash 1 30)) (soc-read32 #x600051A0)))
+         '(nil 3 2))
+  ;; PMC_REMOVE_CLAMPING_CMD (34h) self-clears
+  (w32 #x7000E434 #x15)
+  (check "PMC_REMOVE_CLAMPING_CMD self-clears" (soc-read32 #x7000E434) 0))
+
 (test-cpu-start)
 (test-irq-lines)
 (test-spi4)
@@ -331,4 +353,5 @@
 (test-car-plle)
 (test-mc-xusb)
 (test-se-modes)
+(test-tmr-pmc)
 (format t "nx_soc: all passed~%")

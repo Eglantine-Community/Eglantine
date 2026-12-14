@@ -192,6 +192,13 @@
 (defparameter *soc-unmapped* 0)           ; accesses that reached no device
 (defparameter *dram-size* #x100000000)    ; 4 GiB, the original Switch's
 
+;; T210 TMR0..TMR9 (PTV/PCR) + SHARED_INTR_STATUS (1A0h), UNVERIFIED beyond TIMERUS_CNTR_1US (10h)
+(declaim (type (simple-array (unsigned-byte 32) (10)) *tmr-ptv* *tmr-cnt*)
+         (type u32 *tmr-irq*))
+(defparameter *tmr-ptv* (make-array 10 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *tmr-cnt* (make-array 10 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *tmr-irq* 0)
+
 (defconstant +port-h+ 7)
 (defconstant +port-k+ 10)
 (defconstant +port-x+ 23)
@@ -276,7 +283,8 @@
   ;; PLLX_HW_CTRL_CFG (548h) SWCTL (0) set; CLK_SOURCE_DVFS_REF and _SOC (62Ch, 630h) D000_0000h
   (setf (dev-reg *car* #x2F4) 1 (dev-reg *car* #x518) 8 (dev-reg *car* #x548) 1
         (dev-reg *car* #x62C) #xD0000000 (dev-reg *car* #x630) #xD0000000)
-  (setf *soc-us* 0 *soc-next-frame* +frame-us+ *soc-unmapped* 0 *soc-last-unmapped* 0)
+  (setf *soc-us* 0 *soc-next-frame* +frame-us+ *soc-unmapped* 0 *soc-last-unmapped* 0 *tmr-irq* 0)
+  (dotimes (i 10) (setf (aref *tmr-ptv* i) 0 (aref *tmr-cnt* i) 0))
   (dotimes (i 6144) (setf (aref *soc-pages-said* i) 0))
   nil)
 
@@ -378,6 +386,7 @@
   "US microseconds pass: the display's frames that end in them; the devices' lines to the GIC"
   (declare (type u64 us))
   (soc-serial-tick us)
+  (tmr-tick us)
   (soc-irqs)
   (setq *soc-us* (+ *soc-us* us))
   (loop while (>= *soc-us* *soc-next-frame*) do
@@ -444,7 +453,7 @@
 
 (defun pmc-read (off)
   (declare (type u32 off))
-  (if (= off #x30) (logand (dev-read *pmc* off) (lognot #x100)) (dev-read *pmc* off)))
+  (if (or (= off #x30) (= off #x34)) (logand (dev-read *pmc* off) (lognot #x100)) (dev-read *pmc* off)))
 
 (defun pmc-write (off v mask)
   (declare (type u32 off v mask))
@@ -453,6 +462,66 @@
     (let ((b (ash 1 (ldb (byte 5 0) (dev-reg *pmc* off)))))
       (setf (dev-reg *pmc* #x38) (logxor (dev-reg *pmc* #x38) b))
       (dev-clear-bits *pmc* off #x100)))
+  (when (= off #x34)
+    (setf (dev-reg *pmc* off) 0))
+  nil)
+
+(defun tmr-index (off)
+  "timer index 0..9 for T210 TMR PTV/PCR offset OFF, or 10 if none (UNVERIFIED)"
+  (declare (type u32 off))
+  (let ((w (logand off #xFFFC)))
+    (cond ((< w #x10) (ash w -3))
+          ((and (>= w #x50) (< w #x90)) (+ 2 (ash (- w #x50) -3)))
+          (t 10))))
+
+(defun tmr-tick (us)
+  "advance enabled TMR0..TMR9 countdowns by US microseconds (ptv + 1 period per alula/tegra_slopemu, UNVERIFIED)"
+  (declare (type u64 us))
+  (let ((step (if (> us #x1FFFFFFF) #x1FFFFFFF (ldb (byte 29 0) us))))
+    (declare (type u32 step))
+    (dotimes (i 10)
+      (let ((ptv (aref *tmr-ptv* i)))
+        (declare (type u32 ptv))
+        (when (logbitp 31 ptv)
+          (let ((cnt (aref *tmr-cnt* i))
+                (reload (ldb (byte 29 0) ptv)))
+            (declare (type u32 cnt reload))
+            (if (>= cnt step)
+                (setf (aref *tmr-cnt* i) (- cnt step))
+                (progn
+                  (setq *tmr-irq* (logior *tmr-irq* (ash 1 i)))
+                  (if (logbitp 30 ptv)
+                      (let ((rem (- step cnt 1))
+                            (period (+ reload 1)))
+                        (setf (aref *tmr-cnt* i) (- reload (mod rem period))))
+                      (setf (aref *tmr-ptv* i) (logand ptv #x7FFFFFFF)
+                            (aref *tmr-cnt* i) 0)))))))))
+  nil)
+
+(defun tmr-read (off)
+  (declare (type u32 off))
+  (cond ((= off #x10) (wrap 32 *soc-us*))
+        ((= off #x1A0) *tmr-irq*)
+        (t (let ((i (tmr-index off)))
+             (declare (type u32 i))
+             (cond ((>= i 10) (dev-read *tmr* off))
+                   ((= (logand off 4) 0) (aref *tmr-ptv* i))
+                   (t (logior (if (logbitp i *tmr-irq*) (ash 1 30) 0)
+                              (aref *tmr-cnt* i))))))))
+
+(defun tmr-write (off v mask)
+  (declare (type u32 off v mask))
+  (let ((i (tmr-index off)))
+    (declare (type u32 i))
+    (cond ((= off #x1A0) nil)
+          ((>= i 10) (dev-store *tmr* off v mask))
+          ((= (logand off 4) 0)
+           (let ((n (dev-merge (aref *tmr-ptv* i) v mask)))
+             (setf (aref *tmr-ptv* i) n
+                   (aref *tmr-cnt* i) (ldb (byte 29 0) n))))
+          (t
+           (when (logbitp 30 (logand v mask))
+             (setq *tmr-irq* (logand *tmr-irq* (wrap 32 (lognot (ash 1 i)))))))))
   nil)
 
 (defun flow-write (off v mask)
@@ -736,8 +805,7 @@
           ((and (>= w #x54500000) (< w #x54540000)) (ttsec-read *tsec* (logand w #x3FFFF)))
           ;; KFUSE_STATE: the HDCP key fuses read, their CRC passed (DONE 16, CRCPASS 17)
           ((= w #x7000FC80) #x30000)
-          ((and (>= w #x60005000) (< w #x60006000))
-           (if (= (logand w #xFFF) #x10) (wrap 32 *soc-us*) (dev-read *tmr* (logand w #xFFF))))
+          ((and (>= w #x60005000) (< w #x60006000)) (tmr-read (logand w #xFFF)))
           ((and (>= w #x60006000) (< w #x60007000)) (car-read (logand w #xFFF)))
           ((and (>= w #x60007000) (< w #x60008000)) (dev-read *flow* (logand w #xFFF)))
           ((and (>= w #x6000C000) (< w #x6000D000)) (dev-read *sb* (logand w #xFFF)))
@@ -790,7 +858,7 @@
            (let ((n (ttsec-answered *tsec*)))
              (ttsec-write *tsec* (logand w #x3FFFF) v mask)
              (unless (= n (ttsec-answered *tsec*)) (soc-tsec-keys))))
-          ((and (>= w #x60005000) (< w #x60006000)) (dev-store *tmr* (logand w #xFFF) v mask))
+          ((and (>= w #x60005000) (< w #x60006000)) (tmr-write (logand w #xFFF) v mask))
           ((and (>= w #x60006000) (< w #x60007000)) (car-write (logand w #xFFF) v mask))
           ((and (>= w #x60007000) (< w #x60008000)) (flow-write (logand w #xFFF) v mask))
           ((and (>= w #x6000C000) (< w #x6000D000)) (dev-store *sb* (logand w #xFFF) v mask))

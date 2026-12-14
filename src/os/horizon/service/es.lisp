@@ -4,26 +4,96 @@
 
 (in-package :os.horizon.service)
 
+(defconstant rc-es-invalid-ticket #x48C)       ; 140-2 InvalidTicket (UNVERIFIED)
+(defconstant rc-es-rights-id-not-found #xC8C)  ; 140-6 RightsIdNotFound (UNVERIFIED)
+
+(defconstant es-tkt-max 16)
+(defconstant es-tkt-data-max 768)
+(defconstant es-pp-max 16)
+
+(declaim (type (simple-array (unsigned-byte 8) (16)) *es-tkt-used* *es-tkt-pers* *es-pp-used*)
+         (type (simple-array (unsigned-byte 8) (256)) *es-tkt-rights* *es-pp-rights*)
+         (type (simple-array (unsigned-byte 32) (16)) *es-tkt-size* *es-tkt-cert-size*)
+         (type (simple-array (unsigned-byte 8) (12288)) *es-tkt-data*)
+         (type (simple-array (unsigned-byte 64) (16)) *es-pp-naid*))
+(defparameter *es-tkt-used* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *es-tkt-pers* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *es-tkt-rights* (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *es-tkt-size* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *es-tkt-cert-size* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *es-tkt-data* (make-array 12288 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *es-pp-used* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *es-pp-rights* (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *es-pp-naid* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
+
+(defun es-reset ()
+  "reset es ticket and prepurchase record state at boot (services-reset, hooks.lisp)"
+  (dotimes (i es-tkt-max)
+    (setf (aref *es-tkt-used* i) 0 (aref *es-tkt-pers* i) 0
+          (aref *es-tkt-size* i) 0 (aref *es-tkt-cert-size* i) 0
+          (aref *es-pp-used* i) 0 (aref *es-pp-naid* i) 0))
+  (dotimes (i 256) (setf (aref *es-tkt-rights* i) 0 (aref *es-pp-rights* i) 0))
+  (dotimes (i 12288) (setf (aref *es-tkt-data* i) 0))
+  nil)
+
+(defun es-rights-match (arr slot guest)
+  (declare (type (simple-array (unsigned-byte 8) (256)) arr) (type (unsigned-byte 32) slot) (type (unsigned-byte 64) guest))
+  (let ((base (* slot 16)))
+    (dotimes (i 16 t)
+      (unless (= (aref arr (+ base i)) (wr8 (+ guest i))) (return nil)))))
+
+(defun es-find-tkt (guest &optional (pers -1))
+  (declare (type (unsigned-byte 64) guest) (type (signed-byte 32) pers))
+  (dotimes (i es-tkt-max es-tkt-max)
+    (when (and (= (aref *es-tkt-used* i) 1)
+               (or (< pers 0) (= (aref *es-tkt-pers* i) pers))
+               (es-rights-match *es-tkt-rights* i guest))
+      (return i))))
+
+(defun es-count-tkt (pers)
+  (declare (type (signed-byte 32) pers))
+  (let ((n 0))
+    (declare (type (unsigned-byte 32) n))
+    (dotimes (i es-tkt-max n)
+      (when (and (= (aref *es-tkt-used* i) 1) (or (< pers 0) (= (aref *es-tkt-pers* i) pers)))
+        (setq n (+ n 1))))))
+
+(defun es-list-tkt (pers buf buf-size out-raw)
+  (declare (type (signed-byte 32) pers) (type (unsigned-byte 64) buf buf-size) (type (unsigned-byte 32) out-raw))
+  (let ((cap (floor buf-size 16)) (written 0))
+    (declare (type (unsigned-byte 32) cap written))
+    (sysmisc-zero-buf buf buf-size)
+    (dotimes (i es-tkt-max)
+      (when (and (= (aref *es-tkt-used* i) 1)
+                 (or (< pers 0) (= (aref *es-tkt-pers* i) pers))
+                 (< written cap))
+        (let ((base (* i 16)) (dst (+ buf (* written 16))))
+          (dotimes (j 16) (ww8 (+ dst j) (aref *es-tkt-rights* (+ base j)))))
+        (setq written (+ written 1))))
+    (out-put out-raw 4 written))
+  rc-ok)
+
 (defipc-interface "nn::es::IActiveRightsContext" :prefix "si-es-iactiverig" :fallback "stub_ok")
 (defipc-interface "nn::es::detail::IAsyncValue" :prefix "si-es-iasyncvalu" :fallback "stub_ok")
+(defipc-alias "es" "nn::es::IETicketService")
 
 (defipc-command "nn::es::IETicketService" 9 "CountCommonTicket"
   :outs ((out-raw (bytes #x4 4)))
-  (out-put out-raw 4 0) rc-ok)
+  (out-put out-raw 4 (es-count-tkt 0)) rc-ok)
 
 (defipc-command "nn::es::IETicketService" 10 "CountPersonalizedTicket"
   :outs ((out-raw (bytes #x4 4)))
-  (out-put out-raw 4 0) rc-ok)
+  (out-put out-raw 4 (es-count-tkt 1)) rc-ok)
 
 (defipc-command "nn::es::IETicketService" 11 "ListCommonTicketRightsIds"
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x4 4)))
-  (out-put out-raw 4 0) rc-ok)
+  (es-list-tkt 0 buf0 buf0-size out-raw))
 
 (defipc-command "nn::es::IETicketService" 12 "ListPersonalizedTicketRightsIds"
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x4 4)))
-  (out-put out-raw 4 0) rc-ok)
+  (es-list-tkt 1 buf0 buf0-size out-raw))
 
 (defipc-command "nn::es::IActiveRightsContext" 1 "Cmd1"
   :args ((in-raw (bytes #x1 1)))
@@ -184,7 +254,29 @@
 
 (defipc-command "nn::es::IETicketService" 1 "ImportTicket"
   :buffers ((buf0 #x5) (buf1 #x5))
-  rc-ok)
+  (if (or (= buf0 0) (< buf0-size 16))
+      rc-es-invalid-ticket
+      (let* ((roff (if (>= buf0-size #x2B0) #x2A0 0))
+             (pers (if (and (>= buf0-size #x2B0) (/= (wr64 (+ buf0 #x288)) 0)) 1 0))
+             (existing (es-find-tkt (+ buf0 roff)))
+             (slot (if (< existing es-tkt-max)
+                       existing
+                       (dotimes (i es-tkt-max es-tkt-max)
+                         (when (= (aref *es-tkt-used* i) 0) (return i))))))
+        (declare (type (unsigned-byte 32) roff pers existing slot))
+        (if (= slot es-tkt-max)
+            rc-out-of-resource
+            (let ((n (min buf0-size es-tkt-data-max))
+                  (base (* slot es-tkt-data-max))
+                  (rbase (* slot 16)))
+              (declare (type (unsigned-byte 32) n base rbase))
+              (setf (aref *es-tkt-used* slot) 1
+                    (aref *es-tkt-pers* slot) pers
+                    (aref *es-tkt-size* slot) n
+                    (aref *es-tkt-cert-size* slot) buf1-size)
+              (dotimes (i 16) (setf (aref *es-tkt-rights* (+ rbase i)) (wr8 (+ buf0 roff i))))
+              (dotimes (i n) (setf (aref *es-tkt-data* (+ base i)) (wr8 (+ buf0 i))))
+              rc-ok)))))
 
 (defipc-command "nn::es::IETicketService" 2 "ImportTicketCertificateSet"
   :buffers ((buf0 #x5))
@@ -192,16 +284,30 @@
 
 (defipc-command "nn::es::IETicketService" 3 "DeleteTicket"
   :buffers ((buf0 #x5))
-  rc-ok)
+  (if (< buf0-size 16)
+      rc-es-invalid-ticket
+      (let ((slot (es-find-tkt buf0)))
+        (if (= slot es-tkt-max)
+            rc-es-rights-id-not-found
+            (progn (setf (aref *es-tkt-used* slot) 0 (aref *es-tkt-size* slot) 0) rc-ok)))))
 
 (defipc-command "nn::es::IETicketService" 5 "DeleteAllCommonTicket"
+  (dotimes (i es-tkt-max)
+    (when (and (= (aref *es-tkt-used* i) 1) (= (aref *es-tkt-pers* i) 0))
+      (setf (aref *es-tkt-used* i) 0 (aref *es-tkt-size* i) 0)))
   rc-ok)
 
 (defipc-command "nn::es::IETicketService" 6 "DeleteAllPersonalizedTicket"
+  (dotimes (i es-tkt-max)
+    (when (and (= (aref *es-tkt-used* i) 1) (= (aref *es-tkt-pers* i) 1))
+      (setf (aref *es-tkt-used* i) 0 (aref *es-tkt-size* i) 0)))
   rc-ok)
 
 (defipc-command "nn::es::IETicketService" 7 "DeleteAllPersonalizedTicketEx"
   :buffers ((buf0 #x5))
+  (dotimes (i es-tkt-max)
+    (when (and (= (aref *es-tkt-used* i) 1) (= (aref *es-tkt-pers* i) 1))
+      (setf (aref *es-tkt-used* i) 0 (aref *es-tkt-size* i) 0)))
   rc-ok)
 
 (defipc-command "nn::es::IETicketService" 13 "ListMissingPersonalizedTicket"
@@ -212,13 +318,24 @@
 (defipc-command "nn::es::IETicketService" 14 "GetCommonTicketSize"
   :args ((in-raw (bytes #x10 8)))
   :outs ((out-raw (bytes #x8 8)))
-  (sysh-zero-out out-raw 8) rc-ok)
+  (let ((slot (es-find-tkt in-raw 0)))
+    (if (= slot es-tkt-max)
+        (progn (out-put out-raw 8 0) rc-es-rights-id-not-found)
+        (progn (out-put out-raw 8 (aref *es-tkt-size* slot)) rc-ok))))
 
 (defipc-command "nn::es::IETicketService" 16 "GetCommonTicketData"
   :args ((in-raw (bytes #x10 8)))
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x8 8)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 8) rc-ok)
+  (sysmisc-zero-buf buf0 buf0-size)
+  (let ((slot (es-find-tkt in-raw 0)))
+    (if (= slot es-tkt-max)
+        (progn (out-put out-raw 8 0) rc-es-rights-id-not-found)
+        (let ((n (min buf0-size (aref *es-tkt-size* slot)))
+              (base (* slot es-tkt-data-max)))
+          (dotimes (i n) (ww8 (+ buf0 i) (aref *es-tkt-data* (+ base i))))
+          (out-put out-raw 8 n)
+          rc-ok))))
 
 (defipc-command "nn::es::IETicketService" 18 "OwnTicket"
   :buffers ((buf0 #x6) (buf1 #x5))
@@ -238,33 +355,77 @@
 (defipc-command "nn::es::IETicketService" 22 "GetCommonTicketAndCertificateSize"
   :args ((in-raw (bytes #x10 8)))
   :outs ((out-raw (bytes #x10 8)))
-  (sysh-zero-out out-raw 16) rc-ok)
+  (let ((slot (es-find-tkt in-raw 0)))
+    (if (= slot es-tkt-max)
+        (progn (sysh-zero-out out-raw 16) rc-es-rights-id-not-found)
+        (progn
+          (out-put out-raw 8 (aref *es-tkt-size* slot))
+          (out-put (+ out-raw 8) 8 (aref *es-tkt-cert-size* slot))
+          rc-ok))))
 
 (defipc-command "nn::es::IETicketService" 23 "GetCommonTicketAndCertificateData"
   :args ((in-raw (bytes #x10 8)))
   :buffers ((buf0 #x6) (buf1 #x6))
   :outs ((out-raw (bytes #x10 8)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysmisc-zero-buf buf1 buf1-size) (sysh-zero-out out-raw 16) rc-ok)
+  (sysmisc-zero-buf buf0 buf0-size)
+  (sysmisc-zero-buf buf1 buf1-size)
+  (let ((slot (es-find-tkt in-raw 0)))
+    (if (= slot es-tkt-max)
+        (progn (sysh-zero-out out-raw 16) rc-es-rights-id-not-found)
+        (let ((n (min buf0-size (aref *es-tkt-size* slot)))
+              (base (* slot es-tkt-data-max)))
+          (dotimes (i n) (ww8 (+ buf0 i) (aref *es-tkt-data* (+ base i))))
+          (out-put out-raw 8 n)
+          (out-put (+ out-raw 8) 8 (min buf1-size (aref *es-tkt-cert-size* slot)))
+          rc-ok))))
 
 (defipc-command "nn::es::IETicketService" 24 "ImportPrepurchaseRecord"
   :buffers ((buf0 #x15))
-  rc-ok)
+  (if (< buf0-size 16)
+      rc-es-invalid-ticket
+      (let ((slot (dotimes (i es-pp-max es-pp-max)
+                    (when (or (= (aref *es-pp-used* i) 0) (es-rights-match *es-pp-rights* i buf0))
+                      (return i)))))
+        (if (= slot es-pp-max)
+            rc-out-of-resource
+            (let ((rbase (* slot 16)))
+              (setf (aref *es-pp-used* slot) 1
+                    (aref *es-pp-naid* slot) (if (>= buf0-size 24) (wr64 (+ buf0 16)) 0))
+              (dotimes (i 16) (setf (aref *es-pp-rights* (+ rbase i)) (wr8 (+ buf0 i))))
+              rc-ok)))))
 
 (defipc-command "nn::es::IETicketService" 25 "DeletePrepurchaseRecord"
   :buffers ((buf0 #x15))
-  rc-ok)
+  (if (< buf0-size 16)
+      rc-es-invalid-ticket
+      (dotimes (i es-pp-max rc-es-rights-id-not-found)
+        (when (and (= (aref *es-pp-used* i) 1) (es-rights-match *es-pp-rights* i buf0))
+          (setf (aref *es-pp-used* i) 0)
+          (return rc-ok)))))
 
 (defipc-command "nn::es::IETicketService" 26 "DeleteAllPrepurchaseRecord"
+  (dotimes (i es-pp-max) (setf (aref *es-pp-used* i) 0 (aref *es-pp-naid* i) 0))
   rc-ok)
 
 (defipc-command "nn::es::IETicketService" 27 "CountPrepurchaseRecord"
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (let ((n 0))
+    (dotimes (i es-pp-max) (when (= (aref *es-pp-used* i) 1) (setq n (+ n 1))))
+    (out-put out-raw 4 n))
+  rc-ok)
 
 (defipc-command "nn::es::IETicketService" 28 "ListPrepurchaseRecordRightsIds"
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x4 4)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
+  (let ((cap (floor buf0-size 16)) (written 0))
+    (sysmisc-zero-buf buf0 buf0-size)
+    (dotimes (i es-pp-max)
+      (when (and (= (aref *es-pp-used* i) 1) (< written cap))
+        (let ((base (* i 16)) (dst (+ buf0 (* written 16))))
+          (dotimes (j 16) (ww8 (+ dst j) (aref *es-pp-rights* (+ base j)))))
+        (setq written (+ written 1))))
+    (out-put out-raw 4 written))
+  rc-ok)
 
 (defipc-command "nn::es::IETicketService" 29 "ListPrepurchaseRecordInfo"
   :args ((in-raw (bytes #x8 8)))
@@ -275,18 +436,21 @@
 (defipc-command "nn::es::IETicketService" 30 "CountTicket"
   :args ((in-raw (bytes #x8 8)))
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (out-put out-raw 4 (es-count-tkt -1)) rc-ok)
 
 (defipc-command "nn::es::IETicketService" 31 "ListTicketRightsIds"
   :args ((in-raw (bytes #x8 8)))
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x4 4)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
+  (es-list-tkt -1 buf0 buf0-size out-raw))
 
 (defipc-command "nn::es::IETicketService" 32 "CountPrepurchaseRecordEx"
   :args ((in-raw (bytes #x8 8)))
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (let ((n 0))
+    (dotimes (i es-pp-max) (when (= (aref *es-pp-used* i) 1) (setq n (+ n 1))))
+    (out-put out-raw 4 n))
+  rc-ok)
 
 (defipc-command "nn::es::IETicketService" 34 "GetEncryptedTicketSize"
   :args ((in-raw (bytes #x10 8)))

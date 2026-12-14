@@ -231,3 +231,33 @@
   (check "adsp mmu: A9 executes instructions and stores via mapped VA"
          (list (dev-dma-read32 #x80200110) (arm-halted *adsp*))
          '(#x000055AA 1)))
+
+;; 6. Wave 11: A9 Private Watchdog reset status + magic disable & Global Timer 64-bit comparator
+(soc-reset)
+(adsp-power-reset)
+(soc-write32 #x600062A8 #x80 +all+)
+(adsp-step)
+(soc-write32 #x6000629C #x80 +all+)
+(soc-write32 #x600062AC #x80 +all+)
+(adsp-step)
+(adsp-write-any #x00C00620 4 0)
+(adsp-write-any #x00C00628 4 #x9)                                   ; enable + watchdog mode
+(adsp-step)
+(check "adsp wdog: reset status latches in 630h and W1C clears"
+       (list (adsp-read-any #x00C00630 4)
+             (progn (adsp-write-any #x00C00630 4 1) (adsp-read-any #x00C00630 4)))
+       '(1 0))
+(adsp-write-any #x00C00634 4 #x12345678)
+(adsp-write-any #x00C00634 4 #x87654321)
+(check "adsp wdog: WATCHDOG_DISABLE sequence clears watchdog mode bit 3"
+       (logbitp 3 (adsp-read-any #x00C00628 4)) nil)
+(adsp-write-any #x00C00200 4 10)
+(adsp-write-any #x00C00204 4 0)
+(adsp-write-any #x00C00210 4 5)                                    ; comparator behind counter -> >= triggers
+(adsp-write-any #x00C00214 4 0)
+(adsp-write-any #x00C00218 4 10)                                   ; auto-increment 10
+(adsp-write-any #x00C00208 4 #xF)                                   ; enable + comp + irq + auto-inc
+(adsp-step)
+(check "adsp gtmr: >= comparator fires and auto-increments"
+       (list (adsp-read-any #x00C0020C 4) (adsp-read-any #x00C00210 4))
+       '(1 15))

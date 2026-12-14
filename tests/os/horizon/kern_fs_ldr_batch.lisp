@@ -262,6 +262,54 @@
   (handle-close sh)
   (handle-close ch))
 
+(format t "~%---- Wave 11 Kernel SVCs (QueryPhysicalAddress, DeviceAddressSpace, GetProcessList, SMC) ----~%")
+(check "QueryPhysicalAddress mapped + unmapped refusal"
+       (list (call-on *t0* #'svc-query-physical-address 0 +handles+)
+             (/= (xreg *t0* 1) 0)
+             (xreg *t0* 2)
+             (xreg *t0* 3)
+             (call-on *t0* #'svc-query-physical-address 0 #x12340000))
+       (list rc-ok t +handles+ #x3000 rc-invalid-current-memory))
+
+(let ((rc (call-on *t0* #'svc-create-device-address-space 0 #x100000 #x100000)))
+  (let ((dh (wrap 32 (xreg *t0* 1))))
+    (check "CreateDeviceAddressSpace + Attach/Detach"
+           (list rc (/= dh 0)
+                 (call-on *t0* #'svc-attach-device-address-space 9 dh)
+                 (call-on *t0* #'svc-attach-device-address-space 9 dh)
+                 (call-on *t0* #'svc-detach-device-address-space 9 dh)
+                 (call-on *t0* #'svc-detach-device-address-space 9 dh))
+           (list rc-ok t rc-ok rc-busy rc-ok rc-not-found))
+    (check "MapDeviceAddressSpaceAligned + overlap + Force + Unmap"
+           (list (call-on *t0* #'svc-map-device-address-space-aligned dh #xFFFF8001 +handles+ #x1000 #x110000 3)
+                 (call-on *t0* #'svc-map-device-address-space-aligned dh #xFFFF8001 +handles+ #x1000 #x110000 3)
+                 (call-on *t0* #'svc-map-device-address-space-by-force dh #xFFFF8001 +handles+ #x1000 #x110000 1)
+                 (call-on *t0* #'svc-map-device-address-space-aligned dh #xFFFF8001 #x12340000 #x1000 #x120000 3)
+                 (call-on *t0* #'svc-unmap-device-address-space dh #xFFFF8001 +handles+ #x1000 #x110000)
+                 (call-on *t0* #'svc-unmap-device-address-space dh #xFFFF8001 +handles+ #x1000 #x110000)
+                 (call-on *t0* #'svc-unmap-device-address-space dh #xFFFF8001 +handles+ #x1000 #x110000))
+           (list rc-ok rc-invalid-memory-region rc-ok rc-invalid-current-memory rc-ok rc-ok rc-invalid-current-memory))
+    (handle-close dh)))
+
+(check "GetProcessList returns PID 0x51"
+       (list (call-on *t0* #'svc-get-process-list 0 +meminfo+ 4)
+             (xreg *t0* 1)
+             (wr64 +meminfo+)
+             (call-on *t0* #'svc-get-process-list 0 +meminfo+ -1))
+       (list rc-ok 1 #x51 rc-out-of-range))
+
+(check "CallSecureMonitor smcGetConfig + smcGetRandomBytes + unknown"
+       (list (progn (set-xreg *t0* 0 #xC3000002) (set-xreg *t0* 1 65000)
+                    (svc-call-secure-monitor (cpu *t0*))
+                    (list (xreg *t0* 0) (xreg *t0* 1)))
+             (progn (set-xreg *t0* 0 #xC3000006) (set-xreg *t0* 1 16)
+                    (svc-call-secure-monitor (cpu *t0*))
+                    (list (xreg *t0* 0) (/= (xreg *t0* 1) 0) (/= (xreg *t0* 2) 0) (xreg *t0* 3)))
+             (progn (set-xreg *t0* 0 #xC300FFFF)
+                    (svc-call-secure-monitor (cpu *t0*))
+                    (xreg *t0* 0)))
+       '((0 #x01090000) (0 t t 0) 1))
+
 ;;; ---- 2. Loader batch (MOD0 init/fini arrays, ABS32, weak/hidden sym, NSO overlap) ----
 (in-package :os.horizon)
 

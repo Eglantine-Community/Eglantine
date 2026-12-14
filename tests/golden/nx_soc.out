@@ -65,5 +65,8 @@ ok XUSB device EP_HALT change latches EP_STCHG
 ok SE AES-192 ECB encrypt matches FIPS-197 C.2
 ok SE AES-192 ECB decrypt recovers plaintext
 ok SE SHA-224("abc") matches FIPS 180-4
+ok TMR0/TMR1 at 4 us: TMR0 cnt=1 (no IRQ), TMR1 fired once (IRQ bit 1, cnt=3)
+ok TMR0 fired at 6 us: EN cleared, SHARED_INTR_STATUS=3, W1C clears bit 0
+ok PMC_REMOVE_CLAMPING_CMD self-clears
 nx_soc: all passed
 [exit 0]

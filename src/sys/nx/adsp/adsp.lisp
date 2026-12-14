@@ -41,7 +41,7 @@
 (declaim (type arm *adsp*)
          (type u64 *adsp-insns*)
          (type u32 *adsp-run* *adsp-stop* *adsp-in* *adsp-said* *adsp-mmu-said* *adsp-rom-said* *adsp-ptmr-div*
-               *adsp-gtmr-div* *adsp-wdog-div* *adsp-out* *adsp-armed*))
+               *adsp-gtmr-div* *adsp-wdog-div* *adsp-wdog-dis* *adsp-out* *adsp-armed*))
 (defparameter *adsp* (make-arm))
 (defparameter *adsp-insns* 0)
 (defparameter *adsp-run* 0)        ; 1 out of reset with its clock on
@@ -54,6 +54,7 @@
 (defparameter *adsp-ptmr-div* 0)   ; the instructions since the private timer's last tick
 (defparameter *adsp-gtmr-div* 0)
 (defparameter *adsp-wdog-div* 0)   ; the instructions since the private watchdog's last tick
+(defparameter *adsp-wdog-dis* 0)   ; 1 once WATCHDOG_DISABLE saw 0x12345678
 (defparameter *adsp-armed* 0)      ; 1 once its reset has been seen asserted
 
 (defun adsp-reset ()
@@ -67,7 +68,8 @@
     (setf (arm-vbase c) 0 (arm-halted c) 0 (arm-irq-line c) 0 (arm-fiq-line c) 0)
     (arm-reset c)
     (setf (arm-pc c) 0 (arm-exc c) 0))
-  (setq *adsp-stop* 0 *adsp-in* 0 *adsp-out* 0 *adsp-ptmr-div* 0 *adsp-gtmr-div* 0 *adsp-wdog-div* 0)
+  (setq *adsp-stop* 0 *adsp-in* 0 *adsp-out* 0 *adsp-ptmr-div* 0 *adsp-gtmr-div* 0
+        *adsp-wdog-div* 0 *adsp-wdog-dis* 0)
   (gic-reset *adsp-gic*)
   (dev-reset *adsp-scu*)
   (ape-adsp-wfi 0)
@@ -92,6 +94,8 @@
           (if (= n 0)
               (progn
                 (setf (dev-reg *adsp-scu* (+ base 12)) 1)
+                (when (and (= base #x620) (logbitp 3 ctl))
+                  (setf (dev-reg *adsp-scu* #x630) 1))
                 (if (logbitp 1 ctl)
                     (setf (dev-reg *adsp-scu* (+ base 4)) (dev-reg *adsp-scu* base))
                     (setf (dev-reg *adsp-scu* (+ base 8)) (logand ctl #xFFFFFFFE))))
@@ -110,13 +114,16 @@
         (let* ((lo (wrap 32 (+ (dev-reg *adsp-scu* #x200) 1)))
                (hi (if (= lo 0) (wrap 32 (+ (dev-reg *adsp-scu* #x204) 1)) (dev-reg *adsp-scu* #x204))))
           (setf (dev-reg *adsp-scu* #x200) lo (dev-reg *adsp-scu* #x204) hi)
-          ;; the comparator (210h, 214h) reached with it enabled (bit 1): the event flag; auto-increment (bit 3)
-          (when (and (logbitp 1 ctl) (= lo (dev-reg *adsp-scu* #x210)) (= hi (dev-reg *adsp-scu* #x214)))
-            (setf (dev-reg *adsp-scu* #x20C) 1)
-            (when (logbitp 3 ctl)
-              (let ((nlo (wrap 32 (+ lo (dev-reg *adsp-scu* #x218)))))
-                (setf (dev-reg *adsp-scu* #x210) nlo)
-                (when (< nlo lo) (setf (dev-reg *adsp-scu* #x214) (wrap 32 (+ hi 1))))))))))))
+          ;; the comparator (210h, 214h) reached (>= 64-bit) with it enabled (bit 1): the event flag; auto-increment (bit 3)
+          (let ((clo (dev-reg *adsp-scu* #x210))
+                (chi (dev-reg *adsp-scu* #x214)))
+            (when (and (logbitp 1 ctl) (or (> hi chi) (and (= hi chi) (>= lo clo))))
+              (setf (dev-reg *adsp-scu* #x20C) 1)
+              (when (logbitp 3 ctl)
+                (let ((nlo (wrap 32 (+ clo (dev-reg *adsp-scu* #x218))))
+                      (nhi chi))
+                  (when (< nlo clo) (setq nhi (wrap 32 (+ nhi 1))))
+                  (setf (dev-reg *adsp-scu* #x210) nlo (dev-reg *adsp-scu* #x214) nhi))))))))))
 
 (defun adsp-periph-read (off)
   (declare (type u32 off))
@@ -129,8 +136,15 @@
   (declare (type u32 off v mask))
   (cond ((and (>= off #x100) (< off #x200)) (gic-cpu-write *adsp-gic* 0 0 (- off #x100) v mask))
         ((and (>= off #x1000) (< off #x2000)) (gic-dist-write *adsp-gic* 0 0 (- off #x1000) v mask))
-        ((or (= off #x60C) (= off #x62C) (= off #x20C))    ; the timers' status: a 1 clears
+        ((or (= off #x60C) (= off #x62C) (= off #x20C) (= off #x630)) ; the timers'/watchdog status: a 1 clears
          (dev-clear-bits *adsp-scu* off (logand v mask 1)))
+        ((= off #x634)                                     ; WATCHDOG_DISABLE magic 0x12345678 then 0x87654321 (UNVERIFIED)
+         (let ((w (dev-merge 0 v mask)))
+           (cond ((= w #x12345678) (setq *adsp-wdog-dis* 1))
+                 ((and (= *adsp-wdog-dis* 1) (= w #x87654321))
+                  (setq *adsp-wdog-dis* 0)
+                  (dev-clear-bits *adsp-scu* #x628 8))
+                 (t (setq *adsp-wdog-dis* 0)))))
         ((= off #x600)                                     ; the load writes the counter too
          (dev-store *adsp-scu* #x600 v mask) (dev-store *adsp-scu* #x604 v mask))
         ((= off #x620)

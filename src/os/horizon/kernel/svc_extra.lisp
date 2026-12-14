@@ -6,26 +6,48 @@
 
 (defconstant +rwreg-max+ 64)
 (defconstant +irq-ev-max+ 32)
+(defconstant +das-max+ 16)
+(defconstant +das-map-max+ 64)
 
-(declaim (type (unsigned-byte 64) *unsafe-limit* *phys-unsafe-mapped*)
+(declaim (type (unsigned-byte 64) *unsafe-limit* *phys-unsafe-mapped* *smc-rng-state*)
          (type (unsigned-byte 32) *rwreg-n*)
          (type (simple-array (unsigned-byte 64) (64)) *rwreg-addr*)
          (type (simple-array (unsigned-byte 32) (64)) *rwreg-val*)
          (type (simple-array (signed-byte 32) (32)) *irq-ev-id*)
-         (type (simple-array (unsigned-byte 32) (32)) *irq-ev-slot*))
+         (type (simple-array (unsigned-byte 32) (32)) *irq-ev-slot*)
+         (type (simple-array (unsigned-byte 8) (16)) *das-used*)
+         (type (simple-array (unsigned-byte 64) (16)) *das-base* *das-size* *das-devs*)
+         (type (simple-array (unsigned-byte 8) (64)) *das-map-used*)
+         (type (simple-array (unsigned-byte 32) (64)) *das-map-das* *das-map-perm*)
+         (type (simple-array (unsigned-byte 64) (64)) *das-map-proc* *das-map-dev* *das-map-size*))
 (defparameter *unsafe-limit* 0)
 (defparameter *phys-unsafe-mapped* 0)
+(defparameter *smc-rng-state* #x243F6A8885A308D3)
 (defparameter *rwreg-n* 0)
 (defparameter *rwreg-addr* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *rwreg-val* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *irq-ev-id* (make-array 32 :element-type '(signed-byte 32) :initial-element -1))
 (defparameter *irq-ev-slot* (make-array 32 :element-type '(unsigned-byte 32) :initial-element event-max))
+(defparameter *das-used* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *das-base* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *das-size* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *das-devs* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *das-map-used* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *das-map-das* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *das-map-perm* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *das-map-proc* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *das-map-dev* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *das-map-size* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
 
 (defun svc-extra-reset ()
-  "reset unsafe physical memory, shadow register, and interrupt event tracking at boot (called from info-reset)"
-  (setq *unsafe-limit* 0 *phys-unsafe-mapped* 0 *rwreg-n* 0)
+  "reset unsafe physical memory, shadow register, interrupt event, DAS, and SMC state at boot (called from info-reset)"
+  (setq *unsafe-limit* 0 *phys-unsafe-mapped* 0 *rwreg-n* 0 *smc-rng-state* #x243F6A8885A308D3)
   (dotimes (i +rwreg-max+) (setf (aref *rwreg-addr* i) 0 (aref *rwreg-val* i) 0))
   (dotimes (i +irq-ev-max+) (setf (aref *irq-ev-id* i) -1 (aref *irq-ev-slot* i) event-max))
+  (dotimes (i +das-max+) (setf (aref *das-used* i) 0 (aref *das-base* i) 0 (aref *das-size* i) 0 (aref *das-devs* i) 0))
+  (dotimes (i +das-map-max+)
+    (setf (aref *das-map-used* i) 0 (aref *das-map-das* i) 0 (aref *das-map-perm* i) 0
+          (aref *das-map-proc* i) 0 (aref *das-map-dev* i) 0 (aref *das-map-size* i) 0))
   nil)
 
 (defun vm-check-unsafe (address size)
@@ -193,4 +215,217 @@
 
 ;; svcSleepSystem (0x4D) [UNVERIFIED]
 (defsvc sleep-system
+  nil)
+
+;; svcQueryPhysicalAddress (0x54, UNVERIFIED synthetic PA backed by mapped vmem block)
+(defsvc query-physical-address
+  (cond ((not (vm-in-space address 1)) rc-invalid-current-memory)
+        (t
+         (let* ((i (vm-index address))
+                (st (logand (aref *vm-state* i) #xFF)))
+           (declare (type (unsigned-byte 32) i st))
+           (if (or (= st ms-free) (= st ms-inaccessible))
+               rc-invalid-current-memory
+               (let* ((base (aref *vm-addr* i))
+                      (sz (- (vm-end i) base))
+                      (pa (+ #x80000000 (logand base #x7FFFFFFF))))
+                 (declare (type (unsigned-byte 64) base sz pa))
+                 (setq out-info pa)
+                 (setf (aref (a64-x cpu) 2) base
+                       (aref (a64-x cpu) 3) sz)
+                 rc-ok))))))
+
+;;; ---- DeviceAddressSpace (0x56..0x5A, 0x5C, UNVERIFIED) -----------------------------------------
+
+(defun das-unref (slot)
+  "free device address space SLOT and its active mappings on handle close"
+  (declare (type (unsigned-byte 32) slot))
+  (when (< slot +das-max+)
+    (setf (aref *das-used* slot) 0 (aref *das-base* slot) 0 (aref *das-size* slot) 0 (aref *das-devs* slot) 0)
+    (dotimes (i +das-map-max+)
+      (when (and (= (aref *das-map-used* i) 1) (= (aref *das-map-das* i) slot))
+        (setf (aref *das-map-used* i) 0 (aref *das-map-das* i) 0 (aref *das-map-perm* i) 0
+              (aref *das-map-proc* i) 0 (aref *das-map-dev* i) 0 (aref *das-map-size* i) 0))))
+  nil)
+
+(defun das-in-bounds-p (slot dev-addr size)
+  (declare (type (unsigned-byte 32) slot) (type (unsigned-byte 64) dev-addr size))
+  (let ((base (aref *das-base* slot))
+        (limit (+ (aref *das-base* slot) (aref *das-size* slot))))
+    (declare (type (unsigned-byte 64) base limit))
+    (and (>= dev-addr base) (<= (+ dev-addr size) limit))))
+
+(defun das-proc-mapped-p (a size)
+  "true iff every block in [A, A + SIZE) is mapped (neither ms-free nor ms-inaccessible)"
+  (declare (type (unsigned-byte 64) a size))
+  (when (vm-in-space a size)
+    (let ((i (vm-index a)) (end (+ a size)) (ok t))
+      (declare (type (unsigned-byte 32) i) (type (unsigned-byte 64) end))
+      (loop while (and ok (< i *vm-count*) (< (aref *vm-addr* i) end)) do
+        (let ((st (logand (aref *vm-state* i) #xFF)))
+          (declare (type (unsigned-byte 32) st))
+          (when (or (= st ms-free) (= st ms-inaccessible)) (setq ok nil)))
+        (setq i (+ i 1)))
+      ok)))
+
+(defun das-map-impl (das-handle process-handle process-address size device-address option check-overlap)
+  "shared implementation for MapDeviceAddressSpaceByForce (0x59) and MapDeviceAddressSpaceAligned (0x5A)"
+  (declare (type (unsigned-byte 32) das-handle process-handle option)
+           (type (unsigned-byte 64) process-address size device-address))
+  (let ((slot (handle-object das-handle handle-das))
+        (perm (logand option 3)))
+    (declare (type (unsigned-byte 32) slot perm))
+    (cond ((= slot handle-none) rc-invalid-handle)
+          ((not (info-process-handle-p process-handle)) rc-invalid-handle)
+          ((/= (logand (logior process-address device-address) +page-mask+) 0) rc-invalid-address)
+          ((or (= size 0) (/= (logand size +page-mask+) 0)) rc-invalid-size)
+          ((or (<= (wrap 64 (+ process-address size)) process-address)
+               (<= (wrap 64 (+ device-address size)) device-address))
+           rc-invalid-current-memory)
+          ((= perm 0) rc-invalid-new-memory-permission)
+          ((not (das-in-bounds-p slot device-address size)) rc-invalid-memory-region)
+          ((not (das-proc-mapped-p process-address size)) rc-invalid-current-memory)
+          ((and check-overlap
+                (dotimes (i +das-map-max+ nil)
+                  (when (and (= (aref *das-map-used* i) 1)
+                             (= (aref *das-map-das* i) slot)
+                             (vm-overlaps device-address size (aref *das-map-dev* i) (aref *das-map-size* i)))
+                    (return t))))
+           rc-invalid-memory-region)
+          (t
+           (let ((free +das-map-max+))
+             (declare (type (unsigned-byte 32) free))
+             (dotimes (i +das-map-max+)
+               (when (= (aref *das-map-used* i) 0) (setq free i) (return)))
+             (if (= free +das-map-max+)
+                 rc-out-of-resource
+                 (progn
+                   (setf (aref *das-map-used* free) 1 (aref *das-map-das* free) slot
+                         (aref *das-map-perm* free) perm (aref *das-map-proc* free) process-address
+                         (aref *das-map-dev* free) device-address (aref *das-map-size* free) size)
+                   rc-ok)))))))
+
+;; svcCreateDeviceAddressSpace (0x56, UNVERIFIED)
+(defsvc create-device-address-space
+  (cond ((/= (logand das-address +page-mask+) 0) rc-invalid-address)
+        ((or (= das-size 0) (/= (logand das-size +page-mask+) 0)) rc-invalid-size)
+        ((<= (wrap 64 (+ das-address das-size)) das-address) rc-invalid-memory-region)
+        (t
+         (let ((slot +das-max+))
+           (declare (type (unsigned-byte 32) slot))
+           (dotimes (i +das-max+)
+             (when (= (aref *das-used* i) 0) (setq slot i) (return)))
+           (if (= slot +das-max+)
+               rc-out-of-resource
+               (let ((h (handle-new-kind handle-das slot)))
+                 (declare (type (unsigned-byte 32) h))
+                 (if (= h 0)
+                     rc-out-of-handles
+                     (progn
+                       (setf (aref *das-used* slot) 1 (aref *das-base* slot) das-address
+                             (aref *das-size* slot) das-size (aref *das-devs* slot) 0)
+                       (setq out-handle h)
+                       rc-ok))))))))
+
+;; svcAttachDeviceAddressSpace (0x57, UNVERIFIED)
+(defsvc attach-device-address-space
+  (let ((slot (handle-object das-handle handle-das)))
+    (declare (type (unsigned-byte 32) slot))
+    (cond ((= slot handle-none) rc-invalid-handle)
+          ((or (= device-name 0) (>= device-name 64)) rc-invalid-enum-value)
+          ((logbitp device-name (aref *das-devs* slot)) rc-busy)
+          (t (setf (aref *das-devs* slot) (logior (aref *das-devs* slot) (ash 1 device-name)))
+             rc-ok))))
+
+;; svcDetachDeviceAddressSpace (0x58, UNVERIFIED)
+(defsvc detach-device-address-space
+  (let ((slot (handle-object das-handle handle-das)))
+    (declare (type (unsigned-byte 32) slot))
+    (cond ((= slot handle-none) rc-invalid-handle)
+          ((or (= device-name 0) (>= device-name 64)) rc-invalid-enum-value)
+          ((not (logbitp device-name (aref *das-devs* slot))) rc-not-found)
+          (t (setf (aref *das-devs* slot) (logand (aref *das-devs* slot) (wrap 64 (lognot (ash 1 device-name)))))
+             rc-ok))))
+
+;; svcMapDeviceAddressSpaceByForce (0x59, UNVERIFIED)
+(defsvc map-device-address-space-by-force
+  (das-map-impl das-handle process-handle process-address size device-address option nil))
+
+;; svcMapDeviceAddressSpaceAligned (0x5A, UNVERIFIED)
+(defsvc map-device-address-space-aligned
+  (das-map-impl das-handle process-handle process-address size device-address option t))
+
+;; svcUnmapDeviceAddressSpace (0x5C, UNVERIFIED)
+(defsvc unmap-device-address-space
+  (let ((slot (handle-object das-handle handle-das)))
+    (declare (type (unsigned-byte 32) slot))
+    (cond ((= slot handle-none) rc-invalid-handle)
+          ((not (info-process-handle-p process-handle)) rc-invalid-handle)
+          ((/= (logand (logior process-address device-address) +page-mask+) 0) rc-invalid-address)
+          ((or (= size 0) (/= (logand size +page-mask+) 0)) rc-invalid-size)
+          ((or (<= (wrap 64 (+ process-address size)) process-address)
+               (<= (wrap 64 (+ device-address size)) device-address))
+           rc-invalid-current-memory)
+          ((not (das-in-bounds-p slot device-address size)) rc-invalid-memory-region)
+          (t
+           (let ((found +das-map-max+))
+             (declare (type (unsigned-byte 32) found))
+             (dotimes (i +das-map-max+)
+               (when (and (= (aref *das-map-used* i) 1)
+                          (= (aref *das-map-das* i) slot)
+                          (= (aref *das-map-proc* i) process-address)
+                          (= (aref *das-map-dev* i) device-address)
+                          (= (aref *das-map-size* i) size))
+                 (setq found i)
+                 (return)))
+             (if (= found +das-map-max+)
+                 rc-invalid-current-memory
+                 (progn
+                   (setf (aref *das-map-used* found) 0 (aref *das-map-das* found) 0 (aref *das-map-perm* found) 0
+                         (aref *das-map-proc* found) 0 (aref *das-map-dev* found) 0 (aref *das-map-size* found) 0)
+                   rc-ok)))))))
+
+;; svcGetProcessList (0x65, UNVERIFIED single-process HLE list)
+(defsvc get-process-list
+  (cond ((< max-out-count 0) rc-out-of-range)
+        ((= max-out-count 0) (setq out-num-processes 1) rc-ok)
+        ((not (vm-writable out-process-ids (* 8 max-out-count))) rc-invalid-pointer)
+        (t (ww64 out-process-ids #x51)
+           (setq out-num-processes 1)
+           rc-ok)))
+
+;; svcCallSecureMonitor (0x7F, UNVERIFIED Exosphere SMC subset; direct defun avoids 512-bit aggregate arg LDB)
+(defun smc-next-u64 ()
+  (let* ((s (wrap 64 (+ *smc-rng-state* #x9E3779B97F4A7C15)))
+         (z (wrap 64 (* (logxor s (ash s -30)) #xBF58476D1CE4E5B9)))
+         (z2 (wrap 64 (* (logxor z (ash z -27)) #x94D049BB133111EB))))
+    (declare (type (unsigned-byte 64) s z z2))
+    (setq *smc-rng-state* s)
+    (logxor z2 (ash z2 -31))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (setq *kernel-svcs* (cons (cons #x7F 'svc-call-secure-monitor) (remove #x7F *kernel-svcs* :key #'car))))
+
+(defun svc-call-secure-monitor (cpu)
+  "svcCallSecureMonitor (#x7F) minimal Exosphere SMC subset (UNVERIFIED)"
+  (declare (type a64 cpu))
+  (let ((fn (aref (a64-x cpu) 0))
+        (a1 (aref (a64-x cpu) 1)))
+    (declare (type (unsigned-byte 64) fn a1))
+    (cond ((= fn #xC3000002)                             ; smcGetConfig
+           (case (wrap 32 a1)
+             (1 (setf (aref (a64-x cpu) 0) 0 (aref (a64-x cpu) 1) 0))
+             (4 (setf (aref (a64-x cpu) 0) 0 (aref (a64-x cpu) 1) 0))
+             (5 (setf (aref (a64-x cpu) 0) 0 (aref (a64-x cpu) 1) 1))
+             (65000 (setf (aref (a64-x cpu) 0) 0 (aref (a64-x cpu) 1) #x01090000))
+             (t (setf (aref (a64-x cpu) 0) 2))))
+          ((or (= fn #xC3000006) (= fn #xC3000404))    ; smcGetRandomBytes / smcGenerateRandomBytes
+           (if (> a1 56)
+               (setf (aref (a64-x cpu) 0) 2)
+               (progn
+                 (setf (aref (a64-x cpu) 0) 0)
+                 (let ((words (ceiling a1 8)))
+                   (dotimes (i 7)
+                     (setf (aref (a64-x cpu) (+ 1 i)) (if (< i words) (smc-next-u64) 0)))))))
+          (t (setf (aref (a64-x cpu) 0) 1))))
   nil)

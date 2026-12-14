@@ -41,6 +41,8 @@ ok sdmmc: the internal clock stable once enabled
 ok sdmmc: PRNSTS: inserted, stable, detect, DAT lines high
 ok sdmmc: VENDOR_ERR_INTR_STATUS is W1C
 ok sdmmc: VENDOR_SYS_SW_CNTRL SW_RESET self-clears
+ok sdmmc: SW_RESET clears VENDOR_ERR_INTR_STATUS
+ok sdmmc: DLLCAL_CFG CALIBRATE self-clears and DLLCAL_CFG_STA ACTIVE=0
 ok sdmmc: auto calibration done, pull-up and pull-down offsets
 ok sd CMD5: unsupported probe times out
 ok sd CMD8: the echo
@@ -133,6 +135,9 @@ ok se RNG to the SRK: ERR_STATUS 0, memory untouched
 tegra se: RSA is not described
 ok se RSA: refused, ERR_STAT
 ok se SHA-256 of 0 bytes
+ok se SHA-1 "abc"
+tegra se: keyslot KEYUSE disabled (UNVERIFIED)
+ok se KEYUSE off refuses AES with ERR_STAT
 ok se reset: status and hash zeroed
 ok tsec DMA: 256 bytes into IMEM at 100h
 ok tsec DMA: idle
@@ -182,4 +187,5 @@ ok host1x: syncpt FFFFFFFEh below thresh 1, no IRQ
 ok host1x: wraparound past 0 does not fire until 1
 ok host1x: reaching thresh 1 asserts dev-irq
 ok host1x: ack clears dev-irq
+ok host1x MMIO mask+status fires and W1C acks
 [exit 0]

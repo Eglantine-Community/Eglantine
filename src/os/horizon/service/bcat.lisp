@@ -12,6 +12,74 @@
 (defconstant rc-bcat-not-found #x47A)
 
 (defconstant bcat-progress-done 9)
+(defconstant bcat-tasks-max 16)
+
+(declaim (type (simple-array (unsigned-byte 8) (16)) *bcat-task-used* *bcat-task-sys* *bcat-task-blocked* *bcat-task-pass*)
+         (type (simple-array (unsigned-byte 64) (16)) *bcat-task-tid* *bcat-task-timer*))
+(defparameter *bcat-task-used* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *bcat-task-sys* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *bcat-task-blocked* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *bcat-task-pass* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *bcat-task-tid* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *bcat-task-timer* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
+
+(defun bcat-reset ()
+  "reset bcat delivery task and passphrase state at boot (services-reset, hooks.lisp)"
+  (dotimes (i bcat-tasks-max)
+    (setf (aref *bcat-task-used* i) 0 (aref *bcat-task-sys* i) 0
+          (aref *bcat-task-blocked* i) 0 (aref *bcat-task-pass* i) 0
+          (aref *bcat-task-tid* i) 0 (aref *bcat-task-timer* i) 0))
+  nil)
+
+(defun bcat-find-task (tid sys)
+  (declare (type (unsigned-byte 64) tid) (type (unsigned-byte 8) sys))
+  (dotimes (i bcat-tasks-max bcat-tasks-max)
+    (when (and (= (aref *bcat-task-used* i) 1) (= (aref *bcat-task-tid* i) tid) (= (aref *bcat-task-sys* i) sys))
+      (return i))))
+
+(defun bcat-register-task (tid sys)
+  (declare (type (unsigned-byte 64) tid) (type (unsigned-byte 8) sys))
+  (let ((existing (bcat-find-task tid sys)))
+    (if (< existing bcat-tasks-max)
+        rc-ok
+        (dotimes (i bcat-tasks-max rc-out-of-resource)
+          (when (= (aref *bcat-task-used* i) 0)
+            (setf (aref *bcat-task-used* i) 1 (aref *bcat-task-sys* i) sys
+                  (aref *bcat-task-blocked* i) 0 (aref *bcat-task-tid* i) tid (aref *bcat-task-timer* i) 0)
+            (return rc-ok))))))
+
+(defun bcat-unregister-task (tid sys)
+  (declare (type (unsigned-byte 64) tid) (type (unsigned-byte 8) sys))
+  (let ((slot (bcat-find-task tid sys)))
+    (if (= slot bcat-tasks-max)
+        rc-bcat-not-found
+        (progn (setf (aref *bcat-task-used* slot) 0 (aref *bcat-task-blocked* slot) 0) rc-ok))))
+
+(defun bcat-list-tasks (sys buf buf-size out-raw)
+  (declare (type (unsigned-byte 8) sys) (type (unsigned-byte 64) buf buf-size) (type (unsigned-byte 32) out-raw))
+  (let ((cap (floor buf-size 8)) (written 0))
+    (declare (type (unsigned-byte 32) cap written))
+    (sysmisc-zero-buf buf buf-size)
+    (dotimes (i bcat-tasks-max)
+      (when (and (= (aref *bcat-task-used* i) 1) (= (aref *bcat-task-sys* i) sys) (< written cap))
+        (ww64 (+ buf (* written 8)) (aref *bcat-task-tid* i))
+        (setq written (+ written 1))))
+    (out-put out-raw 4 written))
+  rc-ok)
+
+(defun bcat-set-blocked (tid sys val)
+  (declare (type (unsigned-byte 64) tid) (type (unsigned-byte 8) sys val))
+  (let ((slot (bcat-find-task tid sys)))
+    (if (= slot bcat-tasks-max)
+        rc-bcat-not-found
+        (progn (setf (aref *bcat-task-blocked* slot) val) rc-ok))))
+
+(defun bcat-set-timer (tid sys timer)
+  (declare (type (unsigned-byte 64) tid timer) (type (unsigned-byte 8) sys))
+  (let ((slot (bcat-find-task tid sys)))
+    (if (= slot bcat-tasks-max)
+        rc-bcat-not-found
+        (progn (setf (aref *bcat-task-timer* slot) timer) rc-ok))))
 
 (defipc-interface "nn::bcat::ipc::IBcatService" :prefix "si-bcat-ibcatservi" :fallback "stub_ok")
 (defipc-interface "nn::bcat::ipc::IDeliveryCacheDirectoryService" :prefix "si-bcat-ideliveryc" :fallback "stub_ok")
@@ -55,40 +123,45 @@
 
 (defipc-command "nn::bcat::ipc::IBcatService" 20400 "RegisterSystemApplicationDeliveryTask"
   :args ((in-raw (bytes #x8 8)))
-  rc-ok)
+  (bcat-register-task (wr64 in-raw) 1))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 20401 "UnregisterSystemApplicationDeliveryTask"
   :args ((in-raw (bytes #x8 8)))
-  rc-ok)
+  (bcat-unregister-task (wr64 in-raw) 1))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 20410 "SetSystemApplicationDeliveryTaskTimer"
   :args ((in-raw (bytes #x10 8)))
-  rc-ok)
+  (let ((slot (bcat-find-task (wr64 in-raw) 1)))
+    (if (= slot bcat-tasks-max)
+        rc-bcat-not-found
+        (progn (setf (aref *bcat-task-timer* slot) (wr64 (+ in-raw 8))) rc-ok))))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 30100 "SetPassphrase"
   :args ((in-raw (bytes #x8 8)))
   :buffers ((buf0 #x9))
+  (let ((slot (bcat-find-task (wr64 in-raw) 0)))
+    (when (< slot bcat-tasks-max) (setf (aref *bcat-task-pass* slot) 1)))
   rc-ok)
 
 (defipc-command "nn::bcat::ipc::IBcatService" 30200 "RegisterDeliveryTask"
   :args ((in-raw (bytes #x10 8)))
-  rc-ok)
+  (bcat-register-task (wr64 in-raw) 0))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 30201 "UnregisterDeliveryTask"
   :args ((in-raw (bytes #x8 8)))
-  rc-ok)
+  (bcat-unregister-task (wr64 in-raw) 0))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 30202 "BlockDeliveryTask"
   :args ((in-raw (bytes #x8 8)))
-  rc-ok)
+  (bcat-set-blocked (wr64 in-raw) 0 1))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 30203 "UnblockDeliveryTask"
   :args ((in-raw (bytes #x8 8)))
-  rc-ok)
+  (bcat-set-blocked (wr64 in-raw) 0 0))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 30210 "SetDeliveryTaskTimer"
   :args ((in-raw (bytes #x10 8)))
-  rc-ok)
+  (bcat-set-timer (wr64 in-raw) 0 (wr64 (+ in-raw 8))))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 30300 "RegisterSystemApplicationDeliveryTasks"
   rc-ok)
@@ -96,12 +169,12 @@
 (defipc-command "nn::bcat::ipc::IBcatService" 90100 "GetDeliveryTaskList"
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x4 4)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
+  (bcat-list-tasks 0 buf0 buf0-size out-raw))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 90101 "GetDeliveryTaskListForSystem"
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x4 4)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
+  (bcat-list-tasks 1 buf0 buf0-size out-raw))
 
 (defipc-command "nn::bcat::ipc::IBcatService" 90200 "GetDeliveryList"
   :args ((in-raw (bytes #x8 8)))
@@ -233,6 +306,36 @@
   :args ((application-id "nn::ApplicationId"))
   :out-objects ((suspension "nn::bcat::detail::ipc::IDeliveryTaskSuspensionService"))
   (misc-give suspension "nn::bcat::detail::ipc::IDeliveryTaskSuspensionService"))
+
+(defipc-command "nn::bcat::detail::ipc::IBcatService" 30200 "RegisterDeliveryTask"
+  :args ((in-raw (bytes #x10 8)))
+  (bcat-register-task (wr64 in-raw) 0))
+
+(defipc-command "nn::bcat::detail::ipc::IBcatService" 30201 "UnregisterDeliveryTask"
+  :args ((in-raw (bytes #x8 8)))
+  (bcat-unregister-task (wr64 in-raw) 0))
+
+(defipc-command "nn::bcat::detail::ipc::IBcatService" 30202 "BlockDeliveryTask"
+  :args ((in-raw (bytes #x8 8)))
+  (bcat-set-blocked (wr64 in-raw) 0 1))
+
+(defipc-command "nn::bcat::detail::ipc::IBcatService" 30203 "UnblockDeliveryTask"
+  :args ((in-raw (bytes #x8 8)))
+  (bcat-set-blocked (wr64 in-raw) 0 0))
+
+(defipc-command "nn::bcat::detail::ipc::IBcatService" 30210 "SetDeliveryTaskTimer"
+  :args ((in-raw (bytes #x10 8)))
+  (bcat-set-timer (wr64 in-raw) 0 (wr64 (+ in-raw 8))))
+
+(defipc-command "nn::bcat::detail::ipc::IBcatService" 90100 "GetDeliveryTaskList"
+  :buffers ((buf0 #x6))
+  :outs ((out-raw (bytes #x4 4)))
+  (bcat-list-tasks 0 buf0 buf0-size out-raw))
+
+(defipc-command "nn::bcat::detail::ipc::IBcatService" 90101 "GetDeliveryTaskListForSystem"
+  :buffers ((buf0 #x6))
+  :outs ((out-raw (bytes #x4 4)))
+  (bcat-list-tasks 1 buf0 buf0-size out-raw))
 
 (defipc-command "nn::bcat::detail::ipc::IDeliveryCacheProgressService" 0 "GetEvent"
   :out-handles ((event copy))

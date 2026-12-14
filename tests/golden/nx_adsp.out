@@ -23,4 +23,8 @@ nx adsp: MMU fault 13 (write) at VA 10200040
 ok adsp mmu: write to priv-RO section sets DFSR=0x80D and keeps PA intact
 ok adsp mmu: CP15 AT updates PAR for mapped and faulted VAs
 ok adsp mmu: A9 executes instructions and stores via mapped VA
+nx adsp: out of reset, its reset vector 00000000
+ok adsp wdog: reset status latches in 630h and W1C clears
+ok adsp wdog: WATCHDOG_DISABLE sequence clears watchdog mode bit 3
+ok adsp gtmr: >= comparator fires and auto-increments
 [exit 0]

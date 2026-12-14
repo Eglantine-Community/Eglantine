@@ -4,6 +4,35 @@
 
 (in-package :os.horizon.service)
 
+(defconstant usb-ep-max 16)
+(defconstant usb-str-max 16)
+(defconstant usb-qdb-max 16)
+
+(declaim (type (unsigned-byte 8) *usb-ds-enabled* *usb-ds-recov*)
+         (type (unsigned-byte 32) *usb-urb-seq* *usb-pm-role* *usb-qdb-count*)
+         (type (simple-array (unsigned-byte 8) (16)) *usb-ep-stall* *usb-ep-zlt* *usb-str-used*)
+         (type (simple-array (unsigned-byte 32) (8)) *usb-pm-diag*)
+         (type (simple-array (unsigned-byte 32) (16)) *usb-qdb-vidpid*))
+(defparameter *usb-ds-enabled* 0)
+(defparameter *usb-ds-recov* 0)
+(defparameter *usb-urb-seq* 1)
+(defparameter *usb-pm-role* 1)
+(defparameter *usb-qdb-count* 0)
+(defparameter *usb-ep-stall* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *usb-ep-zlt* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *usb-str-used* (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *usb-pm-diag* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *usb-qdb-vidpid* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+
+(defun usb-reset ()
+  "reset usb device/pm/qdb HLE state at boot (services-reset, hooks.lisp)"
+  (setq *usb-ds-enabled* 0 *usb-ds-recov* 0 *usb-urb-seq* 1 *usb-pm-role* 1 *usb-qdb-count* 0)
+  (dotimes (i 16)
+    (setf (aref *usb-ep-stall* i) 0 (aref *usb-ep-zlt* i) 0
+          (aref *usb-str-used* i) 0 (aref *usb-qdb-vidpid* i) 0))
+  (dotimes (i 8) (setf (aref *usb-pm-diag* i) 0))
+  nil)
+
 (defipc-interface "nn::usb::ds::IDsEndpoint" :prefix "si-usb-idsendpoin" :fallback "stub_ok")
 (defipc-interface "nn::usb::ds::IDsInterface" :prefix "si-usb-idsinterfa" :fallback "stub_ok")
 (defipc-interface "nn::usb::ds::IDsRootSession" :prefix "si-usb-idsrootses" :fallback "stub_ok")
@@ -18,11 +47,14 @@
 (defipc-interface "nn::usb::pm::IPmMainService" :prefix "si-usb-ipmmainser" :fallback "stub_ok")
 (defipc-interface "nn::usb::pm::IPmObserverService" :prefix "si-usb-ipmobserve" :services ("usb:obsv") :fallback "stub_ok")
 (defipc-interface "nn::usb::qdb::IQdbManager" :prefix "si-usb-iqdbmanage" :services ("usb:qdb") :fallback "stub_ok")
+(defipc-alias "usb:ds" "nn::usb::ds::IDsRootSession")
 
 (defipc-command "nn::usb::ds::IDsEndpoint" 0 "PostBufferAsync"
   :args ((in-raw (bytes #x10 8)))
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (out-put out-raw 4 *usb-urb-seq*)
+  (setq *usb-urb-seq* (wrap 32 (+ *usb-urb-seq* 1)))
+  rc-ok)
 
 (defipc-command "nn::usb::ds::IDsEndpoint" 1 "Cancel"
   rc-ok)
@@ -36,15 +68,21 @@
   (sysh-zero-out out-raw 132) rc-ok)
 
 (defipc-command "nn::usb::ds::IDsEndpoint" 4 "Stall"
+  (let ((ep (logand (aref *obj-data* self) #xF)))
+    (setf (aref *usb-ep-stall* ep) 1))
   rc-ok)
 
 (defipc-command "nn::usb::ds::IDsEndpoint" 5 "SetZlt"
   :args ((in-raw (bytes #x1 1)))
+  (let ((ep (logand (aref *obj-data* self) #xF)))
+    (setf (aref *usb-ep-zlt* ep) (logand (wr8 in-raw) 1)))
   rc-ok)
 
 (defipc-command "nn::usb::ds::IDsEndpoint" 6 "IsStalled"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (let ((ep (logand (aref *obj-data* self) #xF)))
+    (out-put out-raw 1 (aref *usb-ep-stall* ep)))
+  rc-ok)
 
 (defipc-command "nn::usb::ds::IDsEndpoint" 7 "GetStallClearedEvent"
   :out-handles ((out-handle0 copy))
@@ -53,7 +91,10 @@
 (defipc-command "nn::usb::ds::IDsInterface" 0 "RegisterEndpoint"
   :args ((in-raw (bytes #x1 1)))
   :out-objects ((out-obj0 "nn::usb::ds::IDsEndpoint"))
-  (sysmisc-give out-obj0 "nn::usb::ds::IDsEndpoint"))
+  (let ((r (sysmisc-give out-obj0 "nn::usb::ds::IDsEndpoint")))
+    (when (= r rc-ok)
+      (setf (aref *obj-data* (- out-obj0 1)) (logand (wr8 in-raw) #xF)))
+    r))
 
 (defipc-command "nn::usb::ds::IDsInterface" 1 "GetSetupEvent"
   :out-handles ((out-handle0 copy))
@@ -126,18 +167,28 @@
 
 (defipc-command "nn::usb::ds::IDsService" 3 "GetState"
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (out-put out-raw 4 (if (= *usb-ds-enabled* 1) 6 0)) rc-ok)
 
 (defipc-command "nn::usb::ds::IDsService" 4 "ClearDeviceData"
+  (setq *usb-ds-enabled* 0)
+  (dotimes (i usb-str-max) (setf (aref *usb-str-used* i) 0))
+  (dotimes (i usb-ep-max) (setf (aref *usb-ep-stall* i) 0 (aref *usb-ep-zlt* i) 0))
   rc-ok)
 
 (defipc-command "nn::usb::ds::IDsService" 5 "AddUsbStringDescriptor"
   :buffers ((buf0 #x5))
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (let ((idx (dotimes (i usb-str-max usb-str-max)
+               (when (= (aref *usb-str-used* i) 0) (return i)))))
+    (if (= idx usb-str-max)
+        (progn (out-put out-raw 1 0) rc-out-of-resource)
+        (progn (setf (aref *usb-str-used* idx) 1) (out-put out-raw 1 (+ idx 1)) rc-ok))))
 
 (defipc-command "nn::usb::ds::IDsService" 6 "DeleteUsbStringDescriptor"
   :args ((in-raw (bytes #x1 1)))
+  (let ((idx (- (wr8 in-raw) 1)))
+    (when (and (>= idx 0) (< idx usb-str-max))
+      (setf (aref *usb-str-used* idx) 0)))
   rc-ok)
 
 (defipc-command "nn::usb::ds::IDsService" 7 "SetUsbDeviceDescriptor"
@@ -150,14 +201,16 @@
   rc-ok)
 
 (defipc-command "nn::usb::ds::IDsService" 9 "EnableDevice"
+  (setq *usb-ds-enabled* 1)
   rc-ok)
 
 (defipc-command "nn::usb::ds::IDsService" 10 "DisableDevice"
+  (setq *usb-ds-enabled* 0)
   rc-ok)
 
 (defipc-command "nn::usb::ds::IDsService" 11 "GetSpeed"
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (out-put out-raw 4 (if (= *usb-ds-enabled* 1) 4 0)) rc-ok)
 
 (defipc-command "nn::usb::hs::IClientEpSession" 0 "ReOpen"
   rc-ok)
@@ -321,11 +374,13 @@
 
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 7 "EnableCradleRecovery"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (setq *usb-ds-recov* 1)
+  (out-put out-raw 1 1) rc-ok)
 
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 8 "DisableCradleRecovery"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (setq *usb-ds-recov* 0)
+  (out-put out-raw 1 1) rc-ok)
 
 (defipc-command "nn::usb::pd::detail::IPdManager" 0 "OpenSession"
   :out-objects ((out-obj0 "nn::usb::pd::detail::IPdSession"))
@@ -370,16 +425,20 @@
 
 (defipc-command "nn::usb::pm::IPmMainService" 3 "GetDataRole"
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (out-put out-raw 4 *usb-pm-role*) rc-ok)
 
 (defipc-command "nn::usb::pm::IPmMainService" 4 "SetDiagData"
   :args ((in-raw (bytes #x8 8)))
+  (let ((idx (wr32 in-raw)) (val (wr32 (+ in-raw 4))))
+    (when (< idx 8) (setf (aref *usb-pm-diag* idx) val)))
   rc-ok)
 
 (defipc-command "nn::usb::pm::IPmMainService" 5 "GetDiagData"
   :args ((in-raw (bytes #x4 4)))
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (let ((idx (wr32 in-raw)))
+    (out-put out-raw 4 (if (< idx 8) (aref *usb-pm-diag* idx) 0)))
+  rc-ok)
 
 (defipc-command "nn::usb::pm::IPmObserverService" 0 "GetTopologyChangeEvent"
   :out-handles ((out-handle0 copy))
@@ -392,10 +451,17 @@
 
 (defipc-command "nn::usb::qdb::IQdbManager" 0 "ImportQuirkDevices"
   :buffers ((buf0 #x5))
+  (let ((n (min (floor buf0-size 4) usb-qdb-max)))
+    (setq *usb-qdb-count* n)
+    (dotimes (i n) (setf (aref *usb-qdb-vidpid* i) (wr32 (+ buf0 (* i 4))))))
   rc-ok)
 
 (defipc-command "nn::usb::qdb::IQdbManager" 1 "HasQuirk"
   :args ((in-raw (bytes #x6 2)))
   :buffers ((buf0 #x5))
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (let ((vp (wr32 in-raw)) (found 0))
+    (dotimes (i *usb-qdb-count*)
+      (when (= (aref *usb-qdb-vidpid* i) vp) (setq found 1) (return)))
+    (out-put out-raw 1 found))
+  rc-ok)
