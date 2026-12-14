@@ -5,6 +5,7 @@
 * [Specifications and manuals](#specifications-and-manuals)
   * [Guest: PowerPC and Cell](#guest-powerpc-and-cell)
   * [Host: x86-64, SPIR-V, Vulkan](#host-x86-64-spir-v-vulkan)
+  * [Web platform (WebAssembly, WebGPU, WGSL, WASI)](#web-platform-webassembly-webgpu-wgsl-wasi)
   * [Host: DXIL (src/isa/dxil)](#host-dxil-srcisadxil)
   * [Host: Metal (src/isa/mtl)](#host-metal-srcisamtl)
   * [Host: Metal IR (src/isa/air)](#host-metal-ir-srcisaair)
@@ -284,13 +285,6 @@ they belong to.
   + - * / and square root computed at 53 bits and rounded again to 24 give
   the single's result; the evidence that a single-precision operation on the
   x87 at 53-bit precision needs no fix-up (as ~/optn64's docs/cpu.md says).
-- **[WASM3]** W3C, *WebAssembly Core Specification 3.0*, SpecTec
-  sections 4.2–4.3, 5.1–5.3 and 6.3, W3C Software and Document Licence.
-  https://github.com/WebAssembly/spec/tree/c92c47aa986f7e88a1bf355a17aaeeaa401f23ca/specification/wasm-3.0
-- **[WASMTH]** WebAssembly Community Group, *Threads proposal*, binary
-  instruction table and atomic operations. The repository licence
-  lists no separate terms for proposals. Only encoding facts are used.
-  https://github.com/WebAssembly/threads/blob/cc535ada1aa21cfaa3cabf3ac73b89acef78a0a0/proposals/threads/Overview.md
 - **[DEX039]** Android Open Source Project, DEX version 039,
   [Dalvik bytecode](https://source.android.com/docs/core/runtime/dalvik-bytecode)
   and [Instruction formats](https://source.android.com/docs/core/runtime/instruction-formats),
@@ -550,6 +544,97 @@ they belong to.
   SHA-256 `ffd2a8f1bfa755f4d90f537b4969fc4676f116e5af051ce2f18ef93a96d8beb6`):
   the names RADV gives AMD's devices; 1435 revision AE is "AMD Custom GPU 0932",
   163F "AMD Custom GPU 0405", the Steam Deck's (src/isa/vk/gpus.lisp's names).
+
+### Web platform (WebAssembly, WebGPU, WGSL, WASI)
+
+- **[WASM2]** W3C, *WebAssembly Core Specification 2.0*, Candidate
+  Recommendation Draft, 11 December 2026, W3C Software and Document
+  Licence. The binary format, validation, execution and numerics of a
+  core module, with fixed-width SIMD and bulk memory (src/isa/wasm).
+  https://www.w3.org/TR/2026/CRD-wasm-core-2-20261211/
+- **[WASM3]** W3C, *WebAssembly Core Specification 3.0*, SpecTec
+  sections 4.2–4.3, 5.1–5.3 and 6.3, W3C Software and Document Licence.
+  https://github.com/WebAssembly/spec/tree/c92c47aa986f7e88a1bf355a17aaeeaa401f23ca/specification/wasm-3.0
+- **[WASMTH]** WebAssembly Community Group, *Threads proposal*, binary
+  instruction table and atomic operations. The repository licence
+  lists no separate terms for proposals. Only encoding facts are used.
+  https://github.com/WebAssembly/threads/blob/cc535ada1aa21cfaa3cabf3ac73b89acef78a0a0/proposals/threads/Overview.md
+- **[WASMSIMD]** WebAssembly Community Group, *Fixed-width SIMD
+  proposal*, commit `a78b98a6899c9e91a13095e560767af6e99d98fd`
+  (2021-11-16),
+  https://github.com/WebAssembly/simd/tree/a78b98a6899c9e91a13095e560767af6e99d98fd:
+  the `v128` type, the lane operations and the shuffles
+  (src/isa/wasm/simd.lisp). The document's text is the W3C Software and
+  Document Notice and Licence (interpreter/ and test/ are Apache-2.0,
+  papers/ CC-BY-4.0).
+- **[WASMRELAX]** WebAssembly Community Group, *Relaxed SIMD proposal*,
+  commit `c3f9359af2cd607cc46b0a3274f90ea52543a2f2` (2024-07-18),
+  https://github.com/WebAssembly/relaxed-simd/tree/c3f9359af2cd607cc46b0a3274f90ea52543a2f2:
+  the relaxed operations and the choices that the specification leaves
+  to the implementation (src/isa/wasm/simd.lisp makes them
+  deterministic). The document's text is the W3C Software and Document
+  Notice and Licence (interpreter/ and test/ are Apache-2.0, papers/
+  CC-BY-4.0).
+- **[WASMTAIL]** WebAssembly Community Group, *Tail call proposal*,
+  commit `a6003d06aefef41e20a3e36fe2e500062555c895` (2025-03-03),
+  https://github.com/WebAssembly/tail-call/tree/a6003d06aefef41e20a3e36fe2e500062555c895:
+  `return_call` and `return_call_indirect`, for block chaining with no
+  JavaScript trampoline. The document's text is the W3C Software and
+  Document Notice and Licence (interpreter/ and test/ are Apache-2.0,
+  papers/ CC-BY-4.0).
+- **[WASMBULK]** WebAssembly Community Group, *Bulk memory operations
+  proposal*, commit `dcaa1b6791401c29b67e8cd7929ec80949f1f849`
+  (2021-03-31),
+  https://github.com/WebAssembly/bulk-memory-operations/tree/dcaa1b6791401c29b67e8cd7929ec80949f1f849:
+  `memory.copy`, `memory.fill`, `memory.init`, `data.drop` and the table
+  and element forms. The document's text is the W3C Software and Document
+  Notice and Licence (interpreter/ and test/ are Apache-2.0, papers/
+  CC-BY-4.0).
+- **[WASMMULTI]** WebAssembly Community Group, *Multiple memories
+  proposal*, commit `cf8b5aa27257311b8eac80ae83f4ba22ee308064`
+  (2024-09-04),
+  https://github.com/WebAssembly/multi-memory/tree/cf8b5aa27257311b8eac80ae83f4ba22ee308064:
+  several memories in one module and the memory index of each access.
+  The document's text is the W3C Software and Document Notice and
+  Licence (interpreter/ and test/ are Apache-2.0, papers/ CC-BY-4.0).
+- **[WASMMEM64]** WebAssembly Community Group, *Memory64 proposal*,
+  commit `9003cd5e24e53b84cd9027ea3dd7ae57159a6db1` (2025-01-15),
+  https://github.com/WebAssembly/memory64/tree/9003cd5e24e53b84cd9027ea3dd7ae57159a6db1:
+  64-bit memory sizes and addresses. The document's text is the W3C
+  Software and Document Notice and Licence (interpreter/ and test/ are
+  Apache-2.0, papers/ CC-BY-4.0).
+- **[WEBGPU]** W3C, *WebGPU*, Candidate Recommendation
+  Draft, 16 November 2026,
+  https://www.w3.org/TR/2026/CRD-webgpu-20261116/, W3C Software and
+  Document Licence. The API that the web target follows: command
+  encoding, render and compute passes, bind groups, render bundles,
+  buffer mapping, limits and features.
+- **[WGSL]** W3C, *WebGPU Shading Language*, Candidate Recommendation
+  Draft, 28 November 2026,
+  https://www.w3.org/TR/2026/CRD-WGSL-20261128/, W3C Software and
+  Document Licence. The shader language that the web target emits: the
+  types (6), the uniformity analysis (15.2), the floating point
+  evaluation (15.7), `@invariant` (12.10), the subgroups (15.5) and the
+  extension enables (4.1).
+- **[HTML]** WHATWG, *HTML Standard*, https://html.spec.whatwg.org/,
+  commit `f63f8faa86838bae5fc2cc168a12023c89733354` (2026-12-14),
+  CC-BY-4.0 (its notice). The cross-origin opener policy
+  (`#cross-origin-opener-policies`), the cross-origin embedder policy
+  (`#coep`) and `SharedArrayBuffer` (`#sharedarraybuffer`).
+- **[WEBGPUHEADERS]** webgpu-native, *webgpu.h*,
+  https://github.com/webgpu-native/webgpu-headers, BSD-3-Clause
+  (`LICENSE`), commit
+  `a1dc77409bb2b8bd80540cbf4b8db219e123e909` (2026-09-29, the tip of
+  `main`: the repository has no tag). The C ABI for a WebGPU resolute:
+  structures, enums, callbacks and function pointers. Its layout is
+  checked for wasm32 (ILP32) and native (LP64).
+- **[WASI]** WebAssembly Community Group, *WASI 0.3*, tag `v0.3.3`,
+  commit `b21c0a17b777e13af68e2a34dd4e3b4ec4523b3e` (2026-12-08),
+  https://github.com/WebAssembly/WASI/tree/v0.3.3, W3C Community
+  Contributor License Agreement (`LICENSE.md`). The capability-based host
+  interface for a WASM machine: no ambient authority, and each
+  capability granted at instantiation. The security model is at
+  https://wasi.dev/security (read 2026-12-14).
 
 ### Host: DXIL (src/isa/dxil)
 
@@ -6730,8 +6815,15 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
 ## Projects read as facts references
 
 - **[RUFFLE]** Ruffle (`ruffle-rs/ruffle`), https://github.com/ruffle-rs/ruffle,
-  MIT / Apache-2.0, `master` (checked 2026-12-06): read as a facts reference for
-  AVM2 `TypeName` (`0x1D`) multiname parsing and SWF/AVM1/AVM2 runtime behaviour.
+  https://ruffle.rs, MIT or Apache-2.0 (`LICENSE.md`), commit
+  `1fa47f6ea63ffefccdcb27787c9c343deb6d37b0` (2026-12-14, the release
+  `v0.8.0` is `cd4cb8f45f144d5a9209f496ee09b60ad136b5b3`): read as a facts
+  reference for AVM2 `TypeName` (`0x1D`) multiname parsing and SWF/AVM1/AVM2
+  runtime behaviour, and for the browser presentation, the audio sync and
+  the frame pacing of a WASM emulator (WebGPU through wgpu). The browser
+  emulator that xspe aims to beat in speed, with less authority granted.
+  Its demo is https://ruffle.rs/demo/, and its web package is
+  https://ruffle.rs/downloads#website-package.
 
 These are read for facts only (encodings, numbers, observed behaviour); their
 code is never translated or copied. Cite the file and the commit.
@@ -8254,6 +8346,89 @@ code is never translated or copied. Cite the file and the commit.
   facts: odd-address VRAM word byte-swap behaviour and 68000 word access
   to the Z80 window (src/sys/md/vdp.lisp, mem.lisp). *(unverified: read
   from memory.)*
+
+- **[V86]** copy/v86, https://github.com/copy/v86, BSD-2-Clause, commit
+  `3d290f2fcdde31e41a70374fc87fc6ba19bc6849` (2026-11-27, tag `latest`):
+  a PC emulator in the browser. Its x86-to-WASM code generation, shared
+  linear memory and `WebAssembly.Table` dispatch are the reference for
+  the web target's WASM CPU host.
+- **[DAWN]** Google Dawn, https://github.com/google/dawn, BSD-3-Clause,
+  commit `07f44132da9556445ac8b70e7163366f90934f1f` (2026-12-14, the
+  release `v20261211.183201` is
+  `dbdf36e39da2587394fba324559ee99303de585a`): the WebGPU
+  implementation of Chromium, with Tint (`src/tint`) and emdawnwebgpu
+  (`src/emdawnwebgpu`). Facts: WebGPU validation and limits, the WGSL
+  front end, and the browser's shader path.
+- **[WGPU]** gfx-rs/wgpu, https://github.com/gfx-rs/wgpu, MIT or
+  Apache-2.0 (`LICENSE.MIT`, `LICENSE.APACHE`), commit
+  `5770190218ca352123caf4a97db26b304b5a30da` (2026-12-14, the release
+  `v31.0.1` is `c1581b33f57e9fa48a2fa9dcaa2f7d367abd4951`): the WebGPU
+  implementation in Rust, with Naga in `naga/`. Facts: WGSL parsing and
+  validation, and WebGPU behaviour on native APIs.
+- **[WGPUNATIVE]** gfx-rs/wgpu-native,
+  https://github.com/gfx-rs/wgpu-native, Apache-2.0, commit
+  `418b61e84a87cfb3230f11f89ec7230b43dd6f8d` (2026-12-04, the release
+  `v29.0.1.1` is `6aed50955d934ac36049ba8d002034841633ae02`): the C API
+  of wgpu, one implementation of the webgpu.h ABI.
+- **[NAGA]** Naga, https://github.com/gfx-rs/naga, MIT or Apache-2.0
+  (`LICENSE-MIT`, `LICENSE-APACHE`), commit
+  `92e41b43e437146b5d946eb238de963be1168016` (2023-10-25, release
+  `v0.14.0`): the WGSL front end and validator. The repository is
+  archived, and the current Naga is `naga/` of [WGPU].
+- **[WABT]** WebAssembly/wabt, https://github.com/WebAssembly/wabt,
+  Apache-2.0, commit `d3752ad25fc31abde55a8a2615954179e3a65481`
+  (2026-12-10, the release `1.0.42` is
+  `ff0ef7e0009402740c805a9744c09b05be063e48`): `wat2wasm`, `wasm2wat`
+  and `wasm-validate`, an independent grammar and validator for the
+  emitted modules.
+- **[BINARYEN]** WebAssembly/binaryen,
+  https://github.com/WebAssembly/binaryen, Apache-2.0, commit
+  `e986a1bcd493584fb10e5bfdb45bfa5f2a081d12` (2026-12-14, the release
+  `version_134.a` is `96cb28d3fa8d8a3cb2165579b1543f8f19eeea5f`): the
+  WASM optimizer and code generator, for the shape and size of the
+  emitted module.
+- **[WASMTOOLS]** Bytecode Alliance, wasm-tools,
+  https://github.com/bytecodealliance/wasm-tools, Apache-2.0 with the
+  LLVM exception and MIT (`LICENSE-APACHE`,
+  `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT`), commit
+  `8b32a4bb8a3061becda89c7c1514ce490a730c80` (2026-12-14, the release
+  `v1.264.0` is `9929c14cfcaf56a0024eb43f7e41495bcda14cbc`):
+  `wasm-validate`, `wasm-print` and the test-program generators.
+- **[WASMTIME]** Bytecode Alliance, Wasmtime,
+  https://github.com/bytecodealliance/wasmtime, Apache-2.0 with the LLVM
+  exception (`LICENSE`), commit
+  `cf2ecf3997d25438ec46f99ab49e55e13deefa83` (2026-12-14, the release
+  `v48.0.11` is `4a166e807614dfd4fd21a7deff9b53983e1b7651`): the native
+  WASM execution oracle, and its WASI implementation.
+- **[EMSCRIPTEN]** Emscripten,
+  https://github.com/emscripten-core/emscripten, MIT and NCSA
+  (`LICENSE`), commit `8019f5e95806dee5bb1addd0e252db9555a993c2`
+  (2026-12-14, the release `7.0.5` is
+  `8a4769663e53a3b44b1da03809cb079b45e032a4`): the wasm32 C99
+  toolchain, `emdawnwebgpu`, and the Web Worker, `SharedArrayBuffer`,
+  OPFS and IndexedDB glue.
+- **[GCWEBGPU]** alishobeiri/gamecube-webgpu,
+  https://github.com/alishobeiri/gamecube-webgpu, GPL-2.0-or-later (the
+  SPDX headers and README, facts only, never translated), commit
+  `833644c0581bdfa31dde738074c3b977d511468f` (2026-12-10): a GameCube
+  emulator in the browser, PowerPC to WASM and a WebGPU renderer.
+- **[N64RECOMP]** N64Recomp, https://github.com/N64Recomp/N64Recomp,
+  MIT, commit `598ce2080004a5672d604dceadbda436045307b7` (2026-11-03):
+  a static recompiler for N64 code. Its one release (`mod-tool-release`,
+  `989a86b36912403cd323de884bf834f2605ea770`, 2025-02-27) is the mod
+  tool, not the recompiler.
+- **[RT64]** RT64, https://github.com/rt64/rt64, MIT, commit
+  `d9817c68ffd7328cd0af383af124971489366e18` (2026-10-24): the N64
+  renderer on modern GPU APIs, the rendering patterns the web target
+  adapts to WebGPU.
+- **[SDLWEB]** Simple DirectMedia Layer 3,
+  https://github.com/libsdl-org/SDL, tag `release-3.4.22` (commit
+  `4efb4a0d95e8187a77f2574d197e6843e483c5bf`, 2026-12-01), Zlib
+  (`LICENSE.txt`). The Emscripten port: the browser main loop
+  (`src/main/emscripten`), video (`src/video/emscripten`), audio
+  (`src/audio/emscripten`), gamepad (`src/joystick/emscripten`),
+  filesystem (`src/filesystem/emscripten`) and the camera, locale,
+  misc, power and sensor ports. The Metal facts are [SDL3MTL].
 
 ## Measurements
 
