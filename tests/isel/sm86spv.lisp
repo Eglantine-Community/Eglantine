@@ -66,7 +66,9 @@
                  (isa.sm86::fadd-rr isa.sm86::fmul-rr))
                 (:spv-float-any
                  (isa.sm86::ffma-rr isa.sm86::fmnmx-rr isa.sm86::mufu-rr
-                  isa.sm86::f2fp-rr isa.sm86::hmul2-rr isa.sm86::hmnmx2-rr))))
+                  isa.sm86::f2f-ir isa.sm86::f2fp-rr
+                  isa.sm86::hadd2-rr isa.sm86::hmul2-rr isa.sm86::hmnmx2-rr
+                  isa.sm86::hfma2-mma-rr isa.sm86::hfma2-mma-ri))))
   (destructuring-bind (h names) spec
     (let* ((host (isel-host h))
            (tilings (let ((*seed* *seed*))

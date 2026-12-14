@@ -276,10 +276,14 @@ fmul-rr: 2 plans, verified 8/8
 ffma-rr: 10 plans, verified 79/80
 fmnmx-rr: 8 plans, verified 64/64
 mufu-rr: 5 plans, verified 32/40
+f2f-ir: 2 plans, verified 0/0
+hadd2-rr: 8 plans, verified 61/64
 hmul2-rr: 7 plans, verified 0/0
 hmnmx2-rr: 7 plans, verified 56/56
 f2fp-rr: 6 plans, verified 48/48
-:spv-float-any proofs: proved 12, unsupported 21, not proved 10
+hfma2-mma-rr: 3 plans, verified 0/0
+hfma2-mma-ri: 2 plans, verified 0/0
+:spv-float-any proofs: proved 10, unsupported 32, not proved 16
 :spv-float-any no plan:
 == wave2 memory and barriers
 ldg-nou: 3 plans, verified 24/24

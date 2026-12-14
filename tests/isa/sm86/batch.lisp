@@ -87,6 +87,15 @@
     (want "hadd2 (1,2)+(4,3)" (r 20) #x45004500)
     (run1 cpu 'hadd2-rr :rd 20 :ra 10 :rb 11 :b78 1)
     (want "hadd2.f32 low=5.0" (r 20) #x40A00000)
+    (setr 10 #x3C00BC00) (setr 11 #x38003800) ; (-1.0, 1.0) + (0.5, 0.5)
+    (run1 cpu 'hadd2-rr :rd 20 :ra 10 :rb 11 :b77 1)
+    (want "hadd2.sat (-0.5,1.5)" (r 20) #x3C000000)
+    (setr 10 #x3C003C00) (setr 11 #x3C003C00) ; (1.0, 1.0) + (1.0, 1.0) = 2.0 -> sat 1.0
+    (run1 cpu 'hadd2-rr :rd 20 :ra 10 :rb 11 :b77 1 :b78 1)
+    (want "hadd2.f32.sat low=1.0" (r 20) #x3F800000)
+    (setr 10 #x3C013C00) (setr 11 #x10001000) ; exact RNE half (2^-11) ties to even
+    (run1 cpu 'hadd2-rr :rd 20 :ra 10 :rb 11)
+    (want "hadd2 rne tie-to-even" (r 20) #x3C023C00)
     (setr 10 #x42004000) ; (2.0, 3.0)
     (setr 11 #x38004000) ; (2.0, 0.5)
     (run1 cpu 'hmul2-rr :rd 20 :ra 10 :rb 11)
@@ -124,6 +133,11 @@
     (setr 10 #x437F0000) (setr 11 #xC0A00000) (setr 12 #x0000CAFE) ; 255.0, -5.0
     (run1 cpu 'f2ip :rd 20 :ra 10 :f32w8 11 :f64w8 12 :f72w8 #x04)
     (want "f2ip u8 pack" (r 20) #xCAFEFF00)
+    (setr 10 #xC0A00000) (setr 11 #x43480000) (setr 12 #x00001234) ; -5.0, 200.0
+    (run1 cpu 'f2ip :rd 20 :ra 10 :f32w8 11 :f64w8 12 :f72w8 #x14)
+    (want "f2ip s8 pack" (r 20) #x1234FB7F)
+    (run1 cpu 'f2ip :rd 20 :ra 10 :f32w8 11 :f64w8 12 :f72w8 #x1C)
+    (want "f2ip s8.relu pack" (r 20) #x1234007F)
     (setr 10 #x3F800000) (setr 11 #x40000000)
     (run1 cpu 'fswzadd :rd 20 :ra 10 :f64w8 11 :f32w8 #x00)
     (want "fswzadd lane 3 mode 0" (r 20) #x40400000)
@@ -131,6 +145,8 @@
     (setr 12 #x40003C00)
     (run1 cpu 'hfma2-mma-ri :rd 20 :ra 255 :rb 255 :imm #x40003C00 :a-neg 1)
     (want "hfma2.mma -ri" (r 20) #x40003C00)
+    (run1 cpu 'hfma2-mma-rr :rd 20 :ra 10 :rb 255 :rc 12 :b-neg 1 :f73w19 4)
+    (want "hfma2.mma -rr neg-c" (r 20) #xC000BC00)
     (run1 cpu 'hfma2-mma-rr :rd 20 :ra 10 :rb 11 :rc 12)
     (want "hfma2.mma non-RZ: refused" (exc) +exc-refused+)
     (setp 0 0) (setp 1 0)))

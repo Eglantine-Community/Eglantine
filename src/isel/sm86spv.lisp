@@ -16,7 +16,8 @@
 ;;;;   * Global stores (STG/STG.NOU), bindless constant buffers (cbuf-cx=1), unsupported modifiers (+SPVXL-WHY-PLAN+)
 ;;;;   * Unresolved bindless or uniform-register texture handles (+SPVXL-WHY-TEXTURE+)
 ;;;;   * Deferred groups (not in *SM86SPV-NAMES*, +SPVXL-WHY-UNLISTED+): F2I64/I2F64,
-;;;;     HADD2/HFMA2/F2IP/FSWZADD, warp collectives, tensor cores, TXD/TMML/surfaces.
+;;;;     HFMA2 (non-MMA), F2IP/FSWZADD, warp collectives, matrix/tensor (MOVM/LDSM/HMMA),
+;;;;     TXD/TMML/surfaces/ISBERD/ISBEWR/OUT/STUB_*.
 
 (in-package :isel)
 
@@ -105,15 +106,20 @@
       isa.sm86::fsetp-rr isa.sm86::fsetp-ir isa.sm86::fsetp-cr isa.sm86::fsetp-ur
       isa.sm86::fsel-rr isa.sm86::fsel-ir isa.sm86::fsel-cr isa.sm86::fsel-ur
       isa.sm86::mufu-rr isa.sm86::mufu-cr isa.sm86::mufu-ur
-      isa.sm86::f2f-rr isa.sm86::f2f-cr isa.sm86::f2f-ur
+      isa.sm86::f2f-rr isa.sm86::f2f-ir isa.sm86::f2f-cr isa.sm86::f2f-ur
       isa.sm86::f2i-rr isa.sm86::f2i-cr isa.sm86::f2i-ur
       isa.sm86::i2f-rr isa.sm86::i2f-cr isa.sm86::i2f-ur
       isa.sm86::i2fp-rr isa.sm86::i2fp-cr isa.sm86::i2fp-ur
       isa.sm86::frnd-rr isa.sm86::frnd-ir isa.sm86::frnd-cr isa.sm86::frnd-ur
-      ;; packed FP16x2 (exact F32 widening) and F32 -> F16x2 packing
+      ;; packed FP16x2 (exact F32 widening), HADD2 / HADD2.F32, HFMA2.MMA, and F32 -> F16x2 packing
+      isa.sm86::hadd2-rr isa.sm86::hadd2-rc isa.sm86::hadd2-cr
+      isa.sm86::hadd2-ur isa.sm86::hadd2-ru
       isa.sm86::hmul2-rr isa.sm86::hmul2-cr isa.sm86::hmul2-ur
       isa.sm86::hmnmx2-rr isa.sm86::hmnmx2-cr isa.sm86::hmnmx2-ur
       isa.sm86::hsetp2-rr isa.sm86::hsetp2-rc
+      ;; UNVERIFIED: HFMA2.MMA (RZ product + C) lowered via F32 widening; untested on retail Switch 2 hardware
+      ;; (HFMA2.MMA-RR matches b-neg=0 with a-neg=0..1; symmetric b-neg=1 is deduplicated by guest-front).
+      isa.sm86::hfma2-mma-rr isa.sm86::hfma2-mma-ri
       isa.sm86::f2fp-rr isa.sm86::f2fp-ri isa.sm86::f2fp-rc
       isa.sm86::f2fp-ir isa.sm86::f2fp-cr isa.sm86::f2fp-ur isa.sm86::f2fp-ru
       ;; double-precision floating point (binary64, Float64 capability)

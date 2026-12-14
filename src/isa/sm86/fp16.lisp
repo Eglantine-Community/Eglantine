@@ -62,13 +62,14 @@
 ;;; ---- HADD2, HMUL2, HMNMX2 ([sm86.sail] execute_HADD2/HMUL2/HMNMX2) ------------
 
 ;; UNVERIFIED: HADD2.FTZ (bit 80) subnormal flush not applied per Sail.
+;; Exact single rounding: IEEE binary16 addition widened to binary32 (p2 = 24 >= 2*p1 + 2) cannot double-round under RNE.
 (defsm86-alu hadd2 (:doc "HADD2: packed f16x2 addition (bit 78 emits scalar f32 of low half)")
-  (unpack-half-pair op-a f74w2 abs-a neg-a a0 a1
-    (unpack-half-pair op-second f60w2 abs-second neg-second b0 b1
-      (let ((r0 (gpu-sat :f16 (canon :f16 (fadd :f16 :rne a0 b0)) b77))
-            (r1 (gpu-sat :f16 (canon :f16 (fadd :f16 :rne a1 b1)) b77)))
+  (unpack-half-pair-f32 op-a f74w2 abs-a neg-a a0 a1
+    (unpack-half-pair-f32 op-second f60w2 abs-second neg-second b0 b1
+      (let ((r0 (canon :f16 (fcvt :f16 :f32 :rne (gpu-sat :f32 (fadd :f32 :rne a0 b0) b77))))
+            (r1 (canon :f16 (fcvt :f16 :f32 :rne (gpu-sat :f32 (fadd :f32 :rne a1 b1) b77)))))
         (set-dst uni (if (= b78 1)
-                         (canon :f32 (fcvt :f32 :f16 :rne r0))
+                         (canon :f32 (fcvt :f32 :f16 :rne (bit-field r0 0 16)))
                          (pack-half2 r0 r1)))))))
 
 ;; UNVERIFIED: HMUL2 FTZ/zero bits 76/80 unmodeled per Sail; mode bits f78w2 /= 0 refused.
@@ -180,9 +181,12 @@
         (set-dst uni (int-to-f :f32 (rm-of f78w2) val)))))
 
 (defmacro f2ip-part (r s8 lo hi rm)
-  (let ((x (gensym "X")))
+  (let ((x (gensym "X")) (i (gensym "I")))
     `(let ((,x (fround-int :f32 ,rm (reg gpr ,r))))
-       (if (fnan-p :f32 ,x) 0 (wrap 8 (fcvt-to-int :f32 ,rm ,x ,lo ,hi))))))
+       (if (fnan-p :f32 ,x)
+           0
+           (let ((,i (wrap 32 (fcvt-to-int :f32 ,rm ,x -2147483648 2147483647))))
+             (wrap 8 (max ,lo (min ,hi (sext 32 ,i)))))))))
 
 (defsm86 f2ip (:doc "F2IP: round two f32 registers to saturated 8-bit ints packed with Rc")
   (if (/= (logandc2 f72w8 #xD8) #x04)

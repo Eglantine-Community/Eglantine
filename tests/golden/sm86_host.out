@@ -1,4 +1,4 @@
-modifier-sets count                      0000000B
+modifier-sets count                      00000010
 btag mode                                00000004
 btag op                                  00000001
 btag bank1                               00000003
@@ -84,4 +84,21 @@ track redux+bmov-r keeps r5 off1         00000002
 redux writes-reg-p gpr -> 0              00000000
 redux writes-reg-p ugpr -> 1             00000001
 bmov-r writes-reg-p gpr -> 0             00000000
+track lea-ri mode                        00000004
+track lea-ri op add                      00000001
+track lea-ri bank1                       00000001
+track lea-ri off1                        00000002
+track lea-ri imm                         00004000
+track lea-rr shift0 mode                 00000004
+track lea-rr shift0 imm                  00002000
+track ulea-ri ugpr5 mode                 00000004
+track ulea-ri ugpr5 bank1                00000001
+track ulea-ri ugpr5 off1                 00000003
+track ulea-ri ugpr5 imm                  00000100
+track shf-rr rz imm                      00001234
+track shf-rr non-rz -> 0                 00000000
+out-rr writes-reg-p gpr 4 -> 1           00000001
+out-rr writes-reg-p gpr 5 -> 0           00000000
+hfma2-mma writes-reg-p gpr 12 -> 1       00000001
+hfma2-mma writes-reg-p gpr 13 -> 0       00000000
 [exit 0]

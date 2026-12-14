@@ -48,10 +48,13 @@
           isa.sm86::bar isa.sm86::membar isa.sm86::ldg isa.sm86::ldg-nou))
 
 (define-spv-translator sm86xla :isa isa.sm86::sm86 :hosts (:spv-float-any)
+  :combine ((isa.sm86::b78 isa.sm86::b77))
   :decode isa.sm86::sm86-decode :guard isa.sm86::sm86-guard
   :arrays ((isa.sm86::*sm86-cb* :bank-words 16384 :set 1))
   :names (isa.sm86::exit isa.sm86::mov-ir isa.sm86::lop3-ri isa.sm86::i2f-rr isa.sm86::fadd-rr isa.sm86::mufu-rr isa.sm86::ffma-rr
-          isa.sm86::f2fp-rr isa.sm86::hmul2-rr isa.sm86::hmnmx2-rr))
+          isa.sm86::f2f-ir isa.sm86::f2fp-rr
+          isa.sm86::hadd2-rr isa.sm86::hmul2-rr isa.sm86::hmnmx2-rr
+          isa.sm86::hfma2-mma-rr isa.sm86::hfma2-mma-ri))
 
 (define-spv-translator sm86xlf :isa isa.sm86::sm86 :hosts (:spv-float-flush-fma :spv-float-fma)
   :device-modes (:nan-preserve :denorm-preserve :denorm-flush :fma)
@@ -225,6 +228,11 @@
            (hmul2-rr :rd 28 :ra 22 :rb 24 :f74w2 2 :f60w2 3 :b77 1)
            (hmnmx2-rr :rd 29 :ra 22 :rb 24 :f87w3 7 :b90 0 :f74w2 0 :f60w2 0)
            (hmnmx2-rr :rd 30 :ra 22 :rb 24 :f87w3 7 :b90 1 :f74w2 2 :f60w2 3)
+           (f2f-ir :rd 31 :imm #x40400000 :f75w2 1 :f84w2 2)
+           (hadd2-rr :rd 32 :ra 22 :rb 24 :f74w2 0 :f60w2 0 :b77 0)
+           (hadd2-rr :rd 33 :ra 22 :rb 24 :f74w2 2 :f60w2 3 :b77 1 :b78 1)
+           (hfma2-mma-rr :rd 34 :ra 255 :rb 255 :rc 24 :a-neg 1 :f73w19 4)
+           (hfma2-mma-ri :rd 35 :ra 255 :rb 255 :imm #x40003C00 :a-neg 1)
            (exit)))))
 
 (defun x86lf-programs ()

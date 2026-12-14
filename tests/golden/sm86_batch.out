@@ -28,6 +28,9 @@ i2f64 RP                             4F800001
 i2f64 -ur: refused                   00000002
 hadd2 (1,2)+(4,3)                    45004500
 hadd2.f32 low=5.0                    40A00000
+hadd2.sat (-0.5,1.5)                 3C000000
+hadd2.f32.sat low=1.0                3F800000
+hadd2 rne tie-to-even                3C023C00
 hmul2 (2,3)*(2,0.5)                  3E004400
 hmnmx2 min                           3800BC00
 hfma2 a*b+c                          00004700
@@ -41,8 +44,11 @@ f2fp.merge_c.h1                      1234C000
 i2fp -5 s32                          C0A00000
 i2fp -ir: refused                    00000002
 f2ip u8 pack                         CAFEFF00
+f2ip s8 pack                         1234FB7F
+f2ip s8.relu pack                    1234007F
 fswzadd lane 3 mode 0                40400000
 hfma2.mma -ri                        40003C00
+hfma2.mma -rr neg-c                  C000BC00
 hfma2.mma non-RZ: refused            00000002
 warp shfl.bfly l0                    00000065
 warp shfl.bfly l1                    00000064

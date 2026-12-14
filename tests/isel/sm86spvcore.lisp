@@ -86,6 +86,19 @@
     (loop for w in words for i from 0 do (setf (aref (sm86spv-code x) i) w))
     (spvc-write-spv "sm86-fp16-w3" x (sm86spv-translate x (length words) 0 1)))
 
+  ;; 1a3. Compute harness: Wave 4 F2F-IR, HADD2 / HADD2.F32.SAT, HFMA2.MMA
+  (let ((words (spvc-asm
+                '((f2f-ir :rd 4 :imm #x40400000 :f75w2 1 :f84w2 2)
+                  (mov-ir :rd 5 :imm #xC0A00000)
+                  (f2fp-rr :rd 6 :ra 4 :rb 5 :b78 0 :b76 0)
+                  (hadd2-rr :rd 7 :ra 6 :rb 4 :f74w2 0 :f60w2 2 :b77 0)
+                  (hadd2-rr :rd 8 :ra 6 :rb 7 :f74w2 2 :f60w2 3 :b77 1 :b78 1)
+                  (hfma2-mma-rr :rd 9 :ra 255 :rb 255 :rc 6 :a-neg 1 :f73w19 4)
+                  (hfma2-mma-ri :rd 10 :ra 255 :rb 255 :imm #x40003C00 :a-neg 1)
+                  (exit)))))
+    (loop for w in words for i from 0 do (setf (aref (sm86spv-code x) i) w))
+    (spvc-write-spv "sm86-fp16-w4" x (sm86spv-translate x (length words) 0 1)))
+
   ;; 1b. Compute harness: binary64 (FP64) arithmetic and F2F64 with Float64 capability
   (let ((words (spvc-asm
                 '((f2f64-rr :rd 4 :rb 1 :f75w2 3 :f84w2 2 :f78w2 0 :b80 0)
@@ -191,7 +204,21 @@
         (spvc-check= "ldc+lop3 mode" (isa.sm86:sm86-btag-mode tag) 4)
         (spvc-check= "ldc+lop3 bank" (isa.sm86:sm86-btag-bank1 tag) 1)
         (spvc-check= "ldc+lop3 off" (isa.sm86:sm86-btag-off1 tag) 8)
-        (spvc-check= "ldc+lop3 imm" (isa.sm86:sm86-btag-imm tag) #x00100000))))
+        (spvc-check= "ldc+lop3 imm" (isa.sm86:sm86-btag-imm tag) #x00100000))
+      ;; mov-ir + mov-cr + lea-ri (:shift 2) -> tex-b
+      (let ((tag (run-fs "sm86-btag-lea"
+                   '((mov-ir :rd 8 :imm #x1000 :lanes 15)
+                     (mov-cr :rd 9 :cbuf-bank 1 :cbuf-offset #x08 :lanes 15)
+                     (lea-ri :rd 6 :ra 8 :rb 9 :imm 0 :shift 2)
+                     (ipa :rd 4 :ra 0 :roff 255 :attr #x20)
+                     (ipa :rd 5 :ra 0 :roff 255 :attr #x21)
+                     (tex-b :rd 0 :ra 4 :rb 6 :rd2 2 :mask 15 :dim 1 :lod 1 :f16 0 :dc 0 :aoffi 0 :scr 0)
+                     (exit)))))
+        (spvc-check= "lea-ri mode" (isa.sm86:sm86-btag-mode tag) 4)
+        (spvc-check= "lea-ri op add" (isa.sm86:sm86-btag-op tag) 1)
+        (spvc-check= "lea-ri bank" (isa.sm86:sm86-btag-bank1 tag) 1)
+        (spvc-check= "lea-ri off" (isa.sm86:sm86-btag-off1 tag) 2)
+        (spvc-check= "lea-ri imm" (isa.sm86:sm86-btag-imm tag) #x4000))))
 
   ;; 6. Refusal checks
   (let ((bad-vs (spvc-sph4 0 #x020C0481 13 1)))
@@ -214,6 +241,11 @@
     (check-refusal "ldg-memory" '((ldg :rd 0 :ra 1 :kind 4 :e 0 :ue 0 :ur 63 :offset 0) (exit)) +spvxl-why-memory+)
     (check-refusal "stg-plan" '((stg :ra 1 :data 2 :kind 4 :e 0 :ue 0 :ur 63 :offset 0) (exit)) +spvxl-why-plan+)
     (check-refusal "hmma-unlisted" '((hmma) (exit)) +spvxl-why-unlisted+)
+    (check-refusal "hfma2-unlisted" '((hfma2-rr :rd 4 :ra 1 :rb 2 :rc 3) (exit)) +spvxl-why-unlisted+)
+    (check-refusal "f2ip-unlisted" '((f2ip :rd 4 :ra 1 :f32w8 2 :f64w8 3 :f72w8 #x04) (exit)) +spvxl-why-unlisted+)
+    (check-refusal "fswzadd-unlisted" '((fswzadd :rd 4 :ra 1 :f64w8 2 :f32w8 #x00) (exit)) +spvxl-why-unlisted+)
+    (check-refusal "out-unlisted" '((out-rr :rd 4 :ra 1 :rb 2 :kind 1) (exit)) +spvxl-why-unlisted+)
+    (check-refusal "stub-set-unlisted" '((stub-set) (exit)) +spvxl-why-unlisted+)
     (check-refusal "cbuf-cx-plan" '((mov-cr :rd 2 :cbuf-bank 0 :cbuf-offset 0 :cbuf-cx 1 :lanes 15) (exit)) +spvxl-why-plan+)
     (check-refusal "ipa-u-dyn-ua" '((ipa-u :rd 4 :ua 0 :attr #x20 :uidx 1 :roff 255 :pred-d 7) (exit)) +spvxl-why-plan+))
   ;; 7. FS IPA.U with URZ (ua=63)

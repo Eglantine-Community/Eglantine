@@ -61,9 +61,9 @@ with `-DXSPE_SM53_MODEL=gm20b`) and `sm53`. `machine.cmake` declares
 `files.cmake` loads `../nx/gpuvk.lisp` (or `../nx/gpudx12.lisp` when
 `-DXSPE_GPU=dx12`) so GPU channels and NVN calls drive presentation and
 count frames via `*VI-SHOWN*`. The Switch 2 has an Ampere GPU (GA10F)
-with SM86 shaders and Turing's macro unit ([SCARLETNX]); SM86 comes in a
-later step and replaces SM53 shader translation, so until then shader
-programs are still translated through the Switch's SM53 presenter glue.
+with SM86 shaders and Turing's macro unit ([SCARLETNX]). `src/isel/sm86spv.lisp`
+and `src/isel/sm86vk.lisp` lower SM86 shaders onto SPIR-V, while fallback paths
+still route through the Switch's SM53 presenter glue where needed.
 
 ## The NPDM: which machine a program is for
 
@@ -174,7 +174,8 @@ the Ampere GPU model (done: `ga10f`), the Turing macros (done:
 src/isa/mme2), GPU presenter and NVN hooks wiring (done: `gpuvk.lisp` /
 `gpudx12.lisp` and `XSPE_NN_HOOK_AREAS sys/nx/nvn`), FP16 (done: `a78c.lisp`),
 SM86 to SPIR-V core and `ounce` draw wiring (done: `src/isel/sm86spv.lisp` and
-`src/isel/sm86vk.lisp`), the T239's fine GMMU, the Switch 2's remaining
+`src/isel/sm86vk.lisp`, expanded with Wave 4 FP16x2 `HADD2`/`HADD2.F32`/`HFMA2.MMA`/`F2F-IR`;
+retail Switch 2 hardware capture `UNVERIFIED`), the T239's fine GMMU, the Switch 2's remaining
 services, and any NVN2 extensions.
 
 ## The command line
