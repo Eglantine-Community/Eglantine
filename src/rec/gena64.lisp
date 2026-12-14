@@ -40,6 +40,20 @@
     "does PLAN's form write its result into one of its operands? A64 forms write Rd, except tied ones (MOVK, MLA, BSL, INS)"
     (and (eq (car plan) :op) (stringp (second plan)) (getf (tile-of (second plan)) :tied) t))
 
+  (defun tied-operand (plan)
+    "the operand of PLAN's form that its result is written over: the first, for a :tied tile (MOVK, MLA,
+     FMLA, BSL, INS); else nil"
+    (and (result-in-operand-p plan) 0))
+
+  (defun copy-units (kind)
+    "A64's price of the copy of a value of KIND that a tied form takes (gen.lisp, SPILL-KEY-COST): the ORR that
+     REC-VMOV (a V register) or REC-MOV (a general one) writes; 0 for another kind"
+    (case kind
+      (:v128 (isel::a64-cost "orr-advsimd-reg/q1" :v128))
+      (:i64 (isel::a64-cost (getf (a64-glue-form :move '(0 (:reg isel::a)) '(:i64 :i64) '(logior 0 (:reg isel::a))) :op)
+                            :i64))
+      (t 0)))
+
   (defun a64-vec-kind-p (kind)
     "does KIND live in an A64 SIMD/FP V register?"
     (member kind '(:v128 :f32 :f64)))

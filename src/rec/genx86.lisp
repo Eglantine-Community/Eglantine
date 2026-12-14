@@ -9,14 +9,25 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
+  (defun form-units (name)
+    "the cost-model units of the host's form NAME (1 when it has no price)"
+    (let ((f (and name (isa.x86::x86-form-named name)))) (or (and f (isa.x86::x86-form-cost-units f)) 1)))
+
   (defun spill-key-price (kind reads)
     "the cost-model units of a value of KIND (:i64, :v128) kept in the spill area and read READS times: its
      first reader stores it (rec-spill-out) and each other reader loads it (rec-spill-in), with the forms
      those emit on the build's host"
-    (flet ((units (name) (let ((f (and name (isa.x86::x86-form-named name)))) (or (and f (isa.x86::x86-form-cost-units f)) 1))))
-      (let ((store (units (if (eq kind :v128) (rec-vmove-form-name :store) (rec-glue-form-name :store 64))))
-            (load (units (if (eq kind :v128) (rec-vmove-form-name :load) (rec-glue-form-name :load 64)))))
-        (+ store (* (max 0 (1- reads)) load)))))
+    (let ((store (form-units (if (eq kind :v128) (rec-vmove-form-name :store) (rec-glue-form-name :store 64))))
+          (load (form-units (if (eq kind :v128) (rec-vmove-form-name :load) (rec-glue-form-name :load 64)))))
+      (+ store (* (max 0 (1- reads)) load))))
+
+  (defun copy-units (kind)
+    "the cost-model units of the copy of a value of KIND (:i64, :v128) that a tied form takes (gen.lisp,
+     SPILL-KEY-COST): the form REC-MOV or REC-VMOV writes on the build's host; 0 for another kind"
+    (case kind
+      (:v128 (form-units (rec-vmove-form-name :mov)))
+      (:i64 (form-units (rec-glue-form-name :move nil)))
+      (t 0)))
 
   (defun host-tile-traps-p (op)
     "does the host's form OP (x86-64's or IA-32's: the register map's :host) trap itself where the
@@ -760,6 +771,20 @@
                       count (and (eq k :v128) (not (mem-leaf-p c))))
                 0))
           0)))
+  (defun tied-operand (plan)
+    "the operand of PLAN's form that its result is written over, or nil: the parameter of the form's
+     destination when the destination is also an input (two-address forms, legacy SSE), as GEN-PLAN's RWIN
+     takes it. Not a form with fixed registers (GEN-STEPS copies for its own constraints), a flags pair or
+     a store"
+    (let ((op (second plan)))
+      (and (eq (car plan) :op)
+           (or (not (consp op)) (member (car op) '(:mem :smem)))
+           (not (op-steps op))
+           (let* ((tile (tile-of op))
+                  (form (rec-find-form (if (consp op) (second op) op)))
+                  (dest (find-if (lambda (o) (member (fifth o) '(:w :rw))) (x86f-operands form))))
+             (and dest (not (and (getf tile :mem) (eq (getf tile :mem) (first dest))))
+                  (position (first dest) (getf tile :params)))))))
   (defun result-in-operand-p (plan)
     "is PLAN a form (no flags pair, no implicit result) whose destination
      is one of its register operands (a two-address form: REC-DEST)?"

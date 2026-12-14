@@ -53,6 +53,10 @@
                        (all (spill-needs writes kinds uses order))
                        (caps (list (list +rec-nscratch+ +rec-nvscratch+))))
                   (when order (bump :with-keys))
+                  ;; the keys a tied form reads before their last read: held in a register, each such read
+                  ;; is a copy (SPILL-KEY-COST)
+                  (dolist (c (spill-tied-copies writes kinds order))
+                    (when (> c 0) (bump :tied-keys) (incf (gethash :tied-copies stats 0) c)))
                   (setf (gethash :most-keys stats) (max (length order) (gethash :most-keys stats 0)))
                   (unless (spill-model-exact-p writes kinds uses problem) (bump :model-inexact))
                   (loop for v from (max 0 (1- (second all))) to (second none)
@@ -82,7 +86,9 @@
                         ;; and what the emitter takes (gen.lisp, SPILL-CHOOSE), any set at the least price: it
                         ;; fits where SPILL-SELECT's does, its needs are the counts', and it costs no more
                         (multiple-value-bind (ck ct cv cf) (spill-choose writes kinds uses roots (first c) (second c))
-                          (let ((price (lambda (ks) (reduce #'+ (mapcar (lambda (k) (spill-key-price (car k) (cdr (assoc k uses :test #'equal)))) ks)))))
+                          (let* ((copies (mapcar #'cons (getf problem :order)
+                                                 (spill-tied-copies writes kinds (getf problem :order))))
+                                 (price (lambda (ks) (reduce #'+ (mapcar (lambda (k) (spill-key-cost k uses (cdr (assoc k copies :test #'equal)))) ks)))))
                             (cond ((and fit (not cf)) (bump :dearer) (format t "dearer: caps ~S, spill-choose does not fit~%" c))
                                   ((and cf (not (and (<= ct (first c)) (<= cv (second c))
                                                      (equal (list ct cv) (spill-needs writes kinds uses ck)))))
@@ -166,4 +172,6 @@
       (format t "~A: at the map's scratch registers, ~D variant orders keep a key there: the solver places them~%"
               what (n :map-spilling))
       (format t "~A: any set at the least price (SPILL-CHOOSE): ~D checks dearer, ~D cheaper (~D units saved), ~D fit where SPILL-SELECT's does not; at the map's, ~D cheaper, ~D fit~%"
-              what (n :dearer) (n :cheaper) (n :saved) (n :fits-now) (n :map-cheaper) (n :map-fits-now)))))
+              what (n :dearer) (n :cheaper) (n :saved) (n :fits-now) (n :map-cheaper) (n :map-fits-now))
+      (format t "~A: ~D keys that a tied form reads before their last read, ~D copies in a register (priced in SPILL-KEY-COST)~%"
+              what (n :tied-keys) (n :tied-copies)))))

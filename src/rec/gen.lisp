@@ -945,10 +945,66 @@
                     t)
             (values nil nil)))))
 
+  ;; ---- tied copies: a placement cost --------------------------------------------------------------
+  ;;
+  ;; A form that writes its result over one of its operands (the host's tie: A64's :tied tiles, MLA, BSL,
+  ;; FMLA, INS; an x86 form whose destination is also an input, ADD r, r/m or a legacy SSE form) destroys
+  ;; that operand's value. When the value lives on after the form, the emitter first copies it
+  ;; (REC-DEST, REC-VDEST: the tied input RWIN copied into the result's register). Whether that happens
+  ;; is not the tile's: it is where the value lives. A value held in a register past the form costs the
+  ;; copy; a value read from memory (a key kept in the spill area, a guest register not in an alias) is
+  ;; loaded into a register of its own, which the form may write. So the copy is a price of the value's
+  ;; home, and the placement (SPILL-SOLVE) has it, from the host's tie facts (TIED-OPERAND) and its cost
+  ;; model (COPY-UNITS), on every host.
+
+  (defvar *tied-operand-memo* (make-hash-table :test 'equal) "a form's operation -> TIED-OPERAND of it")
+
+  (defun plan-tied-operand (p)
+    "TIED-OPERAND of form P, once for each operation"
+    (multiple-value-bind (v hit) (gethash (second p) *tied-operand-memo*)
+      (if hit v (setf (gethash (second p) *tied-operand-memo*) (tied-operand p)))))
+
+  (defun plan-tied-reads (writes kinds)
+    "each read of a register value (general or vector) by a form of WRITES' plans, in the order the forms
+     are computed: ((key . tied) ...), KEY the value (kind . subplan), TIED true when the form writes its
+     result over that operand (TIED-OPERAND) and is not a write's result. A write's result goes to its
+     target: into the target's alias, where the copy is made (REC-DEST's WANT), or else from a temporary,
+     which the commit moves into an alias; so a copy there is not one that a home in memory saves, and it is
+     not counted. A value under a static choice is read in each branch"
+    (let ((out nil) (roots (mapcar #'cdr writes)))
+      (isel::walk-shared
+       writes (lambda (target) (cdr (assoc target kinds :test #'equal)))
+       (lambda (p kind first args)
+         (declare (ignore kind args))
+         (when (and first (not (eq first :static)) (eq (car p) :op))
+           (let ((ti (and (not (member p roots :test #'eq)) (plan-tied-operand p))))
+             (loop for c in (cddddr p) for k in (fourth p) for i from 0
+                   when (member k '(:i64 :v128))
+                     do (push (cons (cons k c) (eql i ti)) out))))
+         nil)
+       nil nil)
+      (nreverse out)))
+
+  (defun spill-tied-copies (writes kinds keys)
+    "for each of KEYS, the copies its tied reads cost when it is held in a register: each read by a form that
+     writes over it, but its last read (its register is free then, and the form takes it)"
+    (let ((reads (plan-tied-reads writes kinds)))
+      (mapcar (lambda (k)
+                (count-if #'cdr (butlast (remove-if-not (lambda (r) (equal (car r) k)) reads))))
+              keys)))
+
+  (defun spill-key-cost (key uses copies)
+    "the price of KEY kept in the spill area over its price held in a register: its store and loads
+     (SPILL-KEY-PRICE) less the COPIES of it that tied forms take in a register (COPY-UNITS each), which the
+     spill area does not need (each read loads a register of its own); at least 1"
+    (max 1 (- (spill-key-price (car key) (cdr (assoc key uses :test #'equal)))
+              (* copies (copy-units (car key))))))
+
   (defun spill-choose (writes kinds uses roots &optional (ncap +rec-nscratch+) (vcap +rec-nvscratch+))
     "the repeated subplans of WRITES (SPILL-ORDER) kept in the spill area so that the rest fit NCAP general and
-     VCAP XMM scratch registers, at the least price (SPILL-KEY-PRICE: a store and a load for each read again),
-     any set of them: the exact placement (SPILL-SOLVE) -> the keys, the needs (general XMM), and t; else
+     VCAP XMM scratch registers, at the least price (SPILL-KEY-COST: a store and a load for each read again,
+     less the tied copies a register would cost), any set of them: the exact placement (SPILL-SOLVE) -> the
+     keys, the needs (general XMM), and t; else
      SPILL-SELECT's answer (no problem, as when the nodes walked differ with the keys held; no set fits; or
      the counts do not confirm the solver's set). With none kept there fitting, no problem is built"
     (let* ((order (spill-order writes kinds uses roots))
@@ -957,7 +1013,8 @@
       (if (funcall fits none)
           (values nil (first none) (second none) t)
           (let* ((problem (spill-problem writes kinds uses roots))
-                 (prices (mapcar (lambda (k) (spill-key-price (car k) (cdr (assoc k uses :test #'equal)))) order)))
+                 (prices (mapcar (lambda (k c) (spill-key-cost k uses c))
+                                 order (spill-tied-copies writes kinds order))))
             (multiple-value-bind (keys ok) (if problem
                                                (spill-solve problem ncap vcap :ordered nil :prices prices)
                                                (values nil nil))

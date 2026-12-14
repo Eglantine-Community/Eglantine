@@ -234,3 +234,42 @@
 (setf (aref *rec-valias* 0) 24 (aref *rec-valias* 1) 25 (aref *rec-valias* 2) 26
       *rec-valias-mask* (logior (ash 1 24) (ash 1 25) (ash 1 26)))
 (a64emit-tile-prices)
+
+;; The copy of a tied operand is a price of where the operand lives (gen.lisp, "tied copies"), not of the tile.
+;; Each tied V tile again, its tied operand now the alias of a guest register that lives on after it (guest
+;; register 0, V24; the result in no alias): gen-plan copies the alias into the result's register before the
+;; form, so what it writes is the tile's price and one copy at the host's price of it (COPY-UNITS), the
+;; price that the placement uses.
+(defmacro a64emit-tied-copies ()
+  (let ((n 0) (copy (copy-units :v128)))
+    `(progn
+       ,@(loop for tl in (isel::a64-tiles)
+               when (and (a64emit-checked-tile-p tl) (getf tl :tied) (eq (first (getf tl :okinds)) :v128))
+                 collect (let* ((op (getf tl :op)) (kind (getf tl :rkind)) (okinds (getf tl :okinds))
+                                (plan `(:op ,op ,kind ,okinds
+                                            ,@(loop for k in okinds for i from 0
+                                                    collect (if (consp k) '(:leaf 1) `(:leaf (:reg ,i))))))
+                                (units (+ (isel::a64-cost op kind) copy))
+                                (bytes (+ (isel::a64-tile-bytes op) 4)))
+                           (unless (eql (tied-operand plan) 0)
+                             (error "A64 tile ~S is :tied, and TIED-OPERAND does not name its first operand" op))
+                           (incf n)
+                           (multiple-value-bind (forms result vars) (gen-plan plan kind 255)
+                             (declare (ignore result))
+                             `(let ((p0 *rec-pos*) (p 0))
+                                (rec-begin-insn) (rec-vec-begin)
+                                (let ,(loop for b in vars collect (list (car b) 0))
+                                  ,@(subseq forms 0 (length okinds))
+                                  (setq p *rec-pos*)
+                                  ,@(nthcdr (length okinds) forms))
+                                (let ((u (a64emit-written-units p)) (b (- *rec-pos* p)))
+                                  (unless (and (= u ,units) (= b ,bytes))
+                                    (error ,(format nil "A64 tile ~S, tied operand in a live alias: gen-plan wrote ~~D ~
+                                                         bytes, ~~D units; the tile and its copy count ~D bytes, ~D units"
+                                                    op bytes units)
+                                           b u)))
+                                (setq *rec-pos* p0)))))
+       (format t "A64 tied V tiles with the operand in a live alias, priced as written with one copy of ~D units: ~D~%"
+               ,copy ,n))))
+
+(a64emit-tied-copies)
