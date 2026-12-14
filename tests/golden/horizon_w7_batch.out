@@ -1,0 +1,45 @@
+ConnectToNamedPort "sm:": 0, handle 8000
+
+---- 1. Loader: ticket capacity & dedup, lz4-decode-flat
+ok: keys: >32 tickets stored
+ok: keys: duplicate rights_id returns 1 and deduplicates
+ok: keys: slot 39 preserved in *tik-key*
+ok: lz4-decode-flat: literals + RLE match
+
+---- 2. Loader: NCZ (NCZSECTN + NCZBLOCK / NCZ_SOLID) via nca-open-kind
+ok: nca-open-kind accepts NCZBLOCK .ncz
+ok: ncz-raw-read decodes NCZBLOCK zstd frame
+ok: nca-open-kind accepts NCZ_SOLID .ncz
+ok: ncz-raw-read decodes NCZ_SOLID zstd stream
+
+---- 3. Loader: NCA compression_info (BKTR ZEROED + LZ4 + NONE) via dump-stage-comp
+ok: nca-open-kind accepts BKTR compressed section
+ok: dump-stage-comp stages 3 BKTR entries (total 40 bytes)
+ok: comp-read decodes ZEROED + LZ4 + NONE run accurately
+
+---- 4. Services: hid:sys, nim CreateAsyncInterface, usb:pd:c BM92T36 IDs
+sm GetServiceHandle hid:sys: 0
+hid:sys GripColor: 0 FF323232 FFE6E6E6
+ok: hid:sys GetNpadFullKeyGripColor
+hid:sys SetVibVol: 0
+hid:sys GetVibVol: 0 3F000000
+ok: hid:sys Set/GetVibrationMasterVolume
+hid:sys RailOff: 0
+hid:sys IsRailOff: 0 00000000
+ok: hid:sys Set/IsJoyConRailEnabled
+hid:sys HomeBtn: 0 handles 18002
+ok: hid:sys AcquireHomeButtonEventHandle
+hid:sys GetHidbus: 0 handles 20003
+ok: hid:sys GetHidbusSystemServiceObject
+sm GetServiceHandle nim:eca: 0
+nim CreateServerInterface: 0 handles 30004
+nim CreateAccessorInterface: 0 handles 38005
+nim CreateAsyncInterface: 0 handles 40006 48007
+ok: nim CreateAsyncInterface returns event + IShopServiceAsync
+sm GetServiceHandle usb:pd:c: 0
+usb:pd:c OpenCradleSession: 0 handles 58004
+usb:pd:c FwType: 0 00000603
+usb:pd:c MfgId: 0 000004B5
+usb:pd:c DevId: 0 000003B0
+ok: usb:pd:c BM92T36 identity (fw/mfg/dev)
+[exit 0]

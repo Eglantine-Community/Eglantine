@@ -1474,3 +1474,16 @@
   :args ((type u8))
   :out-objects ((accessor "nn::nim::detail::IShopServiceAccessor"))
   (misc-give accessor "nn::nim::detail::IShopServiceAccessor"))
+
+;;; UNVERIFIED: promoted from stubs/nim.lisp
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (let ((e (os.horizon.ipc::iface-entry "nn::nim::detail::IShopServiceAccessor")))
+    (unless (getf (second e) :prefix)
+      (setf (second e) (copy-list (second e))
+            (getf (second e) :prefix) "si-nim-ishopservi-4"))))
+
+(defipc-command "nn::nim::detail::IShopServiceAccessor" 0 "CreateAsyncInterface"
+  :args ((in-raw (bytes #x20 8)))
+  :out-handles ((out-handle0 copy))
+  :out-objects ((out-obj0 "nn::nim::detail::IShopServiceAsync"))
+  (sysh-event-and-obj out-handle0 1 out-obj0 "nn::nim::detail::IShopServiceAsync"))

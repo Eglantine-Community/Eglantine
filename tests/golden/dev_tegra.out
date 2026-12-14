@@ -15,6 +15,9 @@ ok i2c long read: the last 2 words after the first 8 are read, complete, the lin
 ok i2c line: down when masked
 ok max77620 rtc: WRITE_UPDATE done: UPDATE0 0, UPDATE1 UDF
 ok max77620 rtc: READ_UPDATE done: RBUDF alone, kept after a read
+ok i2c pre-GO TX FIFO: 4 free slots in #x60
+ok i2c packet GO drains TX FIFO and latches INTERRUPT_SOURCE
+ok i2c CONT_XFER writes continuation byte without re-START
 ok i2c bus clear: done, status 1, CONFIG_LOAD reads 0
 ok i2c reset: bus slaves cleared and interrupt status at reset
 ok gpio: PZ1 reads the board's pull-up
@@ -168,4 +171,5 @@ ok xusb falcon HLE: HCSPARAMS1 9 ports, CNR cleared, HCH set
 ok xusb USBCMD.RS clears USBSTS.HCH
 ok xusb USBCMD.HCRST self-clears, sets HCH, preserves ready CNR
 ok xusb PORTSC: RW1C cleared, empty PR cleared, PP kept
+ok xusb IMAN0 IP / ERDP0 EHB RW1C
 [exit 0]

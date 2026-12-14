@@ -21,12 +21,6 @@
 (defipc-command "nn::nim::detail::INetworkInstallManager" 91 "Cmd91"
   :unserved t :nosig t :firmware "6.0.0-14.1.2")
 
-(defipc-command "nn::nim::detail::IShopServiceAccessor" 0 "CreateAsyncInterface"
-  :args ((in-raw (bytes #x20 8)))
-  :out-handles ((out-handle0 copy))
-  :out-objects ((out-obj0 "nn::nim::detail::IShopServiceAsync"))
-  :unserved t :firmware "0.0.0+" :layout "ns1/23.0.1")
-
 (defipc-command "nn::nim::detail::IShopServiceManager" 102 "RequestDeviceAccountStatus"
   :unserved t :nosig t :firmware "1.0.0-14.1.2")
 

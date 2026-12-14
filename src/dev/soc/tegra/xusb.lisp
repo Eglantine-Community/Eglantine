@@ -178,6 +178,16 @@
           ;; xHCI USBSTS (24h): HSE (2), EINT (3), PCD (4), SRE (10) are RW1C
           ((and (= b 3) (= off #x24))
            (dev-clear-bits d #x24 (logand v mask #x41C)))
+          ;; xHCI IMAN0 (820h): IP (0) is RW1C, IE (1) is RW ([XHCI] 5.5.2.1)
+          ((and (= b 3) (= off #x820))
+           (dev-clear-bits d #x820 (logand v mask 1))
+           (let ((wm (logand mask (aref (txusb-wm x) (+ (* 3 +dev-words+) (ash #x820 -2))) (lognot 1))))
+             (setf (dev-reg d #x820) (dev-merge (dev-reg d #x820) v wm))))
+          ;; xHCI ERDP0 (838h): EHB (3) is RW1C ([XHCI] 5.5.2.3.3)
+          ((and (= b 3) (= off #x838))
+           (dev-clear-bits d #x838 (logand v mask 8))
+           (let ((wm (logand mask (aref (txusb-wm x) (+ (* 3 +dev-words+) (ash #x838 -2))) (lognot 8))))
+             (setf (dev-reg d #x838) (dev-merge (dev-reg d #x838) v wm))))
           ;; xHCI PORTSC (420h + 16*p, 0 <= p < 9): PED (1) and CSC..CEC (23:17) are RW1C ([XHCI] 5.4.8);
           ;; PR (4) and WPR (31) clear at once when no device is attached (CCS 0 = 0; UNVERIFIED)
           ((and (= b 3) (>= off #x420) (< off #x4B0) (= (logand off #xF) 0))

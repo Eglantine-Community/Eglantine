@@ -26,39 +26,52 @@
 (defmacro ww32 (a v) `(wmem-write 32 (wa ,a) ,v))
 (defmacro ww64 (a v) `(wmem-write 64 (wa ,a) ,v))
 
-(defun lz4-decode (src size dst max)
+(defmacro define-lz4-decoder (name doc dst-type rd wr)
+  `(defun ,name (src size dst max)
+     ,doc
+     (declare (type u32 src size) (type ,dst-type dst max))
+     (let ((in 0) (out 0) (bad 0))
+       (declare (type u64 in out) (type u8 bad))
+       (loop
+         (when (or (>= in size) (= bad 1)) (return))
+         (let* ((token (mem-read 8 (+ src in))) (lits (ash token -4)) (b 255))
+           (declare (type u64 lits) (type u8 b))
+           (setq in (+ in 1))
+           (when (= lits 15)
+             (loop while (and (= b 255) (< in size))
+                   do (setq b (mem-read 8 (+ src in)) lits (+ lits b) in (+ in 1))))
+           (if (or (> (+ in lits) size) (> (+ out lits) max))
+               (setq bad 1)
+               (progn
+                 (dotimes (i lits) (,wr (+ dst out i) (mem-read 8 (+ src in i))))
+                 (setq in (+ in lits) out (+ out lits))
+                 (when (< in size)
+                   (if (> (+ in 2) size)
+                       (setq bad 1)
+                       (let ((off (logior (mem-read 8 (+ src in)) (ash (mem-read 8 (+ src in 1)) 8)))
+                             (len (+ (logand token 15) 4))
+                             (c 255))
+                         (declare (type u64 off len) (type u8 c))
+                         (setq in (+ in 2))
+                         (when (= (logand token 15) 15)
+                           (loop while (and (= c 255) (< in size))
+                                 do (setq c (mem-read 8 (+ src in)) len (+ len c) in (+ in 1))))
+                         (if (or (= off 0) (> off out) (> (+ out len) max))
+                             (setq bad 1)
+                             (progn
+                               (dotimes (i len) (,wr (+ dst out i) (,rd (- (+ dst out i) off))))
+                               (setq out (+ out len)))))))))))
+       (if (= bad 1) -1 out))))
+
+(define-lz4-decoder lz4-decode
   "decode the LZ4 block of SIZE bytes at SRC (flat) to DST (wide), at most MAX
    bytes -> the bytes written, or -1 when the block is corrupt"
-  (declare (type u32 src size) (type u64 dst max))
-  (let ((in 0) (out 0) (bad 0))
-    (declare (type u64 in out) (type u8 bad))
-    (loop
-      (when (or (>= in size) (= bad 1)) (return))
-      (let* ((token (mem-read 8 (+ src in))) (lits (ash token -4)) (b 255))
-        (declare (type u64 lits) (type u8 b))
-        (setq in (+ in 1))
-        (when (= lits 15)
-          (loop while (and (= b 255) (< in size))
-                do (setq b (mem-read 8 (+ src in)) lits (+ lits b) in (+ in 1))))
-        (if (or (> (+ in lits) size) (> (+ out lits) max))
-            (setq bad 1)
-            (progn
-              (dotimes (i lits) (ww8 (+ dst out i) (mem-read 8 (+ src in i))))
-              (setq in (+ in lits) out (+ out lits))
-              (when (< in size)
-                (if (> (+ in 2) size)
-                    (setq bad 1)
-                    (let ((off (logior (mem-read 8 (+ src in)) (ash (mem-read 8 (+ src in 1)) 8)))
-                          (len (+ (logand token 15) 4))
-                          (c 255))
-                      (declare (type u64 off len) (type u8 c))
-                      (setq in (+ in 2))
-                      (when (= (logand token 15) 15)
-                        (loop while (and (= c 255) (< in size))
-                              do (setq c (mem-read 8 (+ src in)) len (+ len c) in (+ in 1))))
-                      (if (or (= off 0) (> off out) (> (+ out len) max))
-                          (setq bad 1)
-                          (progn
-                            (dotimes (i len) (ww8 (+ dst out i) (wr8 (- (+ dst out i) off))))
-                            (setq out (+ out len)))))))))))
-    (if (= bad 1) -1 out)))
+  u64 wr8 ww8)
+
+(defmacro lz4-flat-r8 (a) `(mem-read 8 (wrap 32 ,a)))
+(defmacro lz4-flat-w8 (a v) `(mem-write 8 (wrap 32 ,a) ,v))
+
+(define-lz4-decoder lz4-decode-flat
+  "decode the LZ4 block of SIZE bytes at SRC (flat) to DST (flat), at most MAX
+   bytes -> the bytes written, or -1 when the block is corrupt"
+  u32 lz4-flat-r8 lz4-flat-w8)

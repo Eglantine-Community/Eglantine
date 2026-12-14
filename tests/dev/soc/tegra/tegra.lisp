@@ -99,6 +99,21 @@
     (i2c-normal-send c #x68 #x1004)
     (check "max77620 rtc: READ_UPDATE done: RBUDF alone, kept after a read"
            (list (i2c-normal-recv c #x68 #x05) (i2c-normal-recv c #x68 #x05)) '(2 2))
+    ;; INTERRUPT_SOURCE (74h), pre-GO TX FIFO queuing, and CONT_XFER continuation write
+    (ti2c-write c #x68 +all+ +all+)
+    (ti2c-write c #x64 #x80 +all+)
+    (ti2c-write c #x00 0 +all+)
+    (ti2c-write c #x50 #x10 +all+)
+    (ti2c-write c #x50 0 +all+)
+    (ti2c-write c #x50 (logior (ash #x3C 1) (ash 1 15)) +all+)
+    (ti2c-write c #x50 #x45 +all+)
+    (check "i2c pre-GO TX FIFO: 4 free slots in #x60" (ldb (byte 4 4) (ti2c-read c #x60)) 4)
+    (ti2c-write c #x00 #xC00 +all+)
+    (check "i2c packet GO drains TX FIFO and latches INTERRUPT_SOURCE"
+           (list (ldb (byte 4 4) (ti2c-read c #x60)) (logand (ti2c-read c #x74) #x80)) '(8 #x80))
+    (i2c-packet c #x3C 1 0 #xB7)
+    (ti2c-write c #x64 0 +all+)
+    (check "i2c CONT_XFER writes continuation byte without re-START" (i2c-normal-recv c #x3C #x45) #xB7)
     ;; bus clear: enabled, then a configuration load
     (ti2c-write c #x84 1 +all+)
     (ti2c-write c #x8C 1 +all+)
@@ -716,7 +731,13 @@
     ;; PORTSC RW1C bits (CSC/PED) clear when written 1; empty-port PR clears at once
     (setf (dev-reg (txusb-xhci x) #x430) #x00220202)
     (txusb-write x 3 #x430 #x00220212 +all+)
-    (check "xusb PORTSC: RW1C cleared, empty PR cleared, PP kept" (txusb-read x 3 #x430) #x200)))
+    (check "xusb PORTSC: RW1C cleared, empty PR cleared, PP kept" (txusb-read x 3 #x430) #x200)
+    ;; IMAN0 IP (bit 0) and ERDP0 EHB (bit 3) are RW1C
+    (setf (dev-reg (txusb-xhci x) #x820) 3 (dev-reg (txusb-xhci x) #x838) #x8008)
+    (txusb-write x 3 #x820 3 +all+)
+    (txusb-write x 3 #x838 #x1008 +all+)
+    (check "xusb IMAN0 IP / ERDP0 EHB RW1C"
+           (list (txusb-read x 3 #x820) (txusb-read x 3 #x838)) '(2 #x1000))))
 
 (defun tegra-main ()
   (host-wmem-reserve 39)

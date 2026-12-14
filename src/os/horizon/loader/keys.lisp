@@ -40,9 +40,9 @@
 
 (in-package :os.horizon)
 
-(defconstant keys-file-max #x100000)  ; a prod.keys is a few KiB, a title.keys more: past 1 MiB it is not one
+(defconstant keys-file-max #x400000)  ; a prod.keys is a few KiB, a large title.keys up to 4 MiB
 (defconstant keys-path-max 4096)
-(defconstant tik-max 32)              ; the tickets a dump holds (one for each title of its NCAs)
+(defconstant tik-max 256)             ; the tickets a dump holds (one for each title of its NCAs)
 
 ;; the platform's place of a keys file: WHICH 0 prod.keys, 1 title.keys -> the length of the path written at EA (at
 ;; most MAX bytes), or -1 when there is none. unix: ScarletNX's data folder ($XDG_DATA_HOME/scarletnx, else
@@ -62,7 +62,7 @@
          (type (simple-array (signed-byte 32) (2)) *keys-state*)
          (type (simple-array (signed-byte 64) (2)) *keys-size*)
          (type u32 *keys-name* *keys-name-len* *keys-work* *tik-count* *tik-personal*)
-         (type (simple-array u8 (512)) *tik-rights* *tik-key*))
+         (type (simple-array u8 (4096)) *tik-rights* *tik-key*))
 (defparameter *keys-text* (make-array 2 :element-type 'u32 :initial-element 0))     ; the staged file
 (defparameter *keys-len* (make-array 2 :element-type 'u32 :initial-element 0))
 (defparameter *keys-path* (make-array 2 :element-type 'u32 :initial-element 0))     ; its staged path
@@ -77,8 +77,8 @@
 (defparameter *keys-name-len* 0)
 (defparameter *keys-work* 0)        ; 128 staged bytes the derivations work in, zeroed after each
 ;; the common tickets' rights IDs and their title keys as stored (encrypted with titlekek), TIK-MAX of 16 bytes
-(defparameter *tik-rights* (make-array 512 :element-type 'u8 :initial-element 0))
-(defparameter *tik-key* (make-array 512 :element-type 'u8 :initial-element 0))
+(defparameter *tik-rights* (make-array 4096 :element-type 'u8 :initial-element 0))
+(defparameter *tik-key* (make-array 4096 :element-type 'u8 :initial-element 0))
 (defparameter *tik-count* 0)
 (defparameter *tik-personal* 0)     ; personalized tickets seen
 
@@ -94,7 +94,7 @@
   (dotimes (w 2)
     (setf (aref *keys-text* w) 0 (aref *keys-len* w) 0 (aref *keys-state* w) 0 (aref *keys-path-len* w) 0
           (aref *keys-given* w) 0))
-  (dotimes (i 512) (setf (aref *tik-rights* i) 0 (aref *tik-key* i) 0))
+  (dotimes (i 4096) (setf (aref *tik-rights* i) 0 (aref *tik-key* i) 0))
   (setq *tik-count* 0 *tik-personal* 0 *keys-name* (stage-alloc 64) *keys-work* (stage-alloc 128))
   nil)
 
@@ -301,12 +301,21 @@
     (declare (type u32 sig body))
     (cond ((or (= body 0) (< size (+ body #x170))) -1)
           ((/= (mem-read 8 (+ ea body #x141)) 0) (setq *tik-personal* (+ *tik-personal* 1)) 0)
-          ((>= *tik-count* tik-max) -1)
-          (t (dotimes (i 16)
-               (setf (aref *tik-rights* (+ (* 16 *tik-count*) i)) (mem-read 8 (+ ea body #x160 i))
-                     (aref *tik-key* (+ (* 16 *tik-count*) i)) (mem-read 8 (+ ea body #x40 i))))
-             (setq *tik-count* (+ *tik-count* 1))
-             1))))
+          (t (let ((dup 0))
+               (declare (type u32 dup))
+               (dotimes (k *tik-count*)
+                 (let ((same 1))
+                   (declare (type u32 same))
+                   (dotimes (i 16)
+                     (when (/= (aref *tik-rights* (+ (* 16 k) i)) (mem-read 8 (+ ea body #x160 i))) (setq same 0)))
+                   (when (= same 1) (setq dup 1))))
+               (cond ((= dup 1) 1)
+                     ((>= *tik-count* tik-max) -1)
+                     (t (dotimes (i 16)
+                          (setf (aref *tik-rights* (+ (* 16 *tik-count*) i)) (mem-read 8 (+ ea body #x160 i))
+                                (aref *tik-key* (+ (* 16 *tik-count*) i)) (mem-read 8 (+ ea body #x40 i))))
+                        (setq *tik-count* (+ *tik-count* 1))
+                        1)))))))
 
 (defun say-rights (rights)
   "the rights ID at RIGHTS, 32 hex digits, as part of a line"

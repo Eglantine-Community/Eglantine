@@ -302,9 +302,10 @@
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 2 "ResetCradleUsbHub"
   rc-ok)
 
+;;; UNVERIFIED: Switch 1 BM92T36 PD controller identity values on usb:pd:c
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 3 "GetHostPdcFirmwareType"
   :outs ((out-raw (bytes #x2 2)))
-  (sysh-zero-out out-raw 2) rc-ok)
+  (out-put out-raw 2 #x0603) rc-ok)
 
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 4 "GetHostPdcFirmwareRevision"
   :outs ((out-raw (bytes #x2 2)))
@@ -312,11 +313,11 @@
 
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 5 "GetHostPdcManufactureId"
   :outs ((out-raw (bytes #x2 2)))
-  (sysh-zero-out out-raw 2) rc-ok)
+  (out-put out-raw 2 #x04B5) rc-ok)
 
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 6 "GetHostPdcDeviceId"
   :outs ((out-raw (bytes #x2 2)))
-  (sysh-zero-out out-raw 2) rc-ok)
+  (out-put out-raw 2 #x03B0) rc-ok)
 
 (defipc-command "nn::usb::pd::detail::IPdCradleSession" 7 "EnableCradleRecovery"
   :outs ((out-raw (bytes #x1 1)))

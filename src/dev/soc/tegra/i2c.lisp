@@ -51,11 +51,15 @@
    :type (simple-array (unsigned-byte 32) (8)))
   (rxn 0 :type (unsigned-byte 32))        ; words in the RX FIFO
   (rxr 0 :type (unsigned-byte 32))        ; the next to read
+  (txq (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (8))) ; words staged before PACKET_MODE_GO
+  (txn 0 :type (unsigned-byte 32))
   (hdr (make-array 3 :element-type '(unsigned-byte 32) :initial-element 0)
    :type (simple-array (unsigned-byte 32) (3)))
   (stage 0 :type (unsigned-byte 32))      ; header words taken of the current packet, 3: payload
   (sent 0 :type (unsigned-byte 32))       ; payload bytes written of it
   (open 0 :type (unsigned-byte 32))       ; 1: the last write packet left the bus for a repeated start
+  (cont 0 :type (unsigned-byte 32))       ; 1: the last write packet left the bus open with CONT_XFER
   (rleft 0 :type (unsigned-byte 32))      ; the bytes of the current read packet not yet in the RX FIFO
   (rsize 0 :type (unsigned-byte 32)))     ; that packet's size
 
@@ -65,9 +69,9 @@
   "reset the controller's registers, FIFOs, and attached slave table"
   (declare (type tegra-i2c c))
   (dev-reset c)
-  (setf (ti2c-rxn c) 0 (ti2c-rxr c) 0 (ti2c-stage c) 0 (ti2c-sent c) 0
-        (ti2c-open c) 0 (ti2c-rleft c) 0 (ti2c-rsize c) 0)
-  (dotimes (i 8) (setf (aref (ti2c-rx c) i) 0))
+  (setf (ti2c-rxn c) 0 (ti2c-rxr c) 0 (ti2c-txn c) 0 (ti2c-stage c) 0 (ti2c-sent c) 0
+        (ti2c-open c) 0 (ti2c-cont c) 0 (ti2c-rleft c) 0 (ti2c-rsize c) 0)
+  (dotimes (i 8) (setf (aref (ti2c-rx c) i) 0 (aref (ti2c-txq c) i) 0))
   (dotimes (i 3) (setf (aref (ti2c-hdr c) i) 0))
   (let ((bus (ti2c-bus c)))
     (i2c-stop bus)
@@ -157,17 +161,20 @@
           (when (= (ti2c-stage c) 3)
             (let ((h (aref (ti2c-hdr c) 2)))
               (if (logbitp 19 h)
-                  (ti2c-packet-read c)
-                  (when (= (i2c-start bus (ldb (byte 7 1) h) 0) 0) (ti2c-noack c))))))
+                  (progn (setf (ti2c-cont c) 0) (ti2c-packet-read c))
+                  (if (= (ti2c-cont c) 1)
+                      (setf (ti2c-cont c) 0)
+                      (when (= (i2c-start bus (ldb (byte 7 1) h) 0) 0) (ti2c-noack c)))))))
         (let ((size (+ (ldb (byte 12 0) (aref (ti2c-hdr c) 1)) 1)))
           (dotimes (k 4)
             (when (< (ti2c-sent c) size)
               (when (= (i2c-put bus (ldb (byte 8 (* 8 k)) w)) 0) (ti2c-noack c))
               (setf (ti2c-sent c) (+ (ti2c-sent c) 1))))
           (when (>= (ti2c-sent c) size)
-            (if (logbitp 16 (aref (ti2c-hdr c) 2))
-                (setf (ti2c-open c) 1)
-                (progn (i2c-stop bus) (setf (ti2c-open c) 0)))
+            (let ((h (aref (ti2c-hdr c) 2)))
+              (cond ((logbitp 15 h) (setf (ti2c-open c) 1 (ti2c-cont c) 1))
+                    ((logbitp 16 h) (setf (ti2c-open c) 1 (ti2c-cont c) 0))
+                    (t (i2c-stop bus) (setf (ti2c-open c) 0 (ti2c-cont c) 0))))
             (ti2c-packet-done c size)))))
   nil)
 
@@ -175,10 +182,11 @@
   "INTERRUPT_STATUS: the latched bits, and the FIFOs' levels against their triggers (the TX FIFO always
    empty: a write is sent in the access that makes it)"
   (declare (type tegra-i2c c))
-  (let ((fc (ti2c-r c #x5C)))
+  (let ((fc (ti2c-r c #x5C))
+        (tx-free (- 8 (ti2c-txn c))))
     (logior (logand (ti2c-r c #x68) (lognot 3))
             (if (>= (ti2c-rxn c) (+ (ldb (byte 3 2) fc) 1)) 1 0)
-            (if (>= 8 (+ (ldb (byte 3 5) fc) 1)) 2 0))))
+            (if (>= tx-free (+ (ldb (byte 3 5) fc) 1)) 2 0))))
 
 (defun ti2c-line (c)
   "the interrupt line: a status bit the mask enables"
@@ -196,28 +204,43 @@
                (ti2c-rx-fill c)
                (ti2c-line c)
                w)))
-        ((= off #x60) (logior (ti2c-rxn c) (ash 8 4)))
+        ((= off #x60) (logior (ti2c-rxn c) (ash (- 8 (ti2c-txn c)) 4)))
         ((= off #x68) (ti2c-status c))
+        ((= off #x74) (logand (ti2c-status c) (ti2c-r c #x64)))
         ((= off #x8C) 0)                                 ; the load is done at once
         (t (dev-read c off))))
+
+(defun ti2c-drain-txq (c)
+  "drain any TX FIFO words queued before PACKET_MODE_GO was set"
+  (declare (type tegra-i2c c))
+  (let ((n (ti2c-txn c)))
+    (declare (type u32 n))
+    (when (> n 0)
+      (setf (ti2c-txn c) 0)
+      (dotimes (i n) (ti2c-tx c (aref (ti2c-txq c) i)))))
+  nil)
 
 (defun ti2c-write (c off v mask)
   (declare (type tegra-i2c c) (type u32 off v mask))
   (cond ((= off #x00)
          (dev-store c off v mask)
          (cond ((logbitp 9 (ti2c-r c #x00)) (ti2c-normal c))
-               ((logbitp 10 (ti2c-r c #x00)) nil)
-               (t (setf (ti2c-stage c) 0 (ti2c-sent c) 0))))
-        ((= off #x50) (when (logbitp 10 (ti2c-r c #x00)) (ti2c-tx c v)))
+               ((logbitp 10 (ti2c-r c #x00)) (ti2c-drain-txq c))
+               (t (setf (ti2c-stage c) 0 (ti2c-sent c) 0 (ti2c-cont c) 0))))
+        ((= off #x50)
+         (if (logbitp 10 (ti2c-r c #x00))
+             (ti2c-tx c v)
+             (when (< (ti2c-txn c) 8)
+               (setf (aref (ti2c-txq c) (ti2c-txn c)) v (ti2c-txn c) (+ (ti2c-txn c) 1)))))
         ((= off #x5C)
          ;; the flushes are done at once: the bits read 0; the triggers kept
          (dev-store c off (logand v (lognot 3)) mask)
          (when (logbitp 0 v)
            (when (> (ti2c-rleft c) 0)
              (i2c-stop (ti2c-bus c))
-             (setf (ti2c-open c) 0))
+             (setf (ti2c-open c) 0 (ti2c-cont c) 0))
            (setf (ti2c-rxn c) 0 (ti2c-rxr c) 0 (ti2c-rleft c) 0))
-         (when (logbitp 1 v) (setf (ti2c-stage c) 0 (ti2c-sent c) 0)))
+         (when (logbitp 1 v) (setf (ti2c-txn c) 0 (ti2c-stage c) 0 (ti2c-sent c) 0 (ti2c-cont c) 0)))
         ((= off #x68) (dev-w1c c off v mask))
         ((= off #x8C)
          ;; a configuration load with the bus clear enabled clears the bus: nine clocks, done
