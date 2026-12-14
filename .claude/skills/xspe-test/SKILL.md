@@ -12,6 +12,18 @@ file in `tests/golden/` (`docs/tests.md`). `tests/` mirrors `src/`, and each are
 
 Run the tests of the area that you changed. Run the full set before a pull request, if no other person uses the machine.
 
+Before a pull request, run each test that the branch reaches. Many tests load the same shared code, so a change can
+move the output of a golden test that you did not think of. `tools/ci/affected-tests.py` finds these tests
+(`docs/tests.md`, "The tests a change reaches"). It finds the files that each test reads: the Lisp files on its
+command line, its golden file and the build inputs of its programs. It names each test that reads a changed file.
+
+```sh
+python3 tools/ci/affected-tests.py --build build origin/main...HEAD   # build: configured from HEAD
+```
+
+Run the `ctest -R '^(...)$'` command that it prints. Do not drop a test from that list. The table below gives the
+tests to run while you work.
+
 | Change | Tests |
 | --- | --- |
 | `tools/ctil/` | `ctest -R '^(reader_|eval_|reject_|lower_)'`, then all |
@@ -39,6 +51,11 @@ Some tests are slow. `isel_prove` takes about 7 minutes. `rec_enc`, `all_areas`,
 - A lowering test (`lower_<name>`) compiles the C with `-Wall -Wextra -Werror`. A C warning is a failure.
 - Before you call a failure new, run the same test on `main` in the same build machine. Some tests fail on a host
   because of its GPU, its driver or the lack of a window. Name these failures in the PR, with the result on `main`.
+- Use `main` at the base of the branch (`git merge-base origin/main HEAD`), in a build with the same configuration.
+- A golden test that fails on `main` at the base is not yours. Do not accept new output for it. Name it as "fails
+  on main" in the PR. Find the commit that changed its output, and tell its author.
+- A test that times out ran nothing to the end. A timeout is a failure, not a skip. Name it in the PR with its
+  time. Run it again alone, in the background, with a larger `--timeout`.
 
 ## Accept new golden output
 
@@ -46,7 +63,8 @@ A golden file holds what ctil printed when someone accepted it. It is not a proo
 
 1. Check the new values first. Use the manual, values that you computed by hand, an independent assembler
    (`llvm-mc`), `qemu-aarch64` or real hardware.
-2. Accept only the tests that you changed:
+2. Accept each golden test whose output your change moved, in the same pull request. This includes the tests of
+   other areas that `affected-tests.py` names. Do not accept a test that fails on `main` at the base:
 
    ```sh
    cmake -B build -DXSPE_ACCEPT=ON && ctest --test-dir build -L golden -R 'NAME'

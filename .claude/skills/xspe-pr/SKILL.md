@@ -51,8 +51,13 @@ The title of a pull request with one commit is the subject of the commit. The bo
 2. One bullet for each commit, with sub-bullets for the details.
 3. `Tests`: each new test and what it checks, with counts. Then the exact list of the tests that ran, with
    their results.
+   - The list holds each test that `tools/ci/affected-tests.py` names for the branch (the `xspe-test` skill).
    - Name each test that skipped, and why (no disc, no GPU, no `qemu-aarch64`).
-   - Name each test that fails, and give its result on `main` on the same machine.
+   - Name each test that fails. Give its result on `main` at the base, in a build of the same configuration.
+   - Name a golden test that fails on `main` at the base as "fails on main". Do not update its file. Tell the
+     author of the commit that changed its output.
+   - Name each test that timed out. A timeout is a failure, not a skip.
+   - Give each golden file that the change moved, and the reason for each changed line.
 4. `For the maintainer`: each design question, with lettered options and the option that you suggest.
 
    ```
@@ -81,6 +86,9 @@ gh pr create -R scarletnx/xspe --base main --title "area: phrase" --body-file $S
 
 - [ ] The branch has no merge commit: `git log --merges origin/main..HEAD` prints nothing.
 - [ ] The tests of the area ran, and the body lists them with their results.
+- [ ] Each test that `tools/ci/affected-tests.py` names ran, and no failure or timeout is new against `main`.
+- [ ] Each golden file that the change moved is in the pull request. A pull request must not merge while one is out
+      of date.
 - [ ] New golden output: each changed line has a reason in the body.
 - [ ] `docs/refs.md` has each new source, with its exact version and license.
 - [ ] The README of the area and the docs agree with the change.

@@ -70,6 +70,18 @@ rules that sessions get wrong, and it points to the skills that hold the procedu
 - **A golden file is not a proof.** It records what ctil printed when someone accepted it. Before you accept new
   output, check the values against the manual, an independent assembler (`llvm-mc`), `qemu-aarch64` or real
   hardware. Review each line of `git diff tests/`.
+- **A pull request keeps each golden file correct.** Many tests load the shared code (`src/core/`, `src/isel/`,
+  `src/rec/`, the x86 ISA, the cost models). A change to it can change the output of a test that you did not think of.
+  - Before the pull request, run each test that the change reaches. `tools/ci/affected-tests.py --build build
+    origin/main...HEAD` prints the `ctest` command. Do not run only the tests that you know.
+  - Compare each failure with `main` at the base of the branch, in a build with the same configuration.
+  - When the change moves the output of a golden test, update that golden file in the same pull request. Explain
+    each changed line. If you cannot explain a line, the change is wrong.
+  - A pull request must not merge while a golden file that it moved is out of date.
+  - A golden test that fails on `main` at the base is not yours. Do not update its file. Name it as "fails on main"
+    in the Tests section. Tell the author of the commit that changed its output.
+  - A test that times out ran nothing to the end. A timeout is a failure, not a skip. Name each timeout in the PR.
+  - The Tests section of the PR lists each test that the script names, with its result.
 - **A fix comes with a test that fails without the fix.** Give the test its own program, not a program of a game.
 - **Refuse, count or name what the kit cannot do. Say it one time.** A silent wrong result is a bug (PRs #25, #30,
   #48, #53). Example: "a render target of format 0 is refused, with a message".
@@ -164,8 +176,8 @@ rules that sessions get wrong, and it points to the skills that hold the procedu
 - The Bash tool runs zsh. The scripts in the repo are sh or bash.
 - Put temporary files in the session scratchpad, not in the repo. Use `run_in_background` for a long build or test.
 - Do one build at a time on a machine. A full ctest takes about 10 minutes with `-j3`. On a shared machine, run
-  only the tests that the change touches, and name them in the PR. Compare each failure with main on the same
-  machine before you call it new.
+  only the tests that the change reaches (`tools/ci/affected-tests.py`), and name them in the PR. Compare each
+  failure with main at the base of the branch, on the same machine, before you call it new.
 - Never use `pkill` or `killall`. List the processes with `pgrep -a NAME`, then `kill PID`.
 - Do not use `sudo`, and do not install system packages. Tell the user what you need.
 - Never print a whole golden file, a whole log or a whole generated file. Use `grep -n`, `tail` or `diff -u`.
@@ -179,6 +191,7 @@ rules that sessions get wrong, and it points to the skills that hold the procedu
 | The Switch | `cmake -S . -B build-nx -G Ninja -DXSPE_MACHINE=nx` |
 | All tests | `ctest --test-dir build -j3` |
 | Some tests | `ctest --test-dir build -R 'ppu_\|isel_ppu' --output-on-failure` |
+| The tests that a branch reaches | `python3 tools/ci/affected-tests.py --build build origin/main...HEAD`, then the `ctest` command that it prints |
 | Accept new golden output | `cmake -B build -DXSPE_ACCEPT=ON && ctest --test-dir build -L golden -R NAME`, then `cmake -B build -DXSPE_ACCEPT=OFF` |
 | The ECL oracle | `cmake -B build -DXSPE_ECL_ORACLE=ON && ctest --test-dir build -L oracle -j3` |
 | Check the generated Lisp against its generator | `cmake -B build -DXSPE_REGEN=ON && ctest --test-dir build -R _regen` |
