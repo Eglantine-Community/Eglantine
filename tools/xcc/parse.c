@@ -3307,8 +3307,12 @@ check_conv(struct cf_unit *u, uint32_t dst, uint32_t e, uint32_t tok)
 			int ovf = 0, conv = 0;
 
 			if (is_s && ds) {
-				if (cv < mins || cv > maxs)
+				/* GCC 16.2.1's -Woverflow ([GCC16]): a value past the unsigned type of that width;
+				 * one past the signed type only is -Wconversion's */
+				if (cv < mins || (cv > 0 && (uint64_t)cv > maxu))
 					ovf = 1;
+				else if (cv > maxs)
+					conv = 2;
 			} else if (is_s && !ds) {
 				if (cv >= 0 && (uint64_t)cv > maxu)
 					ovf = 1;
@@ -3339,9 +3343,15 @@ check_conv(struct cf_unit *u, uint32_t dst, uint32_t e, uint32_t tok)
 			} else if (conv && (cc_warn.on & CW_CONVERSION)) {
 				ct_str(&ss, src, "");
 				ct_str(&sd, dst, "");
-				warn_at(u, tok, CW_CONVERSION, "conversion",
-				    "conversion from '%s' to '%s' changes value",
-				    sb_str(&ss), sb_str(&sd));
+				if (conv == 2)
+					warn_at(u, tok, CW_CONVERSION, "conversion",
+					    "conversion from '%s' to '%s' changes value from '%lld' to '%lld'",
+					    sb_str(&ss), sb_str(&sd), (long long)cv,
+					    (long long)int_norm(ct_scalar(dst), cv));
+				else
+					warn_at(u, tok, CW_CONVERSION, "conversion",
+					    "conversion from '%s' to '%s' changes value",
+					    sb_str(&ss), sb_str(&sd));
 				free(ss.p);
 				free(sd.p);
 			}

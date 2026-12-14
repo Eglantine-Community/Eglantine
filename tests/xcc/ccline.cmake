@@ -104,20 +104,18 @@ endif()
 
 # FLAGS|WORDS: refused, by a message with WORDS
 foreach(c
-        "-g|-g is not taken: debug information"
-        "-g3|-g3 is not taken: debug information"
         "-Wpedantic|-Wpedantic is not taken: warnings"
-        "-march=native|-march=native is not taken: the CPU of the machine code"
-        "-mtune=native|-mtune=native is not taken: the CPU of the machine code"
-        "-m32|-m32 is not taken: a machine option"
-        "-fPIC|-fPIC is not taken: an option of the code"
-        "-pthread|-pthread is not taken: POSIX threads"
-        "-lm|-lm is not taken: a library of the link"
         "-Wl,--stack,8388608|-Wl,--stack,8388608 is not taken: an option of the linker"
         "-S|-S is not taken: assembly text"
         "-Ofast|-Ofast is not taken: this level of optimisation"
         "-std=c89|-std=c89 is not taken: this version of C"
-        "-MP|-MP is not taken: a phony target")
+        "-MP|-MP is not taken: a phony target"
+        "-mfpmath=sse|-mfpmath=sse is not taken: a machine option"
+        "-fomit-frame-pointer|-fomit-frame-pointer is not taken: an option of the code"
+        "-fwrapv|-fwrapv is not taken: an option of the code"
+        "-pie|-pie is not taken: an executable at any address"
+        "-shared|-shared is not taken: a shared library"
+        "-imacros|-imacros is not taken: a file read before the main file")
     string(REPLACE "|" ";" c "${c}")
     list(GET c 0 flag)
     list(GET c 1 want)
@@ -128,9 +126,30 @@ foreach(c
 endforeach()
 # the flags that change nothing xcc makes are taken; -Wall and -Wextra too, with no warning (docs/todo.md, "xcc")
 execute_process(COMMAND ${XCC} -O2 -Os -w -Werror -Wall -Wextra -Wno-unused-variable -ffp-contract=off -std=gnu99
-    -I ${t}/inc -c ${t}/ccline.c -o ${OUT}/taken.o ERROR_VARIABLE e RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0 OR e)
-    string(APPEND bad "the flags that change nothing gave ${rc}:\n${e}\n")
+    -fPIC -fpie -fno-strict-aliasing -fno-common -pipe -x c -I ${t}/inc -c ${t}/ccline.c -o ${OUT}/taken.o
+    ERROR_VARIABLE e RESULT_VARIABLE rc)
+execute_process(COMMAND ${XCC} -std=gnu99 -I ${t}/inc -c ${t}/ccline.c -o ${OUT}/plain.o RESULT_VARIABLE r2)
+execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${OUT}/taken.o ${OUT}/plain.o RESULT_VARIABLE same)
+if(NOT rc EQUAL 0 OR e OR NOT r2 EQUAL 0 OR NOT same EQUAL 0)
+    string(APPEND bad "the flags that change nothing gave ${rc}, and an object that is not the plain one:\n${e}\n")
+endif()
+# -g: the object says so, a word of its head, and the link says once that it has no debug information (cclink)
+execute_process(COMMAND ${XCC} -g -I ${t}/inc -c ${t}/ccline.c -o ${OUT}/g.o ERROR_VARIABLE e RESULT_VARIABLE rc)
+file(STRINGS ${OUT}/g.o h LIMIT_COUNT 1)
+if(NOT rc EQUAL 0 OR e OR NOT h STREQUAL "#pragma xcc object 1 x86_64-sysv march=x86-64 g")
+    string(APPEND bad "-g gave ${rc}, the head '${h}':\n${e}\n")
+endif()
+# -include: the file read first, after -D, as #include "FILE" (and in -MD's list); -isystem: a directory of
+# headers after -I's; -x c++: refused by name
+execute_process(COMMAND ${XCC} -DCCPRE=11 -include ${t}/inc/ccpre.h -isystem ${t}/inc -E ${t}/ccline.c -MD
+    -MF ${OUT}/pre.d OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+file(READ ${OUT}/pre.d d)
+if(NOT rc EQUAL 0 OR NOT o MATCHES "ccline_a = 11 ;" OR NOT o MATCHES "ccline_b = 7 ;" OR NOT d MATCHES "inc/ccpre.h")
+    string(APPEND bad "-include and -isystem gave ${rc}:\n${o}${e}\n${d}\n")
+endif()
+execute_process(COMMAND ${XCC} -x c++ -c ${t}/ccline.c -o ${OUT}/no.o ERROR_VARIABLE e RESULT_VARIABLE rc)
+if(rc EQUAL 0 OR NOT e MATCHES "^xcc: -x c\\+\\+ is not taken: a language by name")
+    string(APPEND bad "-x c++ gave ${rc}:\n${e}\n")
 endif()
 
 # ARGS|WORDS: refused, by a message with WORDS

@@ -73,13 +73,19 @@ endif()
 # 6. Conversions and constant overflow
 check_run(conv 0 -DCASE_CONV -Woverflow -Wconversion -c ${t}/warn.c)
 expect_sub(conv "${err}" "warning: conversion from 'int' to 'unsigned char' changes value from '300' to '44' [-Woverflow]")
-expect_sub(conv "${err}" "warning: conversion from 'int' to 'signed char' changes value from '200' to '-56' [-Woverflow]")
+expect_sub(conv "${err}" "warning: conversion from 'int' to 'signed char' changes value from '200' to '-56' [-Wconversion]")
 expect_sub(conv "${err}" "warning: conversion from 'long' to 'int' may change value [-Wconversion]")
 expect_sub(conv "${err}" "warning: conversion from 'double' to 'int' may change value [-Wconversion]")
 expect_sub(conv "${err}" "warning: conversion from 'double' to 'float' may alter value [-Wconversion]")
 expect_sub(conv "${err}" "warning: conversion from 'int' to 'float' may change value [-Wconversion]")
 expect_sub(conv "${err}" "warning: conversion from 'long' to 'unsigned short' may change value [-Wconversion]")
 expect_sub(conv "${err}" "warning: conversion from 'int' to 'short' may change value [-Wconversion]")
+
+# 200 to a signed char is past the signed type only: -Wconversion's, not -Woverflow's, as GCC 16.2.1 has it
+check_run(conv_ovf 0 -DCASE_CONV -Woverflow -c ${t}/warn.c)
+if(err MATCHES "'200'")
+    string(APPEND bad "conv_ovf: -Woverflow warned of 200 to a signed char:\n${err}\n")
+endif()
 
 check_run(conv_no 0 -DCASE_CONV -Wconversion -Wno-conversion -Wno-overflow -c ${t}/warn.c)
 if(err)

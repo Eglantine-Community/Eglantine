@@ -394,7 +394,6 @@ static const struct {
 	int prefix;
 	const char *why;
 } cc_refused[] = {
-	{"-g", 1, "debug information: xcc writes no DWARF yet"},
 	{"-S", 0, "assembly text: xcc makes C bitcode, and writes no assembly"},
 	{"-M", 0, "the dependencies alone: xcc has -MD and -MMD, with -c or -E"},
 	{"-MM", 0, "the dependencies alone: xcc has -MD and -MMD, with -c or -E"},
@@ -407,22 +406,16 @@ static const struct {
 	{"-Wno-error=", 1, "warnings: xcc does not know this warning name"},
 	{"-W", 1, "warnings: xcc does not know this warning flag"},
 	{"-pedantic", 1, "warnings: xcc does not take -pedantic"},
-	{"-m", 1, "a machine option: xcc makes C bitcode, and -t chooses its target"},
-	{"-f", 1, "an option of the code: xcc has none of them but -ffp-contract=off"},
-	{"-pthread", 0, "POSIX threads, a macro of the preprocessor and a library of the link: not there yet"},
-	{"-l", 1, "a library of the link: xspe has no linker yet"},
-	{"-L", 1, "a directory of the link's libraries: xspe has no linker yet"},
-	{"-shared", 0, "a shared library: xspe has no linker yet"},
-	{"-static", 0, "a static link: xspe has no linker yet"},
-	{"-rdynamic", 0, "an option of the link: xspe has no linker yet"},
-	{"-pie", 0, "an option of the link: xspe has no linker yet"},
-	{"-no-pie", 0, "an option of the link: xspe has no linker yet"},
+	{"-m", 1, "a machine option: xcc takes -m32, -m64, -march=, -mtune= and -mcpu="},
+	{"-f", 1, "an option of the code: xcc takes only those that change nothing it makes (README.md, "
+	    "\"What is there\")"},
+	{"-shared", 0, "a shared library: cbcaot writes a static executable only"},
+	{"-rdynamic", 0, "the names of the executable for a dynamic loader: cbcaot writes a static executable only"},
+	{"-pie", 0, "an executable at any address: cbcaot's executable is at the image's base"},
 	{"-nostdlib", 1, "an option of the link: xcc has -nostdlib alone"},
-	{"-framework", 0, "an Apple framework of the link: xspe has no linker yet"},
-	{"-x", 1, "a language by name: xcc compiles C files only"},
-	{"-include", 0, "a file read before the main file: not there yet"},
-	{"-imacros", 0, "a file read before the main file: not there yet"},
-	{"-isystem", 1, "a directory of system headers: xcc has its own headers, and -I"},
+	{"-framework", 0, "an Apple framework of the link: xcc links its own objects and archives only"},
+	{"-x", 1, "a language by name: xcc compiles C only (-x c, -x none)"},
+	{"-imacros", 0, "a file read before the main file for its macros: not there yet (-include is)"},
 	{"-iquote", 1, "a directory of quoted headers: not there yet (-I is there)"},
 	{"-idirafter", 1, "a directory of headers: not there yet (-I is there)"},
 	{"--sysroot", 1, "a system root: xcc has its own headers, and no linker yet"},
@@ -439,7 +432,6 @@ static const struct {
 	{".s", "assembly: xspe has no assembler yet"},
 	{".S", "assembly: xspe has no assembler yet"},
 	{".asm", "assembly: xspe has no assembler yet"},
-	{".a", "a library archive: xspe has no linker yet"},
 	{".so", "a shared library: xspe has no linker yet"},
 	{".dylib", "a shared library: xspe has no linker yet"},
 	{".dll", "a shared library: xspe has no linker yet"},
@@ -549,13 +541,20 @@ cc_warn_flag(const char *a)
 }
 
 /* a flag of a C compiler that xcc takes and that changes nothing it makes:
- * an optimisation level (xcc has one) and no contraction of floating
- * operations (xcc never contracts) */
+ * an optimisation level (xcc has one); no contraction of floating
+ * operations (xcc never contracts); code at any address or not (an object
+ * is C, and cbcaot's executable is static at the image's base); no use of
+ * the types for aliasing (xcc's lowering makes none); no common symbols (a
+ * name defined in two files is refused, as -fno-common does); a static
+ * executable and no PIE (cbcaot writes that one only); -pipe (xcc writes no
+ * file between its steps) */
 static int
 cc_taken(const char *a)
 {
 	static const char *const same[] = {
-		"-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-ffp-contract=off", NULL
+		"-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-ffp-contract=off",
+		"-fPIC", "-fpic", "-fPIE", "-fpie", "-fno-PIC", "-fno-pic", "-fno-PIE", "-fno-pie",
+		"-fno-strict-aliasing", "-fno-common", "-static", "-no-pie", "-pipe", NULL
 	};
 	int k;
 
@@ -599,26 +598,62 @@ cc_refuse_file(const char *path)
 	return 0;
 }
 
-/* the text is an object of xcc -c: 1, its target's name in tg and its native
- * flag; 0 for C; -1 for the head of an object that xcc cannot read */
+/* the words of an object's head after the target: "native" (--native),
+ * "march=NAME" (-march as given, or the target's level when none was),
+ * "mtune=NAME" (-mtune as given) and "g" (-g) */
+struct objhead {
+	char tg[64], march[64], mtune[64];
+	int native, debug;
+};
+
+/* one word of the head, of n bytes: into h, 0 for a word xcc does not know */
 static int
-cc_object(const char *text, char *tg, size_t n, int *native)
+head_word(struct objhead *h, const char *w, size_t n)
 {
-	const char *s = text + strlen(OBJ_HEAD);
+	if (n == 6 && strncmp(w, "native", 6) == 0) {
+		h->native = 1;
+	} else if (n == 1 && w[0] == 'g') {
+		h->debug = 1;
+	} else if (n > 6 && n - 6 < sizeof h->march && strncmp(w, "march=", 6) == 0) {
+		memcpy(h->march, w + 6, n - 6);
+		h->march[n - 6] = 0;
+	} else if (n > 6 && n - 6 < sizeof h->mtune && strncmp(w, "mtune=", 6) == 0) {
+		memcpy(h->mtune, w + 6, n - 6);
+		h->mtune[n - 6] = 0;
+	} else {
+		return 0;
+	}
+	return 1;
+}
+
+/* the text is an object of xcc -c: 1, its head in h; 0 for C; -1 for the
+ * head of an object that xcc cannot read */
+static int
+cc_object(const char *text, struct objhead *h)
+{
+	const char *s = text + strlen(OBJ_HEAD), *e;
 	size_t k = 0;
 
+	memset(h, 0, sizeof *h);
 	if (strncmp(text, "#pragma xcc object ", 19) != 0)
 		return 0;
 	if (strncmp(text, OBJ_HEAD, strlen(OBJ_HEAD)) != 0)
 		return -1;
-	while (s[k] && s[k] != ' ' && s[k] != '\n' && k + 1 < n) {
-		tg[k] = s[k];
+	while (s[k] && s[k] != ' ' && s[k] != '\n' && k + 1 < sizeof h->tg) {
+		h->tg[k] = s[k];
 		k++;
 	}
-	tg[k] = 0;
+	h->tg[k] = 0;
 	s += k;
-	*native = strncmp(s, " native\n", 8) == 0;
-	return *native || *s == '\n' ? 1 : -1;
+	while (*s == ' ') {
+		s++;
+		for (e = s; *e && *e != ' ' && *e != '\n'; e++)
+			;
+		if (!head_word(h, s, (size_t)(e - s)))
+			return -1;
+		s = e;
+	}
+	return *s == '\n' ? 1 : -1;
 }
 
 /* the extension of the path's last part, from its '.'; "" for none */
@@ -645,6 +680,17 @@ std_version(const char *name)
 
 /* -std=: __STDC_VERSION__, NULL for xcc's own (C23) */
 static const char *std_value;
+
+/* -march= (or -mcpu=) and -mtune= as given, NULL for none; the CPU they
+ * name (cpu.c), resolved once the target is known; has_cpu for an x86
+ * target. -g: the program asks for debug information, which xcc does not
+ * write yet (C4): the link says so once */
+static const char *march_given, *mtune_given;
+static struct cc_cpu cpu;
+static int has_cpu, debug_info;
+/* the level of an x86 target where no -march is given: the psABI's
+ * baseline, GCC's default ([GCC16]) */
+#define MARCH_DEFAULT "x86-64"
 
 /* the end of a path after its last '/' */
 static const char *
@@ -693,7 +739,12 @@ cc_pp_text(const struct cf_unit *u, const struct cc_target *tg, struct sbuf *b)
 	uint32_t i, prev = 0, line = 0;
 	int file = -1, col = 0, mark = 0, resync = 1;
 
-	sb_printf(b, OBJ_HEAD "%s%s\n", tg->name, native_memory ? " native" : "");
+	sb_printf(b, OBJ_HEAD "%s%s", tg->name, native_memory ? " native" : "");
+	if (has_cpu)
+		sb_printf(b, " march=%s", march_given ? march_given : MARCH_DEFAULT);
+	if (mtune_given)
+		sb_printf(b, " mtune=%s", mtune_given);
+	sb_puts(b, debug_info ? " g\n" : "\n");
 	for (i = 1; i < T->n && T->kind[i] != CK_EOF; i++) {
 		const char *fn = u->fname[T->file[i]], *s;
 		size_t len;
@@ -865,7 +916,8 @@ cc_libc_dir(void)
 #endif
 }
 
-/* the image IMAGE to the executable OUT: cbcaot --exec OUT IMAGE (L1), the
+/* the image IMAGE to the executable OUT: cbcaot --march=NAME
+ * --features=LIST --mtune=CORE --exec OUT IMAGE (L1, C7), the
  * cbcaot of the environment's XCC_CBCAOT, else XCC_CBCAOT as the build
  * defines it. 1, or 0 after saying why */
 static int
@@ -890,15 +942,25 @@ cc_link_exec(const char *image, const char *out)
 	return 0;
 #else
 	{
-		char *args[5];
+		char *args[8];
+		struct sbuf march = {0}, feat = {0}, tune = {0};
 		pid_t pid;
 		int st = 0;
 
+		/* the CPU cbcaot lowers for (README.md, "The CPU of the link"): the name, its features as the x86
+		 * forms' :cpuid keywords, and the core of the cost model */
+		sb_printf(&march, "--march=%s", cpu.name);
+		sb_puts(&feat, "--features=");
+		cc_cpu_features(&feat, &cpu);
+		sb_printf(&tune, "--mtune=%s", cc_tune_resolve(mtune_given, &cpu));
 		args[0] = (char *)cb;
-		args[1] = (char *)"--exec";
-		args[2] = (char *)out;
-		args[3] = (char *)image;
-		args[4] = NULL;
+		args[1] = (char *)sb_str(&march);
+		args[2] = (char *)sb_str(&feat);
+		args[3] = (char *)sb_str(&tune);
+		args[4] = (char *)"--exec";
+		args[5] = (char *)out;
+		args[6] = (char *)image;
+		args[7] = NULL;
 		fflush(stdout);
 		fflush(stderr);
 		pid = fork();
@@ -949,20 +1011,274 @@ define(struct sbuf *b, const char *arg)
 		sb_printf(b, "#define %s 1\n", arg);
 }
 
+/* @FILE: the arguments in FILE, between white space; a '"' or '\'' keeps
+ * the white space up to the same quote, and no '\\' is special (the form of
+ * cmake/rsp.cmake and of ctil's @FILE, tools/btil/src/main.c); an @FILE in
+ * FILE too, 8 deep at most. 0, with a message, for a file it cannot read */
+static int
+expand_rsp(char ***v, uint32_t *n, uint32_t *cap, const char *arg, int depth)
+{
+	char *text, *p;
+
+	if (arg[0] != '@' || arg[1] == 0) {
+		if (*n == *cap) {
+			*cap = newcap(*cap, *n + 1);
+			*v = xrealloc(*v, *cap * sizeof **v);
+		}
+		(*v)[(*n)++] = (char *)arg;
+		return 1;
+	}
+	if (depth >= 8) {
+		fprintf(stderr, "xcc: response files nested past 8: %s\n", arg + 1);
+		return 0;
+	}
+	text = slurp(arg + 1);
+	if (text == NULL) {
+		fprintf(stderr, "xcc: cannot read the response file %s\n", arg + 1);
+		return 0;
+	}
+	p = text;
+	while (*p) {
+		char *tok, *w, q = 0;
+
+		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '\v' || *p == '\f')
+			p++;
+		if (!*p)
+			break;
+		tok = w = p;
+		while (*p) {
+			if (!q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '\v' || *p == '\f')) {
+				p++;
+				break;
+			}
+			if (!q && (*p == '"' || *p == '\''))
+				q = *p++;
+			else if (q && *p == q)
+				q = 0, p++;
+			else
+				*w++ = *p++;
+		}
+		if (q) {
+			fprintf(stderr, "xcc: a quote with no end in the response file %s\n", arg + 1);
+			return 0;
+		}
+		*w = 0;
+		if (!expand_rsp(v, n, cap, tok, depth + 1))
+			return 0;
+	}
+	return 1;
+}
+
+/* ---- the libraries of the link (README.md, "The link") ---- */
+
+/* -lNAME of a part of the C library, which xcc's own library stands for (the
+ * names that POSIX's c17 gives the C library's parts, [POSIX], but l and y: lex's and yacc's) */
+static int
+cc_libc_part(const char *name)
+{
+	static const char *const part[] = {"c", "m", "pthread", "rt", "xnet", NULL};
+	int k;
+
+	for (k = 0; part[k]; k++)
+		if (strcmp(name, part[k]) == 0)
+			return 1;
+	return 0;
+}
+
+/* -lNAME: libNAME.a in the first -L directory that has it, NULL for none */
+static char *
+cc_find_lib(const char *name, const char *const *dirs, uint32_t ndir)
+{
+	uint32_t k;
+
+	for (k = 0; k < ndir; k++) {
+		struct sbuf p = {0};
+		FILE *fp;
+
+		sb_printf(&p, "%s/lib%s.a", dirs[k], name);
+		fp = fopen(sb_str(&p), "rb");
+		if (fp) {
+			fclose(fp);
+			return (char *)sb_str(&p);
+		}
+		free(p.p);
+	}
+	return NULL;
+}
+
+/* a set of interned names, by open addressing */
+struct nameset {
+	uint32_t *v, cap, n;
+};
+
+static int
+ns_has(const struct nameset *s, uint32_t name)
+{
+	uint32_t j;
+
+	if (s->cap == 0)
+		return 0;
+	for (j = (name * 2654435761u) & (s->cap - 1); s->v[j]; j = (j + 1) & (s->cap - 1))
+		if (s->v[j] == name)
+			return 1;
+	return 0;
+}
+
+static void
+ns_add(struct nameset *s, uint32_t name)
+{
+	uint32_t j;
+
+	if (ns_has(s, name))
+		return;
+	if (2 * (s->n + 1) > s->cap) {
+		struct nameset t = {0};
+
+		t.cap = s->cap ? 2 * s->cap : 64;
+		t.v = xcalloc(t.cap, sizeof *t.v);
+		for (j = 0; j < s->cap; j++)
+			if (s->v[j])
+				ns_add(&t, s->v[j]);
+		free(s->v);
+		*s = t;
+	}
+	for (j = (name * 2654435761u) & (s->cap - 1); s->v[j]; j = (j + 1) & (s->cap - 1))
+		;
+	s->v[j] = name;
+	s->n++;
+}
+
+/* the names with external linkage that the top-level item n of the unit defines, into defs */
+static void
+unit_defs(const struct cf_unit *u, uint32_t n, struct nameset *defs)
+{
+	const struct cf_ast *A = &u->A;
+	uint32_t i, s;
+
+	switch (A->kind[n]) {
+	case CA_BLOCK:
+		for (i = 0; i < A->b[n]; i++)
+			unit_defs(u, A->lst[A->a[n] + i], defs);
+		return;
+	case CA_FUNC:
+		break;
+	case CA_DECL: case CA_GDECL:
+		s = (uint32_t)A->iv[n];
+		if (u->S.kind[s] != CS_GLOBAL || (u->S.stclass[s] == 'e' && A->a[n] == 0))
+			return;
+		break;
+	default:
+		return;
+	}
+	s = (uint32_t)A->iv[n];
+	if (u->S.stclass[s] != 's')
+		ns_add(defs, u->S.name[s]);
+}
+
+/* the names with external linkage that node n and the nodes under it use, into refs */
+static void
+unit_refs(const struct cf_unit *u, uint32_t n, struct nameset *refs)
+{
+	const struct cf_ast *A = &u->A;
+	const uint32_t *f[4];
+	unsigned ch = children(A->kind[n]), i;
+
+	if (A->kind[n] == CA_ID) {
+		uint32_t s = (uint32_t)A->iv[n];
+
+		if (s && s < u->S.n && (u->S.kind[s] == CS_FUNC || u->S.kind[s] == CS_GLOBAL) &&
+		    u->S.stclass[s] != 's')
+			ns_add(refs, u->S.name[s]);
+		return;
+	}
+	f[0] = A->a, f[1] = A->b, f[2] = A->c, f[3] = A->d;
+	for (i = 0; i < 4; i++)
+		if ((ch & (1u << i)) && f[i][n])
+			unit_refs(u, f[i][n], refs);
+	if (A->kind[n] == CA_CALL)
+		for (i = 0; i < A->c[n]; i++)
+			unit_refs(u, A->lst[A->b[n] + i], refs);
+	if (A->kind[n] == CA_INIT || A->kind[n] == CA_BLOCK)
+		for (i = 0; i < A->b[n]; i++)
+			unit_refs(u, A->lst[A->a[n] + i], refs);
+}
+
+/* each top-level item of the unit that is not of a built-in header: its definitions, or the names it uses */
+static void
+unit_names(const struct cf_unit *u, struct nameset *defs, struct nameset *refs)
+{
+	uint32_t i;
+
+	for (i = 0; i < u->A.d[0]; i++) {
+		uint32_t n = u->A.lst[u->top + i];
+
+		if (u->tk.fl[u->A.t0[n]] & CTF_BUILTIN)
+			continue;
+		if (defs)
+			unit_defs(u, n, defs);
+		if (refs)
+			unit_refs(u, n, refs);
+	}
+}
+
+/* -Q --help=target: the CPU as GCC's form gives it ([GCC16]), which cmake/hostcpu.cmake reads */
+static void
+cc_help_target(const struct cc_target *tg)
+{
+	printf("The following options are target specific:\n");
+	if (tg->x86) {
+		printf("  -m32                        \t\t[%s]\n", tg->x86 == 32 ? "enabled" : "disabled");
+		printf("  -m64                        \t\t[%s]\n", tg->x86 == 64 ? "enabled" : "disabled");
+		printf("  -march=                     \t\t%s\n", cpu.name);
+		printf("  -mtune=                     \t\t%s\n", cc_tune_resolve(mtune_given, &cpu));
+	}
+}
+
+/* -###: the steps, each as a command that does it, quoted; none runs */
+static void
+cc_print_steps(int argc, char **argv)
+{
+	int a;
+
+	for (a = 0; a < argc; a++)
+		if (strcmp(argv[a], "-###") != 0)
+			fprintf(stderr, "%s\"%s\"", a ? " " : " ", argv[a]);
+	fputc('\n', stderr);
+}
+
 int
 main(int argc, char **argv)
 {
 	const struct cc_target *tg = cc_target_nth(0);
 	const char *to = NULL, **path, **incdir;
 	struct cf_unit **u;
-	struct sbuf out = {0}, defs = {0};
-	uint32_t i, npath = 0, nuser = 0, nincdir = 0;
-	int a, want_tree = 0, want_code = 0;
+	struct sbuf out = {0}, defs = {0}, includes = {0}, cpudefs = {0};
+	uint32_t i, npath = 0, nuser = 0, nincdir = 0, nsysdir = 0, nlibdir = 0, nlib = 0, narchive = 0;
+	uint32_t nmember = 0;
+	int a, want_tree = 0, want_code = 0, dry_run = 0, want_q = 0, want_help_target = 0;
 	uint64_t base = 0x10000;
+	const char **sysdir, **libdir, **lib, **archive;
+	struct cc_member *member = NULL;
 
+	/* @FILE: its arguments in its place */
+	{
+		char **v = xcalloc(1, sizeof *v);
+		uint32_t n = 1, cap = 1;
+
+		v[0] = argv[0];
+		for (a = 1; a < argc; a++)
+			if (!expand_rsp(&v, &n, &cap, argv[a], 0))
+				return 2;
+		argc = (int)n;
+		argv = v;
+	}
 	/* the files given, and the library's that the link adds */
 	path = xcalloc((size_t)argc + sizeof cc_libc / sizeof cc_libc[0], sizeof *path);
 	incdir = xcalloc((size_t)argc + 1, sizeof *incdir);
+	sysdir = xcalloc((size_t)argc + 1, sizeof *sysdir);
+	libdir = xcalloc((size_t)argc + 1, sizeof *libdir);
+	lib = xcalloc((size_t)argc + 1, sizeof *lib);
+	archive = xcalloc((size_t)argc + 1, sizeof *archive);
 	for (a = 1; a < argc; a++) {
 		if (strcmp(argv[a], "--targets") == 0) {
 			for (i = 0; cc_target_nth((int)i); i++)
@@ -1032,25 +1348,189 @@ main(int argc, char **argv)
 			no_libc = 1;
 		} else if (cc_warn_flag(argv[a]) || cc_taken(argv[a])) {
 			continue;
+		} else if (strncmp(argv[a], "-march=", 7) == 0 && argv[a][7]) {
+			march_given = argv[a] + 7;
+		} else if (strncmp(argv[a], "-mcpu=", 6) == 0 && argv[a][6]) {
+			march_given = argv[a] + 6;
+		} else if (strncmp(argv[a], "-mtune=", 7) == 0 && argv[a][7]) {
+			mtune_given = argv[a] + 7;
+			if (!cc_tune_known(mtune_given)) {
+				fprintf(stderr, "xcc: -mtune=%s: no cost model's core of that name: xcc takes generic, native, "
+				    "a core of -march=native's table (znver1 to znver5, skylake, skylake-avx512, alderlake, "
+				    "sapphirerapids) or an IA-32 name " CC_DOC "\n", mtune_given);
+				return 2;
+			}
+		} else if (strcmp(argv[a], "-m32") == 0 || strcmp(argv[a], "-m64") == 0) {
+			/* the target of that width: an x86 one (README.md, "Targets") */
+			tg = cc_target_find(argv[a][2] == '3' ? "i386-sysv" : "x86_64-sysv");
+		} else if (strcmp(argv[a], "-###") == 0) {
+			dry_run = 1;
+		} else if (strcmp(argv[a], "-Q") == 0) {
+			want_q = 1;
+		} else if (strcmp(argv[a], "--help=target") == 0) {
+			want_help_target = 1;
+		} else if ((strcmp(argv[a], "-x") == 0 && a + 1 < argc &&
+		    (strcmp(argv[a + 1], "c") == 0 || strcmp(argv[a + 1], "none") == 0))) {
+			/* the files after it are C (or by their names): xcc reads every file as C or as its object */
+			a++;
+		} else if (strcmp(argv[a], "-xc") == 0 || strcmp(argv[a], "-xnone") == 0) {
+			continue;
+		} else if (strcmp(argv[a], "-x") == 0 && a + 1 < argc) {
+			fprintf(stderr, "xcc: -x %s is not taken: a language by name: xcc compiles C only (-x c, -x none) "
+			    CC_DOC "\n", argv[a + 1]);
+			return 2;
+		} else if (strncmp(argv[a], "-g", 2) == 0) {
+			/* debug information, which the link says once that it does not write (C4); -g0 asks for none */
+			debug_info = strcmp(argv[a], "-g0") != 0;
+		} else if (strcmp(argv[a], "-pthread") == 0) {
+			/* GCC's macro ([GCC16]); the link takes xcc's C library, which stands for libpthread */
+			define(&defs, "_REENTRANT");
+		} else if (strcmp(argv[a], "-include") == 0 && a + 1 < argc) {
+			/* read before the main file, after -D and -U, as from #include "FILE" */
+			sb_printf(&includes, "#include \"%s\"\n", argv[++a]);
+		} else if (strcmp(argv[a], "-isystem") == 0 && a + 1 < argc) {
+			sysdir[nsysdir++] = argv[++a];
+		} else if (strncmp(argv[a], "-isystem", 8) == 0 && argv[a][8]) {
+			sysdir[nsysdir++] = argv[a] + 8;
+		} else if (strcmp(argv[a], "-L") == 0 && a + 1 < argc) {
+			libdir[nlibdir++] = argv[++a];
+		} else if (strncmp(argv[a], "-L", 2) == 0 && argv[a][2]) {
+			libdir[nlibdir++] = argv[a] + 2;
+		} else if (strcmp(argv[a], "-l") == 0 && a + 1 < argc) {
+			lib[nlib++] = argv[++a];
+		} else if (strncmp(argv[a], "-l", 2) == 0 && argv[a][2]) {
+			lib[nlib++] = argv[a] + 2;
+		} else if (argv[a][0] != '-' && strcmp(cc_ext(argv[a]), ".a") == 0) {
+			archive[narchive++] = argv[a];
 		} else if (argv[a][0] != '-') {
 			if (cc_refuse_file(argv[a]))
 				return 2;
 			path[npath++] = argv[a];
 		} else if (cc_refuse(argv[a])) {
 			return 2;
-		/* TODO: march and mtune and mcpu */
-		} else if (strcmp(argv[a], "-march") == 0 && a + 1 < argc) {
-			++a;
-		} else if (strcmp(argv[a], "-mtune") == 0 && a + 1 < argc) {
-			++a;
-		} else if (strcmp(argv[a], "-mcpu") == 0 && a + 1 < argc) {
-			++a;
 		} else {
 			fprintf(stderr, "xcc: no option %s\n", argv[a]);
 			return usage();
 		}
 	}
 	to_given = to;
+	/* -isystem's directories after -I's, as GCC searches them ([GCC16]) */
+	for (i = 0; i < nsysdir; i++)
+		incdir[nincdir++] = sysdir[i];
+	if (want_q != want_help_target) {
+		fprintf(stderr, "xcc: -Q goes with --help=target, the CPU's answer to a configure " CC_DOC "\n");
+		return 2;
+	}
+	if (want_c || want_e || want_help_target || dry_run) {
+		if (narchive || nlib)
+			fprintf(stderr, "xcc: %s: no link, so the archives and -l are not read\n",
+			    want_help_target ? "--help=target" : dry_run ? "-###" : want_c ? "-c" : "-E");
+	} else if ((npath > 0 || narchive > 0 || nlib > 0) && !want_tree && !want_code && !image_file) {
+		link_mode = 1;
+	} else if (narchive || nlib) {
+		fprintf(stderr, "xcc: an archive and -l go with the link, not with %s " CC_DOC "\n",
+		    want_tree ? "--tree" : exe_file ? "--exe" : want_code == 2 ? "--lisp" : "--bitcode");
+		return 2;
+	}
+	/* the link: -lNAME of the C library is xcc's own; another is libNAME.a of xcc's objects in a -L directory */
+	for (i = 0; link_mode && i < nlib; i++) {
+		char *p;
+
+		if (cc_libc_part(lib[i]))
+			continue;
+		p = cc_find_lib(lib[i], libdir, nlibdir);
+		if (p == NULL) {
+			fprintf(stderr, "xcc: -l%s: no lib%s.a in the -L directories (%u): xcc links its own C library (-lc, "
+			    "-lm, -lpthread, -lrt) and archives of its own objects only " CC_DOC "\n", lib[i], lib[i],
+			    nlibdir);
+			return 2;
+		}
+		archive[narchive++] = p;
+	}
+	/* the link: each archive's members, every one an object of xcc */
+	for (i = 0; link_mode && i < narchive; i++) {
+		struct cc_member *m;
+		uint32_t n, k;
+		struct sbuf err = {0};
+
+		if (!cc_ar_read(archive[i], &m, &n, &err)) {
+			fprintf(stderr, "%s\n", sb_str(&err));
+			return 1;
+		}
+		member = xrealloc(member, (nmember + n + 1) * sizeof *member);
+		for (k = 0; k < n; k++)
+			member[nmember++] = m[k];
+		free(m);
+	}
+	/* the link's CPU: -march and -mtune as given, else the objects' (all the same), and -g of any */
+	if (link_mode) {
+		const char *om = NULL, *ot = NULL, *omp = NULL, *otp = NULL;
+		uint32_t k;
+
+		for (k = 0; k < npath + nmember; k++) {
+			const char *pn = k < npath ? path[k] : member[k - npath].name;
+			char *text = k < npath ? slurp(pn) : member[k - npath].text;
+			struct objhead h;
+
+			if (text == NULL || cc_object(text, &h) != 1) {
+				if (k >= npath) {
+					fprintf(stderr, "xcc: %s is not taken: a member that xcc -c did not write: xcc links "
+					    "archives of its own objects only " CC_DOC "\n", pn);
+					return 2;
+				}
+				if (k < npath)
+					free(text);
+				continue;
+			}
+			if (h.debug)
+				debug_info = 1;
+			if (h.march[0] && om == NULL) {
+				om = xstrdup(h.march);
+				omp = pn;
+			} else if (h.march[0] && strcmp(om, h.march) != 0 && march_given == NULL) {
+				fprintf(stderr, "xcc: %s is for -march=%s and %s for -march=%s: give the link one -march "
+				    CC_DOC "\n", omp, om, pn, h.march);
+				return 2;
+			}
+			if (h.mtune[0] && ot == NULL) {
+				ot = xstrdup(h.mtune);
+				otp = pn;
+			} else if (h.mtune[0] && strcmp(ot, h.mtune) != 0 && mtune_given == NULL) {
+				fprintf(stderr, "xcc: %s is for -mtune=%s and %s for -mtune=%s: give the link one -mtune "
+				    CC_DOC "\n", otp, ot, pn, h.mtune);
+				return 2;
+			}
+			if (k < npath)
+				free(text);
+		}
+		if (march_given == NULL)
+			march_given = om;
+		if (mtune_given == NULL)
+			mtune_given = ot;
+	}
+	/* the CPU of an x86 target, or of -march (refused for another target) */
+	has_cpu = tg->x86 != 0;
+	if (has_cpu || march_given) {
+		struct sbuf err = {0};
+
+		if (!cc_cpu_resolve(&cpu, march_given ? march_given : MARCH_DEFAULT, tg, &err)) {
+			fprintf(stderr, "xcc: %s " CC_DOC "\n", sb_str(&err));
+			return 2;
+		}
+		cc_cpu_defines(&cpudefs, &cpu, tg);
+	} else if (mtune_given) {
+		fprintf(stderr, "xcc: -mtune=%s: xcc knows the CPUs of the x86 targets only, and the target is %s "
+		    CC_DOC "\n", mtune_given, tg->name);
+		return 2;
+	}
+	if (want_help_target) {
+		cc_help_target(tg);
+		return 0;
+	}
+	if (dry_run) {
+		cc_print_steps(argc, argv);
+		return 0;
+	}
 	nuser = npath;
 	if (want_c || want_e) {
 		if (want_tree || want_code || image_file) {
@@ -1068,7 +1548,7 @@ main(int argc, char **argv)
 	} else if (want_deps || dep_file || dep_targets.n) {
 		fprintf(stderr, "xcc: -MD, -MF and -MT go with -c or -E\n");
 		return usage();
-	} else if (npath > 0 && !want_tree && !want_code && !image_file) {
+	} else if (link_mode) {
 		/* a cc's link: the files and xcc's library, one program, to the image OUT.img in the native memory
 		 * mode with no call of the host, then cbcaot makes the executable OUT of it (README.md, "The link") */
 		const char *dir = cc_libc_dir();
@@ -1077,6 +1557,12 @@ main(int argc, char **argv)
 		if (native_memory) {
 			fprintf(stderr, "xcc: the link takes xcc's own C library, not the host's: --native is for --exe "
 			    "and --bitcode " CC_DOC "\n");
+			return 2;
+		}
+		/* cbcaot writes an executable for x86-64 only (N2) */
+		if (tg->x86 != 64) {
+			fprintf(stderr, "xcc: the link of a program for %s: cbcaot writes executables for x86-64 only (N2) "
+			    CC_DOC "\n", tg->name);
 			return 2;
 		}
 		if (!no_libc && dir == NULL) {
@@ -1093,14 +1579,13 @@ main(int argc, char **argv)
 		link_out = to ? to : "a.out";
 		sb_printf(&img, "%s.img", link_out);
 		exe_file = sb_str(&img);
-		link_mode = 1;
 		want_code = 1;
 		to = NULL;
 	} else if (no_libc) {
 		fprintf(stderr, "xcc: -nostdlib goes with the link\n");
 		return usage();
 	}
-	if (npath == 0 || (!want_tree && !want_code && !want_c && !want_e) || (want_tree && npath > 1))
+	if ((npath == 0 && !link_mode) || (!want_tree && !want_code && !want_c && !want_e) || (want_tree && npath > 1))
 		return usage();
 	/* --native lowers calls of the host (hcall) and marks an --exe image:
 	 * --bitcode lists what it makes, the other outputs have no place for it;
@@ -1118,60 +1603,65 @@ main(int argc, char **argv)
 	/* <errno.h> names the host's errno there (tools/xcc/README.md, "Calls of the host") */
 	if (native_memory)
 		define(&defs, "__xspe_cc_native__");
-	/* -std= first, as the compiler's own macro: a -D or -U after it changes it */
-	if (std_value) {
+	/* the compiler's own macros first (-std=, the CPU's): a -D or -U after them changes them; -include last */
+	{
 		struct sbuf all = {0};
 
-		sb_printf(&all, "#undef __STDC_VERSION__\n#define __STDC_VERSION__ %s\n%s", std_value,
-		    defs.n ? sb_str(&defs) : "");
+		if (std_value)
+			sb_printf(&all, "#undef __STDC_VERSION__\n#define __STDC_VERSION__ %s\n", std_value);
+		sb_puts(&all, cpudefs.n ? sb_str(&cpudefs) : "");
+		sb_puts(&all, defs.n ? sb_str(&defs) : "");
+		sb_puts(&all, includes.n ? sb_str(&includes) : "");
 		defs = all;
 	}
 	cf_pp_incdirs = incdir;
-	u = xcalloc(npath, sizeof *u);
-	for (i = 0; i < npath; i++) {
-		char *text = slurp(path[i]), otg[64];
-		int obj, onative = 0;
+	u = xcalloc((size_t)npath + nmember + 1, sizeof *u);
+	for (i = 0; i < npath + nmember; i++) {
+		const char *pn = i < npath ? path[i] : member[i - npath].name;
+		char *text = i < npath ? slurp(pn) : member[i - npath].text;
+		struct objhead h;
+		int obj;
 
 		if (text == NULL) {
-			fprintf(stderr, "xcc: cannot read %s\n", path[i]);
+			fprintf(stderr, "xcc: cannot read %s\n", pn);
 			return 1;
 		}
 		/* an object of xcc -c: its target and --native as this run's; its C has no macros left, so no -D
 		 * or -U of this run applies to it */
-		obj = cc_object(text, otg, sizeof otg, &onative);
+		obj = cc_object(text, &h);
 		if (obj < 0) {
-			fprintf(stderr, "xcc: %s: the head of an object of another version of xcc\n", path[i]);
+			fprintf(stderr, "xcc: %s: the head of an object of another version of xcc\n", pn);
 			return 1;
 		}
-		if (obj == 0 && (strcmp(cc_ext(path[i]), ".o") == 0 || strcmp(cc_ext(path[i]), ".obj") == 0)) {
-			fprintf(stderr, "xcc: %s is not taken: an object that xcc -c did not write: xspe has no linker "
-			    "yet " CC_DOC "\n", path[i]);
+		if (obj == 0 && (strcmp(cc_ext(pn), ".o") == 0 || strcmp(cc_ext(pn), ".obj") == 0)) {
+			fprintf(stderr, "xcc: %s is not taken: an object that xcc -c did not write: xcc links its own "
+			    "objects only " CC_DOC "\n", pn);
 			return 2;
 		}
 		if (obj && want_c) {
-			fprintf(stderr, "xcc: -c of %s, an object of xcc: there is nothing to compile\n", path[i]);
+			fprintf(stderr, "xcc: -c of %s, an object of xcc: there is nothing to compile\n", pn);
 			return 2;
 		}
-		if (obj && strcmp(otg, tg->name) != 0) {
+		if (obj && strcmp(h.tg, tg->name) != 0) {
 			fprintf(stderr, "xcc: %s is an object for the target %s, and this run's target is %s (-t)\n",
-			    path[i], otg, tg->name);
+			    pn, h.tg, tg->name);
 			return 1;
 		}
-		if (obj && onative != native_memory) {
-			fprintf(stderr, "xcc: %s is an object of xcc -c %s --native, and this run is %s it\n", path[i],
-			    onative ? "with" : "without", native_memory ? "with" : "without");
+		if (obj && h.native != native_memory) {
+			fprintf(stderr, "xcc: %s is an object of xcc -c %s --native, and this run is %s it\n", pn,
+			    h.native ? "with" : "without", native_memory ? "with" : "without");
 			return 1;
 		}
 		cf_pp_object = obj;
 		cf_pp_defines = obj == 0 && defs.n ? sb_str(&defs) : NULL;
 		u[i] = xcalloc(1, sizeof *u[i]);
 		/* -E: no parse; -c: the parse finds the errors before the object is written (it changes no
-		 * token). Suppress warnings when parsing auto-added libc files during link. */
+		 * token). No warnings of the files the link adds: the library's and the archives' */
 		{
 			int saved_inh = cc_warn.inhibit;
 			if (link_mode && i >= nuser)
 				cc_warn.inhibit = 1;
-			if (!cf_preprocess(u[i], path[i], text, tg) || (!want_e && !cf_parse(u[i]))) {
+			if (!cf_preprocess(u[i], pn, text, tg) || (!want_e && !cf_parse(u[i]))) {
 				cc_warn.inhibit = saved_inh;
 				fprintf(stderr, "%s\n", sb_str(&u[i]->err));
 				return 1;
@@ -1183,15 +1673,49 @@ main(int argc, char **argv)
 			if (u[i]->warn_err)
 				return 1;
 		}
-		if (want_e && !cc_unit(u[i], tg, path[i], to))
+		if (want_e && !cc_unit(u[i], tg, pn, to))
 			return 1;
-		if (want_c && !cc_unit(u[i], tg, path[i], to ? to : cc_with_ext(cc_base(path[i]), ".o")))
+		if (want_c && !cc_unit(u[i], tg, pn, to ? to : cc_with_ext(cc_base(pn), ".o")))
 			return 1;
 	}
 	if (want_c || want_e)
 		return 0;
-	if (link_mode)
-		return code(u, npath, tg, base, 0, NULL) == 0 && cc_link_exec(exe_file, link_out) ? 0 : 1;
+	if (link_mode) {
+		/* the archives' members that define a name the program uses and no other file defines, until none
+		 * more is: each archive is a set of objects, read again until it gives no more ("group" order) */
+		struct nameset defined = {0}, used = {0};
+		uint8_t *taken = xcalloc((size_t)nmember + 1, 1);
+		uint32_t nu = npath, k, more = 1;
+
+		for (k = 0; k < npath; k++)
+			unit_names(u[k], &defined, &used);
+		while (more) {
+			more = 0;
+			for (k = 0; k < nmember; k++) {
+				struct nameset d = {0};
+				uint32_t j, want = 0;
+
+				if (taken[k])
+					continue;
+				unit_names(u[npath + k], &d, NULL);
+				for (j = 0; j < d.cap && !want; j++)
+					want = d.v[j] && ns_has(&used, d.v[j]) && !ns_has(&defined, d.v[j]);
+				if (want) {
+					taken[k] = 1;
+					more = 1;
+					unit_names(u[npath + k], &defined, &used);
+				}
+				free(d.v);
+			}
+		}
+		for (k = 0; k < nmember; k++)
+			if (taken[k])
+				u[nu++] = u[npath + k];
+		if (debug_info)
+			fprintf(stderr, "xcc: %s has no debug information: xcc writes no DWARF yet (C4) " CC_DOC "\n",
+			    link_out);
+		return code(u, nu, tg, base, 0, NULL) == 0 && cc_link_exec(exe_file, link_out) ? 0 : 1;
+	}
 	if (want_code)
 		return code(u, npath, tg, base, want_code == 2, to);
 	/* not what the built-in headers declare */

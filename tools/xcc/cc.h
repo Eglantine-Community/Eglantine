@@ -66,7 +66,41 @@ struct cc_target {
 	uint8_t big_endian;
 	/* macros defined before the first line: name, value, ... , NULL */
 	const char *const *predef;
+	/* an x86 target: its width, 64 or 32 (the CPUs of -march, cpu.c); 0 for another */
+	uint8_t x86;
 };
+
+/* ---- the CPU of -march and -mtune (cpu.c) ---- */
+struct cc_cpu {
+	const char *name;	/* the level, or native's core (else the level its features meet) */
+	const char *core;	/* native's core, NULL where the table has none */
+	char vendor[13];
+	uint32_t family, model;
+	uint64_t feat;		/* a bit for each feature of cpu.c's table */
+	int level;		/* the level's index, -1 for none */
+	int native;
+};
+/* -march=MARCH for the target: 1, or 0 with the reason in err */
+int cc_cpu_resolve(struct cc_cpu *c, const char *march, const struct cc_target *tg, struct sbuf *err);
+/* the macros of the CPU (GCC's names) as #define lines */
+void cc_cpu_defines(struct sbuf *b, const struct cc_cpu *c, const struct cc_target *tg);
+/* the CPU's features, a ',' between two */
+void cc_cpu_features(struct sbuf *b, const struct cc_cpu *c);
+/* ---- an archive's members (ar.c) ---- */
+struct cc_member {
+	char *name;		/* "ARCHIVE(MEMBER)" */
+	char *text;		/* its bytes, a 0 after them */
+	size_t size;
+};
+/* 1 for a file that starts as an archive */
+int cc_ar_is(const char *path);
+/* the members of the archive at path: 1, or 0 with the reason in err */
+int cc_ar_read(const char *path, struct cc_member **m, uint32_t *n, struct sbuf *err);
+
+/* 1 for a name -mtune takes */
+int cc_tune_known(const char *name);
+/* the cost model's core of -mtune (NULL: none given) for the CPU */
+const char *cc_tune_resolve(const char *mtune, const struct cc_cpu *c);
 /* the target of the unit being compiled (cf_preprocess sets it) */
 extern const struct cc_target *cc_target;
 const struct cc_target *cc_target_find(const char *name);

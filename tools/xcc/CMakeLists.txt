@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # xcc: C source to the C bitcode of src/isa/cbc (tools/xcc/README.md). Built only
 # with -DXSPE_BUILD_XCC=ON: tests use it to build a program without a toolchain.
-set(xcc_srcs main.c pp.c parse.c lower.c util.c)
+set(xcc_srcs main.c pp.c parse.c lower.c util.c cpu.c ar.c)
 # XSPE_TOOLS_CC=xcc (cmake/kitcc.cmake): the build's C compiler makes xcc_cc, and xcc_cc the xcc every other
 # step runs (cmake/toolscc.cmake), the bootstrap's second stage
 if(XSPE_TOOLS_CC STREQUAL "xcc")

@@ -437,7 +437,8 @@ and the link lowers all of them as one program, then runs cbcaot.
 
 ### The link
 
-`xcc [FILE.c | FILE.o]... [-o OUT]` (no `-c`, `-E` or other output):
+`xcc [FILE.c | FILE.o | LIB.a | -lNAME | -LDIR]... [-o OUT]` (no `-c`, `-E`
+or other output):
 
 1. Each file, C or an object of `xcc -c`, and the files of xcc's C library
    (`tools/xcc/libc`: `start.c`, `stdio.c`, `scanf.c`, `sys.c`, `malloc.c`,
@@ -445,19 +446,78 @@ and the link lowers all of them as one program, then runs cbcaot.
    `-nostdlib`) are lowered as one program. The library's directory is
    `XCC_LIBC_DIR`, which `tools/xcc/CMakeLists.txt` defines, or the
    environment's.
+   An archive (`LIB.a`, or `libNAME.a` of `-lNAME` in the first `-L`
+   directory that has it) is a set of xcc's objects, in ar's format
+   ([FBSD-AR5], `ar.c`): the link takes each member that defines a name that
+   the program uses and that no file defines, and reads the archives again
+   until no member is taken (as a linker's group). A member that is not an
+   object of xcc is refused by name. `-lc`, `-lm`, `-lpthread`, `-lrt` and
+   `-lxnet` name parts of the C library ([POSIX], the `c17` utility): xcc's
+   own library stands for them, and `-pthread` asks for nothing more. Any
+   other `-lNAME` with no `libNAME.a` in a `-L` directory is refused by name:
+   the system's libraries are not xcc's objects.
 2. The image is `OUT.img` (`OUT` is `a.out` without `-o`): the native memory
    mode, its data from the page after its code (flags 3), the entry
    `__xcc_start`, and no host table. A call of a function that no file
    defines is refused by name, as without `--native`: the program calls the
    system only through the bitcode's `sys` (`src/isa/cbc/sys.lisp`), which
    the library's `sys.c` makes. `--native` is refused at the link.
-3. xcc runs `cbcaot --exec OUT OUT.img` (L1): the cbcaot of the
+3. xcc runs `cbcaot --march=NAME --features=LIST --mtune=CORE --exec OUT
+   OUT.img` (L1; the CPU: "The CPU of the link"): the cbcaot of the
    environment's `XCC_CBCAOT`, else of `XCC_CBCAOT` as xcc was built with
    it (the build does not define it yet: no cbcaot has `--exec`). When
    cbcaot ends with 0 the image is removed; else the image stays and xcc
-   says with what cbcaot ended.
+   says with what cbcaot ended. The link is refused for a target that is not
+   `x86_64-sysv`: cbcaot writes executables for x86-64 only (N2).
+4. When `-g` is on the link's line or in an object's head, the link says
+   once that the executable has no debug information (C4).
 
 `xcc_cclink` checks the link with `tests/xcc/cbcstub.sh` in cbcaot's place.
+
+### The CPU of the link
+
+`-march=NAME` (and `-mcpu=NAME`, the same) chooses the x86 CPU that cbcaot
+lowers for, and `-mtune=CORE` only the cost model of its choices. `cpu.c`
+holds them as data: each feature with the CPUID bit that gives it ([SDM]),
+the state of the OS it needs and GCC's macros for it; each level with its
+features and its own macros. The names are those of
+`cmake/buildmodel.cmake` (`x86-64`, and `x86-64-v2` to `x86-64-v4`,
+[X86PSABI]) and of `src/isa/x86/files.cmake` for `cmake/i386host.cmake`
+(`i386`, `i486`, `pentium`, `pentium-mmx`, `pentiumpro`, `pentium2`,
+`pentium3`, `k8-sse3`). The macros of each name are those GCC 16.2.1
+defines for it ([GCC16]; `xcc_march` holds them): `__SSE2__`, `__AVX2__`
+and the others of its features, `__SSE_MATH__` and `__SSE2_MATH__` on a
+target of 64 bits, `__LAHF_SAHF__` on one of 32, and `__k8`, `__i686__` and
+the others of the name. With no `-march`, an x86 target is `x86-64`, as
+GCC's is.
+
+- `-march=native` reads CPUID: the features this CPU has and its OS saves,
+  and its core from the family and the model, as GCC's `cpuinfo.h` names
+  them ([GCC15-CPUINFO]), for the cores a cost model exists for
+  (`cmake/costauto.cmake`: `znver1` to `znver5`, `skylake`,
+  `skylake-avx512`, `alderlake`, `sapphirerapids`). Another CPU is named by
+  the highest level its features meet. An xcc built by a compiler without
+  `<cpuid.h>` (xcc built by xcc) refuses `-march=native` by name (Q1).
+- A name with no long mode is refused for a target of 64 bits, as GCC
+  refuses it; a core name (`-march=znver4`), whose features `cpu.c` does
+  not list, an unknown name and any `-march` for a target that is not x86
+  are refused by name, with the names xcc takes.
+- `-mtune` takes `generic`, `native` and the names above but the levels;
+  with none, the core of `-march=native`, else `generic`.
+- `-m32` is the target `i386-sysv` (ILP32, each type aligned to 4 at most,
+  `long double` in 12 bytes, as GCC's `-m32` gives them), and `-m64`
+  `x86_64-sysv`.
+- The configure's queries (`cmake/hostcpu.cmake`): `-Q --help=target`
+  writes `-march=` and `-mtune=` in GCC's form, with the core that native
+  resolves to; `-###` writes xcc's step as a command, quoted, and runs
+  nothing.
+- An object of `-c` keeps `march=NAME` (and `mtune=NAME`) in its head. The
+  link takes them, when its own line has none; two objects of two levels
+  are refused by name. The link gives cbcaot the name, the features (the x86
+  forms' `:cpuid` keywords) and the core of `-mtune`.
+
+`xcc_march` checks each level's macros, the refusals, the queries and what
+the link gives cbcaot.
 
 ### The executable (L1)
 
@@ -565,8 +625,11 @@ and the link of each tool needs L1.
 | --- | --- | --- |
 | C3 | the host system's macros (`__unix__`, `__linux__`, `__APPLE__`, `_WIN32`), which tests give by `-D` now | 30 lines |
 | C4 | debug information (`-g`): DWARF line tables from cbcaot's blocks | 800 lines of Lisp |
-| C6 | `-pthread`, `-include`, `-isystem`, `-M`, `-MP` | 100 lines |
-| C7 | `-march=` and `-mtune=`: cbcaot's CPU model as a flag of the link | 100 lines |
+| C6 | `-M`, `-MP`, `-MQ`, `-imacros`, `-iquote` | 60 lines |
+| C7 | cbcaot takes `--march`, `--features` and `--mtune` of the link and lowers for them: its CPU is the build's now (`gen/hostcpu.lisp`), its forms chosen at ctil's time (xcc's side is there) | 300 lines of Lisp |
+| Q1 | `-march=native` in an xcc that a compiler without `<cpuid.h>` built (xcc built by xcc): CPUID as a `sys` of the bitcode, or a call of the host | 50 lines |
+| H1 | a `#include <...>` that is not built in is left out, with no message, and `-I` and `-isystem` are searched for `"..."` only: a header of a library on the disk (Vulkan, SDL 3) is not read | 40 lines |
+| A1 | an archiver of xcc: CMake's static libraries use the system's `ar` now (`CMAKE_AR`) | 100 lines |
 | L1 | `cbcaot --exec`: the static ELF executable (above) | 500 lines of Lisp |
 | P1 | a plan of the cbcx86 pair for each instruction that calls the step now (division, the floating instructions), and `sys K` from a description of Linux's system calls | 600 lines of Lisp |
 | R3 | the start code of Linux and x86-64 | 80 lines of Lisp |
@@ -616,12 +679,25 @@ and the link of each tool needs L1.
   promote warnings to errors, and `-Wno-error` / `-Wno-error=NAME` keep them
   as warnings (`xcc_warn`).
 - Taken, because they change nothing that xcc makes: `-O`, `-O0` to `-O3`,
-  `-Os` (xcc has one level) and `-ffp-contract=off` (xcc never contracts).
-- Refused by name, with the reason, each flag above that xcc cannot do yet:
-  `-g`, `-march=`, `-mtune=`, `-m...`, `-f...`, `-pthread`, `-l`, `-L`,
-  `-Wl,`, `-S`, `-include`, the other `-W...` ... (`cc_refused` in
-  `main.c`), and the inputs that are not C (`.s`, `.a`, `.so`, `.m`, a
-  native `.o`).
+  `-Os` (xcc has one level), `-ffp-contract=off` (xcc never contracts),
+  `-fPIC`, `-fpic`, `-fPIE`, `-fpie` and their `-fno-` forms (an object is
+  C, and cbcaot's executable is static at the image's base), `-static` and
+  `-no-pie` (the only executable cbcaot writes), `-fno-strict-aliasing`
+  (xcc's lowering does not use the types for aliasing), `-fno-common` (a
+  name that two files define is refused), `-pipe` and `-x c` (`-x none`).
+- Taken, with their meaning: `-march=`, `-mcpu=`, `-mtune=`, `-m32`,
+  `-m64`, `-Q --help=target` and `-###` ("The CPU of the link"); `-g`
+  (a word of the object's head, and the link says once that it writes no
+  DWARF yet, C4); `-pthread` (`_REENTRANT`, as GCC defines it, and xcc's
+  library at the link); `-include FILE` (read after `-D` and `-U`, as
+  `#include "FILE"`, and in `-MD`'s list); `-isystem DIR` (searched after
+  the `-I` directories); `-l`, `-L` and `.a` (the link); `@FILE` (the
+  arguments in FILE, as ctil reads them, `cmake/rsp.cmake`).
+- Refused by name, with the reason, each other flag: `-m...`, `-f...`,
+  `-Wl,`, `-S`, `-shared`, `-pie`, `-rdynamic`, `-imacros`, `-x` of
+  another language, the other `-W...` ... (`cc_refused` in `main.c`), and
+  the inputs that are not C (`.s`, `.so`, `.m`, a native `.o`, an archive
+  member that xcc did not write).
 
 ## Not done
 

@@ -4044,7 +4044,38 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   names the file; each `-MT` is a target, as given, joined by a space;
   `-MMD` leaves out the system headers; `-c`, `-S` or `-E` with `-o` and
   two files is a fatal error. tools/xcc/main.c ("The cc command line") does
-  the same.
+  the same. Run again on 2026-12-13 for tools/xcc/cpu.c ("The CPU of the
+  link"): the macros that `-dM -E` gives for `-march=x86-64`, `x86-64-v2`
+  to `v4` and `k8-sse3`, and with `-m32` for `i386`, `i486`, `pentium`,
+  `pentium-mmx`, `pentiumpro`, `pentium2`, `pentium3` and `k8-sse3` (the
+  table of tests/xcc/march.cmake); the default `-march` (`x86-64`); a CPU
+  with no long mode refused with `-m64` and taken with `-m32`, as the
+  `x86-64` levels are; `-mtune` refuses the levels; `-Q --help=target`
+  writes `-march=` and `-mtune=` with tabs before the value; `-pthread`
+  defines `_REENTRANT`; a core's macros are `__NAME` and `__NAME__`;
+  `-m32` gives the sizes and alignments of tests/xcc/layout.c that
+  `i386-sysv` has; `-Woverflow` warns of a signed constant past the
+  unsigned type of the width only (2147483648 to `int` is silent, and
+  200 to `signed char` is `-Wconversion`'s).
+- **[GCC15-CPUINFO]** Free Software Foundation. GCC 15.2.0,
+  `gcc/common/config/i386/cpuinfo.h` (tag `releases/gcc-15.2.0`,
+  GPL-3.0-or-later WITH GCC-exception-3.1), read on 2026-12-13 for facts
+  only: the cores of `get_amd_cpu` (family 17h models 0 to 1Fh `znver1`,
+  20h to 2Fh `znver2` with CLWB, 30h and above `znver2`; family 19h models
+  0 to 0Fh `znver3`, 10h to 1Fh and 60h to AFh `znver4`, another `znver4`
+  with AVX512F or `znver3` with VAES; family 1Ah models 0 to 77h `znver5`)
+  and of `get_intel_cpu` for family 6 (4Eh, 5Eh, 8Eh, 9Eh, A5h, A6h
+  `skylake`; 55h `skylake-avx512`; 97h, 9Ah, AAh, ACh, B7h, BAh, BEh, BFh
+  `alderlake`; 8Fh, CFh `sapphirerapids`). tools/xcc/cpu.c's table of
+  `-march=native`. Family 1Ah model 44h gave `znver5` from gcc 16.2.1's
+  `-march=native` on a Ryzen 9 9950X3D ([GCC16]).
+- **[FBSD-AR5]** The FreeBSD Project. ar(5), FreeBSD 15.0-RELEASE
+  (https://man.freebsd.org/cgi/man.cgi?query=ar&sektion=5), read on
+  2026-12-13: the magic `!<arch>\n`, the head of 60 bytes of a member and
+  its fields, the even place of each head, GNU's (SVR4's) names ending with
+  `/`, the long names in `//` as `/N`, BSD's `#1/N`, and the symbol tables
+  `/` and `__.SYMDEF`. tools/xcc/ar.c. GNU ar 2.47 made the archives of
+  tests/xcc/cclink.cmake.
 - **[LINUX-UAPI71]** The Linux kernel's user-space headers 7.1
   (`linux-api-headers` 7.1-1 of the CachyOS packages, `LINUX_VERSION_CODE`
   459008), read 2026-12-11, GPL-2.0 WITH Linux-syscall-note, facts only:
@@ -7904,7 +7935,9 @@ code is never translated or copied. Cite the file and the commit.
   7.21.5.2 (fflush) for src/os/orbis/hle/libci.lisp, from memory of the text *(unverified)*.
 - **[POSIX]** IEEE Std 1003.1-2024 (The Open Group Base Specifications Issue 8),
   https://pubs.opengroup.org/onlinepubs/9799919799/: setenv's errors (EINVAL for an empty name or one
-  with '=') for src/os/orbis/hle/libci.lisp, from memory of the text *(unverified)*.
+  with '=') for src/os/orbis/hle/libci.lisp, from memory of the text *(unverified)*. The `c17` utility
+  (utilities/c17.html, read on 2026-12-13): `-l` takes `c`, `l`, `m`, `pthread`, `rt`, `xnet` and `y`, each a
+  set of the interfaces of POSIX; tools/xcc/main.c takes `c`, `m`, `pthread`, `rt` and `xnet` as its library.
 - **[C23]** ISO/IEC 9899:2024, *Programming languages - C*, as its last public
   working draft N3220 (2024-02-22), https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf.
   6.3.1.3 (conversions of integers), 6.5.5 to 6.5.12 (the operators): what each

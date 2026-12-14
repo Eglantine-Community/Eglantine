@@ -19,7 +19,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     xspe_cc_test(xcc_options "-D WIDTH=3 -DFLAG -I ${cc_t}/inc --tree" options.c)
     # the POSIX declarations of ctil's unix path: each call a name no file defines
     xspe_cc_test(xcc_posix "-k --bitcode" posix.c)
-    foreach(target x86_64-sysv aarch64-aapcs mipsel-o32 arm-aapcs)
+    foreach(target x86_64-sysv aarch64-aapcs mipsel-o32 arm-aapcs i386-sysv)
         string(REPLACE "-" "_" cc_target_id ${target})
         xspe_cc_test(xcc_layout_${cc_target_id} "-t ${target} --tree" layout.c)
     endforeach()
@@ -273,7 +273,14 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     if(NOT WIN32)
         add_test(NAME xcc_cclink
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSTUB=${cc_t}/cbcstub.sh -DSRC=${PROJECT_SOURCE_DIR}
-                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_cclink -P ${cc_t}/cclink.cmake)
+                -DAR=${CMAKE_AR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_cclink -P ${cc_t}/cclink.cmake)
+    endif()
+    # -march, -mtune, -mcpu, -m32 and -m64 (tools/xcc/README.md, "The CPU of the link"): each level's macros, the
+    # queries of cmake/hostcpu.cmake, and the CPU that the link gives cbcaot
+    if(NOT WIN32)
+        add_test(NAME xcc_march
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSTUB=${cc_t}/cbcstub.sh -DSRC=${PROJECT_SOURCE_DIR}
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_march -P ${cc_t}/march.cmake)
     endif()
     # cmake/xcc.cmake, the compiler module (tools/xcc/README.md, "CMake"): a small project configured with xcc as
     # its C compiler and built by Ninja into xcc's objects
@@ -325,7 +332,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         # the engines' include directories (tools/btil/src and the resolutes' common headers) serve every file
         get_target_property(cc_ctil_incs ctil_engines3 INCLUDE_DIRECTORIES)
         set(cc_ctil_aot_srcs)
-        foreach(f ${cc_ctil_objs} ${cc_ctil_engines} src/paths.c)
+        foreach(f ${cc_ctil_objs} ${cc_ctil_engines} ${PROJECT_SOURCE_DIR}/tools/btil/src/paths.c)
             if(f MATCHES "\\.c$")
                 if(NOT IS_ABSOLUTE ${f})
                     set(f ${PROJECT_SOURCE_DIR}/tools/ctil/${f})
