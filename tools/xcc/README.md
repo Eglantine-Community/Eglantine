@@ -364,7 +364,10 @@ the host), so `xcc --native --exe` makes an image of xcc, and `cbcaot` and
 the runtime make that image an xcc of its own. `xcc_self` builds it and has
 it compile the same files again: the second image is the first one's bytes,
 the bootstrap's fixed point (a compiler right about its own C gives the
-same words whichever compiler built it). `-DXSPE_TOOLS_CC=xcc` builds a
+same words whichever compiler built it). `xcc_selfexe` builds xcc with
+`xcc -o` and no system cc: that executable links a program of its own
+(`tests/xcc/process.c`) that runs, and makes the build's xcc's image of it.
+`-DXSPE_TOOLS_CC=xcc` builds a
 tree's own xcc and ctil this way ([docs/run.md](../../docs/run.md#the-tools-compiler)).
 
 ## The cc command line
@@ -616,8 +619,9 @@ and `mem*` functions, `<ctype.h>`, `strtol` and its family, `qsort`,
 `strtod`, `getenv`, `getpid`, `exit`, `atexit`, `abort`, `clock_gettime`,
 `time`, `open`, `read`, `write`, `close`, `lseek`, `unlink`, `rename`,
 `remove`, and the `<math.h>` functions ctil calls. `proc.c` and `pthread.c`
-give the calls of a process through the `sys` numbers 14 to 28
-(`src/isa/cbc/sys.lisp`): `fork`, `wait`, `waitpid`, `pipe`, `dup`, `dup2`,
+give the calls of a process through the `sys` numbers 14 to 31
+(`src/isa/cbc/sys.lisp`): `fork`, `execv`, `execvp`, `wait`, `waitpid`,
+`pipe`, `dup`, `dup2`, `umask`, `chmod`,
 `kill`, `raise`, `getppid`, `poll`, `alarm`, `signal`, `sigaction` and its
 sets, `prctl` (`PR_SET_PDEATHSIG`), `sysconf` (`_SC_NPROCESSORS_ONLN`),
 `stat`, `opendir`, `readdir`, `closedir`, `futimens` (the times now), and the
@@ -692,7 +696,6 @@ then L1.
 | H1 | a `#include <...>` that is not built in is left out, with no message, and `-I` and `-isystem` are searched for `"..."` only: a header of a library on the disk (Vulkan, SDL 3) is not read | 40 lines |
 | B10 | `setitimer` (ctil's `--profile` only): refused with `ENOSYS`, said once | a `sys` for an interval timer |
 | B11 | `stat`'s nanoseconds of the times are 0; `readdir`'s `d_ino` 0 and `d_type` `DT_UNKNOWN` | the `sys` numbers 26 and 27 with them |
-| B9 | `execv`, `umask`, `chmod` (the names that the link does not find): xcc's own link of the cbcaot step (`cc_link_exec`) needs them, so xcc built by xcc does not link | `sys` numbers for them |
 | G1 | `tools/gui/build.c` knows GNU and Clang by their `--version`, not xcc (`CMAKE_C_COMPILER_ID` is `Unknown`) | 3 lines and a test |
 | A1 | an archiver of xcc: CMake's static libraries use the system's `ar` now (`CMAKE_AR`) | 100 lines |
 | P1 | a plan of the cbcx86 pair for each instruction that calls the step now (division, the floating instructions), and `sys K` from a description of Linux's system calls | 600 lines of Lisp |

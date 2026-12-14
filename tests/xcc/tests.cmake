@@ -196,6 +196,15 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
                 -DRT=$<TARGET_FILE:cbcaot_rt> -DCC=${CMAKE_C_COMPILER} "-DFILES=${cc_self_files}"
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_self -P ${cc_t}/self.cmake)
         set_tests_properties(xcc_self PROPERTIES TIMEOUT 1500)
+        # xcc built by xcc -o (selfexe.cmake): an executable with no system cc, which links a program that runs
+        # and makes the build's xcc's image
+        file(GLOB cc_selfexe_files ${PROJECT_SOURCE_DIR}/tools/xcc/*.c)
+        list(SORT cc_selfexe_files)
+        add_test(NAME xcc_selfexe
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DCBCAOT=$<TARGET_FILE:cbcaot>
+                -DLIBC=${PROJECT_SOURCE_DIR}/tools/xcc/libc "-DFILES=${cc_selfexe_files}" -DPROG=${cc_t}/process.c
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_selfexe -P ${cc_t}/selfexe.cmake)
+        set_tests_properties(xcc_selfexe PROPERTIES TIMEOUT 1500)
         # programs ahead of time alone, with the library (their memory is the host's, past what the
         # bitcode's own machine and its interpreter have): xcc_<name>_aot against golden/xcc_<name>.out, any
         # further arguments given to xcc

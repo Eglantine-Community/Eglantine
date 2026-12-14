@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * proc.c: POSIX's calls of a process ([POSIX]) through the bitcode's sys
- * calls 14 to 28 (src/isa/cbc/sys.lisp, <xcc/sys.h>): fork and wait, pipes
+ * calls 14 to 31 (src/isa/cbc/sys.lisp, <xcc/sys.h>): fork, exec and wait, pipes
  * and descriptors, poll, signals and their sets, alarm, the parent's death
  * (Linux's prctl), the processors, stat and the names of a directory.
  * What the sys calls cannot do is refused with an errno, and said on stderr
@@ -146,7 +146,58 @@ sysconf(int n)
 	return (long)__xcc_sys(XCC_SYS_CPUS, 0, 0, 0, 0, 0, 0);
 }
 
+/* the program at P in place of this one, with this process's environment:
+ * returns only on failure ([POSIX] exec). execvp takes P as it is when it
+ * has a '/', else each directory of PATH in turn */
+int
+execv(const char *p, char *const a[])
+{
+	fflush(NULL);
+	return (int)proc_ret(__xcc_sys(XCC_SYS_EXEC, (long long)(uintptr_t)p, (long long)(uintptr_t)a, 0, 0, 0, 0));
+}
+
+int
+execvp(const char *f, char *const a[])
+{
+	const char *path, *e;
+	char full[4096];
+	int err = ENOENT;
+	size_t n, m;
+
+	if (strchr(f, '/') != NULL)
+		return execv(f, a);
+	path = getenv("PATH");
+	if (path == NULL)
+		path = "/usr/bin:/bin";
+	m = strlen(f);
+	for (;;) {
+		e = strchr(path, ':');
+		n = e ? (size_t)(e - path) : strlen(path);
+		if (n + m + 2 <= sizeof full) {
+			memcpy(full, n ? path : ".", n ? n : 1);
+			full[n ? n : 1] = '/';
+			memcpy(full + (n ? n : 1) + 1, f, m + 1);
+			execv(full, a);
+			if (errno != ENOENT)
+				err = errno;
+		}
+		if (e == NULL)
+			break;
+		path = e + 1;
+	}
+	errno = err;
+	return -1;
+}
+
 /* ---- files and directories ---- */
+
+mode_t umask(mode_t m) { return (mode_t)__xcc_sys(XCC_SYS_UMASK, m, 0, 0, 0, 0, 0); }
+
+int
+chmod(const char *p, mode_t m)
+{
+	return (int)proc_ret(__xcc_sys(XCC_SYS_CHMOD, (long long)(uintptr_t)p, m, 0, 0, 0, 0));
+}
 
 int
 stat(const char *restrict p, struct stat *restrict b)

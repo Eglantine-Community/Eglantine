@@ -1316,7 +1316,7 @@ static const struct {
 	    "#define EPIPE 32\n#define EACCES 13\n#define EIO 5\n#define EBADF 9\n"
 	    "#define ENOTDIR 20\n#define EISDIR 21\n#define EMFILE 24\n#define ENOSPC 28\n"
 	    "#define ESPIPE 29\n#define EROFS 30\n#define ENAMETOOLONG 36\n#define ENOSYS 38\n"
-	    "#define EOVERFLOW 75\n#define EFAULT 14\n#define EPERM 1\n#define ESRCH 3\n"
+	    "#define EOVERFLOW 75\n#define EFAULT 14\n#define EPERM 1\n#define ESRCH 3\n#define E2BIG 7\n"
 	    "#define ECHILD 10\n#define EBUSY 16\n"},
 	{"stdio.h",
 	    "#include <stddef.h>\n#include <stdarg.h>\n#include <sys/types.h>\n"
@@ -1531,7 +1531,8 @@ static const struct {
 	    "#define XCC_SYS_DUP2 18\n#define XCC_SYS_KILL 19\n#define XCC_SYS_GETPPID 20\n"
 	    "#define XCC_SYS_POLL 21\n#define XCC_SYS_SIGNAL 22\n#define XCC_SYS_ALARM 23\n"
 	    "#define XCC_SYS_PARENT_DEATH 24\n#define XCC_SYS_CPUS 25\n#define XCC_SYS_STAT 26\n"
-	    "#define XCC_SYS_DIR 27\n#define XCC_SYS_TOUCH 28\n"},
+	    "#define XCC_SYS_DIR 27\n#define XCC_SYS_TOUCH 28\n#define XCC_SYS_EXEC 29\n"
+	    "#define XCC_SYS_UMASK 30\n#define XCC_SYS_CHMOD 31\n"},
 	{"stdarg.h",
 	    /* xcc's convention (lower.c): the variable arguments are in an
 	     * area of the caller's frame, each in a multiple of 8 bytes */

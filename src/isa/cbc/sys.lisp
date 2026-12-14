@@ -73,6 +73,11 @@
 ;;;;  27 dir (path buf max)         -> the bytes of the directory's names, each
 ;;;;                                   ended by a zero, at buf when they fit max
 ;;;;  28 touch (fd)                 -> 0; the file's times now
+;;;;  29 exec (path argv)           -> no return; argv an array of 64-bit string
+;;;;                                   addresses ended by 0 (at most 255); the
+;;;;                                   environment is the process's
+;;;;  30 umask (mask)               -> the mask before
+;;;;  31 chmod (path mode)          -> 0
 ;;;;
 ;;;; A path is a string ending in a zero byte.
 
@@ -107,6 +112,9 @@
 (defconstant +sys-stat+ 26)
 (defconstant +sys-dir+ 27)
 (defconstant +sys-touch+ 28)
+(defconstant +sys-exec+ 29)
+(defconstant +sys-umask+ 30)
+(defconstant +sys-chmod+ 31)
 (defconstant +sys-enoent+ 2)
 (defconstant +sys-ebadf+ 9)
 (defconstant +sys-enosys+ 38)

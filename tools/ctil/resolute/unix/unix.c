@@ -329,7 +329,7 @@ static int64_t cbc_err(int e)
 #else
 	static const struct { int host, cbc; } t[] = {
 		{EPERM, 1}, {ENOENT, 2}, {ESRCH, 3}, {EINTR, 4}, {EIO, 5}, {EBADF, 9}, {ECHILD, 10}, {EAGAIN, 11},
-		{ENOMEM, 12}, {EACCES, 13}, {EBUSY, 16},
+		{E2BIG, 7}, {ENOMEM, 12}, {EACCES, 13}, {EBUSY, 16},
 		{EFAULT, 14}, {EEXIST, 17}, {ENOTDIR, 20}, {EISDIR, 21}, {EINVAL, 22}, {EMFILE, 24}, {ENOSPC, 28},
 		{ESPIPE, 29}, {EROFS, 30}, {EPIPE, 32}, {EDOM, 33}, {ERANGE, 34}, {ENAMETOOLONG, 36},
 		{ENOSYS, 38},
@@ -439,7 +439,7 @@ static int cbc_poll_cbc(short v)
 	       (v & POLLHUP ? 16 : 0) | (v & POLLNVAL ? 32 : 0);
 }
 
-/* the system calls of a process, 14 to 28 (src/isa/cbc/sys.lisp), with POSIX's meaning ([POSIX]) */
+/* the system calls of a process, 14 to 31 (src/isa/cbc/sys.lisp), with POSIX's meaning ([POSIX]) */
 static int64_t cbc_sys_process(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2)
 {
 	char p0[4096];
@@ -609,6 +609,38 @@ static int64_t cbc_sys_process(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2
 	}
 	case 28: /* touch (fd): its times now */
 		return futimens((int)a0, NULL) == 0 ? 0 : cbc_err(errno);
+	case 29: { /* exec (path, argv): argv the bitcode's array of 64-bit string addresses, ended by 0; at most
+		    * 255 arguments of 4095 bytes each. The environment is this process's */
+		static char arg[256][4096];
+		char *av[257];
+		uint64_t ea;
+		int i;
+
+		if (!CTIL_N(cbc_path)(a0, p0, sizeof p0))
+			return cbc_err(ENAMETOOLONG);
+		for (i = 0;; i++) {
+			if (!cbc_get(a1 + 8 * (uint64_t)i, &ea, 8))
+				return cbc_err(EFAULT);
+			if (ea == 0)
+				break;
+			if (i == 255)
+				return cbc_err(E2BIG);
+			if (!CTIL_N(cbc_path)(ea, arg[i], sizeof arg[i]))
+				return cbc_err(E2BIG);
+			av[i] = arg[i];
+		}
+		av[i] = NULL;
+		fflush(stdout);
+		fflush(stderr);
+		execv(p0, av);
+		return cbc_err(errno);
+	}
+	case 30: /* umask (mask) -> the mask before */
+		return (int64_t)umask((mode_t)(a0 & 0777));
+	case 31: /* chmod (path, mode) */
+		if (!CTIL_N(cbc_path)(a0, p0, sizeof p0))
+			return cbc_err(ENAMETOOLONG);
+		return chmod(p0, (mode_t)(a1 & 07777)) == 0 ? 0 : cbc_err(errno);
 	}
 	return cbc_err(ENOSYS);
 }
@@ -711,9 +743,9 @@ int64_t CTIL_N(host_cbc_sys)(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2, 
 		return v == NULL ? cbc_err(ENOENT) : CTIL_N(cbc_string_out)(v, a1, a2);
 	}
 	}
-	if (k >= 14 && k <= 28)
+	if (k >= 14 && k <= 31)
 		return cbc_sys_process(k, a0, a1, a2);
-	fprintf(stderr, "cbc sys %" PRIu32 ": no such call (src/isa/cbc/sys.lisp: 1 to 28 reach the host, 0 ends "
+	fprintf(stderr, "cbc sys %" PRIu32 ": no such call (src/isa/cbc/sys.lisp: 1 to 31 reach the host, 0 ends "
 	    "the program in the bitcode): -ENOSYS\n", k);
 	return -38;
 }
