@@ -32,6 +32,10 @@ efficient set for the machine that builds:
 | `dynamic` (CI) | `sw` and the `XSPE_GPU` host (`auto` picks the widest-coverage GPU API per platform: `mtl` on Apple, `vk` on Linux/BSD/Windows/Android, `dx12` on Windows without Vulkan, falling back to `sw`), both priced at run time |
 | a named baseline | `sw` (priced at run time) and the `XSPE_GPU` host on the preset's cost model |
 
+A kit for another platform (`XSPE_PLATFORM` `win32`, `dos` or `android`: built here, run there) gets one slot,
+the `XSPE_GPU` host, whatever the build model: this machine's GPUs and clusters are not the kit's (the Windows 98
+kit of a Linux machine would otherwise price this machine's Radeons as Direct3D 8 devices).
+
 On this machine `auto` gives `sw;vk@0000:03:00.0;vk@0000:11:00.0`, and `sw` becomes its two clusters: `sw:0` (the
 X3D CCD) and `sw:1` (the other CCD), the RX 9060 XT on `navi44` and the Radeon 610M on `raphael`. A list names the slots itself; the first GPU slot presents (the window's, the scanout's):
 

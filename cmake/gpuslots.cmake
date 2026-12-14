@@ -118,7 +118,19 @@ if(XSPE_GPUS STREQUAL "auto")
         message(STATUS "GPU host: XSPE_GPU=auto resolves to ${xspe_gpu_host} (${xspe_gpu_why})")
     endif()
     set(xspe_slots "sw")
-    if(xspe_gpu_host STREQUAL "sw")
+    # the platform the kit runs on: a kit for another one (win32, dos, android: built here, run there) does not run
+    # on this machine, so neither its GPUs nor its CPU's clusters are the kit's: the one slot of its GPU host
+    set(xspe_gs_kitplat unix)
+    if(DEFINED CACHE{XSPE_PLATFORM})
+        set(xspe_gs_kitplat "$CACHE{XSPE_PLATFORM}")
+    elseif(DEFINED XSPE_PLATFORM AND NOT XSPE_PLATFORM STREQUAL "")
+        set(xspe_gs_kitplat "${XSPE_PLATFORM}")
+    endif()
+    if(NOT xspe_gs_kitplat STREQUAL "unix")
+        set(xspe_slots "${xspe_gpu_host}")
+        message(STATUS "GPU slots: XSPE_GPUS=auto on XSPE_PLATFORM=${xspe_gs_kitplat}: the kit runs on another "
+            "machine, so this one's GPUs are not read: the one slot ${xspe_slots}")
+    elseif(xspe_gpu_host STREQUAL "sw")
         # the CPU alone: one slot
     elseif(NOT XSPE_GPU_MODEL STREQUAL "native")
         # dynamic or a baseline: no device is read; the GPU slot is priced by the preset's model or at run time
