@@ -2,17 +2,21 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Nothing here names an instruction to measure. An instruction's class is the kind its price is
-;;;; (A64-INSN-COST: COST-SEM-ENTRY of its DEFA64 body, src/core/cost.lisp), its width :x (the A64
-;;;; models' only one). Its operands are its register fields (Rd, Rn, Rm, Ra), each of the register
-;;;; file the body reads or writes it as (REG, SET-REG: GPR or VREG, the body's macros expanded), and
-;;;; its word is ISA-ENCODE's. An instruction is measured when:
+;;;; (COST-SEM-ENTRY of its DEFA64 body, src/core/cost.lisp, with its selectors folded: A64-MEAS-KIND), its
+;;;; width :x (the A64 models' only one). Its operands are its register fields (Rd, Rn, Rm, Ra), each of
+;;;; the register file the body reads or writes it as (REG, SET-REG, the body's macros expanded), and its
+;;;; word is ISA-ENCODE's. An instruction is measured when:
 ;;;;
 ;;;;   - its fields are register fields of 5 bits and selectors, no Rt, Rt2 or Rs (a memory access or an
-;;;;     atomic), and it writes one register field at most;
+;;;;     atomic), its registers are all general ones, and it writes one register field at most;
 ;;;;   - its kind is not one of *A64-UNMEASURED* (memory, branches, fences, the timer);
-;;;;   - with its selectors as the measurement gives them (Q 1: the 128-bit vector; a field named IMM...
-;;;;     1; any other 0) the description's executor runs it without an exception (A64-EXECUTE): an
-;;;;     encoding the selectors make illegal (SIZE 3 of a vector form with Q 0) is left out.
+;;;;   - with its selectors as the measurement gives them (Q 1; a field named IMM... 1; any other 0) the
+;;;;     description's executor runs it without an exception (A64-EXECUTE): an encoding the selectors
+;;;;     make illegal is left out.
+;;;;
+;;;; Only the general registers: COST-SEM-ENTRY gives a SIMD or FP body the kinds of the general
+;;;; registers (it sees no vector operation, and an FP body calls fp.lisp's functions), so their rows
+;;;; (:valu, :fadd ...) wait for A64's kinds declared (DEFCOSTKINDS) (tools/isameas/README.md, "Limits").
 ;;;;
 ;;;; The registers: X0-X30 but the ABI's fixed ones (X16, X17, X18 under AAPCS64), the last (X30) the
 ;;;; loop's counter; V0-V31. The kernel keeps the ABI's callee-saved registers (X19-X28, D8-D15), the
