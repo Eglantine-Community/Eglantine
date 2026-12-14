@@ -108,9 +108,13 @@
   (host-newline)
   nil)
 
+(declaim (type u32 *dp-shown-reads*))
+(defparameter *dp-shown-reads* 0 "the shows that read the display area back (PRESENT-RASTER-SHOW)")
+
 (defun present-raster-closed (frames)
   (declare (type u64 frames))
-  (host-write-string "present: Direct3D 8: ") (host-write-udec frames) (host-write-string " frames shown")
+  (host-write-string "present: Direct3D 8: ") (host-write-udec frames) (host-write-string " frames shown, ")
+  (host-write-udec *dp-shown-reads*) (host-write-string " read back from the device (the rest unchanged since)")
   (host-newline)
   (dotimes (i 32)
     (unless (= (aref *dp-count* i) 0)
@@ -418,19 +422,6 @@
      (logior (logior (ash r 3) (ash r -2)) (ash (logior (ash g 3) (ash g -2)) 8)
              (ash (logior (ash b 3) (ash b -2)) 16) #xFF000000)))
 
-(defun present-raster-show (x y w h wide)
-  "the memory's display area (X, Y, W x H; WIDE 1 24-bit) shown -> 0, or 1 when the memory cannot show it
-   (24-bit: its pixels are 16-bit colours, not the guest's bytes)"
-  (declare (type u32 x y w h wide))
-  (cond ((or (= *dp-raster* 0) (= wide 1) (> w 1024) (> h 512)) 1)
-        ((/= (host-d3d8-read +dp-vram+ x y w h *dp-stage*) 0) 1)
-        (t
-         (host-scr-begin w h)
-         (dotimes (i (* w h))
-           (host-scr-put i (dp-rgba (aref *dp-stage* i))))
-         (sp-screen-show w h)
-         0)))
-
 ;;; ---- the textures ------------------------------------------------------------------------------
 ;;; The memory's writes by rows and 64-pixel columns (a page's step across): each cell the serial of the
 ;;; last write over it; a texture entry is good while no cell it read is newer than its decode.
@@ -471,6 +462,44 @@
                    do (when (> (aref *dp-cells* (+ (* r 16) c)) serial)
                         (return-from dp-read-since 1))))
     0))
+
+;; The display area as last read back: the device keeps the memory, and a read back from it is a copy across the
+;; bus (measured on the Dell Latitude D600's Intel 855GM, Vib-Ribbon's 600 frames: 3.8 s of 29.6). A show reads it
+;; again only when a write came over it since (DP-WROTE's cells, the device's every write: its draws and uploads),
+;; or another area is shown; else the copy is the device's pixels as they are.
+(declaim (type (simple-array u16 (524288)) *dp-shown*)
+         (type u32 *dp-shown-at* *dp-shown-x* *dp-shown-y* *dp-shown-w* *dp-shown-h*))
+(defvar *dp-shown* (make-array 524288 :element-type 'u16 :initial-element 0))
+(defparameter *dp-shown-at* 0 "the write serial (*DP-NOW*) the copy was read at, 0 none")
+(defparameter *dp-shown-x* 0)
+(defparameter *dp-shown-y* 0)
+(defparameter *dp-shown-w* 0)
+(defparameter *dp-shown-h* 0)
+
+(defun present-raster-show (x y w h wide)
+  "the memory's display area (X, Y, W x H; WIDE 1 24-bit) shown -> 0, or 1 when the memory cannot show it
+   (24-bit: its pixels are 16-bit colours, not the guest's bytes)"
+  (declare (type u32 x y w h wide))
+  (cond ((or (= *dp-raster* 0) (= wide 1) (> w 1024) (> h 512)) 1)
+        ((and (/= *dp-shown-at* 0) (= x *dp-shown-x*) (= y *dp-shown-y*) (= w *dp-shown-w*) (= h *dp-shown-h*)
+              (= (dp-read-since x y w h *dp-shown-at*) 0))
+         (dp-show-copy w h))
+        ((/= (host-d3d8-read +dp-vram+ x y w h *dp-shown*) 0)
+         (setq *dp-shown-at* 0)
+         1)
+        (t
+         (setq *dp-shown-at* *dp-now* *dp-shown-x* x *dp-shown-y* y *dp-shown-w* w *dp-shown-h* h
+               *dp-shown-reads* (+ *dp-shown-reads* 1))
+         (dp-show-copy w h))))
+
+(defun dp-show-copy (w h)
+  "the copy of the display area (W x H) to the screen -> 0"
+  (declare (type u32 w h))
+  (host-scr-begin w h)
+  (dotimes (i (* w h))
+    (host-scr-put i (dp-rgba (aref *dp-shown* i))))
+  (sp-screen-show w h)
+  0)
 
 (defun dp-overlap (x y w h)
   "is the rectangle (X, Y, W, H) inside the draw's (*DP-WANT-*) in part?"

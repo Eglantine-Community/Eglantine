@@ -350,7 +350,11 @@ reference does, so its VRAM on the device equals the reference's
 first N that differ, with their state and whether their texture's page and CLUT
 differ),
 except for a primitive that samples texels it draws itself
-([src/present/README.md](../src/present/README.md)). The GS's local memory
+([src/present/README.md](../src/present/README.md)). On Direct3D 8
+(src/present/d8raster.lisp) a show reads the display area back from the
+device only when a draw or an upload came over it since the last read
+(the presenter's write cells), else it shows its copy: on the Latitude
+D600, Vib-Ribbon's 600 shows read back 158 times. The GS's local memory
 is kept on Vulkan (src/isel/gsvk.lisp, the PS2's `--gs`): its transfers are
 unpacked there, its CLUT loads made there and its picture made there, each
 word as the reference writes it, and its primitives drawn there by compute shaders that repeat
