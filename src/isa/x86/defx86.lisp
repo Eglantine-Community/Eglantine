@@ -260,7 +260,26 @@
           (progn (setf (x86f-index f) (length (x86-mode-list mode)))
                  (push f (x86-mode-list mode))))
       (when (eq (x86-mode-key mode) :x86) (setq *x86-form-list* (x86-mode-list mode)))
+      (x86-register-insn mode f)
       (setf (gethash name forms) f)))
+
+  ;; the form as an instruction of the mode's ISA (DEFISA x86, i386), over the normalised word: the operands the
+  ;; emitter takes (X86-EMIT's reg, rm, vvvv, imm) as fields, above the form's encoding word as fixed bits. Both
+  ;; registries keep one order (a form defined again keeps its index), which x86_definsn_same checks
+  (defparameter *x86-word-fields* '((reg 5 60) (rm 5 65) (vvvv 5 70) (imm 64 75))
+    "the emitter's operands in the normalised word: (name bits position), above the encoding word's 60 bits")
+
+  (defun x86-word-encoding (enc)
+    "the encoding string of a form whose encoding word is ENC"
+    (format nil "imm:64 vvvv:5 rm:5 reg:5 ~60,'0B" enc))
+
+  (defun x86-register-insn (mode f)
+    (let ((isa (x86-mode-state mode)))
+      (when (gethash isa *isas*)
+        (register-insn isa (x86f-name f) (x86-word-encoding (x86f-enc f)) nil nil (x86f-body f) (x86f-operands f)
+                       (list :opcode (x86f-opcode f) :asm (x86f-asm f) :page (x86f-page f) :opsize (x86f-opsize f)
+                             :vlen (x86f-vlen f) :cpuid (x86f-cpuid f) :undefined (x86f-undefined f)
+                             :flags-unread (x86f-flags-unread f) :unread (x86f-unread f) :absent (x86f-absent f))))))
 
   (defun x86-float-body-p (body)
     "does BODY name one of the floating-point forms of fp.lisp?"

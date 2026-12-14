@@ -219,3 +219,14 @@
           (setq p (+ p (i386e imm e) (i386e imm2 e)))
           (setf (i386i-len insn) (- p pos)))))
     form))
+
+;; the bytes of an instruction of the ISA i386 (DEFISA's :encoder): its normalised word's operands
+;; (x86-64's *X86-WORD-FIELDS*; no vvvv) through I386-EMIT, the form its index
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun i386-insn-units (insn word)
+    (let ((buf (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
+          (out nil))
+      (flet ((f (name) (let ((x (assoc name isa.x86::*x86-word-fields*))) (ldb (byte (second x) (third x)) word))))
+        (dotimes (i (i386-emit buf 0 (insn-index insn) (f 'isa.x86::reg) (f 'isa.x86::rm) (f 'isa.x86::imm)))
+          (push (aref buf i) out)))
+      (nreverse out))))

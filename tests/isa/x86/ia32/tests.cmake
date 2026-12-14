@@ -25,6 +25,8 @@ if(NOT XSPE_I386_SYSTEM)
     xspe_eval_test(i386_model_p3 ${XSPE_CORE} ${files_p3} ${i386_t}/model.lisp)
     # the emitter against LLVM and the decoder against the emitter, every form of the Pentium III's model
     xspe_eval_test(i386_enc ${XSPE_CORE} ${files_p3} ${i386_t}/enc.lisp)
+    # each DEFX86 form of IA-32 the same instruction of the ISA i386's DEFINSN registry (tests/isa/x86/definsn.lisp)
+    xspe_eval_test(i386_definsn_same ${XSPE_CORE} ${files_p3} ${PROJECT_SOURCE_DIR}/tests/isa/x86/definsn.lisp)
     # semantics of the misc IA-32 forms (ia32/misc.lisp) and zero :unread forms across the IA-32 table
     xspe_eval_test(i386_misc ${XSPE_CORE} ${files_p3} ${i386_t}/misc.lisp)
 endif()

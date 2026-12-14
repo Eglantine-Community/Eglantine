@@ -16,10 +16,13 @@
 (in-package :isa.x86)
 
 ;; the ISA as the generic tools read it (find-isa: the state type of a guest's
-;; proofs, src/isel/verify.lisp). Its instructions are the DEFX86 forms
-;; (defx86.lisp), not DEFINSNs: an instruction is 1 to 15 bytes, so the
-;; width is the unit of its encoding, the byte ([SDM] Vol. 2A, 2.1)
-(defisa x86 :width 8 :endian :little :state x86 :doc "x86-64")
+;; proofs, src/isel/verify.lisp). An instruction is 1 to 15 bytes, so the
+;; width is the unit of its encoding, the byte ([SDM] Vol. 2A, 2.1); its
+;; encodings are over a normalised word (src/core/isa.lisp): each DEFX86
+;; form is also an instruction of the ISA (REGISTER-X86-FORM), its word the
+;; form's encoding word and the emitter's operands (X86-WORD-ENCODING), its
+;; bytes the emitter's (X86-INSN-UNITS, enc.lisp)
+(defisa x86 :width 8 :endian :little :state x86 :doc "x86-64" :word 139 :encoder x86-insn-units)
 
 ;; The vector registers the build's CPU has ([SDM] Vol. 1, 15.1 *(unverified: Vol. 1 is not pinned)*; Vol. 2A,
 ;; 2.7.1): sixteen, xmm0-xmm15 and their ymm upper halves; with AVX-512 (the model HOST's :avx512f, hostcpu.lisp,

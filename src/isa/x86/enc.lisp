@@ -304,3 +304,14 @@
           (setq p (+ p (x86e imm e) (x86e imm2 e)))
           (setf (x86i-len insn) (- p pos)))))
     form))
+
+;; the bytes of an instruction of the ISA x86 (DEFISA's :encoder): its normalised word's operands
+;; (*X86-WORD-FIELDS*) through X86-EMIT, the form its index (one order in both registries, defx86.lisp)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun x86-insn-units (insn word)
+    (let ((buf (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
+          (out nil))
+      (flet ((f (name) (let ((x (assoc name *x86-word-fields*))) (ldb (byte (second x) (third x)) word))))
+        (dotimes (i (x86-emit buf 0 (insn-index insn) (f 'reg) (f 'rm) (f 'vvvv) (f 'imm)))
+          (push (aref buf i) out)))
+      (nreverse out))))
