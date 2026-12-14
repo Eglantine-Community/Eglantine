@@ -237,6 +237,18 @@ static inline PVOID w9x_add_veh(ULONG first, PVECTORED_EXCEPTION_HANDLER h)
 
 #define AddVectoredExceptionHandler w9x_add_veh
 
+/* ---- threads ---- */
+/* CreateThread with no place for the thread's id (lpThreadId NULL) fails with error 87 (ERROR_INVALID_PARAMETER)
+   on Windows 98, at every stack size [W32-9X]: the id goes to a local when the caller gives none */
+static inline HANDLE w9x_create_thread(LPSECURITY_ATTRIBUTES sa, SIZE_T stack, LPTHREAD_START_ROUTINE fn, LPVOID arg,
+				       DWORD flags, LPDWORD id)
+{
+	DWORD own;
+	return CreateThread(sa, stack, fn, arg, flags, id ? id : &own);
+}
+
+#define CreateThread w9x_create_thread
+
 /* ---- files ---- */
 /* GetFileSizeEx is Windows 2000's: GetFileSize, with its high half */
 static inline BOOL w9x_file_size(HANDLE h, PLARGE_INTEGER sz)

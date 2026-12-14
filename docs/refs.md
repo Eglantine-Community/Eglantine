@@ -6190,7 +6190,9 @@ read 2026-12-12; no licence stated.
   SetUnhandledExceptionFilter's filter sees an access violation of a thread
   that CreateThread made, and EXCEPTION_CONTINUE_EXECUTION continues it;
   SSE2 runs; a reserve of 1536 MiB is taken; QueryPerformanceFrequency is
-  1193180 Hz.
+  1193180 Hz. CreateThread with no place for the thread's id (lpThreadId
+  NULL) fails with error 87 (ERROR_INVALID_PARAMETER) at every stack size
+  from 0 to 32 MiB, and with one succeeds at each (`w9xtest`'s `thread`).
 - **[W32-KEYMSG]** Microsoft Learn, "Keyboard Input Overview" (Win32,
   updated 2026-07-08, retrieved 2026-12-14), "Keystroke Message Flags":
   lParam's low word the repeat count; the high word's low byte the scan

@@ -3876,8 +3876,14 @@ int32_t CTIL_N(host_sched_start)(uint32_t slot)
 		return -1;
 	sched_ensure();
 	th = CreateThread(NULL, (SIZE_T)8 << 20, sched_main, (LPVOID)(uintptr_t)slot, 0, NULL);
-	if (!th)
+	if (!th) {
+		/* the scheduler tries again at its next turn: said once, so that a host that never starts one is named */
+		static volatile LONG said;
+		if (InterlockedExchange(&said, 1) == 0)
+			fprintf(stderr, CTIL_NAME ": sched: CreateThread failed (error %lu); the scheduler tries again\n",
+				(unsigned long)GetLastError());
 		return -1;
+	}
 	CloseHandle(th);
 	return 0;
 }

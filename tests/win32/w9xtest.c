@@ -22,6 +22,8 @@
  *              GetFullPathNameW; _wfopen, _wstat64 (its size), _wrename, _wunlink, _wmkdir, _wrmdir; a name with a
  *              character the code page has not is refused
  *   putenv     _putenv_s then getenv
+ *   thread     CreateThread with no place for the id (NULL, as the resolute's scheduler calls it) and a stack of
+ *              8 MiB: the thread runs and returns its value
  * Built with the build's flags for Windows 98 (cmake/win32plat.cmake): -D_WIN32_WINNT=0x0400 -DCTIL_WIN32_9X.
  * Compile: i686-w64-mingw32-gcc -O2 -mcrtdll=msvcrt-os -D_WIN32_WINDOWS=0x0410 -DWINVER=0x0410 -D_WIN32_WINNT=0x0400
  *          -DCTIL_WIN32_9X -I tools/ctil/resolute/win32 -o W9XTEST.EXE tests/win32/w9xtest.c */
@@ -67,6 +69,13 @@ static HANDLE spawn(LPTHREAD_START_ROUTINE fn, void *arg)
 {
 	DWORD id;
 	return CreateThread(NULL, 0, fn, arg, 0, &id);
+}
+
+/* ---- thread ---- */
+static DWORD WINAPI seven_main(LPVOID arg)
+{
+	(void)arg;
+	return 7;
 }
 
 /* ---- lock ---- */
@@ -386,6 +395,18 @@ int main(int argc, char **argv)
 		_putenv_s("W9XTEST_VAR", "forty-two");
 		v = getenv("W9XTEST_VAR");
 		CHECK("putenv", v && !strcmp(v, "forty-two"), "getenv says %s", v ? v : "(none)");
+	}
+
+	{
+		HANDLE t = CreateThread(NULL, (SIZE_T)8 << 20, seven_main, NULL, 0, NULL);
+		DWORD e = GetLastError(), code = 0;
+		if (t) {
+			WaitForSingleObject(t, 5000);
+			GetExitCodeThread(t, &code);
+			CloseHandle(t);
+		}
+		CHECK("thread", t && code == 7, "CreateThread gave %p (error %lu), the thread's value %lu", (void *)t,
+		      (unsigned long)(t ? 0 : e), (unsigned long)code);
 	}
 
 	printf("w9xtest: %d failed\n", failed);
