@@ -186,13 +186,14 @@ xspe_switch(sh-bus VAR XSPE_SH_BUS
     DOC "SuperH's loads, stores and fetches go through the machine's memory map (src/isa/sh/bus.lisp)")
 include(${CMAKE_CURRENT_LIST_DIR}/hostrow.cmake)
 # the platform the binary runs on: unix (a POSIX system), dos (MS-DOS under the loader XSPE.COM,
-# tools/dosload; cmake/dosplat.cmake) or android (Android: the unix resolute and the android back
-# ends, the kit alone compiled by the NDK's clang; cmake/android.cmake, docs/android.md). DOS has no threads: a
+# tools/dosload; cmake/dosplat.cmake), android (Android: the unix resolute and the android back
+# ends, the kit alone compiled by the NDK's clang; cmake/android.cmake, docs/android.md) or win32 (Windows: the
+# win32 resolute, the kit alone compiled by mingw-w64's gcc; cmake/win32plat.cmake). DOS has no threads: a
 # dos build carries the deterministic scheduler alone, whatever the machine says.
-set(XSPE_PLATFORM unix CACHE STRING "the platform: unix, dos (MS-DOS, XSPE_HOST=i386; cmake/dosplat.cmake) or android (cmake/android.cmake)")
-set_property(CACHE XSPE_PLATFORM PROPERTY STRINGS unix dos android)
-# XSPE_KIT_RUNS: the kit is a binary of the building system, so the tests run it (not on dos or android: the
-# loader under 86Box, or a device)
+set(XSPE_PLATFORM unix CACHE STRING "the platform: unix, dos (MS-DOS, XSPE_HOST=i386; cmake/dosplat.cmake), android (cmake/android.cmake) or win32 (Windows by mingw-w64; cmake/win32plat.cmake)")
+set_property(CACHE XSPE_PLATFORM PROPERTY STRINGS unix dos android win32)
+# XSPE_KIT_RUNS: the kit is a binary of the building system, so the tests run it (not on dos, android or win32:
+# the loader under 86Box, a device, or a Windows machine)
 if(XSPE_PLATFORM STREQUAL "unix")
     set(XSPE_KIT_RUNS ON)
 else()
@@ -216,8 +217,30 @@ elseif(XSPE_PLATFORM STREQUAL "dos")
         message(FATAL_ERROR "XSPE_PLATFORM=dos has no host threads: -DXSPE_THREADS_HOST=OFF or leave it out")
     endif()
     set(XSPE_THREADS_HOST OFF)
-elseif(NOT XSPE_PLATFORM STREQUAL "unix" AND NOT XSPE_PLATFORM STREQUAL "android")
-    message(FATAL_ERROR "XSPE_PLATFORM=${XSPE_PLATFORM}: unix, dos or android")
+elseif(XSPE_PLATFORM STREQUAL "win32")
+    # the window, input and audio are the win32 resolute's hosts, never SDL 3's; FFmpeg is built for the building
+    # system (cmake/ffmpeg.cmake), not for Windows
+    foreach(xspe_v XSPE_WITH_SDL3 XSPE_WITH_FFMPEG XSPE_WITH_VULKAN)
+        if(DEFINED CACHE{${xspe_v}} AND "$CACHE{${xspe_v}}")
+            message(FATAL_ERROR "XSPE_PLATFORM=win32: ${xspe_v}=ON is not taken (cmake/win32plat.cmake): leave it out")
+        endif()
+        set(${xspe_v} OFF)
+    endforeach()
+    include(${PROJECT_SOURCE_DIR}/cmake/win32plat.cmake)
+elseif(NOT XSPE_PLATFORM STREQUAL "unix")
+    message(FATAL_ERROR "XSPE_PLATFORM=${XSPE_PLATFORM}: unix, dos, android or win32")
+endif()
+# the kit runs on Windows: a build by a Windows toolchain (WIN32), or the win32 platform's cross build
+if(WIN32 OR XSPE_PLATFORM STREQUAL "win32")
+    set(XSPE_ON_WINDOWS ON)
+else()
+    set(XSPE_ON_WINDOWS OFF)
+endif()
+# the level of a host row's <platform>>=<level> token (cmake/hostrow.cmake): Android's API, Windows's version
+if(XSPE_PLATFORM STREQUAL "win32")
+    set(xspe_platform_level ${XSPE_WIN32_LEVEL})
+else()
+    set(xspe_platform_level "${XSPE_ANDROID_API}")
 endif()
 xspe_switch(threads-host VAR XSPE_THREADS_HOST
     DOC "the kit carries host threads, one machine lock for the HLE (src/sched/host.lisp): a run uses them unless --deterministic")
@@ -229,7 +252,7 @@ xspe_switch(threads-host VAR XSPE_THREADS_HOST
 #   "<name>|=<cand>,<cand>...|<cols>...|<what it is>"   a generic name, an alias: the first candidate, in the order
 #                                                        of preference, that builds here and is available
 # The platform tokens (cmake/hostrow.cmake) also take android>=<API level>, android+root and android+app, joined
-# (android>=26+app); a refusal names what the row needs.
+# (android>=26+app), and win32>=<Windows version> (win32>=500); a refusal names what the row needs.
 # with one field for each of COLUMNS (none when COLUMNS is not given): <VAR>_<COL>_<name> is the field of each
 # row, <VAR>_<COL> the field of the concrete host built.
 # A concrete host is available unless the caller set XSPE_HOST_AVAIL_<VAR>_<name> OFF before (its library or
@@ -268,8 +291,9 @@ function(xspe_host_option var default doc)
         set(ok_${n} OFF)
         set(why_${n} "")
         if(kind_${n} STREQUAL "concrete")
-            # the row's tokens (cmake/hostrow.cmake): a platform, a system, an Android API level, rooted or an app
-            xspe_host_row_ok("${list_${n}}" "${XSPE_PLATFORM}" "${CMAKE_SYSTEM_NAME}" "${XSPE_ANDROID_API}"
+            # the row's tokens (cmake/hostrow.cmake): a platform, a system, an Android API level or a Windows
+            # version, rooted or an app
+            xspe_host_row_ok("${list_${n}}" "${XSPE_PLATFORM}" "${CMAKE_SYSTEM_NAME}" "${xspe_platform_level}"
                 "${XSPE_ANDROID_ROOTED}" ok_${n} why_${n})
             if(DEFINED XSPE_HOST_AVAIL_${var}_${n} AND NOT XSPE_HOST_AVAIL_${var}_${n})
                 # XSPE_HOST_WHY_<var>_<name>: what it needs, named in the refusal where its platform is this one
@@ -359,7 +383,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # CI / non-native Linux: BSD sockets cover every Linux kernel and container (even with io_uring disabled)
         set(xspe_net_auto =sockets,none)
     endif()
-elseif(WIN32)
+elseif(XSPE_ON_WINDOWS)
     set(xspe_net_auto =iocp,wsapoll,none)
 else()
     set(xspe_net_auto =sockets,none)
@@ -411,13 +435,13 @@ endif()
 xspe_host_option(XSPE_NET_HOST auto
     "the host's network under --net lan and host (the default: auto)"
     ROWS
-    "none|unix,android,dos|no host network: a run has --net loop and off alone"
+    "none|unix,android,dos,win32|no host network: a run has --net loop and off alone"
     "sockets|unix|BSD sockets, non-blocking, polled on the machine's tick (unix/net.c)"
     "io_uring_raw|unix:Linux|the sockets' polls on io_uring's rings, by the raw system calls (unix/netpoll.h)"
     "io_uring_lib|unix:Linux|the same by liburing (unix/netpoll.h)"
     "io_uring|=io_uring_raw,io_uring_lib|io_uring: the raw system calls, else liburing"
     "raw|unix:Linux,unix:FreeBSD,unix:Darwin|the console's L2 frames on a TAP device, AF_PACKET or BPF (declared)"
-    "wsapoll|unix:Windows|Winsock sockets, non-blocking, WSAPoll on the tick (win32/net.c)"
+    "wsapoll|unix:Windows,win32>=600|Winsock sockets, non-blocking, WSAPoll (Windows Vista) on the tick (win32/net.c)"
     "iocp|unix:Windows|Winsock with I/O completion ports (declared)"
     "rio|unix:Windows|Winsock's Registered I/O, Windows 8 and later (declared)"
     "auto|${xspe_net_auto}|the platform's best that builds")
@@ -450,7 +474,9 @@ if(NOT xspe_have_uring_hdr)
     set(XSPE_HOST_AVAIL_XSPE_FILE_HOST_io_uring_raw OFF)
     set(XSPE_HOST_WHY_XSPE_FILE_HOST_io_uring_raw "<linux/io_uring.h>")
 endif()
-if(xspe_host_native)
+if(XSPE_PLATFORM STREQUAL "win32")
+    set(xspe_file_auto =iocp,pread)
+elseif(xspe_host_native)
     set(xspe_file_auto =io_uring_raw,io_uring_lib,iocp,mmap,pread,int21)
 else()
     # CI / non-native Linux: mmap covers every kernel and container (even with io_uring disabled)
@@ -459,12 +485,12 @@ endif()
 xspe_host_option(XSPE_FILE_HOST auto
     "how a host file that the run opened is read (the default: auto)"
     ROWS
-    "pread|unix,android|pread(2) a piece, or ReadFile at an offset on Windows (filerd.h)"
+    "pread|unix,android,win32|pread(2) a piece, or ReadFile at an offset on Windows (filerd.h: on Windows 98 SetFilePointer then ReadFile under one lock, win9x.h)"
     "mmap|unix,android|the file mapped at its first read, each read a copy (mmap(2), or CreateFileMapping on Windows)"
     "io_uring_raw|unix:Linux|a read's pieces as IORING_OP_READ, one io_uring_enter, by the raw system calls (unix/uring.h)"
     "io_uring_lib|unix:Linux|the same by liburing"
     "io_uring|=io_uring_raw,io_uring_lib|io_uring: the raw system calls, else liburing"
-    "iocp|unix:Windows|the image overlapped, its pieces issued together, completions from one I/O completion port"
+    "iocp|unix:Windows,win32>=600|the image overlapped, its pieces issued together, completions from one I/O completion port (GetQueuedCompletionStatusEx: Windows Vista)"
     "int21|dos|DOS's own reads (dos/dos.c)"
     "auto|${xspe_file_auto}|the platform's best that builds")
 # The audio host (docs/audio.md, "Hosts" and "Synth hosts"): one a build, chosen here and never at run time, as
@@ -547,6 +573,9 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # CI / non-native Linux: SDL 3 covers PipeWire, PulseAudio, ALSA and OSS dynamically at run time
         set(xspe_audio_auto =sdl3,pipewire,pulse,alsa,tinyalsa,none)
     endif()
+elseif(XSPE_PLATFORM STREQUAL "win32")
+    set(xspe_pcm_plats =none)
+    set(xspe_audio_auto =none)
 elseif(WIN32)
     set(xspe_pcm_plats =sdl3,asio,none)
     set(xspe_audio_auto =sdl3,asio,none)
@@ -572,7 +601,7 @@ xspe_host_option(XSPE_AUDIO_HOST auto "the audio host (the default: auto)" COLUM
     "aaudio|android>=26+app|ring|an AAudio stream, low latency and exclusive (MMAP NOIRQ where the HAL has it, API 27): its data callback reads the ring's period into AAudio's buffer (tools/ctil/resolute/android/aaudio.c)"
     "opensles|android+app|ring|an OpenSL ES buffer queue (Android 5.0 to 7.1 in an app, where AAudio is not): each period enqueued from the ring in place (android/opensles.c)"
     "tinyalsa|android+root,unix:Linux|ring|an ALSA PCM through the kernel's ioctls alone, no alsa-lib (tinyalsa's way): the hw device's buffer mapped as the ring, its position read from the mapped status page (unix/tinyalsa.c)"
-    "none|unix,dos,android|ring|no audio device: KIT_AUDIO_OUT's file alone")
+    "none|unix,dos,android,win32|ring|no audio device: KIT_AUDIO_OUT's file alone")
 foreach(xspe_ah opl2 opl3 speaker sdl3 oss alsa pulse pipewire asio aaudio opensles tinyalsa none)
     string(TOUPPER ${xspe_ah} xspe_ah_u)
     if(DEFINED CACHE{XSPE_AUDIO_${xspe_ah_u}})
@@ -640,7 +669,7 @@ xspe_host_option(XSPE_MEDIA_HOST auto
     "auto|=ffmpeg,none|the platform's best media host that builds (ffmpeg where it builds, else none)"
     "ffmpeg|unix|FFmpeg's libavcodec decoders and libswscale's conversions, built from cpmfile.json's release (media/medffm.c, cmake/ffmpeg.cmake)"
     "i915|unix|H.264 on the Intel GPU's video engine (MFX), command streams of our own, no library, every other codec answering HOST-MEDIA-UNBUILT (media/medmfx.c, docs/media.md)"
-    "none|unix,dos,android|no decoder: every open answers HOST-MEDIA-UNBUILT (media/media.c's own, or the dos resolute's)")
+    "none|unix,dos,android,win32|no decoder: every open answers HOST-MEDIA-UNBUILT (media/media.c's own, or the dos resolute's)")
 foreach(xspe_mh ${XSPE_MEDIA_HOST_NAMES})
     string(TOUPPER ${xspe_mh} xspe_mh_u)
     if(XSPE_MEDIA_HOST_IS STREQUAL xspe_mh)
@@ -744,14 +773,14 @@ xspe_switch(agb-2d VAR XSPE_NDS2D_AGB
     DOC "the 2D engine (src/isa/nds2d) is the GBA's display: 240 dots a line, its bitmap modes, its 5-bit colour effects, none of the DS's additions")
 # Horizon's choices that differ by mode (the maintainer's answers of 2026-12-05): mle keeps what a
 # traditional emulator guarantees, hle does what is enough for a commercial game
-if(WIN32)
+if(XSPE_ON_WINDOWS)
     set(xspe_shm_alias_hle OFF)
 else()
     set(xspe_shm_alias_hle ON)
 endif()
 xspe_switch(shm-alias VAR XSPE_SHM_ALIAS HLE ${xspe_shm_alias_hle} MLE OFF LLE OFF
     DOC "a shared memory's map is a second view of its pages, with no copy (src/os/horizon/kernel/shmem.lisp); off, Map copies it in and Unmap back")
-if(WIN32 AND XSPE_SHM_ALIAS)
+if(XSPE_ON_WINDOWS AND XSPE_SHM_ALIAS)
     message(FATAL_ERROR "XSPE_SHM_ALIAS=ON (${XSPE_SWITCH_FROM_shm-alias}): the win32 resolute does not "
         "implement 4 KiB wide memory aliasing (VirtualAlloc 64 KiB granularity); -DXSPE_SHM_ALIAS=OFF")
 endif()
@@ -924,6 +953,8 @@ elseif(XSPE_PLATFORM STREQUAL "android")
     set(xspe_window_auto =android_sc,android_ndk,android_kms,android_fbdev,none)
 elseif(XSPE_GPU STREQUAL "mtl" OR APPLE)
     set(xspe_window_auto =sdl3,none)
+elseif(XSPE_PLATFORM STREQUAL "win32")
+    set(xspe_window_auto =none)
 elseif(WIN32)
     if(XSPE_GPU STREQUAL "dx12" OR xspe_win_native)
         set(xspe_window_auto =win_raw,sdl3,none)
@@ -965,7 +996,7 @@ xspe_host_option(XSPE_WINDOW_HOST auto
     "android_ndk|android+app|the app's ANativeWindow: a picture locked in the window's own buffer, VK_KHR_android_surface (window/winand.c)"
     "android_kms|android>=21+root|the display through atomic KMS, SurfaceFlinger stopped: dumb buffers as pictures and scanout buffers, non-blocking commits, the flip event read in the pump (window/winkms.c)"
     "android_fbdev|android+root|the display's framebuffer, /dev/graphics/fb0, mapped, two pages panned (window/winkms.c)"
-    "none|unix,dos,android|no window system: offscreen (--headless, --shot, --dump-frames), or the platform's direct display (MS-DOS: VESA)"
+    "none|unix,dos,android,win32|no window system: offscreen (--headless, --shot, --dump-frames), or the platform's direct display (MS-DOS: VESA)"
     "sdl|=sdl3|SDL's window: the newest SDL there is"
     "x11|=x11_raw,x11_xcb,x11_xlib|an X11 window: our own wire protocol, else XCB, else Xlib"
     "wayland|=wayland_raw|a Wayland window: our own wire protocol"
@@ -1152,7 +1183,7 @@ xspe_host_option(XSPE_INPUT_HOST auto
     "evdev|android+root,unix:Linux,unix:FreeBSD|the kernel's input devices, /dev/input/event*, read raw without a wait (tools/ctil/resolute/unix/evdev.c)"
     "android|=ainput,evdev|Android's input: the app's queue, or evdev when rooted"
     "x11|=x11_raw,x11_xinput,x11_core|the X11 window's own connection: x11_raw with the raw window, else XI2 through XCB, else XCB's core events"
-    "none|unix,dos,android|no device: slot 0 a pad with nothing pressed, the pad script still driving the state")
+    "none|unix,dos,android,win32|no device: slot 0 a pad with nothing pressed, the pad script still driving the state")
 foreach(xspe_ih ${XSPE_INPUT_HOST_NAMES})
     string(TOUPPER ${xspe_ih} xspe_ih_u)
     if(DEFINED CACHE{XSPE_INPUT_${xspe_ih_u}})
@@ -1212,7 +1243,7 @@ xspe_switch(window-mux VAR XSPE_WINDOW_MUXED DOC "a window a screen (XSPE_WINDOW
 # never a run-time switch; each row a command table src/hostisa/wait/<host>.lisp the frame's solver prices.
 # Implemented here: kevent, epoll, poll, select (tools/ctil/resolute/unix/framewait.h); the others are declared rows
 # (their tables), refused until written. Windows keeps its waits (win32.c), DOS its polling (dos.c).
-if(XSPE_PLATFORM STREQUAL "dos" OR WIN32)
+if(XSPE_PLATFORM STREQUAL "dos" OR XSPE_ON_WINDOWS)
     set(xspe_wait_auto =native)
 elseif(XSPE_PLATFORM STREQUAL "android")
     set(xspe_wait_auto =epoll,poll,select)
@@ -1259,7 +1290,7 @@ xspe_host_option(XSPE_WAIT_HOST auto
     "port|unix:SunOS|Solaris and illumos event ports: port_associate, port_getn with a timespec (declared)"
     "devpoll|unix:SunOS|Solaris's /dev/poll: DP_POLL with a millisecond timeout (declared)"
     "pollset|unix:AIX|AIX's pollset_poll (declared)"
-    "native|dos,unix:Windows|the platform's own: DOS polls the clock and the retrace, Windows its waitable timer and WaitForMultipleObjectsEx"
+    "native|dos,unix:Windows,win32|the platform's own: DOS polls the clock and the retrace, Windows its waitable timer and WaitForMultipleObjectsEx"
     "auto|${xspe_wait_auto}|the platform's best that builds")
 
 # ---- <build>/gen/build.lisp ----
@@ -1515,7 +1546,7 @@ else()
 endif()
 if(XSPE_PLATFORM STREQUAL "dos")
     set(xspe_os_lisp dos)
-elseif(WIN32)
+elseif(XSPE_ON_WINDOWS)
     set(xspe_os_lisp win32)
 else()
     set(xspe_os_lisp unix)

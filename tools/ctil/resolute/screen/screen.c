@@ -403,14 +403,11 @@ int32_t CTIL_N(host_scr_show)(uint32_t width, uint32_t height)
 			}
 		}
 		{
-			/* the window's show (x11_xcb: CopyArea and a reply's round trip) blocks: the frame's statistics */
-			struct timespec a, b;
-			int32_t r;
-			clock_gettime(CLOCK_MONOTONIC, &a);
-			r = CTIL_N(win_pic_show)(0, width, height);
-			clock_gettime(CLOCK_MONOTONIC, &b);
-			CTIL_N(frame_blocked)((uint64_t)(b.tv_sec - a.tv_sec) * 1000000000ull + (uint64_t)b.tv_nsec -
-					      (uint64_t)a.tv_nsec);
+			/* the window's show (x11_xcb: CopyArea and a reply's round trip) blocks: the frame's statistics, on
+			   the window's clock (win_now_ns: every platform's, Windows 98's too, which has no clock_gettime) */
+			uint64_t a = CTIL_N(win_now_ns)();
+			int32_t r = CTIL_N(win_pic_show)(0, width, height);
+			CTIL_N(frame_blocked)(CTIL_N(win_now_ns)() - a);
 			CTIL_N(frame_shown)();
 			return r;
 		}
@@ -432,7 +429,7 @@ int32_t CTIL_N(host_scr_guest)(uint32_t ea, uint32_t width, uint32_t height, uin
 #if SCR_GUEST
 	struct scr_guest *g = &G[buf < SCR_GUESTS ? buf : 0];
 	uint32_t gen = CTIL_N(host_fmem_gen)();
-	struct timespec a, b;
+	uint64_t a;
 	int r;
 	if (!S.open || !S.window || buf >= SCR_GUESTS || !width || !height || pitch < width * 4 ||
 	    (fourcc != FOURCC_BX24 && fourcc != FOURCC_XR24 && fourcc != FOURCC_XB24))
@@ -477,14 +474,13 @@ int32_t CTIL_N(host_scr_guest)(uint32_t ea, uint32_t width, uint32_t height, uin
 		}
 		return 0;
 	}
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	a = CTIL_N(win_now_ns)();
 	r = CTIL_N(win_dmabuf_show)(0, buf, -1);
-	clock_gettime(CLOCK_MONOTONIC, &b);
 	if (r) {
 		g->ok = 0;
 		return 0;
 	}
-	CTIL_N(frame_blocked)((uint64_t)(b.tv_sec - a.tv_sec) * 1000000000ull + (uint64_t)b.tv_nsec - (uint64_t)a.tv_nsec);
+	CTIL_N(frame_blocked)(CTIL_N(win_now_ns)() - a);
 	CTIL_N(frame_shown)();
 	n_inplace++;
 	S.shown = NULL;

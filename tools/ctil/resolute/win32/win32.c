@@ -25,6 +25,10 @@
 #include <cpuid.h>
 #include <x86intrin.h>
 #endif
+#ifdef CTIL_WIN32_9X
+#include <mmsystem.h>
+#endif
+#include "win9x.h" /* Windows 98's forms of the NT 6 calls (a build for Windows 9x alone) */
 
 #include "ctilrt.h"
 #include "win32.h"
@@ -180,6 +184,36 @@ void CTIL_N(host_write_bytes)(uint32_t ea, uint32_t len)
 		console_mid = *CTIL_N(mem_at)((uint32_t)(ea + len - 1)) != '\n';
 }
 
+#ifdef CTIL_WIN32_9X
+/* Windows 98 takes no flag with CP_UTF8 (MB_ERR_INVALID_CHARS is ERROR_INVALID_FLAGS) and drops a byte that is not
+   UTF-8 with no error: S is UTF-8 when the wide string gives S back; else it is the ANSI code page's, as below */
+static int win32_utf8_valid(const char *s)
+{
+	int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0), m, ok = 0;
+	wchar_t *w;
+	char *back;
+	if (n <= 0)
+		return 0;
+	w = (wchar_t *)malloc((size_t)n * sizeof *w);
+	if (!w)
+		return 0;
+	MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+	m = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+	back = m > 0 ? (char *)malloc((size_t)m) : NULL;
+	if (back) {
+		WideCharToMultiByte(CP_UTF8, 0, w, -1, back, m, NULL, NULL);
+		ok = strcmp(back, s) == 0;
+		free(back);
+	}
+	free(w);
+	return ok;
+}
+
+static int win32_utf8_to_wide(const char *s, wchar_t *buf, int cap)
+{
+	return MultiByteToWideChar(win32_utf8_valid(s) ? CP_UTF8 : CP_ACP, 0, s, -1, buf, cap);
+}
+#else
 static int win32_utf8_to_wide(const char *s, wchar_t *buf, int cap)
 {
 	int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, buf, cap);
@@ -187,6 +221,7 @@ static int win32_utf8_to_wide(const char *s, wchar_t *buf, int cap)
 		n = MultiByteToWideChar(CP_ACP, 0, s, -1, buf, cap);
 	return n;
 }
+#endif
 
 /* Convert UTF-8 (fallback: ACP) host path P to UTF-16 for *W APIs, adding \\?\
  * (or \\?\UNC\) when the resolved path meets or exceeds 240 wchars so Win32
@@ -3930,7 +3965,15 @@ uint64_t CTIL_N(host_wait_late)(void)
 	return wait_late_ns;
 }
 
-#if defined(__x86_64__) || defined(__i386__)
+/* the spins read the time-stamp counter in order, RDTSC after LFENCE: x86-64, and IA-32 with SSE2. An older
+   IA-32 target (a Windows 98 build for a Pentium III) has no LFENCE: its waits sleep, as unix.c's do */
+#if defined(__x86_64__) || (defined(__i386__) && defined(__SSE2__))
+#define WAIT_SPIN 1
+#else
+#define WAIT_SPIN 0
+#endif
+
+#if WAIT_SPIN
 static uint32_t wait_declared;
 static uint32_t wait_tsc_mhz;
 static int wait_mwaitx;
@@ -3979,7 +4022,7 @@ void CTIL_N(host_wait_run)(uint64_t ns, uint8_t way, uint32_t mhz)
 			Sleep((DWORD)((ns + UINT64_C(999999)) / UINT64_C(1000000)));
 		return;
 	}
-#if defined(__x86_64__) || defined(__i386__)
+#if WAIT_SPIN
 	{
 		int mwaitx = way == WAY_SPIN_MWAITX || way == WAY_SLEEP_MWAITX;
 		wait_declared = mhz;
@@ -3992,6 +4035,14 @@ void CTIL_N(host_wait_run)(uint64_t ns, uint8_t way, uint32_t mhz)
 		spin_until(end, mwaitx && wait_mwaitx);
 	}
 #else
+	{
+		static uint8_t said_spin;
+		if (!said_spin) {
+			said_spin = 1;
+			fprintf(stderr, CTIL_NAME ": a wait priced a spin (way %u), which this build's target cannot do (no "
+				"LFENCE to order RDTSC): it sleeps\n", (unsigned)way);
+		}
+	}
 	(void)end;
 	if (ns > 0)
 		Sleep((DWORD)((ns + UINT64_C(999999)) / UINT64_C(1000000)));
@@ -4175,6 +4226,11 @@ int main(int argc, char **argv)
 	}
 	CTIL_N(argc) = argc;
 	CTIL_N(argv) = argv;
+#ifdef CTIL_WIN32_9X
+	/* the timer at 1 ms, which host_sleep_usec's Sleep and the deadline wait's price (src/hostisa/platform/win32.lisp)
+	   are measured at: on the D600 (Windows 98 SE) Sleep(1) took up to 1.43 ms without it, 1.01 ms with it */
+	timeBeginPeriod(1);
+#endif
 	CTIL_N(fpu_init)();
 	CTIL_N(main)();
 	fflush(stdout);

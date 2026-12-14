@@ -41,6 +41,7 @@
 * [Input](#input)
 * [MS-DOS](#ms-dos)
   * [The PS3 on MS-DOS](#the-ps3-on-ms-dos)
+* [Windows 98](#windows-98)
 * [The Vita](#the-vita)
 * [A synthetic emuMMC](#a-synthetic-emummc)
 * [The JVM](#the-jvm)
@@ -1761,6 +1762,58 @@ name. Unlink, rmdir, rename, directory
 entries, ftruncate and times work; a directory moved to another directory
 is refused (MS-DOS renames a directory in its own folder only), and a
 file's time is the DOS clock's, not the guest's date.
+
+## Windows 98
+
+A build with `-DXSPE_PLATFORM=win32 -DXSPE_HOST=i386` makes the binary for
+Windows 98 Second Edition: `<build>/kit.gba.arm7tdmi.hle.exe`, a 32-bit
+console program (subsystem 4.0) that imports kernel32, msvcrt.dll and
+winmm alone. As on Android, the build stays the building system's: ctil
+and the tools are its programs, and only the kit is compiled and linked by
+mingw-w64's gcc (`XSPE_WIN32_CC`, default `i686-w64-mingw32-gcc`;
+cmake/win32plat.cmake). `XSPE_WIN32_OS` is the oldest Windows the kit runs
+on, `win98se` the one value now: the headers are given its version
+(`_WIN32_WINDOWS`, `WINVER` 0x0410, `_WIN32_WINNT` 0x0400), so that a call
+of a later Windows does not compile, and a host row says the version it
+needs as `win32>=<version>` (cmake/hostrow.cmake: 500 is Windows 2000, 600
+Vista). The C library is msvcrt.dll (`-mcrtdll=msvcrt-os`), never the
+UCRT, and winpthreads is not linked. The CPU is the IA-32 model's
+(`XSPE_I386_MODELS`; `-DXSPE_I386_FEATURES='mmx;fxsr;sse'` for a Pentium III
+or later). The build has no Vulkan, SDL 3 or FFmpeg; the window, input and
+audio hosts are `none` until their Windows 98 hosts are there, so a run is
+`--headless`.
+
+```sh
+cmake -S . -B build-w98 -G Ninja -DXSPE_PLATFORM=win32 -DXSPE_HOST=i386 -DXSPE_I386_MODELS=i686 \
+    -DXSPE_I386_FEATURES='mmx;fxsr;sse' -DXSPE_MACHINE=gba -DXSPE_GPU=sw
+cmake --build build-w98 --target kit
+```
+
+The win32 resolute is the one of later Windows, with Windows 98's forms of
+the calls that Windows 98 has not, in tools/ctil/resolute/win32/win9x.h
+([W32-9X], measured on Windows 98 SE): the slim locks as a lock word, the
+condition variables as a count and a semaphore, `InitOnceExecuteOnce`, the
+vectored exception handler (guest memory's commit on a fault) as one
+unhandled-exception filter, a read or write at an offset as
+`SetFilePointer` and the call under one lock, and every wide path call as
+its ANSI call in the code page (a name the code page cannot hold is
+refused; a path is at most 260 bytes). Windows 98's UTF-8 conversion takes
+no flag, so a path's UTF-8 is checked by a round trip. The file host is
+`pread`; `iocp` needs Vista. The run loop's waits are `Sleep` with the
+timer at 1 ms, and src/hostisa/platform/win32.lisp prices them
+(tests/hostisa/w32cal.c, measured on the machine).
+
+To check a kit on Windows 98 itself, `tests/win32/impchk.c` (built for it
+as its header says) reads the kit's imports and asks Windows for each: a
+kit that Windows 98 loads has none missing. `tests/win32/w9xtest.c` runs
+win9x.h's forms there (`w9xtest C:\TEMP`, "w9xtest: 0 failed"); ctest's
+`win32_w9x` builds it and checks its imports on any machine with mingw-w64,
+and runs it under wine with `XSPE_TEST_WIN_WINEPREFIX`. On the D600
+(Pentium M 1.4 GHz) the GBA's cartridges of tests/sys/gba (`gba_boot`,
+`gba_devices`, `gba_eeprom`, `gba_bioscalls`, `gba_sound`, `gba_rtc`,
+`gba_rec`) give their tests' peek words, interpreted (the GBA has no
+recompiler on i386, so `gba_rec`'s recompiler lines do not come), 10
+frames in 50 to 81 ms, and a paced run keeps up with real time.
 
 ## The Vita
 

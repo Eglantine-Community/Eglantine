@@ -6171,6 +6171,23 @@ read 2026-12-12; no licence stated.
 - **[W32-SPI]** Microsoft Learn, "SystemParametersInfoW function" (Win32,
   retrieved 2026-12-09): SPI_GETWORKAREA, the primary display's area less
   the task bar.
+- **[W32-9X]** Windows 98 Second Edition 4.10.2222 (98lite) on a Dell
+  Latitude D600 (Pentium M), measured 2026-12-14 with tests/win32/impchk.c,
+  tests/win32/w9xtest.c and probes of the same calls: its KERNEL32.DLL and
+  MSVCRT.DLL export none of AcquireSRWLockExclusive, ReleaseSRWLockExclusive,
+  SleepConditionVariableCS, SleepConditionVariableSRW, WakeConditionVariable,
+  WakeAllConditionVariable, InitOnceExecuteOnce, AddVectoredExceptionHandler,
+  GetFileSizeEx and `_putenv_s`; CreateFileW returns NULL with error 120
+  (ERROR_CALL_NOT_IMPLEMENTED) and msvcrt's `_wfopen` fails; ReadFile and
+  WriteFile of a file with an OVERLAPPED fail with error 87
+  (ERROR_INVALID_PARAMETER); MultiByteToWideChar with CP_UTF8 and
+  MB_ERR_INVALID_CHARS fails with error 1004 (ERROR_INVALID_FLAGS), and with
+  no flag drops a byte that is not UTF-8 and says nothing; WideCharToMultiByte
+  to CP_ACP sets its used-default flag for a character the code page has not;
+  SetUnhandledExceptionFilter's filter sees an access violation of a thread
+  that CreateThread made, and EXCEPTION_CONTINUE_EXECUTION continues it;
+  SSE2 runs; a reserve of 1536 MiB is taken; QueryPerformanceFrequency is
+  1193180 Hz.
 - **[W32-RAW]** Microsoft Learn, "Raw Input", "RAWINPUTDEVICE structure",
   "RAWKEYBOARD structure", "RAWMOUSE structure" and "WM_INPUT message"
   (Win32, retrieved 2026-12-09): RegisterRawInputDevices (usage page 01h,
