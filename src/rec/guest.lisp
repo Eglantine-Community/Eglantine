@@ -139,7 +139,8 @@
    dirty aliases stored, pc and npc, the count, the exit sequence (at most
    *rec-nalias* + 16 forms of 15 bytes) and the pool, 16-aligned, with the
    values the next instruction may add"
-  (and (<= (+ *rec-pos* +rec-insn-max-bytes+ (* 15 (+ *rec-nalias* 32)) 15 (* 16 (+ *rec-npool* +rec-pool-insn+)))
+  (and (<= (+ *rec-pos* +rec-insn-max-bytes+ (* 15 (+ *rec-nalias* 32)) (* 96 (+ *rec-scold-n* 1))
+              15 (* 16 (+ *rec-npool* +rec-pool-insn+)))
            *rec-code-limit*)
        (<= (+ *rec-npool* +rec-pool-insn+) +rec-pool-max+)
        (<= (+ *rec-nfix* +rec-pool-insn+) +rec-pool-max+)))
@@ -219,6 +220,7 @@
           (,begin)
           ;; an ahead-of-time block (aot.lisp) returns at each exit: no link cells in an object
           (setq *rec-chain* ,(if chain '(if (= *rec-aot* 1) 0 1) 0) *rec-cell-per-inst* ,(if (and chain local) 1 0)
+                *rec-space-cold-on* ,(if (and local (not (rec-i386-p))) 1 0)
                 *rec-chain-guard* ,guard
                 *rec-call-hook-on* ,(if call-hook
                                         (if call-hook-if `(if ,call-hook-if 1 0) 1)

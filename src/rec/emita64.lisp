@@ -301,7 +301,7 @@
 (defun rec-emit-prologue ()
   "-> the entry offset. The exit sequence comes first, so that early exits branch back to a known place"
   (setq *rec-pos* 0 *rec-dirty* 0 *rec-exit* 0 *rec-npc-set* 0 *rec-aot-nrel* 0 *rec-aot-ended* 0
-        *rec-npool* 0 *rec-nfix* 0)
+        *rec-npool* 0 *rec-nfix* 0 *rec-scold-n* 0)
   (rec-choose-saved)
   (rec-emit-epilogue)
   (let ((entry *rec-pos*))

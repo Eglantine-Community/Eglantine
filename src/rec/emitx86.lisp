@@ -669,7 +669,7 @@
 (defun rec-emit-prologue ()
   "-> the entry offset. The exit sequence comes first, so that early exits
    jump back to a known place"
-  (setq *rec-pos* 0 *rec-dirty* 0 *rec-exit* 0 *rec-npc-set* 0 *rec-aot-nrel* 0 *rec-aot-ended* 0)
+  (setq *rec-pos* 0 *rec-dirty* 0 *rec-exit* 0 *rec-npc-set* 0 *rec-aot-nrel* 0 *rec-aot-ended* 0 *rec-scold-n* 0)
   (rec-choose-saved)
   (rec-emit-epilogue)
   (let ((entry *rec-pos*) (pad (rec-stack-pad)))
@@ -709,6 +709,7 @@
    its run's budget (rec-emit-link)"
   (declare (type u64 pc) (type u32 n cost))
   (when (= *rec-aot-ended* 1)
+    (rec-space-flush-cold)
     (rec-pool-flush)
     (return-from rec-emit-end nil))
   ;; in a function's frame a jump to its own blocks keeps the aliases; aot.lisp stores them at an exit
@@ -731,7 +732,8 @@
         ((= *rec-aot* 1) (rec-aot-end pc n))
         (t (rec-x86 (rec-form mov.r32.imm32) 0 0 0 n)
            (rec-emit-epilogue)))
-  ;; the block's 128-bit constants, after its last instruction (vec.lisp)
+  ;; cold space-store write-hook stubs and the block's 128-bit constants, after its exit
+  (rec-space-flush-cold)
   (rec-pool-flush))
 
 ;; A seeded variant (isel's front.lisp: a field of a slot the pair leaves out taken at a value the machine

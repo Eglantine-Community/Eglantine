@@ -123,9 +123,13 @@
 
 (defconstant +no-reg+ 255)
 
-(declaim (type u8 *rec-chain* *rec-cell-per-inst*) (type u32 *rec-cell-now*))
+(declaim (type u8 *rec-chain* *rec-cell-per-inst* *rec-space-cold-on*) (type u32 *rec-cell-now* *rec-scold-n*))
 (defparameter *rec-chain* 0 "1: the guest's blocks link their normal exits (hosts.lisp)")
 (defparameter *rec-cell-now* 0 "the link cell of the block being written (a local table's: its first)")
+(defparameter *rec-space-cold-on* 0 "1: defer space-store write-hook checks to a cold tail after block end")
+(defparameter *rec-scold-n* 0 "pending cold space-store stubs for the current block (space.lisp)")
+(declaim (notinline rec-space-flush-cold))
+(defun rec-space-flush-cold () (setq *rec-scold-n* 0) nil)
 (declaim (type (signed-byte 32) *rec-chain-guard*))
 (defparameter *rec-chain-guard* -1
   "the offset in the guest's state of a byte that must be 0 for a normal exit to follow its link (the SPU's
@@ -717,6 +721,7 @@
           (rec-emit-link n cost)
           (progn (rec-mov-imm ,result n)
                  (rec-emit-epilogue)))
+      (rec-space-flush-cold)
       (rec-pool-flush)
       nil)
 
