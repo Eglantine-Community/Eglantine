@@ -124,6 +124,8 @@ static void win_pixel_size(uint32_t i, uint32_t *w, uint32_t *h)
 #endif
 
 extern VkDevice CTIL_N(vk_device);    /* vulkan.c: extension commands are looked up through it */
+extern void (*CTIL_N(vk_retire_sampler_fn))(VkDevice dev, VkSampler s, const VkAllocationCallbacks *alloc);
+extern void (*CTIL_N(vk_retire_image_view_fn))(VkDevice dev, VkImageView v, const VkAllocationCallbacks *alloc);
 
 #define MAX_IMAGES 2048
 #define UPLOAD_SIZE (256u << 20)    /* the upload space */
@@ -257,6 +259,11 @@ static struct {
 	/* images freed while a frame is recording or in flight: destroyed once that slot's fence completes */
 	struct target retire[FRAMES_IN_FLIGHT][MAX_IMAGES];
 	uint32_t nretire[FRAMES_IN_FLIGHT];
+	/* image views and samplers freed while a frame is recording or in flight */
+	VkImageView *retire_views[FRAMES_IN_FLIGHT];
+	uint32_t nretire_views[FRAMES_IN_FLIGHT], cap_retire_views[FRAMES_IN_FLIGHT];
+	VkSampler *retire_samplers[FRAMES_IN_FLIGHT];
+	uint32_t nretire_samplers[FRAMES_IN_FLIGHT], cap_retire_samplers[FRAMES_IN_FLIGHT];
 	/* textures: the write-back buffer, the texture set layout */
 	VkBuffer wb_buf;
 	VkDeviceMemory wb_mem;
@@ -678,6 +685,66 @@ static void drain_retire(uint32_t s)
 	for (i = 0; i < P.nretire[s]; i++)
 		destroy_image(&P.retire[s][i]);
 	P.nretire[s] = 0;
+	for (i = 0; i < P.nretire_views[s]; i++)
+		if (P.retire_views[s][i])
+			vkDestroyImageView(P.dev, P.retire_views[s][i], NULL);
+	P.nretire_views[s] = 0;
+	for (i = 0; i < P.nretire_samplers[s]; i++)
+		if (P.retire_samplers[s][i])
+			vkDestroySampler(P.dev, P.retire_samplers[s][i], NULL);
+	P.nretire_samplers[s] = 0;
+}
+
+static void retire_or_destroy_image_view(VkDevice dev, VkImageView v, const VkAllocationCallbacks *alloc)
+{
+	uint32_t s;
+	if (!v)
+		return;
+	if (!P.open || dev != P.dev || alloc || (!P.recording && !P.submitted[0] && !P.submitted[1])) {
+		vkDestroyImageView(dev, v, alloc);
+		return;
+	}
+	s = P.recording ? P.slot : P.last_submit_slot;
+	if (P.nretire_views[s] == P.cap_retire_views[s]) {
+		uint32_t ncap = P.cap_retire_views[s] ? P.cap_retire_views[s] * 2u : 64u;
+		VkImageView *np = (VkImageView *)realloc(P.retire_views[s], (size_t)ncap * sizeof *np);
+		if (!np) {
+			device_wait_idle();
+			drain_retire(0);
+			drain_retire(1);
+			vkDestroyImageView(dev, v, alloc);
+			return;
+		}
+		P.retire_views[s] = np;
+		P.cap_retire_views[s] = ncap;
+	}
+	P.retire_views[s][P.nretire_views[s]++] = v;
+}
+
+static void retire_or_destroy_sampler(VkDevice dev, VkSampler smp, const VkAllocationCallbacks *alloc)
+{
+	uint32_t s;
+	if (!smp)
+		return;
+	if (!P.open || dev != P.dev || alloc || (!P.recording && !P.submitted[0] && !P.submitted[1])) {
+		vkDestroySampler(dev, smp, alloc);
+		return;
+	}
+	s = P.recording ? P.slot : P.last_submit_slot;
+	if (P.nretire_samplers[s] == P.cap_retire_samplers[s]) {
+		uint32_t ncap = P.cap_retire_samplers[s] ? P.cap_retire_samplers[s] * 2u : 64u;
+		VkSampler *np = (VkSampler *)realloc(P.retire_samplers[s], (size_t)ncap * sizeof *np);
+		if (!np) {
+			device_wait_idle();
+			drain_retire(0);
+			drain_retire(1);
+			vkDestroySampler(dev, smp, alloc);
+			return;
+		}
+		P.retire_samplers[s] = np;
+		P.cap_retire_samplers[s] = ncap;
+	}
+	P.retire_samplers[s][P.nretire_samplers[s]++] = smp;
 }
 
 static uint64_t hash_rgb(const uint8_t *p, uint32_t pixels);
@@ -1486,9 +1553,19 @@ static uint32_t prog_offsets[3];
 static void bind_program_set(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipelineLayout layout,
 	const uint32_t *offsets, uint32_t chunk)
 {
-	uint32_t local[3], i;
-	for (i = 0; i < 3; i++)
-		local[i] = offsets[i] % P.up_chunk;
+	uint32_t local[3], gcn_range;
+	if (P.up_chunk == 0 || chunk >= P.up_n)
+		return;
+	gcn_range = GCN_DATA_BYTES < P.up_chunk ? GCN_DATA_BYTES : P.up_chunk;
+	local[0] = offsets[0] % P.up_chunk;
+	local[1] = offsets[1] % P.up_chunk;
+	local[2] = offsets[2] % P.up_chunk;
+	if (VP_BANK_BYTES > P.up_chunk || (uint64_t)local[0] + VP_BANK_BYTES > P.up_chunk)
+		local[0] = 0;
+	if (FP_BANK_BYTES > P.up_chunk || (uint64_t)local[1] + FP_BANK_BYTES > P.up_chunk)
+		local[1] = 0;
+	if ((uint64_t)local[2] + gcn_range > P.up_chunk)
+		local[2] = 0;
 	vkCmdBindDescriptorSets(cb, point, layout, 1, 1, &P.prog_set[chunk], 3, local);
 }
 static int make_program_set(void)
@@ -1538,9 +1615,9 @@ static int make_program_set(void)
 			return -1;
 		bi[0].buffer = bi[1].buffer = bi[2].buffer = P.up_buf[i];
 		bi[0].offset = bi[1].offset = bi[2].offset = 0;
-		bi[0].range = VP_BANK_BYTES;
-		bi[1].range = FP_BANK_BYTES;
-		bi[2].range = GCN_DATA_BYTES;
+		bi[0].range = VP_BANK_BYTES < P.up_chunk ? VP_BANK_BYTES : P.up_chunk;
+		bi[1].range = FP_BANK_BYTES < P.up_chunk ? FP_BANK_BYTES : P.up_chunk;
+		bi[2].range = GCN_DATA_BYTES < P.up_chunk ? GCN_DATA_BYTES : P.up_chunk;
 		memset(w, 0, sizeof w);
 		w[0].sType = w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		w[0].dstSet = w[1].dstSet = P.prog_set[i];
@@ -1610,6 +1687,7 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 	if (P.open)
 		return 0;
 	memset(&P, 0, sizeof P);
+	memset(prog_offsets, 0, sizeof prog_offsets);
 	P.width = width;
 	P.height = height;
 	P.fullscreen = (mode & 4) != 0;
@@ -1769,6 +1847,8 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 		P.frame_dump = getenv(CTIL_ENV("PRESENT_DUMP")) != NULL ? 1u : 0u;
 	}
 	P.open = 1;
+	CTIL_N(vk_retire_sampler_fn) = retire_or_destroy_sampler;
+	CTIL_N(vk_retire_image_view_fn) = retire_or_destroy_image_view;
 	P.sync_wb = (getenv(CTIL_ENV("VK_SYNC_WRITEBACK")) && strcmp(getenv(CTIL_ENV("VK_SYNC_WRITEBACK")), "0") != 0)
 			    ? 1u
 			    : 0u;
@@ -1787,8 +1867,17 @@ void CTIL_N(host_vkp_close)(void)
 	show_stop();
 #endif
 	device_wait_idle();
-	for (i = 0; i < FRAMES_IN_FLIGHT; i++)
+	CTIL_N(vk_retire_sampler_fn) = NULL;
+	CTIL_N(vk_retire_image_view_fn) = NULL;
+	for (i = 0; i < FRAMES_IN_FLIGHT; i++) {
 		drain_retire(i);
+		free(P.retire_views[i]);
+		free(P.retire_samplers[i]);
+		P.retire_views[i] = NULL;
+		P.retire_samplers[i] = NULL;
+		P.cap_retire_views[i] = 0;
+		P.cap_retire_samplers[i] = 0;
+	}
 	for (i = 0; i < P.nimg; i++)
 		destroy_image(&P.img[i]);
 	destroy_image(&P.out);
@@ -3545,9 +3634,24 @@ void CTIL_N(host_vkp_texture_copy_box)(uint32_t image, uint32_t level, uint32_t 
 {
 	struct target *t;
 	VkBufferImageCopy c;
-	if (image == 0 || image > P.nimg || !P.img[image - 1].image)
+	uint32_t eff_d, mw, mh, md;
+	if (!P.open || image == 0 || image > P.nimg || !P.img[image - 1].image || width == 0 || height == 0 ||
+	    P.up_chunk == 0 || (offset / P.up_chunk) >= P.up_n)
 		return;
 	t = &P.img[image - 1];
+	eff_d = depth ? depth : 1u;
+	mw = level < 32 ? (t->width >> level) : 0u;
+	mh = level < 32 ? (t->height >> level) : 0u;
+	md = level < 32 ? ((t->extent ? t->extent : 1u) >> level) : 0u;
+	if (!mw)
+		mw = 1u;
+	if (!mh)
+		mh = 1u;
+	if (!md)
+		md = 1u;
+	if (level >= t->levels || layer >= t->layers ||
+	    (uint64_t)x + width > mw || (uint64_t)y + height > mh || (uint64_t)z + eff_d > md)
+		return;
 	CTIL_N(host_vkp_image_use)(image, 3);
 	memset(&c, 0, sizeof c);
 	c.bufferOffset = offset % P.up_chunk;
@@ -3561,7 +3665,7 @@ void CTIL_N(host_vkp_texture_copy_box)(uint32_t image, uint32_t level, uint32_t 
 	c.imageOffset.z = (int32_t)z;
 	c.imageExtent.width = width;
 	c.imageExtent.height = height;
-	c.imageExtent.depth = depth ? depth : 1;
+	c.imageExtent.depth = eff_d;
 	vkCmdCopyBufferToImage(P.cb[P.slot], P.up_buf[up_index(offset)], t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 }
 
@@ -3744,11 +3848,13 @@ int32_t CTIL_N(host_vkp_read_image_rect)(uint32_t image, uint32_t x, uint32_t y,
 	struct target *t;
 	VkBufferImageCopy c;
 	VkImageLayout was;
-	if (image == 0 || image > P.nimg || !P.img[image - 1].image)
+	if (!P.open || image == 0 || image > P.nimg || !P.img[image - 1].image || width == 0 || height == 0)
+		return -1;
+	t = &P.img[image - 1];
+	if ((uint64_t)x + width > t->width || (uint64_t)y + height > t->height)
 		return -1;
 	if ((uint64_t)offset + (uint64_t)width * height * texel_bytes > WRITEBACK_SIZE)
 		return -1;
-	t = &P.img[image - 1];
 	was = t->layout;
 	CTIL_N(host_vkp_image_use)(image, 2);
 	memset(&c, 0, sizeof c);
@@ -3797,6 +3903,10 @@ void CTIL_N(host_vkp_wait)(void)
 			P.submitted[s] = 0;
 			slot_done(s);
 		}
+	}
+	if (!P.recording) {
+		drain_retire(0);
+		drain_retire(1);
 	}
 }
 
@@ -4640,7 +4750,9 @@ void CTIL_N(host_vkp_compute_dispatch)(uint64_t pipeline, uint32_t offset, uint3
 	VkDescriptorSet set;
 	VkMemoryBarrier mb;
 	uint32_t offsets[3], i;
-	if (!P.comp_layout || !pipeline || gx == 0 || gy == 0 || gz == 0)
+	if (!P.open || !P.comp_layout || !pipeline || gx == 0 || gy == 0 || gz == 0 ||
+	    (n > 0 && !w) || n > TEXTURE_BINDINGS + STORAGE_BINDINGS ||
+	    P.up_chunk == 0 || (offset / P.up_chunk) >= P.up_n)
 		return;
 	CTIL_N(host_vkp_frame_begin)();
 	if (P.comp_sets[P.slot] >= COMPUTE_SETS) {

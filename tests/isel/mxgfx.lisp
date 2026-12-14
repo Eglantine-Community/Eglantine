@@ -644,4 +644,130 @@
                           (= (gfx-ref *g* texture 3 kind) (gfx-code texture-kind d2))
                           (= (gfx-ref *g* texture 3 samples) 4))))
 
+;;; ---- 9. Regression tests for #1999: 40-bit VA bounds, reset defaults, pushbuffer header, NaN ----
+
+(chk "va-bounds-helpers"
+     (and (= +mxgfx-va-limit+ #x10000000000)
+          (= (mxgfx-valid-va-p 0) 0)
+          (= (mxgfx-valid-va-p #x1000) 1)
+          (= (mxgfx-valid-va-p #xFFFFFFFFFF) 1)
+          (= (mxgfx-valid-va-p #x10000000000) 0)
+          (= (mxgfx-clamp-span 0 64) 0)
+          (= (mxgfx-clamp-span #x10000000000 64) 0)
+          (= (mxgfx-clamp-span #xFFFFFFFFF0 64) 16)
+          (= (mxgfx-clamp-span #x2000 64) 64)))
+
+(let ((h0 (mxgfx-decode-pb-header #x0001FFF0))
+      (h1 (mxgfx-decode-pb-header (isa.sm53:pb-header isa.sm53:+pb-increasing+ 2 #x123 4)))
+      (h4 (mxgfx-decode-pb-header (isa.sm53:pb-header isa.sm53:+pb-inline+ 1 #x45 7))))
+  (chk "pb-header-decode"
+       (and (= (ldb (byte 3 32) h0) 0)
+            (logbitp 62 h0)
+            (not (logbitp 63 h0))
+            (= (ldb (byte 13 16) h0) 0)
+            (= (ldb (byte 3 12) h0) 7)
+            (= (ldb (byte 12 0) h0) #xFF0)
+            (logbitp 63 h1)
+            (not (logbitp 62 h1))
+            (= (ldb (byte 13 16) h1) 4)
+            (= (ldb (byte 3 12) h1) 2)
+            (= (ldb (byte 12 0) h1) #x123)
+            (logbitp 63 h4)
+            (logbitp 61 h4)
+            (= (ldb (byte 13 16) h4) 0))))
+
+;; Default SET_ALPHA_FUNC (0x0000) when alpha-test disabled is normalized to OGL_ALWAYS without odd-value warning;
+;; explicit enabled alpha-test with 0x0000 preserves the diagnostic path.
+(let ((odd-before isa.sm53::*mx-odd-values*)
+      (m-af (isa.sm53:mxr :3d isa.sm53::set-alpha-func))
+      (m-df (isa.sm53:mxr :3d isa.sm53::set-depth-func))
+      (m-at (isa.sm53:mxr :3d isa.sm53::set-alpha-test)))
+  (setf (isa.sm53::mx-r3d +ch+ m-af) 0
+        (isa.sm53::mx-r3d +ch+ m-at) 0)
+  (mxgfx-sync-tests +ch+ *g*)
+  (chk "alpha-func-reset-default"
+       (and (= isa.sm53::*mx-odd-values* odd-before)
+            (= (isa.sm53::mx-r3d +ch+ m-af) #x0207)
+            (= (gfx-ref *g* alpha-test compare) (gfx-code compare-op always))))
+  (setf (isa.sm53::mx-r3d +ch+ m-af) 0
+        (isa.sm53::mx-r3d +ch+ m-df) 0)
+  (mxgfx-reset-defaults +ch+)
+  (chk "mxgfx-reset-defaults"
+       (and (= (isa.sm53::mx-r3d +ch+ m-af) #x0207)
+            (= (isa.sm53::mx-r3d +ch+ m-df) #x0207)))
+  (setf (isa.sm53::mx-r3d +ch+ m-af) 0
+        (isa.sm53::mx-r3d +ch+ m-at) 1)
+  (mxgfx-sync-tests +ch+ *g*)
+  (chk "alpha-func-enabled-zero-warns"
+       (and (= (isa.sm53::mx-r3d +ch+ m-af) 0)
+            (= isa.sm53::*mx-odd-values* (+ odd-before 1)))))
+
+;; Out-of-bounds (>= 0x10000000000) GMMU VAs are rejected/cleared across targets, vertex streams, TIC pools, cbufs, and indirect ops.
+(let ((g2 (make-gfx)))
+  (setf (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-color-target-a 2)) #x100
+        (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-color-target-b 2)) 0
+        (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-color-target-width 2)) 64
+        (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-color-target-height 2)) 64
+        (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-color-target-format 2))
+        (isa.sm53:mxv :3d isa.sm53::set-color-target-format isa.sm53::v isa.sm53::a8b8g8r8))
+  (mxgfx-sync-targets +ch+ g2)
+  (chk "target-va-40bit-guard" (= (gfx-ref g2 attachment 2 address) 0))
+
+  (setf (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-vertex-stream-a-format 4))
+        (isa.sm53:mxw :3d isa.sm53::set-vertex-stream-a-format (isa.sm53::enable 1) (isa.sm53::stride 16))
+        (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-vertex-stream-a-location-a 4)) #x100
+        (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-vertex-stream-a-location-b 4)) 0)
+  (mxgfx-sync-input +ch+ g2 (gfx-code topology triangle-list))
+  (chk "vtx-stream-va-40bit-guard"
+       (and (= (gfx-ref g2 vertex-buffer 4 address) 0)
+            (= (gfx-ref g2 vertex-buffer 4 size) 0)))
+
+  ;; TIC with address-bits47to32 = #x100 (#x10000000000) must be refused and zero texture address/dims.
+  (let ((tw (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0)))
+    (setf (isa.sm53::mxt :tic-bl tw isa.sm53::components) (isa.sm53::mxtv :tic-bl isa.sm53::components isa.sm53::sizes-a8b8g8r8)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::r-data-type) (isa.sm53::mxtv :tic-bl isa.sm53::r-data-type isa.sm53::num-unorm)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::g-data-type) (isa.sm53::mxtv :tic-bl isa.sm53::g-data-type isa.sm53::num-unorm)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::b-data-type) (isa.sm53::mxtv :tic-bl isa.sm53::b-data-type isa.sm53::num-unorm)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::a-data-type) (isa.sm53::mxtv :tic-bl isa.sm53::a-data-type isa.sm53::num-unorm)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::x-source) (isa.sm53::mxtv :tic-bl isa.sm53::x-source isa.sm53::in-r)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::y-source) (isa.sm53::mxtv :tic-bl isa.sm53::y-source isa.sm53::in-g)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::z-source) (isa.sm53::mxtv :tic-bl isa.sm53::z-source isa.sm53::in-b)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::w-source) (isa.sm53::mxtv :tic-bl isa.sm53::w-source isa.sm53::in-a)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::header-version) (isa.sm53::mxtv :tic-bl isa.sm53::header-version isa.sm53::select-blocklinear)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::texture-type) (isa.sm53::mxtv :tic-bl isa.sm53::texture-type isa.sm53::two-d)
+          (isa.sm53::mxt :tic-bl tw isa.sm53::address-bits47to32) #x100
+          (isa.sm53::mxt :tic-bl tw isa.sm53::width-minus-one) 15
+          (isa.sm53::mxt :tic-bl tw isa.sm53::height-minus-one) 15)
+    (dotimes (i 8)
+      (gput (+ +tic-pool+ (* 6 32) (* i 4)) (aref tw i)))
+    (setf (gfx-ref g2 texture 4 address) #xDEAD
+          (gfx-ref g2 texture 4 width) 99)
+    (chk "tic-va-40bit-guard"
+         (and (= (mxgfx-sync-texture +ch+ g2 4 (logior 6 (ash 5 20))) 0)
+              (= (gfx-ref g2 texture 4 address) 0)
+              (= (gfx-ref g2 texture 4 width) 0))))
+
+  ;; OOB TIC pool VA (#x10000000000) refused before pool read.
+  (let ((save-a (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-tex-header-pool-a)))
+        (save-b (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-tex-header-pool-b))))
+    (setf (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-tex-header-pool-a)) #x100
+          (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-tex-header-pool-b)) 0)
+    (chk "tic-pool-va-40bit-guard" (= (mxgfx-sync-texture +ch+ g2 4 0) 0))
+    (setf (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-tex-header-pool-a)) save-a
+          (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-tex-header-pool-b)) save-b))
+
+  ;; Cbuf OOB word-off & OOB VA + NaN clamp + indirect VA guards.
+  (setf (isa.sm53::mx-r3d +ch+ (isa.sm53:mxr :3d isa.sm53::set-render-enable-c)) 1
+        (gfx-ref g2 constant-buffer 0 address) #x10000000000
+        (gfx-ref g2 constant-buffer 0 size) 256)
+  (chk "cbuf-and-nan-and-indirect-guards"
+       (and (= (mxgfx-cbuf-word g2 (gfx-code shade-stage vertex) 0 0) 0)
+            (= (mxgfx-cbuf-word *g* (gfx-code shade-stage vertex) 0 #x4000) 0)
+            (= (mxgfx-clamp01 (bits-f32 #x7FC00000)) 0.0)
+            (= (mxgfx-draw-indirect +ch+ g2 0 0 #x10000000000 0 1 16) 0)
+            (progn
+              (setf (gfx-ref g2 dispatch buffer) 0)
+              (mxgfx-dispatch-indirect g2 #x10000000000 0 1 1 1 0)
+              (= (gfx-ref g2 dispatch buffer) 0)))))
+
 (format t "isel_mxgfx: ~D checks, ~D fails~%" *checks* *fails*)

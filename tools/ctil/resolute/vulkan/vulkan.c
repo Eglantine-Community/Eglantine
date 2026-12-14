@@ -22,6 +22,9 @@
 
 /* the device extension commands are looked up through (present.c sets it) */
 VkDevice CTIL_N(vk_device);
+/* optional retirement hooks registered by present.c while a frame is recording or in flight */
+void (*CTIL_N(vk_retire_sampler_fn))(VkDevice dev, VkSampler s, const VkAllocationCallbacks *alloc);
+void (*CTIL_N(vk_retire_image_view_fn))(VkDevice dev, VkImageView v, const VkAllocationCallbacks *alloc);
 
 uint64_t CTIL_N(host_vk_arena_base)(uint8_t *bytes)
 {
@@ -31,6 +34,8 @@ uint64_t CTIL_N(host_vk_arena_base)(uint8_t *bytes)
 void CTIL_N(host_vk_cmd_set_viewport)(uint64_t command_buffer, uint32_t first_viewport,
 	uint32_t viewport_count, uint64_t p_viewports)
 {
+	if (!command_buffer || viewport_count == 0 || !p_viewports)
+		return;
 	vkCmdSetViewport((VkCommandBuffer)(uintptr_t)command_buffer, first_viewport, viewport_count,
 		(const VkViewport *)(uintptr_t)p_viewports);
 }
@@ -38,6 +43,8 @@ void CTIL_N(host_vk_cmd_set_viewport)(uint64_t command_buffer, uint32_t first_vi
 void CTIL_N(host_vk_cmd_set_scissor)(uint64_t command_buffer, uint32_t first_scissor,
 	uint32_t scissor_count, uint64_t p_scissors)
 {
+	if (!command_buffer || scissor_count == 0 || !p_scissors)
+		return;
 	vkCmdSetScissor((VkCommandBuffer)(uintptr_t)command_buffer, first_scissor, scissor_count,
 		(const VkRect2D *)(uintptr_t)p_scissors);
 }
@@ -94,6 +101,8 @@ void CTIL_N(host_vk_cmd_set_color_blend_equation_ext)(uint64_t command_buffer,
 void CTIL_N(host_vk_cmd_bind_pipeline)(uint64_t command_buffer, uint32_t pipeline_bind_point,
 	uint64_t pipeline)
 {
+	if (!command_buffer || !pipeline)
+		return;
 	vkCmdBindPipeline((VkCommandBuffer)(uintptr_t)command_buffer,
 		(VkPipelineBindPoint)pipeline_bind_point, (VkPipeline)(uintptr_t)pipeline);
 }
@@ -101,6 +110,8 @@ void CTIL_N(host_vk_cmd_bind_pipeline)(uint64_t command_buffer, uint32_t pipelin
 void CTIL_N(host_vk_cmd_bind_vertex_buffers)(uint64_t command_buffer, uint32_t first_binding,
 	uint32_t binding_count, uint64_t p_buffers, uint64_t p_offsets)
 {
+	if (!command_buffer || binding_count == 0 || !p_buffers || !p_offsets)
+		return;
 	vkCmdBindVertexBuffers((VkCommandBuffer)(uintptr_t)command_buffer, first_binding, binding_count,
 		(const VkBuffer *)(uintptr_t)p_buffers, (const VkDeviceSize *)(uintptr_t)p_offsets);
 }
@@ -108,24 +119,32 @@ void CTIL_N(host_vk_cmd_bind_vertex_buffers)(uint64_t command_buffer, uint32_t f
 void CTIL_N(host_vk_cmd_bind_index_buffer)(uint64_t command_buffer, uint64_t buffer, uint64_t offset,
 	uint32_t index_type)
 {
+	if (!command_buffer || !buffer)
+		return;
 	vkCmdBindIndexBuffer((VkCommandBuffer)(uintptr_t)command_buffer, (VkBuffer)(uintptr_t)buffer,
 		offset, (VkIndexType)index_type);
 }
 
 void CTIL_N(host_vk_cmd_begin_rendering)(uint64_t command_buffer, uint64_t p_rendering_info)
 {
+	if (!command_buffer || !p_rendering_info)
+		return;
 	vkCmdBeginRendering((VkCommandBuffer)(uintptr_t)command_buffer,
 		(const VkRenderingInfo *)(uintptr_t)p_rendering_info);
 }
 
 void CTIL_N(host_vk_cmd_end_rendering)(uint64_t command_buffer)
 {
+	if (!command_buffer)
+		return;
 	vkCmdEndRendering((VkCommandBuffer)(uintptr_t)command_buffer);
 }
 
 void CTIL_N(host_vk_cmd_draw)(uint64_t command_buffer, uint32_t vertex_count, uint32_t instance_count,
 	uint32_t first_vertex, uint32_t first_instance)
 {
+	if (!command_buffer || vertex_count == 0 || instance_count == 0)
+		return;
 	vkCmdDraw((VkCommandBuffer)(uintptr_t)command_buffer, vertex_count, instance_count, first_vertex,
 		first_instance);
 }
@@ -133,6 +152,8 @@ void CTIL_N(host_vk_cmd_draw)(uint64_t command_buffer, uint32_t vertex_count, ui
 void CTIL_N(host_vk_cmd_draw_indexed)(uint64_t command_buffer, uint32_t index_count,
 	uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance)
 {
+	if (!command_buffer || index_count == 0 || instance_count == 0)
+		return;
 	vkCmdDrawIndexed((VkCommandBuffer)(uintptr_t)command_buffer, index_count, instance_count,
 		first_index, vertex_offset, first_instance);
 }
@@ -154,6 +175,8 @@ int32_t CTIL_N(host_vk_create_graphics_pipelines)(uint64_t device, uint64_t pipe
 void CTIL_N(host_vk_cmd_clear_attachments)(uint64_t command_buffer, uint32_t attachment_count,
 	uint64_t p_attachments, uint32_t rect_count, uint64_t p_rects)
 {
+	if (!command_buffer || attachment_count == 0 || !p_attachments || rect_count == 0 || !p_rects)
+		return;
 	vkCmdClearAttachments((VkCommandBuffer)(uintptr_t)command_buffer, attachment_count,
 		(const VkClearAttachment *)(uintptr_t)p_attachments, rect_count,
 		(const VkClearRect *)(uintptr_t)p_rects);
@@ -201,15 +224,25 @@ int32_t CTIL_N(host_vk_create_sampler)(uint64_t device, uint64_t p_create_info, 
 
 void CTIL_N(host_vk_destroy_sampler)(uint64_t device, uint64_t sampler, uint64_t p_allocator)
 {
+	VkDevice dev = (VkDevice)(uintptr_t)device;
 	VkSampler s = (VkSampler)(uintptr_t)sampler;
+	const VkAllocationCallbacks *alloc = (const VkAllocationCallbacks *)(uintptr_t)p_allocator;
 	if (g_pipeline_record.on)
 		vk_record_sampler_drop(s);
-	vkDestroySampler((VkDevice)(uintptr_t)device, s, (const VkAllocationCallbacks *)(uintptr_t)p_allocator);
+	if (!dev || !s)
+		return;
+	if (!alloc && CTIL_N(vk_retire_sampler_fn)) {
+		CTIL_N(vk_retire_sampler_fn)(dev, s, alloc);
+		return;
+	}
+	vkDestroySampler(dev, s, alloc);
 }
 
 int32_t CTIL_N(host_vk_create_image_view)(uint64_t device, uint64_t p_create_info, uint64_t p_allocator,
 	uint64_t p_view)
 {
+	if (!device || !p_create_info || !p_view)
+		return (int32_t)VK_ERROR_INITIALIZATION_FAILED;
 	return vkCreateImageView((VkDevice)(uintptr_t)device,
 		(const VkImageViewCreateInfo *)(uintptr_t)p_create_info,
 		(const VkAllocationCallbacks *)(uintptr_t)p_allocator, (VkImageView *)(uintptr_t)p_view);
@@ -217,14 +250,24 @@ int32_t CTIL_N(host_vk_create_image_view)(uint64_t device, uint64_t p_create_inf
 
 void CTIL_N(host_vk_destroy_image_view)(uint64_t device, uint64_t image_view, uint64_t p_allocator)
 {
-	vkDestroyImageView((VkDevice)(uintptr_t)device, (VkImageView)(uintptr_t)image_view,
-		(const VkAllocationCallbacks *)(uintptr_t)p_allocator);
+	VkDevice dev = (VkDevice)(uintptr_t)device;
+	VkImageView v = (VkImageView)(uintptr_t)image_view;
+	const VkAllocationCallbacks *alloc = (const VkAllocationCallbacks *)(uintptr_t)p_allocator;
+	if (!dev || !v)
+		return;
+	if (!alloc && CTIL_N(vk_retire_image_view_fn)) {
+		CTIL_N(vk_retire_image_view_fn)(dev, v, alloc);
+		return;
+	}
+	vkDestroyImageView(dev, v, alloc);
 }
 
 void CTIL_N(host_vk_cmd_push_descriptor_set)(uint64_t command_buffer, uint32_t pipeline_bind_point,
 	uint64_t layout, uint32_t set, uint32_t descriptor_write_count, uint64_t p_descriptor_writes)
 {
 	static PFN_vkCmdPushDescriptorSetKHR fn;
+	if (!command_buffer || !layout || descriptor_write_count == 0 || !p_descriptor_writes)
+		return;
 	if (!fn && CTIL_N(vk_device))
 		fn = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(CTIL_N(vk_device), "vkCmdPushDescriptorSetKHR");
 	if (fn)
@@ -235,6 +278,8 @@ void CTIL_N(host_vk_cmd_push_descriptor_set)(uint64_t command_buffer, uint32_t p
 
 int32_t CTIL_N(host_vk_allocate_descriptor_sets)(uint64_t device, uint64_t p_allocate_info, uint64_t p_descriptor_sets)
 {
+	if (!device || !p_allocate_info || !p_descriptor_sets)
+		return (int32_t)VK_ERROR_INITIALIZATION_FAILED;
 	return vkAllocateDescriptorSets((VkDevice)(uintptr_t)device,
 		(const VkDescriptorSetAllocateInfo *)(uintptr_t)p_allocate_info,
 		(VkDescriptorSet *)(uintptr_t)p_descriptor_sets);
@@ -243,6 +288,10 @@ int32_t CTIL_N(host_vk_allocate_descriptor_sets)(uint64_t device, uint64_t p_all
 void CTIL_N(host_vk_update_descriptor_sets)(uint64_t device, uint32_t descriptor_write_count,
 	uint64_t p_descriptor_writes, uint32_t descriptor_copy_count, uint64_t p_descriptor_copies)
 {
+	if (!device || (descriptor_write_count && !p_descriptor_writes) || (descriptor_copy_count && !p_descriptor_copies))
+		return;
+	if (descriptor_write_count == 0 && descriptor_copy_count == 0)
+		return;
 	vkUpdateDescriptorSets((VkDevice)(uintptr_t)device, descriptor_write_count,
 		(const VkWriteDescriptorSet *)(uintptr_t)p_descriptor_writes, descriptor_copy_count,
 		(const VkCopyDescriptorSet *)(uintptr_t)p_descriptor_copies);
@@ -252,6 +301,9 @@ void CTIL_N(host_vk_cmd_bind_descriptor_sets)(uint64_t command_buffer, uint32_t 
 	uint64_t layout, uint32_t first_set, uint32_t descriptor_set_count, uint64_t p_descriptor_sets,
 	uint32_t dynamic_offset_count, uint64_t p_dynamic_offsets)
 {
+	if (!command_buffer || !layout || descriptor_set_count == 0 || !p_descriptor_sets ||
+	    (dynamic_offset_count && !p_dynamic_offsets))
+		return;
 	vkCmdBindDescriptorSets((VkCommandBuffer)(uintptr_t)command_buffer, (VkPipelineBindPoint)pipeline_bind_point,
 		(VkPipelineLayout)(uintptr_t)layout, first_set, descriptor_set_count,
 		(const VkDescriptorSet *)(uintptr_t)p_descriptor_sets, dynamic_offset_count,
