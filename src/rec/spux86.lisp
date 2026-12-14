@@ -339,7 +339,11 @@
                 (host-rec-count-add +lcode-count-ran+ k)
                 (host-rec-count-add +lcode-count-ran-native+ (host-code-chain-native))
                 (when (> k len) (host-rec-count-add +lcode-count-linked+ 1))
-                (host-rec-pending-set (host-code-last-cell) (isa.spu:spu-pc cpu) *rec-gen*)
+                ;; in lockstep, do not link past a block that ran a machine call: spu-rec-check checks up to the
+                ;; call and must not re-run an earlier call through a chain
+                (host-rec-pending-set (if (and (= *spu-rec-lockstep* 1) (= *spu-rec-pre-taken* 1))
+                                          +code-full+ (host-code-last-cell))
+                                      (isa.spu:spu-pc cpu) *rec-gen*)
                 (setf (isa.spu:spu-insn-count cpu) (wrap 64 (+ (isa.spu:spu-insn-count cpu) k)))
                 (host-lcode-leave-set 0)
                 (when (= *spu-rec-lockstep* 1) (spu-rec-check cpu k))

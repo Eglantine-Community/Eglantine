@@ -24,16 +24,11 @@
 (defmacro abs-target () `(ash (sext 16 i16) 2))
 (defmacro link-value () `(pref32 (wrap 18 (link-address))))
 
-(defun spu-branch-ie (cpu rb)
-  "the D and E bits of a taken indirect branch, bits 5 and 4 of its RB field"
-  (declare (type spu cpu) (type (unsigned-byte 7) rb))
-  (cond ((logbitp 5 rb) (setf (spu-ie cpu) 0))
-        ((logbitp 4 rb) (setf (spu-ie cpu) 1)))
-  nil)
-
-;; branch to TARGET through an indirect branch: its D and E bits first
+;; branch to TARGET through an indirect branch: its D and E bits (bits 5 and 4 of RB) first,
+;; written directly on the state so isel covers the indirect branches from DEFINSN
 (defmacro branch-ind (target)
-  `(progn (when (/= (logand rb #x30) 0) (spu-branch-ie cpu rb))
+  `(progn (cond ((logbitp 5 rb) (setf (spu-ie cpu) 0))
+                ((logbitp 4 rb) (setf (spu-ie cpu) 1)))
           (branch-to ,target)))
 
 ;; what a stop and a halt write, on the state itself (a body's writes, which isel covers: its slots), the flags'

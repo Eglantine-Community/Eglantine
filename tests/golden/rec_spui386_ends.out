@@ -1,11 +1,11 @@
 27 of 194 SPU instructions end a block on IA-32
-  bi: npc, a call into the machine
-  bihnz: npc, a call into the machine
-  bihz: npc, a call into the machine
-  binz: npc, a call into the machine
-  bisl: npc, a call into the machine
+  bi: npc
+  bihnz: npc
+  bihz: npc
+  binz: npc
+  bisl: npc
   bisled: npc, a call into the machine
-  biz: npc, a call into the machine
+  biz: npc
   br: npc
   bra: npc
   brasl: npc
@@ -20,7 +20,7 @@
   hgti: status
   hlgt: status
   hlgti: status
-  iret: npc, a call into the machine
+  iret: npc
   rchcnt: a call into the machine
   rdch: a call into the machine
   stop: status

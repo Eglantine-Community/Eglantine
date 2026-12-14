@@ -517,7 +517,8 @@
     "extra <16 XMM temporaries a non-EVEX form in PLAN needs to bounce
      xmm16..xmm31 inputs when EVEX vector aliases are configured"
     (let ((op (second plan)))
-      (if (and (> +rec-nvalias-extra+ 0)
+      (if (and (eq (car plan) :op)
+               (> +rec-nvalias-extra+ 0)
                (not (and (consp op) (member (car op) '(:cc :cf :cfout :ofout :out :div :cfout1 :ofout1 :xmm :fpflags)))))
           (let* ((name (if (consp op) (second op) op))
                  (form (rec-find-form name)))

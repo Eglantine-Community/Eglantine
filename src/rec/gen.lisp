@@ -777,7 +777,7 @@
                    (let ((kk (kkey kind p)))
                      (cond ((eq first :static) (if (eq kind class) (min (or (first args) 1) (or (second args) 1)) 0))
                            ((not (eq kind class))
-                            (unless (or (eq (car p) :leaf) (null first))
+                            (unless (or (member (car p) '(:leaf :call)) (null first))
                               (let ((vb (cond ((not (eq class :v128)) 0)
                                               ;; a scalar float form on general registers: an XMM
                                               ;; register per float operand while it runs (XMM-NODE)
