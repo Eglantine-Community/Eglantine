@@ -48,8 +48,15 @@ set(XSPE_PRESENT_VD
 set(XSPE_PRESENT_SG
     ${CMAKE_CURRENT_LIST_DIR}/sgpkg.lisp
     ${CMAKE_CURRENT_LIST_DIR}/vdhosts.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/sgframe.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/scframe.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sgraster.lisp)
+# on Direct3D 8 (XSPE_GPU=dx8): the same interface, its draws Direct3D 8 calls planned (d8*.lisp, the shared
+# planner over src/hostisa/d3d8), loaded after src/isel; pictures to the platform's screen (vdhosts.lisp's)
+set(XSPE_PRESENT_D8
+    ${CMAKE_CURRENT_LIST_DIR}/d8pkg.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/vdhosts.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/scframe.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/d8raster.lisp)
 # on the PICA200 (XSPE_GPU=pica): the same interface, planned onto the PICA (pc*.lisp); the screen's
 # defhosts are vdhosts.lisp's, the baking of planned state bake.lisp's
 set(XSPE_PRESENT_PC
@@ -160,6 +167,8 @@ elseif(XSPE_GPU STREQUAL "sgx")
     list(APPEND XSPE_LISP ${XSPE_PRESENT_SG})
 elseif(XSPE_GPU STREQUAL "pica")
     list(APPEND XSPE_LISP ${XSPE_PRESENT_PC})
+elseif(XSPE_GPU STREQUAL "dx8")
+    list(APPEND XSPE_LISP ${XSPE_PRESENT_D8})
 elseif(XSPE_GPU STREQUAL "dx12")
     list(APPEND XSPE_LISP ${XSPE_PRESENT_DX12})
 elseif(XSPE_GPU STREQUAL "mtl")
@@ -169,6 +178,6 @@ elseif(XSPE_GPU STREQUAL "d3dkmt_nv")
 else()
     list(APPEND XSPE_LISP ${XSPE_PRESENT_VK})
 endif()
-if(NOT XSPE_GPU_HAS_RASTER AND NOT XSPE_GPU MATCHES "^(voodoo|sgx|pica)$")
+if(NOT XSPE_GPU_HAS_RASTER AND NOT XSPE_GPU MATCHES "^(voodoo|sgx|pica|dx8)$")
     list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/noraster.lisp)
 endif()

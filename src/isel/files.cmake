@@ -113,6 +113,11 @@ endif()
 # on an Adreno (XSPE_GPU=adreno) a machine's fragment programs are grv graphs lowered to ir3 (grvadreno.lisp, its forms
 # ir3forms.lisp); its plans the build's (cmake/kit.cmake runs cmake/grvadreno.lisp), right after it; grvrun.lisp backs
 # the compute rasterizer (swgrvraster.lisp, loaded with present)
+# on Direct3D 8 (XSPE_GPU=dx8) the presenter's blends are matched by d3d8.lisp (after src/hostisa/d3d8)
+set(XSPE_ISEL_D3D8 ${CMAKE_CURRENT_LIST_DIR}/d3d8.lisp)
+if(XSPE_GPU STREQUAL "dx8")
+    list(APPEND XSPE_LISP ${XSPE_ISEL_D3D8})
+endif()
 if(XSPE_GPU STREQUAL "adreno")
     list(APPEND XSPE_LISP ${XSPE_ISEL_GRV} ${CMAKE_CURRENT_LIST_DIR}/grvrun.lisp
         ${CMAKE_CURRENT_LIST_DIR}/ir3forms.lisp ${CMAKE_CURRENT_LIST_DIR}/grvadreno.lisp)
@@ -322,5 +327,3 @@ if(xspe_isel_host_pairs)
     set(XSPE_ISEL_RECPLANS ${CMAKE_CURRENT_LIST_DIR}/recplans.lisp)
     list(APPEND XSPE_LISP ${XSPE_ISEL_RECPLANS})
 endif()
-# Direct3D 8's blend matched to a guest's combine equations (d3d8.lisp; after src/hostisa/d3d8)
-set(XSPE_ISEL_D3D8 ${CMAKE_CURRENT_LIST_DIR}/d3d8.lisp)

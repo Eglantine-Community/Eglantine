@@ -17,3 +17,7 @@
     (dolist (force '(0 1))
       (let ((r (d3d8-blend-match (gfx-combine-channel-form a b d fixed 's8 'd5) force)))
         (format t "combine ~{~D~^ ~} force ~D: ~(~S~)~%" e force (if (eq (first r) :exact) (second r) :none))))))
+
+;; the write, the blend off: the guest keeps the source's top 5 bits
+(dolist (force '(0 1))
+  (format t "write force ~D: ~(~S~)~%" force (d3d8-write-match '(ash s8 -3) force)))

@@ -1,11 +1,13 @@
-;;;; sgframe.lisp - the presenter where the SGX is the GPU host: pictures to the platform's screen, shown, shot.
+;;;; scframe.lisp - the presenter of a GPU host that draws a rasterizer's memory: pictures to the platform's screen.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; A build with XSPE_GPU=sgx (src/present/README.md, "On the SGX"). A picture a machine makes itself
-;;;; is a scan-out, not a draw: it goes to the platform's screen (vdhosts.lisp: a window, or offscreen
-;;;; for --shot and --dump-frames), as a Vita's display shows a frame buffer (sceDisplaySetFrameBuf,
-;;;; [VITAHEADERS psp2/display.h]; that resolute is not written). A rasterizer's memory is a colour
-;;;; surface in the SGX's device memory (sgraster.lisp), shown the same way.
+;;;; A build with XSPE_GPU=sgx or dx8 (src/present/README.md, "On the SGX"). A picture a machine makes
+;;;; itself is a scan-out, not a draw: it goes to the platform's screen (vdhosts.lisp: a window, or
+;;;; offscreen for --shot and --dump-frames), as a Vita's display shows a frame buffer
+;;;; (sceDisplaySetFrameBuf, [VITAHEADERS psp2/display.h]; that resolute is not written). A rasterizer's
+;;;; memory is the GPU host's (sgraster.lisp: a colour surface in the SGX's device memory; d8raster.lisp:
+;;;; a Direct3D 8 render target), shown the same way. The raster file says what the host is when the
+;;;; presenter opens (PRESENT-RASTER-SAID) and what it did when it closes (PRESENT-RASTER-CLOSED).
 ;;;;
 ;;;;   (present-open w h mode)       -> 0, or negative (the screen's: -5 a display and no window)
 ;;;;   (present-picture w h)         -> 1: then PRESENT-PICTURE-PUT each pixel, PRESENT-SHOW
@@ -38,8 +40,7 @@
       (return-from present-open r)))
   (setq *sp-open* 1 *sp-screen* 1 *sp-frames* 0)
   (setf (pr-open *present*) 1 (pr-frames *present*) 0)
-  (host-write-string "present: on the SGX: SceGxm calls planned, USSE programs covered; no Vita: the reference SGX draws in its device memory")
-  (host-newline)
+  (present-raster-said)
   0)
 
 (defun present-video-mode (width height aspect-w aspect-h)
@@ -108,10 +109,7 @@
 (defun present-close ()
   "the summary; the screen closed"
   (when (= *sp-open* 1)
-    (host-write-string "present: SGX: ") (host-write-udec *sp-frames*) (host-write-string " frames shown")
-    (host-newline)
-    (sp-raster-summary)
-    (isa.gxm::ref-summary)
+    (present-raster-closed *sp-frames*)
     (when (= *sp-screen* 1) (host-scr-close))
     (setq *sp-open* 0 *sp-screen* 0)
     (setf (pr-open *present*) 0))

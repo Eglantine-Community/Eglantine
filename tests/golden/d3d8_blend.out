@@ -6,4 +6,6 @@ combine 2 0 2 1 128 force 0: (:op 2 :sf 1 :df 1 :encoding 0 :alpha 255)
 combine 2 0 2 1 128 force 1: :none
 combine 0 2 2 1 32 force 0: :none
 combine 0 2 2 1 32 force 1: (:op 0 :sf 1 :df 1 :encoding 2 :alpha 255)
+write force 0: (:exact (:encoding 0 :alpha 0))
+write force 1: (:exact (:encoding 0 :alpha 255))
 [exit 0]

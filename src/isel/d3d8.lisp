@@ -14,7 +14,7 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(d3d8-blend-match *d3d8-blend-encodings*))
+  (export '(d3d8-blend-match d3d8-write-match *d3d8-blend-encodings*))
 
   (defparameter *d3d8-blend-encodings*
     (loop for k from 0 to 2
@@ -66,4 +66,20 @@
             ((eq (first r) :exact)
              (destructuring-bind (op sf df e a) (second r)
                (list :exact (list :op op :sf sf :df df :encoding e :alpha a) :tried (getf (cddr r) :tried))))
-            (t r)))))
+            (t r))))
+
+  (defun d3d8-write-match (guest force)
+    "the draw colour's encoding and alpha whose write, the blend off, stores GUEST (an expression of S8 D5 DM)
+     and the mask bit FORCE -> (:exact (:encoding e :alpha a)) or (:none)"
+    (let* ((alphas (remove-if-not (lambda (a) (= (eval (hostisa.d3d8::d3d8-write-channel-form a 1)) force))
+                                  '(0 255)))
+           (r (and alphas
+                   (config-match
+                    guest (lambda (e) (hostisa.d3d8::d3d8-write-channel-form (d3d8-encoding-form e) 5)) '(e)
+                    (lambda (ok try)
+                      (declare (ignore ok))
+                      (dotimes (e (length *d3d8-blend-encodings*)) (funcall try (list e))))
+                    :fields '((s8 . 8) (d5 . 5) (dm . 1)) :domain (d3d8-blend-domain) :exhaustive t :prove nil))))
+      (if (and r (eq (first r) :exact))
+          (list :exact (list :encoding (first (second r)) :alpha (first alphas)))
+          (list :none)))))

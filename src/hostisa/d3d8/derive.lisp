@@ -163,9 +163,8 @@
          (w (d8-rt-width g)) (h (d8-rt-height g)) (fvf (d8-fvf g))
          (x0 (min (d8-vp-x g) w)) (y0 (min (d8-vp-y g) h))
          (x1 (min (+ (d8-vp-x g) (d8-vp-width g)) w)) (y1 (min (+ (d8-vp-y g) (d8-vp-height g)) h))
-         (diffuse (if (logbitp 6 fvf) 1 0)) (tex (ldb (byte 4 8) fvf))
-         (stride (+ 16 (* 4 diffuse) (* 8 tex))))
-    (declare (type u32 color w h fvf x0 y0 x1 y1 diffuse tex stride))
+         (diffuse (if (logbitp 6 fvf) 1 0)) (tex (ldb (byte 4 8) fvf)))
+    (declare (type u32 color w h fvf x0 y0 x1 y1 diffuse tex))
     ;; the target
     (setf (gs color-target count) color (gs blend count) 1
           (gs color-target 0 format) (if (= color 1) (d3d8-format-code (d8-rt-format g)) 0)
@@ -178,7 +177,7 @@
     (setf (gs program (gfx-code shade-stage vertex) identity) (+ #x1D800000 fvf)
           (gs program (gfx-code shade-stage fragment) identity) 0
           (gs vertex-binding count) 1
-          (gs vertex-binding 0 stride) (if (= (d8-stream-stride g) 0) stride (d8-stream-stride g))
+          (gs vertex-binding 0 stride) (d8-stream-stride g)
           (gs vertex-buffer 0 address) (d8-stream-address g)
           (gs vertex-attribute 0 enable) (if (logbitp 2 fvf) 1 0) (gs vertex-attribute 0 binding) 0
           (gs vertex-attribute 0 format) #x1D100 (gs vertex-attribute 0 offset) 0

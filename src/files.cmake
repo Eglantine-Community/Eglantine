@@ -19,8 +19,8 @@ set(XSPE_HOST ${xspe_default_cpu_host} CACHE STRING "the CPU host ISA: src/isa/<
 # the CPU hosts: the ISAs with a cpuhost.cmake, their facts (cmake/hostdefault.cmake)
 xspe_cpu_hosts(xspe_cpu_hosts)
 set_property(CACHE XSPE_HOST PROPERTY STRINGS ${xspe_cpu_hosts})
-set(XSPE_GPU auto CACHE STRING "the GPU host: auto (raw GPUs first on native builds, widest API on non-native/CI, falling back to sw), vk (Vulkan + SPIR-V), mtl (Metal 4 + AIR), vk-cuda (Vulkan + SPIR-V + CUDA), cuda (CUDA standalone, emulated ROPs), vk-cuda-rop (Vulkan + CUDA only, emulated ROPs), vk-rocm (Vulkan + SPIR-V + ROCm: RDNA code objects for compute, Vulkan's ROPs), rocm (ROCm standalone, emulated ROPs), d3dkmt_nv (Windows NVIDIA WDDM D3DKMT + nvlddmkm.sys), voodoo (a 3dfx Voodoo), sgx (the Vita's SGX: SceGxm and USSE), pica (the 3DS's PICA200), dx12 (Direct3D 12 + DXIL), i915 (an Intel GPU through the freebsd-drm host: src/isa/i915/drm.lisp), amdgpu (an AMD GPU through Linux's amdgpu driver, no Mesa, libdrm or ROCm: src/isa/rdna/kmd.lisp), sw (the CPU: the software rasterizer, src/present/swraster.lisp), adreno or agx")
-set_property(CACHE XSPE_GPU PROPERTY STRINGS auto vk mtl vk-cuda cuda vk-cuda-rop vk-rocm rocm d3dkmt_nv voodoo sgx pica dx12 i915 amdgpu sw adreno agx)
+set(XSPE_GPU auto CACHE STRING "the GPU host: auto (raw GPUs first on native builds, widest API on non-native/CI, falling back to sw), vk (Vulkan + SPIR-V), mtl (Metal 4 + AIR), vk-cuda (Vulkan + SPIR-V + CUDA), cuda (CUDA standalone, emulated ROPs), vk-cuda-rop (Vulkan + CUDA only, emulated ROPs), vk-rocm (Vulkan + SPIR-V + ROCm: RDNA code objects for compute, Vulkan's ROPs), rocm (ROCm standalone, emulated ROPs), d3dkmt_nv (Windows NVIDIA WDDM D3DKMT + nvlddmkm.sys), voodoo (a 3dfx Voodoo), sgx (the Vita's SGX: SceGxm and USSE), pica (the 3DS's PICA200), dx12 (Direct3D 12 + DXIL), i915 (an Intel GPU through the freebsd-drm host: src/isa/i915/drm.lisp), amdgpu (an AMD GPU through Linux's amdgpu driver, no Mesa, libdrm or ROCm: src/isa/rdna/kmd.lisp), sw (the CPU: the software rasterizer, src/present/swraster.lisp), dx8 (Direct3D 8 on Windows: its fixed-function calls planned, src/hostisa/d3d8), adreno or agx")
+set_property(CACHE XSPE_GPU PROPERTY STRINGS auto vk mtl vk-cuda cuda vk-cuda-rop vk-rocm rocm d3dkmt_nv voodoo sgx pica dx12 i915 amdgpu sw dx8 adreno agx)
 if(XSPE_GPU STREQUAL "auto")
     # fallback resolution when src/files.cmake is included standalone without cmake/gpuslots.cmake
     include(${CMAKE_CURRENT_LIST_DIR}/../cmake/gpudefault.cmake)
@@ -88,6 +88,13 @@ elseif(XSPE_GPU STREQUAL "amdgpu")
     # an AMD GPU's render node through Linux's amdgpu driver, no Mesa, libdrm or ROCm (src/isa/rdna: kmd.lisp's
     # steps, pm4.lisp's packets, RDNA code of our own)
     set(XSPE_GPU_ISAS rdna)
+elseif(XSPE_GPU STREQUAL "dx8")
+    # Direct3D 8 (a Windows 98 machine's DirectX 8.1): no GPU ISA, its fixed-function device calls a host API
+    # (src/hostisa/d3d8, the shared planner), the presenter on it (src/present/d8*.lisp)
+    if(NOT XSPE_PLATFORM STREQUAL "win32")
+        message(FATAL_ERROR "XSPE_GPU=dx8 requires XSPE_PLATFORM=win32 (Direct3D 8: tools/ctil/resolute/dx8)")
+    endif()
+    set(XSPE_GPU_ISAS "")
 elseif(XSPE_GPU STREQUAL "sw")
     # the CPU as the GPU host: no GPU ISA, the machine's programs on core's shading machine
     set(XSPE_GPU_ISAS "")
@@ -103,7 +110,7 @@ elseif(XSPE_GPU STREQUAL "agx")
     message(FATAL_ERROR "XSPE_GPU=agx: refused: the AGX host has no presenter and no grv lowerer yet "
                         "(src/isa/agx/README.md, \"The raw host\"); only its DRM steps exist, tested on the AGX guest")
 else()
-    message(FATAL_ERROR "XSPE_GPU=${XSPE_GPU}: vk, mtl, vk-cuda, cuda, vk-cuda-rop, vk-rocm, rocm, d3dkmt_nv, voodoo, sgx, pica, dx12, i915, amdgpu, sw, adreno or agx")
+    message(FATAL_ERROR "XSPE_GPU=${XSPE_GPU}: vk, mtl, vk-cuda, cuda, vk-cuda-rop, vk-rocm, rocm, d3dkmt_nv, voodoo, sgx, pica, dx12, i915, amdgpu, sw, dx8, adreno or agx")
 endif()
 # a raw GPU host: the kernel's device driven with no Vulkan, Metal or Direct3D between (and the CPU, sw). Such a build
 # never loads the Vulkan loader: kit.cmake links no libvulkan and compiles no vulkan resolute, and the test
@@ -304,6 +311,9 @@ list(REMOVE_DUPLICATES xspe_areas)
 if(XSPE_GPU STREQUAL "d3dkmt_nv")
     list(APPEND XSPE_LISP ${XSPE_HOSTISA_D3DKMT_NV})
 endif()
+if(XSPE_GPU STREQUAL "dx8")
+    list(APPEND XSPE_LISP ${XSPE_HOSTISA_D3D8} ${XSPE_HOSTISA_D3D8_HOST})
+endif()
 # the presenter (src/present: the abstract graphics state on Vulkan, for
 # every machine) before isel, whose GPU pairs with vk lower a GPU's own
 # commands onto it (src/isel/rsxvk*.lisp: the RSX's)
@@ -332,10 +342,11 @@ endif()
 # before the machine's own (src/os/orbis for the PS4 and the PS5)
 # (on the Voodoo the presenter comes after isel: it plans with src/isel/vd.lisp's combine match,
 # and no pair of isel uses it; on the SGX it covers its programs with src/isel/usse.lisp;
-# on the PICA200 the presenter's vertex program is covered by src/isel/pica.lisp; on an Intel GPU its
+# on the PICA200 the presenter's vertex program is covered by src/isel/pica.lisp; on Direct3D 8 it plans
+# its blends with src/isel/d3d8.lisp; on an Intel GPU its
 # shaders are grv graphs that src/isel/grvi915.lisp lowers; the Adreno's, src/isel/grvadreno.lisp)
 if(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUAL "pica" OR XSPE_GPU STREQUAL "i915"
-   OR XSPE_GPU STREQUAL "adreno")
+   OR XSPE_GPU STREQUAL "adreno" OR XSPE_GPU STREQUAL "dx8")
     set(xspe_present_isel isel present)
 else()
     set(xspe_present_isel present isel)

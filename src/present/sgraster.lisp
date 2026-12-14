@@ -91,6 +91,20 @@
       (host-newline)))
   nil)
 
+;; what scframe.lisp says when the presenter opens and closes
+(defun present-raster-said ()
+  (host-write-string "present: on the SGX: SceGxm calls planned, USSE programs covered; no Vita: the reference SGX draws in its device memory")
+  (host-newline)
+  nil)
+
+(defun present-raster-closed (frames)
+  (declare (type u64 frames))
+  (host-write-string "present: SGX: ") (host-write-udec frames) (host-write-string " frames shown")
+  (host-newline)
+  (sp-raster-summary)
+  (isa.gxm::ref-summary)
+  nil)
+
 ;;; ---- the device memory's layout ---------------------------------------------------------------
 
 (defconstant +sp-surface+ #x10000)       ; the rasterizer's memory, 1024 x 512 x 2 bytes

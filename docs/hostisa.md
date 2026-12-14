@@ -787,7 +787,7 @@ The present's calls on lavapipe (KIT_FRAME_STATS=2): acquire with timeout
 | Android (android_sc) | the show measured as one call (`window/android_sc.lisp`) |
 | sdl3 window, none | declared (`window/{sdl3,none}.lisp`) |
 | input none, sdl3 | declared (`input/*.lisp`), costs estimates |
-| Direct3D 8 (dx8) | measured on the D600 (`gpu/dx8.lisp`, `tests/hostisa/d3d8cal.c`); no resolute, XSPE_GPU does not take it: its show of a CPU picture costs more than win_gdi's StretchBlt (1.38 ms against 0.57 ms at 2x), so its draws must come from the abstract state: `src/hostisa/d3d8/` describes the calls and the planner finds them (`d3d8_plan`); the resolute that makes them is next |
+| Direct3D 8 (dx8) | measured on the D600 (`gpu/dx8.lisp`, `tests/hostisa/d3d8cal.c`); XSPE_GPU=dx8 (win32 only): `src/hostisa/d3d8/` describes the calls and the shared planner finds them (`d3d8_plan`), `src/isel/d3d8.lisp` matches the measured blend (`d3d8_blend`), `src/present/d8raster.lisp` draws the PS1's VRAM with them and `tools/ctil/resolute/dx8` makes them. Its show of a CPU picture costs more than win_gdi's StretchBlt (1.38 ms against 0.57 ms at 2x), so pictures go to the screen resolute |
 
 ### What the android branch must expose
 

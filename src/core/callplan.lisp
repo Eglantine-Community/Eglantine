@@ -256,8 +256,11 @@
           (let ((y0 (call-probe api g cmd (call-var-set args v p) place))
                 (y1 (call-probe api g cmd (call-var-set args v (+ p (if float 1.0 1))) place)))
             (when (and (numberp y0) (numberp y1) (/= y0 y1))
-              (let* ((x (+ p (/ (- target y0) (- y1 y0))))
-                     (x (if float (coerce x 'single-float) (and (integerp x) x)))
+              ;; an integer solves it when the slope divides the distance (no ratio: ctil has none)
+              (let* ((x (if float
+                            (coerce (+ p (/ (- target y0) (- y1 y0))) 'single-float)
+                            (multiple-value-bind (q r) (floor (- target y0) (- y1 y0))
+                              (and (= r 0) (+ p q)))))
                      (a (and x (call-var-range-p v x) (call-var-set args v x))))
                 (when (and a (eql (call-probe api g cmd a place) target))
                   (return a)))))))))
@@ -422,24 +425,43 @@
                          collect (cons (car c)
                                        (loop for a in (cdr c) for k from 0
                                              collect (list a (loop for v in vars for m in moved
-                                                                   collect (/ (- (nth k (cdr (nth j m))) a)
-                                                                              (- (fourth v) (third v)))))))))
+                                                                   collect (call-slope (- (nth k (cdr (nth j m))) a)
+                                                                                       (- (fourth v) (third v)))))))))
             (ends (call-plan-at api earlier prep fixed vars (mapcar #'fifth vars) op op-fixed)))
         ;; checked at the ends
         (loop for c in baked for e in ends
               do (loop for (a ds) in (cdr c) for got in (cdr e)
-                       do (let ((want (+ a (loop for v in vars for d in ds sum (* d (- (fifth v) (third v)))))))
-                            (unless (and (car c) (= want got)
-                                         (or (integerp a) (every #'zerop ds) (floatp got)))
+                       do (let ((want (+ a (loop for v in vars for d in ds sum (call-slope-times d (- (fifth v) (third v)))))))
+                            (unless (and (car c) want (= want got)
+                                         (or (integerp a) (every #'call-slope-zerop ds) (floatp got)))
                               (error "DEFINE-API-CALLS: ~(~A~) is not affine in ~S (~S planned, ~S baked)"
                                      (car c) (mapcar #'first vars) got want)))))
         (values baked base))))
 
+  (defun call-slope (num den)
+    "the change NUM over DEN of a var: an integer, or (num den) reduced when DEN does not divide it (ctil
+     has no ratios), or a float"
+    (if (or (floatp num) (floatp den))
+        (/ num den)
+        (let* ((g (gcd num den)) (n (floor num g)) (d (floor den g)))
+          (when (< d 0) (setq n (- n) d (- d)))
+          (if (= d 1) n (list n d)))))
+
+  (defun call-slope-zerop (d) (and (numberp d) (zerop d)))
+
+  (defun call-slope-times (d x)
+    "slope D times the integer X, or nil when a fraction is left"
+    (cond ((numberp d) (* d x))
+          (t (multiple-value-bind (q r) (floor (* (first d) x) (second d)) (and (= r 0) q)))))
+
   (defun call-baked-arg (a ds vars)
-    "the run-time form of an argument: its base A and its changes DS by VARS"
+    "the run-time form of an argument: its base A and its changes DS by VARS; a slope (num den) is exact on
+     the values whose change it divides (the ends are checked: CALL-PLAN-BAKE)"
     (let ((terms (loop for v in vars for d in ds
-                       unless (zerop d)
-                         collect (if (integerp d) `(* ,d (- ,(first v) ,(third v))) (error "a float change ~S" d)))))
+                       unless (call-slope-zerop d)
+                         collect (cond ((integerp d) `(* ,d (- ,(first v) ,(third v))))
+                                       ((consp d) `(floor (* ,(first d) (- ,(first v) ,(third v))) ,(second d)))
+                                       (t (error "a float change ~S" d))))))
       (cond ((null terms) a)
             ((floatp a) (error "DEFINE-API-CALLS: a float argument that changes"))
             (t `(wrap 32 (+ ,a ,@terms)))))))

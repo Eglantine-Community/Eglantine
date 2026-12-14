@@ -31,8 +31,8 @@
 (defparameter *opt-bios* arg-none)
 (defparameter *opt-cards* 0)
 (defparameter *opt-vram* 0)
-;; on the Voodoo (XSPE_GPU=voodoo) the primitives go to the presenter's planner by default
-(defparameter *opt-raster* (build-case (:gpu-voodoo 1) (:gpu-sgx 1) (:gpu-pica 1) (t 0)))
+;; on the Voodoo, the SGX, the PICA200 and Direct3D 8 the primitives go to the presenter's planner by default
+(defparameter *opt-raster* (build-case (:gpu-voodoo 1) (:gpu-sgx 1) (:gpu-pica 1) (:gpu-dx8 1) (t 0)))
 (defparameter *opt-raster-check* 0)
 (declaim (type u64 *opt-cd-read-speed*))
 (defparameter *opt-cd-read-speed* 0)    ; the index of --cd-read-speed's word: 0 the console's
@@ -89,7 +89,7 @@
          (option-error
            (host-write-string "--exe side-loads IMAGE with the HLE BIOS, and --bios puts a BIOS image in the ROM: give one"))
          -1)
-        ((and (= *opt-raster* 1) (= *opt-no-gpu* 1) (build-case (:gpu-voodoo nil) (:gpu-sgx nil) (:gpu-pica nil) (t t)))
+        ((and (= *opt-raster* 1) (= *opt-no-gpu* 1) (build-case (:gpu-voodoo nil) (:gpu-sgx nil) (:gpu-pica nil) (:gpu-dx8 nil) (t t)))
          (option-error
            (host-write-string "--raster 1 draws the GPU's primitives on the presenter, and --no-gpu opens none"))
          -1)

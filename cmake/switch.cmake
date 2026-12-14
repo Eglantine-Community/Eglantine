@@ -818,6 +818,13 @@ else()
 endif()
 xspe_switch(gpu-sgx VAR XSPE_GPU_SGX
     DOC "the GPU host is the Vita's SGX (XSPE_GPU=sgx): SceGxm calls planned, USSE programs covered, the presenter on it (src/present/sg*.lisp); the USSE's memory the SGX's device memory")
+if(XSPE_GPU STREQUAL "dx8")
+    set(XSPE_GPU_DX8 ON)
+else()
+    set(XSPE_GPU_DX8 OFF)
+endif()
+xspe_switch(gpu-dx8 VAR XSPE_GPU_DX8
+    DOC "the GPU host is Direct3D 8 (XSPE_GPU=dx8): its calls planned (src/hostisa/d3d8), made by tools/ctil/resolute/dx8, the presenter on it (src/present/d8*.lisp)")
 if(XSPE_GPU STREQUAL "pica")
     set(XSPE_GPU_PICA ON)
 else()

@@ -18,6 +18,7 @@
 ;;;; one does, they are not among *D3D8-BLEND-FACTORS*: no plan uses them. MIN and MAX were not measured.
 ;;;;
 ;;;;   (d3d8-blend-channel-form op sf df s8 dv bits sa8 dav abits [alpha]) -> the stored BITS-bit field
+;;;;   (d3d8-write-channel-form s8 bits)    -> the stored BITS-bit field with the blend off
 ;;;;
 ;;;; S8, SA8: the source channel and alpha, 8-bit forms (a D3DCOLOR's); DV, DAV: the stored fields' values.
 ;;;; OP SF DF canonical codes, or symbols: then a CASE over D3D8's (for a planner that compiles one function).
@@ -74,4 +75,8 @@
      SA8 over DAV, ABITS bits)"
     (if alpha
         (d3d8-narrow-form (d3d8-blend-form op sf df sa8 (d3d8-widen-form dav abits)) abits)
-        (d3d8-narrow-form (d3d8-blend-form op sf df s8 (d3d8-widen-form dv bits)) bits))))
+        (d3d8-narrow-form (d3d8-blend-form op sf df s8 (d3d8-widen-form dv bits)) bits)))
+
+  (defun d3d8-write-channel-form (s8 bits)
+    "the stored BITS-bit field of the 8-bit channel S8 with the blend off (BITS 1: the alpha's top bit)"
+    (d3d8-narrow-form s8 bits)))
