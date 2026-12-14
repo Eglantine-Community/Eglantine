@@ -3618,9 +3618,12 @@
               ((and (getf tile :finite) (member kind '(:lane32 :f32))) :reject)
               (lw
                (let ((u (uwidth sub)))
-                 (if (and u (> u lw) (not (modular-only-p var `(wrap ,lw ,(getf tile :body)) lw)))
+                 (if (and u (> u lw)
+                          (multiple-value-bind (lo hi) (const-range sub)
+                            (not (and lo hi (>= lo 0) (< hi (ash 1 lw)))))
+                          (not (modular-only-p var `(wrap ,lw ,(getf tile :body)) lw)))
                      :reject
-                     sub)))
+                     (if outer (funcall outer tile var kind sub) sub))))
               (outer (funcall outer tile var kind sub))
               (t sub)))))
 
