@@ -64,7 +64,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$" AND CMAKE_SYSTEM_NAME
         COMMAND ${CMAKE_COMMAND} ${x86meas_args} -DBASE=znver4 -DNAME=x86meastest
             "-DDOC=the test x86meas; a doc with a semicolon, as Zen 5's"
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/x86meas -DOUT=${CMAKE_CURRENT_BINARY_DIR}/x86meas/x86meastest.lisp
-            -DRUNS=1 -DCHECK=ON -P ${PROJECT_SOURCE_DIR}/tools/x86meas/x86meas.cmake)
+            -DRUNS=1 -DCHECK=ON -P ${PROJECT_SOURCE_DIR}/tools/isameas/isameas.cmake)
     set_tests_properties(x86meas PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "forms, 0 refused.*rows measured.*model X86MEASTEST loads, [0-9]+ classes")
 endif()

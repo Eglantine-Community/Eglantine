@@ -20,7 +20,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <x86intrin.h>
-#include "harness.h"
+#include "isameas.h"
 
 #define ITERS 1000
 #define TRIES 9

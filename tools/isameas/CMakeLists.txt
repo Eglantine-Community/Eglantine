@@ -18,7 +18,7 @@ if(XSPE_X86MEAS_NAME AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$"
             -DBASE=${XSPE_X86MEAS_BASE} -DNAME=${XSPE_X86MEAS_NAME} "-DDOC=${XSPE_X86MEAS_DOC}"
             -DCPU=${XSPE_X86MEAS_CPU} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/run
             -DOUT=${PROJECT_SOURCE_DIR}/src/isa/x86/cost/${XSPE_X86MEAS_NAME}.lisp
-            -P ${CMAKE_CURRENT_LIST_DIR}/x86meas.cmake
+            -P ${CMAKE_CURRENT_LIST_DIR}/isameas.cmake
         COMMENT "Measuring ${XSPE_X86MEAS_NAME} on this CPU (tools/x86meas)"
         VERBATIM)
 endif()
