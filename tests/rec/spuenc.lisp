@@ -159,8 +159,9 @@
   (format t "pool at ~D (code ends at ~D), the load's displacement ~D from ~D, bytes~{ ~2,'0X~}~%"
           base end disp after (loop for i below 16 collect (aref *rec-code* (+ base i)))))
 
-;; cbd reads a mask where it lies: PANDN/VPANDN/VPANDND's r/m is the pool,
-;; 16-aligned after the code, and the displacement before the next form points at it
+;; cbd reads a mask where it lies: PANDN/VPANDN/VPANDND (or VPCMPEQB when VPTERNLOGD
+;; folds the bitwise tail on AVX-512VL)'s r/m is the pool, 16-aligned after the code,
+;; and the displacement before the next form points at it
 (let* ((end (emit-one (isa-encode 'spu 'isa.spu::cbd :rt 3 :ra 4 :i7 5)))
        (base (* 16 (ceiling end 16)))
        (x (make-x86-insn))
@@ -172,7 +173,8 @@
                       (when (and (member (aref *names* f)
                                          '(isa.x86::pandn.xmm.xmm/m128
                                            isa.x86::vpandn.xmm.xmm.xmm/m128
-                                           isa.x86::vpandnd.xmm.xmm.xmm/m128))
+                                           isa.x86::vpandnd.xmm.xmm.xmm/m128
+                                           isa.x86::vpcmpeqb.xmm.xmm.xmm/m128))
                                  (= (x86i-mem x) 1))
                         (return pos))))))
   (format t "cbd: pandn's operand ~:[NOT IN THE POOL~;in the pool, at a 16-byte boundary~]~%"
