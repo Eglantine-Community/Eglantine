@@ -202,6 +202,15 @@
   (check-refusal "txq-b-untracked" *x86g-tex* '((txq-b :rd 0 :ra 1 :rd2 255 :query 0 :mask 15) (exit))
                  +spvxl-why-texture+ #'sm86tex-translate #'sm86tex-code #'sm86tex-why)
   (check-refusal "txq-u-untracked" *x86g-tex* '((txq-u :rd 0 :ra 255 :rd2 255 :query 0 :mask 15 :ua 0) (exit))
+                 +spvxl-why-texture+ #'sm86tex-translate #'sm86tex-code #'sm86tex-why)
+  (check-refusal "tex-u-untracked" *x86g-tex*
+                 '((tex-u :rd 0 :ra 4 :rb 5 :rd2 255 :mask 15 :dim 1 :lod 0 :f16 0 :dc 0 :aoffi 0 :scr 0 :ua 0) (exit))
+                 +spvxl-why-texture+ #'sm86tex-translate #'sm86tex-code #'sm86tex-why)
+  (check-refusal "tld-u-untracked" *x86g-tex*
+                 '((tld-u :rd 0 :ra 6 :rb 7 :rd2 255 :mask 15 :dim 1 :lod 1 :f16 0 :ms 0 :aoffi 0 :scr 0 :ua 0) (exit))
+                 +spvxl-why-texture+ #'sm86tex-translate #'sm86tex-code #'sm86tex-why)
+  (check-refusal "tld4-u-untracked" *x86g-tex*
+                 '((tld4-u :rd 0 :ra 4 :rb 5 :rd2 255 :mask 15 :dim 1 :comp 0 :f16 0 :dc 0 :aoffi 0 :scr 0 :ua 0) (exit))
                  +spvxl-why-texture+ #'sm86tex-translate #'sm86tex-code #'sm86tex-why))
 
 (let ((words (x86l-program '((txq :rd 0 :ra 255 :rd2 2 :query 0 :mask 15 :handle #x4008) (exit))))

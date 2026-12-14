@@ -17,10 +17,10 @@
     isa.sm86::uimad-rr
     isa.sm86::uimad-wide-rr isa.sm86::imad-hi-rr isa.sm86::uimad-hi-rr
     isa.sm86::imnmx-rr isa.sm86::imnmx-ur isa.sm86::uimnmx-rr
-    isa.sm86::sel-rr isa.sm86::sel-ur isa.sm86::usel-rr
+    isa.sm86::sel-rr isa.sm86::sel-ur isa.sm86::usel-rr isa.sm86::usel-ri
     isa.sm86::flo-rr isa.sm86::uflo-rr
     isa.sm86::popc-rr isa.sm86::upopc-rr
-    isa.sm86::brev-rr isa.sm86::ubrev-rr
+    isa.sm86::brev-rr isa.sm86::ubrev-rr isa.sm86::ubrev-ri
     isa.sm86::iabs-rr isa.sm86::iabs-ur
     isa.sm86::sgxt-rr isa.sm86::sgxt-ir isa.sm86::usgxt-rr
     isa.sm86::mov-rr isa.sm86::mov-ir isa.sm86::mov-ur isa.sm86::umov-ir isa.sm86::umov-ur
@@ -60,11 +60,13 @@
 (dolist (spec '((:spv-float
                  (isa.sm86::fadd-rr isa.sm86::fadd-ur isa.sm86::fmul-rr
                   isa.sm86::fmnmx-rr isa.sm86::fset-rr isa.sm86::fsetp-rr isa.sm86::fsel-rr
+                  isa.sm86::hsetp2-rr
                   isa.sm86::f2i-rr isa.sm86::i2f-rr isa.sm86::i2fp-rr isa.sm86::frnd-rr))
                 (:spv-float-flush
                  (isa.sm86::fadd-rr isa.sm86::fmul-rr))
                 (:spv-float-any
-                 (isa.sm86::ffma-rr isa.sm86::fmnmx-rr isa.sm86::mufu-rr))))
+                 (isa.sm86::ffma-rr isa.sm86::fmnmx-rr isa.sm86::mufu-rr
+                  isa.sm86::f2fp-rr isa.sm86::hmul2-rr isa.sm86::hmnmx2-rr))))
   (destructuring-bind (h names) spec
     (let* ((host (isel-host h))
            (tilings (let ((*seed* *seed*))

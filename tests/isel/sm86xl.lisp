@@ -25,9 +25,9 @@
           isa.sm86::imad-wide-rr isa.sm86::imad-wide-ur isa.sm86::uimad-wide-rr
           isa.sm86::imad-hi-rr isa.sm86::imad-hi-ir isa.sm86::imad-hi-ur
           isa.sm86::imnmx-rr isa.sm86::imnmx-ir isa.sm86::uimnmx-rr
-          isa.sm86::sel-rr isa.sm86::sel-ir isa.sm86::sel-ur isa.sm86::usel-rr isa.sm86::usel-ir
+          isa.sm86::sel-rr isa.sm86::sel-ir isa.sm86::sel-ur isa.sm86::usel-rr isa.sm86::usel-ri isa.sm86::usel-ir
           isa.sm86::flo-rr isa.sm86::flo-ur isa.sm86::uflo-rr isa.sm86::popc-rr isa.sm86::upopc-rr
-          isa.sm86::brev-rr isa.sm86::ubrev-rr isa.sm86::iabs-rr
+          isa.sm86::brev-rr isa.sm86::ubrev-rr isa.sm86::ubrev-ri isa.sm86::iabs-rr
           isa.sm86::sgxt-rr isa.sm86::sgxt-ir isa.sm86::sgxt-ur isa.sm86::usgxt-rr
           isa.sm86::lea-rr isa.sm86::lea-ri isa.sm86::lea-ir isa.sm86::ulea-rr isa.sm86::ulea-ri
           isa.sm86::lop3-rr isa.sm86::lop3-ri isa.sm86::lop3-ir isa.sm86::ulop3-rr isa.sm86::ulop3-ri
@@ -41,6 +41,7 @@
           isa.sm86::fmnmx-rr isa.sm86::fmnmx-ir
           isa.sm86::fset-rr isa.sm86::fset-ir
           isa.sm86::fsetp-rr isa.sm86::fsetp-ir
+          isa.sm86::hsetp2-rr
           isa.sm86::fsel-rr isa.sm86::fsel-ir
           isa.sm86::f2i-rr isa.sm86::i2f-rr isa.sm86::i2fp-rr isa.sm86::i2fp-ur isa.sm86::frnd-rr isa.sm86::frnd-ir
           isa.sm86::dadd-rr isa.sm86::dmul-rr isa.sm86::f2f64-rr
@@ -49,7 +50,8 @@
 (define-spv-translator sm86xla :isa isa.sm86::sm86 :hosts (:spv-float-any)
   :decode isa.sm86::sm86-decode :guard isa.sm86::sm86-guard
   :arrays ((isa.sm86::*sm86-cb* :bank-words 16384 :set 1))
-  :names (isa.sm86::exit isa.sm86::mov-ir isa.sm86::fadd-rr isa.sm86::mufu-rr isa.sm86::ffma-rr))
+  :names (isa.sm86::exit isa.sm86::mov-ir isa.sm86::lop3-ri isa.sm86::i2f-rr isa.sm86::fadd-rr isa.sm86::mufu-rr isa.sm86::ffma-rr
+          isa.sm86::f2fp-rr isa.sm86::hmul2-rr isa.sm86::hmnmx2-rr))
 
 (define-spv-translator sm86xlf :isa isa.sm86::sm86 :hosts (:spv-float-flush-fma :spv-float-fma)
   :device-modes (:nan-preserve :denorm-preserve :denorm-flush :fma)
@@ -72,7 +74,7 @@
   :arrays ((isa.sm86::*sm86-cb* :bank-words 16384 :set 1 :storage 2 :banks 18))
   :names (isa.sm86::exit isa.sm86::mov-ir isa.sm86::ipa
           isa.sm86::txq isa.sm86::txq-b isa.sm86::txq-u
-          isa.sm86::tex isa.sm86::tld isa.sm86::tld4))
+          isa.sm86::tex isa.sm86::tex-u isa.sm86::tld isa.sm86::tld-u isa.sm86::tld4 isa.sm86::tld4-u))
 
 (defun x86l-program (items)
   "assemble ITEMS into a list of 128-bit instruction words starting at byte address 0"
@@ -128,9 +130,13 @@
            (ulop3-rr :rd 9 :ra 7 :rb 8 :rc 63 :lut #xC0)
            (uisetp-rr :ra 7 :rb 8 :cmp 1 :pred-d 1 :pred-dn 2)
            (usel-rr :rd 10 :ra 7 :rb 8 :pred-s 1)
+           (usel-ri :rd 12 :ra 7 :rb #x55 :pred-s 1)
+           (ubrev-ri :rd 13 :rb #x5A)
            (uldc :urd 11 :bank 0 :offset 8 :type 4 :pred 1)
            (iadd3-ur :rd 25 :ra 1 :ub 10 :rc 255)
            (mov-ur :rd 26 :ub 11)
+           (iadd3-ur :rd 27 :ra 26 :ub 12 :rc 255)
+           (iadd3-ur :rd 28 :ra 27 :ub 13 :rc 255)
            (exit)))
    (cons "flt"
          '((i2f-rr :rd 20 :rb 1 :f84w2 2 :f75w2 2 :f78w2 0 :b74 1)
@@ -142,6 +148,9 @@
            (fmnmx-rr :rd 26 :ra 20 :rb 21)
            (fset-rr :rd 27 :ra 20 :rb 21 :f76w4 1)
            (fsetp-rr :ra 20 :rb 21 :cmp 1 :pred-d 3 :pred-dn 4)
+           (mov-ir :rd 30 :imm #x3C008400)
+           (mov-ir :rd 31 :imm #x38000400)
+           (hsetp2-rr :ra 30 :rb 31 :f76w4 1 :f69w2 0 :f87w3 7 :b90 0 :pred-d 5 :pred-dn 6)
            (fsel-rr :rd 28 :ra 20 :rb 21 :f87w3 3)
            (frnd-rr :rd 29 :rb 24 :f84w2 2 :f75w2 2 :f78w2 3)
            (exit)))
@@ -199,6 +208,23 @@
            (mufu-rr :rd 22 :rb 20 :f74w6 3)   ; LG2(1.0)
            (mufu-rr :rd 23 :rb 20 :f74w6 2)   ; EX2(1.0)
            (mufu-rr :rd 24 :rb 20 :f74w6 8)   ; SQRT(1.0)
+           (exit)))
+   (cons "fp16"
+         '((lop3-ri :rd 16 :ra 1 :rb 255 :imm #x7F :lut #xC0)
+           (lop3-ri :rd 17 :ra 2 :rb 255 :imm #x7F :lut #xC0)
+           (i2f-rr :rd 20 :rb 16 :f84w2 2 :f75w2 2 :f78w2 0 :b74 1)
+           (i2f-rr :rd 21 :rb 17 :f84w2 2 :f75w2 2 :f78w2 0)
+           (mov-ir :rd 18 :imm #x40400000)
+           (mov-ir :rd 19 :imm #xC0A00000)
+           (f2fp-rr :rd 22 :ra 20 :rb 21 :b78 0 :b76 0)
+           (f2fp-rr :rd 23 :ra 20 :rb 21 :b78 0 :b76 0 :a-abs 1)
+           (f2fp-rr :rd 24 :ra 18 :rb 19 :b78 0 :b76 0 :b-neg 1)
+           (f2fp-rr :rd 25 :ra 18 :rb 19 :rc 24 :b78 1 :b72 0)
+           (f2fp-rr :rd 26 :ra 18 :rb 19 :rc 24 :b78 1 :b72 1)
+           (hmul2-rr :rd 27 :ra 22 :rb 24 :f74w2 0 :f60w2 0 :b77 0)
+           (hmul2-rr :rd 28 :ra 22 :rb 24 :f74w2 2 :f60w2 3 :b77 1)
+           (hmnmx2-rr :rd 29 :ra 22 :rb 24 :f87w3 7 :b90 0 :f74w2 0 :f60w2 0)
+           (hmnmx2-rr :rd 30 :ra 22 :rb 24 :f87w3 7 :b90 1 :f74w2 2 :f60w2 3)
            (exit)))))
 
 (defun x86lf-programs ()

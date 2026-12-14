@@ -15,12 +15,14 @@ uimnmx-rr: 3 plans, verified 0/0
 sel-rr: 3 plans, verified 24/24
 sel-ur: 3 plans, verified 24/24
 usel-rr: 2 plans, verified 16/16
+usel-ri: 2 plans, verified 16/16
 flo-rr: 5 plans, verified 40/40
 uflo-rr: 4 plans, verified 32/32
 popc-rr: 3 plans, verified 24/24
 upopc-rr: 2 plans, verified 16/16
 brev-rr: 2 plans, verified 16/16
 ubrev-rr: 1 plans, verified 8/8
+ubrev-ri: 1 plans, verified 8/8
 iabs-rr: 2 plans, verified 16/16
 iabs-ur: 2 plans, verified 16/16
 sgxt-rr: 3 plans, verified 24/24
@@ -135,6 +137,8 @@ sel-ur/2: proved
 sel-ur/3: proved
 usel-rr: proved
 usel-rr/2: proved
+usel-ri: proved
+usel-ri/2: proved
 flo-rr: proved
 flo-rr/2: proved
 flo-rr/3: proved
@@ -152,6 +156,7 @@ upopc-rr/2: proved
 brev-rr: proved
 brev-rr/2: proved
 ubrev-rr: proved
+ubrev-ri: proved
 iabs-rr: proved
 iabs-rr/2: proved
 iabs-ur: proved
@@ -246,7 +251,7 @@ uplop3: proved
 uplop3/2: proved
 uplop3/3: proved
 uplop3/4: proved
-sm86 int on spv: 193 coverings, proved 193
+sm86 int on spv: 196 coverings, proved 196
 == :spv-float
 fadd-rr: 8 plans, verified 64/64
 fadd-ur: 8 plans, verified 64/64
@@ -258,8 +263,9 @@ fsel-rr: 7 plans, verified 56/56
 f2i-rr: 5 plans, verified 2/2
 i2f-rr: 3 plans, verified 0/0
 frnd-rr: 4 plans, verified 0/0
+hsetp2-rr: 6 plans, verified 0/0
 i2fp-rr: 3 plans, verified 8/8
-:spv-float proofs: proved 57, unsupported 4, not proved 8
+:spv-float proofs: proved 57, unsupported 10, not proved 8
 :spv-float no plan:
 == :spv-float-flush
 fadd-rr: 2 plans, verified 10/10
@@ -267,10 +273,13 @@ fmul-rr: 2 plans, verified 8/8
 :spv-float-flush proofs: proved 4, unsupported 0, not proved 0
 :spv-float-flush no plan:
 == :spv-float-any
-ffma-rr: 10 plans, verified 77/80
+ffma-rr: 10 plans, verified 79/80
 fmnmx-rr: 8 plans, verified 64/64
 mufu-rr: 5 plans, verified 32/40
-:spv-float-any proofs: proved 9, unsupported 4, not proved 10
+hmul2-rr: 7 plans, verified 0/0
+hmnmx2-rr: 7 plans, verified 56/56
+f2fp-rr: 6 plans, verified 48/48
+:spv-float-any proofs: proved 12, unsupported 21, not proved 10
 :spv-float-any no plan:
 == wave2 memory and barriers
 ldg-nou: 3 plans, verified 24/24

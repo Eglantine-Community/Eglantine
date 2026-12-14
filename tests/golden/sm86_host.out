@@ -73,4 +73,15 @@ track sel-rr disagree -> 0               00000000
 track ldg.128 clobbers rd+3              00000000
 track ldg.128 keeps rd+4                 00000006
 track ldg-nou.128 clobbers rd+3          00000000
+track cs2r.64 srz r10 mode               00000003
+track cs2r.64 srz r10 imm                00000000
+track cs2r.64 srz r11 mode               00000003
+track cs2r.64 srz r11 imm                00000000
+track cs2r.32 srz r12 mode               00000003
+track cs2r.32 non-srz -> 0               00000000
+track redux+bmov-r keeps r5 bank1        00000001
+track redux+bmov-r keeps r5 off1         00000002
+redux writes-reg-p gpr -> 0              00000000
+redux writes-reg-p ugpr -> 1             00000001
+bmov-r writes-reg-p gpr -> 0             00000000
 [exit 0]

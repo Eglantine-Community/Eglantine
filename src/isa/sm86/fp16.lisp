@@ -37,14 +37,27 @@
                   (,hi-var (fmod :f16 (if (>= ,s 2) ,h (half-at ,b 1)) ,abs-p ,neg-p)))
              ,@body)))))
 
-(defmacro half-nminmax (min-p a b)
+(defmacro unpack-half-pair-f32 (bits sw abs-p neg-p lo-var hi-var &body body)
+  "Bind LO-VAR and HI-VAR to SW-swizzled halves of BITS widened to :f32 with abs/neg; refuses sw=1.
+   Every IEEE binary16 value (including subnormals and +-0) widens losslessly to binary32."
+  (let ((b (gensym "B")) (s (gensym "SW")) (h (gensym "H")))
+    `(let ((,b ,bits) (,s ,sw))
+       (if (= ,s 1)
+           (raise :not-described)
+           (let* ((,h (if (>= ,s 2) (half-at ,b (- ,s 2)) 0))
+                  (,lo-var (fmod :f32 (fcvt :f32 :f16 :rne (if (>= ,s 2) ,h (half-at ,b 0))) ,abs-p ,neg-p))
+                  (,hi-var (fmod :f32 (fcvt :f32 :f16 :rne (if (>= ,s 2) ,h (half-at ,b 1))) ,abs-p ,neg-p)))
+             ,@body)))))
+
+(defmacro half-nminmax-f32 (min-p a b)
   (let ((x (gensym "A")) (y (gensym "B")))
     `(let ((,x ,a) (,y ,b))
-       (cond ((and (fnan-p :f16 ,x) (fnan-p :f16 ,y)) #x7FFF)
-             ((fnan-p :f16 ,x) ,y)
-             ((fnan-p :f16 ,y) ,x)
-             ((= ,min-p 1) (fmin :f16 ,x ,y))
-             (t (fmax :f16 ,x ,y))))))
+       (canon :f16 (fcvt :f16 :f32 :rne
+                         (cond ((and (fnan-p :f32 ,x) (fnan-p :f32 ,y)) #x7FFFFFFF)
+                               ((fnan-p :f32 ,x) ,y)
+                               ((fnan-p :f32 ,y) ,x)
+                               ((= ,min-p 1) (fmin :f32 ,x ,y))
+                               (t (fmax :f32 ,x ,y))))))))
 
 ;;; ---- HADD2, HMUL2, HMNMX2 ([sm86.sail] execute_HADD2/HMUL2/HMNMX2) ------------
 
@@ -59,20 +72,21 @@
                          (pack-half2 r0 r1)))))))
 
 ;; UNVERIFIED: HMUL2 FTZ/zero bits 76/80 unmodeled per Sail; mode bits f78w2 /= 0 refused.
+;; Exact single rounding: 11-bit f16 significands have an exact 22-bit product in f32 (exp [-48, 30]).
 (defsm86-alu hmul2 (:doc "HMUL2: packed f16x2 multiply")
   (if (/= f78w2 0)
       (raise :not-described)
-      (unpack-half-pair op-a f74w2 abs-a neg-a a0 a1
-        (unpack-half-pair op-second f60w2 abs-second neg-second b0 b1
-          (let ((r0 (gpu-sat :f16 (canon :f16 (fmul :f16 :rne a0 b0)) b77))
-                (r1 (gpu-sat :f16 (canon :f16 (fmul :f16 :rne a1 b1)) b77)))
+      (unpack-half-pair-f32 op-a f74w2 abs-a neg-a a0 a1
+        (unpack-half-pair-f32 op-second f60w2 abs-second neg-second b0 b1
+          (let ((r0 (canon :f16 (fcvt :f16 :f32 :rne (gpu-sat :f32 (fmul :f32 :rne a0 b0) b77))))
+                (r1 (canon :f16 (fcvt :f16 :f32 :rne (gpu-sat :f32 (fmul :f32 :rne a1 b1) b77)))))
             (set-dst uni (pack-half2 r0 r1)))))))
 
 (defsm86-alu hmnmx2 (:doc "HMNMX2: packed f16x2 min where pred at 87 holds, else max")
-  (unpack-half-pair op-a f74w2 abs-a neg-a a0 a1
-    (unpack-half-pair op-second f60w2 abs-second neg-second b0 b1
+  (unpack-half-pair-f32 op-a f74w2 abs-a neg-a a0 a1
+    (unpack-half-pair-f32 op-second f60w2 abs-second neg-second b0 b1
       (let ((mp (pred-at uni f87w3 b90)))
-        (set-dst uni (pack-half2 (half-nminmax mp a0 b0) (half-nminmax mp a1 b1)))))))
+        (set-dst uni (pack-half2 (half-nminmax-f32 mp a0 b0) (half-nminmax-f32 mp a1 b1)))))))
 
 ;;; ---- HFMA2 ([sm86.sail] execute_HFMA2) ----------------------------------------
 
@@ -128,11 +142,11 @@
 (defsm86-alu hsetp2 (:doc "HSETP2: packed f16x2 comparison into pred-d (low) and pred-dn (high)")
   (if (or (= b80 1) (/= b71 0) (/= f64w5 0))
       (raise :not-described)
-      (unpack-half-pair op-a f74w2 abs-a neg-a a0 a1
-        (unpack-half-pair op-second f60w2 abs-second neg-second b0 b1
+      (unpack-half-pair-f32 op-a f74w2 abs-a neg-a a0 a1
+        (unpack-half-pair-f32 op-second f60w2 abs-second neg-second b0 b1
           (let ((acc (pred-at 0 f87w3 b90))
-                (c0 (fcompare-fmt :f16 f76w4 a0 b0))
-                (c1 (fcompare-fmt :f16 f76w4 a1 b1)))
+                (c0 (fcompare-fmt :f32 f76w4 a0 b0))
+                (c1 (fcompare-fmt :f32 f76w4 a1 b1)))
             (set-pred pred-d (pred-combine f69w2 c0 acc))
             (set-pred pred-dn (pred-combine f69w2 c1 acc)))))))
 

@@ -65,9 +65,26 @@
                   (prmt-ur :rd 11 :ra 1 :ub 0 :rc 3 :mode 0)
                   (uprmt-rr :rd 6 :ra 0 :rb 1 :rc 2 :mode 0)
                   (i2fp-rr :rd 12 :rb 1 :f75w2 2 :f84w2 2 :b74 1 :f78w2 0)
+                  (usel-ri :rd 7 :ra 0 :rb #x55 :pred-s 1)
+                  (ubrev-ri :rd 8 :rb #x5A)
+                  (hsetp2-rr :ra 4 :rb 6 :f76w4 1 :f69w2 0 :f87w3 7 :b90 0 :pred-d 1 :pred-dn 2)
+                  (hsetp2-rc :ra 4 :cbuf-bank 0 :cbuf-offset 8 :f76w4 1 :f69w2 0 :f87w3 7 :b90 0 :pred-d 3 :pred-dn 4)
                   (exit)))))
     (loop for w in words for i from 0 do (setf (aref (sm86spv-code x) i) w))
     (spvc-write-spv "sm86-int-w2" x (sm86spv-translate x (length words) 0 1)))
+
+  ;; 1a2. Compute harness: Wave 3 FP16x2 / F2FP preserve fallback
+  (let ((words (spvc-asm
+                '((mov-ir :rd 4 :imm #x40400000)
+                  (mov-ir :rd 5 :imm #xC0A00000)
+                  (f2fp-rr :rd 6 :ra 4 :rb 5 :b78 0 :b76 0)
+                  (f2fp-rr :rd 7 :ra 4 :rb 5 :rc 6 :b78 1 :b72 0)
+                  (hmul2-rr :rd 8 :ra 6 :rb 7 :f74w2 0 :f60w2 2 :b77 1)
+                  (hmnmx2-rr :rd 9 :ra 6 :rb 7 :f87w3 7 :b90 0 :f74w2 0 :f60w2 3)
+                  (hsetp2-rc :ra 6 :cbuf-bank 0 :cbuf-offset 8 :f76w4 14 :f69w2 0 :f87w3 7 :b90 0 :pred-d 3 :pred-dn 4)
+                  (exit)))))
+    (loop for w in words for i from 0 do (setf (aref (sm86spv-code x) i) w))
+    (spvc-write-spv "sm86-fp16-w3" x (sm86spv-translate x (length words) 0 1)))
 
   ;; 1b. Compute harness: binary64 (FP64) arithmetic and F2F64 with Float64 capability
   (let ((words (spvc-asm
@@ -190,6 +207,10 @@
                  (error "~A: expected why=~D, got m=~D why=~D" label want-why m (sm86spv-why x)))))))
     (check-refusal "txq-b-unresolved" '((txq-b :rd 0 :ra 1 :rd2 255 :query 0 :mask 15) (exit)) +spvxl-why-texture+)
     (check-refusal "txq-u-unresolved" '((txq-u :rd 0 :ra 255 :rd2 255 :query 0 :mask 15 :ua 0) (exit)) +spvxl-why-texture+)
+    (check-refusal "tex-u-unresolved" '((tex-u :rd 0 :ra 4 :rb 5 :rd2 255 :mask 15 :dim 1 :lod 0 :f16 0 :dc 0 :aoffi 0 :scr 0 :ua 0) (exit)) +spvxl-why-texture+)
+    (check-refusal "tld-u-unresolved" '((tld-u :rd 0 :ra 6 :rb 7 :rd2 255 :mask 15 :dim 1 :lod 1 :f16 0 :ms 0 :aoffi 0 :scr 0 :ua 0) (exit)) +spvxl-why-texture+)
+    (check-refusal "tld4-u-unresolved" '((tld4-u :rd 0 :ra 4 :rb 5 :rd2 255 :mask 15 :dim 1 :comp 0 :f16 0 :dc 0 :aoffi 0 :scr 0 :ua 0) (exit)) +spvxl-why-texture+)
+    (check-refusal "f2fp-bf16-float" '((f2fp-rr :rd 4 :ra 1 :rb 2 :b78 0 :b76 1) (exit)) +spvxl-why-float+)
     (check-refusal "ldg-memory" '((ldg :rd 0 :ra 1 :kind 4 :e 0 :ue 0 :ur 63 :offset 0) (exit)) +spvxl-why-memory+)
     (check-refusal "stg-plan" '((stg :ra 1 :data 2 :kind 4 :e 0 :ue 0 :ur 63 :offset 0) (exit)) +spvxl-why-plan+)
     (check-refusal "hmma-unlisted" '((hmma) (exit)) +spvxl-why-unlisted+)

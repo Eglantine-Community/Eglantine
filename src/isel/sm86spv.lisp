@@ -16,7 +16,7 @@
 ;;;;   * Global stores (STG/STG.NOU), bindless constant buffers (cbuf-cx=1), unsupported modifiers (+SPVXL-WHY-PLAN+)
 ;;;;   * Unresolved bindless or uniform-register texture handles (+SPVXL-WHY-TEXTURE+)
 ;;;;   * Deferred groups (not in *SM86SPV-NAMES*, +SPVXL-WHY-UNLISTED+): F2I64/I2F64,
-;;;;     packed FP16x2 arithmetic, warp collectives, tensor cores, TXD/TMML/surfaces.
+;;;;     HADD2/HFMA2/F2IP/FSWZADD, warp collectives, tensor cores, TXD/TMML/surfaces.
 
 (in-package :isel)
 
@@ -63,13 +63,13 @@
       isa.sm86::imnmx-rr isa.sm86::imnmx-ir isa.sm86::imnmx-cr isa.sm86::imnmx-ur
       isa.sm86::uimnmx-rr isa.sm86::uimnmx-ri isa.sm86::uimnmx-ir
       isa.sm86::sel-rr isa.sm86::sel-ir isa.sm86::sel-cr isa.sm86::sel-ur
-      isa.sm86::usel-rr isa.sm86::usel-ir
+      isa.sm86::usel-rr isa.sm86::usel-ri isa.sm86::usel-ir
       isa.sm86::flo-rr isa.sm86::flo-cr isa.sm86::flo-ur
       isa.sm86::uflo-rr isa.sm86::uflo-ri
       isa.sm86::popc-rr isa.sm86::popc-cr isa.sm86::popc-ur
       isa.sm86::upopc-rr isa.sm86::upopc-ri
       isa.sm86::brev-rr isa.sm86::brev-ir isa.sm86::brev-cr isa.sm86::brev-ur
-      isa.sm86::ubrev-rr isa.sm86::ubrev-ir
+      isa.sm86::ubrev-rr isa.sm86::ubrev-ri isa.sm86::ubrev-ir
       isa.sm86::iabs-rr isa.sm86::iabs-ir isa.sm86::iabs-cr isa.sm86::iabs-ur
       isa.sm86::sgxt-rr isa.sm86::sgxt-ir isa.sm86::sgxt-cr isa.sm86::sgxt-ur
       isa.sm86::usgxt-rr isa.sm86::usgxt-ri isa.sm86::usgxt-ir
@@ -110,6 +110,12 @@
       isa.sm86::i2f-rr isa.sm86::i2f-cr isa.sm86::i2f-ur
       isa.sm86::i2fp-rr isa.sm86::i2fp-cr isa.sm86::i2fp-ur
       isa.sm86::frnd-rr isa.sm86::frnd-ir isa.sm86::frnd-cr isa.sm86::frnd-ur
+      ;; packed FP16x2 (exact F32 widening) and F32 -> F16x2 packing
+      isa.sm86::hmul2-rr isa.sm86::hmul2-cr isa.sm86::hmul2-ur
+      isa.sm86::hmnmx2-rr isa.sm86::hmnmx2-cr isa.sm86::hmnmx2-ur
+      isa.sm86::hsetp2-rr isa.sm86::hsetp2-rc
+      isa.sm86::f2fp-rr isa.sm86::f2fp-ri isa.sm86::f2fp-rc
+      isa.sm86::f2fp-ir isa.sm86::f2fp-cr isa.sm86::f2fp-ur isa.sm86::f2fp-ru
       ;; double-precision floating point (binary64, Float64 capability)
       isa.sm86::dadd-rr isa.sm86::dadd-rc isa.sm86::dadd-ir
       isa.sm86::dadd-cr isa.sm86::dadd-ur isa.sm86::dadd-ru
@@ -123,10 +129,10 @@
       ;; barriers and memory (memory loads/stores raise +spvxl-why-memory+ at run time)
       isa.sm86::bar isa.sm86::membar
       isa.sm86::ldg isa.sm86::ldg-nou isa.sm86::stg isa.sm86::stg-nou
-      ;; textures (bound, bindless via sm86-track-handle, uniform queries)
+      ;; textures (bound, bindless via sm86-track-handle, uniform queries and uniform handles)
       isa.sm86::txq isa.sm86::txq-b isa.sm86::txq-u
-      isa.sm86::tex isa.sm86::tex-b
-      isa.sm86::tld isa.sm86::tld4 isa.sm86::tld4-b)
+      isa.sm86::tex isa.sm86::tex-b isa.sm86::tex-u
+      isa.sm86::tld isa.sm86::tld-u isa.sm86::tld4 isa.sm86::tld4-b isa.sm86::tld4-u)
     "SM86 instructions lowered onto SPIR-V by DEFINE-SM86-SPV-TRANSLATOR."))
 
 (defmacro define-sm86-spv-translator
