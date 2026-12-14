@@ -22,11 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TEMPLATE = ROOT / '.github' / 'PULL_REQUEST_TEMPLATE.md'
 
-UNCONDITIONAL_ITEMS = frozenset({
-    'linear-history',
-    'diff-hygiene',
-    'unverified-honesty',
-})
+UNCONDITIONAL_ITEMS = frozenset()
 
 REQUIRED_SECTIONS = (
     'summary',

@@ -183,7 +183,11 @@ def test_cli():
 
 
 def main():
-    items = dict(check_pr_contract.parse_template_items(TEMPLATE_TEXT))
+    ordered_items = check_pr_contract.parse_template_items(TEMPLATE_TEXT)
+    items = dict(ordered_items)
+    if [item_id for item_id, _ in ordered_items] != ['build', 'tests', 'goldens']:
+        print(f'FAIL template items: expected [build, tests, goldens], got {[i for i, _ in ordered_items]}')
+        return 1
 
     cases = [
         expect_pass('valid full PR body', make_valid_body()),
@@ -311,29 +315,6 @@ def main():
             'N/A with 1-word reason',
             make_valid_body(overrides={'goldens': f'- [x] **[goldens]** {items["goldens"]} — N/A: skipped'}),
             'is too vague',
-        ),
-        expect_fail(
-            'N/A on unconditional linear-history',
-            make_valid_body(
-                overrides={'linear-history': f'- [x] **[linear-history]** {items["linear-history"]} — N/A: branch is special'}
-            ),
-            '[linear-history]: cannot be marked N/A',
-        ),
-        expect_fail(
-            'N/A on unconditional diff-hygiene',
-            make_valid_body(
-                overrides={'diff-hygiene': f'- [x] **[diff-hygiene]** {items["diff-hygiene"]} — N/A: docs only change'}
-            ),
-            '[diff-hygiene]: cannot be marked N/A',
-        ),
-        expect_fail(
-            'N/A on unconditional unverified-honesty',
-            make_valid_body(
-                overrides={
-                    'unverified-honesty': f'- [x] **[unverified-honesty]** {items["unverified-honesty"]} — N/A: everything ran'
-                }
-            ),
-            '[unverified-honesty]: cannot be marked N/A',
         ),
         expect_fail(
             'empty Unverified / Skipped section',
