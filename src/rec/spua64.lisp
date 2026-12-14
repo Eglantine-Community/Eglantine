@@ -50,13 +50,19 @@
                 (isel::guest-writes insn (isel::guest-assumptions insn))))))
 
   (defun spu-no-chain-p (insn)
-    "does INSN write a channel (spu-chan-write, which may unmask an event or lower the decrementer)?"
+    "does INSN write a channel (spu-chan-write)? Only channels that can alter the decrementer,
+     unmask or raise an event, or drain the MFC queue (0, 1, 2, 7, 21, 26) disable chaining;
+     pure state-slot writes (MFC_LSA..TagID, WrTagMask, WrTagUpdate, WrSRR0, mailboxes) chain"
     (let ((isel::*pure-fns* (isel::guest-readers 'isa.spu::spu)))
-      (some (lambda (p)
-              (let ((k (car p)))
-                (and (consp k) (eq (car k) :effect) (symbolp (second k))
-                     (string= (symbol-name (second k)) "SPU-CHAN-WRITE"))))
-            (isel::guest-writes insn (isel::guest-assumptions insn)))))
+      (when (some (lambda (p)
+                    (let ((k (car p)))
+                      (and (consp k) (eq (car k) :effect) (symbolp (second k))
+                           (string= (symbol-name (second k)) "SPU-CHAN-WRITE"))))
+                  (isel::guest-writes insn (isel::guest-assumptions insn)))
+        `(case (ldb (byte 7 7) insn)
+           ((,isa.spu::+spu-rdeventstat+ ,isa.spu::+spu-wreventmask+ ,isa.spu::+spu-wreventack+
+             ,isa.spu::+spu-wrdec+ ,isa.spu::+mfc-cmd+ ,isa.spu::+mfc-wrliststallack+) t)
+           (t nil)))))
 
   (defun spu-hook-p (insn)
     "no SPU instruction calls the HLE's hooks"
@@ -188,11 +194,10 @@
                   (progn (setq *ref-chain-last* c)
                          (return *ref-chain-total*)))))))))
 
-(defun spu-rec-link-pending (inst ls pc slot)
+(defun spu-rec-link-pending (inst pc slot)
   (declare (type u32 inst pc slot))
   (let ((cell (host-rec-pending-cell)))
-    (when (and (/= cell +code-full+) (= pc (host-rec-pending-pc)) (= (host-rec-pending-gen) *rec-gen*)
-               (not (spu-hook-p (spu-rec-fetch ls pc))))
+    (when (and (/= cell +code-full+) (= pc (host-rec-pending-pc)) (= (host-rec-pending-gen) *rec-gen*))
       (let* ((len (aref *lcode-len* slot))
              (end (+ pc (- (* +lcode-insn-bytes+ len) 1)))
              (p0 (ash (logand pc +lcode-addr-mask+) (- +lcode-page-shift+)))
@@ -284,7 +289,7 @@
         (if (<= len (- limit ran))
             (progn
               (when (= *spu-rec-lockstep* 1) (spu-mirror-copy *spu-rec-ref* cpu))
-              (spu-rec-link-pending inst ls pc slot)
+              (spu-rec-link-pending inst pc slot)
               (host-code-chain-ctx inst *lcode-stamp*)
               (let ((k (host-code-run-chain-spu (aref *lcode-entry* slot) cpu
                                                 (spu-rec-chain-budget cpu len (- limit ran)))))

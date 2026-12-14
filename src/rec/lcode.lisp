@@ -492,17 +492,21 @@
        (defun lcode-fresh-p (inst f pc)
          "does fast entry F (for PC, its tag checked) hold: at the instance's
           current epoch immediately, or when its block's pages (one or two)
-          were last written no later than its epoch?"
+          were last written no later than its epoch (in which case refresh the
+          entry's epoch to the current one so later hits take the 1-compare path)?"
          (declare (type u32 inst f pc))
-         (let ((e (aref *lcode-fepoch* f)))
-           (declare (type u64 e))
-           (or (= e (aref *lcode-epoch* inst))
+         (let ((e (aref *lcode-fepoch* f))
+               (cur (aref *lcode-epoch* inst)))
+           (declare (type u64 e cur))
+           (or (= e cur)
                (let* ((end (+ pc (- (* +lcode-insn-bytes+ (aref *lcode-len* (aref *lcode-fslot* f))) 1)))
                       (p0 (ash (logand pc +lcode-addr-mask+) (- +lcode-page-shift+)))
                       (p1 (ash (logand end +lcode-addr-mask+) (- +lcode-page-shift+))))
                  (declare (type u32 end p0 p1))
-                 (and (<= (aref *lcode-stamp* (+ (* inst 64) p0)) e)
-                      (<= (aref *lcode-stamp* (+ (* inst 64) p1)) e))))))
+                 (when (and (<= (aref *lcode-stamp* (+ (* inst 64) p0)) e)
+                            (<= (aref *lcode-stamp* (+ (* inst 64) p1)) e))
+                   (setf (aref *lcode-fepoch* f) cur)
+                   t)))))
 
        (defun lcode-find (inst mem pc)
          "the block of instance INST at PC (its memory MEM), or none: it is

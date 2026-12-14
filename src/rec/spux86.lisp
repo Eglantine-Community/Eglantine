@@ -81,15 +81,19 @@
                 (isel::guest-writes insn (isel::guest-assumptions insn))))))
 
   (defun spu-no-chain-p (insn)
-    "does INSN write a channel (spu-chan-write, which may unmask an event or lower the decrementer)?
-     Such a block returns to spu-rec-run instead of chaining so pending interrupts and decrementer
-     budgets are re-checked before the next block"
+    "does INSN write a channel (spu-chan-write)? Only channels that can alter the decrementer,
+     unmask or raise an event, or drain the MFC queue (0, 1, 2, 7, 21, 26) disable chaining;
+     pure state-slot writes (MFC_LSA..TagID, WrTagMask, WrTagUpdate, WrSRR0, mailboxes) chain"
     (let ((isel::*pure-fns* (isel::guest-readers 'isa.spu::spu)))
-      (some (lambda (p)
-              (let ((k (car p)))
-                (and (consp k) (eq (car k) :effect) (symbolp (second k))
-                     (string= (symbol-name (second k)) "SPU-CHAN-WRITE"))))
-            (isel::guest-writes insn (isel::guest-assumptions insn)))))
+      (when (some (lambda (p)
+                    (let ((k (car p)))
+                      (and (consp k) (eq (car k) :effect) (symbolp (second k))
+                           (string= (symbol-name (second k)) "SPU-CHAN-WRITE"))))
+                  (isel::guest-writes insn (isel::guest-assumptions insn)))
+        `(case (ldb (byte 7 7) insn)
+           ((,isa.spu::+spu-rdeventstat+ ,isa.spu::+spu-wreventmask+ ,isa.spu::+spu-wreventack+
+             ,isa.spu::+spu-wrdec+ ,isa.spu::+mfc-cmd+ ,isa.spu::+mfc-wrliststallack+) t)
+           (t nil)))))
 
   (defun spu-hook-p (insn)
     "no SPU instruction calls the HLE's hooks"
@@ -246,14 +250,13 @@
                   (progn (setq *ref-chain-last* c)
                          (return *ref-chain-total*)))))))))
 
-(defun spu-rec-link-pending (inst ls pc slot)
+(defun spu-rec-link-pending (inst pc slot)
   "the run at PC (its block in SLOT) follows the exit the last run returned from: that exit's cell,
    the instance's own, names this block with the instance's epoch now, unless a drop came in between
-   or the block starts with a hook (host-rec-pending-cell, this host thread's)"
+   (host-rec-pending-cell, this host thread's; SPU has no HLE hooks)"
   (declare (type u32 inst pc slot))
   (let ((cell (host-rec-pending-cell)))
-    (when (and (/= cell +code-full+) (= pc (host-rec-pending-pc)) (= (host-rec-pending-gen) *rec-gen*)
-               (not (spu-hook-p (spu-rec-fetch ls pc))))
+    (when (and (/= cell +code-full+) (= pc (host-rec-pending-pc)) (= (host-rec-pending-gen) *rec-gen*))
       (let* ((len (aref *lcode-len* slot))
              (end (+ pc (- (* +lcode-insn-bytes+ len) 1)))
              (p0 (ash (logand pc +lcode-addr-mask+) (- +lcode-page-shift+)))
@@ -329,8 +332,8 @@
      single block so a bie/irete enabling ie returns at once;
    - when the decrementer event TM is unmasked and running, cap the chain at the remaining
      ticks before underflow (at least LEN) so TM cannot underflow silently inside a chain;
-   - otherwise chain up to AVAIL even when ie = 1 (wrch blocks never chain, and no other
-     native instruction can raise or unmask an event)"
+   - otherwise chain up to AVAIL even when ie = 1 (event/decrementer/MFC-drain wrch blocks never
+     chain, and no other chained instruction can raise or unmask an event)"
   (declare (type isa.spu:spu cpu) (type u32 len) (type u64 avail))
   (let ((cap (min avail #xFFFFFFFF))
         (mask (isa.spu:spu-event-mask cpu)))
@@ -370,7 +373,7 @@
         (if (<= len (- limit ran))
             (progn
               (when (= *spu-rec-lockstep* 1) (spu-mirror-copy *spu-rec-ref* cpu))
-              (spu-rec-link-pending inst ls pc slot)
+              (spu-rec-link-pending inst pc slot)
               (host-code-chain-ctx inst *lcode-stamp*)
               ;; the block and those its exits link to (hosts.lisp), counted as one entry:
               ;; spu-rec-chain-budget allows chaining even with interrupts enabled when no event
