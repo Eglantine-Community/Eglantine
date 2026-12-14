@@ -218,11 +218,21 @@
 
   (defvar *perm-gather-forms* nil "(tiles . ((tile data control codes firsts) ...)), PERM-GATHER-FORMS' last answer")
 
+  (defun perm-uncounted (thunk)
+    "THUNK's value, its steps not counted by the effort budget (core's EFFORT-CHECK): the permute caches are
+     facts of the host's tiles, made once in a process (or in a worker) at their first use. Counted, all of
+     their steps went to the one search that used them first, which then could go past its budget (A64's
+     ccmp-imm-32 on x86-64, isel_a64x86auto_2); each search counts only its own steps"
+    (let ((used *effort-used*))
+      (prog1 (let ((*effort-limit* nil)) (funcall thunk))
+        (setq *effort-used* used))))
+
   (defun perm-gather-forms (tiles)
     "((tile data-param control-param codes firsts) ...): the tiles of TILES that gather the bytes of DATA by
      the bytes of CONTROL, each with its lane tables (PERM-LANE-TABLES), in the order of TILES"
     (unless (eq (car *perm-gather-forms*) tiles)
-      (setq *perm-gather-forms* (cons tiles (loop for tl in tiles append (perm-gather-form tl)))))
+      (setq *perm-gather-forms*
+            (cons tiles (perm-uncounted (lambda () (loop for tl in tiles append (perm-gather-form tl)))))))
     (cdr *perm-gather-forms*))
 
   (defun perm-warm (tiles)
@@ -444,7 +454,7 @@
     "((form binding imm) ...): the moves of TILES that give GOAL (16 (operand . byte) or nil) from NOPS operands"
     (unless (eq (car *perm-move-index*) tiles)
       (let ((ix (vector (make-hash-table :test 'equal) (make-hash-table :test 'equal))))
-        (dolist (f (perm-move-forms tiles))
+        (dolist (f (perm-uncounted (lambda () (perm-move-forms tiles))))
           (dolist (nops '(1 2))
             (dolist (b (perm-bindings (length (second f)) nops))
               (dolist (vm (fourth f))
@@ -529,7 +539,7 @@
                                           (values nil nil)
                                           (perm-best-move tiles (perm-map-goal map) operand))
         (cond ((and mc (or (null gc) (< mc gc)))
-               (note-local-choice :perm-move)
+               (note-local-choice :perm-move mplan)
                (values mc mplan))
               (t (values gc gplan))))))
 
@@ -680,6 +690,6 @@
                                                   (values nil nil)
                                                   (perm-best-move tiles map (perm-cover-operand ops leaves memo)))
                 (cond ((and mc (or (null sc) (< mc sc)))
-                       (note-local-choice :perm-move)
+                       (note-local-choice :perm-move mplan)
                        (values mc mplan))
                       (t (values sc splan)))))))))))

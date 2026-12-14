@@ -685,10 +685,25 @@
     "the names of the choices a cover hook made in this cover by a subtree's price alone (NOTE-LOCAL-CHOICE)")
   (defvar *local-choices-off* nil "the names of the local choices a cover hook must not make (COVER's second cover)")
 
-  (defun note-local-choice (name)
-    "a cover hook took choice NAME (permute.lisp: a byte move for a gather) because its subtree is cheaper:
-     COVER covers again from the top without it and keeps the cheaper whole plan"
+  (defvar *local-choice-plans* nil "the plans the local choices of this cover gave (NOTE-LOCAL-CHOICE)")
+
+  (defun note-local-choice (name plan)
+    "a cover hook took choice NAME (permute.lisp: a byte move for a gather) because its subtree, PLAN, is
+     cheaper: COVER covers again from the top without it, when its whole plan holds PLAN, and keeps the
+     cheaper whole plan"
+    (push plan *local-choice-plans*)
     (pushnew name *local-choices*))
+
+  (defun plan-holds-p (plan parts)
+    "is one of PARTS (an EQUAL table of plans, or nil) a subplan of PLAN?"
+    (let ((seen (make-hash-table :test 'eq)))
+      (labels ((walk (p)
+                 (cond ((null parts) nil)
+                       ((gethash p parts) t)
+                       ((or (atom p) (gethash p seen)) nil)
+                       (t (setf (gethash p seen) t)
+                          (some #'walk (cdr p))))))
+        (walk plan))))
 
   (defun local-choice-off-p (name)
     "must a cover hook not take choice NAME now (COVER's second cover)?"
@@ -780,21 +795,28 @@
      The same for a choice a cover hook made by its subtree's price (NOTE-LOCAL-CHOICE): the host's price
      of the whole is not the sum of its subtrees' (x86's MCA), so a subtree that is cheaper alone can
      make the whole dearer (the SPU's ROTQBY: its count's byte moved by VPALIGNR, not read by VPEXTRD).
-     The cover again without those choices (*LOCAL-CHOICES-OFF*), kept when its whole price is lower"
+     When the whole plan holds such a subtree, the cover again without those choices (*LOCAL-CHOICES-OFF*),
+     kept when its whole price is lower"
     (if (not *cover-top*)
         (cover-0 expr kind leaves memo)
-        (let ((*cover-top* nil) (n *length-tie-count*) (*local-choices* nil))
+        (let ((*cover-top* nil) (n *length-tie-count*) (*local-choices* nil) (*local-choice-plans* nil))
           (multiple-value-bind (c p) (cover-0 expr kind leaves memo)
             (when (> *length-tie-count* n) (setf (gethash :length-tie memo) t))
             (when *local-choices*
-              (setf (gethash :local-choices memo) (union *local-choices* (gethash :local-choices memo))))
+              (setf (gethash :local-choices memo) (union *local-choices* (gethash :local-choices memo)))
+              (let ((h (or (gethash :local-plans memo)
+                           (setf (gethash :local-plans memo) (make-hash-table :test 'equal)))))
+                (dolist (lp *local-choice-plans*) (setf (gethash lp h) t))))
             (multiple-value-bind (c p)
                 (if (and c (gethash :length-tie memo))
                     (multiple-value-bind (c0 p0)
                         (let ((*length-ties* nil)) (cover-0 expr kind leaves (make-hash-table :test 'equal)))
                       (if (and c0 (< c0 c)) (values c0 p0) (values c p)))
                     (values c p))
-              (let ((off (set-difference (gethash :local-choices memo) *local-choices-off*)))
+              ;; (only when the whole plan holds what a local choice gave: a choice the plan does not use
+              ;; did not make it dearer, and a second cover costs as much as the first)
+              (let ((off (and c (plan-holds-p p (gethash :local-plans memo))
+                              (set-difference (gethash :local-choices memo) *local-choices-off*))))
                 (if (and c off)
                     (multiple-value-bind (c1 p1)
                         (let ((*local-choices-off* (append off *local-choices-off*)))
