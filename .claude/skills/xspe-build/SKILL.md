@@ -20,7 +20,7 @@ cmake -S . -B build-ps1 -G Ninja -DXSPE_MACHINE=ps1
 cmake -S . -B build-nx -G Ninja -DXSPE_MACHINE=nx
 ```
 
-- Do one build at a time on a machine. A build loads all the cores, and the time tests become noise.
+- Run builds in parallel through slot gates on machines with enough RAM and cores. Keep time benchmarks interleaved and note machine load.
 - The lower of the binary takes about 40 s, and the C compile about 20 s (`docs/run.md`). A change to any Lisp
   file of the build lowers the whole binary again.
 - Keep one build folder for each machine (`build`, `build-ps1`, `build-ps2`, `build-nx`). `.gitignore` knows these
@@ -47,7 +47,7 @@ cmake -S . -B build-nx -G Ninja -DXSPE_MACHINE=nx
 | `XSPE_VK_LIMITS` | `device` when `vulkaninfo` works, else `spec` | where the Vulkan limits come from (`cmake/vklimits.cmake`) |
 | `XSPE_VK_GPU` | `0` | the GPU (index of `vulkaninfo`) of a `device` build |
 | `XSPE_NATIVE_CFLAGS` | `-march=native -mtune=native` | the C flags of each C target |
-| `XSPE_PREFIX` | `kit` | the C prefix and the prefix of the settings (`KIT_*`) |
+| `XSPE_PREFIX` | `kit` | the C prefix and the binary name prefix |
 | `XSPE_SCARLETNX_DIR` | empty | a ScarletNX checkout: with `XSPE_REGEN`, the input of the tables made from it (SVCs, NIDs, IPC, Sail). On `nx` and `ounce`, its `.cache/cpm` is also where the build finds the shared fonts when `XSPE_PL_FONT_DIR` is empty |
 | `XSPE_PL_FONT_DIR` | empty | the folder of the stand-ins of the Switch's shared fonts (`cmake/plfont.cmake`). When empty, configure checks `<XSPE_SCARLETNX_DIR>/.cache/cpm` or fetches `cpmfile.json`'s pins into `CPM_SOURCE_CACHE`. Without the files, the configure gives a warning, and pl:u gives no fonts |
 | `XSPE_MESA_DIR`, `XSPE_ENVYTOOLS_DIR` | empty | checkouts of Mesa and envytools: with `XSPE_REGEN`, the test `sm53_witness` checks the SM53 fields against them |

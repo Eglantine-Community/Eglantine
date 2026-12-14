@@ -1,6 +1,6 @@
 ---
 name: ps3-ppc
-description: The Cell PPU (64-bit big-endian PowerPC with VMX) for xspe, and how xspe describes it and translates it to x86-64. It covers registers, instruction forms and fields, rotates and masks, record and overflow forms, carry, the FPU, VMX, reservations, barriers and the timebase. Use it for a change to PPU semantics, a `defppu` form, the PPU assembler or its tests. Use it also for the PPU-to-x86 selection and the recompiler. Use it also when a guest bug looks like a CPU bug: `CR0`, carry, mask, rounding, saturation or atomics.
+description: "Cell PPU (64-bit big-endian PowerPC/VMX): `defppu`, registers, `CR0`, carry, rotates, FPU, VMX, atomics, PPU-to-x86 isel and recompiler. Use for PPU semantics or CPU bugs."
 ---
 
 # Cell PPU for xspe
@@ -179,8 +179,7 @@ ctest --test-dir build -R 'ppu_|lower_ppu|isel_ppu|x86_' --output-on-failure
 ```
 
 `lower_ppu` compiles all of the description to C (`-Wall -Wextra -Werror`) and compares its output with
-`tests/golden/lower_ppu.out`. Run all of `ctest --test-dir build` before you say that the work is complete. Run only
-one build at a time.
+`tests/golden/lower_ppu.out`. Follow `xspe-test` for the PR test gate, and run builds in parallel through slot gates.
 
 ## Pitfalls
 

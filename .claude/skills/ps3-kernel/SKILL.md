@@ -1,6 +1,6 @@
 ---
 name: ps3-kernel
-description: "The PS3 kernel side of the xspe emulator. It covers the LV2 syscalls: the sc ABI, the r11 numbers, CELL_OK and the error codes. It also covers the process and PPU threads. It covers the sync objects (mutex, cond, rwlock, lwmutex, lwcond, semaphore), event queues, timers, memory and mmapper. It covers fs, prx, SPU thread groups, rsx and tty. It covers the PRX modules (library stubs, imports and exports, FNIDs and VNIDs as SHA-1 NIDs) and the SELF and ELF boot. It covers the process start (sys_process_param, sys_initialize_tls, exit, atexit, exitspawn). It covers the system libraries of games (sysPrxForUser, cellSysutil, cellGcmSys, cellAudio, cellPad, cellFs, cellGame, cellSaveData, cellSync, cellSync2, sceNp and others). It covers the HLE of all of these in src/sys/ps3/lv2: defhle, deflv2, NIDs, the opcode-1 trap and the dispatch. It also covers the hosts and the tests, with the kit_disc test. Use this skill when the task touches a syscall, an HLE function, a NID or an import. Use it also for the binding and boot of the loader, or for a todo or unknown call. Use it also for a game that stops in kernel or library code."
+description: "PS3 LV2 syscalls, PRX/NIDs, SELF/ELF boot, threads, sync and system libraries (`src/sys/ps3/lv2`, `defhle`, `deflv2`, `kit_disc`). Use for PS3 HLE, loader or syscall work."
 ---
 
 # PS3 kernel, system libraries and HLE for xspe

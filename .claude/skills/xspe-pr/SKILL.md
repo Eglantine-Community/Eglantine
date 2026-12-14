@@ -5,8 +5,10 @@ description: "The commits and the pull request of an xspe change, as the maintai
 
 # Commits and pull requests
 
-The maintainers merge each pull request by rebase. Main stays linear. GitHub has no CI for xspe. The PR body is
-the record of what you ran, and of each decision.
+The maintainers merge each pull request by rebase. Main stays linear. GitHub Actions runs
+`.github/workflows/ci-sync.yml` (docs, sys, table sync and `tools/ci` self-tests on PRs) and
+`.github/workflows/dist.yml` (multi-architecture release archives on `main` and daily). GitHub Actions runs no full
+kit build or ctest suite, so the PR body stays the record of local test runs and decisions.
 
 ## The branch
 
@@ -15,9 +17,11 @@ the record of what you ran, and of each decision.
 - Do not merge `main` into the branch. A merge commit stops the rebase merge (PR #1, replaced by #38).
 - Rebase on `origin/main` before the first push. After the push, never force-push. Fix a mistake with a new
   commit.
-- A stacked pull request has the branch of another pull request as its base. When that base merges, change the
-  base of the stacked pull request to `main` at once: `gh pr edit N -R scarletnx/xspe --base main`. Else GitHub
-  merges it into a dead branch, and its commits never reach `main` (PR #9).
+- A stacked pull request has another open pull request's branch as its base. Link every stack with
+  `gh stack link <bottom..top>` (only open PRs). Never run `gh pr edit --base main` on a stacked PR, because GitHub
+  refuses base edits inside a stack.
+- To retarget or rebase a pushed or stacked PR, create a fresh branch from `origin/main` and open a replacement PR
+  whose body says `Replaces #N`. Close `#N` with `Replaced by #M` and never force-push.
 
 ## The commit
 
@@ -51,7 +55,10 @@ The title of a pull request with one commit is the subject of the commit. The bo
 2. One bullet for each commit, with sub-bullets for the details.
 3. `Tests`: each new test and what it checks, with counts. Then the exact list of the tests that ran, with
    their results.
-   - The list holds each test that `tools/ci/affected-tests.py` names for the branch (the `xspe-test` skill).
+   - Open the PR as a draft right after the commit (`gh pr create --draft`).
+   - From `tools/ci/affected-tests.py`, run the `-L golden` tests plus tests of the changed files in one
+     `ctest -j12` job. Skip tree-wide `ci_*`, `cmake_*` and `claude_*` lint unless their inputs changed.
+   - Mark the PR ready (`gh pr ready`) when the test gate passes.
    - Name each test that skipped, and why (no disc, no GPU, no `qemu-aarch64`).
    - Name each test that fails. Give its result on `main` at the base, in a build of the same configuration.
    - Name a golden test that fails on `main` at the base as "fails on main". Do not update its file. Tell the
@@ -70,7 +77,9 @@ The title of a pull request with one commit is the subject of the commit. The bo
 
 ```sh
 git push -u origin topic
-gh pr create -R scarletnx/xspe --base main --title "area: phrase" --body-file $SCRATCH/pr.md
+gh pr create -R scarletnx/xspe --draft --base main --title "area: phrase" --body-file $SCRATCH/pr.md
+# after the test gate passes:
+gh pr ready -R scarletnx/xspe
 ```
 
 ## After a review
@@ -86,7 +95,7 @@ gh pr create -R scarletnx/xspe --base main --title "area: phrase" --body-file $S
 
 - [ ] The branch has no merge commit: `git log --merges origin/main..HEAD` prints nothing.
 - [ ] The tests of the area ran, and the body lists them with their results.
-- [ ] Each test that `tools/ci/affected-tests.py` names ran, and no failure or timeout is new against `main`.
+- [ ] The `-L golden` tests from `tools/ci/affected-tests.py` and the tests of the changed files ran in one `ctest -j12` job, with no new failure or timeout.
 - [ ] Each golden file that the change moved is in the pull request. A pull request must not merge while one is out
       of date.
 - [ ] New golden output: each changed line has a reason in the body.

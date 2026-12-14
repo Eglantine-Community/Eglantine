@@ -1,6 +1,6 @@
 ---
 name: facts-scout
-description: "Read-only. It finds one fact in a reference project or a manual. Examples are a struct layout, an error code, an encoding, a NID, a register bit and the order of callbacks. It gives the fact with the file, the commit and the license of the source, and the key of `docs/refs.md`. It never gives code. Give it the question and the project, for example RPCS3, shadPS4, ScarletNX or PCSX2. Also give the path of a local checkout if you have one. Use it before you write an HLE body, a method or an instruction whose facts come from another project. Hand-offs: the semantics in Lisp to `xspe-isa-expert`, the GPU facts to `xspe-gpu-expert`."
+description: "Read-only scout for facts (layout, error code, encoding, NID, register bit) in manuals or reference projects (RPCS3, shadPS4, ScarletNX, PCSX2). Reports file, commit, licence and `docs/refs.md` key, never code. Hand-offs: `xspe-isa-expert`, `xspe-gpu-expert`."
 model: sonnet
 tools: Bash, Read, Grep, Glob
 ---

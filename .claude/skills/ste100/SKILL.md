@@ -1,20 +1,18 @@
 ---
 name: ste100
-description: The ASD-STE100 rules for the Claude files (CLAUDE.md, .claude/, the memory files) and for agent prompts and reports, with the checker that the hooks run. Use it when you write a Claude file, a prompt for a subagent or a report from a subagent.
+description: "ASD-STE100 rules for CLAUDE.md, .claude/ and memory files, with the edit hook and claude_ste100 checker. Use when you edit a Claude Markdown file."
 ---
 
 # ASD-STE100 (Simplified Technical English)
 
-The Claude files and the messages between agents use ASD-STE100. The Claude files are CLAUDE.md, the Markdown files in
-`.claude/` and the memory files. The messages are the prompts to subagents and the final reports of subagents. A
-reader must understand each sentence one time, with one meaning for each word.
+The Claude files use ASD-STE100. The Claude files are `CLAUDE.md`, the Markdown files in `.claude/` and the memory
+files. A reader must understand each sentence one time, with one meaning for each word.
 
-`check.py` finds the rule breaks that a program can find. Hooks in `.claude/settings.json` run it:
+`check.py` finds the rule breaks that a program can find. `.claude/settings.json` runs it on file edits:
 
 - An edit to a Claude file stops when a changed paragraph breaks a rule.
-- A prompt to a subagent stops when it breaks a rule.
-- A subagent writes its final report again when the report breaks a rule (three times at most).
 - The ctest `claude_ste100` checks all the Claude files of the repository.
+- Subagent prompts and reports do not run through hooks. You can still check text with `check.py --text`.
 
 The checker cannot check the dictionary. You must use the approved words with their approved meanings.
 
@@ -52,10 +50,8 @@ The checker cannot check the dictionary. You must use the approved words with th
 - Put the most important information first.
 - Put a warning or a caution before the step that it is for.
 
-## Prompts and reports
+## Code blocks
 
-- A prompt to a subagent follows these rules. Give the goal, the files and the facts in short sentences and lists.
-- A report from a subagent follows these rules. Give the result first, then the evidence.
 - Quoted code, logs and disassembly are not text. Put them in code blocks, which the checker does not read.
 
 ## Check

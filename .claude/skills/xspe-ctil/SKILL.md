@@ -50,7 +50,7 @@ ecl --norc -q --load case.lisp --eval '(ext:quit 0)'   # the reference: ctil mus
 - An expansion has a cache for each form, and a collection clears the cache. A fix that keeps a pointer over a
   collection must register a root.
 - Keep ctil machine-neutral. Do not put the name of a machine, an ISA or a package of `src/` in ctil or a resolute.
-  A name that the generated C shares with a resolute uses the prefix (`CTIL_N(name)`, `CTIL_ENV("NAME")`).
+  A name that the generated C shares with a resolute uses `CTIL_N(name)`. Pass new settings through command-line options (`define-options`, `ctil --set`, CMake `-D`), never `CTIL_ENV` or `getenv` (`tools/ci/check-getenv.py`).
 - Keep the C99 of ctil and of the generated code clean under `-Wall -Wextra -Werror`, with GCC and Clang.
 
 ## 4. Add the test of ctil
@@ -74,9 +74,9 @@ ecl --norc -q --load case.lisp --eval '(ext:quit 0)'   # the reference: ctil mus
 A change to the evaluator or the lower changes how each area lowers.
 
 ```sh
-ctest --test-dir build -R '^(reader_|eval_|reject_|lower_)' --output-on-failure
-ctest --test-dir build -j3
-cmake -B build -DXSPE_ECL_ORACLE=ON && ctest --test-dir build -L oracle -j3
+ctest --test-dir build -j12 -R '^(reader_|eval_|reject_|lower_)' --output-on-failure
+python3 tools/ci/affected-tests.py --build build origin/main...HEAD
+cmake -B build -DXSPE_ECL_ORACLE=ON && ctest --test-dir build -L oracle -j12
 ```
 
 - Run the oracle after each change to the evaluator or to the semantics of a Common Lisp form.

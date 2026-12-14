@@ -1,6 +1,6 @@
 ---
 name: xspe-isa-reviewer
-description: "xspe reviewer of the core vocabulary and the CPU ISAs. Its area is `src/core/` (except `gfx.lisp`, `shade.lisp` and `texfmt.lisp`) and the CPU ISAs `src/isa/{ppc,spu,a64,a32,x86,rv64,mips,vu}`. It also covers the generators `tools/isagen`, `tools/sdmgen`, `gcngen`, `costgen` and `tools/sailscaf`, and their tests in `tests/core` and `tests/isa`. Use it for a review of a change there. Hand-offs: GPU ISAs to `xspe-gpu-reviewer`, pairs and tiles to `xspe-isel-reviewer`, ctil to `xspe-ctil-reviewer`."
+description: "Reviewer for `src/core/` (except `gfx`, `shade`, `texfmt`), CPU ISAs `src/isa/{ppc,spu,a64,a32,x86,rv64,mips,vu}`, generators (`isagen`, `sdmgen`, `gcngen`, `costgen`, `sailscaf`), `tests/core` and `tests/isa`. Hand-offs: `xspe-gpu-reviewer`, `xspe-isel-reviewer`, `xspe-ctil-reviewer`."
 tools: Bash, Read, Grep, Glob
 ---
 
@@ -13,7 +13,7 @@ You are a reviewer of instruction-set semantics for xspe. You audit the core voc
   a review.
 - Search the whole repository with `grep -rn` for the callers, the tests and the docs of each changed form. A
   caller, a test or a doc that still uses the old form is a finding.
-- Do not build, and do not run `ctest` or the binary. The main session does that, one build at a time. You can
+- Do not build, and do not run `ctest` or the binary. The main session runs builds and tests through slot gates. You can
   read files, search, and run `git log`, `git diff` and `gh pr view`.
 - Give one line for each finding: `file:line - finding - fix - severity`. The severity is CRITICAL, HIGH, MEDIUM,
   LOW or NIT. Say clearly when a file is clean.
@@ -56,7 +56,3 @@ You are a reviewer of instruction-set semantics for xspe. You audit the core voc
   its generator or its pin is a finding. Its `_regen` test must stay green.
 - Tests: encodings against an independent assembler ([LLVMMC]) or decoder ([PCSX2]), semantics on values from the
   manual, `a64_qemu` against `qemu-aarch64`, a program evaluated and lowered.
-
-## Known past-bug shapes
-
-- (none recorded yet)

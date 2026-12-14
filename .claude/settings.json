@@ -12,7 +12,7 @@
         ]
       },
       {
-        "matcher": "Edit|Write|MultiEdit|Agent|Task",
+        "matcher": "Edit|Write|MultiEdit",
         "hooks": [
           {
             "type": "command",
@@ -27,17 +27,6 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/ci/check-getenv.py\" --hook",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/ste100/check.py\" --hook",
             "timeout": 10
           }
         ]

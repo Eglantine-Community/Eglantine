@@ -13,7 +13,7 @@ The next session does not see a lesson that stays only in the chat. Put the less
 | A fact from a new source | `docs/refs.md`, in its section, with an exact version and the license | One entry with a new key. Never reuse a key |
 | A rule that sessions break, or a correction of a maintainer | CLAUDE.md, "Rules" | One bullet: the rule and the PR that shows it |
 | A step of a procedure that a session missed | The skill that covers it (`xspe-build`, `xspe-test`, `xspe-isel`, `xspe-hle` and the others) | An imperative line with the reason |
-| A bug pattern that a review must find | "Known past-bug shapes" of the reviewer of that area, in `.claude/agents/review/` | One bullet |
+| A bug pattern that a review must find | A "Known past-bug shapes" section in the reviewer of that area, in `.claude/agents/review/` | One bullet |
 | Something that must never happen | `.claude/hooks/guard.py`, with a case in `.claude/hooks/test-guard.sh` | A rule with the message to show |
 | The state of an area: what works, what is a TODO | The `README.md` of the area (`src/isa/<isa>/README.md`, `src/sys/<machine>/README.md`) | A line in its coverage list |
 | A design decision or a method | The doc of the topic in `docs/` (`design.md`, `meta.md`, `isel.md`, `tests.md`) | A paragraph with the reason |

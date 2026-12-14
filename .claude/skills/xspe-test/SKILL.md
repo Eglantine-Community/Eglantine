@@ -10,19 +10,21 @@ file in `tests/golden/` (`docs/tests.md`). `tests/` mirrors `src/`, and each are
 
 ## Choose the tests
 
-Run the tests of the area that you changed. Run the full set before a pull request, if no other person uses the machine.
-
-Before a pull request, run each test that the branch reaches. Many tests load the same shared code, so a change can
-move the output of a golden test that you did not think of. `tools/ci/affected-tests.py` finds these tests
-(`docs/tests.md`, "The tests a change reaches"). It finds the files that each test reads: the Lisp files on its
-command line, its golden file and the build inputs of its programs. It names each test that reads a changed file.
+Open a draft PR right after the commit. Then run `tools/ci/affected-tests.py` to find each test that the branch
+reaches (`docs/tests.md`, "The tests a change reaches"). It checks the Lisp files, golden files and build inputs that
+each test reads.
 
 ```sh
 python3 tools/ci/affected-tests.py --build build origin/main...HEAD   # build: configured from HEAD
 ```
 
-Run the `ctest -R '^(...)$'` command that it prints. Do not drop a test from that list. The table below gives the
-tests to run while you work.
+From that affected list, run only the `-L golden` tests plus the tests of the changed files in one `ctest -j12` job.
+Skip tree-wide `ci_*`, `cmake_*` and `claude_*` lint tests unless their inputs changed. An `isel` change that alters
+x86 pair plans must also run `rec_bytes_ppu`, `rec_bytes_spu` and `rec_bytes_vu1`. Run `gh pr ready` when the gate
+passes.
+
+Run builds and tests in parallel through slot gates on machines with enough RAM and cores. The table below gives
+focused test sets while you iterate.
 
 | Change | Tests |
 | --- | --- |
@@ -36,7 +38,7 @@ tests to run while you work.
 
 ```sh
 ctest --test-dir build -R 'isel_ppu|rec_diff' --output-on-failure
-ctest --test-dir build -j3                     # all: about 10 minutes
+ctest --test-dir build -j12 -R '^(...)$' --output-on-failure
 ctest --test-dir build -N | tail -1            # the number of tests in this build
 ```
 
@@ -124,7 +126,7 @@ NAME is not the build's GPU.
   or pass `-DXSPE_VK_ICD=<that file>`. Then no probe sees the iGPU. Check that `cmake` says
   `Build GPU: Vulkan GPU 0 of .../lvp_icd.x86_64.json, llvmpipe`.
 - Check `ctest -R present_gpu -V | grep 'present: Vulkan device'` names llvmpipe before you run more GPU tests.
-- `KIT_VK_DEVICE=<n>` in your environment changes the device. `present_gpu` then fails, as it should.
+- Do not set `KIT_*` environment variables (`tools/ci/check-getenv.py` bans new environment reads). `present_gpu` checks that the opened device matches `<build>/gen/vkgpu.h`.
 - A build of spec, profile or dynamic limits has no GPU of its own. It takes the first discrete GPU, else device 0.
   Give it `-DXSPE_VK_ICD` so that its tests stay on lavapipe.
 

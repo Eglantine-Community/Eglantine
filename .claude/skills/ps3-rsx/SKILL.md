@@ -1,6 +1,6 @@
 ---
 name: ps3-rsx
-description: Facts about the PS3 RSX GPU (an NV47, the "Curie" design) for the xspe emulator. It covers the FIFO, the method headers and the NV4097, NV406E and NV0039 methods. It also covers surfaces, formats, swizzle, tiles, zcull, textures and the remap word. Other topics are vertex attributes, the microcode of vertex and fragment programs, semaphores, labels, reports, flips and display buffers. It also tells about the IO map of cellGcm and the PUT, GET and REF registers. It tells how xspe matches RSX methods with Vulkan (src/isa/rsx, src/isa/vk, src/core/gfx.lisp) and translates RSX programs to SPIR-V. Use it when a task touches RSX or GCM behaviour, a defmethod-rsx form or the abstract graphics state. Use it also for the rsx_fifo and rsx_plan tests or the Vulkan presenter of xspe. Use it for a graphics bug in a PS3 game. Examples are a black screen, draws that do not show, wrong colours, and a hang on a label or a flip. Use it also when the user names only a method, a cellGcm function or a texture format.
+description: "PS3 RSX (NV47) GPU: FIFO, NV4097/NV406E/NV0039, cellGcm, surfaces, textures, swizzle, VP/FP to SPIR-V, `src/isa/rsx` and Vulkan presenter. Use for RSX or GCM bugs."
 ---
 
 # PS3 RSX for xspe
@@ -125,7 +125,7 @@ does not emulate Vulkan. The description of Vulkan is there for the matcher and 
 | `src/isel/rsxspvshape.lisp` | Many fragment program instructions as one expression for the cover (`fp-shape`) |
 | `src/isel/rsxvk*.lisp` | The pair of the RSX and Vulkan (package `RSXVK`). Its parts: draws and flips (`rsxvk.lisp`), programs as shader modules (`rsxvkpg.lisp`), the texture cache (`rsxvktx.lisp`), vertex input (`rsxvkvx.lisp`), surfaces and write-back (`rsxvksf.lisp`) |
 | `src/sys/ps3/lv2/gcmsys.lisp` | cellGcmSys. It drives the one machine of the HLE, `*gcm-rsx*`. It has the init, the IO map (pages of 1 MiB), labels and reports, display buffers, flips and the flip status. It also has the handlers, tiles, zcull, the callback of the command buffer, `gcm-service`, `gcm-vblank` and `gcm-next-handler`. |
-| `src/present/` | `PRESENT`: it draws the abstract graphics state with Vulkan and shows it in an SDL3 window or offscreen (`present-open`, `KIT_PRESENT_DUMP`). The PS3 defines `rsx-event` again in `src/sys/ps3/present.lisp`, so each clear, draw and flip of the RSX goes to the presenter. Read its README. |
+| `src/present/` | `PRESENT`: it draws the abstract graphics state with Vulkan and shows it in an SDL3 window or offscreen (`present-open`, `--dump-frames`). The PS3 defines `rsx-event` again in `src/sys/ps3/present.lisp`, so each clear, draw and flip of the RSX goes to the presenter. Read its README. |
 
 ### How to write a method
 
@@ -217,7 +217,7 @@ the matcher trusts it.
 
    The tests of cellGcmSys and the RSX frame tests of the presenter are in the build only when `XSPE_MACHINE` is
    `ps3` (the default). On a mismatch, a golden test writes `build/tests/golden/<name>.out.got`. It also prints the
-   `diff -u` command to run. Run the full `ctest --test-dir build` before you say that the work is complete.
+   `diff -u` command to run. Follow the `xspe-test` skill for the PR test gate.
 
 ## The current state
 
