@@ -3,7 +3,7 @@
 ;; pool, the run must stop and say the counts.
 (in-package :rec)
 
-(dotimes (k 7000)
+(dotimes (k (+ +rec-pool-loads+ 1))
   (setq *rec-pos* 0)
   (rec-begin-insn)
   (rec-vec-begin)
