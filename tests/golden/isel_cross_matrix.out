@@ -7,8 +7,8 @@ microblaze -> rv64: 17/28 covered, 17/17 verified, 17/17 proved (addk rsubk and 
 r3000a -> loongarch: 16/24 covered, 14/14 verified, 16/16 proved (add addu sub subu and or xor nor sll srl sra sllv srlv srav slt sltu)
 or1k -> loongarch: 12/32 covered, 12/12 verified, 12/12 proved (l-and l-or l-xor l-sll l-srl l-sra l-exths l-extbs l-exthz l-extbz l-extws l-extwz)
 r3000a -> sh4: 8/24 covered, 6/6 verified, 8/8 proved (add addu sub subu and or xor nor)
-or1k -> r3000a: 15/32 covered, 15/15 verified, 15/15 proved (l-and l-or l-xor l-andi l-ori l-sll l-srl l-sra l-exths l-extbs l-exthz l-extbz l-extws l-extwz l-movhi)
+or1k -> r3000a: 16/32 covered, 16/16 verified, 16/16 proved (l-and l-or l-xor l-andi l-ori l-xori l-sll l-srl l-sra l-exths l-extbs l-exthz l-extbz l-extws l-extwz l-movhi)
 microblaze -> r3000a: 17/28 covered, 17/17 verified, 17/17 proved (addk rsubk and andn or xor pcmpeq pcmpne bsrl bsra bsll bsrli bsrai bslli sext8 sext16 swaph)
 r3000a -> or1k: 13/24 covered, 13/13 verified, 13/13 proved (and or xor nor andi ori lui sll srl sra sllv srlv srav)
-cross-matrix total: 126 covered, 120/120 verified, 126/126 SAT-proved across 9 pairs
+cross-matrix total: 127 covered, 121/121 verified, 127/127 SAT-proved across 9 pairs
 [exit 0]
