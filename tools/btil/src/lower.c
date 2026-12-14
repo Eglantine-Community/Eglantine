@@ -248,11 +248,14 @@ lt *lt_join(lt *a, lt *b)
 	return lt_k(LT_NONE);
 }
 
-/* clamp an exact integer type to what storage holds (512 bits) */
+/* clamp an exact integer type to what storage holds: 256 bits, checked, as
+ * an exact result's type grows (a loop's variable converges there); a type
+ * of exactly 512 bits, a zmm value's (a declaration, WRAP 512, a field of
+ * a 512-bit value), keeps its <prefix>_u512 */
 static lt *lt_clamp(lt *t)
 {
-	if (t && t->k == LT_INT && t->bits > 512)
-		return lt_int(t->sgn, 512);
+	if (t && t->k == LT_INT && t->bits > 256 && t->bits != 512)
+		return lt_int(t->sgn, 256);
 	return t;
 }
 
@@ -2173,8 +2176,8 @@ static cv lw_the_int(fctx *c, lt *t, L x)
 		int w = t->bits > 512 ? 512 : t->bits, k = ncls(w);
 		char *e = lw_modw(c, x, w);
 		if (t->sgn)
-			return CV(w < k ? fmt("%s(%s, %d)", WN(k, PFX "sext128"), e, w) : e, lt_int(1, w));
-		return CV(w < k ? fmt("%s(%s, %d)", WN(k, PFX "low128"), e, w) : e, lt_int(0, w));
+			return CV(w < k ? fmt("%s(%s, %d)", WN(k, PFX "sext128"), e, w) : e, lt_int(1, w > 256 ? 512 : w));
+		return CV(w < k ? fmt("%s(%s, %d)", WN(k, PFX "low128"), e, w) : e, lt_int(0, w > 256 ? 512 : w));
 	}
 	char *e = lw_mod(c, x, n);
 	if (!t->sgn)
@@ -7915,10 +7918,6 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 		cv x = need_int(lw(c, car(a), 1), form);
 		int k;
 		int wx = wcls(x) > 128 ? wcls(x) : 128;
-		/* a constant left shift whose exact result needs 257 to 512 bits is exact in <prefix>_u512 (a
-		 * zmm's value made of two ymm halves); narrower ones keep their class, checked */
-		if (const_small(c, car(CDR(a)), &k) && k > 0 && x.t->bits + k > 256 && x.t->bits + k <= 512)
-			wx = 512;
 		if (const_small(c, car(CDR(a)), &k) && (is_wide(x) || x.t->bits + k > 64) && k >= 0 && x.t->bits + k > wx) {
 			/* the exact result may not fit 128 (a 256- or 512-bit x: its class) bits: checked */
 			if (x.t->sgn)
@@ -7927,7 +7926,7 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 			return CV(fmt("%s(%s, %d, %d, %s)", WN(wx, PFX "shl128_chk"), tow(x, wx), k, wx, where(form)),
 				  lt_int(0, wx));
 		}
-		if (const_small(c, car(CDR(a)), &k) && (is_wide(x) || (x.t->bits + k > 64 && x.t->bits + k <= 128) || wx == 512)) {
+		if (const_small(c, car(CDR(a)), &k) && (is_wide(x) || (x.t->bits + k > 64 && x.t->bits + k <= 128))) {
 			int bits = x.t->bits + k, sg = x.t->sgn;
 			char *e;
 			if (bits < 1)
@@ -8013,7 +8012,8 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 		if (const_bytespec(c, car(a), &s, &p) && s <= 512) {
 			int w = ncls(s);
 			char *e = lw_modw(c, form, s);
-			return CV(s < w ? fmt("%s(%s, %d)", WN(w, PFX "low128"), e, s) : e, lt_int(0, s));
+			/* a field past 256 bits is a 512-bit value (LT_CLAMP) */
+			return CV(s < w ? fmt("%s(%s, %d)", WN(w, PFX "low128"), e, s) : e, lt_int(0, s > 256 ? 512 : s));
 		}
 		{
 			/* (ldb (byte s p) x) with a variable position */
@@ -8070,7 +8070,10 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 		if (const_bytespec(c, car(CDR(a)), &s, &p) && p + s <= 512) {
 			cv x0 = need_int(lw(c, car(CDR(CDR(a))), 1), form);
 			if (!x0.t->sgn && (is_wide(x0) || p + s > 64)) {
-				int bits = x0.t->bits > p + s ? x0.t->bits : p + s, w = ncls(bits);
+				int bits = x0.t->bits > p + s ? x0.t->bits : p + s, w;
+				if (bits > 256) /* a 512-bit value (LT_CLAMP) */
+					bits = 512;
+				w = ncls(bits);
 				char *nw = s > 64 ? lw_modc(c, car(a), s, w) : mcvt(lw_mod(c, car(a), s), 64, w);
 				return CV(fmt("%s(%s, %s, %d, %d)", WN(w, PFX "dpb128"), tow(x0, w), nw, s, p), lt_int(0, bits));
 			}

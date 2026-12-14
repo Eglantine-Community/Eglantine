@@ -20,7 +20,7 @@
 (defun sub512 (a b) (declare (type (unsigned-byte 512) a b)) (wrap 512 (- a b)))
 (defun mul512 (a b) (declare (type (unsigned-byte 512) a b)) (wrap 512 (* a b)))
 (defun mul256x256 (a b) (declare (type (unsigned-byte 256) a b)) (wrap 512 (* a b)))
-(defun halves (lo hi) (declare (type (unsigned-byte 256) lo hi)) (logior lo (ash hi 256)))
+(defun halves (lo hi) (declare (type (unsigned-byte 256) lo hi)) (dpb hi (byte 256 256) lo))
 (defun shl (a k) (declare (type (unsigned-byte 512) a) (type (unsigned-byte 9) k)) (wrap 512 (ash a k)))
 (defun shr (a k) (declare (type (unsigned-byte 512) a) (type (unsigned-byte 9) k)) (ash a (- k)))
 (defun field (a p) (declare (type (unsigned-byte 512) a) (type (unsigned-byte 9) p)) (ldb (byte 32 p) a))
@@ -36,7 +36,7 @@
 (defun div10 (a) (declare (type (unsigned-byte 512) a)) (floor a 10))
 (defun rem7 (a) (declare (type (unsigned-byte 512) a)) (rem a 7))
 (defun narrow (a) (declare (type (unsigned-byte 512) a)) (the (unsigned-byte 256) (ldb (byte 256 256) a)))
-(defun widen (a) (declare (type (unsigned-byte 128) a)) (the (unsigned-byte 512) (ash a 300)))
+(defun widen (a) (declare (type (unsigned-byte 128) a)) (dpb a (byte 128 300) 0))
 
 (define-entry main "main" ()
   (let ((a *z*) (b (halves (ones 256) 5)))
