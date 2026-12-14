@@ -79,8 +79,8 @@
 ;; ---- SPU --------------------------------------------------------------------------------------------------
 (defparameter *spu* 'isa.spu::spu)
 (check "spu units (file first count bits)" (file-units *spu*)
-       '((:gpr 0 128 128) (:fpscr 128 1 128) (:srr0 129 1 32) (:status 130 1 32) (:stop-code 131 1 32)
-         (:code-pages 132 1 64) (:written-pages 133 1 64) (:wanted-pages 134 1 64)))
+       '((:gpr 0 128 128) (:fpscr 128 1 128) (:srr0 129 1 32) (:ie 130 1 8) (:status 131 1 32) (:stop-code 132 1 32)
+         (:code-pages 133 1 64) (:written-pages 134 1 64) (:wanted-pages 135 1 64)))
 (check "spu views" (regs-views *spu*) nil)
 (check "spu r127" (regs-slots *spu* 'isa.spu::gpr 127) '((127 0 128)))
 (check "spu reach" (regs-reached *spu* 'isa.spu::gpr :every t) (span 0 128))
