@@ -749,15 +749,16 @@ static L keyword_of(L sym)
 	{
 		const char *nm = SYM_NAME(sym);
 		size_t n = strlen(nm);
-		char buf[512];
-		if (n + 2 <= sizeof buf) {
-			buf[0] = ':';
-			memcpy(buf + 1, nm, n + 1);
-			kw = intern_n(buf, n + 1);
-		} else {
-			snprintf(buf, sizeof buf, ":%s", nm);
-			kw = intern(buf);
-		}
+		char small[512], *buf = small;
+		/* a name from INTERN or MAKE-SYMBOL has no length limit: a longer one gets a heap buffer, never a
+		 * truncated keyword that another name would share */
+		if (n + 2 > sizeof small && !(buf = malloc(n + 2)))
+			ctil_error(sym, "no memory for the keyword of a %zu-byte name", n);
+		buf[0] = ':';
+		memcpy(buf + 1, nm, n + 1);
+		kw = intern_n(buf, n + 1);
+		if (buf != small)
+			free(buf);
 		SYM_KW(sym) = kw;
 		return kw;
 	}
@@ -1667,22 +1668,28 @@ static L eval_block(L form, L env, L fenv)
 	return r;
 }
 
+/* ENV with an entry for each tag of a TAGBODY's BODY */
+static L tagbody_env(L body, L env)
+{
+	L p;
+	for (p = body; CONSP(p); p = CDR(p))
+		if (!CONSP(CAR(p)))
+			env = estk_cons(estk_cons(estk_cons(S_TAG_MARK, CAR(p)), estk_cons(T, p)), env);
+	return env;
+}
+
 static L eval_tagbody(L form, L env, L fenv)
 {
 	frame fr;
-	L body = CDR(form), p;
-	L newenv = env, stk = estk_top;
+	L body = CDR(form), p, stk = estk_top;
 	volatile L start;
-	int idx = 0;
 	fr.kind = FR_TAGBODY;
 	fr.prev = top_frame;
 	fr.sp = sp;
 	fr.pn = prof_n;
 	fr.tag = NIL;
-	for (p = body; CONSP(p); p = CDR(p), idx++)
-		if (!CONSP(CAR(p)))
-			newenv = estk_cons(estk_cons(estk_cons(S_TAG_MARK, CAR(p)), estk_cons(T, p)), newenv);
-	fr.ents = newenv;
+	/* the body's environment lives in the frame, as in eval_block: in memory, a GO's longjmp keeps it */
+	fr.ents = tagbody_env(body, env);
 	fr.ents_end = env;
 	fr.stk = estk_top;
 	fr.vsp = vm_vsp;
@@ -1709,7 +1716,7 @@ static L eval_tagbody(L form, L env, L fenv)
 	}
 	for (p = start; CONSP(p); p = CDR(p))
 		if (CONSP(CAR(p)))
-			eval(CAR(p), newenv, fenv);
+			eval(CAR(p), fr.ents, fenv);
 	top_frame = fr.prev;
 	exits_end(&fr);
 	estk_release(stk);
@@ -1916,7 +1923,8 @@ L eval(L form, L env, L fenv)
 		if (op == S_QUOTE)
 			r = car(CDR(form));
 		else if (op == S_IF) {
-			L test, a1 = CDR(form), a2, a3;
+			/* a2 and a3 stay NIL when the form is too short: ctil_check_if raises then */
+			L test, a1 = CDR(form), a2 = NIL, a3 = NIL;
 			if (!CONSP(a1) || !CONSP(a2 = CDR(a1)) ||
 			    ((a3 = CDR(a2)) != NIL && (!CONSP(a3) || CDR(a3) != NIL)))
 				ctil_check_if(form);

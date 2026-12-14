@@ -1626,14 +1626,12 @@ static int bc_is_const_init(L init, L *out_val)
 	return 0;
 }
 
-/* Compile a K_FN (either top-level or nested inside PARENT) into a bc_proto. Returns proto_id or BC_UNCOMPILABLE. */
-static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L pkg, bc_comp *parent,
+/* Compile the lambda list and the body of a K_FN into CP and a new bc_proto: the proto's id, or 0 when
+ * cp->failed says it cannot. bc_compile_fn_inner holds the setjmp of a compile error; this function's state is
+ * all set after it, so an error's longjmp leaves no local that a caller reads and that the longjmp clobbered */
+static uint32_t bc_compile_fn_proto(bc_comp *cp, L name, L params, L body, L env, L pkg,
 				    bc_closure_desc *out_desc)
 {
-	bc_comp *cp;
-	L save_pkg = code_pkg;
-	jmp_buf *save_err = ctil_err_jmp;
-	jmp_buf comp_err;
 	L p, b, rest_var = ABSENT;
 	uint16_t rest_slot = 0;
 	uint8_t rest_special = 0;
@@ -1644,48 +1642,8 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 	int seen_doc = 0;
 	uint32_t body_pc = 0, pid = 0;
 	uint16_t i;
-	int failed;
 
-	if (bc_nactive_comp >= BC_MAX_ACTIVE_COMP)
-		return BC_UNCOMPILABLE;
-
-	/* If top-level compile with non-NIL fenv (e.g. closure created inside tree-walk macrolet/flet), skip */
-	if (!parent && fenv != NIL)
-		return BC_UNCOMPILABLE;
-
-	/* If top-level compile with non-empty heap env from tree-walk eval, check if it has exit marks */
-	if (!parent && env != NIL && env != closed_env) {
-		L e;
-		for (e = env; CONSP(e); e = CDR(e)) {
-			L entry = CAR(e);
-			if (!CONSP(entry) || !SYMBOLP(CAR(entry)))
-				return BC_UNCOMPILABLE;
-			if (CAR(entry) == S_FRAME_MARK || CAR(entry) == S_FRAME_FWD)
-				return BC_UNCOMPILABLE;
-		}
-	}
-
-	/* Heap-allocate bc_comp so conservative C stack GC scanning doesn't scan 20 KiB of compiler state */
-	cp = calloc(1, sizeof *cp);
-	if (!cp)
-		return BC_UNCOMPILABLE;
 #define c (*cp)
-	c.parent = parent;
-	c.body = body;
-	c.params = params;
-	c.fenv = fenv;
-	c.pkg = pkg;
-	if (!parent && env != NIL && env != closed_env)
-		c.upval_from_alist = 1;
-
-	bc_active_comp[bc_nactive_comp++] = cp;
-	code_pkg = pkg;
-	ctil_err_jmp = &comp_err;
-	if (CTIL_SETJMP(comp_err)) {
-		c.failed = 1;
-		goto done;
-	}
-
 	/* 1. Parse lambda list and allocate parameter slots (params ALWAYS start at slot 0!) */
 	for (p = params; CONSP(p); p = CDR(p)) {
 		L x = CAR(p);
@@ -1697,7 +1655,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 			p = CDR(p);
 			if (!CONSP(p) || !SYMBOLP(CAR(p)) || (SYM_FLAGS(CAR(p)) & SF_CONST)) {
 				c.failed = 1;
-				goto done;
+				return 0;
 			}
 			rest_var = CAR(p);
 			bc_add_ref(&c, rest_var);
@@ -1709,7 +1667,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 				rest_slot = bc_alloc_slot(&c);
 				if (c.nlocals >= BC_MAX_LOCALS) {
 					c.failed = 1;
-					goto done;
+					return 0;
 				}
 				SYM_FLAGS(rest_var) |= SF_LEX_BOUND;
 				rest_loc_idx = c.nlocals++;
@@ -1739,11 +1697,11 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 		}
 		if (x == S_WHOLE || x == S_ENVIRONMENT) {
 			c.failed = 1;
-			goto done;
+			return 0;
 		}
 		if (state == ST_REST) {
 			c.failed = 1;
-			goto done;
+			return 0;
 		}
 		{
 			bc_param pd;
@@ -1756,7 +1714,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 			if (state == ST_REQ) {
 				if (!SYMBOLP(var) || (SYM_FLAGS(var) & SF_CONST)) {
 					c.failed = 1;
-					goto done;
+					return 0;
 				}
 				pd.kind = BCP_REQ;
 				nreq++;
@@ -1774,7 +1732,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 					} else {
 						if (!SYMBOLP(var)) {
 							c.failed = 1;
-							goto done;
+							return 0;
 						}
 						kw = keyword_of(var);
 					}
@@ -1790,11 +1748,11 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 				}
 				if (!SYMBOLP(var) || (SYM_FLAGS(var) & SF_CONST)) {
 					c.failed = 1;
-					goto done;
+					return 0;
 				}
 				if (svar != ABSENT && (!SYMBOLP(svar) || (SYM_FLAGS(svar) & SF_CONST))) {
 					c.failed = 1;
-					goto done;
+					return 0;
 				}
 			}
 			pd.var = var;
@@ -1830,7 +1788,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 				pd.slot = bc_alloc_slot(&c);
 				if (c.nlocals >= BC_MAX_LOCALS) {
 					c.failed = 1;
-					goto done;
+					return 0;
 				}
 				SYM_FLAGS(var) |= SF_LEX_BOUND;
 				c.locals[c.nlocals].sym = var;
@@ -1850,7 +1808,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 					pd.svar_slot = bc_alloc_slot(&c);
 					if (c.nlocals >= BC_MAX_LOCALS) {
 						c.failed = 1;
-						goto done;
+						return 0;
 					}
 					SYM_FLAGS(svar) |= SF_LEX_BOUND;
 					c.locals[c.nlocals].sym = svar;
@@ -1869,7 +1827,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 	if (p != NIL) { /* dotted rest: (a b . rest) */
 		if (!SYMBOLP(p) || (SYM_FLAGS(p) & SF_CONST)) {
 			c.failed = 1;
-			goto done;
+			return 0;
 		}
 		rest_var = p;
 		bc_add_ref(&c, rest_var);
@@ -1881,7 +1839,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 			rest_slot = bc_alloc_slot(&c);
 			if (c.nlocals >= BC_MAX_LOCALS) {
 				c.failed = 1;
-				goto done;
+				return 0;
 			}
 			rest_loc_idx = c.nlocals++;
 			c.locals[rest_loc_idx].sym = rest_var;
@@ -1904,7 +1862,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 				continue;
 			if (c.nupvals >= BC_MAX_CAPS) {
 				c.failed = 1;
-				goto done;
+				return 0;
 			}
 			c.upval_syms[c.nupvals] = sym;
 			c.upval_is_fn[c.nupvals] = 0;
@@ -1989,7 +1947,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 	bc_emit(&c, OP_RETURN, 0, 0, 0, ABSENT);
 
 	if (c.failed)
-		goto done;
+		return 0;
 
 	/* Update boxed flags on tchecks & rest_boxed in case a nested lambda captured a parameter! */
 	for (i = 0; i < c.ntchecks; i++) {
@@ -2004,7 +1962,7 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 	pid = bc_alloc_proto();
 	if (pid == 0) {
 		c.failed = 1;
-		goto done;
+		return 0;
 	}
 	{
 		bc_proto *pr = &bc_protos[pid];
@@ -2091,8 +2049,64 @@ static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L p
 		for (i = 0; i < c.nupvals; i++)
 			out_desc->cap_slots[i] = c.upval_parent_slots[i];
 	}
+	return pid;
+#undef c
+}
 
-done:
+/* Compile a K_FN (either top-level or nested inside PARENT) into a bc_proto. Returns proto_id or BC_UNCOMPILABLE. */
+static uint32_t bc_compile_fn_inner(L name, L params, L body, L env, L fenv, L pkg, bc_comp *parent,
+				    bc_closure_desc *out_desc)
+{
+	/* set once, before the setjmp, and read by the cleanup after a compile error's longjmp: volatile, as GCC's
+	 * -Wclobbered cannot see that it does not change; the compile works through bc_compile_fn_proto's copy */
+	bc_comp *volatile cp;
+	L save_pkg = code_pkg;
+	jmp_buf *save_err = ctil_err_jmp;
+	jmp_buf comp_err;
+	uint32_t pid;
+	int failed;
+
+	if (bc_nactive_comp >= BC_MAX_ACTIVE_COMP)
+		return BC_UNCOMPILABLE;
+
+	/* If top-level compile with non-NIL fenv (e.g. closure created inside tree-walk macrolet/flet), skip */
+	if (!parent && fenv != NIL)
+		return BC_UNCOMPILABLE;
+
+	/* If top-level compile with non-empty heap env from tree-walk eval, check if it has exit marks */
+	if (!parent && env != NIL && env != closed_env) {
+		L e;
+		for (e = env; CONSP(e); e = CDR(e)) {
+			L entry = CAR(e);
+			if (!CONSP(entry) || !SYMBOLP(CAR(entry)))
+				return BC_UNCOMPILABLE;
+			if (CAR(entry) == S_FRAME_MARK || CAR(entry) == S_FRAME_FWD)
+				return BC_UNCOMPILABLE;
+		}
+	}
+
+	/* Heap-allocate bc_comp so conservative C stack GC scanning doesn't scan 20 KiB of compiler state */
+	cp = calloc(1, sizeof *cp);
+	if (!cp)
+		return BC_UNCOMPILABLE;
+#define c (*cp)
+	c.parent = parent;
+	c.body = body;
+	c.params = params;
+	c.fenv = fenv;
+	c.pkg = pkg;
+	if (!parent && env != NIL && env != closed_env)
+		c.upval_from_alist = 1;
+
+	bc_active_comp[bc_nactive_comp++] = cp;
+	code_pkg = pkg;
+	ctil_err_jmp = &comp_err;
+	if (CTIL_SETJMP(comp_err)) {
+		c.failed = 1;
+		pid = 0;
+	} else
+		pid = bc_compile_fn_proto(cp, name, params, body, env, pkg, out_desc);
+
 	ctil_err_jmp = save_err;
 	code_pkg = save_pkg;
 	bc_nactive_comp--;

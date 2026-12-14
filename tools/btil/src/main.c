@@ -347,20 +347,11 @@ static void take_options(int *argc, char **argv)
 	*argc = o;
 }
 
-int main(int argc, char **argv)
+/* the run, after main has made the command line: argc and argv do not change after the setjmp of an error */
+static int run(int argc, char **argv)
 {
 	int i;
 	jmp_buf top;
-	if (argc < 2)
-		usage();
-	ctil_argv0 = argv[0];
-	worker_boot(&argc, argv);
-	expand_rsp(&argc, &argv);
-	if (argc < 2)
-		usage();
-	take_options(&argc, argv);
-	if (argc < 2)
-		usage();
 	gc_init(&top);
 	if (ctil_opt.profile && !worker_is_child())
 		prof_start(ctil_opt.profile, ctil_opt.profile_us ? ctil_opt.profile_us : 1000);
@@ -503,4 +494,19 @@ int main(int argc, char **argv)
 	}
 	usage();
 	return 2;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc < 2)
+		usage();
+	ctil_argv0 = argv[0];
+	worker_boot(&argc, argv);
+	expand_rsp(&argc, &argv);
+	if (argc < 2)
+		usage();
+	take_options(&argc, argv);
+	if (argc < 2)
+		usage();
+	return run(argc, argv);
 }
