@@ -228,8 +228,8 @@
                                          `(if ,call-hook-if (entry-address ,call-hook) 0)
                                          `(entry-address ,call-hook))
                                      0))
-          (let ((n 0) (end nil))
-            (declare (type u32 n))
+          (let ((n 0) (first-hook 0) (end nil))
+            (declare (type u32 n) (type u8 first-hook))
             ;; pass 1: the block's extent and its register uses
             (dotimes (g *rec-gprs-held*) (setf (aref *rec-uses* g) 0))
             (setq *rec-temps-max* 0)
@@ -237,6 +237,8 @@
             (loop
               (when (or end (>= n +rec-max-insns+)) (return))
               (let ((insn ,(funcall word (funcall at 'n))))
+                (when (and (= n 0) (,hook insn))
+                  (setq first-hook 1))
                 (if (and (> n 0) (,hook insn))
                     (setq end t)                ; a hook starts its own block
                     (progn
@@ -284,7 +286,7 @@
                     `((let ((cell ,(if chain '(if (= *rec-aot* 1) 0 (rec-new-cell)) 0)))
                         (setq *rec-cell-now* cell *rec-native-before* (logcount mask))
                         (rec-emit-end ,(funcall at 'n) n nil)
-                        (rec-commit-block pc n entry mask cell))))))))
+                        (rec-commit-block pc n entry mask cell first-hook))))))))
         ,@(cond
            (explore nil)
            (local
@@ -460,7 +462,7 @@
          (declare (type u64 pc) (type u32 slot))
          (let ((cell (host-rec-pending-cell)))
            (when (and (/= cell +code-full+) (= pc (host-rec-pending-pc)) (= (host-rec-pending-gen) *rec-gen*)
-                      ,@(when (cdr hooked) '((not (rec-hook-p (rec-fetch pc))))))
+                      ,@(when (cdr hooked) '((= (aref *rec-hook* slot) 0))))
              (host-code-link cell (aref *rec-entry* slot) pc (aref *rec-len* slot))))
          (host-rec-pending-set +code-full+ 0 0)
          nil)
@@ -498,6 +500,38 @@
                    (when (or (>= n max) (>= n len) (= ,pc stop) (/= ,exc 0)
                              (/= ,pc (wrap 64 (+ pc (* ,ib n)))))
                      (return n)))))))
+
+       (defun rec-run-until-hook (cpu stop max)
+         "run recompiled blocks up to MAX instructions, stopping before a block that starts with a hook
+          (*rec-hook*), at STOP, on an exception, or when stale code awaits a drop (*rec-stale*) -> how many ran"
+         (declare (type ,state cpu) (type u64 stop) (type u32 max))
+         (let ((total 0))
+           (declare (type u32 total))
+           (loop
+             (when (or (>= total max) (= ,pc stop) (/= ,exc 0) (/= *rec-stale* 0)) (return total))
+             (let* ((pc ,pc) (slot (rec-lookup pc)) (len (aref *rec-len* slot)) (rem (- max total)))
+               (declare (type u32 slot len rem))
+               (rec-link-pending pc slot)
+               ,@(when (cdr hooked)
+                   '((when (/= (aref *rec-hook* slot) 0) (return total))))
+               (let ((n (if (and (<= len rem) (not (and (> stop pc) (< stop (+ pc (* ,ib len))))))
+                            (let ((k (,run-chain (aref *rec-entry* slot) cpu (rec-chain-room stop rem len))))
+                              (host-rec-count-add +rec-count-entered+ 1)
+                              (when (> k len) (host-rec-count-add +rec-count-linked+ 1))
+                              (host-rec-count-add +rec-count-ran+ k)
+                              (host-rec-count-add +rec-count-ran-native+ (host-code-chain-native))
+                              (host-rec-pending-set (host-code-last-cell) ,pc *rec-gen*)
+                              k)
+                            (let ((k 0))
+                              (declare (type u32 k))
+                              (loop
+                                (,step cpu)
+                                (setq k (+ k 1))
+                                (when (or (>= k rem) (>= k len) (= ,pc stop) (/= ,exc 0)
+                                          (/= ,pc (wrap 64 (+ pc (* ,ib k)))))
+                                  (return k)))))))
+                 (declare (type u32 n))
+                 (setq total (+ total n)))))))
 
        (defun rec-run (cpu stop max)
          "the interpreter's run contract (until pc = STOP, an exception is pending or MAX instructions ran

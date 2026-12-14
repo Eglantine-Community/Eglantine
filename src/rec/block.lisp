@@ -93,13 +93,15 @@
     `(progn
        (declaim (type (simple-array u64 (,n)) *rec-tag* *rec-mask*)
                 (type (simple-array u32 (,n)) *rec-entry*)
-                (type (simple-array u8 (,n)) *rec-len*))
+                (type (simple-array u8 (,n)) *rec-len* *rec-hook*))
        (defparameter *rec-tag* (make-array ,n :element-type '(unsigned-byte 64) :initial-element 0)
          "the key (the guest address, and its mode) + 1 of the block in each slot (0: none)")
        (defparameter *rec-entry* (make-array ,n :element-type '(unsigned-byte 32) :initial-element 0)
          "the block's entry, an offset in the code region")
        (defparameter *rec-len* (make-array ,n :element-type '(unsigned-byte 8) :initial-element 0)
          "the block's guest instructions")
+       (defparameter *rec-hook* (make-array ,n :element-type '(unsigned-byte 8) :initial-element 0)
+         "1 when the block's first instruction is a hook (rec-hook-p)")
        (defparameter *rec-mask* (make-array ,n :element-type '(unsigned-byte 64) :initial-element 0)
          "which of the block's guest instructions are native (bit i: the i-th)"))))
 
@@ -342,17 +344,17 @@
   (rec-resume-world)
   nil)
 
-(defun rec-commit-block (key n entry mask &optional (cell 0))
+(defun rec-commit-block (key n entry mask &optional (cell 0) (hook 0))
   "the block just written in *rec-code* (*rec-pos* bytes, ENTRY its entry
    in them) for the N guest instructions of KEY (its address, and its mode:
    rec-block-begin), MASK its native ones, CELL its link cell (0, a guest
-   through block.lisp's hooks: none): copied to the region and put in the
-   table, its tag last -> its slot, or +rec-no-room+ when the region or the
-   table is full (the translation lock held)"
-  (declare (type u64 key mask) (type u32 n entry cell))
+   through block.lisp's hooks: none), HOOK 1 when the block starts with a
+   hook: copied to the region and put in the table, its tag last -> its slot,
+   or +rec-no-room+ when the region or the table is full (the translation lock held)"
+  (declare (type u64 key mask) (type u32 n entry cell) (type u8 hook))
   (if (= *rec-aot* 1)
       (rec-aot-commit key n entry mask)
-      (rec-commit-region key n entry mask cell)))
+      (rec-commit-region key n entry mask cell hook)))
 
 ;; the ahead-of-time object's commit (aot.lisp redefines it): no object in a build without it
 (declaim (notinline rec-aot-commit))
@@ -360,15 +362,16 @@
   (declare (type u64 key mask) (type u32 n entry) (ignore key n entry mask))
   +rec-no-room+)
 
-(defun rec-commit-region (key n entry mask cell)
+(defun rec-commit-region (key n entry mask cell hook)
   "rec-commit-block's work in the code region"
-  (declare (type u64 key mask) (type u32 n entry cell))
+  (declare (type u64 key mask) (type u32 n entry cell) (type u8 hook))
   (if (rec-no-room-p *rec-pos* 0)
       +rec-no-room+
       (let ((at (progn (rec-bytes-block key) (rec-code-commit +rec-by-address+))) (slot (rec-slot key)))
         (declare (type u32 at slot))
         (setf (aref *rec-entry* slot) (+ at entry)
               (aref *rec-len* slot) n
+              (aref *rec-hook* slot) hook
               (aref *rec-mask* slot) mask
               (aref *rec-cell* slot) cell)
         (host-rec-tag-set *rec-tag* slot (wrap 64 (+ key 1)))

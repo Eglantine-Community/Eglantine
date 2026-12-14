@@ -49,6 +49,14 @@
 (in-package :sched)
 
 (defconstant sched-host-tick 1000)        ; the loop looks at the limits at least each millisecond
+;; host mode runs threads in parallel without round-robin switching: a 10x larger default
+;; quantum avoids acquiring the global machine lock ~100k times/sec while still honoring any
+;; explicit *sched-quantum* override (--quantum or tests)
+(defconstant sched-host-quantum-default 100000)
+
+(defun sched-host-quantum ()
+  "quantum for one unlocked turn in host mode: larger default unless *sched-quantum* was overridden"
+  (if (= *sched-quantum* 10000) sched-host-quantum-default *sched-quantum*))
 
 (defun sched-unit-wake (u)
   "U may have become ready (the lock held): wake its host thread, or start it"
@@ -100,7 +108,7 @@
       (t
        (os-unit-begin u)
        (setf (aref *unit-running* u) 1)
-       (let ((q *sched-quantum*))
+       (let ((q (sched-host-quantum)))
          (declare (type (unsigned-byte 64) q))
          (setq *sched-unlocked* (+ *sched-unlocked* 1))
          (host-sched-unlock)
@@ -210,15 +218,19 @@
    calls that need none run here too, each counted as an instruction; the
    run then also ends after a call that took the lock (sched-weak-held-p)"
   (declare (type (unsigned-byte 32) slot))
-  (let ((n 0))
-    (declare (type (unsigned-byte 64) n))
+  (let ((n 0) (q (sched-host-quantum)))
+    (declare (type (unsigned-byte 64) n q))
     (loop
-      (build-case
-        (:weak-locks
-         (setq n (+ n (sched-host-weak slot (if (< n *sched-quantum*) (- *sched-quantum* n) 0))))
-         (when (sched-weak-held-p slot) (return))))
-      (when (or (>= n *sched-quantum*) (os-call-p slot) (os-fault-p slot)) (return))
-      (setq n (+ n (os-step slot (- *sched-quantum* n)))))
+      (when (or (>= n q) (os-fault-p slot)) (return))
+      (if (os-call-p slot)
+          (build-case
+            (:weak-locks
+             (let ((w (sched-host-weak slot (- q n))))
+               (declare (type (unsigned-byte 64) w))
+               (setq n (+ n w))
+               (when (or (sched-weak-held-p slot) (= w 0)) (return))))
+            (t (return)))
+          (setq n (+ n (os-step slot (- q n))))))
     n))
 
 (defun sched-host-stop (code)

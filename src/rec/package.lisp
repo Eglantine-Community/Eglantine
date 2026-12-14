@@ -7,7 +7,7 @@
     ;; the host register map (regmap.lisp)
     #:*rec-regmap* #:rec-reg
     ;; the run loop (run.lisp): a drop-in for the guest's run loop
-    #:rec-run #:rec-run-one #:rec-reset #:rec-step #:rec-translate
+    #:rec-run #:rec-run-one #:rec-run-until-hook #:rec-reset #:rec-step #:rec-translate
     #:*rec-blocks* #:*rec-native* #:*rec-fallback* #:rec-entered #:rec-linked #:*rec-enabled*
     #:rec-ran #:rec-ran-native #:*rec-resets* #:*rec-lock-waits*
     ;; the emitters made from the isel plans (gen.lisp)

@@ -134,6 +134,7 @@
 (defmacro define-ppc-sched-step ()
   (let ((name (and (find-package :sys.ps3.lv2) (find-symbol "SCHED-STEP" :sys.ps3.lv2)))
         (insn (and (find-package :sys.ps3.lv2) (find-symbol "*SCHED-INSN*" :sys.ps3.lv2)))
+        (hostp (and (find-package :sched) (find-symbol "SCHED-HOST-MODE-P" :sched)))
         (gone (and (find-package :sys.ps3.lv2) (find-symbol "OS-CODE-GONE" :sys.ps3.lv2))))
     (when name
       `(progn
@@ -144,7 +145,9 @@
            (when (/= *rec-stale* 0) (rec-drop-stale))
            (if (= *rec-enabled* 0)
                (progn (ppu-step cpu) 1)
-               (let ((n (rec-run-one cpu #xFFFFFFFFFFFFFFFF (min max #xFFFFFFFF))))
+               (let ((n (if ,(if hostp `(,hostp) nil)
+                            (rec-run-until-hook cpu #xFFFFFFFFFFFFFFFF (min max #xFFFFFFFF))
+                            (rec-run-one cpu #xFFFFFFFFFFFFFFFF (min max #xFFFFFFFF)))))
                  ;; a fault's report names the instruction that faulted (pc stays on it), not the
                  ;; first of the block or chain the slice took the word of
                  ,@(when insn `((unless (= (ppu-exc cpu) 0) (setq ,insn (rec-fetch (ppu-pc cpu))))))
