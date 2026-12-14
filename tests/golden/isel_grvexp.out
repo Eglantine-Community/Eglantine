@@ -21,4 +21,5 @@ frcp: cases 826, differ 0
 funpack-unorm8: cases 826, differ 0
 fpack-unorm8: cases 826, differ 0
 fdiv of every 64th 16-bit integer by 65535 and 32767: differ 0
+fast-path non-const pow2 and self-identities: 1
 [exit 0]

@@ -33,4 +33,14 @@ bounds: theta preserves mask [0, 255] while counter widens: 1
 bounds: provably true/false gamma const arms and output bounds: 1
 dead-region-uses: dead gamma does not block b1 absorption: 1
 dead-region-uses: live value root prevents b1 absorption: 1
+opt-gamma: zero gammas and zero stores remain: 1
+opt-gamma: redundant masks collapsed to 3 ands, 1 or: 1
+opt-gamma: semantic equivalence in grvrun: 1
+opt-strength: negative asr high known-ones: 1
+opt-strength: udiv/sdiv/srem/mul/asr/slt eliminated: 1
+opt-strength: semantic equivalence in grvrun: 1
+opt-theta: 1-trip unrolled (1 theta remains) and invariant slot dropped: 1
+opt-theta: UB-safe LICM hoisted, unsafe udiv stayed in loop: 1
+opt-theta: semantic equivalence in grvrun: 1
+opt-expose-fusion: select(ult) fused after mask elimination: 1
 [exit 0]

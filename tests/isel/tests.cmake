@@ -144,7 +144,10 @@ xspe_eval_test(isel_grv ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
     ${CMAKE_CURRENT_LIST_DIR}/grv.lisp)
 # shared grv backend pass helpers (src/isel/grvpass.lisp): nested alias compression, theta cycle/predicate checks, gamma predicates
 xspe_eval_test(isel_grvpass ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
-    ${CMAKE_CURRENT_LIST_DIR}/grvpass.lisp)
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${CMAKE_CURRENT_LIST_DIR}/grvpass.lisp)
+# grvrules prover (src/isel/grvrules.lisp): nested UB stripping, rule proof checks, counterexample refutation, float contraction legality
+xspe_eval_test(isel_grvrules ${XSPE_CORE} ${XSPE_ISEL_CORE} ${XSPE_ISEL_GRV}
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${CMAKE_CURRENT_LIST_DIR}/grvrules.lisp)
 # grv's expansions (src/isel/grvexp.lisp): each against its kind's fold, on special and random operands
 xspe_eval_test(isel_grvexp ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
     ${CMAKE_CURRENT_LIST_DIR}/grvexp.lisp)
@@ -186,7 +189,22 @@ if(XSPE_ISEL_X86 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
         DEPENDS ctil ${grvx64_test_plans_in} ${PROJECT_SOURCE_DIR}/cmake/grvx64.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
         COMMENT "isel: grv's plans on AVX2's lanes (the test's)"
         VERBATIM)
-    add_custom_target(grvx64_plans ALL DEPENDS ${grvx64_test_plans})
+    set(grvx64_unsafe_plans ${CMAKE_CURRENT_BINARY_DIR}/grvx64pl_unsafe.lisp)
+    set(grvx64_grv_unsafe ${XSPE_ISEL_FMODEL_UNSAFE}
+        ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp)
+    set(grvx64_unsafe_plans_in ${XSPE_CORE} ${grvx64_x86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${grvx64_grv_unsafe}
+        ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${PROJECT_SOURCE_DIR}/src/isel/x86class.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/x86lanes.lisp)
+    add_custom_command(OUTPUT ${grvx64_unsafe_plans}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${grvx64_unsafe_plans_in}"
+            -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/grvx64.lisp -DOUT=${grvx64_unsafe_plans}
+            ${xspe_isplans_cache} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+        DEPENDS ctil ${grvx64_unsafe_plans_in} ${PROJECT_SOURCE_DIR}/cmake/grvx64.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+        COMMENT "isel: grv's unsafe-float plans on AVX2's lanes (the test's)"
+        VERBATIM)
+    add_custom_target(grvx64_plans ALL DEPENDS ${grvx64_test_plans} ${grvx64_unsafe_plans})
     # the kinds a level calls out differ (no FMA or F16C below x86-64-v3): a level's own golden where it has one
     set(grvx64_golden ${XSPE_GOLDEN_DIR}/isel_grvx64.out)
     if(EXISTS ${XSPE_GOLDEN_DIR}/isel_grvx64.${XSPE_CPU_LEVEL}.out)
@@ -196,6 +214,10 @@ if(XSPE_ISEL_X86 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
         ${XSPE_ISEL_GRV} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp
         ${PROJECT_SOURCE_DIR}/src/isel/x86class.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvx64.lisp ${grvx64_test_plans}
         ${CMAKE_CURRENT_LIST_DIR}/grvx64.lisp NO_ECL)
+    xspe_lower_run(isel_grvx64_unsafe isel_grvx64_unsafe ${XSPE_CORE} ${grvx64_x86} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
+        ${grvx64_grv_unsafe} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/x86class.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvx64.lisp ${grvx64_unsafe_plans}
+        ${CMAKE_CURRENT_LIST_DIR}/grvx64unsafe.lisp NO_ECL)
     xspe_eval_test(isel_grvx64_bounds ${XSPE_CORE} ${grvx64_x86} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
         ${XSPE_ISEL_GRV} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp
         ${PROJECT_SOURCE_DIR}/src/isel/x86class.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvx64.lisp ${grvx64_test_plans}

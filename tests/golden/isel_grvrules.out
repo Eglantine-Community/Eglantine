@@ -1,0 +1,6 @@
+grv-prove-rules count 56: 1
+grv-strip-all-undef nested: 1
+valid algebraic & nested rules proved: 1
+unsound identities refuted: 1
+float contraction rules verified: 1
+[exit 0]
