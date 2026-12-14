@@ -282,7 +282,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     # xcc -o with the real cbcaot (L1): an executable that cbcaot writes, with no linker and no C compiler
     if(TARGET cbcaot)
         add_test(NAME xcc_exec
-            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${cc_t}/exec.c
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${cc_t}/exec.c -DSTART=${cc_t}/start.c
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_exec -P ${cc_t}/exec.cmake)
     endif()
     # -march, -mtune, -mcpu, -m32 and -m64 (tools/xcc/README.md, "The CPU of the link"): each level's macros, the
