@@ -248,11 +248,11 @@ lt *lt_join(lt *a, lt *b)
 	return lt_k(LT_NONE);
 }
 
-/* clamp an exact integer type to what storage holds (256 bits) */
+/* clamp an exact integer type to what storage holds (512 bits) */
 static lt *lt_clamp(lt *t)
 {
-	if (t && t->k == LT_INT && t->bits > 256)
-		return lt_int(t->sgn, 256);
+	if (t && t->k == LT_INT && t->bits > 512)
+		return lt_int(t->sgn, 512);
 	return t;
 }
 
@@ -261,7 +261,7 @@ static lt *lt_storage(lt *t)
 {
 	if (t && t->k == LT_INT) {
 		int b = t->bits <= 8 ? 8 : t->bits <= 16 ? 16 : t->bits <= 32 ? 32 : t->bits <= 64 ? 64
-			: t->bits <= 128 ? 128 : 256;
+			: t->bits <= 128 ? 128 : t->bits <= 256 ? 256 : 512;
 		return lt_int(t->sgn, b);
 	}
 	if (t && t->k == LT_KW && t->isconst)
@@ -504,8 +504,10 @@ const char *lt_ctype(const lt *t)
 {
 	switch (t->k) {
 	case LT_INT:
-		if (t->bits > 256)
+		if (t->bits > 512)
 			ctil_error(ABSENT, "%s has no runtime storage", lt_str(t));
+		if (t->bits > 256)
+			return PFX "u512";
 		if (t->bits > 128)
 			return PFX "u256";
 		if (t->bits > 64)
@@ -938,7 +940,7 @@ static void store_join(fctx *c, L key, L v, lt *t)
 					ts_nchg[e]++;
 			}
 			if (ts_nchg[e] > 2 && j->k == LT_INT) {
-				j = lt_int(j->sgn, j->sgn || j->bits <= 64 ? 64 : j->bits <= 128 ? 128 : 256);
+				j = lt_int(j->sgn, j->sgn || j->bits <= 64 ? 64 : j->bits <= 128 ? 128 : j->bits <= 256 ? 256 : 512);
 				ts_frozen[e] = 1;
 			}
 			ts_t[e] = j;
@@ -969,6 +971,16 @@ static char *mk256_lit(iv v)
 		   (unsigned long long)v.w[0]);
 }
 
+/* a <prefix>_u512 constant: the value modulo 2^512 (two's complement) */
+static char *mk512_lit(iv v)
+{
+	return fmt(PFX "mk512(UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx), "
+		   "UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx))",
+		   (unsigned long long)v.w[7], (unsigned long long)v.w[6], (unsigned long long)v.w[5],
+		   (unsigned long long)v.w[4], (unsigned long long)v.w[3], (unsigned long long)v.w[2],
+		   (unsigned long long)v.w[1], (unsigned long long)v.w[0]);
+}
+
 static cv int_lit(iv v)
 {
 	char buf[600];
@@ -980,6 +992,8 @@ static cv int_lit(iv v)
 					  lt_int(0, iv_length(v)));
 			if (iv_length(v) <= 256)
 				return CV(mk256_lit(v), lt_int(0, iv_length(v)));
+			if (iv_length(v) <= 512)
+				return CV(mk512_lit(v), lt_int(0, iv_length(v)));
 			return CV(NULL, lt_int(0, iv_length(v)));
 		}
 		iv_to_str(v, 16, buf);
@@ -992,6 +1006,8 @@ static cv int_lit(iv v)
 				  lt_int(1, iv_length(v) + 1));
 		if (iv_length(v) + 1 <= 256)
 			return CV(mk256_lit(v), lt_int(1, iv_length(v) + 1));
+		if (iv_length(v) + 1 <= 512)
+			return CV(mk512_lit(v), lt_int(1, iv_length(v) + 1));
 		return CV(NULL, lt_int(1, iv_length(v) + 1));
 	}
 	if (iv_to_i64(v) == INT64_MIN)
@@ -1123,27 +1139,36 @@ static int is_wide_t(const lt *t) { return t && t->k == LT_INT && t->bits > 64; 
 static int is_wide(cv v) { return is_wide_t(v.t); }
 
 /* The width class of an integer: 64 (a C integer), 128 (65 to 128 bits, a
- * <prefix>_u128) or 256 (129 to 256 bits, a <prefix>_u256). The helpers of
- * the wide classes are named for 128 bits (add128, shr128_chk, s128to64);
- * WN gives the one of a class, its "128" read "256". */
-static int wcls_t(const lt *t) { return !is_wide_t(t) ? 64 : t->bits > 128 ? 256 : 128; }
+ * <prefix>_u128), 256 (129 to 256 bits, a <prefix>_u256) or 512 (257 to 512
+ * bits, a <prefix>_u512: a zmm register's value). The helpers of the wide
+ * classes are named for 128 bits (add128, shr128_chk, s128to64); WN gives
+ * the one of a class, its "128" read "256" or "512". */
+static int ncls(int n) { return n > 256 ? 512 : n > 128 ? 256 : 128; }
+static int wcls_t(const lt *t) { return !is_wide_t(t) ? 64 : ncls(t->bits); }
 static int wcls(cv v) { return wcls_t(v.t); }
 
 /* the wide class two operands are computed in: the wider one's, at least 128 */
-static int wmax(cv a, cv b) { return wcls(a) == 256 || wcls(b) == 256 ? 256 : 128; }
+static int wmax(cv a, cv b)
+{
+	int x = wcls(a), y = wcls(b), m = x > y ? x : y;
+	return m < 128 ? 128 : m;
+}
 
 static const char *WN(int w, const char *h)
 {
 	const char *p = strstr(h, "128");
-	if (w != 256 || !p)
+	if (w == 128 || !p)
 		return h;
-	return fmt("%.*s256%s", (int)(p - h), h, p + 3);
+	return fmt("%.*s%d%s", (int)(p - h), h, w, p + 3);
 }
 
 /* the C type, the zero and the low 64 bits of wide class w */
-static const char *wtype(int w) { return w == 256 ? PFX "u256" : PFX "u128"; }
-static const char *wzero(int w) { return w == 256 ? PFX "mk256(0, 0, 0, 0)" : PFX "mk128(0, 0)"; }
-static const char *LO64(int w) { return w == 256 ? PFX "lo64_256" : PFX "lo64"; }
+static const char *wtype(int w) { return w == 512 ? PFX "u512" : w == 256 ? PFX "u256" : PFX "u128"; }
+static const char *wzero(int w)
+{
+	return w == 512 ? PFX "mk512(0, 0, 0, 0, 0, 0, 0, 0)" : w == 256 ? PFX "mk256(0, 0, 0, 0)" : PFX "mk128(0, 0)";
+}
+static const char *LO64(int w) { return w == 512 ? PFX "lo64_512" : w == 256 ? PFX "lo64_256" : PFX "lo64"; }
 
 /* expression E of class FROM (64: uint64_t) as class TO, modulo 2^TO:
  * zero-extended to a wider class, truncated to a narrower one (modular
@@ -1152,25 +1177,27 @@ static char *mcvt(char *e, int from, int to)
 {
 	if (from == to)
 		return e;
-	if (to == 128)
-		return from == 256 ? fmt(PFX "lo128_256(%s)", e) : fmt(PFX "from64(%s)", e);
-	return from == 128 ? fmt(PFX "from128_256(%s)", e) : fmt(PFX "from64_256(%s)", e);
+	if (from == 64)
+		return to == 128 ? fmt(PFX "from64(%s)", e) : fmt(PFX "from64_%d(%s)", to, e);
+	if (from > to)
+		return fmt(PFX "lo%d_%d(%s)", to, from, e);
+	return fmt(PFX "from%d_%d(%s)", from, to, e);
 }
 
-/* an integer value in wide class w (128 or 256); a signed value is taken
- * modulo 2^w (sign-extended); a 256-bit value read as 128 bits is truncated,
- * which only modular contexts ask for */
+/* an integer value in wide class w (128, 256 or 512); a signed value is
+ * taken modulo 2^w (sign-extended); a wider value read in a narrower class
+ * is truncated, which only modular contexts ask for */
 static char *tow(cv v, int w)
 {
 	int k = wcls(v);
 	if (k == w)
 		return v.e; /* signed wide values are two's complement already */
-	if (k == 256)
-		return fmt(PFX "lo128_256(%s)", v.e);
-	if (k == 128)
-		return fmt("%s(%s)", v.t->sgn ? PFX "from_s128_256" : PFX "from128_256", v.e);
-	if (w == 256)
-		return v.t->sgn ? fmt(PFX "from_s64_256((int64_t)(%s))", v.e) : fmt(PFX "from64_256((uint64_t)(%s))", v.e);
+	if (k > w)
+		return fmt(PFX "lo%d_%d(%s)", w, k, v.e);
+	if (k > 64)
+		return fmt(PFX "%s%d_%d(%s)", v.t->sgn ? "from_s" : "from", k, w, v.e);
+	if (w > 128)
+		return v.t->sgn ? fmt(PFX "from_s64_%d((int64_t)(%s))", w, v.e) : fmt(PFX "from64_%d((uint64_t)(%s))", w, v.e);
 	if (v.t->sgn)
 		return fmt(PFX "from_s64((int64_t)(%s))", v.e);
 	return fmt(PFX "from64((uint64_t)(%s))", v.e);
@@ -1253,8 +1280,9 @@ static char *conv(fctx *c, cv v, lt *t, L form)
 			int tw = wcls_t(t);
 			if (fits)
 				return tow(v, tw);
-			if (wcls(v) == 256 && tw == 128)
-				return fmt(PFX "fit256_128(%s, %d, %d, %d, %s)", v.e, v.t->sgn, t->sgn, t->bits, where(form));
+			if (wcls(v) > tw)
+				return fmt(PFX "fit%d_%d(%s, %d, %d, %d, %s)", wcls(v), tw, v.e, v.t->sgn, t->sgn, t->bits,
+					   where(form));
 			return fmt("%s(%s, %d, %d, %d, %s)", WN(tw, PFX "fit128"), tow(v, tw), v.t->sgn, t->sgn, t->bits,
 				   where(form));
 		}
@@ -1427,12 +1455,12 @@ static cv arith2(fctx *c, int op, cv a, cv b, L form)
 		bits = sgn ? sbits(a.t) + sbits(b.t) : a.t->bits + b.t->bits;
 	}
 	/* results up to 128 bits are exact in <prefix>_u128 (two's complement),
-	 * and up to 256 bits in <prefix>_u256 when an operand is 256-bit; an
-	 * exact result of narrower operands that may exceed 128 bits stays
-	 * checked 128-bit arithmetic (a 256-bit context, such as (wrap 256 ...),
-	 * computes it in 256 bits) */
-	if ((bits > 64 || is_wide(a) || is_wide(b)) && (bits <= 128 || (wmax(a, b) == 256 && bits <= 256))) {
-		int w = bits > 128 ? 256 : 128;
+	 * and up to 256 (512) bits in <prefix>_u256 (<prefix>_u512) when an
+	 * operand is of that class; an exact result of narrower operands that
+	 * may exceed 128 bits stays checked 128-bit arithmetic (a 256-bit
+	 * context, such as (wrap 256 ...), computes it in 256 bits) */
+	if ((bits > 64 || is_wide(a) || is_wide(b)) && (bits <= 128 || bits <= wmax(a, b))) {
+		int w = ncls(bits);
 		if (op == AR_ADD)
 			return CV(fmt("%s(%s, %s)", WN(w, PFX "add128"), tow(a, w), tow(b, w)), lt_int(sgn, bits));
 		if (op == AR_SUB)
@@ -1442,7 +1470,7 @@ static cv arith2(fctx *c, int op, cv a, cv b, L form)
 		return CV(fmt("%s(%s, %s)", WN(w, PFX "mul128"), tow(a, w), tow(b, w)), lt_int(sgn, bits));
 	}
 	if (is_wide(a) || is_wide(b) || bits > 128) {
-		/* the exact result may exceed 128 (256) bits: checked arithmetic */
+		/* the exact result may exceed 128 (256, 512) bits: checked arithmetic */
 		int w = wmax(a, b);
 		char *x, *y;
 		if (op == AR_SUB)
@@ -1511,7 +1539,7 @@ static cv logop(int op, cv a, cv b, L form)
 		/* in the result's class: an operand of a wider class is truncated,
 		 * which is exact (the result's other bits are the narrower one's);
 		 * operands of at most 128 bits stay in 128 */
-		int w = bits > 128 && wmax(a, b) == 256 ? 256 : 128;
+		int w = bits > 128 ? (ncls(bits) < wmax(a, b) ? ncls(bits) : wmax(a, b)) : 128;
 		const char *h = op == '&' ? PFX "and128" : op == '|' ? PFX "or128" : PFX "xor128";
 		return CV(fmt("%s(%s, %s)", WN(w, h), tow(a, w), tow(b, w)), lt_int(sgn, bits > w ? w : bits));
 	}
@@ -1885,8 +1913,8 @@ static char *lw_mod(fctx *c, L form, int n)
 			char *e;
 			if (m <= 64)
 				e = lw_mod(c, x, m);
-			else if (m <= 256) {
-				int w = m > 128 ? 256 : 128;
+			else if (m <= 512) {
+				int w = ncls(m);
 				/* a field of the high half is read from it: through shr128, the vector code clang 22's
 				 * SLP vectorizer made of both halves' fields was lowered wrong by x86's AVX-512 code
 				 * generator (tests/lower/spucmp.lisp) */
@@ -1969,10 +1997,9 @@ static char *lw_mod(fctx *c, L form, int n)
 	return mod_fallback(c, form, n);
 }
 
-/* modular lowering for 64 < n <= 256: an expression of n's wide class (a
- * <prefix>_u128 up to 128 bits, a <prefix>_u256 above) equal to the exact
- * value modulo 2^n */
-static int ncls(int n) { return n > 128 ? 256 : 128; }
+/* modular lowering for 64 < n <= 512: an expression of n's wide class (a
+ * <prefix>_u128 up to 128 bits, a <prefix>_u256 up to 256, a <prefix>_u512
+ * above; NCLS) equal to the exact value modulo 2^n */
 
 /* the same, in wide class w (at least n's) */
 static char *lw_modc(fctx *c, L form, int n, int w)
@@ -1987,14 +2014,14 @@ static char *lw_modw(fctx *c, L form, int n)
 	int w = ncls(n);
 	form = mexpand(form, c->fenv);
 	if (const_int(c, form, &k)) {
-		uint64_t m[4];
+		iv m;
 		int i;
-		for (i = 0; i < 4; i++)
-			m[i] = i * 64 >= n ? 0 : (i + 1) * 64 <= n ? k.w[i] : k.w[i] & (((uint64_t)1 << (n - i * 64)) - 1);
+		for (i = 0; i < IV_WORDS; i++)
+			m.w[i] = i * 64 >= n ? 0 : (i + 1) * 64 <= n ? k.w[i] : k.w[i] & (((uint64_t)1 << (n - i * 64)) - 1);
 		if (w == 128)
-			return fmt(PFX "mk128(UINT64_C(0x%llx), UINT64_C(0x%llx))", (unsigned long long)m[1], (unsigned long long)m[0]);
-		return fmt(PFX "mk256(UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx))",
-			   (unsigned long long)m[3], (unsigned long long)m[2], (unsigned long long)m[1], (unsigned long long)m[0]);
+			return fmt(PFX "mk128(UINT64_C(0x%llx), UINT64_C(0x%llx))", (unsigned long long)m.w[1],
+				   (unsigned long long)m.w[0]);
+		return w == 256 ? mk256_lit(m) : mk512_lit(m);
 	}
 	if (!CONSP(form) || !SYMBOLP(CAR(form)))
 		goto fallback;
@@ -2066,15 +2093,15 @@ static char *lw_modw(fctx *c, L form, int n)
 		if (const_bytespec(c, car(CDR(form)), &sz, &p)) {
 			int keep = sz < n ? sz : n, m = p + keep, wm;
 			char *e;
-			if (m > 256) {
-				/* no class holds x modulo 2^m: x exact (256 bits at most), its bits from 256 up its sign's,
-				   as lw_mod reads a field past 256 bits; the fallback would lower this LDB again, which
+			if (m > 512) {
+				/* no class holds x modulo 2^m: x exact (512 bits at most), its bits from 512 up its sign's,
+				   as lw_mod reads a field past 512 bits; the fallback would lower this LDB again, which
 				   lw_prim hands back here */
 				cv xv = need_int(lw(c, car(CDR(CDR(form))), 1), form);
-				e = fmt("%s(%s, %d)", WN(256, xv.t->sgn ? PFX "sar128" : PFX "shr128"), tow(xv, 256), p);
+				e = fmt("%s(%s, %d)", WN(512, xv.t->sgn ? PFX "sar128" : PFX "shr128"), tow(xv, 512), p);
 				if (sz < n)
-					e = fmt("%s(%s, %d)", WN(256, PFX "low128"), e, sz);
-				return mcvt(e, 256, w);
+					e = fmt("%s(%s, %d)", WN(512, PFX "low128"), e, sz);
+				return mcvt(e, 512, w);
 			}
 			if (m < 65)
 				m = 65;
@@ -2097,7 +2124,7 @@ static char *lw_modw(fctx *c, L form, int n)
 	}
 	if (sym_is(op, NV(IF))) {
 		/* each branch modulo 2^n (SEXT's (if (logbitp ...) (- v (ash 1 n)) v),
-		 * whose exact value may need more than 256 bits) */
+		 * whose exact value may need more than 512 bits) */
 		int kb = const_bool(c, car(CDR(form)));
 		cv test;
 		sbuf *save = c->out, ba = {0, 0, 0}, bb = {0, 0, 0};
@@ -2143,7 +2170,7 @@ static cv lw_the_int(fctx *c, lt *t, L x)
 {
 	int n = t->bits > 64 ? 64 : t->bits;
 	if (t->bits > 64) {
-		int w = t->bits > 256 ? 256 : t->bits, k = ncls(w);
+		int w = t->bits > 512 ? 512 : t->bits, k = ncls(w);
 		char *e = lw_modw(c, x, w);
 		if (t->sgn)
 			return CV(w < k ? fmt("%s(%s, %d)", WN(k, PFX "sext128"), e, w) : e, lt_int(1, w));
@@ -6137,7 +6164,7 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 static uint32_t lt_bytes(lt *t)
 {
 	if (t->k == LT_INT)
-		return t->bits <= 8 ? 1 : t->bits <= 16 ? 2 : t->bits <= 32 ? 4 : t->bits <= 64 ? 8 : t->bits <= 128 ? 16 : 32;
+		return t->bits <= 8 ? 1 : t->bits <= 16 ? 2 : t->bits <= 32 ? 4 : t->bits <= 64 ? 8 : t->bits <= 128 ? 16 : t->bits <= 256 ? 32 : 64;
 	if (t->k == LT_F32 || t->k == LT_KW)
 		return 4;
 	if (t->k == LT_BOOL)
@@ -7875,7 +7902,7 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 	if (NV_EQ(nv, NV(LOGNOT))) {
 		cv v = need_int(lw(c, car(a), 1), form);
 		if (is_wide(v) || (!v.t->sgn && v.t->bits >= 64)) {
-			int w = wcls(v) == 256 ? 256 : 128;
+			int w = wcls(v) > 128 ? wcls(v) : 128;
 			if (!v.t->sgn && v.t->bits >= w) /* exact when below 2^(w-1) */
 				return CV(fmt("%s(%s(%s, %s))", WN(w, PFX "not128"), WN(w, PFX "u2s128"), v.e, where(form)), lt_int(1, w));
 			return CV(fmt("%s(%s)", WN(w, PFX "not128"), tow(v, w)), lt_int(1, v.t->sgn ? v.t->bits : v.t->bits + 1));
@@ -7887,16 +7914,20 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 	if (NV_EQ(nv, NV(ASH))) {
 		cv x = need_int(lw(c, car(a), 1), form);
 		int k;
-		int wx = wcls(x) == 256 ? 256 : 128;
+		int wx = wcls(x) > 128 ? wcls(x) : 128;
+		/* a constant left shift whose exact result needs 257 to 512 bits is exact in <prefix>_u512 (a
+		 * zmm's value made of two ymm halves); narrower ones keep their class, checked */
+		if (const_small(c, car(CDR(a)), &k) && k > 0 && x.t->bits + k > 256 && x.t->bits + k <= 512)
+			wx = 512;
 		if (const_small(c, car(CDR(a)), &k) && (is_wide(x) || x.t->bits + k > 64) && k >= 0 && x.t->bits + k > wx) {
-			/* the exact result may not fit 128 (a 256-bit x: 256) bits: checked */
+			/* the exact result may not fit 128 (a 256- or 512-bit x: its class) bits: checked */
 			if (x.t->sgn)
 				return CV(fmt("%s(%s, %d, %s)", WN(wx, PFX "shl128s_chk"), tow(x, wx), k, where(form)),
 					  lt_int(1, wx));
 			return CV(fmt("%s(%s, %d, %d, %s)", WN(wx, PFX "shl128_chk"), tow(x, wx), k, wx, where(form)),
 				  lt_int(0, wx));
 		}
-		if (const_small(c, car(CDR(a)), &k) && (is_wide(x) || (x.t->bits + k > 64 && x.t->bits + k <= 128))) {
+		if (const_small(c, car(CDR(a)), &k) && (is_wide(x) || (x.t->bits + k > 64 && x.t->bits + k <= 128) || wx == 512)) {
 			int bits = x.t->bits + k, sg = x.t->sgn;
 			char *e;
 			if (bits < 1)
@@ -7905,8 +7936,8 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 			    : fmt("%s(%s, %d)", WN(wx, sg ? PFX "sar128" : PFX "shr128"), tow(x, wx), -k);
 			if (bits <= 64)
 				return CV(sg ? fmt("((int64_t)%s(%s))", LO64(wx), e) : fmt("%s(%s)", LO64(wx), e), lt_int(sg, bits));
-			if (bits <= 128 && wx == 256) /* a 256-bit value shifted right into 128 bits */
-				e = fmt(PFX "lo128_256(%s)", e);
+			if (ncls(bits) < wx) /* a wider value shifted right into a narrower class */
+				e = mcvt(e, wx, ncls(bits));
 			return CV(e, lt_int(sg, bits));
 		}
 		if (is_wide(x)) {
@@ -7979,7 +8010,7 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 			char *e = lw_mod(c, form, s);
 			return CV(s < 64 ? fmt("(%s & %s)", e, mask_lit(s)) : e, lt_int(0, s));
 		}
-		if (const_bytespec(c, car(a), &s, &p) && s <= 256) {
+		if (const_bytespec(c, car(a), &s, &p) && s <= 512) {
 			int w = ncls(s);
 			char *e = lw_modw(c, form, s);
 			return CV(s < w ? fmt("%s(%s, %d)", WN(w, PFX "low128"), e, s) : e, lt_int(0, s));
@@ -8036,7 +8067,7 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 		int s, p;
 		if (const_bytespec(c, car(CDR(a)), &s, &p) && (p < 0 || s < 0))
 			return CV(fmt("(" PFX "trap(\"negative byte specifier\", %s), UINT64_C(0))", where(form)), lt_int(0, 1));
-		if (const_bytespec(c, car(CDR(a)), &s, &p) && p + s <= 256) {
+		if (const_bytespec(c, car(CDR(a)), &s, &p) && p + s <= 512) {
 			cv x0 = need_int(lw(c, car(CDR(CDR(a))), 1), form);
 			if (!x0.t->sgn && (is_wide(x0) || p + s > 64)) {
 				int bits = x0.t->bits > p + s ? x0.t->bits : p + s, w = ncls(bits);
@@ -8104,9 +8135,9 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 		cv x;
 		if (const_small(c, car(a), &k) && k >= 0) {
 			x = need_int(lw(c, car(CDR(a)), 1), form);
-			if (wcls(x) == 256)
-				return CV(k >= 256 ? (x.t->sgn ? fmt(PFX "neg256p(%s)", x.e) : "0")
-						   : fmt("(" PFX "lo64_256(" PFX "shr256(%s, %d)) & 1)", x.e, k),
+			if (wcls(x) > 128)
+				return CV(k >= wcls(x) ? (x.t->sgn ? fmt(PFX "neg%dp(%s)", wcls(x), x.e) : "0")
+						       : fmt("(" PFX "lo64_%d(" PFX "shr%d(%s, %d)) & 1)", wcls(x), wcls(x), x.e, k),
 					  lt_k(LT_BOOL));
 			if (is_wide(x))
 				return CV(k >= 128 ? (x.t->sgn ? fmt(PFX "neg128p(%s)", x.e) : "0") : k >= 64 ? fmt("((%s.hi >> %d) & 1)", x.e, k - 64) : fmt("((%s.lo >> %d) & 1)", x.e, k),
@@ -8133,14 +8164,14 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 		cv x = need_int(lw(c, car(a), 1), form);
 		if (is_wide(x))
 			return CV(fmt("%s(%s)", WN(wcls(x), x.t->sgn ? PFX "integer_length_s128" : PFX "integer_length128"), x.e),
-				  lt_int(0, wcls(x) == 256 ? 9 : 8));
+				  lt_int(0, wcls(x) == 512 ? 10 : wcls(x) == 256 ? 9 : 8));
 		return CV(fmt("%s(%s)", x.t->sgn ? PFX "integer_length_s" : PFX "integer_length_u", x.e), lt_int(0, 7));
 	}
 	if (NV_EQ(nv, NV(LOGCOUNT))) {
 		cv x = need_int(lw(c, car(a), 1), form);
 		if (is_wide(x))
 			return CV(fmt("%s(%s)", WN(wcls(x), x.t->sgn ? PFX "logcount_s128" : PFX "logcount128"), x.e),
-				  lt_int(0, wcls(x) == 256 ? 9 : 8));
+				  lt_int(0, wcls(x) == 512 ? 10 : wcls(x) == 256 ? 9 : 8));
 		if (x.t->sgn)
 			return CV(fmt(PFX "logcount((int64_t)(%s) < 0 ? ~(uint64_t)(%s) : (uint64_t)(%s))", x.e, x.e, x.e),
 				  lt_int(0, 7));
@@ -8889,7 +8920,14 @@ static void emit_init(sbuf *b, L v, lt *t, L form)
 	case LT_INT:
 		if (!INTP(v))
 			ctil_error(form, "integer expected in initialiser, got %s", print_to_string(v, 1));
-		if (wcls_t(t) == 256)
+		if (wcls_t(t) == 512) {
+			const uint64_t *w = INT_IV(v).w;
+			sb_printf(b, "{{{UINT64_C(0x%llx), UINT64_C(0x%llx)}, {UINT64_C(0x%llx), UINT64_C(0x%llx)}}, "
+				  "{{UINT64_C(0x%llx), UINT64_C(0x%llx)}, {UINT64_C(0x%llx), UINT64_C(0x%llx)}}}",
+				  (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2],
+				  (unsigned long long)w[3], (unsigned long long)w[4], (unsigned long long)w[5],
+				  (unsigned long long)w[6], (unsigned long long)w[7]);
+		} else if (wcls_t(t) == 256)
 			sb_printf(b, "{{UINT64_C(0x%llx), UINT64_C(0x%llx)}, {UINT64_C(0x%llx), UINT64_C(0x%llx)}}",
 				  (unsigned long long)INT_IV(v).w[0], (unsigned long long)INT_IV(v).w[1], (unsigned long long)INT_IV(v).w[2],
 				  (unsigned long long)INT_IV(v).w[3]);

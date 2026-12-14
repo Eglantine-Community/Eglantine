@@ -1,7 +1,10 @@
 ;;;; vec.lisp - 128-bit vector values and their lanes.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; A vector register value is a v128, an (unsigned-byte 128). Lanes are
+;;;; A vector register value is a v128, an (unsigned-byte 128); a v256 (a ymm)
+;;;; and a v512 (a zmm, ctil's <prefix>_u512) are the wider classes, integers
+;;;; as wide: their bit operations are also the GF(2) maps a solver reads
+;;;; (LOGXOR is addition, LOGAND with a constant a projection). Lanes are
 ;;;; numbered big-endian, as both Cell manuals do: lane 0 of width w is the
 ;;;; most significant w bits. Lane-wise operations are written with VMAP or
 ;;;; VLANES: those are the canonical forms that ctil matches against host
@@ -11,6 +14,8 @@
 (in-package :core)
 
 (deftype v128 () '(unsigned-byte 128))
+(deftype v256 () '(unsigned-byte 256))
+(deftype v512 () '(unsigned-byte 512))
 
 ;; lane i (0 = most significant) of width w of the v128 v
 (defmacro lane (w v i)

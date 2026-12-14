@@ -18,7 +18,10 @@
 
 ;; the low n bits of x read as a two's complement signed integer (past 128
 ;; bits as the complement of the complement's field: v - 2^n would need a
-;; constant of n + 1 bits, more than a run-time value of 256 bits holds).
+;; constant of n + 1 bits, more than a run-time value of 256 bits holds;
+;; past 256 bits as the field's low n - 1 bits with -2^(n-1) above them:
+;; the field's mask, 2^n - 1, is past ctil's transpile-time integers, which
+;; stop at 511 bits and a sign, and -2^(n-1) is not).
 ;; N may be a run-time width (a field's value, for example): then a width of
 ;; 0 gives 0, and the width is at most 128
 (defmacro sext (n x)
@@ -27,7 +30,9 @@
         `(let ((,v (ldb (byte ,n 0) ,x)))
            (the (signed-byte ,n)
                 (if (logbitp ,(1- n) ,v)
-                    ,(if (> n 128) `(lognot (logxor ,v ,(1- (ash 1 n)))) `(- ,v ,(ash 1 n)))
+                    ,(cond ((> n 256) `(logior (ldb (byte ,(1- n) 0) ,v) ,(ash -1 (1- n))))
+                           ((> n 128) `(lognot (logxor ,v ,(1- (ash 1 n)))))
+                           (t `(- ,v ,(ash 1 n))))
                     ,v)))
         (let ((w (gensym "W")))
           `(let* ((,w ,n) (,v (ldb (byte ,w 0) ,x)))

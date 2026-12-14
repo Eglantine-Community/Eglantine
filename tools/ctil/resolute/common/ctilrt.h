@@ -1875,6 +1875,381 @@ CTIL_INLINE CTIL_N(u128) CTIL_N(fit256_128)(CTIL_N(u256) v, int src_signed, int 
 	return CTIL_N(fit256)(v, src_signed, tgt_signed, bits, w).lo;
 }
 
+/* ---- 512-bit values (zmm registers and wide exact results) -----------
+ *
+ * The same operations as the 256-bit ones, on two 256-bit halves (two's
+ * complement for signed types). A value of 257 to 512 bits is a
+ * <prefix>_u512. */
+
+typedef struct {
+	CTIL_N(u256) lo, hi;
+} CTIL_N(u512);
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(mk512h)(CTIL_N(u256) hi, CTIL_N(u256) lo)
+{
+	CTIL_N(u512) r;
+	r.lo = lo;
+	r.hi = hi;
+	return r;
+}
+
+/* from its eight 64-bit words, most significant first */
+CTIL_INLINE CTIL_N(u512) CTIL_N(mk512)(uint64_t w7, uint64_t w6, uint64_t w5, uint64_t w4,
+				       uint64_t w3, uint64_t w2, uint64_t w1, uint64_t w0)
+{
+	return CTIL_N(mk512h)(CTIL_N(mk256)(w7, w6, w5, w4), CTIL_N(mk256)(w3, w2, w1, w0));
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(from64_512)(uint64_t v) { return CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, v); }
+
+/* a signed value modulo 2^512 */
+CTIL_INLINE CTIL_N(u512) CTIL_N(from_s64_512)(int64_t v)
+{
+	uint64_t e = v < 0 ? UINT64_MAX : 0;
+	return CTIL_N(mk512)(e, e, e, e, e, e, e, (uint64_t)v);
+}
+
+/* a 128- or 256-bit value zero-extended, and a signed one sign-extended */
+CTIL_INLINE CTIL_N(u512) CTIL_N(from256_512)(CTIL_N(u256) v) { return CTIL_N(mk512h)(CTIL_N(mk256)(0, 0, 0, 0), v); }
+CTIL_INLINE CTIL_N(u512) CTIL_N(from_s256_512)(CTIL_N(u256) v)
+{
+	uint64_t e = CTIL_N(neg256p)(v) ? UINT64_MAX : 0;
+	return CTIL_N(mk512h)(CTIL_N(mk256)(e, e, e, e), v);
+}
+CTIL_INLINE CTIL_N(u512) CTIL_N(from128_512)(CTIL_N(u128) v) { return CTIL_N(from256_512)(CTIL_N(from128_256)(v)); }
+CTIL_INLINE CTIL_N(u512) CTIL_N(from_s128_512)(CTIL_N(u128) v)
+{
+	return CTIL_N(from_s256_512)(CTIL_N(from_s128_256)(v));
+}
+
+CTIL_INLINE CTIL_N(u256) CTIL_N(lo256_512)(CTIL_N(u512) v) { return v.lo; }
+CTIL_INLINE CTIL_N(u128) CTIL_N(lo128_512)(CTIL_N(u512) v) { return v.lo.lo; }
+CTIL_INLINE uint64_t CTIL_N(lo64_512)(CTIL_N(u512) v) { return v.lo.lo.lo; }
+
+CTIL_INLINE int CTIL_N(zero256p)(CTIL_N(u256) v) { return CTIL_N(zero128p)(v.hi) && CTIL_N(zero128p)(v.lo); }
+CTIL_INLINE int CTIL_N(ones256p)(CTIL_N(u256) v) { return CTIL_N(ones128p)(v.hi) && CTIL_N(ones128p)(v.lo); }
+
+CTIL_INLINE int CTIL_N(neg512p)(CTIL_N(u512) a) { return CTIL_N(neg256p)(a.hi); }
+
+/* checked narrowing to n <= 64 bits */
+CTIL_INLINE uint64_t CTIL_N(512to64)(CTIL_N(u512) v, unsigned n, const char *w)
+{
+	CTIL_CHECK(CTIL_N(zero256p)(v.hi), "value out of unsigned range", w);
+	return CTIL_N(256to64)(v.lo, n, w);
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(or512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	return CTIL_N(mk512h)(CTIL_N(or256)(a.hi, b.hi), CTIL_N(or256)(a.lo, b.lo));
+}
+CTIL_INLINE CTIL_N(u512) CTIL_N(and512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	return CTIL_N(mk512h)(CTIL_N(and256)(a.hi, b.hi), CTIL_N(and256)(a.lo, b.lo));
+}
+CTIL_INLINE CTIL_N(u512) CTIL_N(xor512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	return CTIL_N(mk512h)(CTIL_N(xor256)(a.hi, b.hi), CTIL_N(xor256)(a.lo, b.lo));
+}
+CTIL_INLINE CTIL_N(u512) CTIL_N(not512)(CTIL_N(u512) a) { return CTIL_N(mk512h)(CTIL_N(not256)(a.hi), CTIL_N(not256)(a.lo)); }
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(shl512)(CTIL_N(u512) a, uint64_t n)
+{
+	if (n >= 512)
+		return CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 0);
+	if (n >= 256)
+		return CTIL_N(mk512h)(CTIL_N(shl256)(a.lo, n - 256), CTIL_N(mk256)(0, 0, 0, 0));
+	if (n == 0)
+		return a;
+	return CTIL_N(mk512h)(CTIL_N(or256)(CTIL_N(shl256)(a.hi, n), CTIL_N(shr256)(a.lo, 256 - n)), CTIL_N(shl256)(a.lo, n));
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(shr512)(CTIL_N(u512) a, uint64_t n)
+{
+	if (n >= 512)
+		return CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 0);
+	if (n >= 256)
+		return CTIL_N(mk512h)(CTIL_N(mk256)(0, 0, 0, 0), CTIL_N(shr256)(a.hi, n - 256));
+	if (n == 0)
+		return a;
+	return CTIL_N(mk512h)(CTIL_N(shr256)(a.hi, n), CTIL_N(or256)(CTIL_N(shr256)(a.lo, n), CTIL_N(shl256)(a.hi, 256 - n)));
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(sar512)(CTIL_N(u512) a, uint64_t n)
+{
+	uint64_t e = CTIL_N(neg512p)(a) ? UINT64_MAX : 0;
+	if (n >= 512)
+		return CTIL_N(mk512)(e, e, e, e, e, e, e, e);
+	if (n >= 256)
+		return CTIL_N(mk512h)(CTIL_N(mk256)(e, e, e, e), CTIL_N(sar256)(a.hi, n - 256));
+	if (n == 0)
+		return a;
+	return CTIL_N(mk512h)(CTIL_N(sar256)(a.hi, n), CTIL_N(or256)(CTIL_N(shr256)(a.lo, n), CTIL_N(shl256)(a.hi, 256 - n)));
+}
+
+CTIL_INLINE int CTIL_N(eq512)(CTIL_N(u512) a, CTIL_N(u512) b) { return CTIL_N(eq256)(a.hi, b.hi) && CTIL_N(eq256)(a.lo, b.lo); }
+CTIL_INLINE int CTIL_N(lt512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	return CTIL_N(lt256)(a.hi, b.hi) || (CTIL_N(eq256)(a.hi, b.hi) && CTIL_N(lt256)(a.lo, b.lo));
+}
+CTIL_INLINE int CTIL_N(lts512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	return CTIL_N(lts256)(a.hi, b.hi) || (CTIL_N(eq256)(a.hi, b.hi) && CTIL_N(lt256)(a.lo, b.lo));
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(add512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	CTIL_N(u256) lo = CTIL_N(add256)(a.lo, b.lo);
+	CTIL_N(u256) hi = CTIL_N(add256)(a.hi, b.hi);
+	return CTIL_N(mk512h)(CTIL_N(add256)(hi, CTIL_N(from64_256)((uint64_t)CTIL_N(lt256)(lo, a.lo))), lo);
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(sub512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	CTIL_N(u256) hi = CTIL_N(sub256)(a.hi, b.hi);
+	return CTIL_N(mk512h)(CTIL_N(sub256)(hi, CTIL_N(from64_256)((uint64_t)CTIL_N(lt256)(a.lo, b.lo))), CTIL_N(sub256)(a.lo, b.lo));
+}
+
+/* the exact 512-bit product of two 256-bit values */
+CTIL_INLINE CTIL_N(u512) CTIL_N(mul256x256)(CTIL_N(u256) a, CTIL_N(u256) b)
+{
+	CTIL_N(u512) r = CTIL_N(mk512h)(CTIL_N(mul128x128)(a.hi, b.hi), CTIL_N(mul128x128)(a.lo, b.lo));
+	r = CTIL_N(add512)(r, CTIL_N(shl512)(CTIL_N(from256_512)(CTIL_N(mul128x128)(a.lo, b.hi)), 128));
+	return CTIL_N(add512)(r, CTIL_N(shl512)(CTIL_N(from256_512)(CTIL_N(mul128x128)(a.hi, b.lo)), 128));
+}
+
+/* the product modulo 2^512 */
+CTIL_INLINE CTIL_N(u512) CTIL_N(mul512)(CTIL_N(u512) a, CTIL_N(u512) b)
+{
+	CTIL_N(u512) r = CTIL_N(mul256x256)(a.lo, b.lo);
+	r.hi = CTIL_N(add256)(r.hi, CTIL_N(add256)(CTIL_N(mul256)(a.lo, b.hi), CTIL_N(mul256)(a.hi, b.lo)));
+	return r;
+}
+
+/* low n bits (n <= 512) */
+CTIL_INLINE CTIL_N(u512) CTIL_N(low512)(CTIL_N(u512) a, unsigned n)
+{
+	if (n >= 512)
+		return a;
+	if (n >= 256)
+		return CTIL_N(mk512h)(CTIL_N(low256)(a.hi, n - 256), a.lo);
+	return CTIL_N(mk512h)(CTIL_N(mk256)(0, 0, 0, 0), CTIL_N(low256)(a.lo, n));
+}
+
+/* sign-extend the low n bits (0 < n <= 512) */
+CTIL_INLINE CTIL_N(u512) CTIL_N(sext512)(CTIL_N(u512) a, unsigned n)
+{
+	return n >= 512 ? a : CTIL_N(sar512)(CTIL_N(shl512)(a, 512 - n), 512 - n);
+}
+
+/* (dpb v (byte s p) x) on 512-bit values */
+CTIL_INLINE CTIL_N(u512) CTIL_N(dpb512)(CTIL_N(u512) x, CTIL_N(u512) v, unsigned s, unsigned p)
+{
+	CTIL_N(u512) m = CTIL_N(shl512)(CTIL_N(low512)(CTIL_N(mk512)(UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX), s), p);
+	return CTIL_N(or512)(CTIL_N(and512)(x, CTIL_N(not512)(m)), CTIL_N(and512)(CTIL_N(shl512)(v, p), m));
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(dpb512_var)(CTIL_N(u512) x, uint64_t v, unsigned s, uint64_t p, const char *w)
+{
+	CTIL_CHECK(p + s <= 512 || (v & CTIL_N(mask)(s)) == 0, "DPB beyond 512 bits", w);
+	if (p >= 512)
+		return x;
+	return CTIL_N(dpb512)(x, CTIL_N(from64_512)(v), s, (unsigned)p);
+}
+
+CTIL_INLINE uint64_t CTIL_N(logcount512)(CTIL_N(u512) a) { return CTIL_N(logcount256)(a.lo) + CTIL_N(logcount256)(a.hi); }
+
+CTIL_INLINE uint64_t CTIL_N(integer_length512)(CTIL_N(u512) a)
+{
+	return !CTIL_N(zero256p)(a.hi) ? 256 + CTIL_N(integer_length256)(a.hi) : CTIL_N(integer_length256)(a.lo);
+}
+
+CTIL_INLINE uint64_t CTIL_N(integer_length_s512)(CTIL_N(u512) a)
+{
+	return CTIL_N(integer_length512)(CTIL_N(neg512p)(a) ? CTIL_N(not512)(a) : a);
+}
+
+CTIL_INLINE uint64_t CTIL_N(logcount_s512)(CTIL_N(u512) a)
+{
+	return CTIL_N(logcount512)(CTIL_N(neg512p)(a) ? CTIL_N(not512)(a) : a);
+}
+
+/* exact left shifts that must stay within 512 bits (unsigned; signed) */
+CTIL_INLINE CTIL_N(u512) CTIL_N(shl512_chk)(CTIL_N(u512) a, uint64_t s, unsigned n, const char *w)
+{
+	(void)n;
+	CTIL_CHECK(s == 0 || CTIL_N(eq512)(a, CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 0)) ||
+			   (s < 512 && CTIL_N(eq512)(CTIL_N(shr512)(CTIL_N(shl512)(a, s), s), a)),
+		   "integer overflow", w);
+	return CTIL_N(shl512)(a, s);
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(shl512s_chk)(CTIL_N(u512) a, uint64_t s, const char *w)
+{
+	CTIL_CHECK(s == 0 || CTIL_N(eq512)(a, CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 0)) ||
+			   (s < 512 && CTIL_N(eq512)(CTIL_N(sar512)(CTIL_N(shl512)(a, s), s), a)),
+		   "integer overflow", w);
+	return CTIL_N(shl512)(a, s);
+}
+
+/* checked narrowing of a signed 512-bit value to n <= 64 signed, or unsigned, bits */
+CTIL_INLINE int64_t CTIL_N(s512to64)(CTIL_N(u512) v, unsigned n, const char *w)
+{
+	CTIL_CHECK(CTIL_N(neg256p)(v.lo) ? CTIL_N(ones256p)(v.hi) : CTIL_N(zero256p)(v.hi), "value out of signed range", w);
+	return CTIL_N(s256to64)(v.lo, n, w);
+}
+
+CTIL_INLINE uint64_t CTIL_N(s512tou64)(CTIL_N(u512) v, unsigned n, const char *w)
+{
+	CTIL_CHECK(CTIL_N(zero256p)(v.hi), "value out of unsigned range", w);
+	return CTIL_N(256to64)(v.lo, n, w);
+}
+
+/* ---- checked 512-bit arithmetic (exact results not known to fit) ------- */
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(u2s512)(CTIL_N(u512) v, const char *w)
+{
+	CTIL_CHECK(!CTIL_N(neg512p)(v), "value out of signed range", w);
+	return v;
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(adds512)(CTIL_N(u512) a, CTIL_N(u512) b, const char *w)
+{
+	CTIL_N(u512) r = CTIL_N(add512)(a, b);
+	CTIL_CHECK(!(CTIL_N(neg512p)(a) == CTIL_N(neg512p)(b) && CTIL_N(neg512p)(r) != CTIL_N(neg512p)(a)), "integer overflow", w);
+	return r;
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(subs512)(CTIL_N(u512) a, CTIL_N(u512) b, const char *w)
+{
+	CTIL_N(u512) r = CTIL_N(sub512)(a, b);
+	CTIL_CHECK(!(CTIL_N(neg512p)(a) != CTIL_N(neg512p)(b) && CTIL_N(neg512p)(r) != CTIL_N(neg512p)(a)), "integer overflow", w);
+	return r;
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(addu512)(CTIL_N(u512) a, CTIL_N(u512) b, const char *w)
+{
+	CTIL_N(u512) r = CTIL_N(add512)(a, b);
+	CTIL_CHECK(!CTIL_N(lt512)(r, a), "integer overflow", w);
+	return r;
+}
+
+/* a 512x512 product whose top half must be zero */
+CTIL_HELPER CTIL_N(u512) CTIL_N(mulu512_full)(CTIL_N(u512) a, CTIL_N(u512) b, int *ovf)
+{
+	CTIL_N(u512) ll = CTIL_N(mul256x256)(a.lo, b.lo), lh = CTIL_N(mul256x256)(a.lo, b.hi);
+	CTIL_N(u512) hl = CTIL_N(mul256x256)(a.hi, b.lo), r = ll;
+	*ovf = (!CTIL_N(zero256p)(a.hi) && !CTIL_N(zero256p)(b.hi)) || !CTIL_N(zero256p)(lh.hi) || !CTIL_N(zero256p)(hl.hi);
+	r.hi = CTIL_N(add256)(r.hi, lh.lo);
+	if (CTIL_N(lt256)(r.hi, lh.lo))
+		*ovf = 1;
+	r.hi = CTIL_N(add256)(r.hi, hl.lo);
+	if (CTIL_N(lt256)(r.hi, hl.lo))
+		*ovf = 1;
+	return r;
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(mulu512)(CTIL_N(u512) a, CTIL_N(u512) b, const char *w)
+{
+	int ovf;
+	CTIL_N(u512) r = CTIL_N(mulu512_full)(a, b, &ovf);
+	CTIL_CHECK(!ovf, "integer overflow", w);
+	return r;
+}
+
+CTIL_INLINE CTIL_N(u512) CTIL_N(muls512)(CTIL_N(u512) a, CTIL_N(u512) b, const char *w)
+{
+	int na = CTIL_N(neg512p)(a), nb = CTIL_N(neg512p)(b), ovf;
+	CTIL_N(u512) zero = CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 0);
+	CTIL_N(u512) ma = na ? CTIL_N(sub512)(zero, a) : a, mb = nb ? CTIL_N(sub512)(zero, b) : b;
+	CTIL_N(u512) r = CTIL_N(mulu512_full)(ma, mb, &ovf);
+	CTIL_CHECK(!ovf && (!CTIL_N(neg512p)(r) || (na != nb && CTIL_N(eq512)(r, CTIL_N(mk512)((uint64_t)1 << 63, 0, 0, 0, 0, 0, 0, 0)))),
+		   "integer overflow", w);
+	return na != nb ? CTIL_N(sub512)(zero, r) : r;
+}
+
+/* ---- 512-bit division (Lisp semantics) ------------------------------- */
+
+CTIL_HELPER CTIL_N(u512) CTIL_N(divmodu512)(CTIL_N(u512) n, CTIL_N(u512) d, CTIL_N(u512) *rem)
+{
+	CTIL_N(u512) q = CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 0), r = q;
+	int i;
+	if (CTIL_N(zero256p)(n.hi) && CTIL_N(zero256p)(d.hi)) { /* both fit 256 bits */
+		CTIL_N(u256) r1;
+		CTIL_N(u256) q1 = CTIL_N(divmodu256)(n.lo, d.lo, &r1);
+		*rem = CTIL_N(from256_512)(r1);
+		return CTIL_N(from256_512)(q1);
+	}
+	for (i = 511; i >= 0; i--) { /* restoring division, a bit at a time */
+		r = CTIL_N(shl512)(r, 1);
+		r.lo.lo.lo |= CTIL_N(lo64_512)(CTIL_N(shr512)(n, (uint64_t)i)) & 1;
+		q = CTIL_N(shl512)(q, 1);
+		if (!CTIL_N(lt512)(r, d)) {
+			r = CTIL_N(sub512)(r, d);
+			q.lo.lo.lo |= 1;
+		}
+	}
+	*rem = r;
+	return q;
+}
+
+/* kind: 0 floor, 1 truncate, 2 ceiling, 3 mod, 4 rem; sgn: operands signed */
+CTIL_HELPER CTIL_N(u512) CTIL_N(div512)(CTIL_N(u512) a, CTIL_N(u512) b, int sgn, int kind, const char *w)
+{
+	CTIL_N(u512) zero = CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 0), one = CTIL_N(mk512)(0, 0, 0, 0, 0, 0, 0, 1), q, r;
+	int na = sgn && CTIL_N(neg512p)(a), nb = sgn && CTIL_N(neg512p)(b);
+	CTIL_CHECK(!CTIL_N(eq512)(b, zero), "division by zero", w);
+	q = CTIL_N(divmodu512)(na ? CTIL_N(sub512)(zero, a) : a, nb ? CTIL_N(sub512)(zero, b) : b, &r);
+	if (na != nb)
+		q = CTIL_N(sub512)(zero, q);
+	if (na)
+		r = CTIL_N(sub512)(zero, r);
+	if (!CTIL_N(eq512)(r, zero)) {
+		if ((kind == 0 || kind == 3) && na != nb) {
+			q = CTIL_N(sub512)(q, one);
+			r = CTIL_N(add512)(r, b);
+		} else if (kind == 2 && na == nb) {
+			q = CTIL_N(add512)(q, one);
+			r = CTIL_N(sub512)(r, b);
+		}
+	}
+	return kind >= 3 ? r : q;
+}
+
+/* (ldb (byte s p) x) of a signed 512-bit x with a run-time size */
+CTIL_INLINE CTIL_N(u512) CTIL_N(ldb_s512)(CTIL_N(u512) x, uint64_t s, uint64_t p, const char *w)
+{
+	CTIL_N(u512) v = CTIL_N(sar512)(x, p);
+	CTIL_CHECK(s <= 512 || !CTIL_N(neg512p)(v), "LDB result exceeds 512 bits", w);
+	return CTIL_N(low512)(v, s >= 512 ? 512 : (unsigned)s);
+}
+
+/* a 512-bit value (signed or not) converted to a type of the given
+ * signedness and width (at most 512 bits): checked to be representable */
+CTIL_INLINE CTIL_N(u512) CTIL_N(fit512)(CTIL_N(u512) v, int src_signed, int tgt_signed, unsigned bits, const char *w)
+{
+	int neg = src_signed && CTIL_N(neg512p)(v);
+	if (neg) {
+		CTIL_CHECK(tgt_signed && CTIL_N(eq512)(CTIL_N(sext512)(v, bits), v), "value out of range", w);
+	} else {
+		unsigned room = bits - (tgt_signed ? 1u : 0u);
+		CTIL_CHECK(!CTIL_N(neg512p)(v) || !src_signed, "value out of range", w);
+		CTIL_CHECK(room >= 512 || CTIL_N(eq512)(CTIL_N(low512)(v, room), v), "value out of range", w);
+	}
+	return v;
+}
+
+/* the same into a 256-bit type (bits <= 256) */
+CTIL_INLINE CTIL_N(u256) CTIL_N(fit512_256)(CTIL_N(u512) v, int src_signed, int tgt_signed, unsigned bits, const char *w)
+{
+	return CTIL_N(fit512)(v, src_signed, tgt_signed, bits, w).lo;
+}
+
+/* the same into a 128-bit type (bits <= 128) */
+CTIL_INLINE CTIL_N(u128) CTIL_N(fit512_128)(CTIL_N(u512) v, int src_signed, int tgt_signed, unsigned bits, const char *w)
+{
+	return CTIL_N(fit512)(v, src_signed, tgt_signed, bits, w).lo.lo;
+}
+
 /* ---- bounds ------------------------------------------------------------------ */
 
 CTIL_INLINE uint64_t CTIL_N(index)(int64_t i, uint64_t n, const char *w)
