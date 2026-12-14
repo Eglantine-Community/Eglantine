@@ -12,12 +12,12 @@
 ;;;;
 ;;;;   (host-d3d8-open)                            -> 0, or -1 no Direct3D 8 device
 ;;;;   (host-d3d8-target address w h format)       a render target of D3DFORMAT at ADDRESS -> 0, or -1
-;;;;   (host-d3d8-put16 i v) (host-d3d8-upload address x y w h)   pixels packed, then into the rectangle
-;;;;   (host-d3d8-read address x y w h) -> 0 or -1, then (host-d3d8-get16 i)   the rectangle read back
+;;;;   (host-d3d8-upload address x y w h pixels)  PIXELS (16-bit, rows packed) into the rectangle: one copy
+;;;;   (host-d3d8-read address x y w h pixels)    the rectangle into PIXELS, rows packed -> 0, or -1
 ;;;;   (host-d3d8-vertex k x y color)              vertex K: a position (f32 bits, pixels), a D3DCOLOR
 ;;;;   (host-d3d8-vertex-uv k x y color u v)       the same with a texture coordinate (f32 bits)
 ;;;;   (host-d3d8-texture address w h format)      a texture of one level of D3DFORMAT at ADDRESS -> 0, or -1
-;;;;   (host-d3d8-put32 i v) (host-d3d8-tex-upload address w h)   texels packed, then into the texture -> 0, or -1
+;;;;   (host-d3d8-tex-upload address w h texels)  TEXELS (32-bit, rows packed) into the texture -> 0, or -1
 ;;;;   (host-d3d8-close)
 
 (in-package :hostisa.d3d8)
@@ -45,15 +45,25 @@
 
 (defhost host-d3d8-open () s32 -1)
 (defhost host-d3d8-target ((address u32) (width u32) (height u32) (format u32)) s32 -1)
-(defhost host-d3d8-put16 ((i u32) (v u32)) nil nil)
-(defhost host-d3d8-upload ((address u32) (x u32) (y u32) (width u32) (height u32)) nil nil)
-(defhost host-d3d8-read ((address u32) (x u32) (y u32) (width u32) (height u32)) s32 -1)
-(defhost host-d3d8-get16 ((i u32)) u32 0)
+(defhost host-d3d8-upload ((address u32) (x u32) (y u32) (width u32) (height u32)
+                            (pixels (simple-array (unsigned-byte 16) (524288))))
+  nil
+  (declare (ignore address x y width height pixels))
+  nil)
+(defhost host-d3d8-read ((address u32) (x u32) (y u32) (width u32) (height u32)
+                          (pixels (simple-array (unsigned-byte 16) (524288))))
+  s32
+  (declare (ignore address x y width height pixels))
+  -1)
 (defhost host-d3d8-vertex ((k u32) (x u32) (y u32) (color u32)) nil nil)
 (defhost host-d3d8-vertex-uv ((k u32) (x u32) (y u32) (color u32) (u u32) (v u32)) nil nil)
 (defhost host-d3d8-texture ((address u32) (width u32) (height u32) (format u32)) s32 -1)
-(defhost host-d3d8-put32 ((i u32) (v u32)) nil nil)
-(defhost host-d3d8-tex-upload ((address u32) (width u32) (height u32)) s32 0)
+(defhost host-d3d8-tex-upload ((address u32) (width u32) (height u32)
+                                (texels (simple-array (unsigned-byte 32) (65536))))
+  s32
+  (declare (ignore address width height texels))
+  0)
+(storeless-hosts host-d3d8-upload host-d3d8-tex-upload)
 (defhost host-d3d8-close () nil nil)
 
 (defmacro d3d8-host-call (call)

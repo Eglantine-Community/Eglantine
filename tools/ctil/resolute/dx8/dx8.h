@@ -16,21 +16,20 @@
 int32_t CTIL_N(host_d3d8_open)(void);
 /* a render target of D3DFORMAT FORMAT at ADDRESS -> 0, or -1 */
 int32_t CTIL_N(host_d3d8_target)(uint32_t address, uint32_t width, uint32_t height, uint32_t format);
-/* pixel I of the staging rows; then the rows into the rectangle of the target at ADDRESS */
-void CTIL_N(host_d3d8_put16)(uint32_t i, uint32_t v);
-void CTIL_N(host_d3d8_upload)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
-/* the rectangle read back into the staging rows -> 0, or -1; then pixel I */
-int32_t CTIL_N(host_d3d8_read)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
-uint32_t CTIL_N(host_d3d8_get16)(uint32_t i);
+/* PIXELS (the description's array, rows of WIDTH packed) into the rectangle of the target at ADDRESS */
+void CTIL_N(host_d3d8_upload)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+			      const uint16_t *pixels);
+/* the rectangle read back into PIXELS, rows packed -> 0, or -1 */
+int32_t CTIL_N(host_d3d8_read)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+			       uint16_t *pixels);
 /* vertex K of the next draw at address 0: X Y pixels (f32 bits), a D3DCOLOR */
 void CTIL_N(host_d3d8_vertex)(uint32_t k, uint32_t x, uint32_t y, uint32_t color);
 /* the same with a texture coordinate U V (f32 bits) */
 void CTIL_N(host_d3d8_vertex_uv)(uint32_t k, uint32_t x, uint32_t y, uint32_t color, uint32_t u, uint32_t v);
 /* a texture of one level of D3DFORMAT FORMAT at ADDRESS -> 0, or -1 */
 int32_t CTIL_N(host_d3d8_texture)(uint32_t address, uint32_t width, uint32_t height, uint32_t format);
-/* texel I of the 32-bit staging rows; then the rows into the texture at ADDRESS -> 0, or -1 (not locked) */
-void CTIL_N(host_d3d8_put32)(uint32_t i, uint32_t v);
-int32_t CTIL_N(host_d3d8_tex_upload)(uint32_t address, uint32_t width, uint32_t height);
+/* TEXELS (the description's array, rows of WIDTH packed) into the texture at ADDRESS -> 0, or -1 (not locked) */
+int32_t CTIL_N(host_d3d8_tex_upload)(uint32_t address, uint32_t width, uint32_t height, const uint32_t *texels);
 void CTIL_N(host_d3d8_close)(void);
 
 /* the planned calls */

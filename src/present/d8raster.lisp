@@ -384,27 +384,33 @@
   (declare (type u32 w h) (ignorable w h))
   0)
 
+;; the pixels of an upload or a read back, rows packed: the description's own array, given to the
+;; resolute whole (one call a rectangle, one copy)
+(declaim (type (simple-array u16 (524288)) *dp-stage*) (type (simple-array u32 (65536)) *dp-texels*))
+(defvar *dp-stage* (make-array 524288 :element-type 'u16 :initial-element 0))
+(defvar *dp-texels* (make-array 65536 :element-type 'u32 :initial-element 0))
+
 (defmacro present-raster-put16 (at v)
   "the pixel at byte offset AT of the room PRESENT-RASTER-UPLOAD-BEGIN gave"
-  `(host-d3d8-put16 (ash ,at -1) (logand ,v #xFFFF)))
+  `(setf (aref *dp-stage* (ash ,at -1)) (logand ,v #xFFFF)))
 
 (defun present-raster-upload (x y w h at)
   "the pixels put at AT into the memory's rectangle (X, Y, W, H)"
   (declare (type u32 x y w h at) (ignorable at))
   (when (= *dp-raster* 1)
-    (host-d3d8-upload +dp-vram+ x y w h)
+    (host-d3d8-upload +dp-vram+ x y w h *dp-stage*)
     (dp-wrote x y w h))
   nil)
 
 (defun present-raster-read (x y w h)
   "the memory's rectangle read back -> 0, or -1; then (present-raster-get (* 2 i) 2) is pixel i, rows packed"
   (declare (type u32 x y w h))
-  (if (or (= *dp-raster* 0) (> (* w h) 524288)) -1 (host-d3d8-read +dp-vram+ x y w h)))
+  (if (or (= *dp-raster* 0) (> (* w h) 524288)) -1 (host-d3d8-read +dp-vram+ x y w h *dp-stage*)))
 
-(defun present-raster-get (at bytes)
+(defmacro present-raster-get (at bytes)
   "the 16-bit pixel at byte offset AT of the last PRESENT-RASTER-READ (BYTES 2)"
-  (declare (type u32 at bytes) (ignorable bytes))
-  (host-d3d8-get16 (ash at -1)))
+  (declare (ignore bytes))
+  `(aref *dp-stage* (ash ,at -1)))
 
 (defmacro dp-rgba (p)
   "a memory pixel (the guest's a1b5g5r5 bits) as R G B A bytes, each 5-bit value widened by its top bits"
@@ -417,11 +423,11 @@
    (24-bit: its pixels are 16-bit colours, not the guest's bytes)"
   (declare (type u32 x y w h wide))
   (cond ((or (= *dp-raster* 0) (= wide 1) (> w 1024) (> h 512)) 1)
-        ((/= (host-d3d8-read +dp-vram+ x y w h) 0) 1)
+        ((/= (host-d3d8-read +dp-vram+ x y w h *dp-stage*) 0) 1)
         (t
          (host-scr-begin w h)
          (dotimes (i (* w h))
-           (host-scr-put i (dp-rgba (host-d3d8-get16 i))))
+           (host-scr-put i (dp-rgba (aref *dp-stage* i))))
          (sp-screen-show w h)
          0)))
 
@@ -530,10 +536,10 @@
       (setf (aref *dp-tex-made* e) 1))
     ;; the CLUT, then the page, read back and decoded through the window
     (when (> cn 0)
-      (unless (= (host-d3d8-read +dp-vram+ cx cy cn 1) 0)
+      (unless (= (host-d3d8-read +dp-vram+ cx cy cn 1 *dp-stage*) 0)
         (return-from dp-texture (+ #xF0 +dp-tex-page+)))
-      (dotimes (i cn) (setf (aref *dp-clut* i) (host-d3d8-get16 i))))
-    (unless (= (host-d3d8-read +dp-vram+ px py pw 256) 0)
+      (dotimes (i cn) (setf (aref *dp-clut* i) (aref *dp-stage* i))))
+    (unless (= (host-d3d8-read +dp-vram+ px py pw 256 *dp-stage*) 0)
       (return-from dp-texture (+ #xF0 +dp-tex-page+)))
     (dotimes (v 256)
       (let ((wv (logior (logand v v0) v1)))
@@ -541,13 +547,13 @@
         (dotimes (u 256)
           (let* ((wu (logior (logand u u0) u1))
                  (tx (cond ((= cn 16)
-                            (aref *dp-clut* (ldb (byte 4 (* 4 (logand wu 3))) (host-d3d8-get16 (+ (* wv pw) (ash wu -2))))))
+                            (aref *dp-clut* (ldb (byte 4 (* 4 (logand wu 3))) (aref *dp-stage* (+ (* wv pw) (ash wu -2))))))
                            ((= cn 256)
-                            (aref *dp-clut* (ldb (byte 8 (* 8 (logand wu 1))) (host-d3d8-get16 (+ (* wv pw) (ash wu -1))))))
-                           (t (host-d3d8-get16 (+ (* wv pw) wu))))))
+                            (aref *dp-clut* (ldb (byte 8 (* 8 (logand wu 1))) (aref *dp-stage* (+ (* wv pw) (ash wu -1))))))
+                           (t (aref *dp-stage* (+ (* wv pw) wu))))))
             (declare (type u32 wu tx))
-            (host-d3d8-put32 (+ (* v 256) u) (dp-texel tx))))))
-    (unless (= (host-d3d8-tex-upload (+ +dp-tex-base+ e) 256 256) 0)
+            (setf (aref *dp-texels* (+ (* v 256) u)) (dp-texel tx))))))
+    (unless (= (host-d3d8-tex-upload (+ +dp-tex-base+ e) 256 256 *dp-texels*) 0)
       ;; the entry holds no good copy: decoded again when next asked for
       (setf (aref *dp-tex-page* e) #xFFFFFFFF)
       (return-from dp-texture (+ #xF0 +dp-tex-made+)))

@@ -39,8 +39,6 @@ static struct {
 	uint32_t address, width, height;
 	IDirect3DTexture8 *tex;
 } d8_textures[D8_TEXTURES];
-static uint16_t d8_stage[1024 * 512];
-static uint32_t d8_stage32[256 * 256];
 static struct d8_v {
 	float x, y, z, rhw;
 	DWORD c;
@@ -138,11 +136,6 @@ int32_t CTIL_N(host_d3d8_target)(uint32_t address, uint32_t width, uint32_t heig
 	return 0;
 }
 
-void CTIL_N(host_d3d8_put16)(uint32_t i, uint32_t v)
-{
-	d8_stage[i & (1024 * 512 - 1)] = (uint16_t)v;
-}
-
 /* the rectangle clipped to target T -> 0, or -1 when nothing is left */
 static int d8_rect(int t, uint32_t x, uint32_t y, uint32_t *w, uint32_t *h, RECT *r)
 {
@@ -156,7 +149,8 @@ static int d8_rect(int t, uint32_t x, uint32_t y, uint32_t *w, uint32_t *h, RECT
 	return 0;
 }
 
-void CTIL_N(host_d3d8_upload)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+void CTIL_N(host_d3d8_upload)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+			     const uint16_t *pixels)
 {
 	int t = d8_find(address);
 	uint32_t w = width, h = height, j;
@@ -169,13 +163,14 @@ void CTIL_N(host_d3d8_upload)(uint32_t address, uint32_t x, uint32_t y, uint32_t
 	if (FAILED(IDirect3DSurface8_LockRect(d8_targets[t].img, &lr, &r, 0)))
 		return;
 	for (j = 0; j < h; j++)
-		memcpy((uint8_t *)lr.pBits + j * lr.Pitch, d8_stage + j * width, w * 2);
+		memcpy((uint8_t *)lr.pBits + j * lr.Pitch, pixels + j * width, w * 2);
 	IDirect3DSurface8_UnlockRect(d8_targets[t].img);
 	p.x = r.left, p.y = r.top;
 	IDirect3DDevice8_CopyRects(d8_dev, d8_targets[t].img, &r, 1, d8_targets[t].rt, &p);
 }
 
-int32_t CTIL_N(host_d3d8_read)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+int32_t CTIL_N(host_d3d8_read)(uint32_t address, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+			     uint16_t *pixels)
 {
 	int t = d8_find(address);
 	uint32_t w = width, h = height, j;
@@ -190,14 +185,9 @@ int32_t CTIL_N(host_d3d8_read)(uint32_t address, uint32_t x, uint32_t y, uint32_
 	    FAILED(IDirect3DSurface8_LockRect(d8_targets[t].img, &lr, &r, D3DLOCK_READONLY)))
 		return -1;
 	for (j = 0; j < h; j++)
-		memcpy(d8_stage + j * w, (const uint8_t *)lr.pBits + j * lr.Pitch, w * 2);
+		memcpy(pixels + j * w, (const uint8_t *)lr.pBits + j * lr.Pitch, w * 2);
 	IDirect3DSurface8_UnlockRect(d8_targets[t].img);
 	return 0;
-}
-
-uint32_t CTIL_N(host_d3d8_get16)(uint32_t i)
-{
-	return d8_stage[i & (1024 * 512 - 1)];
 }
 
 void CTIL_N(host_d3d8_vertex)(uint32_t k, uint32_t x, uint32_t y, uint32_t color)
@@ -238,12 +228,7 @@ int32_t CTIL_N(host_d3d8_texture)(uint32_t address, uint32_t width, uint32_t hei
 	return 0;
 }
 
-void CTIL_N(host_d3d8_put32)(uint32_t i, uint32_t v)
-{
-	d8_stage32[i & (256 * 256 - 1)] = v;
-}
-
-int32_t CTIL_N(host_d3d8_tex_upload)(uint32_t address, uint32_t width, uint32_t height)
+int32_t CTIL_N(host_d3d8_tex_upload)(uint32_t address, uint32_t width, uint32_t height, const uint32_t *texels)
 {
 	int t = d8_find_tex(address);
 	uint32_t j;
@@ -252,7 +237,7 @@ int32_t CTIL_N(host_d3d8_tex_upload)(uint32_t address, uint32_t width, uint32_t 
 	    FAILED(IDirect3DTexture8_LockRect(d8_textures[t].tex, 0, &lr, NULL, 0)))
 		return -1;
 	for (j = 0; j < height; j++)
-		memcpy((uint8_t *)lr.pBits + j * lr.Pitch, d8_stage32 + j * width, width * 4);
+		memcpy((uint8_t *)lr.pBits + j * lr.Pitch, texels + j * width, width * 4);
 	return FAILED(IDirect3DTexture8_UnlockRect(d8_textures[t].tex, 0)) ? -1 : 0;
 }
 
