@@ -13,22 +13,26 @@
 
 (declaim (type (unsigned-byte 64) *prepo-operation-mode*))
 
-(declaim (type (unsigned-byte 32) *prepo-report-count*))
+(declaim (type (unsigned-byte 32) *prepo-report-count*)
+         (type (unsigned-byte 64) *prepo-report-bytes*))
 
 (defparameter *prepo-agreement-check* 0)
 
 (defparameter *prepo-operation-mode* 0)
 
 (defparameter *prepo-report-count* 0)
+(defparameter *prepo-report-bytes* 0)
 
 (defun prepo-reset ()
   "reset prepo service state to factory defaults"
-  (setq *prepo-agreement-check* 0 *prepo-operation-mode* 0 *prepo-report-count* 0)
+  (setq *prepo-agreement-check* 0 *prepo-operation-mode* 0 *prepo-report-count* 0 *prepo-report-bytes* 0)
   nil)
 
-(defun prepo-save-report ()
-  "record a play report submission against the fixed counter without allocating"
-  (setq *prepo-report-count* (wrap 32 (+ *prepo-report-count* 1)))
+(defun prepo-save-report (&optional (size 256))
+  "record a play report submission and estimated payload bytes without allocating"
+  (declare (type (unsigned-byte 64) size))
+  (setq *prepo-report-count* (wrap 32 (+ *prepo-report-count* 1))
+        *prepo-report-bytes* (wrap 64 (+ *prepo-report-bytes* (max 64 size))))
   rc-ok)
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 30400 "GetStatistics"
@@ -45,7 +49,9 @@
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 30600 "GetApplicationUploadSummary"
   :outs ((out-raw (bytes #x10 8)))
-  (sysh-zero-out out-raw 16) rc-ok)
+  (out-put out-raw 8 *prepo-report-count*)
+  (out-put (+ out-raw 8) 8 *prepo-report-bytes*)
+  rc-ok)
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 50100 "ReadAllApplicationReportFiles"
   :buffers ((buf0 #x6))
@@ -148,14 +154,15 @@
   (setq *prepo-operation-mode* mode) rc-ok)
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 30100 "ClearStorage"
-  (setq *prepo-report-count* 0) rc-ok)
+  (setq *prepo-report-count* 0 *prepo-report-bytes* 0) rc-ok)
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 30200 "ClearStatistics"
   rc-ok)
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 30300 "GetStorageUsage"
   :outs ((out-raw (bytes #x10 8)))
-  (misc-zero-raw out-raw 16)
+  (out-put out-raw 8 0)
+  (out-put (+ out-raw 8) 8 *prepo-report-bytes*)
   rc-ok)
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 40100 "IsUserAgreementCheckEnabled"
@@ -168,7 +175,7 @@
 
 (defipc-command "nn::prepo::detail::ipc::IPrepoService" 90100 "GetStorageUsageOld"
   :outs ((system-used u64) (application-used u64))
-  (setq system-used 0 application-used 0)
+  (setq system-used 0 application-used *prepo-report-bytes*)
   rc-ok)
 
 (defipc-command "nn::prepo::detail::ipc::IAsyncContext" 0 "GetSystemEvent"

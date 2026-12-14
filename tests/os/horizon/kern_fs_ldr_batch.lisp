@@ -140,6 +140,56 @@
              (progn (svc-sleep-system (cpu *t0*)) 1))
        (list rc-ok 0 1))
 
+;; Wave 9 kernel SVC checks: ReadWriteRegister RMW + alignment, CreateInterruptEvent active uniqueness + signal,
+;; QueryIoMapping apertures, and CreateSharedMemory (0x50) lifecycle.
+(check "ReadWriteRegister unaligned + RMW sequence"
+       (list (call-on *t0* #'svc-read-write-register 0 #x70000002 #xF #x1)
+             (call-on *t0* #'svc-read-write-register 0 #x70000000 #xF0 #x30)
+             (wrap 32 (xreg *t0* 1))
+             (call-on *t0* #'svc-read-write-register 0 #x70000000 0 0)
+             (wrap 32 (xreg *t0* 1)))
+       (list rc-invalid-address rc-ok #x5 rc-ok #x35))
+
+(let ((rc (call-on *t0* #'svc-create-interrupt-event 0 77 0)))
+  (let ((ih (wrap 32 (xreg *t0* 1))))
+    (check "CreateInterruptEvent dup Busy, signal & re-register after close"
+           (list rc
+                 (call-on *t0* #'svc-create-interrupt-event 0 77 0)
+                 (irq-event-signal 77)
+                 (call-on *t0* #'svc-reset-signal ih)
+                 (progn (handle-close ih)
+                        (let ((rc2 (call-on *t0* #'svc-create-interrupt-event 0 77 0)))
+                          (when (= rc2 rc-ok) (handle-close (wrap 32 (xreg *t0* 1))))
+                          rc2)))
+           (list rc-ok rc-busy 1 rc-ok rc-ok))))
+
+(check "QueryIoMapping IRAM/MMIO + refusals"
+       (list (call-on *t0* #'svc-query-io-mapping 0 0 #x70006001 #x1000)
+             (call-on *t0* #'svc-query-io-mapping 0 0 #x70006000 #x100)
+             (call-on *t0* #'svc-query-io-mapping 0 0 #x10000000 #x1000)
+             (call-on *t0* #'svc-query-io-mapping 0 0 #x70006000 #x1000)
+             (> (xreg *t0* 1) +kern-region-base+)
+             (xreg *t0* 2)
+             (call-on *t0* #'svc-query-io-mapping 0 0 #x40000000 #x1000)
+             (xreg *t0* 2))
+       (list rc-invalid-address rc-invalid-size rc-not-found rc-ok t #x1000 rc-ok #x1000))
+
+(check "CreateSharedMemory refusals"
+       (list (call-on *t0* #'svc-create-shared-memory 0 0 perm-rw perm-r)
+             (call-on *t0* #'svc-create-shared-memory 0 #x1000 perm-w perm-r)
+             (call-on *t0* #'svc-create-shared-memory 0 #x1000 perm-rw perm-w))
+       (list rc-invalid-size rc-invalid-new-memory-permission rc-invalid-new-memory-permission))
+(let ((rc (call-on *t0* #'svc-create-shared-memory 0 #x1000 perm-rw perm-dontcare)))
+  (let ((sh (wrap 32 (xreg *t0* 1))))
+    (check "CreateSharedMemory + MapSharedMemory + UnmapSharedMemory"
+           (list rc
+                 (/= sh 0)
+                 (call-on *t0* #'svc-map-shared-memory sh +unsafe0+ #x1000 perm-rw)
+                 (progn (ww32 +unsafe0+ #xCAFE1234) (wr32 +unsafe0+))
+                 (call-on *t0* #'svc-unmap-shared-memory sh +unsafe0+ #x1000))
+           (list rc-ok t rc-ok #xCAFE1234 rc-ok))
+    (handle-close sh)))
+
 (format t "~%---- Unsafe Physical Memory, Insecure Memory & QueryProcessMemory ----~%")
 (check "SetUnsafeLimit alignment + set"
        (list (call-on *t0* #'svc-set-unsafe-limit #x123)

@@ -5,15 +5,25 @@
 (in-package :os.horizon.service)
 
 (declaim
-  (type (unsigned-byte 64) *srepo-wd-id*)
+  (type (unsigned-byte 64) *srepo-wd-id* *srepo-used-bytes*)
+  (type (unsigned-byte 32) *srepo-wd-active* *srepo-report-count*)
 )
 
 (defparameter *srepo-wd-id* 0)
+(defparameter *srepo-wd-active* 0)
+(defparameter *srepo-report-count* 0)
+(defparameter *srepo-used-bytes* 0)
 
 (defun srepo-reset ()
   "reset srepo batch HLE state at boot (services-reset, hooks.lisp)"
-  (setq *srepo-wd-id* 0)
+  (setq *srepo-wd-id* 0 *srepo-wd-active* 0 *srepo-report-count* 0 *srepo-used-bytes* 0)
   nil)
+
+(defun srepo-record-report (bytes)
+  (declare (type (unsigned-byte 64) bytes))
+  (setq *srepo-report-count* (wrap 32 (+ *srepo-report-count* 1))
+        *srepo-used-bytes* (wrap 64 (+ *srepo-used-bytes* (max 64 bytes))))
+  rc-ok)
 
 (defipc-interface "nn::srepo::detail::ipc::ISyslogLogger" :prefix "si-srepo-isysloglog" :fallback "stub_ok")
 
@@ -30,12 +40,12 @@
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 10100 "SaveReport"
   :args ((in-raw (bytes #x10 8)))
   :buffers ((buf0 #x9) (buf1 #x5))
-  rc-ok)
+  (srepo-record-report (+ buf0-size buf1-size)))
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 10101 "SaveReportWithUser"
   :args ((in-raw (bytes #x20 8)))
   :buffers ((buf0 #x9) (buf1 #x5))
-  rc-ok)
+  (srepo-record-report (+ buf0-size buf1-size)))
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 10300 "SendReportWithUser"
   :args ((in-raw (bytes #x28 8)))
@@ -48,11 +58,12 @@
   :args ((in-raw (bytes #x10 8)))
   :buffers ((buf0 #x9))
   :outs ((out-raw (bytes #x8 8)))
-  (setq *srepo-wd-id* (+ *srepo-wd-id* 1))
+  (setq *srepo-wd-id* (+ *srepo-wd-id* 1) *srepo-wd-active* (+ *srepo-wd-active* 1))
   (out-put out-raw 8 *srepo-wd-id*) rc-ok)
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 12001 "UnregisterWatchdog"
   :args ((in-raw (bytes #x8 8)))
+  (when (> *srepo-wd-active* 0) (setq *srepo-wd-active* (- *srepo-wd-active* 1)))
   rc-ok)
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 20200 "GetPushEventReadableHandle"
@@ -164,7 +175,9 @@
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 20401 "GetBufferUsageInfo"
   :outs ((out-raw (bytes #x10 8)))
-  (sysh-zero-out out-raw 16) rc-ok)
+  (out-put out-raw 8 *srepo-used-bytes*)
+  (out-put (+ out-raw 8) 8 *srepo-report-count*)
+  rc-ok)
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 20402 "SetDurationReportChatteringDetectionThreshold"
   :args ((in-raw (bytes #x10 8)))
@@ -172,7 +185,9 @@
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 20500 "GetWatchdogStatistics"
   :outs ((out-raw (bytes #x10 8)))
-  (sysh-zero-out out-raw 16) rc-ok)
+  (out-put out-raw 8 *srepo-wd-id*)
+  (out-put (+ out-raw 8) 8 *srepo-wd-active*)
+  rc-ok)
 
 (defipc-command "nn::srepo::detail::ipc::ISrepoService" 20600 "NotifyForegroundTransmissionResult"
   :args ((in-raw (bytes #x14 4)))

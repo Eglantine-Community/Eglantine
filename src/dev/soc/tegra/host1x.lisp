@@ -22,10 +22,17 @@
 
 (defconstant +host1x-syncpts+ 192)
 (defconstant +host1x-syncpt0+ #x3080)
+(defconstant +host1x-thresh0+ #x3380)     ; SYNCPT_THRESH_0..191 right after SYNCPT_0..191 (UNVERIFIED)
 
 (defstruct (tegra-host1x (:include dev) (:conc-name th1x-))
   (syncpt (make-array 192 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (192))))
+   :type (simple-array (unsigned-byte 32) (192)))
+  (thresh (make-array 192 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (192)))
+  (thresh-en (make-array 192 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (192)))
+  (thresh-hit (make-array 192 :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (192))))
 
 (defun th1x-syncpt-index (off)
   "the sync point that register OFF is, or 192 (none)"
@@ -34,29 +41,94 @@
       (ash (- off +host1x-syncpt0+) -2)
       +host1x-syncpts+))
 
+(defun th1x-thresh-index (off)
+  "the sync point threshold register that OFF is, or 192 (none)"
+  (declare (type u32 off))
+  (if (and (>= off +host1x-thresh0+) (< off (+ +host1x-thresh0+ (* 4 +host1x-syncpts+))))
+      (ash (- off +host1x-thresh0+) -2)
+      +host1x-syncpts+))
+
+(defun th1x-reached-p (val thr)
+  "modular Host1x syncpoint comparison: VAL has reached or passed THR (signed wraparound)"
+  (declare (type u32 val thr))
+  (< (wrap 32 (- val thr)) #x80000000))
+
+(defun th1x-update-irq (h)
+  "assert DEV-IRQ when any enabled syncpoint threshold has hit"
+  (declare (type tegra-host1x h))
+  (let ((up 0))
+    (declare (type u32 up))
+    (dotimes (i +host1x-syncpts+)
+      (when (and (= (aref (th1x-thresh-en h) i) 1) (= (aref (th1x-thresh-hit h) i) 1))
+        (setq up 1)
+        (return)))
+    (setf (dev-irq h) up))
+  nil)
+
+(defun th1x-check-thresh (h n)
+  "latch TH1X-THRESH-HIT for syncpoint N when enabled and reached; update IRQ"
+  (declare (type tegra-host1x h) (type u32 n))
+  (when (< n +host1x-syncpts+)
+    (when (and (= (aref (th1x-thresh-en h) n) 1)
+               (th1x-reached-p (aref (th1x-syncpt h) n) (aref (th1x-thresh h) n)))
+      (setf (aref (th1x-thresh-hit h) n) 1))
+    (th1x-update-irq h))
+  nil)
+
+(defun th1x-thresh-enable (h n en)
+  "enable or disable threshold monitoring for syncpoint N"
+  (declare (type tegra-host1x h) (type u32 n en))
+  (when (< n +host1x-syncpts+)
+    (setf (aref (th1x-thresh-en h) n) (if (/= en 0) 1 0))
+    (if (= en 0)
+        (progn (setf (aref (th1x-thresh-hit h) n) 0) (th1x-update-irq h))
+        (th1x-check-thresh h n)))
+  nil)
+
+(defun th1x-thresh-ack (h n)
+  "clear latched threshold hit for syncpoint N and update IRQ"
+  (declare (type tegra-host1x h) (type u32 n))
+  (when (< n +host1x-syncpts+)
+    (setf (aref (th1x-thresh-hit h) n) 0)
+    (th1x-update-irq h))
+  nil)
+
 (defun th1x-reset (h)
   (declare (type tegra-host1x h))
   (dev-reset h)
-  (dotimes (i +host1x-syncpts+) (setf (aref (th1x-syncpt h) i) 0))
+  (dotimes (i +host1x-syncpts+)
+    (setf (aref (th1x-syncpt h) i) 0
+          (aref (th1x-thresh h) i) 0
+          (aref (th1x-thresh-en h) i) 0
+          (aref (th1x-thresh-hit h) i) 0))
+  (setf (dev-irq h) 0)
   nil)
 
 (defun th1x-incr (h n)
   "sync point N incremented by a client (an N of 192 or more: refused once)"
   (declare (type tegra-host1x h) (type u32 n))
   (if (< n +host1x-syncpts+)
-      (setf (aref (th1x-syncpt h) n) (wrap 32 (+ (aref (th1x-syncpt h) n) 1)))
+      (progn
+        (setf (aref (th1x-syncpt h) n) (wrap 32 (+ (aref (th1x-syncpt h) n) 1)))
+        (th1x-check-thresh h n))
       (dev-refuse h 0 "tegra host1x: an increment of sync point " (udec n) ", past the 192"))
   nil)
 
 (defun th1x-read (h off)
   (declare (type tegra-host1x h) (type u32 off))
-  (let ((n (th1x-syncpt-index off)))
-    (if (< n +host1x-syncpts+) (aref (th1x-syncpt h) n) (dev-read h off))))
+  (let ((n (th1x-syncpt-index off)) (tn (th1x-thresh-index off)))
+    (cond ((< n +host1x-syncpts+) (aref (th1x-syncpt h) n))
+          ((< tn +host1x-syncpts+) (aref (th1x-thresh h) tn))
+          (t (dev-read h off)))))
 
 (defun th1x-write (h off v mask)
   (declare (type tegra-host1x h) (type u32 off v mask))
-  (let ((n (th1x-syncpt-index off)))
-    (if (< n +host1x-syncpts+)
-        (setf (aref (th1x-syncpt h) n) (dev-merge (aref (th1x-syncpt h) n) v mask))
-        (dev-store h off v mask)))
+  (let ((n (th1x-syncpt-index off)) (tn (th1x-thresh-index off)))
+    (cond ((< n +host1x-syncpts+)
+           (setf (aref (th1x-syncpt h) n) (dev-merge (aref (th1x-syncpt h) n) v mask))
+           (th1x-check-thresh h n))
+          ((< tn +host1x-syncpts+)
+           (setf (aref (th1x-thresh h) tn) (dev-merge (aref (th1x-thresh h) tn) v mask))
+           (th1x-check-thresh h tn))
+          (t (dev-store h off v mask))))
   nil)

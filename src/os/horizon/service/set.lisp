@@ -1012,13 +1012,23 @@
 (defipc-interface "nn::settings::IFirmwareDebugSettingsServer" :prefix "si-setti-ifirmwared" :services ("set:fd") :fallback "stub_ok")
 (defipc-interface "nn::settings::ISettingsItemKeyIterator" :prefix "si-setti-isettingsi" :fallback "stub_ok")
 
+(defmacro set-put-ascii (out-raw size text)
+  "write NUL-padded literal ASCII TEXT into OUT-RAW up to literal SIZE bytes at macroexpand time"
+  (let ((n (min size (length text)))
+        (forms (list `(sysh-zero-out ,out-raw ,size))))
+    (dotimes (i n)
+      (push `(out-put (+ ,out-raw ,i) 1 ,(char-code (char text i))) forms))
+    `(progn ,@(nreverse forms) nil)))
+
 (defipc-command "nn::settings::IFactorySettingsServer" 0 "GetBluetoothBdAddress"
   :outs ((out-raw (bytes #x6 2)))
-  (sysh-zero-out out-raw 6) rc-ok)
+  (out-put out-raw 1 #x02) (out-put (+ out-raw 1) 1 #x00) (out-put (+ out-raw 2) 1 #x00)
+  (out-put (+ out-raw 3) 1 #x53) (out-put (+ out-raw 4) 1 #x58) (out-put (+ out-raw 5) 1 #x01)
+  rc-ok)
 
 (defipc-command "nn::settings::IFactorySettingsServer" 1 "GetConfigurationId1"
   :outs ((out-raw (bytes #x1e 2)))
-  (sysh-zero-out out-raw 30) rc-ok)
+  (set-put-ascii out-raw 30 "XAW10000000001") rc-ok)
 
 (defipc-command "nn::settings::IFactorySettingsServer" 2 "GetAccelerometerOffset"
   :outs ((out-raw (bytes #x6 2)))
@@ -1038,20 +1048,27 @@
 
 (defipc-command "nn::settings::IFactorySettingsServer" 6 "GetWirelessLanMacAddress"
   :outs ((out-raw (bytes #x6 2)))
-  (sysh-zero-out out-raw 6) rc-ok)
+  (out-put out-raw 1 #x02) (out-put (+ out-raw 1) 1 #x00) (out-put (+ out-raw 2) 1 #x00)
+  (out-put (+ out-raw 3) 1 #x53) (out-put (+ out-raw 4) 1 #x58) (out-put (+ out-raw 5) 1 #x02)
+  rc-ok)
 
 (defipc-command "nn::settings::IFactorySettingsServer" 7 "GetWirelessLanCountryCodeCount"
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (out-put out-raw 4 1) rc-ok)
 
 (defipc-command "nn::settings::IFactorySettingsServer" 8 "GetWirelessLanCountryCodes"
   :buffers ((buf0 #xa))
   :outs ((out-raw (bytes #x4 4)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
+  (sysmisc-zero-buf buf0 buf0-size)
+  (when (>= buf0-size 4)
+    (ww8 buf0 #x55) (ww8 (+ buf0 1) #x53)
+    (out-put out-raw 4 1))
+  (when (< buf0-size 4) (out-put out-raw 4 0))
+  rc-ok)
 
 (defipc-command "nn::settings::IFactorySettingsServer" 9 "GetSerialNumber"
   :outs ((out-raw (bytes #x18 8)))
-  (sysh-zero-out out-raw 24) rc-ok)
+  (set-put-ascii out-raw 24 "XAW10000000001") rc-ok)
 
 (defipc-command "nn::settings::IFactorySettingsServer" 10 "SetInitialSystemAppletProgramId"
   :args ((in-raw (bytes #x8 8)))

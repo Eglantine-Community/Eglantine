@@ -19,6 +19,11 @@ SetResourceLimitLimitValue & GetResourceLimitLimitValue: (0 0 2097152 60929)
 SetResourceLimitLimitValue on process reslimit handle -> InvalidState: 64001
 CreateInterruptEvent ok + refusals: (0 T 61441 61441)
 ReadWriteRegister & SleepSystem: (0 0 1)
+ReadWriteRegister unaligned + RMW sequence: (52225 0 5 0 53)
+CreateInterruptEvent dup Busy, signal & re-register after close: (0 62465 1 0 0)
+QueryIoMapping IRAM/MMIO + refusals: (52225 51713 61953 0 T 4096 0 4096)
+CreateSharedMemory refusals: (51713 55297 55297)
+CreateSharedMemory + MapSharedMemory + UnmapSharedMemory: (0 T 0 3405648436 0)
 
 ---- Unsafe Physical Memory, Insecure Memory & QueryProcessMemory ----
 SetUnsafeLimit alignment + set: (51713 0)

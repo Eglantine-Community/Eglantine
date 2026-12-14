@@ -60,6 +60,7 @@
 (defconstant shm-small 8)        ; the slots of +SHM-SLOT+ bytes, 0 to 7
 (defconstant shm-max 9)          ; every slot: the small ones, then the large one (8); also "no slot"
 (defconstant handle-shmem 3)     ; the handle kind: shared memory INDEX
+(defconstant perm-dontcare #x10000000) ; MemoryPermission::DontCare for CreateSharedMemory
 (defconstant +shm-slot+ #x100000)
 (defconstant +shm-large+ #x1100000) ; the large slot: the console's shared fonts, 17 MiB ([SCARLETNX] pl.c, PL_SHM_SIZE)
 
@@ -193,6 +194,24 @@
                    (setf (aref *shm-addr* s) 0)
                    (shm-unref s)
                    rc-ok))))))
+
+;; svcCreateSharedMemory (0x50, UNVERIFIED: stub in ScarletNX hos.svc)
+(defsvc create-shared-memory
+  (cond ((or (= size 0) (/= (logand size #xFFF) 0)) rc-invalid-size)
+        ((> size +shm-large+) rc-out-of-memory)
+        ((and (/= owner-perm perm-r) (/= owner-perm perm-rw)) rc-invalid-new-memory-permission)
+        ((and (/= remote-perm perm-none) (/= remote-perm perm-r) (/= remote-perm perm-rw)
+              (/= remote-perm perm-dontcare))
+         rc-invalid-new-memory-permission)
+        (t
+         (let ((s (shm-new (wrap 32 size) owner-perm)))
+           (declare (type (unsigned-byte 32) s))
+           (if (= s shm-max)
+               rc-out-of-resource
+               (let ((h (shm-new-handle s)))
+                 (declare (type (unsigned-byte 32) h))
+                 (shm-unref s)
+                 (if (= h 0) rc-out-of-handles (progn (setq out-handle h) rc-ok))))))))
 
 (defun shm-mapped-at (s)
   "guest VA where shared memory slot S is mapped, or 0"

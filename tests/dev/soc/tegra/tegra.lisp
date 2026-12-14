@@ -203,6 +203,12 @@
     (tsdmmc-write s #x34 +all+ +all+)
     (check "sdmmc: PRNSTS: inserted, stable, detect, DAT lines high"
            (logand (tsdmmc-read s #x24) #x1F70000) #x1F70000)
+    (tsdmmc-write s #x108 #xA5 +all+)
+    (check "sdmmc: VENDOR_ERR_INTR_STATUS is W1C"
+           (progn (setf (dev-reg s #x108) #xF) (tsdmmc-write s #x108 #x5 +all+) (tsdmmc-read s #x108))
+           #xA)
+    (tsdmmc-write s #x104 #x13 +all+)
+    (check "sdmmc: VENDOR_SYS_SW_CNTRL SW_RESET self-clears" (tsdmmc-read s #x104) #x12)
     (tsdmmc-write s #x1E4 #x80000000 +all+)
     (check "sdmmc: auto calibration done, pull-up and pull-down offsets"
            (list (tsdmmc-read s #x1E4) (tsdmmc-read s #x1EC)) '(0 #x1010))
@@ -291,7 +297,13 @@
     (check "sd overlay: block 0 from the image, 1 and 2 as written"
            (list (get-phys #x80008000 4) (get-phys #x80008200 4) (get-phys #x80008400 4))
            (list (subseq img 0 4) '(0 7 14 21) (list (logand (* 7 512) #xFF) (logand (* 7 513) #xFF)
-                                                    (logand (* 7 514) #xFF) (logand (* 7 515) #xFF))))))
+                                                    (logand (* 7 514) #xFF) (logand (* 7 515) #xFF))))
+    ;; VENDOR_SYS_SW_CNTRL SW_RESET self-clears; VENDOR_ERR_INTR_STATUS is W1C
+    (tsdmmc-write s #x104 #x9 +all+)
+    (setf (dev-reg s #x108) #xA)
+    (tsdmmc-write s #x108 #x2 +all+)
+    (check "sdmmc vendor SW_CNTRL & ERR_INTR_STATUS W1C"
+           (list (tsdmmc-read s #x104) (tsdmmc-read s #x108)) '(#x8 #x8))))
 
 (defun le (n bytes) (loop for i below bytes collect (ldb (byte 8 (* 8 i)) n)))
 
@@ -395,12 +407,20 @@
     (check "smmu: ASID 6's is its own" (tmc-read m #x20) 0)
     ;; SDMMC1A (A94h): an HS client, byte 0 ASID 6 (no tables), byte 1 ASID 5
     (tmc-write m #xA94 (logior #x80000000 (ash 5 8) 6) +all+)
+    (tmc-write m #x04 (ash 1 12) +all+)
     (check "smmu: off, an address is physical" (tmc-translate m #xA94 #x180003010) #x180003010)
     (tmc-write m #x10 1 +all+)
     (check "smmu: a 4 KiB page (the second 4 GiB: byte 1's ASID 5)" (tmc-translate m #xA94 #x180003010) #x80234010)
     (check "smmu: a 4 MiB page" (tmc-translate m #xA94 #x180412345) #x90012345)
     (check "smmu: the first 4 GiB (ASID 6, no directory): a fault, the address as it is"
            (tmc-translate m #xA94 #x80003010) #x80003010)
+    (check "smmu: fault latched MC_INTSTATUS, MC_ERR_ADR, dev-irq, and W1C clears"
+           (list (tmc-read m #x00) (tmc-read m #x0C) (dev-irq m)
+                 (progn (tmc-write m #x00 (ash 1 12) +all+) (list (tmc-read m #x00) (dev-irq m))))
+           (list (ash 1 12) #x80003010 1 '(0 0)))
+    (tmc-write m #x30 0 +all+)
+    (tmc-write m #x34 0 +all+)
+    (check "smmu: TLB and PTC flushes counted" (list (tmc-tlb-flushes m) (tmc-ptc-flushes m)) '(1 1))
     (check "smmu: an entry not in the table: a fault" (tmc-translate m #xA94 #x180004000) #x180004000)
     (tmc-write m #xA94 (ash 5 8) +all+)
     (check "smmu: a client without bit 31 not translated" (tmc-translate m #xA94 #x180003010) #x180003010)))
@@ -589,9 +609,14 @@
     (check "tsec DMA: 256 bytes into IMEM at 100h" (loop for i from #x110 below #x114 collect (aref (ttsec-imem ts) i))
            '(#xDE #xAD #xBE #xEF))
     (check "tsec DMA: idle" (logand (ttsec-read ts #x1118) 2) 2)
+    (ttsec-write ts #x1010 #x10 +all+)
     (ttsec-write ts #x1100 2 +all+)
     (check "tsec STARTCPU: refused, halted, the mailboxes unchanged"
            (list (ttsec-read ts #x1100) (ttsec-read ts #x1040) (ttsec-read ts #x1044)) '(#x10 0 0))
+    (check "tsec HALT irqstat & dev-irq, cleared by IRQSCLR"
+           (list (ttsec-read ts #x1008) (dev-irq ts)
+                 (progn (ttsec-write ts #x1004 #x10 +all+) (list (ttsec-read ts #x1008) (dev-irq ts))))
+           '(#x10 1 (0 0)))
     ;; the HLE answer (an open issue): STARTCPU halts with a keygen firmware's success in MAILBOX1
     (setf (ttsec-answer ts) 1)
     (ttsec-write ts #x1100 2 +all+)
@@ -739,9 +764,25 @@
     (check "xusb IMAN0 IP / ERDP0 EHB RW1C"
            (list (txusb-read x 3 #x820) (txusb-read x 3 #x838)) '(2 #x1000))))
 
+(defun test-host1x ()
+  (let ((h (make-tegra-host1x)))
+    (th1x-reset h)
+    (th1x-write h #x3080 #xFFFFFFFE +all+)
+    (th1x-write h #x3380 1 +all+)
+    (th1x-thresh-enable h 0 1)
+    (check "host1x: syncpt FFFFFFFEh below thresh 1, no IRQ"
+           (list (th1x-read h #x3080) (th1x-read h #x3380) (dev-irq h)) '(#xFFFFFFFE 1 0))
+    (th1x-incr h 0)
+    (th1x-incr h 0)
+    (check "host1x: wraparound past 0 does not fire until 1" (list (th1x-read h #x3080) (dev-irq h)) '(0 0))
+    (th1x-incr h 0)
+    (check "host1x: reaching thresh 1 asserts dev-irq" (list (th1x-read h #x3080) (dev-irq h)) '(1 1))
+    (th1x-thresh-ack h 0)
+    (check "host1x: ack clears dev-irq" (dev-irq h) 0)))
+
 (defun tegra-main ()
   (host-wmem-reserve 39)
-  (test-i2c) (test-gpio) (test-mc) (test-sdmmc) (test-sparse) (test-emmc) (test-smmu) (test-dc) (test-dsi) (test-se) (test-tsec) (test-gm20b) (test-dfll) (test-xusb)
+  (test-i2c) (test-gpio) (test-mc) (test-sdmmc) (test-sparse) (test-emmc) (test-smmu) (test-dc) (test-dsi) (test-se) (test-tsec) (test-gm20b) (test-dfll) (test-xusb) (test-host1x)
   nil)
 
 (tegra-main)

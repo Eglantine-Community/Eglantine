@@ -52,7 +52,21 @@
 
 (defstruct (tegra-mc (:include dev) (:conc-name tmc-))
   (ptb (make-array 128 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (128))))   ; each ASID's page directory entry
+   :type (simple-array (unsigned-byte 32) (128)))   ; each ASID's page directory entry
+  (tlb-flushes 0 :type (unsigned-byte 32))
+  (ptc-flushes 0 :type (unsigned-byte 32)))
+
+(defun tmc-update-irq (m)
+  (declare (type tegra-mc m))
+  (setf (dev-irq m) (if (/= (logand (dev-reg m #x00) (dev-reg m #x04)) 0) 1 0))
+  nil)
+
+(defun tmc-reset (m)
+  (declare (type tegra-mc m))
+  (dev-reset m)
+  (dotimes (i 128) (setf (aref (tmc-ptb m) i) 0))
+  (setf (tmc-tlb-flushes m) 0 (tmc-ptc-flushes m) 0 (dev-irq m) 0)
+  nil)
 
 (defun tmc-read (m off)
   (declare (type tegra-mc m) (type u32 off))
@@ -67,10 +81,17 @@
 
 (defun tmc-write (m off v mask)
   (declare (type tegra-mc m) (type u32 off v mask))
-  (if (= off #x20)
-      (let ((i (ldb (byte 7 0) (dev-reg m #x1C))))
-        (setf (aref (tmc-ptb m) i) (dev-merge (aref (tmc-ptb m) i) v mask)))
-      (dev-store m off v mask))
+  (cond ((= off #x00) (dev-w1c m off v mask) (tmc-update-irq m))
+        ((= off #x04) (dev-store m off v mask) (tmc-update-irq m))
+        ((or (= off #x08) (= off #x0C)) nil)
+        ((= off #x20)
+         (let ((i (ldb (byte 7 0) (dev-reg m #x1C))))
+           (setf (aref (tmc-ptb m) i) (dev-merge (aref (tmc-ptb m) i) v mask))))
+        ((= off #x30) (dev-store m off v mask) (setf (tmc-tlb-flushes m) (wrap 32 (+ (tmc-tlb-flushes m) 1))))
+        ((or (= off #x34) (= off #x9B8))
+         (dev-store m off v mask)
+         (setf (tmc-ptc-flushes m) (wrap 32 (+ (tmc-ptc-flushes m) 1))))
+        (t (dev-store m off v mask)))
   nil)
 
 ;;; ---- the SMMU ([AMS] libmesosphere kern_k_device_page_table.cpp, the way
@@ -86,6 +107,15 @@
 (defmacro tmc-entry-valid (e) `(/= (ldb (byte 2 30) ,e) 0))
 (defmacro tmc-entry-base (e) `(ash (ldb (byte 22 0) ,e) 12))
 
+(defun tmc-record-fault (m asid va)
+  "latch MC_ERR_ADR / MC_ERR_STATUS / MC_INTSTATUS bit 12 on an SMMU translation fault (UNVERIFIED)"
+  (declare (type tegra-mc m) (type u32 asid) (type u64 va))
+  (setf (dev-reg m #x0C) (ldb (byte 32 0) va)
+        (dev-reg m #x08) (logior (ash (ldb (byte 2 32) va) 20) (ash (logand asid #x7F) 8))
+        (dev-reg m #x00) (logior (dev-reg m #x00) (ash 1 12)))
+  (tmc-update-irq m)
+  nil)
+
 (defun tmc-translate (m client va)
   "the physical address of client CLIENT's (its ASID register's offset) device address VA; VA itself when the
    SMMU is off or does not translate the client; on a fault (said once) VA"
@@ -99,6 +129,7 @@
                         (dev-dma-read32 (+ (tmc-entry-base ptb) (* 4 (ldb (byte 10 22) va))))
                         0)))
           (cond ((not (tmc-entry-valid pde))
+                 (tmc-record-fault m asid va)
                  (dev-refuse m 1 "tegra mc: an SMMU fault: client " (hex client 3) " ASID " (hex asid 2)
                              " device address " (hex va 9) " (said once)")
                  va)
@@ -107,6 +138,7 @@
                    (if (tmc-entry-valid pte)
                        (logior (tmc-entry-base pte) (ldb (byte 12 0) va))
                        (progn
+                         (tmc-record-fault m asid va)
                          (dev-refuse m 1 "tegra mc: an SMMU fault: client " (hex client 3) " ASID " (hex asid 2)
                                      " device address " (hex va 9) " (said once)")
                          va))))

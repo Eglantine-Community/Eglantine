@@ -41,6 +41,8 @@
 (defun tsdmmc-write (s off v mask)
   (declare (type tegra-sdmmc s) (type u32 off v mask))
   (cond ((< off #x100) (sdhci-write s off v mask))
+        ((= off #x104) (dev-store s off (logand v (lognot 1)) mask))
+        ((= off #x108) (dev-w1c s off v mask))
         ((or (= off #x1B0) (= off #x1E4))
          (dev-store s off (logand v #x7FFFFFFF) mask))
         ((or (= off #x1BC) (= off #x1EC)) nil)

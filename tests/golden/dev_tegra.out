@@ -39,6 +39,8 @@ ok sdmmc: no card: PRNSTS without CARD_INSERTED
 ok sdmmc: the card's image opened
 ok sdmmc: the internal clock stable once enabled
 ok sdmmc: PRNSTS: inserted, stable, detect, DAT lines high
+ok sdmmc: VENDOR_ERR_INTR_STATUS is W1C
+ok sdmmc: VENDOR_SYS_SW_CNTRL SW_RESET self-clears
 ok sdmmc: auto calibration done, pull-up and pull-down offsets
 ok sd CMD5: unsupported probe times out
 ok sd CMD8: the echo
@@ -65,6 +67,7 @@ ok sdmmc SW_RESET_DAT clears data timeout
 ok sd CMD25 of 2 blocks into the overlay: transfer complete
 ok sd overlay: 2 blocks written
 ok sd overlay: block 0 from the image, 1 and 2 as written
+ok sdmmc vendor SW_CNTRL & ERR_INTR_STATUS W1C
 ok sparse: inserted
 ok sparse: its chunks and capacity
 ok sparse: RAW, its second sector
@@ -92,6 +95,8 @@ ok smmu: a 4 KiB page (the second 4 GiB: byte 1's ASID 5)
 ok smmu: a 4 MiB page
 tegra mc: an SMMU fault: client A94 ASID 06 device address 080003010 (said once)
 ok smmu: the first 4 GiB (ASID 6, no directory): a fault, the address as it is
+ok smmu: fault latched MC_INTSTATUS, MC_ERR_ADR, dev-irq, and W1C clears
+ok smmu: TLB and PTC flushes counted
 ok smmu: an entry not in the table: a fault
 ok smmu: a client without bit 31 not translated
 ok dc: no picture before the activation request
@@ -133,6 +138,7 @@ ok tsec DMA: 256 bytes into IMEM at 100h
 ok tsec DMA: idle
 tegra tsec: the Falcon is not described (no ISA, signed firmware): it halts at once
 ok tsec STARTCPU: refused, halted, the mailboxes unchanged
+ok tsec HALT irqstat & dev-irq, cleared by IRQSCLR
 tegra tsec: HLE: STARTCPU answered as a keygen firmware succeeds (MAILBOX1 B0B0B0B0h), the firmware not run (an open issue)
 ok tsec STARTCPU answered (HLE): halted, MAILBOX1 B0B0B0B0h, counted
 ok gm20b: NV_PMC_BOOT_0 reads 12B000A1h, read only; other registers kept
@@ -172,4 +178,8 @@ ok xusb USBCMD.RS clears USBSTS.HCH
 ok xusb USBCMD.HCRST self-clears, sets HCH, preserves ready CNR
 ok xusb PORTSC: RW1C cleared, empty PR cleared, PP kept
 ok xusb IMAN0 IP / ERDP0 EHB RW1C
+ok host1x: syncpt FFFFFFFEh below thresh 1, no IRQ
+ok host1x: wraparound past 0 does not fire until 1
+ok host1x: reaching thresh 1 asserts dev-irq
+ok host1x: ack clears dev-irq
 [exit 0]

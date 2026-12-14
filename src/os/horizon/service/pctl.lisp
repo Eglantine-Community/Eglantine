@@ -19,17 +19,56 @@
   (out-put (+ off 16) 8 0)
   rc-ok)
 
+(defconstant pctl-free-comm-max 16)
+
 (declaim
-  (type (unsigned-byte 32) *si-kv-18*)
-  (type (unsigned-byte 8) *si-kv-19*)
-)
+  (type (unsigned-byte 32) *si-kv-18* *pctl-pin-len* *pctl-free-comm-n* *pctl-safety-level*)
+  (type (unsigned-byte 8) *si-kv-19* *pctl-play-timer-on* *pctl-features-disabled* *pctl-restricted*)
+  (type (simple-array (unsigned-byte 8) (8)) *pctl-pin*)
+  (type (simple-array (unsigned-byte 8) (3)) *pctl-safety-settings*)
+  (type (simple-array (unsigned-byte 64) (16)) *pctl-free-comm*))
 
 (defparameter *si-kv-18* 0)
 (defparameter *si-kv-19* 0)
+(defparameter *pctl-pin-len* 0)
+(defparameter *pctl-free-comm-n* 0)
+(defparameter *pctl-safety-level* 0)
+(defparameter *pctl-play-timer-on* 0)
+(defparameter *pctl-features-disabled* 0)
+(defparameter *pctl-restricted* 0)
+(defparameter *pctl-pin* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *pctl-safety-settings* (make-array 3 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *pctl-free-comm* (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
 
 (defun pctl-reset ()
   "reset pctl batch HLE state at boot (services-reset, hooks.lisp)"
-  (setq *si-kv-18* 0 *si-kv-19* 0)
+  (setq *si-kv-18* 0 *si-kv-19* 0 *pctl-pin-len* 0 *pctl-free-comm-n* 0 *pctl-safety-level* 0
+        *pctl-play-timer-on* 0 *pctl-features-disabled* 0 *pctl-restricted* 0)
+  (dotimes (i 8) (setf (aref *pctl-pin* i) 0))
+  (dotimes (i 3) (setf (aref *pctl-safety-settings* i) 0))
+  (dotimes (i pctl-free-comm-max) (setf (aref *pctl-free-comm* i) 0))
+  nil)
+
+(defun pctl-free-comm-add (app-id)
+  "add APP-ID to free communication list if absent and room remains"
+  (declare (type (unsigned-byte 64) app-id))
+  (dotimes (i *pctl-free-comm-n*)
+    (when (= (aref *pctl-free-comm* i) app-id) (return-from pctl-free-comm-add nil)))
+  (when (< *pctl-free-comm-n* pctl-free-comm-max)
+    (setf (aref *pctl-free-comm* *pctl-free-comm-n*) app-id
+          *pctl-free-comm-n* (+ *pctl-free-comm-n* 1)))
+  nil)
+
+(defun pctl-free-comm-del (app-id)
+  "remove APP-ID from free communication list if present"
+  (declare (type (unsigned-byte 64) app-id))
+  (dotimes (i *pctl-free-comm-n*)
+    (when (= (aref *pctl-free-comm* i) app-id)
+      (loop for j from i below (- *pctl-free-comm-n* 1) do
+        (setf (aref *pctl-free-comm* j) (aref *pctl-free-comm* (+ j 1))))
+      (setq *pctl-free-comm-n* (- *pctl-free-comm-n* 1))
+      (setf (aref *pctl-free-comm* *pctl-free-comm-n*) 0)
+      (return)))
   nil)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1005 "ConfirmSystemSettingsPermission"
@@ -61,10 +100,12 @@
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1034 "GetSafetyLevelSettings"
   :args ((in-raw (bytes #x4 4)))
   :outs ((out-raw (bytes #x3 1)))
-  (sysh-zero-out out-raw 3) rc-ok)
+  (dotimes (i 3) (out-put (+ out-raw i) 1 (aref *pctl-safety-settings* i)))
+  rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1036 "SetCustomSafetyLevelSettings"
   :args ((in-raw (bytes #x3 1)))
+  (dotimes (i 3) (setf (aref *pctl-safety-settings* i) (wr8 (+ in-raw i))))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1037 "GetDefaultRatingOrganization"
@@ -77,16 +118,26 @@
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1042 "AddToFreeCommunicationApplicationList"
   :args ((in-raw (bytes #x8 8)))
+  (pctl-free-comm-add (wr64 in-raw))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1043 "DeleteSettings"
+  (pctl-reset)
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1044 "GetFreeCommunicationApplicationList"
   :args ((in-raw (bytes #x4 4)))
   :buffers ((buf0 #x6))
   :outs ((out-raw (bytes #x4 4)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
+  (let* ((start (wr32 in-raw))
+         (cap (floor buf0-size 8))
+         (avail (if (< start *pctl-free-comm-n*) (- *pctl-free-comm-n* start) 0))
+         (cnt (min cap avail)))
+    (declare (type (unsigned-byte 32) start cap avail cnt))
+    (sysmisc-zero-buf buf0 buf0-size)
+    (dotimes (i cnt) (ww64 (+ buf0 (* i 8)) (aref *pctl-free-comm* (+ start i))))
+    (out-put out-raw 4 cnt))
+  rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1045 "UpdateFreeCommunicationApplicationList"
   :buffers ((buf0 #x5))
@@ -103,10 +154,13 @@
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1049 "ResetFreeCommunicationApplicationList"
+  (setq *pctl-free-comm-n* 0)
+  (dotimes (i pctl-free-comm-max) (setf (aref *pctl-free-comm* i) 0))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1050 "AddToFreeCommunicationApplicationList_1050"
   :args ((in-raw (bytes #x10 8)))
+  (pctl-free-comm-add (wr64 in-raw))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1051 "NotifyApplicationDownloadStarted"
@@ -137,6 +191,10 @@
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1203 "SetPinCode"
   :buffers ((buf0 #x9))
+  (let ((n (min 8 buf0-size)))
+    (declare (type (unsigned-byte 32) n))
+    (dotimes (i 8) (setf (aref *pctl-pin* i) (if (< i n) (wr8 (+ buf0 i)) 0)))
+    (setq *pctl-pin-len* n))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1204 "GenerateInquiryCode"
@@ -151,7 +209,7 @@
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1206 "GetPinCodeLength"
   :outs ((out-raw (bytes #x4 4)))
-  (sysh-zero-out out-raw 4) rc-ok)
+  (out-put out-raw 4 *pctl-pin-len*) rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1207 "GetPinCodeChangedEvent"
   :out-handles ((out-handle0 copy))
@@ -160,7 +218,12 @@
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1208 "GetPinCode"
   :buffers ((buf0 #xa))
   :outs ((out-raw (bytes #x4 4)))
-  (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
+  (sysmisc-zero-buf buf0 buf0-size)
+  (let ((n (min *pctl-pin-len* buf0-size)))
+    (declare (type (unsigned-byte 32) n))
+    (dotimes (i n) (ww8 (+ buf0 i) (aref *pctl-pin* i)))
+    (out-put out-raw 4 n))
+  rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1406 "GetSettingsLastUpdated"
   :outs ((out-raw (bytes #x8 8)))
@@ -183,9 +246,11 @@
   (sysh-zero-out out-raw 4) rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1451 "StartPlayTimer"
+  (setq *pctl-play-timer-on* 1)
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1452 "StopPlayTimer"
+  (setq *pctl-play-timer-on* 0)
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1454 "GetPlayTimerRemainingTime"
@@ -219,21 +284,28 @@
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1601 "DisableAllFeatures"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (setq *pctl-features-disabled* 1)
+  (out-put out-raw 1 1) rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1602 "PostEnableAllFeatures"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (setq *pctl-features-disabled* 0)
+  (out-put out-raw 1 1) rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1603 "IsAllFeaturesDisabled"
   :outs ((out-raw (bytes #x2 2)))
-  (sysh-zero-out out-raw 2) rc-ok)
+  (out-put out-raw 1 *pctl-features-disabled*)
+  (out-put (+ out-raw 1) 1 (if (= *pctl-features-disabled* 0) 1 0))
+  rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1901 "DeleteFromFreeCommunicationApplicationListForDebug"
   :args ((in-raw (bytes #x8 8)))
+  (pctl-free-comm-del (wr64 in-raw))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1902 "ClearFreeCommunicationApplicationListForDebug"
+  (setq *pctl-free-comm-n* 0)
+  (dotimes (i pctl-free-comm-max) (setf (aref *pctl-free-comm* i) 0))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1903 "GetExemptApplicationListCountForDebug"
@@ -532,21 +604,22 @@
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1032 "GetSafetyLevel"
   :outs ((safety-level i32))
-  (setq safety-level 0)
+  (setq safety-level (sext 32 *pctl-safety-level*))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1033 "SetSafetyLevel"
   :args ((in-raw (bytes #x4 4)))
+  (setq *pctl-safety-level* (wr32 in-raw))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1035 "GetCurrentSettings"
   :outs ((out-raw (bytes #x3 1)))
-  (misc-zero-raw out-raw 3)
+  (dotimes (i 3) (out-put (+ out-raw i) 1 (aref *pctl-safety-settings* i)))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1039 "GetFreeCommunicationApplicationListCount"
   :outs ((count i32))
-  (setq count 0)
+  (setq count (sext 32 *pctl-free-comm-n*))
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1065 "IsStereoVisionPermitted"
@@ -564,7 +637,7 @@
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1453 "IsPlayTimerEnabled"
   :outs ((enabled b8))
-  (setq enabled 0)
+  (setq enabled *pctl-play-timer-on*)
   rc-ok)
 
 (defipc-command "nn::pctl::detail::ipc::IParentalControlService" 1457 "GetPlayTimerEventToRequestSuspension"

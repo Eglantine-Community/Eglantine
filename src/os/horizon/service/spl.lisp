@@ -125,6 +125,35 @@
   (dotimes (i 16) (out-put (+ out-raw i) 1 (mem-read 8 (+ ea i))))
   nil)
 
+(defun spl-is-development-raw (out-raw)
+  "write IsDevelopment boolean from *SPL-DEV-FN* to OUT-RAW (UNVERIFIED)"
+  (declare (type (unsigned-byte 32) out-raw))
+  (out-put out-raw 1 (if (/= *spl-dev-fn* 0) 1 0))
+  rc-ok)
+
+(defun spl-any-keyslot-free ()
+  "return 1 if any AES keyslot is free, else 0 (UNVERIFIED)"
+  (dotimes (i spl-keyslots 0)
+    (unless (logbitp i *spl-slot-used*) (return 1))))
+
+(defmacro spl-keyslot-event (out-handle)
+  "allocate a readable event signaled iff a keyslot is free (UNVERIFIED)"
+  `(sysmisc-event ,out-handle (spl-any-keyslot-free)))
+
+(defun spl-prepare-common-es-title-key (in-raw out-raw)
+  "derive common ES title key from 16-byte TitleKeySource + u32 KeyGeneration at IN-RAW (UNVERIFIED)"
+  (declare (type (unsigned-byte 64) in-raw) (type (unsigned-byte 32) out-raw))
+  (let* ((top *stage-top*) (buf (stage-alloc 32)) (gen (wr32 (+ in-raw 16))))
+    (declare (type (unsigned-byte 32) top buf gen))
+    (dotimes (i 16)
+      (mem-write 8 (+ buf i) (logxor (aref *spl-master-kek* i) (logand gen #xFF) #xA5)))
+    (dotimes (i 16) (mem-write 8 (+ buf 16 i) (wr8 (+ in-raw i))))
+    (aes-set-key buf 128)
+    (aes-ecb-decrypt (+ buf 16) 16)
+    (spl-out-put16 out-raw (+ buf 16))
+    (setq *stage-top* top))
+  rc-ok)
+
 (defun spl-generate-aes-kek (in-raw out-raw)
   "seal a 16-byte AccessKey from KeySource + generation/option at IN-RAW into OUT-RAW"
   (declare (type (unsigned-byte 64) in-raw) (type (unsigned-byte 32) out-raw))
@@ -321,7 +350,7 @@
 
 (defipc-command "nn::spl::detail::ICryptoInterface" 11 "IsDevelopment"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (spl-is-development-raw out-raw))
 
 (defipc-command "nn::spl::detail::ICryptoInterface" 14 "DecryptAesKey"
   :args ((in-raw (bytes #x18 8)))
@@ -349,7 +378,7 @@
 
 (defipc-command "nn::spl::detail::ICryptoInterface" 23 "GetAesKeySlotAvailableEvent"
   :out-handles ((out-handle0 copy))
-  (sysmisc-event out-handle0 1))
+  (spl-keyslot-event out-handle0))
 
 (defipc-command "nn::spl::detail::ICryptoInterface" 24 "SetBootReason"
   :args ((in-raw (bytes #x4 4)))
@@ -392,7 +421,7 @@
 
 (defipc-command "nn::spl::detail::IEsInterface" 11 "IsDevelopment"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (spl-is-development-raw out-raw))
 
 (defipc-command "nn::spl::detail::IEsInterface" 13 "DecryptDeviceUniqueData"
   :args ((in-raw (bytes #x20 8)))
@@ -429,7 +458,7 @@
 (defipc-command "nn::spl::detail::IEsInterface" 20 "PrepareCommonEsTitleKey"
   :args ((in-raw (bytes #x14 4)))
   :outs ((out-raw (bytes #x10 8)))
-  (sysh-zero-out out-raw 16) rc-ok)
+  (spl-prepare-common-es-title-key in-raw out-raw))
 
 (defipc-command "nn::spl::detail::IEsInterface" 21 "AllocateAesKeySlot"
   :outs ((out-raw (bytes #x4 4)))
@@ -441,7 +470,7 @@
 
 (defipc-command "nn::spl::detail::IEsInterface" 23 "GetAesKeySlotAvailableEvent"
   :out-handles ((out-handle0 copy))
-  (sysmisc-event out-handle0 1))
+  (spl-keyslot-event out-handle0))
 
 (defipc-command "nn::spl::detail::IEsInterface" 24 "SetBootReason"
   :args ((in-raw (bytes #x4 4)))
@@ -519,7 +548,7 @@
 
 (defipc-command "nn::spl::detail::IFsInterface" 11 "IsDevelopment"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (spl-is-development-raw out-raw))
 
 (defipc-command "nn::spl::detail::IFsInterface" 12 "GenerateSpecificAesKey"
   :args ((in-raw (bytes #x18 8)))
@@ -556,7 +585,7 @@
 
 (defipc-command "nn::spl::detail::IFsInterface" 23 "GetAesKeySlotAvailableEvent"
   :out-handles ((out-handle0 copy))
-  (sysmisc-event out-handle0 1))
+  (spl-keyslot-event out-handle0))
 
 (defipc-command "nn::spl::detail::IFsInterface" 24 "SetBootReason"
   :args ((in-raw (bytes #x4 4)))
@@ -580,7 +609,7 @@
 
 (defipc-command "nn::spl::detail::IGeneralInterface" 11 "IsDevelopment"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (spl-is-development-raw out-raw))
 
 (defipc-command "nn::spl::detail::IGeneralInterface" 24 "SetBootReason"
   :args ((in-raw (bytes #x4 4)))
@@ -623,7 +652,7 @@
 
 (defipc-command "nn::spl::detail::IManuInterface" 11 "IsDevelopment"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (spl-is-development-raw out-raw))
 
 (defipc-command "nn::spl::detail::IManuInterface" 13 "DecryptDeviceUniqueData"
   :args ((in-raw (bytes #x20 8)))
@@ -656,7 +685,7 @@
 
 (defipc-command "nn::spl::detail::IManuInterface" 23 "GetAesKeySlotAvailableEvent"
   :out-handles ((out-handle0 copy))
-  (sysmisc-event out-handle0 1))
+  (spl-keyslot-event out-handle0))
 
 (defipc-command "nn::spl::detail::IManuInterface" 24 "SetBootReason"
   :args ((in-raw (bytes #x4 4)))
@@ -704,7 +733,7 @@
 
 (defipc-command "nn::spl::detail::ISslInterface" 11 "IsDevelopment"
   :outs ((out-raw (bytes #x1 1)))
-  (sysh-zero-out out-raw 1) rc-ok)
+  (spl-is-development-raw out-raw))
 
 (defipc-command "nn::spl::detail::ISslInterface" 13 "DecryptDeviceUniqueData"
   :args ((in-raw (bytes #x20 8)))
@@ -737,7 +766,7 @@
 
 (defipc-command "nn::spl::detail::ISslInterface" 23 "GetAesKeySlotAvailableEvent"
   :out-handles ((out-handle0 copy))
-  (sysmisc-event out-handle0 1))
+  (spl-keyslot-event out-handle0))
 
 (defipc-command "nn::spl::detail::ISslInterface" 24 "SetBootReason"
   :args ((in-raw (bytes #x4 4)))

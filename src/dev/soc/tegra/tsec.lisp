@@ -36,16 +36,32 @@
    :type (simple-array (unsigned-byte 8) (32768)))
   (dmem (make-array #x4000 :element-type '(unsigned-byte 8) :initial-element 0)
    :type (simple-array (unsigned-byte 8) (16384)))
+  (irqstat 0 :type (unsigned-byte 32))     ; Falcon IRQSTAT (1008h, UNVERIFIED)
+  (irqmask 0 :type (unsigned-byte 32))     ; Falcon IRQMASK (1018h, UNVERIFIED)
   (answer 0 :type (unsigned-byte 32))      ; 1: STARTCPU answered as a keygen firmware succeeds (HLE)
   (answered 0 :type (unsigned-byte 32)))   ; the STARTCPUs so answered
 
 (defmacro ttsec-r (t0 off) `(dev-reg ,t0 ,off))
 
+(defun ttsec-update-irq (ts)
+  (declare (type tegra-tsec ts))
+  (setf (dev-irq ts) (if (/= (logand (ttsec-irqstat ts) (ttsec-irqmask ts)) 0) 1 0))
+  nil)
+
+(defun ttsec-reset (ts)
+  (declare (type tegra-tsec ts))
+  (dev-reset ts)
+  (dotimes (i #x8000) (setf (aref (ttsec-imem ts) i) 0))
+  (dotimes (i #x4000) (setf (aref (ttsec-dmem ts) i) 0))
+  (setf (ttsec-irqstat ts) 0 (ttsec-irqmask ts) 0 (ttsec-answered ts) 0 (dev-irq ts) 0)
+  nil)
+
 (defun ttsec-dma (ts)
-  "DMATRFCMD's transfer: from DMATRFBASE * 256 + DMATRFFBOFFS to IMEM or DMEM at DMATRFMOFFS"
+  "DMATRFCMD's transfer: from ((DMATRFBASE1 << 40) + DMATRFBASE * 256 + DMATRFFBOFFS) to IMEM or DMEM at DMATRFMOFFS"
   (declare (type tegra-tsec ts))
   (let* ((cmd (ttsec-r ts #x1118)) (n (ash 4 (ldb (byte 3 8) cmd)))
-         (src (+ (* 256 (ttsec-r ts #x1110)) (ttsec-r ts #x111C))) (dst (ttsec-r ts #x1114)))
+         (src (+ (ash (ttsec-r ts #x112C) 40) (* 256 (ttsec-r ts #x1110)) (ttsec-r ts #x111C)))
+         (dst (ttsec-r ts #x1114)))
     (if (logbitp 4 cmd)
         (dotimes (i n) (setf (aref (ttsec-imem ts) (logand (+ dst i) #x7FFF)) (dev-dma-read8 (+ src i))))
         (dotimes (i n) (setf (aref (ttsec-dmem ts) (logand (+ dst i) #x3FFF)) (dev-dma-read8 (+ src i))))))
@@ -53,18 +69,33 @@
 
 (defun ttsec-read (ts off)
   (declare (type tegra-tsec ts) (type u32 off))
-  (cond ((= off #x1118) (logior (ttsec-r ts off) 2))
+  (cond ((= off #x1008) (ttsec-irqstat ts))
+        ((= off #x1018) (ttsec-irqmask ts))
+        ((= off #x1118) (logior (ttsec-r ts off) 2))
         (t (dev-read ts off))))
 
 (defun ttsec-write (ts off v mask)
   (declare (type tegra-tsec ts) (type u32 off v mask))
-  (dev-store ts off v mask)
-  (cond ((= off #x1118) (ttsec-dma ts))
-        ((and (= off #x1100) (logbitp 1 (ttsec-r ts off)) (= (ttsec-answer ts) 1))
-         (dev-refuse ts 1 "tegra tsec: HLE: STARTCPU answered as a keygen firmware succeeds (MAILBOX1 B0B0B0B0h), "
-                     "the firmware not run (an open issue)")
-         (setf (ttsec-r ts #x1044) #xB0B0B0B0 (ttsec-r ts off) #x10 (ttsec-answered ts) (+ (ttsec-answered ts) 1)))
-        ((and (= off #x1100) (logbitp 1 (ttsec-r ts off)))
-         (dev-refuse ts 0 "tegra tsec: the Falcon is not described (no ISA, signed firmware): it halts at once")
-         (setf (ttsec-r ts off) #x10)))
+  (let ((w (logand v mask)))
+    (declare (type u32 w))
+    (cond ((= off #x1000) (setf (ttsec-irqstat ts) (logior (ttsec-irqstat ts) w)) (ttsec-update-irq ts))
+          ((= off #x1004) (setf (ttsec-irqstat ts) (logand (ttsec-irqstat ts) (wrap 32 (lognot w)))) (ttsec-update-irq ts))
+          ((or (= off #x1008) (= off #x1018)) nil)
+          ((= off #x1010) (setf (ttsec-irqmask ts) (logior (ttsec-irqmask ts) w)) (ttsec-update-irq ts))
+          ((= off #x1014) (setf (ttsec-irqmask ts) (logand (ttsec-irqmask ts) (wrap 32 (lognot w)))) (ttsec-update-irq ts))
+          (t
+           (dev-store ts off v mask)
+           (cond ((= off #x1118) (ttsec-dma ts))
+                 ((and (= off #x1100) (logbitp 1 (ttsec-r ts off)) (= (ttsec-answer ts) 1))
+                  (dev-refuse ts 1 "tegra tsec: HLE: STARTCPU answered as a keygen firmware succeeds (MAILBOX1 B0B0B0B0h), "
+                              "the firmware not run (an open issue)")
+                  (setf (ttsec-r ts #x1044) #xB0B0B0B0 (ttsec-r ts off) #x10
+                        (ttsec-answered ts) (+ (ttsec-answered ts) 1)
+                        (ttsec-irqstat ts) (logior (ttsec-irqstat ts) #x10))
+                  (ttsec-update-irq ts))
+                 ((and (= off #x1100) (logbitp 1 (ttsec-r ts off)))
+                  (dev-refuse ts 0 "tegra tsec: the Falcon is not described (no ISA, signed firmware): it halts at once")
+                  (setf (ttsec-r ts off) #x10
+                        (ttsec-irqstat ts) (logior (ttsec-irqstat ts) #x10))
+                  (ttsec-update-irq ts))))))
   nil)

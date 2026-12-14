@@ -144,4 +144,64 @@ ok: rq-buf-auto falls back to pointer X when map A absent
 dump: the NCA /w5/dnca.nca is 256 bytes, shorter than its header
 ok: nca-open refuses shorter than header
 ok: nca-open accepts plain DNCA header
+
+---- 6. Wave 9: spl, set:cal, pctl, prepo, erpt, srepo state ----
+sm GetServiceHandle spl:es: 0
+spl:es SetConfig 9=1: 0
+ok: spl:es SetConfig(9, 1)
+spl:es IsDevelopment 1: 0 00000001
+ok: spl:es IsDevelopment -> 1
+spl:es SetConfig 9=0: 0
+spl:es IsDevelopment 0: 0 00000000
+ok: spl:es IsDevelopment -> 0
+spl:es PrepareCommonEsTitleKey: 0 D79D8655 75CA4574 E572FF6B 28D7973E
+ok: spl:es PrepareCommonEsTitleKey non-zero
+spl:es KeySlotEvent: 0 handles F0017
+ok: spl:es GetAesKeySlotAvailableEvent
+sm GetServiceHandle set:cal: 0
+set:cal BdAddr: 0 53000002 00000158
+ok: set:cal GetBluetoothBdAddress
+set:cal MacAddr: 0 53000002 00000258
+ok: set:cal GetWirelessLanMacAddress
+set:cal Serial: 0 31574158 30303030 30303030 00003130 00000000 00000000
+ok: set:cal GetSerialNumber
+sm GetServiceHandle pctl:a: 0
+pctl:a CreateService: 0 handles 10801B
+pctl SetPinCode: 0
+pctl GetPinCodeLen: 0 00000004
+ok: pctl GetPinCodeLength
+pctl GetPinCode: 0 00000004
+ok: pctl GetPinCode
+pctl SetSafetyLevel: 0
+pctl GetSafetyLevel: 0 00000002
+ok: pctl GetSafetyLevel
+pctl AddFreeComm: 0
+pctl FreeCommCount: 0 00000001
+ok: pctl FreeCommCount
+pctl ResetFreeComm: 0
+pctl FreeCommCount0: 0 00000000
+ok: pctl FreeCommCount after reset
+pctl StartPlayTimer: 0
+pctl IsPlayTimerEnabled: 0 00000001
+ok: pctl IsPlayTimerEnabled
+pctl StopPlayTimer: 0
+sm GetServiceHandle prepo:a: 0
+prepo SaveReport: 0
+prepo StorageUsage: 0 00000000 00000000 00000100 00000000
+ok: prepo GetStorageUsage
+prepo ClearStorage: 0
+prepo StorageUsage0: 0 00000000 00000000 00000000 00000000
+ok: prepo ClearStorage zeroes usage
+sm GetServiceHandle erpt:r: 0
+erpt OpenManager: 0 handles 12001E
+sm GetServiceHandle erpt:c: 0
+erpt CreateReport: 0
+erpt UsageStats: 0 00000080 00000000 00000000 00000000 00000000 00000000 00000001 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+ok: erpt GetStorageUsageStatistics
+erpt CleanupReports: 0
+erpt UsageStats0: 0 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+ok: erpt CleanupReports zeroes usage
+srepo SaveReport: 0
+srepo BufferUsage: 0 00000108 00000000 00000001 00000000
+ok: srepo GetBufferUsageInfo
 [exit 0]
