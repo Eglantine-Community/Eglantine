@@ -113,7 +113,7 @@ foreach(c
         "-MP|-MP is not taken: a phony target"
         "-mfpmath=sse|-mfpmath=sse is not taken: a machine option"
         "-fomit-frame-pointer|-fomit-frame-pointer is not taken: an option of the code"
-        "-fwrapv|-fwrapv is not taken: an option of the code"
+        "-ftrapv|-ftrapv is not taken: an option of the code"
         "-pie|-pie is not taken: an executable at any address"
         "-shared|-shared is not taken: a shared library"
         "-imacros|-imacros is not taken: a file read before the main file")
